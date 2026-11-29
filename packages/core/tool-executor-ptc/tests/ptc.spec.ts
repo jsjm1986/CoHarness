@@ -1366,7 +1366,7 @@ describe('the run_code dispatch bridge', () => {
       expect(followingCalls).toEqual([])
       if (outcome === 'provider failure') {
         expect(result.isError).toBe(true)
-        expect(result.content).toContainEqual({ type: 'text', text: expect.stringContaining('provider failed') })
+        expect(result.content.some(block => block.type === 'text' && block.text.includes('provider failed'))).toBe(true)
       } else if (outcome === 'caller abort') {
         expect(result.isError).toBe(true)
       } else {

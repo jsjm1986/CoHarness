@@ -875,6 +875,54 @@ describe('mcp-manager', () => {
     }
   })
 
+  it('suppresses a load failure when the entry is removed during probe cleanup', async () => {
+    const { ctx, manager, settings, events } = await mountWorld({
+      settingsDoc: { mcp: { servers: { live: stdioEntry() } } },
+    })
+    await waitForState(manager, 'live', 'connected')
+    await applyMcpClient(ctx, ClientConfig({ transport: 'stdio', serverName: 'dup', command: 'static', failOnStartupError: true }))
+    const releaseRestart = Promise.withResolvers<undefined>()
+    const connecting = Promise.withResolvers<undefined>()
+    const connected = Promise.withResolvers<undefined>()
+    const closing = Promise.withResolvers<undefined>()
+    const releaseClose = Promise.withResolvers<undefined>()
+    mockConnect.mockImplementationOnce(() => { connecting.resolve(undefined); return connected.promise })
+    mockClose.mockImplementationOnce(async function (this: InstanceType<typeof MockClient>) {
+      await releaseRestart.promise
+      await this.transport?.close()
+    }).mockImplementationOnce(async function (this: InstanceType<typeof MockClient>) {
+      closing.resolve(undefined)
+      await releaseClose.promise
+      connected.resolve(undefined)
+      await this.transport?.close()
+    })
+    let restarting: Promise<void> | undefined
+    let probing: ReturnType<McpServerManager['probe']> | undefined
+    const detach = ctx.on('mcp-manager/status', (name, status) => {
+      if (name !== 'dup' || status.state !== 'connecting') return
+      probing = manager.probe(name)
+      restarting = manager.restart('live')
+    })
+    try {
+      await settings.update('mcp', { servers: { dup: stdioEntry() } })
+      await connecting.promise
+      releaseRestart.resolve(undefined)
+      await closing.promise
+      await settings.replace('mcp', { servers: { live: stdioEntry() } })
+      releaseClose.resolve(undefined)
+      expect(await probing).toMatchObject({ ok: false, message: 'probe aborted', closeConfirmed: true })
+      await expect(manager.restart('dup')).rejects.toThrow('unknown server "dup"')
+      expect(manager.list().map(server => server.name)).toEqual(['live'])
+      expect(events.some(event => event.name === 'dup' && event.status.state === 'failed')).toBe(false)
+    } finally {
+      detach()
+      releaseRestart.resolve(undefined)
+      releaseClose.resolve(undefined)
+      connected.resolve(undefined)
+      await Promise.allSettled([restarting, probing])
+    }
+  })
+
   it.each(['newer configuration', 'disposal'] as const)('does not mount a stale configuration after %s overtakes cleanup', async (action) => {
     const { manager, settings, managerFiber } = await mountWorld({
       settingsDoc: { mcp: { servers: { srv: stdioEntry() } } },
