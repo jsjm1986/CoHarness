@@ -1,7 +1,7 @@
 /** Shared filename-to-grammar selection and lazy line highlighter for source views. */
 import { useCallback, useSyncExternalStore } from 'react'
 import {
-  grammarLoadCount, highlightLines, subscribeGrammarLoaded, type HighlightSpan,
+  highlightLines, isGrammarReady, subscribeGrammarForLang, type HighlightSpan,
 } from './markdown/highlight.ts'
 
 // The single extension table is owned by `@deepseek-ai/dsh-util-code-language`,
@@ -18,7 +18,9 @@ export type CodeHighlighter = (code: string) => HighlightSpan[][] | undefined
  * @returns a stable fragment highlighter; unknown and loading grammars return `undefined` for plain-text fallback.
  */
 export function useCodeHighlighter(language: string | undefined): CodeHighlighter {
-  const loaded = useSyncExternalStore(subscribeGrammarLoaded, grammarLoadCount, grammarLoadCount)
+  const subscribe = useCallback((listener: () => void) => subscribeGrammarForLang(language, listener), [language])
+  const ready = useCallback(() => isGrammarReady(language), [language])
+  const loaded = useSyncExternalStore(subscribe, ready, ready)
   return useCallback(code => highlightLines(code, language), [language, loaded])
 }
 

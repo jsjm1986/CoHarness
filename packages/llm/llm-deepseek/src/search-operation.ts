@@ -1,6 +1,7 @@
 /** Native search bound to one prepared DeepSeek model route. */
 import type { LlmOperationFactories } from '@deepseek-ai/dsh-llm'
 import { DeepSeekSearchProvider } from '@deepseek-ai/dsh-web-search-deepseek'
+import { DispatchRefusal, guardDispatch } from './dispatch.ts'
 import { messagesApiRoot } from './messages-api.ts'
 import type { DeepSeekAdapterOptions, DeepSeekConnectionOptions, DeepSeekRequestAuth } from './types.ts'
 
@@ -37,9 +38,10 @@ export function deepSeekSearchOperations<Connection extends DeepSeekConnectionOp
               'x-deepseek-harness-user-id': dependencies.resolveUserId(),
               ...options.sessionId === undefined ? {} : { 'x-deepseek-harness-session-id': String(options.sessionId) },
             }
-            return await observer.dispatch(() => prepared.run(options.signal,
+            return await guardDispatch(observer.dispatch)(() => prepared.run(options.signal,
               (usage) => { observer.usage(usage, source) }, () => Promise.resolve(headers)))
           } catch (error) {
+            if (error instanceof DispatchRefusal) throw error.cause
             if (auth?.onRequestError === undefined) throw error
             let mapped: unknown
             try { mapped = await auth.onRequestError(error) }

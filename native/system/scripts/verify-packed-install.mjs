@@ -152,6 +152,9 @@ if (currentPlatformEntry) {
     }
     console.log(`Byte-pinned ${binary.path} against the workspace build`);
   }
+  const check = path.join(tempRoot, 'directory-metadata-load.mjs');
+  fs.copyFileSync(path.join(root, 'test', 'fixtures', 'directory-metadata-load.mjs'), check);
+  run(process.execPath, [check, 'flock'], { cwd: tempRoot });
 } else if (process.platform === 'linux') {
   throw new Error(`linux host without a platform package in the matrix: ${hostPlatform}`);
 }

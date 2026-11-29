@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect } from 'vitest'
+import { prepareMigratingDecision } from './project-decision-publication.ts'
 import { NodeArchiveRouter } from '../src/node-archive-router.ts'
 import { NodeContentDocuments } from '../src/node-content-documents.ts'
 import { NodeDocumentAuthority } from '../src/node-content-documents-authority.ts'
@@ -75,6 +76,7 @@ export async function verifyAdminProjectMigration(context:PostgresRuntimeContext
     expect(original).toMatchObject({storage:'shared',canPrepare:true,canPublish:false,blockers:['prepare-required']})
     await expect(admin.preflight(member,source.id)).rejects.toMatchObject({code:'forbidden'})
     await expect(admin.prepare(actor,source.id,{...target,nodeId:randomUUID()})).rejects.toMatchObject({code:'forbidden'})
+    const verifyMigratedDecision=await prepareMigratingDecision(context,store,target.runtimeId,source.id,actor)
     const staged=await admin.prepare(actor,source.id,target)
     expect(staged).toMatchObject({storage:'shared',canPublish:true})
     if(!staged.snapshot)throw new Error('Missing prepared snapshot')
@@ -92,6 +94,7 @@ export async function verifyAdminProjectMigration(context:PostgresRuntimeContext
     expect((await projects.getById(source.id))?.name).toBe(source.name)
     const domains=await store.readVolume(async db=>(await db.query<{domain:string}>('SELECT domain FROM node_content.migration_domain_receipts WHERE snapshot_id=$1 ORDER BY domain',[intent.snapshot.id])).rows.map(r=>r.domain))
     expect(domains).toEqual([...requiredNodeContentDomains].sort())
+    await verifyMigratedDecision()
     await verifySourceRetirement(context,store,actor,source.id)
   } finally { await Promise.all([broker.dispose(),legacyDrafts.close()]) }
 }

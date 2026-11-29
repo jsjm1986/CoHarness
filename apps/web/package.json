@@ -70,6 +70,7 @@
     "vite": "^6.4.4",
     "vitest": "^4.1.12",
     "yaml": "^2.9.1",
+    "zod": "^4.4.3",
     "@deepseek-ai/dsh-session-persistence-jsonl": "workspace:*"
   }
 }

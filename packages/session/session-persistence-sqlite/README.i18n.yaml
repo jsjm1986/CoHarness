@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/session/session-persistence-sqlite/README.md
 document:
-  en: aff03c219375dc6c5e8e1c7d4a3e132c2fd3cd29
-  zh: 9f1ebce9569fd4c9341ff8ade1086c89aad50bff
+  en: a8867ddbb7f9b5d81a640c41c2c119b235fc83a3
+  zh: c9b2395b4c800ee2cec07a6d10618a4829dd8c17
 /:
   en: 74e698e0a8cd1e5d
   zh: a2bacda8598a2118
 /deepseek-ai-dsh-session-persistence-sqlite:
-  en: 0b9f8380a11f6d3f
-  zh: 36c8761d7cef5495
+  en: 524cbc7e045c45dd
+  zh: 66b29013b4888b2d
 /deepseek-ai-dsh-session-persistence-sqlite/summary:
   en: c0db9222060e556e
   zh: fcd5fb68605c2453
@@ -21,8 +21,8 @@ document:
   en: 709876d8149956c0
   zh: 340f6cb066d26feb
 /deepseek-ai-dsh-session-persistence-sqlite/schema-compatibility:
-  en: 038f2d9cd3517362
-  zh: 3872c066c6f7cb47
+  en: d14d1e3fd7f975bd
+  zh: e2086489e7e344e1
 /deepseek-ai-dsh-session-persistence-sqlite/configuration-schemastery:
   en: ab6a5a31f2501979
   zh: d9db81b116cbb225

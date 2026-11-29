@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write gateway/docs/node-agent/README.md
 document:
-  en: 9c0e0e94c36c181db5fcec13d40f4f4db433c73f
-  zh: fa5b38eabbb2ab5d92ed1afac73a018c1896c77f
+  en: eab02a79a08d1db87e2d80616ff82ad3f2430160
+  zh: 15ee37daab86d6831f3f84ace5054e6553a35dc4
 /:
   en: 9437b0da044bb538
   zh: 0a314f5801ab579d
@@ -36,8 +36,8 @@ document:
   en: 32c0b8c582bed432
   zh: 0ec136a3edc637dc
 /node-agent-access-reference/configuration:
-  en: 1a70d2e01c9e49fc
-  zh: eff54c5c84e713f1
+  en: 49b158876684e6ae
+  zh: 672c5e342eb522d8
 /node-agent-access-reference/recovery:
   en: 2711b1dd161ae614
   zh: 75efc2d1dc504329

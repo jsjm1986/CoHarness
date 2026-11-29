@@ -209,3 +209,204 @@ it('does not reopen publication when abort cleanup changes the registry', async 
   await ctx.fiber.dispose()
   expect(request).toHaveBeenCalledOnce()
 })
+
+it('publishes sustained Session changes within the configured coalescing interval', async () => {
+  const ctx = new Context()
+  ctx.provide('workspaceRegistry', { list: () => [], archivedSessionIds: [] } as never)
+  const request = vi.fn(async () => new Response(null))
+  let first: Promise<void> | undefined
+  try {
+    vi.useFakeTimers()
+    publishWorkspaceCatalog(ctx, { request } as unknown as GatewayRuntime, 1000, async () => [], 100)
+    await vi.advanceTimersByTimeAsync(0)
+    const change = (): void => { ctx.emit('session/event', {} as never, { type: 'user/message' } as never) }
+    change()
+    await vi.advanceTimersByTimeAsync(80)
+    change()
+    expect(request).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(20)
+    expect(request).toHaveBeenCalledTimes(2)
+    change()
+    first = ctx.fiber.dispose()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(request).toHaveBeenCalledTimes(2)
+  } finally { vi.useRealTimers(); await (first ?? ctx.fiber.dispose()) }
+})
+
+interface CatalogRequest {
+  revision: number
+  base?: string
+  kind?: string
+  items?: unknown
+  conversations?: unknown
+}
+
+function publicationBody(init: RequestInit): CatalogRequest {
+  return JSON.parse(init.body as string) as CatalogRequest
+}
+
+function acknowledgment(generation: number, revision: number, store: string): string {
+  return `v1:${generation}:${revision}:${store}:${'f'.repeat(64)}`
+}
+
+it('uses only the current personal receiver’s committed revision and rebuilds when that receiver loses its baseline', async () => {
+  const ctx = new Context()
+  const rows = Array.from({ length: 100 }, (_, i) => ({
+    sessionId: `session-${i}`, cwd: '/work', updatedAt: 10, blank: false, projections: { values: { title: `Original ${i}` } },
+  }))
+  const store = `node:${'a'.repeat(64)}`
+  const sent: CatalogRequest[] = []
+  let arrived = Promise.withResolvers<undefined>(), loseBaseline = false
+  ctx.provide('workspaceRegistry', { list: () => [], archivedSessionIds: [] } as never)
+  try {
+    await ctx.plugin(() => {}).await()
+    const runtime = { identity: { generation: 4, kind: 'user' }, request: async (_path: string, init: RequestInit) => {
+      const publication = publicationBody(init)
+      sent.push(publication)
+      if (loseBaseline && publication.kind === 'delta-v1') {
+        loseBaseline = false
+        return new Response(null, { status: 409 })
+      }
+      arrived.resolve(undefined)
+      return new Response(null, { headers: { 'x-dsh-workspace-catalog-base': acknowledgment(4, publication.revision, store) } })
+    } }
+    publishWorkspaceCatalog(ctx, runtime as unknown as GatewayRuntime, 1000, async () => rows as unknown as SessionSummary[], 0)
+    await arrived.promise
+    expect(sent[0]!.revision).toBe(1)
+    expect(sent[0]!.conversations).toHaveLength(100)
+    arrived = Promise.withResolvers<undefined>()
+    rows[17]!.projections.values.title = 'Selected title'
+    ctx.emit('session/event', {} as never, { type: 'session/title' } as never)
+    await arrived.promise
+    expect(sent[1]).toMatchObject({ kind: 'delta-v1', revision: 2, base: acknowledgment(4, 1, store) })
+    expect(sent[1]!.conversations).toEqual({ put: [{ sessionId: 'session-17', cwd: '/work', updatedAt: 10, blank: false, title: 'Selected title' }] })
+    expect(Buffer.byteLength(JSON.stringify(sent[1]))).toBeLessThan(Buffer.byteLength(JSON.stringify(sent[0])) / 12)
+    arrived = Promise.withResolvers<undefined>()
+    loseBaseline = true
+    rows[17]!.projections.values.title = 'Reconnected'
+    ctx.emit('session/event', {} as never, { type: 'session/title' } as never)
+    await arrived.promise
+    expect(sent[2]).toMatchObject({ kind: 'delta-v1', revision: 3 })
+    expect(sent[3]!.revision).toBe(4)
+    expect(sent[3]!.conversations).toHaveLength(100)
+    expect((sent[3]!.conversations as unknown[])[17]).toMatchObject({ sessionId: 'session-17', title: 'Reconnected' })
+  } finally { await ctx.fiber.dispose() }
+})
+
+it('rebuilds the latest personal rows after a lost acknowledgment and a temporary outage, then stops retrying after withdrawal', async () => {
+  const ctx = new Context()
+  ctx.provide('workspaceRegistry', { list: () => [], archivedSessionIds: [] } as never)
+  let title = 'Original'
+  const sent: CatalogRequest[] = []
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  try {
+    await ctx.plugin(() => {}).await()
+    vi.useFakeTimers()
+    const runtime = { identity: { kind: 'user', generation: 9 }, request: async (_path: string, init: RequestInit) => {
+      const body = publicationBody(init)
+      sent.push(body)
+      if (sent.length === 2) throw new Error('acknowledgment lost')
+      if (sent.length === 3) return new Response(null, { status: 503 })
+      if (sent.length === 5) return new Response(null, { status: 403 })
+      return new Response(null, { headers: { 'x-dsh-workspace-catalog-base': acknowledgment(9, body.revision, 'control:123') } })
+    } }
+    publishWorkspaceCatalog(ctx, runtime as unknown as GatewayRuntime, 500, async () => Array.from({ length: 30 }, (_, i) => ({
+      sessionId: `mine-${i}`, updatedAt: 5, blank: false, projections: { values: { title: i === 0 ? title : 'Stable' } },
+    })) as unknown as SessionSummary[], 0)
+    await vi.advanceTimersByTimeAsync(0)
+    title = 'Changed'
+    ctx.emit('session/event', {} as never, { type: 'session/title' } as never)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(sent.map(x => x.kind ?? 'full')).toEqual(['full', 'delta-v1', 'full'])
+    title = 'Latest while offline'
+    await vi.advanceTimersByTimeAsync(500)
+    expect(sent[3]!.revision).toBe(4)
+    expect((sent[3]!.conversations as unknown[])[0]).toMatchObject({ title })
+    title = 'After withdrawal'
+    ctx.emit('session/event', {} as never, { type: 'session/title' } as never)
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(sent.map(x => x.kind ?? 'full')).toEqual(['full', 'delta-v1', 'full', 'full', 'delta-v1'])
+  } finally { vi.useRealTimers(); await ctx.fiber.dispose(); log.mockRestore() }
+})
+
+it.each([null, acknowledgment(5, 1, 'control:123'), acknowledgment(4, 18, 'control:123'), 'unknown'])(
+  'keeps full personal publications when the receiver gives an unusable head %s', async (head) => {
+    const ctx = new Context()
+    ctx.provide('workspaceRegistry', { list: () => [], archivedSessionIds: [] } as never)
+    const sent: CatalogRequest[] = []
+    let arrived = Promise.withResolvers<undefined>()
+    try {
+      await ctx.plugin(() => {}).await()
+      const runtime = { identity: { kind: 'user', generation: 4 }, request: async (_path: string, init: RequestInit) => {
+        sent.push(publicationBody(init))
+        arrived.resolve(undefined)
+        return new Response(null, { headers: head === null ? {} : { 'x-dsh-workspace-catalog-base': head } })
+      } }
+      publishWorkspaceCatalog(ctx, runtime as unknown as GatewayRuntime, 1000, async () => [], 0)
+      await arrived.promise
+      arrived = Promise.withResolvers<undefined>()
+      ctx.emit('workspace/catalog-changed')
+      await arrived.promise
+      expect(sent).toEqual([{ revision: 1, items: [], conversations: [] }, { revision: 2, items: [], conversations: [] }])
+    } finally { await ctx.fiber.dispose() }
+  },
+)
+
+it('sends duplicate identities as complete publications and rechecks an unchanged directory after receiver replacement', async () => {
+  const ctx = new Context()
+  const rows = Array.from({ length: 80 }, (_, i) => ({ sessionId: `s-${i}`, updatedAt: 1, blank: false }))
+  const stamp = '2026-11-29T00:00:00.000Z'
+  const work = { id: 'work', path: '/root', title: 'work', sessionIds: [], createdAt: stamp, updatedAt: stamp }
+  let items = [work], conversations = rows, reply = 200
+  const sent: CatalogRequest[] = []
+  let arrived = Promise.withResolvers<undefined>()
+  ctx.provide('workspaceRegistry', { list: () => items, archivedSessionIds: [] } as never)
+  try {
+    await ctx.plugin(() => {}).await()
+    const request = async (_path: string, init: RequestInit) => {
+      const data = publicationBody(init)
+      sent.push(data)
+      if (reply !== 200) {
+        const status = reply
+        reply = 200
+        return new Response(null, { status })
+      }
+      arrived.resolve(undefined)
+      return new Response(null, { headers: { 'x-dsh-workspace-catalog-base': acknowledgment(4, data.revision, 'control:1') } })
+    }
+    const changed = async () => {
+      arrived = Promise.withResolvers<undefined>()
+      ctx.emit('workspace/catalog-changed')
+      await arrived.promise
+    }
+    publishWorkspaceCatalog(ctx, { identity: { kind: 'user', generation: 4 }, request } as unknown as GatewayRuntime,
+      1000, async () => conversations as unknown as SessionSummary[], 0)
+    await arrived.promise
+    reply = 409
+    await changed()
+    expect(sent.slice(1).map(x => x.kind ?? 'full')).toEqual(['delta-v1', 'full'])
+    expect(sent[1]).not.toHaveProperty('conversations')
+    reply = 413
+    conversations = rows.map((row, i) => i === 2 ? { ...row, updatedAt: 7 } : row)
+    await changed()
+    expect(sent.slice(3).map(x => x.kind ?? 'full')).toEqual(['delta-v1', 'full'])
+    conversations = []
+    await changed()
+    expect(sent.at(-1)?.items).toHaveLength(1)
+    expect(sent.at(-1)?.conversations).toEqual([])
+    expect(sent.at(-1)).not.toHaveProperty('kind')
+    conversations = rows
+    await changed()
+    items = [work, work]
+    await changed()
+    expect(sent.at(-1)?.items).toHaveLength(2)
+    expect(sent.at(-1)).not.toHaveProperty('kind')
+    items = [work]
+    await changed()
+    expect(sent.at(-1)).not.toHaveProperty('kind')
+    conversations = [...rows, rows[0]!]
+    await changed()
+    expect(sent.at(-1)?.conversations).toHaveLength(81)
+    expect(sent.at(-1)).not.toHaveProperty('kind')
+  } finally { await ctx.fiber.dispose() }
+})

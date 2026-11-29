@@ -84,7 +84,8 @@
       "inject": [
         "@deepseek-ai/dsh-api-gateway"
       ],
-      "platform": "web"
+      "platform": "web",
+      "optional": true
     }
   }
 }

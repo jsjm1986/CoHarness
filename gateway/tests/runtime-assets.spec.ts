@@ -30,7 +30,7 @@ async function listen(server: Server): Promise<string> {
   return `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`
 }
 
-async function fixture(options: { streaming?: boolean; remote?: boolean; releaseCombo?: RuntimeAssetsOptions['releaseCombo']; entryNodeId?: RuntimeNodeId } = {}) {
+async function fixture(options: { streaming?: boolean; remote?: boolean; releaseCombo?: RuntimeAssetsOptions['releaseCombo']; entryNodeId?: RuntimeNodeId; attest?: 'release' | 'cookie' } = {}) {
   const runtimeId = randomUUID() as RuntimeId, nodeId = randomUUID() as RuntimeNodeId
   const actor: UserRow = { id: 7, username: 'fixture', displayName: 'Fixture', role: 'user', status: 'active',
     homePath: '/fixture', mustChangePassword: false, autoReviewEligible: false }
@@ -47,6 +47,16 @@ async function fixture(options: { streaming?: boolean; remote?: boolean; release
         || claims.purpose !== 'runtime-asset' || claims.asset === undefined || claims.asset.method !== req.method || claims.asset.path !== req.url) throw new Error('foreign resource request')
     } catch { res.writeHead(401, { 'cache-control': 'no-store' }).end(); return }
     observed.push({ path: req.url!, headers: { ...req.headers } })
+    if (options.attest && req.headers[RELEASE_COMBO_DIGEST_HEADER] !== undefined) {
+      res.setHeader(RELEASE_COMBO_DIGEST_HEADER, req.headers[RELEASE_COMBO_DIGEST_HEADER]!)
+      if (options.attest === 'cookie') res.setHeader('set-cookie', 'fixture=1')
+      res.writeHead(204).end()
+      return
+    }
+    if (req.headers['if-match'] === '"old"' || req.headers['if-unmodified-since'] !== undefined) {
+      res.writeHead(412).end()
+      return
+    }
     res.setHeader('content-type', 'text/javascript')
     res.setHeader('cache-control', 'public, max-age=31536000, immutable')
     res.setHeader('etag', '"fixture-revision"')
@@ -240,7 +250,8 @@ it('qualifies the same account, authority and Runtime generation again after an 
   expect(matched.status).toBe(200)
   expect(Buffer.from(await matched.arrayBuffer())).toEqual(body)
   expect(matched.headers.get('content-encoding')).toBe('br')
-  expect(matched.headers.get('cache-control')).toBe('private, no-store')
+  expect(matched.headers.get('cache-control')).toBe('private, max-age=31536000, immutable')
+  expect(matched.headers.get('etag')).toBe(`W/"${sha256}"`)
   expect(matched.headers.get(RELEASE_COMBO_DIGEST_HEADER)).toBeNull()
   expect(releaseCombo).toHaveBeenCalledExactlyOnceWith(f.resource)
   expect(f.admit).toHaveBeenCalledTimes(2)
@@ -257,6 +268,37 @@ it('qualifies the same account, authority and Runtime generation again after an 
   const replaced = await fetch(f.origin + f.path, { headers: f.headers })
   expect(replaced.status).toBe(409)
   await replaced.arrayBuffer()
+})
+
+it('rechecks the local release digest and asset grant before publishing immutable bytes', async () => {
+  const body = Buffer.from('export const localRelease = true')
+  const sha256 = createHash('sha256').update(body).digest('hex')
+  const releaseCombo = vi.fn(async () => ({ body, sha256 }))
+  const f = await fixture({ attest: 'release', releaseCombo })
+  const get = (headers: Record<string, string> = {}) =>
+    fetch(f.origin + f.path, { headers: { ...f.headers, 'accept-encoding': 'identity', ...headers } })
+  const allowed = await get()
+  expect(allowed.headers.get('cache-control')).toBe('private, max-age=31536000, immutable')
+  expect(allowed.headers.get('etag')).toBe(`"${sha256}"`)
+  expect(await allowed.text()).toBe(body.toString())
+  expect(f.admit).toHaveBeenCalledTimes(2)
+  const mismatch = await get({ 'if-match': '"old"' })
+  expect(mismatch.status).toBe(412)
+  await mismatch.arrayBuffer()
+  expect(f.observed.at(-1)?.headers[RELEASE_COMBO_DIGEST_HEADER]).toBeUndefined()
+  const expired = await get({ 'if-unmodified-since': new Date(0).toUTCString() })
+  expect(expired.status).toBe(412)
+  await expired.arrayBuffer()
+  expect(releaseCombo).toHaveBeenCalledOnce()
+  f.admit.mockResolvedValueOnce(f.admission).mockResolvedValueOnce({ ...f.admission, accessRevision: '5' })
+  const revoked = await get()
+  expect(revoked.status).toBe(409)
+  expect(await revoked.json()).toEqual({ error: 'runtime-asset/authority-changed' })
+  const withCookie = await fixture({ attest: 'cookie', releaseCombo })
+  const unexpected = await fetch(withCookie.origin + withCookie.path, { headers: withCookie.headers })
+  expect(unexpected.status).toBe(502)
+  expect(unexpected.headers.get('set-cookie')).toBeNull()
+  await unexpected.arrayBuffer()
 })
 
 it('limits release digest challenges to an already authenticated managed forward', async () => {
@@ -332,8 +374,9 @@ it('caches immutable assets for one authorized Runtime, generation and account',
   expect(f.forward).toHaveBeenCalledTimes(3)
 
   // Conditional ETag check answers 304 directly from Center cache for both strong and weakened forms.
-  const notModified = await fetch(f.origin + f.path, { headers: { ...f.headers, 'if-none-match': '"remote-v1"' } })
+  const notModified = await fetch(f.origin + f.path, { headers: { ...f.headers, 'if-none-match': '"remote-v1"', 'accept-encoding': 'br' } })
   expect(notModified.status).toBe(304)
+  expect(notModified.headers.get('etag')).toBe('W/"remote-v1"')
   await notModified.arrayBuffer()
   const notModifiedWeak = await fetch(f.origin + f.path, { headers: { ...f.headers, 'if-none-match': 'W/"remote-v1"' } })
   expect(notModifiedWeak.status).toBe(304)
@@ -358,15 +401,20 @@ it('caches immutable assets for one authorized Runtime, generation and account',
   expect(f.assets.diagnostics().remoteCacheEntries).toBe(0)
 })
 
-it('caches deterministic Brotli-9 and gzip-6 bytes by release sha256 without caching authority', async () => {
+it('caches deterministic Brotli-5 and gzip-6 bytes by release sha256 without caching authority', async () => {
   const snippet = Array.from({ length: 400 }, (_, i) => `export function fn_${String(i)}(value){return value+"-${String(i).padStart(4, '0')}-payload";}\n`).join('')
   const body = Buffer.from(snippet, 'utf8')
   const sha256 = createHash('sha256').update(body).digest('hex')
   const releaseCombo = vi.fn(async (_path: string) => ({ body, sha256 }))
   const f = await fixture({ remote: true, releaseCombo })
-  const expectedBr = brotliCompressSync(body, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 9 } })
+  const expectedBr = brotliCompressSync(body, {
+    params: {
+      [zlibConstants.BROTLI_PARAM_QUALITY]: 5,
+      [zlibConstants.BROTLI_PARAM_LGWIN]: 19,
+    },
+  })
   const br4 = brotliCompressSync(body, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 4 } })
-  expect(expectedBr.byteLength).toBeLessThan(br4.byteLength)
+  expect(expectedBr.byteLength).not.toBe(br4.byteLength)
 
   let forwardCalls = 0
   f.forward.mockImplementation(async (_req, _res, _actor, _placement, _generation, delivery) => {
@@ -376,28 +424,51 @@ it('caches deterministic Brotli-9 and gzip-6 bytes by release sha256 without cac
     return true
   })
 
-  // First br request warms and caches Brotli-9 bytes.
+  // First br request warms and caches Brotli bytes and populates remoteCache for this generation.
   const first = await fetch(f.origin + f.path, { headers: { ...f.headers, 'accept-encoding': 'br' } })
   expect(first.status).toBe(200)
   expect(first.headers.get('content-encoding')).toBe('br')
-  expect(first.headers.get('cache-control')).toBe('private, no-store')
+  expect(first.headers.get('cache-control')).toBe('private, max-age=31536000, immutable')
+  expect(first.headers.get('etag')).toBe(`W/"${sha256}"`)
   expect(Number(first.headers.get('content-length'))).toBe(expectedBr.byteLength)
   expect(Buffer.from(await first.arrayBuffer())).toEqual(body)
   expect(f.assets.diagnostics()).toMatchObject({
+    remoteCacheHits: 0,
+    remoteCacheMisses: 1,
+    remoteCacheEntries: 1,
     releaseEncodedHits: 0,
     releaseEncodedMisses: 1,
     releaseEncodedEntries: 1,
     releaseEncodedBytes: expectedBr.byteLength,
   })
 
-  // Second br request reuses cached compressed bytes while still re-running full admission and owning-node attestation.
+  // Second br request hits remoteCache directly without another owning-node forward while still re-running admission.
   const second = await fetch(f.origin + f.path, { headers: { ...f.headers, 'accept-encoding': 'br' } })
   expect(second.status).toBe(200)
   expect(second.headers.get('content-encoding')).toBe('br')
+  expect(second.headers.get('cache-control')).toBe('private, max-age=31536000, immutable')
+  expect(second.headers.get('etag')).toBe(`W/"${sha256}"`)
   expect(Number(second.headers.get('content-length'))).toBe(expectedBr.byteLength)
   expect(Buffer.from(await second.arrayBuffer())).toEqual(body)
+  expect(forwardCalls).toBe(1)
+  expect(f.admit).toHaveBeenCalledTimes(3)
+  expect(f.assets.diagnostics()).toMatchObject({
+    remoteCacheHits: 1,
+    remoteCacheMisses: 1,
+    remoteCacheEntries: 1,
+    releaseEncodedHits: 0,
+    releaseEncodedMisses: 1,
+    releaseEncodedEntries: 1,
+  })
+
+  // A new generation misses remoteCache and reuses releaseEncodedCache across generations.
+  f.admit.mockResolvedValueOnce({ ...f.admission, snapshot: { ...f.admission.snapshot, generation: 9 } })
+    .mockResolvedValueOnce({ ...f.admission, snapshot: { ...f.admission.snapshot, generation: 9 } })
+  const nextGen = await fetch(f.origin + f.path, { headers: { ...f.headers, 'accept-encoding': 'br' } })
+  expect(nextGen.status).toBe(200)
+  expect(nextGen.headers.get('content-encoding')).toBe('br')
+  expect(Buffer.from(await nextGen.arrayBuffer())).toEqual(body)
   expect(forwardCalls).toBe(2)
-  expect(f.admit).toHaveBeenCalledTimes(4)
   expect(f.assets.diagnostics()).toMatchObject({
     releaseEncodedHits: 1,
     releaseEncodedMisses: 1,
@@ -427,8 +498,8 @@ it('caches deterministic Brotli-9 and gzip-6 bytes by release sha256 without cac
 })
 
 it.each([
-  ['job count', 2, 16 * 1024],
-  ['raw byte budget', 1, 5 * 1024 * 1024],
+  ['job count', 6, 16 * 1024],
+  ['raw byte budget', 4, 5 * 1024 * 1024],
 ] as const)('serves authorized identity bytes when release compression reaches its %s', async (_limit, heldCount, bodyBytes) => {
   const releaseCompression = barrier()
   const candidates = Array.from({ length: heldCount + 1 }, (_value, index) => {

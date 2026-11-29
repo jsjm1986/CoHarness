@@ -165,6 +165,8 @@ flowchart LR
   pkg_tool_subagent["tool-subagent"]
   pkg_tool_todo["tool-todo"]
   pkg_user_questions["user-questions"]
+  svc_projectQuestionsGateway["ctx.projectQuestionsGateway<br/>Durable business questions in a standard shared project"]
+  pkg_project_questions_gateway["project-questions-gateway"]
   svc_userQuestions["ctx.userQuestions<br/>Human question/answer seam"]
   pkg_plan_mode["plan-mode"]
   svc_planMode["ctx.planMode<br/>Plan collaboration state"]
@@ -432,6 +434,7 @@ flowchart LR
   pkg_plugin_manager --> svc_pluginManager
   pkg_plugin_manager --> svc_pluginManagerCatalog
   pkg_plugin_market --> svc_pluginMarket
+  pkg_project_questions_gateway --> svc_projectQuestionsGateway
   pkg_ptc_runtime --> svc_ptcRuntime
   pkg_ptc_runtime_node --> svc_ptcRuntime
   pkg_pwsh_local --> svc_shell
@@ -493,6 +496,7 @@ flowchart LR
   pkg_tools --> svc_tools
   pkg_typert_registry --> svc_typert
   pkg_ui_plugin_manager --> svc_pluginRegistryProbe
+  pkg_user_questions --> svc_projectQuestionsGateway
   pkg_user_questions --> svc_userQuestions
   pkg_userdoc --> svc_userDocs
   pkg_userdoc_local --> svc_userDocs
@@ -589,6 +593,8 @@ flowchart LR
   svc_pluginMarket --> pkg_plugin_market
   svc_pluginRegistryProbe --> pkg_ui_plugin_manager
   svc_profileContext --> pkg_plugin_manager
+  svc_projectQuestionsGateway --> pkg_tool_ask_user
+  svc_projectQuestionsGateway --> pkg_user_questions
   svc_ptcRuntime --> pkg_tools
   svc_remoteAccess --> pkg_experimental_client_ui_forge
   svc_remoteDesktop --> pkg_remote_desktop_controller
@@ -764,6 +770,7 @@ flowchart LR
 | `ctx.sessionTitle` | `seam` | [`session-title`](../packages/session/session-title) | [`session-title-first-prompt-llm`](../packages/session/session-title-first-prompt-llm), [`session-title-all-prompts-llm`](../packages/session/session-title-all-prompts-llm) | - | - | Owns the deterministic fallback, latest-title fold, and sole optional asynchronous provider registration. |
 | `ctx.systemPrompt` | `core` | [`system-prompt`](../packages/core/system-prompt) | - | [`agent-loop`](../packages/core/agent-loop), [`tools`](../packages/core/tools), [`tool-fs`](../packages/fs/tool-fs), [`tool-terminal`](../packages/terminal/tool-terminal), [`tool-web`](../packages/web/tool-web) | - | Collects prompt sections and model-facing tool schemas for each step. |
 | `ctx.tools` | `core` | [`tools`](../packages/core/tools) | - | [`agent-loop`](../packages/core/agent-loop), [`tool-ask-user`](../packages/interaction/tool-ask-user), [`tool-bash`](../packages/shell/tool-bash), [`tool-cordis`](../packages/extensions/tool-cordis), [`tool-fs`](../packages/fs/tool-fs), [`tool-terminal`](../packages/terminal/tool-terminal), [`tool-skill`](../packages/skill/tool-skill), [`tool-subagent`](../packages/subagent/tool-subagent), [`tool-todo`](../packages/todo/tool-todo), [`tool-web`](../packages/web/tool-web) | - | Registers capabilities, owns the PTC transport, and routes calls through pre-policy, monotonic guards, around dispatch, post-policy, and final-result observation. |
+| `ctx.projectQuestionsGateway` | `seam` | [`user-questions`](../packages/interaction/user-questions) | [`project-questions-gateway`](../packages/interaction/project-questions-gateway) | [`user-questions`](../packages/interaction/user-questions), [`tool-ask-user`](../packages/interaction/tool-ask-user) | - | The current project writer restores the original root Session and commits a member’s adopted answer before work continues. |
 | `ctx.userQuestions` | `seam` | [`user-questions`](../packages/interaction/user-questions) | - | [`tool-ask-user`](../packages/interaction/tool-ask-user) | - | UI front ends provide the active human-answer provider; tool-ask-user pauses a tool call on the provider-neutral ask() promise. |
 | `ctx.planMode` | `core` | [`plan-mode`](../packages/plan/plan-mode) | - | - | - | Folds logged plan/mode state, flushes user selections at turn boundaries, renders deployment-owned guidance, registers /plan, and keeps the plan-exit schema stable across transitions. |
 | `ctx.agentPresets` | `core` | [`agent-preset-registry`](../packages/preset/agent-preset-registry) | - | - | - | Eagerly mounts YAML-declared preset revisions, binds Agents and cold readers to scoped contributions, and retains retired revisions until their last user releases them. |

@@ -106,10 +106,9 @@ export interface Workspace {
    * Prepend a session to this workspace's candidate account. An already
    * accounted id resolves without writing, aside from the durable
    * filtered-candidate prune every accepted mutation performs. A new id's
-   * live or persisted
-   * header cwd must resolve to an existing directory equal to {@link path};
-   * unknown ids, missing or invalid cwd values, and mismatches reject without
-   * writing.
+   * live or persisted header cwd must resolve to the existing directory at {@link path}.
+   * A Session held by another Workspace must be detached there first, including when
+   * its cwd has changed target and its previous membership is hidden.
    * @param sessionId - The session to record.
    * @returns resolution after durability.
    */

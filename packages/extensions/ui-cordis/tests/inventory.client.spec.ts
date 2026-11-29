@@ -95,9 +95,37 @@ describe('reading the registry', () => {
     inventory.reset()
     expect(inventory.getSnapshot()).toEqual({ rows: [], removed: new Set(), read: false })
   })
+
+  it('ensure reads once until reset and skips duplicate warmups while in flight or settled', async () => {
+    let release: ((rows: readonly CordisInventoryRow[]) => void) | undefined
+    const seam = port(() => new Promise((resolve) => { release = resolve }))
+    const inventory = createCordisInventory(seam.port, vi.fn())
+    inventory.ensure()
+    inventory.ensure()
+    expect(seam.reads()).toBe(1)
+    release?.([ROW])
+    await vi.waitFor(() => { expect(inventory.getSnapshot().read).toBe(true) })
+    inventory.ensure()
+    expect(seam.reads()).toBe(1)
+    inventory.reset()
+    inventory.ensure()
+    expect(seam.reads()).toBe(2)
+  })
 })
 
 describe('a reconnect while a read is in flight', () => {
+  it('recovers a still-pending startup failure after initial connection', async () => {
+    const pending = Promise.withResolvers<readonly CordisInventoryRow[]>()
+    const seam = port(vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue([ROW]))
+    const inventory = createCordisInventory(seam.port, vi.fn())
+    inventory.refresh()
+    inventory.ensure()
+    inventory.ensure()
+    expect(seam.reads()).toBe(1)
+    pending.reject(new Error('startup offline'))
+    await vi.waitFor(() => { expect(inventory.getSnapshot().rows).toEqual([ROW]) })
+    expect(seam.reads()).toBe(2)
+  })
   it('discards the previous connection’s answer and lets the fresh read through', async () => {
     // Each read gets its own resolver, so the test can settle the stale one only.
     const releases: ((rows: readonly CordisInventoryRow[]) => void)[] = []

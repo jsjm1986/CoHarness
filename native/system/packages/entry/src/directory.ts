@@ -1,6 +1,6 @@
 /** Lazy POSIX directory operations retaining opened objects across path replacement. */
-import { getSystemErrorName } from 'node:util'
-import { loadSystemBinding } from './binding.ts'
+import { getSystemErrorMap, getSystemErrorName } from 'node:util'
+import { getLoadedSystemBinding, loadSystemBinding } from './binding.ts'
 
 /** File-object identity captured by fstat on the owned directory descriptor. */
 export interface DirectoryIdentity {
@@ -20,6 +20,14 @@ export interface DirectoryEntry {
   readonly isSymbolicLink: boolean
 }
 
+/** Names returned by one complete enumeration, with Node stat fields for the selected regular file when available. */
+export interface DirectoryFileListing {
+  /** Entry names in the same bytewise order as Node's readdir. */
+  names: string[]
+  /** Absence requires the caller to stat its selected path before using any file metadata. */
+  file?: { dev: bigint; ino: bigint; size: bigint; mtimeNs: bigint; ctimeNs: bigint }
+}
+
 interface NativeDirectory extends DirectoryIdentity {}
 type Callback<T> = (errno: number, value: T) => void
 interface DirectoryBinding {
@@ -29,21 +37,40 @@ interface DirectoryBinding {
   directoryMkdir(parent: NativeDirectory, name: string, callback: Callback<void>): void
   directoryClose(parent: NativeDirectory, callback: Callback<void>): void
   directoryVolume(parent: NativeDirectory, callback: Callback<string | undefined>): void
+  directoryFileMetadata?(path: string, filename: string, callback: Callback<DirectoryFileListing>): void
 }
 
-let binding: DirectoryBinding | undefined
 function native(): DirectoryBinding {
-  return binding ??= loadSystemBinding('directory') as DirectoryBinding
+  return loadSystemBinding('directory') as DirectoryBinding
 }
 
-function call<T>(syscall: string, invoke: (callback: Callback<T>) => void): Promise<T> {
+function call<T>(syscall: string, invoke: (callback: Callback<T>) => void, path?: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     invoke((errno, value) => {
       if (errno === 0) { resolve(value); return }
       const code = getSystemErrorName(-errno)
+      if (path !== undefined) {
+        const reason = getSystemErrorMap().get(-errno)?.[1] ?? code
+        reject(Object.assign(new Error(`${code}: ${reason}, ${syscall} '${path}'`), { code, errno: -errno, syscall, path }))
+        return
+      }
       reject(Object.assign(new Error(`${code}: ${syscall} failed`), { code, errno, syscall }))
     })
   })
+}
+
+/**
+ * Use an already-loaded POSIX addon to enumerate a directory and observe one regular child's stat fields in the same worker.
+ * A link or failed child lookup leaves file absent. Directory read errors reject.
+ * @param path - Absolute directory path, resolved with the same link semantics as readdir.
+ * @param filename - One child name to inspect if present in the directory.
+ * @returns A promise for the names and optional file metadata. Returns undefined synchronously when the addon is unloaded, lacks this operation, or Node's permission model is active.
+ */
+export function readDirectoryFileMetadata(path: string, filename: string): Promise<DirectoryFileListing> | undefined {
+  if (process.permission !== undefined) return undefined
+  const read = (getLoadedSystemBinding() as DirectoryBinding | undefined)?.directoryFileMetadata
+  if (read) return call('scandir', callback => read(path, filename, callback), path)
+  return undefined
 }
 
 /**

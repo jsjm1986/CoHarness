@@ -120,6 +120,8 @@ Each verified connection emits `connection/will-reset` before connected state an
 <a id="workspace-and-session-lists"></a>
 ## Workspace and Session lists
 
+Authenticated Web clients keep a 24-hour sidebar preview for each account, runtime and scope. A live Host list confirms membership before a saved conversation body can open. Only Host-confirmed workspace edits and archive state enter the saved sidebar. The browser removes both storage tiers on logout or account change.
+
 The authenticated Web document may provide a `startupDraft` input bridge while the application loads. The runtime checks the bridge’s account, node, Runtime, and scope against the selected document before it uses the bridge as evidence for an early Session history read.
 
 `WorkspaceRuntime.startInitialSelection()` publishes the optional `initialSelectionPending` flag through its Workspace list while it awaits the first baselines and prepared Session. Completion, supersession, failed Workspace baselines, preparation failure and disposal remove the flag. Disposal cancels this navigation wait independently of other history owners; a failed attempt retries only after an authoritative list input changes.

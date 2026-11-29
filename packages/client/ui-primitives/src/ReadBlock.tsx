@@ -16,9 +16,9 @@ import { writeClipboard } from './clipboard.ts'
 import { CodeToolbar, type CodeToolbarLabels } from './CodeToolbar.tsx'
 import { ExpandButton } from './ExpandButton.tsx'
 import {
-  grammarLoadCount,
   highlightLines,
-  subscribeGrammarLoaded,
+  isGrammarReady,
+  subscribeGrammarForLang,
   type HighlightSpan,
 } from './markdown/highlight.ts'
 import { useViewportHighlighting } from './markdown/useViewportHighlighting.ts'
@@ -107,10 +107,11 @@ export function ReadBlock({
   // Plain and offscreen cards assemble that text only when the user copies it.
   const raw = useMemo(() => highlighting ? lines.map(line => line.text).join('\n') : undefined,
     [highlighting, lines])
-  // Re-render when a lazy grammar finishes loading, so a read card that showed
-  // plain text while its language's grammar imported picks up highlighting. The
-  // snapshot value is opaque; only its change across renders drives the memo.
-  const loaded = useSyncExternalStore(subscribeGrammarLoaded, grammarLoadCount, grammarLoadCount)
+  // Re-render only when this card's own lazy grammar finishes loading, so
+  // loading another language never re-tokenizes mounted read blocks.
+  const subscribeGrammar = useCallback((listener: () => void) => subscribeGrammarForLang(lang, listener), [lang])
+  const readGrammarReady = useCallback(() => isGrammarReady(lang), [lang])
+  const loaded = useSyncExternalStore(subscribeGrammar, readGrammarReady, readGrammarReady)
   // Per-line highlighted runs aligned 1:1 with `lines`; undefined for an
   // unknown/absent (or not-yet-loaded) language, when every line renders as
   // bare text.

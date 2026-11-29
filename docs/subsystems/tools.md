@@ -743,6 +743,26 @@ Types: [ContentBlock](llm-streaming.md) · [Scoped](scope.md)
 
 Source: [`packages/core/tool-executor-ptc/src/runtime-types.ts`](../../packages/core/tool-executor-ptc/src/runtime-types.ts)
 
+<a id="toolsptc-stop-program--bail"></a>
+
+#### `tools/ptc-stop-program` — bail
+
+Stop the current program after a successful turn-concluding sub-call has settled. The outer tool returns that sub-call's value. No queued binding may start after the stop.
+
+```ts cordis-catalog
+/**
+ * Stop the current program after a successful turn-concluding sub-call has settled.
+ * The outer tool returns that sub-call's value. No queued binding may start after the stop.
+ * @param dispatch - original live Agent and the settled sub-call.
+ * @mode bail
+ */
+'tools/ptc-stop-program'(this: Scoped<ToolsService>, dispatch: { agent: Agent; subCallId: ToolCallId }): 'stop' | undefined
+```
+
+Types: [Agent](core.md) · [Scoped](scope.md) · [ToolCallId](core.md)
+
+Source: [`packages/core/tool-executor-ptc/src/runtime-types.ts`](../../packages/core/tool-executor-ptc/src/runtime-types.ts)
+
 <a id="toolsresult--emit"></a>
 
 #### `tools/result` — emit

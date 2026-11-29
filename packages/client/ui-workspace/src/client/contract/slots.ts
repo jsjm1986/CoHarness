@@ -239,6 +239,8 @@ export type WorkspaceBrowserInjected = {
   startSession: (workspaceId?: WorkspaceId) => void
   /** Open a real Session. */
   open: (sessionId: SessionId) => void | Promise<void>
+  /** Speculatively warm a Session's bounded tail on hover or pointerdown intent. */
+  prefetch?: (sessionId: SessionId) => void
   /** Retry failed Session and Workspace baselines in the authenticated current space. */
   retryLists: () => void
   /**

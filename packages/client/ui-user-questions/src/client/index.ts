@@ -34,6 +34,9 @@ import {
 import { createQuestionDraftStore } from './draft-store.ts'
 import { QuestionComposer } from './QuestionComposer.tsx'
 import { questionReplyDefinition } from './question-reply.ts'
+import { ProjectQuestionView } from './ProjectQuestionView.tsx'
+import { projectQuestionAddress, projectQuestionDefinition } from './project-question.ts'
+import { bindProjectQuestionSource } from './project-question-source.ts'
 import { QuestionReplyView } from './QuestionReplyView.tsx'
 import { en, zh, type QuestionKey } from './locales.ts'
 
@@ -584,6 +587,18 @@ export function apply(ctx: ClientContext): void {
     },
     QuestionComposer,
   ))
+  ctx.conversationEvents.register(projectQuestionDefinition)
+  const hint = new URLSearchParams(typeof location === 'undefined' ? '' : location.hash.slice(1))
+  if (hint.get('projectDecisionRoot')) ctx.inject(['connection', 'projectUiPolicy', 'conversationViewport'], scope =>
+    scope.effect(() => bindProjectQuestionSource(scope, hint, () => {
+      const url = new URL(location.href)
+      url.hash = ''
+      history.replaceState(history.state, '', url)
+    }), 'ui-user-questions: original project conversation'))
+  ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({
+    name: 'conversation.chat.node', key: 'project-question', locale: NS,
+    inject: sessionId => ({ address: projectQuestionAddress(sessionId, ctx.sessions.runtimeIdentityFor?.(sessionId)), policy: ctx.get('projectUiPolicy') }),
+  }, ProjectQuestionView))
   ctx.conversationEvents.register(questionReplyDefinition)
   ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({
     name: 'conversation.chat.node',

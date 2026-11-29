@@ -125,6 +125,10 @@ export class SqliteSessionPersistence extends SessionPersistence {
     return this.coordinator.discardDetached(id)
   }
 
+  protected override pendingStorage(id: SessionId): SessionStorageMetadata | undefined {
+    return this.coordinator.pendingStorage(id)
+  }
+
   override listPending(): readonly SessionStorageMetadata[] {
     return this.coordinator.listPending()
   }
@@ -187,6 +191,14 @@ export class SqliteSessionPersistence extends SessionPersistence {
 
   override revision(id: SessionId, signal?: AbortSignal): Promise<PersistenceRevision | undefined> {
     return this.store.readStoredRevision(id, signal)
+  }
+
+  protected override storedSnapshot(id: SessionId, signal?: AbortSignal): Promise<SessionPersistenceSnapshot | undefined> {
+    return this.store.readSnapshot(id, signal)
+  }
+
+  override readHeader(id: SessionId, signal?: AbortSignal): Promise<SessionHeader | undefined> {
+    return this.store.readHeader(id, signal)
   }
 
   override listSnapshots(signal?: AbortSignal): Promise<SessionPersistenceSnapshot[]> {

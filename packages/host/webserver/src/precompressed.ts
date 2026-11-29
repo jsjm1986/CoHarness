@@ -19,11 +19,9 @@ const deflate = promisify(gzip)
 /** Content codings a {@link PrecompressedBody} can serve. */
 export type PrecompressedCoding = 'br' | 'gzip'
 
-/**
- * Largest Brotli quality whose background cost stays in the gzip ballpark:
- * quality 9 compresses an 11.5 MB script in ~0.3s where quality 10 takes ~4s.
- */
-const BROTLI_QUALITY = 9
+/** Bound background encoder work and use a 512 KiB Brotli window. */
+const BROTLI_QUALITY = 5
+const BROTLI_WINDOW_BITS = 19
 /** Matches the compression middleware's default level. */
 const GZIP_LEVEL = 1
 
@@ -71,7 +69,12 @@ export function precompressBody(
         // Identity rejections reach identity() callers; variants just stay unsettled.
       })
     }
-    schedule('br', bytes => brotli(bytes, { params: { [constants.BROTLI_PARAM_QUALITY]: BROTLI_QUALITY } }))
+    schedule('br', bytes => brotli(bytes, {
+      params: {
+        [constants.BROTLI_PARAM_QUALITY]: BROTLI_QUALITY,
+        [constants.BROTLI_PARAM_LGWIN]: BROTLI_WINDOW_BITS,
+      },
+    }))
     schedule('gzip', bytes => deflate(bytes, { level: GZIP_LEVEL }))
     return body
   }

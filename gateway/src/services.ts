@@ -233,6 +233,13 @@ export interface GatewayCollaborationService {
   /** Account-wide, ACL-filtered conversation catalog for the multi-runtime workbench. */
   listAccountConversations?(userId: number): Awaitable<AccountConversationView[]>
   readableSessionIds(userId: number, runtimeId: RuntimeId, projectId: number, sessionIds: readonly string[]): Awaitable<string[]>
+  /** Filter readable session ids and include inherited visibility + project metadata in one query. */
+  readableSessionMetadata?(
+    userId: number,
+    runtimeId: RuntimeId,
+    projectId: number,
+    sessionIds: readonly string[],
+  ): Awaitable<ReadonlyArray<{ readonly sessionId: string; readonly visibility: 'project' | 'private'; readonly projectId: number }>>
   setVisibility(userId: number, runtimeId: RuntimeId, sessionId: string, visibility: 'project' | 'private'): Awaitable<void>
   claimInteraction(
     userId: number,

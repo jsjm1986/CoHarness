@@ -16,7 +16,6 @@
  */
 
 import { assertRecoveryMcpConnection } from '@deepseek-ai/dsh-app-boot'
-import { Client } from '@modelcontextprotocol/client'
 import type { Context } from '@deepseek-ai/cordis'
 import { assertNever, deepEqualJson, type JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { ServerContext } from './server-context.ts'
@@ -24,9 +23,10 @@ import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import { withDeadline } from './deadline.ts'
 import { McpLocalError } from './diagnostic.ts'
 import { McpProcessOwner } from './managed-stdio.ts'
+import { loadConnectionDependencies } from './sdk.ts'
 import type { McpStatusCell } from './status.ts'
 import type { McpCloseResult } from './types.ts'
-import { McpGeneration } from './generation.ts'
+import type { McpGeneration } from './generation.ts'
 import { McpTemplateBinding } from './credentials.ts'
 import { MissingTemplateValue } from './templates.ts'
 import { McpToolRegistrationError, syncTools } from './tools.ts'
@@ -292,6 +292,20 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
 
   async function connectGeneration(): Promise<void> {
     if (isStopped()) return
+    const startedAt = Date.now()
+    const remaining = (): number | undefined => config.startupTimeoutMs === undefined ? undefined
+      : config.startupTimeoutMs - (Date.now() - startedAt)
+    let dependencies: Awaited<ReturnType<typeof loadConnectionDependencies>>
+    try {
+      dependencies = await loadConnectionDependencies(lifetime.signal, remaining())
+    } catch (error) {
+      if (isStopped()) return
+      readiness.resolve({ error })
+      scheduleReconnect(diagnostic(error, 'startup'))
+      return
+    }
+    const { Client, McpGeneration } = dependencies
+    if (isStopped()) return
     const client = new Client({ name: 'dsh-mcp-client', version: '0.0.1' }, {
       capabilities: {}, versionNegotiation: { mode: 'auto' },
       listChanged: { tools: { autoRefresh: false, debounceMs: 0, onChanged: () => { void refreshTools() } } },
@@ -318,9 +332,6 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
     }
     try {
       assertRecoveryMcpConnection(ctx, config)
-      const startedAt = Date.now()
-      const remaining = (): number | undefined => config.startupTimeoutMs === undefined ? undefined
-        : config.startupTimeoutMs - (Date.now() - startedAt)
       const resolved = await record.wire.run(signal => binding.resolve(signal), remaining())
       bindingValue = { config: resolved }
       await record.wire.connect(resolved, remaining())

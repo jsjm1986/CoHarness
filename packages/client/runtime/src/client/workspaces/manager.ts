@@ -61,21 +61,19 @@ export class WorkspaceManager {
   // unversioned carriers remain append-only until the first revision arrives.
   private archivedSessionIds: readonly SessionId[] = []
   private archiveRevision = 0
+  private hydratedArchive: readonly SessionId[] | undefined
   /** Complete Host-confirmed pin set, most recently pinned first. */
   private pinnedSessionIds: readonly SessionId[] = []
-  /** Latest pin-set request; a later request or a pushed pin set supersedes it. */
-  private pinRequestSeq = 0
+  /** Last pin set confirmed by a Host baseline, frame, or settled write. */
+  private committedPinnedSessionIds: readonly SessionId[] = []
+  private readonly previews = new Map<(view: WorkspaceListSnapshot) => WorkspaceListSnapshot, string>()
+  /** A push arriving during a list pull outranks that pull's older pin baseline. */
+  private pinFrameGeneration = 0
   private state: WorkspaceListSnapshot['state'] = 'idle'
   private phase: WorkspaceListPhase = 'pending'
   private error: RpcError | null = null
   private inflight: WorkspaceRefresh | null = null
   private refreshFrames: WorkspaceDelta[] | null = null
-  /** Latest local reorder request; only its unary echo may install order. */
-  private orderRequestGeneration = 0
-  /** Increments on order frames so a later remote commit outranks an older unary echo. */
-  private orderFrameGeneration = 0
-  /** Last complete order accepted from a Host baseline, frame, or current unary echo. */
-  private committedOrder: WorkspaceId[] = []
   /**
    * Ids this process has seen removed, kept for the connection's lifetime so
    * a late changed frame or a stale baseline row cannot resurrect a deleted
@@ -98,6 +96,25 @@ export class WorkspaceManager {
    */
   constructor(private readonly api: IApiClient, private readonly localSession: (id: SessionId) => boolean = () => true) {
     this.snapshotCache = this.buildSnapshot()
+  }
+
+  /**
+   * Hydrate cached Tier 1 workspaces before the first live Host baseline lands.
+   * Keeps `phase === 'pending'` so the first authoritative `workspace.list`
+   * replaces the hydrated rows cleanly.
+   * @param snapshot - cached workspace list, archive set, and pin set.
+   */
+  hydrateShell(snapshot: {
+    readonly items: readonly WorkspaceView[]
+    readonly archivedSessionIds: readonly SessionId[]
+    readonly pinnedSessionIds: readonly SessionId[]
+    readonly archiveRevision?: number
+  }): void {
+    if (this.phase !== 'pending' || this.items.length > 0 || snapshot.items.length === 0) return
+    this.installViews(snapshot.items)
+    this.hydratedArchive = snapshot.archivedSessionIds
+    this.pinnedSessionIds = snapshot.pinnedSessionIds
+    this.notifier.notifyNow()
   }
 
   /**
@@ -134,6 +151,7 @@ export class WorkspaceManager {
     const controller = new AbortController()
     this.state = 'loading'
     this.error = null
+    const pinGeneration = this.pinFrameGeneration
     const frames: WorkspaceDelta[] = []
     this.refreshFrames = frames
     this.notifier.markDirty()
@@ -147,9 +165,11 @@ export class WorkspaceManager {
           for (const delta of frames) items = applyWorkspaceDelta(items, delta)
           this.installViews(items)
           this.installArchived(result.value.archivedSessionIds, result.value.archiveRevision)
-          // A fresh baseline supersedes every in-flight pin request.
-          this.pinRequestSeq++
-          this.installPinned(result.value.pinnedSessionIds)
+          if (pinGeneration === this.pinFrameGeneration) {
+            this.clearPreviews('pin')
+            this.installPinned(result.value.pinnedSessionIds)
+          }
+          this.clearPreviews('order')
           this.state = 'idle'
           this.phase = 'ready'
           return { archivedSessionIds: this.archivedSessionIds, archiveRevision: this.archiveRevision }
@@ -200,28 +220,28 @@ export class WorkspaceManager {
   }
 
   /**
-   * Rename a Workspace, then publish its returned snapshot without waiting
-   * for the changed frame.
+   * Rename a Workspace optimistically, then publish its returned snapshot
+   * without waiting for the changed frame, rolling back on failure.
    * @param workspaceId - target workspace.
    * @param title - new display title.
    * @returns the wire result.
    */
   async rename(workspaceId: WorkspaceId, title: string): Promise<RpcResult<{ workspace: WorkspaceView }>> {
-    const { result } = await this.api.workspace.rename({ workspaceId, title })
-    if (result.ok) this.upsert(result.value.workspace)
-    return result
+    return this.withPreview(`title:${workspaceId}`, snapshot => ({
+      ...snapshot, items: snapshot.items.map(row => row.workspaceId === workspaceId ? { ...row, title } : row),
+    }), () => this.api.workspace.rename({ workspaceId, title }), (value) => { this.upsert(value.workspace) })
   }
 
   /**
-   * Delete a Workspace registration and remove its local projection from the
-   * unary response without waiting for the Host frame.
+   * Delete a Workspace registration optimistically, committing the tombstone
+   * from the unary response and restoring the row on failure.
    * @param workspaceId - target workspace.
    * @returns the wire result.
    */
   async delete(workspaceId: WorkspaceId): Promise<RpcResult<{ deleted: true }>> {
-    const { result } = await this.api.workspace.delete({ workspaceId })
-    if (result.ok) this.remove(workspaceId, true)
-    return result
+    return this.withPreview(`delete:${workspaceId}`, snapshot => ({
+      ...snapshot, items: snapshot.items.filter(row => row.workspaceId !== workspaceId),
+    }), () => this.api.workspace.delete({ workspaceId }), () => { this.remove(workspaceId, true) })
   }
 
   /**
@@ -235,36 +255,20 @@ export class WorkspaceManager {
     workspaceId: WorkspaceId,
     beforeWorkspaceId?: WorkspaceId,
   ): Promise<RpcResult<{ workspaceIds: WorkspaceId[] }>> {
-    const requestGeneration = ++this.orderRequestGeneration
-    const frameGeneration = this.orderFrameGeneration
-    const localOrder = this.itemViews().map(workspace => workspace.workspaceId)
-    this.installOrder(insertIdBefore(localOrder, workspaceId, beforeWorkspaceId))
-    let result: RpcResult<{ workspaceIds: WorkspaceId[] }>
-    try {
-      ;({ result } = await this.api.workspace.insertBefore({
-        workspaceId,
-        ...beforeWorkspaceId === undefined ? {} : { beforeWorkspaceId },
-      }))
-    } catch (error) {
-      if (requestGeneration === this.orderRequestGeneration
-        && frameGeneration === this.orderFrameGeneration) {
-        this.installOrder(this.committedOrder)
-      }
-      throw error
-    }
-    if (result.ok && requestGeneration === this.orderRequestGeneration
-      && frameGeneration === this.orderFrameGeneration) {
-      this.installOrder(result.value.workspaceIds, true)
-    } else if (!result.ok && requestGeneration === this.orderRequestGeneration
-      && frameGeneration === this.orderFrameGeneration) {
-      this.installOrder(this.committedOrder)
-    }
-    return result
+    const order = insertIdBefore(this.getSnapshot().items.map(row => row.workspaceId), workspaceId, beforeWorkspaceId)
+    const rank = new Map(order.map((id, index) => [id, index]))
+    return this.withPreview('order', (snapshot) => {
+      const items = [...snapshot.items].sort((a, b) =>
+        (rank.get(a.workspaceId) ?? Number.MAX_SAFE_INTEGER) - (rank.get(b.workspaceId) ?? Number.MAX_SAFE_INTEGER))
+      return { ...snapshot, items }
+    }, () => this.api.workspace.insertBefore({
+      workspaceId, ...beforeWorkspaceId === undefined ? {} : { beforeWorkspaceId },
+    }), (value) => { this.installOrder(value.workspaceIds) })
   }
 
   /**
-   * Move a session within its Workspace's manual order, then publish the
-   * returned snapshot without waiting for the changed frame.
+   * Move a session within its Workspace's manual order optimistically, then
+   * publish the returned snapshot without waiting for the changed frame.
    * @param workspaceId - owning workspace.
    * @param sessionId - accounted session to move.
    * @param beforeSessionId - accounted anchor to insert before; omitted appends.
@@ -275,12 +279,12 @@ export class WorkspaceManager {
     sessionId: SessionId,
     beforeSessionId?: SessionId,
   ): Promise<RpcResult<{ workspace: WorkspaceView }>> {
-    const { result } = await this.api.workspace.insertSessionBefore({
-      workspaceId, sessionId,
-      ...beforeSessionId === undefined ? {} : { beforeSessionId },
-    })
-    if (result.ok) this.upsert(result.value.workspace)
-    return result
+    return this.withPreview(`members:${workspaceId}`, snapshot => ({
+      ...snapshot, items: snapshot.items.map(row => row.workspaceId === workspaceId
+        ? { ...row, sessionIds: insertIdBefore(row.sessionIds, sessionId, beforeSessionId) } : row),
+    }), () => this.api.workspace.insertSessionBefore({
+      workspaceId, sessionId, ...beforeSessionId === undefined ? {} : { beforeSessionId },
+    }), (value) => { this.upsert(value.workspace) })
   }
 
   /**
@@ -304,56 +308,59 @@ export class WorkspaceManager {
       // pinned. The stored set carries raw Host ids; a pooled caller passes
       // the qualified key, so compare the de-qualified form.
       const wireId = parseClientSessionKey(sessionId)?.sessionId ?? sessionId
-      this.installPinned(this.pinnedSessionIds.filter(id => id !== wireId))
+      this.installPinned(this.committedPinnedSessionIds.filter(id => id !== wireId))
     }
     return result
   }
 
   /**
-   * Drop one session from the registry-global archive set, then install the
-   * returned full set without waiting for the changed frame. The host treats
-   * an id that is not archived as a no-op, so a lost race with another
-   * surface resolves harmlessly.
+   * Drop one session from the registry-global archive set optimistically, then
+   * install the returned full set without waiting for the changed frame.
    * @param sessionId - archived session to restore.
    * @returns the wire result.
    */
   async unarchiveSession(sessionId: SessionId): Promise<RpcResult<{ archivedSessionIds: SessionId[]; archiveRevision?: number }>> {
-    const { result } = await this.api.workspace.unarchiveSession({ sessionId })
-    if (result.ok && this.localSession(sessionId)) this.installArchived(result.value.archivedSessionIds, result.value.archiveRevision)
-    return result
+    const send = () => this.api.workspace.unarchiveSession({ sessionId })
+    if (!this.localSession(sessionId)) return (await send()).result
+    const wireId = parseClientSessionKey(sessionId)?.sessionId ?? sessionId
+    return this.withPreview(`archive:${wireId}`, snapshot => ({
+      ...snapshot, archivedSessionIds: snapshot.archivedSessionIds.filter(id => id !== wireId),
+    }), send, (value) => {
+      if (value.archiveRevision === undefined && this.archiveRevision === 0) {
+        this.archivedSessionIds = this.archivedSessionIds.filter(id => id !== wireId)
+      }
+      this.installArchived(value.archivedSessionIds, value.archiveRevision)
+    })
   }
 
   /**
-   * Pin one session in the registry-global set, then install the returned
-   * complete pin set. A reply superseded by a later pin request, a pushed
-   * pin frame, or a refresh baseline installs nothing.
+   * Pin one session optimistically in the registry-global set, then commit the
+   * returned complete pin set or roll back to the last Host-confirmed set.
    * @param sessionId - session to pin.
    * @returns the wire result.
    */
   async pinSession(sessionId: SessionId): Promise<RpcResult<{ pinnedSessionIds: SessionId[] }>> {
-    const requestSeq = ++this.pinRequestSeq
-    const { result } = await this.api.workspace.pinSession({ sessionId })
-    if (result.ok && requestSeq === this.pinRequestSeq && this.localSession(sessionId)) {
-      this.installPinned(result.value.pinnedSessionIds)
-    }
-    return result
+    return this.changePin(sessionId, true)
   }
 
   /**
-   * Drop one session from the registry-global pin set, then install the
-   * returned complete pin set. The host treats an id that is not pinned as
-   * a no-op, and a superseded reply installs nothing — the same race
-   * posture as {@link pinSession}.
+   * Drop one session optimistically from the registry-global pin set, then
+   * commit the returned complete pin set or roll back on failure.
    * @param sessionId - pinned session to unpin.
    * @returns the wire result.
    */
   async unpinSession(sessionId: SessionId): Promise<RpcResult<{ pinnedSessionIds: SessionId[] }>> {
-    const requestSeq = ++this.pinRequestSeq
-    const { result } = await this.api.workspace.unpinSession({ sessionId })
-    if (result.ok && requestSeq === this.pinRequestSeq && this.localSession(sessionId)) {
-      this.installPinned(result.value.pinnedSessionIds)
-    }
-    return result
+    return this.changePin(sessionId, false)
+  }
+
+  private async changePin(sessionId: SessionId, pinned: boolean): Promise<RpcResult<{ pinnedSessionIds: SessionId[] }>> {
+    const send = () => pinned ? this.api.workspace.pinSession({ sessionId }) : this.api.workspace.unpinSession({ sessionId })
+    if (!this.localSession(sessionId)) return (await send()).result
+    const wireId = parseClientSessionKey(sessionId)?.sessionId ?? sessionId
+    return this.withPreview('pin', (snapshot) => {
+      const rest = snapshot.pinnedSessionIds.filter(id => id !== wireId)
+      return { ...snapshot, pinnedSessionIds: pinned ? [wireId, ...rest] : rest }
+    }, send, (value) => { this.installPinned(value.pinnedSessionIds) })
   }
 
   /**
@@ -365,15 +372,16 @@ export class WorkspaceManager {
     if (envelope.payload.type === 'host/workspace-changed') this.upsert(envelope.payload.workspace)
     else if (envelope.payload.type === 'host/workspace-removed') this.remove(envelope.payload.workspaceId)
     else if (envelope.payload.type === 'host/workspace-order-changed') {
-      this.orderFrameGeneration++
-      this.installOrder(envelope.payload.workspaceIds, true)
+      this.clearPreviews('order')
+      this.installOrder(envelope.payload.workspaceIds)
     }
     else if (envelope.payload.type === 'host/archived-sessions-changed') {
       this.installArchived(envelope.payload.archivedSessionIds, envelope.payload.archiveRevision)
     }
     else if (envelope.payload.type === 'host/pinned-sessions-changed') {
       // A pushed pin set outranks every in-flight pin/unpin reply.
-      this.pinRequestSeq++
+      this.pinFrameGeneration++
+      this.clearPreviews('pin')
       this.installPinned(envelope.payload.pinnedSessionIds)
     }
   }
@@ -417,10 +425,56 @@ export class WorkspaceManager {
   }
 
   private buildSnapshot(): WorkspaceListSnapshot {
+    let snapshot = {
+      ...this.confirmedSnapshot(), archivedSessionIds: this.hydratedArchive ?? this.archivedSessionIds,
+      pinnedSessionIds: this.pinnedSessionIds,
+    }
+    for (const preview of this.previews.keys()) snapshot = preview(snapshot)
+    return snapshot
+  }
+
+  /** Pending edits affect display only. A newer accepted write supersedes older echoes for the same field. */
+  private async withPreview<T>(
+    key: string,
+    preview: (view: WorkspaceListSnapshot) => WorkspaceListSnapshot,
+    send: () => Promise<{ result: RpcResult<T> }>,
+    commit: (value: T) => void,
+  ): Promise<RpcResult<T>> {
+    this.previews.set(preview, key)
+    this.notifier.markDirty()
+    try {
+      const { result } = await send()
+      if (result.ok && this.previews.has(preview)) {
+        for (const [pending, field] of this.previews) {
+          if (field === key) this.previews.delete(pending)
+          if (pending === preview) break
+        }
+        this.notifier.markDirty()
+        commit(result.value)
+      }
+      return result
+    } finally {
+      if (this.previews.delete(preview)) this.notifier.markDirty()
+    }
+  }
+
+  private clearPreviews(key: string): void {
+    for (const [preview, field] of this.previews) {
+      if (field === key) {
+        this.previews.delete(preview)
+        this.notifier.markDirty()
+      }
+    }
+  }
+
+  /** Read the Host-confirmed base registry for persistent shell data.
+   * @returns Snapshot in Host ID space.
+   */
+  confirmedSnapshot(): WorkspaceListSnapshot {
     return {
       items: this.itemViews(),
       archivedSessionIds: this.archivedSessionIds,
-      pinnedSessionIds: this.pinnedSessionIds,
+      pinnedSessionIds: this.committedPinnedSessionIds,
       archiveRevision: this.archiveRevision,
       state: this.state,
       phase: this.phase,
@@ -435,6 +489,10 @@ export class WorkspaceManager {
    * @param archivedSessionIds - complete Host archive snapshot.
    */
   private installArchived(archivedSessionIds: readonly SessionId[], revision?: number): void {
+    if (this.hydratedArchive !== undefined) {
+      this.hydratedArchive = undefined
+      this.notifier.markDirty()
+    }
     if (revision === undefined && this.archiveRevision > 0) return
     if (revision !== undefined && revision < this.archiveRevision) return
     const next = revision === undefined || revision === this.archiveRevision
@@ -456,18 +514,16 @@ export class WorkspaceManager {
    * @param pinnedSessionIds - complete pin set, most recently pinned first.
    */
   private installPinned(pinnedSessionIds: readonly SessionId[]): void {
+    this.committedPinnedSessionIds = [...pinnedSessionIds]
     if (pinnedSessionIds.length === this.pinnedSessionIds.length
       && pinnedSessionIds.every((id, index) => id === this.pinnedSessionIds[index])) return
     this.pinnedSessionIds = [...pinnedSessionIds]
     this.notifier.markDirty()
   }
 
-  /** Reorder known Workspace objects, optionally recording a Host-committed sequence. */
-  private installOrder(workspaceIds: readonly WorkspaceId[], committed = false): void {
-    if (committed) {
-      this.refreshFrames?.push({ type: 'order', workspaceIds })
-      this.committedOrder = [...workspaceIds]
-    }
+  /** Install the complete Host order and replay it over any in-flight baseline. */
+  private installOrder(workspaceIds: readonly WorkspaceId[]): void {
+    this.refreshFrames?.push({ type: 'order', workspaceIds })
     const rank = new Map(workspaceIds.map((id, index) => [id, index]))
     const items = [...this.items].sort((left, right) => {
       const leftId = left.getSnapshot().view?.workspaceId
@@ -498,9 +554,6 @@ export class WorkspaceManager {
     const installed = index === -1 ? undefined : this.items[index]?.getSnapshot().view
     if (location && installed !== undefined) view = mergeWorkspaceLocation(installed, view)
     if (installed !== undefined && Date.parse(view.updatedAt) < Date.parse(installed.updatedAt)) return
-    if (!this.committedOrder.includes(view.workspaceId)) {
-      this.committedOrder = [view.workspaceId, ...this.committedOrder]
-    }
     if (identity !== undefined) {
       this.items = index === -1
         ? [identity, ...this.items]
@@ -518,7 +571,6 @@ export class WorkspaceManager {
   private remove(workspaceId: WorkspaceId, direct = false): void {
     this.refreshFrames?.push({ type: 'remove', workspaceId })
     this.removedIds.add(workspaceId)
-    this.committedOrder = this.committedOrder.filter(id => id !== workspaceId)
     const items = this.items.filter(item =>
       item.getSnapshot().view?.workspaceId !== workspaceId)
     if (items.length === this.items.length) {
@@ -552,7 +604,6 @@ export class WorkspaceManager {
       installed.set(view.workspaceId, workspace)
     }
     this.items = [...installed.values()]
-    this.committedOrder = views.map(view => view.workspaceId)
   }
 
   private itemViews(): readonly WorkspaceView[] {
@@ -619,11 +670,11 @@ function mergeArchivedSessionIds(
 }
 
 /** Move one known id before an optional anchor; unknown ids leave the order unchanged. */
-function insertIdBefore(
-  ids: readonly WorkspaceId[],
-  id: WorkspaceId,
-  beforeId?: WorkspaceId,
-): WorkspaceId[] {
+function insertIdBefore<Id extends string>(
+  ids: readonly Id[],
+  id: Id,
+  beforeId?: Id,
+): Id[] {
   if (!ids.includes(id) || (beforeId !== undefined && !ids.includes(beforeId)) || beforeId === id) {
     return [...ids]
   }

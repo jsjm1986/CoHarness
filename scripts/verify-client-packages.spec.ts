@@ -189,6 +189,24 @@ describe('dependency sections', () => {
     expect(found.join('\n')).toContain('static client input')
   })
 
+  it('requires installed platform libraries reached from Node without exempting other client dependencies', () => {
+    const subject = pkg('hybrid', {
+      dependencies: { zod: '^4', '@deepseek-ai/dsh-agent': 'workspace:*' },
+      hostRuntimeUses: ['zod', '@deepseek-ai/dsh-agent'],
+      sourceUses: { react: ['src/client/view.tsx'] },
+      devDependencies: { [CORDIS]: 'workspace:^', react: '^19' },
+    })
+    const verify = (value: ClientPackage) => collectClientPackageViolations(facts([value], { platformModules: ['zod', 'react'] }))
+    const found = verify(subject)
+    expect(found).toHaveLength(1)
+    expect(found[0]).toContain('dynamic package declares @deepseek-ai/dsh-agent in dependencies')
+    expect(verify({ ...subject, dependencies: { zod: '^4' } })).toEqual([])
+    const missing = verify({ ...subject, dependencies: {} })
+    expect(missing).toHaveLength(1)
+    expect(missing[0]).toContain('published Node entrypoint')
+    expect(verify({ ...subject, hostRuntimeUses: [], dependencies: { zod: '^4' } })[0]).toContain('dynamic package declares static input zod')
+  })
+
   it('requires every peer to have the same development range', () => {
     const subject = pkg('feature', {
       peerDependencies: { [CORDIS]: 'workspace:^', '@deepseek-ai/cordis-plugin-loader': 'workspace:^' },
@@ -396,6 +414,7 @@ describe('manifest declarations', () => {
     const root = mkdtempSync(join(tmpdir(), 'client-packages-fix-'))
     roots.push(root)
     const subject = pkg('feature', {
+      hostRuntimeUses: ['zod'],
       external: ['', 'react', '@deepseek-ai/dsh-client-feature', '@deepseek-ai/dsh-missing'],
       inject: ['', '@deepseek-ai/dsh-agent', '@deepseek-ai/dsh-agent'],
       sourceUses: {
@@ -403,6 +422,7 @@ describe('manifest declarations', () => {
         '@deepseek-ai/dsh-client-ui-slots': ['packages/client/feature/src/view.tsx'],
       },
       dependencies: {
+        zod: '^4',
         [CORDIS]: 'workspace:^',
         '@deepseek-ai/dsh-agent': 'workspace:*',
       },
@@ -427,7 +447,7 @@ describe('manifest declarations', () => {
     expect(fixClientPackageManifests(root, facts([subject], {
       declarations: [subject, slots],
       staticLinkedPackages: new Set([slots.name]),
-      platformModules: ['react', slots.name],
+      platformModules: ['react', 'zod', slots.name],
     }))).toEqual([subject.manifest])
 
     const fixed = JSON.parse(readFileSync(join(root, subject.manifest), 'utf8')) as {
@@ -440,7 +460,7 @@ describe('manifest declarations', () => {
       external: ['@deepseek-ai/dsh-missing'],
       inject: ['@deepseek-ai/dsh-agent'],
     })
-    expect(fixed.dependencies).toBeUndefined()
+    expect(fixed.dependencies).toEqual({ zod: '^4' })
     expect(fixed.peerDependencies).toEqual({
       '@deepseek-ai/cordis-plugin-loader': 'workspace:^',
       [CORDIS]: 'workspace:^',

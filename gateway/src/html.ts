@@ -35,7 +35,7 @@ const GATE_COPY = {
     observingHeading: '正在确认工作台状态…', observingBody: '启动请求已发出，正在确认原工作环境是否就绪。',
     observingHint: '无需重复启动；就绪后会自动打开。',
     stoppedTitle: '工作台已停止 - COHARNESS', stoppedHeading: '工作台已手动停止',
-    stoppedBody: '后台请求不会自动启动。您可以主动启动并打开工作台。', stoppedStart: '启动并打开',
+    stoppedBody: '后台请求不会自动启动。您可以主动启动并打开工作台。', stoppedStart: '启动并打开', stoppedHandoff: '查看项目进展与待决事项',
     startFailureTitle: '无法打开工作台 - COHARNESS', startFailureHeading: '工作台未能打开',
     startFailureBusy: '电脑暂时繁忙，启动尚未完成。请稍后重试',
     startFailureAccount: '此电脑的运行账号尚未就绪，请联系管理员检查配置',
@@ -46,6 +46,7 @@ const GATE_COPY = {
     startFailureUnknown: '启动未能完成，请返回空间列表检查状态或联系管理员',
     startFailurePending: '暂时无法确认启动结果。后台启动可能仍在继续，请在空间列表查看原工作环境的状态。',
     startFailureRetry: '重试启动', startFailureChoose: '返回空间列表',
+    handoffAccountChanged: '登录账号已更换', handoffAccountHelp: '请从当前账号的空间列表重新打开项目。',
     environmentsTitle: '选择工作环境 - COHARNESS', environmentsHeading: '选择工作环境',
     environmentsBody: '每个标签页保留自己的工作环境，可在新标签页中并行打开其他环境',
     environmentsPersonal: '个人空间', environmentsOpen: '打开工作台', environmentsMore: '更多环境',
@@ -64,7 +65,7 @@ const GATE_COPY = {
     observingHeading: 'Checking your workbench…', observingBody: 'The start request was sent. Checking whether the selected environment is ready.',
     observingHint: 'No need to start again; this page opens the workbench when it is ready.',
     stoppedTitle: 'Workbench stopped - COHARNESS', stoppedHeading: 'The workbench was stopped manually',
-    stoppedBody: 'Background requests will not start it. Start it yourself to open the workbench.', stoppedStart: 'Start and open',
+    stoppedBody: 'Background requests will not start it. Start it yourself to open the workbench.', stoppedStart: 'Start and open', stoppedHandoff: 'View project progress and decisions',
     startFailureTitle: 'Unable to open the workbench - COHARNESS', startFailureHeading: 'The workbench could not open',
     startFailureBusy: 'This computer is busy and startup has not completed. Try again later.',
     startFailureAccount: 'The runtime account on this computer is not ready. Ask an administrator to check its configuration.',
@@ -75,6 +76,7 @@ const GATE_COPY = {
     startFailureUnknown: 'Startup did not complete. Check its state in the space list or contact an administrator.',
     startFailurePending: 'The startup result is still unknown. Startup may continue in the background. Check the original environment in the space list.',
     startFailureRetry: 'Retry startup', startFailureChoose: 'Back to spaces',
+    handoffAccountChanged: 'The signed-in account has changed', handoffAccountHelp: 'Reopen the project from your current account’s space list.',
     environmentsTitle: 'Choose an environment - COHARNESS', environmentsHeading: 'Choose an environment',
     environmentsBody: 'Each tab keeps its own environment. Open another environment in a new tab to work in parallel.',
     environmentsPersonal: 'Personal space', environmentsOpen: 'Open workbench', environmentsMore: 'More environments',
@@ -160,6 +162,17 @@ const AUTH_STYLES = `<style>
 </style>`
 
 /**
+ * Render the refusal for a project link belonging to a different signed-in member.
+ * @param language - current account page language.
+ * @returns a local environment-directory link without any previous project data.
+ */
+export function handoffAccountChangedPage(language: GatePageLanguage): string {
+  const t = gateCopy(language)
+  return layout(t('handoffAccountChanged'), `<section class="card"><h1>${t('handoffAccountChanged')}</h1><p>${t('handoffAccountHelp')}</p>
+<a class="navigation-action" href="/?environments=1">${t('startFailureChoose')}</a></section>`, '', language)
+}
+
+/**
  * Render the existing sign-in form with its browser destination.
  * @param error - localized authentication failure, if any.
  * @param language - gate-page language.
@@ -230,19 +243,35 @@ export function waitingPage(language: GatePageLanguage = 'zh', mode: 'start' | '
 /**
  * Render an explicit, same-origin restart action without a polling refresh.
  * @param target - authenticated runtime selected by the Gateway request context.
+ * @param language - account display language.
+ * @param handoff - exact assignment of a standard shared project with account-owned handoff content.
  * @returns a page whose form is reauthorized when the user submits it.
  */
-export function stoppedPage(target: import('./instances.ts').RuntimeTarget, language: GatePageLanguage = 'zh'): string {
+export function stoppedPage(target: import('./instances.ts').RuntimeTarget, language: GatePageLanguage = 'zh',
+  handoff?: { runtimeId: string; nodeId: string; projectId: number; principalId: number }): string {
   const t = gateCopy(language)
   const action = target.runtimeId === undefined ? '/account/runtime/start'
     : `/account/runtime/start?dshRuntime=${encodeURIComponent(target.runtimeId)}`
+  const handoffLink = handoff === undefined ? '' : '/account/project-handoff?' + new URLSearchParams({
+    dshRuntime: handoff.runtimeId, dshTarget: `project:${String(handoff.projectId)}`, dshNode: handoff.nodeId, dshPrincipal: String(handoff.principalId),
+  })
+  const sourceReturn = !handoffLink ? '' : `<script type="module">
+const hint = new URLSearchParams(location.hash.slice(1))
+const verified = new URL(document.querySelector('[data-project-handoff]').href).searchParams
+if (hint.has('projectDecisionRoot') && [...verified].every(([key,value]) => hint.get(key) === value)) {
+  const form = document.querySelector('form'), action = new URL(form.action)
+  action.hash = hint.toString()
+  form.action = action.href
+}
+</script>`
   return layout(t('stoppedTitle'), `<div class="card">
 <div class="brand">${BRAND_LOCK}</div>
 <h1>${t('stoppedHeading')}</h1><p>${t('stoppedBody')}</p>
+${handoffLink === '' ? '' : `<p><a class="navigation-action" data-project-handoff href="${escapeHtml(handoffLink)}">${t('stoppedHandoff')}</a></p>`}
 <form method="post" action="${escapeHtml(action)}">
 <input type="hidden" name="kind" value="${target.kind === 'user' ? 'personal' : 'project'}">
 ${target.kind === 'project' ? `<input type="hidden" name="projectId" value="${escapeHtml(String(target.id))}">` : ''}
-<button type="submit">${t('stoppedStart')}</button></form></div>`, '', language)
+<button type="submit">${t('stoppedStart')}</button></form></div>${sourceReturn}`, '', language)
 }
 
 /** Safe browser copy for a failed or incomplete workbench start. */

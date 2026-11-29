@@ -37,7 +37,7 @@ kind: "package-reference"
 | `create(header, options?): Promise<SessionHandle>` | 延迟创建新存储会话并返回其 `write` handle。`options.inheritedEventCount` 对 seeded header 必填、其余情况禁止。重复 id（包括并发 create 竞态）以 `SESSION_ALREADY_EXISTS` 拒绝。 |
 | `open(id, access, options?): Promise<SessionHandle>` | 打开已存在会话。`read` 不取得所有权，可在其他写者活动时工作；`write` 原子声明所有权。缺失 id 以 `SESSION_PERSISTENCE_NOT_FOUND` 拒绝；已占用的写所有权以 `SESSION_ALREADY_OWNED` 拒绝。 |
 | `flush(): Promise<void>` | 对本实例持有的全部活动写 handle 做持久化屏障：pending 创建实体化。并发关闭的 handle 视为已 flush；失败聚合成一个 `AggregateError`。 |
-| `stat(id, options?): Promise<SessionPersistenceSnapshot \| undefined>` | 不读事件日志、不取所有权地观察一个会话——尚未实体化的 pending 创建也计入。 |
+| `stat(id, options?): Promise<SessionPersistenceSnapshot \| undefined>` | 观察一个 Session，无需取得所有权。本进程可见尚未实体化的独立创建。持久化条目的头、修订号与可选内容摘要和目录一致。 |
 | `list(options?): Promise<readonly SessionPersistenceSnapshot[]>` | 本进程可见的全部已存储会话（含未实体化的 pending 创建），顺序不作承诺。 |
 | `locate(meta): SessionLocation \| undefined` | 在不执行 I/O 或实体化的情况下解析每个会话的绝对产物目标。没有独立本地产物的后端返回 `undefined`。 |
 | `supportsRawArtifacts: boolean` | 明确说明该后端是否为每个会话暴露一份逐字工件。Consumer 在调用 `readRaw` 前检查此能力；`false` 并不表示会话缺失。 |
@@ -56,7 +56,8 @@ kind: "package-reference"
 | `readHistoryIndex(id, maxItems?, signal?): Promise<SessionHistoryIndex \| undefined>` | 在不实体化事件正文的情况下读取有界轮次范围及简短问答预览。第一方带索引提供方最多返回 2,000 个标记，并让结果绑定源 revision；`undefined` 表示后端没有此可选加速能力，调用方继续使用普通分页。 |
 | `listHeaders(signal?): Promise<SessionHeader[]>` | 从元数据轻量列出，不解析完整日志。可选信号取消后端列表工作。零事件延迟实体化会话不在 `list` 中。 |
 | `revision(id, signal?): Promise<SessionPersistenceRevision \| undefined>` | 在不加载事件的情况下读取一份已实体化日志不透明、来源限定的修订值。第一方提供方使用按 id 的存储查询；`undefined` 表示该 id 不存在。默认实现会筛选 `listSnapshots`，使第三方提供方保持兼容，但可能扫描其目录。 |
-| `listSnapshots(signal?): Promise<SessionPersistenceSnapshot[]>` | 返回轻量元数据和每份日志一个不透明、带品牌类型的修订值，不加载事件日志。日志及其后端存储不变时，修订保持相等；append 或变更性 load 修复后会改变；不会仅因两个存储使用相同本地计数器而冲突。可选信号请求取消后端发现工作；第一方后端会先等待所有已启动的列出工作结束，再予以拒绝，因此调用返回拒绝时，相关工作已完全停稳。 |
+| `listSnapshots(signal?): Promise<SessionPersistenceSnapshot[]>` | 返回目录元数据和每份日志一个不透明、带品牌类型的修订值。各提供方返回其可用的内容摘要。日志及其后端存储不变时，修订保持相等；append 或变更性 load 修复后会改变；不会仅因两个存储使用相同本地计数器而冲突。可选信号请求取消后端发现工作；第一方后端会先等待所有已启动的列出工作结束，再予以拒绝，因此调用返回拒绝时，相关工作已完全停稳。 |
+| `openSnapshotListing()` | 一个订阅方可复用同一个可取消的列表读取函数。每次读取都会反映独立的存储变更，释放该函数也会释放这份订阅状态。 |
 | `reserveDraft(request): Promise<SessionDraftReservation \| undefined>` | 可在 Agent 创建前为浏览器草稿预留身份。Gateway 提供方返回按 scope 限定的 canonical Session id 和有期限 lease；本地提供方返回 `undefined`。请求只含 id、cwd、可见性和 preset 元数据。 |
 | `reservedProjectDraft(id, signal?)` | 读取当前用户创建且尚未落盘的项目草稿预留。获授权的 Host 可在重建 Session 后接管预留。 |
 | `saveDraftModelSelection(id, selection): Promise<void>` | 模型选择确认前，将未落盘项目草稿的选择写入已跟踪的预留。没有项目预留的提供方立即返回。 |
@@ -99,6 +100,8 @@ kind: "package-reference"
 | `close?()` | 可选生命周期拆卸（例如关闭 db 句柄），在 dispose drain 后等待其完成。 |
 
 协调器断言已存储 id，并在修复或活动会话接管前比较已存储/活动会话 cwd。其 `inspect()` 路径取得新鲜后端值的所有权，只验证和冻结一次，并在不调用 `commitRepair` 的情况下最多保留配置数量的未发布 Session。只有保留源的修订值仍等于 `readStoredRevision` 时，系统才会复用或修复它；否则协调器会重新读取。该新鲜性校验不会增加跨进程写入排他。持久日志在一次读取与复核往返内保持不变时，修订值重试才能收敛；持续的外部写入可能延迟 `load`、`inspect` 或 `prepare`。`tornMarker` 完全不透明：协调器只测试 `!== undefined`，并将其原样往返给 `commitRepair`，绝不检查值（JSONL 后端使用待截断字节偏移，SQLite 后端使用待删除 seq）。第三方后端可以不用协调器直接实现抽象服务，但必须提供相同的非修改式检查和可信轻量快照修订。详见[写入协调器 Agent Note](../../../.agents/notes/implemented/architecture/2026-06-18-shared-persistence-write-coordinator.zh.md)。
+
+提供方可以通过活跃会话已绑定的协调器确认条件发布。确认时先写入此前的连续事件，再由同一串行写入器提交候选事件。后续会话通知不会将该事件再次排入写入队列。
 
 <a id="metadata-and-location-types"></a>
 ## 元数据与位置类型

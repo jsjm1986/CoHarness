@@ -11,6 +11,12 @@ export const NODE_CHANNEL_PROTOCOL = 'dsh-node-control-v1'
 export const NODE_CONNECTION_HEADER = 'x-dsh-node-connection'
 /** Header carrying the exact PostgreSQL lease epoch. */
 export const NODE_EPOCH_HEADER = 'x-dsh-node-epoch'
+/** Optional control-channel capability header advertising supported service transport modes. */
+export const NODE_SERVICE_MODES_HEADER = 'x-dsh-node-service-modes'
+/** Supported node-service transport modes negotiated from peer capabilities. */
+export const nodeServiceModeSchema = z.enum(['http1', 'h2'])
+/** Selected transport mode for one outbound node-service stream. */
+export type NodeServiceMode = z.infer<typeof nodeServiceModeSchema>
 /** Correlation identity for one control request, never a durable mutation receipt. */
 export type NodeProbeId = Branded<'NodeProbeId'>
 
@@ -56,7 +62,7 @@ export const nodeChannelReadySchema = nodeLeaseSchema.extend({ kind: z.literal('
 export const nodeChannelCommandSchema = z.discriminatedUnion('kind', [
   nodeChannelReadySchema,
   z.object({ kind: z.literal('probe'), id: probeId }).strict(),
-  z.object({ kind: z.literal('service'), id: probeId, release: z.string().min(1).max(256).nullable() }).strict(),
+  z.object({ kind: z.literal('service'), id: probeId, release: z.string().min(1).max(256).nullable(), mode: nodeServiceModeSchema.optional() }).strict(),
   z.object({ kind: z.literal('cancel'), id: probeId }).strict(),
 ])
 /** Node-to-center replies; a failed observation changes no runtime or durable node state. */

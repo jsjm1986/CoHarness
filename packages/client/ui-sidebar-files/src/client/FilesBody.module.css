@@ -67,6 +67,12 @@
   padding: 0;
 }
 
+/* Keep directory descendants in the tree and let the browser skip painting distant rows. */
+.item:nth-child(n + 24) > .row {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 1.5em;
+}
+
 .row {
   display: flex;
   gap: 6px;

@@ -1,0 +1,32 @@
+.question {
+  margin-block: 8px;
+  padding: 8px 12px;
+  border-inline-start: 2px solid var(--dsw-alias-state-business-primary);
+  color: var(--dsw-alias-label-primary);
+  overflow-wrap: anywhere;
+}
+
+.question p {
+  margin: 4px 0;
+}
+
+.toggle {
+  min-height: 44px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--dsw-alias-state-business-primary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.toggle:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+}
+
+.form {
+  display: block;
+  width: 100%;
+  height: clamp(18rem, 50vh, 32rem);
+  border: 0;
+}

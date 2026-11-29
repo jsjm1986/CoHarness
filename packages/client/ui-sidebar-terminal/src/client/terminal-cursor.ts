@@ -7,13 +7,37 @@ import type { IDisposable, Terminal } from '@xterm/xterm'
  * Keep the cursor visible on default, indexed, true-color and inverse cell backgrounds.
  * @param terminal - opened DOM-rendered emulator.
  * @param node - screen root containing the emulator and scoped cursor CSS variables.
- * @param preferredCursor - current DSH or application cursor color.
+ * @param palette - current cursor color and effective palette revision.
  * @returns listener disposer; no terminal input or palette changes are emitted.
  */
-export function observeTerminalCursor(terminal: Terminal, node: HTMLElement, preferredCursor: () => string): IDisposable {
+export function observeTerminalCursor(
+  terminal: Terminal, node: HTMLElement, palette: { readonly cursor: string; readonly revision: number },
+): IDisposable {
+  let lastCursor: HTMLElement | null = null
+  let lastClassName = ''
+  let lastCssText = ''
+  let lastRevision = -1
+  let lastFill = ''
+  let lastAccent = ''
+  let lastBg = ''
+  let lastFg = ''
+  let scrollableEl: Element | null = null
   return terminal.onRender(() => {
     const cursor = node.querySelector<HTMLElement>('.xterm-cursor')
-    if (cursor === null) return
+    if (cursor === null) {
+      lastCursor = null
+      return
+    }
+    const rawPreferred = palette.cursor
+    if (cursor === lastCursor
+      && cursor.className === lastClassName
+      && cursor.style.cssText === lastCssText
+      && palette.revision === lastRevision) {
+      return
+    }
+    lastCursor = cursor
+    lastCssText = cursor.style.cssText
+    lastRevision = palette.revision
     // Removing only the cursor marker exposes the cell's rendered colors, including reverse video.
     cursor.classList.remove('xterm-cursor')
     let background: string
@@ -21,18 +45,37 @@ export function observeTerminalCursor(terminal: Terminal, node: HTMLElement, pre
     try {
       const style = getComputedStyle(cursor)
       foreground = style.color
-      background = opaqueColor(style.backgroundColor, () => getComputedStyle(node.querySelector('.xterm-scrollable-element')!).backgroundColor)
+      background = opaqueColor(style.backgroundColor, () => {
+        if (scrollableEl === null || !node.contains(scrollableEl)) {
+          scrollableEl = node.querySelector('.xterm-scrollable-element')
+        }
+        return getComputedStyle(scrollableEl!).backgroundColor
+      })
     } finally { cursor.classList.add('xterm-cursor') }
-    const preferred = opaqueColor(preferredCursor(), () => background)
+    lastClassName = cursor.className
+    const preferred = opaqueColor(rawPreferred, () => background)
     const backgroundLuminance = luminance(background)
     const preferredLuminance = luminance(preferred)
     // WCAG contrast is 3:1 for the cursor and 4.5:1 for the character inside it.
     const contrast = (Math.max(backgroundLuminance, preferredLuminance) + 0.05) / (Math.min(backgroundLuminance, preferredLuminance) + 0.05)
     const fill = contrast >= 3 ? preferred : backgroundLuminance > 0.179 ? '#000000' : '#ffffff'
-    node.style.setProperty('--terminal-cursor', fill)
-    node.style.setProperty('--terminal-cursor-accent', luminance(fill) > 0.179 ? '#000000' : '#ffffff')
-    node.style.setProperty('--terminal-cursor-cell-background', background)
-    node.style.setProperty('--terminal-cursor-cell-foreground', foreground)
+    const accent = luminance(fill) > 0.179 ? '#000000' : '#ffffff'
+    if (fill !== lastFill) {
+      lastFill = fill
+      node.style.setProperty('--terminal-cursor', fill)
+    }
+    if (accent !== lastAccent) {
+      lastAccent = accent
+      node.style.setProperty('--terminal-cursor-accent', accent)
+    }
+    if (background !== lastBg) {
+      lastBg = background
+      node.style.setProperty('--terminal-cursor-cell-background', background)
+    }
+    if (foreground !== lastFg) {
+      lastFg = foreground
+      node.style.setProperty('--terminal-cursor-cell-foreground', foreground)
+    }
   })
 }
 

@@ -168,6 +168,7 @@ declare module '@deepseek-ai/cordis' {
   interface Context {
     gatewayRuntime: GatewayRuntime
     runtimeStartupMarks?: RuntimeStartupMarks
+    gatewayLaunchPreload?: GatewayLaunchPreload
   }
 }
 
@@ -390,7 +391,7 @@ function immutableAssetRequest(method: string, path: string): boolean {
   const question = path.indexOf('?')
   const pathname = question < 0 ? path : path.slice(0, question)
   const query = question < 0 ? '' : path.slice(question + 1)
-  if (/^\/assets\/[^/?%\\]+-[A-Za-z0-9_-]{8,}\.[A-Za-z0-9.]+$/u.test(pathname)) return query === ''
+  if (/^\/assets\/(?:(?:langs|fonts)\/)?[^/?%\\]+-[A-Za-z0-9_-]{8,}\.[A-Za-z0-9.]+$/u.test(pathname)) return query === ''
   if (pathname === '/plugins/combo.js') {
     const match = /^\?([^&]+)&rev=([^&]+)$/u.exec(query)
     const list = match?.[1], revision = match?.[2]
@@ -508,6 +509,32 @@ function credentialText(env: NodeJS.ProcessEnv): string {
   throw new Error('Gateway runtime credential is unavailable')
 }
 
+/** Credential-bound resource registration started during managed profile composition. */
+export interface PreloadedResourceRegistration {
+  readonly gatewayUrl: string
+  readonly token: string
+  readonly promise: Promise<unknown>
+  /** Abort the loopback exchange. Its promise settles after the response body is released. */
+  abort(): void
+}
+
+/** A launcher hands each private bootstrap input to its Runtime consumer once. */
+interface GatewayLaunchPreload {
+  takeCredential(): string | undefined
+  takeRegistration(): PreloadedResourceRegistration | undefined
+}
+
+function parseGatewayRuntimeCredentialText(text: string): GatewayRuntimeCredential {
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch {
+    // Engine syntax errors can include private credential bytes in their message.
+    throw new Error('failed to read Gateway runtime credential: invalid JSON')
+  }
+  return parseGatewayRuntimeCredential(value)
+}
+
 /**
  * Read the launch credential from its private process channel.
  * Each call consumes the selected descriptor; application providers retain the validated result.
@@ -522,14 +549,7 @@ export function readGatewayRuntimeCredential(env: NodeJS.ProcessEnv = process.en
   } catch (error: unknown) {
     throw new Error(`failed to read Gateway runtime credential: ${String(error)}`)
   }
-  let value: unknown
-  try {
-    value = JSON.parse(text)
-  } catch {
-    // Engine syntax errors can include private credential bytes in their message.
-    throw new Error('failed to read Gateway runtime credential: invalid JSON')
-  }
-  return parseGatewayRuntimeCredential(value)
+  return parseGatewayRuntimeCredentialText(text)
 }
 
 const PLUGIN_MANAGEMENT_PATHS = new Set([
@@ -545,6 +565,8 @@ PLUGIN_MANAGEMENT_PATHS.add('/api/_stream/pluginManager/installBundleStream')
 export interface Config {
   /** Maximum duration of a Workspace catalog publication, in milliseconds. */
   workspaceCatalogTimeoutMs?: number
+  /** Delay for coalescing conversation metadata publications. Zero publishes each change immediately. */
+  workspaceCatalogDebounceMs?: number
   /** Loader entry ids that must each have one active instance before readiness; absent means no additional entries. */
   requiredPlugins?: string[]
   /** Log metadata-only timings for managed model input, resource admission and provider attempts. Defaults to false. */
@@ -555,6 +577,7 @@ export interface Config {
 export class GatewayRuntime extends Service {
   static inject = ['connection']
   static Config: Schema<Config> = Schema.object({
+    workspaceCatalogDebounceMs: Schema.natural().max(2_147_483_647).default(300),
     workspaceCatalogTimeoutMs: Schema.natural().min(1).default(30_000),
     requiredPlugins: Schema.array(Schema.string().min(1)).default([]),
     modelTimings: Schema.boolean().default(false),
@@ -572,6 +595,8 @@ export class GatewayRuntime extends Service {
   private readonly credential: GatewayRuntimeCredential
   private readonly gatewayUrl: URL
   private readonly publicKey: KeyObject
+  /** Per-request Ed25519 claim reuse keyed by the live `req.headers` object (zero cross-request caching). */
+  private readonly verifiedHeaders = new WeakMap<object, { readonly header: string; readonly claims: GatewayPrincipalClaims }>()
   private readonly requests = new AsyncLocalStorage<{ principal: GatewayRequestPrincipal; interactive: boolean; operationId?: string }>()
   private readonly readinessRequests = new AsyncLocalStorage<string>()
   private readonly sessionCreations = new Map<SessionId, Promise<GatewaySessionCreationAuthorization>>()
@@ -617,7 +642,8 @@ export class GatewayRuntime extends Service {
     this.credentialReadStartUptimeMs = round(process.uptime() * 1000)
     const credentialReadStarted = performance.now()
     const authority = launchAuthorityOf(ctx, () => {
-      const credential = readGatewayRuntimeCredential()
+      const preloaded = ctx.root.get('gatewayLaunchPreload')?.takeCredential()
+      const credential = preloaded !== undefined ? parseGatewayRuntimeCredentialText(preloaded) : readGatewayRuntimeCredential()
       return { credential, publicKey: createPublicKey(credential.principalPublicKey) }
     })
     this.credentialReadMs = round(performance.now() - credentialReadStarted)
@@ -650,11 +676,12 @@ export class GatewayRuntime extends Service {
     ctx.effect(() => () => this.streamPrincipals?.close(), 'gateway-runtime: event connection principal leases')
     if (this.identity.kind === 'user') {
       ctx.inject(['workspaceRegistry', 'apiProxy'], (scope) => {
-        publishWorkspaceCatalog(scope, this, config.workspaceCatalogTimeoutMs ?? 30_000, async () => {
+        const source = scope.apiProxy.openPersonalSessionCatalog?.() ?? (async () => {
           const response = await scope.apiProxy.sessions.list({ rpcId: RpcId(randomUUID()), payload: {} })
           if (!response.result.ok) throw new Error(`Personal conversation metadata is unavailable: ${response.result.error.code}`)
           return response.result.value.items
         })
+        publishWorkspaceCatalog(scope, this, config.workspaceCatalogTimeoutMs ?? 30_000, source, config.workspaceCatalogDebounceMs ?? 300)
       })
     } else {
       ctx.inject(['workspaceRegistry'], (scope) => {
@@ -686,7 +713,7 @@ export class GatewayRuntime extends Service {
       if (header === undefined) return 'deny'
       let claims: GatewayPrincipalClaims
       try {
-        claims = verifyGatewayPrincipal(header, this.credential, this.publicKey)
+        claims = this.verifyRequestPrincipal(request.headers, header)
       } catch {
         // Refuse invalid assertions without quoting any of their bytes.
         return 'deny'
@@ -714,7 +741,7 @@ export class GatewayRuntime extends Service {
         if (request === undefined) return
         const header = headerString(request.headers, GATEWAY_PRINCIPAL_HEADER)
         if (header === undefined) throw new Error('Gateway index principal assertion is required')
-        const claims = verifyGatewayPrincipal(header, this.credential, this.publicKey)
+        const claims = this.verifyRequestPrincipal(request.headers, header)
         this.assertPurposePermitted(claims, 'index', request.method, new URL(request.url ?? '/', 'http://dsh.invalid').pathname)
         rows.push({ kind: 'global', name: '__DSH_DOCUMENT_IDENTITY__', value: {
           version: 1,
@@ -743,7 +770,7 @@ export class GatewayRuntime extends Service {
       if (typeof header !== 'string') throw new Error('Gateway principal assertion is required')
       let principal: GatewayRequestPrincipal = {
         assertion: header,
-        claims: verifyGatewayPrincipal(header, this.credential, this.publicKey),
+        claims: this.verifyRequestPrincipal(request.headers, header),
       }
       this.assertPurposePermitted(principal.claims, request.kind, requestMeta.method, requestMeta.pathname, request.url)
       const draftStep = principal.claims.personalDraft
@@ -1008,6 +1035,42 @@ export class GatewayRuntime extends Service {
    */
   sessionCreation(sessionId: SessionId): Promise<GatewaySessionCreationAuthorization> | undefined {
     return this.sessionCreations.get(sessionId)
+  }
+
+  /**
+   * Adopt one launcher exchange only when the validated credential identifies its exact coordinator.
+   * @param registration - one-time launch-owned request handed to the budget provider.
+   * @param signal - provider lifetime and registration deadline.
+   * @returns its response, or undefined when the provider must register normally.
+   */
+  async adoptResourceRegistration(registration: PreloadedResourceRegistration, signal: AbortSignal): Promise<unknown> {
+    const abort = (): void => { registration.abort() }
+    if (signal.aborted || registration.gatewayUrl !== this.gatewayUrl.origin || registration.token !== this.credential.token) {
+      abort()
+      await registration.promise.catch(() => undefined)
+      signal.throwIfAborted()
+      return undefined
+    }
+    signal.addEventListener('abort', abort, { once: true })
+    try {
+      const response = await registration.promise
+      signal.throwIfAborted()
+      return response
+    } finally {
+      signal.removeEventListener('abort', abort)
+    }
+  }
+
+  /** Reuse signature verification for the same header and request during its validity interval. */
+  private verifyRequestPrincipal(headers: object, header: string): GatewayPrincipalClaims {
+    const cached = this.verifiedHeaders.get(headers)
+    const now = Date.now()
+    if (cached !== undefined && cached.header === header && cached.claims.issuedAt <= now && now < cached.claims.expiresAt) {
+      return structuredClone(cached.claims)
+    }
+    const claims = verifyGatewayPrincipal(header, this.credential, this.publicKey, now)
+    this.verifiedHeaders.set(headers, { header, claims: structuredClone(claims) })
+    return claims
   }
 
   /**

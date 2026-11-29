@@ -15,6 +15,8 @@ import {
   normalizeAccountPreferenceMutation,
 } from './account-preferences.ts'
 import { CollaborationDeniedError, type ProjectReadAuthorityView, type ProjectScopeView } from './collaboration.ts'
+import { projectDecisionMutation, ProjectDecisionError } from './project-decisions.ts'
+import { projectHandoffPage } from './project-handoff-page.ts'
 import type { GatewayConfig } from './config.ts'
 import type { WriteGateVerdict } from './postgres/maintenance-service.ts'
 import { RuntimeStartBlockedError, type ProjectRuntime, type RuntimeSubject } from './instances.ts'
@@ -22,7 +24,7 @@ import type { RuntimeCredentialSubject } from './runtime-api.ts'
 import type { PrincipalScope } from './principal.ts'
 import { forwardRequestMatches, type GatewayForwardClaims, type GatewayForwardSessionCandidate } from './forwarded-principal.ts'
 import type { GatewayPushService, PushProvider } from './push-notifications.ts'
-import { gateCopy, gateLanguage, loginPage, passwordPage, environmentsPage, waitingPage, runtimeStartFailurePage, type RuntimeStartFailureReason, type RuntimeStartRetry } from './html.ts'
+import { gateCopy, gateLanguage, loginPage, passwordPage, environmentsPage, handoffAccountChangedPage, waitingPage, runtimeStartFailurePage, type RuntimeStartFailureReason, type RuntimeStartRetry } from './html.ts'
 import { RuntimeStartObservations } from './runtime-start-observation.ts'
 import { NodeServiceResponseUnknownError } from './node-service-proxy.ts'
 import { browserReturnPath } from './browser-return.ts'
@@ -169,6 +171,9 @@ export interface GatewayDeps {
   forwardedSessionPrincipal?: (assertion: string) => GatewayForwardSessionCandidate | null
   governance?: GatewayModelGovernanceService
   collaboration?: GatewayCollaborationService
+  /** Account operations against the original Session's project content store. */
+  projectDecisions?: Pick<import('./postgres/collaboration-service.ts').PostgresCollaborationService,
+    'listProjectDecisions' | 'mutateProjectDecision'>
   /** Optional human-facing project progress journal; absent without PostgreSQL. */
   progress?: Pick<import('./postgres/progress-service.ts').PostgresProgressService,
     'progressForUser' | 'generateNow' | 'digestModelSettings' | 'setDigestModel'>
@@ -560,31 +565,6 @@ function sendAdminGate(res: ServerResponse, pathname: string, error: string): vo
   send(res, 403, error, 'text/plain')
 }
 
-// Byte-deterministic paths: the URL alone names the same bytes on every
-// Runtime. Keep the asset regex aligned with IMMUTABLE_ASSET_PATH in
-// packages/host/frontend-static; the chunk form mirrors the modules package's
-// CLIENT_CHUNK route contract.
-const SHARED_ASSET_PATH = /^\/assets\/[^/]+-[A-Za-z0-9_-]{8,}\.[^/]+$/u
-const SHARED_PLUGIN_CHUNK_PATH = /^\/plugins\/.+\/client\.[A-Za-z0-9][A-Za-z0-9._-]*\.js(?:\.map)?$/u
-
-/**
- * Whether one Referer-selected path is byte-deterministic across Runtimes and
- * can be forwarded without a visible runtime pin.
- * @param pathname - decoded request pathname.
- * @param url - the full request URL (query identifies the content revision).
- * @returns true for content-hashed `/assets/*` and `/plugins/*` URLs carrying
- * a content-addressed revision; runtime-specific or unrevisioned paths stay on
- * the pin redirect.
- */
-function shareableImmutableRequest(pathname: string, url: URL): boolean {
-  if (SHARED_ASSET_PATH.test(pathname)) return true
-  // `/plugins/events`, `/favicon.svg`, and revision-less plugin URLs are not
-  // byte-deterministic; the combo `??` marker and `rev` parameter name bytes.
-  if (pathname === '/plugins/combo.js') return url.search.startsWith('??') && url.searchParams.has('rev')
-  if (SHARED_PLUGIN_CHUNK_PATH.test(pathname)) return url.searchParams.has('rev')
-  return false
-}
-
 function redirect(res: ServerResponse, location: string, cookies: string[] = []): void {
   res.writeHead(302, { location, ...(cookies.length > 0 ? { 'set-cookie': cookies } : {}) })
   res.end()
@@ -788,6 +768,10 @@ function exactSessionSelectors(selection: URLSearchParams): { runtimeId: Runtime
   if (runtimes.length !== 1 || !nodeUuidSchema.safeParse(runtimes[0]).success || targets.length !== 1
     || target !== 'personal' && (!project || !Number.isSafeInteger(Number(project[1])))) return undefined
   return { runtimeId: runtimes[0] as RuntimeId, target: target as RuntimePlacement['target'] }
+}
+
+function validDecisionSelector(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= 256 && !value.includes('\0')
 }
 
 function forwardedSessionMatches(forward: GatewayForwardClaims,
@@ -1134,7 +1118,7 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
           send(res, 400, JSON.stringify({ error: error.message }), 'application/json')
         } else if (error instanceof DocumentTransferError) {
           send(res,error.status,JSON.stringify({error:error.code}), 'application/json')
-        } else if (error instanceof NodeContentUnavailable) {
+        } else if (error instanceof ProjectDecisionError || error instanceof NodeContentUnavailable) {
           send(res, error.status, JSON.stringify({ error: error.code }), 'application/json')
         } else if (error instanceof CollaborationDeniedError) {
           send(res, error.code === 'conversation-not-found' ? 404 : 403,
@@ -1153,7 +1137,7 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
         }
       }
       if (!(error instanceof AccessNodeDrainingError) && !(error instanceof BodyTooLargeError) && !(error instanceof RuntimeCapacityError) && !(error instanceof RuntimeCatalogError) && !(error instanceof NodeAccessError)
-        && !(error instanceof NodeServiceError) && !(error instanceof NodeChannelError) && !(error instanceof ComputerAccessError) && !(error instanceof DeploymentTopologyError) && !(error instanceof WebhookEndpointError) && !(error instanceof PostgresCheckoutQueueFullError)) console.error('[gateway] request failed:', error)
+        && !(error instanceof NodeServiceError) && !(error instanceof NodeChannelError) && !(error instanceof ComputerAccessError) && !(error instanceof DeploymentTopologyError) && !(error instanceof WebhookEndpointError) && !(error instanceof ProjectDecisionError) && !(error instanceof PostgresCheckoutQueueFullError)) console.error('[gateway] request failed:', error)
     }).finally(() => { writerReleases.get(res)?.(); writerReleases.delete(res) })
   })
   if (cfg.nodeService.preparedReadDelegation === true) server.on('connection', (socket) => {
@@ -1461,10 +1445,9 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
       if (handlers.runtime?.stream !== undefined
         && await handlers.runtime.stream(req, res, pathname, () => writeVerdict(req, res, pathname, true))) return
       const streamControl = isRuntimeStreamControlRequest(pathname, req.method)
-      const rechecksControlSubject = (streamControl && req.method === 'POST') || resourceCompletion
-      const controlSubject = typeof authorized === 'object' && rechecksControlSubject ? authorized : undefined
+      const authenticatedSubject = typeof authorized === 'object' && !fromCandidate ? authorized : undefined
       const gate = authorized === 'shutdown-storage' ? handlers.runtimeShutdownStorageWriteGate
-        : resourceCompletion && controlSubject !== undefined ? handlers.runtimeResourceCompletionWriteGate
+        : resourceCompletion && authenticatedSubject !== undefined ? handlers.runtimeResourceCompletionWriteGate
         : streamControl ? deps.leaseControlGate : undefined
       const admitWrite = async (selectedGate: (() => Awaitable<WriteGateVerdict>) | undefined): Promise<boolean> => {
         if (!measureIngress) return writesOpen(req, res, pathname, false, selectedGate)
@@ -1491,7 +1474,7 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
         send(res, 413, '{"error":"runtime-request-too-large"}', 'application/json')
         return
       }
-      if (handlers.runtime !== undefined && await handlers.runtime(req, res, pathname, body, executionWrite, controlSubject)) return
+      if (handlers.runtime !== undefined && await handlers.runtime(req, res, pathname, body, executionWrite, authenticatedSubject)) return
       send(res, 404, '{"error":"not-found"}', 'application/json')
       return
     }
@@ -1584,11 +1567,15 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
     if (recoveryRestricted && (session.user.id !== recovery.bootstrapUserId || session.user.role !== 'admin')) {
       req.resume(); send(res, 403, '{"error":"governance-recovery-bootstrap-required"}', 'application/json'); return
     }
-    if (runtimeRead || pathname === '/api' || pathname.startsWith('/api/') || pathname.startsWith('/account/api/')) {
+    if (runtimeRead || pathname === '/api' || pathname.startsWith('/api/') || pathname.startsWith('/account/api/')
+      || pathname === '/account/project-handoff') {
       res.setHeader('x-dsh-principal-id', String(session.user.id))
       if (!browserPrincipalMatches(req, session.user)) {
         req.resume()
-        send(res, 409, JSON.stringify({ error: 'account-changed' }), 'application/json')
+        if (pathname === '/account/project-handoff' && wantsHtml(req)) {
+          res.setHeader('cache-control', 'no-store')
+          send(res, 409, handoffAccountChangedPage(gateLanguage(req.headers.cookie)), 'text/html; charset=utf-8')
+        } else send(res, 409, JSON.stringify({ error: 'account-changed' }), 'application/json')
         return
       }
     }
@@ -1666,7 +1653,7 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
         if (req.method !== 'GET') { send(res, 405, '{"error":"method-not-allowed"}', 'application/json'); return }
         const context = await deps.topology.read()
         if (context.legacyMigrationRequired) throw new DeploymentTopologyError(409, 'deployment/legacy-initialization-required')
-        send(res, 200, JSON.stringify(context), 'application/json')
+        await sendCompressed(req, res, 200, JSON.stringify(context), 'application/json')
       } else {
         if (user.role !== 'admin') { sendAdminGate(res, pathname, 'forbidden'); return }
         if (req.method === 'GET') send(res, 200, JSON.stringify(pathname.endsWith('/preflight')
@@ -1832,17 +1819,38 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
     // chunk bodies are synthesized per Runtime composition, `/plugins/events`
     // is a live channel, and the Referer block below still pins any asset
     // path this release's dist does not hold.
-    if (deps.releaseAssets !== undefined && (pathname.startsWith('/assets/') || pathname === '/favicon.svg')
+    if (deps.releaseAssets !== undefined
+      && (pathname.startsWith('/assets/') || pathname === '/favicon.svg' || pathname === '/manifest.webmanifest')
       && await deps.releaseAssets.serve(req, res, pathname)) return
     if (handlers.runtimeAssets !== undefined && await handlers.runtimeAssets.handle(req, res, user, forward?.issuerNode)) return
     let selectedUrl = new URL(req.url ?? '/', 'http://gateway')
     let selection = selectedUrl.searchParams
+    const handoffPage = pathname === '/account/project-handoff'
+    const decisionList = pathname === '/account/api/project-decisions'
+    const decisionCommand = /^\/account\/api\/project-decisions\/([^/]+)\/(answer|withdraw|void)$/u.exec(pathname)
+    const handoffRequest = handoffPage || decisionList || pathname.startsWith('/account/api/project-decisions/')
+    if (handoffRequest) {
+      res.setHeader('cache-control', 'private, no-store')
+      const selected = exactSessionSelectors(selection)
+      if (!selected || selected.target === 'personal' || selection.getAll('dshNode').length > 1
+        || (selection.has('dshNode') && !nodeUuidSchema.safeParse(selection.get('dshNode')).success)) {
+        send(res, 400, '{"error":"project-decision/invalid-target"}', 'application/json'); return
+      }
+      if (!handoffPage && !decisionList && !decisionCommand) {
+        send(res, 404, '{"error":"project-decision/not-found"}', 'application/json'); return
+      }
+      const method = decisionCommand ? 'POST' : 'GET'
+      if (req.method !== method) {
+        res.setHeader('allow', method)
+        send(res, 405, '{"error":"method-not-allowed"}', 'application/json'); return
+      }
+    }
     if ((pathname.startsWith('/assets/') || pathname.startsWith('/plugins/') || pathname === '/favicon.svg') && deps.runtimeCatalog !== undefined && !selection.has('dshRuntime') && req.headers.referer !== undefined) {
       const referer = new URL(req.headers.referer, 'http://gateway')
       const id = referer.searchParams.get('dshRuntime')
       if (id !== null && (cfg.publicOrigins.includes(referer.origin) || referer.host === req.headers.host)) {
         await deps.runtimeCatalog?.resolveForAccount(user, id)
-        if ((req.method === 'GET' || req.method === 'HEAD') && shareableImmutableRequest(pathname, selectedUrl)) {
+        if (isImmutableRuntimeAssetRequest(req.method, req.url ?? '/')) {
           // The URL names the same bytes on every Runtime: forward under the
           // Referer's runtime and keep the browser-visible URL unpinned, so
           // browser and CDN caches share it across runtimes. The normal
@@ -1901,11 +1909,15 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
         if (selection.has('dshNode') && selection.get('dshNode') !== environment.node.id) throw new NodeServiceError(400, 'node-service/invalid-target')
         const scope = environment.owner.kind === 'personal' ? 'personal' : `project:${environment.owner.id}` as const
         if (selection.has('dshTarget') && selection.get('dshTarget') !== scope) throw new RuntimeCatalogError(400, 'runtime-catalog/target-mismatch')
-        await deps.topology.assertNode(environment.node.id)
+        const [, accountPrefs] = await Promise.all([
+          deps.topology.assertNode(environment.node.id),
+          deps.userPreferences?.describe(user).catch(() => undefined) ?? Promise.resolve(undefined),
+        ])
         if (await deps.releaseAssets.serveDeferredIndex(res, {
           principalId: user.id, runtimeId: environment.id, nodeId: environment.node.id, nodeName: environment.node.name,
           scope, language: gateLanguage(req.headers.cookie),
-        })) return
+          ...(accountPrefs === undefined ? {} : { theme: accountPrefs.values['ui-theme'] }),
+        }, req)) return
       }
     }
     const explicitScope = isExplicitScopeRequest(req.method, selectedUrl)
@@ -1918,18 +1930,18 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
       await deps.topology?.assertNode(selectedNode)
       if (!selection.has('dshRuntime') && !pathname.startsWith('/api/documents') && !nodeProjectCreation && !nodeMetadata
         && (!pathname.startsWith('/admin/api/') || user.role !== 'admin')) throw new NodeServiceError(403, 'node-service/invalid-target')
-      if (!explicitSession && !explicitScope && selectedNode !== deps.nodeServiceIdentity?.nodeId && deps.nodeServiceProxy === undefined) throw new NodeServiceError(503, 'node-service/unavailable')
+      if (!explicitSession && !explicitScope && !handoffRequest && selectedNode !== deps.nodeServiceIdentity?.nodeId && deps.nodeServiceProxy === undefined) throw new NodeServiceError(503, 'node-service/unavailable')
       if ((pathname.startsWith('/api/documents') || nodeProjectCreation || nodeMetadata) && selectedNode === deps.nodeServiceIdentity?.nodeId && deps.nodeServiceProxy === undefined) {
         await deps.computerAccess?.authorize(user.id)
       }
     }
     let admittedPlacement:RuntimePlacement|undefined
-    const remember = explicitSession ? (placement:RuntimePlacement)=>{admittedPlacement=placement} : undefined
+    const remember = explicitSession || handoffRequest ? (placement:RuntimePlacement)=>{admittedPlacement=placement} : undefined
     if (!(pathname === '/account/runtime/start' && req.method === 'POST') && !recoveryRestricted && deps.nodeServiceProxy !== undefined && await deps.nodeServiceProxy.http(req, res, user,undefined,remember)) return
     if (deps.nodeServiceProxy === undefined && selection.has('dshRuntime') && !pathname.startsWith('/admin/api/')) {
       const placement = await runtimeRouter.placement(user, { runtimeId: selection.get('dshRuntime'), target: selection.get('dshTarget'),
         scopeCookie: parseCookies(req.headers.cookie).get(SCOPE_COOKIE) })
-      if (explicitSession || explicitScope) {
+      if (explicitSession || explicitScope || handoffRequest) {
         assertPlacementComputer(placement, selectedNode, requestedNode, deps.nodeServiceIdentity?.nodeId)
       }
       if (!placement.local) throw new RuntimeCatalogError(503, 'runtime-catalog/remote-unavailable')
@@ -1989,7 +2001,7 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
         }
         const current = await readPublicationAuthority('usage', () => auth.validate(token))
         if (current === null || current.id !== user.id || current.mustChangePassword) throw new CollaborationDeniedError('forbidden')
-        send(res, 200, JSON.stringify(summary), 'application/json')
+        await sendCompressed(req, res, 200, JSON.stringify(summary), 'application/json')
       } catch (error) {
         const mapped = accountProjectError(error)
         send(res, mapped.status, JSON.stringify({ error: mapped.error }), 'application/json')
@@ -2213,6 +2225,58 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
       if (resolved.resetScope) res.setHeader('set-cookie', scopeCookie('personal', cfg))
       return resolved
     })
+
+    if (handoffRequest) {
+      const { context } = await selectedContext()
+      if (context.scope.kind !== 'project' || context.scope.steward === true) {
+        send(res, 404, '{"error":"project-decision/not-found"}', 'application/json'); return
+      }
+      const runtimeId = conversationRuntime(context), projectId = context.scope.projectId
+      if (selection.get('dshRuntime') !== runtimeId || selection.get('dshTarget') !== `project:${projectId}`
+        || (selectedNode !== null && selectedNode !== context.environment?.nodeId)) {
+        send(res, 400, '{"error":"project-decision/invalid-target"}', 'application/json'); return
+      }
+      if (!deps.projectDecisions) { send(res, 503, '{"error":"project-decision/unavailable"}', 'application/json'); return }
+      if (handoffPage) {
+        const focus = ['sessionId', 'decisionId', 'callId'].map(key => selection.getAll(key))
+        let initial
+        if (focus.some(values => values.length > 0)) {
+          if (selectedNode === null || selection.get('dshPrincipal') !== String(user.id)
+            || !focus.every(values => values.length === 1 && validDecisionSelector(values[0]))) {
+            send(res, 400, '{"error":"project-decision/invalid"}', 'application/json'); return
+          }
+          const [sessionId, decisionId, callId] = focus.map(values => values[0]!)
+          const visible = await deps.projectDecisions.listProjectDecisions(user.id, runtimeId, projectId, sessionId)
+          initial = visible.find(row => row.sessionId === sessionId && row.decisionId === decisionId && row.callId === callId) ?? null
+        }
+        send(res, 200, projectHandoffPage(gateLanguage(req.headers.cookie), user.id, initial), 'text/html; charset=utf-8'); return
+      }
+      if (decisionList) {
+        const sessions = selection.getAll('sessionId')
+        if (sessions.length > 1 || (sessions[0] !== undefined && !validDecisionSelector(sessions[0]))) {
+          send(res, 400, '{"error":"project-decision/invalid"}', 'application/json'); return
+        }
+        const decisions = await deps.projectDecisions.listProjectDecisions(user.id, runtimeId, projectId, sessions[0])
+        await sendCompressed(req, res, 200, JSON.stringify({ decisions }), 'application/json'); return
+      }
+      const rawId = decisionCommand![1]!
+      let decisionId: string
+      try { decisionId = decodeURIComponent(rawId) } catch { throw new ProjectDecisionError(400, 'project-decision/invalid') }
+      const body = jsonObject(await readBody(req))
+      if (!body || !validDecisionSelector(decisionId) || !validDecisionSelector(body.sessionId)) {
+        send(res, 400, '{"error":"project-decision/invalid"}', 'application/json'); return
+      }
+      const { sessionId, operationId, ...fields } = body
+      const action = decisionCommand![2]!
+      if ('submissionId' in fields || 'kind' in fields) throw new ProjectDecisionError(400, 'project-decision/invalid')
+      const parsed = projectDecisionMutation.safeParse({ ...fields, kind: action === 'void' ? 'invalidate' : action, submissionId: operationId })
+      if (!parsed.success) throw new ProjectDecisionError(400, 'project-decision/invalid')
+      const receipt = await deps.projectDecisions.mutateProjectDecision(user.id, runtimeId, projectId, sessionId, decisionId, parsed.data)
+      const decisions = await deps.projectDecisions.listProjectDecisions(user.id, runtimeId, projectId, sessionId)
+      const decision = decisions.find(item => item.decisionId === decisionId)
+      if (!decision) throw new ProjectDecisionError(404, 'project-decision/not-found')
+      send(res, 200, JSON.stringify({ receipt, decision }), 'application/json'); return
+    }
 
     if (pathname.startsWith('/account/api/drafts/')) {
       res.setHeader('cache-control', 'no-store')
@@ -2631,8 +2695,7 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
       try {
         if (req.method === 'GET') {
           const value = await deps.userPreferences.describe(user)
-          res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
-          res.end(JSON.stringify(value))
+          await sendCompressed(req, res, 200, JSON.stringify(value), 'application/json', { 'cache-control': 'no-store' })
           return
         }
         if (req.method === 'PATCH') {
@@ -2644,8 +2707,7 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
             detail: JSON.stringify({ namespace: mutation.namespace, field: mutation.field, operation: mutation.operation }),
             ip: clientIp(req),
           })
-          res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
-          res.end(JSON.stringify(value))
+          await sendCompressed(req, res, 200, JSON.stringify(value), 'application/json', { 'cache-control': 'no-store' })
           return
         }
         send(res, 405, JSON.stringify({ error: 'method-not-allowed' }), 'application/json')
@@ -2955,9 +3017,9 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
           const view = await deps.governance.describeProjectModelSettings(projectId)
           const currentCanManage = await deps.governance.authorizeProjectModelRead(projectId, user.id)
           if (currentCanManage) {
-            send(res, 200, JSON.stringify(view), 'application/json')
+            await sendCompressed(req, res, 200, JSON.stringify(view), 'application/json')
           } else {
-            send(res, 200, JSON.stringify({
+            await sendCompressed(req, res, 200, JSON.stringify({
               ...view,
               writable: false,
               namespaces: view.namespaces.map(namespace => ({
@@ -3110,7 +3172,7 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
         if (current === null || current.id !== user.id || current.mustChangePassword) throw new CollaborationDeniedError('forbidden')
         const managed = new Set(authorities.filter(authority => authority.canManage
           && (!authority.administrator || current.role === 'admin' || authority.owner?.id === user.id)).map(authority => authority.projectId))
-        send(res, 200, JSON.stringify(prepared.kind === 'count' ? { pending: prepared.pending }
+        await sendCompressed(req, res, 200, JSON.stringify(prepared.kind === 'count' ? { pending: prepared.pending }
           : prepared.items.filter(invitation => participant(invitation) || managed.has(invitation.projectId))), 'application/json')
       } catch (error) {
         const mapped = accountProjectError(error)

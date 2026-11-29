@@ -242,6 +242,7 @@ export function renderUserUnit(
   const renderedExecStart = execArgs
     .map(arg => quoteExecArg(arg.replaceAll('{port}', String(user.port))))
     .join(' ')
+  const v8HeapLimitMb = deriveV8OldSpaceLimitMb(opts.memoryMax)
 
   return `[Unit]
 Description=DeepSeek Harness instance for ${runtimeKey}
@@ -254,6 +255,9 @@ User=${systemUser}
 WorkingDirectory=${user.homePath}
 Environment=HOME=${user.homePath}
 Environment=DSH_HOME=${user.dshHome}
+Environment=MALLOC_ARENA_MAX=2
+${v8HeapLimitMb === undefined ? '' : `Environment=NODE_OPTIONS=--max-old-space-size=${String(v8HeapLimitMb)}
+`}Environment=NODE_COMPILE_CACHE=${posix.join(user.dshHome, 'compile-cache')}
 Environment=DSH_MANAGED_DATA_MANIFEST=${posix.join(user.dshHome, 'managed-data.jsonl')}
 Environment=DSH_DIRECTORY_GRANTS=${user.dshHome}/directory-grants.json
 ${user.recoveryPolicy === undefined ? '' : `Environment=HGW_RECOVERY_POLICY_FILE=%d/dsh-recovery
@@ -288,4 +292,24 @@ LimitNOFILE=65535
 [Install]
 WantedBy=multi-user.target
 `
+}
+
+/**
+ * Derive a V8 old-space heap cap from a systemd `MemoryMax` string so Node GCs
+ * before cgroup OOM kills the Runtime. Returns undefined for non-sized values
+ * such as `infinity`.
+ */
+function deriveV8OldSpaceLimitMb(memoryMax: string): number | undefined {
+  const match = /^(\d+(?:\.\d+)?)\s*([KMGT])?$/i.exec(memoryMax.trim())
+  if (match === null) return undefined
+  const value = Number(match[1])
+  if (!Number.isFinite(value) || value <= 0) return undefined
+  const unit = (match[2] ?? '').toUpperCase()
+  const mib = unit === 'K' ? value / 1024
+    : unit === 'M' ? value
+      : unit === 'G' ? value * 1024
+        : unit === 'T' ? value * 1024 * 1024
+          : value / (1024 * 1024)
+  if (!Number.isFinite(mib) || mib < 256) return undefined
+  return Math.min(4096, Math.max(256, Math.floor(mib * 0.6)))
 }

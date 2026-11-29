@@ -1,5 +1,6 @@
 /** Store one validated publication atomically in the private directory database. */
 import {sqliteOperation,type NodeSqlite} from './node-sqlite-driver.ts'
+import type { PersonalWorkspaceSnapshot } from './workspace-catalog-publication.ts'
 import { createHash } from 'node:crypto'
 import type { PersonalIndexOwner, PersonalIndexRequest, PersonalIndexPage, PersonalIndexReceipt } from './personal-index.ts'
 
@@ -19,30 +20,66 @@ if (version === 0) sqliteOperation(db,true,() => {
 })()
 
 const ownerId = (owner: PersonalIndexOwner) => JSON.stringify([owner.organizationId,owner.nodeId,owner.runtimeId,owner.userId])
-const insertWorkspace = db.prepare('INSERT INTO workspaces VALUES(?,?,?,?)')
-const insertConversation = db.prepare('INSERT INTO conversations VALUES(?,?,?,?,?)')
-const addMember = db.prepare('INSERT OR IGNORE INTO members VALUES(?,?,?)')
+const putWorkspace = db.prepare(`INSERT INTO workspaces VALUES(?,?,?,?) ON CONFLICT(owner,id) DO UPDATE SET
+  search_text=excluded.search_text,value=excluded.value WHERE workspaces.value<>excluded.value`)
+const putConversation = db.prepare(`INSERT INTO conversations VALUES(?,?,?,?,?) ON CONFLICT(owner,id) DO UPDATE SET
+  updated=excluded.updated,search_text=excluded.search_text,value=excluded.value WHERE conversations.value<>excluded.value`)
+const readMembers = db.prepare('SELECT session FROM members WHERE owner=? AND workspace=?')
+const addMember = db.prepare('INSERT INTO members VALUES(?,?,?)')
+const removeMember = db.prepare('DELETE FROM members WHERE owner=? AND workspace=? AND session=?')
+const removeWorkspace = db.prepare('DELETE FROM workspaces WHERE owner=? AND id=?')
+const removeMembership = db.prepare('DELETE FROM members WHERE owner=? AND workspace=?')
+const removeConversation = db.prepare('DELETE FROM conversations WHERE owner=? AND id=?')
 const current = db.prepare('SELECT generation,revision,digest,has_conversations FROM publications WHERE owner=?')
-const publish = sqliteOperation(db,true,(request: Extract<PersonalIndexRequest,{op:'publish'}>) => {
-  const owner = ownerId(request.owner), { generation, snapshot } = request.input
-  const digest = createHash('sha256').update(JSON.stringify(snapshot)).digest('hex')
-  const admitted = db.prepare(`INSERT INTO publications VALUES(?,?,?,?,?) ON CONFLICT(owner) DO UPDATE SET generation=excluded.generation,
-    revision=excluded.revision,digest=excluded.digest,has_conversations=excluded.has_conversations
-    WHERE (publications.generation,publications.revision)<(excluded.generation,excluded.revision)`).run(owner,generation,snapshot.revision,digest,Number(snapshot.conversations !== undefined))
-  if (admitted.changes === 0) {
-    const stored = current.get(owner) as PersonalIndexReceipt
-    if (stored.generation === generation && stored.revision === snapshot.revision && stored.digest !== digest) throw new Error('Conflicting directory revision')
-    return stored
+const receipt = db.prepare(`INSERT INTO publications VALUES(?,?,?,?,?) ON CONFLICT(owner) DO UPDATE SET
+  generation=excluded.generation,revision=excluded.revision,digest=excluded.digest,has_conversations=excluded.has_conversations`)
+
+function writeWorkspace(owner: string, row: PersonalWorkspaceSnapshot['items'][number]) {
+  putWorkspace.run(owner,row.workspaceId,[row.workspaceId,row.title,row.path].join(' ').toLowerCase(),JSON.stringify({...row,sessionIds:[]}))
+  const missing = new Set(row.sessionIds)
+  for (const { session } of readMembers.all(owner,row.workspaceId) as {session:string}[]) {
+    if (!missing.delete(session)) removeMember.run(owner,row.workspaceId,session)
   }
-  for (const table of ['workspaces','conversations','members']) db.prepare('DELETE FROM '+table+' WHERE owner=?').run(owner)
-  for (const workspace of snapshot.items) {
-    insertWorkspace.run(owner,workspace.workspaceId,[workspace.workspaceId,workspace.title,workspace.path].join(' ').toLowerCase(),JSON.stringify({ ...workspace, sessionIds: [] }))
-    for (const session of workspace.sessionIds) addMember.run(owner,workspace.workspaceId,session)
+  for (const session of missing) addMember.run(owner,row.workspaceId,session)
+}
+function writeConversation(owner: string, row: NonNullable<PersonalWorkspaceSnapshot['conversations']>[number]) {
+  putConversation.run(owner,row.sessionId,row.updatedAt,[row.sessionId,row.title,row.cwd].join(' ').toLowerCase(),JSON.stringify(row))
+}
+const publish = sqliteOperation(db,true,(request: Extract<PersonalIndexRequest,{op:'publish'|'patch'}>) => {
+  const owner = ownerId(request.owner), generation = request.input.generation
+  const stored = current.get(owner) as (PersonalIndexReceipt & {has_conversations:number}) | undefined
+  const data = request.op === 'patch' ? request.input.delta : request.input.snapshot
+  const revision = data.revision
+  const digest = createHash('sha256').update(JSON.stringify(data)).digest('hex')
+  if ('kind' in data) {
+    if (stored?.generation === generation && stored.revision === revision && stored.digest === digest) return stored
+    if (!stored || stored.has_conversations !== 1 || stored.generation !== generation || revision !== stored.revision + 1
+      || data.base !== 'v1:' + generation + ':' + stored.revision + ':node:' + stored.digest) return null
+    for (const id of data.items?.drop ?? []) { removeWorkspace.run(owner,id); removeMembership.run(owner,id) }
+    for (const row of data.items?.put ?? []) writeWorkspace(owner,row)
+    for (const id of data.conversations?.drop ?? []) removeConversation.run(owner,id)
+    for (const row of data.conversations?.put ?? []) writeConversation(owner,row)
+    // Directory pages use ID or activity order. Membership is a set in this SQLite projection.
+    receipt.run(owner,generation,revision,digest,1)
+  } else {
+    if (stored && (generation < stored.generation || generation === stored.generation && revision <= stored.revision)) {
+      if (generation === stored.generation && revision === stored.revision && digest !== stored.digest) throw new Error('Conflicting directory revision')
+      return stored
+    }
+    const workspaceIds = data.items.map(row => row.workspaceId)
+    const conversationIds = (data.conversations ?? []).map(row => row.sessionId)
+    if (new Set(workspaceIds).size !== workspaceIds.length || new Set(conversationIds).size !== conversationIds.length) {
+      throw new Error('Duplicate personal directory row')
+    }
+    const retained = JSON.stringify(workspaceIds)
+    db.prepare('DELETE FROM workspaces WHERE owner=? AND id NOT IN (SELECT value FROM json_each(?))').run(owner,retained)
+    db.prepare('DELETE FROM members WHERE owner=? AND workspace NOT IN (SELECT value FROM json_each(?))').run(owner,retained)
+    db.prepare('DELETE FROM conversations WHERE owner=? AND id NOT IN (SELECT value FROM json_each(?))').run(owner,JSON.stringify(conversationIds))
+    for (const row of data.items) writeWorkspace(owner,row)
+    for (const row of data.conversations ?? []) writeConversation(owner,row)
+    receipt.run(owner,generation,revision,digest,Number(data.conversations !== undefined))
   }
-  for (const row of snapshot.conversations ?? []) {
-    insertConversation.run(owner,row.sessionId,row.updatedAt,[row.sessionId,row.title,row.cwd].join(' ').toLowerCase(),JSON.stringify(row))
-  }
-  return { generation, revision:snapshot.revision,digest }
+  return { generation,revision,digest }
 })
 
 const page = sqliteOperation(db,false,(request: Extract<PersonalIndexRequest,{op:'page'}>): PersonalIndexPage | null => {
@@ -60,6 +97,6 @@ const page = sqliteOperation(db,false,(request: Extract<PersonalIndexRequest,{op
     rows: rows.map(row => JSON.parse((row as { value: string }).value)) }
 })
 
-  return (input:Exclude<PersonalIndexRequest,{op:'close'}>)=>input.op==='publish'?publish(input):input.op==='page'?page(input):
+  return (input:Exclude<PersonalIndexRequest,{op:'close'}>)=>(input.op==='publish'||input.op==='patch')?publish(input):input.op==='page'?page(input):
     !!db.prepare(`SELECT 1 FROM conversations c JOIN publications p ON p.owner=c.owner WHERE c.owner=? AND c.id=? AND p.has_conversations=1`).get(ownerId(input.owner),input.sessionId)
 }

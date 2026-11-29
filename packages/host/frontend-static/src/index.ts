@@ -12,8 +12,7 @@
  */
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { statSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import { dirname, extname, join, normalize, resolve, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
@@ -47,7 +46,12 @@ const MIME: Record<string, string> = {
   '.json': 'application/json',
   '.map': 'application/json',
   '.webmanifest': 'application/manifest+json',
+  '.woff2': 'font/woff2',
+  '.woff': 'font/woff',
+  '.ttf': 'font/ttf',
 }
+
+const PRECOMPRESSED_EXTENSIONS = new Set(['.woff2', '.woff'])
 
 const STATIC_MISS_CODES: ReadonlySet<string | undefined> = new Set([
   'ENOENT',
@@ -60,13 +64,18 @@ const STATIC_MISS_CODES: ReadonlySet<string | undefined> = new Set([
  * The Gateway keeps a copy of this predicate for its shareable-asset forwarding;
  * keep both aligned.
  */
-const IMMUTABLE_ASSET_PATH = /^\/assets\/[^/]+-[A-Za-z0-9_-]{8,}\.[^/]+$/u
+const IMMUTABLE_ASSET_PATH = /^\/assets\/(?:(?:langs|fonts)\/)?[^/?%\\]+-[A-Za-z0-9_-]{8,}\.[A-Za-z0-9.]+$/u
 
 /** Precompressed variants held for one file generation of an immutable asset. */
 export interface StaticBodyEntry {
   /** File signature the variants were built from; a changed file gets a fresh entry. */
-  stamp: { mtimeMs: number; size: number }
+  stamp: string
   body: PrecompressedBody
+}
+
+async function fileStamp(path: string): Promise<string> {
+  const { dev, ino, size, mtimeNs, ctimeNs } = await stat(path, { bigint: true })
+  return [dev, ino, size, mtimeNs, ctimeNs].join(':')
 }
 
 /** Optional encoding inputs for immutable asset responses. */
@@ -107,18 +116,38 @@ export async function serveStatic(
     res.end()
     return
   }
-  let body: string | Buffer
-  let file: Buffer | undefined
+  const isImmutable = !index && IMMUTABLE_ASSET_PATH.test(pathname)
+  const ext = extname(target)
+  const precompressed = PRECOMPRESSED_EXTENSIONS.has(ext)
+  let body: string | Buffer | undefined
   let type: string
+  let variant: { coding: 'br' | 'gzip'; body: Promise<Buffer> } | undefined
   try {
     if (index) {
       if (!authorizeIndex()) return
       body = await renderIndex()
       type = HTML_MIME
     } else {
-      file = await readFile(target)
-      body = file
-      type = MIME[extname(target)] ?? 'application/octet-stream'
+      type = MIME[ext] ?? 'application/octet-stream'
+      if (isImmutable && !precompressed && options !== undefined) {
+        const stamp = await fileStamp(target)
+        let entry = options.bodies.get(target)
+        if (entry?.stamp !== stamp) {
+          entry = { stamp, body: precompressBody(() => readFile(target), options.onEncodingError) }
+          options.bodies.set(target, entry)
+        }
+        variant = selectVariant(entry.body, options.acceptEncoding)
+        if (variant === undefined) {
+          try {
+            body = await entry.body.identity()
+          } catch (error) {
+            if (options.bodies.get(target) === entry) options.bodies.delete(target)
+            throw error
+          }
+        }
+      } else {
+        body = await readFile(target)
+      }
     }
   } catch (error) {
     // Only absent or non-file targets are 404; other filesystem failures reach
@@ -128,29 +157,12 @@ export async function serveStatic(
     res.end()
     return
   }
-  let variant: { coding: 'br' | 'gzip'; body: Promise<Buffer> } | undefined
-  if (IMMUTABLE_ASSET_PATH.test(pathname) && options !== undefined && file !== undefined) {
-    const stat = statSync(target)
-    let entry = options.bodies.get(target)
-    if (entry === undefined || entry.stamp.mtimeMs !== stat.mtimeMs || entry.stamp.size !== stat.size) {
-      const bytes = file
-      entry = {
-        stamp: { mtimeMs: stat.mtimeMs, size: stat.size },
-        body: precompressBody(() => Promise.resolve(bytes), options.onEncodingError),
-      }
-      options.bodies.set(target, entry)
-      // Schedule the variants off the request path; the producer closes over
-      // bytes already read and cannot reject.
-      void entry.body.identity()
-    }
-    variant = selectVariant(entry.body, options.acceptEncoding)
-  }
   res.writeHead(200, {
     'content-type': type,
-    ...(index ? { 'cache-control': 'no-store' } : IMMUTABLE_ASSET_PATH.test(pathname)
+    ...(index ? { 'cache-control': 'no-store' } : isImmutable
       ? {
         'cache-control': 'public, max-age=31536000, immutable',
-        vary: 'accept-encoding',
+        ...(precompressed ? {} : { vary: 'accept-encoding' }),
         ...(variant === undefined ? {} : { 'content-encoding': variant.coding }),
       }
       : {}),
@@ -166,9 +178,32 @@ export async function serveStatic(
 export function apply(ctx: Context, config: Config): void {
   const distIndex = config.distIndex
   const distRoot = dirname(distIndex)
+  let cachedIndex: { stamp: string; html: Promise<string> } | undefined
+  const readIndexTemplate = async (): Promise<string> => {
+    const stamp = await fileStamp(distIndex)
+    if (cachedIndex?.stamp !== stamp) cachedIndex = { stamp, html: readFile(distIndex, 'utf8') }
+    const entry = cachedIndex
+    try {
+      return await entry.html
+    } catch (error) {
+      if (cachedIndex === entry) cachedIndex = undefined
+      throw error
+    }
+  }
   // Insert after all index transforms so the base precedes every resource reference.
   const renderIndex = async (request: IncomingMessage): Promise<string> => {
-    const body = ctx.webServer.renderIndex(await readFile(distIndex, 'utf8'), request)
+    const rows = ctx.webServer.collectIndexInjections(request)
+    const html = renderIndexInjections(await readIndexTemplate(), rows)
+    const transformed = ctx.webServer.applyIndexTaps(html)
+    let body = transformed
+    if (html === transformed && rows.every(row => row.kind === 'global' || row.kind === 'script-preload'
+      || row.kind === 'script-src' && row.placement === 'head' || row.kind === 'script' && row.placement === 'head' && row.role === 'module-bootstrap')) {
+      const effects = JSON.stringify({
+        globals: rows.flatMap(row => row.kind === 'global' ? [row.name] : []),
+        scripts: rows.flatMap(row => row.kind === 'script-src' ? [row.src] : []),
+      }).replaceAll('<', '\\u003c')
+      body = body.replace(/<\/head>/i, () => '<script type="application/json" id="dsh-runtime-switch-sources">' + effects + '</script></head>')
+    }
     return body.replace(/<head(?:\s[^>]*)?>/i, open => `${open}<base href="./">`)
   }
   const bodies = new Map<string, StaticBodyEntry>()
@@ -186,7 +221,7 @@ export function apply(ctx: Context, config: Config): void {
     if (req.method === 'GET' && rawPath === '/' && url.searchParams.get('dshBootstrap') === '1') {
       if (!ctx.connection.authorizeIndex(req, res)) return
       const rows = ctx.webServer.collectIndexInjections(req)
-      const html = renderIndexInjections(await readFile(distIndex, 'utf8'), rows)
+      const html = renderIndexInjections(await readIndexTemplate(), rows)
       const transformed = ctx.webServer.applyIndexTaps(html)
       res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
       res.end(JSON.stringify(transformed !== html ? { version: 1, kind: 'full-index' }

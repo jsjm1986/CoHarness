@@ -197,4 +197,21 @@ onGraphChanged(listener: () => void): () => void
 ```
 
 Source: [`packages/client/modules/src/index.ts`](../../packages/client/modules/src/index.ts)
+
+<a id="web-events"></a>
+
+### `web/*` events
+
+<a id="webruntime-switch-blocked--bail"></a>
+
+#### `web/runtime-switch-blocked` — bail
+
+Retain the current document while a plugin owns unsaved user input. @mode bail
+
+```ts cordis-catalog
+/** Retain the current document while a plugin owns unsaved user input. @mode bail */
+'web/runtime-switch-blocked'(): true | undefined
+```
+
+Source: [`packages/client/modules/src/client/manifest.ts`](../../packages/client/modules/src/client/manifest.ts)
 <!-- END GENERATED cordis-surface -->

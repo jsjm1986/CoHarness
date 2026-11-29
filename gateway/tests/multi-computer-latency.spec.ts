@@ -24,7 +24,10 @@ describe('multi-computer forwarding counter invariants', () => {
 
     expect(scenarios.s1_concurrentPageBurst6.pgAndPool.remoteTunnelAuthorizeChannel).toBe(1)
     expect(scenarios.s1_concurrentPageBurst6.pgAndPool.remoteTunnelAccessSync).toBe(0)
-    expect(scenarios.s1_concurrentPageBurst6.pgAndPool.remoteTunnelAccessSyncSkipped).toBeGreaterThanOrEqual(2)
+    // 5 of the 6 burst RPCs (including /api/terminal/list) now hit single-SQL readySession;
+    // the remaining /api/files/list hits ordinary proxyRequest and skips remote accessSync.
+    expect(scenarios.s1_concurrentPageBurst6.pgAndPool.remoteTunnelReadySession).toBe(5)
+    expect(scenarios.s1_concurrentPageBurst6.pgAndPool.remoteTunnelAccessSyncSkipped).toBeGreaterThanOrEqual(1)
 
     expect(scenarios.s2_warmInteractiveSequential10.pgAndPool.remoteTunnelAccessSync).toBe(0)
     expect(scenarios.s2_warmInteractiveSequential10.pgAndPool.remoteTunnelProxyAdmission).toBe(0)

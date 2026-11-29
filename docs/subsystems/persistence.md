@@ -458,8 +458,8 @@ async open(id: SessionId, access: SessionAccessType, options?: SessionPersistenc
 async flush(): Promise<void>
 
 /**
- * Observe one stored session without reading its event log or taking
- * ownership; pending creates count before they materialize.
+ * Observe one stored Session without taking ownership. A detached pending
+ * create is visible immediately. Durable snapshots carry the provider's catalog facts.
  * @param id - the stored session to observe.
  * @param options - optional cancellation.
  * @returns the snapshot, or `undefined` when the session does not exist.
@@ -771,6 +771,13 @@ readHistoryIndex( _id: SessionId, _maxItems: number = DEFAULT_SESSION_HISTORY_IN
  * @returns one header and opaque revision per materialized session without loading full logs.
  */
 async listSnapshots(signal?: AbortSignal): Promise<SessionPersistenceSnapshot[]>
+
+/**
+ * Open one consumer's repeated metadata listing. Each call observes current storage,
+ * including independent writers. Dropping the function releases observer-local reuse.
+ * @returns a cancellable listing with the same snapshots and order as `listSnapshots`.
+ */
+openSnapshotListing(): (signal?: AbortSignal) => Promise<SessionPersistenceSnapshot[]>
 
 /**
  * Reserve a browser draft before an Agent is created. Local providers return

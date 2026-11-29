@@ -10,7 +10,7 @@ import clsx from 'clsx'
 import { writeClipboard } from '../clipboard.ts'
 import { CodeToolbar, type CodeToolbarLabels } from '../CodeToolbar.tsx'
 import {
-  StreamingHighlightSession, grammarLoadCount, highlightToHtml, subscribeGrammarLoaded,
+  StreamingHighlightSession, highlightToHtml, isGrammarReady, subscribeGrammarForLang,
 } from './highlight.ts'
 import type { HighlightSpan, StreamingHighlightFrame } from './highlight.ts'
 import { useViewportHighlighting } from './useViewportHighlighting.ts'
@@ -69,10 +69,11 @@ export function CodeBlock({
   const sourceLines = lineNumbers ? trimmed.split('\n') : undefined
   const rootRef = useRef<HTMLDivElement>(null)
   const highlighting = useViewportHighlighting(rootRef, lang)
-  // Re-render when a lazy grammar finishes loading, so a fence that showed plain
-  // text while its language's grammar imported picks up highlighting. The
-  // snapshot value is opaque; only its change across renders drives the memo.
-  const loaded = useSyncExternalStore(subscribeGrammarLoaded, grammarLoadCount, grammarLoadCount)
+  // Re-render only when this fence's own lazy grammar finishes loading, so
+  // loading an unrelated language never re-highlights mounted blocks.
+  const subscribeGrammar = useCallback((listener: () => void) => subscribeGrammarForLang(lang, listener), [lang])
+  const readGrammarReady = useCallback(() => isGrammarReady(lang), [lang])
+  const loaded = useSyncExternalStore(subscribeGrammar, readGrammarReady, readGrammarReady)
   const streamRef = useRef<StreamingHighlightSession | null>(null)
   const lineCacheRef = useRef<{
     code: string

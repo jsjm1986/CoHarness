@@ -714,6 +714,11 @@
   cursor: default;
 }
 
+.primary[data-stopping] {
+  opacity: 0.65;
+  cursor: progress;
+}
+
 /* transitions `09-icon-swap` (MIT): the send/stop glyph enters at .25 scale
    + 2px blur over 250ms. */
 @keyframes icon-swap {

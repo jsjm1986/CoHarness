@@ -57,6 +57,8 @@ const MIN_TITLE_REVEAL_PX = 8
 
 /* Marquee travel speed: slow enough to read the text as it passes. */
 const TITLE_MARQUEE_PX_PER_MS = 0.03
+/* Dwell threshold before hover warms a Session tail page; pointerdown prefetches immediately. */
+const HOVER_PREFETCH_DELAY_MS = 80
 
 /**
  * Place the title's scroll position and publish the stylesheet's fade-mask
@@ -477,10 +479,11 @@ function SessionHoverContent({ node, now, renderSlot, t }: {
  * @param props.t - Workspace-browser translation seat.
  * @returns the result row.
  */
-export function SearchResultItem({ result, currentId, onOpen, onUnarchive, t }: {
+export function SearchResultItem({ result, currentId, onOpen, onPrefetch, onUnarchive, t }: {
   result: SearchResultNode
   currentId: string | undefined
   onOpen: (id: SearchResultNode['id']) => void
+  onPrefetch?: ((id: SearchResultNode['id']) => void) | undefined
   onUnarchive: (id: SearchResultNode['id']) => void
   t: RowTranslate
 }) {
@@ -493,6 +496,9 @@ export function SearchResultItem({ result, currentId, onOpen, onUnarchive, t }: 
       role="treeitem"
       aria-selected={selected}
       aria-description={result.archived ? t('toast.archivedNotOpenable') : undefined}
+      onPointerDown={(event) => {
+        if (event.button === 0 && !selected && !result.archived) onPrefetch?.(result.id)
+      }}
       onClick={() => { onOpen(result.id) }}
     >
       <span className={css.searchResultHeading}>
@@ -551,12 +557,14 @@ export function SearchResultItem({ result, currentId, onOpen, onUnarchive, t }: 
  * @returns the session row.
  */
 export function SessionNodeItem({
-  node, currentId, now, onOpen, onRenameRequest, renderSlot, onReveal, drag, t,
+  node, currentId, now, onOpen, onPrefetch, onRenameRequest, renderSlot, onReveal, drag, t,
 }: {
   node: SessionNode
   currentId: string | undefined
   now: number
   onOpen: (id: SessionNode['id']) => void
+  /** Speculatively warm this Session's tail page on hover dwell or primary pointerdown. */
+  onPrefetch?: ((id: SessionNode['id']) => void) | undefined
   /** Open the rename dialog from a title double-click (id + current title). */
   onRenameRequest: (id: SessionNode['id'], currentTitle: string) => void
   /** Scroll this row into view after search navigation, then acknowledge it. */
@@ -587,6 +595,15 @@ export function SessionNodeItem({
   const rowRef = useRef<HTMLDivElement>(null)
   const titleRef = useRef<HTMLSpanElement>(null)
   const marquee = useTitleMarquee(titleRef)
+  const prefetchTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const cancelPrefetchTimer = (): void => {
+    if (prefetchTimer.current !== null) {
+      clearTimeout(prefetchTimer.current)
+      prefetchTimer.current = null
+    }
+  }
+  useEffect(() => cancelPrefetchTimer, [node.id, onPrefetch, selected, row.archived, row.blank])
+  const canPrefetch = !selected && !row.blank && !row.archived && onPrefetch !== undefined
   useEffect(() => {
     if (onReveal === undefined) return
     rowRef.current?.scrollIntoView({ block: 'nearest' })
@@ -606,14 +623,30 @@ export function SessionNodeItem({
       aria-selected={selected}
       aria-description={row.archived ? t('toast.archivedNotOpenable') : undefined}
       tabIndex={0}
+      onPointerDown={(event) => {
+        cancelPrefetchTimer()
+        if (event.button !== 0 || !canPrefetch || (event.target as Element).closest('button, a, input, [role="menuitem"]')) return
+        onPrefetch(node.id)
+      }}
       onClick={() => { onOpen(node.id) }}
       onKeyDown={(event) => {
         if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return
         event.preventDefault()
         onOpen(node.id)
       }}
-      onPointerEnter={marquee.enter}
-      onPointerLeave={marquee.leave}
+      onPointerEnter={(event) => {
+        marquee.enter()
+        if (event.pointerType !== 'mouse' || !canPrefetch) return
+        cancelPrefetchTimer()
+        prefetchTimer.current = setTimeout(() => {
+          prefetchTimer.current = null
+          onPrefetch(node.id)
+        }, HOVER_PREFETCH_DELAY_MS)
+      }}
+      onPointerLeave={() => {
+        marquee.leave()
+        cancelPrefetchTimer()
+      }}
       draggable={draggable}
       onDragStart={!draggable
         ? undefined

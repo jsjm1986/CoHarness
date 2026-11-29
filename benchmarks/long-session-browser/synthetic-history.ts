@@ -20,15 +20,16 @@ export const DELTAS = 120
 export const PACE_MS = 16
 
 /** Create mixed prose, code, reasoning and tool history without reading user data.
+ * @param turns - Number of historical turns in the fixture.
  * @returns Current Session JSONL accepted by the shared Web seeder.
  */
-export function syntheticHistory(): string {
+export function syntheticHistory(turns = HISTORY_TURNS): string {
   const session = Session.create(SessionId(SESSION_ID))
-  for (let turn = 1; turn <= HISTORY_TURNS; turn++) {
+  for (let turn = 1; turn <= turns; turn++) {
     session.append('turn/start', { turn })
     session.append('step/start', { turn, step: 1 })
     if (turn === 1) session.append('system/message', {
-      turn, step: 1, message: createSystemMessage('', '@deepseek-ai/dsh-system-prompt'),
+      turn, step: 1, message: createSystemMessage(''),
     }, { surfaceOp: 'append' })
     const user = session.append('user/message', createUserMessage({
       content: [{ type: 'text', text: 'Review synthetic change ' + String(turn) + ': 检查增量渲染。 '.repeat(30) }],
@@ -86,10 +87,43 @@ export function syntheticHistory(): string {
   return [JSON.stringify({ type: 'session', version: SESSION_FORMAT_VERSION, id: '{{sessionId}}', createdAt: 1700000000000, cwd: '{{cwd}}', isSeeded: false, delegationDepth: 0 }), ...session.snapshotEvents().map(event => JSON.stringify(event)), ''].join('\n')
 }
 
+/**
+ * A 16 KiB TypeScript reply delivered in 256 equal increments. The later comment
+ * is visible before the remainder of the fence and triggers the in-stream input probe.
+ * @returns assistant deltas, the input checkpoint, and the verbatim code expected in Chat.
+ */
+export function syntheticCodeReply(): { deltas: string[]; inputMarker: string; selectionMarker: string; code: string } {
+  const size = 16_384
+  const deltaSize = 64
+  const opening = '```ts\n'
+  const closing = '\n```\n\n' + DONE
+  const bodySize = size - opening.length - closing.length
+  const inputMarker = 'SYNTHETIC_REPLY_MIDDLE'
+  let body = '// ' + FIRST + '\n'
+  let marked = false
+  let selectionMarker = ''
+  for (let index = 0; ; index++) {
+    const entry = 'export function formatEntry' + String(index) + '(id: string): string {\n'
+      + '  const label = id.trim()\n  return label.length ? label : "unnamed"\n}\n'
+    if (body.length + entry.length + 5 > bodySize) break
+    body += entry
+    if (selectionMarker === '' && body.length >= 14_000) selectionMarker = 'formatEntry' + String(index)
+    if (body.length >= 12_000 && !marked) {
+      body += '// ' + inputMarker + '\n'
+      marked = true
+    }
+  }
+  const code = body + '//' + '.'.repeat(bodySize - body.length - 2)
+  const text = opening + code + closing
+  return { code, inputMarker, selectionMarker, deltas: Array.from({ length: size / deltaSize }, (_, index) =>
+    text.slice(index * deltaSize, (index + 1) * deltaSize)) }
+}
+
 /** Create one paced response; replay owns delays outside the browser.
+ * @param increments - Text deltas for the reply, or the short prose continuation when omitted.
  * @returns Stream chunks ending in a visible completion marker.
  */
-export function syntheticReply(): StreamChunk[] {
-  const deltas = Array.from({ length: DELTAS }, (_, i) => i === 0 ? FIRST + ' ' : i === DELTAS - 1 ? DONE : 'Synthetic response ' + String(i) + '. ')
+export function syntheticReply(increments?: readonly string[]): StreamChunk[] {
+  const deltas = increments ?? Array.from({ length: DELTAS }, (_, i) => i === 0 ? FIRST + ' ' : i === DELTAS - 1 ? DONE : 'Synthetic response ' + String(i) + '. ')
   return [{ type: 'block-start', index: 0, blockType: 'text' }, ...deltas.map(text => ({ type: 'text-delta' as const, index: 0, text })), { type: 'block-end', index: 0, block: { type: 'text', text: deltas.join('') } }, { type: 'usage', usage: { inputTokens: 4000, outputTokens: 800 } }, { type: 'finish', reason: { kind: 'stop' } }]
 }

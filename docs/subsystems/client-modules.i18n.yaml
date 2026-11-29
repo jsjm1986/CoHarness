@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/client-modules.md
 document:
-  en: 30565d0fb76b9a6cad415d40dab42fcf8f34683f
-  zh: 8c3bfa77cbdbc796eecee7518d152bfb613ccaa8
+  en: 5bfd60df3379608a2a874f42dfc276919749f5dd
+  zh: 9c0992ab24c7bcf25eb027e402c65b84cc8270aa
 /client-modules:
   en: e256a29cc5bc2726
   zh: e181d6b1a6e5c647

@@ -106,7 +106,7 @@ export async function createExecutionFixture(pool: Pool, options: {
   const peerPersonal = await start('user', peer.id, peer.uuid)
   const key = generateKeyPairSync('ed25519')
   const principals = new GatewayPrincipalSigner(key.privateKey, slug, 60_000)
-  const conversationStore = new PostgresConversationStore(pool)
+  const conversationStore = new PostgresConversationStore(pool, undefined, context.nodeId)
   const conversations = conversationStore.forRuntime({ organizationId, runtimeId: project.runtimeId })
   const accessMonitor = new PostgresAccessMonitor(context, 60_000)
   await accessMonitor.synchronize()
@@ -161,10 +161,10 @@ export async function createExecutionFixture(pool: Pool, options: {
     try { parsed = JSON.parse(text) } catch { parsed = text }
     return { status: response.status, body: parsed as T }
   }
-  const session = async (runtime = project, parentSessionId?: string, isSeeded = false): Promise<string> => {
+  const session = async (runtime = project, parentSessionId?: string, isSeeded = false, cwd?: string): Promise<string> => {
     const id = randomUUID()
     if (runtime.kind === 'project') await conversationStore.forRuntime({ organizationId, runtimeId: runtime.runtimeId }).create({ id, organizationId, runtimeId: runtime.runtimeId, projectId: runtime.uuid,
-      creatorUserId: admin.uuid, sessionFormatVersion: 3, createdAt: Date.now(), visibility: 'project',
+      creatorUserId: admin.uuid, sessionFormatVersion: 3, createdAt: Date.now(), visibility: 'project', ...(cwd === undefined ? {} : { cwd }),
       ...(parentSessionId === undefined ? {} : { parentSessionId }), ...(isSeeded ? { seedLength: 0 } : {}) })
     assert.equal((await call('register-session', { sessionId: id, parentSessionId, isSeeded }, undefined, runtime)).status, 200)
     return id

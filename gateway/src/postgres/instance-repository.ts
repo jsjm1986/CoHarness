@@ -1,6 +1,6 @@
 import type { NodeProjectFiles } from '../node-content-files.ts'
 import {getProjectContentBinding,NodeContentUnavailable} from '../node-content-store.ts'
-import { RuntimeStartBlockedError, RuntimeAssignmentMissingError, RuntimeGenerationConflictError, type InstanceRepository, type RuntimeInstanceSnapshot, type RuntimeTarget, type RuntimeStartIntent, type RuntimeStopReason,
+import { RuntimeStartBlockedError, RuntimeAssignmentMissingError, RuntimeGenerationConflictError, type InstanceRepository, type RuntimeInstanceSnapshot, type RuntimeStartEligibility, type RuntimeTarget, type RuntimeStartIntent, type RuntimeStopReason,
   type RuntimeStopLease, type RuntimeStopOperationId, type RuntimeStopPurpose } from '../instances.ts'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import type { PersonalRuntimePolicy } from '../instances.ts'
@@ -372,9 +372,15 @@ export class PostgresInstanceRepository implements InstanceRepository {
     return Number(generation)
   }
 
-  async startEligibility(target: RuntimeTarget): Promise<{ stopReason: RuntimeStopReason | null } | null> {
+  async startEligibility(target: RuntimeTarget): Promise<RuntimeStartEligibility | null> {
     const owner = ownerJoin(target)
-    const result = await this.context.pool.query<{ stop_reason: RuntimeStopReason | null }>(`SELECT i.stop_reason
+    const result = await this.context.pool.query<{
+      stop_reason: RuntimeStopReason | null
+      port: number
+      observed_state: string
+      generation: string
+      launch_stamp: string | null
+    }>(`SELECT i.stop_reason,i.port,i.observed_state,i.generation::text,i.launch_stamp
       FROM harness.instances i ${owner.join}
       WHERE i.organization_id=$1 AND i.assigned_node_id=$2 AND ${owner.predicate} AND ${activeOwnerPredicate(target)}
         AND i.provisioning_state='ready'
@@ -383,7 +389,13 @@ export class PostgresInstanceRepository implements InstanceRepository {
           i.organization_id,i.assigned_node_id,i.node_connection_id,i.node_connection_epoch))`,
     [this.context.organizationId, this.context.nodeId, target.id, target.runtimeId ?? null])
     const row = result.rows[0]
-    return row === undefined ? null : { stopReason: row.stop_reason }
+    return row === undefined ? null : {
+      stopReason: row.stop_reason,
+      port: row.port,
+      state: row.observed_state,
+      generation: Number(row.generation),
+      launchStamp: row.launch_stamp,
+    }
   }
 
   async markReady(target: RuntimeTarget, generation: number): Promise<void> {

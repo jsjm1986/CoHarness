@@ -16,8 +16,12 @@ export interface ResourceLease {
   readonly operationId?: ResourceOperationId
   /** Caller or provider cancellation, including after uncertain cleanup; owners still report its actual outcome. */
   readonly signal: AbortSignal
-  /** Report proven execution quiescence. A provider may own another delivery attempt while occupation stays reserved. */
-  release(): Promise<void>
+  /**
+   * Report proven execution quiescence. Occupation stays reserved until the provider confirms delivery.
+   * @param options - permit provider-owned asynchronous acknowledgement after a completed model stream.
+   * @returns once delivered or handed to a provider that joins delivery at shutdown.
+   */
+  release(options?: { readonly deferAcknowledgement: boolean }): Promise<void>
   /** Report unconfirmed cleanup; occupation and cancellation remain until actual completion. */
   uncertain(): Promise<void>
 }

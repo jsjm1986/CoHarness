@@ -159,8 +159,10 @@ const pool = createPostgresPool(databaseUrl, {
   maxCheckoutQueue: cfg.databaseMaxCheckoutQueue,
   connectionTimeoutMillis: cfg.databaseConnectionTimeoutMs,
 })
+const controlMinConnections = Math.min(2, cfg.databaseControlMaxConnections)
 const controlPool = createPostgresPool(controlDatabaseUrl, {
   max: cfg.databaseControlMaxConnections,
+  min: controlMinConnections,
   maxCheckoutQueue: cfg.databaseControlMaxCheckoutQueue,
   connectionTimeoutMillis: cfg.databaseConnectionTimeoutMs,
   application_name: `hgw-control:${cfg.computeNodeName}`,
@@ -198,6 +200,11 @@ if (cfg.databaseMinConnections > 0) {
   void Promise.all(Array.from({ length: cfg.databaseMinConnections },
     async () => { (await pool.connect()).release() }))
     .catch((error: unknown) => { console.error('[gateway] PostgreSQL pool warm-up failed:', error) })
+}
+if (controlMinConnections > 0) {
+  void Promise.all(Array.from({ length: controlMinConnections },
+    async () => { (await controlPool.connect()).release() }))
+    .catch((error: unknown) => { console.error('[gateway] PostgreSQL control pool warm-up failed:', error) })
 }
 const startupAbort = new AbortController()
 const onStartupSignal = (): void => { startupAbort.abort() }
@@ -302,7 +309,7 @@ await pool.query('UPDATE harness.compute_nodes SET principal_public_key=$3 WHERE
 const instanceRepository = new PostgresInstanceRepository(context, cfg.instancePortBase, nodeProjects, nodeFiles, cfg.runtimeTokenCacheMs)
 const authenticateRuntimeControlToken = (token: string) =>
   instanceRepository.authenticateRuntimeControlToken(token, controlPool, baselineWriteEpoch)
-const conversations = new PostgresConversationStore(pool, contentVolume)
+const conversations = new PostgresConversationStore(pool, contentVolume, context.nodeId)
 // Launcher is local child-process (dev) unless HGW_LAUNCHER=systemd (Linux prod);
 // the systemd options factory is only evaluated in the systemd case.
 const launcher = selectLauncher(cfg, () => ({
@@ -537,6 +544,7 @@ const poolUsage = (source: typeof pool) => ({
   total: source.totalCount, idle: source.idleCount, waiting: source.waitingCount,
   maximum: source.options.max ?? null, admission: poolAdmissionSnapshot(source),
 })
+const releaseAssets = ReleaseAssets.forConfig(cfg)
 const deps: GatewayDeps = {
   revalidateOnComputer:token=>auth.validateOnComputer(token),
   qualifyStreamOnComputer: token => auth.qualifyForStreamOnComputer(token, pool),
@@ -574,6 +582,7 @@ const deps: GatewayDeps = {
   audit,
   governance,
   collaboration,
+  projectDecisions: collaboration,
   progress,
   documents: documentCatalog,
   archives,
@@ -612,7 +621,7 @@ const deps: GatewayDeps = {
   leaseControlGate: refreshNodeControlGate,
   governanceRecovery: governanceRebuildAdmission,
   writerSpan,
-  releaseAssets: ReleaseAssets.forConfig(cfg),
+  releaseAssets,
   databasePerformance: () => ({
     ...poolUsage(pool), control: poolUsage(controlPool), accessListener: poolUsage(accessListenerPool),
   }),
@@ -1158,6 +1167,7 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
   await settle([
     () => peerBackupRelay.close(),
     () => runtimeAssets.close(),
+    () => releaseAssets?.close(),
     () => nodeServiceProxy?.close(),
     () => progress.close(), () => gatewayModelBudget.close(), () => resourcePressure.dispose(), () => tunnelAccess.shutdown(),
   ])

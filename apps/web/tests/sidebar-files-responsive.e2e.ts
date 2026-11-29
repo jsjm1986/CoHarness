@@ -6,7 +6,7 @@ import type { Browser, Page } from 'playwright'
 import { expect, it } from 'vitest'
 import { clientSessionKey } from '@deepseek-ai/dsh-host-apiproxy/api'
 import { launchWebScaffold, seedSession, watchConsole, captureStableAria, compareOrRefreshGolden, webSnapshotMode } from './scaffold.ts'
-import { responsiveBrowser, responsiveBrowserName } from './responsive-browser.ts'
+import { nativeTabKey, responsiveBrowser, responsiveBrowserName } from './responsive-browser.ts'
 import { auditWorkflowState, newWorkflowPage } from './workflow-responsive-state.ts'
 import { saveFailureShot } from './support.ts'
 
@@ -70,6 +70,49 @@ it('reads real empty directories and recovers a failed child without replacing i
     await auditWorkflowState(target, 'sidebar-files', 'recovered-child', tree, [restored, reload])
     await compareOrRefreshGolden(fileURLToPath(new URL('./expected/frontend-responsiveness/sidebar-files.expected.md', import.meta.url)),
       await captureStableAria(target, '[data-files-state="tree"]', world.workspaceCwd), webSnapshotMode())
+    await empty.click()
+    const count = 512
+    const filename = (index: number): string => 'item-' + String(index).padStart(3, '0') + '.txt'
+    for (let offset = 0; offset < count; offset += 32) {
+      await Promise.all(Array.from({ length: 32 }, (_, index) => {
+        const name = filename(offset + index)
+        return writeFile(join(world.workspaceCwd, 'empty', name), name)
+      }))
+    }
+    await empty.focus()
+    const started = performance.now()
+    await target.keyboard.press('Enter')
+    const file = (index: number) => tree.locator('[data-files-path$="/' + filename(index) + '"] > button')
+    await file(0).waitFor({ state: 'visible' })
+    const opened = performance.now()
+    console.info('SIDEBAR_LARGE_DIRECTORY_OPEN', JSON.stringify({ count, expandToFirstRowMs: opened - started }))
+    expect(await emptyDirectory.locator('ul [data-files-entry]').count()).toBe(count)
+    expect(await empty.evaluate(button => button === document.activeElement)).toBe(true)
+    const keyboardStart = performance.now()
+    await file(count - 2).focus()
+    await target.keyboard.press(nativeTabKey())
+    const last = file(count - 1)
+    expect(await last.evaluate(button => button === document.activeElement)).toBe(true)
+    const scroll = await last.evaluate((button) => {
+      const treeBody = button.closest('[data-files-body]')!
+      const row = button.getBoundingClientRect()
+      const region = treeBody.getBoundingClientRect()
+      return {
+        scrollTop: treeBody.scrollTop,
+        visible: row.top >= region.top && row.bottom <= region.bottom,
+        height: row.height,
+        minimum: matchMedia('(pointer: coarse)').matches ? Number.parseFloat(getComputedStyle(button).getPropertyValue('--dsw-touch-target')) : 0,
+      }
+    })
+    expect(scroll.scrollTop).toBeGreaterThan(0)
+    expect(scroll.visible).toBe(true)
+    expect(scroll.height).toBeGreaterThanOrEqual(scroll.minimum)
+    console.info('SIDEBAR_LARGE_DIRECTORY', JSON.stringify({
+      count, keyboardToLastRowMs: performance.now() - keyboardStart,
+    }))
+    await compareOrRefreshGolden(fileURLToPath(new URL('./expected/frontend-responsiveness/sidebar-files-large.expected.md', import.meta.url)),
+      await last.ariaSnapshot(), webSnapshotMode())
+    await empty.click()
     await restored.click()
     await target.locator('[data-workspace-file-preview]').filter({ hasText: 'Owned sidebar file recovered.' }).waitFor()
     expect(tripwire.pageErrors).toEqual([])

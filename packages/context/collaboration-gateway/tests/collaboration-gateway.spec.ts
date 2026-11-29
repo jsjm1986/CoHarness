@@ -185,6 +185,42 @@ describe('GatewayCollaboration', () => {
     expect(request).toHaveBeenCalledTimes(2)
     await fiber.dispose()
   })
+
+  it.each([null, { 's-shared': { visibility: 'project', projectId: -1 } }])('refuses malformed batch metadata', async (metadata) => {
+    const ctx = new Context()
+    ctx.provide('gatewayRuntime', { requireCurrent: () => PRINCIPAL, sessionCreation: () => undefined,
+      request: async () => Response.json({ sessionIds: ['s-shared'], metadata }),
+    })
+    try {
+      await ctx.plugin(GatewayCollaboration)
+      await expect(ctx.collaboration.capture().readableSessions!([SessionId('s-shared')])).rejects.toThrow('invalid readable session metadata')
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it('returns batch visibility and projectId metadata from readableSessions in one round-trip', async () => {
+    const request = vi.fn((path: string) => {
+      expect(path).toBe('/internal/runtime/collaboration/readable')
+      return Promise.resolve(new Response(JSON.stringify({
+        sessionIds: ['s-shared', 's-private'],
+        metadata: {
+          's-shared': { visibility: 'project', projectId: 41 },
+          's-private': { visibility: 'private', projectId: 41 },
+        },
+      }), { status: 200, headers: { 'content-type': 'application/json' } }))
+    })
+    const ctx = new Context()
+    ctx.provide('gatewayRuntime', { requireCurrent: () => PRINCIPAL, request, sessionCreation: () => undefined })
+    const fiber = ctx.plugin(GatewayCollaboration)
+    await fiber.await()
+    const authority = ctx.collaboration.capture()
+
+    const meta = await authority.readableSessions?.([SessionId('s-shared'), SessionId('s-private'), SessionId('s-hidden')])
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(meta?.get(SessionId('s-shared'))).toEqual({ visibility: 'project', projectId: 41 })
+    expect(meta?.get(SessionId('s-private'))).toEqual({ visibility: 'private', projectId: 41 })
+    expect(meta?.has(SessionId('s-hidden'))).toBe(false)
+    await fiber.dispose()
+  })
 })
 
 it('derives scope-level capabilities without contacting the gateway', async () => {

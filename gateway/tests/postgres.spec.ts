@@ -1836,7 +1836,7 @@ describePg('PostgreSQL baseline', () => {
       mode: 'rw',
     })
     const runtimeSessionId = `runtime-private-${suffix}`
-    const runtimeBlankId = `runtime-blank-${suffix}`
+    const runtimeBlankId = '__proto__'
     const appendBody = {
       sessionId: runtimeSessionId,
       batchId: randomUUID(),
@@ -1951,7 +1951,10 @@ describePg('PostgreSQL baseline', () => {
         }),
       })
       expect(blankReadable.status).toBe(200)
-      expect(await blankReadable.json()).toEqual({ sessionIds: [runtimeBlankId] })
+      const readableDraft = { sessionIds: [runtimeBlankId], metadata: {
+        [runtimeBlankId]: { visibility: 'project', projectId: projectPublicId },
+      } }
+      expect(await blankReadable.json()).toEqual(readableDraft)
 
       const blankProjectReadable = await fetch(`${runtime.base}/internal/runtime/collaboration/readable`, {
         method: 'POST',
@@ -1966,7 +1969,7 @@ describePg('PostgreSQL baseline', () => {
         }),
       })
       expect(blankProjectReadable.status).toBe(200)
-      expect(await blankProjectReadable.json()).toEqual({ sessionIds: [runtimeBlankId] })
+      expect(await blankProjectReadable.json()).toEqual(readableDraft)
 
       const forged = await fetch(`${runtime.base}/internal/runtime/session/append`, {
         method: 'POST',

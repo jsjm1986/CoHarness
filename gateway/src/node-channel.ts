@@ -6,8 +6,8 @@ import WebSocket, { WebSocketServer } from 'ws'
 import type { UserRow } from './auth.ts'
 import { NodeAccessError, type NodeLease } from './node-access.ts'
 import {
-  NODE_CHANNEL_PROTOCOL, NODE_CONNECTION_HEADER, NODE_EPOCH_HEADER, NodeChannelError, nodeChannelReplySchema,
-  type NodeChannelConfig, type NodeProbeId, type NodeProbeInfo, type NodeProbeResult,
+  NODE_CHANNEL_PROTOCOL, NODE_CONNECTION_HEADER, NODE_EPOCH_HEADER, NODE_SERVICE_MODES_HEADER, NodeChannelError, nodeChannelReplySchema,
+  type NodeChannelConfig, type NodeProbeId, type NodeProbeInfo, type NodeProbeResult, type NodeServiceMode,
 } from './node-channel-protocol.ts'
 import { parseNodeChannelFrame, sendNodeChannelFrame } from './node-channel-wire.ts'
 import type { PostgresNodeAccessService } from './postgres/node-access-service.ts'
@@ -25,11 +25,18 @@ interface Peer {
   socket: WebSocket
   token: string
   lease: NodeLease
+  supportsH2: boolean
   pending: Map<NodeProbeId, Pending>
   services: Map<NodeProbeId, (error: unknown) => void>
   closed: Promise<void>
   disposed: boolean
   expiry?: ReturnType<typeof setTimeout>
+}
+
+function peerSupportsH2(header: string | string[] | undefined): boolean {
+  const raw = Array.isArray(header) ? header.join(',') : header
+  if (raw === undefined) return false
+  return raw.split(',').some(token => token.trim() === 'h2')
 }
 
 function cancelled(signal: AbortSignal): NodeChannelError {
@@ -143,15 +150,16 @@ export class GatewayNodeChannels implements NodeServiceChannels {
         }))
         if (this.lifetime.signal.aborted || socket.destroyed) throw new NodeChannelError(503, 'node-channel/closed')
         if (!this.peers.has(lease.nodeId) && this.peers.size >= this.config.maxConnections) throw new NodeChannelError(503, 'node-channel/busy')
-        this.server.handleUpgrade(request, socket, head, ws => { this.attach(ws, token, lease) })
+        const supportsH2 = peerSupportsH2(request.headers[NODE_SERVICE_MODES_HEADER])
+        this.server.handleUpgrade(request, socket, head, ws => { this.attach(ws, token, lease, supportsH2) })
       } finally { this.opening -= 1 }
     })())
   }
 
-  private attach(socket: WebSocket, token: string, lease: NodeLease): void {
+  private attach(socket: WebSocket, token: string, lease: NodeLease, supportsH2: boolean): void {
     const previous = this.peers.get(lease.nodeId)
     if (previous !== undefined) this.drop(previous, new NodeChannelError(503, 'node-channel/disconnected'))
-    const peer: Peer = { socket, token, lease, disposed: false, pending: new Map(), services: new Map(),
+    const peer: Peer = { socket, token, lease, supportsH2, disposed: false, pending: new Map(), services: new Map(),
       closed: new Promise<void>(resolve => { socket.once('close', () => { resolve() }) }) }
     this.peers.set(lease.nodeId, peer)
     this.sockets.add(peer)
@@ -235,18 +243,30 @@ export class GatewayNodeChannels implements NodeServiceChannels {
   }
 
   /**
+   * Report whether the currently connected peer advertised HTTP/2 trunk support.
+   * @param nodeId - target enrolled computer identity.
+   * @returns true when the live control peer supports multiplexed HTTP/2 service trunks.
+   */
+  supportsH2(nodeId: RuntimeNodeId): boolean {
+    const peer = this.peers.get(nodeId)
+    return peer !== undefined && !peer.disposed && peer.supportsH2
+  }
+
+  /**
    * Ask an enrolled computer to connect its fixed local Gateway to a one-use stream.
    * @param nodeId - target already authorized by the caller's existing account or Admin route.
    * @param id - service owner's one-use connection identity.
    * @param failed - connection owner notified on refusal, revocation or control-channel loss.
    * @param signal - owning request lifetime.
+   * @param mode - optional service transport mode; `'h2'` is sent only to peers advertising HTTP/2 support.
    * @returns the exact lease and a disposer that cancels only this connection.
    */
   async requestService(nodeId: RuntimeNodeId, id: NodeProbeId,
-    failed: (error: unknown) => void, signal: AbortSignal): Promise<NodeServiceRequest> {
+    failed: (error: unknown) => void, signal: AbortSignal, mode: NodeServiceMode = 'http1'): Promise<NodeServiceRequest> {
     if (this.lifetime.signal.aborted) throw new NodeServiceError(503, 'node-service/closed')
     const peer = this.peers.get(nodeId)
     if (peer === undefined) throw new NodeServiceError(503, 'node-service/unavailable')
+    if (mode === 'h2' && !peer.supportsH2) throw new NodeServiceError(503, 'node-service/unavailable')
     const lease = await this.track(this.validate(peer))
     this.armExpiry(peer, lease)
     signal.throwIfAborted()
@@ -256,8 +276,11 @@ export class GatewayNodeChannels implements NodeServiceChannels {
       try { sendNodeChannelFrame(peer.socket, { kind: 'cancel', id }, this.config) }
       catch (error) { this.drop(peer, error) }
     }
-    // v1 agents require the legacy field. Null selects the service identity and wire version.
-    try { sendNodeChannelFrame(peer.socket, { kind: 'service', id, release: null }, this.config) }
+    // v1 agents require the legacy field. Omit `mode` on HTTP/1.1 streams so older strict peers stay compatible.
+    const command = mode === 'h2'
+      ? { kind: 'service' as const, id, release: null, mode: 'h2' as const }
+      : { kind: 'service' as const, id, release: null }
+    try { sendNodeChannelFrame(peer.socket, command, this.config) }
     catch (error) { dispose(); throw error }
     return { lease, dispose }
   }

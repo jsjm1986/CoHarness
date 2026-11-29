@@ -54,7 +54,9 @@ kind: "package-reference"
 <a id="listing-read-cachedsnapshotmeta-inheritedeventcount-keys"></a>
 ## 列表读（`cachedSnapshot(meta, inheritedEventCount, keys?)`）
 
-零 I/O 一档：从身份匹配的存储记录直接 view 客户端值（仅版本与 state schema 均匹配的 key），以 `{asOfSeq, values}` 切面返回。`cachedPredecessorTitle(meta, inheritedEventCount)` 是更窄的列表专用例外：生命周期匹配且已通过结构准入的前任记录只能公开与当前版本兼容的 `title` 行——一个可能陈旧的事实，携带哨兵 `asOfSeq: -1`，绝不是折叠种子。无种子的列表项知道自己的切点是零；带种子但只有 header 的列表项不知道数字切点，必须跳过这两条快路，直到权威的事件体读取给出切点。`asOfSeq` 取所服务行的最低水位，客户端在 higher-seq-wins 规则下播种值存储时，陈旧列表块永远压不过更新的推送帧。host-only 行永不返回。无可用客户端行（未知 id、无关生命周期、无可用行）时返回 `undefined`；api-proxy 列表载体将其转为列缺席。
+零 I/O 一档：从身份匹配的存储记录直接 view 客户端值（仅版本与 state schema 均匹配的 key），以 `{asOfSeq, values}` 切面返回。`cachedPredecessorTitle(meta, inheritedEventCount)` 是更窄的列表专用例外：生命周期匹配且已通过结构准入的前任记录只能公开与当前版本兼容的 `title` 行——一个可能陈旧的事实，携带哨兵 `asOfSeq: -1`，绝不是折叠种子。无种子的列表项知道自己的切点是零；带种子但只有 header 的列表项不知道数字切点，必须跳过这两条快路，直到权威的事件体读取给出切点。`asOfSeq` 取所服务行的最低水位，客户端在 higher-seq-wins 规则下播种值存储时，陈旧列表块永远压不过更新的推送帧。host-only 行永不返回。无可用客户端行（未知 id、无关生命周期、无可用行）时返回 `undefined`；api-proxy 列表载体将其转为列缺席。传入第四个参数 `exactSeq` 时，选中的每个客户端投影都必须有该序号的可用行。历史读取发生缺失时从日志折叠。
+
+`checkpointRevision(id)` 返回当前持久记录的不透明身份。目录读取器通过比较两次观察的身份发现检查点替换，即使 Session 日志没有变化。读取或保留该身份均无需折叠投影，也不会引用其负载。
 
 <a id="cold-read-coldsnapshotmeta-inheritedeventcount-events"></a>
 ## 冷读（`coldSnapshot(meta, inheritedEventCount, events)`）

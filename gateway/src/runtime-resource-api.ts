@@ -193,8 +193,9 @@ export async function handleRuntimeResourceApi(
         const request = deps.fencedRequest ?? resourceRequestSchema.parse(payload)
         const started = timing === undefined ? 0 : performance.now()
         const fence = deps.fencedRequest === undefined ? undefined : deps.personalFence
-        const scopedModel = request.kind === 'model' && request.origin.kind === 'session' && request.origin.scopeId !== undefined
-        const cursor = deps.waitForQueued === true && (fence !== undefined || scopedModel) ? deps.budget.changeCursor : undefined
+        const cursor = deps.waitForQueued === true && (fence !== undefined || request.origin.kind === 'session')
+          ? deps.budget.changeCursor
+          : undefined
         const attribution = fence === undefined ? await actor(deps, subject, request.origin)
           : { actorId: subject.target.id, administrative: false }
         const authorized = timing === undefined ? 0 : performance.now()
@@ -208,12 +209,23 @@ export async function handleRuntimeResourceApi(
         if (cursor !== undefined && status.state === 'queued') res.setHeader(RESOURCE_CHANGE_CURSOR_HEADER, cursor)
         if (fence !== undefined && status.state === 'active') {
           res.setHeader(RESOURCE_QUALIFIED_GRANT_HEADER, '1')
-        } else if (fence === undefined && scopedModel && status.state === 'active' && request.origin.kind === 'session') {
-          // Confirm post-reservation scope authority in-process so project and
-          // node_content model grants avoid a second /resources/statuses HTTP round trip.
+        } else if (fence === undefined && status.state === 'active') {
+          // Confirm post-reservation authority in-process (matching qualifiedStatus)
+          // so active model, process, and infrastructure grants avoid a second
+          // /resources/statuses HTTP round trip without weakening revocation checks.
           const postStarted = timing === undefined ? 0 : performance.now()
           try {
-            await authorizeSession(deps, subject, request.origin)
+            switch (request.origin.kind) {
+              case 'runtime': break
+              case 'principal':
+                await eligibleActor(deps, subject, attribution.actorId, attribution.administrative)
+                break
+              case 'session':
+                await authorizeSession(deps, subject, request.origin)
+                break
+              default:
+                assertNeverOrigin(request.origin)
+            }
             res.setHeader(RESOURCE_QUALIFIED_GRANT_HEADER, '1')
           } catch (error) {
             if (error instanceof ExecutionIdentityError && (error.status === 403 || error.status === 404)) {

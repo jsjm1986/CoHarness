@@ -159,6 +159,7 @@ describe('session export compression config', () => {
       workspaceFileMaxBytes: 2 * 1024 * 1024,
       workspaceFileMaxLines: 5000,
       workspaceFileMaxEntries: 2000,
+      workspaceFileStatConcurrency: 32,
       workspaceFileMaxResources: 512,
     })
     expect(ApiProxyService.Config({ sessionExportCompressionLevel: 0 }))
@@ -166,14 +167,14 @@ describe('session export compression config', () => {
         sessionExportCompressionLevel: 0, coldBlankProbeMaxBytes: 1024,
         coldSummaryCacheMaxEntries: 512, coldSummaryCacheMaxBytes: 1024 * 1024,
         workspaceFileMaxBytes: 2 * 1024 * 1024, workspaceFileMaxLines: 5000,
-        workspaceFileMaxEntries: 2000, workspaceFileMaxResources: 512,
+        workspaceFileMaxEntries: 2000, workspaceFileStatConcurrency: 32, workspaceFileMaxResources: 512,
       })
     expect(ApiProxyService.Config({ sessionExportCompressionLevel: 9 }))
       .toEqual({
         sessionExportCompressionLevel: 9, coldBlankProbeMaxBytes: 1024,
         coldSummaryCacheMaxEntries: 512, coldSummaryCacheMaxBytes: 1024 * 1024,
         workspaceFileMaxBytes: 2 * 1024 * 1024, workspaceFileMaxLines: 5000,
-        workspaceFileMaxEntries: 2000, workspaceFileMaxResources: 512,
+        workspaceFileMaxEntries: 2000, workspaceFileStatConcurrency: 32, workspaceFileMaxResources: 512,
       })
     for (const value of [-1, 10, 1.5]) {
       expect(() => ApiProxyService.Config({ sessionExportCompressionLevel: value } as never)).toThrow()
@@ -188,14 +189,14 @@ describe('cold blank probe config', () => {
         sessionExportCompressionLevel: 6, coldBlankProbeMaxBytes: 0,
         coldSummaryCacheMaxEntries: 512, coldSummaryCacheMaxBytes: 1024 * 1024,
         workspaceFileMaxBytes: 2 * 1024 * 1024, workspaceFileMaxLines: 5000,
-        workspaceFileMaxEntries: 2000, workspaceFileMaxResources: 512,
+        workspaceFileMaxEntries: 2000, workspaceFileStatConcurrency: 32, workspaceFileMaxResources: 512,
       })
     expect(ApiProxyService.Config({ coldBlankProbeMaxBytes: 2048 }))
       .toEqual({
         sessionExportCompressionLevel: 6, coldBlankProbeMaxBytes: 2048,
         coldSummaryCacheMaxEntries: 512, coldSummaryCacheMaxBytes: 1024 * 1024,
         workspaceFileMaxBytes: 2 * 1024 * 1024, workspaceFileMaxLines: 5000,
-        workspaceFileMaxEntries: 2000, workspaceFileMaxResources: 512,
+        workspaceFileMaxEntries: 2000, workspaceFileStatConcurrency: 32, workspaceFileMaxResources: 512,
       })
     for (const value of [-1, 1.5]) {
       expect(() => ApiProxyService.Config({ coldBlankProbeMaxBytes: value })).toThrow()

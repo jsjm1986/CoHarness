@@ -340,10 +340,13 @@ export function runPersistenceContract(name: string, make: () => Promise<Contrac
       const { persistence, dispose } = await make()
       try {
         const reason = new Error('persistence observation cancelled')
+        const readCatalog = persistence.openSnapshotListing()
         const controller = new AbortController()
         await expect(persistence.listSnapshots(controller.signal)).resolves.toEqual([])
+        await expect(readCatalog(controller.signal)).resolves.toEqual([])
         controller.abort(reason)
 
+        await expect(readCatalog(controller.signal)).rejects.toBe(reason)
         await expect(persistence.listHeaders(controller.signal)).rejects.toBe(reason)
         await expect(persistence.listSnapshots(controller.signal)).rejects.toBe(reason)
         await expect(persistence.revision(SessionId('cancelled-revision'), controller.signal)).rejects.toBe(reason)

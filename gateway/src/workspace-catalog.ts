@@ -15,17 +15,9 @@ import { CollaborationDeniedError } from './collaboration.ts'
 import type { RowSelection, WorkbenchRowsPage } from './workbench-rows.ts'
 import type { RuntimeId, RuntimeNodeId } from './runtime-catalog.ts'
 
-const conversation = z.object({ sessionId: z.string().min(1).max(256), updatedAt: z.number().finite().nonnegative(),
-  blank: z.boolean(), title: z.string().optional(), cwd: z.string().max(4096).optional(),
-  visibleContentSeq: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
-  lastPromptAt: z.number().finite().nonnegative().optional() }).strict()
-const workspace = z.object({ workspaceId: z.string().min(1).max(256), path: z.string().min(1).max(4096),
-  title: z.string().max(4096), sessionIds: z.array(z.string().min(1).max(256)),
-  createdAt: z.string().datetime(), updatedAt: z.string().datetime() }).strict()
-const snapshot = z.object({ revision: z.number().int().positive().max(Number.MAX_SAFE_INTEGER), items: z.array(workspace),
-  conversations: z.array(conversation).optional() }).strict()
-
-export type PersonalWorkspaceSnapshot = z.infer<typeof snapshot>
+import { canPatch, conversation, parseCatalogPublication, snapshot, workspace } from './workspace-catalog-publication.ts'
+import { patchControlCatalog } from './workspace-catalog-control.ts'
+export type { PersonalWorkspaceSnapshot } from './workspace-catalog-publication.ts'
 
 /** Runtime-owned Workspace directory projection; values are metadata, never execution authority. */
 export class PostgresWorkspaceCatalog {
@@ -36,12 +28,15 @@ export class PostgresWorkspaceCatalog {
    * Retain a newer publication from the currently authenticated Runtime generation.
    * @param subject - verified Runtime credential and generation.
    * @param value - untrusted metadata publication, excluding file contents.
+   * @returns the exact personal receiver head, null when a change needs a full base, or no head for a legacy acknowledgment.
    */
-  async publish(subject: RuntimeCredentialSubject, value: unknown): Promise<void> {
-    const data = snapshot.parse(value)
+  async publish(subject: RuntimeCredentialSubject, value: unknown): Promise<string | null | void> {
+    const data = parseCatalogPublication(value)
     if (subject.target.runtimeId === undefined) throw new Error('Workspace publication requires a Runtime identity')
     const runtime = subject.target.runtimeId
+    if (subject.organizationId !== this.context.organizationId) throw new CollaborationDeniedError('forbidden')
     if (subject.target.kind === 'project') {
+      if ('kind' in data) throw new CollaborationDeniedError('forbidden')
       const binding = subject.contentBinding ?? await getProjectContentBinding(this.context.pool, subject.organizationId, runtime)
       if (binding !== undefined) {
         if (!this.projectStore || binding.nodeId !== this.context.nodeId || binding.organizationId !== subject.organizationId
@@ -56,25 +51,50 @@ export class PostgresWorkspaceCatalog {
         return
       }
     }
-    await transaction(this.context.pool, async client => {
+    return transaction(this.context.pool, async client => {
       const current = await client.query<{ placed: boolean }>(`SELECT EXISTS(SELECT 1 FROM harness.personal_directory_placement p
         WHERE p.organization_id=i.organization_id AND p.runtime_id=i.runtime_id AND p.node_id=i.assigned_node_id AND p.owner_id=i.user_id) placed
-        FROM harness.instances i WHERE i.organization_id=$1 AND i.runtime_id=$2 AND i.assigned_node_id=$3 AND i.generation=$4 FOR SHARE OF i`,
-      [subject.organizationId, subject.target.runtimeId, this.context.nodeId, subject.generation])
+        FROM harness.instances i WHERE i.organization_id=$1 AND i.runtime_id=$2 AND i.assigned_node_id=$3 AND i.generation=$4
+          AND CASE WHEN $5::bigint IS NOT NULL THEN EXISTS (
+            SELECT FROM harness.users u JOIN harness.memberships m ON (m.organization_id,m.user_id)=(u.organization_id,u.id)
+            JOIN harness.organizations o ON o.id=u.organization_id
+            JOIN harness.computer_use_permissions g ON (g.organization_id,g.user_id,g.node_id)=(u.organization_id,u.id,i.assigned_node_id)
+            WHERE (u.organization_id,u.id)=(i.organization_id,i.user_id) AND u.public_id=$5 AND u.status='active' AND u.deleted_at IS NULL
+              AND m.status='active' AND o.status='active' AND g.enabled FOR SHARE OF u,m,o,g)
+          ELSE EXISTS (SELECT FROM harness.projects p WHERE (p.organization_id,p.id)=(i.organization_id,i.project_id) AND p.public_id=$6) END
+        FOR SHARE OF i`,
+      [subject.organizationId, runtime, this.context.nodeId, subject.generation, subject.target.kind === 'user' ? subject.target.id : null, subject.target.kind === 'project' ? subject.target.id : null])
       if (current.rowCount !== 1) throw new CollaborationDeniedError('forbidden')
+      const receiver = createHash('sha256').update(JSON.stringify([subject.organizationId,this.context.nodeId,runtime,subject.target.id])).digest('hex')
+      if ('kind' in data && !data.base.endsWith(':' + receiver)) return null
       if (current.rows[0]!.placed) {
         if (this.local === undefined || subject.target.kind !== 'user') throw new NodeContentUnavailable()
-        await this.local.publish({ organizationId: subject.organizationId, nodeId: this.context.nodeId, runtimeId: subject.target.runtimeId!,
-          userId: subject.target.id }, { generation: subject.generation, snapshot: data })
+        const owner = { organizationId: subject.organizationId, nodeId: this.context.nodeId, runtimeId: runtime, userId: subject.target.id }
+        const durable = 'kind' in data ? await this.local.patch(owner, subject.generation,
+          { ...data, base: data.base.slice(0,-(receiver.length + 1)) })
+          : await this.local.publish(owner, { generation: subject.generation, snapshot: data })
+        if (durable === null) return null
+        if (durable.generation === subject.generation && durable.revision === data.revision && ('kind' in data || canPatch(data))) {
+          return 'v1:' + durable.generation + ':' + durable.revision + ':node:' + durable.digest + ':' + receiver
+        }
         return
       }
-      await client.query(`INSERT INTO harness.runtime_workspace_catalog(organization_id,runtime_id,generation,revision,items,conversations)
+      if ('kind' in data) {
+        const head = await patchControlCatalog(client,subject.organizationId,runtime,subject.generation,
+          { ...data, base: data.base.slice(0,-(receiver.length + 1)) })
+        return head === null ? null : head + ':' + receiver
+      }
+      const accepted = await client.query<{stamp:string}>(`INSERT INTO harness.runtime_workspace_catalog(organization_id,runtime_id,generation,revision,items,conversations)
       VALUES($1,$2,$3,$4,$5::jsonb,$6::jsonb)
       ON CONFLICT(organization_id,runtime_id) DO UPDATE SET generation=excluded.generation,revision=excluded.revision,
         items=excluded.items,conversations=excluded.conversations,updated_at=clock_timestamp()
-      WHERE (runtime_workspace_catalog.generation,runtime_workspace_catalog.revision)<(excluded.generation,excluded.revision)`,
+      WHERE (runtime_workspace_catalog.generation,runtime_workspace_catalog.revision)<(excluded.generation,excluded.revision)
+      RETURNING xmin::text stamp`,
       [subject.organizationId, subject.target.runtimeId, subject.generation, data.revision, JSON.stringify(data.items),
         data.conversations === undefined ? null : JSON.stringify(data.conversations)])
+      if (accepted.rows[0] && subject.target.kind === 'user' && canPatch(data)) {
+        return 'v1:' + subject.generation + ':' + data.revision + ':control:' + accepted.rows[0].stamp + ':' + receiver
+      }
     })
   }
 

@@ -8,10 +8,13 @@
 // the accepted and refused clipboard paths.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import { DEFAULT_READ_MAX_LINES, ReadBlock as LocalizedReadBlock, type ReadBlockLine } from '../src/index.ts'
-import { grammarLoadCount, highlightLines, subscribeGrammarLoaded } from '../src/markdown/highlight.ts'
+import {
+  highlightLines, isGrammarReady, subscribeGrammarForLang,
+} from '../src/markdown/highlight.ts'
+import { useCodeHighlighter } from '../src/code-highlighting.ts'
 import { readBlockLabels } from './labels.client.ts'
 
 function ReadBlock(props: Omit<ComponentProps<typeof LocalizedReadBlock>, 'labels'>) {
@@ -78,23 +81,67 @@ describe('highlightLines', () => {
     expect(highlightLines('x', undefined)).toBeUndefined()
   })
 
+  it('updates the code highlighter when its selected grammar registers', async () => {
+    const hook = renderHook(() => useCodeHighlighter('lua'))
+    expect(hook.result.current('local answer = 1')).toBeUndefined()
+    await waitFor(() => { expect(hook.result.current('local answer = 1')).toBeDefined() })
+  })
+
+  it('retries a failed grammar on demand and delivers its completion to every remaining listener', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const notified = vi.fn()
+    const previous = subscribeGrammarForLang('sql', vi.fn())
+    previous()
+    const faulty = subscribeGrammarForLang('sql', () => { throw new Error('listener failed') })
+    const dispose = subscribeGrammarForLang('sql', notified)
+    previous()
+    try {
+      vi.doMock('@shikijs/langs/sql', () => { throw new Error('network unavailable') })
+      expect(highlightLines('select 1', 'sql')).toBeUndefined()
+      await vi.waitFor(() => { expect(warn).toHaveBeenCalledWith('Unable to load highlighting grammar', 'sql', expect.any(Error)) })
+      vi.doUnmock('@shikijs/langs/sql')
+      expect(highlightLines('select 1', 'sql')).toBeUndefined()
+      await vi.waitFor(() => { expect(notified).toHaveBeenCalledOnce() })
+      expect(warn).toHaveBeenCalledWith('Grammar subscriber failed', expect.any(Error))
+      expect(highlightLines('select 1', 'sql')).toBeDefined()
+    } finally {
+      faulty()
+      dispose()
+      vi.doUnmock('@shikijs/langs/sql')
+      warn.mockRestore()
+    }
+  })
+
   it('loads a lazy grammar on first use: plain first, highlighted after it registers', async () => {
     // A boot grammar (ts) is ready synchronously; a lazy grammar (python) is
     // not, so the first call renders plain and imports the grammar, and a
     // subscriber fires once it registers, after which the same call highlights.
-    let notified = 0
-    const stop = subscribeGrammarLoaded(() => { notified += 1 })
+    expect(isGrammarReady(undefined)).toBe(true)
+    expect(isGrammarReady('ts')).toBe(true)
+    expect(isGrammarReady('cobol')).toBe(true)
+    expect(isGrammarReady('py')).toBe(false)
+    let pyNotified = 0
+    let rustNotified = 0
+    const stopPy = subscribeGrammarForLang('py', () => { pyNotified += 1 })
+    const stopRust = subscribeGrammarForLang('rust', () => { rustNotified += 1 })
+    const stopBoot = subscribeGrammarForLang('ts', () => { rustNotified += 1 })
+    const stopNone = subscribeGrammarForLang(undefined, () => { rustNotified += 1 })
     // First touch: grammar not loaded yet, so plain fallback while it imports.
     expect(highlightLines('def f(): pass', 'py')).toBeUndefined()
     // The import + loadLanguageSync resolve on a microtask; wait for the notify.
-    await vi.waitFor(() => { expect(notified).toBeGreaterThan(0) })
-    expect(grammarLoadCount()).toBeGreaterThan(0)
+    await vi.waitFor(() => { expect(pyNotified).toBe(1) })
+    expect(pyNotified).toBe(1)
+    expect(rustNotified).toBe(0)
+    expect(isGrammarReady('py')).toBe(true)
     const result = highlightLines('def f(): pass', 'py')
     expect(result).not.toBeUndefined()
     // `def` is a python keyword and carries a --shiki-* color once highlighted.
     const keyword = result!.flat().find(span => span.text === 'def')
     expect(keyword?.style?.color).toContain('var(--shiki-')
-    stop()
+    stopPy()
+    stopRust()
+    stopBoot()
+    stopNone()
   })
 })
 

@@ -9,7 +9,7 @@ DeepSeek Harness 公网化门户网关：PostgreSQL 支撑的登录/会话、用
 ## 工具链
 
 - **Node 25**（`.nvmrc`；dsh 仓库 engines `^22.19 || >=24` 亦兼容）。`better-sqlite3` 与 `argon2` 是原生模块，ABI 绑定安装时的 Node 大版本——切换 Node 后运行 `npm rebuild better-sqlite3 argon2`，否则报 `NODE_MODULE_VERSION` 不匹配。
-- 命令：`npm run dev`（tsx 源码启动）、`npm run build`（生成生产入口 `lib/index.js`）、`npm test`（单元测试）、`npm run typecheck`。`HGW_TEST_DATABASE_URL` 为 `npm run test:postgres` 指定可丢弃数据库；PostgreSQL 套件串行执行并替换 `harness` schema。CI 执行这两个测试命令。
+- `npm run dev` 通过 tsx 启动源码，`npm run build` 生成生产入口 `lib/index.js`。`npm run typecheck` 检查 Gateway 源码、测试及测试导入的 Runtime 模块。CI 运行 `npm test` 执行单元测试，运行 `npm run test:postgres` 验证 PostgreSQL。PostgreSQL 套件在 `HGW_TEST_DATABASE_URL` 指定的可丢弃数据库上串行执行，并替换其中的 `harness` schema。
 - PostgreSQL 夹具 URI 必须显式选择以 `_test`、`_accept` 或 `_acceptance` 结尾的数据库；检查的是驱动实际解析出的名称，凭据或查询字段中的后缀不提供资格。必需命令包含项目管理者、管理员、账户、邀请及删除 HTTP 回放。增量组织夹具保留其他组织数据；重置 schema 的迁移与恢复套件要求独占数据库。 单独运行的 spec、诊断及子夹具使用同一选择器；必需启动夹具在运行时准备前拒绝缺失配置。
 - 托管执行：在仓库根目录，将 `HGW_TEST_DATABASE_URL` 指向可丢弃的 PostgreSQL 数据库，再运行 `pnpm run test:gateway:execution`。它需要工作区和 Gateway 运行时依赖，先用普通 Node 检查编译产物的 Runtime 压力准入，再通过真实 Loader 和 HTTP 授权验证，无需模型 API Key；CI 在 Gateway 相关变更时于现有消费者任务中执行它。
 - Web 生命周期：工作区构建后，在本目录运行 `npm run test:built-web-assembly`，并用 `HGW_TEST_DATABASE_URL` 指向名称以 `_test`、`_accept` 或 `_acceptance` 结尾的可丢弃数据库。`npm run test:local-web-assembly` 选择源码启动器。两者通过登录、个人／共享范围选择、不改变执行活跃时间的带修订资源 GET/HEAD、手动停止拒绝、Gateway 崩溃恢复与正常关闭验证发布的 Web 配置，无需模型 API Key。CI 在消费者构建后运行编译产物场景。在仓库根运行 `HGW_TEST_PG_BINDIR=<PostgreSQL-bin> node gateway/tests/run-node-content-postgres.mjs --web-assembly` 会为编译场景持有一次性本地数据库集群；`--assets` 选择聚焦授权和实时撤权的数据库套件。
@@ -45,10 +45,10 @@ API 请求可通过 `dshRuntime=<环境 UUID>` 选择获授权的环境。显式
 | `HGW_PROJECT_NAME_KEY_FILE` | 未设置 | 主入口专用的项目名查重密钥文件。参见[组织内项目名设置](deploy/node-content/README.zh.md)。 |
 | `HGW_DOCUMENT_OVERVIEW_DEADLINE_MS` | `1200` | JSON 文档概览的远端来源截止时间，单位为毫秒。浏览器渐进读取会先显示就绪的行，并以 `HGW_UPSTREAM_TIMEOUT_MS` 限制远端补齐时间。 |
 | `HGW_PEER_BACKUP_CONFIG_FILE` | 未设置 | 密文备份仓库及后台任务的节点私有配置文件。 |
-| `HGW_DATABASE_MAX_CONNECTIONS` | 10 | 业务池连接数上限 |
-| `HGW_DATABASE_MIN_CONNECTIONS` | `0` | 业务池维持的最小预热空闲连接数（不超过 `HGW_DATABASE_MAX_CONNECTIONS`） |
+| `HGW_DATABASE_MAX_CONNECTIONS` | 20 | 业务池连接数上限 |
+| `HGW_DATABASE_MIN_CONNECTIONS` | `min(4, HGW_DATABASE_MAX_CONNECTIONS)` | 业务池维持的最小预热空闲连接数（不超过 `HGW_DATABASE_MAX_CONNECTIONS`） |
 | `HGW_DATABASE_MAX_CHECKOUT_QUEUE` | 256 | query、callback 与 promise 调用共享的业务池未完成连接获取上限 |
-| `HGW_DATABASE_CONTROL_MAX_CONNECTIONS` | 2 | 就绪检查、租约控制及写入代次检查的保留池连接数上限 |
+| `HGW_DATABASE_CONTROL_MAX_CONNECTIONS` | 6 | 就绪检查、租约控制及写入代次检查的保留池连接数上限，最多保留 2 条预热连接 |
 | `HGW_DATABASE_CONTROL_MAX_CHECKOUT_QUEUE` | 32 | 保留控制池的未完成连接获取上限 |
 | `HGW_DATABASE_CONTROL_TUNNEL_PORT` | 未设置 | 控制池和访问失效监听池专用的 PostgreSQL 回环转发端口。两个转发必须指向同一数据库。 |
 | `HGW_DATABASE_CONNECTION_TIMEOUT_MS` | 5 秒 | 各连接池的最长连接获取等待时间 |
@@ -59,9 +59,11 @@ API 请求可通过 `dshRuntime=<环境 UUID>` 选择获授权的环境。显式
 | `HGW_PUBLIC_ORIGINS` | `http://127.0.0.1:8899` | 逗号分隔的公网 Origin 白名单（CSRF 校验；https 时 Cookie 标记 Secure） |
 | `HGW_TRUSTED_PROXIES` | `127.0.0.1,::1` | 逗号分隔的反向代理地址或 CIDR 网段；只有来自这些地址的 `X-Forwarded-For` 跳才会被用作登录限制和审计的客户端 IP；为空时不信任任何代理 |
 | `HGW_SESSION_TTL_MS` | 7 天 | 服务端滑动空闲期限 |
+| `HGW_SESSION_RENEW_INTERVAL_MS` | 30000 | PostgreSQL 登录会话续期间隔，最多为滑动空闲期限的一半。设为 0 表示每次校验续期。每次校验都读取当前权限。 |
 | `HGW_SESSION_ABS_TTL_MS` | 30 天 | 服务端绝对期限及浏览器 Cookie 保留期限；不短于空闲期限 |
 | `HGW_USERS_ROOT` | `~/harness-users` | 用户目录根（生产 `/srv/harness/users`） |
 | `HGW_PROJECT_RUNTIMES_ROOT` | `~/harness-project-runtimes` | 共享项目运行时由宿主拥有的 `$DSH_HOME` 根目录 |
+| `HGW_PROJECT_QUESTIONS` | `on` | 为标准共享项目新提出的业务问题登记持久交接。设为 `off` 后仍可答复和恢复已登记问题。 |
 | `HGW_PROJECTS_ROOT` | `~/harness-projects` | 管理员仅凭名称创建项目的受控根（`<root>/<name>`，mode `0770`；生产为 `/srv/harness/projects/admin`） |
 | `HGW_USER_PROJECTS_ROOT` | `<第一个项目根>/user-projects` | 用户创建项目的受控目录根；生产为 `/srv/harness/projects/user-projects` |
 | `HGW_PROJECT_PATH_ROOTS` | （`systemd` 必填） | 管理员宿主机浏览器显示且包含所有项目目录的逗号分隔、互不重叠 Linux 绝对根路径；禁止使用 `/` |
@@ -181,7 +183,7 @@ Runtime 分发器在认证运行时令牌后，将文档流式操作交给 Gatew
 
 Gateway 将浏览器请求、事件流建立、就绪期限与服务端计时选项一同写入每个受管 Connection 插件。指定 Runtime 的页面使用所属电脑的配置。版本化对话诊断在保留就绪代次时，将 `runtimeQueue` 和 `runtimeLiveness` 记入 `admit`。在两端 Gateway 使用 `GET /admin/api/performance/operations?id=<uuid>` 对照所属端排队、本机进程监督、治理 SQL 和节点传输，按同一个操作 ID 匹配记录。各阶段耗时可能重叠。模型生成和浏览器绘制单独计时。
 
-对于不可变发布包内带修订号的插件组合，主入口可以用本地安装的客户端包重建 JavaScript。只有所属 Runtime 按浏览器当前授权和确切代次确认完整 SHA-256 后，主入口才可替换响应字节。交付前主入口再次校验准入，浏览器响应仍用 `private, no-store`。旧节点、私有插件及无法匹配的资源沿用所属节点传输。将 `HGW_RUNTIME_ASSET_CACHE_MAX_BYTES` 设为 `0` 也会停用本地副本。
+网关可以用已安装的内置客户端包重建带修订号的插件组合。所属 Runtime 须以当前浏览器授权和确切运行代次确认完整 SHA-256，网关在交付前再次检查准入。匹配的发布内容使用 `private, max-age=31536000, immutable`；私有插件和无法匹配的内容从所属节点传输，使用 `private, no-store`。将 `HGW_RUNTIME_ASSET_CACHE_MAX_BYTES` 设为 `0` 可停用本地副本。
 
 主入口可在校验摘要期间准备 Brotli 质量 9 和 gzip 级别 6 的发布字节。有界缓存按完整 SHA-256 与编码保存结果，不缓存授权。每个 Gateway 最多运行 2 个压缩任务，未压缩输入合计不超过 8 MiB。任务数或输入字节达到上限时，验证通过的响应可发送未压缩字节。不接受 identity 编码的请求不会使用本地发布副本。关闭时等待已提交的发布压缩任务，但不保留其结果。
 
@@ -408,7 +410,12 @@ SSH 目标元数据在 `/admin/ssh` 管理。可选的 `passwordRef` 是连接�
 
 <a id="project-progress"></a>
 
+<a id="project-handoff"></a>
 ### 项目进展
+
+成员可以从手动停机的标准共享项目进入**项目交接**，阅读当前纪要和自己可见的根会话中的问题。聊天和交接页通过同一个 Gateway 提交。查看和提交期间 Runtime 保持停止。项目存好答复后显示**已收到**，原会话记入答复后显示**已采纳**。项目纪要只把已采纳的答复计入素材。
+
+`GET /account/api/project-decisions` 按选定项目分配和可选的 `sessionId` 列出决定。`/account/api/project-decisions/:id/{answer,withdraw,void}` 接收原会话、成员看到的版本和客户端操作标识。第一个有权且提交成功的操作生效。答复者仍有写权限时可撤回已收到的版本。答复者被撤权后，根会话管理者可以填写原因并重新开放问题。已采纳的决定可用后续会话消息更正。见[恢复与署名决策](../.agents/notes/implemented/architecture/2026-11-29-project-question-decisions.zh.md)。
 
 `GET /account/api/progress` 读取共享项目的当前与每周摘要。`POST /account/api/progress/generate` 要求写权限。生成使用共享来源会话及项目获准使用的服务模型路由。每台电脑只扫描固定在本机的项目。获取租约和发送模型请求时会复核归属。Gateway 自有推理共用节点准入，等待后复查权限，并参与维护和关闭等待。来源可见性变化会使综合条目失效。后续生成从可见素材窗口重建。每周发布和历史保留规则见[纪要决策](../.agents/notes/implemented/feature/2026-10-21-project-progress-journal.zh.md)。
 
@@ -499,6 +506,8 @@ Gateway 使用认证账户当前有效的企业和成员资格注册、删除 An
 `GET /account/api/workbench/context` 从中心治理数据返回认证账号、已授权项目成员关系与已验证 Runtime 身份。它要求明确的 `dshRuntime` 和 `dshTarget`，检查可选的 `dshNode` 及入口允许的节点范围，不向该 Runtime 转发，也不启动它。节点所属项目内容在此响应中仍以管理标识表示。
 
 所选 Runtime 的所属 Gateway 提供 `GET /account/api/workbench/rows`。个人工作区请求可使用 `kind=workspaces&include=conversations` 同时获取首屏会话，两页合计须符合响应字节上限。个人目录迁至节点存储前，每页通过一次治理库查询核对存储位置、当前权限并读取限定数量的目录条目。迁移后，所属节点在返回本地条目前再次核对位置和权限。
+
+每次写入个人目录时，Gateway 都核对分配的计算机、账户和 Runtime 代次。接收方确认提交后，下一修订可只发送差量。迁移前，PostgreSQL 在本地事务中合并差量并保留 JSONB 目录的顺序。迁移后，计算机仅更新 SQLite 中变化的行和工作区成员关系。存储迁移或回执不匹配都需要重新发送完整目录。参见[个人目录发布决策](../.agents/notes/implemented/architecture/2026-11-29-personal-directory-publication.zh.md)。
 
 账户工作台额外提供 `/account/api/workbench/catalog`，只返回个人空间和成员可访问项目的对话元数据，不包含 transcript 内容。只有个人会话目录和归档目录都读取完成，`personalComplete` 字段才为 true。个人 runtime 不可用时仍可返回经过 ACL 过滤的项目记录，但不完整的个人目录不能证明会话已删除，也不能移除已保存的个人窗格。浏览器 API 与 WebSocket 请求可以携带 `dshTarget` 选择器；Gateway 会在解析目标运行时和签发 principal 前，根据当前认证成员关系重新校验该选择器。这样并行面板可以保持独立运行时连接，同时继续使用同一套 ACL、sandbox 和 approval 检查。
 

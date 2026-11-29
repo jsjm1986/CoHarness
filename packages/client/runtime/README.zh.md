@@ -120,6 +120,8 @@ Session 权限目录要求存在当前所有者。撤下 runtime 时，先移除
 <a id="workspace-and-session-lists"></a>
 ## Workspace 与 Session 列表
 
+已认证的 Web 客户端按账户、运行时和作用域保存侧栏预览，有效期为 24 小时。Host 的实时会话列表确认成员资格后，客户端才会打开已保存的会话正文。仅已获 Host 确认的工作区改动和归档状态会写入侧栏缓存。退出或切换账户时，浏览器会清除两层存储。
+
 应用加载期间，已认证的 Web 文档可以提供 `startupDraft` 输入桥接。Runtime 核对桥接提供的账号、节点、Runtime 和范围与当前文档一致后，才将其作为提前读取 Session 历史的依据。
 
 `WorkspaceRuntime.startInitialSelection()` 在等待首次列表基线及准备好的 Session 时，通过工作区列表发布可选标记 `initialSelectionPending`。完成、被新导航取代、工作区基线读取失败、准备失败或释放都会移除标记。释放只取消本次导航等待，不影响其他历史读取者；失败后仅在权威列表输入变化时重试。

@@ -260,9 +260,19 @@ export interface CollaborationTransport {
   listUsers?: (signal: AbortSignal, projectId?: number) => Promise<UserSummary[]>
   /** Count pending invitations where the current user is the invitee. */
   getInvitationCount?: (signal: AbortSignal) => Promise<{ pending: number }>
+  /** In-process SPA runtime switch for same-release destinations; returns false to fall back to reload. */
+  softSwitch?: (request: SoftScopeSwitchRequest, signal?: AbortSignal) => Promise<boolean>
   reload: (destination?: string) => void
   /** False retains transient input in this tab and offers the prepared environment in a new tab. */
   canNavigate?: () => boolean
+}
+
+/** Verified target coordinates passed to an in-process SPA runtime switch. */
+export interface SoftScopeSwitchRequest {
+  readonly destination: string
+  readonly runtimeId: string
+  readonly scope: 'personal' | `project:${number}`
+  readonly nodeId?: string
 }
 
 /** HTTP error retaining the Gateway's machine-readable collaboration code. */
@@ -642,6 +652,7 @@ function conversationUrl(sessionId: string): string {
  */
 export function createBrowserCollaborationTransport(options: {
   fetch?: typeof fetch
+  softSwitch?: (request: SoftScopeSwitchRequest, signal?: AbortSignal) => Promise<boolean>
   reload?: (destination?: string) => void
   canNavigate?: () => boolean
   projectModels?: ProjectModelSettingsTransport
@@ -656,6 +667,7 @@ export function createBrowserCollaborationTransport(options: {
   const projectModels = options.projectModels
   return {
     canNavigate: options.canNavigate ?? (() => true),
+    ...(options.softSwitch === undefined ? {} : { softSwitch: options.softSwitch }),
     ...(options.loadProjectMetadata === undefined ? {} : { loadProjectMetadata: options.loadProjectMetadata }),
     loadContext: (signal) => {
       const runtime = new URLSearchParams((globalThis as { location?: Pick<Location, 'search'> }).location?.search).get('dshRuntime')
@@ -1174,20 +1186,51 @@ export class CollaborationClient {
       }
       const destination = await this.transport.switchScope(resolved, controller.signal)
       if (!isCurrentSwitch()) return
+      if (!this.getSnapshot().contextVerified) {
+        this.store.update((draft) => {
+          draft.scopeBusy = false
+          delete draft.scopeTarget
+        })
+        return
+      }
+      const retainDraft = (): boolean => {
+        if (this.transport.canNavigate?.() !== false) return false
+        const runtimeId = typeof destination === 'string' ? new URL(destination, 'http://gateway').searchParams.get('dshRuntime') : null
+        this.store.update((draft) => {
+          draft.scopeBusy = false
+          delete draft.scopeTarget
+          if (runtimeId === null) draft.scopeError = 'draft-unsaved'
+          else draft.scopeOffer = { runtimeId, target }
+        })
+        return true
+      }
+      if (retainDraft()) return
+      let switched = false
+      if (typeof destination === 'string' && this.transport.softSwitch !== undefined) {
+        const runtimeId = new URL(destination, 'http://gateway').searchParams.get('dshRuntime')
+        if (runtimeId !== null) {
+          const scopeKey: 'personal' | `project:${number}` = resolved.kind === 'personal'
+            ? 'personal'
+            : `project:${resolved.projectId}`
+          try {
+            switched = await this.transport.softSwitch({
+              destination,
+              runtimeId,
+              scope: scopeKey,
+              ...(resolved.nodeId === undefined ? {} : { nodeId: resolved.nodeId }),
+            }, controller.signal)
+          } catch {
+            // Soft-switch failure falls back to full document navigation below.
+            switched = false
+          }
+          if (!isCurrentSwitch() || retainDraft()) return
+        }
+      }
       this.store.update((draft) => {
         draft.scopeBusy = false
         delete draft.scopeTarget
       })
-      if (!isCurrentSwitch()) return
-      if (!this.getSnapshot().contextVerified) return
-      if (this.transport.canNavigate?.() === false) {
-        const runtimeId = typeof destination === 'string' ? new URL(destination, 'http://gateway').searchParams.get('dshRuntime') : null
-        this.store.update((draft) => {
-          if (runtimeId === null) draft.scopeError = 'draft-unsaved'
-          else draft.scopeOffer = { runtimeId, target }
-        })
-        return
-      }
+      if (switched || !isCurrentSwitch()) return
       this.transport.reload(typeof destination === 'string' ? destination : undefined)
     } catch (cause) {
       if (!isCurrentSwitch()) return

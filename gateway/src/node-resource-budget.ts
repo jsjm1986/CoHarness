@@ -276,6 +276,7 @@ export class NodeResourceBudget {
     })
     this.lastObservation = undefined
     this.lastObservationErrorAt = undefined
+    this.signalChange()
   }
 
   /**
@@ -325,6 +326,7 @@ export class NodeResourceBudget {
     const started = performance.now()
     for (;;) {
       if (signal.aborted) throw new RuntimeCapacityError('cancelled')
+      const cursor = this.changeCursor
       let result: { admitted: boolean; sampleMs: number; maxWaitMs: number }
       try {
         result = await transaction(this.pool, async client => {
@@ -353,7 +355,11 @@ export class NodeResourceBudget {
       if (result.admitted) return
       const remaining = result.maxWaitMs - (performance.now() - started)
       if (remaining <= 0) throw new RuntimeCapacityError('timeout')
-      try { await delay(Math.min(result.sampleMs, remaining), undefined, { signal }) } catch (error) {
+      const waitMs = Math.min(result.sampleMs, remaining)
+      try {
+        const waited = await this.waitForChange(cursor, waitMs, signal)
+        if (!waited) await delay(waitMs, undefined, { signal })
+      } catch (error) {
         if (signal.aborted) throw new RuntimeCapacityError('cancelled')
         throw error
       }
@@ -369,7 +375,7 @@ export class NodeResourceBudget {
   async register(subject: RuntimeCredentialSubject): Promise<{ nextSequence: number; policy: NodeResourceBudgetConfig }> {
     const owner = this.owner(subject)
     try {
-      return await transaction(this.pool, async client => {
+      const registered = await transaction(this.pool, async client => {
         const result = await client.query<{ next_sequence: string; limits: unknown }>(
           'SELECT * FROM harness.register_runtime_resources($1,$2,$3,$4,$5,$6,$7::jsonb)',
           [...owner, subject.target.runtimeId ?? null, JSON.stringify(this.config)],
@@ -377,6 +383,8 @@ export class NodeResourceBudget {
         const row = result.rows[0]!
         return { nextSequence: Number(row.next_sequence), policy: resourceLimits.parse(row.limits) }
       })
+      this.signalChange()
+      return registered
     } catch (error) {
       if (error instanceof Error && 'code' in error && error.code === '55000' && 'constraint' in error) {
         if (error.constraint === 'node_resource_registration_generation') {
@@ -446,6 +454,7 @@ export class NodeResourceBudget {
         [this.organizationId, this.nodeId, removed.rowCount ?? 0])
       await this.schedule(client)
     })
+    this.signalChange()
   }
 
   /**
@@ -638,6 +647,7 @@ export class NodeResourceBudget {
       await client.query(`UPDATE harness.node_resource_state SET reclaimed=reclaimed+$3 WHERE ${NODE}`, [this.organizationId, this.nodeId, removed.rowCount ?? 0])
       await this.schedule(client)
     })
+    this.signalChange()
   }
 
   /**

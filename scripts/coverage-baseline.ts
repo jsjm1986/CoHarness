@@ -568,7 +568,6 @@ export const coverageBaselineFiles: readonly string[] = [
   'packages/client/ui-workspace/src/client/pin-order.ts',
   'packages/context/gateway-runtime/src/resource-budget.ts',
   'packages/context/gateway-runtime/src/stream-principal-leases.ts',
-  'packages/context/gateway-runtime/src/workspace-catalog.ts',
   'packages/core/agent-loop/src/agent.ts',
   'packages/host/apiproxy/src/api/client-session.ts',
   'packages/host/apiproxy/src/api/host.schema.ts',

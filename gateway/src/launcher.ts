@@ -131,6 +131,7 @@ export interface Launcher {
 export class LocalLauncher implements Launcher {
   readonly instancesOutliveGateway = false
   private readonly homes = new Map<string, LocalRuntimeControl>()
+  private cachedBootId: string | undefined
 
   constructor(private readonly cfg: GatewayConfig) {}
 
@@ -161,10 +162,14 @@ export class LocalLauncher implements Launcher {
     const previous = this.homes.get(runtime.dshHome)
     if (previous !== undefined) { await previous.terminate(0); this.homes.delete(runtime.dshHome) }
     timing?.mark('localBootIdStarted')
-    const bootId = await localKernelBootId(runtime.signal).catch((error: unknown) => {
-      if (runtime.signal?.aborted) throw new RuntimeCapacityError('cancelled')
-      throw error
-    })
+    let bootId = this.cachedBootId
+    if (bootId === undefined) {
+      bootId = await localKernelBootId(runtime.signal).catch((error: unknown) => {
+        if (runtime.signal?.aborted) throw new RuntimeCapacityError('cancelled')
+        throw error
+      })
+      this.cachedBootId = bootId
+    }
     timing?.mark('localBootIdReady')
     const control = this.control(runtime)
     const lease = await control.store.acquire()
@@ -189,6 +194,7 @@ export class LocalLauncher implements Launcher {
           ...(process.platform === 'win32' ? { USERPROFILE: runtime.homePath } : {}),
           DSH_DIRECTORY_GRANTS: join(runtime.dshHome, 'directory-grants.json'),
           DSH_MANAGED_DATA_MANIFEST: join(runtime.dshHome, 'managed-data.jsonl'), DSH_GATEWAY_CREDENTIAL_FD: '3',
+          ...(process.platform === 'linux' ? { MALLOC_ARENA_MAX: '2' } : {}),
           NODE_COMPILE_CACHE: join(this.cfg.stateRoot, 'compile-cache'),
           TSX_TSCONFIG_PATH: join(this.cfg.dshRepoRoot, 'tsconfig.base.json'),
           ...(runtime.recoveryPolicy === undefined ? {} : {
@@ -393,12 +399,12 @@ export class SystemdLauncher implements Launcher {
     const unit = user.credentialHash === null ? unitName(user.runtimeKey) : unitName(user.runtimeKey, user.generation, user.credentialHash)
     const legacy = unitName(user.runtimeKey)
     const units = [...new Set([unit, legacy])]
+    let checking: Promise<boolean> | undefined
+    const check = async () => await this.unitIsActive(unit)
+      || (unit !== legacy && existsSync(join(this.unitDir, legacy)) && await this.unitIsActive(legacy))
     return {
       hasExited: () => false,
-      isAlive: async () => {
-        if (await this.unitIsActive(unit)) return true
-        return existsSync(join(this.unitDir, legacy)) && await this.unitIsActive(legacy)
-      },
+      isAlive: () => checking ??= check().finally(() => { checking = undefined }),
       terminate: async () => {
         // Legacy units are never launched by this driver.
         for (const name of units) this.maskGeneration(name)

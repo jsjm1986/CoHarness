@@ -14,14 +14,13 @@
 import { memo, useMemo, useRef } from 'react'
 import type { ReactNode } from 'react'
 import clsx from 'clsx'
-import { IncrementalMarkdownParser } from './incremental.ts'
+import { IncrementalMarkdownParser, blockKey } from './incremental.ts'
 import { parseGfm, parseGfmWithMath } from './parse.ts'
 import {
   collectReferenceTargets, createReferenceTargets, renderBlocks, renderFootnoteSection,
   wrapBlockChildren,
 } from './render.tsx'
 import type { MarkdownFileMentions, MarkdownLabels, MarkdownPathImages, MarkdownRenderContext, ReferenceTargets } from './render.tsx'
-import 'katex/dist/katex.min.css'
 import css from './MarkdownText.module.css'
 
 export type { MarkdownCodeLabels, MarkdownFileMentions, MarkdownLabels, MarkdownPathImages } from './render.tsx'
@@ -48,7 +47,7 @@ function renderSettled(
     footnoteCounts: new Map(),
   }
   const blocks = wrapBlockChildren(
-    renderBlocks(root.children.map((node, index) => ({ node, key: index })), context),
+    renderBlocks(root.children.map((node, index) => ({ node, key: blockKey(node, 0, index) })), context),
     false,
   )
   const section = renderFootnoteSection(context)
@@ -62,7 +61,7 @@ function renderSettled(
  * final, so the tail continues from a copy of it each frame).
  */
 class StreamingRenderer {
-  private readonly parser = new IncrementalMarkdownParser(parseGfm)
+  private readonly parser = new IncrementalMarkdownParser(parseGfm, 'commonmark')
   private generation = -1
   private frozenCount = 0
   private frozenElements: ReactNode[] = []

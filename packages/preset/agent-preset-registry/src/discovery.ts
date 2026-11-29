@@ -200,13 +200,22 @@ export async function scanRoot(
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
     throw new Error(`agent-presets: cannot read preset root ${dir}: ${String(error)}`, { cause: error })
   }
+  const memo = new Map<string, boolean>()
+  const memoizedResolves: PackageResolves = (specifier, base) => {
+    const key = `${base}\0${specifier}`
+    const hit = memo.get(key)
+    if (hit !== undefined) return hit
+    const resolved = resolves(specifier, base)
+    memo.set(key, resolved)
+    return resolved
+  }
   const found: FileAgentPreset[] = []
   for (const child of children) {
     if (!child.isDirectory() || !PRESET_ID.test(child.name)) continue
     const directory = join(dir, child.name)
     const path = join(directory, COMPOSITION_FILE)
     const broken = await isFile(path)
-      ? await compositionProblem(path, harnessBase, resolves)
+      ? await compositionProblem(path, harnessBase, memoizedResolves)
       : `the composition file ${COMPOSITION_FILE} is missing — the directory still occupies the id; delete it or restore the file`
     // Display text only, and never fatal: a preset with unreadable metadata
     // still mounts, it just shows its id.

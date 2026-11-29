@@ -3,7 +3,7 @@
 // append-only rerenders must show, at every step, exactly the DOM a fresh
 // mount of the same prefix shows, while reusing the frozen blocks' DOM nodes
 // instead of remounting them.
-import { cleanup, render } from '@testing-library/react'
+import { cleanup, render, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { Root, RootContent } from 'mdast'
 import { MarkdownText } from './markdown-test-components.tsx'
@@ -102,20 +102,45 @@ describe('incremental streaming rendering', () => {
     live.unmount()
   })
 
-  it('settles into the full math-enabled render after streaming', () => {
+  it('settles into the full math-enabled render after streaming', async () => {
     const doc = 'Value $E = mc^2$ inline.\n\nSecond.\n\nThird.\n\nFourth.'
     const live = render(<MarkdownText text={doc} streaming />)
     expect(live.container.querySelector('.katex')).toBeNull()
+    const secondBefore = live.container.querySelectorAll('p')[1]
     live.rerender(<MarkdownText text={doc} />)
     const settled = render(<MarkdownText text={doc} />)
+    await waitFor(() => {
+      expect(live.container.querySelector('.katex')).not.toBeNull()
+      expect(settled.container.querySelector('.katex')).not.toBeNull()
+    })
     expect(live.container.innerHTML).toBe(settled.container.innerHTML)
     expect(live.container.querySelector('.katex')).not.toBeNull()
+    // Settled blocks reuse source-offset keys so blocks after index 0 reconcile in place.
+    expect(live.container.querySelectorAll('p')[1]).toBe(secondBefore)
     live.unmount()
     settled.unmount()
   })
 })
 
 describe('incremental parsing is actually in effect', () => {
+  it('keeps cumulative GFM input bounded while a standalone code fence grows', () => {
+    const calls: number[] = []
+    const parser = new IncrementalMarkdownParser((source) => {
+      calls.push(source.length)
+      return parseGfm(source)
+    }, 'commonmark')
+    let source = 'Review the module.\n\n~~~python\n'
+    parser.update(source)
+    for (let index = 0; index < 256; index++) {
+      source += 'def project_' + String(index) + '(record):\n    return record.label.strip()\n'
+      parser.update(source)
+    }
+    source += '~~~\n\nDone.'
+    const completed = parser.update(source)
+    expect([...completed.frozen, ...completed.tail].map(block => block.node)).toEqual(parseGfm(source).children)
+    expect(calls.reduce((total, length) => total + length, 0)).toBeLessThan(source.length * 3)
+  })
+
   it('hands the grammar only the source tail once blocks freeze', () => {
     const calls: string[] = []
     const recording = (text: string): Root => {
@@ -168,6 +193,55 @@ describe('incremental parsing is actually in effect', () => {
     live.rerender(<MarkdownText text={doc} />)
     expect(live.container.querySelector('a')?.getAttribute('href')).toBe('https://example.com/target')
     live.unmount()
+  })
+})
+
+
+describe('literal continuation of top-level CommonMark code fences', () => {
+  const tick = '`'
+  const marker = tick.repeat(3)
+
+  it.each([
+    ['language and info words', marker + 'js meta\nconst a = "🚀世界";\n\n  \n' + marker + '\n\nAfter.'],
+    ['bare fence', marker + '\nfirst\n\nlast\n' + marker],
+    ['long tilde delimiter', '~~~~~python details\nfirst\n~~~\nsecond\n  ~~~~~~\n\nDone.'],
+    ['partial and indented closer', marker + 'ts\nfirst\n   ' + tick.repeat(2) + ' literal\n    ' + marker + '\n ~\n   ' + marker + '\n'],
+    ['tabs, CRLF and NUL', '~~~shell\r\nfirst\tvalue\r\nnext\0value\n~~~\r\nDone'],
+    ['indented opening', '   ~~~js\n   value\n   ~~~\n\n    ~~~indented literal'],
+    ['nested quotes and lists', '> ~~~python\n> nested\n> ~~~\n\n- item\n\n  ~~~ts\n  inner\n  ~~~'],
+    ['frozen prefix and successive fences', 'A.\n\nB.\n\nC.\n\nD.\n\n~~~ts\nfirst\n~~~\n\nnext\n\n~~~js\nsecond\n\nlast\n~~~\n'],
+    ['closing fence and multiple new blocks in one update', 'Paragraph.\n\n~~~py\none\ntwo\n~~~\n\n## Next\n\nThird.'],
+  ])('matches all positioned blocks at every prefix for %s', (_label, source) => {
+    for (const width of [1, 11]) {
+      const grammar = new IncrementalMarkdownParser(parseGfm)
+      const streaming = new IncrementalMarkdownParser(parseGfm, 'commonmark')
+      for (let length = 0; length < source.length + width; length += width) {
+        const prefix = source.slice(0, length)
+        expect(streaming.update(prefix)).toEqual(grammar.update(prefix))
+      }
+    }
+  })
+
+
+  it('reuses the displayed open fence when only a settled image resolver changes', () => {
+    const text = '~~~js\nconst value = 1\n'
+    const view = render(<MarkdownText text={text} streaming />)
+    const code = view.container.querySelector('pre')
+    expect(code?.textContent).toBe('const value = 1')
+    view.rerender(<MarkdownText text={text} streaming pathImages={{ resolve: () => undefined }} />)
+    expect(view.container.querySelector('pre')).toBe(code)
+  })
+
+  it('replaces an open fence after a non-append edit and keeps old snapshots intact', () => {
+    const streaming = new IncrementalMarkdownParser(parseGfm, 'commonmark')
+    const grammar = new IncrementalMarkdownParser(parseGfm)
+    const first = '~~~ts\nline one\n'
+    const before = streaming.update(first)
+    const expected = grammar.update(first)
+    for (const text of [first + 'two', first + 'two\nthree', '~~~py\nother\n', '~~~py\nother\nend', 'done']) {
+      expect(streaming.update(text)).toEqual(grammar.update(text))
+    }
+    expect(before).toEqual(expected)
   })
 })
 

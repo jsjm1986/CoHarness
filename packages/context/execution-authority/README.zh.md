@@ -41,6 +41,8 @@ kind: "package-reference"
 
 读取时必需的 `gateway/execution` 事件保留已接受的参与者事实和委派限制。保存或传出新式执行范围前，其 Session 记录 `gateway/scoped-execution`；不支持范围授权的读取者必须拒绝该日志。缺少此准入标记的执行范围状态无效。`gateway/continuation` 独立记录自动执行的来源。不含范围引用的旧记录仍可读取；这些事件词表扩展不改变 Session 结构格式。生成元数据可以携带已验证输入引用和一个主要计费参与者；其计费用途由 [Auto 审查归因](../../../.agents/notes/implemented/bug-fix/2026-09-22-auto-review-execution-attribution.zh.md) 负责。
 
+支持托管项目决定的提供方可以在原项目执行范围内接纳已采纳的答复。它必须绑定同一活跃根会话、确切的会话事件及专属轮次，多份答复同属一轮时保留所有已验证的参与者。
+
 <a id="further-exploration"></a>
 ## 进一步阅读
 

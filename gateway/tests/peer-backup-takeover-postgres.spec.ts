@@ -21,6 +21,7 @@ import { PeerBackupRestic, type PeerBackupExporter } from '../src/peer-backup-re
 import { PeerBackupRepository, PEER_REPOSITORY_PREFIX } from '../src/peer-backup-repository.ts'
 import { PeerProjectExporter } from '../src/peer-backup-project-export.ts'
 import type { PeerFileRootMap } from '../src/peer-snapshot-roots.ts'
+import { seedPeerDecisionReceipts } from './project-decision-peer-fixture.ts'
 import { verifyReplacementDispatch } from './peer-backup-takeover-dispatch.ts'
 import { runDisasterRecovery } from './peer-backup-disaster-full.ts'
 import { runNormalRecovery } from './peer-backup-takeover-http.ts'
@@ -295,7 +296,7 @@ describe.skipIf(!controlUrl || !contentUrl || !pgdata || !restic)('operator-appr
           "UPDATE node_content.spaces SET publication_state='published',runtime_generation=1 WHERE runtime_id=$1",
           [project.runtimeId],
         )
-        await old.write(project, async (tx) => {
+        const assertRecoveredDecisions=await old.write(project, async (tx) => {
           await tx.query(
             "INSERT INTO node_content.document_roots(organization_id,node_id,scope_kind,scope_id,root_id,volume_id,runtime_id,writer_epoch,sequence,ordinal) VALUES($1,$2,'project',$3,$4,$5,$6,1,1,1)",
             [org, a.nodeId, project.projectId, rootId, project.volumeId, project.runtimeId],
@@ -339,6 +340,7 @@ describe.skipIf(!controlUrl || !contentUrl || !pgdata || !restic)('operator-appr
             VALUES($1,$2,'fixture',$3,$4,$5,$6,$7,'private','2026-01-01T00:00:00Z')`,
             [org, project.runtimeId, legacyDraft, randomUUID(), user, project.projectId, workspace],
           )
+          return seedPeerDecisionReceipts(tx,project,session,user,admin.id)
         })
         const witness = await old.read(project, (tx) => readProjectScheduleWitness(tx, project, limits, signal))
         await saveSchedule({ ...schedule, tables: { tasks: {} } })
@@ -595,6 +597,7 @@ describe.skipIf(!controlUrl || !contentUrl || !pgdata || !restic)('operator-appr
           await rm(docs.stateRoot,{recursive:true,force:true});await rm(docs.filesRoot,{recursive:true,force:true})
           await runDisasterRecovery({primary,b,cfg,next,root,projectA,projectB,manager,admin:admin.id,intent,engine,policy,point,
             origin,passwordFile,read,readerAccess:()=>({user:thirdNode ? b.nodeId : a.nodeId,token:read}),approveReader,exporter,limits,signal,session,rootId,legacyIsolated})
+          await assertRecoveredDecisions(replacement,true)
           return
         }
         if (process.env.HGW_TEST_RECOVERY_ENTRY === '1') {
@@ -642,6 +645,7 @@ describe.skipIf(!controlUrl || !contentUrl || !pgdata || !restic)('operator-appr
         )
         expect(await readFile(join(targetDocs.root, 'report.txt'), 'utf8')).toBe('bytes to recover\n')
         await stagePeerProject(next, op, drill, files, limits, signal)
+        await assertRecoveredDecisions(replacement,false)
         expect((await replacement.query('SELECT draft_id,cwd,model_selection FROM node_content.conversation_draft_reservations WHERE runtime_id=$1',
           [op.runtimeId])).rows).toEqual([{ draft_id: legacyDraft, cwd: targetWorkspace, model_selection: null }])
         const retiredTarget = new PeerProjectFileGate(join(root, 'historically-retired-state'))

@@ -146,7 +146,7 @@ describePg('PostgreSQL login admission', () => {
     const org = await pool.query<{ id: string }>(`INSERT INTO harness.organizations(slug,display_name)
       VALUES($1,'Auth wait') RETURNING id`, [slug])
     await pool.query(`INSERT INTO harness.compute_nodes(organization_id,name) VALUES($1,'auth-node')`, [org.rows[0]!.id])
-    const context = await resolvePostgresRuntimeContext(pool, slug, 'auth-node'), cfg = testConfig(root)
+    const context = await resolvePostgresRuntimeContext(pool, slug, 'auth-node'), cfg = testConfig(root, { HGW_SESSION_RENEW_INTERVAL_MS: '0' })
     const users = new PostgresUserService(context, cfg)
     await users.create({ username: 'keeper', password: 'correct-password', role: 'admin' })
     const actor = await users.create({ username: 'actor', password: 'correct-password', role: 'admin' })
@@ -292,7 +292,7 @@ describePg('PostgreSQL login admission', () => {
       VALUES($1,'Revoke wait') RETURNING id`, [slug])).rows[0]!.id
     onTestFinished(() => removeFixtureOrganization(pool, organizationId))
     await pool.query(`INSERT INTO harness.compute_nodes(organization_id,name) VALUES($1,'auth-node')`, [organizationId])
-    const context = await resolvePostgresRuntimeContext(pool, slug, 'auth-node'), cfg = testConfig(root)
+    const context = await resolvePostgresRuntimeContext(pool, slug, 'auth-node'), cfg = testConfig(root, { HGW_SESSION_RENEW_INTERVAL_MS: '0' })
     const users = new PostgresUserService(context, cfg)
     await users.create({ username: 'actor', password: 'correct-password', role: 'user' })
     const login = await new PostgresAuthService(context, cfg).login('actor', 'correct-password', '127.0.0.1', 'revoke fixture')
@@ -408,5 +408,48 @@ describePg('PostgreSQL login admission', () => {
       expect(await first.login(`loopback-${String(attempt)}`, 'wrong-password', '127.0.0.1', 'fixture')).toBe('invalid')
     }
     expect(await second.login('owner', 'correct-password', '127.0.0.1', 'fixture')).toMatchObject({ user: { username: 'owner' } })
+  })
+
+  it('validates fresh sessions lock-free under concurrent row locks while enforcing immediate revocation', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'hgw-auth-lockfree-'))
+    onTestFinished(() => rm(root, { recursive: true, force: true }))
+    const slug = `auth-lockfree-${randomUUID()}`
+    const organizationId = (await pool.query<{ id: string }>(`INSERT INTO harness.organizations(slug,display_name)
+      VALUES($1,'Auth lockfree') RETURNING id`, [slug])).rows[0]!.id
+    onTestFinished(() => removeFixtureOrganization(pool, organizationId))
+    await pool.query(`INSERT INTO harness.compute_nodes(organization_id,name) VALUES($1,'auth-node')`, [organizationId])
+    const context = await resolvePostgresRuntimeContext(pool, slug, 'auth-node')
+    const cfg = testConfig(root)
+    const users = new PostgresUserService(context, cfg)
+    await users.create({ username: 'actor', password: 'correct-password', role: 'user' })
+    const auth = new PostgresAuthService(context, cfg)
+    const login = await auth.login('actor', 'correct-password', '127.0.0.1', 'lockfree fixture')
+    if (typeof login === 'string') throw new Error('Lock-free fixture login failed')
+    const hash = createHash('sha256').update(login.token).digest()
+
+    // Even while another transaction holds FOR UPDATE on auth_sessions, fresh validations must not block.
+    const blocker = await pool.connect()
+    try {
+      await blocker.query('BEGIN')
+      await blocker.query(`SELECT id FROM harness.auth_sessions
+        WHERE organization_id=$1 AND token_hash=$2 FOR UPDATE`, [organizationId, hash])
+      const results = await Promise.all(Array.from({ length: 8 }, () => auth.validate(login.token)))
+      expect(results.every(user => user?.username === 'actor')).toBe(true)
+    } finally {
+      await blocker.query('ROLLBACK')
+      blocker.release()
+    }
+
+    const short = new PostgresAuthService(context, { ...cfg, sessionTtlMs: 10_000 })
+    await pool.query(`UPDATE harness.auth_sessions SET last_seen_at=clock_timestamp()-interval '8 seconds',
+      expires_at=clock_timestamp()+interval '2 seconds' WHERE organization_id=$1 AND token_hash=$2`, [organizationId, hash])
+    expect((await short.validate(login.token))?.username).toBe('actor')
+    const refreshed = await pool.query<{ renewed: boolean }>(`SELECT expires_at-last_seen_at > interval '9 seconds' AS renewed
+      FROM harness.auth_sessions WHERE organization_id=$1 AND token_hash=$2`, [organizationId, hash])
+    expect(refreshed.rows[0]?.renewed).toBe(true)
+
+    // Immediate revocation must reject on the very next validate() with zero grace window.
+    await auth.revoke(login.token)
+    expect(await auth.validate(login.token)).toBeNull()
   })
 })

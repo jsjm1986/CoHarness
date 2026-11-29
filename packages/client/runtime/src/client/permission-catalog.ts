@@ -32,6 +32,7 @@ export class PermissionCatalogMirror implements ObservableSnapshot<PermissionCat
   private readonly invalidationListeners = new Set<() => void>()
   private disposed = false
   private lastDescription: HostDescription | undefined
+  private hadDescription = false
   private readonly stopGeneration: () => void
 
   /**
@@ -46,6 +47,7 @@ export class PermissionCatalogMirror implements ObservableSnapshot<PermissionCat
     hostDescription: HostDescriptionSource,
   ) {
     this.lastDescription = hostDescription.getSnapshot()
+    this.hadDescription = this.lastDescription !== undefined
     this.stopGeneration = hostDescription.subscribe(() => {
       this.syncGeneration(hostDescription.getSnapshot())
     })
@@ -129,7 +131,10 @@ export class PermissionCatalogMirror implements ObservableSnapshot<PermissionCat
    */
   private syncGeneration(description: HostDescription | undefined): void {
     if (this.disposed || Object.is(description, this.lastDescription)) return
+    const initialHandshake = !this.hadDescription && this.lastDescription === undefined && description !== undefined
     this.lastDescription = description
+    if (description !== undefined) this.hadDescription = true
+    if (initialHandshake && this.pending !== undefined && this.value === undefined) return
     this.notifyInvalidations()
     ++this.epoch
     this.pending = undefined

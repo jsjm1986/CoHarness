@@ -1,6 +1,6 @@
 /** In-place project storage verification for scheduled work, memory and profile plugins. */
 import {createHash} from 'node:crypto'
-import {lstat,readFile,realpath} from 'node:fs/promises'
+import {lstat,readFile,realpath,stat} from 'node:fs/promises'
 import {dirname,isAbsolute,join,relative,resolve,sep} from 'node:path'
 import {parseDocument} from 'yaml'
 import {readManagedDataPaths} from '@deepseek-ai/dsh-managed-data'
@@ -44,9 +44,62 @@ function patchEntries(value:unknown):Array<{id:string;name?:string;config?:Recor
 
 /** A non-default plugin is eligible when its actual installed owner can prove the locations it writes. */
 export class NodeProjectFiles {
+  private releaseRosterCache?: {
+    signature: string
+    inventory: ReadonlySet<string>
+    bundleNames: ReadonlySet<string>
+  }
+
   constructor(private readonly cfg:Pick<GatewayConfig,'projectRuntimesRoot'|'dshRepoRoot'|'runtimeRequestTimeoutMs'|'guardPatch'|'modelGovernancePackage'>,
     private readonly context:PostgresRuntimeContext,private readonly store:Pick<NodeContentStore,'read'|'write'>,
     private readonly providers:NodePluginProofs=new Map()) {}
+
+  private async releaseRoster(): Promise<{ inventory: ReadonlySet<string>; bundleNames: ReadonlySet<string> }> {
+    const releases = ['base', 'web-app'].map(bundle => join(this.cfg.dshRepoRoot, 'packages', 'bundle', bundle))
+    const stockGovernance = join(this.cfg.dshRepoRoot, 'plugins', 'dsh-model-governance')
+    const stockGuard = join(this.cfg.dshRepoRoot, 'plugins', 'dsh-directory-guard', 'cordis.patch.yml')
+    const managedPatches = [
+      ...(resolve(this.cfg.modelGovernancePackage) === resolve(stockGovernance) ? [join(stockGovernance, 'cordis.patch.yml')] : []),
+      ...(this.cfg.guardPatch && resolve(this.cfg.guardPatch) === resolve(stockGuard) ? [stockGuard] : []),
+    ]
+    const watchedPaths = [
+      ...releases.flatMap(dir => [join(dir, 'cordis.patch.yml'), join(dir, 'package.json')]),
+      ...managedPatches,
+    ]
+    const stats = await Promise.all(watchedPaths.map(file => stat(file, { bigint: true })))
+    const signature = stats.map(s => [s.dev, s.ino, s.mtimeNs, s.ctimeNs, s.size].join(':')).join('\0')
+    if (this.releaseRosterCache?.signature === signature) {
+      return { inventory: this.releaseRosterCache.inventory, bundleNames: this.releaseRosterCache.bundleNames }
+    }
+    const inventory = new Set<string>(), bundleNames = new Set<string>()
+    const defaults = await Promise.all(releases.map(async dir => {
+      const [patchText, manifestText] = await Promise.all([
+        readFile(join(dir, 'cordis.patch.yml'), 'utf8'),
+        readFile(join(dir, 'package.json'), 'utf8'),
+      ])
+      const doc = parseDocument(patchText)
+      if (doc.errors.length) unavailable('Cannot verify the installed project profile.')
+      const manifest = JSON.parse(manifestText) as { name: string }
+      bundleNames.add(manifest.name)
+      return patchEntries(doc.toJS({ maxAliasCount: 16 }))
+    }))
+    const deployment = await Promise.all(managedPatches.map(async path => {
+      const doc = parseDocument(await readFile(path, 'utf8'))
+      if (doc.errors.length) unavailable('The installed Gateway policy overlay could not be verified.')
+      return patchEntries(doc.toJS({ maxAliasCount: 16 }))
+    }))
+    const roster = [...defaults.flat(), ...deployment.flat()]
+    if (!roster.some(row => row.name === '@deepseek-ai/dsh-storage-json' && row.config?.root === "dshHomePath('storages')")
+      || !roster.some(row => row.name === '@deepseek-ai/dsh-storage-domain' && row.config?.backend === 'json')) {
+      unavailable('The installed project storage provider requires its own locality proof.')
+    }
+    for (const row of roster) { inventory.add(row.id); if (row.name) inventory.add(row.name) }
+    for (const name of ['@deepseek-ai/dsh-schedule', '@deepseek-ai/dsh-tool-schedule', '@deepseek-ai/dsh-collaboration-gateway',
+      '@deepseek-ai/dsh-collaboration-context', '@deepseek-ai/dsh-session-persistence-gateway', '@deepseek-ai/dsh-gateway-execution/desktop-availability',
+      '@deepseek-ai/dsh-computer-use', '@deepseek-ai/dsh-experimental-computer-use-cua-driver-mcp']) inventory.add(name)
+    this.releaseRosterCache = { signature, inventory, bundleNames }
+    return { inventory, bundleNames }
+  }
 
   private async witness(owner:string,path:string,allowAbsent:boolean):Promise<Witness>{
     if (!isAbsolute(path) || resolve(path)!==path) unavailable('A managed project path is not a normalized absolute path.')
@@ -75,43 +128,29 @@ export class NodeProjectFiles {
     const canonical=await normalizeManagedRoots([{owner:'gateway-runtime',kind:'directory',path:resolve(this.cfg.projectRuntimesRoot)}])
     const runtimeRoot=canonical[0]!.path,home=join(runtimeRoot,project.pid,'dsh'),workspace=space.root_path
     const requiresInventory=project.live || historical && project.started
-    const roots=[await this.witness('workspace',workspace,false),await this.witness('runtime',home,!requiresInventory),
-      await this.witness('storage',join(home,'storages'),!requiresInventory)]
-    const releases=['base','web-app'].map(bundle=>join(this.cfg.dshRepoRoot,'packages','bundle',bundle))
-    const inventory=new Set<string>(),bundleNames=new Set<string>()
-    const defaults=await Promise.all(releases.map(async dir=>{
-      const doc=parseDocument(await readFile(join(dir,'cordis.patch.yml'),'utf8'))
-      if (doc.errors.length) unavailable('Cannot verify the installed project profile.')
-      const manifest=JSON.parse(await readFile(join(dir,'package.json'),'utf8')) as {name:string}
-      bundleNames.add(manifest.name)
-      return patchEntries(doc.toJS({maxAliasCount:16}))
-    }))
-    // The Gateway appends these shipped overlays to the project's home profile before it launches.
-    const stockGovernance=join(this.cfg.dshRepoRoot,'plugins','dsh-model-governance'),stockGuard=join(this.cfg.dshRepoRoot,'plugins','dsh-directory-guard','cordis.patch.yml')
-    const managedPatches=[...(resolve(this.cfg.modelGovernancePackage)===resolve(stockGovernance)?[join(stockGovernance,'cordis.patch.yml')]:[]),
-      ...(this.cfg.guardPatch && resolve(this.cfg.guardPatch)===resolve(stockGuard)?[stockGuard]:[])]
-    const deployment=await Promise.all(managedPatches.map(async path=>{
-      const doc=parseDocument(await readFile(path,'utf8'))
-      if(doc.errors.length)unavailable('The installed Gateway policy overlay could not be verified.')
-      return patchEntries(doc.toJS({maxAliasCount:16}))
-    }))
-    const roster=[...defaults.flat(),...deployment.flat()]
-    if (!roster.some(row=>row.name==='@deepseek-ai/dsh-storage-json'&&row.config?.root==="dshHomePath('storages')")
-      || !roster.some(row=>row.name==='@deepseek-ai/dsh-storage-domain'&&row.config?.backend==='json')) unavailable('The installed project storage provider requires its own locality proof.')
-    for(const row of roster){inventory.add(row.id);if(row.name)inventory.add(row.name)}
-    for(const name of ['@deepseek-ai/dsh-schedule','@deepseek-ai/dsh-tool-schedule','@deepseek-ai/dsh-collaboration-gateway',
-      '@deepseek-ai/dsh-collaboration-context','@deepseek-ai/dsh-session-persistence-gateway','@deepseek-ai/dsh-gateway-execution/desktop-availability',
-      '@deepseek-ai/dsh-computer-use','@deepseek-ai/dsh-experimental-computer-use-cua-driver-mcp']) inventory.add(name)
+    const [roots, { inventory, bundleNames }] = await Promise.all([
+      Promise.all([
+        this.witness('workspace', workspace, false),
+        this.witness('runtime', home, !requiresInventory),
+        this.witness('storage', join(home, 'storages'), !requiresInventory),
+      ]),
+      this.releaseRoster(),
+    ])
     const manifest=join(home,'managed-data.jsonl')
     const records=await optionalStat(manifest)?readManagedDataPaths(manifest):[]
     if (requiresInventory && !records.some(r=>r.owner==='@deepseek-ai/dsh-storage-json'&&r.path===join(home,'storages'))) unavailable('The running profile has not reported its memory and schedule storage.')
     const externalOwners=new Set<string>()
-    for(const record of records) {
-      if (!within(home,record.path)&&!within(workspace,record.path)) externalOwners.add(record.owner)
-      roots.push(await this.witness(record.owner,record.path,!requiresInventory))
+    for (const record of records) {
+      if (!within(home, record.path) && !within(workspace, record.path)) externalOwners.add(record.owner)
     }
     const profile=join(home,'profiles','web')
-    for(const path of [join(profile,'package.json'),join(profile,'cordis.patch.yml')])if(await optionalStat(path))await this.witness('profile',path,false)
+    const [recordWitnesses] = await Promise.all([
+      Promise.all(records.map(record => this.witness(record.owner, record.path, !requiresInventory))),
+      Promise.all([join(profile, 'package.json'), join(profile, 'cordis.patch.yml')].map(async path => {
+        if (await optionalStat(path)) await this.witness('profile', path, false)
+      })),
+    ])
+    roots.push(...recordWitnesses)
     const observed=await readObservedState(profile)
     const current=override==='observed'?observed:override===undefined?(space.entries===null?observed:{entries:space.entries,bundles:space.bundles??[]}):override
     const effective=current??{entries:[],bundles:[]}

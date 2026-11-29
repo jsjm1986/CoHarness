@@ -498,6 +498,7 @@ export function apply(ctx: ClientContext): void {
     // the current Session Workspace before the recent-Workspace fallback.
     startSession: (workspaceId) => { uiWorkspace.startSession(workspaceId) },
     open: openSession,
+    prefetch: (sessionId) => { ctx.sessions.prefetch?.(sessionId) },
     retryLists: () => {
       const sessions = ctx.sessions.currentScopeList ?? ctx.sessions.list
       if (sessions.getSnapshot().state === 'error') void ctx.sessions.refresh()

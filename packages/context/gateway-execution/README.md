@@ -45,6 +45,8 @@ The Gateway launch composition supplies `desktop` when the node declares `HGW_DE
 
 The separate `@deepseek-ai/dsh-gateway-execution/desktop-availability` plugin observes desktop-session evidence without enabling a driver or policy. Managed launch readiness includes this plugin even when `HGW_DESKTOP_ID` is unset. Its environment facts follow the [computer-use availability rules](../../computer-use/computer-use/README.md); a registered external or virtual desktop provider remains authoritative.
 
+A project decision continuation verifies its exact adopted Session event and opens the original execution scope with the recorded answerer. Several answers entering one turn combine their participant restrictions. The authenticated execution watch relays a change hint to the running project, which rereads its pending decisions.
+
 <a id="execution-authorization"></a>
 ## Execution authorization
 

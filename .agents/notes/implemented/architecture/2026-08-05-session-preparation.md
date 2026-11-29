@@ -38,6 +38,7 @@ Cold continuable-subagent access inspects the child for descriptor authorization
 
 ## Boundaries
 
+- A Gateway handle may reuse an inspected cold prefix on its first read from offset zero. A weak reference lets preparation eviction reclaim the graph. The coordinator serializes a fresh authorized revision lookup with writes and returns only committed events in a new outer array. A repair or an external append changes the revision and sends the reader back to storage.
 - `readFrom()` remains a detached physical-suffix API. It neither creates nor consumes a preparation, synthesizes logical closers, or joins the LRU.
 - HMR adoption keeps the live Session authoritative and reads the stored prefix directly. It may truncate a torn physical fragment but never closes the live open turn as interrupted.
 - The cache belongs to one persistence coordinator, not a process-global Session map. Live Sessions are owned by the existing stores and never occupy preparation capacity.

@@ -12,7 +12,7 @@ const COMBO_TARGET = /^\/plugins\/combo\.js\?\?([^?&#]+)&rev=([0-9a-f]{12})$/u
 const WORKSPACE_ENTRY = /^(@deepseek-ai\/dsh-[a-z0-9-]+)\/client\.js$/u
 const BYTE_BUDGET = 8 * 1024 * 1024
 const ENTRY_BUDGET = 64
-const MAX_CONCURRENT_READS = 2
+const MAX_CONCURRENT_READS = 8
 
 /** Locally reconstructed bytes and their complete executable digest. */
 export interface ReleaseComboCandidate {

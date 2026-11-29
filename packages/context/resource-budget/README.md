@@ -28,7 +28,7 @@ Compositions mount a concrete provider; mounting this abstract definition fails 
 
 Providers allocate a separate `ResourceOperationId` for each operation and retain it across retries. An ordered registration sequence alone cannot distinguish a retry from a different operation after provider replacement.
 
-A consumer awaits admission, observes the lease cancellation `signal`, and awaits `release()` after proven quiescence or `uncertain()` after unconfirmed cleanup. Uncertainty retains accounting and the lease’s caller/provider cancellation links, allowing a later exact completion. Requests select captured execution, a signed interactive caller, or Runtime infrastructure through `origin`; this metadata never enters model input. Deployment limits and scheduling belong to the provider.
+A consumer awaits admission, observes the lease cancellation `signal`, and awaits `release()` after proven quiescence or `uncertain()` after unconfirmed cleanup. Uncertainty retains accounting and the lease’s caller/provider cancellation links, allowing a later exact completion. Requests select captured execution, a signed interactive caller, or Runtime infrastructure through `origin`; this metadata never enters model input. Deployment limits and scheduling belong to the provider. With a completed model stream, `release({ deferAcknowledgement: true })` may settle once the provider owns the remaining acknowledgement and drains it on disposal. Consumers still await that handoff.
 
 <a id="remote-coordination"></a>
 ## Remote coordination

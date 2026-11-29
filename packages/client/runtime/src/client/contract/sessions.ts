@@ -190,6 +190,13 @@ export interface ISessions {
   noteAgentPreset(sessionId: SessionId, agentPreset: string): void
   /** Clear the current selection into the no-session view state. */
   clear(): void
+  /**
+   * Speculatively warm a listed Session's bounded tail page before explicit open.
+   * No-op when the Session is already staged, warm, blank, archived, or at the
+   * concurrent prefetch cap; an explicit open joins any in-flight prefetch.
+   * @param id - listed Session identity.
+   */
+  prefetch?(id: SessionId): void
   /** Replace additional history windows retained alongside the current Session.
    * @param ids - eligible Session identities; duplicates and unknown ids are ignored.
    */

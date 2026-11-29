@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-07-25-workspace-ui-product-flow.md
 document:
-  en: 9053d7a9911d36537c0b5c7e0efd9508e4cda932
-  zh: ecf34822d50dfd01363e56089375076428b68172
+  en: d896a066c5ab094a6af0899ad415d3bc28cc8050
+  zh: 6ae83ee5da536bf1b37e6c279a3b65a35c167a3e
 /agent-note-workspace-ui-complete-product-flow:
   en: e80ce264d0f70943
   zh: 528e4338b8b93357
@@ -15,8 +15,8 @@ document:
   en: a15c7c13f167e5ac
   zh: a15c7c13f167e5ac
 /agent-note-workspace-ui-complete-product-flow/decision/host-and-persistent-data:
-  en: 38c5be86d15a9adc
-  zh: 46f9ef5dc41f2356
+  en: dd681641a3311bc8
+  zh: 3f6c138ddf51aeac
 /agent-note-workspace-ui-complete-product-flow/decision/client-object-model:
   en: 8b5196b83fbcbab9
   zh: 3cf19274c3cdb1c3

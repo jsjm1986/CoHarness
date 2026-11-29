@@ -5,10 +5,10 @@ import { scopeChainOf, scopeOf } from '@deepseek-ai/dsh-scope'
 import type { SubprocessHandle, SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
-import {
-  Client, ReadBuffer, serializeMessage, SdkError, SdkErrorCode, isJSONRPCResponse, DEFAULT_REQUEST_TIMEOUT_MSEC,
-  type JSONRPCMessage, type PriorDiscovery, type Transport, type DiscoverResult,
+import type {
+  Client, DiscoverResult, JSONRPCMessage, PriorDiscovery, ReadBuffer, Transport,
 } from '@modelcontextprotocol/client'
+import { loadMcpSdk, type McpClientSdk } from './sdk.ts'
 import type { StdioConfig } from './index.ts'
 import type {} from '@deepseek-ai/dsh-agent'
 
@@ -106,6 +106,7 @@ export class McpProcessOwner {
    * @returns After protocol negotiation and the serving handshake complete.
    */
   async connect(client: Client, transport: ManagedStdioTransport): Promise<void> {
+    const { Client: McpClient, SdkError, SdkErrorCode, DEFAULT_REQUEST_TIMEOUT_MSEC } = await loadMcpSdk()
     const signal = AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(this.limits.startupTimeoutMs)])
     const probe = this.transport(true)
     const abort = (): void => {
@@ -115,7 +116,7 @@ export class McpProcessOwner {
     let prior: PriorDiscovery
     try {
       signal.throwIfAborted()
-      const discovery = new Client({ name: 'dsh-mcp-client', version: '0.0.1' }, {
+      const discovery = new McpClient({ name: 'dsh-mcp-client', version: '0.0.1' }, {
         capabilities: {}, versionNegotiation: { mode: 'auto' },
       })
       try {
@@ -156,7 +157,8 @@ class ManagedStdioTransport implements Transport {
   legacyHandshake = false
   closedWithoutReply = false
   private readonly lifetime = new AbortController()
-  private readonly reader = new ReadBuffer()
+  private sdk: McpClientSdk | undefined
+  private reader: ReadBuffer | undefined
   private handle: SubprocessHandle | undefined
   private opening: Promise<void> | undefined
   private closing: Promise<void> | undefined
@@ -181,6 +183,8 @@ class ManagedStdioTransport implements Transport {
   }
 
   private async open(): Promise<void> {
+    const sdk = this.sdk = await loadMcpSdk()
+    const reader = this.reader = new sdk.ReadBuffer()
     this.handle = await this.allocate(this.lifetime.signal)
     const handle = this.handle
     if (handle.stdin === undefined || handle.stdout === undefined || handle.stderr === undefined) {
@@ -193,11 +197,11 @@ class ManagedStdioTransport implements Transport {
     handle.stdout.on('data', (chunk: Buffer) => {
       if (this.closeRequested) return
       try {
-        this.reader.append(chunk)
+        reader.append(chunk)
         for (;;) {
-          const message = this.reader.readMessage()
+          const message = reader.readMessage()
           if (message === null) break
-          if (isJSONRPCResponse(message) && message.id === this.probeId) this.probeReplied = true
+          if (sdk.isJSONRPCResponse(message) && message.id === this.probeId) this.probeReplied = true
           this.onmessage?.(message)
         }
       } catch (error) {
@@ -227,8 +231,9 @@ class ManagedStdioTransport implements Transport {
     }
     if ('method' in message && message.method === 'server/discover' && 'id' in message) this.probeId = message.id
     const stdin = this.handle?.stdin
-    if (stdin === undefined || this.closeRequested) throw new Error('MCP stdio transport is not connected')
-    const bytes = serializeMessage(message)
+    const sdk = this.sdk
+    if (stdin === undefined || sdk === undefined || this.closeRequested) throw new Error('MCP stdio transport is not connected')
+    const bytes = sdk.serializeMessage(message)
     await new Promise<void>((resolveWrite, reject) => {
       stdin.write(bytes, (error) => { if (error) reject(error); else resolveWrite() })
     })
@@ -253,7 +258,7 @@ class ManagedStdioTransport implements Transport {
         handle.stdout?.destroy()
         handle.stderr?.destroy()
       }
-      this.reader.clear()
+      this.reader?.clear()
       this.released()
     }).catch((error: unknown) => { this.closing = undefined; throw error })
   }

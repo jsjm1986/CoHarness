@@ -1059,6 +1059,29 @@ Types: [Scoped](scope.md)
 
 Source: [`packages/core/agent/src/runtime-types.ts`](../../packages/core/agent/src/runtime-types.ts)
 
+<a id="agentbefore-inbox-claim--bail"></a>
+
+#### `agent/before-inbox-claim` — bail
+
+Decide whether the proposed step may consume its inbox. A parked step leaves both inboxes intact. History enters the step using already committed inputs.
+
+```ts cordis-catalog
+/**
+ * Decide whether the proposed step may consume its inbox. A parked step leaves
+ * both inboxes intact. History enters the step using already committed inputs.
+ * @param payload.agent - the exact live Agent.
+ * @param payload.turn - the open turn.
+ * @param payload.step - the proposed step.
+ * @param payload.signal - cancellation of that turn.
+ * @mode bail
+ */
+'agent/before-inbox-claim'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; signal: AbortSignal }): 'park' | 'history' | undefined
+```
+
+Types: [Scoped](scope.md)
+
+Source: [`packages/core/agent/src/runtime-types.ts`](../../packages/core/agent/src/runtime-types.ts)
+
 <a id="agentcreated--serial"></a>
 
 #### `agent/created` — serial

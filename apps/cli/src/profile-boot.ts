@@ -10,10 +10,11 @@
  * @module @deepseek-ai/dsh/profile-boot
  */
 
-import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Context, FiberState } from '@deepseek-ai/cordis'
+import type { PreloadedResourceRegistration } from '@deepseek-ai/dsh-gateway-runtime'
 import { installAgentExecutionAdmission } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-loop'
 import { SessionId } from '@deepseek-ai/dsh-session'
@@ -50,6 +51,56 @@ import { installManagedProcessShutdown } from './managed-process-shutdown.ts'
 import { createProcessShutdown, type ProcessShutdown } from './process-shutdown.ts'
 
 const NAME = 'dsh'
+const EARLY_RESOURCE_REGISTER_TIMEOUT_MS = 5_000
+
+/**
+ * Overlap loopback resource registration with profile composition and plugin imports.
+ * Malformed or non-loopback credentials silently return undefined for GatewayRuntime to reject.
+ */
+function startEarlyResourceRegistration(credentialText: string): PreloadedResourceRegistration | undefined {
+  let raw: unknown
+  try { raw = JSON.parse(credentialText) } catch { return undefined }
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined
+  const fields = raw as Record<string, unknown>
+  if (fields.version !== 1 || typeof fields.gatewayUrl !== 'string' || typeof fields.token !== 'string' || fields.token === '') {
+    return undefined
+  }
+  let url: URL
+  try { url = new URL(fields.gatewayUrl) } catch { return undefined }
+  if (url.protocol !== 'http:'
+    || (url.hostname !== '127.0.0.1' && url.hostname !== '[::1]' && url.hostname !== 'localhost')
+    || url.username !== '' || url.password !== ''
+    || url.pathname !== '/' || url.search !== '' || url.hash !== '') {
+    return undefined
+  }
+  const controller = new AbortController()
+  const timeout = setTimeout(() => { controller.abort() }, EARLY_RESOURCE_REGISTER_TIMEOUT_MS)
+  timeout.unref()
+  const token = fields.token
+  const target = new URL('/internal/runtime/resources/register', url)
+  const promise: Promise<unknown> = fetch(target, {
+    method: 'POST', redirect: 'error',
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    body: '{}',
+    signal: controller.signal,
+  }).then(async (response) => {
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {})
+      return undefined
+    }
+    const { readResourceResponse } = await import('@deepseek-ai/dsh-gateway-runtime/resource-budget')
+    return await readResourceResponse(response, controller.signal)
+  }).catch(() => undefined).finally(() => { clearTimeout(timeout) })
+  return {
+    gatewayUrl: url.origin,
+    token,
+    promise,
+    abort: () => {
+      clearTimeout(timeout)
+      controller.abort()
+    },
+  }
+}
 
 /** Launcher-owned readiness signal committed only after boot and host setup succeed. */
 function createAppReady(): { service: AppReady; commit(): void } {
@@ -340,6 +391,22 @@ export interface RunProfileOptions {
  */
 export async function runProfile(options: RunProfileOptions): Promise<{ ctx: Context; shutdown: ProcessShutdown }> {
   const managed = launchedByGateway(options.environment)
+  // Drain the inherited credential channel before composing profiles and importing plugins so
+  // launcher pipe writes complete promptly and resource registration overlaps plugin boot.
+  let preloadedCredentialText: string | undefined
+  let preloadedResourceRegistration: PreloadedResourceRegistration | undefined
+  if (managed) {
+    const fdText = options.environment.getFrom('DSH_GATEWAY_CREDENTIAL_FD', ['process'])?.value
+    const filePath = options.environment.getFrom('DSH_GATEWAY_CREDENTIAL_FILE', ['process'])?.value
+    if (fdText !== undefined && filePath === undefined) {
+      const fd = Number(fdText)
+      if (Number.isSafeInteger(fd) && fd >= 3) {
+        try { preloadedCredentialText = readFileSync(fd, 'utf8') } catch { /* Unreadable descriptors remain for GatewayRuntime to diagnose at mount. */ }
+      }
+    } else if (fdText === undefined && filePath !== undefined && filePath !== '') {
+      try { preloadedCredentialText = readFileSync(filePath, 'utf8') } catch { /* Unreadable files remain for GatewayRuntime to diagnose at mount. */ }
+    }
+  }
   const startupStart = managed ? performance.now() : 0
   const startupMarks: {
     entryUptimeMs: number
@@ -374,6 +441,9 @@ export async function runProfile(options: RunProfileOptions): Promise<{ ctx: Con
   const signalShutdown = new AbortController()
   let disposal: Promise<void> | undefined
   const dispose = (): Promise<void> => disposal ??= (async () => {
+    preloadedResourceRegistration?.abort()
+    await preloadedResourceRegistration?.promise
+    preloadedResourceRegistration = undefined
     const failures: unknown[] = []
     for (const release of [() => app.current?.fiber.dispose(), disposeProxy]) {
       try { await release() } catch (error) { failures.push(error) }
@@ -412,6 +482,7 @@ export async function runProfile(options: RunProfileOptions): Promise<{ ctx: Con
   }, options.environment.getFrom('DSH_GATEWAY_SHUTDOWN_RECEIPT', ['process'])?.value,
   options.environment.getFrom('DSH_GATEWAY_CREDENTIAL_FILE', ['process'])?.value)
   try {
+    if (preloadedCredentialText !== undefined) preloadedResourceRegistration = startEarlyResourceRegistration(preloadedCredentialText)
     const composed = await composeProfile(
       options.profile, options.patchFiles, resolutionMode, options.fromDefaultProfile, options.resolvedProfile,
     )
@@ -454,6 +525,28 @@ export async function runProfile(options: RunProfileOptions): Promise<{ ctx: Con
       app.current = hostCtx
       if (startupMarks !== undefined) {
         hostCtx.effect(() => hostCtx.reflect.provide('runtimeStartupMarks', startupMarks), 'managed launch: startup timing marks')
+      }
+      if (preloadedCredentialText !== undefined) {
+        let registration = preloadedResourceRegistration
+        hostCtx.effect(() => hostCtx.provide('gatewayLaunchPreload', {
+          takeCredential: () => {
+            const text = preloadedCredentialText
+            preloadedCredentialText = undefined
+            return text
+          },
+          takeRegistration: () => {
+            const current = registration
+            registration = undefined
+            return current
+          },
+        }), 'managed launch: Gateway bootstrap inputs')
+        hostCtx.effect(() => async () => {
+          preloadedCredentialText = undefined
+          registration = undefined
+          preloadedResourceRegistration?.abort()
+          await preloadedResourceRegistration?.promise
+          preloadedResourceRegistration = undefined
+        }, 'managed launch: resource registration')
       }
       if (recoveryPolicy !== undefined) {
         installRecoveryPolicy(hostCtx, recoveryPolicy, (context, ids) => {

@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-11-29-project-question-decisions.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-11-29-project-question-decisions.md
+document:
+  en: dba4ac03994fc93e2aa6d9997076c683d3721348
+  zh: f0206422a2d57776b1ec312222335b9a9f9fa603
+/agent-note-offline-decisions-belong-to-their-original-project-session:
+  en: 067fbe7c939a6b1b
+  zh: 2142c329741e07d0
+/agent-note-offline-decisions-belong-to-their-original-project-session/problem:
+  en: 701b7127f0c5e722
+  zh: 406232fb45f3ef54
+/agent-note-offline-decisions-belong-to-their-original-project-session/decision:
+  en: d15fecfafef3d57d
+  zh: ff95810a09c84ce8
+/agent-note-offline-decisions-belong-to-their-original-project-session/alternatives-considered:
+  en: 29a94819440a4d84
+  zh: 92be22a9a4d338e6
+/agent-note-offline-decisions-belong-to-their-original-project-session/consequences:
+  en: 430852c8536c73ed
+  zh: 99b9ec070b35d5a4

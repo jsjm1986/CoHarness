@@ -203,7 +203,7 @@ function injectedFacade(graph: WebBootGraph): { html: string; target: ClientModu
     '<html><head></head><body><script type="module" src="/index.js"></script></body></html>',
     bootInjections(graph),
   )
-  const source = /<head><script>([\s\S]*?)<\/script>/.exec(html)?.[1]
+  const source = /<script data-dsh-module-queue>([\s\S]*?)<\/script>/.exec(html)?.[1]
   if (source === undefined) throw new Error('missing injected ModuleLoader facade script')
   const window: { __ModuleLoader__?: ClientModuleLoaderTarget } = {}
   runInNewContext(source, { window })
@@ -1043,22 +1043,32 @@ describe('client bundle activation', () => {
       expect(await reader(`/plugins/combo.js??@deepseek-ai/dsh-overflow/client.js&rev=${revOf(srcOverflow)}`)).toBeUndefined()
       expect(await reader(`/plugins/combo.js??@deepseek-ai/dsh-rendered-overflow/client.js&rev=${revOf(srcRenderedOverflow)}`)).toBeUndefined()
 
-      // Concurrent reads: same-target dedup + MAX_CONCURRENT_READS (2) ceiling drops the 3rd concurrent target.
-      const [firstA, dedupA, firstB, droppedBig] = await Promise.all([
-        reader(targetA),
-        reader(targetA),
-        reader(targetB),
-        reader(targetBig1),
+      // Concurrent reads: same-target dedup + MAX_CONCURRENT_READS (8) ceiling drops the 9th concurrent target.
+      const extraTargets: string[] = []
+      for (let i = 0; i < 6; i += 1) {
+        const src = stampClientArtifact(`module.exports = "extra-${String(i)}"\n`, [])
+        writePkg(`extra-${String(i)}`, { name: `@deepseek-ai/dsh-extra-${String(i)}`, exports: { './client': './lib/client.js' } }, src)
+        extraTargets.push(`/plugins/combo.js??@deepseek-ai/dsh-extra-${String(i)}/client.js&rev=${revOf(src)}`)
+      }
+      const concurrentReader = openReleaseComboReader(release)
+      const [firstA, dedupA, firstB, ...rest] = await Promise.all([
+        concurrentReader(targetA),
+        concurrentReader(targetA),
+        concurrentReader(targetB),
+        ...extraTargets.map(target => concurrentReader(target)),
+        concurrentReader(targetBig1),
       ])
+      const droppedBig = rest.pop()
       expect(firstA).toBeDefined()
       expect(dedupA).toBe(firstA)
       expect(firstB).toBeDefined()
+      expect(rest.every(result => result !== undefined)).toBe(true)
       expect(droppedBig).toBeUndefined()
 
       // LRU cache hit (touches entry) and byte-budget eviction across two >4 MiB entries.
-      expect(await reader(targetA)).toBe(firstA)
-      expect(await reader(targetBig1)).toBeDefined()
-      expect(await reader(targetBig2)).toBeDefined()
+      expect(await concurrentReader(targetA)).toBe(firstA)
+      expect(await concurrentReader(targetBig1)).toBeDefined()
+      expect(await concurrentReader(targetBig2)).toBeDefined()
 
       // Duplicate package name inside packages/ causes indexing to reject and reader returns undefined.
       writePkg('alpha-dup', { name: '@deepseek-ai/dsh-alpha', exports: { './client': './lib/client.js' } }, srcA)

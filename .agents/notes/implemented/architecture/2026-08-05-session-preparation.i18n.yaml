@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-08-05-session-preparation.md
 document:
-  en: 2cf4f429ad58e6713439bec2303866c53a577fec
-  zh: d1c1e9e0a99580998c41b37fd88007243dcd31b4
+  en: f06c435c14910739dc3511ad7adc1beeba2e1d66
+  zh: ecfafbe5d6a7e04b6dae252a07812bd078623a8c
 /agent-note-reusable-session-preparation-before-publication:
   en: 1b8f087c3349d687
   zh: 34a5feb9e19b9a30
@@ -21,8 +21,8 @@ document:
   en: a6b272ffaa36f066
   zh: 4e507e02cdf3fe77
 /agent-note-reusable-session-preparation-before-publication/boundaries:
-  en: a481bc9edbe44d63
-  zh: 2e5acea0e97ee408
+  en: 044fbd0667cb4b8a
+  zh: 42475654e97874a2
 /agent-note-reusable-session-preparation-before-publication/verification:
   en: aa2a68e07642c060
   zh: ecad1e0ff44bca66

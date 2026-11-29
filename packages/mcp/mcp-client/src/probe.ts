@@ -10,12 +10,11 @@
  */
 
 import { assertRecoveryMcpConnection } from '@deepseek-ai/dsh-app-boot'
-import { Client } from '@modelcontextprotocol/client'
 import type { Context } from '@deepseek-ai/cordis'
 import type { McpProbeFailure, McpProbeResult, McpProbeStage, McpProbeSuccess } from './types.ts'
 import { McpTemplateBinding } from './credentials.ts'
-import { McpGeneration } from './generation.ts'
 import { McpProcessOwner } from './managed-stdio.ts'
+import { loadConnectionDependencies } from './sdk.ts'
 import type { Config } from './index.ts'
 
 /** Options for one {@link probeServer} call. */
@@ -66,6 +65,14 @@ export async function probeServer(ctx: Context, config: Config, options: McpProb
   const remaining = (): number => spec.timeoutMs - (Date.now() - startedAt)
   assertRecoveryMcpConnection(ctx, config)
   const binding = new McpTemplateBinding(ctx, config)
+  let dependencies: Awaited<ReturnType<typeof loadConnectionDependencies>>
+  try {
+    dependencies = await loadConnectionDependencies(spec.signal, remaining())
+  } catch (error) {
+    return { ok: false, stage: 'connect', message: spec.signal?.aborted ? 'probe aborted' : binding.diagnostic(error, 'connect'),
+      durationMs: Date.now() - startedAt, closeConfirmed: true }
+  }
+  const { Client, McpGeneration } = dependencies
   const client = new Client({ name: 'dsh-mcp-probe', version: '0.0.1' }, { capabilities: {}, versionNegotiation: { mode: 'auto' } })
   // A stdio probe spawns through the same managed owner as a mounted client; its
   // startup budget collapses to the probe budget so discovery cannot outlive it.

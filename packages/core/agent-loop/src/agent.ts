@@ -16,7 +16,7 @@ import type {
   PreStepDecision,
   RequestErrorAction,
 } from '@deepseek-ai/dsh-agent'
-import { agentEvents, assembleContextFor } from '@deepseek-ai/dsh-agent'
+import { agentCarrier, agentEvents, assembleContextFor } from '@deepseek-ai/dsh-agent'
 import type { GenerateOptions, LlmCallConfig, Message, PreparedLlmCall } from '@deepseek-ai/dsh-llm'
 import {
   assertNever,
@@ -58,6 +58,7 @@ type PreparedStep =
   | {
     kind: 'enter'
     messages: UserMessage[]
+    history?: true
     startsRequestSeries?: true
     assembly: PromptAssembly
     toolSet: ResolvedToolSet
@@ -376,7 +377,9 @@ export class ReactLoopAgent implements Agent {
     /* v8 ignore next -- private callers establish the running phase before proposing a step */
     if (this.phase.kind !== 'running') throw new Error(`agent "${this.id}": pre-step outside running phase`)
     const signal = this.phase.abort.signal
-    const claimed = this.inbox.claim(target, position.turn)
+    const admission = this.loopCtx.bail(agentCarrier(this), 'agent/before-inbox-claim', { agent: this, ...position, signal })
+    if (admission === 'park') return { kind: 'reject' }
+    const claimed = admission === 'history' ? [] : this.inbox.claim(target, position.turn)
     const selection = this.stepModelSelection()
     const toolSet = await this.loopCtx.tools.resolve({ agent: this, modelSelection: selection, signal })
     try {
@@ -398,7 +401,7 @@ export class ReactLoopAgent implements Agent {
         toolSet.dispose()
         return decision
       }
-      return { ...decision, assembly, toolSet }
+      return { ...decision, assembly, toolSet, ...(admission === 'history' ? { history: true as const } : {}) }
     } catch (error: unknown) {
       toolSet.dispose()
       throw error
@@ -445,7 +448,7 @@ export class ReactLoopAgent implements Agent {
           if (turnEnds && decision.messages.length === 0) break
           // A removed waking message or an enter decision rewritten to empty
           // still owns the initial turn boundary, but it spends no model call.
-          if (phase.step === 0 && decision.messages.length === 0) {
+          if (phase.step === 0 && decision.messages.length === 0 && !decision.history) {
             turnEnds = { kind: 'completed' }
             return false
           }

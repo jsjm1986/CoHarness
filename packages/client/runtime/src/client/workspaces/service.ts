@@ -161,8 +161,26 @@ export class WorkspaceRuntime implements IWorkspaces {
 
   /** Installed by the passive personal directory owner. */
   loadPersonalRows?: NonNullable<IWorkspaces['loadPersonalRows']>
+  /** Read the base Host registry with its original IDs before pooling other computers.
+   * @returns Current base workspace rows, archive membership and pins.
+   */
+  baseWorkspaceSnapshot(): ReturnType<WorkspaceManager['getSnapshot']> { return this.manager.confirmedSnapshot() }
+
   /** Installed by the central Runtime directory owner. */
   loadMoreComputers?: NonNullable<IWorkspaces['loadMoreComputers']>
+
+  /**
+   * Hydrate cached Tier 1 workspaces before live baselines settle.
+   * @param snapshot - cached workspace items, archived ids, and pinned ids.
+   */
+  hydrateShell(snapshot: {
+    readonly items: readonly WorkspaceView[]
+    readonly archivedSessionIds: readonly SessionId[]
+    readonly pinnedSessionIds: readonly SessionId[]
+    readonly archiveRevision?: number
+  }): void {
+    this.manager.hydrateShell(snapshot)
+  }
 
   /** Publish directory state while retaining cached metadata.
    * @param state - central metadata request state.
@@ -1074,7 +1092,7 @@ export class WorkspaceRuntime implements IWorkspaces {
     // every install path with one rule: the local unary echo, another tab's
     // changed frame, and a reconnect baseline restoring a persisted
     // selection that was archived while this client was away.
-    if (sessions.current !== undefined && workspace.archivedSessionIds.includes(sessions.current)) {
+    if (sessions.current !== undefined && this.manager.confirmedSnapshot().archivedSessionIds.some(id => key(id) === sessions.current)) {
       this.sessions.clear()
     }
     this.list.set({

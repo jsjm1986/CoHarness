@@ -179,6 +179,14 @@ describe('AskQuestionRow', () => {
     expect(screen.getByText('What do you want to accomplish?')).toBeTruthy()
   })
 
+  it('leaves a project-owned decision to its recorded chat location', () => {
+    const result = JSON.stringify({ pending: true, callId: 'c1', decisionId: 'd1' })
+    render(<AskQuestionRow {...rowProps(resultNode(READABLE_ARGS, result))} />)
+    expect(screen.queryByText('已结束')).toBeNull()
+    expect(screen.queryByRole('button', { name: PILL.reopen })).toBeNull()
+    expect(screen.queryByRole('button', { name: PILL.review })).toBeNull()
+  })
+
   it('a pending result the projection dropped reads as closed, with no action on its row', () => {
     // The recorded result stays `pending` after the reply, the skip, or the
     // timeout lands; the projection is what says the question is over.

@@ -198,7 +198,7 @@ function createHighlighter(): HighlighterCore {
   return instance
 }
 
-/** The synchronous highlighter (one instance per document); pre-warmed below, lazy as the fallback. */
+/** The document grammar engine is constructed on first use. */
 function highlighter(): HighlighterCore {
   singleton ??= createHighlighter()
   return singleton
@@ -206,33 +206,53 @@ function highlighter(): HighlighterCore {
 
 /** Grammar ids whose lazy import is in flight or done, so it is requested once. */
 const requested = new Set<string>()
-/** Subscribers re-rendered after a lazy grammar registers (React callers). */
-const listeners = new Set<() => void>()
-/** Bumped on each lazy-grammar load; the `useSyncExternalStore` snapshot. */
-let loadCount = 0
-
+/** Lazy grammar ids that have finished registering on the singleton. */
+const loadedLazyGrammars = new Set<string>()
+/** Per-grammar subscribers notified only when their specific lazy grammar registers. */
+const langListeners = new Map<string, Set<() => void>>()
 /**
- * Subscribe to lazy-grammar load completions; `listener` fires after a
- * {@link LAZY_GRAMMARS} grammar finishes registering on the singleton, so a
- * caller that rendered its plain fallback while the grammar loaded can
- * re-highlight. Uses the `useSyncExternalStore` subscribe signature; pair it with
- * {@link grammarLoadCount} as the snapshot. Returns an unsubscribe function.
- * @param listener - invoked (no args) on each grammar-load completion.
- * @returns a disposer that removes the listener.
+ * Whether the syntax grammar for `lang` is already settled (boot grammar,
+ * loaded lazy grammar, or an unsupported/absent language that will never load
+ * lazily). Reads only module-level sets so checking readiness never triggers
+ * synchronous highlighter construction.
+ * @param lang - optional language hint.
+ * @returns `true` unless `lang` maps to an unloaded lazy grammar.
  */
-export function subscribeGrammarLoaded(listener: () => void): () => void {
-  listeners.add(listener)
-  return () => { listeners.delete(listener) }
+export function isGrammarReady(lang: string | undefined): boolean {
+  if (lang === undefined) return true
+  const resolved = LANG_ALIASES.get(lang.toLowerCase())
+  if (resolved === undefined || !LAZY_GRAMMARS.has(resolved)) return true
+  return loadedLazyGrammars.has(resolved)
 }
 
 /**
- * The lazy-grammar load counter — a value that changes on every load, so a
- * `useSyncExternalStore` snapshot re-renders the subscriber when a grammar
- * registers. Opaque: only its identity across renders matters.
- * @returns the current load count.
+ * Subscribe to completion of the specific lazy grammar backing `lang`.
+ * Returns a no-op disposer when `lang` is already ready (boot, loaded, or
+ * unsupported), avoiding global wake-ups across unrelated languages.
+ * @param lang - optional language hint.
+ * @param listener - invoked once that language's lazy grammar registers.
+ * @returns a disposer that removes the listener.
  */
-export function grammarLoadCount(): number {
-  return loadCount
+export function subscribeGrammarForLang(lang: string | undefined, listener: () => void): () => void {
+  if (lang === undefined) return () => {}
+  const resolved = LANG_ALIASES.get(lang.toLowerCase())
+  if (resolved === undefined || !LAZY_GRAMMARS.has(resolved) || loadedLazyGrammars.has(resolved)) return () => {}
+  let bucket = langListeners.get(resolved)
+  if (bucket === undefined) {
+    bucket = new Set()
+    langListeners.set(resolved, bucket)
+  }
+  bucket.add(listener)
+  return () => {
+    if (bucket.delete(listener) && bucket.size === 0) langListeners.delete(resolved)
+  }
+}
+
+function notifyGrammarListeners(subscribers: ReadonlySet<() => void>): void {
+  for (const listener of [...subscribers]) {
+    try { listener() }
+    catch (error) { console.warn('Grammar subscriber failed', error) }
+  }
 }
 
 /**
@@ -240,7 +260,7 @@ export function grammarLoadCount(): number {
  * {@link LAZY_GRAMMARS}) and an already-loaded lazy grammar report ready
  * synchronously; a lazy grammar not yet loaded starts its import (once) and
  * reports not-ready, so the caller renders plain until a
- * {@link subscribeGrammarLoaded} listener fires.
+ * {@link subscribeGrammarForLang} listener fires.
  * @param resolved - the grammar id an alias resolved to.
  * @returns whether the grammar is registered and ready to tokenize now.
  */
@@ -248,26 +268,24 @@ function ensureGrammar(resolved: string): boolean {
   const load = LAZY_GRAMMARS.get(resolved)
   // A boot grammar (already registered) has no lazy loader; it is always ready.
   if (load === undefined) return true
-  if (highlighter().getLoadedLanguages().includes(resolved)) return true
+  if (loadedLazyGrammars.has(resolved)) return true
   if (!requested.has(resolved)) {
     requested.add(resolved)
     void load().then((mod) => {
       highlighter().loadLanguageSync(mod.default)
-      loadCount += 1
-      for (const listener of listeners) listener()
+      loadedLazyGrammars.add(resolved)
+      const scoped = langListeners.get(resolved)
+      if (scoped !== undefined) {
+        langListeners.delete(resolved)
+        notifyGrammarListeners(scoped)
+      }
+    }).catch((error: unknown) => {
+      requested.delete(resolved)
+      console.warn('Unable to load highlighting grammar', resolved, error)
     })
   }
   return false
 }
-
-// Engine + grammar construction costs a long task (~120-175ms); building it
-// during the first finalized fence's render would jank exactly when a stream
-// completes. Warm the singleton in a deferred task at module load (= plugin
-// boot) instead; the lazy path above stays as the correctness fallback for a
-// fence that renders before the timer fires. `unref` (Node-only) keeps a
-// non-browser import from pinning the event loop.
-const warmupTimer = setTimeout(() => { highlighter() }, 0)
-;(warmupTimer as { unref?: () => void }).unref?.()
 
 /**
  * Highlight `code` into shiki's HTML (a single `<pre class="shiki">` tree)

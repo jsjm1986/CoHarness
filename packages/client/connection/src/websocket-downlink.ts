@@ -36,13 +36,16 @@ function failureFrame(error: unknown): RpcRequest<Frame> {
   }
 }
 
+/** Default compression settings for negotiated WebSocket downlinks. */
+export const DEFAULT_DOWNLINK_COMPRESSION = { thresholdBytes: 1024, level: 3 }
+
 /**
  * Owns WebSocket negotiation and frame pumping for the connection plugin's
  * two downlinks. Client messages are a protocol violation: upstream traffic
  * remains on HTTP.
  */
 export class WebSocketDownlinks {
-  private readonly server = new WebSocketServer({ noServer: true })
+  private readonly server: WebSocketServer
   private readonly heartbeat: WebSocketHeartbeat
   private readonly pumps = new Set<Promise<void>>()
   private closing = false
@@ -50,11 +53,20 @@ export class WebSocketDownlinks {
   /**
    * @param api - host API supplying the typed event streams.
    * @param heartbeatIntervalMs - interval between protocol Ping frames.
+   * @param compression - Negotiated compression threshold and zlib level, or false to disable.
    */
   constructor(
     private readonly api: ApiProxy,
     heartbeatIntervalMs = 30_000,
+    compression: false | typeof DEFAULT_DOWNLINK_COMPRESSION = DEFAULT_DOWNLINK_COMPRESSION,
   ) {
+    this.server = new WebSocketServer({
+      noServer: true,
+      perMessageDeflate: compression === false ? false : {
+        threshold: compression.thresholdBytes, zlibDeflateOptions: { level: compression.level },
+        serverNoContextTakeover: true, clientNoContextTakeover: true,
+      },
+    })
     this.heartbeat = createWebSocketHeartbeat(this.server, heartbeatIntervalMs)
   }
 

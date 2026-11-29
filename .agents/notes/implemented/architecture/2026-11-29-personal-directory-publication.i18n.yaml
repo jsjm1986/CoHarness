@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-11-29-personal-directory-publication.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-11-29-personal-directory-publication.md
+document:
+  en: d35405d9a0cc2d81205dec1464ab7f131691ec0e
+  zh: 8d0c2d8a97004087485db313abb7d14cbfb79b66
+/agent-note-personal-directory-changes-require-a-committed-receiver-acknowledgment:
+  en: ff832086c337e157
+  zh: 2cc5f25833b40600
+/agent-note-personal-directory-changes-require-a-committed-receiver-acknowledgment/problem:
+  en: 879b362aa1ac2703
+  zh: 59c1db0a00410e0e
+/agent-note-personal-directory-changes-require-a-committed-receiver-acknowledgment/decision:
+  en: bf5e6d3e5ff01ebf
+  zh: b83e24042a10e4f9
+/agent-note-personal-directory-changes-require-a-committed-receiver-acknowledgment/alternatives-considered:
+  en: 56914cd25f9c0272
+  zh: 0e88ccbda59152fe
+/agent-note-personal-directory-changes-require-a-committed-receiver-acknowledgment/consequences:
+  en: 1706b5ebf4993d7f
+  zh: b9ae28f743938bda

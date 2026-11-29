@@ -27,6 +27,7 @@ const COMPACT_EXPECTED = join(SNAPSHOT_DIR, 'compact.expected.md')
 const PREPARING_EXPECTED = join(SNAPSHOT_DIR, 'preparing.expected.md')
 const MODE = webSnapshotMode()
 const HISTORY_ID = 'workspace-history-entry-history'
+const SECOND_HISTORY_ID = 'workspace-history-entry-second'
 const BLANK_ID = 'workspace-history-entry-blank'
 
 /**
@@ -77,9 +78,11 @@ describe('web e2e: Workspace history-first entry', () => {
   beforeAll(async () => {
     scaffold = await launchWebScaffold({})
     const seed = await readFile(SEED, 'utf8')
+    const secondHistory = await seedSession(scaffold, seed, SECOND_HISTORY_ID)
     const history = await seedSession(scaffold, seed, HISTORY_ID)
     const blank = await seedBlankSession(scaffold, BLANK_ID, scaffold.workspaceCwd)
     const workspace = await scaffold.ctx.workspaceRegistry.create(scaffold.workspaceCwd)
+    await workspace.attachSession(secondHistory)
     await workspace.attachSession(history)
     await workspace.attachSession(blank)
     browser = await responsiveBrowser.launch()
@@ -120,6 +123,8 @@ describe('web e2e: Workspace history-first entry', () => {
     // historical Session is active; no hover-only discovery is required.
     const workspaceNew = page.getByRole('button', { name: /New session in /i }).first()
     await workspaceNew.waitFor({ timeout: 15_000 })
+    const durableCount = async () => (await scaffold.ctx.sessionPersistence.listHeaders()).length
+    const beforeCreate = await durableCount()
     await workspaceNew.click()
     await page.locator('[data-phase]').getByText('COHARNESS', { exact: true }).waitFor({ timeout: 15_000 })
     await page.locator('textarea[placeholder="Describe what you want to build"]').waitFor({ timeout: 15_000 })
@@ -128,10 +133,9 @@ describe('web e2e: Workspace history-first entry', () => {
     // A bare New Session always mints a fresh Session+Agent: the workspace's
     // blank member stays parked for reconnection flows, and a repeated
     // gesture mints another Session rather than reopening either.
-    const durableCount = async () => (await scaffold.ctx.sessionPersistence.listHeaders()).length
-    expect(await durableCount()).toBe(3)
+    expect(await durableCount()).toBe(beforeCreate + 1)
     await workspaceNew.click()
-    await expect.poll(durableCount, { timeout: 15_000 }).toBe(4)
+    await expect.poll(durableCount, { timeout: 15_000 }).toBe(beforeCreate + 2)
     expect(opened.tripwire.pageErrors).toEqual([])
     await page.close()
   }, 60_000)
@@ -188,21 +192,29 @@ describe('web e2e: Workspace history-first entry', () => {
     const { page, tripwire } = await openPage({ width: 1280, height: 800 })
     onTestFailed(() => saveFailureShot(page, 'web-e2e-workspace-history-entry-loading-failure'))
     try {
-      const title = await page.locator('[role="treeitem"][aria-selected="true"] [class*="title"]').first().innerText()
-      const history = page.locator('[role="treeitem"][aria-selected]').filter({ hasText: title })
+      const histories = page.locator(`[data-row-key*="${HISTORY_ID}"], [data-row-key*="${SECOND_HISTORY_ID}"]`)
+      const coldKey = await histories.and(page.getByRole('treeitem', { selected: false })).getAttribute('data-row-key')
+      const history = page.locator(`[data-row-key="${coldKey}"]`)
       const create = page.getByRole('button', { name: /New session in /i }).first()
       await create.click()
       await page.locator('[data-phase]').getByText('COHARNESS', { exact: true }).waitFor()
       const draft = page.locator('textarea').first()
       await draft.fill('Draft survives failed history loading')
-      await page.route(/\/api\/session\.history(?:\?.*)?$/, route => route.abort('failed'))
-      await history.click()
+      const historyRequest = /\/api\/(?:prepare\/v1\/)?session\.history(?:\?.*)?$/
+      await page.route(historyRequest, route => route.abort('failed'))
+      await Promise.all([
+        page.waitForEvent('requestfailed', request => historyRequest.test(request.url())),
+        history.click(),
+      ])
       await page.getByRole('alert').waitFor()
       expect(await draft.inputValue()).toBe('Draft survives failed history loading')
       expect(await page.locator('[data-phase]').getByText('COHARNESS', { exact: true }).count()).toBe(1)
       expect(await history.getAttribute('aria-selected')).toBe('false')
       await page.unrouteAll({ behavior: 'wait' })
-      await history.click()
+      await Promise.all([
+        page.waitForResponse(response => historyRequest.test(response.url()) && response.ok()),
+        history.click(),
+      ])
       await page.getByText('DONE', { exact: true }).waitFor()
       expect(await history.getAttribute('aria-selected')).toBe('true')
       expect(await page.getByRole('alert').count()).toBe(0)

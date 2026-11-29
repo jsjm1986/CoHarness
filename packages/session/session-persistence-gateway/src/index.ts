@@ -48,6 +48,7 @@ import SessionPersistence, {
   type SessionEventSuffix,
   type SessionInspection,
   type SessionLocation,
+  type SessionHandleInspection,
   type SessionStorageMetadata,
   type SessionPersistenceSnapshot,
   type SessionHistoryIndex,
@@ -176,21 +177,23 @@ function classifyGatewayReadError(
 function throwGatewayResponseError(response: Response, value: unknown): never {
   const recordValue = record(value)
   const code = recordValue?.code
+  const refused = (category: SessionPersistenceReadError['code'], message: string): SessionPersistenceReadError =>
+    Object.assign(new SessionPersistenceReadError(category, message), { status: response.status })
   if (response.status >= 500 || code === 'internal' || code === 'runtime-internal') {
-    throw new SessionPersistenceReadError('dependency', 'Gateway session persistence is temporarily unavailable')
+    throw refused('dependency', 'Gateway session persistence is temporarily unavailable')
   }
   if (response.status === 401 || response.status === 403 || code === 'forbidden') {
-    throw new SessionPersistenceReadError('dependency', 'Gateway session persistence rejected this operation')
+    throw refused('dependency', 'Gateway session persistence rejected this operation')
   }
   if (code === 'too-large' || code === 'aborted' || code === 'timeout'
     || code === 'dependency' || code === 'protocol') {
     const detail = recordValue?.message
-    throw new SessionPersistenceReadError(
+    throw refused(
       code,
       typeof detail === 'string' ? detail : `Gateway session persistence request failed (${code})`,
     )
   }
-  throw new SessionPersistenceReadError('dependency', 'Gateway session persistence request was rejected')
+  throw refused('dependency', 'Gateway session persistence request was rejected')
 }
 
 /** Convert response-shape validation failures into the public protocol category. */
@@ -265,6 +268,22 @@ function storageFrom(value: unknown): SessionStorageMetadata {
   }
 }
 
+function snapshotHeader(value: Record<string, unknown> | undefined, id?: SessionId): SessionPersistenceSnapshot {
+  if (typeof value?.revision !== 'string' || value.revision === '') {
+    throw new SessionPersistenceReadError('protocol', 'Gateway returned an invalid session revision')
+  }
+  let header: SessionHeader
+  try {
+    header = headerFrom(value.header)
+  } catch (error: unknown) {
+    throw protocolReadError(error, 'Gateway returned an invalid session header')
+  }
+  if (id !== undefined && header.id !== id) {
+    throw new SessionPersistenceReadError('protocol', 'Gateway returned metadata for another session')
+  }
+  return { header, revision: SessionPersistenceRevision(value.revision) }
+}
+
 function contentMetadataFrom(value: unknown): SessionContentMetadata | undefined {
   if (value === undefined) return undefined
   const content = record(value)
@@ -273,7 +292,7 @@ function contentMetadataFrom(value: unknown): SessionContentMetadata | undefined
   if (typeof content?.blank !== 'boolean'
     || (visibleContentSeq !== null && !nonNegativeInteger(visibleContentSeq))
     || (lastPromptAt !== null && !nonNegativeInteger(lastPromptAt))) {
-    throw new Error('Gateway returned invalid session content metadata')
+    throw new SessionPersistenceReadError('protocol', 'Gateway returned invalid session content metadata')
   }
   return {
     blank: content.blank,
@@ -371,6 +390,13 @@ function deterministicBatchId(kind: 'append' | 'repair' | 'migrate', sessionId: 
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
 }
 
+/** Reserved Gateway Session writes accepted by the project decision transaction. */
+function isProjectDecisionEvent(event: { type: string; data: unknown }): boolean {
+  if (event.type === 'project-question/opened') return true
+  const source = record(record(event.data)?.source)
+  return event.type === 'user/message' && source?.kind === 'user-question-reply' && record(source.projectDecision) !== undefined
+}
+
 /** Gateway-backed session persistence using `PersistenceCoordinator` for lifecycle orchestration. */
 export class GatewaySessionPersistence extends SessionPersistence implements PersistenceBackend<never> {
   override readonly supportsRawArtifacts = false
@@ -445,6 +471,10 @@ export class GatewaySessionPersistence extends SessionPersistence implements Per
     return this.coordinator.discardDetached(id)
   }
 
+  protected override pendingStorage(id: SessionId): SessionStorageMetadata | undefined {
+    return this.coordinator.pendingStorage(id)
+  }
+
   override listPending(): readonly SessionStorageMetadata[] {
     return this.coordinator.listPending()
   }
@@ -468,6 +498,23 @@ export class GatewaySessionPersistence extends SessionPersistence implements Per
   /* jscpd:ignore-start -- each persistence provider repeats the narrow Service Definition adapter. */
   override append(id: SessionId, events: readonly SessionEvent[]): Promise<void> {
     return this.coordinator.append(id, events)
+  }
+
+  /**
+   * Commit the opening or adopted message of a project question through the existing Session writer.
+   * @param session - exact attached Session that reserved its next sequence.
+   * @param event - unopened candidate containing the original call or the Gateway's reply.
+   * @param signal - cancellation of the project question writer.
+   * @returns the content database's acceptance of the original question or reply version.
+   */
+  confirmProjectEvent(session: Session, event: SessionEvent, signal?: AbortSignal): Promise<void> {
+    const agent = this.ctx.get('agents')?.get(session.id)
+    if (this.ctx.gatewayRuntime.identity.kind !== 'project' || agent?.session !== session
+      || !this.ctx.get('agents')?.roots().includes(agent) || session.header.parentSession !== undefined
+      || !isProjectDecisionEvent(event)) {
+      throw new Error('project decision publication requires its original live root and tagged event')
+    }
+    return this.coordinator.confirmPublication(session, event, signal)
   }
 
   /** Ask the authenticated Gateway to remove a root conversation tree on behalf of the current principal, who must manage it. */
@@ -583,6 +630,10 @@ export class GatewaySessionPersistence extends SessionPersistence implements Per
     return this.coordinator.load(id)
   }
 
+  protected override inspectStored(id: SessionId, signal?: AbortSignal): Promise<SessionHandleInspection> {
+    return this.coordinator.inspectForHandle(id, signal)
+  }
+
   override inspect(id: SessionId, signal?: AbortSignal): Promise<SessionInspection> {
     return this.coordinator.inspect(id, signal)
   }
@@ -614,24 +665,22 @@ export class GatewaySessionPersistence extends SessionPersistence implements Per
 
   /** Read one session header through the indexed Gateway metadata endpoint. */
   override async readHeader(id: SessionId, signal?: AbortSignal): Promise<SessionHeader | undefined> {
-    const value = record(await this.optional(
-      `/internal/runtime/session/meta?sessionId=${encodeURIComponent(id)}`,
-      signal,
-    ))
-    if (value === undefined) return undefined
-    if (typeof value.revision !== 'string' || value.revision === '') {
-      throw new SessionPersistenceReadError('protocol', 'Gateway returned an invalid session revision')
+    const value = await this.optional(`/internal/runtime/session/meta?sessionId=${encodeURIComponent(id)}`, signal)
+    return value === undefined ? undefined : snapshotHeader(record(value), id).header
+  }
+
+  protected override async storedSnapshot(id: SessionId, signal?: AbortSignal): Promise<SessionPersistenceSnapshot | undefined> {
+    const response = await this.optional(`/internal/runtime/session/meta?sessionId=${encodeURIComponent(id)}`, signal)
+    if (response === undefined) return undefined
+    const value = record(response)
+    const snapshot = snapshotHeader(value, id)
+    if (value?.snapshotVersion === 1 && Object.hasOwn(value, 'content')) {
+      const content = contentMetadataFrom(value.content === null ? undefined : value.content)
+      return content === undefined ? snapshot : { ...snapshot, content }
     }
-    let header: SessionHeader
-    try {
-      header = headerFrom(value.header)
-    } catch (error: unknown) {
-      throw protocolReadError(error, 'Gateway returned an invalid session header')
-    }
-    if (header.id !== id) {
-      throw new SessionPersistenceReadError('protocol', 'Gateway returned metadata for another session')
-    }
-    return header
+    // Older Gateways return exactly a header and revision; their catalog still owns the complete entry.
+    if (value !== undefined && Object.keys(value).length === 2) return super.storedSnapshot(id, signal)
+    throw new SessionPersistenceReadError('protocol', 'Gateway returned an invalid session snapshot version or content')
   }
 
   /** Read one revision without loading the session event log. */
@@ -987,7 +1036,9 @@ export class GatewaySessionPersistence extends SessionPersistence implements Per
     await this.appendBatch(storage, [], false)
   }
 
-  async appendBatch(storage: SessionStorageMetadata, events: readonly SessionEvent[], isMaterialized: boolean): Promise<void> {
+  async appendBatch(
+    storage: SessionStorageMetadata, events: readonly SessionEvent[], isMaterialized: boolean, signal?: AbortSignal,
+  ): Promise<void> {
     const meta = storage.meta
     const creation = isMaterialized ? undefined : this.creations.get(meta.id)
     const authorization = creation === undefined ? undefined : await creation.authorization
@@ -1002,7 +1053,7 @@ export class GatewaySessionPersistence extends SessionPersistence implements Per
           ...(authorization === undefined ? { header: wireHeader(storage) } : { creationAuthorization: authorization }),
         },
       }),
-    })
+    }, signal)
     if (creation !== undefined) this.forgetCreation(meta.id, creation)
     if (!isMaterialized) {
       const draft = this.drafts.get(meta.id)
@@ -1037,26 +1088,9 @@ export class GatewaySessionPersistence extends SessionPersistence implements Per
     if (!Array.isArray(value?.items)) throw new Error('Gateway returned an invalid session list')
     return value.items.map((candidate) => {
       const item = record(candidate)
-      if (typeof item?.revision !== 'string' || item.revision === '') {
-        throw new SessionPersistenceReadError('protocol', 'Gateway returned an invalid session list revision')
-      }
-      let header: SessionHeader
-      try {
-        header = headerFrom(item.header)
-      } catch (error: unknown) {
-        throw protocolReadError(error, 'Gateway returned an invalid session header')
-      }
-      let content: SessionContentMetadata | undefined
-      try {
-        content = contentMetadataFrom(item.content)
-      } catch (error: unknown) {
-        throw protocolReadError(error, 'Gateway returned invalid session content metadata')
-      }
-      return {
-        header,
-        revision: SessionPersistenceRevision(item.revision),
-        ...(content === undefined ? {} : { content }),
-      }
+      const snapshot = snapshotHeader(item)
+      const content = contentMetadataFrom(item?.content)
+      return content === undefined ? snapshot : { ...snapshot, content }
     })
   }
 }

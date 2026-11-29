@@ -1,0 +1,46 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/interaction/project-questions-gateway/README.md
+document:
+  en: c65a88f62a122714b4ebcf38c70e181e662f00d6
+  zh: 5e0409a571f6442f70700df49a8160a29a1c050c
+/:
+  en: 6b1bf65be818c4bd
+  zh: ed269fc37a4f6a93
+/deepseek-ai-dsh-project-questions-gateway:
+  en: 45f944c4bc90b63a
+  zh: 8c83996497b09dd6
+/deepseek-ai-dsh-project-questions-gateway/summary:
+  en: 5a071fced86a6039
+  zh: 64596e271a5ca831
+/deepseek-ai-dsh-project-questions-gateway/table-of-contents:
+  en: 6c72b1034d3670de
+  zh: 784da3636ecbeec9
+/deepseek-ai-dsh-project-questions-gateway/configuration:
+  en: 658ebf13861079a8
+  zh: 00efed121f44d71f
+/deepseek-ai-dsh-project-questions-gateway/recovery-and-model-input:
+  en: 505fa02d39060667
+  zh: d301c08d76187aa0
+/deepseek-ai-dsh-project-questions-gateway/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-project-questions-gateway/model-experience/adopted-project-answer:
+  en: b1085c3aab3fd93f
+  zh: 2b955a515b4dffe8
+/deepseek-ai-dsh-project-questions-gateway/model-experience/adopted-project-answer/what-the-model-sees:
+  en: 20633f644c4cae78
+  zh: 14ebfc47abfb3d20
+/deepseek-ai-dsh-project-questions-gateway/model-experience/adopted-project-answer/token-effect:
+  en: aa2430bc4b3c713c
+  zh: ab5431514cda2be1
+/deepseek-ai-dsh-project-questions-gateway/model-experience/adopted-project-answer/kv-cache-effect:
+  en: de4f2ae1f28e5091
+  zh: cb573152d48d78df
+/deepseek-ai-dsh-project-questions-gateway/known-limitations-and-deferred-work:
+  en: a19e1cc269473d9b
+  zh: d5180e198af34de5
+/deepseek-ai-dsh-project-questions-gateway/known-limitations-and-deferred-work/dev-note:
+  en: 99a374916e60df6e
+  zh: 6577e8d45889d21f

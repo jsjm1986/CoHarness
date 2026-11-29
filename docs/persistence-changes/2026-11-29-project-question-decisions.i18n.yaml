@@ -1,0 +1,31 @@
+# Bilingual-pair consistency record for 2026-11-29-project-question-decisions.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/persistence-changes/2026-11-29-project-question-decisions.md
+document:
+  en: 31cf174bd2baf0f11af73b12893898a55989dbf9
+  zh: 2f6ef2c504502e8b7bf929e33b914461e455e759
+/:
+  en: 3d5a424ae7d7e46b
+  zh: c22a8e4a62d8cc1a
+/2026-11-29-project-question-decisions:
+  en: d5ddcd2706c262cc
+  zh: b78c3fed31d01f69
+/2026-11-29-project-question-decisions/summary:
+  en: 4a261fa2487c6533
+  zh: 2d2854abf7a1fadf
+/2026-11-29-project-question-decisions/table-of-contents:
+  en: 6cf314a069ceb451
+  zh: 9adff678e9ecab3b
+/2026-11-29-project-question-decisions/declaration:
+  en: 6907136f28e48c90
+  zh: 02f8298485f3d8e7
+/2026-11-29-project-question-decisions/compatibility:
+  en: d8f6f2362590bb3c
+  zh: e10e5cb548b375e3
+/2026-11-29-project-question-decisions/verification:
+  en: 04c4cf9760b2ed52
+  zh: 7f1abb57ce3e7326
+/2026-11-29-project-question-decisions/dev-note:
+  en: b75c8458928b72b9
+  zh: 003ba4e17b4b5269

@@ -519,7 +519,9 @@ describe('cell (render-layer session kit)', () => {
     expect(b.svc.binding(ids[2]!)!.session.getSnapshot().openState).toBe('open')
     b.svc.setAdditionalStaged([])
     b.svc.open(ids[0]!)
-    expect(historyIds()).toEqual([...ids, ids[0]])
+    // Reopening a recently visited session hits the warm bounded tail cache (0 extra history RPC).
+    expect(historyIds()).toEqual(ids)
+    expect(b.svc.binding(ids[0]!)!.session.getSnapshot().openState).toBe('open')
   })
 
   it('startup restore: a persisted selection validated by the first projection opens its window unprompted', async () => {

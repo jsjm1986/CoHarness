@@ -11,7 +11,7 @@ export type IndexInjectionPlacement = 'head' | 'body'
 /** One structured index injection row. */
 export type IndexInjection =
   | { kind: 'global'; name: string; value: unknown }
-  | { kind: 'script'; placement: IndexInjectionPlacement; text: string }
+  | { kind: 'script'; placement: IndexInjectionPlacement; text: string; role?: 'module-bootstrap' }
   | { kind: 'script-src'; placement: IndexInjectionPlacement; src: string }
   /** Advisory preload for an external classic script; static workers may ignore it. */
   | { kind: 'script-preload'; src: string }
@@ -40,7 +40,7 @@ function renderRow(row: IndexInjection): { placement: IndexInjectionPlacement; m
       return { placement: 'head', markup: `<script>globalThis[${name}] = ${value}</script>` }
     }
     case 'script':
-      return { placement: row.placement, markup: `<script>${row.text}</script>` }
+      return { placement: row.placement, markup: `<script${row.role === 'module-bootstrap' ? ' data-dsh-module-queue' : ''}>${row.text}</script>` }
     case 'script-src':
       return { placement: row.placement, markup: `<script src="${escapeHtmlAttribute(row.src)}"></script>` }
     case 'script-preload':

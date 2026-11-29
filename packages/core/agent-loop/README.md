@@ -122,6 +122,8 @@ The managed launcher calls `ctx.agentLoop.stopForShutdown()` before unloading th
 
 Each Agent then seals its Session log, flushes it with persistence still mounted, and verifies the final event sequence from storage before closing the write handle. An open turn or step, failed checkpoint, or missing required tail rejects the stop. The managed launcher also treats error records from unloading fibers as cleanup failures. An empty Session can remain unmaterialized. The checkpoint also permits an unused browser draft to retain its lazy storage behavior when it has never opened a turn and has no pending input.
 
+A history-only step uses the recorded Session surface and preserves both inbox queues. Returning `park` closes the proposed turn with a blocked reason and leaves its input pending.
+
 <a id="model-experience"></a>
 ## Model Experience
 

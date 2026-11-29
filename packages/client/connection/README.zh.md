@@ -47,6 +47,10 @@ fetch 包装把原生请求拒绝标识为 `ApiTransportError`，状态为 `0`�
 <a id="host-configuration"></a>
 ## Host 配置
 
+Host 配置项 `allowProjectLocalTailCache` 允许浏览器将最近的项目会话正文保存在 IndexedDB 中，最长保留 24 小时，默认值为 `false`。关闭后，浏览器将在下次通过身份验证访问该项目时删除其已保存的正文。
+
+WebSocket 下行协商逐消息压缩，每条消息独立使用压缩上下文。`websocketCompression` 默认对至少 1,024 字节的消息使用 zlib 级别 3。设置为 `false` 可关闭协商，也可通过 `thresholdBytes` 和 `level` 调整阈值和级别。
+
 Host 的 `rpcTimeoutMs` 配置浏览器有界 RPC 调用，默认值保留为 30000 毫秒，页面及其复用的 Runtime 连接沿用该值。自定义 API 载体保留自己的期限，由用户控制完成的调用和事件流维持原有生命周期。浏览器连接恢复仍通过 `recovery` 独立配置。 目标 handle 也向回执恢复提供配置的随机退避。
 
 `historyPageTargetBytes` 接受正整数，并设置每个完整、未压缩的 history RPC `server-response` JSON 正文以 UTF-8 字节计的目标大小。默认值为 131072 字节。分页会保留完整的 append 来源消息组，因此一个不可分割的消息组可能超过该目标。Fetch 历史响应仍打包剩余的 `assistant/chunk` 游程，并往返 `detail: 'conversation'` 的可选 `omittedSpans`；下载档见 [两档会话历史传输决策](../../../.agents/notes/implemented/architecture/2026-08-18-conversation-history-tier.zh.md)。

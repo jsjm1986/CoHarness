@@ -24,9 +24,19 @@ export async function mountClient(ctx: Context, container: HTMLElement): Promise
     const entries = ctx.get('modules')?.entries
     if (entries !== undefined) {
       scope.effect(() => {
-        const timer = setTimeout(() => {
+        const start = (): void => {
           void entries.startOptional().catch((error: unknown) => { ctx.logger.warn(error) })
-        }, 0)
+        }
+        const idle = (globalThis as {
+          requestIdleCallback?: (cb: () => void, options?: { timeout: number }) => number
+          cancelIdleCallback?: (handle: number) => void
+        })
+        if (typeof idle.requestIdleCallback === 'function' && typeof idle.cancelIdleCallback === 'function') {
+          const cancel = idle.cancelIdleCallback
+          const handle = idle.requestIdleCallback(start, { timeout: 400 })
+          return () => { cancel(handle) }
+        }
+        const timer = setTimeout(start, 0)
         return () => { clearTimeout(timer) }
       }, 'web boot: optional entries after renderer mount')
     }

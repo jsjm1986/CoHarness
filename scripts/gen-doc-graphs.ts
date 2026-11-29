@@ -531,6 +531,15 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Registers capabilities, owns the PTC transport, and routes calls through pre-policy, monotonic guards, around dispatch, post-policy, and final-result observation.',
   },
   {
+    key: 'projectQuestionsGateway',
+    pkg: 'user-questions',
+    title: 'Durable business questions in a standard shared project',
+    mode: 'seam',
+    implementations: ['project-questions-gateway'],
+    consumers: ['user-questions', 'tool-ask-user'],
+    note: 'The current project writer restores the original root Session and commits a member’s adopted answer before work continues.',
+  },
+  {
     key: 'userQuestions',
     pkg: 'user-questions',
     title: 'Human question/answer seam',

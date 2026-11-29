@@ -113,7 +113,7 @@ export function apply(ctx: ClientContext): void {
         }
       }))
     },
-    warm(session) { sources.forSession(session.sessionId).inventory.refresh() },
+    warm(session) { sources.forSession(session.sessionId).inventory.ensure() },
     lexicon(session) { return rowsOf(session.sessionId, '').map(row => String(row.pluginId)) },
     subscribeLexicon(session, listener) { return sources.forSession(session.sessionId).inventory.subscribe(listener) },
     onPick({ candidate }) { return { text: `@${candidate.name} ` } },
@@ -123,5 +123,5 @@ export function apply(ctx: ClientContext): void {
 
   const inventory = sources.forSession().inventory
   const connection = ctx.get('connection') as ConnectionHandle
-  if (ctx.get('startupDraft') === undefined || connection.state.getSnapshot() === 'connected') inventory.refresh()
+  if (ctx.get('startupDraft') === undefined || connection.state.getSnapshot() === 'connected') inventory.ensure()
 }

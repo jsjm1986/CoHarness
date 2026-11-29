@@ -190,6 +190,7 @@ export function policyPatchText(cfg: GatewayConfig, variant: LaunchVariant): str
   }
   let patchText = readFileSync(governancePatch, 'utf8').trimEnd() + '\n'
   const readinessPlugins = ['model-governance', 'gateway-execution', 'desktop-availability', ...(cfg.guardPatch === '' ? [] : ['directory-guard'])]
+  if (variant.kind === 'project' && !variant.steward) readinessPlugins.push('project-questions-gateway')
   patchText += `- id: gateway-runtime\n  config:\n    requiredPlugins: ${JSON.stringify(readinessPlugins)}\n    modelTimings: ${String(cfg.performanceEnabled)}\n`
   patchText += `- id: gateway-resource-budget\n  config:\n    requestTimeoutMs: ${String(cfg.runtimeRequestTimeoutMs)}\n    cleanupTimeoutMs: ${String(cfg.runtimeCleanupTimeoutMs)}\n`
   // Cordis replaces the connection config as a whole for each patch row.
@@ -217,6 +218,14 @@ ${historyLimit}    recovery:
     }
   }
   if (variant.kind === 'project') patchText += PROJECT_RUNTIME_PATCH
+  if (variant.kind === 'project' && !variant.steward) {
+    patchText += `- insert:
+    - id: project-questions-gateway
+      name: '@deepseek-ai/dsh-project-questions-gateway'
+      config:
+        acceptNewQuestions: ${String(cfg.projectQuestionsEnabled)}
+`
+  }
   if (variant.steward) {
     const stewardPackage = cfg.steward.toolsPackage
     const stewardPatch = join(stewardPackage, 'cordis.patch.yml')

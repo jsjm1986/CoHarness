@@ -133,6 +133,8 @@
     "tests/workbench-continuity.e2e.ts",
     "tests/project-activity.e2e.ts",
     "tests/project-progress.e2e.ts",
+    "tests/project-handoff.e2e.ts",
+    "tests/project-handoff-postgres.e2e.ts",
     "tests/workspace-history-entry.e2e.ts",
     "tests/document-manager.e2e.ts",
     "tests/documents-interaction-audit.e2e.ts",

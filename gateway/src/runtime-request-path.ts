@@ -2,7 +2,7 @@
 import type { RuntimeId } from './runtime-catalog.ts'
 
 const SELECTORS = new Set(['dshRuntime', 'dshTarget', 'dshNode', 'dshPrincipal', 'dshRestore'])
-const IMMUTABLE_ASSET = /^\/assets\/[^/?%\\]+-[A-Za-z0-9_-]{8,}\.[A-Za-z0-9.]+$/u
+const IMMUTABLE_ASSET = /^\/assets\/(?:(?:langs|fonts)\/)?[^/?%\\]+-[A-Za-z0-9_-]{8,}\.[A-Za-z0-9.]+$/u
 const PLUGIN_PACKAGE = '(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*'
 const COMBO_RESOURCE = new RegExp(`^${PLUGIN_PACKAGE}/client\\.js(\\.map)?$`, 'u')
 const PLUGIN_CHUNK = new RegExp(`^/plugins/${PLUGIN_PACKAGE}/client\\.[A-Za-z0-9][A-Za-z0-9._-]*\\.js(?:\\.map)?$`, 'u')
@@ -11,6 +11,35 @@ const COMBO_PATH = '/plugins/combo.js'
 const COMBO_QUERY = /^\?([^&]+)&rev=([^&]+)$/u
 const ASSET_PRELOAD = 'dshAssetPreload=1'
 const WORKSPACE_FILE_LIST_PATH = '/api/workspaceFiles.list'
+/** Read-only Runtime POST RPCs eligible for single-SQL ready-session admission at the owning Gateway. */
+const READY_RUNTIME_READ_PATHS = new Set([
+  '/api/host.describe',
+  '/api/session.list',
+  '/api/workspace.list',
+  '/api/session.history',
+  '/api/session.historyIndex',
+  '/api/session.models',
+  '/api/settings.describe',
+  '/api/permissionPresets/catalog',
+  '/api/agentPresets/list',
+  '/api/dynamicCordisRunner/inventory',
+  '/api/llm.models',
+  '/api/llm.providers',
+  '/api/skill.list',
+  '/api/subagents/list',
+  '/api/terminal/list',
+  '/api/desktop.status',
+  '/api/schedule/catalog',
+  '/api/open-in-app/apps',
+  WORKSPACE_FILE_LIST_PATH,
+])
+/** Subset of ready-session reads that may reuse the primary Gateway's delegated personal-read approval. */
+const DELEGATABLE_READY_READ_PATHS = new Set([
+  '/api/host.describe',
+  '/api/session.list',
+  '/api/workspace.list',
+  '/api/session.history',
+])
 
 function comboResources(query: string): string[] | undefined {
   const match = COMBO_QUERY.exec(query)
@@ -41,6 +70,9 @@ export const RUNTIME_MODEL_CREDENTIAL_PATH = '/internal/runtime/model-credential
 
 /** Runtime assets use an authenticated Gateway cache and must reach it on each browser request. */
 export const BROWSER_RUNTIME_ASSET_CACHE_CONTROL = 'private, no-store'
+
+/** Immutable built-in release combos verified by content hash share the same private cache rule as `/assets/*`. */
+export const BROWSER_RELEASE_ASSET_CACHE_CONTROL = 'private, max-age=31536000, immutable'
 
 /**
  * Qualify only versioned plugin modules and hashed release assets for read-only admission.
@@ -100,11 +132,7 @@ export function isExplicitSessionRequest(method: string | undefined, pathname: s
  * @returns whether a Runtime read may share prepared admission for a ready generation.
  */
 export function isReadyRuntimeRead(method: string | undefined, url: URL): boolean {
-  if (method === 'POST') {
-    return url.pathname === '/api/host.describe' || url.pathname === '/api/session.list'
-      || url.pathname === '/api/workspace.list' || url.pathname === '/api/session.history'
-      || url.pathname === WORKSPACE_FILE_LIST_PATH
-  }
+  if (method === 'POST') return READY_RUNTIME_READ_PATHS.has(url.pathname)
   if (method !== 'GET' || url.pathname !== '/') return false
   const bootstrap = url.searchParams.getAll('dshBootstrap')
   return bootstrap.length === 1 && bootstrap[0] === '1'
@@ -122,7 +150,7 @@ export function isReadyRuntimeInteractive(method: string | undefined, pathname: 
 
 /**
  * Select reads that can use the primary's approval on a ready personal Runtime.
- * Workspace file listings require current authorization at the owning Gateway.
+ * Workspace file listings and auxiliary read catalogs require current authorization at the owning Gateway.
  * @param method - original HTTP method.
  * @param url - browser request coordinates.
  * @param accountBound - whether the request declares its expected browser account.
@@ -131,8 +159,9 @@ export function isReadyRuntimeInteractive(method: string | undefined, pathname: 
  */
 export function isDelegatablePersonalRead(method: string | undefined, url: URL, accountBound: boolean, accept: string | undefined): boolean {
   if (method === 'POST' && url.pathname === '/api/prepare/v1/session.history') return true
-  return accountBound && url.pathname !== WORKSPACE_FILE_LIST_PATH
-    && isReadyRuntimeRead(method, url) && (method !== 'GET' || accept === 'application/json')
+  if (!accountBound) return false
+  if (method === 'POST') return DELEGATABLE_READY_READ_PATHS.has(url.pathname)
+  return accept === 'application/json' && isReadyRuntimeRead(method, url)
 }
 
 /** @param method - original HTTP method. @param url - original request coordinates. @returns whether a scope change explicitly prepares an allocation. */

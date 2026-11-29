@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { ExecutionIdentityError, GatewayExecutionIdentity, watchExecutionAccess } from './execution-identity.ts'
+import { ProjectDecisionError } from './project-decisions.ts'
 import type { GatewayAccessMonitor } from './access-invalidation.ts'
 import { StreamPrincipalRequestError, type StreamPrincipalRenewals, type StreamLeaseRuntime } from './stream-principal-leases.ts'
 import { createRuntimeDocumentStoreStream, type RuntimeDocumentStoreHandler } from './runtime-document-store.ts'
@@ -43,6 +44,8 @@ import {
   draftModelSelectionSchema,
   decodePageCursor,
   encodePageCursor,
+  type ConversationListScope,
+  type ConversationListSnapshot,
   type ConversationRepository,
   type ConversationRuntimeScope,
   type StoredConversation,
@@ -78,9 +81,9 @@ import {
 /** Required storage operations and optional bounded reads exposed by a Runtime repository. */
 export type RuntimeConversationRepository = Pick<ConversationRepository, 'append' | 'listScoped' | 'load' | 'removeTree'>
   & Partial<Pick<ConversationRepository,
-      'readHeader' | 'readFrom' | 'readEvent' | 'readPage' | 'readHistoryIndex' | 'revision' | 'migrate'
+      'readHeader' | 'readCatalogSnapshot' | 'readFrom' | 'readEvent' | 'readPage' | 'readHistoryIndex' | 'revision' | 'migrate'
       | 'reserveDraft' | 'heartbeatDraftForOwner' | 'releaseDraftForOwner' | 'hasProjectDraftReservation'
-      | 'readReservedProjectDraft' | 'saveReservedProjectDraftModel'>>
+      | 'readReservedProjectDraft' | 'saveReservedProjectDraftModel' | 'runtimeProjectDecisions'>>
 
 export interface RuntimeCredentialSubject {
   organizationId: string
@@ -140,7 +143,7 @@ interface RuntimeApiDependencies {
   collaboration: Pick<
     PostgresCollaborationService,
     'access' | 'claimInteraction' | 'projectForUser' | 'readableSessionIds'
-  > & Partial<Pick<PostgresCollaborationService,'forAuthenticatedRuntime'>>
+  > & Partial<Pick<PostgresCollaborationService, 'forAuthenticatedRuntime' | 'readableSessionMetadata'>>
   archives?: Pick<ConversationArchiveService, 'syncRuntimeSnapshot' | 'acknowledgeCommand' | 'hasPendingCommands'>
     & Partial<Pick<import('./node-archive-router.ts').NodeArchiveRouter,'forCredential'>>
   /** Runtime-owned metadata publication; absent in standalone fixtures. */
@@ -503,6 +506,19 @@ function belongsToRuntime(header: ConversationHeader, subject: RuntimeCredential
   return header.projectId === subject.projectInternalId
 }
 
+function catalogScope(subject: RuntimeCredentialSubject): ConversationListScope {
+  return {
+    organizationId: subject.organizationId,
+    runtimeId: subject.target.runtimeId,
+    ...(subject.projectInternalId === undefined ? {} : { projectId: subject.projectInternalId }),
+    ...(subject.userInternalId === undefined ? {} : { creatorUserId: subject.userInternalId }),
+  }
+}
+
+function wireSnapshot(item: ConversationListSnapshot, subject: RuntimeCredentialSubject) {
+  return { header: runtimeHeader(item.header), revision: revisionFor(subject, item.revision), content: item.content }
+}
+
 function revisionFor(subject: RuntimeCredentialSubject, revision: string): string {
   const runtime = subject.target.runtimeId === undefined ? '' : `${subject.target.runtimeId}:`
   return `postgres:${subject.organizationId}:${subject.target.kind}:${String(subject.target.id)}:${runtime}${revision}`
@@ -570,6 +586,24 @@ export function createRuntimeApiHandler(
       ? await repository.readHeader(sessionId, signal)
       : (await repository.load(sessionId))?.header
     return value !== undefined && belongsToRuntime(value, subject) ? value : undefined
+  }
+
+  /** The catalog and its revision-only view authorize the same stored row. */
+  const sessionMetadata = async (id: string, subject: RuntimeCredentialSubject, signal: AbortSignal) => {
+    const repository = conversations(subject)
+    if (repository.readCatalogSnapshot !== undefined) {
+      const item = await repository.readCatalogSnapshot(catalogScope(subject), id, signal)
+      if (item === undefined || item.header.id !== id || !belongsToRuntime(item.header, subject)
+        || (subject.userInternalId !== undefined && item.header.creatorUserId !== subject.userInternalId)) return undefined
+      return { snapshotVersion: 1, ...wireSnapshot(item, subject) }
+    }
+    const header = await storedHeader(id, subject, signal)
+    if (header === undefined) return undefined
+    const revision = repository.revision !== undefined
+      ? await repository.revision(id, signal)
+      : (await stored(id, subject))?.revision
+    if (revision === undefined) return undefined
+    return { header: runtimeHeader(header), revision: revisionFor(subject, revision) }
   }
 
   /** Compatibility page fallback for test/third-party repositories without a seek primitive. */
@@ -898,7 +932,7 @@ export function createRuntimeApiHandler(
         && (isResourceAdmissionRequest(pathname, req.method) || resourceCompletion)
         ? performance.now() : undefined
       const draftModelWrite = pathname === '/internal/runtime/session/draft/model' && req.method === 'POST'
-      const active = fencedSubject ?? resourceSubject ?? controlSubject ?? await authenticate(req,
+      const active = fencedSubject ?? resourceSubject ?? (draftModelWrite ? undefined : controlSubject) ?? await authenticate(req,
         resourceCompletion, streamControl, draftModelWrite || executionWrite?.fromCandidate)
       const bearerMs = resourceBearerMs ?? (bearerStarted === undefined ? undefined : performance.now() - bearerStarted)
       const shutdown = active === null && token !== undefined && isRuntimeShutdownStorageRequest(pathname, req.method)
@@ -913,7 +947,9 @@ export function createRuntimeApiHandler(
       const personalFence = bearer === undefined || epoch === undefined ? undefined : { bearer, epoch }
       if (pathname === '/internal/runtime/workspace/catalog' && req.method === 'POST') {
         if (deps.workspaceCatalog === undefined) { send(res, 503, { error: 'workspace-catalog-unavailable' }); return true }
-        await deps.workspaceCatalog.publish(subject, JSON.parse(body))
+        const head = await deps.workspaceCatalog.publish(subject, JSON.parse(body))
+        if (head === null) { send(res, 409, { error: 'workspace-catalog-base-changed' }); return true }
+        if (typeof head === 'string') res.setHeader('x-dsh-workspace-catalog-base', head)
         send(res, 200, { synchronized: true }); return true
       }
       if (pathname.startsWith('/internal/runtime/resources/')) {
@@ -925,6 +961,21 @@ export function createRuntimeApiHandler(
           waitSignal: () => requestSignal(req, res) }, subject, req, res, pathname, body)
       }
       const url = new URL(req.url ?? '/', 'http://runtime')
+      if (pathname === '/internal/runtime/project-questions/pending' && req.method === 'GET') {
+        res.setHeader('cache-control', 'no-store')
+        if (subject.target.kind !== 'project' || subject.projectInternalId === undefined || subject.target.runtimeId === undefined) {
+          throw new CollaborationDeniedError('forbidden')
+        }
+        const query: { sessionId?: string; decisionId?: string } = {}
+        for (const [key, value] of url.searchParams) {
+          if ((key !== 'sessionId' && key !== 'decisionId') || key in query
+            || !value || value.length > 256 || value.includes('\0')) throw new ProjectDecisionError(400, 'project-decision/invalid')
+          query[key] = value
+        }
+        const repository = conversations(subject)
+        if (!repository.runtimeProjectDecisions) { send(res, 503, { error: 'project-decision/unavailable' }); return true }
+        send(res, 200, { decisions: await repository.runtimeProjectDecisions(query) }); return true
+      }
       const runtimeCurrent = async (): Promise<boolean> => {
         const current = await authenticate(req, false, true)
         return current !== null && current.organizationId === subject.organizationId
@@ -940,7 +991,10 @@ export function createRuntimeApiHandler(
       if (pathname === '/internal/runtime/execution/watch' && req.method === 'GET') {
         if (deps.accessMonitor === undefined) { send(res, 503, { error: 'execution-watch-unavailable' }); return true }
         watchExecutionAccess(deps.accessMonitor, res, deps.executionWatchHeartbeatMs ?? DEFAULT_EXECUTION_WATCH_HEARTBEAT_MS,
-          deps.context.nodeId, runtimeCurrent, deps.executionWatchAuthorizationTimeoutMs ?? DEFAULT_UPSTREAM_TIMEOUT_MS)
+          deps.context.nodeId, runtimeCurrent, deps.executionWatchAuthorizationTimeoutMs ?? DEFAULT_UPSTREAM_TIMEOUT_MS,
+          url.searchParams.getAll('projectQuestions').length === 1 && url.searchParams.get('projectQuestions') === '1'
+            && subject.target.kind === 'project' && subject.projectInternalId !== undefined && subject.target.runtimeId !== undefined
+            ? { organizationId: subject.organizationId, projectId: subject.target.id, runtimeId: subject.target.runtimeId, generation: subject.generation } : undefined)
         return true
       }
       if (pathname.startsWith('/internal/runtime/execution/') && req.method === 'POST') {
@@ -1722,20 +1776,14 @@ export function createRuntimeApiHandler(
         return true
       }
 
-      if (pathname === '/internal/runtime/session/meta' && req.method === 'GET') {
-        const repository = conversations(subject)
-        const sessionId = url.searchParams.get('sessionId') ?? ''
-        const signal = requestSignal(req, res)
-        const header = await storedHeader(sessionId, subject, signal)
-        if (header === undefined) throw new CollaborationDeniedError('conversation-not-found')
-        const revision = repository.revision !== undefined
-          ? await repository.revision(sessionId, signal)
-          : (await stored(sessionId, subject))?.revision
-        if (revision === undefined) throw new CollaborationDeniedError('conversation-not-found')
-        send(res, 200, {
-          header: runtimeHeader(header),
-          revision: revisionFor(subject, revision),
-        })
+      if ((pathname === '/internal/runtime/session/meta' || pathname === '/internal/runtime/session/revision') && req.method === 'GET') {
+        const value = await sessionMetadata(url.searchParams.get('sessionId') ?? '', subject, requestSignal(req, res))
+        if (pathname === '/internal/runtime/session/revision') {
+          send(res, 200, { revision: value?.revision ?? null })
+        } else {
+          if (value === undefined) throw new CollaborationDeniedError('conversation-not-found')
+          send(res, 200, value)
+        }
         return true
       }
 
@@ -1836,22 +1884,6 @@ export function createRuntimeApiHandler(
         return true
       }
 
-      if (pathname === '/internal/runtime/session/revision' && req.method === 'GET') {
-        const repository = conversations(subject)
-        const sessionId = url.searchParams.get('sessionId') ?? ''
-        const signal = requestSignal(req, res)
-        const value = await storedHeader(sessionId, subject, signal)
-        const revision = value === undefined
-          ? undefined
-          : repository.revision !== undefined
-            ? await repository.revision(sessionId, signal)
-            : (await stored(sessionId, subject))?.revision
-        send(res, 200, {
-          revision: revision === undefined ? null : revisionFor(subject, revision),
-        })
-        return true
-      }
-
       if (pathname === '/internal/runtime/session/remove' && req.method === 'POST') {
         const repository = conversations(subject)
         const payload = record(JSON.parse(body))
@@ -1876,17 +1908,8 @@ export function createRuntimeApiHandler(
 
       if (pathname === '/internal/runtime/session/list' && req.method === 'GET') {
         const repository = conversations(subject)
-        const items = await repository.listScoped({
-          organizationId: subject.organizationId,
-          runtimeId: subject.target.runtimeId,
-          ...(subject.projectInternalId === undefined ? {} : { projectId: subject.projectInternalId }),
-          ...(subject.userInternalId === undefined ? {} : { creatorUserId: subject.userInternalId }),
-        })
-        send(res, 200, { items: items.map(item => ({
-          header: runtimeHeader(item.header),
-          revision: revisionFor(subject, item.revision),
-          content: item.content,
-        })) })
+        const items = await repository.listScoped(catalogScope(subject))
+        send(res, 200, { items: items.map(item => wireSnapshot(item, subject)) })
         return true
       }
 
@@ -2006,10 +2029,19 @@ export function createRuntimeApiHandler(
         // when a client has a large local session index. Preserve request
         // order in the response while querying fixed-size chunks.
         const readable = new Set<string>()
+        const metadata = new Map<string, { visibility: 'project' | 'private'; projectId: number }>()
+        const collab = collaboration(subject)
         for (let offset = 0; offset < payload.sessionIds.length; offset += READABLE_SESSION_BATCH_SIZE) {
           const batch = payload.sessionIds.slice(offset, offset + READABLE_SESSION_BATCH_SIZE)
-          for (const id of await collaboration(subject).readableSessionIds(claims.user.id, sessionScope(subject).runtimeId, subject.target.id, batch)) {
-            readable.add(id)
+          if (collab.readableSessionMetadata !== undefined) {
+            for (const row of await collab.readableSessionMetadata(claims.user.id, sessionScope(subject).runtimeId, subject.target.id, batch)) {
+              readable.add(row.sessionId)
+              metadata.set(row.sessionId, { visibility: row.visibility, projectId: row.projectId })
+            }
+          } else {
+            for (const id of await collab.readableSessionIds(claims.user.id, sessionScope(subject).runtimeId, subject.target.id, batch)) {
+              readable.add(id)
+            }
           }
         }
         for (const candidate of authorizations) {
@@ -2017,7 +2049,7 @@ export function createRuntimeApiHandler(
           const sessionId = entry.sessionId as string
           if (await storedHeader(sessionId, subject, requestSignal(req, res)) !== undefined) continue
           try {
-            await creationAccess(
+            const access = await creationAccess(
               entry.authorization as string,
               subject,
               claims,
@@ -2025,6 +2057,9 @@ export function createRuntimeApiHandler(
               'read',
             )
             readable.add(sessionId)
+            if (access.visibility !== undefined && access.projectId !== undefined) {
+              metadata.set(sessionId, { visibility: access.visibility, projectId: access.projectId })
+            }
           } catch (error: unknown) {
             if (!(error instanceof CollaborationDeniedError
               && (error.code === 'forbidden' || error.code === 'not-member'))) throw error
@@ -2032,6 +2067,7 @@ export function createRuntimeApiHandler(
         }
         send(res, 200, {
           sessionIds: payload.sessionIds.filter(sessionId => readable.has(sessionId)),
+          ...(metadata.size === 0 ? {} : { metadata: Object.fromEntries(metadata) }),
         })
         return true
       }
@@ -2086,7 +2122,7 @@ export function createRuntimeApiHandler(
         send(res, 401, { error: 'invalid-runtime-token' })
         return true
       }
-      if (error instanceof PeerBackupError) {
+      if (error instanceof ProjectDecisionError || error instanceof PeerBackupError) {
         send(res, error.status, { error: error.code })
         return true
       }

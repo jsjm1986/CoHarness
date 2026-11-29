@@ -2,7 +2,7 @@
 // deliberately virtualizer-neutral: they assert semantic-row position,
 // bottom ownership, interaction state, and the real outer scroll host rather
 // than DOM cardinality or implementation-specific spacer markup.
-import { responsiveBrowser } from './responsive-browser.ts'
+import { responsiveBrowser, responsiveBrowserName } from './responsive-browser.ts'
 import { auditWorkflowState, compareWorkflowGolden, newWorkflowPage, workflowMatrixEnabled } from './workflow-responsive-state.ts'
 import { access, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -452,6 +452,30 @@ async function expectBottom(page: Page): Promise<void> {
   }
 }
 
+async function verifyStopRetry(page: Page): Promise<void> {
+  const stop = page.getByRole('button', { name: 'Stop generating', exact: true })
+  const release = Promise.withResolvers<undefined>()
+  let received = false
+  await page.route(/\/api\/session\.cancel(?:\?.*)?$/u, async (route) => {
+    received = true
+    const { rpcId } = route.request().postDataJSON() as { rpcId: string }
+    await release.promise
+    await route.fulfill({ json: {
+      type: 'server-response', rpcId, result: { ok: false, error: { code: 'internal', message: 'Cancellation unavailable', details: {} } },
+    } })
+  }, { times: 1 })
+  try {
+    await stop.click()
+    await expect.poll(() => received, { timeout: 5_000 }).toBe(true)
+    expect(await page.locator('button[data-stopping]').getAttribute('aria-busy', { timeout: 5_000 })).toBe('true')
+  } finally { release.resolve(undefined) }
+  const failure = page.getByText('Cancellation unavailable (internal)', { exact: true })
+  await failure.waitFor()
+  await expect.poll(() => stop.getAttribute('aria-busy')).toBeNull()
+  await compareWorkflowGolden(fileURLToPath(new URL('./snapshots/chat-scroll-contract/stop-refused.expected.md', import.meta.url)),
+    [await failure.ariaSnapshot(), await stop.ariaSnapshot()].join('\n'), MODE)
+}
+
 async function expectMarkerAboveComposer(page: Page, marker: string): Promise<void> {
   const geometry = await page.getByText(marker, { exact: false }).last().evaluate((node) => {
     const row = node.closest('[data-chat-flow-key], [data-streaming]')
@@ -521,6 +545,69 @@ describe('web e2e: long Chat scroll contract', () => {
     await browser?.close()
   })
 
+
+  it.skipIf(MODE === 'record')('retains selected code and copies the settled fenced reply', async () => {
+    const selected = 'retained'
+    const head = 'const retained = 1\n// next line'
+    const tail = '\nconst result = retained + 2'
+    const delimiter = '```'
+    const deltas = [delimiter + 'ts\n' + head, tail, '\n' + delimiter + '\n\nDone.']
+    const chunks: StreamChunk[] = [
+      { type: 'block-start', index: 0, blockType: 'text' },
+      ...deltas.map(text => ({ type: 'text-delta' as const, index: 0, text })),
+      { type: 'block-end', index: 0, block: { type: 'text', text: deltas.join('') } },
+      { type: 'finish', reason: { kind: 'stop' } },
+    ]
+    await withScrollWorld({
+      failureShot: 'web-e2e-selected-streaming-code',
+      replay: [replayEntry(chunks, { after: 2, releaseFile: STREAM_RELEASE_FILE })],
+      seeds: [{ fixture: HISTORY_FIXTURE, id: HISTORY_SESSION_ID }],
+    }, async (world) => {
+      if (world.replayDir === undefined) throw new Error('streamed code requires its replay directory')
+      const { page } = world
+      const release = join(world.replayDir, STREAM_RELEASE_FILE)
+      await openSeed(page, HISTORY_FIXTURE, HISTORY_FIXTURE.markers.assistant(HISTORY_FIXTURE.turns))
+      const step = page.locator('[data-chat-flow-kind="assistant-step"]').last()
+      const block = step.locator('.md-code-block')
+      const pre = block.locator('pre')
+      let liveSelection: string
+      try {
+        await page.locator('textarea:enabled').last().fill('Show a TypeScript expression and its result.')
+        await page.getByRole('button', { name: 'Send message', exact: true }).click()
+        await expect.poll(() => pre.textContent()).toBe(head)
+        await pre.locator('span[style]').first().waitFor()
+        liveSelection = await pre.evaluate((element, word) => {
+          const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+          for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+            const offset = (node.textContent ?? '').indexOf(word)
+            if (offset < 0) continue
+            const range = document.createRange()
+            range.setStart(node, offset)
+            range.setEnd(node, offset + word.length)
+            const selection = window.getSelection()!
+            selection.removeAllRanges()
+            selection.addRange(range)
+            return selection.toString()
+          }
+          throw new Error('the displayed TypeScript identifier is missing')
+        }, selected)
+      } finally {
+        await writeFile(release, 'continue\n')
+      }
+      await expect.poll(() => world.events.some(event => event.type === 'turn/end'), { timeout: 15_000 }).toBe(true)
+      await expect.poll(() => pre.textContent()).toBe(head + tail)
+      await step.getByText('Done.', { exact: true }).waitFor()
+      const settledSelection = await page.evaluate(() => window.getSelection()?.toString() ?? '')
+      expect([liveSelection, settledSelection]).toEqual([selected, selected])
+      await page.context().grantPermissions(responsiveBrowserName === 'webkit' ? ['clipboard-read'] : ['clipboard-read', 'clipboard-write'])
+      await block.getByRole('button', { name: /^copy(?: code)?$/i }).click()
+      await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(head + tail)
+      const clipboard = await page.evaluate(() => navigator.clipboard.readText())
+      const golden = ['Selected while streaming ' + liveSelection, 'Selected after settlement ' + settledSelection, '', 'Copied TypeScript', '', delimiter + 'ts', clipboard, delimiter].join('\n')
+      await compareWorkflowGolden(fileURLToPath(new URL('./snapshots/chat-scroll-contract/streamed-code-selection.expected.md', import.meta.url)), golden, MODE)
+    })
+  })
+
   it.skipIf(MODE === 'record')('preserves the reader anchor when history and streaming arrive concurrently', async () => {
     await withScrollWorld({
       failureShot: 'web-e2e-chat-scroll-history-stream',
@@ -575,6 +662,7 @@ describe('web e2e: long Chat scroll contract', () => {
           world.page.locator('[data-streaming="true"]').first(),
           [world.page.getByRole('button', { name: 'Stop generating', exact: true })])
 
+        await verifyStopRetry(world.page)
         await wheelToHistoryStart(world.page)
         await wheelTranscript(world.page, 420)
         const readerAnchor = await visibleFlowAnchor(world.page)
@@ -615,6 +703,26 @@ describe('web e2e: long Chat scroll contract', () => {
       expect(await world.page.getByRole('button', { name: 'Load earlier', exact: true }).count()).toBe(0)
       await auditWorkflowState(world.page, 'conversation', 'long-history-after-stream',
         world.page.locator('[data-conversation-scroll]'))
+      const selection = await world.page.locator('[data-conversation-scroll]').evaluate((host, markers) => {
+        const selection = document.getSelection()!
+        selection.removeAllRanges()
+        const browser = window as typeof window & { find?: (text: string) => boolean }
+        if (browser.find?.(markers.last) !== true || !host.contains(selection.anchorNode)) throw new Error('Browser Find missed the last reply')
+        const found = selection.toString()
+        const rows = [...host.querySelectorAll('[data-chat-anchor-key]')]
+        const first = rows.find(row => row.textContent?.includes(markers.first))
+        const last = rows.find(row => row.textContent?.includes(markers.last))
+        if (first === undefined || last === undefined) throw new Error('Selection endpoints are unavailable')
+        const range = document.createRange()
+        range.setStartBefore(first)
+        range.setEndAfter(last)
+        selection.removeAllRanges()
+        selection.addRange(range)
+        const userMarkers = selection.toString().match(/CHAT_SCROLL_HISTORY_USER_\d{3}/gu) ?? []
+        selection.removeAllRanges()
+        return [found, userMarkers[0], userMarkers[Math.floor(userMarkers.length / 2)], userMarkers.at(-1)].join('\n')
+      }, { first: HISTORY_FIXTURE.markers.user(1), last: LIVE_TEXT_DONE })
+      await compareWorkflowGolden(fileURLToPath(new URL('./snapshots/chat-scroll-contract/native-selection.expected.txt', import.meta.url)), selection, MODE)
       assertClean(world)
     })
   }, 180_000)

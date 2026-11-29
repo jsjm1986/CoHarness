@@ -16,6 +16,8 @@ kind: "package-library"
 
 `volumeIdentity()` 读取保留描述符对应的 macOS 文件系统 UUID 或 Linux Btrfs 子卷 UUID。不支持的文件系统、较旧的 Btrfs 内核和全零 UUID 返回缺失。其他原生调用失败会拒绝。持久化调用方仍须核验 inode 及目录归属。
 
-可选操作系统/CPU 平台包携带二进制。Linux 包含 `bin/landlock-run` 和分别用于两种 libc 的 `bin/glibc/system.node` / `bin/musl/system.node`；macOS 包含 `bin/system.node`。绑定缺失或无法加载时，锁获取或目录访问会被拒绝，不在安装时编译。Landlock 仍是遵循既有失败关闭协议的独立可执行文件；不支持的内核或平台探测结果为不可用。
+目录入口还导出 `readDirectoryFileMetadata(path, filename)`。在当前 Node 环境中的 `tryLockExclusive` 或 `DirectoryHandle.open` 加载原生模块前，每次调用都同步返回 `undefined`。原生操作可用后，它返回一个 Promise，结果包含目录中的全部名称，并在指定普通文件可访问时包含其 bigint 类型的 stat 字段。缺少文件结果时按路径查询文件。整个操作返回 `undefined` 时按常规方式枚举目录。
+
+可选操作系统/CPU 平台包携带二进制。Linux 包含 `bin/landlock-run` 和分别用于两种 libc 的 `bin/glibc/system.node` / `bin/musl/system.node`；macOS 包含 `bin/system.node`。绑定缺失或无法加载时，获取锁或打开目录句柄会被拒绝，不在安装时编译。Landlock 仍是遵循既有失败关闭协议的独立可执行文件；不支持的内核或平台探测结果为不可用。
 
 三个 C 源文件随包分发以供审计。参见工作区[架构](../../docs/architecture.md)、[支持矩阵](../../docs/support-matrix.md)和 [CLI 约定](../../docs/cli-contract.md)。

@@ -499,6 +499,7 @@ interface SessionEntry {
   readonly appendAdmissions: ReadonlySet<SessionAppendAdmission>
   announcement: 'pending' | 'dispatching' | 'complete' | 'failed'
   appending: boolean
+  uncertainPublication?: SessionPublicationUncertainError
   sealed: boolean
   detachRequested: boolean
   detach(): void
@@ -506,6 +507,9 @@ interface SessionEntry {
 
 /** Store attachment for the append path; module-private to keep Session store-agnostic publicly. */
 const attachments = new WeakMap<Session, SessionEntry | null>()
+
+/** The provider lost confirmation of a write; only a fresh read can establish the next safe sequence. */
+export class SessionPublicationUncertainError extends Error {}
 
 /**
  * Reserve resources for one frozen candidate before its attached Session commits.
@@ -636,6 +640,10 @@ function createAppendEvent(snapshot: ReturnType<typeof snapshotAppend>, seq: Ses
 export class Session {
   private log: SessionEvent[] = []
   private batchPublication: SessionEvent | undefined
+  private pendingConfirmation: Promise<void> | undefined
+
+  /** An exclusive storage commit currently owns the next sequence. Input transports await its release before accepting another write. */
+  get writeBarrier(): Promise<void> | undefined { return this.pendingConfirmation }
 
   /**
    * Reverse-order rollback of append admissions after a failed commit; rollback
@@ -979,6 +987,51 @@ export class Session {
   }
 
   /**
+   * Publish a new event only after the owning writer confirms these exact bytes.
+   * A rejected transaction publishes nothing and releases synchronous append admissions.
+   * @param input - typed event payload and optional surface operation.
+   * @param write - exclusive writer that confirms or rejects this immutable candidate.
+   * @returns the confirmed event with the writer's sequence and time.
+   */
+  async appendConfirmed(input: SessionEventInput, write: (event: SessionEvent) => Promise<void>): Promise<SessionEvent> {
+    while (this.pendingConfirmation !== undefined) await this.pendingConfirmation
+    this.publicationEntry()
+    const [type, data, intent] = input
+    const snapshot = snapshotAppend(type, data, intent, `session event "${type}"`)
+    const entry = this.publicationEntry()
+    if (entry === undefined) throw new Error('a confirmed append requires an attached Session')
+    const event = createAppendEvent(snapshot, SessionSeq(this.log.length))
+    const done = Promise.withResolvers<undefined>()
+    this.pendingConfirmation = done.promise
+    entry.appending = true
+    const rollbacks: Array<() => void> = []
+    try {
+      for (const admission of [...entry.appendAdmissions]) {
+        const rollback = admission(this, event)
+        if (rollback !== undefined) rollbacks.push(rollback)
+      }
+      const publishSurface = this.surfaceManager.prepareBatch([event])
+      await write(event)
+      this.log.push(event)
+      this.eventsSnapshot = undefined
+      publishSurface()
+      const args = [this, event]
+      const callbacks = collectSessionCallbacks(entry.emitCtx, [entry.carrier, 'session/event', ...args])
+      invokeContainedSessionObservers(entry.emitCtx, 'session/event', entry.id, args, callbacks)
+      return event
+    } catch (error) {
+      if (error instanceof SessionPublicationUncertainError) entry.uncertainPublication = error
+      if (this.log.at(-1) !== event && rollbacks.length !== 0) this.rollbackAppendAdmissions(rollbacks, error)
+      throw error
+    } finally {
+      this.pendingConfirmation = undefined
+      entry.appending = false
+      done.resolve(undefined)
+      if (entry.detachRequested && entry.announcement !== 'dispatching') entry.detach()
+    }
+  }
+
+  /**
    * Validate and publish consecutive events together. Observers see the complete log.
    * @param inputs - event payloads and surface intents in commit order.
    * @returns immutable committed events in the same order.
@@ -1073,6 +1126,7 @@ export class Session {
    */
   private publicationEntry(): SessionEntry | undefined {
     const entry = attachments.get(this)
+    if (entry?.uncertainPublication !== undefined) throw entry.uncertainPublication
     if (entry === null) {
       throw new Error(`session "${this.id}" cannot append outside a SessionStore`)
     }
@@ -1598,6 +1652,7 @@ export class SessionStore extends Service {
    */
   sealForShutdown(session: Session): SessionLogOffset {
     const entry = this.liveEntryFor(session)
+    if (entry.uncertainPublication !== undefined) throw entry.uncertainPublication
     if (entry.appending || entry.announcement === 'dispatching') {
       throw new Error(`session "${session.id}" cannot seal during publication`)
     }

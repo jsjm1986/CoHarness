@@ -29,6 +29,7 @@ export async function applyIndexInjections(
       case 'script': {
         const el = document.createElement('script')
         el.textContent = row.text
+        if (row.role === 'module-bootstrap') el.setAttribute('data-dsh-module-queue', '')
         ;(row.placement === 'head' ? document.head : document.body).append(el)
         break
       }

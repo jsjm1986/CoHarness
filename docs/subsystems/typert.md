@@ -521,6 +521,12 @@ Root interface of the unified API. New client-request domain = one new file pair
 
 ```ts cordis-catalog
 /**
+ * Open a Host-local reader for a personal catalogue publisher.
+ * @returns a reader owned by the caller until disposal.
+ */
+openPersonalSessionCatalog?(): PersonalSessionCatalogReader
+
+/**
  * Response entry for server requests; not a domain method.
  * @param message - Client response carrying the server request's rpcId.
  * @returns Transport receipt for the response delivery.

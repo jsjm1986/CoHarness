@@ -1,9 +1,9 @@
 /** Durable, organization-scoped access revocation delivery between Gateways. @module */
 
 import type { Pool, PoolClient } from 'pg'
-import { errorCodeForDiagnostics } from './postgres/database.ts'
+import { errorCodeForDiagnostics, type Queryable } from './postgres/database.ts'
 import type { PostgresRuntimeContext } from './postgres/runtime-context.ts'
-import type { RuntimeNodeId } from './runtime-catalog.ts'
+import type { RuntimeId, RuntimeNodeId } from './runtime-catalog.ts'
 
 /** Traffic affected by an access change; an empty subject invalidates the organization. */
 export interface AccessInvalidationSubject {
@@ -13,6 +13,37 @@ export interface AccessInvalidationSubject {
   projectId?: number
   /** Directory projections or runtime ownership changed and require a fresh process. */
   restartRuntime?: boolean
+}
+
+/** A running standard project's durable decision ledger, at its exact allocation. */
+export interface ProjectQuestionAddress {
+  organizationId: string
+  projectId: number
+  runtimeId: RuntimeId
+}
+/** The authenticated writer generation negotiated on a live execution watch. */
+export type ProjectQuestionWatch = ProjectQuestionAddress & { generation: number }
+
+const questionChannel = 'harness_project_questions'
+function questionKey(address: ProjectQuestionAddress): string {
+  return JSON.stringify([address.organizationId, address.projectId, address.runtimeId])
+}
+
+/** Deliver a payload-free hint after an account command has committed; a missed hint is reconciled by the running Host.
+ * @param db - governance database shared by the account endpoint and owning Gateway.
+ * @param address - authorized standard project and allocation.
+ */
+export async function notifyProjectQuestions(db: Queryable, address: ProjectQuestionAddress): Promise<void> {
+  try {
+    await db.query(`SELECT pg_notify($1,$2::text || '@' || i.generation::text) FROM harness.instances i JOIN harness.projects p
+      ON p.organization_id=i.organization_id AND p.id=i.project_id AND p.kind='standard' AND p.status='active'
+      WHERE i.organization_id=$3 AND p.public_id=$4 AND i.runtime_id=$5 AND i.desired_state='running'
+        AND i.observed_state IN ('starting','ready') AND i.provisioning_state='ready' AND i.runtime_token_hash IS NOT NULL
+        AND harness.runtime_node_execution_allowed(i.organization_id,i.assigned_node_id,i.node_connection_id,i.node_connection_epoch)`,
+      [questionChannel, questionKey(address), address.organizationId, address.projectId, address.runtimeId])
+  } catch (error) {
+    console.warn(`[gateway] project question notification unavailable (${errorCodeForDiagnostics(error)})`)
+  }
 }
 
 /** Admission catches up with durable changes; subscribers also receive live revocations. */
@@ -49,6 +80,10 @@ export interface GatewayAccessMonitor {
    * @returns true while the connected monitor has applied at least `revision`.
    */
   ensureAtLeast?(revision: bigint): Promise<boolean>
+  /** @param address - authenticated project allocation. @param listener - write an ephemeral hint to its existing watch.
+   * @returns disposer for this live subscription.
+   */
+  subscribeProjectQuestions?(address: ProjectQuestionWatch, listener: () => void): () => void
   /** Register cancellation/projection work, awaited before its revision is acknowledged. */
   subscribe(listener: (subject: AccessInvalidationSubject) => void | Promise<void>): () => void
 }
@@ -84,6 +119,7 @@ export function scopeAccessMonitor(monitor: GatewayAccessMonitor, nodeId: Runtim
     ...(monitor.matchesRevision === undefined ? {} : { matchesRevision: (revision: bigint) => monitor.matchesRevision!(revision) }),
     ...(monitor.currentRevision === undefined ? {} : { currentRevision: () => monitor.currentRevision!() }),
     ...(monitor.ensureAtLeast === undefined ? {} : { ensureAtLeast: (revision: bigint) => monitor.ensureAtLeast!(revision) }),
+    ...(monitor.subscribeProjectQuestions && { subscribeProjectQuestions: monitor.subscribeProjectQuestions.bind(monitor) }),
     subscribe: listener => monitor.subscribe(subject => subject.nodeId === undefined || subject.nodeId === nodeId ? listener(subject) : undefined),
   }
 }
@@ -109,6 +145,7 @@ function subjects(value: unknown): AccessInvalidationSubject[] {
 /** LISTEN wakes an ordered outbox reader; disconnects cancel admitted traffic immediately. */
 export class PostgresAccessMonitor implements GatewayAccessMonitor {
   private readonly listeners = new Set<(subject: AccessInvalidationSubject) => void | Promise<void>>()
+  private readonly questionListeners = new Map<string, Set<() => void>>()
   private client: PoolClient | undefined
   private cursor: bigint | undefined
   private flight: { observed: Promise<void>; applied: Promise<void> } | undefined
@@ -150,6 +187,17 @@ export class PostgresAccessMonitor implements GatewayAccessMonitor {
 
   get available(): boolean {
     return this.nodeStatus === 'active' && this.caughtUp && this.client !== undefined && !this.closed && !this.cancelling && !this.unavailable
+  }
+
+  /** @param address - authenticated project allocation. @param listener - live stream hint writer. @returns its disposer. */
+  subscribeProjectQuestions(address: ProjectQuestionWatch, listener: () => void): () => void {
+    const key = questionKey(address) + '@' + String(address.generation)
+    const listeners = this.questionListeners.get(key) ?? new Set<() => void>()
+    this.questionListeners.set(key, listeners)
+    listeners.add(listener)
+    return () => {
+      if (listeners.delete(listener) && listeners.size === 0) this.questionListeners.delete(key)
+    }
   }
 
   /**
@@ -249,6 +297,7 @@ export class PostgresAccessMonitor implements GatewayAccessMonitor {
   /** Stop reconnect attempts, release the dedicated listener, and await in-flight work. */
   async close(): Promise<void> {
     this.closed = true
+    this.questionListeners.clear()
     clearInterval(this.timer)
     this.disconnect()
     await this.flight?.applied.catch(() => { /* shutdown already closed traffic and the database listener */ })
@@ -364,9 +413,12 @@ export class PostgresAccessMonitor implements GatewayAccessMonitor {
     })
     client.on('notification', (notification) => {
       if (notification.channel === 'harness_access_invalidation' && notification.payload === this.context.organizationId) this.wake()
+      if (notification.channel === questionChannel && notification.payload && this.client === client && this.available) {
+        this.questionListeners.get(notification.payload)?.forEach(deliver => deliver())
+      }
     })
     await client.query("SELECT set_config('application_name',$1,false)", [`hgw-access:${this.context.nodeName}`])
-    await client.query('LISTEN harness_access_invalidation')
+    await client.query(`LISTEN harness_access_invalidation; LISTEN ${questionChannel}`)
     return client
   }
 

@@ -16,6 +16,8 @@ The lock operation attempts `LOCK_EX | LOCK_NB` asynchronously. Keep the caller-
 
 `volumeIdentity()` reads the retained descriptor's macOS filesystem UUID or Linux Btrfs subvolume UUID. Unsupported filesystems, older Btrfs kernels and zero UUIDs return absence. Other native failures reject. Persistent callers must also verify inodes and directory ownership.
 
-Optional OS/CPU platform packages carry the binaries. Linux has `bin/landlock-run` and separate `bin/glibc/system.node` / `bin/musl/system.node`; macOS has `bin/system.node`. Missing or unloadable bindings reject locking or directory access, without installation-time compilation. Landlock remains a separate executable with its existing fail-closed protocol; unsupported kernels/platforms probe unusable.
+The directory entry also exports `readDirectoryFileMetadata(path, filename)`. Before `tryLockExclusive` or `DirectoryHandle.open` loads the addon in this Node environment, every call returns `undefined` synchronously. With the native operation available, it returns a promise for all directory names plus bigint stat fields for one regular file when accessible. Use ordinary path lookup for a missing file result and ordinary directory enumeration for `undefined`.
+
+Optional OS/CPU platform packages carry the binaries. Linux has `bin/landlock-run` and separate `bin/glibc/system.node` / `bin/musl/system.node`; macOS has `bin/system.node`. Missing or unloadable bindings reject locking or opening a directory handle, without installation-time compilation. Landlock remains a separate executable with its existing fail-closed protocol; unsupported kernels/platforms probe unusable.
 
 The three C sources ship for auditability. See the workspace [architecture](../../docs/architecture.md), [support matrix](../../docs/support-matrix.md), and [CLI contract](../../docs/cli-contract.md).

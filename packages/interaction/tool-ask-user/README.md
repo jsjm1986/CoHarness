@@ -73,6 +73,8 @@ In the default legacy mode the tool call always waits for the human answer. With
 
 -----
 
+In a standard managed project, the active project question policy selects the tool for each new question, including questions in an existing conversation. A registered question ends the turn with `pending`, `decisionId`, and `callId`. Members can answer through the Gateway while the Runtime is stopped.
+
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 

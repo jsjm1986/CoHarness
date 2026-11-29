@@ -695,7 +695,7 @@ it('forwards an exact remote environment with the existing login and streams bin
 })
 
 it('flushes buffered node output after a clean local HTTP close', async () => {
-  const f = await fixture()
+  const f = await fixture({ HGW_NODE_SERVICE_HTTP2_TRUNK: 'off' })
   const held = deferred<void>(), release = deferred<void>()
   const localEnded = deferred<void>(), localSockets = new Set<Socket>()
   const emit = Socket.prototype.emit
@@ -1001,7 +1001,7 @@ it('uses the entry connection for verified scripts and returns it while local sc
   const localStarted = deferred<void>()
   const forwardedPaths: Array<string | undefined> = []
   const f = await fixture({
-    HGW_NODE_SERVICE_MAX_CONNECTIONS: '2', HGW_NODE_SERVICE_MAX_PER_NODE: '2',
+    HGW_NODE_SERVICE_MAX_CONNECTIONS: '2', HGW_NODE_SERVICE_MAX_PER_NODE: '2', HGW_NODE_SERVICE_HTTP2_TRUNK: 'off',
   }, true, false, undefined, undefined, undefined, undefined, async (req, res) => {
     forwardedPaths.push(req.url)
     expect(req.headers[RELEASE_COMBO_DIGEST_HEADER]).toBe(sha256)
@@ -1233,7 +1233,7 @@ it('forwards the existing browser WebSocket upgrade and byte stream to the selec
 })
 
 it('opens the browser event stream after a completed HTTP request fills the node service limit', async () => {
-  const f = await fixture({ HGW_NODE_SERVICE_MAX_CONNECTIONS: '1', HGW_NODE_SERVICE_MAX_PER_NODE: '1' })
+  const f = await fixture({ HGW_NODE_SERVICE_MAX_CONNECTIONS: '1', HGW_NODE_SERVICE_MAX_PER_NODE: '1', HGW_NODE_SERVICE_HTTP2_TRUNK: 'off' })
   const open = vi.spyOn(f.services, 'open'), revalidate = vi.spyOn(f.services, 'revalidate')
   const response = await fetch(`${f.base}/api/echo?dshRuntime=${f.environment.id}`, { headers: { cookie: f.cookie } })
   expect(response.status).toBe(200); await response.arrayBuffer()
@@ -1271,7 +1271,7 @@ it('keeps a live browser WebSocket when its computer has no spare service capaci
 })
 
 it.each(['scope', 'upgrade'] as const)('contains late transport errors after a failed %s request', async mode => {
-  const f = await fixture({}, true)
+  const f = await fixture({ HGW_NODE_SERVICE_HTTP2_TRUNK: 'off' }, true)
   const captured = deferred<ClientRequest>()
   const original = ClientRequest.prototype.end
   const interception = vi.spyOn(ClientRequest.prototype, 'end').mockImplementation(function (this: ClientRequest, ...args) {
@@ -1352,8 +1352,8 @@ it('checks the selected computer before each versioned operation on the primary 
 it.each([true, false])('rechecks a placement moved after the outgoing service stream opens (original node pin %s)', async pinned => {
   const f = await fixture({}, true)
   const open = f.services.open.bind(f.services)
-  const moved = vi.spyOn(f.services, 'open').mockImplementationOnce(async (node, signal) => {
-    const stream = await open(node, signal)
+  const moved = vi.spyOn(f.services, 'open').mockImplementationOnce(async (node, signal, mode) => {
+    const stream = await open(node, signal, mode)
     f.environment.node = { ...f.environment.node, id: f.localNodeId }
     return stream
   })
@@ -1370,7 +1370,7 @@ it.each([true, false])('rechecks a placement moved after the outgoing service st
 })
 
 it('keeps control probes available at the service limit and closes admitted streams on revocation', async () => {
-  const f = await fixture({ HGW_NODE_SERVICE_MAX_CONNECTIONS: '1', HGW_NODE_SERVICE_MAX_PER_NODE: '1' })
+  const f = await fixture({ HGW_NODE_SERVICE_MAX_CONNECTIONS: '1', HGW_NODE_SERVICE_MAX_PER_NODE: '1', HGW_NODE_SERVICE_HTTP2_TRUNK: 'off' })
   const response = await fetch(`${f.base}/api/slow?dshRuntime=${f.environment.id}`, { headers: { cookie: f.cookie } })
   const reader = response.body!.getReader(); await reader.read()
   const waiting = fetch(`${f.base}/api/echo?dshRuntime=${f.environment.id}`, { headers: { cookie: f.cookie } })
@@ -1430,7 +1430,7 @@ it('expires idle HTTP transports and drains them before the detachment fence', a
 })
 
 it('keeps concurrent requests independent when one response is cancelled', async () => {
-  const f = await fixture(), open = vi.spyOn(f.services, 'open'), stop = new AbortController()
+  const f = await fixture({ HGW_NODE_SERVICE_HTTP2_TRUNK: 'off' }), open = vi.spyOn(f.services, 'open'), stop = new AbortController()
   const slow = await fetch(`${f.base}/api/slow?dshRuntime=${f.environment.id}`, { headers: { cookie: f.cookie }, signal: stop.signal })
   const reader = slow.body!.getReader(); await reader.read()
   const other = await fetch(`${f.base}/api/echo?dshRuntime=${f.environment.id}`, { headers: { cookie: f.cookie } })
@@ -1442,7 +1442,7 @@ it('keeps concurrent requests independent when one response is cancelled', async
 })
 
 it('bounds retained idle transports after a concurrent HTTP burst', async () => {
-  const f = await fixture({ HGW_NODE_SERVICE_HTTP_MAX_IDLE_PER_NODE: '1' }), open = vi.spyOn(f.services, 'open')
+  const f = await fixture({ HGW_NODE_SERVICE_HTTP_MAX_IDLE_PER_NODE: '1', HGW_NODE_SERVICE_HTTP2_TRUNK: 'off' }), open = vi.spyOn(f.services, 'open')
   const responses = await Promise.all(Array.from({ length: 3 }, () => fetch(`${f.base}/api/slow?dshRuntime=${f.environment.id}`,
     { headers: { cookie: f.cookie } })))
   expect(f.remoteHttpConnections()).toBe(3)
@@ -1508,7 +1508,7 @@ function capacityPoolFixture(maximum: number, perNode: number, reserved?: Runtim
 }
 
 it('hands a completed HTTP connection to a waiting POST without replaying it', async () => {
-  const f = await fixture({ HGW_NODE_SERVICE_MAX_CONNECTIONS: '1', HGW_NODE_SERVICE_MAX_PER_NODE: '1' })
+  const f = await fixture({ HGW_NODE_SERVICE_MAX_CONNECTIONS: '1', HGW_NODE_SERVICE_MAX_PER_NODE: '1', HGW_NODE_SERVICE_HTTP2_TRUNK: 'off' })
   const entered = deferred<void>(), original = f.services.capacity.bind(f.services)
   vi.spyOn(f.services, 'capacity').mockImplementation(node => {
     const pressure = original(node)
@@ -1818,7 +1818,7 @@ it('retains other computers idle transports when active target connections exhau
 })
 
 it.each([false, true])('waits for cancelled node bridge cleanup and honors successor cancellation=%s', async cancelSuccessor => {
-  const f = await fixture({ HGW_NODE_SERVICE_MAX_CONNECTIONS: '1', HGW_NODE_SERVICE_MAX_PER_NODE: '1' })
+  const f = await fixture({ HGW_NODE_SERVICE_MAX_CONNECTIONS: '1', HGW_NODE_SERVICE_MAX_PER_NODE: '1', HGW_NODE_SERVICE_HTTP2_TRUNK: 'off' })
   const localClosed = deferred<void>(), release = deferred<void>(), successorSeen = deferred<void>(), successorCancelled = deferred<void>()
   const emit = WebSocket.prototype.emit, send = WebSocket.prototype.send
   let held = false, commands = 0, successorId: string | undefined

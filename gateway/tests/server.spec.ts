@@ -34,6 +34,7 @@ import { RuntimeCatalogError } from '../src/runtime-catalog.ts'
 import { DeploymentTopologyError } from '../src/deployment-topology.ts'
 import { NodeServiceResponseUnknownError } from '../src/node-service-proxy.ts'
 import { NodeServiceError } from '../src/node-service-stream.ts'
+import { ProjectDecisionError, type ProjectDecisionView } from '../src/project-decisions.ts'
 
 const conversationEnvironment: RuntimeCatalogEntry = {
   id: '10111111-1111-4111-8111-111111111111' as RuntimeId, owner: { kind: 'project', id: 7, name: 'Shared' },
@@ -145,6 +146,56 @@ async function login(base: string, username: string, password: string): Promise<
   const cookie = response.headers.get('set-cookie') ?? ''
   return cookie.split(';')[0] ?? ''
 }
+
+it('serves stopped project decisions to the exact signed-in account and never starts the Runtime', async () => {
+  const { deps, base } = await setup({}, {}, undefined, conversationEnvironment)
+  const start = vi.spyOn(deps.instances, 'ensureRunning')
+  installProjectCollaboration(deps)
+  const authority = { projectId: 7, name: 'Shared', path: '/shared', mode: 'rw' as const,
+    administrator: true, canManage: true, uiThemePolicy: 'follow-user' as const }
+  const member = vi.spyOn(deps.collaboration!, 'projectForUser').mockResolvedValue(authority)
+  const { id, node } = conversationEnvironment
+  deps.nodeServiceIdentity = { nodeId: node.id, organizationId: randomUUID(), authorize: async () => { throw new Error('unexpected node request') } }
+  const decision: ProjectDecisionView = { decisionId: 'where', sessionId: 's', rootSessionId: 's', callId: 'ask',
+    questions: [{ id: 'q', question: 'Where?' }], version: 3, state: 'open', historical: false, continuation: 'pending', canWrite: true, canManage: true,
+    canAnswer: true, canWithdraw: false, canVoid: false }
+  const receipt = { decisionId: 'where', submissionId: 'first', version: 2, actorUserId: 1, state: 'received' as const }
+  const list = vi.fn(async () => [decision])
+  const mutate = vi.fn(async () => receipt)
+  deps.projectDecisions = { listProjectDecisions: list, mutateProjectDecision: mutate }
+  const query = `?dshRuntime=${id}&dshNode=${node.id}&dshTarget=project:7`
+  const path = '/account/api/project-decisions'
+  const get = (suffix: string, cookie?: string) => fetch(base + suffix, { headers: cookie ? { cookie } : {}, redirect: 'manual' })
+  expect((await get(path + query)).status).toBe(401)
+  const cookie = await login(base, 'root-admin', 'pw-12345678')
+  const page = await get('/account/project-handoff' + query, cookie)
+  expect(page.status).toBe(200)
+  expect(page.headers.get('cache-control')).toContain('no-store')
+  expect(await page.text()).toContain('/account/api/project-decisions')
+  const response = await get(path + query + '&sessionId=s', cookie)
+  expect(await response.json()).toEqual({ decisions: [decision] })
+  expect(list).toHaveBeenCalledWith(1, id, 7, 's')
+  const body = { sessionId: 's', operationId: 'first', expectedVersion: 1, answers: [{ id: 'q', selected: [], custom: 'North' }] }
+  const post = (value: unknown, headers: Record<string, string> = {}) => fetch(base + path + '/where/answer' + query, {
+    method: 'POST', headers: { cookie, origin: base, 'content-type': 'application/json', ...headers }, body: JSON.stringify(value),
+  })
+  expect(await (await post(body)).json()).toEqual({ receipt, decision })
+  expect(mutate).toHaveBeenCalledWith(1, id, 7, 's', 'where',
+    { kind: 'answer', expectedVersion: 1, submissionId: 'first', answers: body.answers })
+  mutate.mockRejectedValueOnce(new ProjectDecisionError(409, 'project-decision/conflict'))
+  expect((await post(body)).status).toBe(409)
+  expect((await post({ ...body, actorUserId: 2 })).status).toBe(400)
+  expect((await post(body, { origin: 'https://elsewhere.invalid' })).status).toBe(403)
+  expect((await post(body, { 'x-dsh-expected-principal-id': '9' })).status).toBe(409)
+  expect((await get(path + query + '&dshTarget=project:7', cookie)).status).toBe(400)
+  expect((await get(path + query.replace(node.id, id), cookie)).status).toBe(400)
+  member.mockResolvedValue({ ...authority, kind: 'steward' })
+  expect((await get(path + query, cookie)).status).toBe(404)
+  member.mockResolvedValue(null)
+  expect((await get(path + query, cookie)).status).toBe(403)
+  expect(mutate).toHaveBeenCalledTimes(2)
+  expect(start).not.toHaveBeenCalled()
+})
 
 it('tries exact personal event admission before general routing and refuses a mismatched document owner', async () => {
   const runtimeId = randomUUID() as RuntimeId

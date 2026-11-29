@@ -4,6 +4,7 @@ import { Context } from '@deepseek-ai/cordis'
 import type { ToolExecution, ToolExecutionToken } from '@deepseek-ai/dsh-tools'
 import { GoalId, type GoalView } from '@deepseek-ai/dsh-goal'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import UserQuestions, { type ProjectDecisionId } from '@deepseek-ai/dsh-user-questions'
 import type { GatewayRequestPrincipal, GatewayRuntimeRequestInit } from '@deepseek-ai/dsh-gateway-runtime'
 import type { ExecutionInputId, ExecutionQuestionId, ExecutionScopeId, ExecutionState } from '@deepseek-ai/dsh-execution-authority'
 import { createUserMessage, MessageId, ToolCallId } from '@deepseek-ai/dsh-llm'
@@ -56,7 +57,7 @@ async function fixture(options: { kind?: 'user' | 'project'; config?: Config; wa
   const responses = new Map<string, (body: Record<string, unknown>, init?: GatewayRuntimeRequestInit) => Promise<Response>>()
   const watchCancel = options.watchCancel
   const request = vi.fn(async (path: string, options?: GatewayRuntimeRequestInit) => {
-    if (path.endsWith('/watch')) {
+    if (new URL(path, 'http://gateway.test').pathname.endsWith('/watch')) {
       const respond = responses.get('/watch')
       if (respond !== undefined) return respond({}, options)
       const body = new ReadableStream<Uint8Array>({ start(controller) {
@@ -636,6 +637,23 @@ describe('managed execution identity', () => {
     const event = f.agent.session.append('user/message', { ...message, content: [{ type: 'text', text: 'help' }] }, { surfaceOp: 'append' })
     await f.ctx.serial('agent/message-entered', { agent: f.agent, event, signal: new AbortController().signal } as never)
     expect(f.requests.find(row => row.path.endsWith('/enter'))?.body).toMatchObject({ inputId: A, contentHash: inputDigest(message.content) })
+  })
+
+  it('checks current execution permission for the first model request in an entered input scope', async () => {
+    const f = await fixture()
+    const scopeId = A as unknown as ExecutionScopeId
+    f.setState({ ...state(), scopeId })
+    const signal = new AbortController().signal
+    const message = createUserMessage({ content: [{ type: 'text', text: 'Run the task' }],
+      source: { kind: 'user', gatewayExecutionInput: A } })
+    await f.ctx.waterfall('agent/pre-step', { agent: f.agent, messages: [message] } as never, async () => ({ kind: 'enter', messages: [message] }))
+    const event = f.agent.session.append('user/message', message, { surfaceOp: 'append' })
+    await f.ctx.serial('agent/message-entered', { agent: f.agent, event, turn: 1, step: 1, signal })
+    f.responses.set('/authorize', async () => new Response(null, { status: 403 }))
+    const request = vi.fn()
+    await expect(f.ctx.waterfall('agent/request', { agent: f.agent, turn: 1, step: 1, signal } as never, request))
+      .rejects.toMatchObject({ code: 'execution/forbidden' })
+    expect(request).not.toHaveBeenCalled()
   })
 
   it('stamps only a live caller and preserves an earlier editor reference', async () => {
@@ -1973,4 +1991,74 @@ describe('immutable current execution', () => {
       info.mockRestore()
     }
   })
+})
+
+it('negotiates hints only for project watches and keeps the original watch active after a decision change', async () => {
+  const project = await fixture({ kind: 'project' })
+  const hint = Promise.withResolvers<undefined>()
+  project.ctx.on('project-questions/changed', () => { hint.resolve(undefined) })
+  const count = project.request.mock.calls.filter(([path]) => path.includes('/execution/watch')).length
+  expect(project.request.mock.calls.some(([path]) => path.endsWith('/execution/watch?projectQuestions=1'))).toBe(true)
+  project.stream.enqueue(new TextEncoder().encode('{"type":"project-questions/changed"}\n'))
+  await hint.promise
+  await expect(project.ctx.executionAuthority.authorize('execute', project.agent)).resolves.toBeDefined()
+  expect(project.request.mock.calls.filter(([path]) => path.includes('/execution/watch'))).toHaveLength(count)
+  const personal = await fixture()
+  expect(personal.request.mock.calls.some(([path]) => path.endsWith('/execution/watch'))).toBe(true)
+})
+
+it('rejects an ordinary historical human message before a project execution input can enter', async () => {
+  const f = await fixture({ kind: 'project' })
+  const authority = f.ctx.executionAuthority
+  if (authority.enterProjectReply === undefined) throw new Error('the managed authority must verify project replies')
+  const count = () => f.requests.filter(request => request.path.endsWith('/enter')).length
+  const before = count()
+  const msg = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'a separate message' }] })
+  const event = f.agent.session.append('user/message', msg, { surfaceOp: 'append' })
+  await expect(authority.enterProjectReply(f.agent, event, 'scope' as ExecutionScopeId, 1, new AbortController().signal)).rejects.toThrow()
+  expect(count()).toBe(before)
+})
+
+it('retains every adopted answerer in a shared turn and refuses replacement of its original work scope', async () => {
+  const f = await fixture({ kind: 'project' })
+  await f.ctx.plugin(UserQuestions)
+  const oldScope = '20000000-0000-4000-8000-000000000001' as ExecutionScopeId
+  const enteredA = '20000000-0000-4000-8000-000000000002' as ExecutionScopeId
+  const enteredB = '20000000-0000-4000-8000-000000000003' as ExecutionScopeId
+  const combined = '20000000-0000-4000-8000-000000000004' as ExecutionScopeId
+  const session = f.agent.session
+  const signal = new AbortController().signal
+  const authority = f.ctx.executionAuthority
+  if (authority.enterProjectReply === undefined) throw new Error('the managed authority must verify project replies')
+  session.append('turn/start', { turn: 1 })
+  session.append('step/start', { turn: 1, step: 1 })
+  const decisions = [A, B].map((input, index) => {
+    const id = 'decision-' + String(index) as ProjectDecisionId
+    const callId = ToolCallId('ask-' + String(index))
+    session.append('project-question/opened', { decisionId: id, callId, scopeId: oldScope, questions: [{ id: 'when', question: 'When?' }] })
+    return { input, callId, id }
+  })
+  session.append('step/end', { turn: 1, step: 1 })
+  session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+  const replies = decisions.map(({ input, callId, id }) => session.append('user/message', createUserMessage({
+    source: { kind: 'user-question-reply', callId, outcome: 'answered', gatewayExecutionInput: input, projectDecision: { id, version: 2 } },
+    content: [{ type: 'text', text: 'Monday' }],
+  }), { surfaceOp: 'append' }))
+  session.append('turn/start', { turn: 2 })
+  for (const reply of replies) {
+    const source = reply.data.source
+    if (source.kind !== 'user-question-reply' || source.projectDecision === undefined) throw new Error('the fixture requires an adopted answer')
+    session.append('project-question/continuation', { turn: 2, decisionId: source.projectDecision.id, version: 2, adoptedEventSeq: reply.seq })
+  }
+  f.responses.set('/enter', async body => Response.json(body.inputId === A ? { ...state('2'), scopeId: enteredA }
+    : { ...state('3'), scopeId: enteredB, primaryActorUserId: 2, actors: [{ userId: 2 }], inputs: [B] }))
+  f.responses.set('/combine', async () => Response.json({ ...state('4', true), scopeId: combined }))
+  const [first] = replies
+  if (first === undefined) throw new Error('the fixture requires a first answer')
+  await expect(authority.enterProjectReply(f.agent, first, enteredB, 2, signal)).rejects.toThrow('original project work')
+  expect(f.requests.filter(request => request.path.endsWith('/enter'))).toHaveLength(0)
+  for (const reply of replies) await authority.enterProjectReply(f.agent, reply, oldScope, 2, signal)
+  expect(f.requests.filter(request => request.path.endsWith('/enter')).map(request => request.body.currentScopeId)).toEqual([oldScope, oldScope])
+  expect(f.requests.find(request => request.path.endsWith('/combine'))?.body.scopeIds).toEqual([enteredA, enteredB])
+  expect(authority.capture(f.agent)).toMatchObject({ scopeId: combined, inputs: [A, B] })
 })

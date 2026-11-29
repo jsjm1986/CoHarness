@@ -3,9 +3,9 @@ import { Context, Service, symbols } from '@deepseek-ai/cordis'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { MessageId, UserMessage } from '@deepseek-ai/dsh-llm'
-import type { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { Session, SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
-import type { ExecutionCapability, ExecutionInheritance, ExecutionQuestionId, ExecutionState } from './types.ts'
+import type { ExecutionCapability, ExecutionInheritance, ExecutionQuestionId, ExecutionScopeId, ExecutionState } from './types.ts'
 
 export type { ExecutionCapability, ExecutionInheritance, ExecutionInputId, ExecutionQuestionId, ExecutionScopeId, ExecutionState } from './types.ts'
 
@@ -31,6 +31,17 @@ export abstract class ExecutionAuthority extends Service {
    * @returns immutable input with verified origin reference.
    */
   abstract stamp(session: Session, message: UserMessage): Promise<UserMessage>
+
+  /**
+   * Re-enter an adopted project reply from the original work's execution scope.
+   * @param agent - original live root in the running project.
+   * @param reply - exact committed Session event carrying the verified answer.
+   * @param scopeId - immutable execution scope captured at the original question.
+   * @param turn - dedicated continuation turn receiving the bound scope.
+   * @param signal - cancellation of this turn.
+   * @returns after the Gateway has verified both the stored input and original scope.
+   */
+  enterProjectReply?(agent: Agent, reply: SessionEvent<'user/message'>, scopeId: ExecutionScopeId, turn: number, signal: AbortSignal): Promise<void>
 
   /**
    * Claim a verified human answer and include its responder before delivery.

@@ -771,6 +771,20 @@ it('answers connection/authenticate on Headers or Node records before any cookie
       headers: { [GATEWAY_PRINCIPAL_HEADER]: issue() },
       method: 'GET', url: '/api/events.mux', kind: 'upgrade',
     })).toBe('allow')
+    const headers = { [GATEWAY_PRINCIPAL_HEADER]: issue() }
+    const request = { kind: 'http' as const, method: 'GET', url: '/', headers }
+    const now = vi.spyOn(Date, 'now').mockReturnValue(NOW + 1)
+    try {
+      expect(ctx.bail('connection/authenticate', request)).toBe('allow')
+      await ctx.waterfall('connection/request', request, async () => {
+        Object.assign(ctx.gatewayRuntime.requireCurrent().claims.user, { displayName: 'Temporary label' })
+      })
+      await ctx.waterfall('connection/request', request, async () => {
+        expect(ctx.gatewayRuntime.requireCurrent().claims.user.displayName).toBe('Lin')
+      })
+      now.mockReturnValue(NOW - 1)
+      expect(ctx.bail('connection/authenticate', request)).toBe('deny')
+    } finally { now.mockRestore() }
     // Absent, forged, and non-string headers all deny.
     expect(ctx.bail('connection/authenticate', {
       headers: new Headers(), kind: 'index',
@@ -859,4 +873,24 @@ it('limits cross-user plugin administration to declared profile methods', async 
     expect(() => verifyGatewayPrincipal(issue({ purpose: 'plugin-admin', runtime: personal.runtime, scope: { kind: 'personal' } }), personal))
       .toThrow()
   } finally { await ctx.fiber.dispose(); await rm(root, { recursive: true, force: true }) }
+})
+
+it('adopts launch credentials once and aborts an unconsumed registration on a mismatched identity or deadline', async () => {
+  const { credential } = fixture()
+  const takeCredential = vi.fn(() => JSON.stringify(credential))
+  const ctx = new Context()
+  ctx.provide('gatewayLaunchPreload', { takeCredential, takeRegistration: () => undefined })
+  ctx.provide('connection', {} as never)
+  try {
+    await ctx.plugin(GatewayRuntime)
+    expect(takeCredential).toHaveBeenCalledOnce()
+    const abort = vi.fn()
+    const registration = { gatewayUrl: credential.gatewayUrl, token: credential.token, promise: Promise.resolve({ ok: true }), abort }
+    await expect(ctx.gatewayRuntime.adoptResourceRegistration(registration, new AbortController().signal)).resolves.toEqual({ ok: true })
+    await expect(ctx.gatewayRuntime.adoptResourceRegistration({ ...registration, token: 'different' }, new AbortController().signal)).resolves.toBeUndefined()
+    await expect(ctx.gatewayRuntime.adoptResourceRegistration(registration, AbortSignal.abort())).rejects.toThrow()
+    expect(abort).toHaveBeenCalledTimes(2)
+  } finally {
+    await ctx.fiber.dispose()
+  }
 })

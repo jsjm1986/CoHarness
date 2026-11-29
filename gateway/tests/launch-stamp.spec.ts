@@ -171,6 +171,19 @@ describe('policyPatchText', () => {
     expect(admin).toContain('id: permission')
   })
 
+  it('keeps recovery mounted in standard projects when new handoff registration is paused', () => {
+    const { cfg } = fixture()
+    const variant = { admin: false, kind: 'project', steward: false } as const
+    const name = '@deepseek-ai/dsh-project-questions-gateway'
+    expect(policyPatchText(cfg, variant)).toContain('acceptNewQuestions: true')
+    const paused = policyPatchText({ ...cfg, projectQuestionsEnabled: false }, variant)
+    expect(paused).toContain(name)
+    expect(paused).toContain('acceptNewQuestions: false')
+    expect(policyPatchText(cfg, { ...variant, kind: 'user' })).not.toContain(name)
+    expect(policyPatchText(cfg, { ...variant, steward: true })).not.toContain(name)
+    expect(() => testConfig(cfg.stateRoot, { HGW_PROJECT_QUESTIONS: 'maybe' })).toThrow('HGW_PROJECT_QUESTIONS')
+  })
+
   it('embeds the steward tools patch only for steward variants', () => {
     const { cfg } = fixture()
     const standard = policyPatchText(cfg, { admin: false, kind: 'project', steward: false })

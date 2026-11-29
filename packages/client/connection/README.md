@@ -47,6 +47,10 @@ A managed tab pins its initial `dshRuntime` before connecting; the Host must con
 <a id="host-configuration"></a>
 ## Host configuration
 
+The Host setting `allowProjectLocalTailCache` permits this browser to save recent project conversation bodies in IndexedDB for up to 24 hours. It defaults to `false`. Turning it off removes this project’s saved bodies on its next authenticated visit.
+
+WebSocket downlinks negotiate per-message compression with independent contexts per message. The `websocketCompression` option defaults to a 1,024-byte threshold and zlib level 3. Set it to `false` to disable negotiation, or configure `thresholdBytes` and `level`.
+
 Host `rpcTimeoutMs` configures bounded browser unary RPC calls; its default remains 30000 milliseconds. The served page and its pooled Runtime connections inherit the value. Custom API carriers retain their own deadlines, and user-paced calls and event streams keep their existing lifetime. Browser generation recovery remains separately configurable through `recovery`. The target handle also exposes the configured jittered backoff for receipt recovery.
 
 `historyPageTargetBytes` accepts a positive integer and sets the target size of each complete uncompressed history RPC `server-response` JSON body in UTF-8 bytes. It defaults to 131072 bytes. Because pagination preserves complete append-origin message groups, one indivisible group may exceed the target. Fetch history responses still pack remaining `assistant/chunk` runs and round-trip optional `omittedSpans` from `detail: 'conversation'`; the [two-tier conversation history decision](../../../.agents/notes/implemented/architecture/2026-08-18-conversation-history-tier.md) owns the download gears.

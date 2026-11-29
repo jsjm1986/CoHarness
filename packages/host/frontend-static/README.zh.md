@@ -7,11 +7,11 @@ kind: "package-reference"
 
 [English](README.md) | 中文
 
-Web 壳的 SPA dist 服务器：一个函数插件（配置为 `{distIndex}`），占据 [webserver](../webserver/README.zh.md) 的唯一回退席位，并通过显式 index 入口服务已构建的前端目录。`distIndex` 可读时，dist 根目录和配置的 index 路径以 HTTP 200 渲染 `index.html`；其他现有文件直接提供。dist 根目录内缺失或不是文件的目标——包括缺失的配置 index——返回空的 404；越出 dist 根目录的遍历返回 403，未知扩展名按 `application/octet-stream` 提供，GET／HEAD 之外的方法在没有匹配的具名路由时返回 405。`/assets/` 下带 Vite 内容哈希的文件会收到一年期 immutable 缓存头，因此作用域重载不会重复下载未变化的应用代码；其他资源保持默认响应头。每个带哈希文件的字节会经 webserver 的 [`precompressBody`](../webserver/README.zh.md) 在后台预压缩出 Brotli 与 gzip 变体——首个请求仍提供 identity，后续请求按 `Accept-Encoding` 协商且优先 Brotli，响应携带 `vary: accept-encoding`。判定哪些路径带内容哈希的 `IMMUTABLE_ASSET_PATH` 谓词在 Gateway 的可共享不可变转发中保存一份镜像，两侧对同一路径的分类保持一致。已认证的 index 响应使用 `Cache-Control: no-store`，并把当前请求传给 webserver 的 `renderIndex` 渲染——先结构化注入行、后原始 index 转换器——启动 manifest（元数据清单）就是经这条路径送达页面的。`distIndex` 是组合应用的组装事实：[`dsh-web-app`](../../bundle/web-app/README.zh.md) 通过前端包的 exports 解析它并挂载本插件；部署绝不硬编码它。
+Web 壳的 SPA dist 服务器：一个函数插件（配置为 `{distIndex}`），占据 [webserver](../webserver/README.zh.md) 的唯一回退席位，并通过显式 index 入口服务已构建的前端目录。`distIndex` 可读时，dist 根目录和配置的 index 路径以 HTTP 200 渲染 `index.html`；其他现有文件直接提供。dist 根目录内缺失或不是文件的目标——包括缺失的配置 index——返回空的 404；越出 dist 根目录的遍历返回 403，未知扩展名按 `application/octet-stream` 提供，GET／HEAD 之外的方法在没有匹配的具名路由时返回 405。位于 `/assets/`、`/assets/langs/` 和 `/assets/fonts/` 下一级的哈希资源使用一年不可变缓存。WOFF 和 WOFF2 按原始编码提供。其他符合条件的文件在同一文件代际共享原始字节及后台生成的 Brotli、gzip 变体，并携带 `Vary: Accept-Encoding`。已认证的 index 响应使用 `Cache-Control: no-store`，并把当前请求传给 webserver 的 `renderIndex` 渲染——先结构化注入行、后原始 index 转换器——启动 manifest（元数据清单）就是经这条路径送达页面的。`distIndex` 是组合应用的组装事实：[`dsh-web-app`](../../bundle/web-app/README.zh.md) 通过前端包的 exports 解析它并挂载本插件；部署绝不硬编码它。
 
 回退席位只有单一所有者（第二次占据会抛错），并受 effect 作用域约束：dispose（资源释放）插件的 fiber 会释放席位，此后无人占据的 webserver 回答 404。
 
-已认证的 `GET /?dshBootstrap=1` 向分阶段加载的 Gateway 入口返回结构化 index 注入行。如果原始 index 转换修改了渲染后的页面，响应会指明使用常规 HTML 路由，使转换继续使用原生的页面渲染行为。两种启动响应均为私有响应，使用 `no-store`。
+已认证的 `GET /?dshBootstrap=1` 向分阶段加载的 Gateway 入口返回结构化 index 注入行。如果原始 index 转换修改了渲染后的页面，响应会指明使用常规 HTML 路由，使转换继续使用原生的页面渲染行为。两种启动响应均为私有响应，使用 `no-store`。对于未经转换且注入类型受支持的结构化 index，HTML 包含不执行的全局变量名及启动脚本 URL 列表。Web 客户端在跨 Runtime 切换中保留文档前会核对此列表。
 
 ## 概述
 

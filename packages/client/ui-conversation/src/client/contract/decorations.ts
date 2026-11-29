@@ -39,7 +39,7 @@ const FOLDER_REF_RE = /(^|\s)(@(?:"[^"\n]*\/|[^\s"]+\/))/g
  * the host skill gesture (`dsh-tool-skill`) requires, so `/nfs-hg/xxx`,
  * `/plan.md`, and `/plan。` are prose, never a reference.
  */
-const SLASH_TOKEN_END_RE = /^(?:\s|$)/
+const WHITESPACE_CHAR_RE = /\s/
 
 /**
  * Scan draft text against the trigger lexicons.
@@ -48,18 +48,22 @@ const SLASH_TOKEN_END_RE = /^(?:\s|$)/
  * @returns matched ranges in draft order.
  */
 export function scanTextRefs(
-  draft: string, lexicon: ReadonlyMap<'/' | '@', readonly string[]>,
+  draft: string, lexicon: ReadonlyMap<'/' | '@', ReadonlySet<string>>,
 ): TextRefRange[] {
   if (draft === '') return []
   const out: TextRefRange[] = []
   if (lexicon.size > 0) {
+    const slashNames = lexicon.get('/')
+    const mentionNames = lexicon.get('@')
     TEXT_REF_RE.lastIndex = 0
     let match: RegExpExecArray | null
     while ((match = TEXT_REF_RE.exec(draft)) !== null) {
       const trigger = match[2] as '/' | '@'
       const name = match[3] ?? ''
-      if (trigger === '/' && !SLASH_TOKEN_END_RE.test(draft.slice(match.index + match[0].length))) continue
-      if (lexicon.get(trigger)?.includes(name)) {
+      const end = match.index + match[0].length
+      if (trigger === '/' && end < draft.length && !WHITESPACE_CHAR_RE.test(draft.charAt(end))) continue
+      const names = trigger === '/' ? slashNames : mentionNames
+      if (names?.has(name)) {
         const start = match.index + (match[1]?.length ?? 0)
         out.push({ start, end: start + 1 + name.length, trigger })
       }
@@ -78,7 +82,7 @@ export function scanTextRefs(
   return out.sort((left, right) => left.start - right.start)
 }
 
-const EMPTY_LEXICON: ReadonlyMap<'/' | '@', readonly string[]> = new Map()
+const EMPTY_LEXICON: ReadonlyMap<'/' | '@', ReadonlySet<string>> = new Map()
 
 /**
  * Derive mirror-layer decorations from input state.
@@ -87,7 +91,7 @@ const EMPTY_LEXICON: ReadonlyMap<'/' | '@', readonly string[]> = new Map()
  * @returns token, chips, text references, and hint.
  */
 export function deriveDecorations(
-  state: InputState, lexicon: ReadonlyMap<'/' | '@', readonly string[]> = EMPTY_LEXICON,
+  state: InputState, lexicon: ReadonlyMap<'/' | '@', ReadonlySet<string>> = EMPTY_LEXICON,
 ): DraftDecorations {
   const { draft, claim, phase, occurrences } = state
   const claimActive = (phase === 'claimed' || phase === 'submitting')

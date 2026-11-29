@@ -41,7 +41,7 @@ const MESSAGE_TYPES = new Set(['user/message', 'assistant/message'])
 export const DEFAULT_HISTORY_PAGE_TARGET_BYTES = 128 * 1024
 
 function utf8JsonBytes(value: unknown): number {
-  return new TextEncoder().encode(JSON.stringify(value)).byteLength
+  return Buffer.byteLength(JSON.stringify(value), 'utf8')
 }
 
 function appendGroupStarts(entries: readonly HistoryEntry[]): number[] {
@@ -87,10 +87,6 @@ function omittedPrefix(entries: readonly HistoryEntry[], cutSeq: number): boolea
   return entries.some(entry => entry.event.seq < cutSeq)
 }
 
-function appendMessageCount(entries: readonly HistoryEntry[]): number {
-  return appendGroupStarts(entries).length
-}
-
 /** Maximum suffix candidates inspected for one physical history response. */
 const MAX_SUFFIX_CANDIDATES = 512
 
@@ -109,18 +105,6 @@ function candidate(
     value.executionRestriction,
     value.restoredSelection,
   ))
-}
-
-interface SizedPage {
-  body: ServerResponse
-  groupCount: number
-  eventCount: number
-}
-
-function preferPage(current: SizedPage, next: SizedPage): SizedPage {
-  if (next.groupCount !== current.groupCount) return next.groupCount > current.groupCount ? next : current
-  /* v8 ignore next -- later candidates with equal group count cannot gain events under nested suffixes */
-  return next.eventCount > current.eventCount ? next : current
 }
 
 /**
@@ -147,40 +131,51 @@ export function encodeHistoryServerResponse(
   if (!Number.isSafeInteger(targetBytes) || targetBytes < 1) {
     throw new RangeError('history response target must be a positive safe integer')
   }
-  const full: SizedPage = {
-    body: candidate(rpcId, value, value.events, false),
-    groupCount: appendMessageCount(value.events),
-    eventCount: value.events.length,
-  }
-  if (utf8JsonBytes(full.body) <= targetBytes) return full.body
+  const fullBody = candidate(rpcId, value, value.events, false)
+  if (utf8JsonBytes(fullBody) <= targetBytes) return fullBody
 
   const starts = appendGroupStarts(value.events)
-  if (starts.length === 0) return full.body
+  if (starts.length === 0) return fullBody
 
-  let best: SizedPage | undefined
-  let indivisible: SizedPage | undefined
-  let cutSeq = Number.POSITIVE_INFINITY
-  let candidates = 0
-  // As the cut moves backwards each suffix is a strict superset of the prior
-  // one and its packed JSON cannot shrink. Stop at the first over-target page;
-  // the bounded candidate count protects a malformed log with many tiny groups.
-  for (let index = starts.length - 1; index >= 0 && candidates < MAX_SUFFIX_CANDIDATES; index -= 1) {
-    const nextCut = Math.min(cutSeq, starts[index] as number)
-    if (nextCut === cutSeq) continue
-    cutSeq = nextCut
-    const entries = suffixEntries(value.events, cutSeq)
-    const page: SizedPage = {
-      body: candidate(rpcId, value, entries, omittedPrefix(value.events, cutSeq), cutSeq),
-      groupCount: appendMessageCount(entries),
-      eventCount: entries.length,
-    }
-    indivisible ??= page
-    candidates += 1
-    if (utf8JsonBytes(page.body) > targetBytes) break
-    best = best === undefined ? page : preferPage(best, page)
+  // Collect up to MAX_SUFFIX_CANDIDATES strictly decreasing cut seqs backwards.
+  // Because each suffix is a strict superset of the prior one, serialized UTF-8
+  // byte length is monotonically non-decreasing across `cutSeqs`, allowing
+  // O(log K) binary search instead of O(K^2) linear serialization.
+  const cutSeqs: number[] = []
+  let runningCut = Number.POSITIVE_INFINITY
+  for (let index = starts.length - 1; index >= 0 && cutSeqs.length < MAX_SUFFIX_CANDIDATES; index -= 1) {
+    const nextCut = Math.min(runningCut, starts[index] as number)
+    if (nextCut === runningCut) continue
+    runningCut = nextCut
+    cutSeqs.push(nextCut)
   }
-  // `indivisible` always exists when the input contains an append-origin group.
-  return best?.body ?? indivisible?.body ?? full.body
+
+  const buildAt = (cutSeq: number): ServerResponse => candidate(
+    rpcId,
+    value,
+    suffixEntries(value.events, cutSeq),
+    omittedPrefix(value.events, cutSeq),
+    cutSeq,
+  )
+
+  // The newest group is indivisible and always returned even when over target.
+  const indivisible = buildAt(cutSeqs[0] as number)
+  if (utf8JsonBytes(indivisible) > targetBytes) return indivisible
+
+  let bestBody = indivisible
+  let low = 1
+  let high = cutSeqs.length - 1
+  while (low <= high) {
+    const mid = (low + high) >>> 1
+    const body = buildAt(cutSeqs[mid] as number)
+    if (utf8JsonBytes(body) <= targetBytes) {
+      bestBody = body
+      low = mid + 1
+    } else {
+      high = mid - 1
+    }
+  }
+  return bestBody
 }
 
 function isRecordObject(value: unknown): value is Record<string, unknown> {

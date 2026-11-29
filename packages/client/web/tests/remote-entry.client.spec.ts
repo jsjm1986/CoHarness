@@ -129,12 +129,12 @@ describe('loadRemoteEntry', () => {
     const preload = await started.promise
     const bootstrap = document.head.querySelector<HTMLScriptElement>(`script[src="${BOOTSTRAP_SRC}"]`)!
     expect(appended).toEqual([BOOTSTRAP_SRC, PRELOAD_SRC])
-    expect(preload.fetchPriority).toBe('low')
+    expect(preload.fetchPriority).toBe('high')
     expect(bootstrap.fetchPriority).toBe('high')
     bootstrap.onerror?.(new Event('error'))
     await finishedBootstrap.promise
     preload.onload?.(new Event('load'))
-    await expect(loading).resolves.toEqual({ kind: 'injections', preloadedBundles: new Map([[APPLICATION_SRC, 'executed']]) })
+    await expect(loading).resolves.toEqual({ kind: 'injections', reusable: false, preloadedBundles: new Map([[APPLICATION_SRC, 'executed']]) })
     expect(appended).toEqual([BOOTSTRAP_SRC, PRELOAD_SRC, BOOTSTRAP_SRC])
     expect(preload.isConnected).toBe(false)
     expect(fetchMock).toHaveBeenCalledOnce()
@@ -159,7 +159,7 @@ describe('loadRemoteEntry', () => {
     })
 
     await expect(loadRemoteEntry(ENTRY, new AbortController().signal))
-      .resolves.toEqual({ kind: 'injections', preloadedBundles: new Map([[APPLICATION_SRC, 'load-failed']]) })
+      .resolves.toEqual({ kind: 'injections', reusable: false, preloadedBundles: new Map([[APPLICATION_SRC, 'load-failed']]) })
     expect(document.head.querySelector(`script[src="${PRELOAD_SRC}"]`)).toBeNull()
   })
 
@@ -301,6 +301,6 @@ describe('loadRemoteEntry', () => {
         queueMicrotask(() => { script.onload?.(new Event('load')) })
       }
     })
-    await expect(loadRemoteEntry(ENTRY, new AbortController().signal)).resolves.toEqual({ kind: 'injections', preloadedBundles: new Map() })
+    await expect(loadRemoteEntry(ENTRY, new AbortController().signal)).resolves.toEqual({ kind: 'injections', reusable: false, preloadedBundles: new Map() })
   })
 })

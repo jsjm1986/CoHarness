@@ -787,6 +787,51 @@ describe('SessionPersistenceSqlite edge behavior', () => {
     }
   })
 
+  it('observes one stored or pending session without enumerating unrelated drafts', async () => {
+    const path = await freshDbPath('dsh-sqlite-point-')
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(SessionPersistenceSqlite, { path })
+    const persistence = ctx.sessionPersistence
+    const draft = { ...meta('draft-point', '/work'), draft: true as const }
+    try {
+      await persistence.createStored(draft)
+      await persistence.append(draft.id, [{ type: 'turn/start', seq: SessionSeq(0), time: 1, data: { turn: 1 } }])
+      await persistence.append(draft.id, [{
+        type: 'user/message', seq: SessionSeq(1), time: 2,
+        data: createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'hello' }] }), surfaceOp: 'append',
+      }])
+      const unrelated = { ...meta('other-draft', '/work'), draft: true as const }
+      await persistence.createStored(unrelated)
+      await persistence.append(unrelated.id, [{ type: 'turn/start', seq: SessionSeq(0), time: 1, data: { turn: 1 } }])
+      const stored = (await persistence.listSnapshots()).find(item => item.header.id === draft.id)
+      expect(stored?.content).toEqual({ blank: false, visibleContentSeq: 1, lastPromptAt: 2 })
+      const queries = vi.spyOn(DatabaseSync.prototype, 'prepare')
+      try {
+        await expect(persistence.stat(draft.id)).resolves.toEqual(stored)
+        await expect(persistence.readHeader(draft.id)).resolves.toEqual(draft)
+        await expect(persistence.stat(SessionId('missing'))).resolves.toBeUndefined()
+        const pending = await persistence.create(meta('pending-point'))
+        try {
+          await expect(persistence.stat(pending.id)).resolves.toMatchObject({ revision: 'pending:pending-point' })
+          await expect(persistence.stat(pending.id, { signal: AbortSignal.abort(new Error('cancelled')) })).rejects.toThrow('cancelled')
+        } finally { await pending.close() }
+        expect(queries).not.toHaveBeenCalledWith(sql('select-sessions'))
+        expect(queries.mock.calls.filter(([query]) => query === sql('select-events'))).toHaveLength(1)
+      } finally { queries.mockRestore() }
+      const reader = new Context()
+      try {
+        await reader.plugin(SessionStore)
+        await reader.plugin(SessionPersistenceSqlite, { path })
+        await expect(reader.sessionPersistence.stat(draft.id)).resolves.toEqual(stored)
+        await persistence.append(draft.id, [{ type: 'turn/end', seq: SessionSeq(2), time: 3, data: { turn: 1, reason: { kind: 'completed' } } }])
+        const after = await reader.sessionPersistence.stat(draft.id)
+        expect(after).toEqual((await persistence.listSnapshots()).find(item => item.header.id === draft.id))
+        expect(after?.revision).not.toBe(stored?.revision)
+      } finally { await reader.fiber.dispose() }
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it('folds exact content metadata for a draft row after restart', async () => {
     const path = await freshDbPath('dsh-sqlite-draft-')
     const ctx = new Context()

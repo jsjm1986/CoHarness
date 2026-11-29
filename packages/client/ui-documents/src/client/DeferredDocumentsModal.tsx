@@ -12,16 +12,6 @@ type View =
 const LOADING_DIALOG_DELAY_MS = 240
 
 /**
- * Prepare the same revisioned manager chunk used by a picker request.
- */
-export function preloadDocumentsModal(): void {
-  if (document.hidden) return
-  void import('./DocumentsModal.tsx').catch(() => {
-    // A failed speculative load leaves the picker free to request the chunk on demand.
-  })
-}
-
-/**
  * Deduplicate requests from one document surface and retain the resolved component.
  * @returns the current load state and a command to start or retry loading.
  */

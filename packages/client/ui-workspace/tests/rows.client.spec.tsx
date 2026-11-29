@@ -1103,3 +1103,77 @@ it.each([['未命名', t], ['Untitled', tEn]])('labels unnamed search results as
   fireEvent.click(screen.getByText(label))
   expect(onOpen).toHaveBeenCalledWith(result.id)
 })
+
+describe('hover and pointerdown prefetch intent', () => {
+  it('prefetches after 80ms hover dwell, cancels on leave, and fires immediately on primary pointerdown', () => {
+    vi.useFakeTimers()
+    try {
+      const node: SessionNode = {
+        id: sid('warm-row'), title: 'Warm me', blank: false, running: false,
+        runningSubagentCount: 0, completed: false, updatedAt: 0, pinned: false, archived: false,
+      }
+      const onPrefetch = vi.fn()
+      render(<SessionNodeItem node={node} currentId={undefined} now={0} onOpen={vi.fn()}
+        onPrefetch={onPrefetch} onRenameRequest={vi.fn()} renderSlot={() => null} t={t} />)
+      const row = screen.getByRole('treeitem')
+
+      fireEvent.pointerEnter(row, { pointerType: 'touch' })
+      vi.advanceTimersByTime(100)
+      expect(onPrefetch).not.toHaveBeenCalled()
+      fireEvent.pointerLeave(row)
+      fireEvent.pointerDown(row.querySelector('button')!, { button: 0 })
+      expect(onPrefetch).not.toHaveBeenCalled()
+
+      // Quick pointer pass cancels before the 80ms dwell threshold.
+      fireEvent.pointerEnter(row, { pointerType: 'mouse' })
+      vi.advanceTimersByTime(40)
+      fireEvent.pointerLeave(row)
+      vi.advanceTimersByTime(100)
+      expect(onPrefetch).not.toHaveBeenCalled()
+
+      // Dwelling 80ms fires prefetch once.
+      fireEvent.pointerEnter(row, { pointerType: 'mouse' })
+      vi.advanceTimersByTime(80)
+      expect(onPrefetch).toHaveBeenCalledTimes(1)
+      expect(onPrefetch).toHaveBeenLastCalledWith(node.id)
+      fireEvent.pointerLeave(row)
+
+      // Primary pointerdown fires immediately without waiting for dwell.
+      fireEvent.pointerDown(row, { button: 0 })
+      expect(onPrefetch).toHaveBeenCalledTimes(2)
+      // Non-primary button does not trigger prefetch.
+      fireEvent.pointerDown(row, { button: 2 })
+      expect(onPrefetch).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('never prefetches already-selected, blank, or archived rows and warms search rows on pointerdown', () => {
+    const onPrefetch = vi.fn()
+    const base: SessionNode = {
+      id: sid('s-skip'), title: 'Skip', blank: false, running: false,
+      runningSubagentCount: 0, completed: false, updatedAt: 0, pinned: false, archived: false,
+    }
+    const { rerender } = render(<SessionNodeItem node={base} currentId={base.id} now={0} onOpen={vi.fn()}
+      onPrefetch={onPrefetch} onRenameRequest={vi.fn()} renderSlot={() => null} t={t} />)
+    fireEvent.pointerDown(screen.getByRole('treeitem'), { button: 0 })
+    rerender(<SessionNodeItem node={{ ...base, blank: true }} currentId={undefined} now={0} onOpen={vi.fn()}
+      onPrefetch={onPrefetch} onRenameRequest={vi.fn()} renderSlot={() => null} t={t} />)
+    fireEvent.pointerDown(screen.getByRole('treeitem'), { button: 0 })
+    rerender(<SessionNodeItem node={{ ...base, archived: true }} currentId={undefined} now={0} onOpen={vi.fn()}
+      onPrefetch={onPrefetch} onRenameRequest={vi.fn()} renderSlot={() => null} t={t} />)
+    fireEvent.pointerDown(screen.getByRole('treeitem'), { button: 0 })
+    expect(onPrefetch).not.toHaveBeenCalled()
+
+    const searchResult: SearchResultNode = {
+      id: sid('search-hit'), title: 'Found', workspace: 'WS', running: false,
+      runningSubagentCount: 0, completed: false, archived: false,
+    }
+    const { unmount } = render(<SearchResultItem result={searchResult} currentId={undefined}
+      onOpen={vi.fn()} onPrefetch={onPrefetch} onUnarchive={vi.fn()} t={t} />)
+    fireEvent.pointerDown(screen.getAllByRole('treeitem')[1] as HTMLElement, { button: 0 })
+    expect(onPrefetch).toHaveBeenCalledWith(searchResult.id)
+    unmount()
+  })
+})

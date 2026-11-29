@@ -8,7 +8,7 @@
 export function browserReturnPath(value: string | null | undefined): string {
   if (value === undefined || value === null || !value.startsWith('/') || value.startsWith('//') || /[\\\u0000-\u0020\u007f]/u.test(value)) return '/'
   const url = new URL(value, 'http://gateway.invalid')
-  if (url.origin !== 'http://gateway.invalid' || url.pathname !== '/' && !/^\/admin(?:\/|$)/u.test(url.pathname)
+  if (url.origin !== 'http://gateway.invalid' || url.pathname !== '/' && url.pathname !== '/account/project-handoff' && !/^\/admin(?:\/|$)/u.test(url.pathname)
     || /^\/admin\/api(?:\/|$)/u.test(url.pathname)) return '/'
   return `${url.pathname}${url.search}${url.hash}`
 }

@@ -13,24 +13,39 @@ it('tracks actual cell backgrounds and restores the cursor marker after measurin
   document.body.append(node)
   try {
     const cursor = node.querySelector<HTMLElement>('span')!
-    let preferred = 'rgb(0, 0, 0)'
-    const listener = observeTerminalCursor(terminal, node, () => preferred)
+    const palette = { cursor: 'rgb(0, 0, 0)', revision: 0 }
+    const listener = observeTerminalCursor(terminal, node, palette)
     update()
     expect(node.style.getPropertyValue('--terminal-cursor')).toBe('rgb(0, 0, 0)')
     expect(node.style.getPropertyValue('--terminal-cursor-accent')).toBe('#ffffff')
+    const styleReads = vi.spyOn(globalThis, 'getComputedStyle')
+    try {
+      update()
+      expect(styleReads).not.toHaveBeenCalled()
+      const surface = cursor.parentElement!
+      surface.style.background = 'black'
+      palette.revision += 1
+      update()
+      expect(node.style.getPropertyValue('--terminal-cursor')).toBe('#ffffff')
+      surface.style.background = 'white'
+      palette.revision += 1
+    } finally { styleReads.mockRestore() }
     cursor.style.backgroundColor = '#000000'
     update()
     expect(node.style.getPropertyValue('--terminal-cursor')).toBe('#ffffff')
     expect(node.style.getPropertyValue('--terminal-cursor-accent')).toBe('#000000')
     expect(node.style.getPropertyValue('--terminal-cursor-cell-background')).toBe('rgb(0, 0, 0)')
     expect(node.style.getPropertyValue('--terminal-cursor-cell-foreground')).toBe('rgb(0, 255, 255)')
-    preferred = 'rgba(255, 255, 255, 0)'
+    palette.revision += 1
+    palette.cursor = 'rgba(255, 255, 255, 0)'
     update()
     expect(node.style.getPropertyValue('--terminal-cursor')).toBe('#ffffff')
-    preferred = '#00ff00'
+    palette.revision += 1
+    palette.cursor = '#00ff00'
     update()
     expect(node.style.getPropertyValue('--terminal-cursor')).toBe('#00ff00')
-    preferred = '#ffffff'
+    palette.revision += 1
+    palette.cursor = '#ffffff'
     cursor.style.backgroundColor = '#ffffff'
     update()
     expect(node.style.getPropertyValue('--terminal-cursor')).toBe('#000000')
@@ -38,7 +53,8 @@ it('tracks actual cell backgrounds and restores the cursor marker after measurin
     update()
     expect(node.style.getPropertyValue('--terminal-cursor')).toBe('#000000')
     expect(node.style.getPropertyValue('--terminal-cursor-cell-background')).toBe('rgb(128, 204, 128)')
-    preferred = '#000000'
+    palette.revision += 1
+    palette.cursor = '#000000'
     cursor.style.backgroundColor = '#888888'
     update()
     expect(node.style.getPropertyValue('--terminal-cursor')).toBe('#000000')

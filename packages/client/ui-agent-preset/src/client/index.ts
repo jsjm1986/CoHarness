@@ -96,11 +96,12 @@ export function apply(ctx: ClientContext): void {
 
   ctx.effect(() => ctx.locale.register('settings.agentPreset', { zh, en }), 'ui-agent-preset: settings row dictionaries')
 
-  const injected = (): AgentPresetRowInjected => ({
+  const rowInjectedFace: AgentPresetRowInjected = {
     hooks: { agentPreset: controller.store },
     load: () => controller.load(),
     select: (id: string) => controller.select(id),
-  })
+  }
+  const injected = (): AgentPresetRowInjected => rowInjectedFace
 
   ctx.effect(() => {
     // The roster is a live directory and the default is a settings field, so
@@ -117,7 +118,12 @@ export function apply(ctx: ClientContext): void {
         if (ns !== AGENT_PRESET_SETTINGS_NS) return
         refresh()
       }),
-      ctx.on('connection/reset', () => { refresh() }),
+      ctx.on('connection/reset', (initialConnection) => {
+        if (initialConnection === true
+          && controller.store.getSnapshot().status === 'idle'
+          && section.store.getSnapshot().status === 'idle') return
+        refresh()
+      }),
     ]
     const stopPrincipal = connection.onPrincipalChange?.(invalidateRoster)
     return () => { stopPrincipal?.(); for (const dispose of disposers) dispose() }
@@ -169,8 +175,32 @@ export function apply(ctx: ClientContext): void {
     })
     seatRef = seat
 
-    const panes = new Map<SessionId, { seat: AgentPresetSeatController; labels: AgentPresetSettingsController }>()
-    const pane = (id: SessionId): { seat: AgentPresetSeatController; labels: AgentPresetSettingsController } => {
+    // Cache stable injected faces per controller so React effects keyed on
+    // `load` do not re-fire duplicate agentPresets.list calls across re-renders.
+    const makeSeatFace = (selected: AgentPresetSeatController): AgentPresetSeatInjected => ({
+      hooks: {
+        agentPresetSeat: selected.store,
+        developerTools: ctx.settingsScope.developerTools.enabled,
+      },
+      load: () => selected.load(),
+      select: (preset: string) => selected.select(preset),
+      dismissRefusal: (error) => { selected.dismissRefusal(error) },
+      introduced: () => { selected.introduced() },
+    })
+    const makeLabelFace = (selected: AgentPresetSettingsController): AgentPresetLabelInjected => ({
+      hooks: { agentPresets: selected.store },
+      load: () => selected.load(),
+    })
+    const baseSeatFace = makeSeatFace(seat)
+    const baseLabelFace = makeLabelFace(controller)
+
+    const panes = new Map<SessionId, {
+      seat: AgentPresetSeatController
+      labels: AgentPresetSettingsController
+      seatFace: AgentPresetSeatInjected
+      labelFace: AgentPresetLabelInjected
+    }>()
+    const pane = (id: SessionId) => {
       const cached = panes.get(id)
       if (cached !== undefined) return cached
       const binding = scope.sessions.binding(id)
@@ -208,16 +238,20 @@ export function apply(ctx: ClientContext): void {
           } finally { if (pending === flight) pending = undefined }
         },
       } }
+      const paneSeat = new AgentPresetSeatController(remote, () => {
+        if (scope.sessions.binding(id) !== binding) return undefined
+        const summary = scope.sessions.list.getSnapshot().byId[id]
+        return summary === undefined ? undefined : { id, blank: summary.blank,
+          ...(summary.agentPreset === undefined ? {} : { agentPreset: summary.agentPreset }) }
+      }, (sessionId, preset) => {
+        if (scope.sessions.binding(id) === binding) scope.sessions.noteAgentPreset(sessionId as SessionId, preset)
+      })
+      const paneLabels = new AgentPresetSettingsController(connection.forSession?.(id).api ?? api, remote, ctx.settingsScope.describe())
       const owned = {
-        seat: new AgentPresetSeatController(remote, () => {
-          if (scope.sessions.binding(id) !== binding) return undefined
-          const summary = scope.sessions.list.getSnapshot().byId[id]
-          return summary === undefined ? undefined : { id, blank: summary.blank,
-            ...(summary.agentPreset === undefined ? {} : { agentPreset: summary.agentPreset }) }
-        }, (sessionId, preset) => {
-          if (scope.sessions.binding(id) === binding) scope.sessions.noteAgentPreset(sessionId as SessionId, preset)
-        }),
-        labels: new AgentPresetSettingsController(connection.forSession?.(id).api ?? api, remote, ctx.settingsScope.describe()),
+        seat: paneSeat,
+        labels: paneLabels,
+        seatFace: makeSeatFace(paneSeat),
+        labelFace: makeLabelFace(paneLabels),
       }
       panes.set(id, owned)
       binding.ctx.effect(() => {
@@ -226,24 +260,11 @@ export function apply(ctx: ClientContext): void {
       }, 'ui-agent-preset: pane identity')
       return owned
     }
-    const seatInjected = (id?: SessionId): AgentPresetSeatInjected => {
-      const selected = id === undefined || scope.sessions.keyFor === undefined ? seat : pane(id).seat
-      return {
-        hooks: {
-          agentPresetSeat: selected.store,
-          developerTools: ctx.settingsScope.developerTools.enabled,
-        },
-        load: () => selected.load(),
-        select: (preset: string) => selected.select(preset),
-        dismissRefusal: (error) => { selected.dismissRefusal(error) },
-        introduced: () => { selected.introduced() },
-      }
-    }
+    const seatInjected = (id?: SessionId): AgentPresetSeatInjected =>
+      id === undefined || scope.sessions.keyFor === undefined ? baseSeatFace : pane(id).seatFace
 
-    const labelInjected = (id: SessionId): AgentPresetLabelInjected => {
-      const selected = scope.sessions.keyFor === undefined ? controller : pane(id).labels
-      return { hooks: { agentPresets: selected.store }, load: () => selected.load() }
-    }
+    const labelInjected = (id: SessionId): AgentPresetLabelInjected =>
+      scope.sessions.keyFor === undefined ? baseLabelFace : pane(id).labelFace
 
     scope.effect(() => {
       // Turning Developer tools off clears every staged pick before any

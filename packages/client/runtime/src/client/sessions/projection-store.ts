@@ -76,6 +76,8 @@ interface Channel {
  */
 export class ProjectionValueStore {
   private readonly rows = new Map<string, Row>()
+  /** Token-fenced optimistic overlays superseded by durable updates or explicit rollback. */
+  private readonly optimistic = new Map<string, { token: symbol; value: unknown }>()
   private readonly channels = new Map<string, Channel>()
   private valuesCache: Readonly<Partial<SessionProjectionMap>> | undefined
   /** Coarse any-key channel (no snapshot cache to rebuild: reads hit rows directly). */
@@ -99,7 +101,36 @@ export class ProjectionValueStore {
    * @returns the value, or undefined while the key is absent.
    */
   get(key: string): unknown {
-    return this.rows.get(key)?.value
+    const preview = this.optimistic.get(key)
+    return preview !== undefined ? preview.value : this.rows.get(key)?.value
+  }
+
+  /**
+   * Read the value confirmed by a Host frame or projection baseline for local persistence.
+   * @param key - Projection key.
+   * @returns Durable value when a nonnegative Host sequence has been observed.
+   */
+  confirmed(key: string): unknown {
+    const row = this.rows.get(key)
+    return row !== undefined && row.seq >= 0 ? row.value : undefined
+  }
+
+  /**
+   * Stage an optimistic value overlay until a durable update arrives or the
+   * returned rollback disposer runs.
+   * @param key - projection key.
+   * @param value - optimistic display value.
+   * @returns rollback callback that withdraws only this staged overlay.
+   */
+  setOptimistic(key: string, value: unknown): () => void {
+    const token = Symbol(key)
+    this.optimistic.set(key, { token, value })
+    this.changed(key)
+    return () => {
+      if (this.optimistic.get(key)?.token !== token) return
+      this.optimistic.delete(key)
+      this.changed(key)
+    }
   }
 
   /**
@@ -118,9 +149,10 @@ export class ProjectionValueStore {
    */
   values(): Readonly<Partial<SessionProjectionMap>> {
     if (this.valuesCache === undefined) {
-      this.valuesCache = Object.freeze(Object.fromEntries(
-        [...this.rows].map(([key, row]) => [key, row.value]),
-      ))
+      const merged = new Map<string, unknown>()
+      for (const [key, row] of this.rows) merged.set(key, row.value)
+      for (const [key, preview] of this.optimistic) merged.set(key, preview.value)
+      this.valuesCache = Object.freeze(Object.fromEntries(merged))
     }
     return this.valuesCache
   }
@@ -144,6 +176,7 @@ export class ProjectionValueStore {
   apply(key: string, value: unknown, seq: number): void {
     const row = this.rows.get(key)
     if (row !== undefined && seq <= row.seq) return // higher seq wins; replays and stale frames drop
+    this.optimistic.delete(key)
     this.rows.set(key, { value, seq })
     this.changed(key)
   }
@@ -204,7 +237,7 @@ export class ProjectionValueStore {
       channel = {
         notifier,
         face: {
-          getSnapshot: () => this.rows.get(key)?.value,
+          getSnapshot: () => this.get(key),
           subscribe: listener => notifier.subscribe(listener),
         },
       }

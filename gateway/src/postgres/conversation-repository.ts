@@ -10,6 +10,10 @@ import { encodeSearchText, literalSearchParts } from './search-text.ts'
 import { literalLikePattern } from './literal-like-pattern.ts'
 import { CollaborationDeniedError } from '../collaboration.ts'
 import type { RuntimeId } from '../runtime-catalog.ts'
+import { observeDecisionTurn } from '../project-decision-continuation.ts'
+import { attestProjectDecision } from '../execution-identity.ts'
+import type { RuntimeCredentialSubject } from '../runtime-api.ts'
+import { isProjectDecisionEvent, ProjectDecisionError, readRuntimeDecisions, recordProjectDecisionEvent, type RuntimeProjectDecision } from '../project-decisions.ts'
 import { NodeContentUnavailable, type NodeContentBinding, type NodeContentStore } from '../node-content-store.ts'
 
 export type ConversationVisibility = 'personal' | 'project' | 'private'
@@ -129,6 +133,14 @@ export interface ConversationListSnapshot {
   header: ConversationHeader
   revision: string
   content: ConversationContentMetadata
+}
+
+/** Organization and Runtime identity, with the catalog's project and optional creator filter. */
+export interface ConversationListScope {
+  organizationId: string
+  runtimeId?: RuntimeId
+  projectId?: string
+  creatorUserId?: string
 }
 
 /** Scope-qualified browser draft reservation request. No prompt data is stored. */
@@ -806,7 +818,8 @@ export class ConversationRepository {
   private readonly mutator: Queryable
   private readonly heldWriters = new WeakMap<PoolClient, ReadonlyMap<string, Writer>>()
 
-  constructor(private readonly pool: Pool, scope: ConversationRuntimeScope, private readonly local?: NodeRepository) {
+  constructor(private readonly pool: Pool, scope: ConversationRuntimeScope, private readonly local?: NodeRepository,
+    private readonly credential?: RuntimeCredentialSubject, private readonly nodeId?: string) {
     this.schema = local === undefined ? 'harness' : 'node_content'
     this.reader = local === undefined ? pool : { query: <R extends QueryResultRow>(sql: string, values?: readonly unknown[]) =>
       local.store.read(local.binding, tx => tx.query<R>(sql, values === undefined ? [] : [...values]), undefined, local.generation) }
@@ -843,15 +856,77 @@ export class ConversationRepository {
     }, signal)
   }
 
-  private mutate<T>(writers: readonly WriterSelector[], work: (client: PoolClient) => Promise<T>): Promise<T> {
-    const local = this.local
-    if (local === undefined) return transaction(this.pool, work)
-    const commit = (allowed: ReadonlyMap<string, Writer>) => local.store.write(local.binding, async client => {
-      this.heldWriters.set(client, allowed)
-      try { return await work(client) } finally { this.heldWriters.delete(client) }
-    }, local.generation)
-    if (writers.length === 0) return commit(new Map())
+  private async decisionWriter(control: PoolClient): Promise<RuntimeCredentialSubject & { projectInternalId: string }> {
+    const subject = this.credential,
+      node = this.nodeId
+    if (
+      !subject?.projectInternalId ||
+      !node ||
+      subject.organizationId !== this.scope.organizationId ||
+      subject.target.kind !== 'project' ||
+      subject.target.runtimeId !== this.scope.runtimeId
+    )
+      throw new ProjectDecisionError(403, 'project-decision/writer-required')
+    const result = await control.query(
+      `SELECT 1 FROM harness.instances i JOIN harness.projects p
+        ON p.organization_id=i.organization_id AND p.id=i.project_id AND p.kind='standard' AND p.status='active'
+      JOIN harness.runtime_environments e ON e.organization_id=i.organization_id AND e.id=i.runtime_id AND e.owner_kind='project'
+        AND e.owner_id=p.id AND e.node_id=i.assigned_node_id AND e.retired_at IS NULL
+      WHERE i.organization_id=$1 AND i.runtime_id=$2 AND i.project_id=$3 AND p.public_id=$4 AND i.assigned_node_id=$5
+        AND i.generation=$6 AND i.desired_state='running' AND i.observed_state IN ('starting','ready') AND i.provisioning_state='ready'
+        AND i.runtime_token_hash IS NOT NULL AND harness.runtime_node_execution_allowed(i.organization_id,i.assigned_node_id,i.node_connection_id,i.node_connection_epoch)
+        AND ${
+          this.local
+            ? `EXISTS(SELECT FROM harness.project_content_placement cp WHERE cp.organization_id=i.organization_id AND cp.runtime_id=i.runtime_id
+          AND cp.project_id=i.project_id AND cp.node_id=i.assigned_node_id AND cp.volume_id=$7 AND cp.writer_epoch=$8 FOR SHARE)`
+            : 'NOT EXISTS(SELECT FROM harness.project_content_placement cp WHERE cp.organization_id=i.organization_id AND cp.runtime_id=i.runtime_id)'
+        }
+      FOR SHARE OF i,p,e`,
+      [
+        this.scope.organizationId,
+        this.scope.runtimeId,
+        subject.projectInternalId,
+        subject.target.id,
+        node,
+        subject.generation,
+        ...(this.local ? [this.local.binding.volumeId, this.local.binding.writerEpoch] : []),
+      ],
+    )
+    if (!result.rowCount) throw new ProjectDecisionError(403, 'project-decision/writer-required')
+    return { ...subject, projectInternalId: subject.projectInternalId }
+  }
+
+  /** @param query - optional Session and decision identities. @returns current answers on this authenticated and fenced project Runtime. */
+  runtimeProjectDecisions(query: { sessionId?: string; decisionId?: string }): Promise<RuntimeProjectDecision[]> {
     return transaction(this.pool, async control => {
+      const subject = await this.decisionWriter(control)
+      const read = (content: PoolClient) =>
+        readRuntimeDecisions(content, this.schema, { ...this.scope, projectId: subject.projectInternalId }, query)
+      return this.local
+        ? this.local.store.read(this.local.binding, read, undefined, this.local.generation)
+        : read(control)
+    })
+  }
+
+  private mutate<T>(
+    writers: readonly WriterSelector[],
+    work: (client: PoolClient, control?: PoolClient) => Promise<T>,
+    decisions = false,
+    recoverReceipt?: (client: PoolClient) => Promise<T | undefined>,
+  ): Promise<T> {
+    const local = this.local
+    if (local === undefined) return transaction(this.pool, async control => {
+      if (decisions && this.credential?.target.kind === 'project') await this.decisionWriter(control)
+      return work(control, control)
+    })
+    const commit = (allowed: ReadonlyMap<string, Writer>, control?: PoolClient) => local.store.write(local.binding, async client => {
+      this.heldWriters.set(client, allowed)
+      try { return await work(client, control) } finally { this.heldWriters.delete(client) }
+    }, local.generation)
+    if (writers.length === 0 && !decisions) return commit(new Map())
+    return transaction(this.pool, async control => {
+      if (decisions && this.credential?.target.kind === 'project') await this.decisionWriter(control)
+      if (!writers.length) return commit(new Map(), control)
       const allowed = new Map<string, Writer>()
       const b=local.binding
       const internal=[...new Set(writers.flatMap(selector=>'internalId' in selector?[selector.internalId]:[]))]
@@ -863,9 +938,15 @@ export class ConversationRepository {
         allowed.set(writerKey({internalId:row.id}),row)
         allowed.set(writerKey({publicId:Number(row.public_id)}),row)
       }
-      if (!writers.every(selector=>allowed.has(writerKey(selector)))) throw conversationWriteDenied('The contributing account no longer has write access on this computer and project.')
+      if (!writers.every(selector=>allowed.has(writerKey(selector)))) {
+        if (decisions && this.credential?.target.kind === 'project' && recoverReceipt) {
+          const receipt = await local.store.read(local.binding, recoverReceipt, undefined, local.generation)
+          if (receipt !== undefined) return receipt
+        }
+        throw conversationWriteDenied('The contributing account no longer has write access on this computer and project.')
+      }
       // Hold current writer grants through the acknowledged local content commit.
-      return commit(allowed)
+      return commit(allowed, control)
     })
   }
 
@@ -1330,11 +1411,9 @@ export class ConversationRepository {
     events: readonly ConversationEvent[],
     header?: ConversationHeader,
   ): Promise<'inserted' | 'duplicate'> {
+    if (header !== undefined && header.id !== sessionId) throw new Error('conversation append header id mismatch')
     if (events.length === 0) {
-      if (header !== undefined) {
-        if (header.id !== sessionId) throw new Error('conversation append header id mismatch')
-        await this.create(header)
-      }
+      if (header !== undefined) await this.create(header)
       return 'inserted'
     }
     for (let index = 0; index < events.length; index++) {
@@ -1354,15 +1433,25 @@ export class ConversationRepository {
       checksum.update(json)
     }
     const batchChecksum = checksum.update(']').digest()
+    const storedBatch = async (client: PoolClient, requireLiveSession = false) => {
+      const row = (await client.query<{ session_id: string; first_seq: string; event_count: number; checksum: Buffer }>(
+        `SELECT b.session_id,b.first_seq,b.event_count,b.checksum FROM ${this.rows('conversation_append_batches')} b
+          ${requireLiveSession ? `JOIN ${this.rows('conversation_sessions')} c ON c.id=b.session_id AND c.status<>'deleted'
+            JOIN ${this.rows('conversation_sessions')} r ON r.id=c.root_session_id AND r.status<>'deleted'` : ''} WHERE b.batch_id=$1`,
+        [batchId])).rows[0]
+      if (!row) return 'absent'
+      return row.session_id === sessionId && Number(row.first_seq) === events[0]!.seq && row.event_count === events.length
+        && row.checksum.equals(batchChecksum) ? 'same' : 'different'
+    }
     const writers = this.rootWriter(header)
     if (this.local !== undefined) for (const event of events) {
       const publicId = participantUserId(event)
       if (publicId !== undefined) writers.push({ publicId })
     }
-    return this.mutate(writers, async (client) => {
+    const decisions = events.some(event => event.seq >= (header?.seedLength ?? 0) && isProjectDecisionEvent(event))
+    return this.mutate(writers, async (client, control) => {
       // A batch key is shared by this Runtime's Sessions; equal keys serialize before their Session locks.
       await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`batch:${JSON.stringify([this.scope.organizationId, this.scope.runtimeId, batchId])}`])
-      if (header !== undefined && header.id !== sessionId) throw new Error('conversation append header id mismatch')
       // The first append atomically materializes its header. Later appends lock
       // the existing row before reading the idempotency marker and cursor.
       let sessionRow: StoredHeaderRow | undefined
@@ -1385,17 +1474,14 @@ export class ConversationRepository {
         sessionRow = await this.ensureMaterialized(client, header)
       }
       if (sessionRow === undefined) throw new Error(`unknown conversation session ${sessionId}`)
-      const duplicate = await client.query<{
-        session_id: string; first_seq: string; event_count: number; checksum: Buffer
-      }>(`SELECT session_id,first_seq,event_count,checksum FROM ${this.rows('conversation_append_batches')} conversation_append_batches WHERE batch_id=$1`, [batchId])
-      if (duplicate.rows[0] !== undefined) {
-        const row = duplicate.rows[0]
-        if (row.session_id !== sessionId || Number(row.first_seq) !== events[0]!.seq
-          || row.event_count !== events.length || !row.checksum.equals(batchChecksum)) {
-          throw new Error('conversation batch id reused with different content')
-        }
-        return 'duplicate'
+      const firstOwnedSeq = Number(sessionRow.seed_length ?? 0)
+      if (decisions && this.credential?.target.kind !== 'project'
+        && events.some(event => event.seq >= firstOwnedSeq && isProjectDecisionEvent(event))) {
+        throw new ProjectDecisionError(403, 'project-decision/writer-required')
       }
+      const duplicate = await storedBatch(client)
+      if (duplicate === 'different') throw new Error('conversation batch id reused with different content')
+      if (duplicate === 'same') return 'duplicate'
       const expected = Number(sessionRow.next_seq)
       if (events[0]!.seq !== expected) throw new Error(`conversation append expected seq ${String(expected)}, got ${String(events[0]!.seq)}`)
 
@@ -1426,6 +1512,25 @@ export class ConversationRepository {
         }
       }
       await insertConversationEvents(client, this.schema, this.scope, sessionId, encodedEvents)
+      const subject = this.credential
+      const nodeId = this.nodeId
+      const projectId = sessionRow.project_id
+      for (const event of events) {
+        // Inherited fork events retain their original Session's decision ownership.
+        if (event.seq < firstOwnedSeq) continue
+        if (isProjectDecisionEvent(event)) {
+          if (!control || !subject || !nodeId || !projectId || subject.projectInternalId !== projectId) {
+            throw new ProjectDecisionError(403, 'project-decision/writer-required')
+          }
+          await recordProjectDecisionEvent(
+            client, this.schema, { ...this.scope, projectId }, sessionId, sessionRow.root_session_id, batchId, event,
+            input => attestProjectDecision({ ...input, nodeId, subject, sessionId, control, content: client, schema: this.schema }),
+          )
+        } else if (projectId && subject?.target.kind === 'project' && subject.projectInternalId === projectId
+          && (event.type === 'tool/result' || event.type === 'turn/end')) {
+          await observeDecisionTurn(client, this.schema, { ...this.scope, projectId }, sessionId, event)
+        }
+      }
       await insertConversationSearch(client, this.schema, this.scope, sessionId, searchRows)
       for (const [publicUserId, contribution] of contributions) {
         let writer: { id: string; administrator: boolean } | undefined
@@ -1479,6 +1584,8 @@ export class ConversationRepository {
       await client.query(`INSERT INTO ${this.schema}.conversation_append_batches(organization_id,runtime_id,batch_id,session_id,first_seq,event_count,checksum)
         VALUES(${this.organizationSql},${this.runtimeSql},$1,$2,$3,$4,$5)`, [batchId, sessionId, events[0]!.seq, events.length, batchChecksum])
       return 'inserted'
+    }, decisions, async client => {
+      if (header === undefined && await storedBatch(client, true) === 'same') return 'duplicate' as const
     })
   }
 
@@ -1921,21 +2028,37 @@ export class ConversationRepository {
     return result.rows.map(headerFromRow)
   }
 
-  async listScoped(scope: {
-    organizationId: string
-    runtimeId?: RuntimeId
-    projectId?: string
-    creatorUserId?: string
-  }): Promise<ConversationListSnapshot[]> {
+  /**
+   * Read one catalog entry, including content facts and revision from the same stored row.
+   * @param scope - authenticated Runtime's catalog scope.
+   * @param sessionId - exact Session identity.
+   * @param signal - optional caller cancellation.
+   * @returns the visible entry, or undefined for an absent, deleted, or out-of-scope Session.
+   */
+  async readCatalogSnapshot(scope: ConversationListScope, sessionId: string, signal?: AbortSignal): Promise<ConversationListSnapshot | undefined> {
+    try {
+      return (await this.scopedSnapshots(scope, sessionId, signal))[0]
+    } catch (error: unknown) {
+      throw normalizeReadError(error, signal) ?? error
+    }
+  }
+
+  async listScoped(scope: ConversationListScope): Promise<ConversationListSnapshot[]> {
+    return this.scopedSnapshots(scope)
+  }
+
+  private async scopedSnapshots(scope: ConversationListScope, sessionId?: string, signal?: AbortSignal): Promise<ConversationListSnapshot[]> {
     this.assertOrganization(scope.organizationId)
     this.assertRuntime(scope.runtimeId)
-    const result = await this.reader.query<StoredHeaderRow>(`SELECT ${HEADER_COLUMNS}
+    const values = [scope.organizationId, scope.projectId ?? null, scope.creatorUserId ?? null, scope.runtimeId ?? null]
+    if (sessionId !== undefined) values.push(sessionId)
+    const result = await checkedQuery<StoredHeaderRow>(this.reader, `SELECT ${HEADER_COLUMNS}
       FROM ${this.rows('conversation_sessions')} conversation_sessions
       WHERE organization_id=$1 AND status<>'deleted'
         AND (($2::uuid IS NULL AND project_id IS NULL) OR project_id=$2)
         AND ($3::uuid IS NULL OR creator_user_id=$3)
         AND ($4::uuid IS NULL OR runtime_id=$4)
-      ORDER BY updated_at DESC,id`, [scope.organizationId, scope.projectId ?? null, scope.creatorUserId ?? null, scope.runtimeId ?? null])
+      ${sessionId === undefined ? 'ORDER BY updated_at DESC,id' : 'AND id=$5'}`, values, signal)
     return result.rows.map(row => ({
       header: headerFromRow(row),
       revision: `${row.version}:${row.next_seq}`,
@@ -1991,7 +2114,7 @@ export class ConversationRepository {
 
 /** Produce repositories for authenticated Runtime requests without retaining request state. */
 export class PostgresConversationStore {
-  constructor(private readonly pool: Pool, private readonly local?: ContentTransactions) {}
+  constructor(private readonly pool: Pool, private readonly local?: ContentTransactions, private readonly nodeId?: string) {}
 
   /** Check the actual installed Session adapter against the prospective volume. */
   async verifyNodeContent(input:NodeContentCheckInput):Promise<void>{
@@ -2003,10 +2126,11 @@ export class PostgresConversationStore {
   }
 
   /** @param scope - verified organization and Runtime allocation. @returns storage restricted to those coordinates. */
-  forRuntime(scope: ConversationRuntimeScope, subject?: { generation: number; contentBinding?: NodeContentBinding }): ConversationRepository {
+  forRuntime(scope: ConversationRuntimeScope, subject?: { generation: number; contentBinding?: NodeContentBinding } | RuntimeCredentialSubject): ConversationRepository {
     const binding = subject?.contentBinding
-    if (subject === undefined || binding === undefined) return new ConversationRepository(this.pool, scope)
+    const credential = subject && 'target' in subject ? subject : undefined
+    if (binding === undefined || subject === undefined) return new ConversationRepository(this.pool, scope, undefined, credential, this.nodeId)
     if (this.local === undefined || binding.organizationId !== scope.organizationId || binding.runtimeId !== scope.runtimeId) throw new NodeContentUnavailable()
-    return new ConversationRepository(this.pool, scope, { store: this.local, binding, generation: subject.generation })
+    return new ConversationRepository(this.pool, scope, { store: this.local, binding, generation: subject.generation }, credential, this.nodeId)
   }
 }

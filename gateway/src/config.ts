@@ -126,6 +126,8 @@ export interface GatewayConfig {
   remoteDesktopDir: string
   /** Mount the managed VNC provider in newly launched Runtimes (HGW_REMOTE_DESKTOP=on|off). */
   remoteDesktopEnabled: boolean
+  /** Register new business questions for handoff in standard projects. Existing decisions remain recoverable. */
+  projectQuestionsEnabled: boolean
   /** Stable private node-configuration file selected by the launcher. */
   nodeConfigFile: string
   /** Private database connection file; its location is backed up without exposing its contents. */
@@ -219,6 +221,8 @@ export interface GatewayConfig {
   }
   sessionTtlMs: number
   sessionAbsoluteTtlMs: number
+  /** Target interval between sliding session renewals, capped at half the idle lifetime. A zero interval renews every validation. */
+  sessionRenewIntervalMs: number
   secureCookies: boolean
   /** Instance launch backend: `local` child process (dev) or `systemd` (Linux prod). */
   launcher: 'local' | 'systemd'
@@ -822,12 +826,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
   if (resourceBudget.maxQueuedPerUser > resourceBudget.maxQueued || resourceBudget.maxQueuedPerProject > resourceBudget.maxQueued) {
     throw new Error('HGW_RESOURCE_MAX_QUEUED_PER_USER and HGW_RESOURCE_MAX_QUEUED_PER_PROJECT must not exceed HGW_RESOURCE_MAX_QUEUED')
   }
+  const databaseMaxConnections = positiveSafeInteger(env.HGW_DATABASE_MAX_CONNECTIONS, 20, 'HGW_DATABASE_MAX_CONNECTIONS')
   const databaseMinConnections = (() => {
-    const resolved = Number(env.HGW_DATABASE_MIN_CONNECTIONS ?? 0)
+    const raw = env.HGW_DATABASE_MIN_CONNECTIONS
+    if (raw === undefined) return Math.min(4, databaseMaxConnections)
+    const resolved = Number(raw)
     if (!Number.isSafeInteger(resolved) || resolved < 0) throw new Error('HGW_DATABASE_MIN_CONNECTIONS must be a non-negative safe integer')
     return resolved
   })()
-  const databaseMaxConnections = positiveSafeInteger(env.HGW_DATABASE_MAX_CONNECTIONS, 10, 'HGW_DATABASE_MAX_CONNECTIONS')
   if (databaseMinConnections > databaseMaxConnections) throw new Error('HGW_DATABASE_MIN_CONNECTIONS must not exceed HGW_DATABASE_MAX_CONNECTIONS')
   const idleTimeoutMs = positiveSafeInteger(env.HGW_IDLE_TIMEOUT_MS, 30 * 60 * 1000, 'HGW_IDLE_TIMEOUT_MS')
   const readinessTimeoutMs = timerDelay(env.HGW_READINESS_TIMEOUT_MS, 30 * 1000, 'HGW_READINESS_TIMEOUT_MS')
@@ -857,6 +863,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
     30 * 24 * 3600 * 1000,
     'HGW_SESSION_ABS_TTL_MS',
   )
+  const sessionRenewIntervalMs = (() => {
+    const raw = env.HGW_SESSION_RENEW_INTERVAL_MS
+    if (raw === undefined) return 30_000
+    const resolved = Number(raw)
+    if (!Number.isSafeInteger(resolved) || resolved < 0 || resolved > MAX_TIMER_DELAY_MS) {
+      throw new Error('HGW_SESSION_RENEW_INTERVAL_MS must be a non-negative safe integer within timer range')
+    }
+    return resolved
+  })()
   if (sessionAbsoluteTtlMs < sessionTtlMs) {
     throw new Error('HGW_SESSION_ABS_TTL_MS must be at least HGW_SESSION_TTL_MS')
   }
@@ -1042,6 +1057,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
       if (value !== 'on' && value !== 'off') throw new Error('HGW_REMOTE_DESKTOP must be on or off')
       return value === 'on'
     })(),
+    projectQuestionsEnabled: (() => {
+      const value = env.HGW_PROJECT_QUESTIONS ?? 'on'
+      if (value !== 'on' && value !== 'off') throw new Error('HGW_PROJECT_QUESTIONS must be on or off')
+      return value === 'on'
+    })(),
     nodeConfigFile: resolve(env.HGW_NODE_CONFIG_FILE ?? join(stateRoot, 'node-config.json')),
     ...(env.HGW_DATABASE_URL_FILE === undefined || env.HGW_DATABASE_URL_FILE.trim() === '' ? {} : { databaseUrlFile: resolve(env.HGW_DATABASE_URL_FILE) }),
     configurationRevision,
@@ -1078,7 +1098,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
     databaseMaxCheckoutQueue: positiveSafeInteger(env.HGW_DATABASE_MAX_CHECKOUT_QUEUE, 256, 'HGW_DATABASE_MAX_CHECKOUT_QUEUE'),
     databaseConnectionTimeoutMs: timerDelay(env.HGW_DATABASE_CONNECTION_TIMEOUT_MS, 5_000, 'HGW_DATABASE_CONNECTION_TIMEOUT_MS'),
     databaseMinConnections,
-    databaseControlMaxConnections: positiveSafeInteger(env.HGW_DATABASE_CONTROL_MAX_CONNECTIONS, 2, 'HGW_DATABASE_CONTROL_MAX_CONNECTIONS'),
+    databaseControlMaxConnections: positiveSafeInteger(env.HGW_DATABASE_CONTROL_MAX_CONNECTIONS, 6, 'HGW_DATABASE_CONTROL_MAX_CONNECTIONS'),
     databaseControlMaxCheckoutQueue: positiveSafeInteger(env.HGW_DATABASE_CONTROL_MAX_CHECKOUT_QUEUE, 32, 'HGW_DATABASE_CONTROL_MAX_CHECKOUT_QUEUE'),
     idleTimeoutMs,
     readinessTimeoutMs,
@@ -1088,6 +1108,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
     reconcile,
     sessionTtlMs,
     sessionAbsoluteTtlMs,
+    sessionRenewIntervalMs,
     secureCookies: publicOrigins.some(o => o.startsWith('https://')),
     launcher,
     ...(officeFontMetadataCacheDirectory === undefined ? {} : {

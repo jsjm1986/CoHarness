@@ -564,8 +564,66 @@ export class SessionRuntime implements ISessions {
   setPresentationKey(key: (id: SessionId) => SessionId, target?: import('@deepseek-ai/dsh-client-connection/client').ConnectionRuntimeTarget): void {
     if (this.scopes.size !== 0) throw new Error('Cannot change a runtime identity while Session scopes are retained')
     this.cancelRestoredHistory()
+    this.manager.clearWarmCache()
     this.presentationKey = key
     this.runtimeTarget = target
+  }
+
+  /** Drop every cached off-stage tail page and cancel speculative prefetches. */
+  clearWarmCache(): void {
+    this.manager.clearWarmCache()
+  }
+
+  /**
+   * Hydrate cached Tier 1 sidebar summaries before live Host baselines settle.
+   * @param items - cached session summaries.
+   * @param titles - cached titles keyed by session id.
+   */
+  hydrateShell(
+    items: readonly import('@deepseek-ai/dsh-api-remotes/client').SessionSummary[],
+    titles: Readonly<Record<string, string>>,
+  ): void {
+    this.manager.hydrateShell(items, titles)
+  }
+
+  /**
+   * Seed one persisted Tier 2 tail snapshot into the warm LRU.
+   * @param id - Session identity.
+   * @param snapshot - bounded tail snapshot.
+   */
+  seedWarmTail(id: SessionId, snapshot: import('./warm-tail.ts').WarmTailSnapshot): void {
+    this.manager.seedWarmTail(id, snapshot)
+  }
+
+  /**
+   * Register Tier 2 local-tail persistence callbacks.
+   * @param hooks - callbacks for tail writes and session deletions, or undefined to detach.
+   */
+  setLocalTailHooks(hooks: {
+    readonly onTailUpdated: (sessionId: SessionId, snapshot: import('./warm-tail.ts').WarmTailSnapshot) => void
+    readonly onSessionRemoved: (sessionId: SessionId) => void
+  } | undefined): void {
+    this.manager.setLocalTailHooks(hooks)
+  }
+
+  /**
+   * Read live Session summaries and titles for Tier 1 persistence once ready.
+   * @returns shell data when `listPhase === 'ready'`, or undefined while pending.
+   */
+  shellPersistenceData(): {
+    readonly items: readonly import('@deepseek-ai/dsh-api-remotes/client').SessionSummary[]
+    readonly titles: Readonly<Record<string, string>>
+  } | undefined {
+    return this.manager.shellPersistenceData()
+  }
+
+  /**
+   * Speculatively warm a listed Session's bounded tail page before explicit open.
+   * @param id - listed Session identity.
+   */
+  prefetch(id: SessionId): void {
+    if (this.closed || this.scopes.has(id)) return
+    this.manager.prefetch(id)
   }
 
   /** Refresh the authorized computer for the existing Runtime without rebinding retained Sessions.
@@ -614,6 +672,9 @@ export class SessionRuntime implements ISessions {
         && summary?.blank === false && summary.origin !== 'subagent' ? this.preparedInitialHistory(id) : undefined
       session.enterStage(prepared)
       reference.attachOpening(session, signal)
+      void reference.ready.then(() => {
+        if (!this.closed) this.manager.persistLiveTail(id, session)
+      }, () => undefined)
       return reference
     } catch (error) {
       reference.release()
@@ -1197,7 +1258,7 @@ export class SessionRuntime implements ISessions {
       if (this.staged.has(id)) continue
       const reference = this.retain(id, { source: this.additionalStaged.has(id) ? 'workbench' : 'conversation' })
       this.staged.set(id, reference)
-      void this.manager.refreshSubagents(id)
+      void this.manager.ensureSubagents(id)
     }
     for (const [id, reference] of this.staged) {
       if (desired.has(id)) continue
@@ -1382,8 +1443,13 @@ export class SessionRuntime implements ISessions {
     const persisted = this.selection.getSnapshot().sessionId
     // No current (cleared, or masked gap) wipes the persisted cell — a reload
     // stays on empty; the in-memory selection still resurfaces a masked id.
+    // While `phase === 'pending'` (for example, right after Tier 1 shell hydration),
+    // keep a still-selected persisted id intact until the Host baseline validates it
+    // or the user explicitly clears selection.
     if (current === undefined) {
-      if (persisted !== undefined) this.selection.set({})
+      if (persisted !== undefined && (phase !== 'pending' || this.manager.selectedSessionId !== persisted)) {
+        this.selection.set({})
+      }
     } else if (byId[current] !== undefined
       && (persisted !== current
         || this.selection.getSnapshot().subagentAddress?.childSessionId !== currentAddress?.childSessionId
@@ -1428,6 +1494,7 @@ export class SessionRuntime implements ISessions {
 
   /** Dispose one scope and only then release its session-owned dispatch point. */
   private async dropScope(id: SessionId, record: ScopeRecord, disposeFiber: boolean): Promise<void> {
+    if (!this.closed) this.manager.captureWarmTail(id, record.session)
     record.session.dispose()
     record.session.leaveStage()
     // Remove the manager instance before awaiting the fiber so a session that

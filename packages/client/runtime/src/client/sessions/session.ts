@@ -40,9 +40,15 @@ import type { ProjectionsBaseline } from './projection-store.ts'
 import { PromptRecovery, promptInputProof } from '../prompt-recovery.ts'
 import { resolvedClientTimeZone } from '../time-zone.ts'
 import { SessionQueueMirror } from './queue-mirror.ts'
+import { MAX_WARM_TAIL_EVENTS, warmTailLastSeq, type WarmTailSnapshot } from './warm-tail.ts'
 
 /** Messages requested per history page. */
 export const PAGE_MESSAGES = 50
+
+/** Cached or in-flight bounded tail page offered to `Session.open()`. */
+export type WarmTailHit =
+  | { readonly kind: 'snapshot'; readonly snapshot: WarmTailSnapshot }
+  | { readonly kind: 'inflight'; readonly promise: Promise<Awaited<ReturnType<IApiClient['sessions']['history']>> | undefined> }
 
 /** Safety bound for one history walk driven by a reader jump, a receipt recovery, or a detail fill. */
 const MAX_HISTORY_EXPANSION_PAGES = 64
@@ -78,6 +84,8 @@ export interface SessionOptions {
   onEngaged?(session: Session, visibleContentSeq: number): void
   /** Notify the manager when authorized history confirms this immutable execution restriction. */
   onRecoveryReadOnly?(): void
+  /** Forget the persisted tail when the Host withdraws access to its Session. */
+  onWarmTailWithdrawn?(): void
   /**
    * Manager-owned projection value store to adopt (frames route through the
    * manager and values outlive instantiation); omitted, the Session owns a
@@ -86,6 +94,8 @@ export interface SessionOptions {
   projections?: ProjectionValueStore
   /** Runtime registries used by this Session-owned Conversation assembler. */
   conversation?: ConversationRuntime
+  /** Consume a cached or in-flight warm tail page before issuing a cold history RPC. */
+  consumeWarmTail?(): WarmTailHit | undefined
 }
 
 /**
@@ -121,6 +131,8 @@ export class Session implements SessionFace {
    *  Kept parallel rather than merged so `events` stays the raw log slice (model-visible ⟺ logged). */
   private views: (ToolEventView | undefined)[] = []
   private baseSeq = 0
+  private initialTailBaseSeq: number | null = null
+  private lastExecutionRestriction: 'recovery-read-only' | undefined
   private hasMore = false
   private openState: OpenState = 'cold'
   private openError: RpcError | null = null
@@ -213,6 +225,8 @@ export class Session implements SessionFace {
   private subscribedLastSeq: number | null = null
   private muxRecovery: { signal: AbortSignal; history: IApiClient['sessions']['history'] } | undefined
   private openedFromPreparedTail = false
+  /** Cached watermark awaiting the first authoritative tail read. */
+  private unverifiedWarmSeq: number | undefined
   /** Fold joining transient assistant-stream frames to their durable settlement; owns the visible window. */
   private readonly assistantStream = new ClientAssistantStream()
   /** Latest `session/subscribed` assistant baseline, consumed by the next window install. */
@@ -725,12 +739,16 @@ export class Session implements SessionFace {
    * @returns the rename result (normalized accepted title + title event seq).
    */
   async rename(title: string): Promise<RpcResult<{ title: string; seq: number }>> {
+    const preview = title.trim().replace(/\s+/g, ' ')
+    const rollback = preview === '' ? undefined : this.projections.setOptimistic('title', preview)
     try {
       const { result } = await this.api.sessions.rename({ sessionId: this.sessionId, title })
       if (result.ok) this.projections.apply('title', result.value.title, result.value.seq)
       return result
     } catch (error) {
       return transportError(error)
+    } finally {
+      rollback?.()
     }
   }
 
@@ -755,7 +773,16 @@ export class Session implements SessionFace {
     | ((signal: AbortSignal) => ReturnType<IApiClient['sessions']['history']>)): Promise<void> {
     if (this.openState === 'open') return Promise.resolve()
     if (this.openPromise !== null) return this.openPromise
-    const promise = this.doOpen(this.openGeneration, prepared).finally(() => {
+    let inflightPrefetch: Promise<Awaited<ReturnType<IApiClient['sessions']['history']>> | undefined> | undefined
+    if (prepared === undefined && this.address === undefined) {
+      const warm = this.options.consumeWarmTail?.()
+      if (warm?.kind === 'snapshot' && (this.subscribedLastSeq === null || this.subscribedLastSeq >= (warm.snapshot.tailSeq ?? -1))) {
+        this.installWarmTail(warm.snapshot)
+        return Promise.resolve()
+      }
+      if (warm?.kind === 'inflight') inflightPrefetch = warm.promise
+    }
+    const promise = this.doOpen(this.openGeneration, prepared, inflightPrefetch).finally(() => {
       // Identity-guarded: a superseded open must not null out the promise resync just started.
       if (this.openPromise === promise) this.openPromise = null
       if (this.preparedOpen === promise) this.preparedOpen = null
@@ -763,6 +790,56 @@ export class Session implements SessionFace {
     this.openPromise = promise
     if (prepared !== undefined) this.preparedOpen = promise
     return promise
+  }
+
+  /**
+   * Capture this Session's bounded tail page before its scope leaves the stage.
+   * Expanded older pages beyond the initial tail boundary are trimmed so cached
+   * off-stage tails stay strictly bounded in memory.
+   * @returns bounded tail snapshot, or undefined when the Session is not cacheable.
+   */
+  captureWarmTail(): WarmTailSnapshot | undefined {
+    if (this.openState !== 'open' || this.removed || this.address !== undefined || this.unverifiedWarmSeq !== undefined) return undefined
+    const cutSeq = this.initialTailBaseSeq !== null && this.baseSeq < this.initialTailBaseSeq
+      ? this.initialTailBaseSeq
+      : null
+    const entries: HistoryEntry[] = []
+    let trimmedOlder = false
+    for (let index = 0; index < this.events.length; index++) {
+      const event = this.events[index]
+      if (event === undefined) continue
+      if (cutSeq !== null && event.seq < cutSeq) {
+        trimmedOlder = true
+        continue
+      }
+      const view = this.views[index]
+      if (entries.length >= MAX_WARM_TAIL_EVENTS) return undefined
+      entries.push(view === undefined ? { event } : { event, view })
+    }
+    const omittedSpans = cutSeq === null
+      ? [...this.omittedSpans]
+      : this.omittedSpans.filter(span => span.endSeq >= cutSeq)
+    if (cutSeq !== null && omittedSpans.length < this.omittedSpans.length) trimmedOlder = true
+    const tailSeq = this.windowTailSeq()
+    const stale = this.liveBuffer.length > 0
+      || this.stitching
+      || this.pendingStreamBaseline !== undefined
+      || (this.subscribedLastSeq !== null && this.subscribedLastSeq > (tailSeq ?? -1))
+    const historyNavigation = !stale
+      && this.historyNavigation.state === 'ready'
+      && this.historyNavigation.asOfSeq >= (tailSeq ?? -1)
+      ? this.historyNavigation
+      : undefined
+    return {
+      entries,
+      hasMore: this.hasMore || trimmedOlder,
+      omittedSpans,
+      historyDetail: this.historyDetail,
+      ...(this.lastExecutionRestriction === undefined ? {} : { executionRestriction: this.lastExecutionRestriction }),
+      ...(historyNavigation === undefined ? {} : { historyNavigation }),
+      tailSeq,
+      stale,
+    }
   }
 
   /** Page up: pull one earlier page with the window's first seq as beforeSeq and prepend. */
@@ -1009,7 +1086,9 @@ export class Session implements SessionFace {
         if (this.openState === 'open') {
           const tailSeq = this.windowTailSeq()
           if ((tailSeq !== null || this.openedFromPreparedTail || this.muxRecovery?.signal.aborted === false)
-            && frame.lastSeq > (tailSeq ?? -1)) void this.repairGap(frame.lastSeq)
+            && (frame.lastSeq > (tailSeq ?? -1) || this.unverifiedWarmSeq !== undefined && frame.lastSeq < this.unverifiedWarmSeq)) {
+            void this.repairGap(frame.lastSeq)
+          }
           else if (frame.lastSeq <= (tailSeq ?? -1) && this.liveBuffer.length === 0) this.publishPendingStreamBaseline()
         }
         return
@@ -1129,6 +1208,7 @@ export class Session implements SessionFace {
     this.historyAbortController?.abort(new Error('session disposed'))
     this.historyAbortController = null
     this.resetHistoryNavigation()
+    this.unverifiedWarmSeq = undefined
     this.historyExpansionPromise = null
     this.openPromise = null
     this.fillPromise = null
@@ -1151,6 +1231,7 @@ export class Session implements SessionFace {
     this.historyAbortController?.abort()
     this.historyAbortController = null
     this.resetHistoryNavigation()
+    this.unverifiedWarmSeq = undefined
     this.historyExpansionPromise = null
     this.openPromise = null
     this.openState = 'cold'
@@ -1288,9 +1369,43 @@ export class Session implements SessionFace {
     }
   }
 
+  /** Synchronously restore a warm tail page and trigger background SWR catch-up when stale. */
+  private installWarmTail(snapshot: WarmTailSnapshot): void {
+    this.openError = null
+    this.historyDetail = snapshot.historyDetail
+    this.unverifiedWarmSeq = snapshot.stale ? snapshot.tailSeq ?? -1 : undefined
+    if (snapshot.executionRestriction === 'recovery-read-only') this.options.onRecoveryReadOnly?.()
+    this.installWindow(
+      [...snapshot.entries],
+      snapshot.hasMore,
+      snapshot.projections,
+      snapshot.omittedSpans,
+      snapshot.executionRestriction,
+    )
+    this.openState = 'open'
+    this.prepareEmptyReceipt()
+    this.openedFromPreparedTail = false
+    if (snapshot.historyNavigation !== undefined && !snapshot.stale) {
+      this.updateHistoryNavigation(snapshot.historyNavigation)
+    } else {
+      this.scheduleHistoryNavigationRead()
+    }
+    this.recoverSubmissionReceipts()
+    if (this.stageActive && this.running) this.beginLiveHistory()
+    const tailSeq = this.windowTailSeq()
+    const needsRepair = snapshot.stale
+      || (this.subscribedLastSeq !== null && this.subscribedLastSeq > (tailSeq ?? -1))
+    if (needsRepair) void this.repairGap(this.subscribedLastSeq ?? Number.POSITIVE_INFINITY)
+    this.notifier.markDirty()
+  }
+
   /** @param generation - openGeneration at launch; every await re-checks it and a stale pass
    *  drops all writes (resync superseded this open — its outcome belongs to a dead connection). */
-  private async doOpen(generation: number, prepared: Parameters<Session['open']>[0]): Promise<void> {
+  private async doOpen(
+    generation: number,
+    prepared: Parameters<Session['open']>[0],
+    inflightPrefetch?: Promise<Awaited<ReturnType<IApiClient['sessions']['history']>> | undefined>,
+  ): Promise<void> {
     this.openState = 'loading'
     this.openError = null
     this.notifier.markDirty()
@@ -1298,7 +1413,13 @@ export class Session implements SessionFace {
     this.historyAbortController = controller
     try {
       const initial = typeof prepared === 'function' ? await prepared(controller.signal) : prepared
-      let { result } = initial ?? await this.history({ maxMessages: PAGE_MESSAGES }, controller.signal)
+      let prefetched: Awaited<ReturnType<IApiClient['sessions']['history']>> | undefined
+      if (initial === undefined && inflightPrefetch !== undefined) {
+        const candidate = await inflightPrefetch
+        if (generation !== this.openGeneration) return
+        if (candidate !== undefined && candidate.result.ok) prefetched = candidate
+      }
+      let { result } = initial ?? prefetched ?? await this.history({ maxMessages: PAGE_MESSAGES }, controller.signal)
       if (generation !== this.openGeneration) return
       if (!result.ok) {
         this.openState = 'error'
@@ -1311,6 +1432,7 @@ export class Session implements SessionFace {
         result.value.hasMore,
         result.value.projections,
         result.value.omittedSpans,
+        result.value.executionRestriction,
       )
       // Gap detection: baseline past the window tail and liveBuffer did not cover it -> pull the tail page once more.
       const tailSeq = this.windowTailSeq()
@@ -1324,6 +1446,7 @@ export class Session implements SessionFace {
             result.value.hasMore,
             result.value.projections,
             result.value.omittedSpans,
+            result.value.executionRestriction,
           )
         }
       }
@@ -1359,11 +1482,15 @@ export class Session implements SessionFace {
     hasMore: boolean,
     projections?: ProjectionsBaseline,
     omittedSpans?: readonly HistoryOmittedSpan[],
+    executionRestriction?: 'recovery-read-only',
   ): void {
     this.events = entries.map(e => e.event)
     this.views = entries.map(e => e.view)
     this.omittedSpans = [...(omittedSpans ?? [])]
-    this.baseSeq = logicalBaseSeq(this.events, this.omittedSpans) ?? 0
+    const initialBase = logicalBaseSeq(this.events, this.omittedSpans)
+    this.baseSeq = initialBase ?? 0
+    this.initialTailBaseSeq = initialBase
+    this.lastExecutionRestriction = executionRestriction
     this.hasMore = hasMore
     this.historyWindowMode = 'tail'
     this.liveHistoryPages = 0
@@ -1801,10 +1928,28 @@ export class Session implements SessionFace {
     signal: AbortSignal,
     history?: IApiClient['sessions']['history'],
   ): Promise<HistoryPage | undefined> {
+    const generation = this.openGeneration
     const { result } = history === undefined ? await this.history(payload, signal)
       : await history({ sessionId: this.sessionId, ...payload,
         detail: this.historyDetail === 'conversation' ? 'conversation' : 'full' }, signal)
-    if (!result.ok) return undefined
+    if (!result.ok) {
+      if (!signal.aborted && generation === this.openGeneration && this.unverifiedWarmSeq !== undefined
+        && (result.error.code === 'session-not-found' || result.error.code === 'collaboration-forbidden')) {
+        this.resetOpenWindow()
+        this.conversation.replaceWindow([], false)
+        this.openState = 'error'
+        this.openError = result.error
+        this.hasMore = false
+        this.options.onWarmTailWithdrawn?.()
+        this.notifier.markDirty()
+      }
+      return undefined
+    }
+    if (signal.aborted || generation !== this.openGeneration) return undefined
+    if (result.value.executionRestriction === 'recovery-read-only') {
+      this.lastExecutionRestriction = result.value.executionRestriction
+      this.options.onRecoveryReadOnly?.()
+    }
     return {
       entries: result.value.events,
       hasMore: result.value.hasMore,
@@ -2082,6 +2227,15 @@ export class Session implements SessionFace {
     }
     // oxlint-disable-next-line typescript/no-unnecessary-condition -- the operation may be superseded while the page awaits.
     if (active.aborted || page === undefined || generation !== this.openGeneration || this.openState !== 'open') return
+    if (this.unverifiedWarmSeq !== undefined) {
+      const rewound = (warmTailLastSeq(page.entries, page.omittedSpans) ?? -1) < this.unverifiedWarmSeq
+      this.unverifiedWarmSeq = undefined
+      if (rewound) {
+        this.installWindow(page.entries, page.hasMore, page.projections, page.omittedSpans, this.lastExecutionRestriction)
+        this.notifier.markDirty()
+        return
+      }
+    }
     const pageBase = logicalBaseSeq(page.entries.map(entry => entry.event), page.omittedSpans)
     const tailSeq = this.windowTailSeq()
     if (pageBase !== null && tailSeq !== null && pageBase > tailSeq + 1) {

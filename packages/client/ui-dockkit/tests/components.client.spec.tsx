@@ -386,11 +386,12 @@ describe('DockSurface', () => {
     const snapshot = controller.getSnapshot()
     const panes = dockPaneIds(snapshot.state)
     let paneWidth = 520
+    let controlsWidth = 104
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       if (this.hasAttribute('data-dockkit-pane')) return box(0, 0, paneWidth, 600)
       if (this.hasAttribute('data-dockkit-strip')) return box(0, 0, paneWidth - 2, 36)
       if (this.hasAttribute('data-dockkit-strip-tabs')) return box(0, 0, 60, 24)
-      if (this.hasAttribute('data-dockkit-strip-fill')) return box(0, 0, Math.max(0, paneWidth - 2 - 60 - 104), 24)
+      if (this.hasAttribute('data-dockkit-strip-fill')) return box(0, 0, Math.max(0, paneWidth - 2 - 60 - controlsWidth), 24)
       return box(0, 0, 0, 0)
     })
     const onRoom = vi.fn()
@@ -407,6 +408,14 @@ describe('DockSurface', () => {
     const observer = FakeResizeObserver.latest
     if (observer === undefined) throw new Error('expected the surface to observe its own size')
     expect(observer.observe).toHaveBeenCalledWith(document.querySelector('[data-dockkit-surface]'))
+    expect(onRoom).toHaveBeenLastCalledWith(new Map(panes.map(id => [id, { row: true, column: true }])))
+    const fill = document.querySelector('[data-dockkit-strip-fill]')
+    expect(observer.observe).toHaveBeenCalledWith(fill)
+    controlsWidth = 240
+    act(() => { observer.fire() })
+    expect(onRoom).toHaveBeenLastCalledWith(new Map(panes.map(id => [id, { row: false, column: true }])))
+    controlsWidth = 104
+    act(() => { observer.fire() })
     expect(onRoom).toHaveBeenLastCalledWith(new Map(panes.map(id => [id, { row: true, column: true }])))
     const readings = onRoom.mock.calls.length
 

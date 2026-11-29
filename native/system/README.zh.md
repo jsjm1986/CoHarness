@@ -24,9 +24,9 @@ kind: "package-library"
 
 `@deepseek-ai/node-addon-system/flock` 导出 `tryLockExclusive(fd): Promise<void>`。在调用完成前保持描述符打开。获取操作使用非阻塞独占 flock；发生竞争时，返回的 Promise 会以 `EAGAIN` 或 `EWOULDBLOCK` 拒绝，关闭该打开文件描述的最后一个描述符即释放锁。参见[入口 README](packages/entry/README.zh.md)。
 
-`@deepseek-ai/node-addon-system/directory` 导出 `DirectoryHandle`，用于相对描述符的遍历、有界读取和子目录创建。[目录行为约定](docs/directory-contract.md)定义句柄归属、链接拒绝和退出清理。
+`@deepseek-ai/node-addon-system/directory` 导出 `DirectoryHandle`，用于相对描述符的遍历、有界读取和子目录创建。锁操作或目录句柄加载原生模块后，`readDirectoryFileMetadata` 可在一次工作线程调用中返回全部名称与指定普通文件的 stat 字段。参见[目录行为约定](docs/directory-contract.md)。
 
-导入入口不会加载 addon。Landlock 可执行文件缺失时探测为不可用；锁或目录绑定缺失时拒绝相应操作。任何路径都不会进行编译，也不会静默允许不受支持的行为。
+导入入口不会加载 addon。Landlock 可执行文件缺失时探测为不可用。原生绑定缺失时，获取锁和创建目录句柄会被拒绝。
 
 ## Support
 

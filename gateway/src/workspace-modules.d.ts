@@ -1,5 +1,7 @@
-// Gateway checking uses emitted workspace declarations. These merge targets
-// keep protocol augmentation visible; standalone production emission excludes this file.
+/// <reference lib="es2024.promise" />
+
+// Gateway integration tests import Runtime source that uses the Node 22 Promise APIs.
+// The merge targets keep workspace protocol augmentations visible during Gateway checking.
 import type {} from '@deepseek-ai/dsh-typert-protocol'
 
 export {}

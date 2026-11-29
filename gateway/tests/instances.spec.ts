@@ -453,7 +453,7 @@ describe('InstanceManager', () => {
   })
 
   it.each(['wsRef', 'operationRef'] as const)('admits prepared work while the exact %s checks or records activity', async method => {
-    const { cfg, root } = await setup({ HGW_GUARD_PATCH: 'off' })
+    const { cfg, root } = await setup({ HGW_GUARD_PATCH: 'off', HGW_IDLE_TIMEOUT_MS: '1000' })
     const runtimeId = '70000000-0000-4000-8000-000000000007' as RuntimeId
     const target = { kind: 'project' as const, id: 41, runtimeId }
     const repository = Object.assign(new SurvivorRepository(root, 43250, mintedLaunchStamp(cfg)), {
@@ -488,6 +488,38 @@ describe('InstanceManager', () => {
     }
     expect(local['operationTotals'].size).toBe(0)
     expect(local['wsTotals'].size).toBe(0)
+  })
+
+  it('coalesces rapid completion touches within the idle-timeout throttle window and flushes before idle reaping', async () => {
+    const { cfg, root } = await setup({ HGW_GUARD_PATCH: 'off' })
+    const runtimeId = '70000000-0000-4000-8000-000000000008' as RuntimeId
+    const target = { kind: 'project' as const, id: 41, runtimeId }
+    let lastActivityAt = 0
+    const repository = Object.assign(new SurvivorRepository(root, 43250, mintedLaunchStamp(cfg)), {
+      resolveTarget: async (selected: RuntimeTarget) => selected,
+      touch: vi.fn(async (_selected: RuntimeTarget, at: number) => { lastActivityAt = Math.max(lastActivityAt, at) }),
+      idleTargets: async (cutoff: number) => lastActivityAt < cutoff ? [target] : [],
+      idleTarget: async (_selected: RuntimeTarget, cutoff: number) => lastActivityAt < cutoff,
+    })
+    const control = () => ({ hasExited: () => false, isAlive: async () => true, terminate: async () => {} })
+    const local = new InstanceManager(repository, cfg, { instancesOutliveGateway: false, attach: control,
+      start: async () => { throw new Error('unexpected Runtime start') } })
+    manager = local
+    await local.liveEndpoint(target)
+    const qualify = async () => ({ snapshot: await repository.snapshotOf(target) })
+    const first = await local.retainReadySession(target, qualify)
+    await first?.release()
+    expect(repository.touch).toHaveBeenCalledTimes(1)
+    const second = await local.retainReadySession(target, qualify)
+    await second?.release()
+    expect(repository.touch).toHaveBeenCalledTimes(1)
+    // Simulate durable last_activity_at lagging behind locally observed throttled activity.
+    lastActivityAt = Date.now() - cfg.idleTimeoutMs - 10_000
+    repository.touch.mockRejectedValueOnce(new Error('activity write unavailable'))
+    await expect(local.reapIdle()).rejects.toThrow('activity write unavailable')
+    expect(await local.reapIdle()).toBe(0)
+    expect(repository.touch).toHaveBeenCalledTimes(3)
+    expect(lastActivityAt).toBeGreaterThan(Date.now() - cfg.idleTimeoutMs)
   })
 
   it('rejects an ordinary HTTP lease whose process changed during governance admission', async () => {

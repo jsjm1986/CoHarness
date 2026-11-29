@@ -140,6 +140,24 @@ it('broadcasts only invalidate policy and cannot replace another tab’s current
   expect(first.forTarget).not.toHaveBeenCalled(); expect(second.forTarget).not.toHaveBeenCalled()
 })
 
+it('resumes the scheduled policy refresh after a brief background visit', async () => {
+  vi.useFakeTimers()
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+  const fetcher = vi.fn().mockResolvedValueOnce(Response.json(response('1'))).mockResolvedValueOnce(Response.json(response('2')))
+  vi.stubGlobal('fetch', fetcher)
+  const f = fixture()
+  await f.runtime.refresh()
+  visibility.mockReturnValue('hidden')
+  document.dispatchEvent(new Event('visibilitychange'))
+  await vi.advanceTimersByTimeAsync(500)
+  visibility.mockReturnValue('visible')
+  document.dispatchEvent(new Event('visibilitychange'))
+  expect(fetcher).toHaveBeenCalledTimes(1)
+  await vi.advanceTimersByTimeAsync(29_500)
+  expect(fetcher).toHaveBeenCalledTimes(2)
+  expect(f.runtime.getSnapshot().context?.revision).toBe('2')
+})
+
 it('coalesces foreground events while rechecking a deployment read that began before focus', async () => {
   const pending = Promise.withResolvers<Response>()
   const fetcher = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValueOnce(Response.json(response('2')))

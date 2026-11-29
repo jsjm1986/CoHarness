@@ -234,4 +234,60 @@ describe('node-owned drafts', () => {
     expect([...server.storage.values()][0]).toMatch(/^[\da-f-]{36}@[1-9]\d*$/u)
     first.dispose(); duplicate.dispose()
   })
+
+  it('debounces edits received before a previous receipt and flushes the latest edit on settle', async () => {
+    vi.useFakeTimers()
+    const server = setup()
+    const hold = Promise.withResolvers<undefined>()
+    vi.stubGlobal('fetch', async (url: URL, init: RequestInit) => {
+      const response = await server.fetcher(url, init)
+      if (server.wires.length === 1) await hold.promise
+      return response
+    })
+    const writer = new NodeDraft(owner, 'opaque', () => {}, () => {})
+    try {
+      await writer.settle()
+      writer.write('first')
+      await vi.advanceTimersByTimeAsync(300)
+      expect(server.wires).toEqual(['PUT'])
+      writer.write('second')
+      hold.resolve(undefined)
+      await vi.advanceTimersByTimeAsync(299)
+      expect(server.wires).toEqual(['PUT'])
+      writer.write('final')
+      await writer.settle()
+      expect(server.wires).toEqual(['PUT', 'PUT'])
+      expect([...server.records.values()]).toEqual([{ revision: 2, text: 'final' }])
+    } finally {
+      hold.resolve(undefined)
+      writer.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('coalesces rapid non-empty edits into one PUT after the debounce window and flushes empty clears immediately', async () => {
+    vi.useFakeTimers()
+    try {
+      const server = setup()
+      const writer = new NodeDraft(owner, 'opaque', () => {}, () => {})
+      await writer.settle()
+      writer.write('h')
+      writer.write('he')
+      writer.write('hello')
+      expect(server.wires).toEqual([])
+      expect(writer.unsynchronized).toBe(true)
+      await vi.advanceTimersByTimeAsync(350)
+      expect(server.wires).toEqual(['PUT'])
+      expect([...server.records.values()]).toEqual([{ revision: 1, text: 'hello' }])
+      expect(writer.canRestore('hello')).toBe(true)
+      // Clearing to empty flushes immediately without waiting for the debounce timer.
+      writer.write('')
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(server.wires).toEqual(['PUT', 'DELETE'])
+      writer.dispose()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

@@ -130,7 +130,7 @@ it('refuses a durable record whose applied generation exceeds its reviewed revis
 
 it('persists node admission limits and upgrades missing additive settings from the bootstrap configuration', async () => {
   const f = await fixture(), initial = await f.store.view(1)
-  expect(initial.effective).toMatchObject({ HGW_RUNTIME_MAX_STARTING: '2', HGW_RUNTIME_MAX_RESIDENT: '0', HGW_RUNTIME_MAX_QUEUED: '32', HGW_RUNTIME_QUEUE_WAIT_MS: '30000', HGW_PERFORMANCE_ENABLED: 'true', HGW_PERFORMANCE_EVENT_LOOP_RESOLUTION_MS: '20', HGW_DATABASE_MAX_CONNECTIONS: '10', HGW_DATABASE_MAX_CHECKOUT_QUEUE: '256', HGW_DATABASE_CONNECTION_TIMEOUT_MS: '5000' })
+  expect(initial.effective).toMatchObject({ HGW_RUNTIME_MAX_STARTING: '2', HGW_RUNTIME_MAX_RESIDENT: '0', HGW_RUNTIME_MAX_QUEUED: '32', HGW_RUNTIME_QUEUE_WAIT_MS: '30000', HGW_PERFORMANCE_ENABLED: 'true', HGW_PERFORMANCE_EVENT_LOOP_RESOLUTION_MS: '20', HGW_DATABASE_MAX_CONNECTIONS: '20', HGW_DATABASE_MAX_CHECKOUT_QUEUE: '256', HGW_DATABASE_CONNECTION_TIMEOUT_MS: '5000' })
   const next = { ...initial.desired, HGW_RUNTIME_MAX_STARTING: '3', HGW_RUNTIME_MAX_RESIDENT: '10', HGW_PERFORMANCE_ENABLED: 'false' }
   await f.store.save(f.identity, 0, next, 1)
   expect((await readNodeConfiguration(f.cfg.nodeConfigFile, f.env))?.desired).toMatchObject(next)

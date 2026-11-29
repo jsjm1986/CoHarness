@@ -246,9 +246,10 @@ export function createPostgresPool(connectionString: string, overrides: GatewayP
   const checkoutQueueLimit = checkoutLimit(maxCheckoutQueue)
   const pool = new GatewayPostgresPool({
     connectionString,
-    max: 10,
-    idleTimeoutMillis: 30_000,
+    max: 20,
+    idleTimeoutMillis: 120_000,
     connectionTimeoutMillis: 5_000,
+    keepAlive: true,
     application_name: 'dsh-gateway',
     statement_timeout: DEFAULT_DATABASE_STATEMENT_TIMEOUT_MS,
     lock_timeout: DEFAULT_DATABASE_LOCK_TIMEOUT_MS,

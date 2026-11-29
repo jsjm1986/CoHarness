@@ -1,0 +1,7 @@
+- id: llm-deepseek
+  disabled: true
+- id: sdk-jsonrpc-server
+  inject: [sdkAppStartup, loader, projectHistoryReady]
+- insert:
+    - id: project-question-history
+      name: './model.mjs'

@@ -1,0 +1,32 @@
+{
+  "refusal": {
+    "ok": false,
+    "error": {
+      "code": "workspace-attach-failed",
+      "message": "session \"relocated-session\" was created but could not attach to workspace \"<destination-workspace>\": Error: session 'relocated-session' already belongs to workspace '<previous-workspace>'. Detach it before attaching to '<destination-workspace>'.",
+      "details": {
+        "sessionId": "relocated-session",
+        "workspaceId": "<destination-workspace>"
+      }
+    }
+  },
+  "migration": {
+    "visibleOwnersBeforeRelease": [],
+    "coldRetry": "workspace-attach-failed",
+    "released": {
+      "deleted": true
+    },
+    "adopted": {
+      "sessionId": "relocated-session",
+      "agentPreset": "standard"
+    }
+  },
+  "afterRestart": [
+    {
+      "workspaceId": "<destination-workspace>",
+      "sessionIds": [
+        "relocated-session"
+      ]
+    }
+  ]
+}

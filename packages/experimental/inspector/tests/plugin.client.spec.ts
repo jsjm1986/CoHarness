@@ -643,7 +643,7 @@ describe('experimental Inspector Client plugin', () => {
       await ctx.plugin({ apply }).await()
       expect(warn).toHaveBeenCalledOnce()
       expect(ctx.get('inspector')).toBeUndefined()
-      ctx.emit('connection/reset')
+      ctx.emit('connection/reset', true)
       await vi.waitFor(() => { expect(ctx.get('inspector')).toBeDefined() })
       expect(FakeWebSocket.sockets).toHaveLength(1)
     } finally { await ctx.fiber.dispose() }

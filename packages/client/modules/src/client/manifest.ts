@@ -35,9 +35,15 @@ import type { ClientEntries } from './entries.ts'
 import type { ClientModuleSystem } from './system.ts'
 
 declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /** Retain the current document while a plugin owns unsaved user input. @mode bail */
+    'web/runtime-switch-blocked'(): true | undefined
+  }
   interface Context {
     /** The client module system the web shell builds at boot (provided by the `./client` wrapper plugin). */
     modules: ClientModuleLoader
+    /** Switch the mounted document to an authenticated runtime. False requests native navigation. */
+    switchWebRuntime?: (request: { destination: string; runtimeId: string; scope: 'personal' | `project:${number}`; nodeId?: string }, signal?: AbortSignal) => Promise<boolean>
   }
 }
 

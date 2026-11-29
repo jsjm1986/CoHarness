@@ -17,7 +17,7 @@ Runtime 换代后，若未落盘项目草稿的创建者仍持有有效预留，
 
 Mux 实时队列快照可复用相同事件序号下已校验的收件箱投影。初始快照和缺少该投影的组合可以读取 Agent 持有的队列。
 
-`workspaceFiles.*` 在 Session 授权、canonical containment、符号链接检查和已组合的 `workspace-files/authorize` 目录策略通过后，读取 Session 相对文件。冷读取只加载 header。Host 在返回相对元数据、UTF-8 文本页或 Base64 窗口前复核文件身份与权限；可选版本保护拒绝混合版本分页。`host.describe.workspaceFiles` 声明支持情况与配置上限：默认每页／窗口 2 MiB、5,000 行、2,000 个目录项和 512 条 Client 元数据记录。Agent 工具继续拥有写入、CAS 与审计语义。
+`workspaceFiles.*` 在 Session 授权、canonical containment、符号链接检查和已组合的 `workspace-files/authorize` 目录策略通过后，读取 Session 相对文件。冷读取只加载 header。Host 在返回相对元数据、UTF-8 文本页或 Base64 窗口前复核文件身份与权限；可选版本保护拒绝混合版本分页。`host.describe.workspaceFiles` 声明支持情况与配置上限：默认每页／窗口 2 MiB、5,000 行、2,000 个目录项和 512 条 Client 元数据记录。Agent 工具继续拥有写入、CAS 与审计语义。`workspaceFileStatConcurrency` 限制每次目录列表并发读取条目元数据的数量（默认 32）。列表失败时会取消同批读取并等待它们结束。
 
 文本页的偏移量和上限均按行计数。最后一页即使恰好达到行数上限，也会报告 `eof: true`。行窗口填满后检查已缓冲文本，或推进提供方迭代器，直到遇到下一个非空分块或结束；分页循环既不追加也不扫描下一行。所选页超过字节上限时仍会拒绝，而不是截断。
 
@@ -124,6 +124,8 @@ Workspace 列表与 Session 列表是相互独立的重连基线。`workspace.cr
 
 归档响应在异步 Collaboration ACL 过滤前，一并捕获 id 集合及其 `archiveRevision`。`session.prompt` 和 `session.updateQueue` 的 edit/steer 操作以 `session-archived` 拒绝已归档的目标；执行器在内容转换或执行身份标记完成后的最后一个同步准入点再次检查，因此请求处理期间提交的归档会阻止输入插入。队列移除与取消仍然可用。未组合 `workspaceRegistry` 的运行时没有归档集合。[池化会话归档一致性决策](../../../.agents/notes/implemented/bug-fix/2026-10-04-pooled-session-archive-consistency.zh.md) 记录了客户端投影与执行器的设计理由。
 
+Host 本地的 `openPersonalSessionCatalog()` 返回与 `session.list` 完全同序的行，包括活动与持久化 Session 时间相同的情况。首次全量读取后，每次发布都会核对持久化目录的有序版本、活动 Session 的实例及事件序号、已存检查点的身份，即使没有指定变化 ID 也会核对。发生变化或新近可见的行复用列表的草稿、元数据及投影规则。读取器为当前目录保留标量元数据。发布未收到确认时须重新全量读取。装有协作服务的组合每次发布都以捕获的参与者身份重新核验全部可见行。只提供头信息的持久化实现也使用全量读取。
+
 `session.search` 是以 `session.list` 所列会话为范围的有界内容搜索投影。网关向可选的 `ctx.sessionQuery` 服务请求全局排序后的当前内容视图中的用户和助手消息匹配项。对于托管调用者，Host 在发布列表摘要或检索结果前复核当前访问权限。检索会按顺序用后续命中补足撤权留下的空位，仅在另有可读命中时设置 `hasMore`。提供方分页初始请求 20 个命中；如果第一页请求因这一上限被拒绝，网关会依次探测 10、5、2、1，并在续传和陈旧世代重启中沿用探测所得的页面大小。返回的 snippet 最多包含 240 个 Unicode 码点，响应 schema 则会在每个客户端边界独立强制执行该上限。将授权集合保留在宿主内存中，可在不削弱可见性或排序的前提下避开有效大型语料库的 SQLite 变量上限。
 
 托管检索失败时向调用者返回通用错误。提供方的诊断保留在 Host 日志中。
@@ -162,6 +164,8 @@ preset 名单、按会话选择与创作接口由 [`dsh-agent-preset-registry`](
 `inbox` 投影从 Session 自有的持久化 splice 重建待处理输入，不恢复 Agent。历史读取仍由 Gateway 授权控制；冷队列修改继续要求 live Agent。
 
 项目 RPC 准入、工作区读取、会话列表和本地打开能力提示遵循[应用授权要求](../../context/collaboration/README.zh.md#application-authorization)。
+
+如果项目答复已预留会话的下一序号，提示提交会等待该写入获确认，再次检查目标后才将新输入排队。
 
 <a id="model-experience"></a>
 ## 模型体验

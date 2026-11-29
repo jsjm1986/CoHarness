@@ -934,6 +934,7 @@ export class SessionRuntimePool implements ISessions {
     for (const entry of this.entries.values()) {
       this.cancelArchiveRead(entry, invalidatedError)
       entry.stopSubscriptions?.()
+      entry.runtime.clearWarmCache()
       entry.runtime.clear()
     }
   }
@@ -1288,6 +1289,19 @@ export class SessionRuntimePool implements ISessions {
     this.rebuild()
     this.notifyProvide()
     if (this.personalDirectory) this.releaseUnused(this.stagedIds)
+  }
+
+  /**
+   * Speculatively warm a listed Session's bounded tail page when its owning
+   * Runtime is already retained. Never wakes idle remote computers on hover.
+   * @param id - runtime-qualified Session identity.
+   */
+  prefetch(id: SessionId): void {
+    if (this.accountInvalidated) return
+    if (this.list.getSnapshot().archivedById[id] !== undefined) return
+    const owner = this.ownerFor(id)
+    if (owner === undefined) return
+    owner.runtime.prefetch(this.originalId(id, owner))
   }
 
   /**

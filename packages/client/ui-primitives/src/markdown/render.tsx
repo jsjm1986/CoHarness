@@ -31,7 +31,7 @@ import { ImageLightbox } from '../ImageLightbox.tsx'
 import { ImagePreview } from '../ImagePreview.tsx'
 import { focusWithoutRing } from '../focus.ts'
 import type { CodeToolbarLabels } from '../CodeToolbar.tsx'
-import { renderTexToReact } from './katex.tsx'
+import { MathTex } from './katex.tsx'
 import type { PositionedBlock } from './incremental.ts'
 import css from './MarkdownText.module.css'
 
@@ -339,9 +339,9 @@ function renderNode(node: Md.RootContent, key: Key, context: MarkdownRenderConte
     case 'code':
       return renderCode(node, key, context)
     case 'math':
-      return <Fragment key={key}>{renderTexToReact(node.value, true)}</Fragment>
+      return <MathTex key={key} value={node.value} displayMode={true} />
     case 'inlineMath':
-      return <Fragment key={key}>{renderTexToReact(node.value, false)}</Fragment>
+      return <MathTex key={key} value={node.value} displayMode={false} />
     case 'list':
       return renderList(node, key, context)
     case 'listItem':
@@ -392,7 +392,7 @@ function renderCode(node: Md.Code, key: Key, context: MarkdownRenderContext): Re
   if (!context.streaming && lang === 'math') {
     // ```math fences render as display TeX once settled (rehype-katex parity);
     // its text extraction saw the code block's trailing newline.
-    return <Fragment key={key}>{renderTexToReact(`${node.value}\n`, true)}</Fragment>
+    return <MathTex key={key} value={`${node.value}\n`} displayMode={true} />
   }
   return (
     <CodeBlock

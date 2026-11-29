@@ -765,6 +765,120 @@ describe('Workspace session ordering', () => {
 
 })
 
+describe('exclusive Workspace session ownership', () => {
+  it.each([
+    { refreshPath: false, missingAtRestart: false },
+    { refreshPath: true, missingAtRestart: true },
+  ])('requires explicit migration after a directory alias changes (refresh $refreshPath, missing at restart $missingAtRestart)',
+    async ({ refreshPath, missingAtRestart }) => {
+      const original = await makeDir('ownership-original')
+      const target = await makeDir('ownership-target')
+      const alias = join(await makeDir('ownership-alias'), 'cwd')
+      await symlink(original, alias, 'junction')
+      const session = header('owned', alias)
+      const pool = new MemoryMediaPool()
+      const first = await harness({ pool, sessions: [session] })
+      const source = first.registry.list()[0]!
+      const destination = await first.registry.create(target)
+      try {
+        expect(source.path).toBe(original)
+        expect(source.sessionIds).toEqual([session.id])
+        await rm(alias)
+        await symlink(target, alias, 'junction')
+        if (refreshPath) {
+          await first.registry.archivedEntries()
+          expect(source.sessionIds).toEqual([])
+        }
+        const originalRecord = structuredClone(storedRecord(pool, source.id))
+        const destinationRecord = structuredClone(storedRecord(pool, destination.id))
+        const writes = first.changes.length
+        await expect(destination.attachSession(session.id)).rejects.toThrow(/already belongs to workspace/)
+        expect(first.changes).toHaveLength(writes)
+        expect(storedRecord(pool, source.id)).toEqual(originalRecord)
+        expect(storedRecord(pool, destination.id)).toEqual(destinationRecord)
+      } finally { await first.ctx.fiber.dispose() }
+
+      if (missingAtRestart) await rm(alias)
+      const restarted = await harness({ pool, sessions: [session] })
+      try {
+        const prior = restarted.registry.get(source.id)!
+        const next = restarted.registry.get(destination.id)!
+        expect(prior.sessionIds).toEqual([])
+        expect(storedRecord(pool, prior.id).sessionIds).toEqual([session.id])
+        expect(next.sessionIds).toEqual([])
+        if (missingAtRestart) await symlink(target, alias, 'junction')
+        await expect(next.attachSession(session.id)).rejects.toThrow(/already belongs to workspace/)
+        await prior.detachSession(session.id)
+        await next.attachSession(session.id)
+        expect(storedRecord(pool, prior.id).sessionIds).toEqual([])
+        expect(storedRecord(pool, next.id).sessionIds).toEqual([session.id])
+      } finally { await restarted.ctx.fiber.dispose() }
+
+      const migrated = await harness({ pool, sessions: [session] })
+      try {
+        expect(migrated.registry.get(source.id)?.sessionIds).toEqual([])
+        expect(migrated.registry.get(destination.id)?.sessionIds).toEqual([session.id])
+      } finally { await migrated.ctx.fiber.dispose() }
+    })
+
+  it.each(['commits', 'fails'] as const)('checks ownership in the queued attachment after the preceding detachment %s', async (outcome) => {
+    const original = await makeDir('release-original')
+    const target = await makeDir('release-target')
+    const alias = join(await makeDir('release-alias'), 'cwd')
+    await symlink(original, alias, 'junction')
+    const session = header('changing-workspace', alias)
+    const pool = new MemoryMediaPool()
+    const backend = new MemoryStorageBackend(pool)
+    const open = backend.kv.open.bind(backend.kv)
+    const writing = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    let blockedId: WorkspaceId | undefined
+    vi.spyOn(backend.kv, 'open').mockImplementation(async (descriptor) => {
+      const unit = await open(descriptor)
+      const put = unit.putRecord.bind(unit)
+      vi.spyOn(unit, 'putRecord').mockImplementation(async (table, key, value) => {
+        if (key === blockedId) {
+          writing.resolve(undefined)
+          await release.promise
+        }
+        await put(table, key, value)
+      })
+      return unit
+    })
+    const run = await harness({ pool, sessions: [session], backend })
+    try {
+      const source = run.registry.list()[0]!
+      const destination = await run.registry.create(target)
+      await rm(alias)
+      await symlink(target, alias, 'junction')
+      const table = run.ctx.storageDomain.get('workspace')!.table('workspaces')
+      const update = table.update.bind(table)
+      const queued = Promise.withResolvers<undefined>()
+      vi.spyOn(table, 'update').mockImplementation((key, change) => {
+        const job = update(key, change)
+        if (key === destination.id) queued.resolve(undefined)
+        return job
+      })
+      blockedId = source.id
+      const fail = outcome === 'fails'
+      if (fail) pool.failNextWrites = 1
+      const removal = source.detachSession(session.id)
+      const detaching = fail ? expect(removal).rejects.toThrow('injected write failure') : expect(removal).resolves.toBeUndefined()
+      await Promise.race([writing.promise, detaching.then(() => { throw new Error('Detachment settled before its write') })])
+      const claim = destination.attachSession(session.id)
+      const attaching = fail ? expect(claim).rejects.toThrow(/already belongs to workspace/) : expect(claim).resolves.toBeUndefined()
+      await Promise.race([queued.promise, attaching])
+      release.resolve(undefined)
+      await Promise.all([detaching, attaching])
+      expect(storedRecord(pool, source.id).sessionIds).toEqual(fail ? [session.id] : [])
+      expect(storedRecord(pool, destination.id).sessionIds).toEqual(fail ? [] : [session.id])
+    } finally {
+      release.resolve(undefined)
+      await run.ctx.fiber.dispose()
+    }
+  })
+})
+
 describe('header-validated membership projection', () => {
   it('requires both candidate id and matching canonical cwd without re-reading on list()', async () => {
     const owned = await makeDir('owned')
@@ -1357,6 +1471,82 @@ describe('registry-global session unpin', () => {
     await expect(result.registry.unpinSession(SessionId('vanished'))).resolves.toBeUndefined()
     expect(result.registry.pinnedSessionIds).toEqual([])
     expect(result.list.mock.calls.length).toBe(listingsBefore)
+  })
+})
+
+describe('Workspace catalog notifications', () => {
+  it('publishes affected membership when a stored working directory disappears and returns', async () => {
+    const directory = await makeDir('catalog-revalidate')
+    const other = await makeDir('catalog-stable')
+    const first = header('first', directory)
+    const second = header('second', other)
+    const { ctx, registry } = await harness({ sessions: [first, second] })
+    try {
+      const workspace = registry.list().find(entry => entry.sessionIds.includes(first.id))!
+      const changed = vi.fn()
+      ctx.on('workspace/catalog-changed', changed)
+      await rm(directory, { recursive: true })
+      await registry.archivedEntries()
+      expect(workspace.sessionIds).toEqual([])
+      expect(changed.mock.calls).toEqual([[{ kind: 'workspace', workspaceId: workspace.id }]])
+      await mkdir(directory)
+      await registry.archivedEntries()
+      await registry.archivedEntries()
+      expect(workspace.sessionIds).toEqual([first.id])
+      expect(changed.mock.calls).toEqual(Array(2).fill([{ kind: 'workspace', workspaceId: workspace.id }]))
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it('publishes the new membership when a detached Session directory alias changes target', async () => {
+    const original = await makeDir('catalog-origin')
+    const target = await makeDir('catalog-replacement')
+    const link = join(await makeDir('catalog-alias'), 'working-directory')
+    await symlink(original, link, 'junction')
+    const session = header('relocated', link)
+    const { ctx, registry } = await harness({ sessions: [session] })
+    try {
+      const previous = registry.list()[0]!
+      await previous.detachSession(session.id)
+      const current = await registry.create(target)
+      await rm(link)
+      await symlink(target, link, 'junction')
+      const changes = vi.fn()
+      ctx.on('workspace/catalog-changed', changes)
+      await current.attachSession(session.id)
+      expect(previous.sessionIds).toEqual([])
+      expect(current.sessionIds).toEqual([session.id])
+      expect(changes.mock.calls).toEqual([[{ kind: 'workspace', workspaceId: current.id }]])
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it('publishes the committed entity, registry order, and archive identity', async () => {
+    const dir = await makeDir('catalog-notifications')
+    const session = header('placed', dir)
+    const { ctx, registry } = await harness({ liveSessions: [session] })
+    const changes = vi.fn()
+    const archives = vi.fn()
+    ctx.on('workspace/catalog-changed', changes)
+    ctx.on('workspace/archive-changed', archives)
+    try {
+      const workspace = await registry.create(dir)
+      expect(changes).toHaveBeenLastCalledWith({ kind: 'order' })
+      await workspace.attachSession(session.id)
+      expect(changes).toHaveBeenLastCalledWith({ kind: 'workspace', workspaceId: workspace.id })
+      await workspace.setTitle('Renamed')
+      expect(registry.get(workspace.id)?.title).toBe('Renamed')
+      expect(changes).toHaveBeenLastCalledWith({ kind: 'workspace', workspaceId: workspace.id })
+      changes.mockClear()
+      await workspace.attachSession(session.id)
+      expect(changes).not.toHaveBeenCalled()
+      await registry.pinSession(session.id)
+      expect(changes).toHaveBeenLastCalledWith({ kind: 'unchanged' })
+      await registry.archiveSession(session.id)
+      expect(archives).toHaveBeenLastCalledWith({ revision: 1, archivedSessionIds: [session.id] }, session.id)
+      await registry.unarchiveSession(session.id)
+      expect(archives).toHaveBeenLastCalledWith({ revision: 2, archivedSessionIds: [] }, session.id)
+      await registry.delete(workspace.id)
+      expect(changes).toHaveBeenLastCalledWith({ kind: 'order' })
+    } finally { await ctx.fiber.dispose() }
   })
 })
 

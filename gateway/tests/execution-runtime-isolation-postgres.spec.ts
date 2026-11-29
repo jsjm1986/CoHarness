@@ -279,7 +279,7 @@ describePg('execution Runtime identity isolation', () => {
         const before = await call(baseline, action, payload)
         expect(before.status).toBe(200)
         const accepted: unknown = await before.json()
-        expect(query, `${action} with the shared HTTP gate`).toHaveBeenCalledTimes(4)
+        expect(query, `${action} with the shared HTTP gate`).toHaveBeenCalledTimes(3)
         expect(maintenanceGate).toHaveBeenCalledOnce()
         query.mockClear()
         maintenanceGate.mockClear()

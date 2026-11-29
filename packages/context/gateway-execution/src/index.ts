@@ -7,8 +7,9 @@ import ExecutionAuthority from '@deepseek-ai/dsh-execution-authority'
 import Schema from '@deepseek-ai/schemastery'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage, freezeMessage, MessageId, type UserMessage } from '@deepseek-ai/dsh-llm'
-import { materializesSession, type Session, type SessionHeader, type SessionId } from '@deepseek-ai/dsh-session'
+import { materializesSession, type Session, type SessionEvent, type SessionHeader, type SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-query'
+import type {} from '@deepseek-ai/dsh-user-questions'
 import type {} from '@deepseek-ai/dsh-hmr'
 import { readGatewayResponseJson, type GatewayRequestPrincipal } from '@deepseek-ai/dsh-gateway-runtime'
 import type { ToolExecution, ToolExecutionToken } from '@deepseek-ai/dsh-tools'
@@ -635,6 +636,46 @@ export class GatewayExecution extends ExecutionAuthority {
     }
   }
 
+  override async enterProjectReply(agent: Agent, reply: SessionEvent<'user/message'>, scopeId: ExecutionScopeId, turn: number, signal: AbortSignal): Promise<void> {
+    const ctx = this.dependencies.ctx
+    signal.throwIfAborted()
+    const inputId = executionInputOf(reply.data)
+    if (ctx.gatewayRuntime.identity.kind !== 'project' || !agent.session.isOwnSeq(reply.seq)
+      || !ctx.agents.roots().includes(agent) || reply.data.source.kind !== 'user-question-reply'
+      || reply.data.source.projectDecision === undefined || inputId === undefined) {
+      throw this.denied('execute', 'The committed project decision is unavailable.')
+    }
+    const work = ctx.get('userQuestions')?.projectWork(agent.session).get(reply.data.source.projectDecision.id)
+    if (work?.reply?.seq !== reply.seq || work.reply.id !== reply.data.id
+      || work.reply.version !== reply.data.source.projectDecision.version
+      || work.continuedTurn !== turn || work.scopeId !== scopeId
+      || work.needsReview || work.complete) throw this.denied('execute', 'The original project work is unavailable.')
+    let state = executionState(await this.post('/enter', {
+      sessionId: agent.id, inputId, messageId: reply.data.id, contentHash: inputDigest(reply.data.content),
+      currentScopeId: scopeId, unverifiedHistory: false,
+    }, undefined, signal))
+    if (state.scopeId === undefined || !state.inputs.includes(inputId) || state.unverifiedHistory) {
+      throw this.denied('execute', 'The original work and adopted answer could not be verified.')
+    }
+    const prior = this.admittedTurns.get(agent) === turn ? this.currentStep.get(agent) : undefined
+    if (prior?.scopeId !== undefined && prior.scopeId !== state.scopeId) {
+      state = executionState(await this.post('/combine', {
+        sessionId: agent.id, scopeIds: [prior.scopeId, state.scopeId], unverified: false,
+      }, undefined, signal))
+      if (state.scopeId === undefined || state.unverifiedHistory || !state.inputs.includes(inputId)
+        || !prior.inputs.every(input => state.inputs.includes(input))) {
+        throw this.denied('execute', 'The project decision participants could not be verified together.')
+      }
+    }
+    signal.throwIfAborted()
+    if (!ctx.agents.roots().includes(agent) || ctx.sessions.get(agent.id) !== agent.session) {
+      throw this.denied('execute', 'The original project conversation is unavailable.')
+    }
+    this.admittedTurns.set(agent, turn)
+    this.currentStep.set(agent, state)
+    this.record(agent.session, state)
+  }
+
   /**
    * Attest a new or edited human message using its live HTTP caller; managed
    * webhook dispatch attests through its purpose-bound Gateway assertion instead.
@@ -1164,7 +1205,9 @@ export class GatewayExecution extends ExecutionAuthority {
     const signal = this.lifetime.signal
     while (!signal.aborted) {
       try {
-        const response = await this.dependencies.ctx.gatewayRuntime.request('/internal/runtime/execution/watch', { signal })
+        const ctx = this.dependencies.ctx
+        const project = ctx.gatewayRuntime.identity.kind === 'project'
+        const response = await ctx.gatewayRuntime.request('/internal/runtime/execution/watch' + (project ? '?projectQuestions=1' : ''), { signal })
         if (!response.ok || response.body === null) {
           discardGatewayRead(response.body)
           throw new Error('Gateway execution updates unavailable')
@@ -1182,7 +1225,13 @@ export class GatewayExecution extends ExecutionAuthority {
               const update: unknown = JSON.parse(pending.slice(0, at))
               pending = pending.slice(at + 1)
               if (typeof update !== 'object' || update === null || !('type' in update)) throw new Error('invalid execution update')
-              if (update.type === 'ready') { this.watchGeneration++; this.watching = true }
+              if (update.type === 'ready') {
+                this.watchGeneration++
+                this.watching = true
+                if (project) ctx.emit('project-questions/changed')
+              } else if (project && this.watching && update.type === 'project-questions/changed') {
+                ctx.emit('project-questions/changed')
+              }
               else if (update.type === 'heartbeat' && this.watching) { /* connection liveness never grants authority */ }
               else if (update.type === 'invalidate') {
                 const subject = update as { userId?: unknown; projectId?: unknown }

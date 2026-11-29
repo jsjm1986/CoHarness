@@ -62,7 +62,7 @@ describePg('Workspace catalog publisher remounts', () => {
     let title = 'Before remount'
     ctx.provide('workspaceRegistry', { list: () => [{ id: 'workspace', path: root, title, sessionIds: [],
       createdAt: '2026-11-01T00:00:00.000Z', updatedAt: '2026-11-01T00:00:00.000Z' }] } as never)
-    const completions: Promise<void>[] = []
+    const completions: Promise<unknown>[] = []
     const request = async (_path: string, init: RequestInit): Promise<Response> => {
       const commit = catalog.publish(subject, JSON.parse(init.body as string) as unknown)
       completions.push(commit)

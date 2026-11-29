@@ -4,6 +4,33 @@ import { ApiTransportError } from './api.ts'
 
 const RESPONSE_ID = 'x-dsh-principal-id'
 const EXPECTED_ID = 'x-dsh-expected-principal-id'
+const HYDRATION_STORAGE_PREFIX = 'dsh.hydrate.v1.'
+const HYDRATION_IDB_NAME = 'dsh-hydrate-v1'
+
+/** Immediately wipe identity-scoped repeat-visit hydration caches on logout or account change. */
+function wipeHydrationCaches(): Promise<void> {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const keys: string[] = []
+      for (let index = 0; index < localStorage.length; index++) {
+        const key = localStorage.key(index)
+        if (key !== null && key.startsWith(HYDRATION_STORAGE_PREFIX)) keys.push(key)
+      }
+      for (const key of keys) localStorage.removeItem(key)
+    }
+  } catch { /* Restricted browser contexts may reject localStorage reads. */ }
+  if (typeof indexedDB === 'undefined') return Promise.resolve()
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.deleteDatabase(HYDRATION_IDB_NAME)
+      req.onsuccess = () => { resolve() }
+      req.onerror = () => { resolve() }
+      req.onblocked = () => { resolve() }
+    } catch {
+      resolve()
+    }
+  })
+}
 
 const ADVISORY_READS = new Set([
   '/api/agentPresets/list',
@@ -118,8 +145,9 @@ export function createBrowserIdentityFence(fetcher: typeof fetch, origin: string
     if (invalid) return
     invalid = true
     lifetime.abort(new BrowserIdentityChanged())
-    void Promise.allSettled([...cleanups].map(async cleanup => cleanup())).then((results) => {
+    void Promise.allSettled([...cleanups].map(async cleanup => cleanup())).then(async (results) => {
       for (const result of results) if (result.status === 'rejected') console.error('Client identity cleanup failed:', result.reason)
+      await wipeHydrationCaches()
       reload()
     })
   }

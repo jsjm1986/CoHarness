@@ -38,6 +38,8 @@ While the tool call is open, the only answer path is that request; a browser tha
 
 `answer(agent, callId, batch, signal)` is asynchronous. In managed runtimes it attests the actual reply before queuing it, so later requests use the answerer's identity even when another user started the running turn. Cancellation, service withdrawal, caller replacement or authority replacement during attestation prevents delivery. Pending attestation and queued replies prevent idle retirement of their exact Agent. Managed project replies also retain the authenticated answerer snapshot for the contribution log and model-visible attribution; restored sessions preserve it while execution permissions are checked again. Independent compositions may omit execution authority.
 
+The project provider records a newly issued business question in its original root. Its `project-question/opened` event transfers answering to the Gateway, so the timed wait and foreground subscription cannot accept that call. Other calls in the same conversation retain their own answer handling.
+
 <a id="role"></a>
 ## Role
 

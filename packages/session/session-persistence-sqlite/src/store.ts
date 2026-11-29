@@ -58,6 +58,7 @@ export class SqliteStore implements PersistenceBackend<number> {
   private db!: DatabaseSync
   private databaseConstructor!: typeof import('node:sqlite')['DatabaseSync']
   private storeIdentity!: string
+  private verifiedSchema: ReturnType<typeof validateSchemaForMutation> | undefined
   private databasePath!: string
   private opened = false
   private pathReady: Promise<void> | undefined
@@ -136,7 +137,7 @@ export class SqliteStore implements PersistenceBackend<number> {
     const snapshot = this.readTransaction(() => {
       const row = this.rowFor(id)
       if (row === undefined) return undefined
-      const eventRows = this.db.prepare(sql('select-events')).all(id).map(decodeEventRow)
+      const eventRows = this.eventRows(id)
       return { row, eventRows }
     })
     signal?.throwIfAborted()
@@ -188,7 +189,7 @@ export class SqliteStore implements PersistenceBackend<number> {
     signal?.throwIfAborted()
     this.db.exec(sql('begin-immediate'))
     try {
-      validateSchemaForMutation(this.databaseConstructor, this.db, this.databasePath)
+      this.verifyMutationSchema()
       const id = sourceStorage.meta.id
       const row = this.rowFor(id)
       if (row === undefined) throw new Error(`session ${id} metadata row is missing`)
@@ -221,7 +222,7 @@ export class SqliteStore implements PersistenceBackend<number> {
     if (events.length === 0) return
     this.db.exec(sql('begin-immediate'))
     try {
-      validateSchemaForMutation(this.databaseConstructor, this.db, this.databasePath)
+      this.verifyMutationSchema()
       const tailRows = this.tailRows(meta.id)
       const currentLast = this.logicalLastEvent(meta.id, tailRows)
       const expected = currentLast === undefined ? 0 : currentLast.seq + 1
@@ -246,7 +247,7 @@ export class SqliteStore implements PersistenceBackend<number> {
     await this.open()
     this.db.exec(sql('begin-immediate'))
     try {
-      validateSchemaForMutation(this.databaseConstructor, this.db, this.databasePath)
+      this.verifyMutationSchema()
       if (this.rowFor(meta.id) !== undefined) {
         throw new Error(`session ${meta.id} metadata row already exists`)
       }
@@ -267,7 +268,7 @@ export class SqliteStore implements PersistenceBackend<number> {
     if (tornMarker === undefined && closers.length === 0) return
     this.db.exec(sql('begin-immediate'))
     try {
-      validateSchemaForMutation(this.databaseConstructor, this.db, this.databasePath)
+      this.verifyMutationSchema()
       const row = this.rowFor(meta.id)
       if (row === undefined) throw new Error(`session ${meta.id} metadata row is missing`)
       const currentRows = this.db.prepare(sql('select-events')).all(meta.id).map(decodeEventRow)
@@ -306,32 +307,62 @@ export class SqliteStore implements PersistenceBackend<number> {
   }
 
   /**
-   * Return every materialized header with its source-qualified revision.
-   * @param signal - optional cancellation before or after the metadata query.
-   * @returns stored headers and revisions without loading event rows.
+   * Read one durable header, including a draft without decoding its events.
+   * @param id - stored Session identity.
+   * @param signal - optional caller cancellation.
+   * @returns the materialized header or undefined when absent.
+   */
+  async readHeader(id: SessionId, signal?: AbortSignal): Promise<SessionHeader | undefined> {
+    await this.observe(signal)
+    const row = this.rowFor(id)
+    return row === undefined ? undefined : rowToMeta(row)
+  }
+
+  /**
+   * Read the source revision and any draft content facts from the same transaction.
+   * @param id - stored Session identity.
+   * @param signal - optional caller cancellation.
+   * @returns the exact catalog entry or undefined when absent.
+   */
+  async readSnapshot(id: SessionId, signal?: AbortSignal): Promise<SessionPersistenceSnapshot | undefined> {
+    await this.observe(signal)
+    const snapshot = this.readTransaction(() => {
+      const row = this.rowFor(id)
+      if (row === undefined) return undefined
+      return { row, events: row.draft === 1 ? this.eventRows(id) : undefined }
+    })
+    signal?.throwIfAborted()
+    if (snapshot === undefined) return undefined
+    const base = this.snapshotFromRow(snapshot.row)
+    if (snapshot.events === undefined) return base
+    const { preserved } = scanRows(snapshot.events)
+    return { ...base, content: sessionContentMetadata(preserved) }
+  }
+
+  /**
+   * Return durable headers and revisions, folding content only for stored draft rows.
+   * @param signal - optional caller cancellation.
+   * @returns one entry per materialized Session.
    */
   async listSnapshots(signal?: AbortSignal): Promise<SessionPersistenceSnapshot[]> {
     await this.observe(signal)
-    const rows = this.sessionRows()
-    signal?.throwIfAborted()
     const snapshots: SessionPersistenceSnapshot[] = []
-    for (const row of rows) {
+    for (const row of this.sessionRows()) {
       signal?.throwIfAborted()
-      const header = rowToMeta(row)
-      if (header.draft === true) {
-        const stored = await this.loadStored(SessionId(row.id), signal)
-        /* v8 ignore next -- the row and its events share one serialized SQLite connection. */
-        if (stored === undefined) continue
-        snapshots.push({
-          header,
-          revision: sqliteRevision(this.storeIdentity, row),
-          content: sessionContentMetadata(stored.events),
-        })
-      } else {
-        snapshots.push({ header, revision: sqliteRevision(this.storeIdentity, row) })
-      }
+      const snapshot = row.draft === 1
+        ? await this.readSnapshot(SessionId(row.id), signal)
+        : this.snapshotFromRow(row)
+      if (snapshot !== undefined) snapshots.push(snapshot)
     }
     return snapshots
+  }
+
+  private snapshotFromRow(row: SessionRow): SessionPersistenceSnapshot {
+    return { header: rowToMeta(row), revision: sqliteRevision(this.storeIdentity, row) }
+  }
+
+  private eventRows(id: SessionId): EventRow[] {
+    return this.db.prepare(sql('select-events')).all(id).map(decodeEventRow)
   }
 
   async close(): Promise<void> {
@@ -343,6 +374,10 @@ export class SqliteStore implements PersistenceBackend<number> {
     if (!this.opened) return
     this.opened = false
     this.db.close()
+  }
+
+  private verifyMutationSchema(): void {
+    this.verifiedSchema = validateSchemaForMutation(this.databaseConstructor, this.db, this.databasePath, this.verifiedSchema)
   }
 
   private rowFor(id: SessionId): SessionRow | undefined {

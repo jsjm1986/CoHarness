@@ -45,6 +45,8 @@ Gateway 数据库需要执行身份迁移 030、031 和[不可变执行范围迁
 
 独立的 `@deepseek-ai/dsh-gateway-execution/desktop-availability` 插件只观察桌面会话证据，不启用驱动或策略。即使未设置 `HGW_DESKTOP_ID`，受管启动就绪检查也包含此插件。环境事实遵循[计算机操作可用性规则](../../computer-use/computer-use/README.zh.md)；已注册的外部或虚拟桌面提供方仍负责报告实际能力。
 
+续行项目决定时，执行授权服务核对已采纳的确切会话事件，并带上已记录的答题人进入原执行范围。同一轮接收多份答复时，所有参与者的权限限制共同生效。已认证的执行通知流向正在运行的项目发送变更提示，由项目重新读取待处理决定。
+
 <a id="execution-authorization"></a>
 ## 执行授权
 

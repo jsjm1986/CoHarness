@@ -24,9 +24,9 @@ The [flock behavior contract](docs/flock-contract.md) maps descriptor, process, 
 
 `@deepseek-ai/node-addon-system/flock` exports `tryLockExclusive(fd): Promise<void>`. Keep the descriptor open until completion. Acquisition uses nonblocking exclusive flock; contention rejects with `EAGAIN` or `EWOULDBLOCK`, and closing the final descriptor for the open file description releases the lock. See the [entry README](packages/entry/README.md).
 
-`@deepseek-ai/node-addon-system/directory` exports `DirectoryHandle` for descriptor-relative traversal, bounded reads and child creation. The [directory behavior contract](docs/directory-contract.md) defines handle ownership, link refusal and termination cleanup.
+`@deepseek-ai/node-addon-system/directory` exports `DirectoryHandle` for descriptor-relative traversal, bounded reads and child creation. After a lock or directory handle has loaded the addon, `readDirectoryFileMetadata` can return all names and a selected regular file's stat fields in one worker operation. See the [directory behavior contract](docs/directory-contract.md).
 
-Importing an entry does not load an addon. A missing Landlock executable probes unusable; missing lock or directory bindings reject their operation. No path compiles or silently grants unsupported behavior.
+Importing an entry does not load an addon. A missing Landlock executable probes unusable. Missing native bindings reject lock acquisition and directory handle creation.
 
 ## Support
 

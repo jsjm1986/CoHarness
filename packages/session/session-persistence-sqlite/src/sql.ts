@@ -29,6 +29,7 @@ const SQL_RESOURCES = [
   'select-events-from',
   'select-mmap-size',
   'select-schema-objects',
+  'select-schema-version',
   'select-session',
   'select-sessions',
   'select-store-id',

@@ -10,6 +10,22 @@ import { PRINCIPAL_HEADER } from '../src/principal.ts'
 import { createExecutionFixture } from './execution-fixture.ts'
 import { PostgresModelGovernanceService } from '../src/postgres/model-governance-service.ts'
 import { OrganizationModelCredentialCipher } from '../src/organization-model-credentials.ts'
+import { createHash, randomUUID } from 'node:crypto'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import type { AddressInfo } from 'node:net'
+import { PostgresCollaborationService } from '../src/postgres/collaboration-service.ts'
+import { PostgresUserService } from '../src/postgres/user-service.ts'
+import { PostgresProjectService } from '../src/postgres/project-service.ts'
+import { PostgresAuthService } from '../src/postgres/auth-service.ts'
+import { PostgresAuditService } from '../src/postgres/audit-service.ts'
+import { PostgresRuntimeCatalog } from '../src/postgres/runtime-catalog.ts'
+import { PostgresProgressService } from '../src/postgres/progress-service.ts'
+import { InstanceManager } from '../src/instances.ts'
+import { GatewayRuntimeRouter, LocalRuntimeAdapter } from '../src/runtime-router.ts'
+import { createGatewayServer } from '../src/server.ts'
+import type { RuntimeNodeId } from '../src/runtime-catalog.ts'
+import { testConfig } from './test-config.ts'
 import { createUsageIntakeServer } from '../src/usage-intake.ts'
 
 const url = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
@@ -37,6 +53,39 @@ const startup = (async () => {
 })()
 let stopping: Promise<void> | undefined
 let usageServer: ReturnType<typeof createUsageIntakeServer> | undefined
+let closeHandoffAccount: (() => Promise<void>) | undefined
+async function openHandoffAccount(f: Awaited<ReturnType<typeof createExecutionFixture>>) {
+  const root = await mkdtemp(resolve(tmpdir(), 'project-question-account-'))
+  const cfg = testConfig(root)
+  const context = f.context
+  const users = new PostgresUserService(context, cfg)
+  const collaboration = new PostgresCollaborationService(context)
+  const progress = new PostgresProgressService(context, { collaboration }, cfg.progress)
+  const runtimeCatalog = new PostgresRuntimeCatalog(context, cfg.runtimeCatalog)
+  const nodeId = context.nodeId as RuntimeNodeId
+  const instances = new InstanceManager(f.instances, cfg)
+  const server = createGatewayServer({ cfg, users, projects: new PostgresProjectService(context, cfg), collaboration,
+    auth: new PostgresAuthService(context, cfg), audit: new PostgresAuditService(context), projectDecisions: collaboration, instances, progress,
+    runtimeRouter: new GatewayRuntimeRouter(new LocalRuntimeAdapter({ collaboration, instances }), { localNodeId: nodeId, catalog: runtimeCatalog }),
+    nodeServiceIdentity: { organizationId: f.organizationId, nodeId, authorize: async () => { throw new Error('unexpected node hop') } } })
+  closeHandoffAccount = async () => {
+    try {
+      if (server.listening) {
+        server.closeAllConnections()
+        await new Promise<void>((ready, reject) => server.close(error => error ? reject(error) : ready()))
+      }
+      await progress.close()
+      // The Loader in the parent process owns these Runtime generations.
+      await instances.stopAll(true)
+    } finally { await rm(root, { recursive: true, force: true }) }
+  }
+  const password = randomUUID()
+  for (const actor of [f.member, f.peer]) await users.changeOwnPassword(actor.id, password)
+  await new Promise<void>((ready, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', ready) })
+  const base = 'http://127.0.0.1:' + String((server.address() as AddressInfo).port)
+  cfg.publicOrigins.push(base)
+  return { base, nodeId, password, member: f.member.username, peer: f.peer.username }
+}
 const stop = (): Promise<void> => {
   continueStartup(false)
   return stopping ??= (async () => {
@@ -48,6 +97,7 @@ const stop = (): Promise<void> => {
         usageServer.closeAllConnections()
         await new Promise<void>(resolve => { usageServer!.close(() => { resolve() }) })
       }
+      await closeHandoffAccount?.()
       await prepared?.dispose()
     } finally { await pool.end() }
   })()
@@ -85,7 +135,23 @@ process.on('message', (message: unknown) => {
     if (message.action === 'session') {
       const parent = 'parentSessionId' in message ? message.parentSessionId : undefined
       if (parent !== undefined && typeof parent !== 'string') throw new Error('invalid fixture parent Session')
-      value = await fixture.session(fixture.project, parent)
+      const cwd = 'cwd' in message ? message.cwd : undefined
+      if (cwd !== undefined && typeof cwd !== 'string') throw new Error('invalid fixture Session directory')
+      value = await fixture.session(fixture.project, parent, false, cwd)
+    } else if (message.action === 'handoff-account') {
+      if (closeHandoffAccount !== undefined) throw new Error('account Gateway is already listening')
+      value = await openHandoffAccount(fixture)
+    } else if (message.action === 'stop-project') {
+      assert.equal(await fixture.instances.markStopping(fixture.project, fixture.project.generation, 'manual'), true)
+      assert.equal(await fixture.instances.markStopped(fixture.project, fixture.project.generation, 'manual'), true)
+      await fixture.resourceBudget?.stopped(fixture.project, fixture.project.generation)
+    } else if (message.action === 'restart-project') {
+      const token = randomUUID()
+      fixture.project.generation = await fixture.instances.beginStart(fixture.project, Date.now(), createHash('sha256').update(token).digest(), 'explicit')
+      fixture.project.token = token
+      await fixture.instances.markReady(fixture.project, fixture.project.generation)
+      await fixture.resourceBudget?.observe({ capturedAt: performance.now(), cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 64 })
+      value = { token, generation: fixture.project.generation }
     } else if (message.action === 'terminal-enable') {
       const policies = new TerminalAccess(fixture.context)
       await policies.set({ kind: 'project', id: fixture.project.id }, true, '0')

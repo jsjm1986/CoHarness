@@ -302,6 +302,37 @@ describe('PDF body', () => {
     expect(engine.render.mock.calls.map(([, page]) => page)).toEqual([1, 2])
   })
 
+  it('retains nearby and recently revisited bitmaps while releasing the least recently viewed page', async () => {
+    IntersectionObserverStub.instances = []
+    vi.stubGlobal('IntersectionObserver', IntersectionObserverStub)
+    const h = harness()
+    const view = render(<h.View />)
+    await act(async () => { loads[0]!.deferred.resolve(documentOf(14)) })
+    const host = (n: number) => view.container.querySelector<HTMLElement>(`[data-pdf-page="${n}"]`)!
+    const bitmap = (n: number) => host(n).querySelector('canvas')!
+    const intersect = async (n: number, visible: boolean) => {
+      const target = host(n)
+      const observer = IntersectionObserverStub.instances.find(item => item.observed.has(target) || item.observed.has(bitmap(n)))!
+      await act(async () => { observer.intersect([...observer.observed][0]!, visible) })
+    }
+    for (let page = 1; page <= 13; page++) await intersect(page, true)
+    expect(screen.getAllByRole('img')).toHaveLength(13)
+    await intersect(12, false)
+    expect(bitmap(12).width).toBe(0)
+    expect(host(12).firstElementChild?.getAttribute('style')).toContain('100px')
+    for (const page of [1, 2, 3]) await intersect(page, false)
+    await intersect(1, true)
+    await intersect(1, false)
+    await intersect(14, true)
+    expect(bitmap(1).width).toBeGreaterThan(0)
+    expect(bitmap(2).width).toBe(0)
+    expect(bitmap(3).width).toBeGreaterThan(0)
+    await intersect(2, true)
+    expect(bitmap(2).width).toBeGreaterThan(0)
+    expect(bitmap(3).width).toBe(0)
+    expect(screen.getAllByRole('img')).toHaveLength(12)
+  })
+
   it('redraws only nearby pages and refreshes a retained page when it returns at the new zoom', async () => {
     IntersectionObserverStub.instances = []
     vi.stubGlobal('IntersectionObserver', IntersectionObserverStub)

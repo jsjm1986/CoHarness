@@ -9,21 +9,14 @@ import type { DocumentsButtonInjected } from '../src/client/DocumentsButton.tsx'
 import { DocumentsOverlay } from '../src/client/DocumentsOverlay.tsx'
 import { apply, inject } from '../src/client/index.ts'
 
-const preloadDocumentsModal = vi.hoisted(() => vi.fn())
-vi.mock('../src/client/DeferredDocumentsModal.tsx', async importOriginal => ({
-  ...await importOriginal<typeof import('../src/client/DeferredDocumentsModal.tsx')>(),
-  preloadDocumentsModal,
-}))
-
 describe('ui-documents apply', () => {
   it('declares only the services it reads', () => {
     expect(inject).toEqual(['slots', 'locale', 'sessions', 'conversation', 'connection', 'deploymentContext'])
   })
 
-  it('registers the picker and owns background preparation after the first editable paint', async () => {
+  it('registers the picker without speculative startup preloading', async () => {
     const ctx = new Context()
     onTestFinished(async () => { await ctx.fiber.dispose() })
-    onTestFinished(() => { preloadDocumentsModal.mockClear() })
     const firstEditableComposer = createSnapshotStore(false)
     await ctx.plugin(SlotRegistry).await()
     ctx.provide('locale', { register: vi.fn(() => () => {}) })
@@ -44,9 +37,7 @@ describe('ui-documents apply', () => {
 
     const fiber = ctx.plugin({ inject: [...inject], apply })
     await fiber.await()
-    expect(preloadDocumentsModal).not.toHaveBeenCalled()
     firstEditableComposer.set(true)
-    expect(preloadDocumentsModal).toHaveBeenCalledOnce()
 
     const entries = ctx.slots.entries('sidebar.footer.action')
     const docEntry = entries.find(entry => entry.component === DocumentsButton)!

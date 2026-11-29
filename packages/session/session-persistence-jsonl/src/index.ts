@@ -7,6 +7,7 @@
  */
 
 import { registerManagedDataPath } from '@deepseek-ai/dsh-managed-data'
+import * as nativeDirectory from '@deepseek-ai/node-addon-system/directory'
 import { Context, type Fiber } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import {
@@ -15,7 +16,7 @@ import {
   createCoharnessJsonlFormatCatalogWithChildren,
 } from '@deepseek-ai/dsh-session-format-catalog'
 import { readdirSync, type Dirent } from 'node:fs'
-import { open, mkdir, readdir, realpath, link, rm, stat, truncate } from 'node:fs/promises'
+import { open, mkdir, readdir, realpath, link, rm, stat, truncate, type FileHandle } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { scheduler } from 'node:timers/promises'
@@ -74,6 +75,8 @@ const DEFAULT_COMPRESSION: JsonlCompression = 'zstd'
 const DEFAULT_LIST_CONCURRENCY = 3
 const DEFAULT_VERIFICATION_CONCURRENCY = 2
 const DEFAULT_MAX_QUEUED_VERIFICATIONS = 128
+/** An older system package can provide locking without the optional metadata operation. */
+const directoryApi: Partial<Pick<typeof nativeDirectory, 'readDirectoryFileMetadata'>> = nativeDirectory
 /**
  * Internal scheduling constant, not deployment configuration: balance
  * frame-boundary event-loop yields against `setImmediate` overhead. One frame
@@ -187,6 +190,26 @@ interface ResolvedJsonlGeneration {
   readonly sourcePath: string
   readonly sourceVersion: number
   readonly currentPath: string
+  /** Physical attributes of the selected regular file from the same directory read, when available. */
+  readonly identity?: JsonlPhysicalIdentity
+}
+
+type ListedFile = SessionPersistenceSnapshot & { readonly sizeBytes: number }
+
+interface SnapshotListing {
+  previous: Map<string, ListedFile>
+}
+
+interface HeaderObservation {
+  readonly cached?: (source: ResolvedJsonlGeneration) => SessionHeader | undefined
+  readonly read: (source: ResolvedJsonlGeneration) => Promise<SessionHeader | undefined>
+}
+
+type ObserveHeaderFile = (file: FileHandle) => Promise<void>
+
+interface HeaderFileObservation {
+  readonly opened: ObserveHeaderFile
+  readonly alias: () => void
 }
 
 /** One backend-owned historical preparation shared by its current callers. */
@@ -201,13 +224,7 @@ interface MigrationPreparation {
 
 /** Build the stat-derived best-effort change token shared by full and lightweight reads. */
 function fileRevision(identity: JsonlPhysicalIdentity): PersistenceRevision {
-  return SessionPersistenceRevision([
-    identity.dev,
-    identity.ino,
-    identity.size,
-    identity.mtimeNs,
-    identity.ctimeNs,
-  ].join(':'))
+  return SessionPersistenceRevision(`${identity.dev}:${identity.ino}:${identity.size}:${identity.mtimeNs}:${identity.ctimeNs}`)
 }
 
 /** Whether a filesystem error means absence; every non-ENOENT failure must surface. */
@@ -232,14 +249,20 @@ function abortError(signal: AbortSignal): Error {
  * @param limit - the backend's shared listing limiter.
  * @param items - inputs in their sequential order.
  * @param task - per-item operation.
+ * @param cached - completed observation for an item, or undefined when the operation requires I/O.
  * @returns one outcome per item, in input order.
  */
 function settleLimited<T, R>(
   limit: LimitFunction,
   items: readonly T[],
   task: (item: T) => Promise<R>,
+  cached?: (item: T) => R | undefined,
 ): Promise<PromiseSettledResult<R>[]> {
-  return Promise.allSettled(items.map(item => limit(() => task(item))))
+  const ready = cached === undefined ? undefined : items.map(cached)
+  if (ready?.every((value): value is R => value !== undefined)) {
+    return Promise.resolve(ready.map(value => ({ status: 'fulfilled', value })))
+  }
+  return Promise.allSettled(items.map((item, index) => Promise.resolve(ready?.[index] ?? limit(() => task(item)))))
 }
 
 /**
@@ -294,6 +317,7 @@ class JsonlSessionPersistence extends SessionPersistence {
 
   private root: string
   private compression: JsonlCompression
+  private readonly currentFilename: string
   private rootEncodingCheck: Promise<void> | undefined
   private readonly generationFormat: JsonlGenerationFormatAdapter
   /**
@@ -325,6 +349,7 @@ class JsonlSessionPersistence extends SessionPersistence {
     this.root = resolve(config.root)
     registerManagedDataPath({ owner: '@deepseek-ai/dsh-session-persistence-jsonl', kind: 'directory', path: this.root }, process.env.DSH_MANAGED_DATA_MANIFEST)
     this.compression = config.compression ?? DEFAULT_COMPRESSION
+    this.currentFilename = generationLogFilename(SESSION_FORMAT_VERSION, this.compression)
     this.listLimit = pLimit(config.listConcurrency ?? DEFAULT_LIST_CONCURRENCY)
     this.generationFormat = {
       currentVersion: sessionFormatCatalog.currentVersion,
@@ -604,14 +629,50 @@ class JsonlSessionPersistence extends SessionPersistence {
    * @returns one snapshot per session, in no promised order.
    */
   override async list(options?: SessionPersistenceListOptions): Promise<readonly SessionPersistenceSnapshot[]> {
-    const signal = options?.signal
+    return this.listDirectory(options?.signal)
+  }
+
+  override openSnapshotListing(): (signal?: AbortSignal) => Promise<SessionPersistenceSnapshot[]> {
+    const listing: SnapshotListing = { previous: new Map() }
+    return signal => this.listDirectory(signal, listing)
+  }
+
+  private async listDirectory(signal?: AbortSignal, listing?: SnapshotListing): Promise<SessionPersistenceSnapshot[]> {
     const snapshots: SessionPersistenceSnapshot[] = []
     const listed = new Set<SessionId>()
-    // Snapshot pending entries BEFORE scanning storage: a session whose first
-    // append lands mid-scan is then still in this snapshot (its artifact may
-    // predate the scan), so create-to-list visibility never has a hole.
+    // Take pending entries first so an append that materializes a file during discovery cannot hide its Session.
     const pending = [...this.tracker.pendingEntries()]
-    const artifacts = await this.listArtifacts(signal)
+    const next = new Map<string, ListedFile>()
+    const opened = new Map<string, PersistenceRevision>()
+    const previous = listing?.previous
+    const cachedHeader = (source: ResolvedJsonlGeneration, identity = source.identity): SessionHeader | undefined => {
+      const known = previous?.get(source.sourcePath)
+      if (identity === undefined || known === undefined || known.revision !== fileRevision(identity)) return undefined
+      next.set(source.sourcePath, known)
+      return { ...known.header }
+    }
+    const readObservedHeader = async (source: ResolvedJsonlGeneration): Promise<SessionHeader | undefined> => {
+      if (source.identity === undefined && previous?.has(source.sourcePath)) {
+        let identity: JsonlPhysicalIdentity
+        try { identity = await stat(source.sourcePath, { bigint: true }) }
+        catch (error: unknown) {
+          signal?.throwIfAborted()
+          if (isENOENT(error)) return undefined
+          throw error
+        }
+        signal?.throwIfAborted()
+        const known = cachedHeader(source, identity)
+        if (known !== undefined) return known
+      }
+      return this.readGenerationHeader(source, undefined, signal, source.sourceVersion === SESSION_FORMAT_VERSION ? {
+        opened: async (handle) => { opened.set(source.sourcePath, fileRevision(await handle.stat({ bigint: true }))) },
+        alias: () => { opened.delete(source.sourcePath) },
+      } : undefined)
+    }
+    const artifacts = listing === undefined ? await this.listArtifacts(signal) : await this.listArtifacts(signal, {
+      ...(listing.previous.size === 0 ? {} : { cached: source => cachedHeader(source) }),
+      read: readObservedHeader,
+    })
     const corpusRevision = artifacts.some(artifact => artifact.sourceVersion < SESSION_FORMAT_VERSION)
       ? await this.historicalCorpusRevision(signal) : undefined
     const statted = settledValues(await settleLimited(this.listLimit, artifacts, async (artifact) => {
@@ -619,28 +680,34 @@ class JsonlSessionPersistence extends SessionPersistence {
       try {
         const identity = await stat(artifact.path, { bigint: true })
         signal?.throwIfAborted()
-        return { artifact, identity }
+        const revision = fileRevision(identity)
+        const snapshot = {
+          header: artifact.header,
+          revision: artifact.sourceVersion < SESSION_FORMAT_VERSION
+            ? SessionPersistenceRevision(`${revision}:${corpusRevision}`) : revision,
+          sizeBytes: Number(identity.size),
+        }
+        if (opened.get(artifact.path) === revision) next.set(artifact.path, { ...snapshot, header: { ...snapshot.header } })
+        return snapshot
       } catch (error: unknown) {
         signal?.throwIfAborted()
         if (!isENOENT(error)) throw error
         return undefined
       }
+    }, next.size === 0 ? undefined : (artifact) => {
+      const known = next.get(artifact.path)
+      return known === undefined ? undefined : { header: artifact.header, revision: known.revision, sizeBytes: known.sizeBytes }
     }))
-    for (const entry of statted) {
-      if (entry === undefined) continue
-      listed.add(entry.artifact.header.id)
-      snapshots.push({
-        header: entry.artifact.header,
-        revision: entry.artifact.sourceVersion < SESSION_FORMAT_VERSION
-          ? SessionPersistenceRevision(`${fileRevision(entry.identity)}:${corpusRevision}`)
-          : fileRevision(entry.identity),
-        sizeBytes: Number(entry.identity.size),
-      })
+    for (const snapshot of statted) {
+      if (snapshot === undefined) continue
+      listed.add(snapshot.header.id)
+      snapshots.push(snapshot)
     }
     for (const [id, entry] of pending) {
       if (!listed.has(id)) snapshots.push({ header: entry.header, revision: entry.revision })
     }
     signal?.throwIfAborted()
+    if (listing !== undefined) listing.previous = next
     return snapshots
   }
 
@@ -1269,30 +1336,53 @@ class JsonlSessionPersistence extends SessionPersistence {
     }
   }
 
-  private async listArtifacts(signal?: AbortSignal): Promise<Array<{ header: SessionHeader; path: string; sourceVersion: number }>> {
+  private async listArtifacts(
+    signal?: AbortSignal,
+    observation?: HeaderObservation,
+  ): Promise<Array<{ header: SessionHeader; path: string; sourceVersion: number }>> {
     signal?.throwIfAborted()
-    await this.ensureRootEncoding()
+    const withCurrentFileIdentity = observation?.cached !== undefined
+    const checked = this.rootEncodingCheck
+    if (checked !== undefined) {
+      await checked
+      signal?.throwIfAborted()
+    }
+    let generations: ResolvedJsonlGeneration[]
+    try {
+      generations = await this.listGenerations(signal, withCurrentFileIdentity)
+    } catch (error) {
+      signal?.throwIfAborted()
+      // The root encoding check owns the diagnostic for a mixed or obsolete layout.
+      if (checked === undefined) await this.ensureRootEncoding()
+      throw error
+    }
+    if (checked === undefined) {
+      // A complete traversal certifies the encoding. Concurrent callers may own a separate check.
+      this.rootEncodingCheck ??= Promise.resolve()
+      await this.rootEncodingCheck
+    }
     signal?.throwIfAborted()
-    const generations = await this.listGenerations(signal)
+    const readHeader = observation?.read ?? ((source: ResolvedJsonlGeneration) => this.readGenerationHeader(source, undefined, signal))
     const headers = await settleLimited(this.listLimit, generations, async (selected) => {
       signal?.throwIfAborted()
       try {
-        return { selected, metadata: await this.readGenerationHeader(selected, undefined, signal) }
+        return await readHeader(selected)
       } catch (error: unknown) {
         if (error instanceof SessionFormatUnsupportedError || error instanceof SessionPersistenceCorruptionError) {
-          return { selected, metadata: undefined }
+          return undefined
         }
         throw error
       }
-    })
+    }, observation?.cached)
     const artifacts: Array<{ header: SessionHeader; path: string; sourceVersion: number }> = []
     const ids = new Set<SessionId>()
-    for (const outcome of headers) {
+    for (const [index, outcome] of headers.entries()) {
       if (outcome.status === 'rejected') throw outcome.reason
-      const { selected, metadata } = outcome.value
+      const metadata = outcome.value
       // Listing skips a foreign or corrupt artifact while opening its id
       // still refuses with the selected physical location.
       if (metadata === undefined) continue
+      const selected = generations[index] as ResolvedJsonlGeneration
       if (ids.has(metadata.id)) {
         throw new Error(`duplicate JSONL session id "${metadata.id}" appears in multiple project directories`)
       }
@@ -1303,10 +1393,10 @@ class JsonlSessionPersistence extends SessionPersistence {
     return artifacts
   }
 
-  private async listGenerations(signal?: AbortSignal): Promise<ResolvedJsonlGeneration[]> {
+  private async listGenerations(signal?: AbortSignal, withCurrentFileIdentity = false): Promise<ResolvedJsonlGeneration[]> {
     const selected = await this.mapSessionDirectories((dir) => {
       signal?.throwIfAborted()
-      return this.resolveGenerationInDirectory(dir, signal)
+      return this.resolveGenerationInDirectory(dir, signal, withCurrentFileIdentity)
     }, signal)
     return selected.filter(source => source !== undefined)
   }
@@ -1363,12 +1453,13 @@ class JsonlSessionPersistence extends SessionPersistence {
     selected: ResolvedJsonlGeneration,
     expectedId?: SessionId,
     signal?: AbortSignal,
+    observation?: HeaderFileObservation,
   ): Promise<SessionHeader | undefined> {
     let first: string | undefined
     try {
       first = this.compression === 'zstd'
-        ? await this.readFirstZstdLine(selected.sourcePath, signal)
-        : await this.readFirstLine(selected.sourcePath, signal)
+        ? await this.readFirstZstdLine(selected.sourcePath, signal, observation?.opened)
+        : await this.readFirstLine(selected.sourcePath, signal, observation?.opened)
     } catch (error: unknown) {
       signal?.throwIfAborted()
       if (isENOENT(error)) return undefined
@@ -1410,6 +1501,7 @@ class JsonlSessionPersistence extends SessionPersistence {
       header,
       expectedId,
       signal,
+      observation?.alias,
     )
     return header
   }
@@ -1659,11 +1751,12 @@ class JsonlSessionPersistence extends SessionPersistence {
    * file. Returns undefined if the file is empty or has no complete first line.
    * Reads in bounded chunks so a huge log costs only the header read.
    */
-  private async readFirstLine(path: string, signal?: AbortSignal): Promise<string | undefined> {
+  private async readFirstLine(path: string, signal?: AbortSignal, observeFile?: ObserveHeaderFile): Promise<string | undefined> {
     signal?.throwIfAborted()
     const handle = await open(path, 'r')
     try {
       signal?.throwIfAborted()
+      if (observeFile !== undefined) await observeFile(handle)
       const chunks: Buffer[] = []
       const buf = Buffer.alloc(8192)
       for (;;) {
@@ -1675,7 +1768,6 @@ class JsonlSessionPersistence extends SessionPersistence {
         const nl = slice.indexOf(0x0a)
         if (nl !== -1) {
           chunks.push(slice.subarray(0, nl))
-          signal?.throwIfAborted()
           return Buffer.concat(chunks).toString('utf8')
         }
         chunks.push(Buffer.from(slice))
@@ -1686,28 +1778,35 @@ class JsonlSessionPersistence extends SessionPersistence {
   }
 
   /** Read and validate only the independently compressed header frame. */
-  private async readFirstZstdLine(path: string, signal?: AbortSignal): Promise<string | undefined> {
+  private async readFirstZstdLine(path: string, signal?: AbortSignal, observeFile?: ObserveHeaderFile): Promise<string | undefined> {
     signal?.throwIfAborted()
     const handle = await open(path, 'r')
+    let closing: Promise<void> | undefined
     try {
       signal?.throwIfAborted()
-      let content = Buffer.alloc(0)
-      const chunk = Buffer.alloc(8192)
+      if (observeFile !== undefined) await observeFile(handle)
+      let content: Buffer | undefined
       for (;;) {
         signal?.throwIfAborted()
+        const chunk = Buffer.allocUnsafe(8192)
         const { bytesRead } = await handle.read(chunk, 0, chunk.length, null)
         signal?.throwIfAborted()
         if (bytesRead === 0) return undefined
         signal?.throwIfAborted()
-        content = Buffer.concat([content, chunk.subarray(0, bytesRead)])
+        const slice = chunk.subarray(0, bytesRead)
+        content = content === undefined ? slice : Buffer.concat([content, slice])
         signal?.throwIfAborted()
+        let plaintext: Buffer
         try {
           const first = scanZstdFrames(content, 1).frames[0]
           if (first === undefined) continue
-          const plaintext = await decompressZstdFrame(content.subarray(first.start, first.end))
+          // The complete compressed frame is in memory. Both operations settle before the limiter releases this read.
+          closing = handle.close()
+          const [decoded] = await Promise.allSettled([decompressZstdFrame(content.subarray(first.start, first.end)), closing])
+          if (decoded.status === 'rejected') throw decoded.reason
+          plaintext = decoded.value
           signal?.throwIfAborted()
           assertZstdHeaderFrame(plaintext)
-          return plaintext.subarray(0, -1).toString('utf8')
         } catch (error) {
           /* v8 ignore next -- decoder failure plus concurrent abort is timing-dependent */
           if (signal?.aborted) signal.throwIfAborted()
@@ -1716,9 +1815,10 @@ class JsonlSessionPersistence extends SessionPersistence {
             { cause: error },
           )
         }
+        return plaintext.subarray(0, -1).toString('utf8')
       }
     } finally {
-      await handle.close()
+      await (closing ?? handle.close())
     }
   }
 
@@ -1726,38 +1826,40 @@ class JsonlSessionPersistence extends SessionPersistence {
   private async resolveGenerationInDirectory(
     dir: string,
     signal?: AbortSignal,
+    withCurrentFileIdentity = false,
   ): Promise<ResolvedJsonlGeneration | undefined> {
     signal?.throwIfAborted()
-    let entries: Dirent[]
+    let names: readonly string[]
+    let identity: JsonlPhysicalIdentity | undefined
     try {
-      entries = await readdir(dir, { withFileTypes: true })
+      const request = withCurrentFileIdentity ? directoryApi.readDirectoryFileMetadata?.(dir, this.currentFilename) : undefined
+      const directory = request === undefined ? undefined : await request
+      signal?.throwIfAborted()
+      names = directory?.names ?? await readdir(dir)
+      identity = directory?.file
     } catch (error: unknown) {
       if (isENOENT(error)) return undefined
       throw error
     }
     signal?.throwIfAborted()
-    const generations: Array<{ readonly path: string; readonly version: number }> = []
-    const opposite: string[] = []
-    for (const entry of entries) {
-      const version = parseGenerationLogFilename(entry.name, this.compression)
+    let latest: string | undefined
+    let sourceVersion = -1
+    for (const name of names) {
+      const version = name === this.currentFilename ? SESSION_FORMAT_VERSION : parseGenerationLogFilename(name, this.compression)
       if (version !== undefined) {
-        generations.push({ path: join(dir, entry.name), version })
-        continue
-      }
-      if (parseGenerationLogFilename(entry.name, this.oppositeCompression()) !== undefined) {
-        opposite.push(join(dir, entry.name))
+        if (version > sourceVersion) {
+          latest = name
+          sourceVersion = version
+        }
+      } else if (parseGenerationLogFilename(name, this.oppositeCompression()) !== undefined) {
+        throw this.encodingMismatch(join(dir, name))
       }
     }
-    if (opposite.length > 0) throw this.encodingMismatch(opposite[0] as string)
-    const latest = generations.sort((left, right) => right.version - left.version)[0]
     if (latest === undefined) return undefined
+    const sourcePath = join(dir, latest)
+    if (latest !== this.currentFilename) return { sourcePath, sourceVersion, currentPath: join(dir, this.currentFilename) }
     return {
-      sourcePath: latest.path,
-      sourceVersion: latest.version,
-      currentPath: join(
-        dir,
-        generationLogFilename(sessionFormatCatalog.currentVersion, this.compression),
-      ),
+      sourcePath, sourceVersion, currentPath: sourcePath, ...(identity === undefined ? {} : { identity }),
     }
   }
 
@@ -1796,6 +1898,7 @@ class JsonlSessionPersistence extends SessionPersistence {
     meta: SessionHeader,
     expectedId?: SessionId,
     signal?: AbortSignal,
+    onAlias?: () => void,
   ): Promise<void> {
     signal?.throwIfAborted()
     if (expectedId !== undefined && meta.id !== expectedId) {
@@ -1813,8 +1916,11 @@ class JsonlSessionPersistence extends SessionPersistence {
     } catch (error) {
       throw new Error(`corrupt session log "${path}": header id cannot name a storage path`, { cause: error })
     }
-    if (path !== expectedPath && !await this.sameFile(path, expectedPath, signal)) {
-      throw new Error(`corrupt session log "${path}": header id "${meta.id}" and cwd identify "${expectedPath}"`)
+    if (path !== expectedPath) {
+      if (!await this.sameFile(path, expectedPath, signal)) {
+        throw new Error(`corrupt session log "${path}": header id "${meta.id}" and cwd identify "${expectedPath}"`)
+      }
+      onAlias?.()
     }
     signal?.throwIfAborted()
   }
