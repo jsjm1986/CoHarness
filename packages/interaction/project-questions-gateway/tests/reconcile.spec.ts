@@ -88,7 +88,7 @@ function received(decisionId: ProjectDecisionId) {
       projectDecision: { id: decisionId, version: 2 }, participant: { userId: 5, username: 'fixture', displayName: 'Fixture', role: 'user',
         scope: { kind: 'project', projectId: 41, projectName: 'Fixture Project', mode: 'rw' } } },
     content: [{ type: 'text', text: 'Monday' }],
-  } satisfies UserMessage
+  } satisfies UserMessage & { source: { gatewayExecutionInput: typeof inputId } }
   return { decisionId, sessionId, rootSessionId: sessionId, callId, scopeId, version: 2, state: 'received', continuation: 'pending', reply }
 }
 
@@ -97,7 +97,7 @@ it('registers a verified root question, adopts the exact retried write, and ente
   const decision = await f.open()
   expect(f.session.snapshotEvents()).toMatchObject([{ type: 'project-question/opened', data: { decisionId: decision, callId, scopeId, questions } }])
   expect(f.gateway.beforeClaim(f.agent, 1, 1, f.work())).toBe('park')
-  f.confirm.mockRejectedValueOnce(new SessionPersistenceReadError('transient failure'))
+  f.confirm.mockRejectedValueOnce(new SessionPersistenceReadError('dependency', 'transient failure'))
   const row = received(decision)
   f.setPending([row])
   await vi.waitFor(() => expect(f.steer).toHaveBeenCalledOnce())
@@ -164,7 +164,7 @@ it('refuses new questions without a current verified root and writer', async () 
 it('does not publish an answer after a known conflict and its original work stays parked', async () => {
   const f = await fixture()
   const decision = await f.open()
-  f.confirm.mockRejectedValueOnce(Object.assign(new SessionPersistenceReadError('conflict'), { status: 409 }))
+  f.confirm.mockRejectedValueOnce(Object.assign(new SessionPersistenceReadError('dependency', 'conflict'), { status: 409 }))
   const warn = vi.spyOn(f.ctx.logger, 'warn')
   f.setPending([received(decision)])
   await vi.waitFor(() => expect(warn).toHaveBeenCalled())
@@ -282,8 +282,8 @@ it('returns a non-storage failure to the question caller without retrying', asyn
 
 it('requires a reload when a prior uncertain write receives a later refusal', async () => {
   const f = await fixture()
-  const conflict = Object.assign(new SessionPersistenceReadError('conflict'), { status: 409 })
-  f.confirm.mockRejectedValueOnce(new SessionPersistenceReadError('acknowledgement lost'))
+  const conflict = Object.assign(new SessionPersistenceReadError('dependency', 'conflict'), { status: 409 })
+  f.confirm.mockRejectedValueOnce(new SessionPersistenceReadError('dependency', 'acknowledgement lost'))
   f.confirm.mockRejectedValueOnce(conflict)
   await expect(f.open()).rejects.toThrow(SessionPublicationUncertainError)
   expect(f.confirm).toHaveBeenCalledTimes(2)
@@ -307,7 +307,7 @@ it('requires a reload when cancellation interrupts the wait to confirm a write',
   const f = await fixture()
   const controller = new AbortController()
   const warning = vi.spyOn(f.ctx.logger, 'warn').mockImplementationOnce(() => { controller.abort() })
-  f.confirm.mockRejectedValueOnce(new SessionPersistenceReadError('acknowledgement lost'))
+  f.confirm.mockRejectedValueOnce(new SessionPersistenceReadError('dependency', 'acknowledgement lost'))
   try {
     await expect(f.gateway.open(f.agent, callId, questions, controller.signal)).rejects.toThrow(SessionPublicationUncertainError)
     expect(warning).toHaveBeenCalled()
