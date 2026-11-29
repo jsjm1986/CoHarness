@@ -1326,6 +1326,56 @@ describe('the run_code dispatch bridge', () => {
     expect(recovered.concludesTurn).toBeUndefined()
   })
 
+  it.each(['rejection', 'provider abort', 'provider failure', 'caller abort'] as const)(
+    'settles a selected terminal binding after %s without dispatching further tools', async (outcome) => {
+      const { ctx, runtime } = await setup({ mode: 'ptc' })
+      const { agent } = await mintAgentScope(ctx)
+      onTestFinished(() => ctx.fiber.dispose())
+      const controller = new AbortController()
+      const followingCalls = registerEcho(ctx)
+      ctx.tools.register(defineTool({
+        name: 'finalize',
+        description: 'Terminal tool.',
+        parameters: {},
+        output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+        execute(_args, exec) {
+          exec.concludeTurn()
+          return Promise.resolve('decision pending')
+        },
+      }))
+      const stop = vi.fn(({ agent: owner }: { agent: Agent }) => {
+        expect(owner).toBe(agent)
+        return 'stop' as const
+      })
+      ctx.on('tools/ptc-stop-program', stop, { global: true })
+      const sandbox = { mode: 'read-only', denied: false, enforcement: 'full' } as const
+      runtime.behavior = async (request) => {
+        const tools = request.bindings[0]!.functions
+        await expect(tools.finalize!({})).rejects.toThrow('result discarded')
+        expect(request.signal?.aborted).toBe(true)
+        await expect(tools.echo!({ value: 'late' })).rejects.toThrow('run is over')
+        if (outcome === 'caller abort') controller.abort('caller cancelled')
+        if (outcome === 'caller abort' || outcome === 'rejection') throw new Error('run interrupted')
+        return outcome === 'provider abort'
+          ? { logs: ['before question'], error: { kind: 'abort', message: 'run interrupted' }, sandbox }
+          : { logs: [], error: { kind: 'exception', message: 'provider failed' } }
+      }
+
+      const result = await runCode(ctx, 'await tools.finalize({})', { agent, signal: controller.signal })
+      expect(stop).toHaveBeenCalledWith({ agent, subCallId: ToolCallId('call-1:ptc:1') })
+      expect(followingCalls).toEqual([])
+      if (outcome === 'provider failure') {
+        expect(result.isError).toBe(true)
+        expect(result.content).toContainEqual({ type: 'text', text: expect.stringContaining('provider failed') })
+      } else if (outcome === 'caller abort') {
+        expect(result.isError).toBe(true)
+      } else {
+        const diagnostics = outcome === 'provider abort' ? { logs: ['before question'], sandbox } : { logs: [] }
+        expect(result).toMatchObject({ isError: false, concludesTurn: true, value: { result: 'decision pending', ...diagnostics } })
+      }
+    },
+  )
+
   it('serializes Promise.all dispatches: tool executions never overlap, in submission order', async () => {
     const { ctx, runtime } = await setup({ mode: 'ptc' })
     const intervals: [string, string][] = []
