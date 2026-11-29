@@ -144,9 +144,11 @@ export class UserQuestionService extends TypertRemoteService {
         if (exec.agent === undefined) return
         const state = scope.sessionProjections.stateOf(exec.agent.session, 'projectQuestionWork')
         if (state === undefined) return
+        const acceptNewQuestions = scope.get('projectQuestionsGateway')?.acceptNewQuestions === true
         for (const question of state.decisions) {
-          if (question.complete || !question.needsReview && question.continuedTurn !== null && question.continuedTurn === state.turn) continue
-          if (!question.needsReview && exec.name === 'ask_user_question' && scope.get('projectQuestionsGateway')?.acceptNewQuestions
+          if (question.complete || !question.needsReview && question.continuedTurn !== null
+            && question.continuedTurn === state.turn) continue
+          if (!question.needsReview && exec.name === 'ask_user_question' && acceptNewQuestions
             && question.openingTurn === state.turn && question.openingStep === state.step) continue
           return 'This work is waiting for its project decision.'
         }

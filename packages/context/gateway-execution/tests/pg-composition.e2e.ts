@@ -882,7 +882,7 @@ describe.skipIf(process.env.HGW_TEST_DATABASE_URL === undefined)('Gateway execut
         expect(records[0]).toMatchObject({ provider_key: 'parent-responses', model_key: 'codex-fixture',
           status: 'succeeded', input_tokens: '8', output_tokens: '5' })
         // The execution fence can reject before the persistent child observes its cancellation.
-        const executionRevokedStatus = mode === 'persistent' ? expect.stringMatching(/^(failed|cancelled)$/u) : 'failed'
+        const executionRevokedStatus = mode === 'persistent' ? expect.stringMatching(/^(failed|cancelled)$/u) as string : 'failed'
         expect(records[1]).toMatchObject({ status: change === 'allowed' ? 'succeeded' : change === 'model-revoked' ? 'denied' : executionRevokedStatus,
           input_tokens: change === 'allowed' ? '8' : '0', output_tokens: change === 'allowed' ? '1' : '0' })
         expect(admissions.mock.calls.filter(([request]) => request.sessionId === run.owner)
