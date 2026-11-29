@@ -582,11 +582,20 @@ async function stableUiEvidence(page: Page, scaffold: WebScaffold): Promise<Stab
  */
 async function expandTurnProcessesAtTail(page: Page): Promise<void> {
   const selector = '[data-turn-process][aria-expanded="false"]'
-  await page.locator(selector).first().waitFor({ timeout: 15_000 })
+  await page.locator('[data-turn-process][aria-expanded]').first().waitFor({ timeout: 15_000 })
   for (let guard = 0; guard < 32; guard += 1) {
     const pending = page.locator(selector)
     if (await pending.count() === 0) return
-    await pending.last().evaluate((el) => { (el as HTMLElement).click() })
+    const turn = await pending.last().evaluate((element) => {
+      const id = element.getAttribute('data-turn-process')
+      const button = element as HTMLElement
+      button.click()
+      return id
+    })
+    await page.waitForFunction(
+      id => document.querySelector(`[data-turn-process="${id}"]`)?.getAttribute('aria-expanded') !== 'false',
+      turn, { timeout: 5_000 },
+    )
   }
 }
 

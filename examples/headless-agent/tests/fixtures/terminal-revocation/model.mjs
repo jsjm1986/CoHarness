@@ -49,7 +49,7 @@ export async function apply(ctx) {
         identity: { kind: 'project', id: 7, generation: 1 }, organization: 'terminal-fixture',
         interactive: () => principal, current: () => principal,
         request: async (path, init) => {
-          if (path.endsWith('/watch')) {
+          if (path === '/internal/runtime/execution/watch?projectQuestions=1') {
             let abort
             const body = new ReadableStream({
               start: controller => {

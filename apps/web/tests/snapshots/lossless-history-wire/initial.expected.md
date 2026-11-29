@@ -20,7 +20,7 @@
 - button "Copy":
   - img
 - status: Completed
-- "button \"Completed in {{duration}}\"":
+- "button \"Completed in {{duration}}\" [expanded]":
   - text: "Completed in {{duration}}"
   - img
 - button "Analysis completed"
