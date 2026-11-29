@@ -110,8 +110,9 @@ describe('ask_user_question tool', () => {
     const agent = stubAgent('existing-conversation')
     ctx.agents.enter(agent, undefined)
     const open = vi.fn(async () => 'project-id' as ProjectDecisionId)
-    const ask = async () => executeToolFixture(ctx, { signal: testToolSignal, callId: ToolCallId('issued-call'),
-      name: 'ask_user_question', arguments: { questions: [{ id: 'when', question: 'When?' }] }, agent })
+    const ask = async (questions = [{ id: 'when', question: 'When?' }]) => executeToolFixture(ctx, {
+      signal: testToolSignal, callId: ToolCallId('issued-call'), name: 'ask_user_question', arguments: { questions }, agent,
+    })
     registerQuestionAnswerer(ctx, { ask: async () => ({ answers: [{ id: 'when', selected: ['Tuesday'] }] }) })
     const schema = () => ctx.tools.schemas().find(tool => tool.name === 'ask_user_question')
     const install = (acceptNewQuestions: boolean) => ctx.plugin((scope: Context) => {
@@ -121,7 +122,11 @@ describe('ask_user_question tool', () => {
       expect(schema()?.parameters).toHaveProperty('properties.timeout')
       const on = await install(true)
       expect(schema()?.description).toContain('project members')
-      expect((await ask()).content).toEqual([{ type: 'text', text: '{"pending":true,"decisionId":"project-id","callId":"issued-call"}' }])
+      const question = { id: 'when', question: 'When?', header: 'Schedule', options: [{ label: 'Tuesday' }], multi_select: true }
+      expect((await ask([question])).content).toEqual([{ type: 'text', text: '{"pending":true,"decisionId":"project-id","callId":"issued-call"}' }])
+      expect(open).toHaveBeenLastCalledWith(agent, ToolCallId('issued-call'), [{
+        id: 'when', question: 'When?', header: 'Schedule', options: [{ label: 'Tuesday' }], multiSelect: true,
+      }], expect.any(AbortSignal))
       await on.dispose()
       const off = await install(false)
       expect(schema()?.parameters).toHaveProperty('properties.timeout')
@@ -132,6 +137,44 @@ describe('ask_user_question tool', () => {
       await ask()
       expect(open).toHaveBeenCalledTimes(2)
       await again.dispose()
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it('withdraws the tool even when a project policy notification is already queued', async () => {
+    const ctx = new Context()
+    try {
+      await ctx.plugin(SystemPrompt)
+      await ctx.plugin(ToolRuntime)
+      await ctx.plugin(NativeToolExecutor)
+      await ctx.plugin(UserQuestionService)
+      const tool = await ctx.plugin(toolAskUser, { mode: 'timed', timeout: 30 })
+      const registered = () => ctx.tools.schemas().some(schema => schema.name === 'ask_user_question')
+      expect(registered()).toBe(true)
+
+      ctx.provide('projectQuestionsGateway', {
+        acceptNewQuestions: true, open: async () => 'project-id' as ProjectDecisionId, beforeClaim: () => undefined,
+      })
+      await tool.dispose()
+      expect(registered()).toBe(false)
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it('selects the managed schema when its policy activates alongside the tool', async () => {
+    const ctx = new Context()
+    try {
+      await ctx.plugin(SystemPrompt)
+      await ctx.plugin(ToolRuntime)
+      await ctx.plugin(NativeToolExecutor)
+      await ctx.plugin(UserQuestionService)
+      await Promise.all([
+        ctx.plugin(toolAskUser, { mode: 'timed', timeout: 30 }),
+        ctx.plugin((scope: Context) => {
+          scope.provide('projectQuestionsGateway', {
+            acceptNewQuestions: true, open: async () => 'project-id' as ProjectDecisionId, beforeClaim: () => undefined,
+          })
+        }),
+      ])
+      expect(ctx.tools.schemas().find(schema => schema.name === 'ask_user_question')?.description).toContain('project members')
     } finally { await ctx.fiber.dispose() }
   })
 

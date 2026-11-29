@@ -73,7 +73,7 @@ kind: "package-reference"
 
 -----
 
-在标准托管项目中，当前项目提问策略决定每次新提问使用的工具，包括已有会话中的新题。新题登记后，工具返回 `pending`、`decisionId` 和 `callId` 并结束该轮。成员可以在 Runtime 停止期间通过 Gateway 作答。
+在标准托管项目中，当前项目提问策略决定每次新提问使用的工具，包括已有会话中的新题。新题登记后，工具返回 `pending`、`decisionId` 和 `callId` 并结束该轮。成员可以在 Runtime 停止期间通过 Gateway 作答。 工具仅在其 Cordis 插件处于活动状态时应用排队的项目策略变更。
 
 <a id="understand-the-implementation"></a>
 ## 理解实现

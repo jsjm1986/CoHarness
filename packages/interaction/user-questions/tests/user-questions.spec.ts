@@ -6,9 +6,13 @@ import UserQuestionService, {
   UserQuestionError,
   type AskUserQuestionAnswer,
   type AskUserQuestionRequest,
+  type ProjectDecisionId,
 } from '@deepseek-ai/dsh-user-questions'
-import { createToolResultMessage, createUserMessage, freezeMessage, ToolCallId, type ToolSchema, type UserMessage } from '@deepseek-ai/dsh-llm'
-import type { ExecutionInputId } from '@deepseek-ai/dsh-execution-authority'
+import { createAssistantMessage, createToolResultMessage, createUserMessage, freezeMessage, ToolCallId, type ToolSchema, type UserMessage } from '@deepseek-ai/dsh-llm'
+import type { ExecutionInputId, ExecutionScopeId } from '@deepseek-ai/dsh-execution-authority'
+import { scopeTarget } from '@deepseek-ai/dsh-scope'
+import ToolRuntime, { type ToolExecution, type ToolExecutionToken } from '@deepseek-ai/dsh-tools'
+import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import SessionStore, { Session, SessionId, TOOL_OUTCOME_UNKNOWN } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 
@@ -608,6 +612,149 @@ describe('askTimed', () => {
       .rejects.toMatchObject({ code: 'BAD_TIMEOUT' })
     expect(ask).not.toHaveBeenCalled()
     await ctx.fiber.dispose()
+  })
+})
+
+describe('registered project questions', () => {
+  const decisionId = 'project-decision' as ProjectDecisionId
+  const callId = ToolCallId('project-question')
+  const scopeId = 'project-scope' as ExecutionScopeId
+  const signal = new AbortController().signal
+  const questions = [{ id: 'when', question: 'When?' }]
+
+  async function fixture() {
+    const ctx = await timedContext()
+    onTestFinished(() => ctx.fiber.dispose())
+    await ctx.plugin(SystemPrompt)
+    await ctx.plugin(ToolRuntime)
+    const agent = liveAgent('project-question-owner')
+    ctx.agents.enter(agent, undefined)
+    return { ctx, agent }
+  }
+
+  function recordQuestion(agent: Agent) {
+    const { session } = agent
+    session.append('turn/start', { turn: 1 })
+    session.append('step/start', { turn: 1, step: 1 })
+    session.append('project-question/opened', { decisionId, callId, scopeId, questions })
+  }
+
+  function startContinuation(agent: Agent) {
+    const { session } = agent
+    session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    const reply = session.append('user/message', createUserMessage({
+      source: { kind: 'user-question-reply', callId, outcome: 'answered', projectDecision: { id: decisionId, version: 2 } },
+      content: [{ type: 'text', text: 'Monday' }],
+    }), { surfaceOp: 'append' })
+    session.append('turn/start', { turn: 2 })
+    session.append('project-question/continuation', { decisionId, version: 2, adoptedEventSeq: reply.seq, turn: 2 })
+    session.append('step/start', { turn: 2, step: 1 })
+  }
+
+  function finishContinuation(agent: Agent) {
+    agent.session.append('assistant/message', { turn: 2, step: 1, stream: [], message: createAssistantMessage({
+      source: { provider: 'fixture', model: 'fixture' },
+      content: [{ type: 'text', text: 'Work finished.' }],
+    }) }, { surfaceOp: 'append' })
+    agent.session.append('turn/end', { turn: 2, reason: { kind: 'completed' } })
+  }
+
+  function execution(name: string, agent?: Agent): ToolExecution {
+    return { name, arguments: {}, callId, rootCallId: callId, token: Symbol(name) as ToolExecutionToken,
+      signal, ...(agent === undefined ? {} : { agent }) }
+  }
+
+  it('validates the live owner and distinct questions before calling a managed provider', async () => {
+    const { ctx, agent } = await fixture()
+    const open = vi.fn(async () => decisionId)
+    await expect(ctx.userQuestions.openProjectQuestion(undefined, callId, questions, signal))
+      .rejects.toMatchObject({ code: 'CALLER_NOT_LIVE' })
+    await expect(ctx.userQuestions.openProjectQuestion(agent, callId, questions, signal))
+      .rejects.toMatchObject({ code: 'PROJECT_QUESTIONS_UNAVAILABLE' })
+    ctx.provide('projectQuestionsGateway', { acceptNewQuestions: true, open, beforeClaim: () => undefined })
+    await expect(ctx.userQuestions.openProjectQuestion(agent, callId, [], signal))
+      .rejects.toMatchObject({ code: 'INVALID_QUESTIONS' })
+    await expect(ctx.userQuestions.openProjectQuestion(agent, callId, [...questions, ...questions], signal))
+      .rejects.toMatchObject({ code: 'INVALID_QUESTIONS' })
+    expect(open).not.toHaveBeenCalled()
+    await expect(ctx.userQuestions.openProjectQuestion(agent, callId, questions, signal))
+      .resolves.toEqual({ pending: true, decisionId, callId })
+    expect(open).toHaveBeenCalledExactlyOnceWith(agent, callId, questions, signal)
+  })
+
+  it('parks a pending inbox claim without a provider and delegates when its provider is mounted', async () => {
+    const { ctx, agent } = await fixture()
+    const claim = () => ctx.bail(agentCarrier(agent), 'agent/before-inbox-claim', { agent, turn: 2, step: 1, signal })
+    expect(claim()).toBeUndefined()
+    recordQuestion(agent)
+    expect(claim()).toBe('park')
+
+    const beforeClaim = vi.fn(() => 'history' as const)
+    const dispose = ctx.provide('projectQuestionsGateway', { acceptNewQuestions: false, open: async () => decisionId, beforeClaim })
+    expect(claim()).toBe('history')
+    expect(beforeClaim).toHaveBeenCalledExactlyOnceWith(agent, 2, 1, ctx.userQuestions.projectWork(agent.session))
+    dispose()
+    startContinuation(agent)
+    finishContinuation(agent)
+    expect(claim()).toBeUndefined()
+  })
+
+  it('stops a PTC program only for its unfinished registered question', async () => {
+    const { ctx, agent } = await fixture()
+    const stop = (subCallId: ToolCallId) => ctx.bail(scopeTarget(ctx.tools, agent), 'tools/ptc-stop-program', { agent, subCallId })
+    recordQuestion(agent)
+    expect(stop(ToolCallId('unrelated'))).toBeUndefined()
+    expect(stop(callId)).toBe('stop')
+    startContinuation(agent)
+    finishContinuation(agent)
+    expect(stop(callId)).toBeUndefined()
+  })
+
+  it('prevents personal reply and countdown endpoints from serving a registered project question', async () => {
+    const { ctx, agent } = await fixture()
+    recordQuestion(agent)
+    await expect(ctx.userQuestions.answer(agent, callId, { answers: [{ id: 'when', selected: ['Monday'] }] }, signal))
+      .resolves.toBe(false)
+    await expect(ctx.userQuestions.attachWait(agent, callId, signal)[Symbol.asyncIterator]().next())
+      .resolves.toMatchObject({ done: true })
+    expect(agent.steer).not.toHaveBeenCalled()
+  })
+
+  it('permits sibling questions in the opening step and ordinary tools in the dedicated continuation', async () => {
+    const { ctx, agent } = await fixture()
+    const guard = (name: string) => ctx.tools.checkGuards(execution(name, agent))
+    const waits = { reason: 'This work is waiting for its project decision.' }
+    recordQuestion(agent)
+    expect(ctx.tools.checkGuards(execution('fixture_effect'))).toBeUndefined()
+    expect(guard('ask_user_question')).toEqual(waits)
+    ctx.provide('projectQuestionsGateway', { acceptNewQuestions: true, open: async () => decisionId, beforeClaim: () => undefined })
+    expect(guard('ask_user_question')).toBeUndefined()
+    expect(guard('fixture_effect')).toEqual(waits)
+    agent.session.append('step/start', { turn: 1, step: 2 })
+    expect(guard('ask_user_question')).toEqual(waits)
+    startContinuation(agent)
+    expect(guard('fixture_effect')).toBeUndefined()
+    finishContinuation(agent)
+    expect(guard('fixture_effect')).toBeUndefined()
+  })
+
+  it('holds a work item needing review even if a new managed question could otherwise open', async () => {
+    const { ctx, agent } = await fixture()
+    ctx.provide('projectQuestionsGateway', { acceptNewQuestions: true, open: async () => decisionId, beforeClaim: () => undefined })
+    recordQuestion(agent)
+    agent.session.append('tool/result', { turn: 1, step: 1, error: { name: 'ToolFailure', code: TOOL_OUTCOME_UNKNOWN },
+      message: createToolResultMessage({ callId: ToolCallId('sibling-effect'), isError: true, content: [] }),
+    }, { surfaceOp: 'append' })
+    expect(ctx.tools.checkGuards(execution('ask_user_question', agent))).toEqual({
+      reason: 'This work is waiting for its project decision.',
+    })
+  })
+
+  it('lets other policies decide when the managed projection is unavailable', async () => {
+    const { ctx, agent } = await fixture()
+    const missing = vi.spyOn(ctx.sessionProjections, 'stateOf').mockReturnValueOnce(undefined)
+    expect(ctx.tools.checkGuards(execution('fixture_effect', agent))).toBeUndefined()
+    expect(missing).toHaveBeenCalledExactlyOnceWith(agent.session, 'projectQuestionWork')
   })
 })
 

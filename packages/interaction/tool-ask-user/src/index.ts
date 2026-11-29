@@ -6,7 +6,7 @@
  * @module @deepseek-ai/dsh-tool-ask-user
  */
 
-import type { Context } from '@deepseek-ai/cordis'
+import { FiberState, type Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
 import { registerTimedAskUser, skippedAnswerGuidance } from './timed.ts'
@@ -70,13 +70,11 @@ const parameters = {
 export function apply(ctx: Context, config: Config = {}): void {
   let project = ctx.get('projectQuestionsGateway')?.acceptNewQuestions === true
   let unregister = registerQuestionTool(ctx, config, project)
-  let active = true
-  ctx.effect(() => () => { active = false })
   ctx.on('internal/service', (name) => {
     if (name !== 'projectQuestionsGateway') return
     // Cordis publishes a Service from its base constructor, before its policy fields are initialized.
     queueMicrotask(() => {
-      if (!active) return
+      if (ctx.fiber.state !== FiberState.ACTIVE) return
       const enabled = ctx.get('projectQuestionsGateway')?.acceptNewQuestions === true
       if (enabled === project) return
       unregister()

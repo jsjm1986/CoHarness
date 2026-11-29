@@ -1,6 +1,7 @@
 /** Restored project work is bound to a committed answer and its own turn and step. */
 import { Context } from '@deepseek-ai/cordis'
 import type { ExecutionScopeId } from '@deepseek-ai/dsh-execution-authority/types'
+import type {} from '@deepseek-ai/dsh-tool-executor-ptc/types'
 import { createAssistantMessage, createToolResultMessage, createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import SessionStore, { SessionId, type Session, type SessionEvent } from '@deepseek-ai/dsh-session'
 import { expect, it, onTestFinished } from 'vitest'
@@ -50,6 +51,10 @@ function unknown(session: Session, turn: number, step: number, id = sibling) {
 
 it('retains an interrupted request for another attempt, excludes an ordinary turn, and completes only its bound final answer', async () => {
   const { session, log, ctx } = await original()
+  session.append('user/message', createUserMessage({
+    source: { kind: 'user' }, content: [{ type: 'text', text: 'An unrelated message' }],
+  }), { surfaceOp: 'append' })
+  expect(log.read(session).get(decisionId)?.reply).toBeNull()
   const reply = answer(session)
   session.append('turn/start', { turn: 2 })
   session.append('project-question/continuation', { decisionId, version: 2, adoptedEventSeq: reply.seq, turn: 2 })
@@ -125,3 +130,63 @@ it.each(['opening', 'continuation'] as const)('parks an interrupted %s with a di
   session.append('turn/end', { turn, reason: { kind: 'interrupted' } })
   expect(log.read(session).get(decisionId)).toMatchObject({ needsReview: true, complete: false })
 })
+
+it('restores the recorded project decision and its continuation scope from a checkpoint', async () => {
+  const { ctx, session } = await original()
+  const state = ctx.sessionProjections.stateOf(session, 'projectQuestionWork')
+  const restored = projectQuestionProjection.stateSchema.parse(JSON.parse(JSON.stringify(state)))
+  expect(restored).toEqual(state)
+  expect(restored.decisions[0]).toMatchObject({ id: decisionId, scopeId, callId })
+})
+
+it('does not link a PTC call to a project question opened before any model step', async () => {
+  const { ctx } = await original()
+  const session = ctx.sessions.create(SessionId('restored-without-step'))
+  session.append('turn/start', { turn: 1 })
+  session.append('project-question/opened', { decisionId, callId, scopeId, questions: [{ id: 'when', question: 'When?' }] })
+  expect(ctx.sessionProjections.stateOf(session, 'projectQuestionWork')).toMatchObject({
+    decisions: [{ id: decisionId, openingStep: null }], questionCalls: [],
+  })
+})
+
+it('retains declared but unwritten continuation tool work for review', async () => {
+  const { session, log } = await original()
+  const reply = answer(session)
+  session.append('turn/start', { turn: 2 })
+  session.append('project-question/continuation', { decisionId, version: 2, adoptedEventSeq: reply.seq, turn: 2 })
+  session.append('step/start', { turn: 2, step: 1 })
+  const message = createAssistantMessage({ source: { provider: 'fixture', model: 'fixture' },
+    content: [{ type: 'tool-call', id: sibling, name: 'fixture_effect', arguments: '{}' }] })
+  session.append('assistant/message', { turn: 2, step: 1, message, stream: [] }, { surfaceOp: 'append' })
+  expect(log.read(session).get(decisionId)).toMatchObject({ awaiting: [{ step: 1, callId: sibling }], terminal: false })
+  session.append('turn/end', { turn: 2, reason: { kind: 'completed' } })
+  expect(log.read(session).get(decisionId)).toMatchObject({ complete: false, needsReview: true })
+})
+
+it.each(['success', 'failed', 'wrong-subcall', 'different-step'] as const)(
+  'recognises a PTC successor question only when its own sub-call settled in the same step: %s', async (result) => {
+    const { session, log } = await original()
+    const reply = answer(session), turn = 2, step = 1
+    const successorId = 'next-decision' as ProjectDecisionId
+    const rootCallId = ToolCallId('run_code')
+    const subCallId = ToolCallId('run_code:ptc:1')
+    session.append('turn/start', { turn })
+    session.append('project-question/continuation', { decisionId, version: 2, adoptedEventSeq: reply.seq, turn })
+    session.append('step/start', { turn, step })
+    session.append('tool/call', { turn, step, callId: rootCallId, name: 'run_code', arguments: '{}' })
+    session.append('project-question/opened', {
+      decisionId: successorId, callId: subCallId, scopeId, questions: [{ id: 'slot', question: 'Which slot?' }],
+    })
+    if (result === 'different-step') session.append('step/start', { turn, step: 2 })
+    session.append('tool/ptc-dispatch', {
+      rootCallId, parentCallId: rootCallId, subCallId: result === 'wrong-subcall' ? sibling : subCallId,
+      name: 'ask_user_question', arguments: {}, content: [], isError: result === 'failed',
+    })
+    session.append('tool/result', {
+      turn, step, message: createToolResultMessage({ callId: rootCallId, isError: false, content: [] }),
+    }, { surfaceOp: 'append' })
+    session.append('turn/end', { turn, reason: { kind: 'completed' } })
+    expect(log.read(session).get(decisionId)).toMatchObject({ complete: result === 'success', needsReview: result !== 'success' })
+    expect(log.read(session).get(successorId)?.complete).toBe(false)
+  },
+)

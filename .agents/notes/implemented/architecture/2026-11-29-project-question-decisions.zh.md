@@ -22,6 +22,8 @@ Status: implemented
 
 ## 影响
 
+Cordis 在策略字段初始化前发布项目提问服务。工具在下一次微任务中刷新，并要求当前 fiber 处于活动状态，避免排队的通知在卸载期间注册工具。
+
 运行中的项目在现有已鉴权执行监听上协商 `?projectQuestions=1`，提交后接收无载荷通知。启动、重连和有界的兜底查询都核对同一份持久状态。写入者可以认回已提交但丢失确认的批次，即使成员资格随后发生变化。原工作待答期间，其他收件箱消息留在队列里。项目纪要只计入采纳版本。[前台提问决策](../bug-fix/2026-11-02-foreground-question-ownership.zh.md)仍适用于实时审批及已有前台问题。
 
 部署与兼容说明见[项目提问插件](../../../../packages/interaction/project-questions-gateway/README.zh.md)和[升级指南](../../../../docs/upgrade-guide/v0.2.1-rc.1.coharness.1/project-question-decisions/guide.zh.md)。
