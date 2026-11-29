@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import type { Pool } from 'pg'
+import type { Pool, PoolClient } from 'pg'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { PostgresComputerAccess } from '../src/computer-access.ts'
 import { PostgresAccessMonitor } from '../src/access-invalidation.ts'
@@ -229,7 +229,23 @@ describePg('organization computer use', () => {
     const update = {kind:'delta-v1',base:head,revision:2,
       items:{put:[workspace('a',['z','x'])],drop:['obsolete'],first:['b']},
       conversations:{put:[session('x','Changed'),session('z')],drop:['old'],first:['z']}}
-    const second = await catalog.publish(subject,update)
+    const queryCounts: Array<() => number> = []
+    const observe = (client: PoolClient) => {
+      const query = vi.spyOn(client,'query')
+      queryCounts.push(() => {
+        const count = query.mock.calls.length
+        query.mockRestore()
+        return count
+      })
+    }
+    pool.on('acquire',observe)
+    let second: Awaited<ReturnType<typeof catalog.publish>>
+    try {
+      second = await catalog.publish(subject,update)
+    } finally {
+      pool.off('acquire',observe)
+      expect(queryCounts.map(count => count())).toEqual([1])
+    }
     expect(second).toMatch(/^v1:\d+:2:control:/u)
     const expected={items:[workspace('b',[]),workspace('a',['z','x'])],conversations:[session('z'),session('x','Changed'),session('y')]}
     expect((await catalog.personal(f.member))[0]).toMatchObject(expected)
@@ -244,8 +260,35 @@ describePg('organization computer use', () => {
     expect(outcomes).toContain(null)
     const latest = (await catalog.personal(f.member))[0]!
     expect(latest.conversations?.map(row=>row.title)).toEqual(['z',outcomes[0] ? 'First':'Second','y'])
-    await catalog.promotePersonal(f.admin.id,runtimeId)
-    expect(await catalog.publish(subject,{kind:'delta-v1',base:winners[0],revision:4,conversations:{drop:['x']}})).toBeNull()
+    const applicationName = 'catalog-cutover-' + randomUUID()
+    const publishingPool = createPostgresPool(databaseUrl!, { max:1, application_name:applicationName })
+    releases.push(() => publishingPool.end())
+    const concurrent = new PostgresWorkspaceCatalog({ ...f.a, pool:publishingPool }, f.a.nodeId as RuntimeNodeId, local)
+    const cuttingOver = barrier(), releaseCutover = barrier()
+    const publishLocal = local.publish.bind(local)
+    const beforeCutover = vi.spyOn(local,'publish').mockImplementationOnce(async (...args) => {
+      cuttingOver.resolve()
+      await releaseCutover.promise
+      return publishLocal(...args)
+    })
+    const promoting = catalog.promotePersonal(f.admin.id,runtimeId)
+    const oldDelta = {kind:'delta-v1',base:winners[0],revision:4,conversations:{drop:['x']}}
+    let racing: Promise<unknown> | undefined
+    try {
+      await Promise.race([cuttingOver.promise, promoting.then(() => { throw new Error('Promotion committed before reaching the local index') })])
+      racing = concurrent.publish(subject,oldDelta).catch((error:unknown) => error)
+      await vi.waitFor(async () => {
+        expect((await pool.query(`SELECT 1 FROM pg_stat_activity WHERE application_name=$1 AND wait_event_type='Lock'`,
+          [applicationName])).rowCount).toBe(1)
+      }, { timeout:10_000 })
+    } finally {
+      releaseCutover.resolve()
+      beforeCutover.mockRestore()
+      await Promise.all([promoting,racing])
+    }
+    expect(await racing).toBeNull()
+    expect(await local.contains(owner,'x')).toBe(true)
+    expect(await catalog.publish(subject,oldDelta)).toBeNull()
     const rebuilt = await catalog.publish(subject,{revision:4,items:latest.items,conversations:latest.conversations})
     expect(rebuilt).toMatch(/^v1:\d+:4:node:/u)
     const localChange = {kind:'delta-v1',base:rebuilt,revision:5,items:{put:[workspace('a',['z'])]},conversations:{drop:['x']}}

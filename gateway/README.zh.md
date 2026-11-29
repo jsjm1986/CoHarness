@@ -507,7 +507,7 @@ Gateway 使用认证账户当前有效的企业和成员资格注册、删除 An
 
 所选 Runtime 的所属 Gateway 提供 `GET /account/api/workbench/rows`。个人工作区请求可使用 `kind=workspaces&include=conversations` 同时获取首屏会话，两页合计须符合响应字节上限。个人目录迁至节点存储前，每页通过一次治理库查询核对存储位置、当前权限并读取限定数量的目录条目。迁移后，所属节点在返回本地条目前再次核对位置和权限。
 
-每次写入个人目录时，Gateway 都核对分配的计算机、账户和 Runtime 代次。接收方确认提交后，下一修订可只发送差量。迁移前，PostgreSQL 在本地事务中合并差量并保留 JSONB 目录的顺序。迁移后，计算机仅更新 SQLite 中变化的行和工作区成员关系。存储迁移或回执不匹配都需要重新发送完整目录。参见[个人目录发布决策](../.agents/notes/implemented/architecture/2026-11-29-personal-directory-publication.zh.md)。
+每次写入个人目录时，Gateway 都核对分配的计算机、账户和 Runtime 代次。接收方确认提交后，下一修订可只发送差量。迁移前，PostgreSQL 用一条语句检查权限并把差量合并到有序的 JSONB 目录。语句提交时，PostgreSQL 释放所持的锁。迁移后，计算机仅更新 SQLite 中变化的行和工作区成员关系。存储迁移或回执不匹配都需要重新发送完整目录。参见[个人目录发布决策](../.agents/notes/implemented/architecture/2026-11-29-personal-directory-publication.zh.md)。
 
 账户工作台额外提供 `/account/api/workbench/catalog`，只返回个人空间和成员可访问项目的对话元数据，不包含 transcript 内容。只有个人会话目录和归档目录都读取完成，`personalComplete` 字段才为 true。个人 runtime 不可用时仍可返回经过 ACL 过滤的项目记录，但不完整的个人目录不能证明会话已删除，也不能移除已保存的个人窗格。浏览器 API 与 WebSocket 请求可以携带 `dshTarget` 选择器；Gateway 会在解析目标运行时和签发 principal 前，根据当前认证成员关系重新校验该选择器。这样并行面板可以保持独立运行时连接，同时继续使用同一套 ACL、sandbox 和 approval 检查。
 
