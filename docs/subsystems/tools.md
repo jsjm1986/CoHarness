@@ -756,7 +756,7 @@ Stop the current program after a successful turn-concluding sub-call has settled
  * @param dispatch - original live Agent and the settled sub-call.
  * @mode bail
  */
-'tools/ptc-stop-program'(this: Scoped<ToolsService>, dispatch: { agent: Agent; subCallId: ToolCallId; }): 'stop' | undefined
+'tools/ptc-stop-program'(this: Scoped<ToolsService>, dispatch: { agent: Agent; subCallId: ToolCallId }): 'stop' | undefined
 ```
 
 Types: [Agent](core.md) · [Scoped](scope.md) · [ToolCallId](core.md)
