@@ -1,12 +1,14 @@
 import { createServer } from 'node:http'
 import { zstdDecompressSync } from 'node:zlib'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
+import type { Socket } from 'node:net'
 
 export interface MockServer {
   url: string
   paths: string[]
   requests: unknown[]
   headers: IncomingMessage['headers'][]
+  connectionIds: number[]
   readonly closedResponses: number
   requestReceived: Promise<void>
   responseClosed: Promise<void>
@@ -64,6 +66,9 @@ export async function mockServer(script: {
   const paths: string[] = []
   const requests: unknown[] = []
   const headers: IncomingMessage['headers'][] = []
+  const connections = new WeakMap<Socket, number>()
+  const connectionIds: number[] = []
+  let connectionsOpened = 0
   let closedResponses = 0
   const requestReceived = Promise.withResolvers<undefined>()
   const responseClosed = Promise.withResolvers<undefined>()
@@ -83,6 +88,9 @@ export async function mockServer(script: {
       paths.push(request.url ?? '')
       requests.push(body.length === 0 ? undefined : JSON.parse(body))
       headers.push(request.headers)
+      let connectionId = connections.get(request.socket)
+      if (connectionId === undefined) connections.set(request.socket, connectionId = ++connectionsOpened)
+      connectionIds.push(connectionId)
       requestReceived.resolve(undefined)
       const behavior = script.shift() ?? { status: 500, body: 'script exhausted' }
       if (behavior.status !== undefined && behavior.status !== 200) {
@@ -128,6 +136,7 @@ export async function mockServer(script: {
     paths,
     requests,
     headers,
+    connectionIds,
     requestReceived: requestReceived.promise,
     responseClosed: responseClosed.promise,
     get closedResponses() { return closedResponses },

@@ -135,6 +135,25 @@ describe('PiAiAdapter OpenAI payload dispatch', () => {
     expect(authorization).toEqual([0, 0, 1])
   })
 
+  it('checks current authorization again before retrying a provider path without its prefix', async () => {
+    const server = await mockServer([
+      { status: 404, body: JSON.stringify({ error: { message: 'wrong path' } }) },
+      { events: textEvents },
+    ])
+    const ctx = await customRoute(`${server.url}/v1`)
+    const authorization: number[] = []
+    ctx.on('llm/authorize', async () => {
+      authorization.push(server.paths.length)
+      if (server.paths.length === 1) throw new LlmError('Execution was revoked.', 'MODEL_FORBIDDEN')
+    })
+
+    const result = await assemble(ctx, { provider: 'closed-loop', model: 'called-model', messages: [] })
+
+    expect(result.finish).toMatchObject({ kind: 'error', failure: { code: 'MODEL_FORBIDDEN' } })
+    expect(authorization).toEqual([0, 0, 1])
+    expect(server.paths).toEqual(['/v1/chat/completions'])
+  })
+
   it('keeps the check before catalog-provider startup with an explicit API key', async () => {
     const server = await mockServer([{ events: textEvents }])
     const ctx = await harness(server.url, { api: 'openai-completions' })

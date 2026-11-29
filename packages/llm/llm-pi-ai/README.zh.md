@@ -173,6 +173,8 @@ entry config 与可编辑的 `llm-pi-ai` settings namespace 属于个人 Provide
 
 每次解析产出一份**不可变**快照——profiles 加上一个持有各路由所建 `Provider` 的 `createModels()` 集合——每个操作都在自己第一个 `await` 之前整体捕获一份快照。配置变化会构造**新**集合，而不是改动正在被使用的那个：`Models.streamSimple()` 是惰性的，它在流首次被消费时才解析 provider，而那已在 credential await 之后，因此改动共享集合会让一个在旧配置下开始的请求在新配置下结束，或者撞上一个已不存在的 provider。这正是 seam 的每步调用冻结（`llm.prepareCall()`）能贯通到底的原因——回复途中切换模型会在下一步生效，绝不会影响在途的那一步。请求经 `Models.streamSimple()` 抵达提供方。保持 catalog 协议不变的 catalog 路由会**复用**已安装提供方，只替换其模型列表，因为该提供方持有本包无法重建的 API 实现——Bedrock 经由独立入口加载其 Smithy 模块——从零件重建会静默收窄可用提供方的范围。其余路由都由 `createProvider()` 基于 `supportedProtocols()` 背后的协议表构造，表中条目正是 pi-ai 自己的提供方工厂所用的同一批 factory。
 
+OpenAI 兼容 Chat Completions 使用进程级 fetch 调度器，可在直连或经配置代理访问同一源时复用连接。授权和凭据仍按请求处理。
+
 预备的 Messages 模型实现 `deepseek-web-search`，`openai-completions` 模型实现 `perplexity-web-search`；两者均保留捕获的端点、模型、标头与凭据引用。原生操作使用 API key 引用或显式配置的协议路由；仅依靠提供方原生登录的目录路由以 `MODEL_OPERATION_AUTH_UNSUPPORTED` 失败。不匹配的协议返回 `MODEL_OPERATION_UNSUPPORTED`。准备阶段不查询凭据或发出 HTTP；执行阶段报告实际用量及解析出的凭据来源。
 
 `openai-responses` 模型还实现 `native-stream`。父级适配器保留端点、模型与标头，在准入后解析凭据，禁用响应存储，并分别报告未缓存、缓存及推理 token 数。SSE 解析在第一个完成或不完整响应处结束，不受网络分块和尾随帧影响。它限制响应字节数，并拒绝截断或格式错误的流。事件写入失败会取消提供方响应体。该操作支持显式 API key 或已配置协议的路由，不映射提供方原生 OAuth。
