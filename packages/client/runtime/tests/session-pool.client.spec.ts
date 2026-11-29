@@ -35,6 +35,67 @@ function connection(api: FakeApiClient, onStart?: (sinks: Parameters<ConnectionH
 }
 
 describe('SessionRuntimePool', () => {
+  it('publishes one successful list time and expires it without issuing another read', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    const ctx = new Context()
+    const api = new FakeApiClient()
+    const account = new ProjectUiPolicyRuntime()
+    account.setVerifiedAccountId(7)
+    ctx.reflect.provide('projectUiPolicy', account, undefined)
+    const base = new SessionRuntime(ctx, api, fakeRemote(), undefined, { provideService: false })
+    const pool = new SessionRuntimePool(ctx, base, connection(api), fakeRemote(), undefined, account)
+    const target = { kind: 'personal', nodeId: '10000000-0000-4000-8000-000000000008',
+      runtimeId: '10000000-0000-4000-8000-000000000009' } as SessionRuntimeTarget
+    const first = deferred<Awaited<ReturnType<FakeApiClient['onList']>>>()
+    api.onList = () => first.promise
+    try {
+      pool.handleConnected({ version: 'test', cwd: '/safe', home: '/home', attachedSessions: 0, canOpenPath: false,
+        executionAuthorityRequired: true, runtimeTarget: target })
+      const result = pool.refresh()
+      expect(api.callsOf('session.list')).toHaveLength(1)
+      vi.advanceTimersByTime(250)
+      first.resolve(ok({ items: [] }))
+      await result
+      expect(pool.listReadTimings.getSnapshot()).toEqual([{ nodeId: target.nodeId, runtimeId: target.runtimeId, durationMs: 250 }])
+      vi.advanceTimersByTime(29_999)
+      expect(pool.listReadTimings.getSnapshot()).toHaveLength(1)
+      vi.advanceTimersByTime(1)
+      expect(pool.listReadTimings.getSnapshot()).toEqual([])
+      expect(api.callsOf('session.list')).toHaveLength(1)
+    } finally { await ctx.fiber.dispose(); vi.useRealTimers() }
+  })
+
+  it.each(['account', 'generation', 'node'] as const)('cannot publish an in-flight list after the %s changes', async (reason) => {
+    const ctx = new Context()
+    const api = new FakeApiClient()
+    const account = new ProjectUiPolicyRuntime()
+    account.setVerifiedAccountId(7)
+    ctx.reflect.provide('projectUiPolicy', account, undefined)
+    const base = new SessionRuntime(ctx, api, fakeRemote(), undefined, { provideService: false })
+    const pool = new SessionRuntimePool(ctx, base, connection(api), fakeRemote(), undefined, account)
+    const target = { kind: 'personal', nodeId: '10000000-0000-4000-8000-000000000008',
+      runtimeId: '10000000-0000-4000-8000-000000000009' } as SessionRuntimeTarget
+    const later = deferred<Awaited<ReturnType<FakeApiClient['onList']>>>()
+    try {
+      api.onList = async () => ok({ items: [] })
+      pool.handleConnected({ version: 'test', cwd: '/safe', home: '/home', attachedSessions: 0, canOpenPath: false,
+        executionAuthorityRequired: true, runtimeTarget: target })
+      await pool.refresh()
+      expect(pool.listReadTimings.getSnapshot()).toHaveLength(1)
+      api.onList = () => later.promise
+      const result = pool.refresh()
+      if (reason === 'account') {
+        account.setVerifiedAccountId(undefined)
+        account.setVerifiedAccountId(7)
+      } else if (reason === 'generation') pool.handleDisconnected()
+      else pool.setBaseRuntimeTarget({ ...target, nodeId: '10000000-0000-4000-8000-000000000001' as NonNullable<SessionRuntimeTarget['nodeId']> })
+      expect(pool.listReadTimings.getSnapshot()).toEqual([])
+      later.resolve(ok({ items: [] }))
+      await result
+      expect(pool.listReadTimings.getSnapshot()).toEqual([])
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it('uses the verified computer for browser submissions after a Host handshake omits it', async () => {
     const ctx = new Context()
     await ctx.plugin(() => {}).await()

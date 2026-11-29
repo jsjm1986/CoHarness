@@ -629,6 +629,7 @@ export class Session implements SessionFace {
         if (!verified) return undefined
         confirmed(id)
         if (id !== echoId) this.finishSubmission(echoId, { reason: 'observed', attachments: [] })
+        else this.markSubmissionReceived(echoId)
         return received
       }
       if (received.error.code !== 'prompt-durability-unavailable') {
@@ -1789,12 +1790,23 @@ export class Session implements SessionFace {
       settlement.queueIndex = found.index
       settlement.queueSeq = seq
       delete settlement.removedIndex
+      this.markSubmissionReceived(requestId)
       // Accepted follow-ups remain visible in the queue or pending steering projection.
       if (settlement.placement !== 'transcript' && settlement.admitted === undefined) {
         this.scheduleObservedRetirement(requestId, imageRefsIn(found.item.message.content))
       }
     }
     for (const requestId of this.submissionSettlements.keys()) this.retireAdmittedSubmission(requestId)
+  }
+
+  private markSubmissionReceived(requestId: RpcId): void {
+    const index = this.pendingSubmissions.findIndex(item => item.requestId === requestId)
+    const item = this.pendingSubmissions[index]
+    if (item === undefined || item.received) return
+    const submissions = this.pendingSubmissions.slice()
+    submissions[index] = { ...item, received: true }
+    this.pendingSubmissions = submissions
+    this.notifier.markDirty()
   }
 
   /** Retire an admitted echo once no queue publication can still surface its row. */

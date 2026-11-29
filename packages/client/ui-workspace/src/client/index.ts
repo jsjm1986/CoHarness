@@ -493,6 +493,7 @@ export function apply(ctx: ClientContext): void {
     showArchived: () => { viewInstance.actions.setArchivedFilter('show') },
   })
 
+  const noSessionListReads = [] as const
   const browserInjected = (): WorkspaceBrowserInjected => ({
     // Explicit group actions keep their target; unscoped New Session inherits
     // the current Session Workspace before the recent-Workspace fallback.
@@ -534,6 +535,7 @@ export function apply(ctx: ClientContext): void {
       hostDescription,
       viewport: viewport?.snapshot ?? { getSnapshot: () => ({ mode: 'single', paneIds: [], paneRatios: [], collapsedIds: [] }), subscribe: () => () => {} },
       currentSessions: ctx.sessions.currentScopeList ?? ctx.sessions.list,
+      sessionListReads: ctx.sessions.listReadTimings ?? { getSnapshot: () => noSessionListReads, subscribe: () => () => {} },
       inputDraftSessions,
       workspaceShortcuts: shortcutControls.state,
       shortcuts: ctx.shortcuts.catalog,

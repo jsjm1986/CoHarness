@@ -136,6 +136,12 @@ describe('QueueDock', () => {
     const view = render(<QueueDock {...kitFor(pending)} useSession={source.useSession} />)
     expect(view.getByText('等待上传').closest('[data-submission-echo]')).not.toBeNull()
     expect(view.getByRole('img', { name: '排队消息图片' }).getAttribute('src')).toBe('blob:queue-preview')
+    expect(view.getByRole('status').textContent).toBe('发送中…')
+
+    act(() => {
+      source.push({ ...pending, pendingSubmissions: pending.pendingSubmissions.map(item => ({ ...item, received: true })) })
+    })
+    expect(view.getByRole('status').textContent).toBe('电脑已收到')
 
     act(() => {
       source.push({

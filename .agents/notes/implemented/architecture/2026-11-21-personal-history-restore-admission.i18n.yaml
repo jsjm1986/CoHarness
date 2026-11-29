@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-11-21-personal-history-restore-admission.md
 document:
-  en: e2ad5d1c333bbbb9d31538c85c8e36232a17a25b
-  zh: 38dd1a1558fd6d3a2a87b98649be2b42f6740b76
+  en: 9396a5f1f11336a0c0ce0c415c8defdb677443c5
+  zh: 754c26cd20ebd8d2125d454574799565ba8ed0fd
 /agent-note-restore-saved-personal-history-on-its-owning-gateway:
   en: 5e22ed63146dc030
   zh: 8f0fae0a42a29a82
@@ -18,5 +18,5 @@ document:
   en: 0374da5349f5831c
   zh: ba9b6289ecc2c673
 /agent-note-restore-saved-personal-history-on-its-owning-gateway/consequences:
-  en: 82f0cfe15701b0ae
-  zh: 5bef1a167c23be65
+  en: 695320e4dce37aca
+  zh: 47c04f9af070aeca

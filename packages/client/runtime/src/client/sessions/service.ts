@@ -860,6 +860,14 @@ export class SessionRuntime implements ISessions {
   }
 
   /**
+   * Observe successful list reads from the selected connection generation.
+   * @param observe - receives matching results, or omitted to stop observation.
+   */
+  observeListReads(observe?: () => ((durationMs: number) => void) | undefined): void {
+    this.manager.observeListReads(observe)
+  }
+
+  /**
    * Search the Host's visible message-content index. Results stay
    * request-local; the list snapshot remains the metadata authority.
    * @param query - non-blank literal phrase.

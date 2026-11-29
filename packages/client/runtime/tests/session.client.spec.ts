@@ -1111,6 +1111,7 @@ describe('pending submission echoes', () => {
       mode: 'queue',
       requestId: handle.requestId,
     }])
+    expect(session.getSnapshot().pendingSubmissions?.[0]?.received).toBeUndefined()
 
     const message = createUserMessage({
       content: [{ type: 'image', attachment: imageRef }, { type: 'text', text: '带图消息' }] as never,

@@ -812,6 +812,16 @@ export class SessionManager {
 
   // ---- List API ----
 
+  private listReadStart: (() => ((durationMs: number) => void) | undefined) | undefined
+
+  /**
+   * Replace the observer used by subsequent Session-list requests.
+   * @param observe - captures the current generation, or omitted to stop observation.
+   */
+  observeListReads(observe?: () => ((durationMs: number) => void) | undefined): void {
+    this.listReadStart = observe
+  }
+
   /** Full refresh via session.list (single-flight: an in-flight call is reused). */
   refreshList(): Promise<void> {
     if (this.listInflight !== null) return this.listInflight
@@ -822,9 +832,13 @@ export class SessionManager {
     this.listMutations = mutations
     this.notifier.markDirty()
     this.listInflight = (async () => {
+      const observe = this.listReadStart
+      const record = observe?.()
+      const started = record === undefined ? undefined : performance.now()
       try {
         const { result } = await this.api.sessions.list({})
         if (result.ok) {
+          const duration = started === undefined ? undefined : performance.now() - started
           const rawBaseline = this.listPhase === 'pending'
             ? result.value.items
             : mergeOrderedBaseline(established, result.value.items, summary => summary.sessionId)
@@ -893,6 +907,7 @@ export class SessionManager {
             const values = block.values as Record<string, unknown>
             for (const key of Object.keys(values)) store.apply(key, values[key], block.asOfSeq)
           }
+          if (duration !== undefined && this.listReadStart === observe) record?.(duration)
         } else {
           this.listState = 'error'
           this.listError = result.error

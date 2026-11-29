@@ -403,6 +403,8 @@ export interface PendingSubmission {
   readonly requestId: RpcId
   /** Surface fixed at submission time; queue acceptance does not move a Chat echo into the dock. */
   readonly placement: PendingSubmissionPlacement
+  /** Set once a managed receipt or the Host inbox confirms this exact submission. */
+  readonly received?: true
   /** Client wall-clock ms when the submission began. */
   readonly time: number
   /** Prompt text exactly as sent, possibly empty for attachment-only input. */

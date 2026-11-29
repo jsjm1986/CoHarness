@@ -118,7 +118,7 @@ export type {
   SessionFace,
   SubmissionHandle,
 } from './contract/session.ts'
-export type { AgentContext, ISessions, SessionRuntimeTarget, SessionSearchProgress, SessionTarget, SessionReference, SessionRetainOptions, SessionRetainInfo } from './contract/sessions.ts'
+export type { AgentContext, ISessions, SessionRuntimeTarget, SessionListReadTiming, SessionSearchProgress, SessionTarget, SessionReference, SessionRetainOptions, SessionRetainInfo } from './contract/sessions.ts'
 export type { IWorkspaces, StartSessionOptions } from './contract/workspaces.ts'
 export type { SessionBlankReuseRequest, SessionCreateOptions } from './contract/session-create.ts'
 export type {
@@ -372,7 +372,8 @@ export const inject = ['connection', 'typert', 'remote', 'remote.commands', 'rem
  */
 export function apply(ctx: Context): void {
   ctx.plugin(SlotRegistry)
-  ctx.provide('projectUiPolicy', new ProjectUiPolicyRuntime())
+  const projectUiPolicy = new ProjectUiPolicyRuntime()
+  ctx.provide('projectUiPolicy', projectUiPolicy)
   const workspaceResources = new WorkspaceResourceRegistry()
   ctx.provide('workspaceResources', workspaceResources)
   const connection = ctx.get('connection') as ConnectionHandle
@@ -450,7 +451,7 @@ export function apply(ctx: Context): void {
     ...(identity === undefined ? {} : selectionPersistenceKey === undefined
       ? { persistSelection: false } : { selectionPersistenceKey }),
   })
-  const sessions = new SessionRuntimePool(ctx, baseSessions, connection, ctx.remote, conversation)
+  const sessions = new SessionRuntimePool(ctx, baseSessions, connection, ctx.remote, conversation, projectUiPolicy)
   ctx.effect(() => {
     const stopAccount = ctx.projectUiPolicy.subscribe(() => {
       const id = ctx.projectUiPolicy.getSnapshot().verifiedAccountId

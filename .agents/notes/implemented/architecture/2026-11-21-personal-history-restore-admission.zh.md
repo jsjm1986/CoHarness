@@ -25,3 +25,5 @@ Status: implemented
 经过核验的首屏可早于目录和事件流呈现。获准的启动和目录请求也可省去远端治理查询。签名、连接、修订号或就绪代次无法确认时，试点沿用普通 SQL 准入。启动保留转发审计，Runtime 完成时仍写入活动时间。防重放记录保留每条有效记录，满额时拒绝新的断言。
 
 [浏览器组合测试](../../../../apps/web/tests/deferred-remote-entry.e2e.ts)延迟 Host 和目录请求，验证保存的历史依然可呈现。[双 Gateway 夹具](../../../../gateway/tests/fixtures/versioned-node-service.mjs)核对同一请求在主入口与所属端的 SQL 次数。[节点服务测试](../../../../gateway/tests/node-service.spec.ts)验证主入口第二次准入失败时拒绝返回内容。
+
+[电脑目录](../../../../packages/client/ui-workspace/README.zh.md)用当前已核验连接上的成功会话列表读取报告本次浏览器耗时。中心目录查询可能无需联系目标电脑，耗时和旧目录行都不能用作该电脑的读数。观测已连接目标保持浏览行为不变。[浏览器回放](../../../../apps/web/tests/personal-computers.e2e.ts)打开已授权会话，验证电脑标签随列表读取完成而出现。
