@@ -645,7 +645,7 @@ PostgreSQL 命令子进程使用 Gateway 清理后的工具环境。无关的 Ga
 
 上游在响应头发送后复位时，Gateway 会销毁尚未完成的下游 HTTP 响应。浏览器和缓存收到传输失败，而不会把部分响应体当成成功结束的完整内容。详见[代理错误处理决策](../.agents/notes/implemented/bug-fix/2026-10-12-gateway-proxy-error-listeners.zh.md)。
 
-跨电脑转发保留请求的错误监听器直到传输对象销毁完毕，包括 HTTP 或 WebSocket 握手失败后重复送达的错误。迟到的传输中止只终结所属请求，不会重启 Gateway。
+跨电脑转发保留请求的错误监听器直到传输对象销毁完毕，包括 HTTP 或 WebSocket 握手失败后重复送达的错误。迟到的传输中止只终结所属请求，不会重启 Gateway。节点服务的 HTTP/2 响应在可读响应体排空且重置码为零后完成。流被重置或提前关闭时，受影响的下游响应返回传输失败。
 
 ## 跨 Gateway 撤权
 

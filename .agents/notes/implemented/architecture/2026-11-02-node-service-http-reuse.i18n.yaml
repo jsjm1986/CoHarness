@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-11-02-node-service-http-reuse.md
 document:
-  en: 413cb15d8314de2ddd8b2163c649fbc7d7e4e4a6
-  zh: 30a1c28ad9f44018fe6c868b5a85738c635bad03
+  en: d31544a755ca08517b3bd68196f1f230359032ef
+  zh: 1982097971dff05727c1d4c718d89a0903580879
 /agent-note-node-service-http-connection-reuse:
   en: 1e1bcad40efe8011
   zh: 9e19613d9a85d09f
@@ -12,8 +12,8 @@ document:
   en: 349917245b7f96cb
   zh: f44d15b2da7538d0
 /agent-note-node-service-http-connection-reuse/decision:
-  en: 3d17547c3aa126d9
-  zh: 70655f873c93ab0c
+  en: fb08f68b7c233ff6
+  zh: 6299e2f7fab494d1
 /agent-note-node-service-http-connection-reuse/alternatives-considered:
   en: 4376cd5ee59f00a6
   zh: 173402908eab59f5

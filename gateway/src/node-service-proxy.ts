@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { request, STATUS_CODES, type Agent, type IncomingHttpHeaders, type IncomingMessage, type OutgoingHttpHeaders, type ServerResponse } from 'node:http'
 import type http2 from 'node:http2'
 import type { OutgoingHttpHeaders as Http2OutgoingHeaders } from 'node:http2'
-import { Readable, type Duplex } from 'node:stream'
+import { PassThrough, Readable, type Duplex } from 'node:stream'
 import { finished, pipeline } from 'node:stream/promises'
 import { BROWSER_RUNTIME_ASSET_CACHE_CONTROL, isDelegatablePersonalRead, isExplicitScopeRequest, isExplicitSessionRequest, isImmutableRuntimeAssetRequest, isReadyRuntimeInteractive, pinRuntimeRequestPath, withoutRuntimeAssetPreload } from './runtime-request-path.ts'
 import type { UserRow } from './auth.ts'
@@ -608,11 +608,25 @@ export class GatewayNodeServiceProxy {
           clearTimeout(timer)
           signal.throwIfAborted()
           receivedResponse = true
-          // A session disconnect can end Node's readable side with a nonzero RST code.
-          // Check end-of-stream before completing the browser response or publishing a cache entry.
+          // HTTP/2 can close its protocol stream with DATA still buffered.
+          // Drain the readable bytes and check the RST code before ending the downstream response.
           const checked = Readable.from((async function* () {
-            for await (const chunk of h2Req) yield chunk
-            if (h2Req.rstCode !== 0) throw unavailable()
+            if (h2Req.destroyed && !h2Req.readableEnded) throw unavailable()
+            const bodyStream = new PassThrough()
+            const failBody = (error: Error) => { bodyStream.destroy(error) }
+            const closeBody = () => { if (!h2Req.readableEnded) failBody(unavailable()) }
+            h2Req.once('error', failBody)
+            h2Req.once('close', closeBody)
+            try {
+              h2Req.pipe(bodyStream)
+              for await (const chunk of bodyStream) yield chunk
+              if (h2Req.rstCode !== 0) throw unavailable()
+            } finally {
+              h2Req.unpipe(bodyStream)
+              h2Req.removeListener('error', failBody)
+              h2Req.removeListener('close', closeBody)
+              bodyStream.destroy()
+            }
           })(), { objectMode: false })
           await deliverResponse(Number(raw[':status']), fromHttp2ResponseHeaders(raw), checked, () => {
             signal.removeEventListener('abort', cancel)

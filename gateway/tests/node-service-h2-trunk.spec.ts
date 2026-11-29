@@ -388,6 +388,17 @@ describe('HTTP/2 (h2c) multiplexed node-service trunk', () => {
     expect(f.proxy.diagnostics().pool.reused).toBe(24)
   })
 
+  it('delivers the buffered body of a short response before reusing the trunk', async () => {
+    const f = await createTrunkFixture()
+    const open = vi.spyOn(f.services, 'open')
+    for (const path of ['/api/first', '/api/second']) {
+      const response = await fetch(`${f.centerBase}${path}?dshRuntime=${f.environment.id}`, { headers: { cookie: f.cookie } })
+      expect(response.status).toBe(200)
+      expect(await response.json()).toEqual({ path, bytes: 0, echo: '' })
+    }
+    expect(open).toHaveBeenCalledTimes(1)
+  })
+
   it('isolates per-stream cancellation and per-user revocation without dropping sibling streams on the same trunk', async () => {
     const f = await createTrunkFixture({ HGW_NODE_SERVICE_MAX_CONNECTIONS: '2', HGW_NODE_SERVICE_MAX_PER_NODE: '2' })
     const open = vi.spyOn(f.services, 'open')

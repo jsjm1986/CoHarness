@@ -645,7 +645,7 @@ Document identity inventory includes public files, private metadata, same-filesy
 
 Upstream resets after response headers destroy the incomplete downstream HTTP response. Browsers and caches receive a transport failure rather than a successfully ended partial body. See the [proxy error handling decision](../.agents/notes/implemented/bug-fix/2026-10-12-gateway-proxy-error-listeners.md).
 
-Remote forwarding retains request error listeners through transport disposal, including repeated errors after an HTTP failure or WebSocket handshake failure. A late transport abort terminates its request without restarting the Gateway.
+Remote forwarding retains request error listeners through transport disposal, including repeated errors after an HTTP failure or WebSocket handshake failure. A late transport abort terminates its request without restarting the Gateway. A node-service HTTP/2 response completes after its readable body has drained with reset code zero. A reset or early close fails the affected downstream response.
 
 ## Access revocation across Gateways
 
