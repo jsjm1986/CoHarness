@@ -100,16 +100,16 @@ export class GatewayProjectQuestions extends Service implements ProjectQuestions
       for (const message of notices) agent.inbox.remove(message.id)
       return notices.length === 0 || agent.inbox.nextStep.length > 0 || agent.inbox.nextTurn.length > 0 ? undefined : 'park'
     }
-    if (unfinished.some(item => item.needsReview || item.reply === null)) return 'park'
+    if (!unfinished.every((item): item is ProjectQuestionWork & { reply: NonNullable<ProjectQuestionWork['reply']> } =>
+      !item.needsReview && item.reply !== null)) return 'park'
     if (unfinished.every(item => item.continuedTurn === turn)) return 'history'
     if (step !== 1 || notices.length === 0) return 'park'
     const eligible = this.eligible.get(agent)
     for (const item of unfinished) {
-      if (eligible?.get(item.id)?.seq !== item.reply?.seq) return 'park'
+      if (eligible?.get(item.id)?.seq !== item.reply.seq) return 'park'
     }
     for (const message of notices) agent.inbox.remove(message.id)
     for (const item of unfinished) {
-      if (item.reply === null) return 'park'
       agent.session.append('project-question/continuation', { decisionId: item.id, version: item.reply.version, adoptedEventSeq: item.reply.seq, turn })
     }
     return 'history'
@@ -177,8 +177,9 @@ export class GatewayProjectQuestions extends Service implements ProjectQuestions
         const timeout = delay(interval, undefined, { signal: AbortSignal.any([signal, timer.signal]), ref: false })
         await Promise.race([this.changed.promise, timeout])
       } catch (error) {
-        if (signal.aborted) return
-        throw error
+        /* v8 ignore next -- A valid polling timer rejects on disposal; its private timer is cancelled only in finally. */
+        if (!signal.aborted) throw error
+        return
       } finally { timer.abort() }
       this.changed = Promise.withResolvers<undefined>()
     }
