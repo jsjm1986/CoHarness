@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-08-04-websocket-downlink-carrier.md
 document:
-  en: 3c0296aeb0ff10564bd33bb3ebe1edfd7508a3e0
-  zh: fdc8fb2af00fadf323aa90036d2ef0889963f99a
+  en: 0f253efe7da7cb9b0f3653b5a81722e2ff85dc80
+  zh: 21b12fdfad0cc93bcb718f2c3239249776e6fb34
 /agent-note-websocket-carrier-for-browser-downlinks:
   en: 046870d865e35244
   zh: 1eb4ba8c53ccede6
@@ -12,8 +12,8 @@ document:
   en: a385def5f1e4b9db
   zh: 69f8ef7ce6112154
 /agent-note-websocket-carrier-for-browser-downlinks/decision:
-  en: 240db651954235f7
-  zh: 424aec92a61fd73e
+  en: 08f9681a4c68fc8d
+  zh: 705ab926587c6a5c
 /agent-note-websocket-carrier-for-browser-downlinks/upgrade-and-lifecycle-boundaries:
   en: 727ebfb46ba00a0b
   zh: 7b492491e3ec3b9c

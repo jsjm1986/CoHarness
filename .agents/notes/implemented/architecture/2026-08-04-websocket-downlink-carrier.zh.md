@@ -16,6 +16,8 @@ WebSocket 只承担 host→browser 下行。所有 client→host unary 调用和
 
 Host 按配置的 `websocketHeartbeatIntervalMs`（默认 30 秒）向每条打开的下行连接发送协议层 Ping 帧。浏览器在协议层回复 Pong，不会增加应用帧；定时器使用 unref，并在销毁时停止。
 
+高频助手通知使用 UUIDv8 关联 ID，包含会话内随机前缀和递增后缀。会话各用独立命名空间，避免通过 ID 暴露其他会话的通知数量。转发层可压缩共享前缀，应用仍按顺序收到完整事件以及尝试版本和持久游标。其他 RPC 标识由原有组件生成。
+
 ## Upgrade 与生命周期边界
 
 `dsh-host-webserver` 提供与普通 route 并列的精确 upgrade-route 注册点，只按 pathname 分发 Node upgrade socket，隔离原始 socket 错误，并在 server teardown 期间等待仍存活的升级连接关闭；它不认识 Harness 帧或 WebSocket 消息。`dsh-client-connection` 拥有 WebSocket handshake、frame 写出和流取消，并在 upgrade 前复用 `/api` 的 Host／Origin 信任栅栏。未受信任的 authority 或跨来源 Origin 在 `ctx.apiProxy.events.*` 启动前即被拒绝。

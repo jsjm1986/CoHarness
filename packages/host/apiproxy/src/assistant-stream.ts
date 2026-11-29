@@ -7,6 +7,7 @@
  * @module @deepseek-ai/dsh-host-apiproxy/assistant-stream
  */
 
+import { randomUUID } from 'node:crypto'
 import type { Agent, AssistantStreamFrame } from '@deepseek-ai/dsh-agent'
 import { AssistantStreamAccumulator } from '@deepseek-ai/dsh-llm/assistant-stream'
 import type { LlmAttemptId } from '@deepseek-ai/dsh-llm/brand'
@@ -14,6 +15,7 @@ import { SessionSeq } from '@deepseek-ai/dsh-session'
 import type { Session, SessionEvent, SessionId, SessionSeqCursor } from '@deepseek-ai/dsh-session'
 import type { JsonValue } from '@deepseek-ai/dsh-session/types'
 import type { SessionAssistantStreamBaseline, SessionAssistantStreamFrame } from './api/events.ts'
+import { RpcId } from './api/rpc.ts'
 
 interface MutableAttempt {
   readonly attemptId: LlmAttemptId
@@ -117,7 +119,10 @@ interface SessionStreamState {
   readonly accumulator: SessionAssistantStreamAccumulator
   ordinal: number
   titleEvent?: SessionEvent<'session/title'>
+  pushNamespace?: { epoch: number; prefix: string }
 }
+
+const PUSH_UUID_SEQUENCE_SIZE = 2 ** 48
 
 /** Per-session accumulators owned by the Host across mux connections. */
 export class AssistantStreamRegistry {
@@ -140,6 +145,25 @@ export class AssistantStreamRegistry {
     state.ordinal += 1
     state.accumulator.accept(frame, cursorBeforeNext(agent.session.seq))
     return state.ordinal
+  }
+
+  /**
+   * Identify the most recently accepted stream notification within its session.
+   * @param sessionId - session whose frame was just accepted by this registry.
+   * @returns an opaque UUIDv8 shared by the recipients of this notification.
+   */
+  pushId(sessionId: SessionId): RpcId {
+    const state = this.streams.get(sessionId)
+    if (state === undefined) throw new Error('Accept an assistant stream frame before identifying its push')
+    const epoch = Math.floor(state.ordinal / PUSH_UUID_SEQUENCE_SIZE)
+    let namespace = state.pushNamespace
+    if (namespace?.epoch !== epoch) {
+      const seed = randomUUID()
+      namespace = { epoch, prefix: `${seed.slice(0, 14)}8${seed.slice(15, 24)}` }
+      state.pushNamespace = namespace
+    }
+    const suffix = (state.ordinal % PUSH_UUID_SEQUENCE_SIZE).toString(16).padStart(12, '0')
+    return RpcId(`${namespace.prefix}${suffix}`)
   }
 
   /**
