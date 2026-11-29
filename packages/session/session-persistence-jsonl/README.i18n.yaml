@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/session/session-persistence-jsonl/README.md
 document:
-  en: 99bc8a6bcfdfb44fe3b9bd70ba147f6f6e5e883c
-  zh: 0a35420515bbea13362404744a91cec6a21cf77c
+  en: 69a8346820fa77ec4b1e52c6c5d659f42ddce3c7
+  zh: 57afffa47145c53ef58f2f5acf0fa84cba2bdccc
 /:
   en: 17400a83b991dd8a
   zh: 93b32be82272696c
@@ -27,8 +27,8 @@ document:
   en: 74c3fc96b1b8ab7b
   zh: ec3e87d97af8e005
 /deepseek-ai-dsh-session-persistence-jsonl/durability-and-crash-semantics:
-  en: 7d96fa39ee8ce4fb
-  zh: 42e6a6f0d6a48209
+  en: 858fad91a7cd9612
+  zh: 03fb757027f6e91f
 /deepseek-ai-dsh-session-persistence-jsonl/write-path:
   en: 27ec61e5872deb1e
   zh: 52ebb716e920934e

@@ -1,7 +1,7 @@
 /** Revision-qualified cold list metadata without retaining authorization or event bodies. */
 import { Context } from '@deepseek-ai/cordis'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import SessionStore, { SESSION_FORMAT_VERSION, SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
+import SessionStore, { SESSION_FORMAT_VERSION, SessionId, SessionLogOffset, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { SessionEvent, SessionHeader } from '@deepseek-ai/dsh-session'
 import SessionPersistence, { SessionPersistenceRevision } from '@deepseek-ai/dsh-session-persistence'
 import UserQuestions from '@deepseek-ai/dsh-user-questions'
@@ -76,10 +76,36 @@ it('reuses a verified summary for an unchanged revision and returns independent 
   expect(f.readFrom).toHaveBeenCalledTimes(1)
 })
 
+it('folds a listed prefix and uses a fresh body read when its source changed', async () => {
+  const f = await fixture()
+  const original = f.listSnapshots.getMockImplementation()!
+  f.listSnapshots.mockImplementation(async () => (await original()).map(row => ({ ...row, sizeBytes: 5 })))
+  const record = f.records.get(f.first)!
+  const readListedPrefix = vi.fn<NonNullable<SessionPersistence['readListedPrefix']>>()
+    .mockResolvedValueOnce({
+      meta: record.header, events: record.events, fromSeq: SessionLogOffset(0), inheritedEventCount: SessionLogOffset(0),
+    })
+    .mockResolvedValue(undefined)
+  f.ctx.set('sessionPersistence', { ...f.provider, readListedPrefix } as never)
+  expect(await f.list()).toMatchObject([{ updatedAt: 100 }])
+  expect(readListedPrefix).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    header: record.header, revision: record.revision, sizeBytes: 5,
+  }), 1024, undefined)
+  expect(f.readFrom).not.toHaveBeenCalled()
+
+  record.events = [{ ...record.events[0]!, time: 300 }]
+  record.revision = SessionPersistenceRevision('external-change')
+  expect(await f.list()).toMatchObject([{ updatedAt: 300 }])
+  expect(readListedPrefix).toHaveBeenCalledTimes(2)
+  expect(f.readFrom).toHaveBeenCalledTimes(1)
+  expect(await f.list()).toMatchObject([{ updatedAt: 300 }])
+  expect(f.readFrom).toHaveBeenCalledTimes(1)
+})
+
 it('reuses the storage listing reader and observes an external change, removal and addition', async () => {
   const f = await fixture({ coldSummaryCacheMaxEntries: 0 })
   const second = f.add('second')
-  const read = vi.fn(f.listSnapshots.getMockImplementation()!)
+  const read = vi.fn(f.listSnapshots.getMockImplementation())
   const open = vi.fn(() => read)
   f.provider.openSnapshotListing = open
 

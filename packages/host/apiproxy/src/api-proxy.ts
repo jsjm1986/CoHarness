@@ -61,9 +61,10 @@ import type {
   SessionPersistence,
   SessionPersistencePage,
   SessionPersistencePageRequest,
+  SessionPersistenceSnapshot,
 } from '@deepseek-ai/dsh-session-persistence'
 import { isDeepStrictEqual } from 'node:util'
-import { openPersonalSessionCatalog, readCatalogSnapshots, type SessionCatalogSelection } from './personal-session-catalog.ts'
+import { openPersonalSessionCatalog, readCatalogSnapshots, type CatalogSnapshot, type SessionCatalogSelection } from './personal-session-catalog.ts'
 import {
   ColdSummaryCache, DEFAULT_COLD_SUMMARY_CACHE_MAX_BYTES, DEFAULT_COLD_SUMMARY_CACHE_MAX_ENTRIES,
 } from './cold-summary-cache.ts'
@@ -1219,6 +1220,11 @@ function summarize(session: Session, running: boolean): SessionSummary {
   }
 }
 
+/** Whether the catalog records a source revision a provider can verify. */
+function hasListedRevision(snapshot: CatalogSnapshot): snapshot is SessionPersistenceSnapshot {
+  return snapshot.revision !== undefined
+}
+
 /**
  * Verify a possibly blank cold Session only when its physical artifact passes
  * the configured per-Session size check. A stale `blank: true`, an
@@ -1229,29 +1235,34 @@ function summarize(session: Session, running: boolean): SessionSummary {
 async function probeColdSessionMetadata(
   ctx: Context,
   persistence: SessionPersistence,
-  meta: SessionHeader,
+  snapshot: CatalogSnapshot,
   maxBytes: number,
   signal?: AbortSignal,
   retry?: Set<SessionId>,
 ): Promise<{ header: SessionHeader; metadata: SessionListMetadata; events: readonly SessionEvent[] } | undefined> {
   if (maxBytes === 0) return undefined
   signal?.throwIfAborted()
+  const meta = snapshot.header
   const location = persistence.locate(meta)
   if (location === undefined) return undefined
-  signal?.throwIfAborted()
-  let size: number
   try {
-    size = (await stat(location.path)).size
-  } catch {
+    let prefix = hasListedRevision(snapshot) && snapshot.sizeBytes !== undefined && snapshot.sizeBytes <= maxBytes
+      ? await persistence.readListedPrefix?.(snapshot, maxBytes, signal) : undefined
+    if (prefix === undefined) {
+      signal?.throwIfAborted()
+      let size: number
+      try {
+        size = (await stat(location.path)).size
+      } catch {
+        signal?.throwIfAborted()
+        retry?.add(meta.id)
+        return undefined
+      }
+      if (size > maxBytes) return undefined
+      prefix = await persistence.readFrom(meta.id, SessionLogOffset(0), signal)
+    }
     signal?.throwIfAborted()
-    retry?.add(meta.id)
-    return undefined
-  }
-  if (size > maxBytes) return undefined
-  try {
-    const { meta: header, events } = await persistence.readFrom(meta.id, SessionLogOffset(0), signal)
-    signal?.throwIfAborted()
-    return { header, metadata: sessionListMetadata(events), events }
+    return { header: prefix.meta, metadata: sessionListMetadata(prefix.events), events: prefix.events }
   } catch (error) {
     signal?.throwIfAborted()
     retry?.add(meta.id)
@@ -1264,15 +1275,16 @@ async function probeColdSessionMetadata(
 async function summarizeCold(
   ctx: Context,
   persistence: SessionPersistence,
-  meta: SessionHeader,
+  snapshot: CatalogSnapshot,
   metadata: SessionListMetadata | undefined,
   blankProbeMaxBytes: number,
   signal?: AbortSignal,
   retry?: Set<SessionId>,
 ): Promise<{ summary: ColdSessionSummary; verifiedHeader: SessionHeader | undefined }> {
+  const meta = snapshot.header
   const probed = metadata?.blank === false
     ? undefined
-    : await probeColdSessionMetadata(ctx, persistence, meta, blankProbeMaxBytes, signal, retry)
+    : await probeColdSessionMetadata(ctx, persistence, snapshot, blankProbeMaxBytes, signal, retry)
   const resolvedMetadata = probed?.metadata ?? metadata
   const summary: ColdSessionSummary = {
     sessionId: meta.id,
@@ -3837,7 +3849,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
               const metadata = snapshot.content ?? projections?.values.sessionListMetadata
               let summary = metadata?.blank === false ? undefined : coldSummaries.get(snapshot)
               if (summary === undefined) {
-                const resolved = await summarizeCold(ctx, persistence, meta, metadata, coldBlankProbeMaxBytes, signal, selection?.retry)
+                const resolved = await summarizeCold(ctx, persistence, snapshot, metadata, coldBlankProbeMaxBytes, signal, selection?.retry)
                 summary = resolved.summary
                 if (resolved.verifiedHeader !== undefined && snapshot.revision !== undefined) {
                   if (isDeepStrictEqual(resolved.verifiedHeader, meta)) {

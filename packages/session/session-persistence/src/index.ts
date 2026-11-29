@@ -895,6 +895,16 @@ export abstract class SessionPersistence extends Service {
   }
 
   /**
+   * Read the committed prefix of a listed revision through a provider-owned file observation.
+   * @param snapshot - the exact snapshot returned by this provider's listing.
+   * @param maxBytes - maximum physical artifact size eligible for this read.
+   * @param signal - optional cancellation for the read.
+   * @returns the validated prefix, or undefined when the observation cannot supply a bounded read.
+   */
+  readListedPrefix?(snapshot: SessionPersistenceSnapshot, maxBytes: number, signal?: AbortSignal):
+  Promise<SessionEventSuffix | undefined>
+
+  /**
    * Read one exact event from the validated committed prefix.
    * @param id - stored Session identity.
    * @param seq - logical sequence to verify.

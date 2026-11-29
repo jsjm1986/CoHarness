@@ -4,13 +4,13 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
-import { SessionSeq, type SessionEvent, type SessionHeader } from '@deepseek-ai/dsh-session'
+import { SESSION_FORMAT_VERSION, SessionSeq, type SessionEvent, type SessionHeader } from '@deepseek-ai/dsh-session'
 import { SessionPersistenceNotFoundError } from '@deepseek-ai/dsh-session-persistence'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import { execaNode } from 'execa'
-import { expect, it } from 'vitest'
+import { assert, expect, it } from 'vitest'
 import { meta } from '../../session-persistence/tests/contract.ts'
-import { eventLines, logPath, toHeaderLine } from '../src/format.ts'
+import { eventLines, generationLogPath, logPath, toHeaderLine } from '../src/format.ts'
 import { compressZstdFrame } from '../src/zstd.ts'
 
 const writerFile = fileURLToPath(new URL('./fixtures/catalog-writer.mjs', import.meta.url))
@@ -29,6 +29,8 @@ it.for(['none', 'zstd'] as const)('observes external creation, content changes, 
   await ctx.plugin(JsonlSessionPersistence, { root, compression })
   const persistence = ctx.sessionPersistence
   const listing = persistence.openSnapshotListing()
+  assert(persistence.readListedPrefix !== undefined)
+  const readListedPrefix = persistence.readListedPrefix.bind(persistence)
   expect(await listing(test.signal)).toEqual([])
 
   async function observe(header: SessionHeader, events?: readonly SessionEvent[]) {
@@ -41,6 +43,8 @@ it.for(['none', 'zstd'] as const)('observes external creation, content changes, 
       const inspected = await persistence.inspect(header.id, test.signal)
       expect(inspected).toMatchObject({ meta: header, events })
       expect(row?.header).toEqual(inspected.meta)
+      expect(await readListedPrefix(row!, row!.sizeBytes!, test.signal))
+        .toMatchObject({ meta: header, events })
     }
     expect(listed).toEqual(await persistence.listSnapshots(test.signal))
     return listed
@@ -78,7 +82,10 @@ it.for(['none', 'zstd'] as const)('observes external creation, content changes, 
     await change('append', path, events)
     const appended = (await observe(subject, turn)).find(row => row.header.id === subject.id)!
     expect(appended.revision).not.toBe(before.revision)
+    expect(await readListedPrefix(before, 1024, test.signal)).toBeUndefined()
     expect(appended.sizeBytes).toBe(before.sizeBytes! + events.length)
+    expect(await readListedPrefix(appended, appended.sizeBytes! - 1, test.signal)).toBeUndefined()
+    expect(await readListedPrefix({ ...appended }, 1024, test.signal)).toBeUndefined()
     expect(await directoryTimes()).toEqual(unchangedDirectories)
 
     const edited = { ...subject, agentPreset: 'Y' }
@@ -95,12 +102,20 @@ it.for(['none', 'zstd'] as const)('observes external creation, content changes, 
     const replacementBytes = Buffer.concat([await headerFrame(replacement), events])
     expect(replacementBytes.length).toBe(editedBytes.length)
     await change('replace', path, replacementBytes, fixedTime)
+    expect(await readListedPrefix(overwritten, 1024, test.signal)).toBeUndefined()
     const replaced = (await observe(replacement, turn)).find(row => row.header.id === subject.id)!
     const current = await stat(path, { bigint: true })
     expect([current.size, current.mtimeNs]).toEqual([prior.size, prior.mtimeNs])
     expect(replaced.revision).not.toBe(overwritten.revision)
 
+    const futureVersion = SESSION_FORMAT_VERSION + 1
+    const future = generationLogPath(root, replacement.cwd, replacement.id, futureVersion, compression)
+    await change('create', future, await frame(`${JSON.stringify({ ...toHeaderLine(replacement), version: futureVersion })}\n`))
+    expect(await readListedPrefix(replaced, 1024, test.signal)).toBeUndefined()
+    await change('remove', future)
+
     await change('remove', path)
+    expect(await readListedPrefix(replaced, 1024, test.signal)).toBeUndefined()
     await observe(replacement)
     await change('remove', dirname(dirname(file(remote))))
     const retained = await observe(remote)

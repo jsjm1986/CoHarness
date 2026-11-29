@@ -3,15 +3,13 @@
 import { isDeepStrictEqual } from 'node:util'
 import { symbols, type Context } from '@deepseek-ai/cordis'
 import { CollaborationError, collaborationOf, type CollaborationAuthority } from '@deepseek-ai/dsh-collaboration'
-import type { Session, SessionHeader, SessionId } from '@deepseek-ai/dsh-session'
-import SessionPersistence, { SessionPersistenceReadError, type SessionPersistenceRevision } from '@deepseek-ai/dsh-session-persistence'
-import type { PersonalSessionCatalogReader, SessionListMetadata, SessionSummary } from './api/index.ts'
+import type { Session, SessionId } from '@deepseek-ai/dsh-session'
+import SessionPersistence, { SessionPersistenceReadError, type SessionPersistenceRevision, type SessionPersistenceSnapshot } from '@deepseek-ai/dsh-session-persistence'
+import type { PersonalSessionCatalogReader, SessionSummary } from './api/index.ts'
 
 /** One materialized header. Header-only persistence implementations cannot certify incremental reads. */
-interface CatalogSnapshot {
-  readonly header: SessionHeader
+export interface CatalogSnapshot extends Omit<SessionPersistenceSnapshot, 'revision'> {
   readonly revision?: SessionPersistenceRevision
-  readonly content?: SessionListMetadata
 }
 
 /** Inputs and read outcomes shared with the session.list selector. */

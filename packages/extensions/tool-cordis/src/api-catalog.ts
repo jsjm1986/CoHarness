@@ -3293,6 +3293,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'storage metadata, the requested offset, and stored events with `seq >= fromSeq`.',
       },
       {
+        signature: 'readListedPrefix?(snapshot: SessionPersistenceSnapshot, maxBytes: number, signal?: AbortSignal): Promise<SessionEventSuffix | undefined>',
+        description: 'Read the committed prefix of a listed revision through a provider-owned file observation.',
+        parameters: [{ name: 'snapshot', description: 'the exact snapshot returned by this provider\'s listing.' }, { name: 'maxBytes', description: 'maximum physical artifact size eligible for this read.' }, { name: 'signal', description: 'optional cancellation for the read.' }],
+        returns: 'the validated prefix, or undefined when the observation cannot supply a bounded read.',
+      },
+      {
         signature: 'async readCommittedEvent(id: SessionId, seq: SessionLogOffset, signal?: AbortSignal): Promise<SessionEvent | undefined>',
         description: 'Read one exact event from the validated committed prefix.',
         parameters: [{ name: 'id', description: 'stored Session identity.' }, { name: 'seq', description: 'logical sequence to verify.' }, { name: 'signal', description: 'optional cancellation for the storage read.' }],

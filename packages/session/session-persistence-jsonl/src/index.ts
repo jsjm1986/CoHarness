@@ -15,7 +15,7 @@ import {
   coharnessJsonlFormatCatalog as sessionFormatCatalog,
   createCoharnessJsonlFormatCatalogWithChildren,
 } from '@deepseek-ai/dsh-session-format-catalog'
-import { readdirSync, type Dirent } from 'node:fs'
+import { constants, readdirSync, type Dirent } from 'node:fs'
 import { open, mkdir, readdir, realpath, link, rm, stat, truncate, type FileHandle } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
@@ -27,7 +27,7 @@ import {
   SessionPersistenceCorruptionError,
   SessionAlreadyExistsError, SessionPersistenceNotFoundError,
   assertStoredId, materializeCreateHeader, sessionFormatVersionRefusal, validateStoredEvents,
-  type SessionAccess, type SessionHandle,
+  type SessionAccess, type SessionEventSuffix, type SessionHandle,
   type SessionHandleReadResult,
   type SessionLocation, type SessionPersistenceCreateOptions,
   type SessionPersistenceListOptions, type SessionPersistenceOpenOptions,
@@ -328,6 +328,7 @@ class JsonlSessionPersistence extends SessionPersistence {
    * revision guard.
    */
   private readonly coldLogMemo = new Map<SessionId, StoredLog>()
+  private readonly listedPaths = new WeakMap<SessionPersistenceSnapshot, { path: string; revision: PersistenceRevision }>()
   /** One joinable decode/migration operation per selected historical Session file revision. */
   private readonly migrationPreparations = new Map<SessionId, MigrationPreparation>()
   private readonly preparationTasks = new Set<Promise<PreparedStoredLog>>()
@@ -637,6 +638,48 @@ class JsonlSessionPersistence extends SessionPersistence {
     return signal => this.listDirectory(signal, listing)
   }
 
+  /** @inheritdoc */
+  override readListedPrefix(snapshot: SessionPersistenceSnapshot, maxBytes: number, signal?: AbortSignal):
+  Promise<SessionEventSuffix | undefined> {
+    signal?.throwIfAborted()
+    const listed = this.listedPaths.get(snapshot)
+    if (listed === undefined || listed.revision !== snapshot.revision) return Promise.resolve(undefined)
+    if (this.openingClosed) return Promise.reject(new Error('session-persistence-jsonl is closed'))
+    return this.trackOpen(this.readObservedPrefix(listed.path, listed.revision, snapshot.header.id, maxBytes, signal))
+  }
+
+  private async readObservedPrefix(path: string, revision: PersistenceRevision, id: SessionId, maxBytes: number,
+    signal?: AbortSignal): Promise<SessionEventSuffix | undefined> {
+    const selected = await this.resolveGenerationInDirectory(dirname(path), signal)
+    if (selected?.sourcePath !== path) return undefined
+    const handle = await open(path, constants.O_RDONLY | constants.O_NONBLOCK).catch((error: unknown) => {
+      signal?.throwIfAborted()
+      if (isENOENT(error)) return undefined
+      throw error
+    })
+    if (handle === undefined) return undefined
+    let bytes: Buffer
+    try {
+      signal?.throwIfAborted()
+      const before = await handle.stat({ bigint: true })
+      signal?.throwIfAborted()
+      if (!before.isFile() || !(before.size <= maxBytes) || fileRevision(before) !== revision) return undefined
+      bytes = Buffer.allocUnsafe(Number(before.size))
+      const { bytesRead } = await handle.read(bytes, 0, bytes.length, 0)
+      signal?.throwIfAborted()
+      if (bytesRead !== bytes.length || fileRevision(await handle.stat({ bigint: true })) !== revision) return undefined
+    } finally {
+      await handle.close()
+    }
+    const stored = await this.decodeStoredLog(path, id, bytes, revision, signal)
+    return {
+      meta: stored.meta,
+      inheritedEventCount: stored.inheritedEventCount,
+      fromSeq: SessionLogOffset(0),
+      events: stored.events.slice(),
+    }
+  }
+
   private async listDirectory(signal?: AbortSignal, listing?: SnapshotListing): Promise<SessionPersistenceSnapshot[]> {
     const snapshots: SessionPersistenceSnapshot[] = []
     const listed = new Set<SessionId>()
@@ -687,7 +730,10 @@ class JsonlSessionPersistence extends SessionPersistence {
             ? SessionPersistenceRevision(`${revision}:${corpusRevision}`) : revision,
           sizeBytes: Number(identity.size),
         }
-        if (opened.get(artifact.path) === revision) next.set(artifact.path, { ...snapshot, header: { ...snapshot.header } })
+        if (opened.get(artifact.path) === revision) {
+          next.set(artifact.path, { ...snapshot, header: { ...snapshot.header } })
+          this.listedPaths.set(snapshot, { path: artifact.path, revision })
+        }
         return snapshot
       } catch (error: unknown) {
         signal?.throwIfAborted()
@@ -696,7 +742,10 @@ class JsonlSessionPersistence extends SessionPersistence {
       }
     }, next.size === 0 ? undefined : (artifact) => {
       const known = next.get(artifact.path)
-      return known === undefined ? undefined : { header: artifact.header, revision: known.revision, sizeBytes: known.sizeBytes }
+      if (known === undefined) return undefined
+      const snapshot = { header: artifact.header, revision: known.revision, sizeBytes: known.sizeBytes }
+      this.listedPaths.set(snapshot, { path: artifact.path, revision: known.revision })
+      return snapshot
     }))
     for (const snapshot of statted) {
       if (snapshot === undefined) continue
