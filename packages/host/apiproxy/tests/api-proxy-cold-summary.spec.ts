@@ -45,7 +45,7 @@ async function fixture(limits: { coldSummaryCacheMaxEntries?: number; coldSummar
   const listSnapshots = vi.fn(async () => [...records.values()].map(({ header, revision }) => ({ header, revision })))
   const provider: {
     listSnapshots: typeof listSnapshots
-    openSnapshotListing?: SessionPersistence['openSnapshotListing']
+    openSnapshotListing?: () => typeof listSnapshots
     readRevision: (id: SessionId) => Promise<SessionPersistenceRevision | undefined>
     locate: () => { kind: 'jsonl'; path: string }
     readFrom: typeof readFrom
