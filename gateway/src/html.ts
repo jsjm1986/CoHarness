@@ -267,8 +267,8 @@ if (hint.has('projectDecisionRoot') && [...verified].every(([key,value]) => hint
   return layout(t('stoppedTitle'), `<div class="card">
 <div class="brand">${BRAND_LOCK}</div>
 <h1>${t('stoppedHeading')}</h1><p>${t('stoppedBody')}</p>
-${handoffLink === '' ? '' : `<p><a class="navigation-action" data-project-handoff href="${escapeHtml(handoffLink)}">${t('stoppedHandoff')}</a></p>`}
-<form method="post" action="${escapeHtml(action)}">
+${handoffLink === '' ? '' : `<p><a class="navigation-action" data-project-handoff href="${escapeHtml(handoffLink)}">${t('stoppedHandoff')}</a></p>
+`}<form method="post" action="${escapeHtml(action)}">
 <input type="hidden" name="kind" value="${target.kind === 'user' ? 'personal' : 'project'}">
 ${target.kind === 'project' ? `<input type="hidden" name="projectId" value="${escapeHtml(String(target.id))}">` : ''}
 <button type="submit">${t('stoppedStart')}</button></form></div>${sourceReturn}`, '', language)
