@@ -16,7 +16,7 @@ import type { RowSelection, WorkbenchRowsPage } from './workbench-rows.ts'
 import type { RuntimeId, RuntimeNodeId } from './runtime-catalog.ts'
 
 import { canPatch, conversation, parseCatalogPublication, snapshot, workspace } from './workspace-catalog-publication.ts'
-import { patchControlCatalog } from './workspace-catalog-control.ts'
+import { catalogPublicationScopeSql, patchControlCatalog, type CatalogPublicationScope } from './workspace-catalog-control.ts'
 export type { PersonalWorkspaceSnapshot } from './workspace-catalog-publication.ts'
 
 /** Runtime-owned Workspace directory projection; values are metadata, never execution authority. */
@@ -51,21 +51,18 @@ export class PostgresWorkspaceCatalog {
         return
       }
     }
+    const account = subject.target.kind === 'user' ? subject.target.id : null
+    const project = subject.target.kind === 'project' ? subject.target.id : null
+    const scope: CatalogPublicationScope = [subject.organizationId, runtime, this.context.nodeId, subject.generation, account, project]
+    const receiver = createHash('sha256').update(JSON.stringify([subject.organizationId,this.context.nodeId,runtime,subject.target.id])).digest('hex')
+    if ('kind' in data && data.base.endsWith(':' + receiver)) {
+      const head = await patchControlCatalog(this.context.pool, scope,
+        { ...data, base: data.base.slice(0,-(receiver.length + 1)) })
+      if (head !== undefined) return head === null ? null : head + ':' + receiver
+    }
     return transaction(this.context.pool, async client => {
-      const current = await client.query<{ placed: boolean }>(`SELECT EXISTS(SELECT 1 FROM harness.personal_directory_placement p
-        WHERE p.organization_id=i.organization_id AND p.runtime_id=i.runtime_id AND p.node_id=i.assigned_node_id AND p.owner_id=i.user_id) placed
-        FROM harness.instances i WHERE i.organization_id=$1 AND i.runtime_id=$2 AND i.assigned_node_id=$3 AND i.generation=$4
-          AND CASE WHEN $5::bigint IS NOT NULL THEN EXISTS (
-            SELECT FROM harness.users u JOIN harness.memberships m ON (m.organization_id,m.user_id)=(u.organization_id,u.id)
-            JOIN harness.organizations o ON o.id=u.organization_id
-            JOIN harness.computer_use_permissions g ON (g.organization_id,g.user_id,g.node_id)=(u.organization_id,u.id,i.assigned_node_id)
-            WHERE (u.organization_id,u.id)=(i.organization_id,i.user_id) AND u.public_id=$5 AND u.status='active' AND u.deleted_at IS NULL
-              AND m.status='active' AND o.status='active' AND g.enabled FOR SHARE OF u,m,o,g)
-          ELSE EXISTS (SELECT FROM harness.projects p WHERE (p.organization_id,p.id)=(i.organization_id,i.project_id) AND p.public_id=$6) END
-        FOR SHARE OF i`,
-      [subject.organizationId, runtime, this.context.nodeId, subject.generation, subject.target.kind === 'user' ? subject.target.id : null, subject.target.kind === 'project' ? subject.target.id : null])
+      const current = await client.query<{ placed: boolean }>(catalogPublicationScopeSql, [...scope])
       if (current.rowCount !== 1) throw new CollaborationDeniedError('forbidden')
-      const receiver = createHash('sha256').update(JSON.stringify([subject.organizationId,this.context.nodeId,runtime,subject.target.id])).digest('hex')
       if ('kind' in data && !data.base.endsWith(':' + receiver)) return null
       if (current.rows[0]!.placed) {
         if (this.local === undefined || subject.target.kind !== 'user') throw new NodeContentUnavailable()
@@ -79,11 +76,7 @@ export class PostgresWorkspaceCatalog {
         }
         return
       }
-      if ('kind' in data) {
-        const head = await patchControlCatalog(client,subject.organizationId,runtime,subject.generation,
-          { ...data, base: data.base.slice(0,-(receiver.length + 1)) })
-        return head === null ? null : head + ':' + receiver
-      }
+      if ('kind' in data) return null
       const accepted = await client.query<{stamp:string}>(`INSERT INTO harness.runtime_workspace_catalog(organization_id,runtime_id,generation,revision,items,conversations)
       VALUES($1,$2,$3,$4,$5::jsonb,$6::jsonb)
       ON CONFLICT(organization_id,runtime_id) DO UPDATE SET generation=excluded.generation,revision=excluded.revision,

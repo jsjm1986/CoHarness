@@ -90,6 +90,32 @@ describe('AssistantStreamRegistry', () => {
     registry.forget('s-1' as SessionId)
     expect(registry.snapshot('s-1' as SessionId)).toEqual({ baseline: { revision: 0 }, ordinal: 0 })
   })
+
+  it('keeps stream push ids compressible within one session and fresh after disposal', () => {
+    const registry = new AssistantStreamRegistry()
+    const first = agent('s-1', 5)
+    const other = agent('s-2', 0)
+
+    registry.accept(first, start())
+    const startId = registry.pushId(first.session.id)
+    registry.accept(other, start())
+    const otherId = registry.pushId(other.session.id)
+    registry.accept(first, chunk(2, 0))
+    const chunkId = registry.pushId(first.session.id)
+    registry.accept(first, end(3, 1))
+    const endId = registry.pushId(first.session.id)
+
+    expect(startId).toMatch(/^[a-f0-9]{8}-[a-f0-9]{4}-8[a-f0-9]{3}-[89ab][a-f0-9]{3}-000000000001$/)
+    expect(chunkId).toBe(`${startId.slice(0, 24)}000000000002`)
+    expect(endId).toBe(`${startId.slice(0, 24)}000000000003`)
+    expect(otherId.slice(0, 24)).not.toBe(startId.slice(0, 24))
+    expect(otherId.endsWith('000000000001')).toBe(true)
+
+    registry.forget(first.session.id)
+    expect(() => registry.pushId(first.session.id)).toThrow('Accept an assistant stream frame')
+    registry.accept(first, start())
+    expect(registry.pushId(first.session.id)).not.toBe(startId)
+  })
 })
 
 describe('stream frame wiring', () => {

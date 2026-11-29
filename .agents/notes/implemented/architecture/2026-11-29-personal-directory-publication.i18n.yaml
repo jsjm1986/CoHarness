@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-11-29-personal-directory-publication.md
 document:
-  en: d35405d9a0cc2d81205dec1464ab7f131691ec0e
-  zh: 8d0c2d8a97004087485db313abb7d14cbfb79b66
+  en: a530be7e9c9ef9e95d9a84862228d00b22fa1d01
+  zh: 48db4e3eb970aef8efcab1f050c9538bea9a8720
 /agent-note-personal-directory-changes-require-a-committed-receiver-acknowledgment:
   en: ff832086c337e157
   zh: 2cc5f25833b40600
@@ -12,8 +12,8 @@ document:
   en: 879b362aa1ac2703
   zh: 59c1db0a00410e0e
 /agent-note-personal-directory-changes-require-a-committed-receiver-acknowledgment/decision:
-  en: bf5e6d3e5ff01ebf
-  zh: b83e24042a10e4f9
+  en: 235ae3e4c0204e3d
+  zh: de0d2757e914a6d9
 /agent-note-personal-directory-changes-require-a-committed-receiver-acknowledgment/alternatives-considered:
   en: 56914cd25f9c0272
   zh: 0e88ccbda59152fe

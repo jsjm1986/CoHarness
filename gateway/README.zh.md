@@ -51,6 +51,8 @@ API 请求可通过 `dshRuntime=<环境 UUID>` 选择获授权的环境。显式
 | `HGW_DATABASE_CONTROL_MAX_CONNECTIONS` | 6 | 就绪检查、租约控制及写入代次检查的保留池连接数上限，最多保留 2 条预热连接 |
 | `HGW_DATABASE_CONTROL_MAX_CHECKOUT_QUEUE` | 32 | 保留控制池的未完成连接获取上限 |
 | `HGW_DATABASE_CONTROL_TUNNEL_PORT` | 未设置 | 控制池和访问失效监听池专用的 PostgreSQL 回环转发端口。两个转发必须指向同一数据库。 |
+| `HGW_DATABASE_ADMISSION_TUNNEL_PORT` | 未设置 | 就绪会话准入语句使用的独立治理库回环转发端口。端口须与业务和控制池不同，且指向同一数据库。 |
+| `HGW_DATABASE_ADMISSION_MAX_CONNECTIONS` | 4 | 可选的准入连接池连接数上限。 |
 | `HGW_DATABASE_CONNECTION_TIMEOUT_MS` | 5 秒 | 各连接池的最长连接获取等待时间 |
 | `HGW_ORGANIZATION_SLUG` | `default` | 本进程选择的现有活跃 PostgreSQL 企业 |
 | `HGW_COMPUTE_NODE_NAME` | `local` | 拥有挂载、端口和实例状态的现有活跃计算节点 |
@@ -259,7 +261,7 @@ Gateway 初始化保留活跃分配及其容量预留。macOS/Linux 本地 Runti
 
 启动指纹不兼容时保留 Runtime 进程，新入口返回 `503 INSTANCE_UNAVAILABLE` 并提示等待安全升级。Gateway 重启可能因授权流中断而中断任务。管理员确认安全停止点后，再停止并重新启动 Runtime。在进程停止前保留其不可变发布文件。基础设施关闭和已确认故障保留 `desired_state='running'`，因此常驻与定时工作不依赖近期浏览器访问即可恢复；手动、空闲和撤权停止清除该意图。从未启动的分配保持停止。参见[升级保留策略](../.agents/notes/implemented/architecture/2026-11-11-runtime-survivor-retention.zh.md)和[期望状态恢复](../.agents/notes/implemented/architecture/2026-11-11-runtime-desired-state-reconcile.zh.md)。
 
-热代理路由同时读取分配、状态、端口和代次，再检查该代次的监督进程与资源登记，不缓存就绪状态。HTTP 和 WebSocket 活动准入在一条数据库语句中检查当前分配资格并记录活动，然后才保留 Runtime 引用。明确的 Runtime 身份由这条语句验证；仅提供所有者时仍先解析无歧义的分配。准入继续与启动、停止和空闲回收保持顺序。已释放的引用不会因活动写入失败而恢复。受管租约过期后，只有节点重新可用、Runtime 引用与资源占用已释放、原按需进程签发空闲证明，Gateway 才会自动换代。Gateway 先确认旧进程终止，再签发新代次。常驻进程和状态未确认的工作保留原占用，直到确认能安全停止。过期凭据仍然失效。目录读取和浏览器资源 GET/HEAD 请求不会启动恢复。Runtime 不可用时资源请求返回503；手动停止时仍返回409。重试资源请求前，先显式重新打开其工作台。参见[Runtime 原子准入](../.agents/notes/implemented/architecture/2026-11-01-atomic-runtime-activity-admission.zh.md)。
+热代理路由同时读取分配、状态、端口和代次，再检查该代次的监督进程与资源登记，不缓存就绪状态。HTTP 和 WebSocket 活动准入在一条数据库语句中检查当前分配资格并记录活动，然后才保留 Runtime 引用。明确的 Runtime 身份由这条语句验证；仅提供所有者时仍先解析无歧义的分配。准入继续与启动、停止和空闲回收保持顺序。已释放的引用不会因活动写入失败而恢复。托管节点重连后，周期协调可替换仍绑定旧连接的就绪代次。换代要求节点当前可用、Runtime 引用与资源占用已释放，并由原按需进程签发空闲证明。Gateway 先确认旧进程终止，再签发新代次。常驻进程和状态未确认的工作保留原占用，直到确认能安全停止。过期凭据仍然失效。目录读取和浏览器资源 GET/HEAD 请求不会启动恢复。Runtime 不可用时资源请求返回503；手动停止时仍返回409。重试资源请求前，先显式重新打开其工作台。参见[Runtime 原子准入](../.agents/notes/implemented/architecture/2026-11-01-atomic-runtime-activity-admission.zh.md)。
 
 严格限定的带修订插件模块及哈希 Runtime 资源在普通浏览器认证后使用只读准入。一条新的治理语句检查登录、组织、账号、电脑／项目访问权、精确 Runtime 代次、资源登记、节点租约与入口拓扑。本地生命周期队列先检查已有监督进程，再执行该读取，保留代次但不写执行活跃时间。已连接的访问监控必须恰好应用查询返回的修订；撤权、监控断开或最早登录／节点期限会关闭响应。接收 Runtime 校验绑定精确 GET/HEAD 与 URL 的受限用途签名。远程传输仍使用已有有界节点通道。未版本化资源、事件和 API 保留普通路由。该路径绝不挂接、启动、停止或替换进程；未跟踪或不兼容的代次返回503，直到显式打开工作台。浏览器登录校验仍保留原有续期行为。参见[不可变资源准入](../.agents/notes/implemented/architecture/2026-11-17-runtime-immutable-resource-admission.zh.md)。
 
@@ -507,7 +509,7 @@ Gateway 使用认证账户当前有效的企业和成员资格注册、删除 An
 
 所选 Runtime 的所属 Gateway 提供 `GET /account/api/workbench/rows`。个人工作区请求可使用 `kind=workspaces&include=conversations` 同时获取首屏会话，两页合计须符合响应字节上限。个人目录迁至节点存储前，每页通过一次治理库查询核对存储位置、当前权限并读取限定数量的目录条目。迁移后，所属节点在返回本地条目前再次核对位置和权限。
 
-每次写入个人目录时，Gateway 都核对分配的计算机、账户和 Runtime 代次。接收方确认提交后，下一修订可只发送差量。迁移前，PostgreSQL 在本地事务中合并差量并保留 JSONB 目录的顺序。迁移后，计算机仅更新 SQLite 中变化的行和工作区成员关系。存储迁移或回执不匹配都需要重新发送完整目录。参见[个人目录发布决策](../.agents/notes/implemented/architecture/2026-11-29-personal-directory-publication.zh.md)。
+每次写入个人目录时，Gateway 都核对分配的计算机、账户和 Runtime 代次。接收方确认提交后，下一修订可只发送差量。迁移前，PostgreSQL 用一条语句检查权限并把差量合并到有序的 JSONB 目录。语句提交时，PostgreSQL 释放所持的锁。迁移后，计算机仅更新 SQLite 中变化的行和工作区成员关系。存储迁移或回执不匹配都需要重新发送完整目录。参见[个人目录发布决策](../.agents/notes/implemented/architecture/2026-11-29-personal-directory-publication.zh.md)。
 
 账户工作台额外提供 `/account/api/workbench/catalog`，只返回个人空间和成员可访问项目的对话元数据，不包含 transcript 内容。只有个人会话目录和归档目录都读取完成，`personalComplete` 字段才为 true。个人 runtime 不可用时仍可返回经过 ACL 过滤的项目记录，但不完整的个人目录不能证明会话已删除，也不能移除已保存的个人窗格。浏览器 API 与 WebSocket 请求可以携带 `dshTarget` 选择器；Gateway 会在解析目标运行时和签发 principal 前，根据当前认证成员关系重新校验该选择器。这样并行面板可以保持独立运行时连接，同时继续使用同一套 ACL、sandbox 和 approval 检查。
 

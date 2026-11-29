@@ -2126,12 +2126,16 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
   ctx.on('agent/assistant-stream', ({ agent, frame: streamFrame }) => {
     const ordinal = assistantStreams.accept(agent, streamFrame)
     if (muxQueues.size === 0) return
-    const packet = frame({
-      type: 'session/assistant-stream' as const,
-      sessionId: agent.session.id,
-      frame: wireStreamFrame(streamFrame, streamDurableCursor(agent.session)),
-    })
-    for (const subscriber of muxQueues) subscriber.publishAssistant(agent.session, packet, ordinal)
+    const session = agent.session
+    const packet = {
+      rpcId: assistantStreams.pushId(session.id),
+      payload: {
+        type: 'session/assistant-stream' as const,
+        sessionId: session.id,
+        frame: wireStreamFrame(streamFrame, streamDurableCursor(session)),
+      },
+    }
+    for (const subscriber of muxQueues) subscriber.publishAssistant(session, packet, ordinal)
   })
   // Presenter registrations are part of a history response. A hot composition
   // change must not leave a cached page carrying views from the old registry.

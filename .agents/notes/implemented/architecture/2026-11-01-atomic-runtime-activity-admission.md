@@ -35,3 +35,5 @@ An expired managed node connection cannot authorize its existing Runtime. On re-
 ## Consequences
 
 An exact assignment needs one admission statement without weakening its predicates. Refused admission leaves both activity and reference counts unchanged. Existing authority checks still govern operations and response publication after admission. No schema, Runtime identity or Session generation changes are required.
+
+On a remote PostgreSQL deployment, the ready-session qualification can use a dedicated loopback SSH forward to the same governance database. This keeps admission traffic from waiting behind older bulk writes in the shared TCP connection. Periodic reconciliation enumerates ready assignments on an obsolete managed connection. It keeps running intent through a confirmed idle stop and resumes via ordinary passive admission with a fresh generation.
