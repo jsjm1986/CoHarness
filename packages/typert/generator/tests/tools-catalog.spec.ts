@@ -40,7 +40,7 @@ describe('model-driven tool package generation', () => {
     }
     const record = ctx.typert.getPackage('@deepseek-ai/dsh-tools', 'host')
     const executor = ctx.typert.getPackage('@deepseek-ai/dsh-tool-executor-ptc', 'host')
-    expect(executor?.model.events.map(event => event.name)).toEqual(['tools/ptc-dispatch-log'])
+    expect(executor?.model.events.map(event => event.name)).toEqual(['tools/ptc-dispatch-log', 'tools/ptc-stop-program'])
     const service = record?.model.services.find(candidate => candidate.key === 'tools')
     expect(service).toBeDefined()
     expect({
