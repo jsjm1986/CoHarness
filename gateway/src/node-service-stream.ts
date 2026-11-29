@@ -376,7 +376,7 @@ export async function runNodeServiceH2Bridge(config: NodeServiceBridgeConfig, id
         if (trunkSignal.aborted || existing.destroyed) done(new NodeServiceError(503, 'node-service/unavailable'))
         else { existing.resume(); done(null, existing) }
       })
-      return undefined as unknown as Socket
+      return undefined
     }
     const attemptSignal = AbortSignal.any([trunkSignal, AbortSignal.timeout(config.requestTimeoutMs)])
     const opening = openAttestedLocalSocket(attemptSignal).then(
@@ -393,7 +393,7 @@ export async function runNodeServiceH2Bridge(config: NodeServiceBridgeConfig, id
     )
     socketOpenings.add(opening)
     void opening.then(() => { socketOpenings.delete(opening) }, () => { socketOpenings.delete(opening) })
-    return undefined as unknown as Socket
+    return undefined
   }) as Agent['createConnection']
 
   const origin = config.dialer.current()
@@ -404,8 +404,6 @@ export async function runNodeServiceH2Bridge(config: NodeServiceBridgeConfig, id
   let opened = false, responded = false
   socket.once('open', () => {
     opened = true
-    const rawSocket = (socket as unknown as { _socket?: Socket })._socket
-    rawSocket?.setNoDelay?.(true)
   })
   socket.once('unexpected-response', () => { responded = true; socket.terminate() })
   const wire = nodeServiceDuplex(socket)

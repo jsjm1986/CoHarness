@@ -4,7 +4,6 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import type { SessionSummary } from '@deepseek-ai/dsh-host-apiproxy/api'
 import { expect, it, vi } from 'vitest'
-import type { GatewayRuntime } from '../src/index.ts'
 import { publishWorkspaceCatalog } from '../src/workspace-catalog.ts'
 
 const stamp = '2026-11-28T00:00:00.000Z'
@@ -44,7 +43,7 @@ function fixture(debounceMs = 0) {
   })
   const mount = async () => {
     await ctx.plugin(() => {}).await()
-    publishWorkspaceCatalog(ctx, { request, identity: { kind: 'user', generation: 4 } } as unknown as GatewayRuntime, 1_000, reader, debounceMs)
+    publishWorkspaceCatalog(ctx, { request, identity: { generation: 4 } }, 1_000, reader, debounceMs)
     await wait(1)
   }
   const wait = (count: number) => vi.waitFor(() => { expect(bodies.length).toBe(count) }, { interval: 1 })
@@ -202,11 +201,11 @@ it.each(['base mismatch', 'disconnected'])('abandons a pending full rebuild afte
     f.ctx.emit('workspace/catalog-changed', { kind: 'unchanged' })
     await entered.promise
     const accepted: number[] = []
-    publishWorkspaceCatalog(f.ctx, { request: async (_path: string, init: RequestInit) => {
+    publishWorkspaceCatalog(f.ctx, { identity: { generation: 4 }, request: async (_path: string, init: RequestInit) => {
       const data = JSON.parse(init.body as string) as { revision: number }
       accepted.push(data.revision)
       return new Response(null)
-    } } as unknown as GatewayRuntime, 1_000)
+    } }, 1_000)
     expect(accepted).toEqual([3])
     release.resolve(undefined)
     await new Promise<undefined>((resolve) => { setImmediate(() => { resolve(undefined) }) })
@@ -365,11 +364,11 @@ it.each(['source lookup', 'network response'])('discards a stale %s while its re
     f.ctx.emit('workspace/catalog-changed', { kind: 'unchanged' })
     await entered.promise
     let accepted = 0
-    publishWorkspaceCatalog(f.ctx, { request: (_url: string, init: RequestInit) => {
+    publishWorkspaceCatalog(f.ctx, { identity: { generation: 4 }, request: (_url: string, init: RequestInit) => {
       const body = JSON.parse(init.body as string) as { revision: number }
       accepted = body.revision
       return Promise.resolve(new Response(null))
-    } } as unknown as GatewayRuntime, 1000)
+    } }, 1000)
     expect(accepted).toBe(stage === 'source lookup' ? 2 : 3)
     release.resolve(undefined)
     await new Promise<undefined>((resolve) => { setImmediate(() => { resolve(undefined) }) })

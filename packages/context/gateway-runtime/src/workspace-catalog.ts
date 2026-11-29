@@ -23,6 +23,7 @@ function publicationRevision(ctx: Context): { value: number } {
   return revision
 }
 
+type CatalogTransport = Pick<GatewayRuntime, 'request'> & { identity: Pick<GatewayRuntime['identity'], 'generation'> }
 type ConversationSource = (() => Promise<readonly SessionSummary[]>) | PersonalSessionCatalogReader
 type Changes = { items?: RowChanges<CatalogRows['items'][number]>; conversations?: RowChanges<NonNullable<CatalogRows['conversations']>[number]> }
 interface Prepared { index?: PersonalCatalogIndex; full?: CatalogRows; changes?: Changes }
@@ -40,7 +41,7 @@ function pendingChanges() {
  * @param source - personal Host catalog reader or complete-list provider. Project Runtimes omit it.
  * @param sessionEventDebounceMs - maximum coalescing delay in milliseconds for Session event bursts. Zero publishes immediately.
  */
-export function publishWorkspaceCatalog(ctx: Context, runtime: GatewayRuntime, timeoutMs: number,
+export function publishWorkspaceCatalog(ctx: Context, runtime: CatalogTransport, timeoutMs: number,
   source?: ConversationSource, sessionEventDebounceMs = 300): void {
   const lifetime = new AbortController()
   const revision = publicationRevision(ctx)

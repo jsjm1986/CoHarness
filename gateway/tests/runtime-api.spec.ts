@@ -4,7 +4,7 @@ import { sessionLogicalFormatCatalog as sessionFormatCatalog } from '@deepseek-a
 import { documentRequestSchema, GATEWAY_DOCUMENT_STORE_PATH, type DocumentStoreRequest } from '@deepseek-ai/dsh-userdoc-gateway/protocol'
 import { UserDocError, userDocErrorStatus } from '@deepseek-ai/dsh-userdoc'
 import { generateKeyPairSync } from 'node:crypto'
-import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http'
+import { ServerResponse, type IncomingHttpHeaders, type IncomingMessage } from 'node:http'
 import type { Pool } from 'pg'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { UserRow } from '../src/auth.ts'
@@ -90,17 +90,19 @@ async function request(
   } as IncomingMessage
   let status = 0
   let responseBody = ''
-  const res = {
-    setHeader(name: string, value: string) { input.captureHeaders?.set(name.toLowerCase(),String(value)); return this },
-    writeHead(nextStatus: number) {
-      status = nextStatus
-      return this
-    },
-    end(chunk?: string | Buffer) {
-      if (chunk !== undefined) responseBody += Buffer.isBuffer(chunk) ? chunk.toString() : chunk
-      return this
-    },
-  } as unknown as ServerResponse
+  const res = new ServerResponse(req)
+  vi.spyOn(res, 'setHeader').mockImplementation((name, value) => {
+    input.captureHeaders?.set(name.toLowerCase(), String(value))
+    return res
+  })
+  vi.spyOn(res, 'writeHead').mockImplementation(nextStatus => {
+    status = nextStatus
+    return res
+  })
+  vi.spyOn(res, 'end').mockImplementation((chunk?: string | Buffer) => {
+    if (chunk !== undefined) responseBody += Buffer.isBuffer(chunk) ? chunk.toString() : chunk
+    return res
+  })
   const routePath = pathname.split('?', 1)[0] ?? pathname
   let handled: boolean
   if (input.stream === true) {

@@ -641,7 +641,7 @@ describe('managed execution identity', () => {
 
   it('checks current execution permission for the first model request in an entered input scope', async () => {
     const f = await fixture()
-    const scopeId = A as unknown as ExecutionScopeId
+    const scopeId = String(A) as ExecutionScopeId
     f.setState({ ...state(), scopeId })
     const signal = new AbortController().signal
     const message = createUserMessage({ content: [{ type: 'text', text: 'Run the task' }],

@@ -59,7 +59,7 @@ describe.each(['none', 'zstd'] as const)('targeted JSONL metadata (%s)', (compre
     const first = meta('first', '/one'), second = meta('second', '/two')
     await f.write(first)
     await f.write(second)
-    const discovery = f.persistence as unknown as { listProjectDirs(signal?: AbortSignal): Promise<string[]> }
+    const discovery = f.persistence as typeof f.persistence & { listProjectDirs(signal?: AbortSignal): Promise<string[]> }
     const roots = vi.spyOn(discovery, 'listProjectDirs')
     const snapshot = await f.persistence.openSnapshotListing()()
     expect(snapshot.map(row => row.header.id)).toEqual([first.id, second.id])
@@ -71,7 +71,7 @@ describe.each(['none', 'zstd'] as const)('targeted JSONL metadata (%s)', (compre
     const f = await fixture(compression), target = { ...meta('concurrent-point'), delegationDepth: 0 }
     await f.write(target)
     const entered = Promise.withResolvers<undefined>(), release = Promise.withResolvers<undefined>()
-    const discovery = f.persistence as unknown as { listProjectDirs(signal?: AbortSignal): Promise<string[]> }
+    const discovery = f.persistence as typeof f.persistence & { listProjectDirs(signal?: AbortSignal): Promise<string[]> }
     const listProjects = discovery.listProjectDirs.bind(discovery)
     vi.spyOn(discovery, 'listProjectDirs').mockImplementationOnce(async (signal) => {
       entered.resolve(undefined)
@@ -91,7 +91,7 @@ describe.each(['none', 'zstd'] as const)('targeted JSONL metadata (%s)', (compre
     const f = await fixture(compression), target = meta('cancel-first')
     await f.write(target)
     const controller = new AbortController(), reason = new Error('stop discovery')
-    const discovery = f.persistence as unknown as { listSessionDirs(project: string, signal?: AbortSignal): Promise<string[]> }
+    const discovery = f.persistence as typeof f.persistence & { listSessionDirs(project: string, signal?: AbortSignal): Promise<string[]> }
     const listDirs = discovery.listSessionDirs.bind(discovery)
     const reads = vi.spyOn(discovery, 'listSessionDirs').mockImplementationOnce(async (...args) => {
       const dirs = await listDirs(...args)

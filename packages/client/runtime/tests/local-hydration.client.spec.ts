@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { HistoryEntry, SessionId, WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-remotes/client'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { SessionSeq } from '@deepseek-ai/dsh-session/types'
 import {
   isLocalTailCacheAllowed,
   LOCAL_HYDRATION_IDB_NAME,
@@ -49,12 +50,12 @@ function userEntry(seq: number, text: string): HistoryEntry {
   return {
     event: {
       type: 'user/message',
-      seq,
+      seq: SessionSeq(seq),
       time: 1000 + seq,
       surfaceOp: 'append',
       data: createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }),
     },
-  } as unknown as HistoryEntry
+  }
 }
 
 function installFakeIndexedDB(): void {

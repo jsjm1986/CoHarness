@@ -33,6 +33,10 @@
     "lightningcss"
   ],
   "workspaces": {
+    "gateway": {
+      "entry": ["src/**/*.ts", "scripts/**/*.mjs", "tests/**/*.{ts,mjs}"],
+      "project": ["src/**/*.ts", "scripts/**/*.mjs", "tests/**/*.{ts,mjs}"]
+    },
     "packages/util/package-manifest": {
       "project": [
         "src/**/*.ts"
@@ -55,7 +59,6 @@
       ],
       "ignoreDependencies": [
         "@deepseek-ai/dsh-ssh-helper-runtime",
-        "pg",
         "punycode"
       ],
       "project": [

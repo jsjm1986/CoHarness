@@ -17,8 +17,9 @@ function workbench() {
   const snapshot = createSnapshotStore<{ mode: string; pendingIdentity?: boolean }>({ mode: 'single' })
   const viewport = { snapshot, replaceActive: vi.fn(() => ({ ok: true })) }
   const open = vi.fn(), consumed = vi.fn()
-  const ctx = { get: (name: string) => name === 'connection' ? { hostDescription: host } : viewport,
-    sessions: { list, open }, projectUiPolicy: policy } as unknown as ClientContext
+  const services = { get: (name: string) => name === 'connection' ? { hostDescription: host } : viewport,
+    sessions: { list, open }, projectUiPolicy: policy }
+  const ctx = services as typeof services & ClientContext
   return { ctx, policy, host, list, snapshot, viewport, open, consumed }
 }
 

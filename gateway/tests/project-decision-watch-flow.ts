@@ -27,7 +27,8 @@ async function openWatch(endpoint: URL, headers: HeadersInit) {
       const newline = pending.indexOf('\n'),
         line = pending.slice(0, newline)
       pending = pending.slice(newline + 1)
-      return JSON.parse(line) as unknown
+      const frame: unknown = JSON.parse(line)
+      return frame
     },
     async close() {
       try {

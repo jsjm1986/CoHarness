@@ -417,6 +417,18 @@ describe('package payload constraints', () => {
   })
 })
 
+it('keeps the MCP client runtime chunks in the published package', () => {
+  const dir = 'packages/mcp/mcp-client'
+  const manifest = JSON.parse(readFileSync(`${dir}/package.json`, 'utf8')) as WorkspaceManifest['manifest']
+  expect(checkWorkspaceManifest({ dir, manifest })).toEqual([])
+  const chunks = ['lib/deadline-*.js', 'lib/generation-*.js']
+  for (const chunk of chunks) {
+    const files = manifest.files!.filter(file => file !== chunk)
+    expect(checkWorkspaceManifest({ dir, manifest: { ...manifest, files } }))
+      .toEqual([expect.stringContaining('package.json files must be')])
+  }
+})
+
 it('publishes CLI runtime declarations and shipped presets, and rejects a payload that omits them', () => {
   const manifest = JSON.parse(readFileSync(new URL('../apps/cli/package.json', import.meta.url), 'utf8')) as WorkspaceManifest['manifest']
   expect(checkWorkspaceManifest({ dir: 'apps/cli', manifest })).toEqual([])

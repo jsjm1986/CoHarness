@@ -273,7 +273,6 @@
     "dad05a030990299f87e953b146d2f37fa86e74b488a4d204f0f3be25aa061b81": 1
   },
   "gateway/tests/runtime-api.spec.ts": {
-    "7660b011ebf60b7e9f2cec1fc17e3632209cb723b17a41fade1e375b8137f17d": 1,
     "f791113507ca2585d862983c8885d5a8c5a1cb444d69157e75c45e76d6a396bd": 1
   },
   "gateway/tests/terminal-management.spec.ts": {
@@ -1121,13 +1120,6 @@
   "packages/context/gateway-runtime/tests/fixtures/gateway-admission.fixture.ts": {
     "4c92629b886e0a91ac913e2c7dfe1bbd9e70277e81b60707b87b7c3e5835e413": 1,
     "59c63f734e8bba862325f776e3fcbebd78a84cfb4161f8df41c216950d9bf351": 1
-  },
-  "packages/context/gateway-runtime/tests/workspace-catalog.spec.ts": {
-    "028f92cec015353e6fa903b62c4269f5f95efbf9cd457609c59c401ca34e4630": 7,
-    "62a061017612e59d46024f0c8fac62bef20c46549c30c227381b58c6887ecbe5": 1,
-    "9bb63015fec0de6fb1ca6e972bfadc1b11e60759cc97468364382f6527c7679d": 1,
-    "a36d709961139cccc0d214d5fbac1c1e54c917ff89c852aee9233789469ca14c": 1,
-    "e6352d4fe589db8ff26d321140e72f0a11a44c70e27aa8859c170a88ebbe01ab": 1
   },
   "packages/context/session-reference/tests/loader-composition.spec.ts": {
     "545ff4f9385ec584dff2478c132b135e854ddd70c63e2a298bf2c9bf15393fbb": 1

@@ -23,7 +23,7 @@ const match = { event: opening, role: 'start', view: undefined, location: { kind
 
 it('locates a recorded project question before its tool result is available', () => {
   expect(projectQuestionDefinition.match(opening)).toEqual({ id: 'release', role: 'start' })
-  const unrelated = { ...opening, type: 'other' } as unknown as SessionEvent
+  const unrelated: SessionEvent<'turn/start'> = { type: 'turn/start', seq: opening.seq, time: opening.time, data: { turn: 1 } }
   expect(projectQuestionDefinition.match(unrelated)).toBeNull()
   const data = projectQuestionDefinition.start({} as never, match, {} as never)
   expect(data).toEqual({ decisionId: 'release', callId: 'ask', questions: ['Which window?'] })

@@ -23,7 +23,7 @@
  * @module @deepseek-ai/dsh-client-modules
  */
 
-import { CLIENT_MODULES_ID, moduleBootstrapScript } from './module-bootstrap.ts'
+import { PARSER_PRELOAD_IDS, moduleBootstrapScript } from './module-bootstrap.ts'
 import { createHash } from 'node:crypto'
 import { clientChunkRevision, clientChunkRevisions, clientContentRevision, clientExecutableSource } from './artifact-revision.ts'
 import { existsSync, readFileSync, statSync } from 'node:fs'
@@ -563,7 +563,6 @@ export function orderByModuleGraph(entries: readonly WebBootEntry[]): WebBootEnt
 }
 
 /** Dynamic bundles grouped into the parser bootstrap batch before the Vite shell. */
-const PARSER_PRELOAD_IDS = [CLIENT_MODULES_ID, '@deepseek-ai/dsh-client-runtime'] as const
 
 /**
  * The boot protocol as index injection rows. The inline registration queue

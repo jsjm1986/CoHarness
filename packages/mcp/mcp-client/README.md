@@ -247,6 +247,8 @@ These limits describe what you cannot do with this plugin and when it needs oper
 <a id="dev-note"></a>
 ### Dev Note
 
+The package includes the JavaScript chunks generated beside its runtime entry so deferred imports resolve in an installed deployment.
+
 <details>
 <summary>Working context for maintainers — click to expand</summary>
 

@@ -2,7 +2,8 @@
 import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { AddressInfo } from 'node:net'
+import { IncomingMessage, ServerResponse } from 'node:http'
+import { Socket, type AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AuditService } from '../src/audit.ts'
 import { AuthService } from '../src/auth.ts'
@@ -162,10 +163,9 @@ describe('center-served release assets', () => {
     closer = async () => { await assets.close(); rmSync(payload, { recursive: true, force: true }) }
     let statusCode = 0
     let body = ''
-    const res = {
-      writeHead: (status: number) => { statusCode = status; return res },
-      end: (chunk?: string) => { body = chunk ?? ''; return res },
-    } as unknown as import('node:http').ServerResponse
+    const res = new ServerResponse(new IncomingMessage(new Socket()))
+    vi.spyOn(res, 'writeHead').mockImplementation(status => { statusCode = status; return res })
+    vi.spyOn(res, 'end').mockImplementation((chunk?: string) => { body = chunk ?? ''; return res })
     const served = await assets.serveDeferredIndex(res, {
       principalId: 7,
       runtimeId: environment.id,

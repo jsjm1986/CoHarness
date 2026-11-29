@@ -16,20 +16,25 @@ function userEntry(seq: number, text: string): HistoryEntry {
   return {
     event: {
       type: 'user/message',
-      seq,
+      seq: SessionSeq(seq),
       time: 1000 + seq,
       surfaceOp: 'append',
       data: createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }),
     },
-  } as unknown as HistoryEntry
+  }
 }
 
 function makeConnection(api: FakeApiClient): ConnectionHandle {
   return {
-    api,
+    api, isLoopback: true, interactions: 'none',
+    metadataTiming: { requestTimeoutMs: 15_000, retryAfterMs: 10_000 },
     hostDescription: { getSnapshot: () => undefined, subscribe: () => () => {} },
+    state: { getSnapshot: () => undefined, subscribe: () => () => {} },
+    rpc: { call: () => Promise.reject(new Error('Unexpected generic RPC')) },
+    reconnect: () => {},
+    start: () => ({ stop: () => {} }),
     forTarget: () => makeConnection(api),
-  } as unknown as ConnectionHandle
+  }
 }
 
 describe('WarmTailCache', () => {

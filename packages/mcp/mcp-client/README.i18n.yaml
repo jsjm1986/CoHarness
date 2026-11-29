@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/mcp/mcp-client/README.md
 document:
-  en: 0f902ddb8d627c8699725e1c3736d6127ca098e2
-  zh: f720ba8ac4a02bb39599c0d73042d58ba8ef295e
+  en: 8112c327eb82871e150be7efbfaeee81b53944aa
+  zh: 44bce075688c5e1d0563da9ea8e96b24ec339a48
 /:
   en: 6440e0efb151c0fa
   zh: d767308eb95b9d3f
@@ -99,5 +99,5 @@ document:
   en: 9543a975b53497f5
   zh: 8d9441a6273ecbbe
 /deepseek-ai-dsh-mcp-client/known-limitations-and-deferred-work/dev-note:
-  en: b0d31ca273c8d454
-  zh: 6a86a335c6f39f0e
+  en: b6ffc306515d9852
+  zh: 9b6763a8ac4c6a0b

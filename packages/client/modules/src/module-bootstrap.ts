@@ -1,7 +1,10 @@
 /** Script shared by the Host index and the client that validates reusable Runtime documents. @module */
 
 /** Package providing the browser module loader. */
-export const CLIENT_MODULES_ID = '@deepseek-ai/dsh-client-modules'
+const CLIENT_MODULES_ID = '@deepseek-ai/dsh-client-modules'
+
+/** Modules preloaded by the HTML parser before the browser loader starts. */
+export const PARSER_PRELOAD_IDS = [CLIENT_MODULES_ID, '@deepseek-ai/dsh-client-runtime'] as const
 const bootstrapId = JSON.stringify(CLIENT_MODULES_ID)
 /** Inline queue installed before the module system and its first classic bundles load. */
 export const moduleBootstrapScript = `(()=>{

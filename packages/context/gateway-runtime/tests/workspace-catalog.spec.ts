@@ -1,7 +1,7 @@
 /** Settled Workspace metadata publication, coalescing and scope-owned cancellation. @module */
 import { Context } from '@deepseek-ai/cordis'
 import { expect, it, vi } from 'vitest'
-import type { GatewayRuntime } from '../src/index.ts'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import { publishWorkspaceCatalog } from '../src/workspace-catalog.ts'
 import type { SessionSummary } from '@deepseek-ai/dsh-host-apiproxy/api'
 
@@ -14,12 +14,12 @@ it('publishes personal roots, including ungrouped histories, without archived ro
     published.resolve(JSON.parse(init.body as string) as Record<string, unknown>)
     return Response.json({ synchronized: true })
   })
-  const root = { sessionId: 'ungrouped', cwd: '/home/me', updatedAt: 1, running: true, blank: false,
+  const root = { sessionId: SessionId('ungrouped'), cwd: '/home/me', updatedAt: 1, running: true, blank: false,
     visibleContentSeq: 4, projections: { asOfSeq: 4, values: { title: 'Personal title', sessionListMetadata: { blank: false, visibleContentSeq: 4, lastPromptAt: 1 } } } }
-  const read = vi.fn(async () => [root, { ...root, sessionId: 'archived' },
-    { ...root, sessionId: 'child', parentSessionId: 'ungrouped' }, { ...root, sessionId: 'agent', origin: 'subagent' }] as unknown as SessionSummary[])
+  const read = vi.fn(async () => [root, { ...root, sessionId: SessionId('archived') },
+    { ...root, sessionId: SessionId('child'), parentSessionId: SessionId('ungrouped') }, { ...root, sessionId: SessionId('agent'), origin: 'subagent' }] satisfies SessionSummary[])
   try {
-    publishWorkspaceCatalog(ctx, { request } as unknown as GatewayRuntime, 1000, read)
+    publishWorkspaceCatalog(ctx, { identity: { generation: 1 }, request }, 1000, read)
     expect(await published.promise).toEqual({ revision: 1, items: [], conversations: [{ sessionId: 'ungrouped',
       cwd: '/home/me', updatedAt: 1, blank: false, visibleContentSeq: 4, title: 'Personal title', lastPromptAt: 1 }] })
     expect(read).toHaveBeenCalledOnce()
@@ -35,7 +35,7 @@ it('coalesces registry changes behind one publication and publishes only the lat
     createdAt: '2026-10-30T00:00:00.000Z', updatedAt: '2026-10-30T00:00:00.000Z' }] } as never)
   await ctx.plugin(() => {}).await()
   try {
-    publishWorkspaceCatalog(ctx, { request } as unknown as GatewayRuntime, 1000)
+    publishWorkspaceCatalog(ctx, { identity: { generation: 1 }, request }, 1000)
     expect(request).toHaveBeenCalledOnce()
     title = 'Second'; ctx.emit('workspace/catalog-changed')
     title = 'Latest'; ctx.emit('workspace/catalog-changed')
@@ -58,7 +58,7 @@ it('aborts and settles an in-flight publication before disposing the registry sc
     signal = init.signal ?? undefined
     signal!.addEventListener('abort', () => { reject(signal!.reason as Error) }, { once: true })
   }))
-  publishWorkspaceCatalog(ctx, { request } as unknown as GatewayRuntime, 1000)
+  publishWorkspaceCatalog(ctx, { identity: { generation: 1 }, request }, 1000)
   await ctx.fiber.dispose()
   expect(signal?.aborted).toBe(true)
   expect(request).toHaveBeenCalledOnce()
@@ -76,7 +76,7 @@ it('keeps publication revisions newer than the accepted catalog after registry s
     if (value.revision > accepted.revision) accepted = { revision: value.revision, title: value.items[0]!.title }
     return new Response(null, { status: 200 })
   })
-  const runtime = { request } as unknown as GatewayRuntime
+  const runtime = { identity: { generation: 1 }, request }
   const mount = () => ctx.inject(['workspaceRegistry'], (scope) => { publishWorkspaceCatalog(scope, runtime, 1000) })
   try {
     const first = mount()
@@ -118,13 +118,13 @@ it('gives a replacement transport a newer revision than an abandoned old publica
     return new Response(null, { status: 200 })
   })
   try {
-    const first = ctx.inject(['workspaceRegistry'], (scope) => { publishWorkspaceCatalog(scope, { request: oldRequest } as unknown as GatewayRuntime, 1000) })
+    const first = ctx.inject(['workspaceRegistry'], (scope) => { publishWorkspaceCatalog(scope, { identity: { generation: 1 }, request: oldRequest }, 1000) })
     await first.await()
     expect(oldRequest).toHaveBeenCalledOnce()
     await first.dispose()
     title = 'Current'
     const replacement = ctx.inject(['workspaceRegistry'], (scope) => {
-      publishWorkspaceCatalog(scope, { request: replacementRequest } as unknown as GatewayRuntime, 1000)
+      publishWorkspaceCatalog(scope, { identity: { generation: 1 }, request: replacementRequest }, 1000)
     })
     await replacement.await()
     await settled.promise
@@ -144,7 +144,7 @@ it('stops publication at the safe-integer limit without wrapping its ordering', 
   const error = vi.spyOn(console, 'error').mockImplementation(() => {})
   ctx.provide('workspaceRegistry', { list: () => [] } as never)
   try {
-    publishWorkspaceCatalog(ctx, { request } as unknown as GatewayRuntime, 1000)
+    publishWorkspaceCatalog(ctx, { identity: { generation: 1 }, request }, 1000)
     await vi.waitFor(() => { expect(request).toHaveBeenCalledOnce() })
     ctx.root.get('gatewayWorkspaceCatalogRevision')!.value = Number.MAX_SAFE_INTEGER
     ctx.emit('workspace/catalog-changed')
@@ -163,10 +163,10 @@ it('keeps publication ordering independent between application roots', async () 
   try {
     for (const ctx of roots) {
       ctx.provide('workspaceRegistry', { list: () => [] } as never)
-      publishWorkspaceCatalog(ctx, { request: async (_path: string, init: RequestInit) => {
+      publishWorkspaceCatalog(ctx, { identity: { generation: 1 }, request: async (_path: string, init: RequestInit) => {
         revisions.push((JSON.parse(init.body as string) as { revision: number }).revision)
         return new Response(null, { status: 200 })
-      } } as unknown as GatewayRuntime, 1000)
+      } }, 1000)
     }
     expect(revisions).toEqual([1, 1])
     expect(roots[0]!.get('gatewayWorkspaceCatalogRevision')).not.toBe(roots[1]!.get('gatewayWorkspaceCatalogRevision'))
@@ -181,7 +181,7 @@ it('retries pending metadata after a refused publication with a newer revision',
   ctx.provide('workspaceRegistry', { list: () => [{ id: 'work', path: '/work', title, sessionIds: [],
     createdAt: '2026-10-30T00:00:00.000Z', updatedAt: '2026-10-30T00:00:00.000Z' }] } as never)
   try {
-    publishWorkspaceCatalog(ctx, { request } as unknown as GatewayRuntime, 1000)
+    publishWorkspaceCatalog(ctx, { identity: { generation: 1 }, request }, 1000)
     title = 'Latest'
     ctx.emit('workspace/catalog-changed')
     first.resolve(new Response(null, { status: 503 }))
@@ -205,7 +205,7 @@ it('does not reopen publication when abort cleanup changes the registry', async 
       reject(init.signal!.reason as Error)
     }, { once: true })
   }))
-  publishWorkspaceCatalog(ctx, { request } as unknown as GatewayRuntime, 1000)
+  publishWorkspaceCatalog(ctx, { identity: { generation: 1 }, request }, 1000)
   await ctx.fiber.dispose()
   expect(request).toHaveBeenCalledOnce()
 })
@@ -217,7 +217,7 @@ it('publishes sustained Session changes within the configured coalescing interva
   let first: Promise<void> | undefined
   try {
     vi.useFakeTimers()
-    publishWorkspaceCatalog(ctx, { request } as unknown as GatewayRuntime, 1000, async () => [], 100)
+    publishWorkspaceCatalog(ctx, { identity: { generation: 1 }, request }, 1000, async () => [], 100)
     await vi.advanceTimersByTimeAsync(0)
     const change = (): void => { ctx.emit('session/event', {} as never, { type: 'user/message' } as never) }
     change()
@@ -252,7 +252,7 @@ function acknowledgment(generation: number, revision: number, store: string): st
 it('uses only the current personal receiver’s committed revision and rebuilds when that receiver loses its baseline', async () => {
   const ctx = new Context()
   const rows = Array.from({ length: 100 }, (_, i) => ({
-    sessionId: `session-${i}`, cwd: '/work', updatedAt: 10, blank: false, projections: { values: { title: `Original ${i}` } },
+    sessionId: SessionId(`session-${i}`), cwd: '/work', updatedAt: 10, blank: false, running: false, projections: { asOfSeq: 1, values: { title: `Original ${i}` } },
   }))
   const store = `node:${'a'.repeat(64)}`
   const sent: CatalogRequest[] = []
@@ -270,7 +270,7 @@ it('uses only the current personal receiver’s committed revision and rebuilds 
       arrived.resolve(undefined)
       return new Response(null, { headers: { 'x-dsh-workspace-catalog-base': acknowledgment(4, publication.revision, store) } })
     } }
-    publishWorkspaceCatalog(ctx, runtime as unknown as GatewayRuntime, 1000, async () => rows as unknown as SessionSummary[], 0)
+    publishWorkspaceCatalog(ctx, runtime, 1000, async () => rows, 0)
     await arrived.promise
     expect(sent[0]!.revision).toBe(1)
     expect(sent[0]!.conversations).toHaveLength(100)
@@ -310,9 +310,9 @@ it('rebuilds the latest personal rows after a lost acknowledgment and a temporar
       if (sent.length === 5) return new Response(null, { status: 403 })
       return new Response(null, { headers: { 'x-dsh-workspace-catalog-base': acknowledgment(9, body.revision, 'control:123') } })
     } }
-    publishWorkspaceCatalog(ctx, runtime as unknown as GatewayRuntime, 500, async () => Array.from({ length: 30 }, (_, i) => ({
-      sessionId: `mine-${i}`, updatedAt: 5, blank: false, projections: { values: { title: i === 0 ? title : 'Stable' } },
-    })) as unknown as SessionSummary[], 0)
+    publishWorkspaceCatalog(ctx, runtime, 500, async () => Array.from({ length: 30 }, (_, i) => ({
+      sessionId: SessionId(`mine-${i}`), updatedAt: 5, blank: false, running: false, projections: { asOfSeq: 1, values: { title: i === 0 ? title : 'Stable' } },
+    })), 0)
     await vi.advanceTimersByTimeAsync(0)
     title = 'Changed'
     ctx.emit('session/event', {} as never, { type: 'session/title' } as never)
@@ -337,12 +337,12 @@ it.each([null, acknowledgment(5, 1, 'control:123'), acknowledgment(4, 18, 'contr
     let arrived = Promise.withResolvers<undefined>()
     try {
       await ctx.plugin(() => {}).await()
-      const runtime = { identity: { kind: 'user', generation: 4 }, request: async (_path: string, init: RequestInit) => {
+      const runtime = { identity: { generation: 4 }, request: async (_path: string, init: RequestInit) => {
         sent.push(publicationBody(init))
         arrived.resolve(undefined)
         return new Response(null, { headers: head === null ? {} : { 'x-dsh-workspace-catalog-base': head } })
       } }
-      publishWorkspaceCatalog(ctx, runtime as unknown as GatewayRuntime, 1000, async () => [], 0)
+      publishWorkspaceCatalog(ctx, runtime, 1000, async () => [], 0)
       await arrived.promise
       arrived = Promise.withResolvers<undefined>()
       ctx.emit('workspace/catalog-changed')
@@ -354,7 +354,7 @@ it.each([null, acknowledgment(5, 1, 'control:123'), acknowledgment(4, 18, 'contr
 
 it('sends duplicate identities as complete publications and rechecks an unchanged directory after receiver replacement', async () => {
   const ctx = new Context()
-  const rows = Array.from({ length: 80 }, (_, i) => ({ sessionId: `s-${i}`, updatedAt: 1, blank: false }))
+  const rows = Array.from({ length: 80 }, (_, i) => ({ sessionId: SessionId(`s-${i}`), updatedAt: 1, blank: false, running: false }))
   const stamp = '2026-11-29T00:00:00.000Z'
   const work = { id: 'work', path: '/root', title: 'work', sessionIds: [], createdAt: stamp, updatedAt: stamp }
   let items = [work], conversations = rows, reply = 200
@@ -379,8 +379,8 @@ it('sends duplicate identities as complete publications and rechecks an unchange
       ctx.emit('workspace/catalog-changed')
       await arrived.promise
     }
-    publishWorkspaceCatalog(ctx, { identity: { kind: 'user', generation: 4 }, request } as unknown as GatewayRuntime,
-      1000, async () => conversations as unknown as SessionSummary[], 0)
+    publishWorkspaceCatalog(ctx, { identity: { generation: 4 }, request },
+      1000, async () => conversations, 0)
     await arrived.promise
     reply = 409
     await changed()
