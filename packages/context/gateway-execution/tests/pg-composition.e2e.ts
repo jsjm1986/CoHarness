@@ -1422,6 +1422,28 @@ describe.skipIf(process.env.HGW_TEST_DATABASE_URL === undefined)('Gateway execut
     expect(await server.command('conversation', { sessionId }))
       .toMatchObject({ visibility: 'project', creator_public_id: String(server.member) })
     expect(await server.command('draft-reservation', { sessionId })).toBeNull()
+
+    const desktop = 'fixture-desktop'
+    const consent = (confirmed: boolean) => withHuman(ctx, server.principals.member, '/api/test/desktop-consent', async () => {
+      const response = await ctx.gatewayRuntime.request('/internal/runtime/execution/desktop-confirm', {
+        principal: true, method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ sessionId, desktop, confirmed }),
+      })
+      expect(await response.json()).toEqual({ saved: true })
+      expect(response.status).toBe(200)
+    })
+    const calls = vi.spyOn(ctx.gatewayRuntime, 'request')
+    const authorize = () => (ctx.executionAuthority as GatewayExecution)
+      .authorizeDesktop(agent, desktop, new AbortController().signal)
+
+    await consent(true)
+    await expect(authorize()).resolves.toMatchObject({ actors: [{ userId: server.member }], unverifiedHistory: false })
+    await consent(false)
+    await expect(authorize()).rejects.toThrow('Gateway refused')
+    expect(calls.mock.calls.map(([path]) => path)).toEqual([
+      '/internal/runtime/execution/desktop-confirm', '/internal/runtime/execution/desktop-authorize',
+      '/internal/runtime/execution/desktop-confirm', '/internal/runtime/execution/desktop-authorize',
+    ])
   }, 30_000)
 
   it('denies draft claims with an expired lease, a foreign private creator, or no reservation', async () => {

@@ -461,11 +461,73 @@ describe('managed execution identity', () => {
     }
   })
 
+  it('checks desktop qualification and consent in one fresh request per authorization', async () => {
+    const f = await fixture(), authority = f.ctx.executionAuthority as GatewayExecution
+    const authorize = () => authority.authorizeDesktop(f.agent, 'display-0', new AbortController().signal)
+    const before = f.requests.length
+
+    await expect(authorize()).resolves.toEqual(state())
+    f.responses.set('/desktop-authorize', async () => new Response(null, { status: 403 }))
+    await expect(authorize()).rejects.toThrow('Gateway refused')
+
+    expect(f.requests.slice(before).map(request => request.path)).toEqual([
+      '/internal/runtime/execution/desktop-authorize',
+      '/internal/runtime/execution/desktop-authorize',
+    ])
+  })
+
+  it('discards a desktop consent result overtaken by an access invalidation', async () => {
+    const f = await fixture(), authority = f.ctx.executionAuthority as GatewayExecution
+    const started = Promise.withResolvers<undefined>()
+    const response = Promise.withResolvers<Response>()
+    f.responses.set('/desktop-authorize', () => { started.resolve(undefined); return response.promise })
+    const pending = authority.authorizeDesktop(f.agent, 'display-0', new AbortController().signal)
+    const outcome = pending.then(value => ({ value }), (error: unknown) => ({ error }))
+    try {
+      await started.promise
+      f.responses.set('/authorize', async () => new Response(null, { status: 403 }))
+      f.stream.enqueue(new TextEncoder().encode('{"type":"invalidate","userId":1}\n'))
+      await vi.waitFor(() => { expect(f.cancel).toHaveBeenCalledOnce() })
+      response.resolve(Response.json(state()))
+      expect(await outcome).toMatchObject({ error: { code: 'execution/forbidden' } })
+    } finally {
+      response.resolve(Response.json(state()))
+      await outcome
+    }
+  })
+
+  it('sends legacy unverified history for durable restriction before refusing desktop consent', async () => {
+    const f = await fixture(), authority = f.ctx.executionAuthority as GatewayExecution
+    const previous = authority.capture(f.agent)
+    expect(previous.scopeId).toBeUndefined()
+    f.responses.set('/authorize', async () => new Response(null, { status: 403 }))
+    const before = f.requests.length
+
+    await expect(authority.runCaptured(f.agent, { ...previous, unverifiedHistory: true },
+      () => authority.authorizeDesktop(f.agent, 'display-0', new AbortController().signal)))
+      .rejects.toThrow('Gateway refused')
+    expect(f.requests.slice(before)).toEqual([{ path: '/internal/runtime/execution/authorize',
+      body: { sessionId: f.agent.id, capability: 'desktop', unverifiedHistory: true } }])
+  })
+
   it('rechecks desktop confirmation on access invalidation even while qualification remains valid', async () => {
     const f = await fixture(), authority = f.ctx.executionAuthority as GatewayExecution
     await authority.authorizeDesktop(f.agent, 'display-0', new AbortController().signal)
     f.responses.set('/desktop-authorize', async () => new Response(null, { status: 403 }))
     f.stream.enqueue(new TextEncoder().encode('{"type":"invalidate","userId":1}\n'))
+    await vi.waitFor(() => { expect(f.cancel).toHaveBeenCalledOnce() })
+  })
+
+  it('rechecks desktop consent when a newly admitted legacy participant is invalidated', async () => {
+    const f = await fixture(), authority = f.ctx.executionAuthority as GatewayExecution
+    const signal = new AbortController().signal
+    await authority.authorizeDesktop(f.agent, 'display-0', signal)
+    const expanded = state('2', true)
+    f.setState(expanded)
+    await expect(authority.authorizeDesktop(f.agent, 'display-0', signal)).resolves.toEqual(expanded)
+    f.responses.set('/desktop-authorize', async () => new Response(null, { status: 403 }))
+
+    f.stream.enqueue(new TextEncoder().encode('{"type":"invalidate","userId":2}\n'))
     await vi.waitFor(() => { expect(f.cancel).toHaveBeenCalledOnce() })
   })
 

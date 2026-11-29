@@ -424,8 +424,8 @@ export class GatewayExecution extends ExecutionAuthority {
         const timing = timings?.input.get(agent)
         const started = timing !== undefined && timing.turn === turn && timing.step === step ? performance.now() : undefined
         let authorizeOperationId: string | undefined
-        await this.authorizeWithTiming(this.capabilityFor(agent), agent, signal, undefined,
-          started === undefined ? undefined : (id) => { authorizeOperationId = id })
+        await this.authorizeOperation(this.capabilityFor(agent), agent, signal,
+          started === undefined ? {} : { onOperationId: (id) => { authorizeOperationId = id } })
         if (timing !== undefined && started !== undefined) {
           timing.request = {
             started, authorized: performance.now(),
@@ -972,15 +972,14 @@ export class GatewayExecution extends ExecutionAuthority {
    * @returns Gateway-confirmed participants for auditing and attribution; permission checks do not bill model requests.
    */
   async authorize(capability: ExecutionCapability, agent: Agent, signal?: AbortSignal, execution?: ToolExecution): Promise<ExecutionState> {
-    return this.authorizeWithTiming(capability, agent, signal, execution)
+    return this.authorizeOperation(capability, agent, signal, execution === undefined ? {} : { execution })
   }
 
-  private async authorizeWithTiming(
+  private async authorizeOperation(
     capability: ExecutionCapability,
     agent: Agent,
-    signal?: AbortSignal,
-    execution?: ToolExecution,
-    onOperationId?: (id: string) => void,
+    signal: AbortSignal | undefined,
+    { execution, onOperationId, desktop }: { execution?: ToolExecution; onOperationId?: (id: string) => void; desktop?: string },
   ): Promise<ExecutionState> {
     if (!this.available(agent)) throw this.denied(capability, 'Gateway execution authorization is unavailable.')
     const scope = execution === undefined ? this.currentScope(agent) : this.resolvedScope(this.toolScope(execution, agent))
@@ -994,9 +993,19 @@ export class GatewayExecution extends ExecutionAuthority {
       if (capability !== 'execute' && (scope.scopeId === undefined ? this.mirror(agent.session).unverified : scope.unverifiedHistory)) {
         throw this.denied(capability, 'This execution includes input without verified human identity. Use an ordinary permission mode.')
       }
-      const state = executionState(await this.post('/authorize', {
-        sessionId: agent.id, capability, scopeId: scope.scopeId, unverifiedHistory: scope.unverifiedHistory,
-      }, undefined, signal, onOperationId))
+      const address = { sessionId: agent.id, scopeId: scope.scopeId }
+      let state: ExecutionState
+      if (desktop === undefined) {
+        state = executionState(await this.post('/authorize', {
+          ...address, capability, unverifiedHistory: scope.unverifiedHistory,
+        }, undefined, signal, onOperationId))
+      } else {
+        const owners = this.desktopOwners(agent)
+        state = executionState(await this.post('/desktop-authorize', { ...address, desktop, ownerSessionIds: owners }, undefined, signal))
+        if (!this.available(agent) || JSON.stringify(owners) !== JSON.stringify(this.desktopOwners(agent))) {
+          throw this.denied('desktop', 'Desktop runtime ownership changed during authorization.')
+        }
+      }
       if (!this.available(agent) || generation !== this.watchGeneration || invalidation !== this.invalidationOf(agent, scope)
         || pending.invalidated || state.actors.some(actor => pending.users.has(actor.userId))
         || signal?.aborted
@@ -1014,11 +1023,22 @@ export class GatewayExecution extends ExecutionAuthority {
       if (scopes === undefined) this.scopeRequirements.set(agent, scopes = new Map<string, RequiredScope>())
       const key = scope.scopeId ?? 'legacy'
       let entry = scopes.get(key)
-      if (entry === undefined) scopes.set(key, entry = { scope, state, capabilities: new Set() })
+      if (entry === undefined) {
+        const admitted = scope.scopeId === undefined ? this.scopeOf(agent.id, state) : scope
+        scopes.set(key, entry = { scope: admitted, state, capabilities: new Set() })
+      } else if (scope.scopeId === undefined && entry.state.revision !== state.revision) {
+        entry.scope = this.scopeOf(agent.id, state)
+        entry.state = state
+      }
       entry.capabilities.add(capability)
       let grants = this.grants.get(agent)
       if (grants === undefined) this.grants.set(agent, grants = new Map<ExecutionCapability, string>())
       grants.set(capability, state.revision)
+      if (desktop !== undefined) {
+        let desktops = this.desktops.get(agent)
+        if (desktops === undefined) this.desktops.set(agent, desktops = new Set())
+        desktops.add(desktop)
+      }
       return state
     } finally {
       this.pendingAuthorizations.delete(pending)
@@ -1033,22 +1053,9 @@ export class GatewayExecution extends ExecutionAuthority {
    * @returns canonical actor state after qualification and consent checks.
    */
   async authorizeDesktop(agent: Agent, desktop: string, signal: AbortSignal): Promise<ExecutionState> {
-    await this.authorize('desktop', agent, signal)
-    const owners = this.desktopOwners(agent)
-    const scope = this.currentScope(agent)
-    const generation = this.watchGeneration, invalidation = this.invalidationOf(agent, scope)
-    const value = executionState(await this.post('/desktop-authorize', {
-      sessionId: agent.id, desktop, ownerSessionIds: owners, scopeId: this.currentScope(agent).scopeId,
-    }, undefined, signal))
-    if (!this.available(agent) || generation !== this.watchGeneration || invalidation !== this.invalidationOf(agent, scope)
-      || signal.aborted || JSON.stringify(owners) !== JSON.stringify(this.desktopOwners(agent))) {
-      throw this.denied('desktop', 'Desktop runtime ownership changed during authorization.')
-    }
-    if (value.scopeId === undefined) this.record(agent.session, value)
-    const desktops = this.desktops.get(agent) ?? new Set<string>()
-    desktops.add(desktop)
-    this.desktops.set(agent, desktops)
-    return value
+    // Legacy unverified history must reach /authorize to persist the restriction before refusal.
+    if (this.available(agent) && this.currentScope(agent).unverifiedHistory) await this.authorize('desktop', agent, signal)
+    return this.authorizeOperation('desktop', agent, signal, { desktop })
   }
 
   /**

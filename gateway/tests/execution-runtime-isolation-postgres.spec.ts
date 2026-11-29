@@ -140,6 +140,31 @@ describePg('execution Runtime identity isolation', () => {
     expect((await f.call('authorize', { sessionId, scopeId: b.state.scopeId, capability: 'execute' }, undefined, f.sibling)).status).toBe(200)
   })
 
+  it.each(['personal', 'project'] as const)('keeps the %s input receipt idempotent across an authenticated Runtime replacement', async (kind) => {
+    const f = await fixture(), old = f[kind]
+    const sessionId = await f.session(old), messageId = randomUUID()
+    const contentHash = createHash('sha256').update(messageId).digest('hex')
+    const payload = { sessionId, messageId, kind: 'message', contentHash }
+    const first = await f.call('input', payload, f.admin, old)
+    expect(first).toMatchObject({ status: 200, body: { inputId: expect.any(String) } })
+
+    const target = { kind: old.kind, id: old.id, runtimeId: old.runtimeId }
+    expect(await f.instances.markStopped(target, old.generation)).toBe(true)
+    const token = randomUUID()
+    const generation = await f.instances.beginStart(target, Date.now(), createHash('sha256').update(token).digest())
+    await f.instances.markReady(target, generation)
+    expect(generation).toBeGreaterThan(old.generation)
+    const replacement = { ...old, token, generation }
+
+    expect(await f.call('input', payload, f.admin, old)).toMatchObject({ status: 401 })
+    expect(await f.call('input', payload, f.admin, replacement)).toEqual(first)
+    const changedHash = createHash('sha256').update('changed retry').digest('hex')
+    expect(await f.call('input', { ...payload, contentHash: changedHash }, f.admin, replacement)).toMatchObject({ status: 409 })
+    const committed = await pool.query('SELECT id FROM harness.execution_inputs WHERE organization_id=$1 AND runtime_id=$2 AND message_id=$3',
+      [f.organizationId, old.runtimeId, messageId])
+    expect(committed.rows).toEqual([{ id: first.body.inputId }])
+  })
+
   it('checks the computer grant again after waiting for the account lock and commits no receipt on revocation', async () => {
     const f = await fixture(), sessionId = await f.session(f.personal), messageId = randomUUID()
     const lease = await pool.connect()

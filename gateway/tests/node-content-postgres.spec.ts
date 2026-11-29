@@ -230,12 +230,13 @@ describe.skipIf(skip)('physical project content PostgreSQL', () => {
       const restoredRead = await fetch(endpoint + `read-event?sessionId=${checkpointSession}&seq=1`, { headers })
       expect(restoredRead.status).toBe(200)
       expect(await restoredRead.json()).toMatchObject({ header: { id: checkpointSession }, events: [finalEvent] })
-      const principal = principals.issue({ user:{id:Number(owner.public_id),username:'owner',displayName:'Owner',role:'user',
+      const principalFor = (generation: number) => principals.issue({ user:{id:Number(owner.public_id),username:'owner',displayName:'Owner',role:'user',
         status:'active',homePath:'/owner',mustChangePassword:false,autoReviewEligible:false},
-        runtime,scope:{kind:'project',projectId:projectNumber,projectName:privateName,mode:'rw'} })
+        runtime:{...runtime,generation},scope:{kind:'project',projectId:projectNumber,projectName:privateName,mode:'rw'} })
+      const principal = principalFor(runtime.generation)
       const executionUrl=new URL('../execution/',endpoint)
-      const invoke=async(action:string,input:Record<string,unknown>)=>{
-        const response=await fetch(new URL(action,executionUrl),{method:'POST',headers:{...headers,[PRINCIPAL_HEADER]:principal},body:JSON.stringify({sessionId,...input})})
+      const invoke=async(action:string,input:Record<string,unknown>,assertion=principal)=>{
+        const response=await fetch(new URL(action,executionUrl),{method:'POST',headers:{...headers,[PRINCIPAL_HEADER]:assertion},body:JSON.stringify({sessionId,...input})})
         const json=await response.json();expect(response.status,JSON.stringify(json)).toBe(200);return json
       }
       expect(await invoke('register-session',{})).toMatchObject({registered:true})
@@ -420,6 +421,54 @@ describe.skipIf(skip)('physical project content PostgreSQL', () => {
       }
       await content.query("UPDATE node_content.migration_batches SET body='[]' WHERE snapshot_id=$1 AND relation='conversation_events'",[changed.id])
       await expect(migration.verify(changed)).rejects.toThrow('failed verification')
+
+      const active = await instances.authenticateRuntimeToken(token)
+      if (active === null) throw new Error('The original node-content writer is unavailable.')
+      const oldAssertion = principalFor(active.generation)
+      const requestId = randomUUID(), queuedMessageId = randomUUID()
+      const queuedContent = [{ type: 'text', text: 'durable queued fixture input' }]
+      const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+      const input = { sessionId: checkpointSession, messageId: queuedMessageId, kind: 'message', contentHash: hash(queuedContent) }
+      await invoke('register-session', { sessionId: checkpointSession }, oldAssertion)
+      const queuedInput = await invoke('input', input, oldAssertion)
+      const queued: ConversationEvent = { seq: 2, time: 1003, type: 'agent/inbox/spliced', data: {
+        target: 'next-turn', start: 0, removedCount: 0, inserted: [{ id: queuedMessageId, role: 'user', content: queuedContent,
+          source: { kind: 'user', rpcId: requestId, participant: { userId: Number(owner.public_id) },
+            gatewayExecutionInput: queuedInput.inputId,
+            admission: { key: hash([checkpointSession, Number(owner.public_id), requestId]), digest: hash(['queue', null, queuedContent]) } },
+        }],
+      } }
+      const inboxBatch = JSON.stringify({ sessionId: checkpointSession, batchId: randomUUID(), events: [queued] })
+      const appendInbox = (runtimeHeaders: Record<string, string>) =>
+        fetch(endpoint + 'append', { method: 'POST', headers: runtimeHeaders, body: inboxBatch })
+      const committed = await appendInbox(headers)
+      expect(committed.status).toBe(200)
+      await committed.arrayBuffer()
+      expect(await instances.markStopped(runtime, active.generation)).toBe(true)
+      const nextToken = randomUUID()
+      const generation = await instances.beginStart(runtime, Date.now(), createHash('sha256').update(nextToken).digest(), 'explicit')
+      expect(generation).toBeGreaterThan(active.generation)
+      await instances.markReady(runtime, generation)
+      const replacementHeaders = { ...headers, authorization: 'Bearer ' + nextToken }
+      const retryInput = (runtimeHeaders: Record<string, string>, assertion: string) => fetch(new URL('input', executionUrl), {
+        method: 'POST', headers: { ...runtimeHeaders, [PRINCIPAL_HEADER]: assertion }, body: JSON.stringify(input),
+      })
+      const fenced = await retryInput(headers, oldAssertion)
+      expect(fenced.status).toBe(401)
+      await fenced.arrayBuffer()
+      const retried = await retryInput(replacementHeaders, principalFor(generation))
+      expect(await retried.json()).toEqual(queuedInput)
+      expect(retried.status).toBe(200)
+      const replay = await appendInbox(replacementHeaders)
+      expect(await replay.json()).toMatchObject({ result: 'duplicate' })
+      expect(replay.status).toBe(200)
+      const recovered = await fetch(endpoint + 'read-event?sessionId=' + checkpointSession + '&seq=2', { headers: replacementHeaders })
+      expect(await recovered.json()).toMatchObject({ header: { id: checkpointSession }, events: [queued] })
+      expect(recovered.status).toBe(200)
+      expect((await content.query('SELECT id FROM node_content.execution_inputs WHERE runtime_id=$1 AND message_id=$2',
+        [b.runtimeId, queuedMessageId])).rows).toEqual([{ id: queuedInput.inputId }])
+      expect((await content.query('SELECT seq::int FROM node_content.conversation_events WHERE runtime_id=$1 AND session_id=$2 AND event_type=$3',
+        [b.runtimeId, checkpointSession, 'agent/inbox/spliced'])).rows).toEqual([{ seq: 2 }])
     } finally {
       if (server.listening) { server.closeAllConnections(); await new Promise<void>((done,reject)=>server.close(error=>error?reject(error):done())) }
       await monitor?.close()
