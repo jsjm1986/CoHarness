@@ -11,6 +11,7 @@ import type { RuntimeId, RuntimeNodeId } from './runtime-catalog.ts'
 import type { RuntimePlacement } from './runtime-router.ts'
 import type { ClusterMode } from './postgres/maintenance-service.ts'
 import { nodePrincipalKeyQuery } from './postgres/node-principal-directory.ts'
+import type { Queryable } from './postgres/database.ts'
 import { publicNumber, type PostgresRuntimeContext } from './postgres/runtime-context.ts'
 
 /** One parser-qualified read and its authenticated browser session. */
@@ -110,7 +111,7 @@ function sharedSessionAdmissionSql(issuer: string): string {
 /** PostgreSQL read qualification with the same organization, computer and project predicates as browser admission. */
 export class PostgresRuntimeAssetAdmission {
   constructor(private readonly context: PostgresRuntimeContext, private readonly writeEpoch: bigint,
-    private readonly nodeProjects?: Pick<NodeProjectMetadata, 'lookup'>) {}
+    private readonly nodeProjects?: Pick<NodeProjectMetadata, 'lookup'>, private readonly sessionDatabase: Queryable = context.pool) {}
 
   /**
    * Read current session, owner, computer, project, generation and lease authority in one statement.
@@ -176,7 +177,7 @@ export class PostgresRuntimeAssetAdmission {
         )`
     const sql = shareInstanceLock ? sharedSessionAdmissionSql(issuerSql)
       : issuer === undefined ? admit : `WITH ${issuerSql} ${admit}, issuer_revision, issuer_lease_exp FROM issuer`
-    const { rows: [result] } = await this.context.pool.query<SessionAdmissionRow>(sql,
+    const { rows: [result] } = await this.sessionDatabase.query<SessionAdmissionRow>(sql,
       issuer === undefined ? parameters : [...parameters, issuer.publicKey])
     if (result === undefined) throw new RuntimeAssetUnavailableError(403, 'access-revoked')
     const { initial, current, accepted } = result.admission

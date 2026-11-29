@@ -1,7 +1,17 @@
 /** Real pg.Pool scheduling driven by fixture-owned clients without a database socket. */
 import { Client, type Pool, type QueryResult } from 'pg'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { connectFromPool, createPostgresPool, databaseControlUrl, poolAdmissionSnapshot, transaction } from '../src/postgres/database.ts'
+import { connectFromPool, createPostgresPool, databaseAdmissionUrl, databaseControlUrl, poolAdmissionSnapshot, transaction } from '../src/postgres/database.ts'
+
+it('selects an admission tunnel distinct from the shared and control forwards', () => {
+  const business = 'postgresql://role:fixture@127.0.0.1:15432/test?sslmode=disable'
+  expect(databaseAdmissionUrl(business, undefined, '15433')).toBe(business)
+  expect(databaseAdmissionUrl(business, '15434', '15433')).toBe(
+    'postgresql://role:fixture@127.0.0.1:15434/test?sslmode=disable')
+  expect(() => databaseAdmissionUrl(business, '15432', '15433')).toThrow('business database port')
+  expect(() => databaseAdmissionUrl(business, '15433', '15433')).toThrow('control database port')
+  expect(() => databaseAdmissionUrl('postgresql://nonlocal.invalid/test', '15434', '15433')).toThrow('loopback')
+})
 
 describe('independent PostgreSQL control forward', () => {
   const business = 'postgresql://fixture:encoded%40value@127.0.0.1:15432/fixture?sslmode=disable'

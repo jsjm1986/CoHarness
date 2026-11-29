@@ -190,6 +190,7 @@ export interface GatewayConfig {
   /** Connections kept open between bursts; remote nodes avoid a multi-RTT handshake per new client. */
   databaseMinConnections: number
   /** Independent PostgreSQL capacity for readiness, current epoch checks and node control leases. */
+  databaseAdmissionMaxConnections: number
   databaseControlMaxConnections: number
   /** Maximum unresolved PostgreSQL checkouts on the control pool. */
   databaseControlMaxCheckoutQueue: number
@@ -1098,6 +1099,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
     databaseMaxCheckoutQueue: positiveSafeInteger(env.HGW_DATABASE_MAX_CHECKOUT_QUEUE, 256, 'HGW_DATABASE_MAX_CHECKOUT_QUEUE'),
     databaseConnectionTimeoutMs: timerDelay(env.HGW_DATABASE_CONNECTION_TIMEOUT_MS, 5_000, 'HGW_DATABASE_CONNECTION_TIMEOUT_MS'),
     databaseMinConnections,
+    databaseAdmissionMaxConnections: positiveSafeInteger(env.HGW_DATABASE_ADMISSION_MAX_CONNECTIONS, 4, 'HGW_DATABASE_ADMISSION_MAX_CONNECTIONS'),
     databaseControlMaxConnections: positiveSafeInteger(env.HGW_DATABASE_CONTROL_MAX_CONNECTIONS, 6, 'HGW_DATABASE_CONTROL_MAX_CONNECTIONS'),
     databaseControlMaxCheckoutQueue: positiveSafeInteger(env.HGW_DATABASE_CONTROL_MAX_CHECKOUT_QUEUE, 32, 'HGW_DATABASE_CONTROL_MAX_CHECKOUT_QUEUE'),
     idleTimeoutMs,

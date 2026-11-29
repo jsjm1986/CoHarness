@@ -408,14 +408,15 @@ export interface InstanceRepository {
    */
   admitLease(target: RuntimeTarget, at: number, generation?: number): Promise<boolean>
   /**
-   * Claim stop intent for an obsolete managed binding after the node is available again and resource work has released its reservations.
+   * Claim stop intent for an obsolete managed binding after its work has settled.
    * The process owner must verify idle work and release held references before making this claim.
    * @param target - exact assignment or an unambiguous local owner.
    * @param generation - captured process generation; a replacement refuses the claim.
    * @param administratorUserId - initiating administrator when supplied; omission permits trusted lifecycle cleanup.
+   * @param retainRunning - preserve existing running intent and publish infrastructure failure for reconcile.
    * @returns whether the captured stale assignment committed stop intent; local and current connections remain unchanged.
    */
-  markExpiredConnectionStopping(target: RuntimeTarget, generation: number, administratorUserId?: number): Promise<boolean>
+  markExpiredConnectionStopping(target: RuntimeTarget, generation: number, administratorUserId?: number, retainRunning?: boolean): Promise<boolean>
   /**
    * Claim an eligible stopped assignment atomically; incomplete or ready assignments refuse another start.
    * @param target - runtime owner assigned to this node.
@@ -423,7 +424,7 @@ export interface InstanceRepository {
    * @param runtimeTokenHash - digest of the fresh generation's bearer.
    * @param intent - start policy; passive by default.
    * @param administratorUserId - initiating administrator retained through the claim; omission permits trusted lifecycle maintenance.
-   * @param recordActivity - false leaves `last_activity_at` untouched so an unattended warmup cannot renew the warm window; true by default.
+   * @param recordActivity - false requires a recoverable infrastructure stop and keeps `last_activity_at` unchanged during unattended warmup; true by default.
    * @param launchStamp - content-addressed launch identity recorded with the generation; omission stores NULL, fencing the row as a pre-stamp legacy.
    * @returns the claimed generation.
    */
@@ -433,9 +434,9 @@ export interface InstanceRepository {
   /** Re-check one idle candidate without rescanning the whole instance table. */
   idleTarget(target: RuntimeTarget, cutoff: number): Promise<boolean>
   /**
-   * Stopped assignments on this node whose stop cause permits unattended warmup.
+   * Assignments on this node whose infrastructure stop or obsolete connection permits automatic recovery.
    * @param activityCutoff - earliest last-activity timestamp that still qualifies.
-   * @returns desired-running targets stopped by shutdown or failure, plus recently used legacy stops; manual, access-change and on-demand idle stops never appear.
+   * @returns desired-running targets stopped by shutdown or failure, recently used legacy stops, and ready assignments on an obsolete managed connection.
    */
   warmTargets?(activityCutoff: number): Promise<RuntimeTarget[]>
   /**
@@ -1450,10 +1451,10 @@ export class InstanceManager {
             throw new RuntimeStartBlockedError('unavailable', 'The previous Runtime has not confirmed that its work has finished.')
           }
         }
-        if (previous === null || !await this.repository.markExpiredConnectionStopping(target, previous.generation, administratorUserId)) {
+        if (previous === null || !await this.repository.markExpiredConnectionStopping(target, previous.generation, administratorUserId, !recordActivity)) {
           throw new RuntimeStartBlockedError('unavailable')
         }
-        const stopped = await this.terminate(target, 'access-change', { expectedGeneration: previous.generation, administratorUserId })
+        const stopped = await this.terminate(target, recordActivity ? 'access-change' : 'failed', { expectedGeneration: previous.generation, administratorUserId })
         eligibility = stopped?.generation === previous.generation ? await this.repository.startEligibility(target) : null
         if (eligibility === null) {
           throw new RuntimeStartBlockedError('unavailable')
@@ -2051,7 +2052,8 @@ export class InstanceManager {
    * Reconcile durable rows with observed processes on this node. Ready rows
    * whose process can no longer be confirmed alive are published `failed`;
    * desired-running and recently used legacy stops restart through ordinary passive
-   * admission. Manual, access-change and on-demand idle stops are never
+   * admission. An obsolete managed connection also recovers through passive
+   * admission once the Host confirms idle work. Manual, access-change and on-demand idle stops are never
    * reverted, and reconcile retries a consecutive failure streak behind an
    * exponential backoff instead of stopping permanently or churning every tick.
    * @returns per-tick counts for operator visibility.

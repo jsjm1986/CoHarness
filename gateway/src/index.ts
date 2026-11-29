@@ -52,7 +52,7 @@ import { PostgresProgressService } from './postgres/progress-service.ts'
 import { PostgresProgressUsage } from './postgres/progress-usage.ts'
 import {
   createPostgresPool,
-  databaseControlUrl,
+  databaseControlUrl, databaseAdmissionUrl,
   databaseUrlFromFile,
   errorCodeForDiagnostics,
   poolAdmissionSnapshot,
@@ -153,6 +153,8 @@ const cfg = loadConfig(effectiveEnvironment)
 if (cfg.releaseId !== undefined) console.log(`[gateway] release ${cfg.releaseId}`)
 const databaseUrl = await databaseUrlFromFile(effectiveEnvironment)
 const controlDatabaseUrl = databaseControlUrl(databaseUrl, effectiveEnvironment.HGW_DATABASE_CONTROL_TUNNEL_PORT)
+const admissionTunnelPort = effectiveEnvironment.HGW_DATABASE_ADMISSION_TUNNEL_PORT
+const admissionDatabaseUrl = databaseAdmissionUrl(databaseUrl, admissionTunnelPort, effectiveEnvironment.HGW_DATABASE_CONTROL_TUNNEL_PORT)
 const pool = createPostgresPool(databaseUrl, {
   max: cfg.databaseMaxConnections,
   min: cfg.databaseMinConnections,
@@ -172,11 +174,17 @@ const accessListenerPool = createPostgresPool(controlDatabaseUrl, {
   connectionTimeoutMillis: cfg.databaseConnectionTimeoutMs,
   application_name: `hgw-access:${cfg.computeNodeName}`,
 })
-const gatewayPools = [pool, controlPool, accessListenerPool]
+const admissionPool = admissionTunnelPort === undefined ? pool : createPostgresPool(admissionDatabaseUrl, {
+  max: cfg.databaseAdmissionMaxConnections,
+  maxCheckoutQueue: cfg.databaseMaxCheckoutQueue,
+  connectionTimeoutMillis: cfg.databaseConnectionTimeoutMs,
+  application_name: `hgw-admission:${cfg.computeNodeName}`,
+})
+const gatewayPools = new Set([pool, controlPool, accessListenerPool, admissionPool])
 let poolClosure: Promise<void> | undefined
 function closeGatewayPools(): Promise<void> {
   return poolClosure ??= (async () => {
-    const outcomes = await Promise.allSettled(gatewayPools.map(source => source.end()))
+    const outcomes = await Promise.allSettled([...gatewayPools].map(source => source.end()))
     const failures = outcomes.flatMap<unknown>(result => result.status === 'rejected' ? [result.reason] : [])
     if (failures.length > 0) throw new AggregateError(failures, 'Gateway PostgreSQL pools did not close')
   })()
@@ -214,7 +222,14 @@ const context = await (async () => {
   try {
     return await withDatabaseStartupRetry(async () => {
       await runMigrations(pool, join(import.meta.dirname, '../deploy/postgres/migrations'))
-      return resolvePostgresRuntimeContext(pool, cfg.organizationSlug, cfg.computeNodeName)
+      const business = await resolvePostgresRuntimeContext(pool, cfg.organizationSlug, cfg.computeNodeName)
+      if (admissionPool !== pool) {
+        const admission = await resolvePostgresRuntimeContext(admissionPool, cfg.organizationSlug, cfg.computeNodeName)
+        if (admission.organizationId !== business.organizationId || admission.nodeId !== business.nodeId) {
+          throw new Error('The admission forward must reach the governance database of this computer.')
+        }
+      }
+      return business
     }, {
       initialDelayMs: cfg.databaseStartupRetryInitialMs,
       maxDelayMs: cfg.databaseStartupRetryMaxMs,
@@ -487,7 +502,7 @@ const stewardStatementPool = createPostgresPool(databaseUrl, {
   connectionTimeoutMillis: cfg.databaseConnectionTimeoutMs,
   application_name: 'dsh-steward-query',
 })
-gatewayPools.push(stewardStatementPool)
+gatewayPools.add(stewardStatementPool)
 const stewardQuery = new StewardQueryService(context, cfg.steward.enabled, stewardStatementPool)
 const performanceObserver = new GatewayPerformanceObserver({
   enabled: cfg.performanceEnabled,
@@ -501,7 +516,7 @@ const computerAccess = new PostgresComputerAccess(context, cfg.runtimeCatalog, c
 const topology = new PostgresDeploymentTopology(context, { legacyForwarding: cfg.nodeService.forwarding,
   refreshAfterMs: cfg.deploymentContextRefreshMs, pageSize: cfg.runtimeCatalog.pageSize, maxBytes: cfg.runtimeCatalog.maxBytes,
   allowedOrigins: cfg.publicOrigins, monitor: accessMonitor })
-const runtimeAdmission = new PostgresRuntimeAssetAdmission(context, baselineWriteEpoch, cfg.nodeContent === undefined ? undefined : nodeProjects)
+const runtimeAdmission = new PostgresRuntimeAssetAdmission(context, baselineWriteEpoch, cfg.nodeContent === undefined ? undefined : nodeProjects, admissionPool)
 const nodeServiceProxy = new GatewayNodeServiceProxy({
   assertNode: id => topology.assertNode(id),
   localNodeId: context.nodeId as RuntimeNodeId,

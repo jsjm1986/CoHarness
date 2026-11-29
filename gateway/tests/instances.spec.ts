@@ -2356,7 +2356,7 @@ describe('InstanceManager', () => {
     repository.beginStart = async (...args) => { const generation = await beginStart(...args); currentBinding = true; return generation }
     repository.markExpiredConnectionStopping = async (selected, generation) => {
       if (currentBinding || await repository.generationOf(selected) !== generation || await repository.stateOf(selected) === 'stopped') return false
-      return repository.markStopping(selected, generation, 'access-change')
+      return repository.markStopping(selected, generation, 'failed')
     }
     const launcher = new LocalLauncher(cfg), starts = vi.spyOn(launcher, 'start')
     const owned = new InstanceManager(repository, cfg, launcher)
@@ -2387,8 +2387,10 @@ describe('InstanceManager', () => {
       repository.activeTargets = async () => [target]
       await owned.reconcile()
     }
-    const renewed = await owned.ensureRunning(project)
-    expect(renewed.generation).toBe(first.generation + 1)
+    repository.warmTargets = async () => [target]
+    expect(await owned.reconcile()).toMatchObject({ warmed: 1 })
+    const renewed = await owned.liveEndpoint(target)
+    expect(renewed?.generation).toBe(first.generation + 1)
     expect(await oldProcess.isAlive!()).toBe(false)
     expect(await owned.isLive(target)).toBe(true)
     expect(readFileSync(retainedFile, 'utf8')).toBe('connection recovery preserves workspace\n')
