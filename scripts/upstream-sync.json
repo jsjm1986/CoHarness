@@ -492,7 +492,8 @@
       "sovereignty": "tracked"
     },
     "core/tool-executor-ptc": {
-      "sovereignty": "tracked"
+      "sovereignty": "adapted",
+      "note": ".agents/notes/implemented/architecture/2026-11-29-project-question-decisions.md"
     },
     "core/tools": {
       "sovereignty": "adapted",
@@ -784,6 +785,9 @@
     },
     "interaction/permission-presets": {
       "sovereignty": "adapted"
+    },
+    "interaction/project-questions-gateway": {
+      "sovereignty": "owned"
     },
     "interaction/tool-ask-user": {
       "sovereignty": "adapted"
