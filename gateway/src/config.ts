@@ -177,6 +177,8 @@ export interface GatewayConfig {
   resourceBudget: NodeResourceBudgetConfig
   /** Enable bounded Gateway performance observations. */
   performanceEnabled: boolean
+  /** Percentage of browser documents collecting anonymous latency observations. */
+  browserPerformanceSamplePercent: number
   /** Maximum completed versioned Session operations retained in memory on one Gateway. */
   performanceOperationSamples: number
   /** Event-loop histogram sampling interval, in milliseconds. */
@@ -782,6 +784,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
   const performanceFlag = env.HGW_PERFORMANCE_ENABLED ?? 'true'
   if (performanceFlag !== 'true' && performanceFlag !== 'false') throw new Error('HGW_PERFORMANCE_ENABLED must be true or false')
   const performanceEnabled = performanceFlag === 'true'
+  const browserSample = env.HGW_BROWSER_PERFORMANCE_SAMPLE_PERCENT ?? '1'
+  if (!/^(?:0|[1-9][0-9]?|100)$/u.test(browserSample)) {
+    throw new Error('HGW_BROWSER_PERFORMANCE_SAMPLE_PERCENT must be an integer from 0 to 100')
+  }
+  const browserPerformanceSamplePercent = performanceEnabled ? Number(browserSample) : 0
   const performanceOperationSamples = positiveSafeInteger(env.HGW_PERFORMANCE_OPERATION_SAMPLES,256,'HGW_PERFORMANCE_OPERATION_SAMPLES')
   if (performanceOperationSamples>4096) throw new Error('HGW_PERFORMANCE_OPERATION_SAMPLES must not exceed 4096')
   const runtimeCapacity: RuntimeCapacityConfig = {
@@ -1093,7 +1100,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
     nodeService: loadNodeServiceConfig(env),
     deploymentContextRefreshMs: timerDelay(env.HGW_DEPLOYMENT_CONTEXT_REFRESH_MS, 30_000, 'HGW_DEPLOYMENT_CONTEXT_REFRESH_MS'),
     resourceBudget,
-    performanceEnabled, performanceOperationSamples,
+    performanceEnabled, performanceOperationSamples, browserPerformanceSamplePercent,
     performanceEventLoopResolutionMs: timerDelay(env.HGW_PERFORMANCE_EVENT_LOOP_RESOLUTION_MS, 20, 'HGW_PERFORMANCE_EVENT_LOOP_RESOLUTION_MS'),
     databaseMaxConnections,
     databaseMaxCheckoutQueue: positiveSafeInteger(env.HGW_DATABASE_MAX_CHECKOUT_QUEUE, 256, 'HGW_DATABASE_MAX_CHECKOUT_QUEUE'),

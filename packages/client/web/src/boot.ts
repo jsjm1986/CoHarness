@@ -11,6 +11,7 @@ import type {
 } from '@deepseek-ai/dsh-client-modules/client'
 import { bootClient } from './boot-client.ts'
 import { BootPage } from './boot-page.ts'
+import { sampleBrowserPerformance, type BrowserPerformance } from './browser-performance.ts'
 import { mountClient } from './mount.ts'
 import {
   compatibleIndexEffects, fetchRuntimeBootstrap, loadRemoteEntry, remoteEntrySelection,
@@ -102,6 +103,7 @@ export class AppWebEntry {
   private readonly page: BootPage
   private readonly lifetime = new AbortController()
   private startupDraft: StartupDraftView | undefined
+  private browserPerformance: BrowserPerformance | undefined
   private ctx: Context | undefined
   private modules: ClientModuleSystem | undefined
   private manifest!: BootManifest
@@ -218,6 +220,9 @@ export class AppWebEntry {
       await mountClient(ctx, this.container)
       if (this.isDisposed()) return
       markBootStage('mounted')
+      const samplePercent = (win as { __DSH_BROWSER_PERFORMANCE_SAMPLE_PERCENT__?: unknown }).__DSH_BROWSER_PERFORMANCE_SAMPLE_PERCENT__
+      this.browserPerformance = sampleBrowserPerformance(samplePercent)
+      this.browserPerformance?.mount('pageMount', performance.now())
       if (draft !== undefined) {
         if (draft.read() === '') draft.dispose()
         else draft.retainAtMount()
@@ -285,6 +290,7 @@ export class AppWebEntry {
     let toreDown = false
     try {
       if (blocked()) return this.retainCurrentDocument(historyMode)
+      const measuredStart = this.browserPerformance === undefined ? undefined : performance.now()
       markBootStage('soft-switch-start')
       let payload
       try {
@@ -348,6 +354,7 @@ export class AppWebEntry {
       if (this.isDisposed()) return true
       await mountClient(nextCtx, this.container)
       markBootStage('soft-switch-mounted')
+      if (measuredStart !== undefined) this.browserPerformance?.mount('switchMount', performance.now() - measuredStart)
       return true
     } catch (error) {
       if (this.isDisposed()) return true
@@ -363,6 +370,7 @@ export class AppWebEntry {
   /** Dispose the client plugin tree and whichever page owns the mount point. */
   async dispose(): Promise<void> {
     this.lifetime.abort()
+    this.browserPerformance?.dispose()
     this.earlyRemoteFetch?.abort()
     this.popstateStop?.()
     this.popstateStop = undefined

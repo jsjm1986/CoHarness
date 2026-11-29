@@ -1,5 +1,6 @@
 /** Read-only Admin API client for live Gateway performance and multi-computer forwarding diagnostics. */
 import { adminRequest } from './api.ts'
+import { adminComputerTarget } from './computer-target.ts'
 
 /** Cumulative duration histogram summary reported by GatewayPerformanceObserver. */
 export interface DurationHistogramView {
@@ -63,6 +64,9 @@ export interface DatabasePoolDiagnosticsView {
   readonly admission?: { readonly pending: number; readonly maxPending: number; readonly rejected: number } | null
 }
 
+/** Browser timing stages collected without paths or account information. */
+export type BrowserMetric = 'pageMount' | 'switchMount' | 'hostDescribe' | 'workspaceList' | 'sessionList' | 'sessionCreate' | 'sessionSend'
+
 /** Complete JSON payload returned by `GET /admin/api/performance`. */
 export interface PerformanceDiagnosticsSnapshot {
   readonly schemaVersion: number
@@ -98,6 +102,14 @@ export interface PerformanceDiagnosticsSnapshot {
     readonly heapUsed: number
     readonly heapTotal: number
   }
+  /** Serving Gateway's release volume, or its state volume outside a managed release. */
+  readonly gatewayVolume?: { readonly availableBytes: number; readonly capacityBytes: number } | null
+  /** Current serving process wall time. Older Gateways omit this field. */
+  readonly gatewayUnixMs?: number
+  /** Selected Gateway minus entry Gateway. Null means the clocks could not be compared. */
+  readonly clockOffset?: { readonly minimumMs: number; readonly maximumMs: number } | null
+  /** Aggregate durations from sampled browser documents. */
+  readonly browser?: Readonly<Partial<Record<BrowserMetric, DurationHistogramView>>>
   readonly databasePool: DatabasePoolDiagnosticsView | null
   readonly nodeForwarding: NodeForwardingDiagnosticsView | null
   readonly runtimeAssets: RuntimeAssetCacheDiagnosticsView | null
@@ -110,9 +122,29 @@ export interface PerformanceDiagnosticsSnapshot {
  * @returns cumulative process diagnostics snapshot.
  */
 export async function getPerformanceDiagnostics(signal?: AbortSignal): Promise<PerformanceDiagnosticsSnapshot> {
-  return await adminRequest<PerformanceDiagnosticsSnapshot>('/admin/api/performance', {
+  const init: RequestInit = {
     cache: 'no-store',
     headers: { accept: 'application/json' },
     ...(signal === undefined ? {} : { signal }),
-  })
+  }
+  const url = '/admin/api/performance'
+  if (adminComputerTarget() === undefined) return adminRequest<PerformanceDiagnosticsSnapshot>(url, init)
+
+  const selectedStart = performance.now()
+  const selected = adminRequest<PerformanceDiagnosticsSnapshot>(url, init)
+    .then(snapshot => ({ snapshot, received: performance.now() }))
+  const entryStart = performance.now()
+  const entry = adminRequest<{ gatewayUnixMs?: number }>(url + '?clock=1', init, 'organization')
+    .then(value => ({ value, received: performance.now() }), () => null)
+  const [node, center] = await Promise.all([selected, entry])
+  const nodeClock = node.snapshot.gatewayUnixMs
+  const centerClock = center?.value.gatewayUnixMs
+  const clockOffset = center === null || typeof nodeClock !== 'number' || !Number.isSafeInteger(nodeClock)
+    || typeof centerClock !== 'number' || !Number.isSafeInteger(centerClock) ? null : {
+      // Each server stamped the reply between its browser request start and end.
+      // The browser origin cancels when subtracting the two possible offsets.
+      minimumMs: Math.floor(nodeClock - node.received - (centerClock - entryStart)) - 1,
+      maximumMs: Math.ceil(nodeClock - selectedStart - (centerClock - center.received)) + 1,
+    }
+  return { ...node.snapshot, clockOffset }
 }

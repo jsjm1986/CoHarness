@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { statfs } from 'node:fs/promises'
 import { AccessNodeDrainingError } from './access-invalidation.ts'
 import { RESOURCE_ACTIVE_MODEL_CHECK_HEADER, RESOURCE_INGRESS_TIMING_HEADER, isResourceAdmissionRequest } from '@deepseek-ai/dsh-resource-budget/wire'
 import { checkDocumentAttachmentTarget } from './node-content-documents-target.ts'
@@ -64,7 +65,7 @@ import { applyModelGovernanceToProject, modelPolicyProjectionDiagnostics, schedu
 import { ProjectModelSettingsConflictError, type ModelSettingsPathOp } from './model-governance.ts'
 import type { GatewayWorkbenchCatalogHandler } from './workbench.ts'
 import { OperationTimings, recordReadySession, timeOperation, timeResourceBearer } from './operation-timing.ts'
-import { GatewayPerformanceObserver, type ReadySessionOutcome, type ReadySessionRoute } from './performance-observer.ts'
+import { BROWSER_PERFORMANCE_METRICS, GatewayPerformanceObserver, type BrowserPerformanceMetric, type ReadySessionOutcome, type ReadySessionRoute } from './performance-observer.ts'
 import { RuntimeCapacityError } from './runtime-capacity.ts'
 import { RuntimeAccountError } from './launcher.ts'
 import { RuntimeCatalogError, type RuntimeId, type RuntimeNodeId } from './runtime-catalog.ts'
@@ -83,6 +84,8 @@ import { NODE_SERVICE_IDENTITY_PATH, NODE_SERVICE_LOCAL_PORT_HEADER, NODE_SERVIC
 import { WebhookEndpointError } from './postgres/webhook-endpoint-service.ts'
 import { PostgresCheckoutQueueFullError, type PostgresPoolAdmissionSnapshot } from './postgres/database.ts'
 import { forwardedClientAddress, trustedProxyList } from './login-source.ts'
+
+const BROWSER_PERFORMANCE_PATH = '/account/api/performance/browser'
 
 interface DatabasePoolPerformance {
   total: number
@@ -1224,7 +1227,7 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
     if (gate === undefined) return 'open'
     if (!explicitWrite && (req.method === 'GET' || req.method === 'HEAD')) return 'open'
     if (!explicitWrite && (pathname === '/login' || pathname === '/logout' || pathname === '/account/password'
-      || pathname.startsWith('/admin/api/deployment') || pathname.startsWith('/admin/api/backups'))) return 'open'
+      || pathname === BROWSER_PERFORMANCE_PATH || pathname.startsWith('/admin/api/deployment') || pathname.startsWith('/admin/api/backups'))) return 'open'
     if (trackWriter && pathname !== '/api' && !pathname.startsWith('/api/') && !writerReleases.has(res)) {
       const release = deps.writerSpan?.()
       if (release !== undefined) writerReleases.set(res, release)
@@ -1965,13 +1968,43 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
         send(res, 405, '{"error":"method-not-allowed"}', 'application/json')
         return
       }
+      if (selection.get('clock') === '1') {
+        send(res, 200, JSON.stringify({ gatewayUnixMs: Date.now() }), 'application/json')
+        return
+      }
+      const gatewayVolume = await statfs(cfg.releaseRoot ?? cfg.stateRoot).then(
+        ({ bavail, bsize, blocks }) => ({ availableBytes: Math.max(0, bavail * bsize), capacityBytes: blocks * bsize }),
+        () => null,
+      )
       await sendCompressed(req, res, 200, JSON.stringify({
         ...performanceObserver.snapshot(deps.instances.capacitySnapshot?.() ?? null),
+        gatewayVolume,
+        gatewayUnixMs: Date.now(),
         databasePool: deps.databasePerformance?.() ?? null,
         modelPolicyProjection: modelPolicyProjectionDiagnostics(deps),
         nodeForwarding: deps.nodeServiceProxy?.diagnostics?.() ?? null,
         runtimeAssets: handlers.runtimeAssets?.diagnostics?.() ?? null,
       }), 'application/json')
+      return
+    }
+
+    if (pathname === BROWSER_PERFORMANCE_PATH) {
+      res.setHeader('cache-control', 'no-store')
+      if (req.method !== 'POST') { req.resume(); res.setHeader('allow', 'POST'); send(res, 405, ''); return }
+      if (cfg.browserPerformanceSamplePercent === 0) { req.resume(); send(res, 204, ''); return }
+      const payload = jsonObject(await readBody(req, 8192))
+      const samples = payload?.samples
+      if (payload === null || Object.keys(payload).length !== 1 || !Array.isArray(samples)
+        || samples.length < 1 || samples.length > 64 || !samples.every(sample =>
+          Array.isArray(sample) && sample.length === 2 && BROWSER_PERFORMANCE_METRICS.includes(sample[0] as BrowserPerformanceMetric)
+          && Number.isSafeInteger(sample[1]) && sample[1] >= 0 && sample[1] <= 120_000)) {
+        send(res, 400, '{"error":"invalid-browser-performance-samples"}', 'application/json')
+        return
+      }
+      for (const [metric, duration] of samples as [BrowserPerformanceMetric, number][]) {
+        performanceObserver.recordBrowser(metric, duration)
+      }
+      send(res, 204, '')
       return
     }
 

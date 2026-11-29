@@ -200,6 +200,7 @@ export function policyPatchText(cfg: GatewayConfig, variant: LaunchVariant): str
   patchText += `- id: connection
   config:
     serverTiming: ${String(cfg.performanceEnabled)}
+    browserPerformanceSamplePercent: ${String(cfg.browserPerformanceSamplePercent)}
     rpcTimeoutMs: ${String(cfg.runtimeBrowserRpcTimeoutMs)}
 ${historyLimit}    recovery:
       streamOpenTimeoutMs: ${String(cfg.runtimeBrowserStreamTimeoutMs)}

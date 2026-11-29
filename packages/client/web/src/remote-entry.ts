@@ -104,6 +104,7 @@ export interface RuntimeBootstrapPayload {
 export const runtimeIndexGlobals = [
   '__DSH_BOOT__', '__DSH_DOCUMENT_IDENTITY__', '__DSH_CONNECTION_RECOVERY__',
   '__DSH_CONNECTION_RPC_TIMEOUT_MS__', '__DSH_WORKBENCH_CONFIG__', '__DSH_SHORTCUTS_CONFIG__',
+  '__DSH_BROWSER_PERFORMANCE_SAMPLE_PERCENT__',
   '__DSH_INSPECTOR__', '__DSH_PROJECT_TAIL_CACHE__',
 ] as const
 

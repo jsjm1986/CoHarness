@@ -531,6 +531,8 @@ export interface ConnectionConfig {
   allowProjectLocalTailCache?: boolean
   /** Include runtime dispatch and unary processing durations in Server-Timing; disabled by default. */
   serverTiming?: boolean
+  /** Percentage of served documents eligible to report aggregate latency observations. */
+  browserPerformanceSamplePercent?: number
   /** Deadline for bounded browser unary RPC calls in milliseconds. */
   rpcTimeoutMs?: number
   /** Browser generation recovery timing delivered through the served index. */

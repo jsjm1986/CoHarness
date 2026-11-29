@@ -146,6 +146,10 @@ describe('loadConfig', () => {
     expect(loadConfig({}).performanceEnabled).toBe(true)
     expect(loadConfig({}).performanceEventLoopResolutionMs).toBe(20)
     expect(loadConfig({ HGW_PERFORMANCE_ENABLED: 'false' }).performanceEnabled).toBe(false)
+    expect(loadConfig({}).browserPerformanceSamplePercent).toBe(1)
+    expect(loadConfig({ HGW_BROWSER_PERFORMANCE_SAMPLE_PERCENT: '15' }).browserPerformanceSamplePercent).toBe(15)
+    expect(loadConfig({ HGW_PERFORMANCE_ENABLED: 'false' }).browserPerformanceSamplePercent).toBe(0)
+    expect(() => loadConfig({ HGW_BROWSER_PERFORMANCE_SAMPLE_PERCENT: '101' })).toThrow(/HGW_BROWSER_PERFORMANCE_SAMPLE_PERCENT/)
     for (const key of ['HGW_RUNTIME_MAX_STARTING', 'HGW_RUNTIME_MAX_RESIDENT', 'HGW_RUNTIME_MAX_QUEUED', 'HGW_RUNTIME_QUEUE_WAIT_MS', 'HGW_PERFORMANCE_EVENT_LOOP_RESOLUTION_MS']) {
       for (const value of ['-1', '1.5', 'wat', '9007199254740992']) expect(() => loadConfig({ [key]: value })).toThrow(key)
       if (key !== 'HGW_RUNTIME_MAX_RESIDENT') expect(() => loadConfig({ [key]: '0' })).toThrow(key)

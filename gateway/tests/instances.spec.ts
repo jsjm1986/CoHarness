@@ -1678,7 +1678,7 @@ describe('InstanceManager', () => {
     const patch = readFileSync(join(root, 'users', 'alice', 'dsh', 'cordis.patch.yml'), 'utf8')
     expect(patch).toContain('- id: gateway-resource-budget\n  config:\n    requestTimeoutMs: 60000\n    cleanupTimeoutMs: 120000\n')
     expect(patch.match(/^- id: connection$/gmu)).toHaveLength(1)
-    expect(patch).toContain('- id: connection\n  config:\n    serverTiming: true\n    rpcTimeoutMs: 120000\n    recovery:\n      streamOpenTimeoutMs: 60000\n      generationReadyTimeoutMs: 120000\n')
+    expect(patch).toContain('- id: connection\n  config:\n    serverTiming: true\n    browserPerformanceSamplePercent: 1\n    rpcTimeoutMs: 120000\n    recovery:\n      streamOpenTimeoutMs: 60000\n      generationReadyTimeoutMs: 120000\n')
   })
 
   it('publishes readable policy code from restrictive release directories while keeping Runtime data private', async () => {
@@ -1737,7 +1737,7 @@ describe('InstanceManager', () => {
       + '- id: gateway-runtime\n  config:\n    requiredPlugins: ["model-governance","gateway-execution","desktop-availability","directory-guard"]\n'
       + '    modelTimings: true\n'
       + '- id: gateway-resource-budget\n  config:\n    requestTimeoutMs: 5000\n    cleanupTimeoutMs: 30000\n'
-      + '- id: connection\n  config:\n    serverTiming: true\n    rpcTimeoutMs: 30000\n    recovery:\n      streamOpenTimeoutMs: 3000\n      generationReadyTimeoutMs: 15000\n'
+      + '- id: connection\n  config:\n    serverTiming: true\n    browserPerformanceSamplePercent: 1\n    rpcTimeoutMs: 30000\n    recovery:\n      streamOpenTimeoutMs: 3000\n      generationReadyTimeoutMs: 15000\n'
       + '- insert: []\n'
       + '- id: plugin-manager\n  inject: [pluginManagementAuthorization]\n  config:\n    authorization: required\n'
       + '- id: api-gateway\n  inject: [executionAuthority]\n'

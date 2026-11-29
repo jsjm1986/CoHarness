@@ -183,6 +183,10 @@ Runtime 分发器在认证运行时令牌后，将文档流式操作交给 Gatew
 
 业务池支持单连接。访问撤销使用一个独立连接接收 PostgreSQL 通知并读取持久 outbox。就绪检查、写者心跳、节点租约和已建立 Runtime 流的续期使用有界控制池。Runtime 和投影尚在清理时，就绪检查验证监听器能否观察已提交的变化并发出取消通知。随后通过控制池的一条查询检查节点资格和启动写入代次。清理完成后才确认持久版本。如果清理等待期间提交了新的撤权，监听器先阻断已准入流量，清理结束后再追赶持久版本。续期重新检查目标 Runtime 的精确凭据、当前写入代次、账号和电脑权限。项目流还检查活跃项目范围。性能快照在业务池计数之外提供 `databasePool.control` 和 `databasePool.accessListener`。每个 Gateway 分别计入这些连接预算。参见[控制池决策](../.agents/notes/implemented/architecture/2026-11-20-gateway-postgres-control-pools.zh.md)。
 
+Admin 性能快照显示 Gateway 发布目录所在卷的可用空间与总容量。非托管发布使用状态目录所在卷。卷不可读时返回 `null`，响应不公开路径，该指标不代表 PostgreSQL 数据卷。选择电脑后，按需与入口 Gateway 比较时钟。两端在响应时记录当前时钟，浏览器用两条请求的单调时钟区间计算偏差范围。范围不包含零时，面板会标记偏差。
+
+托管 Web 文档采样页面挂载、切换挂载以及同源的 Host 信息、工作区列表、会话列表、新建和发送请求耗时。`HGW_BROWSER_PERFORMANCE_SAMPLE_PERCENT` 取 0 至 100 的整数，开启性能观测时默认为 1。文档向入口 Gateway 批量发送有界的指标名称和取整后的毫秒值，不发送标识、URL 或业务负载。Gateway 将分类直方图保留在内存中，进程重启时清空。发送指标计时到 HTTP 响应为止。
+
 Gateway 将浏览器请求、事件流建立、就绪期限与服务端计时选项一同写入每个受管 Connection 插件。指定 Runtime 的页面使用所属电脑的配置。版本化对话诊断在保留就绪代次时，将 `runtimeQueue` 和 `runtimeLiveness` 记入 `admit`。在两端 Gateway 使用 `GET /admin/api/performance/operations?id=<uuid>` 对照所属端排队、本机进程监督、治理 SQL 和节点传输，按同一个操作 ID 匹配记录。各阶段耗时可能重叠。模型生成和浏览器绘制单独计时。
 
 网关可以用已安装的内置客户端包重建带修订号的插件组合。所属 Runtime 须以当前浏览器授权和确切运行代次确认完整 SHA-256，网关在交付前再次检查准入。匹配的发布内容使用 `private, max-age=31536000, immutable`；私有插件和无法匹配的内容从所属节点传输，使用 `private, no-store`。将 `HGW_RUNTIME_ASSET_CACHE_MAX_BYTES` 设为 `0` 可停用本地副本。

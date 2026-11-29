@@ -316,6 +316,7 @@ async function usageSetup(scope: 'personal' | 'project', selectedComputer = fals
 describe('gateway server', () => {
   it('restricts cumulative performance diagnostics to administrators without retaining request identifiers', async () => {
     const { base, deps } = await setup()
+    mkdirSync(deps.cfg.stateRoot, { recursive: true })
     deps.databasePerformance = () => ({ total: 4, idle: 2, waiting: 1, maximum: 10 })
     expect((await fetch(base + '/admin/api/performance')).status).toBe(401)
     await deps.users.create({ username: 'performance-reader', password: 'pw-12345678', role: 'user' })
@@ -338,11 +339,81 @@ describe('gateway server', () => {
     expect(snapshot.requests.inflight).toBe(1)
     expect(snapshot.operationClasses.http.durationMs.percentileMethod).toBe('bucket-upper-bound')
     expect(snapshot.memory.rss).toBeGreaterThan(0)
+    expect(snapshot.gatewayVolume).toMatchObject({ availableBytes: expect.any(Number), capacityBytes: expect.any(Number) })
+    expect(snapshot.gatewayVolume.availableBytes).toBeGreaterThanOrEqual(0)
+    expect(snapshot.gatewayVolume.capacityBytes).toBeGreaterThan(0)
+    expect(snapshot.gatewayUnixMs).toBeGreaterThan(0)
+    expect(body).not.toContain(deps.cfg.stateRoot)
     expect(body).not.toContain('must-not-be-retained')
     expect(body).not.toContain('performance-reader')
     const mutation = await fetch(base + '/admin/api/performance', { method: 'POST', headers: { cookie: adminCookie, origin: base } })
     expect(mutation.status).toBe(405)
     expect(mutation.headers.get('allow')).toBe('GET')
+  })
+
+  it('returns only the current wall clock in the administrator clock sample', async () => {
+    const { base } = await setup()
+    const url = base + '/admin/api/performance?clock=1'
+    expect((await fetch(url)).status).toBe(401)
+    const cookie = await login(base, 'root-admin', 'pw-12345678')
+    const started = Date.now()
+    const response = await fetch(url, { headers: { cookie } })
+    expect(response.headers.get('cache-control')).toBe('no-store')
+    const finished = Date.now()
+    const value = await response.json()
+    expect(value).toEqual({ gatewayUnixMs: expect.any(Number) })
+    expect(value.gatewayUnixMs).toBeGreaterThanOrEqual(started)
+    expect(value.gatewayUnixMs).toBeLessThanOrEqual(finished)
+  })
+
+  it('returns the remaining diagnostics when the Gateway volume cannot be read', async () => {
+    const { base, deps } = await setup()
+    deps.cfg.releaseRoot = join(deps.cfg.stateRoot, 'unavailable-release')
+    const cookie = await login(base, 'root-admin', 'pw-12345678')
+    const response = await fetch(base + '/admin/api/performance', { headers: { cookie } })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({ gatewayVolume: null, enabled: true })
+  })
+
+  it('accepts only fixed identifier-free browser measurements from an authenticated same-origin page', async () => {
+    const { base, deps } = await setup()
+    const gate = vi.fn(() => 'maintenance' as const)
+    const writer = vi.fn(() => () => undefined)
+    deps.maintenanceGate = gate
+    deps.writerSpan = writer
+    const url = base + '/account/api/performance/browser'
+    const body = { samples: [['pageMount', 37], ['sessionSend', 283], ['pageMount', 102]] }
+    const post = (value: unknown, cookie = '', origin = base) => fetch(url, {
+      method: 'POST', headers: { cookie, origin, 'content-type': 'application/json' }, body: JSON.stringify(value),
+    })
+    expect((await post(body)).status).toBe(401)
+    const cookie = await login(base, 'root-admin', 'pw-12345678')
+    expect((await post(body, cookie, 'https://elsewhere.test')).status).toBe(403)
+    expect((await post({ ...body, runtimeId: 'private' }, cookie)).status).toBe(400)
+    expect((await post({ samples: [['unknown', 283]] }, cookie)).status).toBe(400)
+    expect((await post({ samples: [['pageMount', 120_001]] }, cookie)).status).toBe(400)
+    expect((await post(body, cookie)).status).toBe(204)
+    const response = await fetch(base + '/admin/api/performance', { headers: { cookie } })
+    const snapshot = await response.json()
+    expect(snapshot.browser).toMatchObject({
+      pageMount: { count: 2, sumMs: 139, maxMs: 102, p50Ms: 50, p95Ms: 200 },
+      sessionSend: { count: 1, sumMs: 283 },
+    })
+    expect(JSON.stringify(snapshot.browser)).not.toContain('private')
+    expect(gate).not.toHaveBeenCalled()
+    expect(writer).not.toHaveBeenCalled()
+  })
+
+  it('does not retain browser measurements when document sampling is disabled', async () => {
+    const { base } = await setup({ HGW_BROWSER_PERFORMANCE_SAMPLE_PERCENT: '0' })
+    const cookie = await login(base, 'root-admin', 'pw-12345678')
+    const response = await fetch(base + '/account/api/performance/browser', {
+      method: 'POST', headers: { cookie, origin: base, 'content-type': 'application/json' },
+      body: JSON.stringify({ samples: [['pageMount', 37]] }),
+    })
+    expect(response.status).toBe(204)
+    const snapshot = await fetch(base + '/admin/api/performance', { headers: { cookie } })
+    expect(await snapshot.json()).toMatchObject({ browser: {} })
   })
 
   it('reports disabled observation explicitly', async () => {

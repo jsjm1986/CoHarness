@@ -122,6 +122,8 @@ export interface ConnectionConfig {
   allowProjectLocalTailCache?: boolean
   /** Include runtime dispatch and unary processing durations in Server-Timing; disabled by default. */
   serverTiming?: boolean
+  /** Percentage of served documents eligible to report aggregate latency observations. */
+  browserPerformanceSamplePercent?: number
   /** Deadline for bounded browser unary RPC calls in milliseconds. */
   rpcTimeoutMs?: number
   /** Browser generation recovery timing delivered through the served index. */
@@ -173,6 +175,7 @@ export interface ConnectionConfig {
 
 export const Config: z<ConnectionConfig> = z.object({
   serverTiming: z.boolean().default(false),
+  browserPerformanceSamplePercent: z.natural().max(100).default(0),
   websocketCompression: z.union([z.const(false), z.object({
     thresholdBytes: z.natural().max(Number.MAX_SAFE_INTEGER).default(DEFAULT_DOWNLINK_COMPRESSION.thresholdBytes),
     level: z.natural().max(9).default(DEFAULT_DOWNLINK_COMPRESSION.level),
@@ -329,6 +332,8 @@ export async function apply(ctx: Context, config?: ConnectionConfig): Promise<vo
       if (config?.allowProjectLocalTailCache === true) table.push({ kind: 'global', name: '__DSH_PROJECT_TAIL_CACHE__', value: true })
       table.push({ kind: 'global', name: '__DSH_CONNECTION_RECOVERY__', value: recovery })
       table.push({ kind: 'global', name: '__DSH_CONNECTION_RPC_TIMEOUT_MS__', value: rpcTimeoutMs })
+      const samplePercent = config?.browserPerformanceSamplePercent ?? 0
+      if (samplePercent > 0) table.push({ kind: 'global', name: '__DSH_BROWSER_PERFORMANCE_SAMPLE_PERCENT__', value: samplePercent })
     })
     const fetchHandler = connection.createSharedFetchHandler(API_PATH, {
       async fetch(request) {
