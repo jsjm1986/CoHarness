@@ -67,6 +67,7 @@ import type {
 } from '@deepseek-ai/dsh-llm'
 import type { AttachmentStore, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { idleWatchdog, timeoutOf } from '@deepseek-ai/dsh-timeout'
+import { catalogProvider } from './catalog.ts'
 import type { ResolvedPiAiProviderProfile } from './config.ts'
 import { toPiContext } from './context.ts'
 import { conversationUpdates, createModels, getSupportedThinkingLevels } from './models.ts'
@@ -554,6 +555,10 @@ export class PiAiAdapter extends LlmAdapter {
     const resolvedApiKey = await this.config.resolveApiKey(options.provider, profile)
     const apiKey = typeof resolvedApiKey === 'object' ? resolvedApiKey.value : resolvedApiKey
     const credentialSource = typeof resolvedApiKey === 'object' ? resolvedApiKey.source : 'unknown'
+    // The static Completions provider uses the resolved key without provider auth I/O and
+    // awaits onPayload before calling the SDK. Catalog-native auth may do I/O on stream startup.
+    const payloadOwnsDispatch = profile.api === 'openai-completions' && model.api === 'openai-completions'
+      && apiKey !== undefined && catalogProvider(profile.provider) === undefined
 
     const consumer = new AbortController()
     const upstream = options.signal === undefined
@@ -614,7 +619,7 @@ export class PiAiAdapter extends LlmAdapter {
 
         try {
           const requestModel = modelAtEndpoint(model, baseURL)
-          const events = await dispatchRequest(() => Promise.resolve(snapshot.models.streamSimple(requestModel, context, {
+          const startStream = () => Promise.resolve(snapshot.models.streamSimple(requestModel, context, {
             ...profileOptions(profile, reasoning, apiKey),
             ...options.temperature === undefined ? {} : { temperature: options.temperature },
             ...options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens },
@@ -636,7 +641,8 @@ export class PiAiAdapter extends LlmAdapter {
                 attemptController.abort(pathMismatch)
               }
             },
-          })))
+          }))
+          const events = await (payloadOwnsDispatch ? startStream() : dispatchRequest(startStream))
           const observedEvents = observeEndpointEvents(events, (error) => {
             // The OpenAI SDK rejects non-2xx responses before pi-ai's
             // onResponse hook runs. Its terminal message retains the status,

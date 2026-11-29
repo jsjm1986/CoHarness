@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-08-03-pi-ai-declared-provider-catalog.md
 document:
-  en: 571986a94c8547538b44b11510609e0000923537
-  zh: d6f616f48d71378b90238b6087dfa48700e4d911
+  en: af3441b9a65fef7e9601551d6b27337bd80c81af
+  zh: a9d3664c75ad59b9f3f55292f55a37692b40f00b
 /agent-note-pi-ai-routes-are-declared-providers-not-catalog-lookups:
   en: a60d163448180b90
   zh: b2505355e2dee3bb
@@ -12,8 +12,8 @@ document:
   en: 6ff66991b8f65078
   zh: 8e0f865bc23d66db
 /agent-note-pi-ai-routes-are-declared-providers-not-catalog-lookups/decision:
-  en: 8f92a891aca041ab
-  zh: 601795126323d94d
+  en: 5ca40ad65fa3bc20
+  zh: 5c092d16eb91fb18
 /agent-note-pi-ai-routes-are-declared-providers-not-catalog-lookups/decision/snapshots-not-a-shared-collection:
   en: b0d9845f1f74d0d8
   zh: 54379578be9ecd3a

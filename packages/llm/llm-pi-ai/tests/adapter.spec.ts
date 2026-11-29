@@ -103,6 +103,72 @@ beforeEach(() => {
   vi.stubEnv('PI_TEST_KEY', 'test-key')
 })
 
+describe('PiAiAdapter OpenAI payload dispatch', () => {
+  async function customRoute(baseURL: string): Promise<Context> {
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(LlmPiAi, {
+      providers: {
+        'closed-loop': {
+          api: 'openai-completions', apiKeyEnv: 'PI_TEST_KEY', baseURL,
+          models: [{ id: 'called-model', name: 'Called model', maxTokens: 1024, contextWindow: 8192 }],
+        },
+      },
+    })
+    return ctx
+  }
+
+  it('authorizes preparation and each physical endpoint once', async () => {
+    const server = await mockServer([
+      { status: 404, body: JSON.stringify({ error: { message: 'wrong path' } }) },
+      { events: textEvents },
+    ])
+    const ctx = await customRoute(`${server.url}/v1`)
+    const authorization: number[] = []
+    ctx.on('llm/authorize', async () => { authorization.push(server.paths.length) })
+
+    const result = await assemble(ctx, { provider: 'closed-loop', model: 'called-model', messages: [] })
+
+    expect(result.message.content).toEqual([{ type: 'text', text: 'hello' }])
+    expect(server.paths).toEqual(['/v1/chat/completions', '/chat/completions'])
+    expect(authorization).toEqual([0, 0, 1])
+  })
+
+  it('keeps the check before catalog-provider startup with an explicit API key', async () => {
+    const server = await mockServer([{ events: textEvents }])
+    const ctx = await harness(server.url, { api: 'openai-completions' })
+    onTestFinished(() => ctx.fiber.dispose())
+    let checks = 0
+    ctx.on('llm/authorize', async () => { checks++ })
+
+    const result = await assemble(ctx, { model: 'deepseek-v4-flash', messages: [] })
+
+    expect(result.message.content).toEqual([{ type: 'text', text: 'hello' }])
+    expect(server.paths).toEqual(['/chat/completions'])
+    expect(checks).toBe(3)
+  })
+
+  it('rejects revocation after credential preparation and before sending provider bytes', async () => {
+    const server = await mockServer([{ events: textEvents }])
+    const ctx = await customRoute(server.url)
+    let prepared = false
+    ctx.on('llm-pi-ai/request-headers', (_request, _headers, next) => {
+      prepared = true
+      return next()
+    })
+    ctx.on('llm/authorize', async () => {
+      if (prepared) throw new LlmError('Execution was revoked.', 'MODEL_FORBIDDEN')
+    })
+
+    const result = await assemble(ctx, { provider: 'closed-loop', model: 'called-model', messages: [] })
+
+    expect(result.finish).toMatchObject({ kind: 'error', failure: { code: 'MODEL_FORBIDDEN' } })
+    expect(prepared).toBe(true)
+    expect(server.paths).toEqual([])
+  })
+})
+
 describe('PiAiAdapter provider routing', () => {
   it('resolves a catalog model dynamically and uses a private endpoint', async () => {
     const server = await mockServer([{ events: textEvents }])
