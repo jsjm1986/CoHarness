@@ -1039,6 +1039,20 @@ describe('managed execution identity', () => {
     expect(continuation).toHaveBeenCalledOnce()
   })
 
+  it('refuses tools after authority changes before the watch update arrives', async () => {
+    const f = await fixture()
+    const signal = new AbortController().signal
+    await f.ctx.waterfall('agent/request', { agent: f.agent, signal } as never, async () => ({
+      provider: 'test-provider', model: 'test-model',
+    }))
+    f.responses.set('/authorize', async () => new Response(null, { status: 403 }))
+    const exec = { agent: f.agent, signal, token: Symbol('revoked') as ToolExecutionToken } as ToolExecution
+
+    await expect(f.ctx.waterfall('tools/pre-execute', exec, async () => ({ kind: 'allow' as const })))
+      .rejects.toThrow(/Gateway refused/)
+    expect(f.requests.at(-1)?.path).toBe('/internal/runtime/execution/authorize')
+  })
+
   it('attests new input without inventing an earlier editor and refuses malformed attestations', async () => {
     const f = await fixture()
     const message = createUserMessage({ content: [{ type: 'text', text: 'new instruction' }], source: { kind: 'user' } })

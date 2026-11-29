@@ -126,6 +126,8 @@ Workspace 列表与 Session 列表是相互独立的重连基线。`workspace.cr
 
 归档响应在异步 Collaboration ACL 过滤前，一并捕获 id 集合及其 `archiveRevision`。`session.prompt` 和 `session.updateQueue` 的 edit/steer 操作以 `session-archived` 拒绝已归档的目标；执行器在内容转换或执行身份标记完成后的最后一个同步准入点再次检查，因此请求处理期间提交的归档会阻止输入插入。队列移除与取消仍然可用。未组合 `workspaceRegistry` 的运行时没有归档集合。[池化会话归档一致性决策](../../../.agents/notes/implemented/bug-fix/2026-10-04-pooled-session-archive-consistency.zh.md) 记录了客户端投影与执行器的设计理由。
 
+同一 ApiProxy 可复用存储提供方的目录读取器。每次读取仍检查当前存储。读取器忙时，并发请求独立读取。Host 仍在返回结果前核验可见性。
+
 Host 本地的 `openPersonalSessionCatalog()` 返回与 `session.list` 完全同序的行，包括活动与持久化 Session 时间相同的情况。首次全量读取后，每次发布都会核对持久化目录的有序版本、活动 Session 的实例及事件序号、已存检查点的身份，即使没有指定变化 ID 也会核对。发生变化或新近可见的行复用列表的草稿、元数据及投影规则。读取器为当前目录保留标量元数据。发布未收到确认时须重新全量读取。装有协作服务的组合每次发布都以捕获的参与者身份重新核验全部可见行。只提供头信息的持久化实现也使用全量读取。
 
 `session.search` 是以 `session.list` 所列会话为范围的有界内容搜索投影。网关向可选的 `ctx.sessionQuery` 服务请求全局排序后的当前内容视图中的用户和助手消息匹配项。对于托管调用者，Host 在发布列表摘要或检索结果前复核当前访问权限。检索会按顺序用后续命中补足撤权留下的空位，仅在另有可读命中时设置 `hasMore`。提供方分页初始请求 20 个命中；如果第一页请求因这一上限被拒绝，网关会依次探测 10、5、2、1，并在续传和陈旧世代重启中沿用探测所得的页面大小。返回的 snippet 最多包含 240 个 Unicode 码点，响应 schema 则会在每个客户端边界独立强制执行该上限。将授权集合保留在宿主内存中，可在不削弱可见性或排序的前提下避开有效大型语料库的 SQLite 变量上限。

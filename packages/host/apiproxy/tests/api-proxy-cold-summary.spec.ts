@@ -43,7 +43,13 @@ async function fixture(limits: { coldSummaryCacheMaxEntries?: number; coldSummar
     return { meta: record.header, events: record.events }
   })
   const listSnapshots = vi.fn(async () => [...records.values()].map(({ header, revision }) => ({ header, revision })))
-  const provider = {
+  const provider: {
+    listSnapshots: typeof listSnapshots
+    openSnapshotListing?: SessionPersistence['openSnapshotListing']
+    readRevision: (id: SessionId) => Promise<SessionPersistenceRevision | undefined>
+    locate: () => { kind: 'jsonl'; path: string }
+    readFrom: typeof readFrom
+  } = {
     listSnapshots,
     readRevision: (id: SessionId) => Promise.resolve(records.get(id)?.revision),
     locate: () => ({ kind: 'jsonl', path: artifact }),
@@ -68,6 +74,50 @@ it('reuses a verified summary for an unchanged revision and returns independent 
   first[0]!.updatedAt = 999
   expect(await f.list()).toEqual(expected)
   expect(f.readFrom).toHaveBeenCalledTimes(1)
+})
+
+it('reuses the storage listing reader and observes an external change, removal and addition', async () => {
+  const f = await fixture({ coldSummaryCacheMaxEntries: 0 })
+  const second = f.add('second')
+  const read = vi.fn(f.listSnapshots.getMockImplementation()!)
+  const open = vi.fn(() => read)
+  f.provider.openSnapshotListing = open
+
+  expect((await f.list()).map(row => row.sessionId)).toEqual([f.first, second])
+  const changed = f.records.get(f.first)!
+  changed.revision = SessionPersistenceRevision('external-change')
+  changed.events = [{ ...changed.events[0]!, time: 300 }]
+  f.records.delete(second)
+  const third = f.add('third', 200)
+  expect(await f.list()).toMatchObject([
+    { sessionId: f.first, updatedAt: 300 },
+    { sessionId: third, updatedAt: 200 },
+  ])
+  expect(open).toHaveBeenCalledTimes(1)
+  expect(read).toHaveBeenCalledTimes(2)
+  expect(f.listSnapshots).not.toHaveBeenCalled()
+})
+
+it('serves another listing while the retained storage reader is busy', async () => {
+  const f = await fixture({ coldSummaryCacheMaxEntries: 0 })
+  const entered = Promise.withResolvers<undefined>()
+  const release = Promise.withResolvers<undefined>()
+  const read = vi.fn(async () => {
+    entered.resolve(undefined)
+    await release.promise
+    return f.listSnapshots.getMockImplementation()!()
+  })
+  f.provider.openSnapshotListing = () => read
+  const pending = f.list()
+  try {
+    await Promise.race([entered.promise, pending.then(() => { throw new Error('Retained reader was not used') })])
+    expect(await f.list()).toMatchObject([{ sessionId: f.first }])
+    expect(f.listSnapshots).toHaveBeenCalledTimes(1)
+    expect(read).toHaveBeenCalledTimes(1)
+  } finally {
+    release.resolve(undefined)
+    await pending
+  }
 })
 
 it('reads again after a source revision or header identity changes', async () => {

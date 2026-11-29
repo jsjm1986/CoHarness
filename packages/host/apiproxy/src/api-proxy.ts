@@ -16,7 +16,7 @@ import { mkdir, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { z as zod } from 'zod'
-import type { Context } from '@deepseek-ai/cordis'
+import { symbols, type Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-terminal-controller'
 import { executionAuthorityOf, type ExecutionInheritance } from '@deepseek-ai/dsh-execution-authority'
 import { AgentExecutionRestrictedError, installModelSelection } from '@deepseek-ai/dsh-agent'
@@ -1938,10 +1938,32 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
   const coldSummaryCacheMaxBytes = defaults.coldSummaryCacheMaxBytes ?? DEFAULT_COLD_SUMMARY_CACHE_MAX_BYTES
   const coldSummaries = new ColdSummaryCache(coldSummaryCacheMaxEntries, coldSummaryCacheMaxBytes)
   const catalogLifetime = new AbortController()
+  let snapshotListing: {
+    provider: SessionPersistence
+    read: ReturnType<SessionPersistence['openSnapshotListing']>
+    busy: boolean
+  } | undefined
   ctx.effect(() => () => {
     catalogLifetime.abort()
+    snapshotListing = undefined
     coldSummaries.close()
   }, 'api-proxy: Session listings')
+
+  /** Reuse storage-qualified metadata while keeping overlapping requests independent. */
+  async function readSessionSnapshots(persistence: SessionPersistence, signal?: AbortSignal) {
+    if (catalogLifetime.signal.aborted || typeof persistence.openSnapshotListing !== 'function') {
+      return readCatalogSnapshots(persistence, signal)
+    }
+    const provider = (persistence as SessionPersistence & { [symbols.original]?: SessionPersistence })[symbols.original] ?? persistence
+    if (snapshotListing?.provider !== provider) {
+      snapshotListing = { provider, read: persistence.openSnapshotListing(), busy: false }
+    }
+    const listing = snapshotListing
+    if (listing.busy) return readCatalogSnapshots(persistence, signal)
+    listing.busy = true
+    try { return await listing.read(signal) }
+    finally { listing.busy = false }
+  }
   /** The seed model each create/resume declares; re-read so it never goes stale. */
   const agentOptions = (): AgentOptions => {
     const { provider, model } = defaults.defaultModelSelection()
@@ -3792,7 +3814,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
     for (const item of items) attached.add(item.sessionId)
     const persistence = selection === undefined ? ctx.get('sessionPersistence') : selection.persistence
     if (persistence !== undefined) {
-      const snapshots = selection?.snapshots ?? await readCatalogSnapshots(persistence, signal)
+      const snapshots = selection?.snapshots ?? await readSessionSnapshots(persistence, signal)
       const cold = snapshots
         .filter(snapshot => !attached.has(snapshot.header.id)
           && snapshot.header.cwd !== undefined
@@ -3850,7 +3872,9 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         }
         if (verified.size > 0 && coldSummaries.enabled) {
           let current: typeof snapshots | undefined
-          try { current = await persistence.listSnapshots(signal) }
+          try {
+            current = selection === undefined ? await readSessionSnapshots(persistence, signal) : await persistence.listSnapshots(signal)
+          }
           catch (error: unknown) {
             // Failed optional source verification skips retention; the already completed listing remains usable.
             signal?.throwIfAborted()
