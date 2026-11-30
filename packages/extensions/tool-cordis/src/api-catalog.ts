@@ -6135,7 +6135,7 @@ export const EVENT_API: readonly EventApiEntry[] = [
   {
     name: 'tools/ptc-stop-program',
     mode: 'bail',
-    signature: '\'tools/ptc-stop-program\'(this: Scoped<ToolsService>, dispatch: { agent: Agent; subCallId: ToolCallId }): \'stop\' | undefined',
+    signature: '\'tools/ptc-stop-program\'(this: Scoped<ToolsService>, dispatch: { agent: Agent; subCallId: ToolCallId; }): \'stop\' | undefined',
     summary: 'Stop the current program after a successful turn-concluding sub-call has settled.',
     description: 'Stop the current program after a successful turn-concluding sub-call has settled. The outer tool returns that sub-call\'s value. No queued binding may start after the stop.',
     parameters: [{ name: 'dispatch', description: 'original live Agent and the settled sub-call.' }],
