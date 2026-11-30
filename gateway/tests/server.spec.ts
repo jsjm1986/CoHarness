@@ -402,6 +402,17 @@ describe('gateway server', () => {
     expect(JSON.stringify(snapshot.browser)).not.toContain('private')
     expect(gate).not.toHaveBeenCalled()
     expect(writer).not.toHaveBeenCalled()
+    // Per-user rate limit bounds cumulative browser histogram writes.
+    let status = 204
+    for (let index = 0; index < 12; index += 1) {
+      const reply = await post(body, cookie)
+      status = reply.status
+      if (status === 429) {
+        expect(Number(reply.headers.get('retry-after'))).toBeGreaterThanOrEqual(1)
+        break
+      }
+    }
+    expect(status).toBe(429)
   })
 
   it('does not retain browser measurements when document sampling is disabled', async () => {

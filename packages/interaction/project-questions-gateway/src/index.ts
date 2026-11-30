@@ -21,7 +21,7 @@ export interface Config {
   acceptNewQuestions: boolean
   /** Maximum interval between checks for a decision already saved by the Gateway. */
   pollIntervalMs: number
-  /** Delay after a failed pending query or an unconfirmed content write. */
+  /** Delay after a failed pending query, unconfirmed content write, or first blocked continuation. */
   retryIntervalMs: number
 }
 
@@ -35,10 +35,12 @@ export class GatewayProjectQuestions extends Service implements ProjectQuestions
   })
   readonly acceptNewQuestions: boolean
   private readonly eligible = new WeakMap<Agent, Map<ProjectDecisionId, SessionEvent<'user/message'>>>()
+  private readonly blockedRetries = new WeakSet<Agent>()
   private readonly owner: Context
   private readonly lifetime = new AbortController()
   private readonly writing = new Set<Promise<unknown>>()
   private readonly waitingForIdle = new WeakSet<Agent>()
+  private blockedRetryTimer: NodeJS.Timeout | undefined
   private changed = Promise.withResolvers<undefined>()
 
   constructor(ctx: Context, private readonly config: Config) {
@@ -55,6 +57,7 @@ export class GatewayProjectQuestions extends Service implements ProjectQuestions
     }, { global: true })
 
     ctx.on('agent/pre-step', async ({ agent, turn, step, signal }, next) => {
+      const entered: ProjectDecisionId[] = []
       if (step === 1) {
         const work = [...ctx.userQuestions.projectWork(agent.session).values()].filter(item => item.continuedTurn === turn)
         for (const item of work) {
@@ -63,16 +66,27 @@ export class GatewayProjectQuestions extends Service implements ProjectQuestions
           if (reply === undefined || authority.enterProjectReply === undefined) throw new Error('verified project decision scope is unavailable')
           await ctx.sessions.flush(agent.session)
           await authority.enterProjectReply(agent, reply, item.scopeId, turn, signal)
-          this.eligible.get(agent)?.delete(item.id)
+          entered.push(item.id)
         }
       }
-      return next()
+      const decision = await next()
+      if (entered.length > 0) {
+        if (decision.kind === 'reject') {
+          this.retryBlocked(agent)
+        } else {
+          this.blockedRetries.delete(agent)
+          const eligible = this.eligible.get(agent)
+          for (const id of entered) eligible?.delete(id)
+        }
+      }
+      return decision
     }, { global: true, prepend: true })
 
     ctx.effect(() => {
       const task = this.recover(this.lifetime.signal)
       return async () => {
         this.lifetime.abort()
+        clearTimeout(this.blockedRetryTimer)
         await task
         await Promise.allSettled([...this.writing])
       }
@@ -100,6 +114,11 @@ export class GatewayProjectQuestions extends Service implements ProjectQuestions
       for (const message of notices) agent.inbox.remove(message.id)
       return notices.length === 0 || agent.inbox.nextStep.length > 0 || agent.inbox.nextTurn.length > 0 ? undefined : 'park'
     }
+    if (unfinished.some(item => item.resumption === 'paused')) {
+      for (const message of notices) agent.inbox.remove(message.id)
+      return 'park'
+    }
+    if (step === 1 && notices.length === 0 && unfinished.some(item => item.resumption === 'requested')) this.waitingForIdle.add(agent)
     if (!unfinished.every((item): item is ProjectQuestionWork & { reply: NonNullable<ProjectQuestionWork['reply']> } =>
       !item.needsReview && item.reply !== null)) return 'park'
     if (unfinished.every(item => item.continuedTurn === turn)) return 'history'
@@ -113,6 +132,15 @@ export class GatewayProjectQuestions extends Service implements ProjectQuestions
       agent.session.append('project-question/continuation', { decisionId: item.id, version: item.reply.version, adoptedEventSeq: item.reply.seq, turn })
     }
     return 'history'
+  }
+
+  private retryBlocked(agent: Agent): void {
+    if (this.lifetime.signal.aborted || this.blockedRetries.has(agent)) return
+    this.blockedRetries.add(agent)
+    this.blockedRetryTimer ??= setTimeout(() => {
+      this.blockedRetryTimer = undefined
+      this.changed.resolve(undefined)
+    }, this.config.retryIntervalMs).unref()
   }
 
   private async publish(agent: Agent, input: SessionEventInput, signal: AbortSignal): Promise<SessionEvent> {
@@ -192,7 +220,7 @@ export class GatewayProjectQuestions extends Service implements ProjectQuestions
     if (!this.owner.agents.roots().includes(agent) || agent.session.header.parentSession !== undefined || agent.id !== row.sessionId) throw new Error('the original project root is unavailable')
     const work = this.owner.userQuestions.projectWork(agent.session).get(row.id)
     if (work === undefined || work.callId !== row.callId || work.scopeId !== row.scopeId) throw new Error('the original registered question is unavailable')
-    if (work.complete || work.needsReview) return
+    if (work.complete || work.needsReview || (work.resumption === 'paused' && work.reply !== null)) return
     if (agent.status !== 'idle') {
       this.waitingForIdle.add(agent)
       return
@@ -219,7 +247,7 @@ export class GatewayProjectQuestions extends Service implements ProjectQuestions
       eligible.set(row.id, event)
       this.eligible.set(agent, eligible)
       const decisions = [...this.owner.userQuestions.projectWork(agent.session).values()].filter(item => !item.complete)
-      if (decisions.some(item => item.needsReview || item.reply === null || !eligible.has(item.id))) return
+      if (decisions.some(item => item.needsReview || item.resumption === 'paused' || item.reply === null || !eligible.has(item.id))) return
       agent.steer(createUserMessage({ source: { kind: 'project-question-notice', decisionId: row.id, version: row.version }, content: [] }))
     })
   }

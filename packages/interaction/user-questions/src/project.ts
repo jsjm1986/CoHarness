@@ -8,6 +8,10 @@ import type { ProjectDecisionId } from './types.ts'
 
 const position = z.number().int().nonnegative()
 const tool = z.object({ step: position, callId: z.string().transform(ToolCallId) })
+const resumeSource = z.object({
+  kind: z.literal('user'), gatewayExecutionInput: z.uuid(),
+  participant: z.object({ scope: z.object({ kind: z.literal('project'), mode: z.literal('rw') }) }),
+})
 const work = z.object({
   id: z.string().transform(value => value as ProjectDecisionId),
   callId: z.string().transform(ToolCallId),
@@ -15,6 +19,7 @@ const work = z.object({
   openingTurn: position.nullable(), openingStep: position.nullable(),
   reply: z.object({ seq: position.transform(SessionSeq), id: z.string().transform(MessageId), version: position }).nullable(),
   continuedTurn: position.nullable(), awaiting: z.array(tool), terminal: z.boolean(), complete: z.boolean(), needsReview: z.boolean(),
+  resumption: z.enum(['automatic', 'paused', 'requested']),
 })
 const stateSchema = z.object({
   inherited: position.transform(SessionLogOffset), turn: position.nullable(), step: position.nullable(),
@@ -48,7 +53,9 @@ function nextWork(current: ProjectQuestionWork, state: ProjectWorkIndex, event: 
   } else if (event.type === 'project-question/continuation') {
     const link = event.data
     if (link.decisionId === current.id && state.turn === link.turn && current.reply?.seq === link.adoptedEventSeq
-      && current.reply.version === link.version) return { ...current, continuedTurn: link.turn, terminal: false, awaiting: [] }
+      && current.reply.version === link.version) {
+      return { ...current, continuedTurn: link.turn, terminal: false, awaiting: [], resumption: 'automatic' }
+    }
   } else if (event.type === 'assistant/message' && current.continuedTurn === event.data.turn) {
     const content = event.data.message.content
     const calls = content.filter(block => block.type === 'tool-call').map(block => ({ step: event.data.step, callId: block.id }))
@@ -66,6 +73,8 @@ function nextWork(current: ProjectQuestionWork, state: ProjectWorkIndex, event: 
     if (current.continuedTurn === turn) return { ...current, awaiting: withoutCall(current.awaiting, step, message.toolCallId) }
   } else if (event.type === 'turn/end') {
     const { turn, reason } = event.data
+    const paused = reason.kind === 'aborted' && reason.reason.kind === 'user'
+    const resumption = paused ? 'paused' : current.resumption
     const openingSibling = current.openingTurn === turn
       && state.dispatched.some(call => call.step === current.openingStep && call.callId !== current.callId)
     if (openingSibling) {
@@ -73,21 +82,32 @@ function nextWork(current: ProjectQuestionWork, state: ProjectWorkIndex, event: 
     }
     if (current.continuedTurn === turn) {
       const complete = (current.terminal || state.successorSettled) && current.awaiting.length === 0 && (reason.kind === 'completed' || reason.kind === 'interrupted')
-      const needsReview = state.dispatched.length > 0 || (!complete && reason.kind !== 'interrupted' && reason.kind !== 'blocked')
-      return { ...current, continuedTurn: null, complete: complete && !needsReview, needsReview }
+      const retryable = reason.kind === 'interrupted' || reason.kind === 'blocked' || reason.kind === 'aborted' || reason.kind === 'error'
+      const needsReview = state.dispatched.length > 0 || (!complete && !retryable)
+      return { ...current, continuedTurn: null, complete: complete && !needsReview, needsReview, resumption }
     }
+    if (paused && current.openingTurn === turn) return { ...current, resumption }
   }
   return current
 }
 
 /** Host-only projection. The committed event sequence points to the exact answer under the original writer. */
 export const projectQuestionProjection = {
-  key: 'projectQuestionWork', stateSchema, stateVersion: 2,
+  key: 'projectQuestionWork', stateSchema, stateVersion: 3,
   init: (_header, inherited) => ({
     inherited, turn: null, step: null, dispatched: [], decisions: [], questionCalls: [], successorSettled: false,
   }),
   apply(state: ProjectWorkIndex, event: SessionEvent): ProjectWorkIndex {
     if (Number(event.seq) < state.inherited) return state
+    if (event.type === 'agent/inbox/spliced') {
+      if (!state.decisions.some(item => item.resumption === 'paused' && !item.complete && !item.needsReview)) return state
+      // Only a fresh admitted project message requests resumption. Queue edits and internal wakes leave a stop in force.
+      if (event.data.removedCount !== undefined || !event.data.inserted.some(({ source }) => resumeSource.safeParse(source).success)) {
+        return state
+      }
+      return { ...state, decisions: state.decisions.map(item => item.resumption === 'paused' && !item.complete && !item.needsReview
+        ? { ...item, resumption: 'requested' } : item) }
+    }
     if (event.type === 'turn/start') return { ...state, turn: event.data.turn, step: null, dispatched: [], questionCalls: [], successorSettled: false }
     if (event.type === 'step/start') return { ...state, step: event.data.step }
     if (event.type === 'project-question/opened') return { ...state,
@@ -95,7 +115,7 @@ export const projectQuestionProjection = {
       decisions: [...state.decisions, {
         id: event.data.decisionId, callId: event.data.callId, scopeId: event.data.scopeId,
         openingTurn: state.turn, openingStep: state.step, reply: null, continuedTurn: null,
-        awaiting: [], terminal: false, complete: false, needsReview: false,
+        awaiting: [], terminal: false, complete: false, needsReview: false, resumption: 'automatic',
       }] }
     if (event.type === 'tool/ptc-dispatch' && event.data.name === 'ask_user_question' && !event.data.isError) {
       const call = state.questionCalls.find(item => item.callId === event.data.subCallId && item.step === state.step)

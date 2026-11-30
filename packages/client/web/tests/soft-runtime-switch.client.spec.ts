@@ -317,4 +317,36 @@ describe('AppWebEntry in-process SPA runtime switch', () => {
 
     await entry.dispose()
   })
+
+  it('allows in-process switching when target index rows include default theme-bootstrap rows and rejects untagged styles or head theme scripts', async () => {
+    const release = { version: '0.2.1', commit: 'abc1234' }
+    const f = setupBoot(release)
+    await f.entry.run()
+    try {
+      globalThis.fetch = vi.fn(async () => Response.json({
+        version: 1,
+        kind: 'injections',
+        rows: [
+          { kind: 'global', name: '__DSH_BOOT__', value: makeGraph(release) },
+          { kind: 'global', name: '__DSH_DOCUMENT_IDENTITY__', value: identityFor(7, RUNTIME_B, NODE_B, 'personal') },
+          { kind: 'script', placement: 'head', role: 'module-bootstrap', text: moduleBootstrapScript },
+          { kind: 'style', role: 'theme-bootstrap', text: ':root{color-scheme:dark}' },
+          { kind: 'script', placement: 'body', role: 'theme-bootstrap', text: 'document.documentElement.dataset.dsThemeSource="dark"' },
+        ],
+      }, { headers: { 'x-dsh-principal-id': '7' } }))
+      expect(await f.documentSwitch()!({ destination: `/?dshRuntime=${RUNTIME_B}`, runtimeId: RUNTIME_B, nodeId: NODE_B, scope: 'personal' })).toBe(true)
+      expect(f.mountedRuntimes).toEqual([RUNTIME_A, RUNTIME_B])
+
+      globalThis.fetch = vi.fn(async () => Response.json({
+        version: 1,
+        kind: 'injections',
+        rows: [
+          { kind: 'global', name: '__DSH_BOOT__', value: makeGraph(release) },
+          { kind: 'global', name: '__DSH_DOCUMENT_IDENTITY__', value: identityFor(7, RUNTIME_A, NODE_A, 'personal') },
+          { kind: 'script', placement: 'head', role: 'theme-bootstrap', text: 'void 0' },
+        ],
+      }, { headers: { 'x-dsh-principal-id': '7' } }))
+      expect(await f.documentSwitch()!({ destination: `/?dshRuntime=${RUNTIME_A}`, runtimeId: RUNTIME_A, nodeId: NODE_A, scope: 'personal' })).toBe(false)
+    } finally { await f.entry.dispose() }
+  })
 })

@@ -37,7 +37,7 @@ it('continues once from a signed project answer after the Gateway loses its firs
     const result = await run('project-driver.mjs', ['record'])
     expect(result.stdout).toBe(await readFile(new URL('./expected/project-handoff.jsonl', import.meta.url), 'utf8'))
     const attempts = []
-    for (const stage of ['partial-model', 'unknown-effect']) attempts.push((await run('cold-driver.mjs', [stage])).stdout)
+    for (const stage of ['partial-model', 'unknown-effect', 'user-stop', 'blocked-first-step']) attempts.push((await run('cold-driver.mjs', [stage])).stdout)
     expect(attempts.join('')).toBe(await readFile(new URL('./expected/cold-handoff.jsonl', import.meta.url), 'utf8'))
     const nativeGroup = await run('project-driver.mjs', ['native-group'])
     expect(nativeGroup.stdout).toBe(result.stdout)

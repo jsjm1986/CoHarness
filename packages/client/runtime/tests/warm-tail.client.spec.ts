@@ -3,7 +3,7 @@ import { Context } from '@deepseek-ai/cordis'
 import type { HistoryEntry, SessionId } from '@deepseek-ai/dsh-api-remotes/client'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionRuntime } from '../src/client/sessions/service.ts'
-import { SessionRuntimePool } from '../src/client/sessions/pool.ts'
+import { createTestSessionRuntimePool } from './session-pool-fixture.client.ts'
 import { MAX_WARM_TAIL_ENTRIES, MAX_WARM_TAIL_EVENTS, WarmTailCache, warmTailLastSeq } from '../src/client/sessions/warm-tail.ts'
 import { SessionSeq } from '@deepseek-ai/dsh-session/types'
 import { clientSessionKey } from '../src/client/index.ts'
@@ -305,7 +305,7 @@ describe('SessionRuntime warm tail LRU, SWR, and prefetch', () => {
     })
     api.onHistory = async payload => ok({ events: [userEntry(0, payload.sessionId)], hasMore: false })
     const base = new SessionRuntime(ctx, api, fakeRemote(api), undefined, { provideService: false, persistSelection: false })
-    const pool = new SessionRuntimePool(ctx, base, makeConnection(api), fakeRemote(api))
+    const pool = createTestSessionRuntimePool(ctx, base, makeConnection(api), fakeRemote(api))
     try {
       await pool.refresh()
       const k1 = clientSessionKey({ kind: 'personal' }, sid('s1'))

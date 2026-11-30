@@ -1219,21 +1219,31 @@ export class InstanceManager {
     return this.cfg.idleTimeoutMs >= 10_000 ? Math.min(30_000, Math.floor(this.cfg.idleTimeoutMs / 10)) : 0
   }
 
-  /** Coalesce durable completion touches per generation while retaining unflushed activity for idle checks. */
+  /** Coalesce completion activity for the current generation and retain failed writes for idle checks. */
   private async touchThrottled(target: RuntimeTarget, generation: number): Promise<void> {
+    const runtimeKey = targetKey(target)
+    const proc = this.procs.get(runtimeKey)
+    if (proc !== undefined && this.procGenerations.get(proc) !== generation) return
+    const existing = this.pendingTouch.get(runtimeKey)
+    if (proc === undefined && existing !== undefined && existing.generation > generation) return
+
     const now = Date.now()
     const windowMs = this.touchThrottleWindowMs()
     const generationKey = leaseKey(target, generation)
-    const runtimeKey = targetKey(target)
     const previous = this.lastTouchAt.get(generationKey)
     if (windowMs > 0 && previous !== undefined && now - previous < windowMs) {
-      this.pendingTouch.set(runtimeKey, { at: now, generation })
+      if (existing === undefined || existing.generation !== generation || existing.at < now) {
+        this.pendingTouch.set(runtimeKey, { at: now, generation })
+      }
       return
     }
     this.lastTouchAt.set(generationKey, now)
-    if (this.pendingTouch.get(runtimeKey)?.generation === generation) this.pendingTouch.delete(runtimeKey)
+    const attemptedAt = existing?.generation === generation && existing.at > now ? existing.at : now
+    this.pendingTouch.set(runtimeKey, { at: attemptedAt, generation })
     try {
-      await this.repository.touch(target, now, generation)
+      await this.repository.touch(target, attemptedAt, generation)
+      const current = this.pendingTouch.get(runtimeKey)
+      if (current?.generation === generation && current.at <= attemptedAt) this.pendingTouch.delete(runtimeKey)
     } catch (error) {
       if (this.lastTouchAt.get(generationKey) === now) {
         if (previous === undefined) this.lastTouchAt.delete(generationKey)
@@ -1533,6 +1543,9 @@ export class InstanceManager {
         }
         this.procs.delete(targetKey(target))
         this.releaseResident(targetKey(target))
+        const refreshed = await this.repository.startEligibility(target)
+        if (refreshed === null) throw new RuntimeStartBlockedError('unavailable')
+        eligibility = refreshed
       }
       if (this.residentLeases.has(targetKey(target))) {
         throw new RuntimeStartBlockedError('unavailable', 'The runtime has an incomplete start or stop. Stop it successfully before starting it again.')

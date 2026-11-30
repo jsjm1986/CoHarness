@@ -40,7 +40,10 @@ const sampleSnapshot: perfApi.PerformanceDiagnosticsSnapshot = {
   gatewayVolume: { availableBytes: 128 * 1024 * 1024, capacityBytes: 2048 * 1024 * 1024 },
   clockOffset: { minimumMs: -11000, maximumMs: -9000 },
   browser: { pageMount: { count: 2, sumMs: 139, maxMs: 102, p50Ms: 50, p95Ms: 200, p99Ms: 200 } },
-  databasePool: { maximum: 20, total: 8, idle: 6, waiting: 1, admission: { pending: 3, maxPending: 30, rejected: 9 } },
+  databasePool: {
+    maximum: 20, total: 8, idle: 6, waiting: 1, admission: { pending: 3, maxPending: 30, rejected: 9 },
+    sessionAdmission: { maximum: 4, total: 2, idle: 1, waiting: 0, admission: { pending: 1, maxPending: 256, rejected: 2 } },
+  },
   nodeForwarding: {
     httpTotal: 50, upgradeTotal: 4, accessSyncCalls: 12, accessSyncSkipped: 38,
     preparedReadEligible: 20, preparedReadHit: 18, preparedReadFallback: 2,
@@ -80,6 +83,9 @@ describe('PerformanceDiagnosticsSection', () => {
     expect(screen.getByText('2 笔浏览器样本')).toBeTruthy()
     expect(screen.getByText('活跃 2 · 空闲 6 · 等待连接 1')).toBeTruthy()
     expect(screen.getByText('等待取用 3 / 30 · 累计拒绝 9')).toBeTruthy()
+    expect(screen.getByText('PostgreSQL 独立准入池')).toBeTruthy()
+    expect(screen.getByText('连接上限 4')).toBeTruthy()
+    expect(screen.getByText('等待取用 1 / 256 · 累计拒绝 2')).toBeTruthy()
     expect(perfApi.getPerformanceDiagnostics).toHaveBeenCalledTimes(1)
 
     fireEvent.click(screen.getByRole('button', { name: '刷新诊断' }))

@@ -75,6 +75,82 @@ it('retains an interrupted request for another attempt, excludes an ordinary tur
   expect(log.read(child).size).toBe(0)
 })
 
+it.each([
+  { kind: 'blocked' as const },
+  { kind: 'aborted' as const, reason: { kind: 'user' as const } },
+  { kind: 'error' as const, error: { message: 'transient 503', code: 'UNKNOWN' } },
+])('keeps a zero-tool continuation retryable when a turn ends with $kind, and requires review if a tool was dispatched', async (reason) => {
+  const { session, log } = await original()
+  const reply = answer(session)
+  session.append('turn/start', { turn: 2 })
+  session.append('project-question/continuation', { decisionId, version: 2, adoptedEventSeq: reply.seq, turn: 2 })
+  session.append('step/start', { turn: 2, step: 1 })
+  session.append('turn/end', { turn: 2, reason })
+  expect(log.read(session).get(decisionId)).toMatchObject({ complete: false, needsReview: false, continuedTurn: null })
+  session.append('turn/start', { turn: 3 })
+  session.append('project-question/continuation', { decisionId, version: 2, adoptedEventSeq: reply.seq, turn: 3 })
+  session.append('tool/call', { turn: 3, step: 1, name: 'fixture_effect', callId: sibling, arguments: '{}' })
+  session.append('turn/end', { turn: 3, reason })
+  expect(log.read(session).get(decisionId)).toMatchObject({ complete: false, needsReview: true })
+})
+
+it('keeps an explicit stop through replay until the project accepts a fresh human message', async () => {
+  const { session, log, ctx } = await original()
+  const reply = answer(session)
+  const source = { kind: 'user' as const, gatewayExecutionInput: '00000000-0000-4000-8000-000000000001',
+    participant: { scope: { kind: 'project', mode: 'rw' } } }
+  const ordinary = createUserMessage({ source, content: [{ type: 'text', text: 'Already queued work' }] })
+  session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [ordinary] })
+  session.append('turn/start', { turn: 2 })
+  session.append('project-question/continuation', { decisionId, version: 2, adoptedEventSeq: reply.seq, turn: 2 })
+  session.append('turn/end', { turn: 2, reason: { kind: 'aborted', reason: { kind: 'user' } } })
+  const assertPaused = () => {
+    expect(log.read(session).get(decisionId)).toMatchObject({ resumption: 'paused', needsReview: false, complete: false })
+  }
+  assertPaused()
+  const checkpoint = ctx.sessionProjections.stateOf(session, 'projectQuestionWork')
+  expect(projectQuestionProjection.stateSchema.parse(JSON.parse(JSON.stringify(checkpoint)))).toEqual(checkpoint)
+  session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, removedCount: 1, inserted: [ordinary] })
+  session.append('agent/inbox/spliced', { target: 'next-step', start: 0, inserted: [
+    createUserMessage({ source: { kind: 'project-question-notice', decisionId, version: 2 }, content: [] }),
+    createUserMessage({ source: { kind: 'user' }, content: [] }),
+  ] })
+  assertPaused()
+  session.append('agent/inbox/spliced', { target: 'next-turn', start: 1, inserted: [createUserMessage({ source, content: [{ type: 'text', text: 'Please continue' }] })] })
+  expect(log.read(session).get(decisionId)?.resumption).toBe('requested')
+  session.append('turn/start', { turn: 3 })
+  session.append('project-question/continuation', { decisionId, version: 2, adoptedEventSeq: reply.seq, turn: 3 })
+  modelAnswer(session, 3)
+  session.append('turn/end', { turn: 3, reason: { kind: 'completed' } })
+  expect(log.read(session).get(decisionId)).toMatchObject({ resumption: 'automatic', complete: true, reply: { seq: reply.seq } })
+})
+
+it('holds a question opened just before a user stop even if its answer arrives later', async () => {
+  const { session, log } = await original()
+  const previous = answer(session)
+  session.append('turn/start', { turn: 2 })
+  session.append('project-question/continuation', { decisionId, version: 2, adoptedEventSeq: previous.seq, turn: 2 })
+  modelAnswer(session, 2)
+  session.append('turn/end', { turn: 2, reason: { kind: 'completed' } })
+  const nextDecision = 'another-decision' as ProjectDecisionId
+  const nextCall = ToolCallId('another-call')
+  session.append('turn/start', { turn: 3 })
+  session.append('step/start', { turn: 3, step: 1 })
+  session.append('project-question/opened', { decisionId: nextDecision, callId: nextCall, scopeId, questions: [{ id: 'ship', question: 'When to ship?' }] })
+  session.append('step/end', { turn: 3, step: 1 })
+  session.append('turn/end', { turn: 3, reason: { kind: 'aborted', reason: { kind: 'user' } } })
+  session.append('user/message', createUserMessage({
+    source: { kind: 'user-question-reply', callId: nextCall, outcome: 'answered', projectDecision: { id: nextDecision, version: 2 } },
+    content: [{ type: 'text', text: 'Monday' }],
+  }), { surfaceOp: 'append' })
+  expect(log.read(session).get(nextDecision)).toMatchObject({ resumption: 'paused', reply: { version: 2 }, complete: false })
+  const source = { kind: 'user' as const, gatewayExecutionInput: '00000000-0000-4000-8000-000000000001',
+    participant: { scope: { kind: 'project', mode: 'rw' } } }
+  session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [createUserMessage({ source, content: [] })] })
+  expect(log.read(session).get(nextDecision)?.resumption).toBe('requested')
+  expect(log.read(session).get(decisionId)).toMatchObject({ resumption: 'automatic', complete: true, reply: { seq: previous.seq } })
+})
+
 it.each([['originating-step', 1, 1, true], ['other-step', 1, 2, false], ['own-opening', 1, 1, false], ['continuation', 2, 1, true]] as const)(
   'associates an unknown tool outcome with its original step or dedicated continuation: %s', async (scenario, turn, step, expectReview) => {
     const { session, log } = await original()

@@ -8,7 +8,7 @@ import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import type { ConnectionHandle, HostDescription } from '@deepseek-ai/dsh-client-connection/client'
 import {
   clientSessionKey, ConversationEventRegistry, ConversationViewRegistry, createSnapshotStore,
-  ProjectUiPolicyRuntime, sessionPersistenceKey, SessionRuntime, SessionRuntimePool, SlotRegistry,
+  ProjectUiPolicyRuntime, sessionPersistenceKey, SessionRuntime, SlotRegistry,
   WorkspaceRuntime,
 } from '@deepseek-ai/dsh-client-runtime/client'
 import type { SessionId, SessionRuntimeTarget, WorkspaceId } from '@deepseek-ai/dsh-client-runtime/client'
@@ -17,6 +17,7 @@ import {
   createSlotRenderer, stubDeveloperTools, stubSettingsScope, usePinnedBrowserLanguages,
 } from '@deepseek-ai/dsh-client-test-runtime'
 import { FakeApiClient, fakeRemote, ok } from '../../runtime/tests/fake-api.client.ts'
+import { createTestSessionRuntimePool } from '../../runtime/tests/session-pool-fixture.client.ts'
 import { apply, inject } from '../src/client/apply.ts'
 import type { ConversationViewportController } from '../src/client/viewport.ts'
 import { readWorkbenchRecord } from '../src/client/workbench-persistence.ts'
@@ -125,7 +126,7 @@ async function bench(focused: 'personal' | 'project' = 'personal') {
   const base = new SessionRuntime(ctx, personalApi, fakeRemote(), undefined, {
     persistSelection: false, provideService: false, hostDescription: rootTransport.hostDescription,
   })
-  const pool = new SessionRuntimePool(ctx, base, rootTransport, fakeRemote())
+  const pool = createTestSessionRuntimePool(ctx, base, rootTransport, fakeRemote())
   pool.setBaseRuntimeTarget(PERSONAL)
   const workspaces = new WorkspaceRuntime(ctx, personalApi, pool)
   const policy = new ProjectUiPolicyRuntime()

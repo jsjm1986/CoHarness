@@ -58,8 +58,8 @@ export function bootThemeInjections(
   fontFamilies: FontFamilies = { text: '', code: '', terminal: '' },
 ): IndexInjection[] {
   return [
-    { kind: 'style', text: bootThemeStyle(preference) },
-    { kind: 'script', placement: 'body', text: bootThemeBodyScript(preference, fontSizes, fontFamilies) },
+    { kind: 'style', role: 'theme-bootstrap', text: bootThemeStyle(preference) },
+    { kind: 'script', placement: 'body', role: 'theme-bootstrap', text: bootThemeBodyScript(preference, fontSizes, fontFamilies) },
   ]
 }
 

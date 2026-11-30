@@ -13,7 +13,7 @@ kind: "package-reference"
 
 冷新建与历史准备只续等经核验的 Gateway 待启动凭据，保留原载荷和确切目标。每次请求沿用普通超时；第一份凭据给出总等待上限，后续响应不能延长。取消、网络响应丢失、凭据无效或变化以及普通 HTTP 失败均不自动重放。热准备仍为一次请求，标签页草稿和选择继续由现有 Session runtime 持有。 对话意图失败时只发布安全类别（`denied`、`preset-unavailable` 或 `unavailable`），并保留原操作 ID 和预约身份。Host 诊断消息和详情不进入展示状态；显式重试会清除类别并复用同一意图。 排队消息恢复按连接退避查询原回执，原所属 Host 确认就绪后可立即查询。
 
-账户工作台在此对象层上增加惰性的 `SessionRuntimePool`。池只为当前账户聚合列表和标准 props 查询，每个目标运行时仍保留自己的 API client、ConnectionController、SessionManager、事件流和 scope 资源。目标只有在 Gateway 校验成员关系并签发绑定 generation 的 principal 后才会接入；移除面板只释放其引用，不会停止 Host 任务。独立消费方持有引用期间，目标连接继续保留。 Runtime 的来源快照、目标和可见会话集合都未变化时，复用该 Runtime 的会话列表。工作区通知只在草稿变化或前次写入需要重试时保存标签页恢复索引。
+账户工作台在此对象层上增加惰性的 `SessionRuntimePool`。池只为当前账户聚合列表和标准 props 查询，每个目标运行时仍保留自己的 API client、ConnectionController、SessionManager、事件流和 scope 资源。运行时组装提供镜像工厂，为每个目标连接创建自己的工作区镜像。目标只有在 Gateway 校验成员关系并签发绑定 generation 的 principal 后才会接入；移除面板只释放其引用，不会停止 Host 任务。独立消费方持有引用期间，目标连接继续保留。 Runtime 的来源快照、目标和可见会话集合都未变化时，复用该 Runtime 的会话列表。工作区通知只在草稿变化或前次写入需要重试时保存标签页恢复索引。
 
 已认证的浏览器页面在本标签页的 session storage 中，以 `dsh.sessions.current.v3.<accountId>.<runtimeId>.<target>` 保存引导连接的选择，其中 `<target>` 为 `personal` 或 `project-<projectId>`。只有已认证页面的确切 Runtime 能确定该命名空间。刷新时，在初始列表请求期间并行恢复本标签页的历史；账号与 Runtime 基线仍决定其可见性。缺少确切身份或作用域记录时采用通常的历史优先选择。旧的 local storage 记录保留但不被接纳。独立 Host 和显式载体保留既有选择行为。
 

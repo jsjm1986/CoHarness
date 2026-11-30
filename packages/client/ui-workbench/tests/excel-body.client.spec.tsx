@@ -4,13 +4,13 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, expect, it, vi } from 'vitest'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { Config } from '../src/config.ts'
-import { en, zh } from '../src/client/excel/locales.ts'
-import type { ExcelBodyProps, LoadedExcelBodyProps } from '../src/client/excel/viewer.ts'
+import { en, zh } from '../src/client/components/excel/locales.ts'
+import type { ExcelBodyProps, LoadedExcelBodyProps } from '../src/client/components/excel/viewer.ts'
 
 const mocked = vi.hoisted(() => ({ parse: vi.fn(), workbook: vi.fn((_props: unknown) => null) }))
-vi.mock('../src/client/excel/parse.ts', () => ({ parseExcel: mocked.parse }))
+vi.mock('../src/client/components/excel/parse.ts', () => ({ parseExcel: mocked.parse }))
 vi.mock('@fortune-sheet/react', () => ({ Workbook: mocked.workbook }))
-import { ExcelBody } from '../src/client/excel/excel.tsx'
+import { ExcelBody } from '../src/client/components/excel/excel.tsx'
 
 const props = { data: new Uint8Array([1]), limits: Config({}).excel, t: makeTranslate(en), path: 'book.xlsx' } as ExcelBodyProps
 const loadedProps = { ...props, format: 'xlsx', loading: <p role="status">{en.loading}</p> } satisfies LoadedExcelBodyProps

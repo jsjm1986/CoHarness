@@ -320,6 +320,22 @@ export function PerformanceDiagnosticsSection() {
                         })}</td>
                       </tr>
                     )}
+                    {db?.sessionAdmission == null ? null : (
+                      <tr>
+                        <td>{t('rowDatabaseAdmission')}</td>
+                        <td>{t('dbCounts', { max: formatMaximum(db.sessionAdmission.maximum) })}</td>
+                        <td>{t('dbLive', {
+                          active: String(Math.max(0, db.sessionAdmission.total - db.sessionAdmission.idle)),
+                          idle: String(db.sessionAdmission.idle),
+                          waiting: String(db.sessionAdmission.waiting),
+                        })}</td>
+                        <td>{db.sessionAdmission.admission == null ? t('na') : t('dbAdmission', {
+                          pending: String(db.sessionAdmission.admission.pending),
+                          maxPending: String(db.sessionAdmission.admission.maxPending),
+                          rejected: String(db.sessionAdmission.admission.rejected),
+                        })}</td>
+                      </tr>
+                    )}
                   </tbody>
                 </table>
               </div>

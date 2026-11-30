@@ -1,7 +1,7 @@
 /** Explicit target and draft input are available before a held remote prepare completes. */
 import { describe, expect, it, vi } from 'vitest'
 import { ConversationIntents } from '../src/client/conversation-intents.ts'
-import { SessionCreateError } from '../src/client/sessions/service.ts'
+import { SessionCreateError } from '../src/client/contract/session-create.ts'
 import type { SessionRuntimeTarget } from '../src/client/contract/sessions.ts'
 
 const runtime = (suffix: string): SessionRuntimeTarget => ({ kind: 'personal',

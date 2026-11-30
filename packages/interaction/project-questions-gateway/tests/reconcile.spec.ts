@@ -106,7 +106,7 @@ async function fixture(options: {
   return {
     ctx, gateway, session, agent, roots, capture, confirm, enterProjectReply, flush, nextStep, nextTurn,
     remove, steer, request, resolveAgent, runMaintenance, readCommitted,
-    setPending(rows: unknown[]): void { pending = { decisions: rows }; ctx.emit('project-questions/changed') },
+    setPending(rows: unknown[], notify = true): void { pending = { decisions: rows }; if (notify) ctx.emit('project-questions/changed') },
     open: () => gateway.open(agent, callId, questions, activeSignal),
     work: () => ctx.userQuestions.projectWork(session),
   }
@@ -149,7 +149,7 @@ it('registers a verified root question, adopts the exact retried write, and ente
   f.setPending([row])
   await vi.waitFor(() => { expect(f.resolveAgent).toHaveBeenCalledTimes(2) })
   expect(f.runMaintenance).toHaveBeenCalledOnce()
-  const next = vi.fn()
+  const next = vi.fn().mockResolvedValue({ kind: 'enter', messages: [] })
   await f.ctx.waterfall('agent/pre-step', { agent: f.agent, turn: 3, step: 2, signal: activeSignal } as never, next)
   expect(f.enterProjectReply).not.toHaveBeenCalled()
   await f.ctx.waterfall('agent/pre-step', { agent: f.agent, turn: 3, step: 1, signal: activeSignal } as never, next)
@@ -403,4 +403,91 @@ it('leaves work requiring a human review parked', async () => {
     expect(f.runMaintenance).not.toHaveBeenCalled()
     expect(f.steer).not.toHaveBeenCalled()
   } finally { projectedWork.mockRestore() }
+})
+
+it('reconciles a blocked pre-step before fallback polling or a new user message', async () => {
+  const f = await fixture()
+  const decision = await f.open()
+  const row = received(decision)
+  f.setPending([row])
+  await vi.waitFor(() => { expect(f.steer).toHaveBeenCalledOnce() })
+  const receipt = f.session.snapshotEvents().find(event => event.type === 'user/message')!
+  f.readCommitted.mockResolvedValue(receipt)
+  f.setPending([{ ...row, state: 'adopted', adoptedEventSeq: receipt.seq }], false)
+  f.session.append('turn/start', { turn: 2 })
+  expect(f.gateway.beforeClaim(f.agent, 2, 1, f.work())).toBe('history')
+  const blockedNext = vi.fn().mockResolvedValue({ kind: 'reject' })
+  await expect(f.ctx.waterfall('agent/pre-step', { agent: f.agent, turn: 2, step: 1, signal: activeSignal } as never, blockedNext))
+    .resolves.toEqual({ kind: 'reject' })
+  f.session.append('turn/end', { turn: 2, reason: { kind: 'blocked' } })
+  expect(f.work().get(decision)).toMatchObject({ complete: false, needsReview: false, continuedTurn: null })
+  await vi.waitFor(() => { expect(f.steer).toHaveBeenCalledTimes(2) })
+  expect(f.readCommitted).toHaveBeenCalledOnce()
+  f.session.append('turn/start', { turn: 3 })
+  expect(f.gateway.beforeClaim(f.agent, 3, 1, f.work())).toBe('history')
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    await expect(f.ctx.waterfall('agent/pre-step', { agent: f.agent, turn: 3, step: 1, signal: activeSignal } as never, blockedNext))
+      .resolves.toEqual({ kind: 'reject' })
+    f.session.append('turn/end', { turn: 3, reason: { kind: 'blocked' } })
+    await vi.advanceTimersByTimeAsync(1)
+    expect(f.steer).toHaveBeenCalledTimes(2)
+    expect(f.readCommitted).toHaveBeenCalledOnce()
+  } finally { vi.useRealTimers() }
+  f.setPending([{ ...row, state: 'adopted', adoptedEventSeq: receipt.seq }])
+  await vi.waitFor(() => { expect(f.steer).toHaveBeenCalledTimes(3) })
+  f.session.append('turn/start', { turn: 4 })
+  expect(f.gateway.beforeClaim(f.agent, 4, 1, f.work())).toBe('history')
+  // A transient authorization failure keeps input parked until the receipt is checked again.
+  f.enterProjectReply.mockRejectedValueOnce(new Error('gateway 503'))
+  await expect(f.ctx.waterfall('agent/pre-step', { agent: f.agent, turn: 4, step: 1, signal: activeSignal } as never, blockedNext))
+    .rejects.toThrow('gateway 503')
+  f.session.append('turn/end', { turn: 4, reason: { kind: 'error', error: { message: 'gateway 503', code: 'UNKNOWN' } } })
+  f.session.append('turn/start', { turn: 5 })
+  expect(f.gateway.beforeClaim(f.agent, 5, 1, f.work())).toBe('park')
+  f.nextStep.push(createUserMessage({ source: { kind: 'project-question-notice', decisionId: decision, version: 2 }, content: [] }))
+  expect(f.gateway.beforeClaim(f.agent, 5, 1, f.work())).toBe('history')
+  const enterNext = vi.fn().mockResolvedValue({ kind: 'enter', messages: [] })
+  await f.ctx.waterfall('agent/pre-step', { agent: f.agent, turn: 5, step: 1, signal: activeSignal } as never, enterNext)
+  expect(f.enterProjectReply).toHaveBeenCalledTimes(4)
+  // After entering a non-rejected step, eligible is consumed and a new turn stays parked until reconciled.
+  f.session.append('turn/end', { turn: 5, reason: { kind: 'error', error: { message: 'llm 503', code: 'UNKNOWN' } } })
+  f.session.append('turn/start', { turn: 6 })
+  expect(f.gateway.beforeClaim(f.agent, 6, 1, f.work())).toBe('park')
+  expect(f.confirm).toHaveBeenCalledTimes(2)
+})
+
+it('reconciles a stopped answer only after a new admitted project message requests resumption', async () => {
+  const f = await fixture()
+  const id = await f.open()
+  const row = received(id)
+  f.setPending([row])
+  await vi.waitFor(() => { expect(f.steer).toHaveBeenCalledOnce() })
+  const receipt = f.session.snapshotEvents().find(event => event.type === 'user/message')!
+  f.session.append('turn/start', { turn: 1 })
+  expect(f.gateway.beforeClaim(f.agent, 1, 1, f.work())).toBe('history')
+  f.session.append('turn/end', { turn: 1, reason: { kind: 'aborted', reason: { kind: 'user' } } })
+  const adopted = { ...row, state: 'adopted', adoptedEventSeq: receipt.seq }
+  f.readCommitted.mockResolvedValue(receipt)
+  f.setPending([adopted])
+  await vi.waitFor(() => { expect(f.resolveAgent).toHaveBeenCalledTimes(2) })
+  expect(f.readCommitted).not.toHaveBeenCalled()
+  expect(f.steer).toHaveBeenCalledOnce()
+  f.nextStep.push(createUserMessage({ source: { kind: 'project-question-notice', decisionId: id, version: row.version }, content: [] }))
+  expect(f.gateway.beforeClaim(f.agent, 2, 1, f.work())).toBe('park')
+  expect(f.nextStep).toEqual([])
+  const source = { ...row.reply.source, kind: 'user' as const }
+  const message = createUserMessage({ source, content: [{ type: 'text', text: 'Please continue' }] })
+  f.nextTurn.push(message)
+  f.session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [message] })
+  f.session.append('turn/start', { turn: 2 })
+  expect(f.gateway.beforeClaim(f.agent, 2, 1, f.work())).toBe('park')
+  f.session.append('turn/end', { turn: 2, reason: { kind: 'blocked' } })
+  f.ctx.emit('agent/status', { agent: f.agent, status: 'idle' } as never)
+  await vi.waitFor(() => { expect(f.steer).toHaveBeenCalledTimes(2) })
+  f.session.append('turn/start', { turn: 3 })
+  expect(f.gateway.beforeClaim(f.agent, 3, 1, f.work())).toBe('history')
+  expect(f.nextTurn).toEqual([message])
+  expect(f.session.snapshotEvents().filter(event => event.type === 'user/message')).toEqual([receipt])
+  expect(f.confirm).toHaveBeenCalledTimes(2)
 })

@@ -15,7 +15,7 @@ The boot page uses plain DOM and local CSS, so client-bundle and plugin-activati
 
 The optional override parameter `seams` forwards the module system's `loadBundle` transport override (`BootSeams`) for environments where external `<script>` execution cannot reach the page context; ordinary browser callers omit it.
 
-Sampled browser timings are reported to a Gateway endpoint relative to the document base, so both deferred requests and fallback requests follow the deployment's URL prefix.
+Sampled browser timings are reported to a Gateway endpoint relative to the document base, so both deferred requests and fallback requests follow the deployment's URL prefix. Each batch holds up to 64 samples and starts a one-minute delivery window with its first sample. Full batches use a low-priority keepalive request and free space for subsequent samples. If deferred requests are unavailable, a keepalive request also sends partial batches when the window ends or the document is hidden or disposed.
 
 Before prefetching or activating dynamic entries, the boot kernel installs compatibility implementations for missing `AbortSignal.any`, `AbortSignal.timeout`, and `AbortSignal.abort` factories. This keeps the browser client usable in Android WebViews that provide `AbortController` but not the newer static factories, while preserving native implementations when they exist.
 

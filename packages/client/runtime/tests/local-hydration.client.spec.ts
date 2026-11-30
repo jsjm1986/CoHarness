@@ -262,6 +262,30 @@ describe('tiered local hydration (Plan B)', () => {
     expect(await preloadLocalSessionTails(PROJECT_SCOPE, 5, now + 5000)).toEqual([])
   })
 
+  it('upgrades an existing v1 IndexedDB store with pre-existing indexes without throwing ConstraintError', async () => {
+    installFakeIndexedDB()
+    await new Promise<void>((resolve, reject) => {
+      const open = indexedDB.open(LOCAL_HYDRATION_IDB_NAME, 1)
+      open.onupgradeneeded = () => {
+        const store = open.result.createObjectStore('tails', { keyPath: 'key' })
+        store.createIndex('recency', ['namespace', 'updatedAt'])
+      }
+      open.onsuccess = () => { open.result.close(); resolve() }
+      open.onerror = () => { reject(open.error ?? new Error('open failed')) }
+    })
+    const now = 1_700_000_000_000
+    await writeLocalSessionTail(PERSONAL_SCOPE, sid('upgraded'), {
+      entries: [userEntry(0, 'survived-upgrade')],
+      hasMore: false,
+      omittedSpans: [],
+      historyDetail: 'conversation',
+      tailSeq: 0,
+      stale: false,
+    }, now)
+    const loaded = await preloadLocalSessionTails(PERSONAL_SCOPE, 5, now + 1000)
+    expect(loaded.map(item => item.sessionId)).toEqual([sid('upgraded')])
+  })
+
   it('hydrates SessionRuntime and WorkspaceManager before live baselines settle and reconciles cleanly via SWR', async () => {
     const ctx = new Context()
     const api = new FakeApiClient()

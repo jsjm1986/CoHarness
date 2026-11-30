@@ -227,6 +227,14 @@ describe('WebSocket downlinks', () => {
     expect(code).toBe(1008)
     expect(String(reason)).toBe('downlink only')
     await vi.waitFor(() => { expect(aborted).toBe(true) })
+
+    // Oversized compressed or uncompressed client frames are rejected at the ws maxPayload bound.
+    const oversized = new WebSocket(`${host.origin}${MUX_EVENTS_PATH}`, { perMessageDeflate: true })
+    await once(oversized, 'open')
+    const oversizedClosed = once(oversized, 'close')
+    oversized.send('x'.repeat(4096))
+    const [oversizedCode] = await oversizedClosed as [number, Buffer]
+    expect(oversizedCode).toBe(1009)
   })
 
   it('sends stream/error before closing when a source fails', async () => {

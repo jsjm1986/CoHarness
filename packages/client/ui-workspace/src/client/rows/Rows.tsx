@@ -625,7 +625,7 @@ export function SessionNodeItem({
       tabIndex={0}
       onPointerDown={(event) => {
         cancelPrefetchTimer()
-        if (event.button !== 0 || !canPrefetch || (event.target as Element).closest('button, a, input, [role="menuitem"]')) return
+        if (event.button !== 0 || !canPrefetch || (event.target instanceof Element && event.target.closest('button, a, input, [role="menuitem"]') !== null)) return
         onPrefetch(node.id)
       }}
       onClick={() => { onOpen(node.id) }}

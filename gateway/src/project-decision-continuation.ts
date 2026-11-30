@@ -182,10 +182,11 @@ export async function observeDecisionTurn(
     if (siblingCalls && [...siblingCalls].some(id => id !== row.call_id)) {
       review.push(row.decision_id)
     } else if (row.continuation_turn === turn) {
+      const retryable = reason.kind === 'interrupted' || reason.kind === 'blocked' || reason.kind === 'aborted' || reason.kind === 'error'
       if (hasDispatchedCall) review.push(row.decision_id)
       else if (evidence.complete && (reason.kind === 'completed' || reason.kind === 'interrupted'))
         completed.push(row.decision_id)
-      else if (reason.kind !== 'interrupted' && reason.kind !== 'blocked') review.push(row.decision_id)
+      else if (!retryable) review.push(row.decision_id)
     }
   }
   for (const [ids, status] of [

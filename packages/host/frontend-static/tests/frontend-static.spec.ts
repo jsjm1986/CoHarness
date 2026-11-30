@@ -205,6 +205,23 @@ describe('real Loader composition', () => {
     })
     expect((await request(port, '/', authenticated())).body).not.toContain('dsh-runtime-switch-sources')
     untap()
+    // Default theme-bootstrap rows preserve SPA switch eligibility; untagged style/script rows do not.
+    const offTheme = loaded.on('webserver/index-inject', (rows) => {
+      rows.push(
+        { kind: 'style', role: 'theme-bootstrap', text: ':root{color-scheme:dark}' },
+        { kind: 'script', placement: 'body', role: 'theme-bootstrap', text: 'document.documentElement.dataset.dsThemeSource="dark"' },
+      )
+    })
+    const withTheme = await request(port, '/', authenticated())
+    expect(withTheme.body).toContain('dsh-runtime-switch-sources')
+    expect(withTheme.body).toContain('<style data-dsh-theme-boot>')
+    expect(withTheme.body).toContain('<script data-dsh-theme-boot>')
+    offTheme()
+    const offCustomStyle = loaded.on('webserver/index-inject', (rows) => {
+      rows.push({ kind: 'style', text: 'body{margin:0}' })
+    })
+    expect((await request(port, '/', authenticated())).body).not.toContain('dsh-runtime-switch-sources')
+    offCustomStyle()
     expect((await request(port, '/', authenticated())).body).toContain('dsh-runtime-switch-sources')
     expect((await request(port, '/', authenticated())).body).not.toContain('__T__')
     const boot = await request(port, '/?dshBootstrap=1', authenticated())

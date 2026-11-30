@@ -87,8 +87,8 @@ function inlineDeferredTheme(html: string, theme: AccountThemePreferences): stri
   document.documentElement.dataset.dsThemeSource = preference
   document.body.toggleAttribute('data-ds-dark-theme', preference === 'dark' || systemDark)${sizeLines}${familyLines}
 })()`.replaceAll('<', '\\u003c')
-  const withHead = html.replace(/<\/head>/i, match => `<style>${css}</style>${match}`)
-  return withHead.replace(/<body(?:\s[^>]*)?>/i, match => `${match}<script>${script}</script>`)
+  const withHead = html.replace(/<\/head>/i, match => `<style data-dsh-theme-boot>${css}</style>${match}`)
+  return withHead.replace(/<body(?:\s[^>]*)?>/i, match => `${match}<script data-dsh-theme-boot>${script}</script>`)
 }
 
 /** Content codings the center can serve, mirroring `precompressed.ts` in `packages/host/webserver`. */

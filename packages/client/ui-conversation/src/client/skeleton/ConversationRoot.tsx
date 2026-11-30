@@ -11,7 +11,7 @@ import type {
 import { HeroGlow, HeroShell, WorkspaceChip, workspaceLabel } from './EmptyHero.tsx'
 import { CHAT_CONTENT_WIDTH_RANGE } from '../../submission-settings.ts'
 import inputCss from './InputBar.module.css'
-import statsCss from '../chat/StatsPills.module.css'
+import stripCss from '../contract/ComposerStatsStrip.module.css'
 import css from './ConversationRoot.module.css'
 
 function invokePointerCapture(target: HTMLElement, method: 'setPointerCapture' | 'releasePointerCapture', pointerId: number): void {
@@ -219,7 +219,7 @@ function PendingIntentComposer({ intent, t, onInput, onRetry, onHide, onFocusCha
     {/* The strip the session stats pills take over: it rides their .root
         class, so the handoff is a content swap at an identical seat and
         metrics, not a layout event. */}
-    <p className={clsx(statsCss.root, css.pendingCaption)}>{intent.label}</p>
+    <p className={clsx(stripCss.strip, css.pendingCaption)}>{intent.label}</p>
   </div>
 }
 

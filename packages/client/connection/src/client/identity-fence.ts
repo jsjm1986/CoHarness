@@ -7,8 +7,8 @@ const EXPECTED_ID = 'x-dsh-expected-principal-id'
 const HYDRATION_STORAGE_PREFIX = 'dsh.hydrate.v1.'
 const HYDRATION_IDB_NAME = 'dsh-hydrate-v1'
 
-/** Immediately wipe identity-scoped repeat-visit hydration caches on logout or account change. */
-function wipeHydrationCaches(): Promise<void> {
+/** Clear repeat-visit caches before reload, including any IndexedDB deletion still waiting for connections to close. */
+async function wipeHydrationCaches(): Promise<void> {
   try {
     if (typeof localStorage !== 'undefined') {
       const keys: string[] = []
@@ -18,18 +18,22 @@ function wipeHydrationCaches(): Promise<void> {
       }
       for (const key of keys) localStorage.removeItem(key)
     }
-  } catch { /* Restricted browser contexts may reject localStorage reads. */ }
-  if (typeof indexedDB === 'undefined') return Promise.resolve()
-  return new Promise((resolve) => {
-    try {
-      const req = indexedDB.deleteDatabase(HYDRATION_IDB_NAME)
-      req.onsuccess = () => { resolve() }
-      req.onerror = () => { resolve() }
-      req.onblocked = () => { resolve() }
-    } catch {
-      resolve()
-    }
-  })
+  } catch (error: unknown) {
+    console.error('Could not clear browser hydration snapshots', error)
+  }
+  try {
+    if (typeof indexedDB === 'undefined') return
+    await new Promise<void>((resolve, reject) => {
+      const request = indexedDB.deleteDatabase(HYDRATION_IDB_NAME)
+      request.onsuccess = () => { resolve() }
+      request.onerror = () => { reject(request.error ?? new Error('IndexedDB deletion failed')) }
+      request.onblocked = () => {
+        console.warn('Browser hydration cleanup is waiting for an IndexedDB connection to close. Close other Client tabs if the page does not reload.')
+      }
+    })
+  } catch (error: unknown) {
+    console.error('Could not delete browser hydration database', error)
+  }
 }
 
 const ADVISORY_READS = new Set([
@@ -115,7 +119,7 @@ export interface BrowserIdentityFence {
   socketUrl(this: void, url: URL, signal: AbortSignal): Promise<URL>
   /** Bind private navigation URLs to the confirmed account and optional owning Runtime. */
   privateUrl(this: void, value: string, target?: ClientRuntimeTarget): string
-  /** Withdraw this document after explicit authorization loss and reload only after owned cleanup. */
+  /** Withdraw this document after explicit authorization loss and reload after cleanup and the IndexedDB deletion result. */
   invalidate(this: void): void
   /** End this document's requests without initiating navigation. */
   dispose(this: void): void

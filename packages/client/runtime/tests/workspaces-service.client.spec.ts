@@ -2,7 +2,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, vi } from 'vitest'
 import type { SessionId, WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-remotes/client'
 import { SessionRuntime } from '../src/client/sessions/service.ts'
-import { SessionRuntimePool } from '../src/client/sessions/pool.ts'
+import { createTestSessionRuntimePool } from './session-pool-fixture.client.ts'
 import { clientSessionKey } from '@deepseek-ai/dsh-host-apiproxy/api'
 import { WorkspaceManager } from '../src/client/workspaces/manager.ts'
 import { DirectoryBrowseError, WorkspaceCreateError, WorkspaceRuntime } from '../src/client/workspaces/service.ts'
@@ -42,7 +42,7 @@ it.each(['plain', 'encoded-looking'] as const)('keeps %s draft reservations in w
   api.onWorkspaceList = async () => ok({ items: [workspace('alpha')] })
   api.onCreate = async request => ok({ sessionId: callField(request, 'sessionId') as SessionId })
   const base = new SessionRuntime(ctx, api, fakeRemote(api), undefined, { provideService: false })
-  const pool = new SessionRuntimePool(ctx, base, {
+  const pool = createTestSessionRuntimePool(ctx, base, {
     metadataTiming: { requestTimeoutMs: 15000, retryAfterMs: 10000 }, api, isLoopback: false, interactions: 'none',
     hostDescription: { getSnapshot: () => undefined, subscribe: () => () => {} },
     state: { getSnapshot: () => undefined, subscribe: () => () => {} },

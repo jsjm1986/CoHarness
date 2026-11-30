@@ -28,7 +28,7 @@ The managed project composition supplies this plugin, the Gateway Session writer
 | Setting | Default | Effect |
 | --- | --- | --- |
 | `pollIntervalMs` | `300000` | Maximum wait between checks for a missed notification. |
-| `retryIntervalMs` | `1000` | Delay after a failed query or an unconfirmed write. |
+| `retryIntervalMs` | `1000` | Delay after a failed query or unconfirmed write, and before the first retry of a blocked continuation. |
 
 <a id="recovery-and-model-input"></a>
 ## Recovery and model input
@@ -39,7 +39,7 @@ The content database adopts one answer version and its signed user message toget
 
 If that turn needs another decision, its registered question and successful tool result hand the wait to the new question. The next answer retains all previous execution participants. An unresolved external call holds the work for review.
 
-An interrupted model request may continue from its recorded input. A persisted tool result with an unknown outcome leaves the work awaiting review. A completed turn linked to another input cannot complete this decision.
+An interrupted model request may continue from its recorded input. The first blocked continuation gets a prompt retry through the same receipt and authorization checks. If it stays blocked, the regular reconciliation interval and notifications govern further attempts. When a member stops the Agent, the Session records the pause. Once the turn has stopped, sending a new message as a project member with write access requests resumption. The new message stays queued for its own turn. An uncertain tool outcome continues to require review.
 
 <a id="model-experience"></a>
 ## Model Experience

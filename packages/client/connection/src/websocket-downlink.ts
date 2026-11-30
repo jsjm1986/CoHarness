@@ -38,6 +38,8 @@ function failureFrame(error: unknown): RpcRequest<Frame> {
 
 /** Default compression settings for negotiated WebSocket downlinks. */
 export const DEFAULT_DOWNLINK_COMPRESSION = { thresholdBytes: 1024, level: 3 }
+/** Hard cap on unexpected client messages before the downlink closes with 1008. */
+const DOWNLINK_MAX_CLIENT_PAYLOAD_BYTES = 1024
 
 /**
  * Owns WebSocket negotiation and frame pumping for the connection plugin's
@@ -62,6 +64,7 @@ export class WebSocketDownlinks {
   ) {
     this.server = new WebSocketServer({
       noServer: true,
+      maxPayload: DOWNLINK_MAX_CLIENT_PAYLOAD_BYTES,
       perMessageDeflate: compression === false ? false : {
         threshold: compression.thresholdBytes, zlibDeflateOptions: { level: compression.level },
         serverNoContextTakeover: true, clientNoContextTakeover: true,

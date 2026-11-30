@@ -174,8 +174,10 @@ const accessListenerPool = createPostgresPool(controlDatabaseUrl, {
   connectionTimeoutMillis: cfg.databaseConnectionTimeoutMs,
   application_name: `hgw-access:${cfg.computeNodeName}`,
 })
+const admissionMinConnections = Math.min(2, cfg.databaseAdmissionMaxConnections)
 const admissionPool = admissionTunnelPort === undefined ? pool : createPostgresPool(admissionDatabaseUrl, {
   max: cfg.databaseAdmissionMaxConnections,
+  min: admissionMinConnections,
   maxCheckoutQueue: cfg.databaseMaxCheckoutQueue,
   connectionTimeoutMillis: cfg.databaseConnectionTimeoutMs,
   application_name: `hgw-admission:${cfg.computeNodeName}`,
@@ -639,6 +641,7 @@ const deps: GatewayDeps = {
   releaseAssets,
   databasePerformance: () => ({
     ...poolUsage(pool), control: poolUsage(controlPool), accessListener: poolUsage(accessListenerPool),
+    ...(admissionPool === pool ? {} : { sessionAdmission: poolUsage(admissionPool) }),
   }),
   readiness: async (signal) => {
     signal?.throwIfAborted()

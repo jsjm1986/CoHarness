@@ -4,7 +4,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { fixtureEntries } from './entries.mjs'
 const [mode, kind] = process.argv.slice(2)
-if (!['src', 'lib'].includes(mode) || !['partial-model', 'unknown-effect', 'unknown-ptc'].includes(kind)) throw new Error('Expected mode and crash position')
+if (!['src', 'lib'].includes(mode) || !['partial-model', 'unknown-effect', 'unknown-ptc', 'user-stop', 'blocked-first-step'].includes(kind)) throw new Error('Expected mode and recovery scenario')
 const entry = fixtureEntries(mode)
 const { boot } = await import(entry('boot/app-boot'))
 const { LlmAdapter, ToolCallId, createAssistantMessage, createUserMessage } = await import(entry('llm/llm'))
@@ -21,6 +21,10 @@ if (kind === 'unknown-ptc') {
   delete decision.adoptedEventSeq
 }
 const turn = firstStep.data.turn, step = firstStep.data.step, effect = ToolCallId('external-effect')
+if (kind === 'user-stop') {
+  events.push({ type: 'step/end', seq: events.length, time: firstStep.time, data: { turn, step } })
+  events.push({ type: 'turn/end', seq: events.length, time: firstStep.time, data: { turn, reason: { kind: 'aborted', reason: { kind: 'user' } } } })
+}
 if (kind === 'unknown-effect') {
   const block = { type: 'tool-call', id: effect, name: 'record_delivery', arguments: '{}' }
   const message = createAssistantMessage({ source: { provider: 'fixture', model: 'fixture' }, content: [block] })
@@ -37,6 +41,8 @@ await writeFile(config, JSON.stringify(plugins.map(([path, config]) => ({ name: 
 const ctx = await boot('cold-project-question', config)
 provideWorkingDirectoryFixture(ctx)
 let handle, loading, calls = 0, effects = 0, entered = 0, queries = 0
+let blocked = false
+const requests = []
 const audited = Promise.withResolvers(), finished = Promise.withResolvers()
 const save = list => { for (const event of list) { assert.equal(event.seq, events.length); events.push(event) } }
 ctx.provide('gatewayRuntime', { identity: { kind: 'project', id: 41, generation: 2 }, organization: 'fixture', current() {}, sessionCreation() {},
@@ -64,6 +70,11 @@ ctx.provide('executionAuthority', { async enterProjectReply(agent, reply, origin
   assert.deepEqual(agent.session.eventAt(reply.seq).data, decision.reply)
   entered++
 } })
+if (kind === 'blocked-first-step') ctx.on('agent/pre-step', ({ agent, turn }, next) => {
+  if (blocked || ctx.userQuestions.projectWork(agent.session).get(decision.decisionId).continuedTurn !== turn) return next()
+  blocked = true
+  return Promise.resolve({ kind: 'reject' })
+}, { global: true })
 ctx.tools.register(defineTool({ name: 'record_delivery', description: 'Record a received fixture delivery.', parameters: {},
   output: { schema: { type: 'boolean' }, render: () => [{ type: 'text', text: 'Recorded' }] },
   async execute() { effects++; return true },
@@ -71,6 +82,7 @@ ctx.tools.register(defineTool({ name: 'record_delivery', description: 'Record a 
 class Model extends LlmAdapter {
   async *stream(input) {
     calls++
+    requests.push(input.messages)
     assert.ok(entered > 0)
     assert.equal(input.messages.filter(message => message.source?.projectDecision?.id === decision.decisionId).length, 1)
     yield { type: 'block-start', index: 0, blockType: 'text' }
@@ -93,7 +105,34 @@ try {
   await audited.promise
   if (loading === undefined) throw new Error('No Session was resolved for the pending row: ' + JSON.stringify(decision))
   const agent = (await loading).agent
-  if (kind === 'partial-model') {
+  const work = () => ctx.userQuestions.projectWork(agent.session).get(decision.decisionId)
+  if (kind === 'user-stop') {
+    assert.equal(work().resumption, 'paused')
+    agent.steer(createUserMessage({ source: { kind: 'project-question-notice', decisionId: decision.decisionId, version: decision.version }, content: [] }))
+    await agent.whenIdle()
+    assert.equal(entered, 0)
+    assert.equal(calls, 0)
+    const resume = 'Please continue the project.'
+    const source = { kind: 'user', participant: decision.reply.source.participant, gatewayExecutionInput: decision.reply.source.gatewayExecutionInput }
+    agent.followup(createUserMessage({ source, content: [{ type: 'text', text: resume }] }))
+    await finished.promise
+    await agent.whenIdle()
+    await ctx.sessions.flush(agent.session)
+    assert.equal(entered, 1)
+    assert.equal(work().complete, true)
+    assert.equal(events.filter(event => event.type === 'user/message' && event.data.source.projectDecision).length, 1)
+    assert.ok(requests.length >= 2)
+    assert.ok(!JSON.stringify(requests[0]).includes(resume))
+    assert.ok(requests.slice(1).some(messages => JSON.stringify(messages).includes(resume)))
+    process.stdout.write(JSON.stringify({ stopped: 'by a member', automaticRequests: 0, resumedAfter: 'new project message', adoptedMessages: 1, queuedRequest: 'separate turn' }) + '\n')
+  } else if (kind === 'blocked-first-step') {
+    await finished.promise
+    await agent.whenIdle()
+    assert.equal(blocked, true)
+    assert.equal(entered, 2)
+    assert.equal(work().complete, true)
+    process.stdout.write(JSON.stringify({ blocked: 'before the first model request', recheckedScopes: entered, recovered: 'Monday is confirmed.' }) + '\n')
+  } else if (kind === 'partial-model') {
     await finished.promise
     await agent.whenIdle()
     assert.equal(entered, 1)

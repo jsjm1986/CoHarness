@@ -86,6 +86,9 @@ import { PostgresCheckoutQueueFullError, type PostgresPoolAdmissionSnapshot } fr
 import { forwardedClientAddress, trustedProxyList } from './login-source.ts'
 
 const BROWSER_PERFORMANCE_PATH = '/account/api/performance/browser'
+const BROWSER_PERFORMANCE_WINDOW_MS = 60_000
+const BROWSER_PERFORMANCE_MAX_REPORTS = 10
+const BROWSER_PERFORMANCE_TRACKED_USERS = 1024
 
 interface DatabasePoolPerformance {
   total: number
@@ -93,6 +96,9 @@ interface DatabasePoolPerformance {
   waiting: number
   maximum: number | null
   admission?: PostgresPoolAdmissionSnapshot | null
+  control?: DatabasePoolPerformance
+  accessListener?: DatabasePoolPerformance
+  sessionAdmission?: DatabasePoolPerformance | null
 }
 
 export interface GatewayDeps {
@@ -1208,9 +1214,11 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
       clearNodeIdentityCache()
     }
   })
+  const browserPerformanceQuota = new Map<number, { windowStart: number; count: number }>()
   server.once('close', () => {
     unsubscribeNodeIdentityCache?.()
     clearNodeIdentityCache()
+    browserPerformanceQuota.clear()
     if (deps.performance === undefined) performanceObserver.dispose()
   })
 
@@ -1992,6 +2000,23 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
       res.setHeader('cache-control', 'no-store')
       if (req.method !== 'POST') { req.resume(); res.setHeader('allow', 'POST'); send(res, 405, ''); return }
       if (cfg.browserPerformanceSamplePercent === 0) { req.resume(); send(res, 204, ''); return }
+      const now = Date.now()
+      const quota = browserPerformanceQuota.get(user.id)
+      if (quota !== undefined && now - quota.windowStart < BROWSER_PERFORMANCE_WINDOW_MS) {
+        if (quota.count >= BROWSER_PERFORMANCE_MAX_REPORTS) {
+          req.resume()
+          res.setHeader('retry-after', String(Math.max(1, Math.ceil((quota.windowStart + BROWSER_PERFORMANCE_WINDOW_MS - now) / 1000))))
+          send(res, 429, '{"error":"browser-performance-rate-limited"}', 'application/json')
+          return
+        }
+        quota.count += 1
+      } else {
+        if (browserPerformanceQuota.size >= BROWSER_PERFORMANCE_TRACKED_USERS) {
+          const oldest = browserPerformanceQuota.keys().next().value
+          if (oldest !== undefined) browserPerformanceQuota.delete(oldest)
+        }
+        browserPerformanceQuota.set(user.id, { windowStart: now, count: 1 })
+      }
       const payload = jsonObject(await readBody(req, 8192))
       const samples = payload?.samples
       if (payload === null || Object.keys(payload).length !== 1 || !Array.isArray(samples)

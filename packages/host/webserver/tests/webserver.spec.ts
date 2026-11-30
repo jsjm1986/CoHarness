@@ -732,8 +732,12 @@ describe('real Loader composition', () => {
     const html = renderIndexInjections('<head></head><body></body>', [
       { kind: 'script-preload', src },
       { kind: 'script-src', placement: 'body', src },
+      { kind: 'style', role: 'theme-bootstrap', text: ':root{color-scheme:dark}' },
+      { kind: 'script', placement: 'body', role: 'theme-bootstrap', text: 'void 0' },
     ])
     expect(html).toContain('<head><link rel="preload" as="script" href="/plugins/combo.js??a/client.js&amp;rev=&quot;1&quot;&amp;label=&lt;batch&gt;">')
+    expect(html).toContain('<style data-dsh-theme-boot>:root{color-scheme:dark}</style>')
+    expect(html).toContain('<script data-dsh-theme-boot>void 0</script>')
     expect(html).not.toContain('<batch>')
     expect(html.indexOf('rel="preload"')).toBeLessThan(html.indexOf('<script src='))
   })

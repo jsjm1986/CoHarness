@@ -19,11 +19,11 @@ import { en as pdfEn } from '../src/client/pdf/locales.ts'
 import { en as officeEn } from '../src/client/office/locales.ts'
 import { en as markdownEn } from '../src/client/markdown/locales.ts'
 import { en as htmlEn } from '../src/client/html/locales.ts'
-import { en as excelEn } from '../src/client/excel/locales.ts'
+import { en as excelEn } from '../src/client/components/excel/locales.ts'
 import { previewRecoveryLabels, PreviewResourceBinding } from './workspace-preview-resource.fixture.tsx'
 
 vi.mock('../src/client/pdf/pdf.tsx', () => ({ PdfBody: ({ data }: { data: Uint8Array }) => <pre data-testid="pdf">{new TextDecoder().decode(data)}</pre> }))
-vi.mock('../src/client/excel/excel.tsx', () => ({
+vi.mock('../src/client/components/excel/excel.tsx', () => ({
   ExcelBody: ({ data, path }: { data: Uint8Array; path: string }) =>
     <pre data-testid="excel">{`${path}:${new TextDecoder().decode(data)}`}</pre>,
 }))

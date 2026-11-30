@@ -24,6 +24,8 @@ The current Runtime writer locks the decision and rechecks the original executio
 
 Cordis publishes the project question service before its policy fields are initialized. The tool refreshes on the next microtask in an active fiber so a queued notification cannot register a tool during unload.
 
+The Session records a member's stop on the linked turn. A fresh admitted project message requests resumption after that turn closes. A blocked continuation gets one prompt retry with current authority, then uses the regular reconciliation schedule. Each content store repairs an older review status only when the recorded closure and absence of tool evidence establish that the linked attempt can be reconsidered.
+
 A running project negotiates `?projectQuestions=1` on its existing authenticated execution watch. It receives a payload-free hint after commit. Startup, reconnection and a bounded fallback query reconcile the same durable state. A lost acknowledgement can be recognized by the writer even after membership changes. Unrelated inbox messages stay queued while the original work waits. Only the adopted version joins the project journal. The [foreground question decision](../bug-fix/2026-11-02-foreground-question-ownership.md) governs live approvals and existing foreground questions.
 
 The [project question plugin](../../../../packages/interaction/project-questions-gateway/README.md) and [upgrade guide](../../../../docs/upgrade-guide/v0.2.1-rc.1.coharness.1/project-question-decisions/guide.md) describe deployment and compatibility.

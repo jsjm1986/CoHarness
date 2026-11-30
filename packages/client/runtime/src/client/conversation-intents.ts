@@ -3,7 +3,7 @@ import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import type { SessionDraftId, SessionId, WorkspaceId } from '@deepseek-ai/dsh-api-remotes/client'
 import type { SessionRuntimeTarget } from './contract/sessions.ts'
 import { createSnapshotStore } from './contract/store.ts'
-import { SessionCreateError } from './sessions/service.ts'
+import { SessionCreateError } from './contract/session-create.ts'
 
 /** One click's fixed Host reservation and editable input. */
 export interface ConversationIntent {

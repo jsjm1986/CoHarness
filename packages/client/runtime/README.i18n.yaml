@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/runtime/README.md
 document:
-  en: ebfb1b6ccdd7bf8eacc814eb88c3f3e0aa141ad6
-  zh: fa132118221284d42343f23e61db2eb4c76bc2a0
+  en: 1f6f75202111e740388b8ca6c7b6ed044ca486d4
+  zh: 66b73937b5cffef41be31c3717f34bd8d5d994b9
 /:
   en: d263c68503f0be45
   zh: 30efb3c4272dfe51
 /deepseek-ai-dsh-client-runtime:
-  en: ba9c3ff443ecab4a
-  zh: 6fcc045bc4b51823
+  en: 97f8c393ddb78126
+  zh: e4023c5672460e44
 /deepseek-ai-dsh-client-runtime/summary:
   en: 153df193e733af10
   zh: a65fe81e387c717d

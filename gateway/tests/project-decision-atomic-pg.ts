@@ -1,5 +1,6 @@
 /** Exercise the same PostgreSQL commit, permission and retried-receipt protocol in both storage layouts. */
 import { createHash, generateKeyPairSync, randomInt, randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import { escapeIdentifier, escapeLiteral, type Pool } from 'pg'
 import { expect, vi } from 'vitest'
 import { GatewayExecutionIdentity } from '../src/execution-identity.ts'
@@ -330,8 +331,17 @@ export async function verifyAtomicProjectDecision(context:PostgresRuntimeContext
   expect((await repository.runtimeProjectDecisions({decisionId:raced}))[0]).toMatchObject(didAdopt?{state:'adopted',version:2,adoptedEventSeq:22}:{state:'open',version:3})
   expect(await inputCount(racedReply.id)).toBe(Number(didAdopt))
   expect(await count(raceBatch)).toBe(Number(didAdopt))
+  const repairFolder = schema === 'harness' ? 'postgres/migrations/151' : 'node-content/migrations/020'
+  const repair = await readFile(new URL(`../deploy/${repairFolder}_retryable_project_decisions.sql`, import.meta.url), 'utf8')
   await verifyDecisionTurns(didAdopt?23:22,captured.scopeId,events=>append(...events),
     id=>acl.mutateProjectDecision(memberId,runtimeId,publicProject,sessionId,id,{...once,submissionId:randomUUID()}),
-    async id=>(await repository.runtimeProjectDecisions({sessionId,decisionId:id}))[0]!)
+    async id=>(await repository.runtimeProjectDecisions({sessionId,decisionId:id}))[0]!,
+    async id => {
+      const legacy = await content.query(`UPDATE ${schema}.project_decisions SET continuation='needs-review'
+        WHERE organization_id=$1 AND runtime_id=$2 AND decision_id=$3 AND continuation='pending'`, [organizationId, runtimeId, id])
+      expect(legacy.rowCount).toBe(1)
+      expect((await content.query(repair)).rowCount).toBe(1)
+      expect((await content.query(repair)).rowCount).toBe(0)
+    })
   return {sessionId,decisionId,pendingId,pendingReceipt,pendingReply:pending.reply!,adoptedReply:replyData,credential}
 }

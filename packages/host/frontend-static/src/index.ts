@@ -197,7 +197,10 @@ export function apply(ctx: Context, config: Config): void {
     const transformed = ctx.webServer.applyIndexTaps(html)
     let body = transformed
     if (html === transformed && rows.every(row => row.kind === 'global' || row.kind === 'script-preload'
-      || row.kind === 'script-src' && row.placement === 'head' || row.kind === 'script' && row.placement === 'head' && row.role === 'module-bootstrap')) {
+      || row.kind === 'script-src' && row.placement === 'head'
+      || row.kind === 'style' && row.role === 'theme-bootstrap'
+      || row.kind === 'script' && (row.placement === 'head' && row.role === 'module-bootstrap'
+        || row.placement === 'body' && row.role === 'theme-bootstrap'))) {
       const effects = JSON.stringify({
         globals: rows.flatMap(row => row.kind === 'global' ? [row.name] : []),
         scripts: rows.flatMap(row => row.kind === 'script-src' ? [row.src] : []),

@@ -4,7 +4,7 @@ import type { ClientComputerId } from '@deepseek-ai/dsh-host-apiproxy/api'
 import type { Context, Fiber } from '@deepseek-ai/cordis'
 import { prepareGatewayRuntime, PreparedSessionApi } from '../prepare-runtime.ts'
 import { PAGE_MESSAGES } from './session.ts'
-import type { SessionCreateOptions } from '../contract/session-create.ts'
+import { SessionCreateError, type SessionCreateOptions } from '../contract/session-create.ts'
 import type {
   ConnectionHandle,
   ConnectionFailure,
@@ -29,7 +29,7 @@ import type {
   SessionProvideDescriptor,
   SessionSummary,
 } from './service.ts'
-import { SessionRuntime as Runtime, SessionCreateError } from './service.ts'
+import { SessionRuntime as Runtime } from './service.ts'
 import type { SessionFace } from '../contract/session.ts'
 import type { JobView, SubagentAddress } from '@deepseek-ai/dsh-api-remotes/client'
 import type { SessionSearchResultItem } from './manager.ts'
@@ -37,12 +37,14 @@ import type { RpcResult } from '@deepseek-ai/dsh-api-remotes/client'
 import { remoteSessionId, mapRemoteSessionIds } from '@deepseek-ai/dsh-host-apiproxy/api'
 import { WorkspaceResourceError, workspaceResourceProvider } from '../workspace-resources.ts'
 import type { WorkspaceResourceTarget } from '../workspace-resources.ts'
-import type { WorkspaceArchiveSnapshot } from '../workspaces/manager.ts'
+import type { WorkspaceArchiveSnapshot, WorkspaceManager } from '../workspaces/manager.ts'
 import { createSnapshotStore, type ObservableSnapshot, type SnapshotStore } from '../contract/store.ts'
-import { WorkspaceManager } from '../workspaces/manager.ts'
 import type { RuntimeWorkspaceSnapshot } from '../contract/sessions-port.ts'
 import type { ProjectUiPolicyRuntime } from '../project-policy.ts'
 import { SessionListReadTimings } from './list-read-timings.ts'
+
+type TargetWorkspaceMirror = Pick<WorkspaceManager,
+  'getSnapshot' | 'subscribe' | 'handleHostEnvelope' | 'handleConnected' | 'handleDisconnected' | 'shareRefresh'>
 
 interface RuntimeEntry {
   references?: number
@@ -82,6 +84,7 @@ function targetKey(target: ConnectionRuntimeTarget): string {
  * Coordinates one base runtime with lazily opened project runtimes. Every
  * runtime keeps its own transport, event stream, history windows, and scope
  * store; this facade only aggregates list and binding lookups for the renderer.
+ * The runtime assembly supplies the Workspace mirror for each target connection.
  */
 export class SessionRuntimePool implements ISessions {
   readonly searchResultLimit: number
@@ -96,7 +99,7 @@ export class SessionRuntimePool implements ISessions {
   readonly listReadTimings: HostObservable<readonly SessionListReadTiming[]> = this.readTimings.view
   private timingAccount: number | undefined
   private timingAccountRevision = 0
-  private readonly workspaceManagers = new Map<string, { target: SessionRuntimeTarget; manager: WorkspaceManager }>()
+  private readonly workspaceManagers = new Map<string, { target: SessionRuntimeTarget; manager: TargetWorkspaceMirror }>()
   readonly currentProvideInfo: HostObservable<SessionMaybeProvideInfo>
   readonly provideInfoRevision: HostObservable<number>
   private readonly entries = new Map<string, RuntimeEntry>()
@@ -132,6 +135,7 @@ export class SessionRuntimePool implements ISessions {
     private readonly base: Runtime,
     private readonly baseConnection: ConnectionHandle,
     private readonly remote: SessionRemotes,
+    private readonly createWorkspaceMirror: (api: ConnectionHandle['api']) => TargetWorkspaceMirror,
     private readonly conversation?: ConversationRuntime,
     timingPolicy?: ProjectUiPolicyRuntime,
   ) {
@@ -507,7 +511,7 @@ export class SessionRuntimePool implements ISessions {
         hostDescription: connection.hostDescription, runtimeTarget: target,
       })
       entry = { key, target, runtime, connection, fiber }
-      const manager = new WorkspaceManager(connection.api)
+      const manager = this.createWorkspaceMirror(connection.api)
       this.workspaceManagers.set(key, { target, manager })
       const publishWorkspaces = (): void => {
         if (this.accountInvalidated) return

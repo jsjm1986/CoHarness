@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
 import type { SessionId, WorkspaceId } from '@deepseek-ai/dsh-api-remotes/client'
 import { SessionRuntime } from '../src/client/sessions/service.ts'
-import { SessionRuntimePool } from '../src/client/sessions/pool.ts'
+import { createTestSessionRuntimePool } from './session-pool-fixture.client.ts'
 import { WorkspaceRuntime } from '../src/client/workspaces/service.ts'
 import type { WorkspaceArchiveSnapshot } from '../src/client/workspaces/manager.ts'
 import { WorkspaceResourceRegistry, workspaceResourceAddress } from '../src/client/workspace-resources.ts'
@@ -43,7 +43,7 @@ describe('SessionRuntimePool', () => {
     account.setVerifiedAccountId(7)
     ctx.reflect.provide('projectUiPolicy', account, undefined)
     const base = new SessionRuntime(ctx, api, fakeRemote(), undefined, { provideService: false })
-    const pool = new SessionRuntimePool(ctx, base, connection(api), fakeRemote(), undefined, account)
+    const pool = createTestSessionRuntimePool(ctx, base, connection(api), fakeRemote(), undefined, account)
     const target = { kind: 'personal', nodeId: '10000000-0000-4000-8000-000000000008',
       runtimeId: '10000000-0000-4000-8000-000000000009' } as SessionRuntimeTarget
     const first = deferred<Awaited<ReturnType<FakeApiClient['onList']>>>()
@@ -72,7 +72,7 @@ describe('SessionRuntimePool', () => {
     account.setVerifiedAccountId(7)
     ctx.reflect.provide('projectUiPolicy', account, undefined)
     const base = new SessionRuntime(ctx, api, fakeRemote(), undefined, { provideService: false })
-    const pool = new SessionRuntimePool(ctx, base, connection(api), fakeRemote(), undefined, account)
+    const pool = createTestSessionRuntimePool(ctx, base, connection(api), fakeRemote(), undefined, account)
     const target = { kind: 'personal', nodeId: '10000000-0000-4000-8000-000000000008',
       runtimeId: '10000000-0000-4000-8000-000000000009' } as SessionRuntimeTarget
     const later = deferred<Awaited<ReturnType<FakeApiClient['onList']>>>()
@@ -111,7 +111,7 @@ describe('SessionRuntimePool', () => {
     ctx.reflect.provide('projectUiPolicy', account, undefined)
     ctx.reflect.provide('deploymentContext', deployment, undefined)
     const base = new SessionRuntime(ctx, api, fakeRemote(), undefined, { provideService: false })
-    const pool = new SessionRuntimePool(ctx, base, handle, fakeRemote())
+    const pool = createTestSessionRuntimePool(ctx, base, handle, fakeRemote())
     const bare = { kind: 'personal', runtimeId: '10000000-0000-4000-8000-000000000009' } as SessionRuntimeTarget
     const located = { ...bare, nodeId: '10000000-0000-4000-8000-000000000008' } as SessionRuntimeTarget
     const slots = new Map<string, string>()
@@ -151,7 +151,7 @@ describe('SessionRuntimePool', () => {
     const id = 'verified-list' as SessionId
     api.onList = async () => ok({ items: [{ sessionId: id, updatedAt: 1, running: false, blank: false }] })
     const base = new SessionRuntime(ctx, api, fakeRemote(), undefined, { provideService: false })
-    const pool = new SessionRuntimePool(ctx, base, connection(api), fakeRemote())
+    const pool = createTestSessionRuntimePool(ctx, base, connection(api), fakeRemote())
     try {
       await base.refresh()
       const state = base.list.getSnapshot()
@@ -174,7 +174,7 @@ describe('SessionRuntimePool', () => {
     const id = 'empty-workbench-directory' as SessionId
     api.onList = async () => ok({ items: [{ sessionId: id, updatedAt: 1, running: false, blank: false }] })
     const base = new SessionRuntime(ctx, api, fakeRemote(), undefined, { provideService: false })
-    const pool = new SessionRuntimePool(ctx, base, connection(api), fakeRemote())
+    const pool = createTestSessionRuntimePool(ctx, base, connection(api), fakeRemote())
     try {
       await base.refresh()
       const aggregate = pool.list.getSnapshot()
@@ -203,7 +203,7 @@ describe('SessionRuntimePool', () => {
     const handle = ctx.get('connection') as ConnectionHandle | undefined
     if (handle === undefined) throw new Error('Client connection was not installed')
     const base = new SessionRuntime(ctx, api, fakeRemote(), undefined, { provideService: false, persistSelection: false })
-    const pool = new SessionRuntimePool(ctx, base, handle, fakeRemote())
+    const pool = createTestSessionRuntimePool(ctx, base, handle, fakeRemote())
     const workspaces = new WorkspaceRuntime(ctx, handle.api, pool)
     const stopSelection = workspaces.startInitialSelection()
     const loop = handle.start({
@@ -268,7 +268,7 @@ describe('SessionRuntimePool', () => {
         createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
       }] })
       const base = new SessionRuntime(ctx, api, fakeRemote(), undefined, { provideService: false, persistSelection: false })
-      const pool = new SessionRuntimePool(ctx, base, connection(api), fakeRemote())
+      const pool = createTestSessionRuntimePool(ctx, base, connection(api), fakeRemote())
       const workspaces = new WorkspaceRuntime(ctx, api, pool)
       const stopSelection = workspaces.startInitialSelection()
       try {
@@ -303,7 +303,7 @@ describe('SessionRuntimePool', () => {
     const ctx = new Context()
     const api = new FakeApiClient()
     const base = new SessionRuntime(ctx, api, fakeRemote(), undefined, { provideService: false, persistSelection: false })
-    const pool = new SessionRuntimePool(ctx, base, connection(api), fakeRemote())
+    const pool = createTestSessionRuntimePool(ctx, base, connection(api), fakeRemote())
     try {
       const initial = pool.beginNavigation()
       pool.setBaseRuntimeTarget({ kind: 'personal' })
@@ -319,7 +319,7 @@ describe('SessionRuntimePool', () => {
     const first = deferred<Awaited<ReturnType<FakeApiClient['onList']>>>()
     const retry = deferred<Awaited<ReturnType<FakeApiClient['onList']>>>()
     const base = new SessionRuntime(ctx, api, fakeRemote(), undefined, { provideService: false })
-    const pool = new SessionRuntimePool(ctx, base, connection(api), fakeRemote())
+    const pool = createTestSessionRuntimePool(ctx, base, connection(api), fakeRemote())
     const operations: Promise<void>[] = []
     const failure = { code: 'internal' as const, message: 'synthetic current-space failure', details: {} }
     try {
@@ -366,7 +366,7 @@ describe('SessionRuntimePool', () => {
     api.onList = () => list.promise
     api.onHistory = () => history.promise
     const base = new SessionRuntime(ctx, api, fakeRemote(), undefined, { provideService: false })
-    const pool = new SessionRuntimePool(ctx, base, connection(api), fakeRemote())
+    const pool = createTestSessionRuntimePool(ctx, base, connection(api), fakeRemote())
     try {
       pool.handleConnected()
       const oldSignal = api.lastHistorySignal
@@ -405,7 +405,7 @@ describe('SessionRuntimePool', () => {
     const ids = ['baseline-a', 'frame-b', 'late-c'].map(id => id as SessionId)
     api.onList = async () => ok({ items: ids.map(sessionId => ({ sessionId, updatedAt: 1, running: false, blank: false })) })
     const base = new SessionRuntime(ctx, api, fakeRemote(), undefined, { provideService: false })
-    const pool = new SessionRuntimePool(ctx, base, connection(api), fakeRemote())
+    const pool = createTestSessionRuntimePool(ctx, base, connection(api), fakeRemote())
     const baseline = deferred<WorkspaceArchiveSnapshot | undefined>()
     try {
       pool.handleConnected(undefined, baseline.promise)
@@ -435,7 +435,7 @@ describe('SessionRuntimePool', () => {
     const key = clientSessionKey({ kind: 'personal' }, id)
     api.onList = async () => ok({ items: [{ sessionId: id, updatedAt: 1, running: false, blank: false }] })
     const base = new SessionRuntime(ctx, api, fakeRemote(), undefined, { provideService: false })
-    const pool = new SessionRuntimePool(ctx, base, connection(api), fakeRemote())
+    const pool = createTestSessionRuntimePool(ctx, base, connection(api), fakeRemote())
     const baseline = deferred<WorkspaceArchiveSnapshot | undefined>()
     try {
       pool.handleConnected(undefined, baseline.promise)
@@ -463,7 +463,7 @@ describe('SessionRuntimePool', () => {
     const id = 'colliding-archive' as SessionId
     api.onList = async () => ok({ items: [{ sessionId: id, updatedAt: 1, running: false, blank: false }] })
     const base = new SessionRuntime(ctx, api, fakeRemote(), undefined, { provideService: false })
-    const pool = new SessionRuntimePool(ctx, base, connection(api), fakeRemote())
+    const pool = createTestSessionRuntimePool(ctx, base, connection(api), fakeRemote())
     const old = deferred<WorkspaceArchiveSnapshot | undefined>()
     const next = deferred<WorkspaceArchiveSnapshot | undefined>()
     try {
@@ -494,7 +494,7 @@ describe('SessionRuntimePool', () => {
       sessionId, updatedAt: 1, running: false, blank: false,
     })) })
     const base = new SessionRuntime(ctx, api, fakeRemote(), undefined, { provideService: false })
-    const pool = new SessionRuntimePool(ctx, base, connection(api), fakeRemote())
+    const pool = createTestSessionRuntimePool(ctx, base, connection(api), fakeRemote())
     try {
       pool.setBaseRuntimeTarget({ kind: 'project', projectId: 7, projectName: 'Before' })
       await base.refresh()
@@ -534,7 +534,7 @@ describe('SessionRuntimePool', () => {
       }))
     })
     const baseConnection: ConnectionHandle = { ...connection(baseApi), forTarget: () => targetConnection }
-    const pool = new SessionRuntimePool(ctx, base, baseConnection, fakeRemote())
+    const pool = createTestSessionRuntimePool(ctx, base, baseConnection, fakeRemote())
     const stopProvider = pool.provide({
       hooks: ['marker'],
       resolve: () => ({ hooks: { marker: { getSnapshot: () => 'owned', subscribe: () => () => {} } } }),
@@ -571,7 +571,7 @@ describe('SessionRuntimePool', () => {
       ...connection(baseApi),
       forTarget: () => { throw new Error('runtime transport unavailable') },
     }
-    const pool = new SessionRuntimePool(ctx, base, baseConnection, fakeRemote())
+    const pool = createTestSessionRuntimePool(ctx, base, baseConnection, fakeRemote())
     // Unverifiable is not absent: workbench restore treats a rejection as a
     // recoverable transport failure while false would drop the pane as denied.
     await expect(pool.ensureSession({ kind: 'project', projectId: 7 }, 'unknown' as SessionId))
@@ -600,7 +600,7 @@ describe('SessionRuntimePool', () => {
     const root: ConnectionHandle = { ...connection(baseApi), rpc: { call: rootRead }, forTarget: () => project,
       forSession: value => pool.runtimeTargetFor(value) === undefined ? root : project,
     }
-    const pool = new SessionRuntimePool(ctx, base, root, fakeRemote())
+    const pool = createTestSessionRuntimePool(ctx, base, root, fakeRemote())
     const directory = new PermissionCatalogDirectory(root, pool.list)
     try {
       await pool.ensureSession({ kind: 'project', projectId: 7 }, id)
@@ -642,7 +642,7 @@ describe('SessionRuntimePool', () => {
         return { stop }
       },
     }
-    const pool = new SessionRuntimePool(ctx, base, { ...connection(baseApi), forTarget: () => targetConnection }, fakeRemote())
+    const pool = createTestSessionRuntimePool(ctx, base, { ...connection(baseApi), forTarget: () => targetConnection }, fakeRemote())
     try {
       const source = pool.retainInfo(id)
       const changed = vi.fn()
@@ -677,7 +677,7 @@ describe('SessionRuntimePool', () => {
     })
     const target: ConnectionHandle = { ...connection(targetApi), start }
     const base = new SessionRuntime(ctx, baseApi, fakeRemote(), undefined, { provideService: false })
-    const pool = new SessionRuntimePool(ctx, base, { ...connection(baseApi), forTarget: () => target }, fakeRemote())
+    const pool = createTestSessionRuntimePool(ctx, base, { ...connection(baseApi), forTarget: () => target }, fakeRemote())
     const prepared = Promise.withResolvers<undefined>()
     const viewClosed = Promise.withResolvers<undefined>()
     const operation = pool.usingRuntime({ kind: 'project', projectId: 7 }, new AbortController().signal, async (signal) => {
@@ -711,7 +711,7 @@ describe('SessionRuntimePool', () => {
     const stop = vi.fn()
     const target: ConnectionHandle = { ...connection(projectApi), start: (next) => { sinks = next; return { stop } } }
     const base = new SessionRuntime(ctx, baseApi, fakeRemote(), undefined, { provideService: false })
-    const pool = new SessionRuntimePool(ctx, base, { ...connection(baseApi), forTarget: () => target }, fakeRemote())
+    const pool = createTestSessionRuntimePool(ctx, base, { ...connection(baseApi), forTarget: () => target }, fakeRemote())
     const discovered = Promise.withResolvers<undefined>()
     const takeover = Promise.withResolvers<undefined>()
     const admission = pool.usingRuntime({ kind: 'project', projectId: 7 }, new AbortController().signal, async (signal) => {
@@ -753,7 +753,7 @@ describe('SessionRuntimePool', () => {
     const stop = vi.fn()
     const started = vi.fn(() => ({ stop }))
     const target: ConnectionHandle = { ...connection(projectApi), start: started }
-    const pool = new SessionRuntimePool(ctx, base, { ...connection(baseApi), forTarget: () => target }, fakeRemote())
+    const pool = createTestSessionRuntimePool(ctx, base, { ...connection(baseApi), forTarget: () => target }, fakeRemote())
     const cancel = new AbortController()
     const pending = pool.usingRuntime({ kind: 'project', projectId: 7 }, cancel.signal,
       signal => pool.ensureSession({ kind: 'project', projectId: 7 }, 'pending' as SessionId, signal))
@@ -784,7 +784,7 @@ describe('SessionRuntimePool', () => {
       })
     })
     const baseConnection: ConnectionHandle = { ...connection(baseApi), forTarget: () => targetConnection }
-    const pool = new SessionRuntimePool(ctx, base, baseConnection, fakeRemote())
+    const pool = createTestSessionRuntimePool(ctx, base, baseConnection, fakeRemote())
     await expect(pool.ensureSession({ kind: 'project', projectId: 7, projectName: 'Demo' }, 'project-session' as SessionId)).resolves.toBe(true)
     expect(projectApi.callsOf('session.list')).toHaveLength(1)
   })
@@ -799,7 +799,7 @@ describe('SessionRuntimePool', () => {
     let sinks: Parameters<ConnectionHandle['start']>[0] | undefined
     const target: ConnectionHandle = { ...connection(projectApi), metadataTiming: { requestTimeoutMs: 100_000, retryAfterMs: 1000 },
       start: (next) => { sinks = next; return { stop: () => {} } } }
-    const pool = new SessionRuntimePool(ctx, base, { ...connection(baseApi), forTarget: () => target }, fakeRemote())
+    const pool = createTestSessionRuntimePool(ctx, base, { ...connection(baseApi), forTarget: () => target }, fakeRemote())
     vi.useFakeTimers()
     try {
       const attempt = pool.ensureSession({ kind: 'project', projectId: 7 }, id)
@@ -820,7 +820,7 @@ describe('SessionRuntimePool', () => {
       queueMicrotask(() => sinks.onStateChange?.('reconnecting'))
     })
     const baseConnection: ConnectionHandle = { ...connection(baseApi), forTarget: () => targetConnection }
-    const pool = new SessionRuntimePool(ctx, base, baseConnection, fakeRemote())
+    const pool = createTestSessionRuntimePool(ctx, base, baseConnection, fakeRemote())
     vi.useFakeTimers()
     try {
       const attempt = pool.ensureSession({ kind: 'project', projectId: 7, projectName: 'Demo' }, 'project-session' as SessionId)
@@ -846,7 +846,7 @@ describe('SessionRuntimePool', () => {
       }))
     })
     const baseConnection: ConnectionHandle = { ...connection(baseApi), forTarget: () => targetConnection }
-    const pool = new SessionRuntimePool(ctx, base, baseConnection, fakeRemote())
+    const pool = createTestSessionRuntimePool(ctx, base, baseConnection, fakeRemote())
 
     const created = await pool.createSession({ kind: 'project', projectId: 7 })
     expect(created).toBe(clientSessionKey({ kind: 'project', projectId: 7 }, 'created' as SessionId))
@@ -871,7 +871,7 @@ describe('SessionRuntimePool', () => {
       }))
     })
     const baseConnection: ConnectionHandle = { ...connection(baseApi), forTarget: () => targetConnection }
-    const pool = new SessionRuntimePool(ctx, base, baseConnection, fakeRemote())
+    const pool = createTestSessionRuntimePool(ctx, base, baseConnection, fakeRemote())
 
     await pool.createSession({ kind: 'project', projectId: 7, projectName: 'Demo' })
     expect(pool.list.getSnapshot().byId[clientSessionKey({ kind: 'project', projectId: 7 }, 'created' as SessionId)]).toMatchObject({ projectId: 7, workspaceName: 'Demo' })
@@ -887,7 +887,7 @@ describe('SessionRuntimePool', () => {
     const base = new SessionRuntime(ctx, baseApi, fakeRemote(), undefined, { provideService: false })
     await base.refresh()
     const baseConnection = connection(baseApi)
-    const pool = new SessionRuntimePool(ctx, base, baseConnection, fakeRemote())
+    const pool = createTestSessionRuntimePool(ctx, base, baseConnection, fakeRemote())
     expect(pool.runtimeTargetFor('base-session' as SessionId)).toBeUndefined()
     expect(pool.runtimeIdentityFor('base-session' as SessionId)).toEqual({ kind: 'personal' })
     pool.setBaseRuntimeTarget({ kind: 'project', projectId: 17 })
@@ -905,7 +905,7 @@ describe('SessionRuntimePool', () => {
     }] }))
     baseApi.onWorkspaceList = () => Promise.resolve(ok({ items: [], archivedSessionIds: [id] }))
     const base = new SessionRuntime(ctx, baseApi, fakeRemote(), undefined, { provideService: false })
-    const pool = new SessionRuntimePool(ctx, base, connection(baseApi), fakeRemote())
+    const pool = createTestSessionRuntimePool(ctx, base, connection(baseApi), fakeRemote())
     pool.handleConnected({ version: 'test', cwd: '/home/test', attachedSessions: 0, home: '/home/test', canOpenPath: true },
       new WorkspaceRuntime(ctx, baseApi, pool).handleConnected())
     await vi.waitFor(() => { expect(pool.list.getSnapshot().archivedById[clientSessionKey({ kind: 'personal' }, id)]?.id).toBe(clientSessionKey({ kind: 'personal' }, id)) })
@@ -924,7 +924,7 @@ describe('SessionRuntimePool', () => {
     baseApi.onWorkspaceList = () => Promise.resolve(ok({ items: [], archivedSessionIds: [id] }))
     const base = new SessionRuntime(ctx, baseApi, fakeRemote(), undefined, { provideService: false })
     await base.refresh()
-    const pool = new SessionRuntimePool(ctx, base, connection(baseApi), fakeRemote())
+    const pool = createTestSessionRuntimePool(ctx, base, connection(baseApi), fakeRemote())
     base.open(id)
     expect(base.list.getSnapshot().current).toBe(id)
     pool.handleConnected({ version: 'test', cwd: '/home/test', attachedSessions: 0, home: '/home/test', canOpenPath: true },
@@ -946,7 +946,7 @@ describe('SessionRuntimePool', () => {
     }] }))
     baseApi.onWorkspaceList = () => Promise.resolve(ok({ items: [], archivedSessionIds: [] }))
     const base = new SessionRuntime(ctx, baseApi, fakeRemote(), undefined, { provideService: false })
-    const pool = new SessionRuntimePool(ctx, base, connection(baseApi), fakeRemote())
+    const pool = createTestSessionRuntimePool(ctx, base, connection(baseApi), fakeRemote())
     pool.handleConnected({ version: 'test', cwd: '/home/test', attachedSessions: 0, home: '/home/test', canOpenPath: true },
       new WorkspaceRuntime(ctx, baseApi, pool).handleConnected())
     await vi.waitFor(() => { expect(pool.list.getSnapshot().ids).toEqual([key]) })
@@ -976,7 +976,7 @@ describe('SessionRuntimePool', () => {
         version: 'test', cwd: '/projects/demo', attachedSessions: 0, home: '/home/test', canOpenPath: true,
       }))
     })
-    const pool = new SessionRuntimePool(ctx, base, { ...connection(baseApi), forTarget: () => targetConnection }, fakeRemote())
+    const pool = createTestSessionRuntimePool(ctx, base, { ...connection(baseApi), forTarget: () => targetConnection }, fakeRemote())
     await pool.ensureSession({ kind: 'project', projectId: 7 }, projectSession)
 
     const result = await pool.search('hit', new AbortController().signal)
@@ -998,7 +998,7 @@ describe('SessionRuntimePool', () => {
     const forTarget = vi.fn(() => connection(remoteApi, (sinks) =>{  queueMicrotask(() => sinks.onConnected?.({
       version: 'test', cwd: '/project', home: '/home', canOpenPath: false, attachedSessions: 0,
     })) }))
-    const pool = new SessionRuntimePool(ctx, base, { ...connection(baseApi), forTarget }, fakeRemote())
+    const pool = createTestSessionRuntimePool(ctx, base, { ...connection(baseApi), forTarget }, fakeRemote())
     const controller = new AbortController(), progress = vi.fn()
     let work: ReturnType<typeof pool.search> | undefined
     try {
@@ -1045,7 +1045,7 @@ describe('SessionRuntimePool Workspace resources', () => {
       expect(pool.list.getSnapshot().ids).toEqual([])
       expect(pool.binding(key)).toBeUndefined()
     })
-    const pool = new SessionRuntimePool(ctx, base, { ...connection(api), invalidatePrincipal: invalidate }, fakeRemote())
+    const pool = createTestSessionRuntimePool(ctx, base, { ...connection(api), invalidatePrincipal: invalidate }, fakeRemote())
     try {
       pool.handleConnected({ version: 'test', cwd: '/project', home: '/home', canOpenPath: false, attachedSessions: 0, runtimeTarget: { kind: 'project', projectId: 7 } })
       await vi.waitFor(() => { expect(pool.list.getSnapshot().ids).toEqual([key]) })
@@ -1095,7 +1095,7 @@ describe('SessionRuntimePool Workspace resources', () => {
       queueMicrotask(() => s.onConnected?.(description()))
     })
     const baseConnection: ConnectionHandle = { ...connection(baseApi), forTarget: () => targetConnection }
-    const pool = new SessionRuntimePool(ctx, base, baseConnection, fakeRemote())
+    const pool = createTestSessionRuntimePool(ctx, base, baseConnection, fakeRemote())
     const target: WorkspaceResourceTarget = { kind: 'project', projectId: 7 }
     await expect(pool.ensureSession({ kind: 'project', projectId: 7, projectName: 'Demo' }, 'project-session' as SessionId)).resolves.toBe(true)
     expect(registry.hasProvider(target)).toBe(true)
@@ -1136,7 +1136,7 @@ describe('SessionRuntimePool Workspace resources', () => {
     ctx.provide('workspaceResources', registry)
     const baseApi = new FakeApiClient()
     const base = new SessionRuntime(ctx, baseApi, fakeRemote(), undefined, { provideService: false })
-    const pool = new SessionRuntimePool(ctx, base, connection(baseApi), fakeRemote())
+    const pool = createTestSessionRuntimePool(ctx, base, connection(baseApi), fakeRemote())
     pool.handleConnected(description(false))
     await Promise.resolve()
     expect(registry.hasProvider({ kind: 'base' })).toBe(false)
@@ -1161,7 +1161,7 @@ it('retains four colliding Host IDs with independent scopes, payloads, holds, an
   })) }))
   const baseApi = apis[0]!
   const base = new SessionRuntime(ctx, baseApi, fakeRemote(), undefined, { provideService: false })
-  const pool = new SessionRuntimePool(ctx, base, { ...handles[0]!,
+  const pool = createTestSessionRuntimePool(ctx, base, { ...handles[0]!,
     forTarget: target => handles[targets.findIndex(candidate => JSON.stringify(candidate) === JSON.stringify(target))]!,
   }, fakeRemote())
   try {
@@ -1218,7 +1218,7 @@ it('forwards pooled job reads and kills to the owner runtime under the original 
       version: 'test', cwd: '/projects/demo', attachedSessions: 0, home: '/home/test', canOpenPath: true,
     }))
   })
-  const pool = new SessionRuntimePool(ctx, base, { ...connection(baseApi), forTarget: () => targetConnection }, fakeRemote())
+  const pool = createTestSessionRuntimePool(ctx, base, { ...connection(baseApi), forTarget: () => targetConnection }, fakeRemote())
   try {
     const target = { kind: 'project' as const, projectId: 7 }
     await expect(pool.ensureSession(target, 'project-session' as SessionId)).resolves.toBe(true)
@@ -1252,7 +1252,7 @@ it('starts workspace.list concurrently with session.list when a target runtime c
       version: 'test', cwd: '/projects/parallel', attachedSessions: 0, home: '/home/test', canOpenPath: true,
     }))
   })
-  const pool = new SessionRuntimePool(ctx, base, { ...connection(baseApi), forTarget: () => targetConnection }, fakeRemote())
+  const pool = createTestSessionRuntimePool(ctx, base, { ...connection(baseApi), forTarget: () => targetConnection }, fakeRemote())
   try {
     const target = { kind: 'project' as const, projectId: 19 }
     const ready = pool.prepareRuntime(target, new AbortController().signal)

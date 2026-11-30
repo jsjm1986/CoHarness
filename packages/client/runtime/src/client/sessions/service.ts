@@ -12,7 +12,7 @@ import type {
   HostObservable, SessionMaybeProvideInfo, SessionProvideInfo,
 } from '@deepseek-ai/dsh-client-ui-slots'
 import type { SessionProjectionMap } from '@deepseek-ai/dsh-session-projection/types'
-import type { SessionCreateOptions } from '../contract/session-create.ts'
+import { SessionCreateError, type SessionCreateOptions } from '../contract/session-create.ts'
 import type { SessionReferenceSource } from '../index.ts'
 import type { ObservableSnapshot } from '../contract/store.ts'
 import type { SessionReference, SessionTarget, SessionRetainOptions, SessionRetainInfo, SessionSearchProgress } from '../contract/sessions.ts'
@@ -132,22 +132,6 @@ export interface SessionListState {
 interface SessionSelection {
   sessionId?: SessionId
   subagentAddress?: SubagentAddress
-}
-
-/** Structured session-create failure. */
-export class SessionCreateError extends Error {
-  override readonly name = 'SessionCreateError'
-
-  /**
-   * @param rpcError - Host business or folded transport error.
-   * @param requestedSessionId - caller-preallocated id used for later stream/list reconciliation.
-   */
-  constructor(
-    readonly rpcError: RpcError,
-    readonly requestedSessionId: SessionId | undefined,
-  ) {
-    super(`session create failed: ${rpcError.code}: ${rpcError.message}`)
-  }
 }
 
 /** Structured session-fork failure. */

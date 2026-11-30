@@ -125,8 +125,10 @@ export function compatibleIndexEffects(effects: unknown, graph: unknown): boolea
 function reusableRows(rows: readonly IndexInjection[], acceptsQueue?: (text: string) => boolean): boolean {
   const graph = rows.find(row => row.kind === 'global' && row.name === '__DSH_BOOT__')
   if (graph?.kind !== 'global') return false
-  if (rows.some(row => row.kind === 'style' || row.kind === 'html'
-    || row.kind === 'script' && (row.placement !== 'head' || row.role !== 'module-bootstrap' || acceptsQueue?.(row.text) === false)
+  if (rows.some(row => row.kind === 'html'
+    || row.kind === 'style' && row.role !== 'theme-bootstrap'
+    || row.kind === 'script' && !(row.placement === 'head' && row.role === 'module-bootstrap' && acceptsQueue?.(row.text) !== false
+      || row.placement === 'body' && row.role === 'theme-bootstrap')
     || row.kind === 'script-src' && row.placement !== 'head')) return false
   return compatibleIndexEffects({ globals: rows.flatMap(row => row.kind === 'global' ? [row.name] : []),
     scripts: rows.flatMap(row => row.kind === 'script-src' ? [row.src] : []) }, graph.value)
@@ -207,9 +209,11 @@ function isIndexInjection(value: unknown): value is IndexInjection {
   switch (value.kind) {
     case 'global': return typeof value.name === 'string'
     case 'script': return placement && typeof value.text === 'string'
+      && (value.role === undefined || value.role === 'module-bootstrap' || value.role === 'theme-bootstrap')
     case 'script-src': return placement && typeof value.src === 'string'
     case 'script-preload': return typeof value.src === 'string'
     case 'style': return typeof value.text === 'string'
+      && (value.role === undefined || value.role === 'theme-bootstrap')
     case 'html': return placement && typeof value.html === 'string'
     default: return false
   }

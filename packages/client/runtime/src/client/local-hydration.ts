@@ -18,7 +18,7 @@ import type {
   HistoryEntry, HistoryOmittedSpan, SessionId, SessionSummary as WireSessionSummary, WorkspaceView,
 } from '@deepseek-ai/dsh-api-remotes/client'
 import type { HistoryDetailState } from './sessions/conversation.ts'
-import { MAX_WARM_TAIL_EVENTS, warmTailLastSeq, type WarmTailSnapshot } from './sessions/warm-tail.ts'
+import { MAX_WARM_TAIL_EVENTS, warmTailLastSeq, type WarmTailSnapshot } from './contract/warm-tail.ts'
 
 /** Prefix shared with `BrowserIdentityFence` for immediate logout/account-switch wipes. */
 export const LOCAL_HYDRATION_STORAGE_PREFIX = 'dsh.hydrate.v1.'
@@ -313,8 +313,8 @@ function withTails<T>(mode: CacheMode, fallback: T, run: (store: IDBObjectStore,
       const store = db.objectStoreNames.contains(IDB_STORE_NAME)
         ? request.transaction?.objectStore(IDB_STORE_NAME)
         : db.createObjectStore(IDB_STORE_NAME, { keyPath: 'key' })
-      store?.createIndex('recency', ['namespace', 'updatedAt'])
-      store?.createIndex('updatedAt', 'updatedAt')
+      if (store && !store.indexNames.contains('recency')) store.createIndex('recency', ['namespace', 'updatedAt'])
+      if (store && !store.indexNames.contains('updatedAt')) store.createIndex('updatedAt', 'updatedAt')
     }
     request.onsuccess = () => {
       const db = request.result

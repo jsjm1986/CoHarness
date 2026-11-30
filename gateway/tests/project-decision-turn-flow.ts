@@ -6,7 +6,7 @@ import type { RuntimeProjectDecision } from '../src/project-decisions.ts'
 
 /** @param next - next contiguous Session sequence. @param scopeId - originating verified scope.
  * @param append - writer's PostgreSQL append. @param answer - accept one answer for an open question.
- * @param read - read a single current decision through the current writer.
+ * @param read - read a single current decision through the current writer. @param repairLegacy - migrate an old review status in the owning database.
  */
 export async function verifyDecisionTurns(
   next: number,
@@ -14,6 +14,7 @@ export async function verifyDecisionTurns(
   append: (events: ConversationEvent[]) => Promise<unknown>,
   answer: (id: string) => Promise<unknown>,
   read: (id: string) => Promise<RuntimeProjectDecision>,
+  repairLegacy: (id: string) => Promise<void>,
 ) {
   let seq = next
   const event = (type: string, data: unknown, surfaceOp?: string): ConversationEvent => ({
@@ -85,7 +86,7 @@ export async function verifyDecisionTurns(
   await append([
     event('tool/call', { turn: 101, step: 1, callId: uncertain, name: 'write', arguments: '{}' }),
     toolResult(101, 2, uncertain),
-    event('turn/end', { turn: 101, reason: { kind: 'interrupted' } }),
+    event('turn/end', { turn: 101, reason: { kind: 'error', error: { message: 'tool outcome unavailable', code: 'UNKNOWN' } } }),
   ])
   for (const { decisionId } of adoption) expect((await read(decisionId)).continuation).toBe('needs-review')
   for (const [turn, success] of [[110, true], [120, false]] as const) {
@@ -105,6 +106,42 @@ export async function verifyDecisionTurns(
     expect((await read(previous.decisionId)).continuation).toBe(success ? 'completed' : 'needs-review')
     expect(await read(successor.decisionId)).toMatchObject({ state: 'open', continuation: 'pending' })
   }
+  await append([event('turn/start', { turn: 130 }), event('step/start', { turn: 130, step: 1 })])
+  const retryable = question(130, 1)
+  await append([...retryable.events, toolResult(130, 1, retryable.callId), event('turn/end', { turn: 130, reason: { kind: 'completed' } })])
+  await answer(retryable.decisionId)
+  const retryReceived = await read(retryable.decisionId)
+  const retryAdopted = event('user/message', retryReceived.reply!, 'append')
+  await append([retryAdopted])
+  for (const [attemptTurn, reason] of [
+    [131, { kind: 'blocked' }],
+    [132, { kind: 'aborted', reason: { kind: 'user' } }],
+    [133, { kind: 'error', error: { message: 'transient 503', code: 'UNKNOWN' } }],
+    [134, { kind: 'aborted', reason: { kind: 'disposed' } }],
+  ] as const) {
+    await append([
+      event('turn/start', { turn: attemptTurn }),
+      event('project-question/continuation', {
+        decisionId: retryable.decisionId, version: retryReceived.version, adoptedEventSeq: retryAdopted.seq, turn: attemptTurn,
+      }),
+      event('turn/end', { turn: attemptTurn, reason }),
+    ])
+    expect((await read(retryable.decisionId)).continuation).toBe('pending')
+    if (reason.kind === 'aborted' || reason.kind === 'error') {
+      await repairLegacy(retryable.decisionId)
+      expect(await read(retryable.decisionId)).toMatchObject({ state: 'adopted', continuation: 'pending', adoptedEventSeq: retryAdopted.seq })
+      for (const { decisionId } of adoption) expect((await read(decisionId)).continuation).toBe('needs-review')
+    }
+  }
+  await append([
+    event('turn/start', { turn: 135 }),
+    event('project-question/continuation', {
+      decisionId: retryable.decisionId, version: retryReceived.version, adoptedEventSeq: retryAdopted.seq, turn: 135,
+    }),
+    event('assistant/message', { turn: 135, step: 1, message: { content: [{ type: 'text', text: 'Done.' }] } }, 'append'),
+    event('turn/end', { turn: 135, reason: { kind: 'completed' } }),
+  ])
+  expect((await read(retryable.decisionId)).continuation).toBe('completed')
   await verifyPtcOrigin(seq, scopeId, append, read)
 }
 

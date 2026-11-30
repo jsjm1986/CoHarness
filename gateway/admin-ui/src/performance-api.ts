@@ -62,6 +62,8 @@ export interface DatabasePoolDiagnosticsView {
   readonly waiting: number
   readonly maximum: number | null
   readonly admission?: { readonly pending: number; readonly maxPending: number; readonly rejected: number } | null
+  /** Dedicated remote foreground Session-admission pool, when isolated on its own tunnel. */
+  readonly sessionAdmission?: Omit<DatabasePoolDiagnosticsView, 'sessionAdmission'> | null
 }
 
 /** Browser timing stages collected without paths or account information. */

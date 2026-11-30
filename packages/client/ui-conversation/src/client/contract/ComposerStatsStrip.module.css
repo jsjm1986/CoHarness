@@ -1,0 +1,19 @@
+/* Shared strip sizing for the composer stats and the pending-conversation caption. */
+.strip {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+  max-width: var(--dsh-chat-content-width);
+  width: 100%;
+  margin: 0 auto;
+  box-sizing: border-box;
+  padding: 4px calc(var(--dsh-composer-side-clearance) + 16px) 0px;
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  line-height: calc(20px + var(--dsh-content-font-delta-secondary, 0px));
+}
+
+:global([data-viewport='compact']) .strip {
+  gap: 6px;
+  padding: 2px calc(var(--dsh-composer-side-clearance) + 4px) 0;
+  font-size: 12px;
+}

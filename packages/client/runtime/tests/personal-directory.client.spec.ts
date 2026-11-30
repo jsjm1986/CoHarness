@@ -5,7 +5,7 @@ import { clientSessionKey } from '@deepseek-ai/dsh-host-apiproxy/api'
 import type { SessionId, WorkspaceView } from '@deepseek-ai/dsh-api-remotes/client'
 import { SessionRuntime } from '../src/client/sessions/service.ts'
 import type { SessionRuntimeTarget } from '../src/client/contract/sessions.ts'
-import { SessionRuntimePool } from '../src/client/sessions/pool.ts'
+import { createTestSessionRuntimePool } from './session-pool-fixture.client.ts'
 import { WorkspaceRuntime } from '../src/client/workspaces/service.ts'
 import { createSnapshotStore } from '../src/client/contract/store.ts'
 import { ProjectUiPolicyRuntime } from '../src/client/project-policy.ts'
@@ -42,7 +42,7 @@ async function fixture() {
   const connection = { ...handle(api), forTarget }
   ctx.provide('connection', connection)
   const base = new SessionRuntime(ctx, api, fakeRemote(api), undefined, { provideService: false })
-  const sessions = new SessionRuntimePool(ctx, base, connection, fakeRemote(api))
+  const sessions = createTestSessionRuntimePool(ctx, base, connection, fakeRemote(api))
   sessions.setBaseRuntimeTarget(target(1))
   const workspaces = new WorkspaceRuntime(ctx, api, sessions)
   return { ctx, api, remoteApi, connection, hostDescription, forTarget, base, sessions, workspaces, deployment }

@@ -520,6 +520,78 @@ describe('InstanceManager', () => {
     expect(await local.reapIdle()).toBe(0)
     expect(repository.touch).toHaveBeenCalledTimes(3)
     expect(lastActivityAt).toBeGreaterThan(Date.now() - cfg.idleTimeoutMs)
+
+    // When a non-throttled touch fails transiently, pendingTouch still retains the
+    // observed activity so idle reaping flushes it instead of stopping an active Runtime.
+    const failedTarget = { kind: 'project' as const, id: 42, runtimeId: '70000000-0000-4000-8000-000000000009' as RuntimeId }
+    let failedLastActivity = Date.now() - cfg.idleTimeoutMs - 10_000
+    const failRepo = Object.assign(new SurvivorRepository(root, 43251, mintedLaunchStamp(cfg)), {
+      resolveTarget: async (selected: RuntimeTarget) => selected,
+      touch: vi.fn(async (_selected: RuntimeTarget, at: number) => { failedLastActivity = Math.max(failedLastActivity, at) }),
+      idleTargets: async (cutoff: number) => failedLastActivity < cutoff ? [failedTarget] : [],
+      idleTarget: async (_selected: RuntimeTarget, cutoff: number) => failedLastActivity < cutoff,
+    })
+    const failManager = new InstanceManager(failRepo, cfg, { instancesOutliveGateway: false, attach: control,
+      start: async () => { throw new Error('unexpected Runtime start') } })
+    await failManager.liveEndpoint(failedTarget)
+    const qualifyFailed = async () => ({ snapshot: await failRepo.snapshotOf(failedTarget) })
+    failRepo.touch.mockRejectedValueOnce(new Error('transient touch failure'))
+    const lease = await failManager.retainReadySession(failedTarget, qualifyFailed)
+    await expect(lease?.release()).rejects.toThrow('transient touch failure')
+    expect(await failManager.reapIdle()).toBe(0)
+    expect(failRepo.touch).toHaveBeenCalledTimes(2)
+    expect(failedLastActivity).toBeGreaterThan(Date.now() - cfg.idleTimeoutMs)
+  })
+
+  it('flushes current completion activity after a delayed release from an earlier generation', async () => {
+    const { cfg, root } = await setup({ HGW_GUARD_PATCH: 'off' })
+    const runtimeId = '70000000-0000-4000-8000-000000000008' as RuntimeId
+    const target = { kind: 'project' as const, id: 41, runtimeId }
+    const repository = new SurvivorRepository(root, 43250, mintedLaunchStamp(cfg))
+    let lastActivityAt = Date.now() - cfg.idleTimeoutMs - 60_000
+    const touch = vi.fn(async (_selected: RuntimeTarget, at: number, generation?: number) => {
+      if (generation === repository.generation) lastActivityAt = Math.max(lastActivityAt, at)
+    })
+    const local = new InstanceManager(Object.assign(repository, {
+      resolveTarget: async (selected: RuntimeTarget) => selected,
+      touch,
+      idleTargets: async (cutoff: number) => lastActivityAt < cutoff ? [target] : [],
+      idleTarget: async (_selected: RuntimeTarget, cutoff: number) => lastActivityAt < cutoff,
+    }), cfg, {
+      instancesOutliveGateway: false,
+      attach: () => {
+        let alive = true
+        return {
+          hasExited: () => !alive,
+          isAlive: async () => alive,
+          terminate: async () => { alive = false; return 'confirmed' as const },
+        }
+      },
+      start: async () => { throw new Error('unexpected Runtime start') },
+    })
+    manager = local
+    const qualify = async () => ({ snapshot: await repository.snapshotOf(target) })
+    expect(await local.liveEndpoint(target)).toMatchObject({ generation: repository.generation })
+    const old = await local.retainReadySession(target, qualify)
+    if (old === null) throw new Error('earlier Runtime did not issue a lease')
+
+    await local.stop(target, 'manual')
+    const generation = ++repository.generation
+    repository.state = 'ready'
+    repository.reason = null
+    expect(await local.liveEndpoint(target)).toMatchObject({ generation })
+    const current = await local.retainReadySession(target, qualify)
+    if (current === null) throw new Error('current Runtime did not issue a lease')
+    touch.mockRejectedValueOnce(new Error('activity write unavailable'))
+    await expect(current.release()).rejects.toThrow('activity write unavailable')
+    await old.release()
+
+    expect(await local.reapIdle()).toBe(0)
+    const completionAt = touch.mock.calls[0]?.[1]
+    expect(touch).toHaveBeenCalledTimes(2)
+    expect(touch).toHaveBeenNthCalledWith(1, target, completionAt, generation)
+    expect(touch).toHaveBeenNthCalledWith(2, target, completionAt, generation)
+    expect(lastActivityAt).toBe(completionAt)
   })
 
   it('rejects an ordinary HTTP lease whose process changed during governance admission', async () => {
@@ -2180,6 +2252,21 @@ describe('InstanceManager', () => {
     expect(await manager.isLive(alice.id)).toBe(true)
     await manager.stop(alice.id, 'shutdown')
     await expect(manager.ensureRunning(alice, 'webhook')).rejects.toBeInstanceOf(RuntimeStartBlockedError)
+
+    // When a ready process died before webhook admission, quiescence refreshes eligibility so the error carries 'failed' instead of null.
+    await manager.ensureRunning(alice, 'explicit')
+    const procs = Reflect.get(manager, 'procs') as Map<string, { hasExited(): boolean; isAlive?(): Promise<boolean> }>
+    const proc = procs.get(`user:${String(alice.id)}`)!
+    if (proc.isAlive !== undefined) vi.spyOn(proc, 'isAlive').mockResolvedValue(false)
+    vi.spyOn(proc, 'hasExited').mockReturnValue(true)
+    const repository = Reflect.get(manager, 'repository') as InstanceRepository
+    const originalEligibility = repository.startEligibility.bind(repository)
+    vi.spyOn(repository, 'startEligibility').mockImplementation(async target => {
+      const base = await originalEligibility(target)
+      if (base === null) return null
+      return { ...base, state: await repository.stateOf(target) }
+    })
+    await expect(manager.ensureRunning(alice, 'webhook')).rejects.toMatchObject({ reason: 'failed', code: 'INSTANCE_STOPPED' })
   })
 
   it('refuses maintenance admission before generating or spawning a runtime', async () => {

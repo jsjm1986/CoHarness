@@ -17,6 +17,7 @@ import { SlotRegistry } from './slots.ts'
 import { SessionRuntime } from './sessions/service.ts'
 import { SessionRuntimePool } from './sessions/pool.ts'
 import type { SessionListState } from './sessions/service.ts'
+import { WorkspaceManager } from './workspaces/manager.ts'
 import { WorkspaceRuntime } from './workspaces/service.ts'
 import { installPersonalDirectory } from './personal-directory.ts'
 import { createRuntimeEnvironments } from './runtime-environments.ts'
@@ -62,7 +63,8 @@ export type {
 } from './contract/conversation.ts'
 export type { ConversationRuntime } from './sessions/conversation-assembler.ts'
 export type { RootOwnerProps } from './slots.ts'
-export { SessionCreateError, SessionRuntime, scopeOf, workspaceTitleOf } from './sessions/service.ts'
+export { SessionCreateError } from './contract/session-create.ts'
+export { SessionRuntime, scopeOf, workspaceTitleOf } from './sessions/service.ts'
 export { SessionRuntimePool } from './sessions/pool.ts'
 export { indexSubagentDescendants } from './sessions/subagent-lineage.ts'
 export type { SubagentDescendantSummary } from './sessions/subagent-lineage.ts'
@@ -451,7 +453,8 @@ export function apply(ctx: Context): void {
     ...(identity === undefined ? {} : selectionPersistenceKey === undefined
       ? { persistSelection: false } : { selectionPersistenceKey }),
   })
-  const sessions = new SessionRuntimePool(ctx, baseSessions, connection, ctx.remote, conversation, projectUiPolicy)
+  const sessions = new SessionRuntimePool(ctx, baseSessions, connection, ctx.remote,
+    api => new WorkspaceManager(api), conversation, projectUiPolicy)
   ctx.effect(() => {
     const stopAccount = ctx.projectUiPolicy.subscribe(() => {
       const id = ctx.projectUiPolicy.getSnapshot().verifiedAccountId
