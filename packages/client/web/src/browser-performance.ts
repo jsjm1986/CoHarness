@@ -42,7 +42,7 @@ export class BrowserPerformance {
         let changed = false
         for (const entry of list.getEntries()) {
           const status = (entry as PerformanceResourceTiming).responseStatus
-          if (typeof status === 'number' && (status < 200 || status >= 300)) continue
+          if (typeof status !== 'number' || status < 200 || status >= 300) continue
           const url = new URL(entry.name)
           if (url.origin !== location.origin) continue
           const pathname = this.basePrefix !== '' && url.pathname.startsWith(`${this.basePrefix}/`)

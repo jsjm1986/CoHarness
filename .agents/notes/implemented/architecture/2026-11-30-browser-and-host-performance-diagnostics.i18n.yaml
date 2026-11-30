@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-11-30-browser-and-host-performance-diagnostics.md
 document:
-  en: e3d62a3b65820a20f5b7313017a016af47ea0602
-  zh: 38160950928e240eccbfc9f2ed9349eab29bec01
+  en: 80bf7c6b5b2bc55fe22ed40fb51ea80204cf7aec
+  zh: dcec86b0d03218ab95d519eeb7e8a75ed39fd846
 /agent-note-browser-and-host-performance-diagnostics:
   en: 3d6a49dd552cf617
   zh: 005722cdf3d7fc6e
@@ -12,8 +12,8 @@ document:
   en: 98d724a74549448b
   zh: e24b7274e21a5cdb
 /agent-note-browser-and-host-performance-diagnostics/decision:
-  en: 551266c9f259a417
-  zh: 96cd2226cf408192
+  en: b1925ff617ea7f5f
+  zh: 9d4ab9141f7ca686
 /agent-note-browser-and-host-performance-diagnostics/alternatives-considered:
   en: 0c2b0df58e7a3893
   zh: b66d71a6c4dfa97d

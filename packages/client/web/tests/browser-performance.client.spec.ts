@@ -115,7 +115,7 @@ it.each([false, true])('delivers a visible partial batch at its first sample dea
   expect(send).toHaveBeenCalledTimes(2)
 })
 
-it('sends only same-origin 2xx fixed operation names, strips document base prefix, and flushes once when hidden', () => {
+it('sends only same-origin verified-2xx fixed operation names, strips document base prefix, and flushes once when hidden', () => {
   let deliver: (entries: PerformanceEntry[]) => void = () => { throw new Error('not observing') }
   const disconnect = vi.fn()
   const observe = vi.fn()
@@ -143,7 +143,8 @@ it('sends only same-origin 2xx fixed operation names, strips document base prefi
     report.mount('pageMount', 20.4)
     deliver([
       entry(location.origin + '/coharness/api/session.list?dshRuntime=private', 283, 200),
-      entry(location.origin + '/api/workspace.list', 41),
+      entry(location.origin + '/api/workspace.list', 41, 200),
+      entry(location.origin + '/coharness/api/session.create?unverified=1', 77),
       entry(location.origin + '/coharness/api/session.list?failed=1', 512, 503),
       entry(location.origin + '/coharness/api/session.list?aborted=1', 9, 0),
       entry('https://elsewhere.test/api/session.list', 99, 200),
