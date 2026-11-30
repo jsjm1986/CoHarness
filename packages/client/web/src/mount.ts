@@ -16,7 +16,9 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
  * @param container - application mount point.
  * @returns resolves once the dependency fiber exists; with `uiRenderer`
  * already provided (as after `bootClient`) the mount effect is installed by
- * then, otherwise it installs when the service arrives.
+ * then, otherwise it installs when the service arrives. Settlement of the
+ * optional-entry startup, including per-entry failures, sets the document's
+ * `data-dsh-optional-settled` attribute for boot diagnostics.
  */
 export async function mountClient(ctx: Context, container: HTMLElement): Promise<void> {
   const mounted = ctx.inject(['uiRenderer'], (scope) => {
@@ -26,6 +28,7 @@ export async function mountClient(ctx: Context, container: HTMLElement): Promise
       scope.effect(() => {
         const start = (): void => {
           void entries.startOptional().catch((error: unknown) => { ctx.logger.warn(error) })
+            .finally(() => { document.documentElement.dataset.dshOptionalSettled = '' })
         }
         const idle = (globalThis as {
           requestIdleCallback?: (cb: () => void, options?: { timeout: number }) => number

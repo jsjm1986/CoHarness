@@ -31,7 +31,7 @@ Web 启动内核等待 Host 提供的就绪信号，通过 `new AppWebEntry(el, 
 
 ## 概述
 
-`dsh-client-web` 根据 Host 提供的启动图启动 Web 界面。无框架启动页报告必需条目的激活状态。渲染器挂载后加载可选插件，失败时在侧边栏的「插件」页报告。动态 bundle 使用 `PLATFORM_MODULES` 解析共享依赖。模型看不到本包。
+`dsh-client-web` 根据 Host 提供的启动图启动 Web 界面。无框架启动页报告必需条目的激活状态。渲染器挂载后加载可选插件，失败时在侧边栏的「插件」页报告。其启动落定（包括单条目失败）会在文档上设置 `data-dsh-optional-settled` 属性。动态 bundle 使用 `PLATFORM_MODULES` 解析共享依赖。模型看不到本包。
 
 ## 目录
 

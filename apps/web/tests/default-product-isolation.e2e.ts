@@ -7,7 +7,7 @@ import type { ClientModuleLoader, ClientModuleLoaderTarget } from '@deepseek-ai/
 
 import { expect, it } from 'vitest'
 import { withDefaultWeb } from '../../cli/tests/profiles/web/tests/default-web-process.ts'
-import { newEnglishPage } from './support.ts'
+import { newEnglishPage, waitForOptionalSettled } from './support.ts'
 
 interface ClientObservation {
   ctx?: Context
@@ -86,6 +86,9 @@ it('activates the actual default Client registry without experimental packages',
       const navigation = await page.goto(url)
       expect(navigation?.status()).toBe(200)
       await page.getByRole('tree', { name: 'Sessions' }).waitFor({ state: 'visible' })
+      // Optional entries activate after the renderer mounts; the roster is
+      // complete only once their startup settles.
+      await waitForOptionalSettled(page)
       const roster = await page.evaluate(readClientRoster)
       const host = await request('roster')
       expect(roster.entries.map(entry => entry.name).sort()).toEqual(host.client.entries.map(entry => entry.id).sort())

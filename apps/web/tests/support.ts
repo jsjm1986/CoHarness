@@ -43,6 +43,18 @@ export async function newEnglishPage(browser: Browser, height = 1000, timezoneId
   return await browser.newPage({ viewport: { width: 1680, height }, locale: 'en-US', ...(timezoneId === undefined ? {} : { timezoneId }) })
 }
 
+/**
+ * Await the boot's optional-entry startup settlement. Optional plugins
+ * activate in a browser task after the renderer mounts, so state captured
+ * before their startup settles races their contribution pop-in; the
+ * document's `data-dsh-optional-settled` attribute is the boot's own
+ * settlement signal, published once per document including entry failures.
+ * @param page - the page under test.
+ */
+export async function waitForOptionalSettled(page: Page): Promise<void> {
+  await page.waitForFunction(() => 'dshOptionalSettled' in document.documentElement.dataset, undefined, { timeout: 20_000 })
+}
+
 /** Fail loud on a stale checkout instead of testing yesterday's bundle. */
 export function requireDist(): void {
   if (!existsSync(DIST_INDEX)) {

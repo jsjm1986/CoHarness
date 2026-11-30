@@ -31,7 +31,7 @@ A full-index response is an ordinary continuation, not a plugin failure. With an
 
 ## Summary
 
-`dsh-client-web` boots the web GUI from the Host-provided graph. A framework-free page reports required entry activation. Optional plugins load after the renderer mounts, and their errors appear in the sidebar Plugins page. Dynamic bundles resolve shared dependencies against `PLATFORM_MODULES`. The model never sees this package.
+`dsh-client-web` boots the web GUI from the Host-provided graph. A framework-free page reports required entry activation. Optional plugins load after the renderer mounts, and their errors appear in the sidebar Plugins page. Settlement of their startup, including per-entry failures, sets the document's `data-dsh-optional-settled` attribute. Dynamic bundles resolve shared dependencies against `PLATFORM_MODULES`. The model never sees this package.
 
 ## Table of Contents
 

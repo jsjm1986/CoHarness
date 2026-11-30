@@ -123,8 +123,8 @@ it.skipIf(webSnapshotMode() === 'record')('boots inspection from separate transp
     && !batch.entries.some(id => diagnosticIds.has(id)))
   expect(sharedBatches).toEqual(baseBatches)
   const diagnosticBatches = inspectedGraph.batches.filter(batch => batch.entries.some(id => diagnosticIds.has(id)))
-  expect(diagnosticBatches).toHaveLength(1)
-  expect(new Set(diagnosticBatches[0]!.entries)).toEqual(diagnosticIds)
+  expect(diagnosticBatches).toHaveLength(2)
+  expect(new Set(diagnosticBatches.flatMap(batch => batch.entries.filter(id => diagnosticIds.has(id))))).toEqual(diagnosticIds)
   for (const batch of sharedBatches) {
     const second = await inspected.hostFetch(batch.url)
     expect(second.status).toBe(200)

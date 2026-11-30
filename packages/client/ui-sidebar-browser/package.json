@@ -33,8 +33,7 @@
         "@deepseek-ai/dsh-client-runtime",
         "@deepseek-ai/dsh-client-connection"
       ],
-      "platform": "web",
-      "optional": true
+      "platform": "web"
     }
   },
   "scripts": {
