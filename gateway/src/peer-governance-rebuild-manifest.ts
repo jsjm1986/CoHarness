@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import type { ProjectNameKeyring } from './project-name-keyring.ts'
 
-export const GOVERNANCE_REBUILD_SCHEMA_VERSION = 150
+export const GOVERNANCE_REBUILD_SCHEMA_VERSION = 151
 const dispositions = {safe:'restore-safe',reset:'reset-and-review',node:'node-owned',ephemeral:'ephemeral'} as const
 export type GovernanceColumnDisposition = typeof dispositions[keyof typeof dispositions]
 export interface GovernanceRebuildColumn {name:string;disposition:GovernanceColumnDisposition}
@@ -228,7 +228,7 @@ export function governanceRebuildInventory(version:number){
     :version===143?schema143Inventory
     :version===144||version===145||version===146||version===147?schema144Inventory
     :version===148||version===149?schema148Inventory
-    :version===GOVERNANCE_REBUILD_SCHEMA_VERSION?currentInventory:undefined
+    :version===150||version===GOVERNANCE_REBUILD_SCHEMA_VERSION?currentInventory:undefined
 }
 /** Stable per-column decisions also accompany the encrypted package for administrator review. */
 export const governanceRebuildDispositions = currentInventory.dispositions
