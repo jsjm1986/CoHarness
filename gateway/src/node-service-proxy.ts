@@ -235,8 +235,9 @@ export class GatewayNodeServiceProxy {
 
   private async target(actor: UserRow, url: URL, cookie: string | undefined, method?: string, onLocal?: (placement: RuntimePlacement) => void): Promise<Target | null> {
     const runtime = url.searchParams.get('dshRuntime'), node = url.searchParams.get('dshNode')
-    // Account-wide metadata remains available before the user selects one of several personal Runtimes.
-    if (/^\/account\/api\/(?:users|preferences|push-devices(?:\/[^/]+)?|workbench\/catalog|invitations(?:\/[^/]+\/accept|\/count)?)$/u.test(url.pathname)
+    // Account-wide requests can reach the entry Gateway before a Runtime is selected.
+    if (url.pathname === '/account/api/performance/browser'
+      || /^\/account\/api\/(?:users|preferences|push-devices(?:\/[^/]+)?|workbench\/catalog|invitations(?:\/[^/]+\/accept|\/count)?)$/u.test(url.pathname)
       || url.pathname === '/account/api/projects' && method === 'GET') return null
     const nodeMetadata = method === 'GET' && (url.pathname === '/account/api/project-metadata' || url.pathname === '/account/api/node-document-overview')
     if ((url.pathname.startsWith('/api/documents') || url.pathname === '/account/api/projects' && method === 'POST' || nodeMetadata) && runtime === null) {

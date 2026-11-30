@@ -773,6 +773,21 @@ it('keeps account metadata independent of an ambiguous personal Runtime selectio
   expect(f.localStarts).toEqual([])
 })
 
+it('collects browser timings at the entry Gateway with multiple personal Runtimes', async () => {
+  const f = await fixture({}, true, true)
+  const report = await fetch(`${f.base}/account/api/performance/browser`, {
+    method: 'POST', headers: { cookie: f.cookie, origin: f.base, 'content-type': 'application/json' },
+    body: JSON.stringify({ samples: [['pageMount', 37]] }),
+  })
+  expect(report.status).toBe(204)
+  const diagnostics = await fetch(`${f.base}/admin/api/performance`, { headers: { cookie: f.cookie } })
+  expect(diagnostics.status).toBe(200)
+  expect(await diagnostics.json()).toMatchObject({ browser: { pageMount: { count: 1, sumMs: 37 } } })
+  expect(f.counters()).toEqual({ localCalls: 0, remoteCalls: 0 })
+  expect(f.localStarts).toEqual([])
+  expect(f.remoteStarts).toEqual([])
+})
+
 it('serves the selected remote workbench from metadata without opening or starting a Runtime', async () => {
   const f = await fixture({}, true)
   f.centerDeps.collaboration = {

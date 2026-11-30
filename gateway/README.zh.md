@@ -185,7 +185,7 @@ Runtime 分发器在认证运行时令牌后，将文档流式操作交给 Gatew
 
 Admin 性能快照显示 Gateway 发布目录所在卷的可用空间与总容量。非托管发布使用状态目录所在卷。卷不可读时返回 `null`，响应不公开路径，该指标不代表 PostgreSQL 数据卷。选择电脑后，按需与入口 Gateway 比较时钟。两端在响应时记录当前时钟，浏览器用两条请求的单调时钟区间计算偏差范围。范围不包含零时，面板会标记偏差。
 
-托管 Web 文档采样页面挂载、切换挂载以及同源的 Host 信息、工作区列表、会话列表、新建和发送请求耗时。`HGW_BROWSER_PERFORMANCE_SAMPLE_PERCENT` 取 0 至 100 的整数，开启性能观测时默认为 1。文档向入口 Gateway 批量发送有界的指标名称和取整后的毫秒值，不发送标识、URL 或业务负载。Gateway 将分类直方图保留在内存中，进程重启时清空。发送指标计时到 HTTP 响应为止。
+托管 Web 文档采样页面挂载、切换挂载以及同源的 Host 信息、工作区列表、会话列表、新建和发送请求耗时。`HGW_BROWSER_PERFORMANCE_SAMPLE_PERCENT` 取 0 至 100 的整数，开启性能观测时默认为 1。文档通过账号级请求向入口 Gateway 批量发送有界的指标名称和取整后的毫秒值，不发送标识、URL 或业务负载。Gateway 将分类直方图保留在内存中，进程重启时清空。发送指标计时到 HTTP 响应为止。
 
 Gateway 将浏览器请求、事件流建立、就绪期限与服务端计时选项一同写入每个受管 Connection 插件。指定 Runtime 的页面使用所属电脑的配置。版本化对话诊断在保留就绪代次时，将 `runtimeQueue` 和 `runtimeLiveness` 记入 `admit`。在两端 Gateway 使用 `GET /admin/api/performance/operations?id=<uuid>` 对照所属端排队、本机进程监督、治理 SQL 和节点传输，按同一个操作 ID 匹配记录。各阶段耗时可能重叠。模型生成和浏览器绘制单独计时。
 

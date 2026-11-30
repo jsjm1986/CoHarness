@@ -12,7 +12,7 @@ Gateway latency snapshots describe server work. Operators also need to see brows
 
 The Deployment diagnostics screen reads the serving Gateway's release or state volume on demand. Comparing a selected node's wall time to the entry Gateway uses two concurrent requests. Browser monotonic request intervals bound each wall-clock reading. The difference is marked when the bounds exclude zero.
 
-The served Connection policy samples a configurable fraction of documents. Web boot and browser resource timings populate a bounded batch of fixed operation names and rounded durations. The same-origin Gateway validates the whole batch and aggregates each category in memory. The browser defers submission and releases its observer with the document.
+The served Connection policy samples a configurable fraction of documents. Web boot and browser resource timings populate a bounded batch of fixed operation names and rounded durations. The same-origin entry Gateway validates the whole batch and aggregates each category in memory. A report describes activity past the entry Gateway and belongs to the authenticated account independently of Runtime placement. The browser defers submission and releases its observer with the document.
 
 ## Alternatives considered
 
