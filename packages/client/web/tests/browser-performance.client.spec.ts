@@ -9,7 +9,8 @@ afterEach(() => {
 
 function bodyOf(init: RequestInit): unknown {
   if (typeof init.body !== 'string') throw new Error('Expected JSON text')
-  return JSON.parse(init.body) as unknown
+  const body: unknown = JSON.parse(init.body)
+  return body
 }
 
 it('does not observe a document outside the configured sample', () => {

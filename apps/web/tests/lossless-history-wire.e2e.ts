@@ -574,10 +574,8 @@ async function stableUiEvidence(page: Page, scaffold: WebScaffold): Promise<Stab
 }
 
 /**
- * Expand every turn-process disclosure without scrolling the transcript.
- * Playwright clicks scroll their target into view, which can land inside the
- * near-head auto-load threshold and grow the rendered window mid-scenario;
- * DOM clicks keep the scrollport pinned at the tail.
+ * Expand the mounted disclosures without requiring Playwright to scroll each
+ * target into view. Re-query after layout changes mount more turns.
  * @param page - the page under test.
  */
 async function expandTurnProcessesAtTail(page: Page): Promise<void> {
@@ -732,9 +730,6 @@ describe('web e2e: lossless history wire pagination', () => {
     expect(firstBrowserPage?.hasMore).toBe(true)
 
     // The settled turn folds its tool row behind the turn-process disclosure.
-    // DOM clicks keep the transcript at the tail: a Playwright click scrolls
-    // its target into view, and landing inside the near-head auto-load
-    // threshold grows the window before the first-page golden.
     await expandTurnProcessesAtTail(page)
     const toolButton = page.getByRole('button', { name: `Bash ${TOOL_DESCRIPTION}` })
     await toolButton.waitFor({ timeout: 10_000 })
@@ -774,12 +769,8 @@ describe('web e2e: lossless history wire pagination', () => {
     expect(initialUi.interruptedReasoningCount).toBe(1)
     expect(initialUi.stoppedCount).toBe(1)
 
-    const snapshot = await captureHistoryAria(page, scaffold)
-    await compareOrRefreshGolden(INITIAL_EXPECTED, snapshot, MODE)
-  }, 90_000)
-
-  it('fills Trajectory detail and restores Chat goldens', async () => {
-    onTestFailed(() => saveFailureShot(page, 'web-e2e-lossless-history-expanded'))
+    // The conversation-tier golden includes the oldest page. Wait for it
+    // explicitly because scrolling to a disclosure or dialog can load it.
     while (await transcript(page).getByText(USER_MARKERS[0] as string, { exact: true }).count() === 0) {
       expect(loadOlderOperations).toBeLessThan(10)
       const beforeReadCount = historyReads.length
@@ -803,6 +794,14 @@ describe('web e2e: lossless history wire pagination', () => {
       await expect.poll(() => markerCount(page), { timeout: 20_000 })
         .toBeGreaterThan(beforeMarkerCount)
     }
+    await expandTurnProcesses(page)
+
+    const snapshot = await captureHistoryAria(page, scaffold)
+    await compareOrRefreshGolden(INITIAL_EXPECTED, snapshot, MODE)
+  }, 90_000)
+
+  it('fills Trajectory detail and restores Chat goldens', async () => {
+    onTestFailed(() => saveFailureShot(page, 'web-e2e-lossless-history-expanded'))
     await expect.poll(() => page.getByRole('button', { name: 'Load earlier' }).count(), {
       timeout: 10_000,
     }).toBe(0)

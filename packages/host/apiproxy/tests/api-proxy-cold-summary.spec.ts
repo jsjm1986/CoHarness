@@ -86,7 +86,7 @@ it('folds a listed prefix and uses a fresh body read when its source changed', a
       meta: record.header, events: record.events, fromSeq: SessionLogOffset(0), inheritedEventCount: SessionLogOffset(0),
     })
     .mockResolvedValue(undefined)
-  f.ctx.set('sessionPersistence', { ...f.provider, readListedPrefix } as never)
+  f.ctx.set('sessionPersistence', { ...f.provider, readListedPrefix })
   expect(await f.list()).toMatchObject([{ updatedAt: 100 }])
   expect(readListedPrefix).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
     header: record.header, revision: record.revision, sizeBytes: 5,

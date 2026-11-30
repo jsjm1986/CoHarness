@@ -211,7 +211,7 @@ describePg('personal Runtime management across computers', () => {
     const f = await fixture()
     await f.repositoryA.initialize()
     const target = await f.repositoryA.resolveTarget({ kind: 'user', id: f.user.id })
-    const generation = await f.repositoryA.beginStart(target, Date.now(), randomBytes(32), 'explicit', undefined, false, 'stamp-a')
+    const generation = await f.repositoryA.beginStart(target, Date.now(), randomBytes(32), 'explicit', undefined, true, 'stamp-a')
     await f.repositoryA.markReady(target, generation)
     expect(await f.repositoryA.launchStampOf(target, generation)).toBe('stamp-a')
     expect(await f.repositoryA.snapshotOf(target)).toMatchObject({ launchStamp: 'stamp-a' })

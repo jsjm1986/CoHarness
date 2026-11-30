@@ -491,8 +491,9 @@ describe('project collaboration streams', () => {
       const final = await stream.next()
       expect(final).toMatchObject({ value: { payload: { type: 'session/assistant-stream', sessionId: session.id,
         frame: { type: 'chunk', index: 2, revision: 4 } } } })
-      expect(final.value?.rpcId).not.toBe(received.value?.rpcId)
-      expect(final.value?.rpcId.slice(0, 24)).toBe(received.value?.rpcId.slice(0, 24))
+      if (received.done || final.done) throw new Error('Expected two assistant stream frames')
+      expect(final.value.rpcId).not.toBe(received.value.rpcId)
+      expect(final.value.rpcId.slice(0, 24)).toBe(received.value.rpcId.slice(0, 24))
     } finally {
       abort.abort()
       await stream.return?.()

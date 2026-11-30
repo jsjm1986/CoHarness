@@ -3,7 +3,7 @@ import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ExecutionScopeId } from '@deepseek-ai/dsh-execution-authority/types'
 import { createUserMessage, MessageId, ToolCallId, type UserMessage } from '@deepseek-ai/dsh-llm'
-import SessionStore, { SessionId, SessionPublicationUncertainError, type SessionEvent } from '@deepseek-ai/dsh-session'
+import SessionStore, { SessionId, SessionPublicationUncertainError, SessionSeq, type SessionEvent } from '@deepseek-ai/dsh-session'
 import { SessionPersistenceReadError } from '@deepseek-ai/dsh-session-persistence'
 import GatewaySessionPersistence from '@deepseek-ai/dsh-session-persistence-gateway'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
@@ -35,42 +35,74 @@ async function fixture(options: {
   )
   const nextStep: UserMessage[] = []
   const nextTurn: UserMessage[] = []
-  const remove = vi.fn((id: string) => {
+  const remove = vi.fn((id: MessageId) => {
+    let removed = false
     for (const queue of [nextStep, nextTurn]) {
       const index = queue.findIndex(message => message.id === id)
-      if (index >= 0) queue.splice(index, 1)
+      if (index < 0) continue
+      queue.splice(index, 1)
+      removed = true
     }
+    return removed
   })
   const steer = vi.fn((message: UserMessage) => { nextStep.push(message) })
-  const runMaintenance = vi.fn((op: (signal: AbortSignal) => Promise<void>) => op(activeSignal))
-  const agent = { id: sessionId, session, status: 'idle', inbox: { nextStep, nextTurn, remove }, steer, runMaintenance } as unknown as Agent
+  function unsupportedAgentOperation(): never {
+    throw new Error('Unexpected operation on the fixture Agent')
+  }
+  const agent: Agent = {
+    id: sessionId,
+    ctx,
+    session,
+    options: {},
+    status: 'idle',
+    inbox: {
+      nextStep, nextTurn, remove,
+      clear: unsupportedAgentOperation,
+      append: unsupportedAgentOperation,
+      prepend: unsupportedAgentOperation,
+      replace: unsupportedAgentOperation,
+      splice: unsupportedAgentOperation,
+    },
+    steer,
+    runMaintenance: task => task(activeSignal),
+    cancel: unsupportedAgentOperation,
+    whenIdle: unsupportedAgentOperation,
+    send: unsupportedAgentOperation,
+    followup: unsupportedAgentOperation,
+    inject: unsupportedAgentOperation,
+  }
+  const runMaintenance = vi.spyOn(agent, 'runMaintenance')
   const roots = vi.fn(() => [agent])
-  const resolveAgent = vi.fn(async () => ({ agent }))
-  const capture = vi.fn(() => ({ parentSessionId: sessionId, scopeId, inputs: [], unverifiedHistory: false }))
-  const enterProjectReply = vi.fn(async () => {})
+  const resolveAgent = vi.fn<Context['sessionController']['resolveAgent']>(async () => ({ agent }))
+  const capture = vi.fn<Context['executionAuthority']['capture']>(() => ({
+    parentSessionId: sessionId, scopeId, inputs: [], unverifiedHistory: false,
+  }))
+  const enterProjectReply = vi.fn<NonNullable<Context['executionAuthority']['enterProjectReply']>>().mockResolvedValue(undefined)
   let pending: unknown = { decisions: [] }
-  const request = vi.fn(async (endpoint: string, _init?: { signal?: AbortSignal }) => {
+  const request = vi.fn<Context['gatewayRuntime']['request']>(async (endpoint) => {
     if (endpoint.endsWith('/pending')) return Response.json(pending)
     if (endpoint.endsWith('/append')) return Response.json({ result: 'inserted' })
     throw new Error(`Unexpected fixture request ${endpoint}`)
   })
-  ctx.provide('agents', { roots } as unknown as Context['agents'])
-  ctx.provide('sessionController', { resolveAgent } as unknown as Context['sessionController'])
-  ctx.provide('executionAuthority', { capture, enterProjectReply } as unknown as Context['executionAuthority'])
-  ctx.provide('gatewayRuntime', { identity: { kind: options.runtimeKind ?? 'project', id: 41 }, request } as unknown as Context['gatewayRuntime'])
-  if (options.missingWriter === true) ctx.provide('sessionPersistence', {} as Context['sessionPersistence'])
+  ctx.provide('agents', { roots } satisfies Pick<Context['agents'], 'roots'>)
+  ctx.provide('sessionController', { resolveAgent })
+  ctx.provide('executionAuthority', { capture, enterProjectReply } satisfies Pick<Context['executionAuthority'], 'capture' | 'enterProjectReply'>)
+  ctx.provide('gatewayRuntime', {
+    identity: { kind: options.runtimeKind ?? 'project', id: 41, generation: 1 }, request,
+  } satisfies Pick<Context['gatewayRuntime'], 'identity' | 'request'>)
+  if (options.missingWriter === true) ctx.provide('sessionPersistence', {})
   else await ctx.plugin(GatewaySessionPersistence)
   const confirm = options.missingWriter === true
-    ? vi.fn()
+    ? vi.fn<GatewaySessionPersistence['confirmProjectEvent']>()
     : vi.spyOn(ctx.sessionPersistence as GatewaySessionPersistence, 'confirmProjectEvent').mockResolvedValue(undefined)
-  const readCommitted = options.missingWriter === true ? vi.fn()
+  const readCommitted = options.missingWriter === true ? vi.fn<Context['sessionPersistence']['readCommittedEvent']>()
     : vi.spyOn(ctx.sessionPersistence, 'readCommittedEvent').mockResolvedValue(undefined)
   const flush = vi.spyOn(ctx.sessions, 'flush').mockResolvedValue(true)
   await ctx.plugin(GatewayProjectQuestions, {
     acceptNewQuestions: options.acceptNewQuestions ?? true, pollIntervalMs: 30_000, retryIntervalMs: 1,
   })
   const gateway = ctx.projectQuestionsGateway
-  await vi.waitFor(() => expect(request).toHaveBeenCalledWith('/internal/runtime/project-questions/pending', expect.any(Object)))
+  await vi.waitFor(() => { expect(request).toHaveBeenCalledWith('/internal/runtime/project-questions/pending', expect.any(Object)) })
   return {
     ctx, gateway, session, agent, roots, capture, confirm, enterProjectReply, flush, nextStep, nextTurn,
     remove, steer, request, resolveAgent, runMaintenance, readCommitted,
@@ -100,7 +132,7 @@ it('registers a verified root question, adopts the exact retried write, and ente
   f.confirm.mockRejectedValueOnce(new SessionPersistenceReadError('dependency', 'transient failure'))
   const row = received(decision)
   f.setPending([row])
-  await vi.waitFor(() => expect(f.steer).toHaveBeenCalledOnce())
+  await vi.waitFor(() => { expect(f.steer).toHaveBeenCalledOnce() })
   expect(f.confirm).toHaveBeenCalledTimes(3)
   expect(f.confirm.mock.calls[1]?.[1]).toBe(f.confirm.mock.calls[2]?.[1])
   const reply = f.session.snapshotEvents().find(event => event.type === 'user/message')
@@ -115,7 +147,7 @@ it('registers a verified root question, adopts the exact retried write, and ente
   expect(f.gateway.beforeClaim(f.agent, 3, 2, f.work())).toBe('history')
   expect(f.session.snapshotEvents().at(-1)).toMatchObject({ type: 'project-question/continuation', data: { decisionId: decision, turn: 3 } })
   f.setPending([row])
-  await vi.waitFor(() => expect(f.resolveAgent).toHaveBeenCalledTimes(2))
+  await vi.waitFor(() => { expect(f.resolveAgent).toHaveBeenCalledTimes(2) })
   expect(f.runMaintenance).toHaveBeenCalledOnce()
   const next = vi.fn()
   await f.ctx.waterfall('agent/pre-step', { agent: f.agent, turn: 3, step: 2, signal: activeSignal } as never, next)
@@ -167,7 +199,7 @@ it('does not publish an answer after a known conflict and its original work stay
   f.confirm.mockRejectedValueOnce(Object.assign(new SessionPersistenceReadError('dependency', 'conflict'), { status: 409 }))
   const warn = vi.spyOn(f.ctx.logger, 'warn')
   f.setPending([received(decision)])
-  await vi.waitFor(() => expect(warn).toHaveBeenCalled())
+  await vi.waitFor(() => { expect(warn).toHaveBeenCalled() })
   expect(f.confirm).toHaveBeenCalledTimes(2)
   expect(f.session.snapshotEvents()).toHaveLength(1)
   expect(f.steer).not.toHaveBeenCalled()
@@ -183,13 +215,13 @@ it('waits while the original writer is busy and wakes when that writer becomes i
   const id = await f.open()
   Object.assign(f.agent, { status: 'running' })
   f.setPending([received(id)])
-  await vi.waitFor(() => expect(f.resolveAgent).toHaveBeenCalledOnce())
+  await vi.waitFor(() => { expect(f.resolveAgent).toHaveBeenCalledOnce() })
   expect(f.runMaintenance).not.toHaveBeenCalled()
   f.ctx.emit('agent/status', { agent: f.agent, status: 'running' } as never)
   f.ctx.emit('agent/status', { agent: { ...f.agent }, status: 'idle' } as never)
   Object.assign(f.agent, { status: 'idle' })
   f.ctx.emit('agent/status', { agent: f.agent, status: 'idle' } as never)
-  await vi.waitFor(() => expect(f.steer).toHaveBeenCalledOnce())
+  await vi.waitFor(() => { expect(f.steer).toHaveBeenCalledOnce() })
   expect(f.runMaintenance).toHaveBeenCalledOnce()
   expect(f.confirm).toHaveBeenCalledTimes(2)
 })
@@ -207,7 +239,7 @@ it('resumes a confirmed receipt after recovery without republishing the answer',
   expect(f.gateway.beforeClaim(f.agent, 1, 1, f.work())).toBe('park')
   f.nextStep.pop()
   f.setPending([{ ...row, state: 'adopted', adoptedEventSeq: committed.seq }])
-  await vi.waitFor(() => expect(f.steer).toHaveBeenCalledOnce())
+  await vi.waitFor(() => { expect(f.steer).toHaveBeenCalledOnce() })
   expect(f.readCommitted).toHaveBeenCalledWith(sessionId, committed.seq, expect.any(AbortSignal))
   expect(f.confirm).not.toHaveBeenCalled()
   expect(f.session.snapshotEvents().filter(event => event.type === 'user/message')).toEqual([committed])
@@ -220,8 +252,8 @@ it('waits for all original questions before adding a continuation notice', async
   const warn = vi.spyOn(f.ctx.logger, 'warn')
   const result = received(first)
   f.setPending([result])
-  await vi.waitFor(() => expect(f.runMaintenance).toHaveBeenCalledOnce())
-  await vi.waitFor(() => expect(f.work().get(first)?.reply).toMatchObject({ version: 2 }))
+  await vi.waitFor(() => { expect(f.runMaintenance).toHaveBeenCalledOnce() })
+  await vi.waitFor(() => { expect(f.work().get(first)?.reply).toMatchObject({ version: 2 }) })
   expect(f.work().get(second)?.reply).toBeNull()
   expect(f.steer).not.toHaveBeenCalled()
   expect(warn).not.toHaveBeenCalled()
@@ -233,7 +265,7 @@ it('retries an unavailable decision list after the owning Gateway becomes reacha
   const id = await f.open()
   f.request.mockResolvedValueOnce(new Response('temporarily unavailable', { status: 503 }))
   f.setPending([received(id)])
-  await vi.waitFor(() => expect(f.steer).toHaveBeenCalledOnce())
+  await vi.waitFor(() => { expect(f.steer).toHaveBeenCalledOnce() })
   expect(warn).toHaveBeenCalledWith(expect.stringContaining('Project decisions are unavailable'), expect.any(Error))
   expect(f.request.mock.calls.length).toBeGreaterThanOrEqual(3)
 })
@@ -241,19 +273,18 @@ it('retries an unavailable decision list after the owning Gateway becomes reacha
 it.each([
   { name: 'missing', change: (_event: SessionEvent<'user/message'>) => undefined },
   { name: 'wrong surface', change: (event: SessionEvent<'user/message'>) => ({ ...event, surfaceOp: undefined }) },
-  { name: 'wrong sequence', change: (event: SessionEvent<'user/message'>) => ({ ...event, seq: event.seq + 1 }) },
+  { name: 'wrong sequence', change: (event: SessionEvent<'user/message'>) => ({ ...event, seq: SessionSeq(event.seq + 1) }) },
   { name: 'altered answer', change: (event: SessionEvent<'user/message'>) => ({ ...event,
-    data: { ...event.data, content: [{ type: 'text', text: 'Tuesday' }] } }) },
+    data: { ...event.data, content: [{ type: 'text' as const, text: 'Tuesday' }] } }) },
 ])('leaves a $name storage receipt parked', async ({ change }) => {
   const f = await fixture()
   const id = await f.open()
   const row = received(id)
   const event = f.session.append('user/message', row.reply, { surfaceOp: 'append' })
-  const changed = change(event)
-  f.readCommitted.mockResolvedValue(changed as SessionEvent<'user/message'> | undefined)
+  f.readCommitted.mockResolvedValue(change(event))
   const warn = vi.spyOn(f.ctx.logger, 'warn')
   f.setPending([{ ...row, state: 'adopted', adoptedEventSeq: event.seq }])
-  await vi.waitFor(() => expect(warn).toHaveBeenCalledWith(expect.stringContaining('remains waiting'), id, expect.any(Error)))
+  await vi.waitFor(() => { expect(warn).toHaveBeenCalledWith(expect.stringContaining('remains waiting'), id, expect.any(Error)) })
   expect(f.steer).not.toHaveBeenCalled()
   expect(f.gateway.beforeClaim(f.agent, 1, 1, f.work())).toBe('park')
 })
@@ -263,11 +294,11 @@ it('looks for a replacement writer after a busy writer is disposed', async () =>
   const id = await f.open()
   Object.assign(f.agent, { status: 'running' })
   f.setPending([received(id)])
-  await vi.waitFor(() => expect(f.resolveAgent).toHaveBeenCalledOnce())
+  await vi.waitFor(() => { expect(f.resolveAgent).toHaveBeenCalledOnce() })
   expect(f.runMaintenance).not.toHaveBeenCalled()
   f.ctx.emit('agent/disposed', { agent: { ...f.agent } } as never)
   f.ctx.emit('agent/disposed', { agent: f.agent } as never)
-  await vi.waitFor(() => expect(f.resolveAgent).toHaveBeenCalledTimes(2))
+  await vi.waitFor(() => { expect(f.resolveAgent).toHaveBeenCalledTimes(2) })
   expect(f.steer).not.toHaveBeenCalled()
 })
 
@@ -341,13 +372,15 @@ it.each(['unavailable writer', 'wrong root', 'unregistered question', 'missing a
     const f = await fixture()
     const id = await f.open()
     const row = received(id)
-    if (reason === 'unavailable writer') f.resolveAgent.mockResolvedValue({ error: { message: 'writer unavailable' } } as never)
+    if (reason === 'unavailable writer') {
+      f.resolveAgent.mockResolvedValue({ error: { code: 'internal', message: 'writer unavailable', details: {} } })
+    }
     if (reason === 'wrong root') f.roots.mockReturnValue([])
     if (reason === 'unregistered question') row.scopeId = '00000000-0000-4000-8000-000000000003' as ExecutionScopeId
     const candidate = reason === 'missing adopted answer' ? { ...row, state: 'adopted', adoptedEventSeq: 31 } : row
     const warn = vi.spyOn(f.ctx.logger, 'warn')
     f.setPending([candidate])
-    await vi.waitFor(() => expect(warn).toHaveBeenCalledWith(expect.stringContaining('remains waiting'), id, expect.any(Error)))
+    await vi.waitFor(() => { expect(warn).toHaveBeenCalledWith(expect.stringContaining('remains waiting'), id, expect.any(Error)) })
     expect(f.confirm).toHaveBeenCalledOnce()
     expect(f.steer).not.toHaveBeenCalled()
     expect(f.gateway.beforeClaim(f.agent, 1, 1, f.work())).toBe('park')
@@ -362,7 +395,7 @@ it('leaves work requiring a human review parked', async () => {
   const projectedWork = vi.spyOn(f.ctx.userQuestions, 'projectWork').mockReturnValue(review)
   try {
     f.setPending([received(id)])
-    await vi.waitFor(() => expect(projectedWork).toHaveBeenCalled())
+    await vi.waitFor(() => { expect(projectedWork).toHaveBeenCalled() })
     expect(f.gateway.beforeClaim(f.agent, 1, 1, f.work())).toBe('park')
     expect(f.runMaintenance).not.toHaveBeenCalled()
     expect(f.steer).not.toHaveBeenCalled()
