@@ -19,7 +19,7 @@ type Metric = 'pageMount' | 'switchMount' | Operation
 type Sample = [Metric, number]
 type DeferredFetch = (url: string, options: RequestInit) => { readonly activated: boolean }
 
-/** Owns one sampled document's bounded buffer and deferred report. */
+/** Owns one sampled document's bounded buffer and reports relative to that document's base URL. */
 export class BrowserPerformance {
   private readonly observer: PerformanceObserver | undefined
   private readonly samples: Sample[] = []
@@ -79,7 +79,7 @@ export class BrowserPerformance {
     this.pending?.cancellation.abort()
     const cancellation = new AbortController()
     try {
-      const result = this.defer(PATH, { ...this.request(), signal: cancellation.signal })
+      const result = this.defer(PATH.slice(1), { ...this.request(), signal: cancellation.signal })
       this.pending = { cancellation, result }
     } catch {
       // A browser without a deferred-request permit can still send a small batch when hidden.
@@ -93,7 +93,7 @@ export class BrowserPerformance {
     if (this.defer !== undefined || this.samples.length === 0) return
     const init = this.request()
     this.samples.length = 0
-    void fetch(PATH, { ...init, keepalive: true }).catch(() => undefined)
+    void fetch(PATH.slice(1), { ...init, keepalive: true }).catch(() => undefined)
   }
 
   /** End observation when the owning document or boot kernel is disposed. */

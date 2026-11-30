@@ -32,6 +32,7 @@ it('queues one replacement batch and starts a new batch after its predecessor is
     report.mount('pageMount', 29.9)
     report.mount('switchMount', 7)
     expect(defer.mock.calls[0]![1].signal?.aborted).toBe(true)
+    expect(defer.mock.calls[1]![0]).toBe('account/api/performance/browser')
     expect(bodyOf(defer.mock.calls[1]![1])).toEqual({ samples: [['pageMount', 30], ['switchMount', 7]] })
     second.activated = true
     report.mount('switchMount', 8)
@@ -73,7 +74,7 @@ it('sends only same-origin fixed operation names and elapsed values once when hi
     window.dispatchEvent(new Event('pagehide'))
     expect(send).toHaveBeenCalledTimes(1)
     const [url, init] = send.mock.calls[0]!
-    expect(url).toBe('/account/api/performance/browser')
+    expect(url).toBe('account/api/performance/browser')
     expect(bodyOf(init)).toEqual({ samples: [['pageMount', 20], ['sessionList', 283]] })
     expect(init.keepalive).toBe(true)
   } finally { report.dispose() }

@@ -15,6 +15,8 @@ Web 启动内核等待 Host 提供的就绪信号，通过 `new AppWebEntry(el, 
 
 可选的覆盖参数 `seams` 会为外部 `<script>` 执行无法到达页面上下文的环境转发模块系统的 `loadBundle` 传输覆盖（`BootSeams`）；普通浏览器调用方省略此参数。
 
+浏览器采样耗时使用相对文档基址的 Gateway 端点上报，延迟请求和回退请求都沿用部署的 URL 前缀。
+
 在预取或激活动态 entry 之前，启动内核会为缺失的 `AbortSignal.any`、`AbortSignal.timeout` 和 `AbortSignal.abort` 工厂安装兼容实现。这样即使 Android WebView 只提供 `AbortController` 而没有较新的静态工厂，浏览器客户端仍可工作；原生实现存在时则保持不变。
 
 外壳基础样式会在支持的浏览器中为普通内容自动添加中西文间距。代码、终端、diff、读取和搜索输出会保留源码中的原始间距和列对齐；不支持 `text-autospace` 的引擎会忽略这些声明。启动失败报告中的长路径会换行，报告在视口内滚动。加载指示器在减少动态效果模式下保持缓慢旋转，在强制颜色模式下使用系统颜色，均不依赖主题加载。
