@@ -272,7 +272,10 @@ it('retries an unavailable decision list after the owning Gateway becomes reacha
 
 it.each([
   { name: 'missing', change: (_event: SessionEvent<'user/message'>) => undefined },
-  { name: 'wrong surface', change: (event: SessionEvent<'user/message'>) => ({ ...event, surfaceOp: undefined }) },
+  { name: 'replacement surface', change: (event: SessionEvent<'user/message'>) => ({
+    ...event,
+    surfaceOp: { op: 'replace' as const, startSeq: SessionSeq(0), endSeq: SessionSeq(0) },
+  }) },
   { name: 'wrong sequence', change: (event: SessionEvent<'user/message'>) => ({ ...event, seq: SessionSeq(event.seq + 1) }) },
   { name: 'altered answer', change: (event: SessionEvent<'user/message'>) => ({ ...event,
     data: { ...event.data, content: [{ type: 'text' as const, text: 'Tuesday' }] } }) },
