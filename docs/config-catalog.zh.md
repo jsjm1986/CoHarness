@@ -2908,7 +2908,7 @@ export interface Config {
   acceptNewQuestions: boolean
   /** Maximum interval between checks for a decision already saved by the Gateway. */
   pollIntervalMs: number
-  /** Delay after a failed pending query or an unconfirmed content write. */
+  /** Delay after a failed pending query, unconfirmed content write, or first blocked continuation. */
   retryIntervalMs: number
 }
 ```
