@@ -31,6 +31,7 @@
   "bash-abort-row.e2e.ts": "conversation",
   "blank-preset-reuse.e2e.ts": "lifecycle",
   "boot-page-accessibility.e2e.ts": "shell",
+  "browser-performance.e2e.ts": "workbench",
   "built-boot.snapshot.ts": "shell",
   "chat-continuous-conversation.e2e.ts": "conversation",
   "chat-long-interactions.e2e.ts": "conversation",
