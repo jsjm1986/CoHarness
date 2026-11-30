@@ -126,6 +126,7 @@
     "tests/personal-computers-fixture.ts",
     "tests/computer-browser.ts",
     "tests/computer-browser.spec.ts",
+    "tests/browser-performance.e2e.ts",
     "tests/managed-prompt-reload.e2e.ts",
     "tests/node-draft-clone.e2e.ts",
     "tests/personal-navigation-resume.e2e.ts",

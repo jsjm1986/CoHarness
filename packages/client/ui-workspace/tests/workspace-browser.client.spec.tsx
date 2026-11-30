@@ -1929,7 +1929,7 @@ describe('personal computer groups', () => {
     const devices = screen.getAllByRole('region')
     expect(within(devices[0]!).getByText('会话列表读取 480 毫秒')).toBeTruthy()
     expect(within(devices[1]!).queryByText(/会话列表读取/)).toBeNull()
-    expect(screen.getByRole('button', { name: '电脑 1', exact: true })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '电脑 1' })).toBeTruthy()
     rerender(browser, { useSessionListReads: hook([]) })
     expect(screen.queryByText(/会话列表读取/)).toBeNull()
   })

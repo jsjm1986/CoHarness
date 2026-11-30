@@ -25,6 +25,7 @@
     "apps/web/tests/computer-browser.ts",
     "apps/web/tests/computer-browser.spec.ts",
     "apps/web/tests/browser-latency-clock.ts",
+    "apps/web/tests/browser-performance.e2e.ts",
     "apps/web/tests/managed-prompt-reload.e2e.ts",
     "apps/web/tests/node-draft-clone.e2e.ts",
     "apps/web/tests/personal-navigation-resume.e2e.ts",
