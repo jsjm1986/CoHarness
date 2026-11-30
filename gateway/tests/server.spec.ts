@@ -377,7 +377,7 @@ describe('gateway server', () => {
 
   it('accepts only fixed identifier-free browser measurements from an authenticated same-origin page', async () => {
     const { base, deps } = await setup()
-    const gate = vi.fn(() => 'maintenance' as const)
+    const gate = vi.fn<NonNullable<typeof deps.maintenanceGate>>().mockResolvedValue('maintenance')
     const writer = vi.fn(() => () => undefined)
     deps.maintenanceGate = gate
     deps.writerSpan = writer
