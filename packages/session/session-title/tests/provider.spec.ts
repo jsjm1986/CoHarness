@@ -541,10 +541,17 @@ describe('SessionTitleService Provider lifecycle', () => {
     expect(generate).not.toHaveBeenCalled()
   })
 
-  it('generates the title after a managed turn ends before opening its model stream', async () => {
+  it.each([false, true])('waits for managed turn settlement when model stream opened is %s', async (opened) => {
     const ctx = new Context()
     onTestFinished(() => ctx.fiber.dispose())
     ctx.effect(() => ctx.provide('resourceBudgetRequired', true))
+    await ctx.plugin(LlmRuntime)
+    class Main extends LlmAdapter {
+      async *stream(): AsyncIterable<StreamChunk> { yield { type: 'finish', reason: { kind: 'stop' } } }
+    }
+    ctx.llm.registerAdapter(['main-route'], new Main())
+    ctx.provide('resourceBudget', { acquire: async () => ({ signal: new AbortController().signal,
+      release: async () => {}, uncertain: async () => {} }) })
     await ctx.plugin(SessionStore)
     await ctx.plugin(SessionTitleService, CONFIG)
     const generate = vi.fn(async (request: SessionTitleProviderRequest) => ({
@@ -556,6 +563,14 @@ describe('SessionTitleService Provider lifecycle', () => {
     session.append('step/start', { turn: 1, step: 1 })
     const prompt = appendHumanPrompt(session, 'Fallback for this reply')
     appendRoute(session)
+    if (opened) {
+      const marked = ctx.llm.markAgentLoopRequest(deepFreeze({
+        provider: 'main-route', model: 'chat-model', messages: session.deriveMessages(), sessionId: session.id,
+      }))
+      const chunks: StreamChunk[] = []
+      for await (const chunk of ctx.llm.stream(marked)) chunks.push(chunk)
+      expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'stop' } })
+    }
     await settle()
     expect(ctx.sessionTitle.get(session)?.source.kind).toBe('fallback')
     expect(generate).not.toHaveBeenCalled()

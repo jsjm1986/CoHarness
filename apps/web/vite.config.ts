@@ -87,10 +87,10 @@ function rejectStandaloneServe(): Plugin {
  * rides index.
  */
 const VENDOR_PACKAGES: ReadonlySet<string> = new Set([
-  // math
-  'katex',
+  // validation (shared into PLATFORM_MODULES via seed.ts)
+  'zod',
   // syntax highlight (@shikijs/langs is handled separately below —
-  // lazy grammars must not land here)
+  // lazy grammars must not land here); katex loads on demand when math renders
   'shiki',
   // markdown parse pipeline (micromark/mdast; the incremental React renderer
   // over it is workspace code)
@@ -137,8 +137,38 @@ function npmPackageOf(id: string): string | undefined {
   return first
 }
 
+/** Emit modulepreload/style preload hints for critical dynamically-imported boot chunks to collapse the 3-hop waterfall. */
+function preloadCriticalBootChunks(): Plugin {
+  return {
+    name: 'dsh-preload-critical-boot-chunks',
+    transformIndexHtml: {
+      order: 'post',
+      handler(html, ctx) {
+        if (ctx.bundle === undefined) return html
+        const tags: { tag: string; attrs: Record<string, string | boolean>; injectTo: 'head' }[] = []
+        for (const output of Object.values(ctx.bundle)) {
+          const href = `/${output.fileName}`
+          if (html.includes(href)) continue
+          if (output.type === 'chunk' && (output.name === 'app' || output.name === 'seed' || output.name === 'vendor')) {
+            tags.push({ tag: 'link', attrs: { rel: 'modulepreload', crossorigin: true, href }, injectTo: 'head' })
+          } else if (output.type === 'asset' && /^assets\/(?:app|seed)-[^/]+\.css$/u.test(output.fileName)) {
+            tags.push({ tag: 'link', attrs: { rel: 'preload', as: 'style', crossorigin: true, href }, injectTo: 'head' })
+          }
+        }
+        return tags.length === 0 ? html : { html, tags }
+      },
+    },
+  }
+}
+
 export default defineConfig({
-  plugins: [rejectStandaloneServe(), clientDocumentTitle(), react(), productWebBundleIsolation(src('../..'), src('.'))],
+  plugins: [
+    rejectStandaloneServe(),
+    clientDocumentTitle(),
+    preloadCriticalBootChunks(),
+    react(),
+    productWebBundleIsolation(src('../..'), src('.')),
+  ],
   build: {
     sourcemap: true,
     rollupOptions: {
@@ -170,6 +200,7 @@ export default defineConfig({
         manualChunks(id: string): string | undefined {
           const pkg = npmPackageOf(id)
           if (pkg === undefined) return undefined // workspace + vendored cordis: index
+          if (pkg === 'katex') return 'katex'
           if (pkg === '@shikijs/langs') {
             return BOOT_GRAMMAR_FILES.some(file => id.endsWith(`/${file}`)) ? 'vendor' : undefined
           }
@@ -186,7 +217,7 @@ export default defineConfig({
     // node_modules, so react must stay a devDependency here and any watcher must
     // run vite from this directory (scripts/dev-web.ts). Workspace packages need
     // no entry: pnpm links each of them to a single directory.
-    dedupe: ['react', 'react-dom'],
+    dedupe: ['react', 'react-dom', 'zod'],
     // Workspace packages are consumed as built lib products: each resolves
     // through its own package.json exports from the importer's directory, and
     // CSS still rides Vite's pipeline because the client build preset emits it

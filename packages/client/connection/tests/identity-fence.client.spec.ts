@@ -450,3 +450,113 @@ it('keeps activity pages on the document runtime when another tab changes its sc
     expect(requestedUrl(fetcher.mock.calls.at(-1)?.[0]).searchParams.get('before')).toBe('cursor')
   } finally { fence.dispose() }
 })
+
+it('wipes localStorage hydration keys and deletes the hydration IndexedDB database before reload on invalidation', async () => {
+  const store = new Map<string, string>([
+    ['dsh.hydrate.v1.7.r1.personal', '{"version":1}'],
+    ['dsh.hydrate.v1.7.r2.project.42', '{"version":1}'],
+    ['dsh.unrelated', 'keep'],
+  ])
+  const deletedDbs: string[] = []
+  vi.stubGlobal('localStorage', {
+    get length() { return store.size },
+    key: (index: number) => [...store.keys()][index] ?? null,
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => { store.set(key, value) },
+    removeItem: (key: string) => { store.delete(key) },
+  })
+  vi.stubGlobal('indexedDB', {
+    deleteDatabase: (name: string) => {
+      deletedDbs.push(name)
+      const req: Record<string, unknown> = {}
+      queueMicrotask(() => { (req.onsuccess as (() => void) | undefined)?.() })
+      return req
+    },
+  })
+  try {
+    let wipedAtReload = false
+    const reload = vi.fn(() => {
+      wipedAtReload = !store.has('dsh.hydrate.v1.7.r1.personal')
+        && !store.has('dsh.hydrate.v1.7.r2.project.42')
+        && store.get('dsh.unrelated') === 'keep'
+        && deletedDbs.includes('dsh-hydrate-v1')
+    })
+    const fence = createBrowserIdentityFence(vi.fn(), ORIGIN, reload)
+    fence.confirm(7)
+    const cleanup = Promise.withResolvers<undefined>()
+    fence.subscribe(async () => {
+      await cleanup.promise
+      store.set('dsh.hydrate.v1.7.r1.personal', 'last write')
+    })
+    fence.invalidate()
+    expect(deletedDbs).toEqual([])
+    expect(reload).not.toHaveBeenCalled()
+    cleanup.resolve(undefined)
+    await vi.waitFor(() => { expect(reload).toHaveBeenCalledOnce() })
+    expect(wipedAtReload).toBe(true)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it('withdraws requests while another IndexedDB connection blocks deletion and reloads after success', async () => {
+  vi.useFakeTimers()
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+  try {
+    const request: { onblocked?: () => void; onsuccess?: () => void } = {}
+    const deleteDatabase = vi.fn(() => request)
+    vi.stubGlobal('indexedDB', { deleteDatabase })
+    const reload = vi.fn()
+    const fetcher = vi.fn<typeof fetch>()
+    const fence = createBrowserIdentityFence(fetcher, ORIGIN, reload)
+    fence.confirm(7)
+    fence.invalidate()
+    await vi.advanceTimersByTimeAsync(0)
+    request.onblocked?.()
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(reload).not.toHaveBeenCalled()
+    expect(warn).toHaveBeenCalledOnce()
+    await expect(fence.fetch(`${ORIGIN}/account/api/context`)).rejects.toBeInstanceOf(BrowserIdentityChanged)
+    expect(fetcher).not.toHaveBeenCalled()
+    fence.invalidate()
+    expect(deleteDatabase).toHaveBeenCalledOnce()
+    request.onsuccess?.()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(reload).toHaveBeenCalledOnce()
+  } finally {
+    warn.mockRestore()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each([false, true])('reports a terminal IndexedDB failure and releases the withdrawn document (synchronous: %s)', async (synchronous) => {
+  const reason = new DOMException('storage unavailable', synchronous ? 'SecurityError' : 'UnknownError')
+  const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  const request: { readonly error: DOMException; onerror?: () => void } = { error: reason }
+  const deletionRequested = Promise.withResolvers<undefined>()
+  vi.stubGlobal('indexedDB', {
+    deleteDatabase: () => {
+      deletionRequested.resolve(undefined)
+      if (synchronous) throw reason
+      return request
+    },
+  })
+  try {
+    const reloaded = Promise.withResolvers<undefined>()
+    const reload = vi.fn(() => { reloaded.resolve(undefined) })
+    const fence = createBrowserIdentityFence(vi.fn(), ORIGIN, reload)
+    fence.confirm(7)
+    fence.invalidate()
+    await deletionRequested.promise
+    expect(reload).not.toHaveBeenCalled()
+    request.onerror?.()
+    await reloaded.promise
+    expect(reload).toHaveBeenCalledOnce()
+    expect(error).toHaveBeenCalledWith('Could not delete browser hydration database', reason)
+    expect(() => { fence.confirm(7) }).toThrow(BrowserIdentityChanged)
+  } finally {
+    error.mockRestore()
+    vi.unstubAllGlobals()
+  }
+})

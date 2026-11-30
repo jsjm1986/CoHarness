@@ -84,6 +84,8 @@ Custom host integrations retain their `PtcExecutor` instance and call `reset(age
 
 -----
 
+A successful turn-concluding sub-call can stop the enclosing program before its result is delivered to guest code. A project question listener binds that stop to its committed sub-call ID. The executor cancels the worker, drops queued bindings, drains started dispatches, and returns the recorded pending value as the outer tool result. The next authorized model turn starts with the adopted answer and the existing tool history.
+
 <a id="model-experience"></a>
 ## Model Experience
 

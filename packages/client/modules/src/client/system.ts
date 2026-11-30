@@ -4,7 +4,8 @@
  * documented on the public interfaces in `./manifest.ts`; this file owns the
  * state tables and the load/materialize machinery.
  */
-import { atRevision, stripClientSuffix } from './manifest.ts'
+import { moduleBootstrapScript } from '../module-bootstrap.ts'
+import { atRevision, parseBootManifest, readRelease, stripClientSuffix } from './manifest.ts'
 import { ClientEntries } from './entries.ts'
 import { removeOwnedStyles } from './entry-lifecycle.ts'
 import type {
@@ -76,7 +77,7 @@ const claimStyles = (id: string, before: ReadonlySet<Element>): string[] => {
 export class ClientModuleSystem implements ClientModuleLoader {
   readonly version = 'client'
   manifest: BootManifest
-  readonly entries: ClientEntries
+  entries: ClientEntries
   readonly loadCache = new Map<string, ClientModuleRecord>()
 
   private readonly seed: Map<string, unknown>
@@ -108,14 +109,7 @@ export class ClientModuleSystem implements ClientModuleLoader {
    */
   constructor(options: ClientModuleSystemOptions) {
     this.manifest = options.manifest
-    this.entries = new ClientEntries(this, {
-      update: (manifest, managed) => { this.updateManifest(manifest, managed) },
-      invalidateForReplacement: (id, rev) => {
-        if (this.bootstrapIds.has(id)) throw new Error(`client-modules: replacing bootstrap module ${id} requires a page reload`)
-        this.invalidate(id, rev)
-      },
-      prune: (roots) => { this.prune(roots) },
-    })
+    this.entries = this.createEntries()
     this.seed = new Map(Object.entries(options.staticModules))
     const transport = options.loadBundle
     this.loadBundle = transport === undefined
@@ -150,6 +144,12 @@ export class ClientModuleSystem implements ClientModuleLoader {
     target.load = (registration) => { this.register(registration) }
     for (const registration of pending) target.load(registration)
   }
+
+  /** Compare an inline index script with this release's module registration queue.
+   * @param text - source text of a bootstrap script.
+   * @returns whether the installed module loader accounts for its effects.
+   */
+  isBootstrapScript(text: string): boolean { return text === moduleBootstrapScript }
 
   /** Register one bundle factory, rejecting a script that executes twice without invalidation. */
   private register(registration: ClientBundleRegistration): void {
@@ -475,6 +475,101 @@ export class ClientModuleSystem implements ClientModuleLoader {
       this.invalidate(id)
       removeOwnedStyles(id)
     }
+  }
+
+  private createEntries(): ClientEntries {
+    return new ClientEntries(this, {
+      update: (manifest, managed) => { this.updateManifest(manifest, managed) },
+      invalidateForReplacement: (id, rev) => {
+        if (this.bootstrapIds.has(id)) throw new Error(`client-modules: replacing bootstrap module ${id} requires a page reload`)
+        this.invalidate(id, rev)
+      },
+      prune: (roots) => { this.prune(roots) },
+    })
+  }
+
+  /**
+   * Check whether a target Host's boot graph shares this document's release
+   * and bootstrap module revisions so the shell can switch runtimes in-process
+   * without a full document reload.
+   * @param graph - Unvalidated `window.__DSH_BOOT__` graph from the target Host.
+   * @returns The parsed target manifest when compatible, or `undefined` when a full reload is required.
+   */
+  canRebindManifest(graph: unknown): BootManifest | undefined {
+    const nextRelease = readRelease(graph)
+    const currentRelease = this.manifest.release
+    if (nextRelease === undefined || currentRelease === undefined || !nextRelease.commit
+      || nextRelease.version !== currentRelease.version || nextRelease.commit !== currentRelease.commit
+      || this.pendingArrival.size > 0 || this.pendingChunks.size > 0) {
+      return undefined
+    }
+    let next: BootManifest
+    try {
+      next = parseBootManifest(graph)
+    } catch {
+      // Malformed or incompatible graph format requires a full document reload.
+      return undefined
+    }
+    for (const id of this.bootstrapIds) {
+      const currentRow = this.manifest.modules.find(row => row.id === id)
+      const nextRow = next.modules.find(row => row.id === id)
+      if (currentRow === undefined || nextRow === undefined || nextRow.rev !== currentRow.rev) {
+        return undefined
+      }
+    }
+    return next
+  }
+
+  /**
+   * Rebind this module system to a verified compatible manifest for an in-process
+   * Cordis restart: matching-revision factories, exports, and plugin styles stay
+   * warm in V8 while changed or removed entries are invalidated and a fresh
+   * {@link ClientEntries} controller is created for the next Loader.
+   * @param manifest - Validated manifest returned by {@link canRebindManifest}.
+   */
+  rebindManifest(manifest: BootManifest): void {
+    if (this.pendingArrival.size > 0 || this.pendingChunks.size > 0) throw new Error('Client bundles are still arriving during Runtime replacement')
+    const nextRows = new Map(manifest.modules.map(row => [row.id, row]))
+    const ownerOf = (id: string): string => this.graphRows.has(id) || nextRows.has(id) ? id : id.slice(0, id.lastIndexOf('/'))
+    const changed = new Set<string>()
+    const dependents = new Map<string, Set<string>>()
+    for (const [id, old] of this.graphRows) {
+      if (this.bootstrapIds.has(id)) continue
+      const next = nextRows.get(id)
+      if (next === undefined || (this.factories.get(id)?.rev ?? this.reloadTargets.get(id)?.rev ?? old.rev) !== next.rev) changed.add(id)
+    }
+    for (const [id, record] of this.loadCache) {
+      const owner = ownerOf(id)
+      for (const specifier of record.edges) {
+        const dependency = stripClientSuffix(specifier)
+        if (!this.graphRows.has(dependency)) continue
+        const users = dependents.get(dependency) ?? new Set<string>()
+        users.add(owner)
+        dependents.set(dependency, users)
+      }
+    }
+    const staleExports = new Set(changed)
+    for (const id of staleExports) {
+      for (const user of dependents.get(id) ?? []) staleExports.add(user)
+    }
+    this.graphRows.clear()
+    for (const row of manifest.modules) this.graphRows.set(row.id, row)
+    for (const id of changed) this.invalidate(id)
+    for (const id of this.loadCache.keys()) {
+      if (staleExports.has(ownerOf(id))) this.loadCache.delete(id)
+    }
+    for (const id of staleExports) removeOwnedStyles(id)
+
+    const warmBatches = new Set(manifest.modules.filter(row =>
+      this.factories.has(row.id) || this.loadCache.has(row.id)).map(row => row.initialUrl))
+    for (const row of manifest.modules) {
+      if (warmBatches.has(row.initialUrl) && row.url !== row.initialUrl) {
+        this.graphRows.set(row.id, { ...row, initialUrl: row.url })
+      }
+    }
+    this.failedBundleUrls.clear()
+    this.manifest = manifest
+    this.entries = this.createEntries()
   }
 
   invalidate(id: string, rev?: string): void {

@@ -94,6 +94,7 @@ export class SessionProjectionCache extends Service {
 
   static Config: z<Config> = Config
 
+  private readonly recordTokens = new WeakMap<CheckpointRecord, object>()
   private table?: KvTable<SessionId, CheckpointRecord>
   private readonly dirty = new Map<Session, DirtyState>()
   // Writes suspend inside `sessions.flush`, so two writes for one session can
@@ -114,6 +115,23 @@ export class SessionProjectionCache extends Service {
     this.ctx.effect(() => () => domain.close(), 'sessionProjectionCache.domainClose')
     this.table = domain.table('sessions')
     this.installWritePath()
+  }
+
+  /**
+   * Identify this session's current in-memory checkpoint without viewing or retaining any unit state.
+   * A replacement or deletion invalidates the previous identity even when the log revision is unchanged.
+   * @param id - the session whose checkpoint is being observed.
+   * @returns an opaque identity scoped to this cache instance, or undefined for an absent checkpoint.
+   */
+  checkpointRevision(id: SessionId): object | undefined {
+    const record = this.requireTable().get(id)
+    if (record === undefined) return undefined
+    let token = this.recordTokens.get(record)
+    if (token === undefined) {
+      token = {}
+      this.recordTokens.set(record, token)
+    }
+    return token
   }
 
   /**
@@ -146,6 +164,7 @@ export class SessionProjectionCache extends Service {
    * @param inheritedEventCount - exact inherited prefix length that completes
    * the checkpoint identity.
    * @param keys - optional projection keys required by the caller's audience.
+   * @param exactSeq - require every active wire unit in this selection at the specified committed cut.
    * @returns the cut (`asOfSeq` = lowest served-row watermark), or
    *   `undefined` when no usable row exists for this lifecycle.
    */
@@ -153,10 +172,11 @@ export class SessionProjectionCache extends Service {
     meta: SessionHeader,
     inheritedEventCount: SessionLogOffset,
     keys?: readonly Extract<keyof SessionProjectionMap, string>[],
+    exactSeq?: number,
   ): ProjectionSnapshot | undefined {
     const record = this.recordFor(meta.id, identityOf(meta, inheritedEventCount))
     if (record === undefined) return undefined
-    return this.viewRecord(record, keys)
+    return this.viewRecord(record, keys, exactSeq)
   }
 
   /**
@@ -191,8 +211,9 @@ export class SessionProjectionCache extends Service {
   private viewRecord(
     record: CheckpointRecord,
     keys?: readonly Extract<keyof SessionProjectionMap, string>[],
+    exactSeq?: number,
   ): ProjectionSnapshot | undefined {
-    const values = this.ctx.sessionProjections.viewCheckpoint(record.rows, keys)
+    const values = this.ctx.sessionProjections.viewCheckpoint(record.rows, keys, exactSeq)
     const servedKeys = Object.keys(values)
     if (servedKeys.length === 0) return undefined
     // The block carries ONE cut: the lowest served watermark is the seq every

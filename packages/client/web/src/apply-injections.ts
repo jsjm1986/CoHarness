@@ -27,8 +27,11 @@ export async function applyIndexInjections(
         (globalThis as Record<string, unknown>)[row.name] = row.value
         break
       case 'script': {
+        if (row.role === 'theme-bootstrap' && document.body.querySelector('script[data-dsh-theme-boot]') !== null) break
         const el = document.createElement('script')
         el.textContent = row.text
+        if (row.role === 'module-bootstrap') el.setAttribute('data-dsh-module-queue', '')
+        else if (row.role === 'theme-bootstrap') el.setAttribute('data-dsh-theme-boot', '')
         ;(row.placement === 'head' ? document.head : document.body).append(el)
         break
       }
@@ -39,8 +42,10 @@ export async function applyIndexInjections(
         preloadScript?.(row.src)
         break
       case 'style': {
+        if (row.role === 'theme-bootstrap' && document.head.querySelector('style[data-dsh-theme-boot]') !== null) break
         const el = document.createElement('style')
         el.textContent = row.text
+        if (row.role === 'theme-bootstrap') el.setAttribute('data-dsh-theme-boot', '')
         document.head.append(el)
         break
       }

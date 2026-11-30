@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-11-29-browser-session-cache-authority.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-11-29-browser-session-cache-authority.md
+document:
+  en: 84e649e08f95aa096a87438a19cc163080efe572
+  zh: fb2a55dd18db8f7c3bab43ea898482655801422d
+/agent-note-restoring-browser-session-previews:
+  en: 65337ed3712ef575
+  zh: 05285f81e59af488
+/agent-note-restoring-browser-session-previews/problem:
+  en: 0e9d44a35efd2988
+  zh: a9a8c8b9c7a193c3
+/agent-note-restoring-browser-session-previews/decision:
+  en: 8df64d6331fd99cd
+  zh: 484ccad73a620560
+/agent-note-restoring-browser-session-previews/alternatives-considered:
+  en: 6b42585d8a2371a4
+  zh: bbc6cd306d2c741b
+/agent-note-restoring-browser-session-previews/consequences:
+  en: 3696d515772275a1
+  zh: 9d8da56ee426a725

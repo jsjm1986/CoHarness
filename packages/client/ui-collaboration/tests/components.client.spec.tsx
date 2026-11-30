@@ -342,8 +342,11 @@ describe('ScopeControl', () => {
       loadProjectConfiguration,
       setProjectThemePolicy: vi.fn(),
     })} />)
+    // Invitation count defers until the space switcher or manager actually opens.
+    expect(getInvitationCount).not.toHaveBeenCalled()
     const trigger = screen.getByRole('button', { name: '切换个人或项目空间' })
     fireEvent.click(trigger)
+    expect(getInvitationCount).toHaveBeenCalledOnce()
     // The page carries a back control, the settings group, and the roster.
     expect(screen.getByText('空间设置')).toBeTruthy()
     expect(screen.getByText(/所有空间/)).toBeTruthy()
@@ -671,22 +674,31 @@ describe('ConversationShareAction', () => {
     expect(screen.queryByText('创建者：林工')).toBeNull()
   })
 
-  it('refreshes participant detail when the current conversation gains a node', () => {
+  it('refreshes participant detail when a user contribution lands and ignores assistant/tool nodes', () => {
     const refresh = vi.fn().mockResolvedValue(undefined)
-    const session = { tailSeq: undefined as number | undefined }
+    let nodes: Array<{ seq: number; kind: string }> = []
     const props = conversationProps(snapshot({
       conversations: { child: { status: 'ready', saving: false, detail } },
     }), {
       refresh,
-      useSession: selector => selector({
-        nodes: session.tailSeq === undefined ? [] : [{ seq: session.tailSeq }],
-      } as never),
+      useSession: selector => selector({ nodes } as never),
     })
     const view = render(<ConversationShareAction {...props} />)
     expect(refresh).not.toHaveBeenCalled()
-    session.tailSeq = 8
+    nodes = [{ seq: 8, kind: 'user' }]
     view.rerender(<ConversationShareAction {...props} />)
     expect(refresh).toHaveBeenCalledOnce()
+    // Tool calls and assistant nodes during a turn do not trigger refreshes.
+    nodes = [{ seq: 8, kind: 'user' }, { seq: 9, kind: 'tool-call' }, { seq: 10, kind: 'assistant' }]
+    view.rerender(<ConversationShareAction {...props} />)
+    expect(refresh).toHaveBeenCalledOnce()
+    // A subsequent user turn triggers one refresh.
+    nodes = [...nodes, { seq: 11, kind: 'user' }]
+    view.rerender(<ConversationShareAction {...props} />)
+    expect(refresh).toHaveBeenCalledTimes(2)
+    nodes = [...nodes, { seq: 12, kind: 'steering' }]
+    view.rerender(<ConversationShareAction {...props} />)
+    expect(refresh).toHaveBeenCalledTimes(3)
   })
 
   it('shows creator-only, empty-participant, permission, and update error states', () => {

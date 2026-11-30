@@ -14,7 +14,7 @@ import { WorkspaceExcelPreview } from '../src/client/components/WorkspaceExcelPr
 import type { WorkspacePreviewResource } from '../src/client/contract/preview/use-preview-read.ts'
 import { usePreviewViewer } from '../src/client/contract/preview/use-preview-viewer.ts'
 import { Config } from '../src/config.ts'
-import { en as excelEn } from '../src/client/excel/locales.ts'
+import { en as excelEn } from '../src/client/components/excel/locales.ts'
 import { en as officeEn } from '../src/client/office/locales.ts'
 import { en as pdfEn } from '../src/client/pdf/locales.ts'
 
@@ -27,7 +27,7 @@ vi.mock('../src/client/pdf/pdf.tsx', async () => {
   await imports.pdf.pending.promise
   return { PdfBody: () => <div data-testid="pdf-viewer" /> }
 })
-vi.mock('../src/client/excel/excel.tsx', async () => {
+vi.mock('../src/client/components/excel/excel.tsx', async () => {
   imports.excel.started()
   await imports.excel.pending.promise
   return { ExcelBody: () => <div data-testid="excel-viewer" /> }

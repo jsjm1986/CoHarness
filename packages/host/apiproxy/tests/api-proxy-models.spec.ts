@@ -781,6 +781,52 @@ it('acknowledges one persisted inbox insertion after a lost response and rejects
   } finally { await ctx.fiber.dispose(); await rm(root, { recursive: true, force: true }) }
 })
 
+it('recovers a durable receipt from a fresh Host only after the inbox insertion has committed', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-prompt-reopened-receipt-'))
+  const { ctx, agent, sessionId } = await harness(undefined, { withRegistry: true, persistenceRoot: root })
+  const requestId = RpcId('reopened-operation')
+  const payload = { sessionId, requestId, mode: 'queue' as const, durable: true as const,
+    content: [{ type: 'text' as const, text: 'one input after retry' }] }
+  const apiOn = (owner: Context) => createApiProxy(owner, {
+    defaultModelSelection: () => ({ provider: 'deepseek-official', model: 'deepseek-chat' }), cwd: root,
+  })
+  const recovered = async () => {
+    const replacement = new Context()
+    try {
+      await replacement.plugin(SessionStore)
+      await replacement.plugin(AgentRegistry)
+      await replacement.plugin(UserQuestionService)
+      await replacement.plugin(JsonlSessionPersistence, { root, compression: 'none' })
+      expect(replacement.sessions.get(sessionId)).toBeUndefined()
+      return (await apiOn(replacement).sessions.promptStatus(request({ sessionId, requestId, confirmInput: true }))).result
+    } finally { await replacement.fiber.dispose() }
+  }
+  try {
+    const writer = await ctx.sessionPersistence.create(agent.session.header)
+    ctx.effect(() => () => writer.close())
+    await writer.flush()
+    const inbox = sessionBackedInbox(agent)
+    const stamp = vi.fn(async (_session: Agent['session'], message: UserMessage) => message)
+    ctx.provide('executionAuthority', { stamp } as never)
+    const followup = vi.fn((message: UserMessage) => { inbox.splice('next-turn', Infinity, 0, [message]) })
+      .mockImplementationOnce(() => { throw new Error('inbox write interrupted') })
+    Object.assign(agent, { followup })
+    const api = apiOn(ctx)
+
+    expect((await api.sessions.prompt(request(payload))).result).toMatchObject({ ok: false, error: { code: 'agent-busy' } })
+    expect(stamp).toHaveBeenCalledOnce()
+    expect(await recovered()).toEqual({ ok: true, value: { state: 'unknown' } })
+
+    await api.sessions.prompt(request(payload))
+    expect(stamp).toHaveBeenCalledTimes(2)
+    const persisted = await ctx.sessionPersistence.readPage(sessionId)
+    expect(persisted.events.filter(event => event.type === 'agent/inbox/spliced' && event.data.inserted.length > 0)).toHaveLength(1)
+    await ctx.fiber.dispose()
+    const sha = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+    expect(await recovered()).toEqual({ ok: true, value: { state: 'accepted', inputProof: sha([requestId, sha(['queue', null, payload.content])]) } })
+  } finally { await ctx.fiber.dispose(); await rm(root, { recursive: true, force: true }) }
+})
+
 it('verifies the exact durable inbox event while later Session events commit, and refuses an unverified prefix', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dsh-prompt-prefix-'))
   const { ctx, agent, sessionId } = await harness(undefined, { withRegistry: true, persistenceRoot: root })

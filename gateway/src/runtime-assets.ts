@@ -1,14 +1,20 @@
 /** Read-only delivery of revisioned Runtime resources under current browser and generation authority. */
 import { request, type IncomingMessage, type ServerResponse } from 'node:http'
 import { Readable } from 'node:stream'
-import { pipeline } from 'node:stream/promises'
+import { finished, pipeline } from 'node:stream/promises'
 import Negotiator from 'negotiator'
 import type { GatewayAccessMonitor, AccessInvalidationSubject } from './access-invalidation.ts'
 import type { UserRow } from './auth.ts'
 import { RuntimeLeaseUnavailableError, type InstanceManager } from './instances.ts'
 import type { GatewayPrincipalSigner } from './principal.ts'
 import { RuntimeAssetUnavailableError, type RuntimeAssetAdmission, type RuntimeAssetRequest } from './runtime-asset-admission.ts'
-import { BROWSER_RUNTIME_ASSET_CACHE_CONTROL, isImmutableRuntimeAssetRequest, pinRuntimeRequestPath, runtimeRequestPath } from './runtime-request-path.ts'
+import {
+  BROWSER_RELEASE_ASSET_CACHE_CONTROL,
+  BROWSER_RUNTIME_ASSET_CACHE_CONTROL,
+  isImmutableRuntimeAssetRequest,
+  pinRuntimeRequestPath,
+  runtimeRequestPath,
+} from './runtime-request-path.ts'
 import { nodeUuidSchema } from './node-access.ts'
 import { NODE_SERVICE_ASSET_GENERATION_HEADER, NODE_SERVICE_TARGET_HEADER, RELEASE_COMBO_DIGEST_HEADER } from './node-service-stream.ts'
 import { parseCookies, SESSION_COOKIE } from './server.ts'
@@ -20,12 +26,12 @@ import type { RemoteAssetCapture, RemoteAssetDelivery } from './node-service-pro
 import type { LocalReleaseCombo, ReleaseComboReader } from './release-combos.ts'
 
 const DEFAULT_REMOTE_CACHE_MAX_BYTES = 32 * 1024 * 1024
-const REMOTE_CACHE_MAX_ENTRY_BYTES = 4 * 1024 * 1024
+const REMOTE_CACHE_MAX_ENTRY_BYTES = 8 * 1024 * 1024
 const REMOTE_CACHE_MAX_ENTRIES = 128
 const RELEASE_ENCODED_CACHE_MAX_BYTES = 16 * 1024 * 1024
 const RELEASE_ENCODED_CACHE_MAX_ENTRIES = 64
-const RELEASE_ENCODING_MAX_JOBS = 2
-const RELEASE_ENCODING_MAX_INPUT_BYTES = 8 * 1024 * 1024
+const RELEASE_ENCODING_MAX_JOBS = 6
+const RELEASE_ENCODING_MAX_INPUT_BYTES = 24 * 1024 * 1024
 
 /** Identifier-free asset cache counters and current release compression occupancy. */
 export interface RuntimeAssetCacheDiagnostics {
@@ -71,6 +77,7 @@ interface CachedRemoteAsset extends RemoteAssetOwner {
   readonly contentType: string
   readonly etag?: string
   readonly freshUntil: number
+  readonly releaseVerified?: boolean
   readonly variants: Partial<Record<StoredCoding, Buffer>>
   bytes: number
 }
@@ -140,6 +147,7 @@ export class RuntimeAssets {
     readonly etag?: string
     readonly freshUntil: number
     readonly contentEncoding?: string
+    readonly releaseVerified?: boolean
     readonly body: Buffer
   }): void {
     if (this.closed || captured.freshUntil <= Date.now() || this.remoteCacheMaxBytes <= 0
@@ -150,7 +158,7 @@ export class RuntimeAssets {
     if (coding === undefined) return
     const existing = this.remoteCache.get(key)
     if (existing !== undefined && existing.freshUntil > Date.now() && existing.etag === captured.etag
-      && existing.contentType === captured.contentType) {
+      && existing.contentType === captured.contentType && existing.releaseVerified === captured.releaseVerified) {
       const prev = existing.variants[coding]
       const delta = captured.body.byteLength - (prev?.byteLength ?? 0)
       if (existing.bytes + delta > REMOTE_CACHE_MAX_ENTRY_BYTES) return
@@ -169,6 +177,7 @@ export class RuntimeAssets {
         contentType: captured.contentType,
         freshUntil: captured.freshUntil,
         ...(captured.etag === undefined ? {} : { etag: captured.etag }),
+        ...(captured.releaseVerified === true ? { releaseVerified: true } : {}),
         variants: { [coding]: captured.body },
         bytes: captured.body.byteLength,
       }
@@ -268,7 +277,8 @@ export class RuntimeAssets {
   }
 
   private async serveCachedRemote(req: IncomingMessage, res: ServerResponse, key: string, signal: AbortSignal): Promise<boolean> {
-    if (this.remoteCacheMaxBytes <= 0 || req.headers.range !== undefined) return false
+    if (this.remoteCacheMaxBytes <= 0 || req.headers.range !== undefined || req.headers['if-match'] !== undefined
+      || req.headers['if-unmodified-since'] !== undefined || req.headers['if-modified-since'] !== undefined) return false
     const entry = this.remoteCache.get(key)
     if (entry === undefined) return false
     this.remoteCache.delete(key)
@@ -277,24 +287,6 @@ export class RuntimeAssets {
       return false
     }
     this.remoteCache.set(key, entry)
-    const rawIfNoneMatch = req.headers['if-none-match']
-    if (entry.etag !== undefined && typeof rawIfNoneMatch === 'string') {
-      const normalized = entry.etag.startsWith('W/') ? entry.etag.slice(2) : entry.etag
-      const matched = rawIfNoneMatch.split(',').some(candidate => {
-        const trimmed = candidate.trim()
-        return trimmed === '*' || trimmed === entry.etag || (trimmed.startsWith('W/') ? trimmed.slice(2) : trimmed) === normalized
-      })
-      if (matched) {
-        this.remoteCacheHits += 1
-        res.writeHead(304, {
-          etag: entry.etag,
-          vary: 'accept-encoding',
-          'cache-control': BROWSER_RUNTIME_ASSET_CACHE_CONTROL,
-        })
-        res.end()
-        return true
-      }
-    }
     const preferred = preferredCompression(req.headers['accept-encoding'])
     let body: Buffer | undefined
     let encoding: ContentCoding | undefined
@@ -339,15 +331,33 @@ export class RuntimeAssets {
         }
       }
     }
-    if (body === undefined) return false
+    if (body === undefined || new Negotiator(req).encoding([encoding ?? 'identity']) === undefined) return false
     const responseEtag = entry.etag === undefined ? undefined
-      : (derivedFromIdentity && encoding !== undefined && !entry.etag.startsWith('W/') ? `W/${entry.etag}` : entry.etag)
+      : ((entry.releaseVerified === true || derivedFromIdentity) && encoding !== undefined && !entry.etag.startsWith('W/') ? `W/${entry.etag}` : entry.etag)
+    const rawIfNoneMatch = req.headers['if-none-match']
+    if (responseEtag !== undefined && typeof rawIfNoneMatch === 'string') {
+      const normalized = responseEtag.startsWith('W/') ? responseEtag.slice(2) : responseEtag
+      const matched = rawIfNoneMatch.split(',').some(candidate => {
+        const trimmed = candidate.trim()
+        return trimmed === '*' || trimmed === responseEtag || (trimmed.startsWith('W/') ? trimmed.slice(2) : trimmed) === normalized
+      })
+      if (matched) {
+        this.remoteCacheHits += 1
+        res.writeHead(304, {
+          etag: responseEtag,
+          vary: 'accept-encoding',
+          'cache-control': entry.releaseVerified === true ? BROWSER_RELEASE_ASSET_CACHE_CONTROL : BROWSER_RUNTIME_ASSET_CACHE_CONTROL,
+        })
+        res.end()
+        return true
+      }
+    }
     this.remoteCacheHits += 1
     res.writeHead(200, {
       'content-type': entry.contentType,
       'content-length': body.byteLength,
       vary: 'accept-encoding',
-      'cache-control': BROWSER_RUNTIME_ASSET_CACHE_CONTROL,
+      'cache-control': entry.releaseVerified === true ? BROWSER_RELEASE_ASSET_CACHE_CONTROL : BROWSER_RUNTIME_ASSET_CACHE_CONTROL,
       ...(encoding === undefined ? {} : { 'content-encoding': encoding }),
       ...(responseEtag === undefined ? {} : { etag: responseEtag }),
     })
@@ -449,6 +459,27 @@ export class RuntimeAssets {
       if (expectedNode !== undefined && (expectedNode !== placement.environment.node.id || !placement.local)) {
         throw new RuntimeAssetUnavailableError(409, 'runtime-asset/target-mismatch')
       }
+      const authorizeDelivery = async (deliverySignal: AbortSignal) => {
+        const current = await qualify()
+        const expiresAt = Math.min(current.expiresAt, admission.expiresAt)
+        if (current.user.id !== admission.user.id || current.placement.target !== placement.target || current.placement.local !== placement.local
+          || current.placement.environment.node.id !== placement.environment.node.id
+          || current.snapshot.generation !== snapshot.generation || current.snapshot.launchStamp !== snapshot.launchStamp
+          || current.snapshot.startedAt !== snapshot.startedAt || current.snapshot.port !== snapshot.port
+          || current.accessRevision !== admission.accessRevision || expiresAt <= Date.now()
+          || !await synchronizeTo(BigInt(current.accessRevision))) {
+          throw new RuntimeAssetUnavailableError(409, 'runtime-asset/authority-changed')
+        }
+        deliverySignal.throwIfAborted()
+        if (expiresAt <= Date.now()) {
+          throw new RuntimeAssetUnavailableError(409, 'runtime-asset/authority-changed')
+        }
+        return expiresAt
+      }
+      const mayReconstruct = req.method === 'GET' && path.startsWith('/plugins/combo.js??')
+        && req.headers.range === undefined && req.headers['if-none-match'] === undefined
+        && req.headers['if-modified-since'] === undefined && req.headers['if-match'] === undefined
+        && req.headers['if-unmodified-since'] === undefined && new Negotiator(req).encoding(['identity']) === 'identity'
       if (!placement.local) {
         const cacheOwner: RemoteAssetOwner = { nodeId: placement.environment.node.id, userId: admission.user.id,
           ...(admission.scope.kind === 'project' ? { projectId: admission.scope.projectId } : {}) }
@@ -467,11 +498,7 @@ export class RuntimeAssets {
             },
           }
           : undefined
-        const candidate = this.options.releaseCombo !== undefined && req.method === 'GET' && req.headers.range === undefined
-          && req.headers['if-none-match'] === undefined && req.headers['if-modified-since'] === undefined
-          && req.headers['if-match'] === undefined && req.headers['if-unmodified-since'] === undefined
-          && new Negotiator(req).encoding(['identity']) === 'identity'
-          ? await this.options.releaseCombo(path) : undefined
+        const candidate = mayReconstruct ? await this.options.releaseCombo?.(path) : undefined
         owner.signal.throwIfAborted()
         const releaseCoding = candidate === undefined ? undefined : preferredCompression(req.headers['accept-encoding'])
         const releasePrewarmed = candidate !== undefined && releaseCoding !== undefined
@@ -487,22 +514,23 @@ export class RuntimeAssets {
             const useEncoded = compressed !== undefined
             const body = useEncoded ? compressed : candidate.body
             deliverySignal.throwIfAborted()
-            const current = await qualify()
-            const expiresAt = Math.min(current.expiresAt, admission.expiresAt)
-            if (current.user.id !== admission.user.id || current.placement.target !== placement.target || current.placement.local
-              || current.placement.environment.node.id !== placement.environment.node.id
-              || current.snapshot.generation !== snapshot.generation || current.snapshot.launchStamp !== snapshot.launchStamp
-              || current.snapshot.startedAt !== snapshot.startedAt || current.snapshot.port !== snapshot.port
-              || current.accessRevision !== admission.accessRevision || expiresAt <= Date.now()
-              || !await synchronizeTo(BigInt(current.accessRevision))) {
-              throw new RuntimeAssetUnavailableError(409, 'runtime-asset/authority-changed')
-            }
-            deliverySignal.throwIfAborted()
-            if (expiresAt <= Date.now()) {
-              throw new RuntimeAssetUnavailableError(409, 'runtime-asset/authority-changed')
+            const expiresAt = await authorizeDelivery(deliverySignal)
+            const strongEtag = `"${candidate.sha256}"`
+            const etag = useEncoded ? `W/${strongEtag}` : strongEtag
+            // Only cache when the requested encoding was produced (or identity was requested);
+            // a request that fell back to identity under transient compression saturation retries next time.
+            if (coding === undefined || useEncoded) {
+              this.storeRemoteVariant(cacheKey, cacheOwner, {
+                contentType: 'text/javascript; charset=utf-8',
+                etag: strongEtag,
+                freshUntil: expiresAt,
+                ...(useEncoded ? { contentEncoding: coding } : {}),
+                releaseVerified: true,
+                body,
+              })
             }
             res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'content-length': body.byteLength,
-              'cache-control': BROWSER_RUNTIME_ASSET_CACHE_CONTROL, vary: 'accept-encoding',
+              'cache-control': BROWSER_RELEASE_ASSET_CACHE_CONTROL, etag, vary: 'accept-encoding',
               [NODE_SERVICE_TARGET_HEADER]: placement.environment.node.id,
               ...(useEncoded ? { 'content-encoding': coding } : {}) })
             await pipeline(Readable.from([body]), res, { signal: deliverySignal })
@@ -516,8 +544,10 @@ export class RuntimeAssets {
       if (retained === null) throw new RuntimeAssetUnavailableError(503, 'runtime-asset/unavailable')
       const assertion = this.options.signer.issueAsset({ user: admission.user, scope: admission.scope,
         runtime: { ...snapshot.target, generation: snapshot.generation }, method: req.method as 'GET' | 'HEAD', path }, admission.expiresAt)
+      const localCandidate = entryNodeId === undefined && mayReconstruct ? await this.options.releaseCombo?.(path) : undefined
+      owner.signal.throwIfAborted()
       await this.forwardLocal(req, res, snapshot.port, path, assertion, owner.signal,
-        entryNodeId !== undefined && expectedNode !== undefined ? snapshot.generation : undefined)
+        entryNodeId !== undefined && expectedNode !== undefined ? snapshot.generation : undefined, localCandidate === undefined ? undefined : { candidate: localCandidate, authorizeDelivery })
       return true
     } catch (error) {
       if (owner.signal.aborted || res.destroyed) return true
@@ -539,17 +569,21 @@ export class RuntimeAssets {
   }
 
   private async forwardLocal(req: IncomingMessage, res: ServerResponse, port: number, path: string, assertion: string,
-    signal: AbortSignal, forwardedGeneration?: number): Promise<void> {
+    signal: AbortSignal, forwardedGeneration?: number,
+    local?: { candidate: LocalReleaseCombo; authorizeDelivery(signal: AbortSignal): Promise<number> }): Promise<void> {
     const headers: Record<string, string> = {
       host: `127.0.0.1:${port}`, origin: `http://127.0.0.1:${port}`, 'x-dsh-gateway-principal': assertion,
     }
-    for (const name of ['accept', 'accept-encoding', 'if-none-match', 'if-modified-since', 'range', 'if-range']) {
+    for (const name of ['accept', 'accept-encoding', 'if-match', 'if-unmodified-since', 'if-none-match', 'if-modified-since', 'range', 'if-range']) {
       const value = req.headers[name]
       if (typeof value === 'string') headers[name] = value
     }
     const challenge = req.headers[RELEASE_COMBO_DIGEST_HEADER]
     if (forwardedGeneration !== undefined && req.method === 'GET' && path.startsWith('/plugins/combo.js??')
       && typeof challenge === 'string' && /^[0-9a-f]{64}$/u.test(challenge)) headers[RELEASE_COMBO_DIGEST_HEADER] = challenge
+    else if (local !== undefined) {
+      headers[RELEASE_COMBO_DIGEST_HEADER] = local.candidate.sha256
+    }
     const upstream = request({ hostname: '127.0.0.1', port, path, method: req.method, headers, signal })
     const closed = new Promise<void>(resolve => { upstream.once('close', resolve) })
     const timer = setTimeout(() => { upstream.destroy(new Error('Runtime resource headers timed out')) }, this.options.cfg.upstreamTimeoutMs)
@@ -562,6 +596,33 @@ export class RuntimeAssets {
         upstream.end()
       })
       clearTimeout(timer)
+      if (local !== undefined && response.headers[RELEASE_COMBO_DIGEST_HEADER] !== undefined) {
+        const { candidate: localCandidate } = local
+        if (response.statusCode !== 204 || response.headers[RELEASE_COMBO_DIGEST_HEADER] !== localCandidate.sha256
+          || response.headers['set-cookie'] !== undefined) {
+          throw new Error('Invalid Runtime asset digest acknowledgement')
+        }
+        response.resume()
+        await finished(response, { cleanup: true, signal })
+        const strongEtag = `"${localCandidate.sha256}"`
+        const coding = preferredCompression(req.headers['accept-encoding'])
+        const compressed = coding === undefined ? undefined : await this.encodeReleaseCandidate(localCandidate, coding, signal, false)
+        const useEncoded = compressed !== undefined
+        const body = useEncoded ? compressed : localCandidate.body
+        const etag = useEncoded ? `W/${strongEtag}` : strongEtag
+        await local.authorizeDelivery(signal)
+        signal.throwIfAborted()
+        res.writeHead(200, {
+          'content-type': 'text/javascript; charset=utf-8',
+          'content-length': body.byteLength,
+          'cache-control': BROWSER_RELEASE_ASSET_CACHE_CONTROL,
+          etag,
+          vary: 'accept-encoding',
+          ...(useEncoded ? { 'content-encoding': coding } : {}),
+        })
+        await pipeline(Readable.from([body]), res, { signal })
+        return
+      }
       delete response.headers['set-cookie']
       delete response.headers['x-dsh-runtime-id']
       delete response.headers['x-dsh-operation-id']
@@ -569,13 +630,15 @@ export class RuntimeAssets {
       for (const name of httpConnectionFields(response.headers.connection)) delete response.headers[name]
       delete response.headers[NODE_SERVICE_ASSET_GENERATION_HEADER]
       if (!Object.hasOwn(headers, RELEASE_COMBO_DIGEST_HEADER)) delete response.headers[RELEASE_COMBO_DIGEST_HEADER]
-      if (forwardedGeneration === undefined) response.headers['cache-control'] = BROWSER_RUNTIME_ASSET_CACHE_CONTROL
-      else response.headers[NODE_SERVICE_ASSET_GENERATION_HEADER] = String(forwardedGeneration)
+      if (forwardedGeneration === undefined) {
+        delete response.headers[RELEASE_COMBO_DIGEST_HEADER]
+        response.headers['cache-control'] = BROWSER_RUNTIME_ASSET_CACHE_CONTROL
+      } else response.headers[NODE_SERVICE_ASSET_GENERATION_HEADER] = String(forwardedGeneration)
       signal.throwIfAborted()
       res.writeHead(response.statusCode ?? 502, response.headers)
       await pipeline(response, res, { signal })
     } catch (error) {
-      if (signal.aborted) throw error
+      if (signal.aborted || error instanceof RuntimeAssetUnavailableError) throw error
       this.refuse(res, 502, 'runtime-asset/upstream-unavailable')
     } finally {
       clearTimeout(timer)

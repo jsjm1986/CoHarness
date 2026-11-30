@@ -345,6 +345,16 @@ declare module '@deepseek-ai/cordis' {
      */
     'agent/pre-step'(this: Scoped<Agent>, payload: { agent: Agent; messages: UserMessage[]; turn: number; step: number; signal: AbortSignal }, next: () => Promise<PreStepDecision>): Promise<PreStepDecision>
     /**
+     * Decide whether the proposed step may consume its inbox. A parked step leaves
+     * both inboxes intact. History enters the step using already committed inputs.
+     * @param payload.agent - the exact live Agent.
+     * @param payload.turn - the open turn.
+     * @param payload.step - the proposed step.
+     * @param payload.signal - cancellation of that turn.
+     * @mode bail
+     */
+    'agent/before-inbox-claim'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; signal: AbortSignal }): 'park' | 'history' | undefined
+    /**
      * A final user message has committed to the durable surface and the model
      * request has not been assembled yet. Awaited listeners may append
      * capability-owned relation events derived from that exact message; a

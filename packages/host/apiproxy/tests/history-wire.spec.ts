@@ -439,4 +439,27 @@ describe('history wire codec', () => {
     expect(reducedDecoded.omittedSpans).toEqual([{ startSeq: 12, endSeq: 20 }])
     expect(12).toBeGreaterThanOrEqual(firstSeq)
   })
+
+  it('binary-searches large multi-group pages to the exact largest fitting suffix', () => {
+    const events: HistoryEntry[] = []
+    for (let i = 0; i < 120; i++) {
+      events.push(i % 2 === 0 ? userEntry(i, 1000 + i, `turn-${String(i)}-${'x'.repeat(80)}`) : assistantEntry(i, 1000 + i, `reply-${String(i)}-${'y'.repeat(80)}`))
+    }
+    const value: HistoryValue = { events, hasMore: false }
+    const suffixFrom70 = encodeHistoryServerResponse(RPC, {
+      events: events.filter(entry => entry.event.seq >= 70),
+      hasMore: true,
+    }, DEFAULT_HISTORY_PAGE_TARGET_BYTES)
+    const exactBytes = utf8Bytes(suffixFrom70)
+
+    const fit = encodeHistoryServerResponse(RPC, value, exactBytes)
+    const fitEvents = requireEvents(historyWireValueSchema.parse(fit.result.ok ? fit.result.value : undefined))
+    expect(fitEvents[0]!.event.seq).toBe(70)
+    expect(utf8Bytes(fit)).toBe(exactBytes)
+
+    const oneSmaller = encodeHistoryServerResponse(RPC, value, exactBytes - 1)
+    const smallerEvents = requireEvents(historyWireValueSchema.parse(oneSmaller.result.ok ? oneSmaller.result.value : undefined))
+    expect(smallerEvents[0]!.event.seq).toBe(71)
+    expect(utf8Bytes(oneSmaller)).toBeLessThanOrEqual(exactBytes - 1)
+  })
 })

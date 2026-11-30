@@ -957,22 +957,23 @@ describe('ChatView', () => {
 
   it('renders a pending submission once and hides it when the durable rpcId arrives', () => {
     const requestId = RpcId('pending-chat')
-    const h = makeHarness({
-      pendingSubmissions: [{
-        requestId,
-        placement: 'transcript',
-        time: 1_700_000_000_000,
-        text: 'pending prompt',
-        images: [],
-      }],
-    })
+    const submission = {
+      requestId, placement: 'transcript' as const, time: 1_700_000_000_000, text: 'pending prompt', images: [],
+    }
+    const h = makeHarness({ pendingSubmissions: [submission] })
     const view = render(<h.ChatView {...h.props} />)
+    expect(view.getAllByText('pending prompt')).toHaveLength(1)
+    expect(view.getByRole('status').textContent).toBe('发送中…')
+
+    act(() => { h.set({ pendingSubmissions: [{ ...submission, received: true }] }) })
+    expect(view.getByRole('status').textContent).toBe('电脑已收到')
     expect(view.getAllByText('pending prompt')).toHaveLength(1)
 
     act(() => {
       h.set({ nodes: [user(1, 'pending prompt', { kind: 'user', rpcId: requestId })] })
     })
     expect(view.getAllByText('pending prompt')).toHaveLength(1)
+    expect(view.queryByText('电脑已收到')).toBeNull()
   })
 
   it('keeps queued submission echoes out of Chat while retaining transcript and steering placements', () => {

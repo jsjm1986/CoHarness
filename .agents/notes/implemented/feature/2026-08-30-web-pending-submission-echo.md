@@ -18,6 +18,8 @@ The existing [Web multimodal image input and durable attachments](2026-07-22-web
 
 `ConversationController` gives the Chat view the browser-owned preview URL immediately. On observed image admission it transfers each preview to the session-scoped durable image cache, where the preview remains synchronously readable until the authenticated bytes resolve. The canonical URL then replaces it and the preview is revoked. Failed or invalidated loads remove the cache entry; releasing a rendered session revokes any current preview immediately and also releases a later canonical URL. Document-only and image-only prompts omit empty text blocks, and concurrent submissions settle only their own images.
 
+The [echo receipt](../../../../packages/client/runtime/README.md#pending-queue-projection) covers the delay between Host confirmation and the corresponding queue or transcript event. The RPC reply and downlink can arrive in either order, so the receipt updates the existing echo. Replacement still depends on observation, which preserves the preview and avoids duplicate rows.
+
 Pending echoes are not reused as durable message nodes: durable renderers carry participant attribution, source event positions, and replay semantics that a local echo does not have. The echo is therefore a separate view-only projection that disappears when its request identity is observed.
 
 ## Verification

@@ -156,6 +156,8 @@ Every `SessionEvent` carries three optional top-level fields (structural metadat
 - Replay/fork: `create(id, { seed })` validates and freezes a contiguous current-format log and rebuilds its surface; request headers require provider/model, and assistant messages require provider/model source. Persistence owns read compatibility before constructing this current-format seed. `fork(source, boundary?, childSessionId?)` selects a completed-turn prefix and records lineage.
 - Compaction: `dsh-compaction-basic` appends a `user/message` replacement for summary checkpoints, while `dsh-compaction-tool-result-pruner` appends a content-only `tool/result` replacement. Tool-pairing boundary policy and its cache belong to the [`dsh-compaction` seam](../../compaction/compaction/README.md), while this package owns ordered surface membership, replacement validation, and `replaceGeneration`.
 
+`Session.appendConfirmed` reserves the next sequence for a conditional storage transaction. It publishes the candidate event, model surface and observer notification together after the writer confirms it. An unresolved write fences this live writer until the Session is reloaded.
+
 <a id="model-experience"></a>
 ## Model Experience
 

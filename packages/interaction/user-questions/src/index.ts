@@ -18,16 +18,45 @@ import type {} from '@deepseek-ai/dsh-session-projection'
 import z from '@deepseek-ai/schemastery'
 import { userQuestionProjectionDefinition } from './projection.ts'
 import { TimedQuestionWait } from './timed-wait.ts'
+import { projectQuestionProjection, type ProjectQuestionWork } from './project.ts'
+import type {} from '@deepseek-ai/dsh-tool-executor-ptc'
+export type { ProjectQuestionWork } from './project.ts'
+export type { ProjectDecisionId } from './types.ts'
 import { executionAuthorityOf, sameExecutionAuthority } from '@deepseek-ai/dsh-execution-authority'
+
+/** Managed project provider for recording a business question and scheduling its continuation. */
+export interface ProjectQuestionsGateway {
+  readonly acceptNewQuestions: boolean
+  /**
+   * Commit the question to its original project conversation.
+   * @param agent - exact live root.
+   * @param callId - original tool call.
+   * @param questions - complete normalized batch.
+   * @param signal - cancellation of the tool.
+   * @returns the registered project decision identity.
+   */
+  open(agent: Agent, callId: ToolCallId, questions: readonly AskUserQuestionItem[], signal: AbortSignal): Promise<ProjectDecisionId>
+  /**
+   * Determine which source of input may enter the proposed step.
+   * @param agent - exact live root.
+   * @param turn - proposed turn.
+   * @param step - proposed step.
+   * @param work - original root's current durable questions.
+   * @returns a parked claim, a step driven by existing history, or ordinary inbox admission.
+   */
+  beforeClaim(agent: Agent, turn: number, step: number, work: ReadonlyMap<ProjectDecisionId, ProjectQuestionWork>): 'park' | 'history' | undefined
+}
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
     userQuestions: UserQuestionService
+    /** Storage-backed business questions available in a standard managed project. */
+    projectQuestionsGateway: ProjectQuestionsGateway
   }
 }
 
 import type {
-  AskUserQuestionAnswer, AskUserQuestionRequestEvent, PendingUserQuestion,
+  AskUserQuestionAnswer, AskUserQuestionItem, AskUserQuestionRequestEvent, PendingUserQuestion, ProjectDecisionId,
 } from './types.ts'
 
 export type {
@@ -89,12 +118,41 @@ export class UserQuestionService extends TypertRemoteService {
   private readonly waits = new Map<Agent, Map<ToolCallId, TimedQuestionWait>>()
   private readonly queuedReplies = new WeakMap<Session, Map<ToolCallId, QueuedReply>>()
   private readonly foreground = new Set<ForegroundQuestion>()
+  private readonly projectMaps = new WeakMap<readonly ProjectQuestionWork[], ReadonlyMap<ProjectDecisionId, ProjectQuestionWork>>()
   private disposed = false
 
   constructor(ctx: Context) {
     super(ctx, 'userQuestions')
+    ctx.on('tools/ptc-stop-program', ({ agent, subCallId }) => {
+      for (const question of this.projectWork(agent.session).values()) {
+        if (question.callId === subCallId && !question.complete) return 'stop'
+      }
+    }, { global: true })
+    ctx.on('agent/before-inbox-claim', ({ agent, turn, step }) => {
+      const work = this.projectWork(agent.session)
+      if (work.size === 0) return
+      const gateway = this.ctx.get('projectQuestionsGateway')
+      if (gateway !== undefined) return gateway.beforeClaim(agent, turn, step, work)
+      if ([...work.values()].some(decision => !decision.complete)) return 'park'
+    }, { global: true })
     ctx.inject(['sessionProjections'], (projectionCtx) => {
       projectionCtx.sessionProjections.register(userQuestionProjectionDefinition)
+      projectionCtx.sessionProjections.register(projectQuestionProjection)
+    })
+    ctx.inject(['tools', 'sessionProjections'], (scope) => {
+      scope.tools.guard((exec) => {
+        if (exec.agent === undefined) return
+        const state = scope.sessionProjections.stateOf(exec.agent.session, 'projectQuestionWork')
+        if (state === undefined) return
+        const acceptNewQuestions = scope.get('projectQuestionsGateway')?.acceptNewQuestions === true
+        for (const question of state.decisions) {
+          if (question.complete || !question.needsReview && question.continuedTurn !== null
+            && question.continuedTurn === state.turn) continue
+          if (!question.needsReview && exec.name === 'ask_user_question' && acceptNewQuestions
+            && question.openingTurn === state.turn && question.openingStep === state.step) continue
+          return 'This work is waiting for its project decision.'
+        }
+      })
     })
     ctx.effect(() => async () => {
       this.disposed = true
@@ -156,6 +214,46 @@ export class UserQuestionService extends TypertRemoteService {
     calls.delete(callId)
   }
 
+  /**
+   * Read the original root's durable questions and any associated continuation.
+   * @param session - exact Session whose own events determine progress.
+   * @returns questions indexed by stable decision identity.
+   */
+  projectWork(session: Session): ReadonlyMap<ProjectDecisionId, ProjectQuestionWork> {
+    const decisions = this.ctx.get('sessionProjections')?.stateOf(session, 'projectQuestionWork')?.decisions
+    if (decisions === undefined) return new Map()
+    const saved = this.projectMaps.get(decisions)
+    if (saved !== undefined) return saved
+    const byId = new Map(decisions.map(item => [item.id, item]))
+    this.projectMaps.set(decisions, byId)
+    return byId
+  }
+
+  /**
+   * Register business questions for the calling live root and this individual tool call.
+   * @param agent - calling Agent.
+   * @param callId - original logged tool call.
+   * @param questions - complete batch offered to project members.
+   * @param signal - tool cancellation.
+   * @returns the registered decision the original work is waiting for.
+   */
+  async openProjectQuestion(agent: Agent | undefined, callId: ToolCallId, questions: AskUserQuestionItem[], signal: AbortSignal): Promise<{
+    pending: true
+    decisionId: ProjectDecisionId
+    callId: ToolCallId
+  }> {
+    this.assertOpen()
+    if (agent === undefined) throw new UserQuestionError('a project question requires the original live root', 'CALLER_NOT_LIVE')
+    this.assertLiveRoot(agent)
+    if (questions.length === 0 || new Set(questions.map(question => question.id)).size !== questions.length) {
+      throw new UserQuestionError('project questions require a nonempty batch with distinct ids', 'INVALID_QUESTIONS')
+    }
+    const gateway = this.ctx.get('projectQuestionsGateway')
+    if (!gateway?.acceptNewQuestions) throw new UserQuestionError('project question registration is unavailable', 'PROJECT_QUESTIONS_UNAVAILABLE')
+    const decisionId = await gateway.open(agent, callId, questions, signal)
+    return { pending: true, decisionId, callId }
+  }
+
   /** Refuse new and resumed reply delivery after service withdrawal. */
   private assertOpen(): void {
     if (this.disposed) throw abortedQuestion()
@@ -200,6 +298,7 @@ export class UserQuestionService extends TypertRemoteService {
     signal.throwIfAborted()
     this.assertOpen()
     this.assertLiveRoot(agent)
+    if ([...this.projectWork(agent.session).values()].some(work => work.callId === callId)) return false
     const question = this.continued(agent).find(item => item.callId === callId)
     if (question === undefined) return false
     const queued = this.queuedReplies.get(agent.session)
@@ -268,6 +367,7 @@ export class UserQuestionService extends TypertRemoteService {
   async *attachWait(agent: Agent, callId: ToolCallId, signal: AbortSignal): AsyncIterable<{ remainingMs: number }> {
     this.assertOpen()
     this.assertLiveRoot(agent)
+    if ([...this.projectWork(agent.session).values()].some(work => work.callId === callId)) return
     const wait = this.waits.get(agent)?.get(callId)
     if (wait !== undefined) yield* wait.attach(signal)
   }

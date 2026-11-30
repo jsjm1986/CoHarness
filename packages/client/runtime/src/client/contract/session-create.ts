@@ -1,5 +1,21 @@
 import type { ConnectionRuntimeTarget } from '@deepseek-ai/dsh-client-connection/client'
-import type { SessionDraftId, SessionId, WorkspaceId } from '@deepseek-ai/dsh-api-remotes/client'
+import type { RpcError, SessionDraftId, SessionId, WorkspaceId } from '@deepseek-ai/dsh-api-remotes/client'
+
+/** Structured session-create failure. */
+export class SessionCreateError extends Error {
+  override readonly name = 'SessionCreateError'
+
+  /**
+   * @param rpcError - Host business or folded transport error.
+   * @param requestedSessionId - caller-preallocated id used for later stream/list reconciliation.
+   */
+  constructor(
+    readonly rpcError: RpcError,
+    readonly requestedSessionId: SessionId | undefined,
+  ) {
+    super(`session create failed: ${rpcError.code}: ${rpcError.message}`)
+  }
+}
 
 /** Browser-owned options for creating one root session through the Host API. */
 export interface SessionCreateOptions {

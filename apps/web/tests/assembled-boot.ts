@@ -216,7 +216,7 @@ export function mountAssembledApp(search = '?fixture'): void {
     })),
   }
   const html = renderIndexInjections('<head></head>', bootInjections(win.__DSH_BOOT__))
-  const facadeSource = /<head><script>([\s\S]*?)<\/script>/.exec(html)?.[1]
+  const facadeSource = /<script data-dsh-module-queue>([\s\S]*?)<\/script>/.exec(html)?.[1]
   if (facadeSource === undefined) throw new Error('missing injected ModuleLoader facade')
   ;(0, eval)(facadeSource)
   // Mirror the blocking Host-injected scripts before the Vite entry calls create().

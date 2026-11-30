@@ -17,7 +17,7 @@ import { bindRequestInteractions } from '@deepseek-ai/dsh-host-apiproxy/api/requ
 import { BrowserAuth } from './browser-auth.ts'
 import { DEFAULT_BROWSER_RPC_TIMEOUT_MS, DEFAULT_ENTRY_REQUEST_LIMIT } from './browser-timing.ts'
 import { HostConnectionService } from './rpc-host.ts'
-import { WebSocketDownlinks } from './websocket-downlink.ts'
+import { DEFAULT_DOWNLINK_COMPRESSION, WebSocketDownlinks } from './websocket-downlink.ts'
 import { buildConnectionRequestBoundary, createUpgradeRouteHandler } from './ws-upgrade.ts'
 
 export type {
@@ -118,8 +118,12 @@ export const inject = ['credentials']
 
 /** Plugin config: the deployment's non-loopback serving authorities. */
 export interface ConnectionConfig {
+  /** Allow authenticated project pages served by this Host to persist bounded conversation tails in IndexedDB. */
+  allowProjectLocalTailCache?: boolean
   /** Include runtime dispatch and unary processing durations in Server-Timing; disabled by default. */
   serverTiming?: boolean
+  /** Percentage of served documents eligible to report aggregate latency observations. */
+  browserPerformanceSamplePercent?: number
   /** Deadline for bounded browser unary RPC calls in milliseconds. */
   rpcTimeoutMs?: number
   /** Browser generation recovery timing delivered through the served index. */
@@ -160,10 +164,23 @@ export interface ConnectionConfig {
   preparedHistoryMessages?: number
   /** Interval between host-side WebSocket Ping control frames. */
   websocketHeartbeatIntervalMs?: number
+  /** RFC 7692 minimum message size in bytes and zlib level (0–9), or false to disable compression. */
+  websocketCompression?: false | {
+    /** Smallest message in bytes eligible for compression. */
+    thresholdBytes: number
+    /** zlib deflate level from 0 through 9. */
+    level: number
+  }
 }
 
 export const Config: z<ConnectionConfig> = z.object({
   serverTiming: z.boolean().default(false),
+  browserPerformanceSamplePercent: z.natural().max(100).default(0),
+  websocketCompression: z.union([z.const(false), z.object({
+    thresholdBytes: z.natural().max(Number.MAX_SAFE_INTEGER).default(DEFAULT_DOWNLINK_COMPRESSION.thresholdBytes),
+    level: z.natural().max(9).default(DEFAULT_DOWNLINK_COMPRESSION.level),
+  })]).default(DEFAULT_DOWNLINK_COMPRESSION),
+  allowProjectLocalTailCache: z.boolean().default(false),
   rpcTimeoutMs: z.natural().min(1).max(MAX_TIMER_DELAY_MS).default(DEFAULT_BROWSER_RPC_TIMEOUT_MS),
   recovery: z.object({
     backoffBaseMs: z.natural().min(1).max(MAX_TIMER_DELAY_MS).default(500),
@@ -312,8 +329,11 @@ export async function apply(ctx: Context, config?: ConnectionConfig): Promise<vo
   ctx.inject(['webServer'], (webCtx) => {
     assertImageBodyCapacity(webCtx, maxRequestBodyBytes)
     webCtx.on('webserver/index-inject', (table: IndexInjection[]) => {
+      if (config?.allowProjectLocalTailCache === true) table.push({ kind: 'global', name: '__DSH_PROJECT_TAIL_CACHE__', value: true })
       table.push({ kind: 'global', name: '__DSH_CONNECTION_RECOVERY__', value: recovery })
       table.push({ kind: 'global', name: '__DSH_CONNECTION_RPC_TIMEOUT_MS__', value: rpcTimeoutMs })
+      const samplePercent = config?.browserPerformanceSamplePercent ?? 0
+      if (samplePercent > 0) table.push({ kind: 'global', name: '__DSH_BROWSER_PERFORMANCE_SAMPLE_PERCENT__', value: samplePercent })
     })
     const fetchHandler = connection.createSharedFetchHandler(API_PATH, {
       async fetch(request) {
@@ -370,7 +390,7 @@ export async function apply(ctx: Context, config?: ConnectionConfig): Promise<vo
   })
   ctx.inject(['apiProxy', 'webServer'], (apiCtx) => {
     assertImageBodyCapacity(apiCtx, maxRequestBodyBytes)
-    const downlinks = new WebSocketDownlinks(apiCtx.apiProxy, websocketHeartbeatIntervalMs)
+    const downlinks = new WebSocketDownlinks(apiCtx.apiProxy, websocketHeartbeatIntervalMs, config?.websocketCompression)
     apiCtx.effect(() => {
       const routeLifetime = new AbortController()
       const inFlight = new Set<Promise<void>>()

@@ -2,7 +2,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, vi } from 'vitest'
 import type { SessionId, WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-remotes/client'
 import { SessionRuntime } from '../src/client/sessions/service.ts'
-import { SessionRuntimePool } from '../src/client/sessions/pool.ts'
+import { createTestSessionRuntimePool } from './session-pool-fixture.client.ts'
 import { clientSessionKey } from '@deepseek-ai/dsh-host-apiproxy/api'
 import { WorkspaceManager } from '../src/client/workspaces/manager.ts'
 import { DirectoryBrowseError, WorkspaceCreateError, WorkspaceRuntime } from '../src/client/workspaces/service.ts'
@@ -42,7 +42,7 @@ it.each(['plain', 'encoded-looking'] as const)('keeps %s draft reservations in w
   api.onWorkspaceList = async () => ok({ items: [workspace('alpha')] })
   api.onCreate = async request => ok({ sessionId: callField(request, 'sessionId') as SessionId })
   const base = new SessionRuntime(ctx, api, fakeRemote(api), undefined, { provideService: false })
-  const pool = new SessionRuntimePool(ctx, base, {
+  const pool = createTestSessionRuntimePool(ctx, base, {
     metadataTiming: { requestTimeoutMs: 15000, retryAfterMs: 10000 }, api, isLoopback: false, interactions: 'none',
     hostDescription: { getSnapshot: () => undefined, subscribe: () => () => {} },
     state: { getSnapshot: () => undefined, subscribe: () => () => {} },
@@ -398,6 +398,167 @@ describe('WorkspaceManager', () => {
       payload: { type: 'host/archived-sessions-changed', archivedSessionIds: [sid('s1')], archiveRevision: 1 },
     } as never)
     expect(manager.getSnapshot().archivedSessionIds).toEqual([])
+  })
+
+  it('keeps overlapping rejected edits out of the durable shell and retains independent pending restores', async () => {
+    const api = new FakeApiClient()
+    api.onWorkspaceList = async () => ok({
+      items: [workspace('one')], archivedSessionIds: [sid('a'), sid('b')], pinnedSessionIds: [], archiveRevision: 3,
+    })
+    const manager = new WorkspaceManager(api)
+    await manager.refresh()
+    const first = deferred<Awaited<ReturnType<FakeApiClient['onWorkspaceRename']>>>()
+    const second = deferred<Awaited<ReturnType<FakeApiClient['onWorkspaceRename']>>>()
+    api.onWorkspaceRename = () => first.promise
+    const earlier = manager.rename(wid('one'), 'Earlier')
+    api.onWorkspaceRename = () => second.promise
+    const later = manager.rename(wid('one'), 'Later')
+    expect(manager.getSnapshot().items[0]?.title).toBe('Later')
+    expect(manager.confirmedSnapshot().items[0]?.title).toBe('one')
+    const denied = err<never>({ code: 'internal', message: 'Unavailable', details: {} })
+    first.resolve(denied)
+    await earlier
+    second.resolve(denied)
+    await later
+    expect(manager.getSnapshot().items[0]?.title).toBe('one')
+
+    const restoreA = deferred<Awaited<ReturnType<FakeApiClient['onWorkspaceUnarchiveSession']>>>()
+    const restoreB = deferred<Awaited<ReturnType<FakeApiClient['onWorkspaceUnarchiveSession']>>>()
+    api.onWorkspaceUnarchiveSession = () => restoreA.promise
+    const a = manager.unarchiveSession(sid('a'))
+    api.onWorkspaceUnarchiveSession = () => restoreB.promise
+    const b = manager.unarchiveSession(sid('b'))
+    expect(manager.getSnapshot().archivedSessionIds).toEqual([])
+    expect(manager.confirmedSnapshot().archivedSessionIds).toEqual(['a', 'b'])
+    restoreA.resolve(denied)
+    await a
+    expect(manager.getSnapshot().archivedSessionIds).toEqual(['a'])
+    restoreB.resolve(denied)
+    await b
+    expect(manager.getSnapshot().archivedSessionIds).toEqual(['a', 'b'])
+  })
+
+  it('accepts a live archive baseline with a lower revision than the disk preview', async () => {
+    const api = new FakeApiClient()
+    const manager = new WorkspaceManager(api)
+    manager.hydrateShell({ items: [workspace('one')], archivedSessionIds: [sid('cached')], pinnedSessionIds: [], archiveRevision: 90 })
+    expect(manager.confirmedSnapshot().archivedSessionIds).toEqual([])
+    api.onWorkspaceList = async () => ok({ items: [], archivedSessionIds: [sid('actual')], pinnedSessionIds: [], archiveRevision: 1 })
+    await manager.refresh()
+    expect(manager.getSnapshot().archivedSessionIds).toEqual(['actual'])
+  })
+
+  it('applies optimistic pin/unpin, rename, delete, session reorder, and unarchive with rollback on failure', async () => {
+    const api = new FakeApiClient()
+    api.onWorkspaceList = () => Promise.resolve(ok({
+      items: [workspace('one', [sid('s1'), sid('s2')]), workspace('two')] as never[],
+      archivedSessionIds: [sid('s-arch')],
+      pinnedSessionIds: [sid('s1')],
+      archiveRevision: 1,
+    }))
+    const manager = new WorkspaceManager(api)
+    await manager.refresh()
+
+    // Optimistic rename + rollback on error and throw.
+    const renameGate = deferred<Awaited<ReturnType<FakeApiClient['onWorkspaceRename']>>>()
+    api.onWorkspaceRename = () => renameGate.promise
+    const renaming = manager.rename(wid('one'), 'renamed')
+    expect(manager.getSnapshot().items[0]?.title).toBe('renamed')
+    renameGate.resolve(err({ code: 'workspace-not-found', message: 'denied', details: { workspaceId: 'one' } }))
+    await expect(renaming).resolves.toMatchObject({ ok: false })
+    expect(manager.getSnapshot().items[0]?.title).toBe('one')
+
+    api.onWorkspaceRename = () => Promise.reject(new Error('rename wire down'))
+    const renameThrow = manager.rename(wid('one'), 'transient')
+    expect(manager.getSnapshot().items[0]?.title).toBe('transient')
+    await expect(renameThrow).rejects.toThrow('rename wire down')
+    expect(manager.getSnapshot().items[0]?.title).toBe('one')
+
+    // Optimistic delete + rollback on error and throw.
+    const deleteGate = deferred<Awaited<ReturnType<FakeApiClient['onWorkspaceDelete']>>>()
+    api.onWorkspaceDelete = () => deleteGate.promise
+    const deleting = manager.delete(wid('two'))
+    expect(manager.getSnapshot().items.map(i => i.workspaceId)).toEqual(['one'])
+    deleteGate.resolve(err({ code: 'workspace-not-found', message: 'busy', details: { workspaceId: 'two' } }))
+    await expect(deleting).resolves.toMatchObject({ ok: false })
+    expect(manager.getSnapshot().items.map(i => i.workspaceId)).toEqual(['one', 'two'])
+
+    api.onWorkspaceDelete = () => Promise.reject(new Error('delete wire down'))
+    const deleteThrow = manager.delete(wid('two'))
+    expect(manager.getSnapshot().items.map(i => i.workspaceId)).toEqual(['one'])
+    await expect(deleteThrow).rejects.toThrow('delete wire down')
+    expect(manager.getSnapshot().items.map(i => i.workspaceId)).toEqual(['one', 'two'])
+
+    // Optimistic insertSessionBefore + rollback on error and throw.
+    const reorderGate = deferred<Awaited<ReturnType<FakeApiClient['onWorkspaceInsertSessionBefore']>>>()
+    api.onWorkspaceInsertSessionBefore = () => reorderGate.promise
+    const reordering = manager.insertSessionBefore(wid('one'), sid('s2'), sid('s1'))
+    expect(manager.getSnapshot().items[0]?.sessionIds).toEqual([sid('s2'), sid('s1')])
+    reorderGate.resolve(err({ code: 'workspace-not-found', message: 'bad order', details: { workspaceId: 'one' } }))
+    await expect(reordering).resolves.toMatchObject({ ok: false })
+    expect(manager.getSnapshot().items[0]?.sessionIds).toEqual([sid('s1'), sid('s2')])
+
+    api.onWorkspaceInsertSessionBefore = () => Promise.reject(new Error('reorder wire down'))
+    const reorderThrow = manager.insertSessionBefore(wid('one'), sid('s2'), sid('s1'))
+    expect(manager.getSnapshot().items[0]?.sessionIds).toEqual([sid('s2'), sid('s1')])
+    await expect(reorderThrow).rejects.toThrow('reorder wire down')
+    expect(manager.getSnapshot().items[0]?.sessionIds).toEqual([sid('s1'), sid('s2')])
+
+    // Optimistic unarchive + rollback on error and throw.
+    const unarchiveGate = deferred<Awaited<ReturnType<FakeApiClient['onWorkspaceUnarchiveSession']>>>()
+    api.onWorkspaceUnarchiveSession = () => unarchiveGate.promise
+    const unarchiving = manager.unarchiveSession(sid('s-arch'))
+    expect(manager.getSnapshot().archivedSessionIds).toEqual([])
+    unarchiveGate.resolve(err({ code: 'internal', message: 'failed', details: {} }))
+    await expect(unarchiving).resolves.toMatchObject({ ok: false })
+    expect(manager.getSnapshot().archivedSessionIds).toEqual([sid('s-arch')])
+
+    api.onWorkspaceUnarchiveSession = () => Promise.reject(new Error('unarchive wire down'))
+    const unarchiveThrow = manager.unarchiveSession(sid('s-arch'))
+    expect(manager.getSnapshot().archivedSessionIds).toEqual([])
+    await expect(unarchiveThrow).rejects.toThrow('unarchive wire down')
+    expect(manager.getSnapshot().archivedSessionIds).toEqual([sid('s-arch')])
+
+    // Optimistic pin/unpin + rollback on error/throw + host push precedence.
+    const pinGate = deferred<Awaited<ReturnType<FakeApiClient['onWorkspacePinSession']>>>()
+    api.onWorkspacePinSession = () => pinGate.promise
+    const pinning = manager.pinSession(sid('s2'))
+    expect(manager.getSnapshot().pinnedSessionIds).toEqual([sid('s2'), sid('s1')])
+    pinGate.resolve(err({ code: 'internal', message: 'pin failed', details: {} }))
+    await expect(pinning).resolves.toMatchObject({ ok: false })
+    expect(manager.getSnapshot().pinnedSessionIds).toEqual([sid('s1')])
+
+    api.onWorkspacePinSession = () => Promise.reject(new Error('pin wire down'))
+    const pinThrow = manager.pinSession(sid('s2'))
+    expect(manager.getSnapshot().pinnedSessionIds).toEqual([sid('s2'), sid('s1')])
+    await expect(pinThrow).rejects.toThrow('pin wire down')
+    expect(manager.getSnapshot().pinnedSessionIds).toEqual([sid('s1')])
+
+    const unpinGate = deferred<Awaited<ReturnType<FakeApiClient['onWorkspaceUnpinSession']>>>()
+    api.onWorkspaceUnpinSession = () => unpinGate.promise
+    const unpinning = manager.unpinSession(sid('s1'))
+    expect(manager.getSnapshot().pinnedSessionIds).toEqual([])
+    unpinGate.resolve(err({ code: 'internal', message: 'unpin failed', details: {} }))
+    await expect(unpinning).resolves.toMatchObject({ ok: false })
+    expect(manager.getSnapshot().pinnedSessionIds).toEqual([sid('s1')])
+
+    api.onWorkspaceUnpinSession = () => Promise.reject(new Error('unpin wire down'))
+    const unpinThrow = manager.unpinSession(sid('s1'))
+    expect(manager.getSnapshot().pinnedSessionIds).toEqual([])
+    await expect(unpinThrow).rejects.toThrow('unpin wire down')
+    expect(manager.getSnapshot().pinnedSessionIds).toEqual([sid('s1')])
+
+    // A pushed host/pinned-sessions-changed frame outranks an in-flight pin reply.
+    const raceGate = deferred<Awaited<ReturnType<FakeApiClient['onWorkspacePinSession']>>>()
+    api.onWorkspacePinSession = () => raceGate.promise
+    const racing = manager.pinSession(sid('s2'))
+    manager.handleHostEnvelope({
+      rpcId: 'pin-push' as never,
+      payload: { type: 'host/pinned-sessions-changed', pinnedSessionIds: [sid('s3')] },
+    } as never)
+    raceGate.resolve(ok({ pinnedSessionIds: [sid('s2'), sid('s1')] }))
+    await racing
+    expect(manager.getSnapshot().pinnedSessionIds).toEqual([sid('s3')])
   })
 })
 

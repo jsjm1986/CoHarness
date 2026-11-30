@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/user-questions.md
 document:
-  en: fef5c577095a25a9d4871625b329aceaf9eee0f7
-  zh: f267ff394cf3fc2916738757d9fa89793dffb946
+  en: 38bafeac862555b545cf4946e50895dee2c02f76
+  zh: 9ea446b57e87b21cd64c23845296def172252029
 /user-interaction:
   en: bc5bf42af08a66aa
   zh: a90222f49abd2d0c
@@ -26,6 +26,9 @@ document:
 /user-interaction/timed-questions-and-late-replies:
   en: 6ef1d948e81a6818
   zh: 6496dae3aa3e07e8
+/user-interaction/shared-project-questions:
+  en: a7576557f43be08c
+  zh: 65451fe9d70c52df
 /user-interaction/errors:
   en: 5762b1498a426ab6
   zh: bb9987ec82103620

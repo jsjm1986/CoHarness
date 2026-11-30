@@ -2,9 +2,10 @@
 import assert from 'node:assert/strict';
 import { createHook } from 'node:async_hooks';
 import { parentPort, workerData } from 'node:worker_threads';
-import { DirectoryHandle } from '../../packages/entry/lib/directory.js';
+import { DirectoryHandle, readDirectoryFileMetadata } from '../../packages/entry/lib/directory.js';
 import { loadFlockBinding } from './flock-binding.js';
 
+if (workerData.phase === 'metadata') await (await DirectoryHandle.open(workerData.path)).close();
 let nativeWork = 0;
 const hook = createHook({ init(_id, type) { if (type === 'directory') nativeWork++; } });
 hook.enable();
@@ -16,9 +17,10 @@ try {
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
     });
   } else {
-    const opening = DirectoryHandle.open(workerData.path);
+    const opening = workerData.phase === 'metadata'
+      ? readDirectoryFileMetadata(workerData.path, 'sample') : DirectoryHandle.open(workerData.path);
     assert.equal(nativeWork, 1);
-    parentPort.postMessage({ type: 'queued', nativeWork });
+    parentPort.postMessage({ type: workerData.phase, nativeWork });
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
     await opening;
   }

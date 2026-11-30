@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import type { ConnectionHandle, SessionId } from '@deepseek-ai/dsh-client-connection/client'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-remotes/client'
 import { SessionRuntime } from '../src/client/sessions/service.ts'
-import { SessionRuntimePool } from '../src/client/sessions/pool.ts'
+import { createTestSessionRuntimePool } from './session-pool-fixture.client.ts'
 import { FakeApiClient, deferred, err, fakeRemote, ok } from './fake-api.client.ts'
 
 const target = { kind: 'project' as const, projectId: 7 }
@@ -41,7 +41,7 @@ async function fixture() {
   }
   const baseApi = new FakeApiClient()
   const base = new SessionRuntime(ctx, baseApi, fakeRemote(), undefined, { provideService: false })
-  const pool = new SessionRuntimePool(ctx, base, { ...connection, api: baseApi, forTarget: () => connection }, fakeRemote())
+  const pool = createTestSessionRuntimePool(ctx, base, { ...connection, api: baseApi, forTarget: () => connection }, fakeRemote())
   return { ctx, api, pool, signals,
     connect: () => {
       connected = true

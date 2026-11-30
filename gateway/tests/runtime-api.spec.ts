@@ -4,7 +4,7 @@ import { sessionLogicalFormatCatalog as sessionFormatCatalog } from '@deepseek-a
 import { documentRequestSchema, GATEWAY_DOCUMENT_STORE_PATH, type DocumentStoreRequest } from '@deepseek-ai/dsh-userdoc-gateway/protocol'
 import { UserDocError, userDocErrorStatus } from '@deepseek-ai/dsh-userdoc'
 import { generateKeyPairSync } from 'node:crypto'
-import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http'
+import { ServerResponse, type IncomingHttpHeaders, type IncomingMessage } from 'node:http'
 import type { Pool } from 'pg'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { UserRow } from '../src/auth.ts'
@@ -75,7 +75,7 @@ async function request(
   handler: RuntimeHandler,
   pathname: string,
   input: { body: unknown; principal?: string; token?: string; method?: string; stream?: boolean;
-    controlSubject?: Parameters<RuntimeHandler>[5] },
+    controlSubject?: Parameters<RuntimeHandler>[5]; captureHeaders?: Map<string,string> },
 ): Promise<RuntimeResponse> {
   const headers: IncomingHttpHeaders = {
     authorization: `Bearer ${input.token ?? RUNTIME_TOKEN}`,
@@ -90,17 +90,19 @@ async function request(
   } as IncomingMessage
   let status = 0
   let responseBody = ''
-  const res = {
-    setHeader() { return this },
-    writeHead(nextStatus: number) {
-      status = nextStatus
-      return this
-    },
-    end(chunk?: string | Buffer) {
-      if (chunk !== undefined) responseBody += Buffer.isBuffer(chunk) ? chunk.toString() : chunk
-      return this
-    },
-  } as unknown as ServerResponse
+  const res = new ServerResponse(req)
+  vi.spyOn(res, 'setHeader').mockImplementation((name, value) => {
+    input.captureHeaders?.set(name.toLowerCase(), String(value))
+    return res
+  })
+  vi.spyOn(res, 'writeHead').mockImplementation(nextStatus => {
+    status = nextStatus
+    return res
+  })
+  vi.spyOn(res, 'end').mockImplementation((chunk?: string | Buffer) => {
+    if (chunk !== undefined) responseBody += Buffer.isBuffer(chunk) ? chunk.toString() : chunk
+    return res
+  })
   const routePath = pathname.split('?', 1)[0] ?? pathname
   let handled: boolean
   if (input.stream === true) {
@@ -224,6 +226,26 @@ function fixture() {
   }
 }
 
+describe('personal directory receiver acknowledgments', () => {
+  it('publishes only the authenticated receiver head and requests a full snapshot for a missed base', async () => {
+    const runtime = fixture(), head = 'v1:1:4:node:' + 'a'.repeat(64) + ':' + 'b'.repeat(64)
+    const publish = vi.fn<NonNullable<RuntimeDependencies['workspaceCatalog']>['publish']>()
+      .mockResolvedValueOnce(head).mockResolvedValueOnce(null).mockResolvedValueOnce(undefined)
+    const handler = createRuntimeApiHandler({ ...runtime.deps,workspaceCatalog:{publish} })
+    const headers = new Map<string,string>(), path = '/internal/runtime/workspace/catalog'
+    const full = {revision:4,items:[]}
+    expect(await request(handler,path,{body:full,token:'invalid',captureHeaders:headers})).toMatchObject({status:401})
+    expect(publish).not.toHaveBeenCalled()
+    expect(await request(handler,path,{body:full,captureHeaders:headers})).toMatchObject({status:200,body:{synchronized:true}})
+    expect(headers.get('x-dsh-workspace-catalog-base')).toBe(head)
+    headers.clear()
+    expect(await request(handler,path,{body:{kind:'delta-v1',base:head,revision:5},captureHeaders:headers}))
+      .toMatchObject({status:409,body:{error:'workspace-catalog-base-changed'}})
+    expect(await request(handler,path,{body:full,captureHeaders:headers})).toMatchObject({status:200})
+    expect(headers.has('x-dsh-workspace-catalog-base')).toBe(false)
+  })
+})
+
 describe('private event principal renewal transport', () => {
   it('checks recovery approval before allowing managed profile reload and returns its stable refusal', async () => {
     const runtime = fixture()
@@ -274,6 +296,26 @@ describe('private event principal renewal transport', () => {
     expect(stillCurrent).toBe(false)
     expect(authenticate).toHaveBeenCalledTimes(2)
   })
+})
+
+it('reads handoff work for the authenticated project generation without a connected member', async () => {
+  const f = fixture()
+  const runtimeProjectDecisions = vi.fn(async () => [])
+  const forRuntime = vi.fn(() => ({ ...f.conversations, runtimeProjectDecisions }))
+  const handler = createRuntimeApiHandler({ ...f.deps, conversations: { forRuntime } })
+  const path = '/internal/runtime/project-questions/pending'
+  const get = (query: string, token = RUNTIME_TOKEN) => request(handler, path + query, { body: null, method: 'GET', token })
+  expect(await get('?sessionId=s&decisionId=q')).toMatchObject({ status: 200, body: { decisions: [] } })
+  expect(forRuntime).toHaveBeenCalledWith({ organizationId: ORGANIZATION_ID, runtimeId: RUNTIME_ID },
+    expect.objectContaining({ generation: GENERATION, projectInternalId: PROJECT_INTERNAL_ID }))
+  expect(runtimeProjectDecisions).toHaveBeenCalledWith({ sessionId: 's', decisionId: 'q' })
+  for (const query of ['?sessionId=', '?sessionId=s&sessionId=t', '?actor=1']) expect((await get(query)).status).toBe(400)
+  expect((await get('', 'retired-generation')).status).toBe(401)
+  f.deps.instances.authenticateRuntimeToken.mockResolvedValueOnce({
+    organizationId: ORGANIZATION_ID, target: { kind: 'user', id: CREATOR_ID, runtimeId: RUNTIME_ID }, generation: GENERATION,
+  })
+  expect((await get('')).status).toBe(403)
+  expect(runtimeProjectDecisions).toHaveBeenCalledTimes(1)
 })
 
 function documentAuthorityResponse(envelope: DocumentStoreRequest, signal = new AbortController().signal): RuntimeDocumentStoreHandler {
@@ -1142,6 +1184,37 @@ describe('runtime completed-turn push notifications', () => {
 })
 
 describe('runtime bounded session history', () => {
+  it('serves the exact scoped catalog snapshot in one metadata request', async () => {
+    const runtime = fixture()
+    const header: ConversationHeader = {
+      id: 'catalog-point', organizationId: ORGANIZATION_ID, creatorUserId: CREATOR_INTERNAL_ID,
+      projectId: PROJECT_INTERNAL_ID, visibility: 'private', sessionFormatVersion: 0, createdAt: CREATED_AT,
+    }
+    const content = { blank: false, visibleContentSeq: 10, lastPromptAt: CREATED_AT }
+    const readCatalogSnapshot = vi.fn(async () => ({ header, revision: '7:11', content }))
+    Object.assign(runtime.conversations, { readCatalogSnapshot })
+    const meta = () => request(runtime.handler, '/internal/runtime/session/meta?sessionId=catalog-point', { method: 'GET', body: {} })
+    const revision = () => request(runtime.handler, '/internal/runtime/session/revision?sessionId=catalog-point', { method: 'GET', body: {} })
+    expect(await revision()).toMatchObject({ status: 200, body: {
+      revision: `postgres:${ORGANIZATION_ID}:project:${String(PROJECT_ID)}:${RUNTIME_ID}:7:11`,
+    } })
+    expect(await meta()).toMatchObject({ status: 200, body: {
+      snapshotVersion: 1, header: { id: header.id }, content,
+      revision: `postgres:${ORGANIZATION_ID}:project:${String(PROJECT_ID)}:${RUNTIME_ID}:7:11`,
+    } })
+    expect(readCatalogSnapshot).toHaveBeenCalledWith({
+      organizationId: ORGANIZATION_ID, runtimeId: RUNTIME_ID, projectId: PROJECT_INTERNAL_ID,
+    }, header.id, expect.any(AbortSignal))
+    for (const outOfScope of [{ ...header, projectId: 'other-project' }, { ...header, organizationId: 'other-organization' }, { ...header, id: 'other-session' }]) {
+      readCatalogSnapshot.mockResolvedValueOnce({ header: outOfScope, revision: '7:11', content })
+      expect(await meta()).toMatchObject({ status: 404, body: { error: 'conversation-not-found' } })
+      readCatalogSnapshot.mockResolvedValueOnce({ header: outOfScope, revision: '7:11', content })
+      expect(await revision()).toMatchObject({ status: 200, body: { revision: null } })
+    }
+    expect(runtime.conversations.load).not.toHaveBeenCalled()
+    expect(runtime.conversations.listScoped).not.toHaveBeenCalled()
+  })
+
   it('serves a committed event only from the authenticated Runtime and exact Session', async () => {
     const runtime = fixture()
     const header: ConversationHeader = {

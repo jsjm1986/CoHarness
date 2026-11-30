@@ -29,3 +29,23 @@ export function withDeadline<T>(promise: Promise<T>, remainingMs: number, timeou
     )
   })
 }
+
+/**
+ * Wait for one operation within its caller's remaining lifetime and time budget.
+ * @param task - work observed through settlement even after the caller leaves.
+ * @param signal - caller cancellation, when supplied.
+ * @param timeoutMs - remaining budget in milliseconds.
+ * @returns the result or the caller's cancellation or deadline error.
+ */
+export async function waitForOperation<T>(task: Promise<T>, signal?: AbortSignal, timeoutMs?: number): Promise<T> {
+  const result = Promise.withResolvers<T>()
+  const abort = (): void => { result.reject(signal?.reason) }
+  task.then(result.resolve, result.reject)
+  signal?.addEventListener('abort', abort, { once: true })
+  if (signal?.aborted) abort()
+  try {
+    return await (timeoutMs === undefined ? result.promise : withDeadline(result.promise, timeoutMs, 'MCP operation timed out'))
+  } finally {
+    signal?.removeEventListener('abort', abort)
+  }
+}

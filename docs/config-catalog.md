@@ -527,8 +527,12 @@ export type Config = LocalConfig
 ```ts config-catalog
 /** Plugin config: the deployment's non-loopback serving authorities. */
 export interface ConnectionConfig {
+  /** Allow authenticated project pages served by this Host to persist bounded conversation tails in IndexedDB. */
+  allowProjectLocalTailCache?: boolean
   /** Include runtime dispatch and unary processing durations in Server-Timing; disabled by default. */
   serverTiming?: boolean
+  /** Percentage of served documents eligible to report aggregate latency observations. */
+  browserPerformanceSamplePercent?: number
   /** Deadline for bounded browser unary RPC calls in milliseconds. */
   rpcTimeoutMs?: number
   /** Browser generation recovery timing delivered through the served index. */
@@ -569,6 +573,13 @@ export interface ConnectionConfig {
   preparedHistoryMessages?: number
   /** Interval between host-side WebSocket Ping control frames. */
   websocketHeartbeatIntervalMs?: number
+  /** RFC 7692 minimum message size in bytes and zlib level (0–9), or false to disable compression. */
+  websocketCompression?: false | {
+    /** Smallest message in bytes eligible for compression. */
+    thresholdBytes: number
+    /** zlib deflate level from 0 through 9. */
+    level: number
+  }
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-client-connection -->
@@ -600,7 +611,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-client-modules`
 
 - `inject`: `loader`
-- `source`: [`packages/client/modules/src/index.ts:53`](../packages/client/modules/src/index.ts)
+- `source`: [`packages/client/modules/src/index.ts:54`](../packages/client/modules/src/index.ts)
 
 ```ts config-catalog
 /** Startup transport grouping; module application keeps the declared graph order. */
@@ -1563,7 +1574,7 @@ export type Config = LocalConfig
 ## `@deepseek-ai/dsh-gateway-execution`
 
 - `inject`: `gatewayRuntime` · `agents` · `sessions` · `sessionQuery` · `permissionPresets` · `sandboxPolicy` · `sessionProjections`
-- `source`: [`packages/context/gateway-execution/src/index.ts:35`](../packages/context/gateway-execution/src/index.ts)
+- `source`: [`packages/context/gateway-execution/src/index.ts:36`](../packages/context/gateway-execution/src/index.ts)
 
 ```ts config-catalog
 /** Reconnection applies to authorization updates, never to model or tool effects. */
@@ -1588,13 +1599,15 @@ export interface Config {
 ## `@deepseek-ai/dsh-gateway-runtime`
 
 - `inject`: `connection`
-- `source`: [`packages/context/gateway-runtime/src/index.ts:545`](../packages/context/gateway-runtime/src/index.ts)
+- `source`: [`packages/context/gateway-runtime/src/index.ts:565`](../packages/context/gateway-runtime/src/index.ts)
 
 ```ts config-catalog
 /** Managed readiness and Workspace metadata publication settings. */
 export interface Config {
   /** Maximum duration of a Workspace catalog publication, in milliseconds. */
   workspaceCatalogTimeoutMs?: number
+  /** Delay for coalescing conversation metadata publications. Zero publishes each change immediately. */
+  workspaceCatalogDebounceMs?: number
   /** Loader entry ids that must each have one active instance before readiness; absent means no additional entries. */
   requiredPlugins?: string[]
   /** Log metadata-only timings for managed model input, resource admission and provider attempts. Defaults to false. */
@@ -1793,6 +1806,8 @@ export interface Config {
   workspaceFileMaxLines?: number
   /** Maximum direct children returned by one remote Workspace listing. */
   workspaceFileMaxEntries?: number
+  /** Maximum concurrent metadata reads for one directory listing. */
+  workspaceFileStatConcurrency?: number
   /** Maximum Client metadata records retained for this runtime. */
   workspaceFileMaxResources?: number
 }
@@ -1823,7 +1838,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-host-frontend-static`
 
 - `inject`: `webServer` · `connection`
-- `source`: [`packages/host/frontend-static/src/index.ts:31`](../packages/host/frontend-static/src/index.ts)
+- `source`: [`packages/host/frontend-static/src/index.ts:30`](../packages/host/frontend-static/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config: the dist anchor. */
@@ -2876,6 +2891,27 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-plugin-package-inventory-deepseek -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-project-questions-gateway -->
+<a id="deepseek-aidsh-project-questions-gateway"></a>
+
+## `@deepseek-ai/dsh-project-questions-gateway`
+
+- `inject`: `gatewayRuntime` · `sessionController` · `sessionPersistence` · `userQuestions` · `agents` · `sessions` · `executionAuthority`
+- `source`: [`packages/interaction/project-questions-gateway/src/index.ts:19`](../packages/interaction/project-questions-gateway/src/index.ts)
+
+```ts config-catalog
+/** Per-runtime registration policy and interval for recovering missed notifications. */
+export interface Config {
+  /** Publish newly asked business questions to the owning project. */
+  acceptNewQuestions: boolean
+  /** Maximum interval between checks for a decision already saved by the Gateway. */
+  pollIntervalMs: number
+  /** Delay after a failed pending query, unconfirmed content write, or first blocked continuation. */
+  retryIntervalMs: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-project-questions-gateway -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-ptc-runtime-node -->
 <a id="deepseek-aidsh-ptc-runtime-node"></a>
 
@@ -3295,7 +3331,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-session-persistence-gateway`
 
 - `inject`: `sessions` · `gatewayRuntime`
-- `source`: [`packages/session/session-persistence-gateway/src/index.ts:94`](../packages/session/session-persistence-gateway/src/index.ts)
+- `source`: [`packages/session/session-persistence-gateway/src/index.ts:95`](../packages/session/session-persistence-gateway/src/index.ts)
 
 ```ts config-catalog
 /** Provider tunables for coordinator caching, write coalescing, and loopback requests. */
@@ -3319,7 +3355,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-session-persistence-jsonl`
 
-- `source`: [`packages/session/session-persistence-jsonl/src/index.ts:98`](../packages/session/session-persistence-jsonl/src/index.ts)
+- `source`: [`packages/session/session-persistence-jsonl/src/index.ts:101`](../packages/session/session-persistence-jsonl/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config for the JSONL backend's root and physical encoding. */
@@ -3488,7 +3524,7 @@ export interface Config {
 
 - `inject`: `sessions`
 - `refs`: `BatchLogRecordProcessorOptions` (`@opentelemetry/sdk-logs`) · `OTLPExporterNodeConfigBase` (`@opentelemetry/otlp-exporter-base`)
-- `source`: [`packages/session/session-telemetry-otel/src/index.ts:132`](../packages/session/session-telemetry-otel/src/index.ts)
+- `source`: [`packages/session/session-telemetry-otel/src/index.ts:159`](../packages/session/session-telemetry-otel/src/index.ts)
 
 ```ts config-catalog
 /**

@@ -82,6 +82,31 @@ describePg('Runtime-qualified PostgreSQL Session storage', () => {
     expect((await owner.repository.search(owner.organizationId, '\u0000')).find(row => row.sessionId === id)?.content).toBe(content)
   })
 
+  it('returns exactly the catalog row for one existing Session in its Runtime and owner scope', async () => {
+    const [owner, sibling, otherOrganization] = owners
+    const id = randomUUID()
+    const scope = { organizationId: owner!.organizationId, runtimeId: owner!.runtimeId, creatorUserId: owner!.userId }
+    const repository = owner!.repository
+    const prompt = { seq: 0, type: 'user/message', time: 991, data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'visible' }] } }
+    await repository.append(id, randomUUID(), [prompt], header(owner!, id))
+    const first = (await repository.listScoped(scope)).find(item => item.header.id === id)
+    expect(first?.content).toEqual({ blank: false, visibleContentSeq: 0, lastPromptAt: 991 })
+    expect(await repository.readCatalogSnapshot(scope, id)).toEqual(first)
+    expect(await repository.readCatalogSnapshot({ ...scope, creatorUserId: owner!.otherId }, id)).toBeUndefined()
+    expect(await repository.readCatalogSnapshot({ ...scope, projectId: randomUUID() }, id)).toBeUndefined()
+    for (const foreign of [sibling!, otherOrganization!]) {
+      expect(await foreign.repository.readCatalogSnapshot({ organizationId: foreign.organizationId, runtimeId: foreign.runtimeId }, id)).toBeUndefined()
+    }
+    await repository.append(id, randomUUID(), [{ ...prompt, seq: 1, time: 995 }])
+    const after = await repository.readCatalogSnapshot(scope, id)
+    expect(after).toEqual((await repository.listScoped(scope)).find(item => item.header.id === id))
+    expect(after?.revision).not.toBe(first?.revision)
+    expect(after?.content).toEqual({ blank: false, visibleContentSeq: 1, lastPromptAt: 995 })
+    await expect(repository.readCatalogSnapshot(scope, id, AbortSignal.abort())).rejects.toMatchObject({ code: 'aborted' })
+    await repository.removeTree(owner!.organizationId, id)
+    expect(await repository.readCatalogSnapshot(scope, id)).toBeUndefined()
+  })
+
   it('retains NUL-bearing archive search content without changing its original text', async () => {
     const owner = owners[0]!, id = randomUUID(), content = 'archive-left\u0000archive-right'
     const service = new ConversationArchiveService(owner.context)

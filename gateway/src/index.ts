@@ -52,7 +52,7 @@ import { PostgresProgressService } from './postgres/progress-service.ts'
 import { PostgresProgressUsage } from './postgres/progress-usage.ts'
 import {
   createPostgresPool,
-  databaseControlUrl,
+  databaseControlUrl, databaseAdmissionUrl,
   databaseUrlFromFile,
   errorCodeForDiagnostics,
   poolAdmissionSnapshot,
@@ -153,14 +153,18 @@ const cfg = loadConfig(effectiveEnvironment)
 if (cfg.releaseId !== undefined) console.log(`[gateway] release ${cfg.releaseId}`)
 const databaseUrl = await databaseUrlFromFile(effectiveEnvironment)
 const controlDatabaseUrl = databaseControlUrl(databaseUrl, effectiveEnvironment.HGW_DATABASE_CONTROL_TUNNEL_PORT)
+const admissionTunnelPort = effectiveEnvironment.HGW_DATABASE_ADMISSION_TUNNEL_PORT
+const admissionDatabaseUrl = databaseAdmissionUrl(databaseUrl, admissionTunnelPort, effectiveEnvironment.HGW_DATABASE_CONTROL_TUNNEL_PORT)
 const pool = createPostgresPool(databaseUrl, {
   max: cfg.databaseMaxConnections,
   min: cfg.databaseMinConnections,
   maxCheckoutQueue: cfg.databaseMaxCheckoutQueue,
   connectionTimeoutMillis: cfg.databaseConnectionTimeoutMs,
 })
+const controlMinConnections = Math.min(2, cfg.databaseControlMaxConnections)
 const controlPool = createPostgresPool(controlDatabaseUrl, {
   max: cfg.databaseControlMaxConnections,
+  min: controlMinConnections,
   maxCheckoutQueue: cfg.databaseControlMaxCheckoutQueue,
   connectionTimeoutMillis: cfg.databaseConnectionTimeoutMs,
   application_name: `hgw-control:${cfg.computeNodeName}`,
@@ -170,11 +174,19 @@ const accessListenerPool = createPostgresPool(controlDatabaseUrl, {
   connectionTimeoutMillis: cfg.databaseConnectionTimeoutMs,
   application_name: `hgw-access:${cfg.computeNodeName}`,
 })
-const gatewayPools = [pool, controlPool, accessListenerPool]
+const admissionMinConnections = Math.min(2, cfg.databaseAdmissionMaxConnections)
+const admissionPool = admissionTunnelPort === undefined ? pool : createPostgresPool(admissionDatabaseUrl, {
+  max: cfg.databaseAdmissionMaxConnections,
+  min: admissionMinConnections,
+  maxCheckoutQueue: cfg.databaseMaxCheckoutQueue,
+  connectionTimeoutMillis: cfg.databaseConnectionTimeoutMs,
+  application_name: `hgw-admission:${cfg.computeNodeName}`,
+})
+const gatewayPools = new Set([pool, controlPool, accessListenerPool, admissionPool])
 let poolClosure: Promise<void> | undefined
 function closeGatewayPools(): Promise<void> {
   return poolClosure ??= (async () => {
-    const outcomes = await Promise.allSettled(gatewayPools.map(source => source.end()))
+    const outcomes = await Promise.allSettled([...gatewayPools].map(source => source.end()))
     const failures = outcomes.flatMap<unknown>(result => result.status === 'rejected' ? [result.reason] : [])
     if (failures.length > 0) throw new AggregateError(failures, 'Gateway PostgreSQL pools did not close')
   })()
@@ -199,6 +211,11 @@ if (cfg.databaseMinConnections > 0) {
     async () => { (await pool.connect()).release() }))
     .catch((error: unknown) => { console.error('[gateway] PostgreSQL pool warm-up failed:', error) })
 }
+if (controlMinConnections > 0) {
+  void Promise.all(Array.from({ length: controlMinConnections },
+    async () => { (await controlPool.connect()).release() }))
+    .catch((error: unknown) => { console.error('[gateway] PostgreSQL control pool warm-up failed:', error) })
+}
 const startupAbort = new AbortController()
 const onStartupSignal = (): void => { startupAbort.abort() }
 process.once('SIGINT', onStartupSignal)
@@ -207,7 +224,14 @@ const context = await (async () => {
   try {
     return await withDatabaseStartupRetry(async () => {
       await runMigrations(pool, join(import.meta.dirname, '../deploy/postgres/migrations'))
-      return resolvePostgresRuntimeContext(pool, cfg.organizationSlug, cfg.computeNodeName)
+      const business = await resolvePostgresRuntimeContext(pool, cfg.organizationSlug, cfg.computeNodeName)
+      if (admissionPool !== pool) {
+        const admission = await resolvePostgresRuntimeContext(admissionPool, cfg.organizationSlug, cfg.computeNodeName)
+        if (admission.organizationId !== business.organizationId || admission.nodeId !== business.nodeId) {
+          throw new Error('The admission forward must reach the governance database of this computer.')
+        }
+      }
+      return business
     }, {
       initialDelayMs: cfg.databaseStartupRetryInitialMs,
       maxDelayMs: cfg.databaseStartupRetryMaxMs,
@@ -302,7 +326,7 @@ await pool.query('UPDATE harness.compute_nodes SET principal_public_key=$3 WHERE
 const instanceRepository = new PostgresInstanceRepository(context, cfg.instancePortBase, nodeProjects, nodeFiles, cfg.runtimeTokenCacheMs)
 const authenticateRuntimeControlToken = (token: string) =>
   instanceRepository.authenticateRuntimeControlToken(token, controlPool, baselineWriteEpoch)
-const conversations = new PostgresConversationStore(pool, contentVolume)
+const conversations = new PostgresConversationStore(pool, contentVolume, context.nodeId)
 // Launcher is local child-process (dev) unless HGW_LAUNCHER=systemd (Linux prod);
 // the systemd options factory is only evaluated in the systemd case.
 const launcher = selectLauncher(cfg, () => ({
@@ -480,7 +504,7 @@ const stewardStatementPool = createPostgresPool(databaseUrl, {
   connectionTimeoutMillis: cfg.databaseConnectionTimeoutMs,
   application_name: 'dsh-steward-query',
 })
-gatewayPools.push(stewardStatementPool)
+gatewayPools.add(stewardStatementPool)
 const stewardQuery = new StewardQueryService(context, cfg.steward.enabled, stewardStatementPool)
 const performanceObserver = new GatewayPerformanceObserver({
   enabled: cfg.performanceEnabled,
@@ -494,7 +518,7 @@ const computerAccess = new PostgresComputerAccess(context, cfg.runtimeCatalog, c
 const topology = new PostgresDeploymentTopology(context, { legacyForwarding: cfg.nodeService.forwarding,
   refreshAfterMs: cfg.deploymentContextRefreshMs, pageSize: cfg.runtimeCatalog.pageSize, maxBytes: cfg.runtimeCatalog.maxBytes,
   allowedOrigins: cfg.publicOrigins, monitor: accessMonitor })
-const runtimeAdmission = new PostgresRuntimeAssetAdmission(context, baselineWriteEpoch, cfg.nodeContent === undefined ? undefined : nodeProjects)
+const runtimeAdmission = new PostgresRuntimeAssetAdmission(context, baselineWriteEpoch, cfg.nodeContent === undefined ? undefined : nodeProjects, admissionPool)
 const nodeServiceProxy = new GatewayNodeServiceProxy({
   assertNode: id => topology.assertNode(id),
   localNodeId: context.nodeId as RuntimeNodeId,
@@ -537,6 +561,7 @@ const poolUsage = (source: typeof pool) => ({
   total: source.totalCount, idle: source.idleCount, waiting: source.waitingCount,
   maximum: source.options.max ?? null, admission: poolAdmissionSnapshot(source),
 })
+const releaseAssets = ReleaseAssets.forConfig(cfg)
 const deps: GatewayDeps = {
   revalidateOnComputer:token=>auth.validateOnComputer(token),
   qualifyStreamOnComputer: token => auth.qualifyForStreamOnComputer(token, pool),
@@ -574,6 +599,7 @@ const deps: GatewayDeps = {
   audit,
   governance,
   collaboration,
+  projectDecisions: collaboration,
   progress,
   documents: documentCatalog,
   archives,
@@ -612,9 +638,10 @@ const deps: GatewayDeps = {
   leaseControlGate: refreshNodeControlGate,
   governanceRecovery: governanceRebuildAdmission,
   writerSpan,
-  releaseAssets: ReleaseAssets.forConfig(cfg),
+  releaseAssets,
   databasePerformance: () => ({
     ...poolUsage(pool), control: poolUsage(controlPool), accessListener: poolUsage(accessListenerPool),
+    ...(admissionPool === pool ? {} : { sessionAdmission: poolUsage(admissionPool) }),
   }),
   readiness: async (signal) => {
     signal?.throwIfAborted()
@@ -1158,6 +1185,7 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
   await settle([
     () => peerBackupRelay.close(),
     () => runtimeAssets.close(),
+    () => releaseAssets?.close(),
     () => nodeServiceProxy?.close(),
     () => progress.close(), () => gatewayModelBudget.close(), () => resourcePressure.dispose(), () => tunnelAccess.shutdown(),
   ])

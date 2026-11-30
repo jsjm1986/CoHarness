@@ -7,8 +7,8 @@ import { Context, FiberState, Service, type Fiber } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { z as zod } from 'zod'
 import type { Branded } from '@deepseek-ai/dsh-brand'
-import { assertNever, chunkHasVisibleText, deepFreeze } from '@deepseek-ai/dsh-llm'
-import type { GenerateOptions, LlmRuntime, MessageId, StreamChunk } from '@deepseek-ai/dsh-llm'
+import { assertNever, deepFreeze } from '@deepseek-ai/dsh-llm'
+import type { GenerateOptions, LlmRuntime, MessageId } from '@deepseek-ai/dsh-llm'
 import type {
   Session,
   SessionEvent,
@@ -320,20 +320,6 @@ interface SessionTitleWorkState {
   active?: ActiveProviderWork
 }
 
-/** Let a budgeted reply reach visible output before starting its auxiliary provider. */
-async function* afterReplyStarts(stream: AsyncIterable<StreamChunk>, startTitle: () => void): AsyncIterable<StreamChunk> {
-  let start: (() => void) | undefined = startTitle
-  try {
-    for await (const chunk of stream) {
-      if (start !== undefined && chunkHasVisibleText(chunk)) {
-        start()
-        start = undefined
-      }
-      yield chunk
-    }
-  } finally { start?.() }
-}
-
 /** Validate one positive integer configuration field. */
 function assertPositiveInteger(name: keyof Config, value: number): void {
   if (!Number.isInteger(value) || value <= 0) {
@@ -439,9 +425,8 @@ export class SessionTitleService extends Service {
     const onMainRequest = this.onMainRequest.bind(this)
     for (const event of ['llm/stream', 'llm/orchestration'] as const) {
       ctx.on(event, function (this: LlmRuntime, options, next) {
-        const startTitle = onMainRequest(this, options)
-        const stream = next()
-        return startTitle === undefined ? stream : afterReplyStarts(stream, startTitle)
+        onMainRequest(this, options)
+        return next()
       }, { global: true, prepend: true })
     }
     ctx.on('session/disposed', (session) => {
@@ -615,7 +600,7 @@ export class SessionTitleService extends Service {
   }
 
   /** Select automatic work from the matching loop request, including when its route has not changed. */
-  private onMainRequest(runtime: LlmRuntime, options: GenerateOptions): (() => void) | undefined {
+  private onMainRequest(runtime: LlmRuntime, options: GenerateOptions): void {
     if (!this.serviceActive() || options.sessionId === undefined || !runtime.isAgentLoopRequest(options)) return
     const session = this.ctx.sessions.get(options.sessionId)
     const state = session === undefined ? undefined : this.work.get(session)
@@ -631,7 +616,7 @@ export class SessionTitleService extends Service {
     const selected = { provider: options.provider, model: options.model }
     if (this.ctx.get('resourceBudgetRequired') === true) {
       pending.route = selected
-      return () => { this.startPending(session, state, pending, selected) }
+      return
     }
     this.startPending(session, state, pending, selected)
   }

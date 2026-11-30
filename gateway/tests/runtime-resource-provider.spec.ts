@@ -343,7 +343,7 @@ describePg('managed Runtime resource provider', () => {
       await changeAuthority[change](false)
       await unlock()
       expect((await outcome)[0]).toMatchObject({ status: 'rejected', reason: { reason: 'refused' } })
-      expect(initialReplies[0]).toEqual({ state: 'active' })
+      expect(initialReplies[0]).toEqual({ state: 'refused', reason: 'authority-unavailable' })
       await expect(stat(marker)).rejects.toMatchObject({ code: 'ENOENT' })
       await expect.poll(async () => (await f.budget.snapshot()).kinds.process).toMatchObject({ active: 0, queued: 0, uncertain: 0 })
       await changeAuthority[change](true)
@@ -596,7 +596,7 @@ describePg('managed Runtime resource provider', () => {
     expect(adapterOptions).not.toHaveProperty('resourceOrigin')
     expect((await f.budget.snapshot()).kinds.model.active).toBe(1)
     while (!(await iterator.next()).done) { /* drain the admitted model response */ }
-    expect((await f.budget.snapshot()).kinds.model.active).toBe(0)
+    await expect.poll(async () => (await f.budget.snapshot()).kinds.model.active).toBe(0)
   })
 
   it('cancels a queued model before its adapter is called', async () => {
@@ -943,23 +943,22 @@ describePg('managed Runtime resource provider', () => {
       ctx.emit('session/event', sessionObj, { type: 'assistant/message', seq: 2, time: 2, data: { turn: 1, step: 1 } } as never)
       ctx.emit('session/event', sessionObj, { type: 'step/end', seq: 3, time: 3, data: { turn: 1, step: 1 } } as never)
       ctx.emit('session/event', sessionObj, { type: 'turn/end', seq: 4, time: 4, data: { turn: 1, reason: { kind: 'completed' } } } as never)
-      const lines = output.mock.calls.map(([line]) => String(line))
       const parse = (prefix: string) => {
+        const lines = output.mock.calls.map(([line]) => String(line))
         const match = lines.find(line => line.startsWith(prefix))
         if (match === undefined) throw new Error(`missing log line ${prefix}`)
         return JSON.parse(match.slice(prefix.length)) as Record<string, unknown>
       }
       const admission = parse('[model-resource-timing] ')
-      const finish = parse('[model-resource-finish-timing] ')
       const tail = parse('[model-turn-tail-timing] ')
       expect(admission).toMatchObject({ originKind: 'session', outcome: 'granted' })
+      expect(tail).toMatchObject({
+        turn: 1, reason: 'completed', assistantEventType: 'assistant/message', assistantSeq: 2,
+      })
+      const finish = await vi.waitFor(() => parse('[model-resource-finish-timing] '))
       expect(typeof finish.startedAt).toBe('number')
       expect(finish).toMatchObject({
         operationId: admission.operationId, originKind: 'session', outcome: 'quiescent', acknowledged: true,
-      })
-      expect(tail).toMatchObject({
-        turn: 1, reason: 'completed', assistantEventType: 'assistant/message', assistantSeq: 2,
-        resourceOperationId: admission.operationId, resourceFinishOutcome: 'quiescent', resourceFinishAcknowledged: true,
       })
     } finally {
       output.mockRestore()

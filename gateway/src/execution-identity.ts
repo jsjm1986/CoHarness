@@ -4,7 +4,7 @@ import {requireNodeContentRelations,type NodeContentCheckInput} from './node-con
 import { createHash } from 'node:crypto'
 import type { ServerResponse } from 'node:http'
 import type { Pool, PoolClient } from 'pg'
-import type { GatewayAccessMonitor } from './access-invalidation.ts'
+import type { GatewayAccessMonitor, ProjectQuestionWatch } from './access-invalidation.ts'
 import { transaction, type Queryable } from './postgres/database.ts'
 import type { ConversationHeader } from './postgres/conversation-repository.ts'
 import { publicNumber } from './postgres/runtime-context.ts'
@@ -253,9 +253,10 @@ async function verifyAttributionStorage(database: Queryable, storage: ExecutionS
  * @param nodeId - owning Gateway computer; other computers' qualification changes are excluded.
  * @param authorize - current Runtime credential and connection eligibility, rechecked before each heartbeat.
  * @param authorizationTimeoutMs - deadline for one authority read, independent of the heartbeat interval.
+ * @param questions - authenticated project allocation when the Runtime negotiated question hints.
  */
 export function watchExecutionAccess(monitor: GatewayAccessMonitor, response: ServerResponse, heartbeatMs: number,
-  nodeId: string, authorize: () => Promise<boolean>, authorizationTimeoutMs: number): void {
+  nodeId: string, authorize: () => Promise<boolean>, authorizationTimeoutMs: number, questions?: ProjectQuestionWatch): void {
   let heartbeat: NodeJS.Timeout | undefined
   let deadline: NodeJS.Timeout | undefined
   let checking = false
@@ -271,12 +272,14 @@ export function watchExecutionAccess(monitor: GatewayAccessMonitor, response: Se
     if (subject.userId === undefined && subject.projectId === undefined) response.destroy()
     else write({ type: 'invalidate', ...subject })
   })
+  const stopQuestions = questions && monitor.subscribeProjectQuestions?.(questions, () => write({ type: 'project-questions/changed' }))
   const cleanup = (): void => {
     if (closed) return
     closed = true
     if (heartbeat !== undefined) clearInterval(heartbeat)
     if (deadline !== undefined) clearTimeout(deadline)
     unsubscribe()
+    stopQuestions?.()
   }
   response.once('close', cleanup)
   response.once('error', cleanup)
@@ -308,6 +311,202 @@ export function watchExecutionAccess(monitor: GatewayAccessMonitor, response: Se
     }, heartbeatMs)
     heartbeat.unref()
   }
+}
+
+/** Read an immutable execution scope and its distinct witness actors in one SQL round trip. */
+async function readScopeWithActors(subject: ExecutionRuntimeSubject, sessionId: string, id: string): Promise<{
+  scope: ExecutionScopeRow; actors: string[]
+}> {
+  const { schema, db } = subject.storage
+  const rows = await db.query<ExecutionScopeRow & { matched_inputs: number; actors: string[] }>(
+    `SELECT s.id,s.revision::text,s.input_ids,s.primary_actor_user_id,s.unverified,
+      (SELECT count(*)::int FROM ${schema}.execution_inputs i
+        WHERE i.id=ANY(s.input_ids) AND i.organization_id=$1 AND i.runtime_kind=$2
+          AND i.runtime_public_id=$3 AND i.runtime_id=$5) AS matched_inputs,
+      COALESCE((SELECT array_agg(DISTINCT actor) FROM ${schema}.execution_inputs i, LATERAL unnest(i.actor_user_ids) actor
+        WHERE i.id=ANY(s.input_ids) AND i.organization_id=$1 AND i.runtime_kind=$2
+          AND i.runtime_public_id=$3 AND i.runtime_id=$5), ARRAY[]::uuid[]) AS actors
+    FROM ${schema}.execution_scopes s WHERE ${SESSION_SCOPE} AND s.id=$6`,
+    [...scope(subject, sessionId), id],
+  )
+  const row = rows.rows[0]
+  if (row === undefined) throw new ExecutionIdentityError(403, 'execution scope belongs to another Session or runtime')
+  const distinctIds = new Set(row.input_ids).size
+  if (row.matched_inputs !== distinctIds) throw new ExecutionIdentityError(403, 'execution input belongs to another Session or runtime')
+  return { scope: row, actors: row.actors }
+}
+
+async function eligibleActors(nodeId: string, client: PoolClient, subject: ExecutionRuntimeSubject, sessionId: string, actorIds: string[], capability: Capability): Promise<ActorRow[]> {
+  const result = await client.query<ActorRow>(`SELECT u.id,u.public_id::text,m.role
+    ${capability === 'auto-review' ? ',u.auto_review_eligible' : ''}
+    FROM harness.users u JOIN harness.memberships m ON m.organization_id=u.organization_id AND m.user_id=u.id
+    JOIN harness.organizations o ON o.id=u.organization_id
+    WHERE u.organization_id=$1 AND u.id=ANY($2::uuid[]) AND u.status='active' AND u.deleted_at IS NULL
+      AND m.status='active' AND o.status='active'
+      AND harness.computer_use_allowed(u.organization_id,u.id,$3)
+      FOR SHARE OF u,m`, [subject.organizationId, actorIds, nodeId])
+  if (result.rows.length !== actorIds.length || result.rows.some(actor =>
+    capability === 'auto-review' && actor.auto_review_eligible !== true)) {
+    throw new ExecutionIdentityError(403, 'an execution actor is no longer eligible')
+  }
+  const resource = capability === 'plugin-management' ? 'plugin'
+    : capability === 'desktop' ? 'desktop'
+    : capability === 'ssh' ? 'ssh'
+    : capability === 'memory' ? 'memory' : undefined
+  if (resource !== undefined) {
+    // Plugin management keeps administrators unqualified by policy; every
+    // other actor needs an enabled grant, and a project target needs the
+    // project's grant whenever any non-admin actor participates.
+    const needed = capability === 'plugin-management'
+      ? result.rows.filter(actor => actor.role !== 'admin').map(actor => actor.id)
+      : actorIds
+    if (needed.length > 0) {
+      const users = await client.query<{ user_id: string }>(`SELECT user_id FROM harness.${resource}_access_policies
+        WHERE organization_id=$1 AND user_id=ANY($2::uuid[]) AND node_id=$3 AND enabled FOR SHARE`, [subject.organizationId, needed, nodeId])
+      if (users.rows.length !== needed.length) throw new ExecutionIdentityError(403, `an execution actor lacks ${resource} qualification`)
+      if (subject.target.kind === 'project') {
+        const project = await client.query(`SELECT 1 FROM harness.${resource}_access_policies
+          WHERE organization_id=$1 AND project_id=$2 AND node_id=$3 AND enabled FOR SHARE`, [subject.organizationId, subject.projectInternalId, nodeId])
+        if (project.rowCount !== 1) throw new ExecutionIdentityError(403, `${resource} access is not enabled for this project`)
+      }
+    }
+  }
+  if (subject.target.kind === 'user') {
+    if (capability === 'memory') throw new ExecutionIdentityError(403, 'memory qualification applies only to project runtimes')
+    if (result.rows.some(actor => publicNumber(actor.public_id, 'execution actor') !== subject.target.id)) throw new ExecutionIdentityError(403, 'personal execution cannot borrow another account')
+    return result.rows
+  }
+  const { schema, db } = subject.storage
+  let nodeProjectGate: { steward_ok: boolean; members: Array<{ user_id: string; access_mode: string }> } | undefined
+  if (schema === 'node_content') {
+    const gate = await client.query<{
+      steward_ok: boolean
+      members: Array<{ user_id: string; access_mode: string }>
+    }>(`WITH project_check AS MATERIALIZED (
+        SELECT (p.kind='standard' OR (
+            SELECT count(*) FROM harness.steward_access_policies sp
+            JOIN harness.memberships m ON m.organization_id=sp.organization_id AND m.user_id=sp.user_id
+            WHERE sp.organization_id=p.organization_id AND sp.node_id=$4 AND sp.enabled
+              AND sp.user_id=ANY($3::uuid[]) AND m.role='admin'
+          )=cardinality($3::uuid[])) AS steward_ok
+        FROM harness.projects p
+        JOIN harness.project_content_placement b
+          ON (b.organization_id,b.project_id)=(p.organization_id,p.id)
+          AND b.runtime_id=$5 AND b.node_id=$4 AND b.volume_id=$6 AND b.writer_epoch=$7
+        WHERE p.organization_id=$1 AND p.id=$2 AND p.status='active'
+        FOR SHARE OF p,b
+      ), members AS MATERIALIZED (
+        SELECT pm.user_id,pm.access_mode FROM harness.project_members pm
+        WHERE pm.organization_id=$1 AND pm.project_id=$2 AND pm.user_id=ANY($3::uuid[])
+        FOR SHARE OF pm
+      ) SELECT project_check.steward_ok,
+        COALESCE((SELECT jsonb_agg(jsonb_build_object('user_id',m.user_id,'access_mode',m.access_mode)) FROM members m),'[]'::jsonb) AS members
+        FROM project_check`,
+    [subject.organizationId, subject.projectInternalId, actorIds, nodeId,
+      subject.target.runtimeId, subject.contentBinding!.volumeId, subject.contentBinding!.writerEpoch])
+    const row = gate.rows[0]
+    if (row === undefined) throw new ExecutionIdentityError(403, 'project execution placement is unavailable')
+    nodeProjectGate = row
+  }
+  const projectJoin = (table: 'c' | 'd'): string => schema === 'harness'
+    ? `JOIN harness.projects p ON p.id=${table}.project_id AND p.organization_id=${table}.organization_id AND p.status='active'` : ''
+  const projectLock = schema === 'harness' ? ',p' : ''
+  const sessions = await db.query<{ visibility: string; creator_user_id: string }>(`SELECT r.visibility,r.creator_user_id
+    FROM ${schema}.conversation_sessions c JOIN ${schema}.conversation_sessions r ON r.id=c.root_session_id AND r.organization_id=c.organization_id AND r.runtime_namespace=c.runtime_namespace
+    ${projectJoin('c')}
+    WHERE c.organization_id=$1 AND c.id=$2 AND c.runtime_id=$4 AND c.project_id=$3 AND c.status<>'deleted' AND r.status<>'deleted'
+      FOR SHARE OF c,r${projectLock}`, [subject.organizationId, sessionId, subject.projectInternalId, subject.target.runtimeId])
+  // An unmaterialized draft's write authority comes from its unexpired same-project
+  // reservation, which names the creator and visibility.
+  const session = sessions.rows[0] ?? (await db.query<{ visibility: string; creator_user_id: string | null }>(
+    `SELECT d.visibility,d.user_id AS creator_user_id
+      FROM ${schema}.conversation_draft_reservations d
+      ${projectJoin('d')}
+      WHERE d.organization_id=$1 AND d.session_id=$2 AND d.runtime_id=$4 AND d.project_id=$3
+        AND d.lease_expires_at > now()
+        AND NOT EXISTS (SELECT 1 FROM ${schema}.conversation_sessions c
+          WHERE c.organization_id=d.organization_id AND c.runtime_namespace=d.runtime_namespace AND c.id=d.session_id)
+      FOR SHARE OF d${projectLock}`, [subject.organizationId, sessionId, subject.projectInternalId, subject.target.runtimeId])).rows[0]
+  if (session === undefined) throw new ExecutionIdentityError(403, 'execution Session is not writable in this runtime')
+  // Steward policy writers serialize with the actor locks held by this transaction.
+  let projectMembers: Array<{ user_id: string; access_mode: string }>
+  if (nodeProjectGate !== undefined) {
+    if (!nodeProjectGate.steward_ok) throw new ExecutionIdentityError(403, 'project execution qualification is unavailable')
+    projectMembers = nodeProjectGate.members
+  } else {
+    const gate = await client.query<{
+      steward_ok: boolean
+      members: Array<{ user_id: string; access_mode: string }>
+    }>(`WITH project_check AS MATERIALIZED (
+        SELECT (p.kind='standard' OR (
+          SELECT count(*) FROM harness.steward_access_policies sp
+          JOIN harness.memberships m ON m.organization_id=sp.organization_id AND m.user_id=sp.user_id
+          WHERE sp.organization_id=p.organization_id AND sp.node_id=$4 AND sp.enabled
+            AND sp.user_id=ANY($3::uuid[]) AND m.role='admin'
+        )=cardinality($3::uuid[])) AS steward_ok
+        FROM harness.projects p
+        WHERE p.organization_id=$1 AND p.id=$2 AND p.status='active'
+      ), members AS MATERIALIZED (
+        SELECT pm.user_id,pm.access_mode FROM harness.project_members pm
+        WHERE pm.organization_id=$1 AND pm.project_id=$2 AND pm.user_id=ANY($3::uuid[])
+        FOR SHARE OF pm
+      ) SELECT project_check.steward_ok,
+        COALESCE((SELECT jsonb_agg(jsonb_build_object('user_id',m.user_id,'access_mode',m.access_mode)) FROM members m),'[]'::jsonb) AS members
+        FROM project_check`, [subject.organizationId, subject.projectInternalId, actorIds, nodeId])
+    const row = gate.rows[0]
+    if (row === undefined || !row.steward_ok) throw new ExecutionIdentityError(403, 'project execution qualification is unavailable')
+    projectMembers = row.members
+  }
+  if (capability === 'memory' && session.visibility === 'private') throw new ExecutionIdentityError(403, 'project memory is read-only in private conversations')
+  const writers = new Set(projectMembers.filter(row => row.access_mode === 'rw').map(row => row.user_id))
+  if (result.rows.some(actor => (capability === 'desktop' || capability === 'user-terminal' || actor.role !== 'admin') && (!writers.has(actor.id)
+    || (session.visibility === 'private' && session.creator_user_id !== actor.id)))) {
+    throw new ExecutionIdentityError(403, 'an execution actor cannot write this Session')
+  }
+  return result.rows
+}
+
+/** The captured execution scope and any newly adopted human message. */
+export type ProjectDecisionExecution = { scopeId: string } & (
+  | { kind: 'opening' }
+  | { kind: 'adoption'; actorId: string; inputId: string; messageId: string; contentHash: string }
+)
+
+/**
+ * Verify the original participants' current execution authority through the Session commit.
+ * Adoption also checks the answerer and binds the immutable signed input to this content transaction.
+ * @param input - current project writer, its retained transactions, and the proposed opening or adoption.
+ */
+export async function attestProjectDecision(input: ProjectDecisionExecution & {
+  control: PoolClient
+  content: PoolClient
+  schema: ExecutionStorage['schema']
+  subject: RuntimeCredentialSubject
+  nodeId: string
+  sessionId: string
+}): Promise<void> {
+  const { subject, schema, sessionId, scopeId } = input
+  const runtimeId = subject.target.runtimeId
+  if (subject.target.kind !== 'project' || runtimeId === undefined || subject.projectInternalId === undefined
+    || (subject.contentBinding !== undefined) !== (schema === 'node_content')) {
+    throw new ExecutionIdentityError(403, 'project question requires its originating execution scope')
+  }
+  const owner: ExecutionRuntimeSubject = {
+    ...subject, target: { ...subject.target, runtimeId }, storage: { schema, db: input.content },
+  }
+  const captured = await readScopeWithActors(owner, sessionId, inputId(scopeId))
+  if (captured.scope.unverified || captured.actors.length === 0 || captured.scope.primary_actor_user_id === null) {
+    throw new ExecutionIdentityError(403, 'project question execution has no verified actors')
+  }
+  const actors = input.kind === 'opening' ? captured.actors : [...new Set([...captured.actors, input.actorId])]
+  await eligibleActors(input.nodeId, input.control, owner, sessionId, actors, 'execute')
+  if (input.kind === 'opening') return
+  const { actorId } = input
+  const recorded = await input.content.query(`INSERT INTO ${schema}.execution_inputs
+    (organization_id,runtime_kind,runtime_public_id,session_id,runtime_id,id,message_id,kind,content_hash,created_by_user_id,actor_user_ids)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,'message',$8,$9,ARRAY[$9::uuid]) ON CONFLICT DO NOTHING RETURNING id`,
+    [...scope(owner, sessionId), inputId(input.inputId), identity(input.messageId), contentHash(input.contentHash), actorId])
+  if (recorded.rowCount !== 1) throw new ExecutionIdentityError(409, 'project answer identity already belongs to another input')
 }
 
 /** Keeps immutable input facts separate from fresh, revocable eligibility decisions. */
@@ -646,11 +845,11 @@ export class GatewayExecutionIdentity {
     }
     return this.inRuntime(subject, async (client, subject) => {
       if (scopeId !== undefined) {
-        const { scope: captured, actors } = await this.readScopeWithActors(subject, sessionId, scopeId)
+        const { scope: captured, actors } = await readScopeWithActors(subject, sessionId, scopeId)
         if (actors.length === 0 || captured.primary_actor_user_id === null || (capability !== 'execute' && captured.unverified)) {
           throw new ExecutionIdentityError(403, 'execution authority has no verified complete actor set')
         }
-        const eligible = await this.eligibleActors(client, subject, sessionId, actors, capability)
+        const eligible = await eligibleActors(this.nodeId, client, subject, sessionId, actors, capability)
         const publicActors = eligible.map(actor => ({ userId: publicNumber(actor.public_id, 'execution actor') }))
         const primary = eligible.find(actor => actor.id === captured.primary_actor_user_id)
         const primaryActorUserId = primary === undefined
@@ -664,7 +863,7 @@ export class GatewayExecutionIdentity {
       if (actors.length === 0 || state.primary_actor_user_id === null || (capability !== 'execute' && state.unverified_history)) {
         throw new ExecutionIdentityError(403, 'execution authority has no verified complete actor set')
       }
-      await this.eligibleActors(client, subject, sessionId, actors, capability)
+      await eligibleActors(this.nodeId, client, subject, sessionId, actors, capability)
       return this.state(client, subject, state)
     })
   }
@@ -682,7 +881,7 @@ export class GatewayExecutionIdentity {
     await this.inRuntime(subject, async (client, subject) => {
       await this.session(client, subject, sessionId)
       const selector = await this.principalActor(client, subject, sessionId, principal)
-      await this.eligibleActors(client, subject, sessionId, [selector], capability)
+      await eligibleActors(this.nodeId, client, subject, sessionId, [selector], capability)
     })
   }
 
@@ -708,7 +907,7 @@ export class GatewayExecutionIdentity {
         await client.query('SELECT harness.invalidate_access($1,$2::jsonb)', [subject.organizationId, JSON.stringify({ userId: principal.user.id })])
         return
       }
-      await this.eligibleActors(client, subject, sessionId, [actor], 'desktop')
+      await eligibleActors(this.nodeId, client, subject, sessionId, [actor], 'desktop')
       const policy = await client.query<{ user_revision: string; project_revision: string }>(`SELECT u.revision::text user_revision,
         COALESCE(p.revision,0)::text project_revision FROM harness.desktop_access_policies u
         LEFT JOIN harness.desktop_access_policies p ON p.organization_id=u.organization_id AND p.project_id=$3 AND p.node_id=$4
@@ -739,7 +938,7 @@ export class GatewayExecutionIdentity {
       const occupancy = await this.desktopOccupancy(client, subject, nodeId, desktop, sessionId)
       const base = { rootSessionId: sessionId, nodeId, desktop, userId: principal.user.id, occupancy }
       try {
-        await this.eligibleActors(client, subject, sessionId, [actor], 'desktop')
+        await eligibleActors(this.nodeId, client, subject, sessionId, [actor], 'desktop')
       } catch (error) {
         if (!(error instanceof ExecutionIdentityError) || error.status !== 403) throw error
         return { ...base, eligible: false, confirmed: false }
@@ -790,7 +989,7 @@ export class GatewayExecutionIdentity {
       if (actors.length === 0 || (execution?.primary_actor_user_id ?? state.primary_actor_user_id) === null || (execution?.unverified ?? state.unverified_history)) {
         throw new ExecutionIdentityError(403, 'desktop access requires verified execution actors')
       }
-      await this.eligibleActors(client, subject, sessionId, actors, 'desktop')
+      await eligibleActors(this.nodeId, client, subject, sessionId, actors, 'desktop')
       const { rootSessionId: confirmationSessionId } = await this.desktopRoot(client, subject, sessionId, state, owners)
       const confirmed = await this.confirmedDesktopActors(client, subject, confirmationSessionId, nodeId, desktop, actors)
       if (confirmed !== actors.length) throw new ExecutionIdentityError(403, 'each execution actor must confirm this Session and desktop again')
@@ -960,29 +1159,6 @@ export class GatewayExecutionIdentity {
     const row = rows.rows[0]
     if (row === undefined) throw new ExecutionIdentityError(403, 'execution scope belongs to another Session or runtime')
     return row
-  }
-
-  /** Read an immutable execution scope and its distinct witness actors in one SQL round trip. */
-  private async readScopeWithActors(subject: ExecutionRuntimeSubject, sessionId: string, id: string): Promise<{
-    scope: ExecutionScopeRow; actors: string[]
-  }> {
-    const { schema, db } = subject.storage
-    const rows = await db.query<ExecutionScopeRow & { matched_inputs: number; actors: string[] }>(
-      `SELECT s.id,s.revision::text,s.input_ids,s.primary_actor_user_id,s.unverified,
-        (SELECT count(*)::int FROM ${schema}.execution_inputs i
-          WHERE i.id=ANY(s.input_ids) AND i.organization_id=$1 AND i.runtime_kind=$2
-            AND i.runtime_public_id=$3 AND i.runtime_id=$5) AS matched_inputs,
-        COALESCE((SELECT array_agg(DISTINCT actor) FROM ${schema}.execution_inputs i, LATERAL unnest(i.actor_user_ids) actor
-          WHERE i.id=ANY(s.input_ids) AND i.organization_id=$1 AND i.runtime_kind=$2
-            AND i.runtime_public_id=$3 AND i.runtime_id=$5), ARRAY[]::uuid[]) AS actors
-      FROM ${schema}.execution_scopes s WHERE ${SESSION_SCOPE} AND s.id=$6`,
-      [...scope(subject, sessionId), id],
-    )
-    const row = rows.rows[0]
-    if (row === undefined) throw new ExecutionIdentityError(403, 'execution scope belongs to another Session or runtime')
-    const distinctIds = new Set(row.input_ids).size
-    if (row.matched_inputs !== distinctIds) throw new ExecutionIdentityError(403, 'execution input belongs to another Session or runtime')
-    return { scope: row, actors: row.actors }
   }
 
   private async scopeState(client: PoolClient, subject: ExecutionRuntimeSubject, captured: ExecutionScopeRow,
@@ -1155,7 +1331,7 @@ export class GatewayExecutionIdentity {
       [subject.organizationId,nodeId,subject.target.kind,subject.target.id,subject.generation,sessionId,grantId])
       const grant = rows.rows[0]
       if (grant === undefined) throw new ExecutionIdentityError(403, 'terminal creator grant is unavailable')
-      await this.eligibleActors(client, subject, sessionId, [grant.user_id], 'user-terminal')
+      await eligibleActors(this.nodeId, client, subject, sessionId, [grant.user_id], 'user-terminal')
       const revisions = await this.terminalRevisions(client, subject, grant.user_id)
       if (grant.user_policy_revision !== revisions.user || grant.project_policy_revision !== revisions.project) {
         throw new ExecutionIdentityError(403, 'terminal creator qualification changed')
@@ -1180,7 +1356,7 @@ export class GatewayExecutionIdentity {
     const actor = await client.query<{ id: string }>('SELECT id FROM harness.users WHERE organization_id=$1 AND public_id=$2', [subject.organizationId, principal.user.id])
     const id = actor.rows[0]?.id
     if (id === undefined) throw new ExecutionIdentityError(403, 'execution actor is unavailable')
-    await this.eligibleActors(client, subject, sessionId, [id], capability)
+    await eligibleActors(this.nodeId, client, subject, sessionId, [id], capability)
     return id
   }
 
@@ -1191,136 +1367,6 @@ export class GatewayExecutionIdentity {
     const id = result.rows[0]?.id
     if (id === undefined) throw new ExecutionIdentityError(403, 'captured execution has an unrelated primary actor')
     return id
-  }
-
-  private async eligibleActors(client: PoolClient, subject: ExecutionRuntimeSubject, sessionId: string, actorIds: string[], capability: Capability): Promise<ActorRow[]> {
-    const result = await client.query<ActorRow>(`SELECT u.id,u.public_id::text,m.role
-      ${capability === 'auto-review' ? ',u.auto_review_eligible' : ''}
-      FROM harness.users u JOIN harness.memberships m ON m.organization_id=u.organization_id AND m.user_id=u.id
-      JOIN harness.organizations o ON o.id=u.organization_id
-      WHERE u.organization_id=$1 AND u.id=ANY($2::uuid[]) AND u.status='active' AND u.deleted_at IS NULL
-        AND m.status='active' AND o.status='active'
-        AND harness.computer_use_allowed(u.organization_id,u.id,$3)
-        FOR SHARE OF u,m`, [subject.organizationId, actorIds, this.nodeId])
-    if (result.rows.length !== actorIds.length || result.rows.some(actor =>
-      capability === 'auto-review' && actor.auto_review_eligible !== true)) {
-      throw new ExecutionIdentityError(403, 'an execution actor is no longer eligible')
-    }
-    const resource = capability === 'plugin-management' ? 'plugin'
-      : capability === 'desktop' ? 'desktop'
-      : capability === 'ssh' ? 'ssh'
-      : capability === 'memory' ? 'memory' : undefined
-    if (resource !== undefined) {
-      // Plugin management keeps administrators unqualified by policy; every
-      // other actor needs an enabled grant, and a project target needs the
-      // project's grant whenever any non-admin actor participates.
-      const needed = capability === 'plugin-management'
-        ? result.rows.filter(actor => actor.role !== 'admin').map(actor => actor.id)
-        : actorIds
-      if (needed.length > 0) {
-        const users = await client.query<{ user_id: string }>(`SELECT user_id FROM harness.${resource}_access_policies
-          WHERE organization_id=$1 AND user_id=ANY($2::uuid[]) AND node_id=$3 AND enabled FOR SHARE`, [subject.organizationId, needed, this.nodeId])
-        if (users.rows.length !== needed.length) throw new ExecutionIdentityError(403, `an execution actor lacks ${resource} qualification`)
-        if (subject.target.kind === 'project') {
-          const project = await client.query(`SELECT 1 FROM harness.${resource}_access_policies
-            WHERE organization_id=$1 AND project_id=$2 AND node_id=$3 AND enabled FOR SHARE`, [subject.organizationId, subject.projectInternalId, this.nodeId])
-          if (project.rowCount !== 1) throw new ExecutionIdentityError(403, `${resource} access is not enabled for this project`)
-        }
-      }
-    }
-    if (subject.target.kind === 'user') {
-      if (capability === 'memory') throw new ExecutionIdentityError(403, 'memory qualification applies only to project runtimes')
-      if (result.rows.some(actor => publicNumber(actor.public_id, 'execution actor') !== subject.target.id)) throw new ExecutionIdentityError(403, 'personal execution cannot borrow another account')
-      return result.rows
-    }
-    const { schema, db } = subject.storage
-    let nodeProjectGate: { steward_ok: boolean; members: Array<{ user_id: string; access_mode: string }> } | undefined
-    if (schema === 'node_content') {
-      const gate = await client.query<{
-        steward_ok: boolean
-        members: Array<{ user_id: string; access_mode: string }>
-      }>(`WITH project_check AS MATERIALIZED (
-          SELECT (p.kind='standard' OR (
-              SELECT count(*) FROM harness.steward_access_policies sp
-              JOIN harness.memberships m ON m.organization_id=sp.organization_id AND m.user_id=sp.user_id
-              WHERE sp.organization_id=p.organization_id AND sp.node_id=$4 AND sp.enabled
-                AND sp.user_id=ANY($3::uuid[]) AND m.role='admin'
-            )=cardinality($3::uuid[])) AS steward_ok
-          FROM harness.projects p
-          JOIN harness.project_content_placement b
-            ON (b.organization_id,b.project_id)=(p.organization_id,p.id)
-            AND b.runtime_id=$5 AND b.node_id=$4 AND b.volume_id=$6 AND b.writer_epoch=$7
-          WHERE p.organization_id=$1 AND p.id=$2 AND p.status='active'
-          FOR SHARE OF p,b
-        ), members AS MATERIALIZED (
-          SELECT pm.user_id,pm.access_mode FROM harness.project_members pm
-          WHERE pm.organization_id=$1 AND pm.project_id=$2 AND pm.user_id=ANY($3::uuid[])
-          FOR SHARE OF pm
-        ) SELECT project_check.steward_ok,
-          COALESCE((SELECT jsonb_agg(jsonb_build_object('user_id',m.user_id,'access_mode',m.access_mode)) FROM members m),'[]'::jsonb) AS members
-          FROM project_check`,
-      [subject.organizationId, subject.projectInternalId, actorIds, this.nodeId,
-        subject.target.runtimeId, subject.contentBinding!.volumeId, subject.contentBinding!.writerEpoch])
-      const row = gate.rows[0]
-      if (row === undefined) throw new ExecutionIdentityError(403, 'project execution placement is unavailable')
-      nodeProjectGate = row
-    }
-    const projectJoin = (table: 'c' | 'd'): string => schema === 'harness'
-      ? `JOIN harness.projects p ON p.id=${table}.project_id AND p.organization_id=${table}.organization_id AND p.status='active'` : ''
-    const projectLock = schema === 'harness' ? ',p' : ''
-    const sessions = await db.query<{ visibility: string; creator_user_id: string }>(`SELECT r.visibility,r.creator_user_id
-      FROM ${schema}.conversation_sessions c JOIN ${schema}.conversation_sessions r ON r.id=c.root_session_id AND r.organization_id=c.organization_id AND r.runtime_namespace=c.runtime_namespace
-      ${projectJoin('c')}
-      WHERE c.organization_id=$1 AND c.id=$2 AND c.runtime_id=$4 AND c.project_id=$3 AND c.status<>'deleted' AND r.status<>'deleted'
-        FOR SHARE OF c,r${projectLock}`, [subject.organizationId, sessionId, subject.projectInternalId, subject.target.runtimeId])
-    // An unmaterialized draft's write authority comes from its unexpired same-project
-    // reservation, which names the creator and visibility.
-    const session = sessions.rows[0] ?? (await db.query<{ visibility: string; creator_user_id: string | null }>(
-      `SELECT d.visibility,d.user_id AS creator_user_id
-        FROM ${schema}.conversation_draft_reservations d
-        ${projectJoin('d')}
-        WHERE d.organization_id=$1 AND d.session_id=$2 AND d.runtime_id=$4 AND d.project_id=$3
-          AND d.lease_expires_at > now()
-          AND NOT EXISTS (SELECT 1 FROM ${schema}.conversation_sessions c
-            WHERE c.organization_id=d.organization_id AND c.runtime_namespace=d.runtime_namespace AND c.id=d.session_id)
-        FOR SHARE OF d${projectLock}`, [subject.organizationId, sessionId, subject.projectInternalId, subject.target.runtimeId])).rows[0]
-    if (session === undefined) throw new ExecutionIdentityError(403, 'execution Session is not writable in this runtime')
-    // Steward policy writers serialize with the actor locks held by this transaction.
-    let projectMembers: Array<{ user_id: string; access_mode: string }>
-    if (nodeProjectGate !== undefined) {
-      if (!nodeProjectGate.steward_ok) throw new ExecutionIdentityError(403, 'project execution qualification is unavailable')
-      projectMembers = nodeProjectGate.members
-    } else {
-      const gate = await client.query<{
-        steward_ok: boolean
-        members: Array<{ user_id: string; access_mode: string }>
-      }>(`WITH project_check AS MATERIALIZED (
-          SELECT (p.kind='standard' OR (
-            SELECT count(*) FROM harness.steward_access_policies sp
-            JOIN harness.memberships m ON m.organization_id=sp.organization_id AND m.user_id=sp.user_id
-            WHERE sp.organization_id=p.organization_id AND sp.node_id=$4 AND sp.enabled
-              AND sp.user_id=ANY($3::uuid[]) AND m.role='admin'
-          )=cardinality($3::uuid[])) AS steward_ok
-          FROM harness.projects p
-          WHERE p.organization_id=$1 AND p.id=$2 AND p.status='active'
-        ), members AS MATERIALIZED (
-          SELECT pm.user_id,pm.access_mode FROM harness.project_members pm
-          WHERE pm.organization_id=$1 AND pm.project_id=$2 AND pm.user_id=ANY($3::uuid[])
-          FOR SHARE OF pm
-        ) SELECT project_check.steward_ok,
-          COALESCE((SELECT jsonb_agg(jsonb_build_object('user_id',m.user_id,'access_mode',m.access_mode)) FROM members m),'[]'::jsonb) AS members
-          FROM project_check`, [subject.organizationId, subject.projectInternalId, actorIds, this.nodeId])
-      const row = gate.rows[0]
-      if (row === undefined || !row.steward_ok) throw new ExecutionIdentityError(403, 'project execution qualification is unavailable')
-      projectMembers = row.members
-    }
-    if (capability === 'memory' && session.visibility === 'private') throw new ExecutionIdentityError(403, 'project memory is read-only in private conversations')
-    const writers = new Set(projectMembers.filter(row => row.access_mode === 'rw').map(row => row.user_id))
-    if (result.rows.some(actor => (capability === 'desktop' || capability === 'user-terminal' || actor.role !== 'admin') && (!writers.has(actor.id)
-      || (session.visibility === 'private' && session.creator_user_id !== actor.id)))) {
-      throw new ExecutionIdentityError(403, 'an execution actor cannot write this Session')
-    }
-    return result.rows
   }
 
   private async insertInput(client: PoolClient, subject: ExecutionRuntimeSubject, sessionId: string, messageId: string,

@@ -180,25 +180,26 @@ function Surface({
     use(root)
   }, [])
 
-  // The room rule reads pixels, which the layout state does not carry: measure
-  // after every commit (a split, a divider drag, a closed tab all move panes)
-  // and whenever the surface itself is resized (the embedder's column dragged
-  // wider or narrower). A reading that changed nothing renders nothing.
+  // Split availability depends on the space left by strip controls, even when
+  // the containing surface and the dock layout are unchanged.
   const remeasure = useCallback((): void => {
     withSurface((root) => {
       const next = measurePaneFits(root, hideSplitWhenBlocked)
       setFits(current => sameFits(current, next) ? current : next)
     })
   }, [withSurface, hideSplitWhenBlocked])
-  useLayoutEffect(() => { remeasure() })
+  useLayoutEffect(() => { remeasure() }, [state, remeasure])
   useEffect(() => { onRoom?.(fits) }, [fits, onRoom])
   useEffect(() => {
     const root = surface.current
     if (root === null || typeof ResizeObserver === 'undefined') return undefined
     const observer = new ResizeObserver(() => { remeasure() })
     observer.observe(root)
+    for (const element of root.querySelectorAll('[data-dockkit-pane], [data-dockkit-strip-tabs], [data-dockkit-strip-fill]')) {
+      observer.observe(element)
+    }
     return () => { observer.disconnect() }
-  }, [remeasure])
+  }, [state, remeasure])
 
   /** Why a pane cannot split right now: the budget first, then its own width. */
   const splitBlock = (paneId: PaneId): SplitBlock | undefined => {

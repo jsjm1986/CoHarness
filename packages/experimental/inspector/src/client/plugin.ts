@@ -50,8 +50,8 @@ export const inject: string[] = []
 export async function apply(ctx: Context): Promise<void> {
   const session = new InspectorClientSession(ctx)
   ctx.effect(() => () => session.dispose(), 'experimental-inspector: Client lifetime')
-  ctx.on('connection/reset', () => {
-    void session.refresh().catch((error: unknown) => {
+  ctx.on('connection/reset', (initialConnection) => {
+    void session.refresh(initialConnection === true).catch((error: unknown) => {
       ctx.logger.warn('experimental-inspector: Client connection failed; reconnect or reload the page to retry', error)
     })
   })
@@ -73,8 +73,10 @@ class InspectorClientSession {
 
   constructor(private readonly ctx: Context) {}
 
-  refresh(): Promise<void> {
-    return this.enqueue(() => this.readBootstrap())
+  refresh(onlyIfMissing = false): Promise<void> {
+    return this.enqueue(async () => {
+      if (!onlyIfMissing || this.bootstrap === undefined) await this.readBootstrap()
+    })
   }
 
   connect(bootstrap: InspectorClientBootstrap): Promise<void> {

@@ -8,8 +8,8 @@
  * after a blank line, an unclosed fence swallowing lines) — so earlier blocks
  * are final. This parser therefore freezes all but the trailing
  * {@link UNSTABLE_TAIL_BLOCKS} blocks and re-parses only the source tail
- * behind them: each source region is parsed O(1) times over the stream
- * instead of once per chunk.
+ * behind them. A confirmed top-level CommonMark fence accepts literal content
+ * until a possible closing delimiter or a source replacement requires a parse.
  *
  * The freeze boundary comes from the parser's own `position` offsets, never
  * from custom source scanning. The cut sits at the *end offset* of the last
@@ -24,7 +24,7 @@
  * renders literally until the settled full parse self-heals it.
  */
 
-import type { Root, RootContent } from 'mdast'
+import type { Code, Root, RootContent } from 'mdast'
 
 /**
  * Trailing blocks kept unstable. Appended text reshapes at most the last
@@ -62,10 +62,60 @@ export interface IncrementalBlocks {
  * the fallback can occur: freezing requires the cut block's position, so a
  * position-less parse keeps every block in the tail (real grammars always
  * stamp positions and never take this path).
+ * @param node - Top-level mdast block.
+ * @param base - Source offset of the parsed slice within the full document.
+ * @param index - Sibling index used when the grammar omits positions.
+ * @returns Stable numeric render key shared between streaming and settled renders.
  */
-function blockKey(node: RootContent, base: number, index: number): number {
+export function blockKey(node: RootContent, base: number, index: number): number {
   const offset = node.position?.start.offset
   return offset === undefined ? -(index + 1) : base + offset
+}
+
+interface OpenFence {
+  readonly bodyStart: number
+  readonly possibleCloser: RegExp
+  readonly code: Code & { position: NonNullable<Code['position']> }
+}
+
+/** A flush-left top-level fence whose literal body runs to the current end of input. */
+function openFence(text: string, base: number, last: PositionedBlock | undefined): OpenFence | undefined {
+  const node = last?.node
+  if (node?.type !== 'code') return
+  const position = node.position
+  if (position?.start.column !== 1 || position.start.offset === undefined || position.end.offset !== text.length - base) return
+  const start = base + position.start.offset
+  const delimiter = text[start]
+  if (delimiter !== '`' && delimiter !== '~') return
+  const lineEnd = text.indexOf('\n', start)
+  if (lineEnd < 0) return
+  const bodyStart = lineEnd + 1
+  const body = text.slice(bodyStart)
+  const possibleCloser = delimiter === '`' ? /\n {0,3}`/u : /\n {0,3}~/u
+  // A closed fence's source includes its delimiter, which the mdast value omits.
+  // A partial delimiter on the final line can still close on the next append.
+  if (node.value !== (body.endsWith('\n') ? body.slice(0, -1) : body)
+    || /[\r\t\0]/u.test(text.slice(start))
+    || possibleCloser.test(text.slice(text.lastIndexOf('\n')))) return
+  return { bodyStart, possibleCloser, code: { ...node, position } }
+}
+
+/** Continue the mdast literal and its source range while every appended line is inside the fence. */
+function extendFence(fence: OpenFence, text: string, previousLength: number, base: number): OpenFence['code'] | undefined {
+  const delta = text.slice(previousLength)
+  // Four preceding characters cover LF plus the three spaces permitted before a closer.
+  if (/[\r\t\0]/u.test(delta) || fence.possibleCloser.test(text.slice(previousLength - 4))) return
+  const { start, end } = fence.code.position
+  const lines = delta.split('\n').length
+  return {
+    ...fence.code,
+    value: text.slice(fence.bodyStart, text.endsWith('\n') ? -1 : undefined),
+    position: { start, end: {
+      line: end.line + lines - 1,
+      column: lines === 1 ? end.column + delta.length : delta.length - delta.lastIndexOf('\n'),
+      offset: text.length - base,
+    } },
+  }
 }
 
 /**
@@ -78,9 +128,13 @@ export class IncrementalMarkdownParser {
   private frozen: PositionedBlock[] = []
   private generation = 0
   private cached: IncrementalBlocks | null = null
+  private fence: OpenFence | undefined
 
-  /** @param parse - Grammar shared with whatever renders the blocks, so boundaries agree. */
-  constructor(private readonly parse: (text: string) => Root) {}
+  /**
+   * @param parse - Grammar shared with the renderer.
+   * @param fencedCode - Enable literal continuation for a parser with CommonMark fenced-code semantics.
+   */
+  constructor(private readonly parse: (text: string) => Root, private readonly fencedCode?: 'commonmark') {}
 
   /**
    * Fold the current accumulated text and return the frozen/tail split.
@@ -102,6 +156,15 @@ export class IncrementalMarkdownParser {
       this.tailStart = 0
       this.frozen = []
       this.generation += 1
+    } else if (this.cached !== null && this.fence !== undefined) {
+      const code = extendFence(this.fence, text, this.prevText.length, this.tailStart)
+      if (code !== undefined) {
+        this.fence = { ...this.fence, code }
+        const tail = [...this.cached.tail.slice(0, -1), { node: code, key: blockKey(code, this.tailStart, 0) }]
+        this.cached = { ...this.cached, tail }
+        this.prevText = text
+        return this.cached
+      }
     }
     this.prevText = text
     const base = this.tailStart
@@ -124,6 +187,9 @@ export class IncrementalMarkdownParser {
       node,
       key: blockKey(node, base, index),
     }))
+    // A freeze changes the origin of positions in the next grammar slice.
+    this.fence = this.fencedCode === 'commonmark' && base === this.tailStart
+      ? openFence(text, base, tail.at(-1)) : undefined
     this.cached = { frozen: [...this.frozen], tail, generation: this.generation }
     return this.cached
   }

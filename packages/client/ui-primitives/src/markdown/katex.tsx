@@ -14,9 +14,10 @@
  * tag name regardless of namespace. The TeX annotation is source metadata.
  */
 
-import { createElement } from 'react'
+import { Fragment, createElement, useEffect, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
-import katex from 'katex'
+
+type KatexApi = typeof import('katex').default
 
 /**
  * Convert one inline `style` attribute string into React's style object.
@@ -65,7 +66,7 @@ function domToReact(node: ChildNode, key: number): ReactNode {
  * @returns KaTeX's element tree, or the error span when the source does not
  * parse (colored with KaTeX's stock `errorColor`, matching rehype-katex).
  */
-export function renderTexToReact(value: string, displayMode: boolean): ReactNode {
+function renderTexToReact(katex: KatexApi, value: string, displayMode: boolean): ReactNode {
   let html: string
   try {
     html = katex.renderToString(value, { displayMode, throwOnError: true })
@@ -89,4 +90,28 @@ export function renderTexToReact(value: string, displayMode: boolean): ReactNode
   }
   const parsed = new DOMParser().parseFromString(html, 'text/html')
   return [...parsed.body.childNodes].map(domToReact)
+}
+
+/**
+ * Reactive TeX node that renders plain source while KaTeX loads lazily, then
+ * swaps cleanly to the exact KaTeX element tree with no extra DOM wrapper.
+ * @param props - TeX source and display-mode flag.
+ * @returns The rendered math fragment.
+ */
+export function MathTex({ value, displayMode }: { value: string; displayMode: boolean }): ReactNode {
+  const [katex, setKatex] = useState<KatexApi>()
+  useEffect(() => {
+    let mounted = true
+    void Promise.all([import('katex'), import('katex/dist/katex.min.css')]).then(
+      ([module]) => { if (mounted) setKatex(module.default) },
+      (error: unknown) => { console.warn('KaTeX could not load; showing TeX source', error) },
+    )
+    return () => { mounted = false }
+  }, [])
+  if (katex === undefined) {
+    return displayMode
+      ? <pre className="katex-pending"><code>{value}</code></pre>
+      : <code className="katex-pending">{value}</code>
+  }
+  return <Fragment>{renderTexToReact(katex, value, displayMode)}</Fragment>
 }

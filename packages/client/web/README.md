@@ -15,6 +15,8 @@ The boot page uses plain DOM and local CSS, so client-bundle and plugin-activati
 
 The optional override parameter `seams` forwards the module system's `loadBundle` transport override (`BootSeams`) for environments where external `<script>` execution cannot reach the page context; ordinary browser callers omit it.
 
+Sampled browser timings are reported to a Gateway endpoint relative to the document base, so both deferred requests and fallback requests follow the deployment's URL prefix. Resource entries count only when a readable `responseStatus` verifies a 2xx response; entries without one cannot be distinguished from aborted or failed requests and are excluded. Each batch holds up to 64 samples and starts a one-minute delivery window with its first sample. Full batches use a low-priority keepalive request and free space for subsequent samples. If deferred requests are unavailable, a keepalive request also sends partial batches when the window ends or the document is hidden or disposed.
+
 Before prefetching or activating dynamic entries, the boot kernel installs compatibility implementations for missing `AbortSignal.any`, `AbortSignal.timeout`, and `AbortSignal.abort` factories. This keeps the browser client usable in Android WebViews that provide `AbortController` but not the newer static factories, while preserving native implementations when they exist.
 
 The shell base styles apply automatic CJK/Latin spacing to ordinary content in supporting browsers. Code, terminal, diff, read, and search output retain literal source spacing and column alignment; engines without `text-autospace` support ignore the declarations. Boot failure reports wrap long paths and scroll within the viewport. The loading indicator retains a slow rotation under reduced motion and uses system colors in forced-colors mode, independently of theme loading.
@@ -25,11 +27,11 @@ The primary Gateway can render the release shell for an authenticated remote Run
 
 The deferred entry sends `x-dsh-bootstrap-preload: 1` to request application preload rows. With the registration queue installed, the page runs bootstrap scripts at high priority in order and retries a failed revision-pinned bootstrap download once at the same URL. It can execute one same-origin, revision-pinned application combo at low priority in parallel. The [module system](../modules/README.md) receives the actual script outcome, not an assumption that a download hint was reused. The complete renderer waits for required plugin activation.
 
-A full-index response is an ordinary continuation, not a plugin failure. With an empty draft, the browser replaces the current page with the full index for the exact selected target. With a nonempty draft, the editor retains focus and stays editable in the original page, and its full-workspace link opens that same target separately.
+A full-index response is an ordinary continuation, not a plugin failure. With an empty draft, the browser replaces the current page with the full index for the exact selected target. With a nonempty draft, the editor retains focus and stays editable in the original page, and its full-workspace link opens that same target separately. A same-principal Runtime switch can reuse the shell when both indexes declare only recognized globals and bootstrap effects and the release and module loader match. Custom scripts, markup, raw transforms, and unverified source documents require full navigation. A newer navigation cancels the earlier probe. A draft entered during the probe keeps its document, including on browser Back. If the application chunk fails to load, the thin entry cancels its early request and displays a reload message.
 
 ## Summary
 
-`dsh-client-web` boots the web GUI from the Host-provided graph. A framework-free page reports required entry activation. Optional plugins load after the renderer mounts, and their errors appear in the sidebar Plugins page. Dynamic bundles resolve shared dependencies against `PLATFORM_MODULES`. The model never sees this package.
+`dsh-client-web` boots the web GUI from the Host-provided graph. A framework-free page reports required entry activation. Optional plugins load after the renderer mounts, and their errors appear in the sidebar Plugins page. Settlement of their startup, including per-entry failures, sets the document's `data-dsh-optional-settled` attribute. Dynamic bundles resolve shared dependencies against `PLATFORM_MODULES`. The model never sees this package.
 
 ## Table of Contents
 

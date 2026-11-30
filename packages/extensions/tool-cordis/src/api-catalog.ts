@@ -464,6 +464,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Root interface of the unified API. New client-request domain = one new file pair + one field here + one map row.',
     methods: [
       {
+        signature: 'openPersonalSessionCatalog?(): PersonalSessionCatalogReader',
+        description: 'Open a Host-local reader for a personal catalogue publisher.',
+        parameters: [],
+        returns: 'a reader owned by the caller until disposal.',
+      },
+      {
         signature: 'downloads: DownloadsApi',
         description: 'Host-only download surfaces (GET, no wire envelope); absent from IApiClient.',
         parameters: [],
@@ -1062,6 +1068,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Attest the live caller and exact human input, retaining all earlier editors.',
         parameters: [{ name: 'session', description: 'Session which owns the input.' }, { name: 'message', description: 'content and display metadata accepted by the input transport.' }],
         returns: 'immutable input with verified origin reference.',
+      },
+      {
+        signature: 'enterProjectReply?(agent: Agent, reply: SessionEvent<\'user/message\'>, scopeId: ExecutionScopeId, turn: number, signal: AbortSignal): Promise<void>',
+        description: 'Re-enter an adopted project reply from the original work\'s execution scope.',
+        parameters: [{ name: 'agent', description: 'original live root in the running project.' }, { name: 'reply', description: 'exact committed Session event carrying the verified answer.' }, { name: 'scopeId', description: 'immutable execution scope captured at the original question.' }, { name: 'turn', description: 'dedicated continuation turn receiving the bound scope.' }, { name: 'signal', description: 'cancellation of this turn.' }],
+        returns: 'after the Gateway has verified both the stored input and original scope.',
       },
       {
         signature: 'abstract answer(session: Session, questionId: ExecutionQuestionId, answer: unknown, scope?: ExecutionInheritance, callId?: string): Promise<boolean>',
@@ -1777,6 +1789,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Read the pending lazy-creation capability for one project root.',
         parameters: [{ name: 'sessionId', description: 'candidate project root.' }],
         returns: 'the capability promise, or undefined after materialization or rollback.',
+      },
+      {
+        signature: 'async adoptResourceRegistration(registration: PreloadedResourceRegistration, signal: AbortSignal): Promise<unknown>',
+        description: 'Adopt one launcher exchange only when the validated credential identifies its exact coordinator.',
+        parameters: [{ name: 'registration', description: 'one-time launch-owned request handed to the budget provider.' }, { name: 'signal', description: 'provider lifetime and registration deadline.' }],
+        returns: 'its response, or undefined when the provider must register normally.',
       },
       {
         signature: 'request(path: string, options: GatewayRuntimeRequestInit = {}): Promise<Response>',
@@ -2757,6 +2775,25 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'projectQuestionsGateway',
+    summary: 'Managed project provider for recording a business question and scheduling its continuation.',
+    description: 'Managed project provider for recording a business question and scheduling its continuation.',
+    methods: [
+      {
+        signature: 'open(agent: Agent, callId: ToolCallId, questions: readonly AskUserQuestionItem[], signal: AbortSignal): Promise<ProjectDecisionId>',
+        description: 'Commit the question to its original project conversation.',
+        parameters: [{ name: 'agent', description: 'exact live root.' }, { name: 'callId', description: 'original tool call.' }, { name: 'questions', description: 'complete normalized batch.' }, { name: 'signal', description: 'cancellation of the tool.' }],
+        returns: 'the registered project decision identity.',
+      },
+      {
+        signature: 'beforeClaim(agent: Agent, turn: number, step: number, work: ReadonlyMap<ProjectDecisionId, ProjectQuestionWork>): \'park\' | \'history\' | undefined',
+        description: 'Determine which source of input may enter the proposed step.',
+        parameters: [{ name: 'agent', description: 'exact live root.' }, { name: 'turn', description: 'proposed turn.' }, { name: 'step', description: 'proposed step.' }, { name: 'work', description: 'original root\'s current durable questions.' }],
+        returns: 'a parked claim, a step driven by existing history, or ordinary inbox admission.',
+      },
+    ],
+  },
+  {
     key: 'ptcRuntime',
     summary: 'Registers one `ctx.ptcRuntime` implementation.',
     description: 'Registers one `ctx.ptcRuntime` implementation. Program, budget, abort, and substrate failures resolve in PtcRunResult; only Service Definition contract misuse rejects. Implementations bridge structured-cloneable bindings, materialize each declared namespace rejection class, treat programs as hostile peers, isolate distinct state owners, and terminate and await in-flight runs during disposal.',
@@ -3111,7 +3148,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'async stat(id: SessionId, options?: SessionPersistenceStatOptions): Promise<SessionPersistenceSnapshot | undefined>',
-        description: 'Observe one stored session without reading its event log or taking ownership; pending creates count before they materialize.',
+        description: 'Observe one stored Session without taking ownership. A detached pending create is visible immediately. Durable snapshots carry the provider\'s catalog facts.',
         parameters: [{ name: 'id', description: 'the stored session to observe.' }, { name: 'options', description: 'optional cancellation.' }],
         returns: 'the snapshot, or `undefined` when the session does not exist.',
       },
@@ -3256,6 +3293,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'storage metadata, the requested offset, and stored events with `seq >= fromSeq`.',
       },
       {
+        signature: 'readListedPrefix?(snapshot: SessionPersistenceSnapshot, maxBytes: number, signal?: AbortSignal): Promise<SessionEventSuffix | undefined>',
+        description: 'Read the committed prefix of a listed revision through a provider-owned file observation.',
+        parameters: [{ name: 'snapshot', description: 'the exact snapshot returned by this provider\'s listing.' }, { name: 'maxBytes', description: 'maximum physical artifact size eligible for this read.' }, { name: 'signal', description: 'optional cancellation for the read.' }],
+        returns: 'the validated prefix, or undefined when the observation cannot supply a bounded read.',
+      },
+      {
         signature: 'async readCommittedEvent(id: SessionId, seq: SessionLogOffset, signal?: AbortSignal): Promise<SessionEvent | undefined>',
         description: 'Read one exact event from the validated committed prefix.',
         parameters: [{ name: 'id', description: 'stored Session identity.' }, { name: 'seq', description: 'logical sequence to verify.' }, { name: 'signal', description: 'optional cancellation for the storage read.' }],
@@ -3298,6 +3341,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'one header and opaque revision per materialized session without loading full logs.',
       },
       {
+        signature: 'openSnapshotListing(): (signal?: AbortSignal) => Promise<SessionPersistenceSnapshot[]>',
+        description: 'Open one consumer\'s repeated metadata listing. Each call observes current storage, including independent writers. Dropping the function releases observer-local reuse.',
+        parameters: [],
+        returns: 'a cancellable listing with the same snapshots and order as `listSnapshots`.',
+      },
+      {
         signature: 'reserveDraft(_request: SessionDraftReservationRequest): Promise<SessionDraftReservation | undefined>',
         description: 'Reserve a browser draft before an Agent is created. Local providers return no value; Gateway providers may return a canonical Session id shared by retries and other tabs carrying the same draft id.',
         parameters: [{ name: '_request', description: 'draft identity and scope metadata.' }],
@@ -3333,9 +3382,15 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'The persisted projection cache service. Opens the `session_projcache` domain at init, checkpoints live sessions on a throttled write-behind (count/interval triggers from Config) plus three mandatory points — session creation, `turn/end`, and session disposal (the live-to-cold moment) — and serves the cached rows for a session header. Every durable write is fail-soft: failures log a warning and the cache self-heals on the next write.',
     methods: [
       {
-        signature: 'cachedSnapshot( meta: SessionHeader, inheritedEventCount: SessionLogOffset, keys?: readonly Extract<keyof SessionProjectionMap, string>[], ): ProjectionSnapshot | undefined',
+        signature: 'checkpointRevision(id: SessionId): object | undefined',
+        description: 'Identify this session\'s current in-memory checkpoint without viewing or retaining any unit state. A replacement or deletion invalidates the previous identity even when the log revision is unchanged.',
+        parameters: [{ name: 'id', description: 'the session whose checkpoint is being observed.' }],
+        returns: 'an opaque identity scoped to this cache instance, or undefined for an absent checkpoint.',
+      },
+      {
+        signature: 'cachedSnapshot( meta: SessionHeader, inheritedEventCount: SessionLogOffset, keys?: readonly Extract<keyof SessionProjectionMap, string>[], exactSeq?: number, ): ProjectionSnapshot | undefined',
         description: 'The zero-I/O listing read: whole values viewed straight from the stored rows (version-matching keys only), each cut carried with its watermark so a client value store can seed under its higher-seq-wins rule — as stale as the last durable checkpoint but never wrong, and never from an unrelated log (the caller\'s header is the identity witness). Fresher paths (the history tail baseline) supersede these values whenever a session is actually opened.',
-        parameters: [{ name: 'meta', description: 'the listed session\'s header (identity witness; no log read).' }, { name: 'inheritedEventCount', description: 'exact inherited prefix length that completes the checkpoint identity.' }, { name: 'keys', description: 'optional projection keys required by the caller\'s audience.' }],
+        parameters: [{ name: 'meta', description: 'the listed session\'s header (identity witness; no log read).' }, { name: 'inheritedEventCount', description: 'exact inherited prefix length that completes the checkpoint identity.' }, { name: 'keys', description: 'optional projection keys required by the caller\'s audience.' }, { name: 'exactSeq', description: 'require every active wire unit in this selection at the specified committed cut.' }],
         returns: 'the cut (`asOfSeq` = lowest served-row watermark), or `undefined` when no usable row exists for this lifecycle.',
       },
       {
@@ -3418,10 +3473,10 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the seq to hand the persistence `readFrom`, or `undefined` when no unit is registered (no read needed — {@link restore} would serve empty values regardless).',
       },
       {
-        signature: 'viewCheckpoint( checkpoint: ProjectionCheckpoint, keys?: readonly Extract<keyof SessionProjectionMap, string>[], ): Partial<SessionProjectionMap>',
+        signature: 'viewCheckpoint( checkpoint: ProjectionCheckpoint, keys?: readonly Extract<keyof SessionProjectionMap, string>[], exactSeq?: number, ): Partial<SessionProjectionMap>',
         description: 'View a checkpoint\'s rows without any log read: for every registered client-visible unit whose row\'s `ver` matches, serve the schema-validated `view` of the schema-validated stored state; mismatched, malformed, or absent rows leave their key absent (a cold or listing consumer treats it as not-yet-available and a fuller read path refolds it). The zero-I/O rung of the read ladder — values are as stale as their rows, never wrong.',
-        parameters: [{ name: 'checkpoint', description: 'persisted rows for one session (possibly stale or empty).' }, { name: 'keys', description: 'optional wire keys to view.' }],
-        returns: 'whole values per key with a usable row; empty when none.',
+        parameters: [{ name: 'checkpoint', description: 'persisted rows for one session (possibly stale or empty).' }, { name: 'keys', description: 'optional wire keys to view.' }, { name: 'exactSeq', description: 'when supplied, every selected active wire unit must have a valid row at this sequence.' }],
+        returns: 'the usable wire values, or an empty object when an exact cut is unavailable.',
       },
       {
         signature: 'restore( checkpoint: ProjectionCheckpoint, events: readonly SessionEvent[], baseSeq: SessionLogOffset, header: SessionHeader, inheritedEventCount: SessionLogOffset, ): { snapshot: ProjectionSnapshot; checkpoint: ProjectionCheckpoint }',
@@ -4908,6 +4963,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: '`ctx.userQuestions`: validation plus the scoped answerer waterfall.',
     methods: [
       {
+        signature: 'projectWork(session: Session): ReadonlyMap<ProjectDecisionId, ProjectQuestionWork>',
+        description: 'Read the original root\'s durable questions and any associated continuation.',
+        parameters: [{ name: 'session', description: 'exact Session whose own events determine progress.' }],
+        returns: 'questions indexed by stable decision identity.',
+      },
+      {
+        signature: 'async openProjectQuestion(agent: Agent | undefined, callId: ToolCallId, questions: AskUserQuestionItem[], signal: AbortSignal): Promise<{ pending: true decisionId: ProjectDecisionId callId: ToolCallId }>',
+        description: 'Register business questions for the calling live root and this individual tool call.',
+        parameters: [{ name: 'agent', description: 'calling Agent.' }, { name: 'callId', description: 'original logged tool call.' }, { name: 'questions', description: 'complete batch offered to project members.' }, { name: 'signal', description: 'tool cancellation.' }],
+        returns: 'the registered decision the original work is waiting for.',
+      },
+      {
         signature: '@Remote async answer(agent: Agent, callId: ToolCallId, answer: AskUserQuestionAnswer, signal: AbortSignal): Promise<boolean>',
         description: 'Answer a continued question. The reply is steered into the agent as a user message whose source names the call; that message is also the record that closes the question in the projection.',
         parameters: [{ name: 'agent', description: 'Live root agent for the owning Session.' }, { name: 'callId', description: 'Continued question identity.' }, { name: 'answer', description: 'Complete structured answer batch, one item per question of the call.' }, { name: 'signal', description: 'Answer submission cancellation, including Client disconnect.' }],
@@ -5378,6 +5445,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'payload', description: '.frame - one ordered start, chunk, or end publication. Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.' }],
   },
   {
+    name: 'agent/before-inbox-claim',
+    mode: 'bail',
+    signature: '\'agent/before-inbox-claim\'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; signal: AbortSignal }): \'park\' | \'history\' | undefined',
+    summary: 'Decide whether the proposed step may consume its inbox.',
+    description: 'Decide whether the proposed step may consume its inbox. A parked step leaves both inboxes intact. History enters the step using already committed inputs.',
+    parameters: [{ name: 'payload', description: '.signal - cancellation of that turn.' }],
+  },
+  {
     name: 'agent/created',
     mode: 'serial',
     signature: '\'agent/created\'(this: Scoped<Agent>, payload: { agent: Agent; source: SessionStartSource; signal?: AbortSignal }): undefined | Promise<undefined>',
@@ -5842,6 +5917,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [],
   },
   {
+    name: 'project-questions/changed',
+    mode: 'emit',
+    signature: '\'project-questions/changed\'(): void',
+    summary: 'The current project\'s authenticated execution watch connected or reported a changed decision.',
+    description: 'The current project\'s authenticated execution watch connected or reported a changed decision. Consumers reread the durable decisions under the current Runtime credential.',
+    parameters: [],
+  },
+  {
     name: 'remote-desktop/attached',
     mode: 'emit',
     signature: '\'remote-desktop/attached\'(session: RemoteDesktopSession, attached: boolean): void',
@@ -6050,6 +6133,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'dispatch', description: 'the parent execution, sub-call identity, and the settled content to log.' }],
   },
   {
+    name: 'tools/ptc-stop-program',
+    mode: 'bail',
+    signature: '\'tools/ptc-stop-program\'(this: Scoped<ToolsService>, dispatch: PtcStopProgramDispatch): \'stop\' | undefined',
+    summary: 'Stop the current program after a successful turn-concluding sub-call has settled.',
+    description: 'Stop the current program after a successful turn-concluding sub-call has settled. The outer tool returns that sub-call\'s value. No queued binding may start after the stop.',
+    parameters: [{ name: 'dispatch', description: 'original live Agent and the settled sub-call.' }],
+  },
+  {
     name: 'tools/result',
     mode: 'emit',
     signature: '\'tools/result\'(this: Scoped<ToolsService>, exec: Readonly<ToolExecution>, result: Readonly<ToolExecutionResult>): undefined',
@@ -6080,6 +6171,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     summary: 'Ask composed answerers for structured user input.',
     description: 'Ask composed answerers for structured user input. Return an answer to claim the request or call `next()` to delegate. Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.',
     parameters: [{ name: 'request', description: 'pending user-question request.' }],
+  },
+  {
+    name: 'web/runtime-switch-blocked',
+    mode: 'bail',
+    signature: '\'web/runtime-switch-blocked\'(): true | undefined',
+    summary: 'Retain the current document while a plugin owns unsaved user input.',
+    description: 'Retain the current document while a plugin owns unsaved user input. @mode bail',
+    parameters: [],
   },
   {
     name: 'webserver/index-inject',
@@ -6156,18 +6255,18 @@ export const EVENT_API: readonly EventApiEntry[] = [
   {
     name: 'workspace/archive-changed',
     mode: 'emit',
-    signature: '\'workspace/archive-changed\': (snapshot: WorkspaceArchiveSnapshot) => void',
+    signature: '\'workspace/archive-changed\': (snapshot: WorkspaceArchiveSnapshot, changedSessionId?: SessionId) => void',
     summary: 'Complete archive snapshot after a durable archive or restore mutation.',
     description: 'Complete archive snapshot after a durable archive or restore mutation.',
-    parameters: [{ name: 'snapshot', description: 'committed registry archive snapshot.' }],
+    parameters: [{ name: 'snapshot', description: 'committed registry archive snapshot.' }, { name: 'changedSessionId', description: 'Session archived or restored by this mutation, when identified by the publisher.' }],
   },
   {
     name: 'workspace/catalog-changed',
     mode: 'emit',
-    signature: '\'workspace/catalog-changed\'(): void',
-    summary: 'The durable Workspace catalog has settled and its ordered entities are readable.',
-    description: 'The durable Workspace catalog has settled and its ordered entities are readable.',
-    parameters: [],
+    signature: '\'workspace/catalog-changed\'(change?: WorkspaceCatalogChange): void',
+    summary: 'The Workspace catalog has settled and its ordered entities are readable.',
+    description: 'The Workspace catalog has settled and its ordered entities are readable.',
+    parameters: [{ name: 'change', description: 'affected row, order, or acknowledgment of unchanged rows. Omission requests a complete refresh.' }],
   },
   {
     name: 'workspace/session-activity',
@@ -6583,7 +6682,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'CollaborationAuthority',
-    declaration: 'export interface CollaborationAuthority {\n    readonly participant: CollaborationParticipant;\n    readonly expiresAt: number;\n    readonly signal: AbortSignal;\n    authorize(sessionId: SessionId, action: CollaborationAction): Promise<CollaborationAccess>;\n    capabilities(): CollaborationCapabilities;\n    readableSessionIds(sessionIds: readonly SessionId[]): Promise<ReadonlySet<SessionId>>;\n    claimInteraction(sessionId: SessionId, kind: CollaborationInteractionKind, interactionId: string, outcome: unknown, callId?: string): Promise<boolean>;\n}',
+    declaration: 'export interface CollaborationAuthority {\n    readonly participant: CollaborationParticipant;\n    readonly expiresAt: number;\n    readonly signal: AbortSignal;\n    authorize(sessionId: SessionId, action: CollaborationAction): Promise<CollaborationAccess>;\n    capabilities(): CollaborationCapabilities;\n    readableSessionIds(sessionIds: readonly SessionId[]): Promise<ReadonlySet<SessionId>>;\n    readableSessions?(sessionIds: readonly SessionId[]): Promise<ReadonlyMap<SessionId, CollaborationSessionMetadata>>;\n    claimInteraction(sessionId: SessionId, kind: CollaborationInteractionKind, interactionId: string, outcome: unknown, callId?: string): Promise<boolean>;\n}',
   },
   {
     name: 'CollaborationCapabilities',
@@ -6600,6 +6699,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'CollaborationSessionCreation',
     declaration: 'export interface CollaborationSessionCreation {\n    readonly visibility: CollaborationVisibility;\n}',
+  },
+  {
+    name: 'CollaborationSessionMetadata',
+    declaration: 'export interface CollaborationSessionMetadata {\n    readonly visibility?: CollaborationVisibility;\n    readonly projectId?: number;\n}',
   },
   {
     name: 'CollectedOutput',
@@ -6791,7 +6894,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ContractSessionHandle',
-    declaration: 'export class ContractSessionHandle implements SessionHandle {\n    constructor(private readonly owner: SessionPersistence, readonly id: SessionId, readonly header: SessionHeader, readonly inheritedEventCount: SessionLogOffset, readonly access: SessionAccess);\n    async read(offset: number = 0, length?: number, options?: SessionHandleReadOptions): Promise<SessionHandleReadResult>;\n    async append(events: readonly SessionEvent[], options?: SessionHandleAppendOptions): Promise<void>;\n    async flush(options?: SessionHandleFlushOptions): Promise<void>;\n    async close(): Promise<void>;\n    async [Symbol.asyncDispose](): Promise<void>;\n}',
+    declaration: 'export class ContractSessionHandle implements SessionHandle {\n    constructor(private readonly owner: SessionPersistence, readonly id: SessionId, readonly header: SessionHeader, readonly inheritedEventCount: SessionLogOffset, readonly access: SessionAccess, private readPrefix?: SessionHandleInspection[\'readPrefix\']);\n    async read(offset: number = 0, length?: number, options?: SessionHandleReadOptions): Promise<SessionHandleReadResult>;\n    async append(events: readonly SessionEvent[], options?: SessionHandleAppendOptions): Promise<void>;\n    async flush(options?: SessionHandleFlushOptions): Promise<void>;\n    async close(): Promise<void>;\n    async [Symbol.asyncDispose](): Promise<void>;\n}',
   },
   {
     name: 'CordisDynamicPackageId',
@@ -7615,7 +7718,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'IndexInjection',
-    declaration: 'export type IndexInjection = {\n    kind: \'global\';\n    name: string;\n    value: unknown;\n} | {\n    kind: \'script\';\n    placement: IndexInjectionPlacement;\n    text: string;\n} | {\n    kind: \'script-src\';\n    placement: IndexInjectionPlacement;\n    src: string;\n} | {\n    kind: \'script-preload\';\n    src: string;\n} | {\n    kind: \'style\';\n    text: string;\n} | {\n    kind: \'html\';\n    placement: IndexInjectionPlacement;\n    html: string;\n};',
+    declaration: 'export type IndexInjection = {\n    kind: \'global\';\n    name: string;\n    value: unknown;\n} | {\n    kind: \'script\';\n    placement: IndexInjectionPlacement;\n    text: string;\n    role?: \'module-bootstrap\' | \'theme-bootstrap\';\n} | {\n    kind: \'script-src\';\n    placement: IndexInjectionPlacement;\n    src: string;\n} | {\n    kind: \'script-preload\';\n    src: string;\n} | {\n    kind: \'style\';\n    text: string;\n    role?: \'theme-bootstrap\';\n} | {\n    kind: \'html\';\n    placement: IndexInjectionPlacement;\n    html: string;\n};',
   },
   {
     name: 'IndexInjectionPlacement',
@@ -8426,6 +8529,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface PermissionCatalog {\n    options: PresetOption[];\n    defaultOptions: PresetOption[];\n    defaultPreset: string;\n}',
   },
   {
+    name: 'PersonalSessionCatalogRead',
+    declaration: 'export interface PersonalSessionCatalogRead {\n    readonly kind: \'full\' | \'changes\';\n    readonly items: readonly SessionSummary[];\n    readonly removed: readonly SessionId[];\n    readonly order: readonly SessionId[];\n}',
+  },
+  {
+    name: 'PersonalSessionCatalogReader',
+    declaration: 'export interface PersonalSessionCatalogReader {\n    read(dirtyIds: readonly SessionId[] | undefined, signal?: AbortSignal): Promise<PersonalSessionCatalogRead>;\n    dispose(): void;\n}',
+  },
+  {
     name: 'PiAiRequestHeaderContext',
     declaration: 'export interface PiAiRequestHeaderContext extends Readonly<Pick<GenerateOptions, \'provider\' | \'model\' | \'sessionId\' | \'purpose\'>> {\n    readonly baseURL: string;\n}',
   },
@@ -8542,6 +8653,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type PostToolDecision = {\n    kind: \'accept\';\n    content?: ContentBlock[];\n    value?: never;\n    additionalContexts?: UserMessage[];\n} | {\n    kind: \'accept\';\n    value: JsonValue;\n    content?: never;\n    additionalContexts?: UserMessage[];\n} | {\n    kind: \'block\';\n    feedback: ContentBlock[];\n    info?: ToolErrorInfo;\n    additionalContexts?: UserMessage[];\n};',
   },
   {
+    name: 'PreloadedResourceRegistration',
+    declaration: 'export interface PreloadedResourceRegistration {\n    readonly gatewayUrl: string;\n    readonly token: string;\n    readonly promise: Promise<unknown>;\n    abort(): void;\n}',
+  },
+  {
     name: 'PreparedAdapterCall',
     declaration: 'export interface PreparedAdapterCall {\n    readonly model: LlmResolvedModelInfo;\n    readonly operations?: LlmOperationFactories;\n    stream(options: GenerateOptions, dispatchRequest?: LlmOperationDispatch): AsyncIterable<StreamChunk>;\n}',
   },
@@ -8618,6 +8733,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ProfileReconciliation {\n    warnings: string[];\n    pending: PendingModule[];\n    restartReason?: \'module-comparison\' | \'package-moved\';\n}',
   },
   {
+    name: 'ProjectDecisionId',
+    declaration: 'export type ProjectDecisionId = Branded<\'ProjectDecisionId\'>;',
+  },
+  {
     name: 'ProjectionChangeListener',
     declaration: 'export type ProjectionChangeListener = (session: Session, key: Extract<keyof SessionProjectionMap, string>, value: unknown, seq: SessionSeq) => void;',
   },
@@ -8640,6 +8759,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ProjectionSnapshot',
     declaration: 'export interface ProjectionSnapshot {\n    asOfSeq: SessionSeqCursor;\n    values: Partial<SessionProjectionMap>;\n}',
+  },
+  {
+    name: 'ProjectQuestionWork',
+    declaration: 'export type ProjectQuestionWork = z.infer<typeof work>;',
   },
   {
     name: 'PromptAssembly',
@@ -8736,6 +8859,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'PtcRunSpec',
     declaration: 'export interface PtcRunSpec extends PtcRunRequest {\n    cwd: string;\n    timeoutMs: number | null;\n}',
+  },
+  {
+    name: 'PtcStopProgramDispatch',
+    declaration: 'export interface PtcStopProgramDispatch {\n    agent: Agent;\n    subCallId: ToolCallId;\n}',
   },
   {
     name: 'ReadFileLine',
@@ -9003,7 +9130,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ResourceLease',
-    declaration: 'export interface ResourceLease {\n    readonly operationId?: ResourceOperationId;\n    readonly signal: AbortSignal;\n    release(): Promise<void>;\n    uncertain(): Promise<void>;\n}',
+    declaration: 'export interface ResourceLease {\n    readonly operationId?: ResourceOperationId;\n    readonly signal: AbortSignal;\n    release(options?: {\n        readonly deferAcknowledgement: boolean;\n    }): Promise<void>;\n    uncertain(): Promise<void>;\n}',
   },
   {
     name: 'ResourceOperationId',
@@ -9356,6 +9483,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SessionHandleFlushOptions',
     declaration: 'export interface SessionHandleFlushOptions {\n    readonly signal?: AbortSignal;\n}',
+  },
+  {
+    name: 'SessionHandleInspection',
+    declaration: 'export interface SessionHandleInspection extends SessionStorageMetadata {\n    readonly readPrefix?: (length?: number, signal?: AbortSignal) => Promise<readonly SessionEvent[] | undefined>;\n}',
   },
   {
     name: 'SessionHandleMode',
@@ -10872,6 +11003,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'WorkflowStopReason',
     declaration: 'export type WorkflowStopReason = \'completed\' | \'cancelled\' | \'error\';',
+  },
+  {
+    name: 'WorkspaceCatalogChange',
+    declaration: 'export type WorkspaceCatalogChange = {\n    readonly kind: \'workspace\';\n    readonly workspaceId: WorkspaceId;\n} | {\n    readonly kind: \'order\';\n} | {\n    readonly kind: \'unchanged\';\n};',
   },
   {
     name: 'WorkspaceChangedFile',

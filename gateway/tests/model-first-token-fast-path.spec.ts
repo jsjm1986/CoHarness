@@ -139,6 +139,32 @@ describe('immediate qualified project model grants and cursor wakeups', () => {
     expect(r1.headers.get(RESOURCE_QUALIFIED_GRANT_HEADER)).toBe('1')
     expect(authorize).toHaveBeenCalledTimes(2)
 
+    // Case 1b: active process/tool grant also confirms post-reservation in-process, avoiding a second /statuses RTT.
+    authorize.mockClear()
+    const processPayload = JSON.stringify({
+      requestId: randomUUID(), sequence: 2, kind: 'process',
+      origin: { kind: 'session', sessionId: 'sess-1', scopeId: SCOPE_ID },
+    })
+    const rProcess = fakeResponse()
+    await handleRuntimeResourceApi(deps, projectSubject, postRequest(), rProcess.res,
+      '/internal/runtime/resources/request', processPayload)
+    expect(rProcess.status()).toBe(200)
+    expect(rProcess.json()).toEqual({ state: 'active' })
+    expect(rProcess.headers.get(RESOURCE_QUALIFIED_GRANT_HEADER)).toBe('1')
+    expect(authorize).toHaveBeenCalledTimes(2)
+
+    // Case 1c: active runtime/infrastructure grant qualifies directly with zero extra DB checks.
+    const runtimePayload = JSON.stringify({
+      requestId: randomUUID(), sequence: 3, kind: 'process',
+      origin: { kind: 'runtime' },
+    })
+    const rRuntime = fakeResponse()
+    await handleRuntimeResourceApi(deps, projectSubject, postRequest(), rRuntime.res,
+      '/internal/runtime/resources/request', runtimePayload)
+    expect(rRuntime.status()).toBe(200)
+    expect(rRuntime.json()).toEqual({ state: 'active' })
+    expect(rRuntime.headers.get(RESOURCE_QUALIFIED_GRANT_HEADER)).toBe('1')
+
     // Case 2: revoked during reservation -> returns refused/authority-unavailable without qualified header.
     authorize.mockClear()
     authorize.mockResolvedValueOnce({

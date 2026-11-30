@@ -65,8 +65,8 @@ import {
   type LaunchVariant,
 } from './launch-stamp.ts'
 
-const POLL_INTERVAL_MS = 300
-const READINESS_POLL_SCHEDULE_MS = [50, 100, 150, 200, POLL_INTERVAL_MS] as const
+const POLL_INTERVAL_MS = 150
+const READINESS_POLL_SCHEDULE_MS = [25, 50, 75, 100, POLL_INTERVAL_MS] as const
 const STOP_GRACE_MS = 5000
 /** Bound on a single loopback probe; an unanswered port stays conservative-occupied. */
 const PORT_PROBE_TIMEOUT_MS = 1000
@@ -227,6 +227,15 @@ export class RuntimeLeaseUnavailableError extends Error {
   }
 }
 
+/** Current start-eligibility row, optionally carrying instance coordinates fetched in the same query. */
+export interface RuntimeStartEligibility {
+  stopReason: RuntimeStopReason | null
+  port?: number
+  state?: string
+  generation?: number
+  launchStamp?: string | null
+}
+
 /** Durable reason for a stopped runtime; a new runtime has no stop reason. */
 export type RuntimeStopReason = 'manual' | 'idle' | 'shutdown' | 'failed' | 'access-change'
 /** Process-only administrator control or quiescence for data-changing work; destructive protection is the default. */
@@ -373,7 +382,7 @@ export interface InstanceRepository {
    * @param target - exact runtime assignment to check without mutating it.
    * @returns current eligible owner/instance policy, or null when unavailable; beginStart rechecks it atomically.
    */
-  startEligibility(target: RuntimeTarget): Promise<{ stopReason: RuntimeStopReason | null } | null>
+  startEligibility(target: RuntimeTarget): Promise<RuntimeStartEligibility | null>
   generationOf(target: RuntimeTarget): Promise<number>
   /**
    * @param target - runtime assignment.
@@ -399,14 +408,15 @@ export interface InstanceRepository {
    */
   admitLease(target: RuntimeTarget, at: number, generation?: number): Promise<boolean>
   /**
-   * Claim stop intent for an obsolete managed binding after the node is available again and resource work has released its reservations.
+   * Claim stop intent for an obsolete managed binding after its work has settled.
    * The process owner must verify idle work and release held references before making this claim.
    * @param target - exact assignment or an unambiguous local owner.
    * @param generation - captured process generation; a replacement refuses the claim.
    * @param administratorUserId - initiating administrator when supplied; omission permits trusted lifecycle cleanup.
+   * @param retainRunning - preserve existing running intent and publish infrastructure failure for reconcile.
    * @returns whether the captured stale assignment committed stop intent; local and current connections remain unchanged.
    */
-  markExpiredConnectionStopping(target: RuntimeTarget, generation: number, administratorUserId?: number): Promise<boolean>
+  markExpiredConnectionStopping(target: RuntimeTarget, generation: number, administratorUserId?: number, retainRunning?: boolean): Promise<boolean>
   /**
    * Claim an eligible stopped assignment atomically; incomplete or ready assignments refuse another start.
    * @param target - runtime owner assigned to this node.
@@ -414,7 +424,7 @@ export interface InstanceRepository {
    * @param runtimeTokenHash - digest of the fresh generation's bearer.
    * @param intent - start policy; passive by default.
    * @param administratorUserId - initiating administrator retained through the claim; omission permits trusted lifecycle maintenance.
-   * @param recordActivity - false leaves `last_activity_at` untouched so an unattended warmup cannot renew the warm window; true by default.
+   * @param recordActivity - false requires a recoverable infrastructure stop and keeps `last_activity_at` unchanged during unattended warmup; true by default.
    * @param launchStamp - content-addressed launch identity recorded with the generation; omission stores NULL, fencing the row as a pre-stamp legacy.
    * @returns the claimed generation.
    */
@@ -424,9 +434,9 @@ export interface InstanceRepository {
   /** Re-check one idle candidate without rescanning the whole instance table. */
   idleTarget(target: RuntimeTarget, cutoff: number): Promise<boolean>
   /**
-   * Stopped assignments on this node whose stop cause permits unattended warmup.
+   * Assignments on this node whose infrastructure stop or obsolete connection permits automatic recovery.
    * @param activityCutoff - earliest last-activity timestamp that still qualifies.
-   * @returns desired-running targets stopped by shutdown or failure, plus recently used legacy stops; manual, access-change and on-demand idle stops never appear.
+   * @returns desired-running targets stopped by shutdown or failure, recently used legacy stops, and ready assignments on an obsolete managed connection.
    */
   warmTargets?(activityCutoff: number): Promise<RuntimeTarget[]>
   /**
@@ -731,6 +741,10 @@ export class InstanceManager {
   private readonly operationRefs = new Map<string, number>()
   /** Aggregate operation leases by runtime, independent of generation. */
   private readonly operationTotals = new Map<string, number>()
+  /** Last durable activity touch timestamp per runtime generation for coalescing write bursts. */
+  private readonly lastTouchAt = new Map<string, number>()
+  /** Latest locally observed completion activity deferred by touch throttling, flushed before idle reaping. */
+  private readonly pendingTouch = new Map<string, { at: number; generation: number }>()
   /** Per-runtime operation chain: serializes start vs stop so a reap cannot orphan a fresh spawn. */
   private readonly ops = new Map<string, Promise<unknown>>()
   /** Consecutive-failure backoff per target; a sustained ready observation clears the streak. */
@@ -934,8 +948,13 @@ export class InstanceManager {
   }
 
   async stateOf(target: RuntimeTargetInput): Promise<string> {
-    try { return this.repository.stateOf(await this.address(target)) }
-    catch (error) {
+    await this.initialized
+    const requested = targetOf(target)
+    try {
+      const resolved = this.repository.resolveTarget !== undefined && requested.runtimeId !== undefined
+        ? requested : await this.address(target)
+      return this.repository.stateOf(resolved)
+    } catch (error) {
       if (error instanceof RuntimeStartBlockedError && error.reason === 'unavailable') return 'stopped'
       throw error
     }
@@ -1082,7 +1101,7 @@ export class InstanceManager {
       if (released) return
       released = true
       try {
-        await this.repository.touch(target, Date.now(), retained.admission.snapshot.generation)
+        await this.touchThrottled(target, retained.admission.snapshot.generation)
       } finally { retained.release() }
     } }
   }
@@ -1164,7 +1183,7 @@ export class InstanceManager {
       if (handoff.kind !== 'untracked') {
         try {
           if (handoff.kind === 'finish') {
-            await this.repository.touch(resolved, Date.now(), generation)
+            await this.touchThrottled(resolved, generation)
           } else {
             const admitted = await this.repository.admitLease(resolved, Date.now(), generation)
             if (!admitted || this.closedStartRequest !== undefined || this.procs.get(targetKey(resolved)) !== handoff.proc
@@ -1194,6 +1213,44 @@ export class InstanceManager {
   private holdActivityWrite(target: RuntimeTarget): () => void {
     this.adjustLeaseTotal(this.operationTotals, target, 1)
     return () => this.adjustLeaseTotal(this.operationTotals, target, -1)
+  }
+
+  private touchThrottleWindowMs(): number {
+    return this.cfg.idleTimeoutMs >= 10_000 ? Math.min(30_000, Math.floor(this.cfg.idleTimeoutMs / 10)) : 0
+  }
+
+  /** Coalesce completion activity for the current generation and retain failed writes for idle checks. */
+  private async touchThrottled(target: RuntimeTarget, generation: number): Promise<void> {
+    const runtimeKey = targetKey(target)
+    const proc = this.procs.get(runtimeKey)
+    if (proc !== undefined && this.procGenerations.get(proc) !== generation) return
+    const existing = this.pendingTouch.get(runtimeKey)
+    if (proc === undefined && existing !== undefined && existing.generation > generation) return
+
+    const now = Date.now()
+    const windowMs = this.touchThrottleWindowMs()
+    const generationKey = leaseKey(target, generation)
+    const previous = this.lastTouchAt.get(generationKey)
+    if (windowMs > 0 && previous !== undefined && now - previous < windowMs) {
+      if (existing === undefined || existing.generation !== generation || existing.at < now) {
+        this.pendingTouch.set(runtimeKey, { at: now, generation })
+      }
+      return
+    }
+    this.lastTouchAt.set(generationKey, now)
+    const attemptedAt = existing?.generation === generation && existing.at > now ? existing.at : now
+    this.pendingTouch.set(runtimeKey, { at: attemptedAt, generation })
+    try {
+      await this.repository.touch(target, attemptedAt, generation)
+      const current = this.pendingTouch.get(runtimeKey)
+      if (current?.generation === generation && current.at <= attemptedAt) this.pendingTouch.delete(runtimeKey)
+    } catch (error) {
+      if (this.lastTouchAt.get(generationKey) === now) {
+        if (previous === undefined) this.lastTouchAt.delete(generationKey)
+        else this.lastTouchAt.set(generationKey, previous)
+      }
+      throw error
+    }
   }
 
   /** Run `fn` after any in-flight start/stop for this runtime has settled. */
@@ -1394,7 +1451,8 @@ export class InstanceManager {
       await this.initialized
       if (this.closedStartRequest !== undefined) throw new RuntimeCapacityError('cancelled')
       if (administratorUserId !== undefined) await this.repository.authorizeAdministrator(administratorUserId)
-      if (await this.repository.startEligibility(target) === null) {
+      let eligibility = await this.repository.startEligibility(target)
+      if (eligibility === null) {
         const previous = await this.repository.snapshotOf(target)
         if (previous !== null) {
           const key = targetKey(target)
@@ -1403,17 +1461,19 @@ export class InstanceManager {
             throw new RuntimeStartBlockedError('unavailable', 'The previous Runtime has not confirmed that its work has finished.')
           }
         }
-        if (previous === null || !await this.repository.markExpiredConnectionStopping(target, previous.generation, administratorUserId)) {
+        if (previous === null || !await this.repository.markExpiredConnectionStopping(target, previous.generation, administratorUserId, !recordActivity)) {
           throw new RuntimeStartBlockedError('unavailable')
         }
-        const stopped = await this.terminate(target, 'access-change', { expectedGeneration: previous.generation, administratorUserId })
-        if (stopped?.generation !== previous.generation || await this.repository.startEligibility(target) === null) {
+        const stopped = await this.terminate(target, recordActivity ? 'access-change' : 'failed', { expectedGeneration: previous.generation, administratorUserId })
+        eligibility = stopped?.generation === previous.generation ? await this.repository.startEligibility(target) : null
+        if (eligibility === null) {
           throw new RuntimeStartBlockedError('unavailable')
         }
       }
-      const port = await this.portOf(target)
+      const port = eligibility.port ?? await this.portOf(target)
       const proc = this.procs.get(targetKey(target))
-      if (await this.stateOf(target) === 'ready') {
+      const state = eligibility.state ?? await this.stateOf(target)
+      if (state === 'ready') {
         let live = proc
         if (live === undefined && this.launcher.attach !== undefined) {
           // Supervisor-owned runtimes survive a Gateway restart. Rebuild the
@@ -1421,7 +1481,7 @@ export class InstanceManager {
           // so preserves the runtime token and avoids needlessly restarting a
           // healthy survivor.
           try {
-            const generation = await this.repository.generationOf(target)
+            const generation = eligibility.generation ?? await this.repository.generationOf(target)
             live = this.launcher.attach({ ...await this.launchContext(subject), generation,
               credentialHash: await this.repository.credentialHashOf(target, generation) })
             this.procGenerations.set(live, generation)
@@ -1442,14 +1502,18 @@ export class InstanceManager {
           }
         }
         if (alive) {
-          const generation = await this.repository.generationOf(target)
+          const syncLive = live === proc && live?.isAlive === undefined
+          const generation = syncLive && eligibility.generation !== undefined
+            ? eligibility.generation : await this.repository.generationOf(target)
           if (live === undefined || this.procGenerations.get(live) !== generation) {
             throw new RuntimeStartBlockedError('unavailable', 'Runtime supervision changed. Retry after its current generation is confirmed.')
           }
           if (this.resources !== undefined && !await this.resources.registered(target, generation)) {
             throw new RuntimeStartBlockedError('unavailable', 'Runtime resource admission is unavailable. Restart this Runtime before using it.')
           }
-          if (!this.stampCompatible(await this.repository.launchStampOf(target, generation))) {
+          const launchStamp = syncLive && eligibility.launchStamp !== undefined
+            ? eligibility.launchStamp : await this.repository.launchStampOf(target, generation)
+          if (!this.stampCompatible(launchStamp)) {
             throw new RuntimeStartBlockedError('unavailable',
               'This Runtime process is retained and awaiting a safe upgrade. Gateway restarts can interrupt tasks. Ask an administrator to confirm a safe stopping point before stopping and restarting it.')
           } else {
@@ -1479,17 +1543,26 @@ export class InstanceManager {
         }
         this.procs.delete(targetKey(target))
         this.releaseResident(targetKey(target))
+        const refreshed = await this.repository.startEligibility(target)
+        if (refreshed === null) throw new RuntimeStartBlockedError('unavailable')
+        eligibility = refreshed
       }
       if (this.residentLeases.has(targetKey(target))) {
         throw new RuntimeStartBlockedError('unavailable', 'The runtime has an incomplete start or stop. Stop it successfully before starting it again.')
       }
       if (intent !== 'explicit') {
-        const reason = await this.repository.stopReasonOf(target)
-        if (reason === 'manual' || intent === 'webhook' && reason !== 'idle') {
-          const eligible = await this.repository.startEligibility(target)
-          if (eligible === null) throw new RuntimeStartBlockedError('unavailable')
-          if (eligible.stopReason === 'manual' || intent === 'webhook' && eligible.stopReason !== 'idle') {
-            throw new RuntimeStartBlockedError(eligible.stopReason)
+        if (eligibility.state !== undefined) {
+          if (eligibility.stopReason === 'manual' || intent === 'webhook' && eligibility.stopReason !== 'idle') {
+            throw new RuntimeStartBlockedError(eligibility.stopReason)
+          }
+        } else {
+          const reason = await this.repository.stopReasonOf(target)
+          if (reason === 'manual' || intent === 'webhook' && reason !== 'idle') {
+            const eligible = await this.repository.startEligibility(target)
+            if (eligible === null) throw new RuntimeStartBlockedError('unavailable')
+            if (eligible.stopReason === 'manual' || intent === 'webhook' && eligible.stopReason !== 'idle') {
+              throw new RuntimeStartBlockedError(eligible.stopReason)
+            }
           }
         }
       }
@@ -1964,6 +2037,14 @@ export class InstanceManager {
       if (seen.has(key)) continue
       seen.add(key)
       const didStop = await this.serialize(target, async () => {
+        const pending = this.pendingTouch.get(key)
+        if (pending !== undefined) {
+          if (pending.at > cutoff) {
+            await this.repository.touch(target, pending.at, pending.generation)
+            this.lastTouchAt.set(leaseKey(target, pending.generation), pending.at)
+          }
+          if (this.pendingTouch.get(key) === pending) this.pendingTouch.delete(key)
+        }
         // Re-check the durable idle predicate after waiting for queued touch
         // and lease operations. The initial query is only a candidate scan.
         const stillIdle = await this.repository.idleTarget(target, cutoff)
@@ -1984,7 +2065,8 @@ export class InstanceManager {
    * Reconcile durable rows with observed processes on this node. Ready rows
    * whose process can no longer be confirmed alive are published `failed`;
    * desired-running and recently used legacy stops restart through ordinary passive
-   * admission. Manual, access-change and on-demand idle stops are never
+   * admission. An obsolete managed connection also recovers through passive
+   * admission once the Host confirms idle work. Manual, access-change and on-demand idle stops are never
    * reverted, and reconcile retries a consecutive failure streak behind an
    * exponential backoff instead of stopping permanently or churning every tick.
    * @returns per-tick counts for operator visibility.
@@ -2391,8 +2473,14 @@ export class InstanceManager {
   }
 
   private forgetReferences(target: RuntimeTarget, generation: number, includeUnversioned: boolean): void {
+    const generationKey = leaseKey(target, generation)
+    this.lastTouchAt.delete(generationKey)
+    const runtimeKey = targetKey(target)
+    if (includeUnversioned || this.pendingTouch.get(runtimeKey)?.generation === generation) {
+      this.pendingTouch.delete(runtimeKey)
+    }
     for (const [references, totals] of [[this.wsRefs, this.wsTotals], [this.operationRefs, this.operationTotals]] as const) {
-      for (const key of [...(includeUnversioned ? [targetKey(target)] : []), leaseKey(target, generation)]) {
+      for (const key of [...(includeUnversioned ? [runtimeKey] : []), generationKey]) {
         this.adjustLeaseTotal(totals, target, -(references.get(key) ?? 0))
         references.delete(key)
       }

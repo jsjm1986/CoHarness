@@ -62,8 +62,10 @@ export function DeepSeekOnboardingDialog(props: DeepSeekOnboardingDialogProps): 
   const readiness = onboardingReadiness(state)
 
   useEffect(() => {
-    // The snapshot publishes a refresh failure; this trigger has nothing to add.
-    if (startupReady && state.status === 'idle') void controller.load().catch(() => {})
+    if (startupReady && state.status === 'idle') {
+      // The store publishes the failure to the onboarding snapshot.
+      void controller.loadForOnboarding().catch(() => {})
+    }
   }, [controller, startupReady, state.status])
 
   useEffect(() => {

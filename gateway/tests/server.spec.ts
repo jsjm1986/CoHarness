@@ -34,6 +34,7 @@ import { RuntimeCatalogError } from '../src/runtime-catalog.ts'
 import { DeploymentTopologyError } from '../src/deployment-topology.ts'
 import { NodeServiceResponseUnknownError } from '../src/node-service-proxy.ts'
 import { NodeServiceError } from '../src/node-service-stream.ts'
+import { ProjectDecisionError, type ProjectDecisionView } from '../src/project-decisions.ts'
 
 const conversationEnvironment: RuntimeCatalogEntry = {
   id: '10111111-1111-4111-8111-111111111111' as RuntimeId, owner: { kind: 'project', id: 7, name: 'Shared' },
@@ -145,6 +146,56 @@ async function login(base: string, username: string, password: string): Promise<
   const cookie = response.headers.get('set-cookie') ?? ''
   return cookie.split(';')[0] ?? ''
 }
+
+it('serves stopped project decisions to the exact signed-in account and never starts the Runtime', async () => {
+  const { deps, base } = await setup({}, {}, undefined, conversationEnvironment)
+  const start = vi.spyOn(deps.instances, 'ensureRunning')
+  installProjectCollaboration(deps)
+  const authority = { projectId: 7, name: 'Shared', path: '/shared', mode: 'rw' as const,
+    administrator: true, canManage: true, uiThemePolicy: 'follow-user' as const }
+  const member = vi.spyOn(deps.collaboration!, 'projectForUser').mockResolvedValue(authority)
+  const { id, node } = conversationEnvironment
+  deps.nodeServiceIdentity = { nodeId: node.id, organizationId: randomUUID(), authorize: async () => { throw new Error('unexpected node request') } }
+  const decision: ProjectDecisionView = { decisionId: 'where', sessionId: 's', rootSessionId: 's', callId: 'ask',
+    questions: [{ id: 'q', question: 'Where?' }], version: 3, state: 'open', historical: false, continuation: 'pending', canWrite: true, canManage: true,
+    canAnswer: true, canWithdraw: false, canVoid: false }
+  const receipt = { decisionId: 'where', submissionId: 'first', version: 2, actorUserId: 1, state: 'received' as const }
+  const list = vi.fn(async () => [decision])
+  const mutate = vi.fn(async () => receipt)
+  deps.projectDecisions = { listProjectDecisions: list, mutateProjectDecision: mutate }
+  const query = `?dshRuntime=${id}&dshNode=${node.id}&dshTarget=project:7`
+  const path = '/account/api/project-decisions'
+  const get = (suffix: string, cookie?: string) => fetch(base + suffix, { headers: cookie ? { cookie } : {}, redirect: 'manual' })
+  expect((await get(path + query)).status).toBe(401)
+  const cookie = await login(base, 'root-admin', 'pw-12345678')
+  const page = await get('/account/project-handoff' + query, cookie)
+  expect(page.status).toBe(200)
+  expect(page.headers.get('cache-control')).toContain('no-store')
+  expect(await page.text()).toContain('/account/api/project-decisions')
+  const response = await get(path + query + '&sessionId=s', cookie)
+  expect(await response.json()).toEqual({ decisions: [decision] })
+  expect(list).toHaveBeenCalledWith(1, id, 7, 's')
+  const body = { sessionId: 's', operationId: 'first', expectedVersion: 1, answers: [{ id: 'q', selected: [], custom: 'North' }] }
+  const post = (value: unknown, headers: Record<string, string> = {}) => fetch(base + path + '/where/answer' + query, {
+    method: 'POST', headers: { cookie, origin: base, 'content-type': 'application/json', ...headers }, body: JSON.stringify(value),
+  })
+  expect(await (await post(body)).json()).toEqual({ receipt, decision })
+  expect(mutate).toHaveBeenCalledWith(1, id, 7, 's', 'where',
+    { kind: 'answer', expectedVersion: 1, submissionId: 'first', answers: body.answers })
+  mutate.mockRejectedValueOnce(new ProjectDecisionError(409, 'project-decision/conflict'))
+  expect((await post(body)).status).toBe(409)
+  expect((await post({ ...body, actorUserId: 2 })).status).toBe(400)
+  expect((await post(body, { origin: 'https://elsewhere.invalid' })).status).toBe(403)
+  expect((await post(body, { 'x-dsh-expected-principal-id': '9' })).status).toBe(409)
+  expect((await get(path + query + '&dshTarget=project:7', cookie)).status).toBe(400)
+  expect((await get(path + query.replace(node.id, id), cookie)).status).toBe(400)
+  member.mockResolvedValue({ ...authority, kind: 'steward' })
+  expect((await get(path + query, cookie)).status).toBe(404)
+  member.mockResolvedValue(null)
+  expect((await get(path + query, cookie)).status).toBe(403)
+  expect(mutate).toHaveBeenCalledTimes(2)
+  expect(start).not.toHaveBeenCalled()
+})
 
 it('tries exact personal event admission before general routing and refuses a mismatched document owner', async () => {
   const runtimeId = randomUUID() as RuntimeId
@@ -265,6 +316,7 @@ async function usageSetup(scope: 'personal' | 'project', selectedComputer = fals
 describe('gateway server', () => {
   it('restricts cumulative performance diagnostics to administrators without retaining request identifiers', async () => {
     const { base, deps } = await setup()
+    mkdirSync(deps.cfg.stateRoot, { recursive: true })
     deps.databasePerformance = () => ({ total: 4, idle: 2, waiting: 1, maximum: 10 })
     expect((await fetch(base + '/admin/api/performance')).status).toBe(401)
     await deps.users.create({ username: 'performance-reader', password: 'pw-12345678', role: 'user' })
@@ -287,11 +339,92 @@ describe('gateway server', () => {
     expect(snapshot.requests.inflight).toBe(1)
     expect(snapshot.operationClasses.http.durationMs.percentileMethod).toBe('bucket-upper-bound')
     expect(snapshot.memory.rss).toBeGreaterThan(0)
+    expect(snapshot.gatewayVolume).toMatchObject({ availableBytes: expect.any(Number), capacityBytes: expect.any(Number) })
+    expect(snapshot.gatewayVolume.availableBytes).toBeGreaterThanOrEqual(0)
+    expect(snapshot.gatewayVolume.capacityBytes).toBeGreaterThan(0)
+    expect(snapshot.gatewayUnixMs).toBeGreaterThan(0)
+    expect(body).not.toContain(deps.cfg.stateRoot)
     expect(body).not.toContain('must-not-be-retained')
     expect(body).not.toContain('performance-reader')
     const mutation = await fetch(base + '/admin/api/performance', { method: 'POST', headers: { cookie: adminCookie, origin: base } })
     expect(mutation.status).toBe(405)
     expect(mutation.headers.get('allow')).toBe('GET')
+  })
+
+  it('returns only the current wall clock in the administrator clock sample', async () => {
+    const { base } = await setup()
+    const url = base + '/admin/api/performance?clock=1'
+    expect((await fetch(url)).status).toBe(401)
+    const cookie = await login(base, 'root-admin', 'pw-12345678')
+    const started = Date.now()
+    const response = await fetch(url, { headers: { cookie } })
+    expect(response.headers.get('cache-control')).toBe('no-store')
+    const finished = Date.now()
+    const value = await response.json()
+    expect(value).toEqual({ gatewayUnixMs: expect.any(Number) })
+    expect(value.gatewayUnixMs).toBeGreaterThanOrEqual(started)
+    expect(value.gatewayUnixMs).toBeLessThanOrEqual(finished)
+  })
+
+  it('returns the remaining diagnostics when the Gateway volume cannot be read', async () => {
+    const { base, deps } = await setup()
+    deps.cfg.releaseRoot = join(deps.cfg.stateRoot, 'unavailable-release')
+    const cookie = await login(base, 'root-admin', 'pw-12345678')
+    const response = await fetch(base + '/admin/api/performance', { headers: { cookie } })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({ gatewayVolume: null, enabled: true })
+  })
+
+  it('accepts only fixed identifier-free browser measurements from an authenticated same-origin page', async () => {
+    const { base, deps } = await setup()
+    const gate = vi.fn<NonNullable<typeof deps.maintenanceGate>>().mockResolvedValue('maintenance')
+    const writer = vi.fn(() => () => undefined)
+    deps.maintenanceGate = gate
+    deps.writerSpan = writer
+    const url = base + '/account/api/performance/browser'
+    const body = { samples: [['pageMount', 37], ['sessionSend', 283], ['pageMount', 102]] }
+    const post = (value: unknown, cookie = '', origin = base) => fetch(url, {
+      method: 'POST', headers: { cookie, origin, 'content-type': 'application/json' }, body: JSON.stringify(value),
+    })
+    expect((await post(body)).status).toBe(401)
+    const cookie = await login(base, 'root-admin', 'pw-12345678')
+    expect((await post(body, cookie, 'https://elsewhere.test')).status).toBe(403)
+    expect((await post({ ...body, runtimeId: 'private' }, cookie)).status).toBe(400)
+    expect((await post({ samples: [['unknown', 283]] }, cookie)).status).toBe(400)
+    expect((await post({ samples: [['pageMount', 120_001]] }, cookie)).status).toBe(400)
+    expect((await post(body, cookie)).status).toBe(204)
+    const response = await fetch(base + '/admin/api/performance', { headers: { cookie } })
+    const snapshot = await response.json()
+    expect(snapshot.browser).toMatchObject({
+      pageMount: { count: 2, sumMs: 139, maxMs: 102, p50Ms: 50, p95Ms: 200 },
+      sessionSend: { count: 1, sumMs: 283 },
+    })
+    expect(JSON.stringify(snapshot.browser)).not.toContain('private')
+    expect(gate).not.toHaveBeenCalled()
+    expect(writer).not.toHaveBeenCalled()
+    // Per-user rate limit bounds cumulative browser histogram writes.
+    let status = 204
+    for (let index = 0; index < 12; index += 1) {
+      const reply = await post(body, cookie)
+      status = reply.status
+      if (status === 429) {
+        expect(Number(reply.headers.get('retry-after'))).toBeGreaterThanOrEqual(1)
+        break
+      }
+    }
+    expect(status).toBe(429)
+  })
+
+  it('does not retain browser measurements when document sampling is disabled', async () => {
+    const { base } = await setup({ HGW_BROWSER_PERFORMANCE_SAMPLE_PERCENT: '0' })
+    const cookie = await login(base, 'root-admin', 'pw-12345678')
+    const response = await fetch(base + '/account/api/performance/browser', {
+      method: 'POST', headers: { cookie, origin: base, 'content-type': 'application/json' },
+      body: JSON.stringify({ samples: [['pageMount', 37]] }),
+    })
+    expect(response.status).toBe(204)
+    const snapshot = await fetch(base + '/admin/api/performance', { headers: { cookie } })
+    expect(await snapshot.json()).toMatchObject({ browser: {} })
   })
 
   it('reports disabled observation explicitly', async () => {

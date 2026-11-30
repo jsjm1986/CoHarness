@@ -100,7 +100,7 @@ The bundle route follows the injected `webServer` lifetime: it registers when th
 
 The Host contributes structured index rows for the `window.__ModuleLoader__` queue facade, preloads for required application combos, parser-blocking bootstrap combo scripts, and the boot graph. A Web carrier renders those rows into its index response, and a shell-owned carrier can render them without a Web server. The facade's `create()` materializes the modules bundle, delegates construction to `createClientModuleSystem`, and switches the facade to live registration. The shell installs the returned system as the Loader's `internal`. The modules plugin publishes that instance as `ctx.modules` within its Cordis tree.
 
-A shell that executes a batch early supplies its outcome under the original graph URL. A batch that ran is not fetched again; the system requests missing factories by their single-resource URLs. A failed early download counts as the first batch attempt, leaving one retry at the original URL before single-resource recovery.
+A shell that executes a batch early supplies its outcome under the original graph URL. A batch that ran is not fetched again; the system requests missing factories by their single-resource URLs. A failed early download counts as the first batch attempt, leaving one retry at the original URL before single-resource recovery. Across compatible Runtime documents, a changed or removed module also invalidates cached exports and styles of its transitive consumers. An application batch containing a retained factory loads its missing entries individually.
 
 ### Entry ownership
 

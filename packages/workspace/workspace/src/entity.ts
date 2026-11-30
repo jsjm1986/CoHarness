@@ -31,8 +31,10 @@ export class WorkspaceMoveInvalidError extends Error {
  * index backing the `sessionIds` projection, and attach-time header reads.
  */
 export interface WorkspaceEntityHost {
-  /** Publish a settled entity mutation; omitted for standalone entity consumers without catalog observers. */
-  changed?(): void
+  /** Publish a settled entity mutation.
+   * @param id - Workspace whose committed record is readable.
+   */
+  changed?(id: WorkspaceId): void
   /**
    * Resolve the open `workspaces` table.
    * @returns the table; throws while the registry has not started yet.
@@ -53,6 +55,14 @@ export interface WorkspaceEntityHost {
    * missing or its cwd cannot identify an existing directory.
    */
   sessionPath(id: SessionId): string | undefined
+
+  /**
+   * Find another durable Workspace account, including filtered membership.
+   * @param sessionId - Session proposed for attachment.
+   * @param destination - Workspace already checked in its domain write slot.
+   * @returns the Workspace holding the Session, or undefined when it is free to attach.
+   */
+  otherOwner(sessionId: SessionId, destination: WorkspaceId): WorkspaceId | undefined
 
   /**
    * Read one stored session header for attach validation.
@@ -115,10 +125,8 @@ export class WorkspaceEntity implements Workspace {
   }
 
   async attachSession(sessionId: SessionId): Promise<void> {
-    // Validation is skipped when the settled snapshot already accounts the
-    // id: the cwd fact was checked when it first attached and both inputs
-    // (stored header cwd, workspace path) are immutable. Membership itself is
-    // decided on the write chain inside `mutate`, never on this snapshot.
+    // An existing candidate uses the registry's latest cwd observation. A
+    // retargeted symlink can hide it while its durable record still owns the id.
     if (!this.record.sessionIds.includes(sessionId)) {
       const header = await this.host.readSessionHeader(sessionId)
       if (header.cwd === undefined) {
@@ -152,9 +160,14 @@ export class WorkspaceEntity implements Workspace {
       }
       this.host.rememberSessionPath(sessionId, cwd)
     }
-    await this.mutate(record => record.sessionIds.includes(sessionId)
-      ? record
-      : { ...record, sessionIds: [sessionId, ...record.sessionIds] })
+    await this.mutate((record) => {
+      if (record.sessionIds.includes(sessionId)) return record
+      const previous = this.host.otherOwner(sessionId, this.id)
+      if (previous !== undefined) {
+        throw new Error(`session '${sessionId}' already belongs to workspace '${previous}'. Detach it before attaching to '${this.id}'.`)
+      }
+      return { ...record, sessionIds: [sessionId, ...record.sessionIds] }
+    })
   }
 
   async insertSessionBefore(sessionId: SessionId, beforeSessionId?: SessionId): Promise<void> {
@@ -220,13 +233,14 @@ export class WorkspaceEntity implements Workspace {
         if (changed === current && sessionIds.length === current.sessionIds.length) {
           throw unchangedSentinel
         }
-        return { ...changed, sessionIds, updatedAt: new Date().toISOString() }
+        const retained = sessionIds.length === changed.sessionIds.length ? changed.sessionIds : sessionIds
+        return { ...changed, sessionIds: retained, updatedAt: new Date().toISOString() }
       })
     } catch (error) {
       if (error === unchangedSentinel) return
       throw error
     }
     this.record = next
-    this.host.changed?.()
+    this.host.changed?.(this.id)
   }
 }

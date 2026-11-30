@@ -28,8 +28,23 @@ export interface PtcDispatchLog {
   readonly content: ContentBlock[]
 }
 
+/** The Agent and settled sub-call that can end a PTC program. */
+export interface PtcStopProgramDispatch {
+  /** The Agent that owns the program. */
+  agent: Agent
+  /** The settled sub-call whose result the program can return. */
+  subCallId: ToolCallId
+}
+
 declare module '@deepseek-ai/cordis' {
   interface Events {
+    /**
+     * Stop the current program after a successful turn-concluding sub-call has settled.
+     * The outer tool returns that sub-call's value. No queued binding may start after the stop.
+     * @param dispatch - original live Agent and the settled sub-call.
+     * @mode bail
+     */
+    'tools/ptc-stop-program'(this: Scoped<ToolsService>, dispatch: PtcStopProgramDispatch): 'stop' | undefined
     /**
      * Allow a listener to replace content in the DURABLE LOG COPY of one
      * `run_code` sub-dispatch outcome before the bridge appends its

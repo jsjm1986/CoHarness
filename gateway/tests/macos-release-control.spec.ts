@@ -734,6 +734,18 @@ printf '%s\n' "$*" > "$CAPTURE"
   it.each([
     'gateway/lib/local-runtime-supervisor.js',
     'gateway/deploy/postgres/migrations/149_quiescent_node_resource_completion.sql',
+    'gateway/deploy/postgres/migrations/150_project_decisions.sql',
+    'gateway/deploy/node-content/migrations/019_project_decisions.sql',
+    'gateway/lib/access-invalidation.js',
+    'gateway/lib/execution-identity.js',
+    'gateway/lib/project-handoff-page.js',
+    'gateway/lib/project-handoff-script.js',
+    'packages/context/gateway-execution/lib/index.js',
+    'gateway/lib/project-decision-account.js',
+    'gateway/lib/project-decision-continuation.js',
+    'gateway/lib/project-decision-origin.js',
+    'gateway/lib/project-decisions.js',
+    'packages/interaction/project-questions-gateway/lib/index.js',
   ])('rejects a release missing %s before process inspection', required => {
     const manifest = readFileSync(new URL('../deploy/required-release-files.txt', import.meta.url), 'utf8')
     expect(manifest.trimEnd().split('\n')).toContain(required)

@@ -111,6 +111,12 @@ export interface ArchiveSessionOptions {
   readonly stopActivity?: boolean
 }
 
+/** Which Workspace rows an observer needs to reread after a registry operation. */
+export type WorkspaceCatalogChange =
+  | { readonly kind: 'workspace'; readonly workspaceId: WorkspaceId }
+  | { readonly kind: 'order' }
+  | { readonly kind: 'unchanged' }
+
 /** Versioned registry-global archive snapshot shared with Gateway adapters. */
 export interface WorkspaceArchiveSnapshot {
   /** Non-negative safe integer; archive mutations reject instead of wrapping at the maximum. */
@@ -134,16 +140,18 @@ declare module '@deepseek-ai/cordis' {
 
   interface Events {
     /**
-     * The durable Workspace catalog has settled and its ordered entities are readable.
+     * The Workspace catalog has settled and its ordered entities are readable.
+     * @param change - affected row, order, or acknowledgment of unchanged rows. Omission requests a complete refresh.
      * @mode emit
      */
-    'workspace/catalog-changed'(): void
+    'workspace/catalog-changed'(change?: WorkspaceCatalogChange): void
     /**
      * Complete archive snapshot after a durable archive or restore mutation.
      * @param snapshot - committed registry archive snapshot.
+     * @param changedSessionId - Session archived or restored by this mutation, when identified by the publisher.
      * @mode emit
      */
-    'workspace/archive-changed': (snapshot: WorkspaceArchiveSnapshot) => void
+    'workspace/archive-changed': (snapshot: WorkspaceArchiveSnapshot, changedSessionId?: SessionId) => void
     /**
      * Ask the composed providers what still runs for a session before it is
      * archived. A listener prepends its own {@link SessionActivity} entries to
@@ -227,18 +235,27 @@ export class WorkspaceRegistry extends Service {
   private readonly entities = new Map<WorkspaceId, WorkspaceEntity>()
   private readonly headers = new Map<SessionId, SessionHeader>()
   private readonly sessionPaths = new Map<SessionId, string>()
+  private readonly memberSets = new WeakMap<readonly SessionId[], ReadonlySet<SessionId>>()
   private readonly invalidSessionPaths = new Map<SessionId, string>()
   private operationTail: Promise<void> = Promise.resolve()
 
   private readonly host: WorkspaceEntityHost = {
-    changed: () => { this.ctx.emit('workspace/catalog-changed') },
+    changed: (workspaceId) => { this.ctx.emit('workspace/catalog-changed', { kind: 'workspace', workspaceId }) },
     table: () => this.requireTable(),
     resolvePath: path => resolveWorkspacePath(path, this.ctx.fs),
     sessionPath: id => this.sessionPaths.get(id),
+    otherOwner: (sessionId, destination) => {
+      for (const [id, record] of this.requireTable().entries()) {
+        if (id !== destination && this.membersOf(record).has(sessionId)) return id
+      }
+      return undefined
+    },
     readSessionHeader: id => this.readSessionHeader(id),
     rememberSessionPath: (id, path) => {
+      const previous = this.sessionPaths.get(id)
       this.sessionPaths.set(id, path)
       this.invalidSessionPaths.delete(id)
+      if (previous !== undefined && previous !== path) this.notifyMembershipChanges(new Set([id]))
     },
   }
 
@@ -297,7 +314,7 @@ export class WorkspaceRegistry extends Service {
     if (info.type !== 'directory') {
       throw new Error(`cannot create a workspace at '${canonical}': path is not a directory`)
     }
-    return await this.enqueueOperation(() => this.createCanonical(canonical, title))
+    return await this.enqueueOperation('order', () => this.createCanonical(canonical, title))
   }
 
   /**
@@ -313,7 +330,7 @@ export class WorkspaceRegistry extends Service {
    * @returns the initialized Workspace, or undefined when automatic creation is ineligible.
    */
   initializeDefault(resolveDirectory: () => Promise<string>): Promise<Workspace | undefined> {
-    return this.enqueueOperation(async () => {
+    return this.enqueueOperation('order', async () => {
       const state = this.requireState()
       if (state.defaultWorkspaceId !== undefined) return this.entities.get(state.defaultWorkspaceId)
       const sessions = this.ctx.get('sessions')
@@ -365,7 +382,7 @@ export class WorkspaceRegistry extends Service {
    * @returns `true` when a record was deleted, `false` when it was unknown.
    */
   delete(id: WorkspaceId): Promise<boolean> {
-    return this.enqueueOperation(() => this.deleteKnown(id))
+    return this.enqueueOperation('order', () => this.deleteKnown(id))
   }
 
   /**
@@ -376,7 +393,7 @@ export class WorkspaceRegistry extends Service {
    * @returns the complete committed workspace order.
    */
   insertBefore(id: WorkspaceId, beforeId?: WorkspaceId): Promise<readonly WorkspaceId[]> {
-    return this.enqueueOperation(async () => {
+    return this.enqueueOperation('order', async () => {
       const state = this.requireState()
       if (!state.workspaceIds.includes(id)) throw new WorkspaceOrderInvalidError(id)
       if (beforeId !== undefined && !state.workspaceIds.includes(beforeId)) {
@@ -487,7 +504,7 @@ export class WorkspaceRegistry extends Service {
    * @returns resolution after durability and, with `stopActivity`, after every stop request was issued.
    */
   archiveSession(sessionId: SessionId, options: ArchiveSessionOptions = {}): Promise<void> {
-    return this.enqueueOperation(async () => {
+    return this.enqueueOperation('unchanged', async () => {
       // The chain slot serializes against every other registry write, so this
       // check-then-write pair cannot interleave with another archive.
       if (this.requireState().archivedSessionIds.includes(sessionId)) return
@@ -507,7 +524,7 @@ export class WorkspaceRegistry extends Service {
         pinnedSessionIds: state.pinnedSessionIds.filter(id => id !== sessionId),
         archiveRevision: nextArchiveRevision(state.archiveRevision),
       })
-      this.emitArchiveSnapshot()
+      this.emitArchiveSnapshot(sessionId)
       if (options.stopActivity === true) await this.stopSessionActivity(sessionId)
       try {
         await this.ctx.parallel('workspace/session-archived', { sessionId })
@@ -529,7 +546,7 @@ export class WorkspaceRegistry extends Service {
    * @returns resolution after durability.
    */
   unarchiveSession(sessionId: SessionId): Promise<void> {
-    return this.enqueueOperation(async () => {
+    return this.enqueueOperation('unchanged', async () => {
       // The chain slot serializes against every other registry write, so this
       // check-then-write pair cannot interleave with a concurrent archive.
       const state = this.requireState()
@@ -540,7 +557,7 @@ export class WorkspaceRegistry extends Service {
         archivedSessionIds: state.archivedSessionIds.filter(id => id !== sessionId),
         archiveRevision: nextArchiveRevision(state.archiveRevision),
       })
-      this.emitArchiveSnapshot()
+      this.emitArchiveSnapshot(sessionId)
     })
   }
 
@@ -561,7 +578,7 @@ export class WorkspaceRegistry extends Service {
    * @returns resolution after durability.
    */
   pinSession(sessionId: SessionId): Promise<void> {
-    return this.enqueueOperation(async () => {
+    return this.enqueueOperation('unchanged', async () => {
       // The chain slot serializes against every other registry write, so this
       // check-then-write pair cannot interleave with another pin or archive.
       if (this.requireState().pinnedSessionIds.includes(sessionId)) return
@@ -588,7 +605,7 @@ export class WorkspaceRegistry extends Service {
    * @returns resolution after durability.
    */
   unpinSession(sessionId: SessionId): Promise<void> {
-    return this.enqueueOperation(async () => {
+    return this.enqueueOperation('unchanged', async () => {
       // The chain slot serializes against every other registry write, so this
       // check-then-write pair cannot interleave with a concurrent pin.
       const state = this.requireState()
@@ -925,25 +942,52 @@ export class WorkspaceRegistry extends Service {
   }
 
   private async indexHeaders(headers: readonly SessionHeader[]): Promise<void> {
-    for (const header of headers) await this.indexHeader(header)
+    const changed = new Set<SessionId>()
+    for (const header of headers) {
+      const previous = this.sessionPaths.get(header.id)
+      await this.indexHeader(header)
+      if (this.entities.size > 0 && previous !== this.sessionPaths.get(header.id)) changed.add(header.id)
+    }
+    if (changed.size > 0) this.notifyMembershipChanges(changed)
+  }
+
+  /** Raw membership is immutable per committed array, including Sessions hidden by cwd validation. */
+  private membersOf(record: WorkspaceRecord): ReadonlySet<SessionId> {
+    let members = this.memberSets.get(record.sessionIds)
+    if (members === undefined) {
+      members = new Set(record.sessionIds)
+      this.memberSets.set(record.sessionIds, members)
+    }
+    return members
+  }
+
+  private notifyMembershipChanges(changed: ReadonlySet<SessionId>): void {
+    for (const workspaceId of this.entities.keys()) {
+      const record = this.requireTable().get(workspaceId)
+      if (record?.sessionIds.some(id => changed.has(id))) {
+        this.ctx.emit('workspace/catalog-changed', { kind: 'workspace', workspaceId })
+      }
+    }
   }
 
   private async indexHeader(header: SessionHeader): Promise<void> {
     this.headers.set(header.id, header)
-    this.sessionPaths.delete(header.id)
     if (header.cwd === undefined) {
+      this.sessionPaths.delete(header.id)
       this.invalidSessionPaths.set(header.id, 'header has no cwd')
       return
     }
     try {
       const { path, info } = await resolveWorkspacePath(header.cwd, this.ctx.fs)
       if (info.type !== 'directory') {
+        this.sessionPaths.delete(header.id)
         this.invalidSessionPaths.set(header.id, `cwd '${header.cwd}' is not a directory`)
         return
       }
       this.sessionPaths.set(header.id, path)
       this.invalidSessionPaths.delete(header.id)
     } catch {
+      this.sessionPaths.delete(header.id)
       this.invalidSessionPaths.set(header.id, `cwd '${header.cwd}' does not resolve`)
     }
   }
@@ -1009,17 +1053,17 @@ export class WorkspaceRegistry extends Service {
     this.state = state
   }
 
-  private emitArchiveSnapshot(): void {
-    this.ctx.emit('workspace/archive-changed', this.archiveSnapshot())
+  private emitArchiveSnapshot(sessionId: SessionId): void {
+    this.ctx.emit('workspace/archive-changed', this.archiveSnapshot(), sessionId)
   }
 
-  private enqueueOperation<T>(operation: () => Promise<T>): Promise<T> {
+  private enqueueOperation<T>(kind: 'order' | 'unchanged', operation: () => Promise<T>): Promise<T> {
     const result = this.operationTail.then(async () => {
       // A committed delete may leave only its marker cleanup pending. Retry
       // recovery before another create/delete can overwrite that pending operation record.
       await this.recoverPendingMutation()
       const value = await operation()
-      this.ctx.emit('workspace/catalog-changed')
+      this.ctx.emit('workspace/catalog-changed', { kind })
       return value
     })
     this.operationTail = result.then(() => {}, () => {})

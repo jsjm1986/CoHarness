@@ -267,6 +267,22 @@ describe('direct Messages HTTP', () => {
     expect(http.requests).toEqual([])
   })
 
+  it('preserves a dispatch refusal and leaves credential recovery to provider responses', async () => {
+    const failure = new Error('The caller is no longer admitted.')
+    const onRequestError = vi.fn()
+    const wire = vi.fn()
+    vi.stubGlobal('fetch', wire)
+    const llm = new DeepSeekAdapter({
+      options: () => Messages.resolveAdapterOptions({}),
+      resolveAuth: async () => ({ headers: {}, onRequestError }),
+      resolveUserId: () => 'fixture-user' as AnonymousUserId,
+      prepareExtensions,
+    })
+    await expect(chunks(llm.stream(options(), async () => { throw failure }))).rejects.toBe(failure)
+    expect(wire).not.toHaveBeenCalled()
+    expect(onRequestError).not.toHaveBeenCalled()
+  })
+
   it('classifies a transport failure', async () => {
     vi.stubGlobal('fetch', async () => { throw new TypeError('network down') })
     await expect(chunks(adapter().stream(options()))).rejects.toMatchObject({ code: 'TRANSPORT' })

@@ -1,12 +1,11 @@
 /** Built CLI, public Remote requests, and persisted task files; seeded receipts are not delivery evidence. */
 
-import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { DailyScheduleRecord, ScheduleCatalogEntry } from '@deepseek-ai/dsh-schedule'
 import { expect, it } from 'vitest'
-import { withDefaultWeb, webGet, webRequest } from './default-web-process.ts'
+import { connectDefaultWeb, withDefaultWeb } from './default-web-process.ts'
 
 /** The optional Schedule bundle is the switch this built-Web scenario turns on. */
 const patches = [fileURLToPath(new URL('../../../../../../packages/experimental/schedule-bundle/cordis.patch.yml', import.meta.url))]
@@ -35,25 +34,6 @@ function encoded(value: unknown): string {
   return `${JSON.stringify({ unit: { name: 'schedule', version: 1 }, global: null, tables: { tasks: { [id]: value } } }, null, 2)}\n`
 }
 
-async function connect(url: string, signal: AbortSignal) {
-  const auth = await webGet(url, signal)
-  const cookie = auth.headers['set-cookie']?.[0]?.split(';', 1)[0]
-  if (cookie === undefined) throw new Error('Owned Web process did not issue its authentication cookie')
-  const post = async (method: string, payload: Record<string, unknown>) => {
-    const rpcId = randomUUID()
-    const response = await webRequest(new URL(`/api/${method}`, url), signal, {
-      method: 'POST', headers: { cookie, 'content-type': 'application/json' },
-      body: JSON.stringify({ type: 'client-request', rpcId, method, payload }),
-    })
-    expect(response.status, response.text).toBe(200)
-    const envelope = JSON.parse(response.text) as { type?: unknown; rpcId?: unknown; result?: unknown }
-    expect(envelope).toMatchObject({ type: 'server-response', rpcId })
-    return envelope.result
-  }
-  const rpc = (method: string, args: Record<string, unknown>) => post(method, { args })
-  return { rpc, post }
-}
-
 it('edits a retained task through built Remote bindings and preserves its identity and seeded history after cold startup', async (test) => {
   let persisted = encoded(task)
   let updated = record
@@ -66,7 +46,7 @@ it('edits a retained task through built Remote bindings and preserves its identi
     },
   }
   await withDefaultWeb(test, async ({ root, url }) => {
-    const { rpc } = await connect(url, test.signal)
+    const { rpc } = await connectDefaultWeb(url, test.signal)
     expect(await rpc('schedule/catalog', {})).toEqual({ ok: true, value: [{ ...record, sessionId, status: 'active', lastDelivery }] })
     expect(await rpc('schedule/history', historyRequest)).toEqual(expectedHistory)
     const target = new Date(Date.now() + 12 * 60 * 60 * 1_000)
@@ -91,7 +71,7 @@ it('edits a retained task through built Remote bindings and preserves its identi
   }, { patches, prepare: root => seed(root, persisted) })
 
   await withDefaultWeb(test, async ({ root, url }) => {
-    const { rpc } = await connect(url, test.signal)
+    const { rpc } = await connectDefaultWeb(url, test.signal)
     expect(await rpc('schedule/catalog', {})).toEqual({ ok: true, value: [{ ...updated, sessionId, status: 'active', lastDelivery }] })
     expect(await rpc('schedule/history', historyRequest)).toEqual(expectedHistory)
     expect(await rpc('schedule/update', { request: {
@@ -112,7 +92,7 @@ it('creates and idempotently adopts the explicit Session id bound to seeded task
     },
   }
   await withDefaultWeb(test, async ({ root, url }) => {
-    const { rpc, post } = await connect(url, test.signal)
+    const { rpc, post } = await connectDefaultWeb(url, test.signal)
     // Explicit-id adoption rides the unary route: the gateway claims only
     // registered typert endpoints, and session creation is not one of them.
     const create = { sessionId, cwd: root }

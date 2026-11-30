@@ -56,6 +56,12 @@ export interface CollaborationAccess {
   readonly creatorUserId?: number
 }
 
+/** Per-session listing metadata returned alongside a batch readable filter. */
+export interface CollaborationSessionMetadata {
+  readonly visibility?: CollaborationVisibility
+  readonly projectId?: number
+}
+
 /** Request-scoped metadata for a new root conversation. */
 export interface CollaborationSessionCreation {
   readonly visibility: CollaborationVisibility
@@ -92,6 +98,14 @@ export interface CollaborationAuthority {
    * @returns the readable subset.
    */
   readableSessionIds(sessionIds: readonly SessionId[]): Promise<ReadonlySet<SessionId>>
+
+  /**
+   * Filter a batch to readable sessions and return their project listing metadata
+   * in the same backend round-trip, avoiding N per-session `authorize()` calls.
+   * @param sessionIds - candidate root or descendant session ids.
+   * @returns map from readable session id to its visibility and project metadata.
+   */
+  readableSessions?(sessionIds: readonly SessionId[]): Promise<ReadonlyMap<SessionId, CollaborationSessionMetadata>>
 
   /**
    * Atomically claim one pending human response for a shared conversation.

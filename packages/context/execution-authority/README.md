@@ -41,6 +41,8 @@ Delegation captures the actual initiating Agent before asynchronous creation. `r
 
 The required-on-read `gateway/execution` event preserves accepted participant facts and delegation restrictions. Before storing or exposing a modern scope, its Session records `gateway/scoped-execution`; readers without scoped authorization must reject that log. Scoped state without this admission marker is invalid. `gateway/continuation` separately records the source of automatic work. Old records without scope references remain readable; these vocabulary additions do not change the structural Session format. Generation metadata can carry the verified input references and one primary billing actor; [Auto review attribution](../../../.agents/notes/implemented/bug-fix/2026-09-22-auto-review-execution-attribution.md) owns their billing use.
 
+A provider that supports managed project decisions can enter an already adopted answer in the original project scope. It must bind the exact live root, Session event and dedicated turn, and preserve every verified participant when multiple answers share that turn.
+
 ## Further Exploration
 
 - [Verified execution participants](../../../.agents/notes/implemented/architecture/2026-09-22-verified-execution-participants.md) — identity, delegation, and permission-intersection decisions.

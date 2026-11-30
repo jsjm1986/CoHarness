@@ -366,6 +366,7 @@
 .computerName { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .computerExpanded { transform: rotate(90deg); }
 .computerState { margin-left: auto; color: var(--dsw-alias-label-secondary); font-size: 12px; }
+.listReadTiming { margin: 0 var(--dsw-space-2) var(--dsw-space-1); color: var(--dsw-alias-label-secondary); font-size: 12px; }
 .computerBody { padding-left: var(--dsw-space-2); }
 .computerBody .list { flex: none; overflow: visible; scrollbar-gutter: auto; }
 .computerBody .fade { display: none; }

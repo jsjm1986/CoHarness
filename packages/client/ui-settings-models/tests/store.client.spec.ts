@@ -1,9 +1,9 @@
 /** Page-store join: directory × namespaces × credentials, with last-good rows on failure. */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { RpcResponse } from '@deepseek-ai/dsh-api-remotes/client'
 import { SettingsDescribeMirror } from '@deepseek-ai/dsh-client-ui-settings/src/client/settings-mirror.ts'
 import { settingsSchema } from './settings-schema.client.ts'
-import { messageOf, ModelsSettingsStore } from '../src/client/store.ts'
+import { messageOf, ModelsSettingsStore, onboardingReadiness } from '../src/client/store.ts'
 
 let nextRpc = 0
 function ok<T>(value: T): RpcResponse<T> {
@@ -80,6 +80,37 @@ function api(overrides: {
 }
 
 describe('ModelsSettingsStore', () => {
+  it('settles onboarding from an active managed route and loads the complete settings page on demand', async () => {
+    const { face, mirror, seenRefs } = api()
+    const store = new ModelsSettingsStore(face, settingsSchema, mirror)
+    await store.loadForOnboarding()
+    expect(store.store.getSnapshot().status).toBe('onboarding-ready')
+    expect(onboardingReadiness(store.store.getSnapshot())).toEqual({ kind: 'provider-ready' })
+    expect(seenRefs).toEqual([])
+    await store.loadForOnboarding()
+    await store.load()
+    expect(store.store.getSnapshot().status).toBe('ready')
+    expect(store.store.getSnapshot().rows.map(row => row.entry.provider)).toContain('openai')
+    expect(seenRefs).toHaveLength(1)
+  })
+
+  it('supersedes an in-flight onboarding read when the full settings page opens', async () => {
+    const slow = Promise.withResolvers<RpcResponse<{ providers: typeof DIRECTORY }>>()
+    const providers = vi.fn().mockReturnValueOnce(slow.promise).mockResolvedValue(ok({ providers: DIRECTORY }))
+    const { face, mirror } = api({ providers })
+    const store = new ModelsSettingsStore(face, settingsSchema, mirror)
+    const first = store.loadForOnboarding()
+    const joined = store.loadForOnboarding()
+    expect(providers).toHaveBeenCalledOnce()
+    await store.load()
+    await Promise.all([first, joined])
+    slow.resolve(fail('late onboarding refusal'))
+    await slow.promise
+    expect(store.store.getSnapshot().status).toBe('ready')
+    expect(store.store.getSnapshot().rows).toHaveLength(DIRECTORY.length)
+    expect(providers).toHaveBeenCalledTimes(2)
+  })
+
   it('joins rows with configured, removable, and credential state', async () => {
     const { face, mirror, seenRefs } = api()
     const store = new ModelsSettingsStore(face, settingsSchema, mirror)

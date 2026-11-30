@@ -19,6 +19,8 @@ kind: "package-reference"
 
 一个页面固定其已验证的 Gateway 账号。只有文档身份约束拥有连接时，才提供可选的 `onPrincipalChange` 清理回调；显式传输和 fixture carrier 不声明这一能力。fetch 包装仅覆盖同源 `/api` 和 `/account/api/` 请求，携带 `x-dsh-expected-principal-id`；socket 等待首次 HTTP 身份结果后携带 `dshPrincipal` 建连。Gateway 将其与已认证用户比较，并返回 `x-dsh-principal-id`。明确不一致、认证被撤销或引导运行时访问被拒绝时，旧请求先中止，Runtime 所有的 Session 与 slot 状态撤下，然后重载页面。临时连接失败导致身份缺失不会被当成另一个账号。不带预期身份字段的旧客户端继续遵守服务端授权。
 
+已停用的页面等待浏览器返回 IndexedDB 删除结果后再重载，仍有连接阻塞删除时继续等待。浏览器报告终止性的存储错误时，页面记录错误后重载。页面只从重新验证的账号范围恢复本地缓存。
+
 已认证的 Gateway HTML 提供带版本的账号 ID 与 Runtime 目标，在网络初始化之前固定页面。两条事件 socket 与 `host.describe` 可以并行建立，但描述校验与两条物理连接全部成功后，业务帧和连接基线才会可见。账号或描述中的 Runtime 不一致会撤下页面。存在但畸形的输入会使插件加载失败；输入缺省时保留先描述、后建连的握手。fixture 与显式载体忽略这份 HTTP 输入。未显式指定 runtime 的请求使用该固定目标，包括项目活动分页；其他标签页更改作用域 cookie 不会重定向它们。应用生成的私有预览及下载 URL 使用 `privateResourceUrl`，让浏览器原生导航携带同样的账号与 runtime 核验；公共链接保持不变。
 
 `ConnectionHandle.documentIdentity` 提供已校验的账号与初始 Runtime，用于划分浏览器状态的存储命名空间。独立页面、fixture 与显式载体不提供该值。派生目标 handle 共享原始页面的身份，该值不授予目标访问权限。
@@ -46,6 +48,10 @@ fetch 包装把原生请求拒绝标识为 `ApiTransportError`，状态为 `0`�
 
 <a id="host-configuration"></a>
 ## Host 配置
+
+Host 配置项 `allowProjectLocalTailCache` 允许浏览器将最近的项目会话正文保存在 IndexedDB 中，最长保留 24 小时，默认值为 `false`。关闭后，浏览器将在下次通过身份验证访问该项目时删除其已保存的正文。
+
+WebSocket 下行协商逐消息压缩，每条消息独立使用压缩上下文。`websocketCompression` 默认对至少 1,024 字节的消息使用 zlib 级别 3。设置为 `false` 可关闭协商，也可通过 `thresholdBytes` 和 `level` 调整阈值和级别。
 
 Host 的 `rpcTimeoutMs` 配置浏览器有界 RPC 调用，默认值保留为 30000 毫秒，页面及其复用的 Runtime 连接沿用该值。自定义 API 载体保留自己的期限，由用户控制完成的调用和事件流维持原有生命周期。浏览器连接恢复仍通过 `recovery` 独立配置。 目标 handle 也向回执恢复提供配置的随机退避。
 
@@ -80,6 +86,8 @@ Host 按 `websocketHeartbeatIntervalMs`（默认 30 秒）向每条打开的下�
 `onFailure` 保留原始 `kind` 和 `error`，并为首次非预期终结附加可选 `diagnostic` 元数据：来源、固定原因分类、opening／connected 阶段、相对耗时，以及可取得的 WebSocket `closeCode`／`wasClean`。普通流 EOF 会报告不带 HTTP 状态的固定 transport error；正常 Client 取消不报告故障。重试 warning 只包含这份元数据，不包含 URL、query、关闭原因文本、错误文本、payload 或 Session ID。`clientGeneration` 仅统计当前 Controller 的连接尝试，不代表 Host 进程代次；关闭码本身不能定位 TLS、代理或服务端故障。首次故障归因的理由见[载体决策](../../../.agents/notes/implemented/architecture/2026-08-04-websocket-downlink-carrier.zh.md)。
 
 `connection/request` 是 Host 侧包围每个已通过浏览器信任栅栏请求的 waterfall。它接收请求进入时的 Node header，以及取值为 `http` 或 `upgrade` 的 `kind`，并在 RPC 分发或事件流开启前完成。认证与请求上下文监听器必须将 header 视为不可变值，并调用 `next()` 让独立插件组合；不委托会阻止后续监听器与载体处理器运行。 upgrade 分发还提供由 socket 所有的 `signal`，在关闭或错误时中止；保留事件流权限的监听器必须使用该信号作为生命周期，而不能使用 waterfall 完成时间。
+
+托管 Web 部署可将 `browserPerformanceSamplePercent` 设为 0 至 100 的整数。Host 在页面引导信息中传递采样比例。独立 Host 默认为零。采样阶段和保留策略见 [Gateway 性能诊断](../../../gateway/README.zh.md#performance-and-runtime-admission)。
 
 Host 配置项 `serverTiming: true` 为 ApiProxy 回退 POST 响应添加固定名称的数值 `Server-Timing` 指标，默认为 `false`。`dsh_conn` 从 Runtime 请求通过信任检查后开始，覆盖请求上下文 waterfall、请求体接收及响应构造；`dsh_rpc` 覆盖一元负载校验、调用及 JSON 构造。waterfall 前的浏览器信任拒绝、Gateway 处理、网络传输、响应体消费、GET 流／下载和已注册 Remote 路由不在这些计时内。响应头不包含请求标识、路径或内容。Gateway 根据 `HGW_PERFORMANCE_ENABLED` 提供该选项；[计时决策](../../../.agents/notes/implemented/architecture/2026-10-26-runtime-unary-timing.zh.md)定义解读方式。
 

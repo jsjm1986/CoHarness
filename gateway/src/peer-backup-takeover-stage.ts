@@ -47,7 +47,7 @@ async function privateJson(path: string, max: number): Promise<unknown> {
 }
 const inventory = z
   .object({
-    version: z.literal(1),
+    version: z.union([z.literal(1),z.literal(2)]),
     organizationId: z.uuid(),
     projectId: z.uuid(),
     runtimeId: z.uuid(),
@@ -157,12 +157,15 @@ export async function stagePeerProject(
   )
     fail('invalid-export')
   const available = new Map(data.tables.map((table) => [table.name, table]))
+  const hasDecisions=available.has('project_decisions')||available.has('project_decision_versions')
+  const sourceRelations=data.version===1 && !hasDecisions
+    ? relationNames.filter(name=>name!=='project_decisions' && name!=='project_decision_versions') : relationNames
   if (
     available.size !== data.tables.length ||
-    available.size !== relationNames.length + 2 ||
+    available.size !== sourceRelations.length + 2 ||
     !available.has('spaces') ||
     !available.has('project_file_anchors') ||
-    relationNames.some((name) => !available.has(name))
+    sourceRelations.some((name) => !available.has(name))
   )
     fail('unverified-domain')
   const inventorySpace = available.get('spaces')!
@@ -243,7 +246,7 @@ export async function stagePeerProject(
     )
     let rows = 0,
       bytes = 0
-    for (const name of relationNames) {
+    for (const name of sourceRelations) {
       const table = available.get(name)!,
         hash = createHash('sha256')
       const fields = (
@@ -282,6 +285,8 @@ export async function stagePeerProject(
             args.push(parameter)
             columns.set(field, '$' + args.length + '::' + type)
           }
+          if (name==='conversation_events' && row.event_type==='project-question/opened' && !hasDecisions) fail('unverified-domain')
+          if (name==='project_decisions' && op.recoveryMode==='disaster') columns.set('historical','true')
           if (name === 'document_roots') {
             set('node_id', op.targetNode, 'uuid')
             set('volume_id', op.targetVolume, 'uuid')

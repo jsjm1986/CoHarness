@@ -136,6 +136,30 @@ describe('ProjectionValueStore semantics', () => {
     expect(populated).not.toBe(empty)
     expect(store.values()).toBe(populated)
   })
+
+  it('stages token-fenced optimistic overlays that roll back or clear on durable apply', () => {
+    const store = new ProjectionValueStore()
+    store.apply('test/marks', { marks: ['durable'] }, 5)
+    const undoFirst = store.setOptimistic('test/marks', { marks: ['preview-1'] })
+    expect(store.confirmed('test/marks')).toEqual({ marks: ['durable'] })
+    expect(store.get('test/marks')).toEqual({ marks: ['preview-1'] })
+    expect(store.faceOf('test/marks').getSnapshot()).toEqual({ marks: ['preview-1'] })
+    expect(store.values()).toEqual({ 'test/marks': { marks: ['preview-1'] } })
+
+    // A newer optimistic stage supersedes the earlier rollback disposer.
+    const undoSecond = store.setOptimistic('test/marks', { marks: ['preview-2'] })
+    undoFirst()
+    expect(store.get('test/marks')).toEqual({ marks: ['preview-2'] })
+    undoSecond()
+    expect(store.get('test/marks')).toEqual({ marks: ['durable'] })
+
+    // A durable higher-seq apply clears any staged optimistic overlay.
+    const undoThird = store.setOptimistic('test/marks', { marks: ['preview-3'] })
+    store.apply('test/marks', { marks: ['committed'] }, 6)
+    expect(store.get('test/marks')).toEqual({ marks: ['committed'] })
+    undoThird()
+    expect(store.get('test/marks')).toEqual({ marks: ['committed'] })
+  })
 })
 
 describe('Session tail-page seeding', () => {

@@ -48,7 +48,8 @@
       "external": [
         "@deepseek-ai/dsh-api-gateway/client"
       ],
-      "platform": "web"
+      "platform": "web",
+      "optional": true
     }
   },
   "scripts": {

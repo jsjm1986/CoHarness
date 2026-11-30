@@ -1,8 +1,9 @@
 /** Center-served release assets: byte-deterministic dist files skip the runtime hop. */
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { AddressInfo } from 'node:net'
+import { IncomingMessage, ServerResponse } from 'node:http'
+import { Socket, type AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AuditService } from '../src/audit.ts'
 import { AuthService } from '../src/auth.ts'
@@ -55,6 +56,7 @@ async function setup(payload: string, deferred = false) {
     res.writeHead(200, { 'content-type': 'text/plain' })
     res.end('runtime-path')
   })
+  const assets = new ReleaseAssets(join(payload, 'dist'))
   const deps: GatewayDeps = {
     cfg,
     auth: new AuthService(db, cfg),
@@ -63,7 +65,7 @@ async function setup(payload: string, deferred = false) {
     audit: new AuditService(db),
     instances: new InstanceManager(db, cfg),
     runtimeCatalog: catalog,
-    releaseAssets: new ReleaseAssets(join(payload, 'dist')),
+    releaseAssets: assets,
   }
   const forward = vi.fn(async () => false)
   if (deferred) {
@@ -87,7 +89,7 @@ async function setup(payload: string, deferred = false) {
   closer = async () => {
     server.closeAllConnections()
     const outcomes = await Promise.allSettled([
-      deps.instances.stopAll(),
+      deps.instances.stopAll(), assets.close(),
       new Promise<void>((ready, reject) => { server.close(error => { if (error) reject(error); else ready() }) }),
     ])
     try { db.close() }
@@ -154,6 +156,60 @@ describe('center-served release assets', () => {
     expect(forward).not.toHaveBeenCalled()
   })
 
+  it('inlines account theme style and font script into deferred index HTML without mutating bootstrap JSON', async () => {
+    const payload = makePayload()
+    writeFileSync(join(payload, 'dist', 'index.html'), '<html><head><!-- dsh-runtime-bootstrap --></head><body><div id="root"></div></body></html>')
+    const assets = new ReleaseAssets(join(payload, 'dist'))
+    closer = async () => { await assets.close(); rmSync(payload, { recursive: true, force: true }) }
+    let statusCode = 0
+    let body = ''
+    const res = new ServerResponse(new IncomingMessage(new Socket()))
+    vi.spyOn(res, 'writeHead').mockImplementation(status => { statusCode = status; return res })
+    vi.spyOn(res, 'end').mockImplementation((chunk?: string) => { body = chunk ?? ''; return res })
+    const served = await assets.serveDeferredIndex(res, {
+      principalId: 7,
+      runtimeId: environment.id,
+      nodeId: environment.node.id,
+      nodeName: environment.node.name,
+      scope: 'personal',
+      language: 'zh',
+      theme: {
+        preference: 'dark',
+        fontSize: 15,
+        codeFontSize: 12,
+        terminalFontSize: 14,
+        textFontFamily: 'Inter, sans-serif',
+        codeFontFamily: '',
+        terminalFontFamily: 'JetBrains Mono',
+      },
+    })
+    expect(served).toBe(true)
+    expect(statusCode).toBe(200)
+    expect(body).toContain('<style data-dsh-theme-boot>:root{color-scheme:dark}body{background-color:#151517;--dsh-boot-bg:#151517}</style></head>')
+    expect(body).toContain('<script data-dsh-theme-boot>')
+    expect(body).toContain('data-ds-dark-theme')
+    expect(body).toContain('--dsh-content-font-size')
+    expect(body).toContain('15px')
+    expect(body).toContain('--dsh-font-family-text')
+    // Theme preferences stay out of the strict dsh-runtime-bootstrap JSON schema.
+    const bootstrapMatch = /<script type="application\/json" id="dsh-runtime-bootstrap">([^<]+)<\/script>/u.exec(body)
+    expect(bootstrapMatch?.[1]).toBeDefined()
+    expect(JSON.parse(bootstrapMatch![1]!)).not.toHaveProperty('theme')
+  })
+
+  it('joins startup warming at shutdown and declines further reads', async () => {
+    const payload = makePayload()
+    const assets = new ReleaseAssets(join(payload, 'dist'))
+    closer = async () => { await assets.close(); rmSync(payload, { recursive: true, force: true }) }
+    const closing = assets.close()
+    expect(assets.close()).toBe(closing)
+    await closing
+    const req = { method: 'GET' } as import('node:http').IncomingMessage
+    const res = new (await import('node:http')).ServerResponse(req)
+    await expect(assets.serve(req, res, '/assets/app-Ab3dEf9h.js')).resolves.toBe(false)
+    expect(res.headersSent).toBe(false)
+  })
+
   it('answers content-hashed assets with private immutable caching', async () => {
     const { base, cookie, proxy } = await setup(makePayload())
     const identity = await fetch(`${base}/assets/app-Ab3dEf9h.js`, { headers: { cookie, 'accept-encoding': 'identity' } })
@@ -171,7 +227,14 @@ describe('center-served release assets', () => {
   })
 
   it('answers nested hashed assets and non-hashed files with their own cache rules', async () => {
-    const { base, cookie } = await setup(makePayload())
+    const payload = makePayload()
+    const assets = join(payload, 'dist', 'assets')
+    mkdirSync(join(assets, 'misc'))
+    writeFileSync(join(assets, 'misc', 'other-abcdef12.js'), 'private')
+    const { base, cookie } = await setup(payload)
+    const outside = await fetch(`${base}/assets/misc/other-abcdef12.js`, { headers: { cookie } })
+    expect(outside.headers.get('cache-control')).toBeNull()
+    await outside.arrayBuffer()
     const nested = await fetch(`${base}/assets/langs/php-7hPT7E-H.js`, { headers: { cookie, 'accept-encoding': 'identity' } })
     expect(nested.status).toBe(200)
     expect(nested.headers.get('cache-control')).toBe('private, max-age=31536000, immutable')
@@ -187,8 +250,10 @@ describe('center-served release assets', () => {
     expect(await favicon.text()).toBe('<svg>icon</svg>')
   })
 
-  it('serves the brotli and gzip variants once they settle', async () => {
-    const { base, cookie } = await setup(makePayload())
+  it('negotiates GET and HEAD variants from the current file generation', async () => {
+    const payload = makePayload()
+    const target = join(payload, 'dist', 'assets', 'app-Ab3dEf9h.js')
+    const { base, cookie } = await setup(payload)
     // The first request schedules the variants and may answer with either coding.
     const first = await fetch(`${base}/assets/app-Ab3dEf9h.js`, { headers: { cookie, 'accept-encoding': 'br' } })
     expect(['br', null]).toContain(first.headers.get('content-encoding'))
@@ -201,6 +266,17 @@ describe('center-served release assets', () => {
     const gzipped = await fetch(`${base}/assets/app-Ab3dEf9h.js`, { headers: { cookie, 'accept-encoding': 'gzip' } })
     expect(gzipped.headers.get('content-encoding')).toBe('gzip')
     expect(await gzipped.text()).toBe('BUNDLE_BYTES')
+    const excluded = await fetch(`${base}/assets/app-Ab3dEf9h.js`, { headers: { cookie, 'accept-encoding': 'br;q=0, *;q=1' } })
+    expect(excluded.headers.get('content-encoding')).toBe('gzip')
+    expect(await excluded.text()).toBe('BUNDLE_BYTES')
+    writeFileSync(target + '.new', 'CHANGE_BYTES')
+    renameSync(target + '.new', target)
+    const head = await fetch(`${base}/assets/app-Ab3dEf9h.js`, { method: 'HEAD', headers: { cookie, 'accept-encoding': 'br' } })
+    expect(head.headers.get('content-encoding')).toBeNull()
+    expect(Number(head.headers.get('content-length'))).toBe('CHANGE_BYTES'.length)
+    const replaced = await fetch(`${base}/assets/app-Ab3dEf9h.js`, { headers: { cookie, 'accept-encoding': 'br, identity;q=0' } })
+    expect(replaced.headers.get('content-encoding')).toBe('br')
+    expect(await replaced.text()).toBe('CHANGE_BYTES')
   })
 
   it('answers pinned and Referer-selected asset URLs locally without forwarding', async () => {

@@ -1,5 +1,5 @@
 /** Live Gateway plugin configuration and local filesystem placement for a physically selected test project. */
-import {mkdir,readFile,realpath,rename,rm,writeFile} from 'node:fs/promises'
+import {mkdir,readFile,realpath,rename,rm,symlink,writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
 import {expect} from 'vitest'
 import type {PostgresRuntimeContext} from '../src/postgres/runtime-context.ts'
@@ -30,6 +30,20 @@ export async function verifyNodePluginStorage(context:PostgresRuntimeContext,sto
   }))
   await mkdir(join(cfg.projectRuntimesRoot,String(id),'dsh','storages'),{recursive:true})
   await files.verify(b)
+  const release=join(directory,'roster-release'), bundle=join(release,'packages','bundle','web-app')
+  await mkdir(bundle,{recursive:true})
+  const patch=join(release,'web-app.yml')
+  await writeFile(patch,await readFile(join(cfg.dshRepoRoot,'packages','bundle','web-app','cordis.patch.yml')))
+  await symlink(patch,join(bundle,'cordis.patch.yml'))
+  await symlink(join(cfg.dshRepoRoot,'packages','bundle','web-app','package.json'),join(bundle,'package.json'))
+  await symlink(join(cfg.dshRepoRoot,'packages','bundle','base'),join(bundle,'..','base'))
+  await symlink(join(cfg.dshRepoRoot,'plugins'),join(release,'plugins'))
+  const releaseFiles=new NodeProjectFiles({...cfg,dshRepoRoot:release,
+    guardPatch:join(release,'plugins','dsh-directory-guard','cordis.patch.yml'),
+    modelGovernancePackage:join(release,'plugins','dsh-model-governance')},context,store)
+  await releaseFiles.verify(b)
+  await writeFile(patch,'[]')
+  await expect(releaseFiles.verify(b)).rejects.toThrow('storage provider requires its own locality proof')
   await rename(workspace,workspace+'-original')
   try {
     await mkdir(workspace)

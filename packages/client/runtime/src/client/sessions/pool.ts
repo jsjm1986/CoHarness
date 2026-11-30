@@ -4,7 +4,7 @@ import type { ClientComputerId } from '@deepseek-ai/dsh-host-apiproxy/api'
 import type { Context, Fiber } from '@deepseek-ai/cordis'
 import { prepareGatewayRuntime, PreparedSessionApi } from '../prepare-runtime.ts'
 import { PAGE_MESSAGES } from './session.ts'
-import type { SessionCreateOptions } from '../contract/session-create.ts'
+import { SessionCreateError, type SessionCreateOptions } from '../contract/session-create.ts'
 import type {
   ConnectionHandle,
   ConnectionFailure,
@@ -20,6 +20,7 @@ import type {
   AgentContext,
   ISessions,
   SessionRuntimeTarget,
+  SessionListReadTiming,
   SessionSearchProgress,
 } from '../contract/sessions.ts'
 import type {
@@ -28,7 +29,7 @@ import type {
   SessionProvideDescriptor,
   SessionSummary,
 } from './service.ts'
-import { SessionRuntime as Runtime, SessionCreateError } from './service.ts'
+import { SessionRuntime as Runtime } from './service.ts'
 import type { SessionFace } from '../contract/session.ts'
 import type { JobView, SubagentAddress } from '@deepseek-ai/dsh-api-remotes/client'
 import type { SessionSearchResultItem } from './manager.ts'
@@ -36,10 +37,14 @@ import type { RpcResult } from '@deepseek-ai/dsh-api-remotes/client'
 import { remoteSessionId, mapRemoteSessionIds } from '@deepseek-ai/dsh-host-apiproxy/api'
 import { WorkspaceResourceError, workspaceResourceProvider } from '../workspace-resources.ts'
 import type { WorkspaceResourceTarget } from '../workspace-resources.ts'
-import type { WorkspaceArchiveSnapshot } from '../workspaces/manager.ts'
+import type { WorkspaceArchiveSnapshot, WorkspaceManager } from '../workspaces/manager.ts'
 import { createSnapshotStore, type ObservableSnapshot, type SnapshotStore } from '../contract/store.ts'
-import { WorkspaceManager } from '../workspaces/manager.ts'
 import type { RuntimeWorkspaceSnapshot } from '../contract/sessions-port.ts'
+import type { ProjectUiPolicyRuntime } from '../project-policy.ts'
+import { SessionListReadTimings } from './list-read-timings.ts'
+
+type TargetWorkspaceMirror = Pick<WorkspaceManager,
+  'getSnapshot' | 'subscribe' | 'handleHostEnvelope' | 'handleConnected' | 'handleDisconnected' | 'shareRefresh'>
 
 interface RuntimeEntry {
   references?: number
@@ -51,6 +56,7 @@ interface RuntimeEntry {
   stop?: () => void
   stopSubscriptions?: () => void
   stopResources?: (() => void) | undefined
+  stopListTiming?: () => void
   ready?: Promise<void>
   rejectReady?: (error: unknown) => void
   generation?: number
@@ -78,6 +84,7 @@ function targetKey(target: ConnectionRuntimeTarget): string {
  * Coordinates one base runtime with lazily opened project runtimes. Every
  * runtime keeps its own transport, event stream, history windows, and scope
  * store; this facade only aggregates list and binding lookups for the renderer.
+ * The runtime assembly supplies the Workspace mirror for each target connection.
  */
 export class SessionRuntimePool implements ISessions {
   readonly searchResultLimit: number
@@ -87,7 +94,12 @@ export class SessionRuntimePool implements ISessions {
   readonly currentScopeList: SnapshotStore<SessionListState>
   /** Live Workspace metadata for Runtimes already opened by explicit user actions. */
   readonly workspaceSnapshots = createSnapshotStore<readonly RuntimeWorkspaceSnapshot[]>([])
-  private readonly workspaceManagers = new Map<string, { target: SessionRuntimeTarget; manager: WorkspaceManager }>()
+  private readonly readTimings = new SessionListReadTimings()
+  /** Session-list reads from the currently verified Runtime generations. */
+  readonly listReadTimings: HostObservable<readonly SessionListReadTiming[]> = this.readTimings.view
+  private timingAccount: number | undefined
+  private timingAccountRevision = 0
+  private readonly workspaceManagers = new Map<string, { target: SessionRuntimeTarget; manager: TargetWorkspaceMirror }>()
   readonly currentProvideInfo: HostObservable<SessionMaybeProvideInfo>
   readonly provideInfoRevision: HostObservable<number>
   private readonly entries = new Map<string, RuntimeEntry>()
@@ -123,7 +135,9 @@ export class SessionRuntimePool implements ISessions {
     private readonly base: Runtime,
     private readonly baseConnection: ConnectionHandle,
     private readonly remote: SessionRemotes,
+    private readonly createWorkspaceMirror: (api: ConnectionHandle['api']) => TargetWorkspaceMirror,
     private readonly conversation?: ConversationRuntime,
+    timingPolicy?: ProjectUiPolicyRuntime,
   ) {
     this.searchResultLimit = base.searchResultLimit
     const baseEntry: RuntimeEntry = {
@@ -170,17 +184,51 @@ export class SessionRuntimePool implements ISessions {
       },
     )
     const stopRuntime = baseConnection.onRuntimeTarget?.((target) => { this.setBaseRuntimeTarget(target) })
+    const updateTimingAccount = (): void => {
+      const next = timingPolicy?.getSnapshot().verifiedAccountId
+      if (this.timingAccount === next) return
+      this.timingAccount = next
+      this.timingAccountRevision++
+      this.readTimings.clear()
+    }
+    updateTimingAccount()
+    const stopTimingAccount = timingPolicy?.subscribe(updateTimingAccount)
     rootCtx.effect(() => () => {
       this.lifetime.abort(new Error('Client runtime disposed'))
       stopRuntime?.()
       stopTargets?.()
+      stopTimingAccount?.()
+      this.timingAccountRevision++
+      this.readTimings.clear()
       for (const entry of this.entries.values()) {
+        entry.stopListTiming?.()
         this.cancelArchiveRead(entry, new Error('Client runtime disposed'))
         entry.stop?.()
         entry.stopSubscriptions?.()
         entry.stopResources?.()
       }
     }, 'runtime: session runtime pool')
+  }
+
+  private observeListReads(entry: RuntimeEntry, description: HostDescription | undefined): void {
+    entry.stopListTiming?.()
+    delete entry.stopListTiming
+    const target = description?.runtimeTarget
+    if (description?.executionAuthorityRequired !== true || target?.runtimeId === undefined
+      || target.nodeId === undefined || targetKey(target) !== entry.key
+      || entry.target.nodeId !== undefined && entry.target.nodeId !== target.nodeId) return
+    const identity = { runtimeId: target.runtimeId, nodeId: target.nodeId }
+    entry.runtime.observeListReads(() => {
+      if (this.accountInvalidated || this.timingAccount === undefined) return undefined
+      const accountRevision = this.timingAccountRevision
+      return (durationMs) => {
+        if (this.timingAccountRevision === accountRevision) this.readTimings.record(identity, durationMs)
+      }
+    })
+    entry.stopListTiming = () => {
+      entry.runtime.observeListReads()
+      this.readTimings.remove(identity)
+    }
   }
 
   private subscribeEntry(entry: RuntimeEntry): void {
@@ -463,7 +511,7 @@ export class SessionRuntimePool implements ISessions {
         hostDescription: connection.hostDescription, runtimeTarget: target,
       })
       entry = { key, target, runtime, connection, fiber }
-      const manager = new WorkspaceManager(connection.api)
+      const manager = this.createWorkspaceMirror(connection.api)
       this.workspaceManagers.set(key, { target, manager })
       const publishWorkspaces = (): void => {
         if (this.accountInvalidated) return
@@ -533,6 +581,7 @@ export class SessionRuntimePool implements ISessions {
           const generation = establishedEntry.generation = (establishedEntry.generation ?? 0) + 1
           this.cancelArchiveRead(establishedEntry, new Error('Target runtime connection changed'))
           establishedEntry.archiveRevision = 0
+          this.observeListReads(establishedEntry, description)
           runtime.handleConnected()
           // Fetch Session and Workspace baselines concurrently so computer switches avoid a serial remote round trip.
           const connectArchive: NonNullable<RuntimeEntry['connectArchive']> = {
@@ -561,6 +610,7 @@ export class SessionRuntimePool implements ISessions {
         onStateChange: (state: 'connected' | 'reconnecting') => {
           if (state !== 'reconnecting' || this.accountInvalidated || this.entries.get(establishedEntry.key) !== establishedEntry) return
           establishedEntry.generation = (establishedEntry.generation ?? 0) + 1
+          establishedEntry.stopListTiming?.()
           this.cancelArchiveRead(establishedEntry, new Error('Target runtime disconnected'))
           this.rootCtx.get('workspaceResources')?.disconnect(establishedEntry.target)
           manager.handleDisconnected()
@@ -912,6 +962,8 @@ export class SessionRuntimePool implements ISessions {
   invalidateAccount(): void {
     if (this.accountInvalidated) return
     this.accountInvalidated = true
+    this.timingAccountRevision++
+    this.readTimings.clear()
     this.committedSelection.set(undefined)
     this.directoryRows = []
     this.sessionOwners.clear()
@@ -934,6 +986,7 @@ export class SessionRuntimePool implements ISessions {
     for (const entry of this.entries.values()) {
       this.cancelArchiveRead(entry, invalidatedError)
       entry.stopSubscriptions?.()
+      entry.runtime.clearWarmCache()
       entry.runtime.clear()
     }
   }
@@ -1006,6 +1059,7 @@ export class SessionRuntimePool implements ISessions {
     const entry = [...this.entries.values()].find(candidate => candidate.runtime === this.base)
     if (entry !== undefined) this.cancelArchiveRead(entry, new Error('Base runtime connection changed'))
     if (entry !== undefined && description !== undefined) this.connectResources(entry, description)
+    if (entry !== undefined) this.observeListReads(entry, description)
     this.base.handleConnected()
     const generation = ++this.baseGeneration
     const key = entry?.key ?? 'personal'
@@ -1032,7 +1086,10 @@ export class SessionRuntimePool implements ISessions {
   handleDisconnected(): void {
     this.baseGeneration++
     const entry = [...this.entries.values()].find(candidate => candidate.runtime === this.base)
-    if (entry !== undefined) this.cancelArchiveRead(entry, new Error('Base runtime disconnected'))
+    if (entry !== undefined) {
+      entry.stopListTiming?.()
+      this.cancelArchiveRead(entry, new Error('Base runtime disconnected'))
+    }
     this.rootCtx.get('workspaceResources')?.disconnect({ kind: 'base' })
     this.base.handleDisconnected()
   }
@@ -1144,6 +1201,7 @@ export class SessionRuntimePool implements ISessions {
       if (target.nodeId === undefined && baseEntry.target.nodeId !== undefined) return
       if (baseEntry.target.nodeId !== target.nodeId || baseEntry.target.nodeName !== target.nodeName
         || target.kind === 'project' && target.projectName !== undefined && (baseEntry.target.kind !== 'project' || baseEntry.target.projectName !== target.projectName)) {
+        if (baseEntry.target.nodeId !== target.nodeId) baseEntry.stopListTiming?.()
         baseEntry.target = target
         baseEntry.runtime.setRuntimeLocation(target)
         this.rebuild()
@@ -1160,6 +1218,7 @@ export class SessionRuntimePool implements ISessions {
     // The fence call can throw; apply it before mutating the presentation key
     // so a rejected retarget never leaves a half-applied entry.
     this.baseConnection.setBaseTarget?.(target)
+    baseEntry.stopListTiming?.()
     baseEntry.runtime.setPresentationKey(id => clientSessionKey(target, id), target)
     const archived = this.archivedByTarget.get(baseEntry.key)
     this.entries.delete(baseEntry.key)
@@ -1291,6 +1350,19 @@ export class SessionRuntimePool implements ISessions {
   }
 
   /**
+   * Speculatively warm a listed Session's bounded tail page when its owning
+   * Runtime is already retained. Never wakes idle remote computers on hover.
+   * @param id - runtime-qualified Session identity.
+   */
+  prefetch(id: SessionId): void {
+    if (this.accountInvalidated) return
+    if (this.list.getSnapshot().archivedById[id] !== undefined) return
+    const owner = this.ownerFor(id)
+    if (owner === undefined) return
+    owner.runtime.prefetch(this.originalId(id, owner))
+  }
+
+  /**
    * Whether the given Session was selected through an explicit open during
    * this connection lifetime; ambient restores use it to yield a selection
    * the user committed rather than superseding it.
@@ -1348,6 +1420,7 @@ export class SessionRuntimePool implements ISessions {
   private releaseEntry(entry: RuntimeEntry, failure = new Error('target runtime was released before it became ready')): void {
     if (entry.runtime === this.base || this.entries.get(entry.key) !== entry) return
     this.entries.delete(entry.key)
+    entry.stopListTiming?.()
     this.cancelArchiveRead(entry, failure)
     this.archivedByTarget.delete(entry.key)
     for (const [id, owner] of this.sessionOwners) if (owner === entry) this.sessionOwners.delete(id)

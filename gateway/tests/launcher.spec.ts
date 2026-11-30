@@ -121,6 +121,24 @@ describe('SystemdLauncher', () => {
     }).isAlive?.()).rejects.toBe(failure)
   })
 
+  it('shares an in-flight systemd check and observes an immediate subsequent stop', async () => {
+    const release = deferred()
+    const options = systemdOptions(temporary('units-'), [])
+    const query = vi.fn().mockImplementationOnce(() => release.promise)
+      .mockRejectedValueOnce(Object.assign(new Error('unit inactive'), { code: 3 }))
+    options.run = query
+    const proc = new SystemdLauncher(options).attach({
+      kind: 'user', ownerId: 1, username: 'alice', runtimeKey: 'alice', systemUser: 'harness-alice', port: 42001,
+      homePath: '/srv/harness/users/alice/home', dshHome: '/srv/harness/users/alice/dsh', generation: 2, credentialHash: CREDENTIAL_HASH,
+    })
+    const concurrent = [proc.isAlive!(), proc.isAlive!()]
+    expect(query).toHaveBeenCalledOnce()
+    release.resolve()
+    await expect(Promise.all(concurrent)).resolves.toEqual([true, true])
+    await expect(proc.isAlive!()).resolves.toBe(false)
+    expect(query).toHaveBeenCalledTimes(2)
+  })
+
   it.each([3, 4])('accepts systemctl inactive or missing-unit evidence (%s)', async code => {
     const options = systemdOptions(temporary('units-'), [])
     options.run = async () => { throw Object.assign(new Error('unit inactive'), { code }) }

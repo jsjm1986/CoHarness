@@ -696,9 +696,9 @@ describe('input-machine: projectClipboard', () => {
 })
 
 describe('decorations: scanTextRefs', () => {
-  const LEX: ReadonlyMap<'/' | '@', readonly string[]> = new Map([
-    ['/', ['commit-helper', 'fixture-demo']],
-    ['@', ['worker-1']],
+  const LEX: ReadonlyMap<'/' | '@', ReadonlySet<string>> = new Map([
+    ['/', new Set(['commit-helper', 'fixture-demo'])],
+    ['@', new Set(['worker-1'])],
   ])
 
   it('matches lexicon tokens at line start and after whitespace, in draft order', () => {

@@ -1,0 +1,19 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.1-rc.1.coharness.1/project-question-decisions/guide.md
+document:
+  en: 688e7ce2007fa283d19080f20314a51335c98f9e
+  zh: ee0efd9bedf5050e2b3b441a47061db1aa7bb87c
+/:
+  en: 28709af50108612b
+  zh: 82ab18cef40b4344
+/upgrade-shared-projects-for-offline-answers:
+  en: e37e4b4b79b1f461
+  zh: f008a862ec114de5
+/upgrade-shared-projects-for-offline-answers/change:
+  en: 0da9907d018aefc0
+  zh: 00df45dd44c099a4
+/upgrade-shared-projects-for-offline-answers/migration:
+  en: 091e76cade6eac81
+  zh: 15941da03ab8c98f

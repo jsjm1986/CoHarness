@@ -68,11 +68,16 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'ui-collaboration: dictionaries')
 
   const ownerDirectory = ctx.get('gatewayEntryRequests')
+  const canNavigate = (): boolean => ctx.get('conversation')?.input.hasUnsavedDrafts() !== true
+    && ctx.get('conversationIntents')?.hasUnsavedDrafts() !== true
+  ctx.on('web/runtime-switch-blocked', () => canNavigate() ? undefined : true)
+  const softSwitch = ctx.get('switchWebRuntime')
   const collaboration = new CollaborationClient(createBrowserCollaborationTransport({
     ...(ownerDirectory === undefined ? {} : {
       loadProjectMetadata: (nodeId, ids, signal) => ownerDirectory.projectMetadata(nodeId, ids, signal),
     }),
-    canNavigate: () => ctx.get('conversation')?.input.hasUnsavedDrafts() !== true && ctx.get('conversationIntents')?.hasUnsavedDrafts() !== true,
+    canNavigate,
+    ...(softSwitch === undefined ? {} : { softSwitch }),
   }))
   ctx.on('conversation/document-admission', (sessionId) => {
     const snapshot = collaboration.getSnapshot()
@@ -90,7 +95,7 @@ export function apply(ctx: ClientContext): void {
   })
   const projectUiPolicy = ctx.get('projectUiPolicy')
   ctx.effect(() => {
-    void collaboration.load().then(() => collaboration.loadEnvironments())
+    void collaboration.load()
     const syncPolicy = (): void => {
       const snapshot = collaboration.getSnapshot()
       const context = snapshot.context
@@ -137,7 +142,10 @@ export function apply(ctx: ClientContext): void {
       return
     }
     collaboration.invalidateContext()
-    void collaboration.refresh().then(() => collaboration.loadEnvironments())
+    void collaboration.refresh().then(() => {
+      if (collaboration.getSnapshot().environments !== undefined) return collaboration.loadEnvironments()
+      return undefined
+    })
   })
 
   ctx.on('sessions/prepare-create', async (_options, next): Promise<SessionCreateOptions> => {

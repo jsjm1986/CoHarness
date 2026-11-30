@@ -235,8 +235,8 @@ const MEMBER_INPUTS = (schema:JournalProject['schema']):string=>`pending_message
 const MEMBER_ROWS = (schema:JournalProject['schema']):string=>`
   SELECT 'decision' kind, c.organization_id,c.runtime_id,c.runtime_namespace,c.conversation_id session_id, COALESCE(res.seq,-1) seq,
     c.responded_at ts, NULL::json text, ${schema==='harness'?'to_json(u.display_name)':'NULL::json'} actor_label,c.responder_user_id responder,
-    (call_args.query_fields->>'argumentsJson')::json question_args, c.outcome,
-    'question:'||c.interaction_id entry_id
+    (call_args.query_fields->>'argumentsJson')::json question_args, c.outcome::json outcome,
+    'question:'||c.interaction_id entry_id, c.conversation_id visible_root
   FROM pending_answers c
   JOIN visible v ON v.organization_id=c.organization_id AND v.runtime_namespace=c.runtime_namespace AND v.id=c.conversation_id
   ${schema==='harness'?'JOIN harness.users u ON u.id=c.responder_user_id AND u.organization_id=c.organization_id':''}
@@ -246,10 +246,22 @@ const MEMBER_ROWS = (schema:JournalProject['schema']):string=>`
     AND call_args.event_type='tool/call' AND call_args.query_fields->>'callId'=c.call_id
   WHERE c.interaction_kind='question'
   UNION ALL
+  SELECT 'decision',d.organization_id,d.runtime_id,d.runtime_namespace,d.session_id,e.seq,e.occurred_at,
+    NULL::json,a.participant->'displayName',NULL::uuid,to_json(json_build_object('questions',d.questions)::text),
+    json_build_object('answers',a.answers),'project-question:'||d.decision_id||':'||d.version::text,d.root_session_id
+  FROM ${schema}.project_decisions d
+  JOIN visible v ON v.organization_id=d.organization_id AND v.runtime_namespace=d.runtime_namespace AND v.id=d.root_session_id
+  JOIN ${schema}.project_decision_versions a
+    ON (a.organization_id,a.runtime_id,a.decision_id,a.version)=(d.organization_id,d.runtime_id,d.decision_id,d.version)
+  JOIN ${schema}.conversation_events e ON e.organization_id=d.organization_id AND e.runtime_namespace=d.runtime_namespace
+    AND e.session_id=d.session_id AND e.seq=d.adopted_event_seq
+  WHERE d.project_id=$2 AND d.state='adopted' AND e.occurred_at>now()-($3::text||' days')::interval
+    AND ${unconsumedSql(schema, 'd.session_id', "'project-question:'||d.decision_id||':'||d.version::text", 'd.runtime_namespace')}
+  UNION ALL
   SELECT 'member',e.organization_id,e.runtime_id,e.runtime_namespace,e.session_id,e.seq,e.occurred_at ts,
     ${schema}.conversation_search_text(search_row.content,search_row.content_nul_parts,500) text,
     (e.query_fields->>'actorLabelJson')::json actor_label,NULL::uuid responder,
-    NULL, NULL, 'message:'||e.seq::text
+    NULL, NULL, 'message:'||e.seq::text,e.session_id
   FROM pending_messages search_row
   JOIN ${schema}.conversation_events e ON e.organization_id=search_row.organization_id AND e.runtime_namespace=search_row.runtime_namespace AND e.session_id=search_row.session_id AND e.seq=search_row.event_seq
   JOIN visible v ON v.organization_id=e.organization_id AND v.runtime_namespace=e.runtime_namespace AND v.id=e.session_id
@@ -713,7 +725,7 @@ export class PostgresProgressService {
       title: string | null
     }>(`
       WITH ${VISIBLE_CTE(internal.schema)}, ${MEMBER_INPUTS(internal.schema)}, feed AS (${MEMBER_ROWS(internal.schema)})
-      SELECT f.*, v.title, ${MATERIAL_TIME} FROM feed f JOIN visible v ON v.organization_id=f.organization_id AND v.runtime_namespace=f.runtime_namespace AND v.id=f.session_id
+      SELECT f.*, v.title, ${MATERIAL_TIME} FROM feed f JOIN visible v ON v.organization_id=f.organization_id AND v.runtime_namespace=f.runtime_namespace AND v.id=f.visible_root
       WHERE f.ts > now() - ($3::text || ' days')::interval
       ORDER BY f.ts, f.runtime_namespace COLLATE "C", f.session_id COLLATE "C", f.seq, f.entry_id COLLATE "C" LIMIT $4`,
     [...parameters, this.config.maxMaterialRows])

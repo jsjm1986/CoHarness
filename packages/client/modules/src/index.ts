@@ -23,6 +23,7 @@
  * @module @deepseek-ai/dsh-client-modules
  */
 
+import { PARSER_PRELOAD_IDS, moduleBootstrapScript } from './module-bootstrap.ts'
 import { createHash } from 'node:crypto'
 import { clientChunkRevision, clientChunkRevisions, clientContentRevision, clientExecutableSource } from './artifact-revision.ts'
 import { existsSync, readFileSync, statSync } from 'node:fs'
@@ -561,11 +562,7 @@ export function orderByModuleGraph(entries: readonly WebBootEntry[]): WebBootEnt
   return ordered
 }
 
-/** Bootstrap package whose ordinary client bundle supplies the module-system implementation. */
-const CLIENT_MODULES_ID = '@deepseek-ai/dsh-client-modules'
-
 /** Dynamic bundles grouped into the parser bootstrap batch before the Vite shell. */
-const PARSER_PRELOAD_IDS = [CLIENT_MODULES_ID, '@deepseek-ai/dsh-client-runtime'] as const
 
 /**
  * The boot protocol as index injection rows. The inline registration queue
@@ -579,33 +576,10 @@ const PARSER_PRELOAD_IDS = [CLIENT_MODULES_ID, '@deepseek-ai/dsh-client-runtime'
  * blocking bootstrap scripts, graph global.
  */
 export function bootInjections(graph: WebBootGraph): IndexInjection[] {
-  const bootstrapId = JSON.stringify(CLIENT_MODULES_ID)
-  const queue = `(()=>{
-const pendingQueue=[]
-window.__ModuleLoader__={
-  mode:"queue",
-  pendingQueue,
-  load(registration){pendingQueue.push(registration)},
-  create(options){
-    if(this.mode!=="queue")throw new Error("client-modules: window.__ModuleLoader__.create called after module-system boot")
-    const index=pendingQueue.findIndex(registration=>registration.id===${bootstrapId})
-    const registration=pendingQueue[index]
-    if(registration===undefined)throw new Error("client-modules: HTML did not preload ${CLIENT_MODULES_ID}/client.js")
-    pendingQueue.splice(index,1)
-    const exports=registration.factory(specifier=>{
-      throw new Error('client-modules: ${CLIENT_MODULES_ID}/client.js requested external "'+specifier+'" before the module system existed')
-    })
-    if(typeof exports!=="object"||exports===null||typeof exports.createClientModuleSystem!=="function"||typeof exports.apply!=="function"){
-      throw new Error("client-modules: ${CLIENT_MODULES_ID}/client.js did not export the bootstrap module face")
-    }
-    return exports.createClientModuleSystem(this,{id:registration.id,exports},options)
-  }
-}
-})()`
   const bootstrap = graph.batches.filter(batch => batch.phase === 'bootstrap')
   const optional = new Set(graph.entries.filter(row => row.optional === true).map(row => row.id))
   const application = graph.batches.filter(batch => batch.phase === 'application' && !batch.entries.some(id => optional.has(id)))
-  const rows: IndexInjection[] = [{ kind: 'script', placement: 'head', text: queue }]
+  const rows: IndexInjection[] = [{ kind: 'script', placement: 'head', text: moduleBootstrapScript, role: 'module-bootstrap' }]
   for (const batch of application) {
     rows.push({ kind: 'script-preload', src: batch.url })
   }

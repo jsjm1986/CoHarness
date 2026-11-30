@@ -1142,7 +1142,8 @@ async function persistSeedSession(
 }
 
 /**
- * Capture the region's aria snapshot at a settled milestone: poll until two
+ * Capture the region's aria snapshot at a settled milestone: await the
+ * optional-entry startup settlement, then poll until two
  * consecutive normalized captures are equal — a single-shot capture races the
  * last React commits. A captured model trigger must be idle: its `aria-busy`
  * loading state does not appear in the aria snapshot and otherwise holds
@@ -1233,7 +1234,7 @@ export async function collapseTurnProcesses(page: Page): Promise<void> {
 
 async function toggleTurnProcesses(page: Page, expanded: 'true' | 'false', timeout: number): Promise<void> {
   const selector = `[data-turn-process][aria-expanded="${expanded}"]`
-  if (timeout > 0) await page.locator(selector).first().waitFor({ timeout })
+  if (timeout > 0) await page.locator('[data-turn-process][aria-expanded]').first().waitFor({ timeout })
   // Toggling one disclosure re-lays the transcript and a virtualized window
   // may mount further turns, so re-query per click and work tail-first (the
   // newest turns are what scenarios assert on); the bound keeps a long

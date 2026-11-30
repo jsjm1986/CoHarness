@@ -7,7 +7,7 @@ import { clientSessionKey } from '@deepseek-ai/dsh-client-connection/client'
 import { describe, expect, it, vi } from 'vitest'
 import type { ISessions, SessionReference } from '../src/client/contract/sessions.ts'
 import { SessionRuntime } from '../src/client/sessions/service.ts'
-import { SessionRuntimePool } from '../src/client/sessions/pool.ts'
+import { createTestSessionRuntimePool } from './session-pool-fixture.client.ts'
 import { FakeApiClient, deferred, fakeRemote, ok } from './fake-api.client.ts'
 
 type ProvideOwner = Pick<ISessions, 'currentProvideInfo' | 'provideInfoFor' | 'provideInfoRevision'>
@@ -217,7 +217,7 @@ describe('explicit Session provide revisions', () => {
     const runtime = new SessionRuntime(ctx, api, fakeRemote(api), undefined, {
       persistSelection: false, provideService: false,
     })
-    const sessions = owner === 'runtime' ? runtime : new SessionRuntimePool(ctx, runtime, connection(api), fakeRemote(api))
+    const sessions = owner === 'runtime' ? runtime : createTestSessionRuntimePool(ctx, runtime, connection(api), fakeRemote(api))
     const key = owner === 'runtime' ? id : clientSessionKey({ kind: 'personal' }, id)
     let stopFailed = () => {}
     let stopHealthy = () => {}
@@ -253,7 +253,7 @@ describe('explicit Session provide revisions', () => {
     const runtime = new SessionRuntime(ctx, api, fakeRemote(api), undefined, {
       persistSelection: false, provideService: false,
     })
-    const pool = new SessionRuntimePool(ctx, runtime, connection(api), fakeRemote(api))
+    const pool = createTestSessionRuntimePool(ctx, runtime, connection(api), fakeRemote(api))
     const key = clientSessionKey({ kind: 'personal' }, id)
     let reference: SessionReference | undefined
     let stop = () => {}
@@ -305,7 +305,7 @@ describe('explicit Session provide revisions', () => {
     alternateApi.onList = () => { requested.resolve(undefined); return listing.promise }
     const base = new SessionRuntime(ctx, baseApi, fakeRemote(baseApi), undefined, { persistSelection: false, provideService: false })
     const alternateConnection = connection(alternateApi, alternateTarget)
-    const pool = new SessionRuntimePool(ctx, base, {
+    const pool = createTestSessionRuntimePool(ctx, base, {
       ...connection(baseApi), forTarget: () => alternateConnection,
     }, fakeRemote())
     const lifetime = new AbortController()

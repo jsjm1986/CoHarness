@@ -272,6 +272,11 @@
     },
     {
       "doc": "docs/subsystems/collaboration.md",
+      "symbol": "PreloadedResourceRegistration",
+      "source": "packages/context/gateway-runtime/src/index.ts"
+    },
+    {
+      "doc": "docs/subsystems/collaboration.md",
       "symbol": "StreamPrincipalRenewalConfig",
       "source": "packages/context/gateway-runtime/src/stream-principal-leases.ts"
     },

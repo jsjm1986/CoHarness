@@ -1042,13 +1042,33 @@ describe('rename', () => {
 
   it('returns the business error untouched and folds a transport throw to internal', async () => {
     const { api, session } = makeSession()
-    api.onRename = () => Promise.resolve(err({ code: 'title-invalid', message: 'empty', details: { sessionId: SID } }))
-    const rejected = await session.rename('   ')
+    session.projections.apply('title', '原名', 1)
+    api.onRename = async () => ok({ title: '原名', seq: 1 })
+    await session.rename('临时名称')
+    expect(session.projections.faceOf('title').getSnapshot()).toBe('原名')
+
+    const rejectGate = deferred<Awaited<ReturnType<FakeApiClient['onRename']>>>()
+    api.onRename = () => rejectGate.promise
+    const pending = session.rename('  预览名  ')
+    expect(session.projections.faceOf('title').getSnapshot()).toBe('预览名')
+    rejectGate.resolve(err({ code: 'title-invalid', message: 'empty', details: { sessionId: SID } }))
+    const rejected = await pending
     expect(rejected).toMatchObject({ ok: false, error: { code: 'title-invalid' } })
-    expect(session.projections.faceOf('title').getSnapshot()).toBeUndefined()
-    api.onRename = () => Promise.reject(new Error('rename transport down'))
-    const folded = await session.rename('x')
+    expect(session.projections.faceOf('title').getSnapshot()).toBe('原名')
+
+    api.onRename = () => Promise.resolve(err({ code: 'title-invalid', message: 'empty', details: { sessionId: SID } }))
+    const blankRejected = await session.rename('   ')
+    expect(blankRejected).toMatchObject({ ok: false, error: { code: 'title-invalid' } })
+    expect(session.projections.faceOf('title').getSnapshot()).toBe('原名')
+
+    const throwGate = deferred<Awaited<ReturnType<FakeApiClient['onRename']>>>()
+    api.onRename = () => throwGate.promise
+    const throwing = session.rename('x')
+    expect(session.projections.faceOf('title').getSnapshot()).toBe('x')
+    throwGate.reject(new Error('rename transport down'))
+    const folded = await throwing
     expect(folded).toMatchObject({ ok: false, error: { code: 'internal' } })
+    expect(session.projections.faceOf('title').getSnapshot()).toBe('原名')
   })
 })
 
@@ -1091,6 +1111,7 @@ describe('pending submission echoes', () => {
       mode: 'queue',
       requestId: handle.requestId,
     }])
+    expect(session.getSnapshot().pendingSubmissions?.[0]?.received).toBeUndefined()
 
     const message = createUserMessage({
       content: [{ type: 'image', attachment: imageRef }, { type: 'text', text: '带图消息' }] as never,

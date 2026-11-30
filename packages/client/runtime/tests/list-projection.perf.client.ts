@@ -6,7 +6,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import type { ConnectionHandle, SessionId } from '@deepseek-ai/dsh-client-connection/client'
 import { SessionRuntime } from '../src/client/sessions/service.ts'
-import { SessionRuntimePool } from '../src/client/sessions/pool.ts'
+import { createTestSessionRuntimePool } from './session-pool-fixture.client.ts'
 import { FakeApiClient, fakeRemote, ok } from './fake-api.client.ts'
 
 const ROWS = 1_000
@@ -26,7 +26,7 @@ async function sample(): Promise<object> {
     reconnect: () => {}, start: () => ({ stop: () => {} }),
   }
   const runtime = new SessionRuntime(ctx, api, fakeRemote(), undefined, { provideService: false, persistSelection: false })
-  const pool = new SessionRuntimePool(ctx, runtime, connection, fakeRemote())
+  const pool = createTestSessionRuntimePool(ctx, runtime, connection, fakeRemote())
   try {
     await runtime.refresh()
     let previousRuntime = runtime.list.getSnapshot().byId

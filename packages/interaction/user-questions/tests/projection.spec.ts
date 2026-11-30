@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { SessionLogOffset, SessionSeq, TOOL_OUTCOME_UNKNOWN, type SessionEvent } from '@deepseek-ai/dsh-session'
 import { createToolResultMessage, createUserMessage, ToolCallId, type ToolSchema } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-tool-executor-ptc/types'
+import type { ExecutionScopeId } from '@deepseek-ai/dsh-execution-authority/types'
+import type { ProjectDecisionId } from '../src/types.ts'
 import {
   applyUserQuestionEvent, foldUserQuestions, isTimedAskUserQuestionSchema, questionsOf, TIMED_WAIT_PARAMETER,
   userQuestionProjectionDefinition,
@@ -90,6 +92,17 @@ describe('userQuestions projection fold', () => {
 
   it('opens a question asked under the timed schema and maps the tool vocabulary', () => {
     expect(foldUserQuestions([timedHeader, asked])).toEqual({ active: [{ callId, questions, state: 'open' }], settled: [] })
+  })
+
+  it('retires only the personal card whose call has a durable project registration', () => {
+    const other = ToolCallId('other-ask')
+    const otherQuestion = event(2, 'tool/call', { turn: 1, step: 1, callId: other, name: 'ask_user_question', arguments: toolArguments })
+    const opened = event(3, 'project-question/opened', {
+      decisionId: 'decision' as ProjectDecisionId, scopeId: 'project-scope' as ExecutionScopeId, callId, questions,
+    })
+    expect(foldUserQuestions([timedHeader, asked, otherQuestion, opened])).toEqual({
+      active: [{ callId: other, questions, state: 'open' }], settled: [],
+    })
   })
 
   it('never tracks a call made under the blocking legacy tool, so a legacy Session folds to the empty view', () => {

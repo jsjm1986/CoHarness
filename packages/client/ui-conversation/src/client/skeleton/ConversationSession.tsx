@@ -1,6 +1,6 @@
 /** Strict per-session header/body content inserted into the resident conversation layout. */
 
-import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import type { CSSProperties } from 'react'
 import clsx from 'clsx'
@@ -82,7 +82,7 @@ function sessionDotState(list: SessionListState, id: SessionId): StateDotState |
  * @param props - Strict Session store, view ledger, navigation, render, and locale shares.
  * @returns the corner-only blank-session header or visible title and tabs.
  */
-export function ConversationSessionHeader({
+export const ConversationSessionHeader = memo(function ConversationSessionHeader({
   sessionId, useSession, useSessions, useStore, actions,
   renderSlot, views, open, t, compact = false, leading, toolsHostId, toolsActive = true,
 }: ConversationSessionHeaderProps) {
@@ -228,7 +228,7 @@ export function ConversationSessionHeader({
     </header>
   )
   return toolsHostId === undefined ? header : toolsHost === null ? null : createPortal(header, toolsHost)
-}
+})
 
 /**
  * Renders the active Session view inside the resident scrollport and keeps
@@ -236,7 +236,7 @@ export function ConversationSessionHeader({
  * @param props - Strict Session input/store, view ledger, and render shares.
  * @returns the active view area, or null while the Session remains blank.
  */
-export function ConversationSession({
+export const ConversationSession = memo(function ConversationSession({
   sessionId, useSession, inputActions, useStore, actions,
   renderSlot, views, bindDraftMirror, releaseSessionImages, compact = false, view,
 }: ConversationSessionProps) {
@@ -246,12 +246,12 @@ export function ConversationSession({
   const active = resolveActiveView(tabs, selectedId)
   const composerPhase = useSession(s => s.composerPhase)
   const blank = useSession(s => s.blank)
-  const storedDraft = useStore(s => s.draft)
   // `?? null`: persisted snapshots from before the inspect field rehydrate without it.
   const inspect = useStore(s => s.inspect ?? null)
+  const onInspectDone = useCallback(() => { actions.setInspect(null) }, [actions])
 
   useEffect(() => {
-    bindDraftMirror(actions.setDraft, storedDraft)
+    bindDraftMirror(actions.setDraft)
     // Mount-only (deps pinned to inputActions): later store writes come from
     // the Session-owned mirror, including while this view is unmounted.
   }, [inputActions])
@@ -267,8 +267,8 @@ export function ConversationSession({
       {viewId !== undefined && renderSlot('conversation.view', {
         compact,
         inspect,
-        onInspectDone: () => { actions.setInspect(null) },
+        onInspectDone,
       }, { only: viewId })}
     </div>
   )
-}
+})

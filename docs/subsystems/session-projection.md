@@ -122,6 +122,14 @@ The persisted projection cache service. Opens the `session_projcache` domain at 
 
 ```ts cordis-catalog
 /**
+ * Identify this session's current in-memory checkpoint without viewing or retaining any unit state.
+ * A replacement or deletion invalidates the previous identity even when the log revision is unchanged.
+ * @param id - the session whose checkpoint is being observed.
+ * @returns an opaque identity scoped to this cache instance, or undefined for an absent checkpoint.
+ */
+checkpointRevision(id: SessionId): object | undefined
+
+/**
  * The zero-I/O listing read: whole values viewed straight from the stored
  * rows (version-matching keys only), each cut carried with its watermark so
  * a client value store can seed under its higher-seq-wins rule — as stale
@@ -133,10 +141,11 @@ The persisted projection cache service. Opens the `session_projcache` domain at 
  * @param inheritedEventCount - exact inherited prefix length that completes
  * the checkpoint identity.
  * @param keys - optional projection keys required by the caller's audience.
+ * @param exactSeq - require every active wire unit in this selection at the specified committed cut.
  * @returns the cut (`asOfSeq` = lowest served-row watermark), or
  *   `undefined` when no usable row exists for this lifecycle.
  */
-cachedSnapshot( meta: SessionHeader, inheritedEventCount: SessionLogOffset, keys?: readonly Extract<keyof SessionProjectionMap, string>[], ): ProjectionSnapshot | undefined
+cachedSnapshot( meta: SessionHeader, inheritedEventCount: SessionLogOffset, keys?: readonly Extract<keyof SessionProjectionMap, string>[], exactSeq?: number, ): ProjectionSnapshot | undefined
 
 /**
  * Read only a predecessor checkpoint's title as a zero-I/O listing hint.
@@ -193,7 +202,7 @@ async write(session: Session): Promise<void>
 coldSnapshot( meta: SessionHeader, inheritedEventCount: SessionLogOffset, events: readonly SessionEvent[], ): ProjectionSnapshot
 ```
 
-Types: [Session](session.md) · [SessionEvent](session.md) · [SessionHeader](persistence.md) · [SessionLogOffset](session.md)
+Types: [Session](session.md) · [SessionEvent](session.md) · [SessionHeader](persistence.md) · [SessionId](core.md) · [SessionLogOffset](session.md)
 
 Source: [`packages/session/session-projection-cache/src/index.ts`](../../packages/session/session-projection-cache/src/index.ts)
 
@@ -308,9 +317,10 @@ restoreFloor(checkpoint: ProjectionCheckpoint): SessionLogOffset | undefined
  * values are as stale as their rows, never wrong.
  * @param checkpoint - persisted rows for one session (possibly stale or empty).
  * @param keys - optional wire keys to view.
- * @returns whole values per key with a usable row; empty when none.
+ * @param exactSeq - when supplied, every selected active wire unit must have a valid row at this sequence.
+ * @returns the usable wire values, or an empty object when an exact cut is unavailable.
  */
-viewCheckpoint( checkpoint: ProjectionCheckpoint, keys?: readonly Extract<keyof SessionProjectionMap, string>[], ): Partial<SessionProjectionMap>
+viewCheckpoint( checkpoint: ProjectionCheckpoint, keys?: readonly Extract<keyof SessionProjectionMap, string>[], exactSeq?: number, ): Partial<SessionProjectionMap>
 
 /**
  * Cold read: fold every persisted unit over a stored log suffix, seeding

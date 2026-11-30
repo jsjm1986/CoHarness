@@ -11,7 +11,7 @@ import type { AttachmentStore } from '@deepseek-ai/dsh-attachment'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import { RpcId, type ClientRequest } from '@deepseek-ai/dsh-host-apiproxy/api'
 import { requestInteractions } from '@deepseek-ai/dsh-host-apiproxy/api/request-scope'
-import type { WebServer, WebRoute, WebUpgradeRoute } from '@deepseek-ai/dsh-host-webserver'
+import type { IndexInjection, WebServer, WebRoute, WebUpgradeRoute } from '@deepseek-ai/dsh-host-webserver'
 import {
   API_PATH,
   apply,
@@ -141,6 +141,17 @@ function browserCookie(connection: HostConnectionHandle, authority: string): str
 }
 
 describe('connection node half', () => {
+  it.each([false, true])('publishes the project tail cache permission only on explicit opt-in (%s)', async (enabled) => {
+    const host = await mounted(enabled ? { allowProjectLocalTailCache: true } : undefined)
+    try {
+      const rows: IndexInjection[] = []
+      host.ctx.emit('webserver/index-inject', rows)
+      expect(rows.some(row => row.kind === 'global' && row.name === '__DSH_PROJECT_TAIL_CACHE__' && row.value === true)).toBe(enabled)
+    } finally {
+      await host.dispose()
+    }
+  })
+
   it('keeps the browser unary default and rejects invalid deployment deadlines', async () => {
     expect(Config({})).toMatchObject({ rpcTimeoutMs: 30_000 })
     expect(Config({ rpcTimeoutMs: 120_000 })).toMatchObject({ rpcTimeoutMs: 120_000 })
@@ -148,6 +159,13 @@ describe('connection node half', () => {
     const ctx = new Context()
     try { await expect(apply(ctx, { rpcTimeoutMs: 0 })).rejects.toThrow('rpcTimeoutMs') }
     finally { await ctx.fiber.dispose() }
+  })
+
+  it('validates downlink compression before negotiating a client connection', () => {
+    expect(Config({})).toMatchObject({ websocketCompression: { thresholdBytes: 1024, level: 3 } })
+    expect(Config({ websocketCompression: false })).toMatchObject({ websocketCompression: false })
+    expect(() => Config({ websocketCompression: { thresholdBytes: -1, level: 1 } })).toThrow()
+    expect(() => Config({ websocketCompression: { thresholdBytes: 4096, level: 10 } })).toThrow()
   })
 
   it('validates the WebSocket heartbeat interval', () => {

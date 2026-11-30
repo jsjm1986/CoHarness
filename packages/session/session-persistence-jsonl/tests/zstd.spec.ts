@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
+import { createHash } from 'node:crypto'
 import { appendFile, mkdir, mkdtemp, open, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import type { FileHandle } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -553,16 +554,57 @@ describe('JsonlSessionPersistence: default Zstandard encoding', () => {
   it('lists from a multi-chunk header frame without decoding a corrupt event frame', async () => {
     const root = await freshRoot()
     const ctx = await mount(root)
-    const header = meta('large-header', `/work/${'x'.repeat(24_000)}`)
+    const preset = Array.from({ length: 512 }, (_, i) => createHash('sha256').update(String(i)).digest('hex')).join('')
+    const header = { ...meta('large-header', '/work'), delegationDepth: 0, agentPreset: preset }
     await writeLog(ctx.sessionPersistence, header, oneTurnLog())
     const path = logPath(root, header.cwd, header.id, 'zstd')
     const buffer = Buffer.from(await readFile(path))
-    const eventFrame = scanZstdFrames(buffer).frames[1]!
-    buffer[eventFrame.end - 1] = buffer[eventFrame.end - 1]! ^ 0xFF
+    const [headerFrame, eventFrame] = scanZstdFrames(buffer).frames
+    expect(headerFrame!.end).toBeGreaterThan(8192)
+    buffer[eventFrame!.end - 1] = buffer[eventFrame!.end - 1]! ^ 0xFF
     await writeFile(path, buffer)
 
-    expect((await ctx.sessionPersistence.list()).map(item => item.header.id)).toEqual([header.id])
+    expect((await ctx.sessionPersistence.list()).map(item => item.header)).toEqual([header])
     await expect(readAll(ctx.sessionPersistence, header.id)).rejects.toThrow(/frame at byte .* failed validation/)
+  })
+
+  it('decodes an acquired header while its file closes and propagates the close error', async () => {
+    const root = await freshRoot()
+    const ctx = await mount(root)
+    const header = meta('closing-header')
+    await writeLog(ctx.sessionPersistence, header, oneTurnLog())
+    const probe = await open(logPath(root, header.cwd, header.id, 'zstd'), 'r')
+    const prototype = Object.getPrototypeOf(probe) as { read: HeaderRead }
+    const originalRead = prototype.read
+    await probe.close()
+    const release = Promise.withResolvers<undefined>()
+    const decoding = Promise.withResolvers<boolean>()
+    const failure = Object.assign(new Error('header file close failed'), { code: 'EIO' })
+    let closing = false
+    vi.spyOn(prototype, 'read').mockImplementationOnce(function (this: FileHandle, ...args) {
+      const close = this.close.bind(this)
+      vi.spyOn(this, 'close').mockImplementationOnce(async () => {
+        closing = true
+        await close()
+        await release.promise
+        throw failure
+      })
+      return originalRead.call(this, ...args)
+    })
+    const zstd = await import('../src/zstd.ts')
+    const decode = zstd.decompressZstdFrame
+    vi.spyOn(zstd, 'decompressZstdFrame').mockImplementationOnce((...args) => {
+      decoding.resolve(closing)
+      return decode(...args)
+    })
+    const result = ctx.sessionPersistence.readHeader(header.id).catch((error: unknown) => error)
+    try {
+      expect(await Promise.race([decoding.promise, result])).toBe(true)
+    } finally {
+      release.resolve(undefined)
+      await result
+    }
+    expect(await result).toBe(failure)
   })
 
   it('stops multi-frame inspection when cancellation arrives at a slice deadline', async () => {

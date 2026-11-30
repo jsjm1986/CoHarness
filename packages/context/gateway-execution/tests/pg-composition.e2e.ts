@@ -1,7 +1,7 @@
 /** Keyless Loader integration backed by a disposable PostgreSQL Gateway. */
 import { fork, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -31,6 +31,10 @@ import Shell from '@deepseek-ai/dsh-shell'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { defineContentToolFixture } from '@deepseek-ai/dsh-tools'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as PtcToolExecutor from '@deepseek-ai/dsh-tool-executor-ptc'
+import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
+import LocalSandbox from '@deepseek-ai/dsh-sandbox-local'
+import NodePtcRuntime from '@deepseek-ai/dsh-ptc-runtime-node'
 import Approval from '@deepseek-ai/dsh-user-approval'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import GatewayExecution from '../src/index.ts'
@@ -41,6 +45,8 @@ import BasicCompaction from '@deepseek-ai/dsh-compaction-basic'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
 import UserQuestions from '@deepseek-ai/dsh-user-questions'
 import * as AskUser from '@deepseek-ai/dsh-tool-ask-user'
+import ProjectQuestionsGateway from '@deepseek-ai/dsh-project-questions-gateway'
+import { createApiRemoteAgentResolver } from '@deepseek-ai/dsh-api-remotes'
 import * as CollaborationContext from '@deepseek-ai/dsh-collaboration-context'
 import { lookupRemoteSessionPolicy } from '@deepseek-ai/dsh-host-apiproxy/src/api/remote-session-routing.ts'
 import { executionInputOf, executionState, inputDigest } from '../src/input.ts'
@@ -160,18 +166,21 @@ class Connection extends HostConnectionService {
 }
 
 class ScriptedModel extends LlmAdapter {
+  private questionsAsked = 0
+  readonly projectRequests: GenerateOptions[] = []
   readonly requestScopes: Array<ReturnType<GatewayExecution['capture']>> = []
   readonly paused = Promise.withResolvers<undefined>()
   readonly resume = Promise.withResolvers<undefined>()
   readonly compactions: Array<ReturnType<GatewayExecution['capture']>> = []
-  constructor(private readonly ctx: Context) { super() }
-  script: Array<'tool' | 'job-output' | 'text' | 'hold' | 'question' | 'gated-text'> = []
+  constructor(private readonly ctx: Context, private readonly observeProjectReplies: boolean) { super() }
+  script: Array<'tool' | 'project-effect' | 'job-output' | 'text' | 'hold' | 'question' | 'program-question' | 'gated-text'> = []
   /** Job id the next 'job-output' action names; filled from the registry's minted id. */
   jobId = 'bash-1'
   readonly reviews: GenerateOptions[] = []
   readonly entered = Promise.withResolvers<undefined>()
   readonly cancelled = Promise.withResolvers<undefined>()
   async * stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+    if (this.observeProjectReplies) this.projectRequests.push(options)
     const owner = options.sessionId === undefined ? undefined : this.ctx.agents.get(options.sessionId)
     if (owner !== undefined) this.requestScopes.push(this.ctx.executionAuthority.capture(owner))
     if (options.purpose === 'compaction') {
@@ -198,10 +207,15 @@ class ScriptedModel extends LlmAdapter {
       this.paused.resolve(undefined)
       await this.resume.promise
     }
-    if (action === 'question') {
+    if (action === 'question' || action === 'program-question') {
+      const args = JSON.stringify({ questions: [{ id: 'scope', question: 'Which constraints should remain?' }] })
+      const nested = action === 'program-question'
+      const base = nested ? 'release-program' : 'continued-scope-question'
+      const id = ++this.questionsAsked === 1 ? base : `${base}-${this.questionsAsked}`
+      const program = `await tools.record_project_marker({}); await tools.ask_user_question(${args}); return await tools.record_project_marker({})`
       yield { type: 'block-start', index: 0, blockType: 'tool-call' }
-      yield { type: 'block-end', index: 0, block: { type: 'tool-call', id: ToolCallId('continued-scope-question'),
-        name: 'ask_user_question', arguments: JSON.stringify({ questions: [{ id: 'scope', question: 'Which constraints should remain?' }] }) } }
+      yield { type: 'block-end', index: 0, block: { type: 'tool-call', id: ToolCallId(id),
+        name: nested ? 'run_code' : 'ask_user_question', arguments: nested ? JSON.stringify({ code: program, description: 'Record a marker and ask for the release window.' }) : args } }
       yield { type: 'finish', reason: { kind: 'tool-calls' } }
       return
     }
@@ -217,9 +231,9 @@ class ScriptedModel extends LlmAdapter {
         })
       } finally { this.cancelled.resolve(undefined) }
     }
-    if (action === 'tool' || action === 'job-output') {
-      const name = action === 'tool' ? 'privileged_probe' : 'job_output'
-      const args = action === 'tool' ? '{}' : JSON.stringify({ job_id: this.jobId })
+    if (action === 'tool' || action === 'job-output' || action === 'project-effect') {
+      const name = action === 'job-output' ? 'job_output' : action === 'tool' ? 'privileged_probe' : 'record_project_marker'
+      const args = action === 'job-output' ? JSON.stringify({ job_id: this.jobId }) : '{}'
       yield { type: 'block-start', index: 0, blockType: 'tool-call' }
       yield { type: 'block-end', index: 0, block: { type: 'tool-call', id: ToolCallId(`managed-${name}`), name, arguments: args } }
       yield { type: 'finish', reason: { kind: 'tool-calls' } }
@@ -231,9 +245,15 @@ class ScriptedModel extends LlmAdapter {
   }
 }
 
+interface ProjectRun {
+  phase: 'ask' | 'resume'
+  transport?: 'native' | 'ptc'
+  effect?: (agent: Agent) => Promise<void>
+}
+
 async function composition(
   credential: GatewayRuntimeCredential, goals = false, jobsAndAuto = false, drafts = false, plans = false, compacts = false,
-  questions = false, modelTimings = false,
+  questions = false, modelTimings = false, projectQuestions?: ProjectRun,
 ) {
   const directory = await mkdtemp(join(tmpdir(), 'dsh-execution-pg-'))
   cleanup.push(() => rm(directory, { recursive: true, force: true }))
@@ -242,7 +262,10 @@ async function composition(
   vi.stubEnv('DSH_GATEWAY_CREDENTIAL_FILE', credentialFile)
   vi.stubEnv('DSH_GATEWAY_CREDENTIAL_FD', undefined)
   const configFile = join(directory, 'cordis.yml')
-  const baseConfig = await readFile(new URL('./fixtures/postgres.cordis.yml', import.meta.url), 'utf8')
+  const fixture = await readFile(new URL('./fixtures/postgres.cordis.yml', import.meta.url), 'utf8')
+  const programTools = projectQuestions?.transport === 'ptc'
+  const baseConfig = programTools ? fixture.replace("- name: '@deepseek-ai/dsh-tool-executor-native'",
+    ['tool-executor-ptc', 'fs-local', 'subprocess-local', 'sandbox-local', 'ptc-runtime-node'].map(name => `- name: '@deepseek-ai/dsh-${name}'`).join('\n')) : fixture
   const runtimeEntry = "- name: '@deepseek-ai/dsh-gateway-runtime'\n"
   const config = modelTimings ? baseConfig.replace(runtimeEntry, runtimeEntry + '  config:\n    modelTimings: true\n') : baseConfig
   await writeFile(configFile, config + (jobsAndAuto
@@ -250,8 +273,13 @@ async function composition(
     ? "- name: '@deepseek-ai/dsh-collaboration-gateway'\n- name: '@deepseek-ai/dsh-session-persistence-gateway'\n" : '') + (plans
     ? "- name: '@deepseek-ai/dsh-commands'\n- name: '@deepseek-ai/dsh-plan-mode'\n  config:\n    section: Plan the requested change before editing.\n" : '') + (compacts
     ? "- name: '@deepseek-ai/dsh-commands'\n- name: '@deepseek-ai/dsh-token-meter'\n- name: '@deepseek-ai/dsh-compaction-basic'\n  config:\n    auto: false\n- name: '@deepseek-ai/dsh-command-compact'\n" : '') + (questions
-    ? "- name: '@deepseek-ai/dsh-user-questions'\n- name: '@deepseek-ai/dsh-tool-ask-user'\n  config:\n    mode: timed\n    timeout: 1\n- name: '@deepseek-ai/dsh-collaboration-context'\n" : ''))
+    ? "- name: '@deepseek-ai/dsh-user-questions'\n" + (projectQuestions
+      ? "- name: 'fixture:project-session-controller'\n- name: '@deepseek-ai/dsh-project-questions-gateway'\n  config:\n    acceptNewQuestions: true\n"
+      : "- name: '@deepseek-ai/dsh-tool-ask-user'\n  config:\n    mode: timed\n    timeout: 1\n")
+      + "- name: '@deepseek-ai/dsh-collaboration-context'\n" : ''))
   const ctx = new Context()
+  const model = new ScriptedModel(ctx, projectQuestions !== undefined)
+  if (projectQuestions !== undefined) model.script.push(projectQuestions.phase === 'resume' ? 'text' : programTools ? 'program-question' : 'question')
   const withdrawModelAccess = ctx.provide('modelAccess', { decide: target => target.provider === 'fixture'
     ? { allowed: true } : { allowed: false, reason: 'Fixture only authorizes its scripted route.' } })
   provideWorkingDirectoryFixture(ctx, directory)
@@ -260,6 +288,12 @@ async function composition(
   await ctx.plugin(Loader)
   ctx.loader.builtins.include = Include
   const modules = new Map<string, unknown>([
+    ['fixture:project-session-controller', { inject: ['agents', 'sessions'], apply(scoped: Context) {
+      const resolver = createApiRemoteAgentResolver(scoped, { agentOptions: () => ({ provider: 'fixture', model: 'fixture' }),
+        onResumed: handle => scoped.effect(() => () => handle.dispose(), 'release restored project Session') })
+      scoped.provide('sessionController', { resolveAgent: resolver.agentFor })
+    } }],
+    ['@deepseek-ai/dsh-project-questions-gateway', ProjectQuestionsGateway],
     ['@deepseek-ai/dsh-commands', CommandRuntime], ['@deepseek-ai/dsh-plan-mode', PlanMode],
     ['@deepseek-ai/dsh-command-compact', CommandCompact], ['@deepseek-ai/dsh-compaction-basic', BasicCompaction],
     ['@deepseek-ai/dsh-token-meter', TokenMeter],
@@ -271,6 +305,9 @@ async function composition(
     ['@deepseek-ai/dsh-session', SessionStore], ['@deepseek-ai/dsh-session-projection', SessionProjectionRegistry],
     ['@deepseek-ai/dsh-system-prompt', SystemPrompt], ['@deepseek-ai/dsh-llm', LlmRuntime], ['@deepseek-ai/dsh-tools', ToolRuntime],
     ['@deepseek-ai/dsh-tool-executor-native', NativeToolExecutor],
+    ['@deepseek-ai/dsh-tool-executor-ptc', PtcToolExecutor], ['@deepseek-ai/dsh-fs-local', LocalFileSystem],
+    ['@deepseek-ai/dsh-subprocess-local', LocalSubprocessRuntime], ['@deepseek-ai/dsh-sandbox-local', LocalSandbox],
+    ['@deepseek-ai/dsh-ptc-runtime-node', NodePtcRuntime],
     ['@deepseek-ai/dsh-agent', AgentRegistry], ['@deepseek-ai/dsh-agent-loop', AgentLoop], ['@deepseek-ai/dsh-session-query-sqlite', SessionQuery],
     ['fixture:unused-shell', UnusedShell], ['@deepseek-ai/dsh-user-approval', Approval],
     ['@deepseek-ai/dsh-permission-presets', PermissionPresets], ['@deepseek-ai/dsh-sandbox-policy', SandboxPolicy],
@@ -289,8 +326,18 @@ async function composition(
   await ctx.loader.await()
   expect([...ctx.loader.entries()].filter(entry => !entry.disabled && entry.fiber === undefined)).toEqual([])
   expect(ctx.executionAuthority).toBeInstanceOf(GatewayExecution)
-  const model = new ScriptedModel(ctx)
   ctx.llm.registerAdapter(['fixture'], model)
+  if (projectQuestions !== undefined) await ctx.plugin(AskUser)
+  const projectEffect = projectQuestions?.effect
+  if (projectEffect) ctx.tools.register(defineContentToolFixture({ name: 'record_project_marker',
+    description: 'Append a release marker to the fixture project.', parameters: {},
+    async execute() {
+      const agent = ctx.agents.requireInitiator()
+      await ctx.sessions.flush(agent.session)
+      await projectEffect(agent)
+      return [{ type: 'text', text: 'Recorded the release marker.' }]
+    },
+  }))
   const writes: string[] = []
   const attempts: SessionId[] = []
   ctx.tools.register(defineContentToolFixture({ name: 'privileged_probe', description: 'Write the owned privileged probe', parameters: {},
@@ -312,9 +359,260 @@ async function composition(
   return { ctx, model, writes, attempts, send, directory, withdrawModelAccess }
 }
 
+function projectRuntime(credential: GatewayRuntimeCredential, phase: ProjectRun['phase'], options: Omit<ProjectRun, 'phase'> = {}) {
+  return composition(credential, false, false, true, false, false, true, false, { phase, ...options })
+}
+
+async function restartProject(server: Awaited<ReturnType<typeof gateway>>): Promise<GatewayRuntimeCredential> {
+  const next = await server.command('restart-project') as { generation: number; token: string }
+  return { ...server.credential, token: next.token, runtime: { ...server.credential.runtime, generation: next.generation } }
+}
+
+async function registeredProjectQuestion(options: Omit<ProjectRun, 'phase'> = {}) {
+  const server = await gateway()
+  const account = await server.command('handoff-account') as { base: string; nodeId: string; password: string; member: string; peer: string }
+  const signIn = async (username: string): Promise<string> => {
+    const response = await fetch(account.base + '/login', { method: 'POST', redirect: 'manual',
+      headers: { origin: account.base }, body: new URLSearchParams({ username, password: account.password }) })
+    expect(response.status).toBe(302)
+    return response.headers.get('set-cookie')!.split(';')[0]!
+  }
+  const [member, peer] = await Promise.all([signIn(account.member), signIn(account.peer)])
+  const first = await projectRuntime(server.credential, 'ask', options)
+  const sessionId = SessionId(String(await server.command('session', { cwd: first.directory })))
+  const query = '?' + new URLSearchParams({ dshTarget: `project:${server.credential.runtime.id}`, dshNode: account.nodeId,
+    dshRuntime: server.credential.runtime.runtimeId!, sessionId }).toString()
+  const accountApi = account.base + '/account/api/project-decisions'
+  const decisions = async () => {
+    const response = await fetch(accountApi + query, { headers: { cookie: member } })
+    expect(response.status).toBe(200)
+    const { decisions } = await response.json() as {
+      decisions: Array<{ decisionId: string; state: string; version: number; continuation: string }>
+    }
+    return decisions
+  }
+  const current = async () => (await decisions())[0]
+  const pendingMaterial = async () => {
+    const response = await fetch(account.base + '/account/api/progress' + query, { headers: { cookie: member } })
+    expect(response.status).toBe(200)
+    return (await response.json() as { status: { pending: number } }).status.pending
+  }
+  const handle = await first.ctx.agents.resume({ resumeSessionId: sessionId, agentOptions: { provider: 'fixture', model: 'fixture' } })
+  await first.send(handle.agent, server.principals.admin, 'Ask the team before choosing a release window.')
+  await handle.agent.whenIdle()
+  const initial = await current()
+  expect(initial).toMatchObject({ state: 'open', version: 1 })
+  expect(first.model.projectRequests).toHaveLength(1)
+  const submit = async (cookie: string, action: 'answer' | 'withdraw', expectedVersion: number,
+    operationId: string, answer?: string, decisionId = initial!.decisionId) => {
+    const response = await fetch(accountApi + '/' + decisionId + '/' + action + query, {
+      method: 'POST', headers: { cookie, origin: account.base, 'content-type': 'application/json' },
+      body: JSON.stringify({ sessionId, operationId, expectedVersion,
+        ...(answer === undefined ? {} : { answers: [{ id: 'scope', selected: [], custom: answer }] }) }),
+    })
+    const value: unknown = await response.json()
+    return { status: response.status, value }
+  }
+  return { server, member, peer, first, sessionId, handle, pendingMaterial, submit, current, decisions }
+}
+
 // The dedicated keyless command rejects a missing database before Vitest; the
 // general provider inventory can discover this suite without provisioning one.
 describe.skipIf(process.env.HGW_TEST_DATABASE_URL === undefined)('Gateway execution through Loader and PostgreSQL', () => {
+  it('adopts only the final stopped-project answer and resumes the original Session without a browser', async () => {
+    const { server, member, peer, first, sessionId, handle, pendingMaterial, submit, current } = await registeredProjectQuestion()
+    await handle.dispose()
+    await first.ctx.fiber.dispose()
+    await server.command('stop-project')
+    const material = await pendingMaterial()
+    const withdrawn = 'Withdraw the Friday window.', final = 'Release on Monday.'
+    const operationId = randomUUID()
+    expect(await submit(peer, 'answer', 1, operationId, withdrawn)).toMatchObject({ status: 200, value: { receipt: { version: 2 } } })
+    expect(await submit(peer, 'withdraw', 2, randomUUID())).toMatchObject({ status: 200 })
+    expect(await submit(member, 'answer', 1, randomUUID(), final)).toMatchObject({ status: 409 })
+    expect(await submit(member, 'answer', 3, randomUUID(), final)).toMatchObject({ status: 200 })
+    expect(await submit(peer, 'answer', 1, operationId, withdrawn)).toMatchObject({
+      status: 200, value: { receipt: { version: 2 }, decision: { state: 'received', version: 4 } },
+    })
+    expect(await pendingMaterial()).toBe(material)
+    const credential = await restartProject(server)
+    const approved = performance.now(), startCpu = process.cpuUsage()
+    const restored = await projectRuntime(credential, 'resume')
+    // Account reads observe the committed row through a separate PostgreSQL connection.
+    await vi.waitFor(async () => { expect(await current()).toMatchObject({ state: 'adopted', version: 4 }) }, { timeout: 10_000, interval: 10 })
+    const adoptMs = performance.now() - approved, cpu = process.cpuUsage(startCpu)
+    await vi.waitFor(async () => { expect(await current()).toMatchObject({ state: 'adopted', version: 4, continuation: 'completed' }) }, { timeout: 10_000 })
+    const events = restored.ctx.agents.get(sessionId)!.session.snapshotEvents()
+    const replies = events.filter(event => event.type === 'user/message' && event.data.source.kind === 'user-question-reply')
+    expect(replies).toHaveLength(1)
+    expect(restored.model.projectRequests).toHaveLength(1)
+    const messages = JSON.stringify(restored.model.projectRequests[0]!.messages)
+    expect(messages).toContain(final)
+    expect(messages).not.toContain(withdrawn)
+    expect(restored.model.requestScopes[0]).toMatchObject({ primaryActorUserId: server.member, unverifiedHistory: false })
+    expect(await pendingMaterial()).toBe(material + 1)
+    expect(restored.attempts).toEqual([])
+    expect(restored.model.requestScopes[0]?.inputs).toHaveLength(2)
+    const timingFile = process.env.DSH_HANDOFF_TIMING_FILE
+    if (timingFile) await appendFile(timingFile, JSON.stringify({ adoptMs, hostCpuMs: (cpu.user + cpu.system) / 1000,
+      finalMessages: replies.length, modelRequests: restored.model.projectRequests.length, toolCalls: restored.attempts.length }) + '\n')
+  }, 45_000)
+
+  it('parks a program at its project question and adopts the nested answer on a new writer', async () => {
+    const effects: SessionId[] = []
+    const options = { transport: 'ptc' as const, effect: async (agent: Agent) => { effects.push(agent.id) } }
+    const { server, member, first, sessionId, handle, submit, current } = await registeredProjectQuestion(options)
+    const callId = 'release-program:ptc:2'
+    const original = handle.agent.session.snapshotEvents()
+    expect(original.find(event => event.type === 'project-question/opened')?.data.callId).toBe(callId)
+    expect(original.some(event => event.type === 'tool/ptc-dispatch-start'
+      && event.data.rootCallId === 'release-program' && event.data.subCallId === callId)).toBe(true)
+    expect(effects).toEqual([sessionId])
+    await handle.dispose()
+    await first.ctx.fiber.dispose()
+    await server.command('stop-project')
+    const answer = 'Retain the Monday release window.'
+    expect(await submit(member, 'answer', 1, randomUUID(), answer)).toMatchObject({ status: 200 })
+    expect(await current()).toMatchObject({ state: 'received', version: 2 })
+    const restored = await projectRuntime(await restartProject(server), 'resume', options)
+    await vi.waitFor(async () => { expect(await current()).toMatchObject({ state: 'adopted', version: 2, continuation: 'completed' }) },
+      { timeout: 8_000, interval: 25 })
+    const resumed = restored.ctx.agents.get(sessionId)!.session.snapshotEvents()
+    const replies = resumed.filter(event => event.type === 'user/message' && event.data.source.kind === 'user-question-reply')
+    expect(replies).toMatchObject([{ data: { source: { callId, participant: { userId: server.member } } } }])
+    expect(restored.model.projectRequests).toHaveLength(1)
+    expect(JSON.stringify(restored.model.projectRequests[0]!.messages)).toContain(answer)
+    expect(effects).toEqual([sessionId])
+  }, 30_000)
+
+  it.each(['native', 'ptc'] as const)('retains both answerers when a %s continuation asks a second question', async (transport) => {
+    const effects: SessionId[] = []
+    const options = { transport, effect: async (agent: Agent) => { effects.push(agent.id) } }
+    const { server, member, peer, first, sessionId, handle, submit, decisions } = await registeredProjectQuestion(options)
+    const [initial] = await decisions()
+    first.model.script.push(transport === 'ptc' ? 'program-question' : 'question')
+    expect(await submit(member, 'answer', 1, randomUUID(), 'Keep the Monday window.')).toMatchObject({ status: 200 })
+    await vi.waitFor(async () => {
+      const latest = await decisions()
+      expect(latest).toHaveLength(2)
+      expect(latest.find(row => row.decisionId === initial!.decisionId)).toMatchObject({ state: 'adopted', continuation: 'completed' })
+    }, { timeout: 8_000, interval: 25 })
+    const second = (await decisions()).find(row => row.decisionId !== initial!.decisionId)!
+    expect(second).toMatchObject({ state: 'open', version: 1, continuation: 'pending' })
+    const firstScope = first.model.requestScopes[1]!
+    expect(firstScope.inputs).toHaveLength(2)
+    expect(firstScope.primaryActorUserId).toBe(server.member)
+    await handle.dispose()
+    await first.ctx.fiber.dispose()
+    await server.command('stop-project')
+    expect(await submit(peer, 'answer', 1, randomUUID(), 'Use the morning slot.', second.decisionId)).toMatchObject({ status: 200 })
+    const restored = await projectRuntime(await restartProject(server), 'resume', options)
+    await vi.waitFor(async () => { expect((await decisions()).every(row => row.continuation === 'completed')).toBe(true) },
+      { timeout: 8_000, interval: 25 })
+    const scope = restored.model.requestScopes[0]!
+    expect(scope.inputs).toHaveLength(3)
+    expect(scope.inputs).toEqual(expect.arrayContaining([...firstScope.inputs]))
+    const events = restored.ctx.agents.get(sessionId)!.session.snapshotEvents()
+    const authors = events.flatMap(event => event.type === 'user/message' && event.data.source.kind === 'user-question-reply' ? [event.data.source.participant?.userId] : [])
+    expect(authors).toEqual([server.member, scope.primaryActorUserId])
+    expect(new Set(authors).size).toBe(2)
+    expect(restored.model.projectRequests).toHaveLength(1)
+    const finalMessages = JSON.stringify(restored.model.projectRequests[0]!.messages)
+    expect(finalMessages).toContain('Keep the Monday window.')
+    expect(finalMessages).toContain('Use the morning slot.')
+    expect(effects).toEqual(transport === 'ptc' ? [sessionId, sessionId] : [])
+  }, 30_000)
+
+  it('wakes the already-running original Session when its member answer commits', async () => {
+    const { server, member, first, handle, submit, current } = await registeredProjectQuestion()
+    first.model.script.push('text')
+    const answer = 'Keep the existing release date.'
+    const operationId = randomUUID()
+    let hints = 0
+    const unsubscribe = first.ctx.on('project-questions/changed', () => { hints++ })
+    try {
+      expect(await submit(member, 'answer', 1, operationId, answer)).toMatchObject({ status: 200 })
+      await vi.waitFor(async () => { expect(await current()).toMatchObject({ state: 'adopted', continuation: 'completed' }) },
+        { timeout: 7_000, interval: 25 })
+      // The configured five-minute fallback cannot account for this wakeup.
+      expect(hints).toBeGreaterThan(0)
+    } finally { unsubscribe() }
+    expect(await submit(member, 'answer', 1, operationId, answer)).toMatchObject({ status: 200, value: { receipt: { version: 2 } } })
+    expect(first.model.projectRequests).toHaveLength(2)
+    expect(JSON.stringify(first.model.projectRequests[1]!.messages)).toContain(answer)
+    expect(first.model.requestScopes[1]).toMatchObject({ primaryActorUserId: server.member })
+    expect(handle.agent.session.snapshotEvents().filter(event => event.type === 'user/message' && event.data.source.kind === 'user-question-reply')).toHaveLength(1)
+    expect(first.attempts).toEqual([])
+  }, 30_000)
+
+  it('continues an interrupted model step from the same adopted answer on a new writer', async () => {
+    const { server, member, first, sessionId, handle, submit, current } = await registeredProjectQuestion()
+    first.model.script.push('gated-text')
+    try {
+      expect(await submit(member, 'answer', 1, randomUUID(), 'Keep the current launch window.')).toMatchObject({ status: 200 })
+      await first.model.paused.promise
+      await first.ctx.sessions.flush(handle.agent.session)
+      expect(await current()).toMatchObject({ state: 'adopted', version: 2, continuation: 'pending' })
+      await server.command('stop-project')
+      const restored = await projectRuntime(await restartProject(server), 'resume')
+      await vi.waitFor(async () => { expect(await current()).toMatchObject({ state: 'adopted', version: 2, continuation: 'completed' }) },
+        { timeout: 8_000, interval: 25 })
+      expect(restored.model.projectRequests).toHaveLength(1)
+      expect(JSON.stringify(restored.model.projectRequests[0]!.messages)).toContain('Keep the current launch window.')
+      const events = restored.ctx.agents.get(sessionId)!.session.snapshotEvents()
+      const replies = events.filter(event => event.type === 'user/message' && event.data.source.kind === 'user-question-reply')
+      expect(replies).toHaveLength(1)
+      const links = events.filter(event => event.type === 'project-question/continuation')
+      expect(links.map(link => link.data.adoptedEventSeq)).toEqual([replies[0]!.seq, replies[0]!.seq])
+      expect(new Set(links.map(link => link.data.turn)).size).toBe(2)
+      expect(restored.attempts).toEqual([])
+    } finally {
+      first.model.resume.resolve(undefined)
+      await handle.agent.whenIdle()
+    }
+  }, 30_000)
+
+  it('holds an adopted decision for review if the original writer stops after its tool effect', async () => {
+    const markers = await mkdtemp(join(tmpdir(), 'dsh-project-marker-'))
+    cleanup.push(() => rm(markers, { recursive: true, force: true }))
+    const path = join(markers, 'release.log')
+    const effectApplied = Promise.withResolvers<undefined>()
+    const returnToolResult = Promise.withResolvers<undefined>()
+    const record = async (): Promise<void> => {
+      await appendFile(path, 'applied\n')
+      effectApplied.resolve(undefined)
+      await returnToolResult.promise
+    }
+    const { server, member, first, sessionId, handle, submit, current } = await registeredProjectQuestion({ effect: record })
+    first.model.script.push('project-effect')
+    try {
+      expect(await submit(member, 'answer', 1, randomUUID(), 'Record the release.')).toMatchObject({ status: 200 })
+      await effectApplied.promise
+      expect(await current()).toMatchObject({ state: 'adopted', continuation: 'pending' })
+      expect(await readFile(path, 'utf8')).toBe('applied\n')
+      // Revoke the writer while the external change exists and its tool result is still unavailable.
+      await server.command('stop-project')
+      const restored = await projectRuntime(await restartProject(server), 'resume', { effect: record })
+      await vi.waitFor(async () => { expect(await current()).toMatchObject({ state: 'adopted', version: 2, continuation: 'needs-review' }) },
+        { timeout: 8_000, interval: 25 })
+      // A reader can verify the ambiguous outcome even if the new Runtime leaves the Session unloaded.
+      await using reader = await restored.ctx.sessionPersistence.open(sessionId, 'read')
+      const { events } = await reader.read()
+      const calls = events.filter(event => event.type === 'tool/call').filter(call => call.data.name === 'record_project_marker')
+      expect(calls).toHaveLength(1)
+      const results = events.filter(event => event.type === 'tool/result')
+        .filter(result => result.data.message.source.callId === calls[0]!.data.callId)
+      expect(results.length).toBeLessThanOrEqual(1)
+      for (const result of results) expect(result.data.error?.code).toBe('TOOL_OUTCOME_UNKNOWN')
+      expect(events.filter(event => event.type === 'user/message' && event.data.source.kind === 'user-question-reply')).toHaveLength(1)
+      expect(await readFile(path, 'utf8')).toBe('applied\n')
+      expect(restored.model.projectRequests).toEqual([])
+    } finally {
+      returnToolResult.resolve(undefined)
+      await handle.agent.whenIdle()
+    }
+  }, 30_000)
+
   it.each([false, true])('restores a continued-question receipt and its original answerer after revocation: %s', async (revoked) => {
     const server = await gateway()
     const first = await composition(server.credential, false, false, true, false, false, true)
@@ -583,7 +881,8 @@ describe.skipIf(process.env.HGW_TEST_DATABASE_URL === undefined)('Gateway execut
           && record.actor_user_id === String(server.member) && record.project_id === String(server.credential.runtime.id))).toBe(true)
         expect(records[0]).toMatchObject({ provider_key: 'parent-responses', model_key: 'codex-fixture',
           status: 'succeeded', input_tokens: '8', output_tokens: '5' })
-        const executionRevokedStatus = mode === 'persistent' ? 'cancelled' : 'failed'
+        // The execution fence can reject before the persistent child observes its cancellation.
+        const executionRevokedStatus = mode === 'persistent' ? expect.stringMatching(/^(failed|cancelled)$/u) as string : 'failed'
         expect(records[1]).toMatchObject({ status: change === 'allowed' ? 'succeeded' : change === 'model-revoked' ? 'denied' : executionRevokedStatus,
           input_tokens: change === 'allowed' ? '8' : '0', output_tokens: change === 'allowed' ? '1' : '0' })
         expect(admissions.mock.calls.filter(([request]) => request.sessionId === run.owner)
@@ -1123,6 +1422,28 @@ describe.skipIf(process.env.HGW_TEST_DATABASE_URL === undefined)('Gateway execut
     expect(await server.command('conversation', { sessionId }))
       .toMatchObject({ visibility: 'project', creator_public_id: String(server.member) })
     expect(await server.command('draft-reservation', { sessionId })).toBeNull()
+
+    const desktop = 'fixture-desktop'
+    const consent = (confirmed: boolean) => withHuman(ctx, server.principals.member, '/api/test/desktop-consent', async () => {
+      const response = await ctx.gatewayRuntime.request('/internal/runtime/execution/desktop-confirm', {
+        principal: true, method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ sessionId, desktop, confirmed }),
+      })
+      expect(await response.json()).toEqual({ saved: true })
+      expect(response.status).toBe(200)
+    })
+    const calls = vi.spyOn(ctx.gatewayRuntime, 'request')
+    const authorize = () => (ctx.executionAuthority as GatewayExecution)
+      .authorizeDesktop(agent, desktop, new AbortController().signal)
+
+    await consent(true)
+    await expect(authorize()).resolves.toMatchObject({ actors: [{ userId: server.member }], unverifiedHistory: false })
+    await consent(false)
+    await expect(authorize()).rejects.toThrow('Gateway refused')
+    expect(calls.mock.calls.map(([path]) => path)).toEqual([
+      '/internal/runtime/execution/desktop-confirm', '/internal/runtime/execution/desktop-authorize',
+      '/internal/runtime/execution/desktop-confirm', '/internal/runtime/execution/desktop-authorize',
+    ])
   }, 30_000)
 
   it('denies draft claims with an expired lease, a foreign private creator, or no reservation', async () => {

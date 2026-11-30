@@ -160,9 +160,10 @@ Webhook 配置绑定精确 Runtime 及电脑。除非提交其他明确 Runtime�
 | `HGW_NODE_SERVICE_MAX_CONNECTIONS` | 64 | 所有节点待连接及活动服务连接数 |
 | `HGW_NODE_SERVICE_MAX_PER_NODE` | 16 | 单节点待连接及活动服务连接数 |
 | `HGW_NODE_SERVICE_CONNECT_TIMEOUT_MS` | 10000 | 服务连接获取期限 |
-| `HGW_NODE_SERVICE_HTTP_IDLE_TIMEOUT_MS` | 30000 | 可复用 HTTP 服务连接的最长空闲时间 |
+| `HGW_NODE_SERVICE_HTTP2_TRUNK` | `on` | 支持 HTTP/2 的节点可在一条服务连接上并发传输独立的 HTTP 请求。设为 `off` 或连接旧节点时使用 HTTP/1.1。浏览器 WebSocket 升级独占一条 HTTP/1.1 连接。 |
+| `HGW_NODE_SERVICE_HTTP_IDLE_TIMEOUT_MS` | 120000 | 可复用 HTTP 服务连接的最长空闲时间 |
 | `HGW_NODE_SERVICE_HTTP_MAX_IDLE_CONNECTIONS` | 32 | 全局空闲 HTTP 连接上限，受服务连接总上限约束 |
-| `HGW_NODE_SERVICE_HTTP_MAX_IDLE_PER_NODE` | 6 | 单电脑空闲 HTTP 连接上限，受全局空闲和单电脑服务连接上限共同约束 |
+| `HGW_NODE_SERVICE_HTTP_MAX_IDLE_PER_NODE` | 12 | 单电脑空闲 HTTP 连接上限，受全局空闲和单电脑服务连接上限共同约束 |
 | `HGW_NODE_SERVICE_HTTP_MAX_PENDING_REQUESTS` | 256 | 所有电脑的 HTTP 等待请求总数上限 |
 | `HGW_NODE_SERVICE_HTTP_MAX_PENDING_PER_NODE` | 32 与总上限中的较小值 | 单台电脑的 HTTP 等待请求上限，最大为总上限 |
 | `HGW_NODE_SERVICE_HTTP_QUEUE_TIMEOUT_MS` | 60000 | HTTP 连接获取队列的最长等待时间 |

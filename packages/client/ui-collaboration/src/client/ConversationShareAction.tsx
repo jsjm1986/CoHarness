@@ -53,11 +53,10 @@ export function ConversationShareAction({
   sessionId, useCollaboration, useSession, load, refresh, setVisibility, t,
 }: ConversationShareActionProps) {
   const state = useCollaboration(snapshot => snapshot)
-  const tailNodeSeq = useSession((snapshot) => {
-    const tail = snapshot.nodes[snapshot.nodes.length - 1]
-    return tail?.seq
+  const contributionSeq = useSession((snapshot) => {
+    return snapshot.nodes.findLast(node => node.kind === 'user' || node.kind === 'steering')?.seq
   })
-  const previousTailNodeSeq = useRef(tailNodeSeq)
+  const previousContributionSeq = useRef(contributionSeq)
   const [open, setOpen] = useState(false)
   const projectScoped = conversationProject(state, sessionId) !== undefined
   const detailState = state.conversations[sessionId]
@@ -67,10 +66,10 @@ export function ConversationShareAction({
   }, [projectScoped, load])
 
   useEffect(() => {
-    const previous = previousTailNodeSeq.current
-    previousTailNodeSeq.current = tailNodeSeq
-    if (projectScoped && previous !== tailNodeSeq) void refresh()
-  }, [projectScoped, refresh, tailNodeSeq])
+    const previous = previousContributionSeq.current
+    previousContributionSeq.current = contributionSeq
+    if (projectScoped && previous !== contributionSeq) void refresh()
+  }, [projectScoped, refresh, contributionSeq])
 
   if (!projectScoped) return null
 

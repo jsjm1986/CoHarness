@@ -125,8 +125,13 @@ describe('renderUserUnit', () => {
 
   it('substitutes the port into ExecStart and applies resource limits', () => {
     expect(unit).toContain('ExecStart="/usr/local/bin/node" "/opt/dsh/lib/bin.js" "web" "--no-open" "--port" "42001"')
+    expect(unit).toContain('Environment=MALLOC_ARENA_MAX=2')
+    expect(unit).toContain('Environment=NODE_OPTIONS=--max-old-space-size=614')
     expect(unit).toContain('MemoryMax=1G')
     expect(unit).toContain('CPUQuota=100%')
+    const unlimited = renderUserUnit(ALICE, grants, { ...OPTS, memoryMax: 'infinity' })
+    expect(unlimited).toContain('Environment=MALLOC_ARENA_MAX=2')
+    expect(unlimited).not.toContain('NODE_OPTIONS=--max-old-space-size=')
   })
 
   it('restarts resident units unconditionally and ordinary units on failure', () => {

@@ -1,6 +1,7 @@
 /** Built-process owner shared by the Host and browser default-Web isolation smokes. */
 
 import { spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -8,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { request as httpRequest } from 'node:http'
 import type { IncomingHttpHeaders } from 'node:http'
 import { resolveExampleLaunch } from '@deepseek-ai/dsh-loader-smoke'
+import type { RequestPayload, ResponseValue, RpcMethodMap, RpcResponse } from '@deepseek-ai/dsh-host-apiproxy/api'
 import ts from 'typescript'
 import { expect } from 'vitest'
 import type { TestContext } from 'vitest'
@@ -27,13 +29,14 @@ interface DefaultWeb {
  * Boot the built Web profile under plain Node and dispose it to quiescence after an assertion callback.
  * @param test - owning Vitest case, including its timeout, cancellation, and cleanup hooks.
  * @param inspect - assertions against the running process and its ephemeral loopback URL.
- * @param options - additional profile patches and test data prepared before startup.
+ * @param options - optional profile patches, owned persistent home, and data prepared before startup.
+ * @returns the result of inspecting the live process.
  */
-export async function withDefaultWeb(
+export async function withDefaultWeb<T>(
   test: TestContext,
-  inspect: (app: DefaultWeb) => Promise<void>,
-  options: { patches?: readonly string[]; prepare?: (root: string) => Promise<void> } = {},
-): Promise<void> {
+  inspect: (app: DefaultWeb) => Promise<T>,
+  options: { patches?: readonly string[]; prepare?: (root: string) => Promise<void>; home?: string } = {},
+): Promise<T> {
   const root = await mkdtemp(join(tmpdir(), 'dsh-web-default-isolation-'))
   let removal: Promise<void> | undefined
   const removeRoot = (): Promise<void> => removal ??= rm(root, { recursive: true, force: true })
@@ -68,7 +71,7 @@ export async function withDefaultWeb(
         NODE_OPTIONS: undefined,
         NODE_PATH: undefined,
         TSX_TSCONFIG_PATH: undefined,
-        DSH_HOME: join(root, 'home'),
+        DSH_HOME: options.home ?? join(root, 'home'),
         DSH_AGENTS_HOME: join(root, '.agents'),
         DSH_TELEMETRY_DISABLED: '1',
         DEEPSEEK_API_KEY: 'keyless-default-web-no-call',
@@ -155,7 +158,7 @@ export async function withDefaultWeb(
         return /dsh web: (http:\/\/[^\s]+)/u.exec(stdout)?.[1]
       }, { timeout: test.task.timeout }).toBeDefined()
       const url = /dsh web: (http:\/\/[^\s]+)/u.exec(stdout)![1]!
-      await inspect({ root, url, request })
+      return await inspect({ root, url, request })
     } finally {
       const result = await close()
       test.signal.removeEventListener('abort', abort)
@@ -181,6 +184,33 @@ export function webGet(
   url: string | URL, signal: AbortSignal, headers: Record<string, string> = {},
 ): ReturnType<typeof webRequest> {
   return webRequest(url, signal, { method: 'GET', headers })
+}
+
+/**
+ * Authenticate one client and issue unary Host and Typert calls through the public Web endpoint.
+ * @param url - Startup URL printed by the owned Web process.
+ * @param signal - Owning test cancellation signal.
+ * @returns Methods for Host payloads and named Typert arguments.
+ */
+export async function connectDefaultWeb(url: string, signal: AbortSignal) {
+  const auth = await webGet(url, signal)
+  const cookie = auth.headers['set-cookie']?.[0]?.split(';', 1)[0]
+  if (cookie === undefined) throw new Error('Owned Web process did not issue its authentication cookie')
+  const send = async <T>(method: string, payload: unknown) => {
+    const rpcId = randomUUID()
+    const response = await webRequest(new URL(`/api/${method}`, url), signal, {
+      method: 'POST', headers: { cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ type: 'client-request', rpcId, method, payload }),
+    })
+    expect(response.status, response.text).toBe(200)
+    const envelope = JSON.parse(response.text) as RpcResponse<T>
+    expect(envelope).toMatchObject({ type: 'server-response', rpcId })
+    return envelope.result
+  }
+  return {
+    post: <K extends keyof RpcMethodMap>(method: K, payload: RequestPayload<K>) => send<ResponseValue<K>>(method, payload),
+    rpc: (method: string, args: Record<string, unknown>) => send(method, { args }),
+  }
 }
 
 /**

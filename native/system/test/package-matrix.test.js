@@ -31,9 +31,10 @@ test('the real Landlock subpath imports without platform packages or dlopen, whi
         throw new Error('Landlock import attempted dlopen');
       };
       const api = await import('@deepseek-ai/node-addon-system/landlock-run');
-      const { DirectoryHandle } = await import('@deepseek-ai/node-addon-system/directory');
+      const { DirectoryHandle, readDirectoryFileMetadata } = await import('@deepseek-ai/node-addon-system/directory');
       assert.equal(api.LAUNCHER_BIN, 'landlock-run');
       assert.deepEqual(api.grantArgs({}), []);
+      assert.equal(readDirectoryFileMetadata(process.cwd(), 'sample'), undefined);
       assert.equal(dlopenCalls, 0);
       await assert.rejects(DirectoryHandle.open('/'), {
         code: process.platform === 'linux' || process.platform === 'darwin' ? 'MODULE_NOT_FOUND' : 'ERR_DIRECTORY_UNSUPPORTED_PLATFORM',

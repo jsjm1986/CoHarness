@@ -137,6 +137,18 @@ export interface SessionStorageMetadata {
   readonly inheritedEventCount: SessionLogOffset
 }
 
+/** Storage metadata used to open a handle onto an inspected Session. */
+export interface SessionHandleInspection extends SessionStorageMetadata {
+  /**
+   * Recheck read access and the inspected revision before returning committed events from offset zero.
+   * The handle consumes this opportunity on its first read. Events are deeply frozen in a caller-owned array.
+   * @param length - maximum event count, or the complete committed prefix when omitted.
+   * @param signal - cancellation for queued and backend work.
+   * @returns committed events, or undefined when a fresh storage read is needed.
+   */
+  readonly readPrefix?: (length?: number, signal?: AbortSignal) => Promise<readonly SessionEvent[] | undefined>
+}
+
 /** Immutable logical session prepared from persistence or a live owner. */
 export interface SessionInspection extends SessionStorageMetadata {
   /** Validated contiguous logical event log. */
@@ -350,8 +362,8 @@ declare module '@deepseek-ai/cordis' {
  */
 export abstract class SessionPersistence extends Service {
   private readonly writeHandles = new Map<SessionId, PersistenceSessionHandle | ContractSessionHandle>()
-  /** Synchronously claimed write ids, held until the lazy `open` resolves. */
-  private readonly syncWriteClaims = new Set<SessionId>()
+  /** An asynchronous open owns its claim through inspection. A legacy handle owns its claim until close. */
+  private readonly writeClaims = new Map<SessionId, 'opening' | LegacySessionHandle>()
 
   constructor(ctx: Context) {
     super(ctx, 'sessionPersistence')
@@ -388,6 +400,7 @@ export abstract class SessionPersistence extends Service {
     // coordinator; create then claims write ownership of that live state
     // instead of duplicating the registration.
     const live = await this.liveStorage(stored.id)
+    if (this.writeHandles.has(stored.id)) throw new SessionAlreadyExistsError(stored.id)
     if (live !== undefined) {
       const adopted = new ContractSessionHandle(this, stored.id, live.meta, live.inheritedEventCount, 'write')
       this.writeHandles.set(stored.id, adopted)
@@ -399,8 +412,6 @@ export abstract class SessionPersistence extends Service {
       await this.createStored(stored, inherited)
     } catch (error: unknown) {
       this.writeHandles.delete(stored.id)
-      // The coordinator's serialized createCore is the second dup gate for
-      // concurrent creates racing past the stat check above.
       if (error instanceof Error && error.message.includes('already')) {
         throw new SessionAlreadyExistsError(header.id)
       }
@@ -422,10 +433,18 @@ export abstract class SessionPersistence extends Service {
    */
   async open(id: SessionId, access: SessionAccessType, options?: SessionPersistenceOpenOptions): Promise<SessionHandleType> {
     options?.signal?.throwIfAborted()
-    if (access === 'write' && (this.writeHandles.has(id) || this.syncWriteClaims.has(id))) {
-      throw new SessionAlreadyOwnedError(id)
+    if (access === 'read') return this.openInner(id, access, options)
+    this.claimWriter(id)
+    try {
+      return await this.openInner(id, access, options)
+    } finally {
+      this.writeClaims.delete(id)
     }
-    return this.openInner(id, access, options)
+  }
+
+  private claimWriter(id: SessionId): void {
+    if (this.writeHandles.has(id) || this.writeClaims.has(id)) throw new SessionAlreadyOwnedError(id)
+    this.writeClaims.set(id, 'opening')
   }
 
   /**
@@ -434,7 +453,7 @@ export abstract class SessionPersistence extends Service {
    * {@link openHandle}.
    */
   protected async openInner(id: SessionId, access: SessionAccessType, options?: SessionPersistenceOpenOptions): Promise<SessionHandleType> {
-    const pending = this.listPending().find(storage => storage.meta.id === id)
+    const pending = this.pendingStorage(id)
     if (pending !== undefined) {
       const handle = new ContractSessionHandle(this, id, pending.meta, pending.inheritedEventCount, access)
       if (access === 'write') this.writeHandles.set(id, handle)
@@ -444,7 +463,8 @@ export abstract class SessionPersistence extends Service {
     if (snapshot === undefined) throw new SessionPersistenceNotFoundError(id)
     const inspection = await this.inspectStored(id, options?.signal)
     if (inspection === undefined) throw new SessionPersistenceNotFoundError(id)
-    const handle = new ContractSessionHandle(this, id, inspection.meta, inspection.inheritedEventCount, access)
+    if (access === 'write' && this.writeHandles.has(id)) throw new SessionAlreadyOwnedError(id)
+    const handle = new ContractSessionHandle(this, id, inspection.meta, inspection.inheritedEventCount, access, inspection.readPrefix)
     if (access === 'write') this.writeHandles.set(id, handle)
     return handle
   }
@@ -474,19 +494,38 @@ export abstract class SessionPersistence extends Service {
   }
 
   /**
-   * Observe one stored session without reading its event log or taking
-   * ownership; pending creates count before they materialize.
+   * Observe one stored Session without taking ownership. A detached pending
+   * create is visible immediately. Durable snapshots carry the provider's catalog facts.
    * @param id - the stored session to observe.
    * @param options - optional cancellation.
    * @returns the snapshot, or `undefined` when the session does not exist.
    */
   async stat(id: SessionId, options?: SessionPersistenceStatOptions): Promise<SessionPersistenceSnapshot | undefined> {
     options?.signal?.throwIfAborted()
-    const pending = this.listPending().find(storage => storage.meta.id === id)
+    const pending = this.pendingStorage(id)
     if (pending !== undefined) {
       return { header: pending.meta, revision: SessionPersistenceRevision(`pending:${id}`) }
     }
-    return (await this.listSnapshots(options?.signal)).find(snapshot => snapshot.header.id === id)
+    return this.storedSnapshot(id, options?.signal)
+  }
+
+  /**
+   * Look up an unmaterialized, detached reservation owned by this provider.
+   * @param id - reserved Session identity.
+   * @returns its metadata, or undefined after materialization or release.
+   */
+  protected pendingStorage(id: SessionId): SessionStorageMetadata | undefined {
+    return this.listPending().find(storage => storage.meta.id === id)
+  }
+
+  /**
+   * Read one durable catalog entry. Providers with a point lookup override the catalog fallback.
+   * @param id - exact stored Session identity.
+   * @param signal - optional caller cancellation.
+   * @returns the same snapshot as listing, or undefined when absent.
+   */
+  protected async storedSnapshot(id: SessionId, signal?: AbortSignal): Promise<SessionPersistenceSnapshot | undefined> {
+    return (await this.listSnapshots(signal)).find(snapshot => snapshot.header.id === id)
   }
 
   /**
@@ -592,7 +631,7 @@ export abstract class SessionPersistence extends Service {
    * @param signal - optional cancellation.
    * @returns the storage metadata, or `undefined` when absent.
    */
-  protected async inspectStored(id: SessionId, signal?: AbortSignal): Promise<SessionStorageMetadata | undefined> {
+  protected async inspectStored(id: SessionId, signal?: AbortSignal): Promise<SessionHandleInspection | undefined> {
     try {
       const inspection = await this.inspect(id, signal)
       return { meta: inspection.meta, inheritedEventCount: inspection.inheritedEventCount }
@@ -631,15 +670,14 @@ export abstract class SessionPersistence extends Service {
    * @returns an explicit SessionHandle.
    */
   openHandle(id: SessionId, mode: SessionHandleMode ): LegacySessionHandle {
-    if (mode === 'write' && (this.writeHandles.has(id) || this.syncWriteClaims.has(id))) {
-      throw new SessionAlreadyOwnedError(id)
-    }
-    if (mode === 'write') this.syncWriteClaims.add(id)
+    if (mode === 'write') this.claimWriter(id)
     const opening = this.openInner(id, mode).catch((error: unknown) => {
-      this.syncWriteClaims.delete(id)
+      this.releaseHandle(id, handle)
       throw error
     })
-    return new PersistenceSessionHandle(this, id, mode, opening)
+    const handle: PersistenceSessionHandle = new PersistenceSessionHandle(this, id, mode, opening)
+    if (mode === 'write') this.writeClaims.set(id, handle)
+    return handle
   }
 
   /** Release a process-local writer reservation held by one handle.
@@ -647,7 +685,7 @@ export abstract class SessionPersistence extends Service {
    * @param handle - handle that owns the reservation.
    */
   releaseHandle(id: SessionId, handle: LegacySessionHandle): void {
-    this.syncWriteClaims.delete(id)
+    if (this.writeClaims.get(id) === handle) this.writeClaims.delete(id)
     if (this.writeHandles.get(id) === handle) this.writeHandles.delete(id)
   }
 
@@ -857,6 +895,16 @@ export abstract class SessionPersistence extends Service {
   }
 
   /**
+   * Read the committed prefix of a listed revision through a provider-owned file observation.
+   * @param snapshot - the exact snapshot returned by this provider's listing.
+   * @param maxBytes - maximum physical artifact size eligible for this read.
+   * @param signal - optional cancellation for the read.
+   * @returns the validated prefix, or undefined when the observation cannot supply a bounded read.
+   */
+  readListedPrefix?(snapshot: SessionPersistenceSnapshot, maxBytes: number, signal?: AbortSignal):
+  Promise<SessionEventSuffix | undefined>
+
+  /**
    * Read one exact event from the validated committed prefix.
    * @param id - stored Session identity.
    * @param seq - logical sequence to verify.
@@ -1051,6 +1099,15 @@ export abstract class SessionPersistence extends Service {
    */
   async listSnapshots(signal?: AbortSignal): Promise<SessionPersistenceSnapshot[]> {
     return [...await this.list(signal === undefined ? undefined : { signal })]
+  }
+
+  /**
+   * Open one consumer's repeated metadata listing. Each call observes current storage,
+   * including independent writers. Dropping the function releases observer-local reuse.
+   * @returns a cancellable listing with the same snapshots and order as `listSnapshots`.
+   */
+  openSnapshotListing(): (signal?: AbortSignal) => Promise<SessionPersistenceSnapshot[]> {
+    return signal => this.listSnapshots(signal)
   }
 
   /**

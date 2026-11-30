@@ -176,18 +176,21 @@ export class PostgresAuthService {
     })
   }
 
-  async validate(token: string): Promise<UserRow | null> { return this.validateSession(token,false) }
+  async validate(token: string): Promise<UserRow | null> { return this.validateSession(token, false) }
 
   /** Recheck the browser account and this computer grant from the same post-renewal authorization snapshot.
    * @param token - current browser session. @returns the active account or null after expiry, revocation, or loss of computer use.
    */
-  validateOnComputer(token:string):Promise<UserRow|null> { return this.validateSession(token,true) }
+  validateOnComputer(token: string): Promise<UserRow | null> { return this.validateSession(token, true) }
 
-  private async validateSession(token:string,requireComputer:boolean):Promise<UserRow|null> {
-    const renewed = await this.context.pool.query<{ id: string }>(`WITH locked AS MATERIALIZED (
+  private async validateSession(token: string, requireComputer: boolean): Promise<UserRow | null> {
+    const hash = tokenHash(token)
+    await this.context.pool.query(`WITH locked AS MATERIALIZED (
         SELECT id,expires_at,absolute_expires_at FROM harness.auth_sessions
         WHERE organization_id=$1 AND token_hash=$2 AND revoked_at IS NULL
           AND expires_at > clock_timestamp() AND absolute_expires_at > clock_timestamp()
+          AND (last_seen_at <= clock_timestamp() - ($4::double precision * interval '1 millisecond')
+            OR expires_at > absolute_expires_at)
         FOR UPDATE
       ) UPDATE harness.auth_sessions s
         SET last_seen_at=clock_timestamp(),
@@ -199,10 +202,8 @@ export class PostgresAuthService {
         WHERE s.organization_id=$1 AND s.id=locked.id AND s.user_id=u.id AND u.organization_id=s.organization_id
           AND s.revoked_at IS NULL AND locked.expires_at > clock_timestamp() AND locked.absolute_expires_at > clock_timestamp()
           AND u.status='active' AND u.deleted_at IS NULL AND m.status='active'
-          AND (SELECT status FROM harness.organizations WHERE id=$1)='active'
-        RETURNING s.id`, [this.context.organizationId, tokenHash(token), this.cfg.sessionTtlMs])
-    const session = renewed.rows[0]
-    if (session === undefined) return null
+          AND (SELECT status FROM harness.organizations WHERE id=$1)='active'`,
+      [this.context.organizationId, hash, this.cfg.sessionTtlMs, Math.min(this.cfg.sessionRenewIntervalMs, this.cfg.sessionTtlMs / 2)])
     // Authority comes from a fresh snapshot after renewal releases the session lock.
     const result = await this.context.pool.query<PostgresAuthUser>(`SELECT
         u.public_id::text,u.username::text,u.display_name,u.status,u.deleted_at,u.home_path,
@@ -211,12 +212,12 @@ export class PostgresAuthService {
       JOIN harness.users u ON u.id=s.user_id AND u.organization_id=s.organization_id
       JOIN harness.memberships m ON m.organization_id=u.organization_id AND m.user_id=u.id
       JOIN harness.password_credentials c ON c.user_id=u.id
-      WHERE s.organization_id=$1 AND s.id=$2 AND s.revoked_at IS NULL
+      WHERE s.organization_id=$1 AND s.token_hash=$2 AND s.revoked_at IS NULL
         AND s.expires_at > clock_timestamp() AND s.absolute_expires_at > clock_timestamp()
         AND u.status='active' AND u.deleted_at IS NULL AND m.status='active'
         AND (SELECT status FROM harness.organizations WHERE id=$1)='active'
         AND (NOT $3::boolean OR harness.computer_use_allowed($1,u.id,$4) AND harness.entry_node_visible($1,$4,$4))`,
-    [this.context.organizationId, session.id,requireComputer,this.context.nodeId])
+    [this.context.organizationId, hash, requireComputer, this.context.nodeId])
     const row = result.rows[0]
     return row === undefined ? null : userRow(row)
   }
@@ -262,7 +263,7 @@ export class PostgresAuthService {
   }
 
   async revoke(token: string): Promise<void> {
-    // Session renewal takes FOR UPDATE on this row on every validated request;
+    // A due session renewal takes FOR UPDATE on this row;
     // a logout racing that renewal must outlast the brief lock instead of
     // surfacing lock_not_available (55P03) as a 500.
     let lastError: unknown

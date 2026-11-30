@@ -10,7 +10,7 @@ Status: implemented
 
 ## Decision
 
-`xlsx`、`xls`、`csv`、`tsv` 在 `dsh-client-ui-workbench` 内以只读工作簿查看器打开；`doc`、`docx`、`ppt`、`pptx` 与 PDF 保持既有转换和 PDF.js 路径。上游 Excel 代码被移植进 `packages/client/ui-workbench/src/client/excel/`，而非复制为独立插件包：标签在 [`WorkspaceFileTab.tsx`](../../../../packages/client/ui-workbench/src/client/components/WorkspaceFileTab.tsx) 中按扩展名路由，经 [`preview-readers.ts`](../../../../packages/client/ui-workbench/src/client/preview-readers.ts) 的 `readFileBytes` 读取完整授权 Base64——带版本保护的 `workspaceFiles.readBytes` 窗口按调用方 `excel.maxBytes` 约束——在预览内解码，并在一次性 Worker 中按 `excel.maxBytes`、`excel.maxCells`、`excel.timeoutMs` 三个 `Config` 字段限定的规模解析。解析器保留公式及其缓存结果，并把不支持的特性（图表、图片、形状、条件格式）如实上报而非静默丢弃。渲染器／解析器载荷保留在单独且直接导入的懒加载分块中，约 7 MB 的表格代码因此不会进入 `lib/client.js`；懒加载分块之间不允许同步 require。仓库补丁携带 FortuneSheet 只读平移修复与上游解析器依赖的 ExcelJS XML 规范化，产物 chunk 内嵌表格依赖的许可证横幅。
+`xlsx`、`xls`、`csv`、`tsv` 在 `dsh-client-ui-workbench` 内以只读工作簿查看器打开；`doc`、`docx`、`ppt`、`pptx` 与 PDF 保持既有转换和 PDF.js 路径。上游 Excel 代码被移植进 `packages/client/ui-workbench/src/client/components/excel/`，而非复制为独立插件包：标签在 [`WorkspaceFileTab.tsx`](../../../../packages/client/ui-workbench/src/client/components/WorkspaceFileTab.tsx) 中按扩展名路由，经 [`preview-readers.ts`](../../../../packages/client/ui-workbench/src/client/preview-readers.ts) 的 `readFileBytes` 读取完整授权 Base64——带版本保护的 `workspaceFiles.readBytes` 窗口按调用方 `excel.maxBytes` 约束——在预览内解码，并在一次性 Worker 中按 `excel.maxBytes`、`excel.maxCells`、`excel.timeoutMs` 三个 `Config` 字段限定的规模解析。解析器保留公式及其缓存结果，并把不支持的特性（图表、图片、形状、条件格式）如实上报而非静默丢弃。渲染器／解析器载荷保留在单独且直接导入的懒加载分块中，约 7 MB 的表格代码因此不会进入 `lib/client.js`；懒加载分块之间不允许同步 require。仓库补丁携带 FortuneSheet 只读平移修复与上游解析器依赖的 ExcelJS XML 规范化，产物 chunk 内嵌表格依赖的许可证横幅。
 
 ## Alternatives considered
 

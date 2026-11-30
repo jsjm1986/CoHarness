@@ -321,6 +321,7 @@ type SessionTreeProps = Pick<
   /** The computer has not published a Workspace directory; an empty list is still unknown. */
   directoryPending?: boolean | undefined
   open: (sessionId: SessionId) => void
+  prefetch?: ((sessionId: SessionId) => void) | undefined
   /** Host account home for POSIX hover-path abbreviation. */
   home?: string | undefined
   workspaces: readonly WorkspaceView[]
@@ -404,7 +405,7 @@ function EmptySessions({ rowState, onLeaveArchivedOnly, t, directoryPending }: P
 
 /** The scrolling session tree; unmounting drops the sessions subscription and expand-all state. */
 function SessionTree({
-  useSessions, usePanelInfo, startSession, open, workspaces, rowState, onLeaveArchivedOnly, nestWorkspaces,
+  useSessions, usePanelInfo, startSession, open, prefetch, workspaces, rowState, onLeaveArchivedOnly, nestWorkspaces,
   onRenameRequest, onDeleteRequest, onSessionRenameRequest, revealSessionId, onSessionRevealed,
   insertWorkspaceBefore, insertSessionBefore, orderBy, workspaceReady, newShortcut, listBaseline, onRetryList,
   groupExpansion, setGroupExpanded,
@@ -804,6 +805,7 @@ function SessionTree({
               currentId={current}
               now={now}
               onOpen={open}
+              onPrefetch={prefetch}
               onRenameRequest={onSessionRenameRequest}
               onReveal={node.id === revealSessionId && group.key === revealGroup
                 ? () => { onSessionRevealed(node.id) }
@@ -879,7 +881,7 @@ function SessionTree({
 
 /** The flat "In one list" body: every session is one draggable top-level row. */
 function FlatList({
-  useSessions, usePanelInfo, open, onSessionRenameRequest, revealSessionId, onSessionRevealed, rowState,
+  useSessions, usePanelInfo, open, prefetch, onSessionRenameRequest, revealSessionId, onSessionRevealed, rowState,
   orderBy, workspaceReady, sessionOrderByAccount, sessionUpdatedAtByAccount, listBaseline, onRetryList,
   syncSessionOrderAccount, setSessionOrder, renderSlot, t, runtimeId, directoryPending,
 }: Pick<
@@ -887,6 +889,7 @@ function FlatList({
   | 'useSessions'
   | 'usePanelInfo'
   | 'open'
+  | 'prefetch'
   | 'onSessionRenameRequest'
   | 'revealSessionId'
   | 'onSessionRevealed'
@@ -990,6 +993,7 @@ function FlatList({
               currentId={current}
               now={now}
               onOpen={open}
+              onPrefetch={prefetch}
               onRenameRequest={onSessionRenameRequest}
               onReveal={node.id === revealSessionId
                 ? () => { onSessionRevealed(node.id) }
@@ -1041,6 +1045,7 @@ function SearchResults({
   useSessions,
   usePanelInfo,
   open,
+  prefetch,
   onUnarchive,
   workspaces,
   archivedSessionIds,
@@ -1051,7 +1056,7 @@ function SearchResults({
   computerMatches = [],
   selectComputer,
   t,
-}: Pick<SessionTreeProps, 'useSessions' | 'usePanelInfo' | 'open' | 't'> & {
+}: Pick<SessionTreeProps, 'useSessions' | 'usePanelInfo' | 'open' | 'prefetch' | 't'> & {
   /** Unarchive an archived result row (its trailing restore button). */
   onUnarchive: (id: SessionNode['id']) => void
   workspaces: readonly WorkspaceView[]
@@ -1096,6 +1101,7 @@ function SearchResults({
               result={result}
               currentId={current}
               onOpen={open}
+              onPrefetch={prefetch}
               onUnarchive={onUnarchive}
               t={t}
             />
@@ -1124,6 +1130,17 @@ function SearchResults({
 }
 
 /** Reports only mounted computer sections visible in this sidebar's scroll viewport. */
+function SessionListReadLabel({ target, useSessionListReads, t }: {
+  target: SessionRuntimeTarget
+  useSessionListReads: WorkspaceBrowserProps['useSessionListReads']
+  t: WorkspaceBrowserProps['t']
+}) {
+  const duration = useSessionListReads(rows => rows.find(entry => entry.nodeId === target.nodeId
+    && entry.runtimeId === target.runtimeId)?.durationMs)
+  return duration === undefined ? null
+    : <p className={css.listReadTiming}>{t('computers.sessionListRead', { duration: Math.round(duration) })}</p>
+}
+
 function ComputerSection({ id, name, onVisible, children }: {
   id: string
   name: string
@@ -1160,6 +1177,7 @@ export function WorkspaceBrowser({
   actions,
   startSession,
   open,
+  prefetch,
   usePanelInfo,
   requestSessionRename,
   notifyArchivedNotOpenable,
@@ -1175,6 +1193,7 @@ export function WorkspaceBrowser({
   useHostDescription,
   useViewport,
   useCurrentSessions,
+  useSessionListReads,
   useInputDraftSessions,
   useWorkspaceShortcuts,
   useShortcuts,
@@ -1271,6 +1290,10 @@ export function WorkspaceBrowser({
   )
   // Archived sessions are not openable: the row stays visible under the
   // filter but a click explains instead of navigating.
+  const guardedPrefetch = useCallback((sessionId: SessionId): void => {
+    if (prefetch === undefined || archivedSessionIds.includes(sessionId)) return
+    prefetch(sessionId)
+  }, [archivedSessionIds, prefetch])
   const guardedOpen = (sessionId: SessionId): void => {
     if (archivedSessionIds.includes(sessionId)) {
       notifyArchivedNotOpenable()
@@ -1592,7 +1615,7 @@ export function WorkspaceBrowser({
     }
     const setOrder = (key: string, order: string[]): void => { actions.setSessionOrder(accountKey(key), order) }
     return groupBy === 'flat'
-      ? <FlatList useSessions={useCurrentSessions} usePanelInfo={usePanelInfo} open={guardedOpen}
+      ? <FlatList useSessions={useCurrentSessions} usePanelInfo={usePanelInfo} open={guardedOpen} prefetch={guardedPrefetch}
         runtimeId={runtimeId} directoryPending={directoryPending}
         onSessionRenameRequest={requestSessionRename} revealSessionId={revealSessionId} onSessionRevealed={acknowledgeSessionReveal}
         rowState={rowState} orderBy={orderBy} workspaceReady={workspacePhase === 'ready'}
@@ -1606,7 +1629,7 @@ export function WorkspaceBrowser({
         nestWorkspaces={groupBy === 'workspace-tree'} groupExpansion={{ ...groupExpansion, [UNGROUPED_KEY]: groupExpansion[accountKey(UNGROUPED_KEY)] ?? false }} setGroupExpanded={(key, expanded) => { actions.setGroupExpanded(accountKey(key), expanded) }}
         sessionOrderByAccount={orders} sessionUpdatedAtByAccount={timestamps}
         syncSessionOrderAccount={syncOrder} setSessionOrder={setOrder}
-        rowState={rowState} onLeaveArchivedOnly={() => { actions.setArchivedFilter('default') }} startSession={startSession} open={guardedOpen}
+        rowState={rowState} onLeaveArchivedOnly={() => { actions.setArchivedFilter('default') }} startSession={startSession} open={guardedOpen} prefetch={guardedPrefetch}
         workspaceReady={workspacePhase === 'ready'} listBaseline={listBaseline} onRetryList={retryLists}
         insertWorkspaceBefore={insertWorkspaceBefore} insertSessionBefore={insertSessionBefore}
         orderBy={orderBy} home={home} renderSlot={renderSlot} t={t}
@@ -1686,11 +1709,15 @@ export function WorkspaceBrowser({
         </button>
         {expanded && computer.runtimes.length === 1 && onlyRuntime !== undefined && renderRuntimeCreate(onlyRuntime, true)}
         </div>
+        {computer.runtimes.length === 1 && onlyRuntime?.status === 'active'
+          && <SessionListReadLabel target={onlyRuntime.runtime} useSessionListReads={useSessionListReads} t={t} />}
         {expanded && <div className={css.computerBody} id={`${computerRegionId}-${computer.id}`}>{computer.runtimes.map(group => <div key={group.runtime.runtimeId}>
           {computer.runtimes.length > 1 && <div className={css.runtimeActions}>
             <span>{t('computers.runtime', { name: group.runtime.runtimeId.slice(0, 8) })}</span>
             {renderRuntimeCreate(group, false)}
           </div>}
+          {computer.runtimes.length > 1 && group.status === 'active'
+            && <SessionListReadLabel target={group.runtime} useSessionListReads={useSessionListReads} t={t} />}
           {renderRuntime(group.runtime.runtimeId, group.syncedAt === null && group.items.length === 0)}
           {failedPages.has(group.runtime.runtimeId) && <button type="button" className={css.moreComputers}
             onClick={() => { loadPage(group.runtime) }}>{t('computers.retry')}</button>}
@@ -1871,6 +1898,7 @@ export function WorkspaceBrowser({
               useSessions={useCurrentSessions}
               usePanelInfo={usePanelInfo}
               open={openSearchResult}
+              prefetch={guardedPrefetch}
               onUnarchive={onSessionUnarchive}
               workspaces={workspaces}
               archivedSessionIds={archivedSessionIds}
@@ -1886,7 +1914,7 @@ export function WorkspaceBrowser({
           : groupBy === 'flat'
             ? (
               <FlatList
-                useSessions={useCurrentSessions} usePanelInfo={usePanelInfo} open={guardedOpen}
+                useSessions={useCurrentSessions} usePanelInfo={usePanelInfo} open={guardedOpen} prefetch={guardedPrefetch}
                 onSessionRenameRequest={requestSessionRename}
                 revealSessionId={revealSessionId}
                 onSessionRevealed={acknowledgeSessionReveal}
@@ -1923,6 +1951,7 @@ export function WorkspaceBrowser({
                 onLeaveArchivedOnly={() => { actions.setArchivedFilter('default') }}
                 startSession={startSession}
                 open={guardedOpen}
+                prefetch={guardedPrefetch}
                 workspaceReady={workspacePhase === 'ready'}
                 listBaseline={listBaseline}
                 onRetryList={retryLists}

@@ -190,7 +190,7 @@ function answeredSummary(text: string, t: AskQuestionRowProps['t']): string | nu
 /** Whether a successful tool result records a still-answerable timed question. */
 function isPendingResult(text: string): boolean {
   const parsed = parseJson(text)
-  return isRecord(parsed) && parsed.pending === true && typeof parsed.callId === 'string'
+  return isRecord(parsed) && parsed.pending === true && typeof parsed.callId === 'string' && typeof parsed.decisionId !== 'string'
 }
 
 /** Injected panel verbs for the row's own Session, filled by the optional panel provider. */

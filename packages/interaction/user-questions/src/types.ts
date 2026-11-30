@@ -4,8 +4,32 @@ import type { Scoped } from '@deepseek-ai/dsh-scope'
 import type { Agent } from '@deepseek-ai/dsh-agent/types'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm/brand'
 import type { CollaborationParticipant } from '@deepseek-ai/dsh-collaboration/types'
-import type {} from '@deepseek-ai/dsh-session/types'
+import type { SessionSeq as AdoptedEventSeq } from '@deepseek-ai/dsh-session/types'
 import type {} from '@deepseek-ai/dsh-session-projection/types'
+import type { Branded } from '@deepseek-ai/dsh-brand'
+import type { ExecutionScopeId } from '@deepseek-ai/dsh-execution-authority/types'
+
+/** Project-owned business decision identity, scoped to the original root conversation. */
+export type ProjectDecisionId = Branded<'ProjectDecisionId'>
+
+declare module '@deepseek-ai/dsh-session/types' {
+  interface SessionEventMap {
+    /** A managed root registered these questions and its original execution scope in its content database. */
+    'project-question/opened': {
+      decisionId: ProjectDecisionId
+      callId: ToolCallId
+      questions: readonly AskUserQuestionItem[]
+      scopeId: ExecutionScopeId
+    }
+    /** Turn dedicated to continuing work from a previously adopted, uniquely identified answer. */
+    'project-question/continuation': {
+      decisionId: ProjectDecisionId
+      version: number
+      adoptedEventSeq: AdoptedEventSeq
+      turn: number
+    }
+  }
+}
 
 /** One selectable answer offered to the user. */
 export interface AskUserQuestionOption {
@@ -124,6 +148,8 @@ export interface UserQuestionProjectionView {
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
+    /** Internal inbox notice for one adopted decision; consumed before model input is claimed. */
+    'project-question-notice': { kind: 'project-question-notice'; decisionId: ProjectDecisionId; version: number }
     /**
      * Late reply to a continued `ask_user_question` call, steered into the
      * agent by `dsh-user-questions` as the answer batch (`answered`).
@@ -141,6 +167,8 @@ declare module '@deepseek-ai/dsh-llm' {
       outcome: 'answered' | 'dismissed'
       /** Authenticated project answerer snapshot retained with the reply. */
       participant?: CollaborationParticipant
+      /** Project-owned decision version adopted with this exact message. */
+      projectDecision?: { id: ProjectDecisionId; version: number }
     }
   }
 }
@@ -174,6 +202,13 @@ export interface AskUserQuestionRequestEvent {
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
+    /**
+     * The current project's authenticated execution watch connected or reported a changed decision.
+     * Consumers reread the durable decisions under the current Runtime credential.
+     * @mode emit
+     * @dshScopeScan unsupported — Runtime-wide hint with no Session or Agent identity.
+     */
+    'project-questions/changed'(): void
     /**
      * Ask composed answerers for structured user input. Return an answer to
      * claim the request or call `next()` to delegate. Scope-filtered dispatch

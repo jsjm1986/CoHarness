@@ -164,6 +164,7 @@ class GatewayTransport {
     if (url.pathname === '/internal/runtime/session/meta') {
       const stored = this.sessions.get(sessionId)
       return stored === undefined ? json(404, { error: 'conversation-not-found' }) : json(200, {
+        snapshotVersion: 1, content: null,
         header: structuredClone(stored.header),
         revision: `revision-${String(stored.revision)}`,
       })
@@ -523,6 +524,172 @@ describe('GatewaySessionPersistence collaboration creation', () => {
   })
 })
 
+describe('GatewaySessionPersistence cold handle reads', () => {
+  it.each(['read', 'write'] as const)('transfers one committed body for a stable %s handle', async (access) => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    const id = SessionId('cold-handle')
+    const transport = new GatewayTransport()
+    const events = oneTurnLog()
+    transport.seed(id, events, { version: SESSION_FORMAT_VERSION })
+    await mountBackend(ctx, transport)
+    const request = vi.spyOn(transport, 'request')
+    try {
+      await using handle = await ctx.sessionPersistence.open(id, access)
+      if (access === 'write') await ctx.sessionPersistence.load(id)
+      const first = await handle.read()
+      expect(first.events).toEqual(events)
+      expect(first.eventState).toBe('shared-frozen')
+      expect(Object.isFrozen(first.events)).toBe(false)
+      expect(Object.isFrozen(first.events[0]?.data)).toBe(true)
+      expect(request.mock.calls.filter(([path]) => path.includes('/load?'))).toHaveLength(1)
+      expect(request.mock.calls.some(([path]) => path.includes('/read-from?'))).toBe(false)
+      request.mockClear()
+      expect((await handle.read(2, 2)).events).toEqual(events.slice(2, 4))
+      expect(request.mock.calls.map(([path]) => path)).toEqual(['/internal/runtime/session/read-from?sessionId=cold-handle&fromSeq=2'])
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it('excludes uncommitted recovery events and observes their durable repair', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    const id = SessionId('interrupted-handle')
+    const transport = new GatewayTransport()
+    const prefix = oneTurnLog().slice(0, 4)
+    transport.seed(id, prefix, { version: SESSION_FORMAT_VERSION })
+    await mountBackend(ctx, transport)
+    try {
+      await using reader = await ctx.sessionPersistence.open(id, 'read')
+      expect((await reader.read(0, 100)).events).toEqual(prefix)
+      await using writer = await ctx.sessionPersistence.open(id, 'write')
+      const repaired = await ctx.sessionPersistence.load(id)
+      expect(repaired.events.slice(4).map(event => event.type)).toEqual(['step/end', 'turn/end'])
+      const stored = await writer.read()
+      expect(stored.events).toEqual(repaired.events)
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it('reads committed storage for a handle opened while the Session is live', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    const id = SessionId('live-handle')
+    const transport = new GatewayTransport()
+    await mountBackend(ctx, transport)
+    try {
+      const session = ctx.sessions.create(id)
+      appendLog(session, oneTurnLog())
+      await ctx.sessions.flush(session)
+      await using handle = await ctx.sessionPersistence.open(id, 'read')
+      const request = vi.spyOn(transport, 'request')
+      const result = await handle.read()
+      expect(result.eventState).toBe('detached')
+      expect(result.events).toEqual(session.snapshotEvents())
+      expect(request.mock.calls.map(([path]) => path)).toEqual(['/internal/runtime/session/read-from?sessionId=live-handle&fromSeq=0'])
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it('reads from storage when the opened prefix has been collected', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    const id = SessionId('evicted-handle')
+    const transport = new GatewayTransport()
+    const events = oneTurnLog()
+    transport.seed(id, events, { version: SESSION_FORMAT_VERSION })
+    await mountBackend(ctx, transport)
+    try {
+      await using handle = await ctx.sessionPersistence.open(id, 'read')
+      const request = vi.spyOn(transport, 'request')
+      using deref = vi.spyOn(WeakRef.prototype, 'deref').mockReturnValueOnce(undefined)
+      expect(await handle.read(0, 2)).toEqual({ eventState: 'detached', events: events.slice(0, 2) })
+      expect(deref).toHaveBeenCalled()
+      expect(request.mock.calls.map(([path]) => path)).toEqual(['/internal/runtime/session/read-from?sessionId=evicted-handle&fromSeq=0'])
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it('reads a concurrent append at its new revision and propagates removal', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    const id = SessionId('changed-handle')
+    const transport = new GatewayTransport()
+    const events = oneTurnLog()
+    transport.seed(id, events, { version: SESSION_FORMAT_VERSION })
+    await mountBackend(ctx, transport)
+    try {
+      await using reader = await ctx.sessionPersistence.open(id, 'read')
+      const appended = { type: 'turn/start', seq: events.length, time: 9, data: { turn: 2 } }
+      await transport.request('/internal/runtime/session/append', {
+        method: 'POST', body: JSON.stringify({ sessionId: id, batchId: 'external', events: [appended] }),
+      })
+      const current = await reader.read()
+      expect(current.events).toEqual([...events, appended])
+      expect(current.eventState).toBe('detached')
+
+      await using removed = await ctx.sessionPersistence.open(id, 'read')
+      const request = vi.spyOn(transport, 'request')
+      request.mockResolvedValueOnce(json(200, { revision: null }))
+      await expect(removed.read()).rejects.toMatchObject({ name: 'SessionPersistenceNotFoundError' })
+      expect(request.mock.calls.map(([path]) => path)).toEqual(['/internal/runtime/session/revision?sessionId=changed-handle'])
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it('claims one writer when two cold opens overlap, and permits concurrent readers', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    const id = SessionId('contended-handle')
+    const transport = new GatewayTransport()
+    transport.seed(id, oneTurnLog(), { version: SESSION_FORMAT_VERSION })
+    await mountBackend(ctx, transport)
+    try {
+      const first = ctx.sessionPersistence.open(id, 'write')
+      const second = ctx.sessionPersistence.open(id, 'write')
+      await expect(second).rejects.toMatchObject({ name: 'SessionAlreadyOwnedError' })
+      await using reader = await ctx.sessionPersistence.open(id, 'read')
+      const owned = await first
+      await owned.close()
+      await using next = await ctx.sessionPersistence.open(id, 'write')
+      expect(next.id).toBe(reader.id)
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it('allows creation while a concurrent open observes an absent ID', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    const id = SessionId('absent-handle')
+    const transport = new GatewayTransport()
+    await mountBackend(ctx, transport)
+    const lookup = Promise.withResolvers<Response>()
+    try {
+      vi.spyOn(transport, 'request').mockReturnValueOnce(lookup.promise)
+      const opening = ctx.sessionPersistence.open(id, 'write')
+      const rejected = expect(opening).rejects.toMatchObject({ name: 'SessionPersistenceNotFoundError' })
+      try {
+        await using created = await ctx.sessionPersistence.create({ id, createdAt: 1, version: SESSION_FORMAT_VERSION, isSeeded: false })
+        expect(created.access).toBe('write')
+      } finally {
+        lookup.resolve(json(404, { error: 'conversation-not-found' }))
+        await rejected
+      }
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it('rechecks access at the first read and observes a cancelled read', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    const id = SessionId('revoked-handle')
+    const transport = new GatewayTransport()
+    transport.seed(id, oneTurnLog(), { version: SESSION_FORMAT_VERSION })
+    await mountBackend(ctx, transport)
+    try {
+      await using handle = await ctx.sessionPersistence.open(id, 'read')
+      const request = vi.spyOn(transport, 'request')
+      await expect(handle.read(0, undefined, { signal: AbortSignal.abort(new Error('cancelled')) })).rejects.toThrow('cancelled')
+      request.mockResolvedValueOnce(json(403, { error: 'forbidden' }))
+      await expect(handle.read()).rejects.toThrow()
+      expect(request.mock.calls.map(([path]) => path)).toEqual(['/internal/runtime/session/revision?sessionId=revoked-handle'])
+    } finally { await ctx.fiber.dispose() }
+  })
+})
+
 describe('GatewaySessionPersistence response validation', () => {
   it.each([
     ['missing data', { type: 'user/message', seq: 0, time: 1, surfaceOp: 'append' }],
@@ -604,6 +771,66 @@ describe('GatewaySessionPersistence bounded page transport', () => {
       await fiber.dispose()
       await ctx.fiber.dispose()
     }
+  })
+
+  it('observes one snapshot without listing the runtime catalog', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    const transport = new GatewayTransport()
+    const id = SessionId('point-session')
+    const header = { id, version: SESSION_FORMAT_VERSION, createdAt: 1, draft: true }
+    const content = { blank: false, visibleContentSeq: 5, lastPromptAt: 100 }
+    const envelope = { header, revision: 'revision-7' }
+    await mountBackend(ctx, transport)
+    const request = vi.spyOn(transport, 'request')
+    try {
+      request.mockResolvedValueOnce(json(200, { ...envelope, snapshotVersion: 1, content }))
+      await expect(ctx.sessionPersistence.stat(id)).resolves.toEqual({
+        header: { ...header, isSeeded: false }, revision: envelope.revision, content,
+      })
+      request.mockResolvedValueOnce(json(200, { ...envelope, snapshotVersion: 1, content: null }))
+      await expect(ctx.sessionPersistence.stat(id)).resolves.toEqual({
+        header: { ...header, isSeeded: false }, revision: envelope.revision,
+      })
+      request.mockResolvedValueOnce(json(404, { error: 'conversation-not-found' }))
+      await expect(ctx.sessionPersistence.stat(id)).resolves.toBeUndefined()
+      expect(request.mock.calls.map(([path]) => path)).toEqual(Array<string>(3).fill('/internal/runtime/session/meta?sessionId=point-session'))
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it('uses the legacy catalog only after a valid older metadata response', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    const transport = new GatewayTransport()
+    const id = SessionId('mixed-release')
+    const header = { id, version: SESSION_FORMAT_VERSION, createdAt: 1 }
+    const content = { blank: true, visibleContentSeq: null, lastPromptAt: null }
+    const older = { header, revision: 'old-revision' }
+    await mountBackend(ctx, transport)
+    const request = vi.spyOn(transport, 'request')
+    try {
+      request.mockResolvedValueOnce(json(200, older))
+        .mockResolvedValueOnce(json(200, { items: [{ header, revision: 'newer-revision', content }] }))
+      await expect(ctx.sessionPersistence.stat(id)).resolves.toEqual({
+        header: { ...header, isSeeded: false }, revision: 'newer-revision', content,
+      })
+      request.mockResolvedValueOnce(json(200, older)).mockResolvedValueOnce(json(200, { items: [] }))
+      await expect(ctx.sessionPersistence.stat(id)).resolves.toBeUndefined()
+      request.mockClear()
+      for (const value of [null, { ...older, revision: '' }, { ...older, snapshotVersion: 1 },
+        { ...older, snapshotVersion: 2, content }, { ...older, snapshotVersion: 1, content: {} },
+        { ...older, header: { ...header, id: 'other' } }]) {
+        request.mockResolvedValueOnce(json(200, value))
+        await expect(ctx.sessionPersistence.stat(id)).rejects.toMatchObject({ code: 'protocol' })
+      }
+      for (const status of [403, 503]) {
+        request.mockResolvedValueOnce(json(status, { error: 'refused' }))
+        await expect(ctx.sessionPersistence.stat(id)).rejects.toThrow()
+      }
+      const signal = AbortSignal.abort(new Error('caller cancelled'))
+      await expect(ctx.sessionPersistence.stat(id, { signal })).rejects.toThrow('caller cancelled')
+      expect(request.mock.calls.every(([path]) => path === '/internal/runtime/session/meta?sessionId=mixed-release')).toBe(true)
+    } finally { await ctx.fiber.dispose() }
   })
 
   it('reads metadata and follows revision-bound cursor pages without loading the full log', async () => {

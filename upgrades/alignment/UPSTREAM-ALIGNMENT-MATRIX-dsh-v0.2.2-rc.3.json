@@ -9821,7 +9821,7 @@
         "packages/core/tool-executor-ptc/tests/ts-types.spec.ts",
         "packages/core/tool-executor-ptc/tsconfig.json"
       ],
-      "localSovereignty": "tracked",
+      "localSovereignty": "adapted",
       "localPlan": "P4 per upgrades/plans/UPGRADE-PLAN-dsh-v0.2.2-rc.3.md",
       "notes": "Cumulative dsh-v0.2.1-rc.2→dsh-v0.2.2-rc.3 review 2026-11-15: 16/27 target files byte-identical locally; 3 carry fork diffs; 8 not carried; 0 removed upstream this round."
     },

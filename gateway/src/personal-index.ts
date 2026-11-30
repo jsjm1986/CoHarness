@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto'
 import { NodePrivateSqliteHost } from './node-private-sqlite-host.ts'
 import type { RowSelection } from './workbench-rows.ts'
-import type { PersonalWorkspaceSnapshot } from './workspace-catalog.ts'
+import type { PersonalCatalogDelta, PersonalWorkspaceSnapshot } from './workspace-catalog-publication.ts'
 
 export interface PersonalIndexOwner { organizationId: string; nodeId: string; runtimeId: string; userId: number }
 
@@ -20,6 +20,7 @@ export function publicationDigest(value: PersonalWorkspaceSnapshot): string {
 
 export type PersonalIndexRequest =
   | { op: 'publish'; owner: PersonalIndexOwner; input: PersonalIndexPublication }
+  | { op: 'patch'; owner: PersonalIndexOwner; input: { generation: number; delta: PersonalCatalogDelta } }
   | { op: 'page'; owner: PersonalIndexOwner; input: RowSelection }
   | { op: 'contains'; owner: PersonalIndexOwner; sessionId: string }
   | { op: 'close' }
@@ -44,6 +45,16 @@ export class PersonalNodeIndex {
   /** @param owner - verified account and Runtime. @param input - generation and validated complete publication. @returns after the local transaction commits. */
   async publish(owner: PersonalIndexOwner, input: PersonalIndexPublication): Promise<PersonalIndexReceipt> {
     return await this.request({ op: 'publish', owner, input }) as PersonalIndexReceipt
+  }
+
+  /**
+   * @param owner - verified node, account and Runtime.
+   * @param generation - current publishing Runtime generation.
+   * @param delta - changes carrying the previous local acknowledgment.
+   * @returns the committed local receipt, or null when the sender must publish a complete directory.
+   */
+  async patch(owner: PersonalIndexOwner, generation: number, delta: PersonalCatalogDelta): Promise<PersonalIndexReceipt | null> {
+    return await this.request({ op: 'patch', owner, input: { generation, delta } }) as PersonalIndexReceipt | null
   }
 
   /** @param owner - authorized location. @param input - parsed directory filters and cursor. @returns a bounded, node-local page. */

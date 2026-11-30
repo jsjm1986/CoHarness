@@ -16,7 +16,7 @@ import { mkdir, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { z as zod } from 'zod'
-import type { Context } from '@deepseek-ai/cordis'
+import { symbols, type Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-terminal-controller'
 import { executionAuthorityOf, type ExecutionInheritance } from '@deepseek-ai/dsh-execution-authority'
 import { AgentExecutionRestrictedError, installModelSelection } from '@deepseek-ai/dsh-agent'
@@ -61,8 +61,10 @@ import type {
   SessionPersistence,
   SessionPersistencePage,
   SessionPersistencePageRequest,
+  SessionPersistenceSnapshot,
 } from '@deepseek-ai/dsh-session-persistence'
 import { isDeepStrictEqual } from 'node:util'
+import { openPersonalSessionCatalog, readCatalogSnapshots, type CatalogSnapshot, type SessionCatalogSelection } from './personal-session-catalog.ts'
 import {
   ColdSummaryCache, DEFAULT_COLD_SUMMARY_CACHE_MAX_BYTES, DEFAULT_COLD_SUMMARY_CACHE_MAX_ENTRIES,
 } from './cold-summary-cache.ts'
@@ -1218,6 +1220,11 @@ function summarize(session: Session, running: boolean): SessionSummary {
   }
 }
 
+/** Whether the catalog records a source revision a provider can verify. */
+function hasListedRevision(snapshot: CatalogSnapshot): snapshot is SessionPersistenceSnapshot {
+  return snapshot.revision !== undefined
+}
+
 /**
  * Verify a possibly blank cold Session only when its physical artifact passes
  * the configured per-Session size check. A stale `blank: true`, an
@@ -1228,29 +1235,37 @@ function summarize(session: Session, running: boolean): SessionSummary {
 async function probeColdSessionMetadata(
   ctx: Context,
   persistence: SessionPersistence,
-  meta: SessionHeader,
+  snapshot: CatalogSnapshot,
   maxBytes: number,
   signal?: AbortSignal,
+  retry?: Set<SessionId>,
 ): Promise<{ header: SessionHeader; metadata: SessionListMetadata; events: readonly SessionEvent[] } | undefined> {
   if (maxBytes === 0) return undefined
   signal?.throwIfAborted()
+  const meta = snapshot.header
   const location = persistence.locate(meta)
   if (location === undefined) return undefined
-  signal?.throwIfAborted()
-  let size: number
   try {
-    size = (await stat(location.path)).size
-  } catch {
+    let prefix = hasListedRevision(snapshot) && snapshot.sizeBytes !== undefined && snapshot.sizeBytes <= maxBytes
+      ? await persistence.readListedPrefix?.(snapshot, maxBytes, signal) : undefined
+    if (prefix === undefined) {
+      signal?.throwIfAborted()
+      let size: number
+      try {
+        size = (await stat(location.path)).size
+      } catch {
+        signal?.throwIfAborted()
+        retry?.add(meta.id)
+        return undefined
+      }
+      if (size > maxBytes) return undefined
+      prefix = await persistence.readFrom(meta.id, SessionLogOffset(0), signal)
+    }
     signal?.throwIfAborted()
-    return undefined
-  }
-  if (size > maxBytes) return undefined
-  try {
-    const { meta: header, events } = await persistence.readFrom(meta.id, SessionLogOffset(0), signal)
-    signal?.throwIfAborted()
-    return { header, metadata: sessionListMetadata(events), events }
+    return { header: prefix.meta, metadata: sessionListMetadata(prefix.events), events: prefix.events }
   } catch (error) {
     signal?.throwIfAborted()
+    retry?.add(meta.id)
     ctx.logger.warn(`session.list: blank probe for "${meta.id}" failed (serving it as visible): ${String(error)}`)
     return undefined
   }
@@ -1260,14 +1275,16 @@ async function probeColdSessionMetadata(
 async function summarizeCold(
   ctx: Context,
   persistence: SessionPersistence,
-  meta: SessionHeader,
+  snapshot: CatalogSnapshot,
   metadata: SessionListMetadata | undefined,
   blankProbeMaxBytes: number,
   signal?: AbortSignal,
+  retry?: Set<SessionId>,
 ): Promise<{ summary: ColdSessionSummary; verifiedHeader: SessionHeader | undefined }> {
+  const meta = snapshot.header
   const probed = metadata?.blank === false
     ? undefined
-    : await probeColdSessionMetadata(ctx, persistence, meta, blankProbeMaxBytes, signal)
+    : await probeColdSessionMetadata(ctx, persistence, snapshot, blankProbeMaxBytes, signal, retry)
   const resolvedMetadata = probed?.metadata ?? metadata
   const summary: ColdSessionSummary = {
     sessionId: meta.id,
@@ -1350,6 +1367,8 @@ export interface ApiProxyDefaults {
   workspaceFileMaxLines?: number
   /** Maximum direct directory entries processed in a Workspace listing. */
   workspaceFileMaxEntries?: number
+  /** Maximum concurrent metadata reads for one directory listing. */
+  workspaceFileStatConcurrency?: number
   /** Maximum Client metadata records retained per runtime. */
   workspaceFileMaxResources?: number
 }
@@ -1682,7 +1701,7 @@ function projectionsFor(ctx: Context, session: Session): SessionProjectionsBlock
  * is degraded, never broken.
  */
 function listProjectionsFor(
-  ctx: Context, meta: SessionHeader, session: Session | undefined, includeInbox = false,
+  ctx: Context, meta: SessionHeader, session: Session | undefined, includeInbox = false, retry?: Set<SessionId>,
 ): SessionProjectionsBlock | undefined {
   try {
     // A seeded header lacks its exact inherited cut, so its cache identity
@@ -1698,6 +1717,7 @@ function listProjectionsFor(
     const { queuedInbox: _queuedInbox, ...values } = block.values
     return Object.keys(values).length > 0 ? { ...block, values } : undefined
   } catch (error) {
+    retry?.add(meta.id)
     ctx.logger.warn(`session.list: projection column for "${meta.id}" failed (serving the row without it): ${String(error)}`)
     return undefined
   }
@@ -1921,7 +1941,7 @@ function changedWorkspaceView(workspaceId: string, value: unknown): WorkspaceVie
  * @param defaults - host routing and project-directory defaults.
  * @returns the ApiProxy implementation.
  */
-export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiProxy {
+export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiProxy & Required<Pick<ApiProxy, 'openPersonalSessionCatalog'>> {
   const sessionExportCompressionLevel = defaults.sessionExportCompressionLevel
     ?? DEFAULT_SESSION_LOG_COMPRESSION_LEVEL
   const coldBlankProbeMaxBytes = defaults.coldBlankProbeMaxBytes
@@ -1929,7 +1949,33 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
   const coldSummaryCacheMaxEntries = defaults.coldSummaryCacheMaxEntries ?? DEFAULT_COLD_SUMMARY_CACHE_MAX_ENTRIES
   const coldSummaryCacheMaxBytes = defaults.coldSummaryCacheMaxBytes ?? DEFAULT_COLD_SUMMARY_CACHE_MAX_BYTES
   const coldSummaries = new ColdSummaryCache(coldSummaryCacheMaxEntries, coldSummaryCacheMaxBytes)
-  ctx.effect(() => () => { coldSummaries.close() }, 'api-proxy: verified cold summaries')
+  const catalogLifetime = new AbortController()
+  let snapshotListing: {
+    provider: SessionPersistence
+    read: ReturnType<SessionPersistence['openSnapshotListing']>
+    busy: boolean
+  } | undefined
+  ctx.effect(() => () => {
+    catalogLifetime.abort()
+    snapshotListing = undefined
+    coldSummaries.close()
+  }, 'api-proxy: Session listings')
+
+  /** Reuse storage-qualified metadata while keeping overlapping requests independent. */
+  async function readSessionSnapshots(persistence: SessionPersistence, signal?: AbortSignal) {
+    if (catalogLifetime.signal.aborted || typeof persistence.openSnapshotListing !== 'function') {
+      return readCatalogSnapshots(persistence, signal)
+    }
+    const provider = (persistence as SessionPersistence & { [symbols.original]?: SessionPersistence })[symbols.original] ?? persistence
+    if (snapshotListing?.provider !== provider) {
+      snapshotListing = { provider, read: persistence.openSnapshotListing(), busy: false }
+    }
+    const listing = snapshotListing
+    if (listing.busy) return readCatalogSnapshots(persistence, signal)
+    listing.busy = true
+    try { return await listing.read(signal) }
+    finally { listing.busy = false }
+  }
   /** The seed model each create/resume declares; re-read so it never goes stale. */
   const agentOptions = (): AgentOptions => {
     const { provider, model } = defaults.defaultModelSelection()
@@ -2114,12 +2160,16 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
   ctx.on('agent/assistant-stream', ({ agent, frame: streamFrame }) => {
     const ordinal = assistantStreams.accept(agent, streamFrame)
     if (muxQueues.size === 0) return
-    const packet = frame({
-      type: 'session/assistant-stream' as const,
-      sessionId: agent.session.id,
-      frame: wireStreamFrame(streamFrame, streamDurableCursor(agent.session)),
-    })
-    for (const subscriber of muxQueues) subscriber.publishAssistant(agent.session, packet, ordinal)
+    const session = agent.session
+    const packet = {
+      rpcId: assistantStreams.pushId(session.id),
+      payload: {
+        type: 'session/assistant-stream' as const,
+        sessionId: session.id,
+        frame: wireStreamFrame(streamFrame, streamDurableCursor(session)),
+      },
+    }
+    for (const subscriber of muxQueues) subscriber.publishAssistant(session, packet, ordinal)
   })
   // Presenter registrations are part of a history response. A hot composition
   // change must not leave a cached page carrying views from the old registry.
@@ -3360,6 +3410,10 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
     if (!source.hasMore && !source.header.isSeeded && source.events[0]?.seq === 0) {
       return detachedProjectionsFor(ctx, source.header, SessionLogOffset(0), source.events)
     }
+    if (!source.header.isSeeded) {
+      const cached = ctx.get('sessionProjectionCache')?.cachedSnapshot(source.header, SessionLogOffset(0), undefined, lastSeq)
+      if (cached !== undefined) return cached
+    }
     const query = ctx.get('sessionQuery')
     if (query === undefined) return undefined
     const observation = await query.observeSession(
@@ -3753,32 +3807,35 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
   async function listVisibleSessionSummaries(
     signal?: AbortSignal,
     authority?: CollaborationAuthority,
+    selection?: SessionCatalogSelection,
   ): Promise<SessionSummary[]> {
     signal?.throwIfAborted()
     const summarizeAttached = (session: Session): SessionSummary => {
       const agent = ctx.agents.get(session.id)
-      const projections = listProjectionsFor(ctx, session.header, session)
+      const projections = listProjectionsFor(ctx, session.header, session, false, selection?.retry)
       return {
         ...summarize(session, agent?.status === 'running'),
         ...projections === undefined ? {} : { projections },
       }
     }
-    const items = ctx.sessions.list()
+    const items = (selection?.live ?? ctx.sessions.list())
       .filter(session => session.header.draft !== true || !sessionBlank(session))
       .map(summarizeAttached)
     signal?.throwIfAborted()
-    const attached = new Set(items.map(item => item.sessionId))
-    const persistence = ctx.get('sessionPersistence')
+    const attached = selection?.attachedVisible ?? new Set<SessionId>()
+    for (const item of items) attached.add(item.sessionId)
+    const persistence = selection === undefined ? ctx.get('sessionPersistence') : selection.persistence
     if (persistence !== undefined) {
-      const snapshots: Array<{ header: SessionHeader; revision?: SessionPersistenceRevision; content?: SessionListMetadata }> = typeof persistence.listSnapshots === 'function'
-        ? await persistence.listSnapshots(signal)
-        : (await persistence.listHeaders(signal)).map(header => ({ header }))
+      const snapshots = selection?.snapshots ?? await readSessionSnapshots(persistence, signal)
       const cold = snapshots
         .filter(snapshot => !attached.has(snapshot.header.id)
           && snapshot.header.cwd !== undefined
           && (snapshot.header.draft !== true || snapshot.content?.blank !== true))
       signal?.throwIfAborted()
-      const verified = new ColdSummaryCache(coldSummaries.enabled ? coldSummaryCacheMaxEntries : 0, coldSummaryCacheMaxBytes)
+      const verified = new ColdSummaryCache(
+        (selection?.retainVerifiedSummaries ?? true) && coldSummaries.enabled ? coldSummaryCacheMaxEntries : 0,
+        coldSummaryCacheMaxBytes,
+      )
       try {
         for (let offset = 0; offset < cold.length; offset += COLD_SUMMARY_BATCH_SIZE) {
           signal?.throwIfAborted()
@@ -3788,15 +3845,17 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
               const meta = snapshot.header
               // Projection hints remain optional. Blank verification may read
               // this Session's artifact only when it passes the configured size check.
-              const projections = listProjectionsFor(ctx, meta, undefined)
+              const projections = listProjectionsFor(ctx, meta, undefined, false, selection?.retry)
               const metadata = snapshot.content ?? projections?.values.sessionListMetadata
               let summary = metadata?.blank === false ? undefined : coldSummaries.get(snapshot)
               if (summary === undefined) {
-                const resolved = await summarizeCold(ctx, persistence, meta, metadata, coldBlankProbeMaxBytes, signal)
+                const resolved = await summarizeCold(ctx, persistence, snapshot, metadata, coldBlankProbeMaxBytes, signal, selection?.retry)
                 summary = resolved.summary
-                if (verified.enabled && snapshot.revision !== undefined
-                  && resolved.verifiedHeader !== undefined && isDeepStrictEqual(resolved.verifiedHeader, meta)) {
-                  verified.set(snapshot, summary)
+                if (resolved.verifiedHeader !== undefined && snapshot.revision !== undefined) {
+                  if (isDeepStrictEqual(resolved.verifiedHeader, meta)) {
+                    selection?.verifiedBodies.add(meta.id)
+                    if (verified.enabled) verified.set(snapshot, summary)
+                  } else selection?.retry.add(meta.id)
                 }
               }
               const attachedSession = ctx.sessions.get(meta.id)
@@ -3825,7 +3884,9 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         }
         if (verified.size > 0 && coldSummaries.enabled) {
           let current: typeof snapshots | undefined
-          try { current = await persistence.listSnapshots(signal) }
+          try {
+            current = selection === undefined ? await readSessionSnapshots(persistence, signal) : await persistence.listSnapshots(signal)
+          }
           catch (error: unknown) {
             // Failed optional source verification skips retention; the already completed listing remains usable.
             signal?.throwIfAborted()
@@ -3854,6 +3915,18 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
     const collaboration = collaborationOf(ctx)
     if (collaboration === undefined) return items
     const captured = authority ?? collaboration.capture()
+    if (captured.readableSessions !== undefined) {
+      const readableMeta = await captured.readableSessions(items.map(item => item.sessionId))
+      const visible: SessionSummary[] = []
+      for (const item of items) {
+        const meta = readableMeta.get(item.sessionId)
+        if (meta === undefined) continue
+        if (meta.visibility !== undefined) item.visibility = meta.visibility
+        if (meta.projectId !== undefined) item.projectId = meta.projectId
+        visible.push(item)
+      }
+      return visible
+    }
     const readable = await captured.readableSessionIds(items.map(item => item.sessionId))
     const visible = items.filter(item => readable.has(item.sessionId))
     // Enrich visible sessions with collaboration metadata (visibility, project
@@ -3867,6 +3940,16 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
       } catch { /* personal scope or stale session; skip metadata */ }
     }))
     return visible
+  }
+
+  /** Recheck the captured participant after asynchronous projection and visibility reads. */
+  async function listReadableSessionSummaries(
+    signal: AbortSignal | undefined, authority: CollaborationAuthority | undefined, selection?: SessionCatalogSelection,
+  ): Promise<SessionSummary[]> {
+    const items = await listVisibleSessionSummaries(signal, authority, selection)
+    if (authority === undefined || (selection === undefined && items.length === 0)) return items
+    const readable = await authority.readableSessionIds(items.map(item => item.sessionId))
+    return items.filter(item => readable.has(item.sessionId))
   }
 
   /**
@@ -4325,6 +4408,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
     maxBytes: defaults.workspaceFileMaxBytes,
     maxLines: defaults.workspaceFileMaxLines,
     maxEntries: defaults.workspaceFileMaxEntries,
+    statConcurrency: defaults.workspaceFileStatConcurrency,
     authorize: sessionId => authorizeSession(sessionId, 'read'),
     validateRoot: resolveProjectPath,
     principalSignal,
@@ -4339,6 +4423,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
   })
 
   return {
+    openPersonalSessionCatalog: () => openPersonalSessionCatalog(ctx, catalogLifetime.signal, listReadableSessionSummaries),
     desktop: createDesktopApi(ctx, { authorize: (id, authority) => authorizeSession(id, 'write', authority), agent: agentFor, signal: principalSignal }),
     workspaceChanges,
     workspaceFiles,
@@ -4352,11 +4437,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         if ('error' in captured) return err(request, captured.error)
         try {
           const { authority } = captured
-          let items = await listVisibleSessionSummaries(undefined, authority)
-          if (authority !== undefined && items.length > 0) {
-            const readable = await authority.readableSessionIds(items.map(item => item.sessionId))
-            items = items.filter(item => readable.has(item.sessionId))
-          }
+          const items = await listReadableSessionSummaries(undefined, authority)
           return ok(request, { items })
         } catch (error: unknown) {
           if (error instanceof CollaborationError) {
@@ -5360,6 +5441,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
               const original = message
               message = await timeAdmission(observe, 'executionStamp', () => execution.stamp(agent.session, original))
             }
+            while (agent.session.writeBarrier !== undefined) await agent.session.writeBarrier
             // Re-decide after the awaited conversion/stamp: a session archived
             // mid-request admits no input.
             const archived = archivedInputError(sessionId)
@@ -5766,20 +5848,47 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         const captured = captureCollaboration('read')
         if ('error' in captured) return err(request, captured.error)
         try {
-          const items: WorkspaceView[] = []
-          for (const workspace of ctx.workspaceRegistry.list()) {
-            const visible = await readableWorkspaceView(workspaceView(workspace), captured.authority)
-            if (visible !== undefined) items.push(visible)
+          const allWorkspaces = ctx.workspaceRegistry.list().map(workspace => workspaceView(workspace))
+          const pathChecked = await Promise.all(allWorkspaces.map(async (workspace) => {
+            try {
+              await resolveProjectPath(workspace.path, captured.authority)
+              return workspace
+            } catch (error: unknown) {
+              if (error instanceof CollaborationError && error.code === 'forbidden') return undefined
+              throw error
+            }
+          }))
+          const allowedWorkspaces = pathChecked.filter((item): item is WorkspaceView => item !== undefined)
+          // Capture archive snapshot + pinned ids before the single batched
+          // authorization round-trip so archiveRevision pairs with the exact
+          // filtered id set.
+          const archiveSnapshot = ctx.workspaceRegistry.archiveSnapshot()
+          const pinnedIds = [...ctx.workspaceRegistry.pinnedSessionIds]
+          if (captured.authority === undefined) {
+            return ok(request, {
+              items: allowedWorkspaces,
+              archivedSessionIds: [...archiveSnapshot.archivedSessionIds],
+              pinnedSessionIds: pinnedIds,
+              archiveRevision: archiveSnapshot.revision,
+            })
           }
-          const archived = await readableArchivedSessionSet(captured.authority)
+          const candidateIds = new Set<SessionId>()
+          for (const workspace of allowedWorkspaces) {
+            for (const id of workspace.sessionIds) candidateIds.add(id)
+          }
+          for (const id of archiveSnapshot.archivedSessionIds) candidateIds.add(id)
+          for (const id of pinnedIds) candidateIds.add(id)
+          const readable = candidateIds.size === 0
+            ? new Set<SessionId>()
+            : await captured.authority.readableSessionIds([...candidateIds])
           return ok(request, {
-            items,
-            archivedSessionIds: archived.archivedSessionIds,
-            pinnedSessionIds: await readableSessionList(
-              ctx.workspaceRegistry.pinnedSessionIds,
-              captured.authority,
-            ),
-            archiveRevision: archived.archiveRevision,
+            items: allowedWorkspaces.map(workspace => ({
+              ...workspace,
+              sessionIds: workspace.sessionIds.filter(sessionId => readable.has(sessionId)),
+            })),
+            archivedSessionIds: archiveSnapshot.archivedSessionIds.filter(sessionId => readable.has(sessionId)),
+            pinnedSessionIds: pinnedIds.filter(sessionId => readable.has(sessionId)),
+            archiveRevision: archiveSnapshot.revision,
           })
         } catch (error: unknown) {
           return err(request, collaborationRefusal(error, 'read'))

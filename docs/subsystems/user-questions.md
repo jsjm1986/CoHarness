@@ -207,6 +207,10 @@ Closing the Client panel sends nothing. A foreground timeout ends only the tool 
 
 After a Host restart, the Remote layer resumes the root agent when the Session reopens. A late reply then enters a new turn.
 
+## Shared project questions
+
+A standard project root records a business question as `project-question/opened`. Its `ProjectDecisionId` identifies the same question across restarts. `ProjectQuestionWork` links the declaration to the adopted user message and its continuation turn. The question service consults this projection before the loop claims ordinary inbox messages. See the [project question plugin](../../packages/interaction/project-questions-gateway/README.md) for publication and recovery.
+
 ## Errors
 
 `UserQuestionError` extends `HarnessError`, so `ctx.tools.execute()` preserves `{ name, code }` for model-facing tool failures such as `EMPTY_QUESTIONS`, `BAD_INTENT`, `NO_PROVIDER`, `ASK_ABORTED`, or UI-side cancellation.
@@ -229,6 +233,38 @@ class UserQuestionError extends HarnessError {
 
 Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnpm run verify-cordis-catalog` in doc-sync; regenerate with `pnpm run gen-cordis-catalog`) — the language sides differ only in locale-specific paired document paths. Signature blocks use a `ts cordis-catalog` fence and keep the original source JSDoc; dispatch modes are defined in the [primer](../cordis-primer.md#dispatch-modes), and the framework-inherited `ctx` API lives in [cordis-api/inherited.md](../cordis-api/inherited.md).
 
+<a id="ctxprojectquestionsgateway--projectquestionsgateway"></a>
+
+### `ctx.projectQuestionsGateway` — `ProjectQuestionsGateway`
+
+Managed project provider for recording a business question and scheduling its continuation.
+
+```ts cordis-catalog
+/**
+ * Commit the question to its original project conversation.
+ * @param agent - exact live root.
+ * @param callId - original tool call.
+ * @param questions - complete normalized batch.
+ * @param signal - cancellation of the tool.
+ * @returns the registered project decision identity.
+ */
+open(agent: Agent, callId: ToolCallId, questions: readonly AskUserQuestionItem[], signal: AbortSignal): Promise<ProjectDecisionId>
+
+/**
+ * Determine which source of input may enter the proposed step.
+ * @param agent - exact live root.
+ * @param turn - proposed turn.
+ * @param step - proposed step.
+ * @param work - original root's current durable questions.
+ * @returns a parked claim, a step driven by existing history, or ordinary inbox admission.
+ */
+beforeClaim(agent: Agent, turn: number, step: number, work: ReadonlyMap<ProjectDecisionId, ProjectQuestionWork>): 'park' | 'history' | undefined
+```
+
+Types: [Agent](core.md) · [ToolCallId](core.md)
+
+Source: [`packages/interaction/user-questions/src/index.ts`](../../packages/interaction/user-questions/src/index.ts)
+
 <a id="ctxuserquestions--userquestionservice"></a>
 
 ### `ctx.userQuestions` — `UserQuestionService`
@@ -236,6 +272,23 @@ Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnp
 `ctx.userQuestions`: validation plus the scoped answerer waterfall.
 
 ```ts cordis-catalog
+/**
+ * Read the original root's durable questions and any associated continuation.
+ * @param session - exact Session whose own events determine progress.
+ * @returns questions indexed by stable decision identity.
+ */
+projectWork(session: Session): ReadonlyMap<ProjectDecisionId, ProjectQuestionWork>
+
+/**
+ * Register business questions for the calling live root and this individual tool call.
+ * @param agent - calling Agent.
+ * @param callId - original logged tool call.
+ * @param questions - complete batch offered to project members.
+ * @param signal - tool cancellation.
+ * @returns the registered decision the original work is waiting for.
+ */
+async openProjectQuestion(agent: Agent | undefined, callId: ToolCallId, questions: AskUserQuestionItem[], signal: AbortSignal): Promise<{ pending: true decisionId: ProjectDecisionId callId: ToolCallId }>
+
 /**
  * Answer a continued question. The reply is steered into the agent as a
  * user message whose source names the call; that message is also the
@@ -298,9 +351,31 @@ async askTimed( request: AskUserQuestionRequest & { agent: Agent }, callId: Tool
 async ask(request: AskUserQuestionRequest): Promise<AskUserQuestionAnswer>
 ```
 
-Types: [Agent](core.md) · [ToolCallId](core.md)
+Types: [Agent](core.md) · [Session](session.md) · [ToolCallId](core.md)
 
 Source: [`packages/interaction/user-questions/src/index.ts`](../../packages/interaction/user-questions/src/index.ts)
+
+<a id="project-questions-events"></a>
+
+### `project-questions/*` events
+
+<a id="project-questionschanged--emit"></a>
+
+#### `project-questions/changed` — emit
+
+The current project's authenticated execution watch connected or reported a changed decision. Consumers reread the durable decisions under the current Runtime credential.
+
+```ts cordis-catalog
+/**
+ * The current project's authenticated execution watch connected or reported a changed decision.
+ * Consumers reread the durable decisions under the current Runtime credential.
+ * @mode emit
+ * @dshScopeScan unsupported — Runtime-wide hint with no Session or Agent identity.
+ */
+'project-questions/changed'(): void
+```
+
+Source: [`packages/interaction/user-questions/src/types.ts`](../../packages/interaction/user-questions/src/types.ts)
 
 <a id="user-questions-events"></a>
 

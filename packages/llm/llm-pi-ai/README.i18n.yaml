@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/llm/llm-pi-ai/README.md
 document:
-  en: 716913d1633387b048b271f03f828dc3fbfe3282
-  zh: b875c88fe637468936b83533e81b06f60bfcffc5
+  en: 0ddad9325592b037e463171fecf23bcb2b9e7994
+  zh: a06da79a4835744df9d1aa0d2b77689927def765
 /:
   en: 5b95296b78f8bc9c
   zh: 61495d48365178df
@@ -36,8 +36,8 @@ document:
   en: 911336d01350f28b
   zh: ffc2e89bd8c9ab13
 /deepseek-ai-dsh-llm-pi-ai/provider-model-routing-and-replay:
-  en: 5aa31c796f391091
-  zh: 3e8387a31cb94e3f
+  en: cdbb57e8ce513f3f
+  zh: 51e2050994ed9055
 /deepseek-ai-dsh-llm-pi-ai/provider-model-routing-and-replay/tagged-reasoning-in-openai-compatible-text:
   en: 4806236e0d3fd2c7
   zh: bc53d604768b28b1

@@ -48,6 +48,7 @@ export async function startAdminResponsiveFixture(host = '127.0.0.1') {
   const db = openDb(join(root, 'gateway.sqlite'))
   const cfg = testConfig(root)
   await mkdir(cfg.projectsRoot, { recursive: true })
+  await mkdir(cfg.stateRoot, { recursive: true })
   const governance = new ModelGovernanceService(db)
   const deps: GatewayDeps = { cfg, instances: new InstanceManager(db, cfg), auth: new AuthService(db, cfg),
     users: new UserService(db, cfg), projects: new ProjectService(db, cfg), audit: new AuditService(db), governance }

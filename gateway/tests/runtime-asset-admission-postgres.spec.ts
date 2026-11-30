@@ -137,6 +137,24 @@ pg('PostgreSQL exact Runtime admission', () => {
     expect(await f.admission.approvePersonalRead(request, replacement)).toBeNull()
   })
 
+  it('uses the admission pool for the Session statement and keeps base reads on the shared pool', async () => {
+    const f = await fixture()
+    const dedicated = createPostgresPool(databaseUrl!, { max: 1, application_name: 'fixture-session-admission' })
+    releases.push(() => dedicated.end())
+    const admission = new PostgresRuntimeAssetAdmission(f.context, f.writeEpoch, undefined, dedicated)
+    const generation = await f.repository.generationOf({ kind: 'user', id: f.member.id, runtimeId: f.personal.id })
+    const foreground = vi.spyOn(dedicated,'query'), business = vi.spyOn(pool,'query')
+    try {
+      await expect(admission.admitSession({ ...f.request, nodeId: f.context.nodeId as RuntimeNodeId, target: 'personal' },
+        generation)).resolves.toMatchObject({ scope: { kind: 'personal' }, snapshot: { generation } })
+      expect(foreground).toHaveBeenCalledOnce()
+      expect(business).not.toHaveBeenCalled()
+      await expect(admission.admit(f.request)).resolves.toMatchObject({ scope: { kind: 'personal' } })
+      expect(business).toHaveBeenCalledOnce()
+      expect(foreground).toHaveBeenCalledOnce()
+    } finally { foreground.mockRestore(); business.mockRestore() }
+  })
+
   it('records authorized personal and read-only project Session activity in one round trip without renewing the browser session', async () => {
     const f = await fixture()
     for (const [runtimeId, target, scope] of [

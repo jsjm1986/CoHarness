@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 An opt-in SQLite `SessionPersistence` provider. It stores one row per event, selectively applies Zstandard compression to large payloads, and compactly encodes source-event sequences while restoring the exact logical `SessionEvent[]`. Deployments mount it explicitly with a database path.
 
-`locate(meta)` returns `undefined` because every session shares one database. The provider exposes no per-session raw artifact. `revision(id, signal?)` reads the indexed session row and does not scan other session metadata or event rows.
+`locate(meta)` returns `undefined` because every session shares one database. The provider exposes no per-session raw artifact. `revision(id, signal?)` and `readHeader(id, signal?)` read the indexed Session row. `stat(id)` checks pending creates locally, then uses the same index. For a stored draft it reads that Session’s validated event prefix in the same read transaction as its revision, so its content facts match the catalog.
 
 ## Summary
 
@@ -44,7 +44,7 @@ SQLite Session storage rejects creation with a managed SSH target. Use the deplo
 
 A pristine database initializes at schema 21. Opening rejects foreign application identities, non-pristine unversioned files, other SQLite schema versions, and incompatible schema objects. SQLite schema upgrades require an explicit offline conversion. The [schema 20 conversion tools](../../../.agents/notes/implemented/architecture/2026-08-29-session-sqlite-schema20.md) support their documented v18/v20 pair.
 
-Every mutation checks the application identity, version, and actual ordered schema definitions within its write transaction. Whitespace-equivalent definitions remain compatible. Runtime statements and pragmas live in packaged `.sql` resources.
+Every mutation checks the application identity, format version, schema cookie, and external-write version inside its write transaction. The first write on a connection, a changed schema cookie, or a commit from another connection requires validating the ordered schema definitions. Whitespace-equivalent definitions remain compatible. Runtime statements and pragmas live in packaged `.sql` resources.
 
 Logical Session format migration is separate from the database schema. The provider publishes migrated headers and events together in one transaction guarded by the inspected source revision.
 

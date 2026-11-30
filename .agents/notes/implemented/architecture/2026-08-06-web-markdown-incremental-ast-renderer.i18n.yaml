@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-08-06-web-markdown-incremental-ast-renderer.md
 document:
-  en: 3599bfcc78dc4eefe5e82f461a469bdba15f3aae
-  zh: 70261f5ef9800308e68762d14255d50d3c9bb908
+  en: 85e4df54a294af0820422b87b7079a2354db8170
+  zh: 92a25714d9ac0a75836cd221c37ef405eae77258
 /agent-note-incremental-streaming-markdown-through-a-direct-mdast-renderer:
   en: 30149b488c066c6d
   zh: 7d9913def6ac17e7
@@ -12,8 +12,8 @@ document:
   en: 90d76f2bfc0e5ed3
   zh: fb99c521815a9f00
 /agent-note-incremental-streaming-markdown-through-a-direct-mdast-renderer/decision:
-  en: 7e0210147e0136f6
-  zh: 41eaf5f838457b26
+  en: 20cb6d919f4bbbaf
+  zh: c8bdffe39c153b24
 /agent-note-incremental-streaming-markdown-through-a-direct-mdast-renderer/alternatives-considered:
   en: 003049dd85b099f7
   zh: 38068dd0c167a4f0

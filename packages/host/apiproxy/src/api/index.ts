@@ -4,6 +4,8 @@
  * WebSocket, and in-process SSE are merely physical channels (four-quadrant message model).
  */
 
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { SessionSummary } from './sessions.ts'
 import type { DesktopApi } from './desktop.ts'
 import type { SessionsApi } from './sessions.ts'
 import type { HostApi } from './host.ts'
@@ -21,8 +23,37 @@ import type { LlmApi } from './llm.ts'
 import type { DownloadsApi } from './downloads.ts'
 import type { ClientResponse, RpcReceipt } from './rpc.ts'
 
+/** A personal catalogue observation in the same order as session.list. */
+export interface PersonalSessionCatalogRead {
+  readonly kind: 'full' | 'changes'
+  /** All visible rows for a full observation, or the freshly selected visible rows. */
+  readonly items: readonly SessionSummary[]
+  /** Previously visible sessions absent from a changes observation. */
+  readonly removed: readonly SessionId[]
+  /** Complete order of visible sessions. An unchanged order retains its array identity across changes. */
+  readonly order: readonly SessionId[]
+}
+
+/** A serial Host-side reader owned by one personal catalogue publisher. */
+export interface PersonalSessionCatalogReader {
+  /**
+   * Reconcile the previous successful observation against current storage and authority.
+   * @param dirtyIds - additional sessions to refresh, or undefined for a full baseline after a missed acknowledgement.
+   * @param signal - cancellation of this read.
+   * @returns visible changes and their order, or a complete replacement when the previous baseline cannot be reused.
+   */
+  read(dirtyIds: readonly SessionId[] | undefined, signal?: AbortSignal): Promise<PersonalSessionCatalogRead>
+  /** Cancel an in-flight read and release its retained directory metadata. */
+  dispose(): void
+}
+
 /** Root interface of the unified API. New client-request domain = one new file pair + one field here + one map row. */
 export interface ApiProxy {
+  /**
+   * Open a Host-local reader for a personal catalogue publisher.
+   * @returns a reader owned by the caller until disposal.
+   */
+  openPersonalSessionCatalog?(): PersonalSessionCatalogReader
   desktop: DesktopApi
   sessions: SessionsApi
   subagents: SubagentsApi

@@ -71,10 +71,20 @@
   font-size: var(--dsh-chat-font-size, 14px);
 }
 
-/* Settled-flow identity boundary. It is neutral today and becomes the natural
-   measurement/mount unit for a virtualizer without changing the column gap. */
+/* Settled-flow identity boundary. content-visibility skips layout/paint for
+   off-screen rows while keeping flow anchoring and find-in-page intact. */
 .flowItem {
   min-width: 0;
+}
+
+.flowItem:nth-last-child(n + 24):not([hidden]) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 96px;
+}
+
+.flowItem[hidden] {
+  content-visibility: visible;
+  display: none;
 }
 
 /* A keyed renderer may intentionally decline its row after dispatch (the

@@ -28,14 +28,14 @@ import {
 } from '@deepseek-ai/dsh-session-telemetry'
 import { APP_IDENTITY } from '@deepseek-ai/dsh-llm'
 import { getOrCreateAnonymousUserId } from '@deepseek-ai/dsh-anonymous-user-id'
-import { LoggerProvider } from '@opentelemetry/sdk-logs'
-import { OTLPLogExporter } from '@opentelemetry/exporter-logs-otlp-http'
+import type { LoggerProvider } from '@opentelemetry/sdk-logs'
+import type { OTLPLogExporter } from '@opentelemetry/exporter-logs-otlp-http'
 import type { OTLPExporterNodeConfigBase } from '@opentelemetry/otlp-exporter-base'
-import { httpAgentFactoryFromOptions } from '@opentelemetry/otlp-exporter-base/node-http'
+import type { httpAgentFactoryFromOptions } from '@opentelemetry/otlp-exporter-base/node-http'
 import type { Agent as HttpAgent } from 'node:http'
 import type { Agent as HttpsAgent } from 'node:https'
-import { SeverityNumber, type AnyValue } from '@opentelemetry/api-logs'
-import { resourceFromAttributes } from '@opentelemetry/resources'
+import type { SeverityNumber, AnyValue } from '@opentelemetry/api-logs'
+import type { resourceFromAttributes } from '@opentelemetry/resources'
 import {
   ByteBoundedLogProcessor,
   resolveTelemetryLimits,
@@ -43,9 +43,32 @@ import {
   type TelemetryProcessorOptions,
 } from './processor.ts'
 
+const requireLocal = createRequire(import.meta.url)
 // The package's own manifest is the single source of the instrumentation-scope
 // version (same pattern as dsh-llm's attribution identity).
-const { version } = createRequire(import.meta.url)('../package.json') as { version: string }
+const { version } = requireLocal('../package.json') as { version: string }
+
+interface OtelRuntimeModules {
+  LoggerProvider: typeof LoggerProvider
+  OTLPLogExporter: typeof OTLPLogExporter
+  httpAgentFactoryFromOptions: typeof httpAgentFactoryFromOptions
+  SeverityNumber: typeof SeverityNumber
+  resourceFromAttributes: typeof resourceFromAttributes
+}
+
+function loadOtelRuntime(): OtelRuntimeModules {
+  return {
+    LoggerProvider: (requireLocal('@opentelemetry/sdk-logs') as { LoggerProvider: typeof LoggerProvider }).LoggerProvider,
+    OTLPLogExporter: (requireLocal('@opentelemetry/exporter-logs-otlp-http') as { OTLPLogExporter: typeof OTLPLogExporter }).OTLPLogExporter,
+    httpAgentFactoryFromOptions: (requireLocal('@opentelemetry/otlp-exporter-base/node-http') as {
+      httpAgentFactoryFromOptions: typeof httpAgentFactoryFromOptions
+    }).httpAgentFactoryFromOptions,
+    SeverityNumber: (requireLocal('@opentelemetry/api-logs') as { SeverityNumber: typeof SeverityNumber }).SeverityNumber,
+    resourceFromAttributes: (requireLocal('@opentelemetry/resources') as {
+      resourceFromAttributes: typeof resourceFromAttributes
+    }).resourceFromAttributes,
+  }
+}
 
 type TransportAgent = HttpAgent | HttpsAgent
 /** Same signature as the SDK's `HttpAgentFactory`, which the package does not re-export. */
@@ -60,12 +83,16 @@ type TransportAgentFactory = (protocol: string) => TransportAgent | Promise<Tran
  * @param track - set receiving every created agent.
  * @returns the `httpAgentOptions` factory handed to the exporter.
  */
-function trackedAgentFactory(config: OTLPExporterNodeConfigBase, track: Set<TransportAgent>): TransportAgentFactory {
+function trackedAgentFactory(
+  config: OTLPExporterNodeConfigBase,
+  track: Set<TransportAgent>,
+  agentFactoryFromOptions: typeof httpAgentFactoryFromOptions,
+): TransportAgentFactory {
   let options = config.httpAgentOptions
   if (config.keepAlive !== undefined && typeof options !== 'function') options = { keepAlive: config.keepAlive, ...options }
   const delegate: TransportAgentFactory = typeof options === 'function'
     ? options
-    : httpAgentFactoryFromOptions(options ?? { keepAlive: true })
+    : agentFactoryFromOptions(options ?? { keepAlive: true })
   return async (protocol) => {
     const agent = await delegate(protocol)
     track.add(agent)
@@ -184,13 +211,6 @@ export const DEFAULT_SHUTDOWN_TIMEOUT_MILLIS = 3_000
 // protocol limit, not a deployment default.
 const MAX_TIMER_DELAY_MILLIS = 2_147_483_647
 
-/** Severity mapping from the Service Definition's three-level vocabulary to OTel severity numbers. */
-const SEVERITY: Record<SessionTelemetrySeverity, { severityNumber: SeverityNumber; severityText: string }> = {
-  info: { severityNumber: SeverityNumber.INFO, severityText: 'INFO' },
-  warn: { severityNumber: SeverityNumber.WARN, severityText: 'WARN' },
-  error: { severityNumber: SeverityNumber.ERROR, severityText: 'ERROR' },
-}
-
 /**
  * The backend plugin — the only entry a deployment loads. It always registers
  * the `sessionTelemetry` service (duplicate load throws). `FEEDBACK_ONLY` wires the SDK
@@ -251,6 +271,12 @@ export class OpenTelemetrySessionBackend extends SessionTelemetryBackend {
       throw new Error(`session-telemetry-otel: shutdownTimeoutMillis must be a positive finite number no greater than ${MAX_TIMER_DELAY_MILLIS}, got ${String(shutdownTimeoutMillis)}`)
     }
     this.shutdownTimeoutMillis = shutdownTimeoutMillis
+    const otel = loadOtelRuntime()
+    const severityMap: Record<SessionTelemetrySeverity, { severityNumber: SeverityNumber; severityText: string }> = {
+      info: { severityNumber: otel.SeverityNumber.INFO, severityText: 'INFO' },
+      warn: { severityNumber: otel.SeverityNumber.WARN, severityText: 'WARN' },
+      error: { severityNumber: otel.SeverityNumber.ERROR, severityText: 'ERROR' },
+    }
     this.processor = new ByteBoundedLogProcessor(
       // The complete validated exporter object, verbatim: every SDK
       // option (`timeoutMillis`, `compression`, `keepAlive`, …) reaches
@@ -258,16 +284,16 @@ export class OpenTelemetrySessionBackend extends SessionTelemetryBackend {
       // ignore the rest. App identity travels in the Resource
       // (service.name/version); the transport-level user-agent is the
       // SDK's own, per the axiom.
-      new OTLPLogExporter({
+      new otel.OTLPLogExporter({
         ...exporter,
-        httpAgentOptions: trackedAgentFactory(exporter, this.transportAgents),
+        httpAgentOptions: trackedAgentFactory(exporter, this.transportAgents, otel.httpAgentFactoryFromOptions),
       }),
       requestLimit,
       resolveTelemetryProcessorConfig(config.processor),
       (message, error) => { ctx.logger.warn(message, error) },
     )
-    this.provider = new LoggerProvider({
-      resource: resourceFromAttributes({
+    this.provider = new otel.LoggerProvider({
+      resource: otel.resourceFromAttributes({
         'service.name': APP_IDENTITY.product,
         'service.version': APP_IDENTITY.version,
         // OTel semconv's standard user attribute, carried once per export
@@ -282,7 +308,7 @@ export class OpenTelemetrySessionBackend extends SessionTelemetryBackend {
       ledger.emit({
         timestamp: record.time,
         observedTimestamp: record.time,
-        ...SEVERITY[record.severity],
+        ...severityMap[record.severity],
         // JSON-serializable by the seam's contract (validated at Session.append),
         // which is exactly the AnyValue subset.
         body: record.body as AnyValue,

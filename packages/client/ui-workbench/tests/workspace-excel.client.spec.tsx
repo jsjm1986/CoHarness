@@ -9,10 +9,10 @@ import type { SessionId } from '@deepseek-ai/dsh-client-connection/client'
 import { WorkspaceExcelPreview, isWorkspaceSpreadsheet } from '../src/client/components/WorkspaceExcelPreview.tsx'
 import type { ReadWorkspaceFileData } from '../src/client/contract/html/read-relative.ts'
 import { Config } from '../src/config.ts'
-import { en } from '../src/client/excel/locales.ts'
+import { en } from '../src/client/components/excel/locales.ts'
 import { previewRecoveryLabels, PreviewResourceBinding } from './workspace-preview-resource.fixture.tsx'
 
-vi.mock('../src/client/excel/excel.tsx', () => ({
+vi.mock('../src/client/components/excel/excel.tsx', () => ({
   ExcelBody: ({ data, path, format }: { data: Uint8Array; path: string; format: string }) =>
     <pre data-testid="excel" data-format={format}>{`${path}:${new TextDecoder().decode(data)}`}</pre>,
 }))

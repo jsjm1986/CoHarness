@@ -12,6 +12,10 @@ Repeated Session lists can verify the same small cold logs when projection hints
 
 ApiProxy retains only scalar summaries produced by successful bounded body verification. Each list still obtains fresh persistence snapshots. A retained row requires the same complete header and source-qualified revision. Projections, live attachment, readability and collaboration enrichment remain current-request work. The [bounded blank-verification decision](../bug-fix/2026-08-13-bounded-cold-blank-verification.md) continues to own eligibility, fallback direction and recency semantics.
 
+ApiProxy keeps one storage listing observer for its current persistence provider. JSONL observers verify current file identities and reuse matching headers. The initial read and the verification read may share this observer. Overlapping reads use independent snapshots while the observer is busy. ApiProxy disposal releases the observer.
+
+For a bounded probe, the JSONL provider can use the exact current-generation file observed by the listing. The provider keeps each location with its snapshot, checks generation selection in that Session directory, and matches the listed revision before and after reading from one file descriptor. An unavailable or changed observation uses the ordinary probe. The summary confirmation still reads the current catalog before retaining any result.
+
 Newly verified summaries remain in a request-local bounded staging cache until one additional snapshot list confirms their source identities. Changed or missing identities are discarded. Failed optional verification skips retention and reports a warning; cancellation propagates. Live summaries replace cold results again after this asynchronous verification. No log contents, authorization results, timers or shared in-flight operations are retained.
 
 `coldSummaryCacheMaxEntries` defaults to 512 and `coldSummaryCacheMaxBytes` to 1 MiB of combined UTF-8 JSON identities and summaries. Either zero disables reuse and the additional verification. Both the ApiProxy cache and each request-local staging cache obey these limits. Encoded byte accounting does not claim to measure JavaScript heap overhead. ApiProxy disposal clears its cache and prevents late completions from repopulating it.
@@ -25,6 +29,8 @@ Newly verified summaries remain in a request-local bounded staging cache until o
 **Verify every candidate through a separate revision lookup.** Rejected because JSONL targeted lookup scans project directories. One shared snapshot verification avoids adding another project scan per eligible Session to the first list.
 
 **Retain complete decoded logs or write summary sidecars.** Rejected because scalar list fields do not need event bodies or another durable index. The existing small full-log handoff cache and immutable Session generations retain their separate owners.
+
+**Trust a path or revision across listings.** Rejected because independent processes can replace or remove the file and can publish another generation. The located prefix is available only to a provider-issued observation, with a checked file identity.
 
 ## Consequences
 

@@ -5,15 +5,17 @@ import WebSocket from 'ws'
 import type { NodeCredential, NodeLease } from './node-access.ts'
 import type { NodeDialer } from './node-dialer.ts'
 import {
-  NODE_CHANNEL_PATH, NODE_CHANNEL_PROTOCOL, NODE_CONNECTION_HEADER, NODE_EPOCH_HEADER, NodeChannelError,
+  NODE_CHANNEL_PATH, NODE_CHANNEL_PROTOCOL, NODE_CONNECTION_HEADER, NODE_EPOCH_HEADER, NODE_SERVICE_MODES_HEADER, NodeChannelError,
   nodeChannelCommandSchema, type NodeChannelClientLimits, type NodeChannelErrorCode, type NodeProbeId, type NodeProbeInfo,
+  type NodeServiceMode,
 } from './node-channel-protocol.ts'
 import { parseNodeChannelFrame, sendNodeChannelFrame } from './node-channel-wire.ts'
-import { runNodeServiceBridge } from './node-service-stream.ts'
+import { runNodeServiceBridge, runNodeServiceH2Bridge } from './node-service-stream.ts'
 
 interface ServiceJob {
   id: NodeProbeId
   release: string | null
+  mode: NodeServiceMode
   controller: AbortController
 }
 
@@ -69,11 +71,25 @@ async function connect(config: NodeChannelClientConfig, signal: AbortSignal,
   const url = new URL(NODE_CHANNEL_PATH, origin)
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
   const socket = new WebSocket(url, NODE_CHANNEL_PROTOCOL, {
-    headers: { authorization: `Bearer ${config.credential}`, [NODE_CONNECTION_HEADER]: config.lease.connectionId, [NODE_EPOCH_HEADER]: config.lease.epoch },
+    headers: {
+      authorization: `Bearer ${config.credential}`,
+      [NODE_CONNECTION_HEADER]: config.lease.connectionId,
+      [NODE_EPOCH_HEADER]: config.lease.epoch,
+      [NODE_SERVICE_MODES_HEADER]: 'http1,h2',
+    },
     followRedirects: false, perMessageDeflate: false, maxPayload: config.limits.maxFrameBytes, handshakeTimeout: config.requestTimeoutMs,
   })
   const jobs = new Map<NodeProbeId, AbortController>(), services = new Map<NodeProbeId, ServiceJob>()
   const serviceSlots = new Set<ServiceSlot>(), work = new Set<Promise<void>>()
+  const attestationLanes: Promise<void>[] = []
+  let nextLane = 0
+  const attest = (operation: () => Promise<void>) => {
+    const lane = nextLane
+    nextLane = (lane + 1) % config.limits.maxInFlight
+    const result = (attestationLanes[lane] ?? Promise.resolve()).then(operation)
+    attestationLanes[lane] = result.then(() => {}, () => {})
+    return result
+  }
   let ready = false, failure: unknown
   // Failover tracks only attempts that got no HTTP response; a refused upgrade
   // reached a center, so it is a channel failure like before, not a dial change.
@@ -118,7 +134,7 @@ async function connect(config: NodeChannelClientConfig, signal: AbortSignal,
           sendNodeChannelFrame(socket, { kind: 'failure', id: command.id, error: 'service-unavailable' }, config.limits)
           return
         }
-        const job: ServiceJob = { id: command.id, release: command.release, controller: new AbortController() }
+        const job: ServiceJob = { id: command.id, release: command.release, mode: command.mode ?? 'http1', controller: new AbortController() }
         if (serviceSlots.size >= config.maxServices) {
           const retiring = [...serviceSlots].find(slot => slot.current.controller.signal.aborted && slot.successor === undefined)
           if (retiring === undefined) {
@@ -140,8 +156,12 @@ async function connect(config: NodeChannelClientConfig, signal: AbortSignal,
               if (signal.aborted || socket.readyState !== WebSocket.OPEN) current.controller.abort()
               try {
                 if (!current.controller.signal.aborted) {
-                  await runNodeServiceBridge({ ...config, dialer: config.serviceDialer ?? config.dialer,
-                    localUrl, release: current.release }, current.id, current.controller.signal)
+                  const bridgeConfig = { ...config, attest, dialer: config.serviceDialer ?? config.dialer, localUrl, release: current.release }
+                  if (current.mode === 'h2') {
+                    await runNodeServiceH2Bridge(bridgeConfig, current.id, current.controller.signal)
+                  } else {
+                    await runNodeServiceBridge(bridgeConfig, current.id, current.controller.signal)
+                  }
                 }
               } catch {
                 // Bridge failures report their own service request; cancelled owners need no reply.

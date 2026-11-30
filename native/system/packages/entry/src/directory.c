@@ -10,6 +10,7 @@
 #include <limits.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -46,7 +47,7 @@ typedef struct {
   bool ended;
 } directory_handle;
 
-typedef enum { OPEN_PATH, OPEN_CHILD, READ, MKDIR, CLOSE, VOLUME } directory_operation;
+typedef enum { OPEN_PATH, OPEN_CHILD, READ, MKDIR, CLOSE, VOLUME, FILE_METADATA } directory_operation;
 typedef struct {
   char *name;
   bool directory;
@@ -63,6 +64,11 @@ typedef struct {
   directory_handle *handle;
   directory_handle *opened;
   char *path;
+  char *filename;
+  struct dirent **names;
+  int name_count;
+  int64_t file_fields[5];
+  bool has_file;
   directory_entry *entries;
   size_t capacity;
   size_t length;
@@ -110,6 +116,9 @@ static void release_request(directory_request *request) {
   }
   for (size_t i = 0; i < request->length; i++) free(request->entries[i].name);
   free(request->entries);
+  for (int i = 0; i < request->name_count; i++) free(request->names[i]);
+  free(request->names);
+  free(request->filename);
   free(request->path);
   if (request->owner != NULL) (void)napi_delete_reference(request->env, request->owner);
   if (request->callback != NULL) (void)napi_delete_reference(request->env, request->callback);
@@ -126,15 +135,57 @@ static napi_value setup_error(napi_env env, directory_request *request, const ch
   return NULL;
 }
 
+static int visible_name(const struct dirent *entry) {
+  return strcmp(entry->d_name, ".") != 0 && strcmp(entry->d_name, "..") != 0;
+}
+
+static int compare_name(const struct dirent **left, const struct dirent **right) {
+  return strcmp((*left)->d_name, (*right)->d_name);
+}
+
+static bool time_ns(struct timespec value, int64_t *ns) {
+  return !__builtin_mul_overflow(value.tv_sec, INT64_C(1000000000), ns)
+    && !__builtin_add_overflow(*ns, value.tv_nsec, ns);
+}
+
+static void read_file_metadata(directory_request *request) {
+  request->name_count = scandir(request->path, &request->names, visible_name, compare_name);
+  if (request->name_count < 0) { request->error = errno; return; }
+  for (int i = 0; i < request->name_count; i++) {
+    struct dirent *entry = request->names[i];
+    if (strcmp(entry->d_name, request->filename) != 0) continue;
+    if (entry->d_type != DT_REG && entry->d_type != DT_UNKNOWN) return;
+    char *path;
+    if (asprintf(&path, "%s/%s", request->path, request->filename) < 0) { request->error = ENOMEM; return; }
+    struct stat st;
+    /* A fresh path lookup observes replaced ancestors and checks this file's own stat permissions. */
+    int status = fstatat(AT_FDCWD, path, &st, AT_SYMLINK_NOFOLLOW);
+    free(path);
+    if (status < 0 || !S_ISREG(st.st_mode) || (uint64_t)st.st_dev > INT64_MAX || (uint64_t)st.st_ino > INT64_MAX) return;
+    request->file_fields[0] = (int64_t)st.st_dev;
+    request->file_fields[1] = (int64_t)st.st_ino;
+    request->file_fields[2] = (int64_t)st.st_size;
+#ifdef __APPLE__
+    request->has_file = time_ns(st.st_mtimespec, &request->file_fields[3]) && time_ns(st.st_ctimespec, &request->file_fields[4]);
+#else
+    request->has_file = time_ns(st.st_mtim, &request->file_fields[3]) && time_ns(st.st_ctim, &request->file_fields[4]);
+#endif
+    return;
+  }
+}
+
 static void execute_directory(napi_env env, void *data) {
   (void)env;
   directory_request *request = data;
   directory_handle *handle = request->handle;
-  if (request->operation != OPEN_PATH && handle->fd < 0) {
+  if (handle != NULL && handle->fd < 0) {
     request->error = EBADF;
     return;
   }
   switch (request->operation) {
+    case FILE_METADATA:
+      read_file_metadata(request);
+      return;
     case OPEN_PATH:
     case OPEN_CHILD: {
       int flags = DIRECTORY_ACCESS | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK;
@@ -268,6 +319,26 @@ static void complete_directory(napi_env env, napi_status status, void *data) {
       }
       uuid[offset] = '\0';
       COMPLETE_JS(napi_create_string_utf8(env, uuid, offset, &argv[1]));
+    } else if (request->error == 0 && request->operation == FILE_METADATA) {
+      napi_value names;
+      COMPLETE_JS(napi_create_object(env, &argv[1]));
+      COMPLETE_JS(napi_create_array_with_length(env, (size_t)request->name_count, &names));
+      for (int i = 0; i < request->name_count; i++) {
+        napi_value name;
+        COMPLETE_JS(napi_create_string_utf8(env, request->names[i]->d_name, NAPI_AUTO_LENGTH, &name));
+        COMPLETE_JS(napi_set_element(env, names, (uint32_t)i, name));
+      }
+      COMPLETE_JS(napi_set_named_property(env, argv[1], "names", names));
+      if (request->has_file) {
+        const char *fields[] = { "dev", "ino", "size", "mtimeNs", "ctimeNs" };
+        napi_value file, value;
+        COMPLETE_JS(napi_create_object(env, &file));
+        for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); i++) {
+          COMPLETE_JS(napi_create_bigint_int64(env, request->file_fields[i], &value));
+          COMPLETE_JS(napi_set_named_property(env, file, fields[i], value));
+        }
+        COMPLETE_JS(napi_set_named_property(env, argv[1], "file", file));
+      }
     } else if (request->error == 0 && request->operation == READ) {
       COMPLETE_JS(napi_create_array_with_length(env, request->length, &argv[1]));
       for (size_t i = 0; i < request->length; i++) {
@@ -300,6 +371,18 @@ static void cleanup_directory(napi_async_cleanup_hook_handle handle, void *data)
   (void)napi_cancel_async_work(request->env, request->work);
 }
 
+static const char *copy_path(napi_env env, napi_value value, bool absolute, char **path) {
+  size_t length;
+  if (napi_get_value_string_utf8(env, value, NULL, 0, &length) != napi_ok) return "Directory path must be a string";
+  *path = malloc(length + 1);
+  if (*path == NULL) return "Cannot allocate directory path";
+  checked(napi_get_value_string_utf8(env, value, *path, length + 1, &length));
+  if (length == 0 || strlen(*path) != length) return "Directory path must not be empty or contain NUL";
+  if (absolute) return (*path)[0] == '/' ? NULL : "Directory path must be absolute";
+  if (strchr(*path, '/') != NULL || strcmp(*path, ".") == 0 || strcmp(*path, "..") == 0) return "Directory child must be one name";
+  return NULL;
+}
+
 static napi_value dispatch(napi_env env, napi_callback_info info) {
   napi_value argv[3];
   size_t argc = 3;
@@ -314,7 +397,8 @@ static napi_value dispatch(napi_env env, napi_callback_info info) {
   if (argc != expected || napi_typeof(env, argv[expected - 1], &callback_type) != napi_ok || callback_type != napi_function) {
     return setup_error(env, request, "Directory operation requires a callback");
   }
-  if (request->operation != OPEN_PATH) {
+  bool by_path = request->operation == OPEN_PATH || request->operation == FILE_METADATA;
+  if (!by_path) {
     bool tagged = false;
     if (napi_check_object_type_tag(env, argv[0], &directory_tag, &tagged) != napi_ok || !tagged) {
       return setup_error(env, request, "Expected an owned directory handle");
@@ -327,19 +411,10 @@ static napi_value dispatch(napi_env env, napi_callback_info info) {
     request->handle->busy = true;
     if (napi_create_reference(env, argv[0], 1, &request->owner) != napi_ok) return setup_error(env, request, "Cannot retain directory handle");
   }
-  if (request->operation == OPEN_PATH || request->operation == OPEN_CHILD || request->operation == MKDIR) {
-    napi_value value = argv[request->operation == OPEN_PATH ? 0 : 1];
-    size_t length;
-    if (napi_get_value_string_utf8(env, value, NULL, 0, &length) != napi_ok) return setup_error(env, request, "Directory path must be a string");
-    request->path = malloc(length + 1);
-    if (request->path == NULL) return setup_error(env, request, "Cannot allocate directory path");
-    checked(napi_get_value_string_utf8(env, value, request->path, length + 1, &length));
-    if (length == 0 || strlen(request->path) != length) return setup_error(env, request, "Directory path must not be empty or contain NUL");
-    if (request->operation == OPEN_PATH) {
-      if (request->path[0] != '/') return setup_error(env, request, "Directory path must be absolute");
-    } else if (strchr(request->path, '/') != NULL || strcmp(request->path, ".") == 0 || strcmp(request->path, "..") == 0) {
-      return setup_error(env, request, "Directory child must be one name");
-    }
+  if (by_path || request->operation == OPEN_CHILD || request->operation == MKDIR) {
+    const char *error = copy_path(env, argv[by_path ? 0 : 1], by_path, &request->path);
+    if (error == NULL && request->operation == FILE_METADATA) error = copy_path(env, argv[1], false, &request->filename);
+    if (error != NULL) return setup_error(env, request, error);
   }
   if (request->operation == READ) {
     double capacity;
@@ -359,8 +434,8 @@ static napi_value dispatch(napi_env env, napi_callback_info info) {
 }
 
 napi_value initialize_directory(napi_env env, napi_value exports) {
-  const char *names[] = { "directoryOpen", "directoryOpenAt", "directoryRead", "directoryMkdir", "directoryClose", "directoryVolume" };
-  for (intptr_t i = OPEN_PATH; i <= VOLUME; i++) {
+  const char *names[] = { "directoryOpen", "directoryOpenAt", "directoryRead", "directoryMkdir", "directoryClose", "directoryVolume", "directoryFileMetadata" };
+  for (intptr_t i = OPEN_PATH; i <= FILE_METADATA; i++) {
     napi_value function;
     if (napi_create_function(env, names[i], NAPI_AUTO_LENGTH, dispatch, (void *)i, &function) != napi_ok ||
         napi_set_named_property(env, exports, names[i], function) != napi_ok) return NULL;

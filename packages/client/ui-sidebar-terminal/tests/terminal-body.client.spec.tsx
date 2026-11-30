@@ -169,6 +169,16 @@ it('keeps one emulator across rename and locale updates, applies snapshots and o
   expect(disconnect).toHaveBeenCalledOnce()
 })
 
+it('acknowledges consecutive output after each xterm write when browser frames are suspended', () => {
+  vi.stubGlobal('requestAnimationFrame', vi.fn(() => 1))
+  const snapshot: TerminalViewState = { ...idle, info, phase: 'connected', writable: true }
+  const h = mount(snapshot)
+  for (const revision of [1, 2, 3]) {
+    h.update({ ...snapshot, render: { revision, frame: { type: 'output', sequence: revision, data: String(revision) } } })
+    expect(h.model.acknowledge).toHaveBeenLastCalledWith(revision)
+  }
+})
+
 it('displays disconnect, close and exit states and offers explicit reconnection and takeover', () => {
   const h = mount({ ...idle, info, phase: 'connecting' })
   expect(h.view.getByRole('status').textContent).toBe(en.connecting)
@@ -278,37 +288,50 @@ it('reads the current theme on xterm render and releases the cursor listener on 
 })
 
 it('fits only visible writable terminals with measurable dimensions and clamps the provider limits', () => {
+  const frames: FrameRequestCallback[] = []
+  const cancel = vi.fn()
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback) - 1)
+  vi.stubGlobal('cancelAnimationFrame', cancel)
+  const frame = (): void => {
+    measure?.()
+    measure?.()
+    expect(frames).toHaveLength(1)
+    frames.shift()!(0)
+  }
   const state: TerminalViewState = { ...idle, info, phase: 'connected', writable: true }
   const h = mount(state)
   const terminal = fake.terminals[0]!
   expect(h.model.resize).toHaveBeenCalledWith(120, 40)
   h.model.resize.mockClear()
   fake.dimensions = { cols: 500, rows: 300 }
-  measure?.()
+  frame()
   expect(h.model.resize).toHaveBeenCalledWith(200, 100)
   h.model.resize.mockClear()
   h.update(state, false)
-  measure?.()
+  frame()
   h.update({ ...state, writable: false }, true)
-  measure?.()
+  frame()
   expect(h.model.resize).not.toHaveBeenCalled()
   expect(terminal.resize).toHaveBeenLastCalledWith(80, 24)
   boxWidth = 0
   h.update(state)
-  measure?.()
+  frame()
   boxWidth = 800; boxHeight = 0
-  measure?.()
+  frame()
   h.update({ ...state, info: { ...info, cols: 81 } })
   expect(h.model.resize).not.toHaveBeenCalled()
   boxHeight = 600
   fake.dimensions = undefined
-  measure?.()
+  frame()
   h.update({ ...state, environment: undefined })
   fake.dimensions = { cols: 40, rows: 20 }
-  measure?.()
+  frame()
   h.update(state)
-  for (const dimensions of [{ cols: 1, rows: 20 }, { cols: 40, rows: 0 }]) { fake.dimensions = dimensions; measure?.() }
+  for (const dimensions of [{ cols: 1, rows: 20 }, { cols: 40, rows: 0 }]) { fake.dimensions = dimensions; frame() }
   expect(h.model.resize).not.toHaveBeenCalled()
+  measure?.()
+  h.view.unmount()
+  expect(cancel).toHaveBeenCalledExactlyOnceWith(0)
 })
 
 it.each(titleSurfaces)('shows saved and attached terminal names in the $name', (surface) => {

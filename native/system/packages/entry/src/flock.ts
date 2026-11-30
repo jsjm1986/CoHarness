@@ -6,14 +6,6 @@ interface FlockBinding {
   tryLock(fd: number, callback: (errno: number) => void): void
 }
 
-let binding: FlockBinding | undefined
-
-function loadBinding(): FlockBinding {
-  if (binding) return binding
-  binding = loadSystemBinding('flock') as FlockBinding
-  return binding
-}
-
 /**
  * Attempt an exclusive, nonblocking POSIX flock on the caller's descriptor.
  * The syscall runs in asynchronous work, so acquisition can occur after this
@@ -28,7 +20,8 @@ function loadBinding(): FlockBinding {
  */
 export async function tryLockExclusive(fd: number): Promise<void> {
   const errno = await new Promise<number>((resolve) => {
-    loadBinding().tryLock(fd, resolve)
+    const binding = loadSystemBinding('flock') as FlockBinding
+    binding.tryLock(fd, resolve)
   })
   if (errno === 0) return
   const code = getSystemErrorName(-errno)

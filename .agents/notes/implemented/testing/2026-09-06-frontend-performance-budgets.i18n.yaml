@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/testing/2026-09-06-frontend-performance-budgets.md
 document:
-  en: 188d0be0104bd7256275ad5421d5c6667234df4a
-  zh: d138e2a0f3c9e965893d8c36ae7c0db166f4b1d2
+  en: 8438149f1330be29aa13ce151ef90d788022981b
+  zh: 5878fbc6080f772de65c0eb91d5a901c7c4d1764
 /agent-note-frontend-large-session-performance-budgets:
   en: 443578f129feecd8
   zh: fcc3b1bf7dcdb1fb
@@ -12,8 +12,8 @@ document:
   en: 9bf1200b5f980008
   zh: d2dc07922817c581
 /agent-note-frontend-large-session-performance-budgets/decision:
-  en: 0ff66ffe55696498
-  zh: c05736fde021bcc4
+  en: 8a1434180898ee41
+  zh: fbfeb0d251ab96ba
 /agent-note-frontend-large-session-performance-budgets/calibration:
   en: f3be2a0d346e80cc
   zh: c49cc56e7714f68c

@@ -743,7 +743,6 @@ export interface ConversationSessionInjected {
   /** Restore an empty input from storage, then mirror its semantic draft until unbound. */
   bindDraftMirror: (
     write: (draft: string | DraftSnapshot) => void,
-    initialDraft?: string | DraftSnapshot,
   ) => () => void
 }
 

@@ -1,6 +1,6 @@
 import type { NodeProjectFiles } from '../node-content-files.ts'
 import {getProjectContentBinding,NodeContentUnavailable} from '../node-content-store.ts'
-import { RuntimeStartBlockedError, RuntimeAssignmentMissingError, RuntimeGenerationConflictError, type InstanceRepository, type RuntimeInstanceSnapshot, type RuntimeTarget, type RuntimeStartIntent, type RuntimeStopReason,
+import { RuntimeStartBlockedError, RuntimeAssignmentMissingError, RuntimeGenerationConflictError, type InstanceRepository, type RuntimeInstanceSnapshot, type RuntimeStartEligibility, type RuntimeTarget, type RuntimeStartIntent, type RuntimeStopReason,
   type RuntimeStopLease, type RuntimeStopOperationId, type RuntimeStopPurpose } from '../instances.ts'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import type { PersonalRuntimePolicy } from '../instances.ts'
@@ -52,6 +52,12 @@ function activeOwnerPredicate(target: RuntimeTarget): string {
       )`
     : `owner.status='active'`
 }
+
+const expiredReadyBinding = `i.observed_state='ready' AND i.desired_state='running' AND i.stop_reason IS NULL
+        AND i.node_connection_id IS NOT NULL AND harness.node_execution_available(i.organization_id,i.assigned_node_id)
+        AND EXISTS (SELECT 1 FROM harness.node_agents agent WHERE agent.organization_id=i.organization_id
+          AND agent.node_id=i.assigned_node_id AND agent.attachment_state='managed' AND agent.execution_ready
+          AND (agent.connection_id,agent.connection_epoch) IS DISTINCT FROM (i.node_connection_id,i.node_connection_epoch))`
 
 const RUNTIME_TOKEN_CACHE_CAPACITY = 256
 
@@ -311,25 +317,26 @@ export class PostgresInstanceRepository implements InstanceRepository {
     }
   }
 
-  async markExpiredConnectionStopping(target: RuntimeTarget, generation: number, administratorUserId?: number): Promise<boolean> {
+  async markExpiredConnectionStopping(target: RuntimeTarget, generation: number, administratorUserId?: number, retainRunning = false): Promise<boolean> {
     const owner = ownerJoin(target, 5)
     const claim = async (database: Queryable): Promise<boolean> => {
       const result = await database.query(`UPDATE harness.instances i
-        SET desired_state='stopped',observed_state='stopping',
-          stop_reason=CASE WHEN i.stop_reason='manual' THEN 'manual' ELSE 'access-change' END,updated_at=now()
+        SET desired_state=CASE WHEN $7 THEN i.desired_state ELSE 'stopped' END,observed_state='stopping',
+          stop_reason=CASE WHEN $7 THEN 'failed' WHEN i.stop_reason='manual' THEN 'manual' ELSE 'access-change' END,updated_at=now()
         FROM harness.${target.kind === 'user' ? 'users' : 'projects'} owner
         WHERE owner.id=${target.kind === 'user' ? 'i.user_id' : 'i.project_id'}
           AND owner.organization_id=i.organization_id AND i.organization_id=$1 AND i.assigned_node_id=$2
           AND ${owner.predicate} AND i.generation=$4 AND i.observed_state IN ('starting','ready','stopping')
+          AND (NOT $7 OR (${activeOwnerPredicate(target)} AND ${expiredReadyBinding}))
           AND NOT EXISTS(SELECT 1 FROM harness.runtime_destructive_operations operation
             WHERE operation.organization_id=i.organization_id AND operation.runtime_id=i.runtime_id)
           AND harness.node_execution_available(i.organization_id,i.assigned_node_id)
+          AND i.node_connection_id IS NOT NULL AND NOT harness.runtime_node_execution_allowed(
+            i.organization_id,i.assigned_node_id,i.node_connection_id,i.node_connection_epoch)
           AND NOT EXISTS(SELECT 1 FROM harness.node_resource_requests request
             WHERE request.organization_id=i.organization_id AND request.node_id=i.assigned_node_id
-              AND request.runtime_kind=$6 AND request.runtime_public_id=owner.public_id AND request.generation=i.generation)
-          AND i.node_connection_id IS NOT NULL AND NOT harness.runtime_node_execution_allowed(
-            i.organization_id,i.assigned_node_id,i.node_connection_id,i.node_connection_epoch)`,
-      [this.context.organizationId, this.context.nodeId, target.id, generation, target.runtimeId ?? null, target.kind])
+              AND request.runtime_kind=$6 AND request.runtime_public_id=owner.public_id AND request.generation=i.generation)`,
+      [this.context.organizationId, this.context.nodeId, target.id, generation, target.runtimeId ?? null, target.kind, retainRunning])
       return result.rowCount === 1
     }
     return administratorUserId === undefined ? claim(this.context.pool) : this.withAdministrator(administratorUserId, claim)
@@ -348,6 +355,7 @@ export class PostgresInstanceRepository implements InstanceRepository {
         AND i.assigned_node_id=$2 AND owner.public_id=$3 AND ${activeOwner} AND ${runtimeAddress(target, 7)}
         AND harness.node_execution_available(i.organization_id,i.assigned_node_id)
         AND i.observed_state='stopped' AND i.provisioning_state='ready'
+        AND ($8 OR i.stop_reason IN ('shutdown','failed'))
         AND NOT EXISTS(SELECT 1 FROM harness.runtime_destructive_operations operation
           WHERE operation.organization_id=i.organization_id AND operation.runtime_id=i.runtime_id)
         AND ($6='explicit' OR (i.stop_reason IS DISTINCT FROM 'manual' AND ($6<>'webhook' OR i.stop_reason='idle')))
@@ -372,9 +380,15 @@ export class PostgresInstanceRepository implements InstanceRepository {
     return Number(generation)
   }
 
-  async startEligibility(target: RuntimeTarget): Promise<{ stopReason: RuntimeStopReason | null } | null> {
+  async startEligibility(target: RuntimeTarget): Promise<RuntimeStartEligibility | null> {
     const owner = ownerJoin(target)
-    const result = await this.context.pool.query<{ stop_reason: RuntimeStopReason | null }>(`SELECT i.stop_reason
+    const result = await this.context.pool.query<{
+      stop_reason: RuntimeStopReason | null
+      port: number
+      observed_state: string
+      generation: string
+      launch_stamp: string | null
+    }>(`SELECT i.stop_reason,i.port,i.observed_state,i.generation::text,i.launch_stamp
       FROM harness.instances i ${owner.join}
       WHERE i.organization_id=$1 AND i.assigned_node_id=$2 AND ${owner.predicate} AND ${activeOwnerPredicate(target)}
         AND i.provisioning_state='ready'
@@ -383,7 +397,13 @@ export class PostgresInstanceRepository implements InstanceRepository {
           i.organization_id,i.assigned_node_id,i.node_connection_id,i.node_connection_epoch))`,
     [this.context.organizationId, this.context.nodeId, target.id, target.runtimeId ?? null])
     const row = result.rows[0]
-    return row === undefined ? null : { stopReason: row.stop_reason }
+    return row === undefined ? null : {
+      stopReason: row.stop_reason,
+      port: row.port,
+      state: row.observed_state,
+      generation: Number(row.generation),
+      launchStamp: row.launch_stamp,
+    }
   }
 
   async markReady(target: RuntimeTarget, generation: number): Promise<void> {
@@ -424,8 +444,9 @@ export class PostgresInstanceRepository implements InstanceRepository {
   }
 
   /**
-   * Recover durable running intent after infrastructure failure; recent legacy
-   * stops retain their compatibility window. Explicit and idle stops stay stopped.
+   * Find local assignments for reconcile after an infrastructure stop or a new managed connection.
+   * @param activityCutoff - earliest activity accepted for legacy stopped assignments.
+   * @returns recoverable assignments, newest activity first.
    */
   async warmTargets(activityCutoff: number): Promise<RuntimeTarget[]> {
     const result = await this.context.pool.query<{ kind: 'user' | 'project'; public_id: string; runtime_id: RuntimeId }>(`SELECT i.runtime_id,
@@ -434,9 +455,10 @@ export class PostgresInstanceRepository implements InstanceRepository {
       FROM harness.instances i
       LEFT JOIN harness.users u ON u.id=i.user_id AND u.organization_id=i.organization_id
       LEFT JOIN harness.projects p ON p.id=i.project_id AND p.organization_id=i.organization_id
-      WHERE i.organization_id=$1 AND i.assigned_node_id=$2 AND i.observed_state='stopped'
-        AND i.provisioning_state='ready' AND i.stop_reason IN ('shutdown','failed')
-        AND (i.desired_state='running' OR i.last_activity_at > to_timestamp($3/1000.0))
+      WHERE i.organization_id=$1 AND i.assigned_node_id=$2 AND i.provisioning_state='ready'
+        AND ((i.observed_state='stopped' AND i.stop_reason IN ('shutdown','failed')
+          AND (i.desired_state='running' OR i.last_activity_at > to_timestamp($3/1000.0)))
+          OR (${expiredReadyBinding}))
       ORDER BY i.last_activity_at DESC`, [this.context.organizationId, this.context.nodeId, activityCutoff])
     return result.rows.map(row => ({ kind: row.kind, id: publicNumber(row.public_id, row.kind), runtimeId: row.runtime_id }))
   }

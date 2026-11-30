@@ -8,13 +8,15 @@ import { dirname, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import ts from 'typescript'
 import { TypeScriptProject } from './ts-project.ts'
+import { hasTypertRemoteNavigation } from './publication-payload.ts'
+import { authoredHostSources } from './package-host-sources.ts'
 
 const GATE = 'verify-client-packages'
 const CLIENT_MANIFEST_GLOB = 'packages/*/*/package.json'
 const MANIFEST_GLOBS = ['packages/*/*/package.json', 'apps/*/package.json', 'vendor/*/package.json']
 const CONFIG_GLOB = 'packages/*/*/tsdown.config.ts'
 export const PLATFORM_SOURCE = 'packages/client/web/src/platform.ts'
-const PARSER_PRELOAD_SOURCE = 'packages/client/modules/src/index.ts'
+const PARSER_PRELOAD_SOURCE = 'packages/client/modules/src/module-bootstrap.ts'
 const STATIC_PRESET_SOURCE = 'packages/client/tsdown.client.ts'
 const CORDIS = '@deepseek-ai/cordis'
 const DSH_PREFIX = '@deepseek-ai/dsh-'
@@ -44,6 +46,8 @@ export interface ClientPackage extends ClientDeclaration {
   readonly staticLinked: boolean
   /** Production source locations grouped by imported package name. */
   readonly sourceUses: Readonly<Record<string, readonly string[]>>
+  /** Installed libraries used by published Node entrypoints, including generated Remote descriptors. */
+  readonly hostRuntimeUses?: readonly string[]
   /** Installed implementation dependencies. */
   readonly dependencies: Readonly<Record<string, string>>
   /** Consumer-supplied dependencies. */
@@ -500,8 +504,8 @@ function collectDependencyViolations(facts: ClientPackageFacts): string[] {
       if (rule.kind === 'dependency') {
         if (actual.length === 1 && actual[0] === 'dependencies') continue
         violations.push(
-          pkg.manifest + ': ' + name + ' (' + describeOrigins(rule.origins) + ') is a runtime import'
-          + ' retained by a statically linked artifact; declare it only in dependencies, found '
+          pkg.manifest + ': ' + name + ' (' + describeOrigins(rule.origins) + ') is a runtime import retained by '
+          + (pkg.dynamic ? 'a published Node entrypoint' : 'a statically linked artifact') + '; declare it only in dependencies, found '
           + describeSections(actual),
         )
         continue
@@ -582,6 +586,11 @@ function expectedSections(
     return expected
   }
 
+  for (const name of pkg.hostRuntimeUses ?? []) {
+    if (platformModuleNames.has(name) && !isInternalDsh(name)) {
+      expected.set(name, { kind: 'dependency', origins: new Set(['published Node entrypoint']) })
+    }
+  }
   const add = (name: string, origin: string): void => {
     if (name === pkg.name) return
     const kind = staticInputs.has(name) ? 'dev' : isInternalDsh(name) ? 'peer-dev' : undefined
@@ -724,6 +733,7 @@ function formatCycle(
 interface Manifest {
   name?: unknown
   dsh?: unknown
+  exports?: Record<string, unknown>
   dependencies?: Record<string, string>
   peerDependencies?: Record<string, string>
   devDependencies?: Record<string, string>
@@ -903,6 +913,14 @@ async function readFacts(root: string): Promise<ClientPackageFacts> {
         sourceUses.set(name, locations)
       }
     }
+    const hostRuntimeUses = new Set<string>()
+    if (declaration.dynamic) {
+      const published = { dir: packageDirectory, manifestPath, manifest }
+      for (const file of authoredHostSources(root, published, collectRuntimeLocalSourceSpecifiers)) {
+        for (const name of collectRuntimeSourcePackageUses(file.path, file.source)) hostRuntimeUses.add(name)
+      }
+    }
+    if (hasTypertRemoteNavigation(manifest)) hostRuntimeUses.add('zod')
     packages.push({
       ...declaration,
       staticLinked: staticLinkedPackages.has(declaration.name),
@@ -910,6 +928,7 @@ async function readFacts(root: string): Promise<ClientPackageFacts> {
         [...sourceUses].sort(([left], [right]) => left.localeCompare(right))
           .map(([name, locations]) => [name, [...locations].sort()]),
       ),
+      hostRuntimeUses: [...hostRuntimeUses].sort(),
       dependencies: manifest.dependencies ?? {},
       peerDependencies: manifest.peerDependencies ?? {},
       devDependencies: manifest.devDependencies ?? {},

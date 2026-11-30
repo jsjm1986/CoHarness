@@ -1,12 +1,18 @@
-/** Bounded HTTP keep-alive ownership over independent node-service streams. */
+/** Bounded HTTP keep-alive and HTTP/2 multiplexed trunk ownership over independent node-service streams. */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { Agent } from 'node:http'
+import http2, { type ClientHttp2Session } from 'node:http2'
 import { performance } from 'node:perf_hooks'
 import type { Socket } from 'node:net'
 import type { Duplex } from 'node:stream'
 import type { RuntimeNodeId } from './runtime-catalog.ts'
 import type { GatewayNodeServices, NodeServiceConfig } from './node-service.ts'
-import { NodeServiceError } from './node-service-stream.ts'
+import {
+  NODE_SERVICE_H2_INITIAL_WINDOW_BYTES,
+  NODE_SERVICE_H2_MAX_CONCURRENT_STREAMS,
+  NodeServiceError,
+  nodeServiceH2Duplex,
+} from './node-service-stream.ts'
 import { operationPhase, timeOperation } from './operation-timing.ts'
 
 /**
@@ -49,13 +55,14 @@ interface Entry {
   idle?: ReturnType<typeof setTimeout>
 }
 
-interface Acquisition {
+interface Acquisition<T> {
   revision: number
-  operation: Promise<NodeServiceHttpLease>
+  operation: Promise<T>
 }
 
 interface PendingAcquisition {
   nodeId: RuntimeNodeId
+  h2: boolean
   interactive: boolean
   grant(): void
   reject(error: NodeServiceError): void
@@ -71,6 +78,32 @@ export interface NodeServiceHttpLease {
   /** Return a completely consumed response connection to its bounded idle owner. */
   release(): void
   /** Close this request's connection after cancellation, refusal or incomplete response. */
+  destroy(): void
+}
+
+interface H2Trunk {
+  nodeId: RuntimeNodeId
+  owner: AbortController
+  activeStreams: number
+  maxStreams: number
+  opening: boolean
+  borrowed: boolean
+  closing: boolean
+  ready: Promise<void>
+  stream?: Duplex
+  session?: ClientHttp2Session
+  idle?: ReturnType<typeof setTimeout>
+}
+
+/** One concurrent stream slot leased from a multiplexed HTTP/2 (h2c) node-service trunk. */
+export interface NodeServiceH2Lease {
+  /** Shared HTTP/2 client session; each caller opens its own isolated stream. */
+  readonly session: ClientHttp2Session
+  /** This request reused an established or coalesced HTTP/2 trunk. */
+  readonly reused: boolean
+  /** Release this stream slot after the response completes cleanly. */
+  release(): void
+  /** Release this stream slot after cancellation or stream-local failure without killing healthy sibling streams. */
   destroy(): void
 }
 
@@ -92,8 +125,10 @@ export interface NodeServiceHttpPoolDiagnostics {
 /** Request authorization remains with both Gateways; only byte connections are retained. */
 export class NodeServiceHttpPool {
   private readonly entries = new Set<Entry>()
-  private readonly openings = new Set<Promise<NodeServiceHttpLease>>()
+  private readonly openings = new Set<Promise<unknown>>()
   private readonly transports = new Map<Entry, Promise<void>>()
+  private readonly h2Trunks = new Set<H2Trunk>()
+  private readonly h2Transports = new Map<H2Trunk, Promise<void>>()
   private closed = false
   private closing?: Promise<void>
   private revision = 0
@@ -108,8 +143,206 @@ export class NodeServiceHttpPool {
    * @param services - existing global/per-computer connection admission and lease owner.
    * @param config - validated idle retention and waiting request limits.
    */
-  constructor(private readonly services: Pick<GatewayNodeServices, 'open' | 'revalidate' | 'released' | 'capacity'>,
-    private readonly config: NodeServiceConfig) {}
+  constructor(
+    private readonly services: Pick<GatewayNodeServices, 'open' | 'revalidate' | 'released' | 'capacity'>
+      & Partial<Pick<GatewayNodeServices, 'supportsH2'>>,
+    private readonly config: NodeServiceConfig,
+  ) {}
+
+  /**
+   * Lease one concurrent stream on a multiplexed HTTP/2 (h2c) trunk when both endpoints support HTTP/2.
+   * Returns `null` when HTTP/2 trunking is disabled or unsupported by the remote peer.
+   * @param nodeId - currently authorized exact computer.
+   * @param signal - request cancellation; cancelling one caller aborts only its own wait, not sibling streams.
+   * @returns a stream lease on the shared HTTP/2 session, or `null` to fall back to the HTTP/1.1 pool.
+   */
+  acquireH2(nodeId: RuntimeNodeId, signal: AbortSignal): Promise<NodeServiceH2Lease | null> {
+    if (this.config.http2Trunk === false || this.services.supportsH2?.(nodeId) !== true) {
+      return Promise.resolve(null)
+    }
+    return this.trackOpening(this.acquireOrWait(nodeId, signal, false, true, () => this.tryAcquireH2(nodeId, signal)))
+  }
+
+  private tryAcquireH2(nodeId: RuntimeNodeId, signal: AbortSignal): Acquisition<NodeServiceH2Lease> | undefined {
+    const revision = this.revision
+    let reusable: H2Trunk | undefined
+    let openingTrunk: H2Trunk | undefined
+    for (const trunk of this.h2Trunks) {
+      if (trunk.nodeId !== nodeId || trunk.closing) continue
+      if (!trunk.opening && (trunk.stream === undefined || trunk.stream.destroyed || trunk.session === undefined
+        || trunk.session.closed || trunk.session.destroyed)) {
+        this.destroyH2Trunk(trunk)
+        continue
+      }
+      if (trunk.activeStreams >= trunk.maxStreams) continue
+      if (!trunk.opening) { reusable = trunk; break }
+      if (openingTrunk === undefined) openingTrunk = trunk
+    }
+    if (reusable !== undefined) {
+      return { revision, operation: this.reuseH2Trunk(reusable, signal) }
+    }
+    if (openingTrunk !== undefined) {
+      return { revision, operation: this.joinOpeningH2Trunk(openingTrunk, signal) }
+    }
+    if (this.services.capacity(nodeId) === 'available') return { revision, operation: this.openH2Trunk(nodeId, signal) }
+  }
+
+  private waitWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+    if (signal.aborted) return Promise.reject(new NodeServiceError(409, 'node-service/cancelled'))
+    return new Promise<T>((resolve, reject) => {
+      const abort = () => { reject(new NodeServiceError(409, 'node-service/cancelled')) }
+      signal.addEventListener('abort', abort, { once: true })
+      void promise.then(
+        value => { signal.removeEventListener('abort', abort); resolve(value) },
+        (error: unknown) => { signal.removeEventListener('abort', abort); reject(error) },
+      )
+    })
+  }
+
+  private async openH2Trunk(nodeId: RuntimeNodeId, signal: AbortSignal): Promise<NodeServiceH2Lease> {
+    const owner = new AbortController()
+    let resolveReady!: () => void
+    let rejectReady!: (error: unknown) => void
+    const ready = new Promise<void>((resolve, reject) => { resolveReady = resolve; rejectReady = reject })
+    void ready.catch(() => { /* Individual waiters observe rejection on their own branch. */ })
+    const trunk: H2Trunk = {
+      nodeId,
+      owner,
+      activeStreams: 1,
+      maxStreams: NODE_SERVICE_H2_MAX_CONCURRENT_STREAMS,
+      opening: true,
+      borrowed: false,
+      closing: false,
+      ready,
+    }
+    this.h2Trunks.add(trunk)
+    const openWork = (async () => {
+      try {
+        const stream = await timeOperation('nodeServiceOpen', () => this.services.open(nodeId, trunk.owner.signal, 'h2'))
+        trunk.stream = stream
+        const streamClosed = stream.closed ? Promise.resolve() : new Promise<void>(resolve => {
+          stream.once('close', () => { this.destroyH2Trunk(trunk); resolve() })
+        })
+        const closed = Promise.all([streamClosed, this.services.released(stream)]).then(() => {})
+        this.h2Transports.set(trunk, closed)
+        void closed.then(() => { this.h2Transports.delete(trunk); this.changed() })
+        if (this.closed || trunk.closing || stream.destroyed) throw new NodeServiceError(503, 'node-service/unavailable')
+        const disconnected = () => { this.destroyH2Trunk(trunk) }
+        stream.once('error', disconnected)
+        stream.once('end', disconnected)
+        const h2Stream = nodeServiceH2Duplex(stream)
+        const session = http2.connect('http://node.gateway.invalid', {
+          createConnection: () => h2Stream,
+          settings: {
+            maxConcurrentStreams: NODE_SERVICE_H2_MAX_CONCURRENT_STREAMS,
+            initialWindowSize: NODE_SERVICE_H2_INITIAL_WINDOW_BYTES,
+          },
+        })
+        trunk.session = session
+        session.on('error', () => { this.destroyH2Trunk(trunk) })
+        session.on('goaway', () => {
+          trunk.closing = true
+          if (trunk.activeStreams === 0) this.destroyH2Trunk(trunk)
+        })
+        session.once('close', () => { this.destroyH2Trunk(trunk) })
+        trunk.opening = false
+        resolveReady()
+      } catch (error) {
+        this.destroyH2Trunk(trunk)
+        rejectReady(error)
+        throw error
+      }
+    })()
+    this.trackOpening(openWork)
+    try {
+      await this.waitWithAbort(ready, signal)
+      return this.borrowH2(trunk, signal)
+    } catch (error) {
+      this.releaseH2Slot(trunk)
+      throw error
+    }
+  }
+
+  private async joinOpeningH2Trunk(trunk: H2Trunk, signal: AbortSignal): Promise<NodeServiceH2Lease> {
+    trunk.activeStreams += 1
+    try {
+      await this.waitWithAbort(trunk.ready, signal)
+      return this.borrowH2(trunk, signal)
+    } catch (error) {
+      this.releaseH2Slot(trunk)
+      throw error
+    }
+  }
+
+  private async reuseH2Trunk(trunk: H2Trunk, signal: AbortSignal): Promise<NodeServiceH2Lease> {
+    clearTimeout(trunk.idle); trunk.idle = undefined
+    trunk.activeStreams += 1
+    try {
+      const stream = trunk.stream
+      if (stream === undefined || trunk.session === undefined || trunk.session.closed || trunk.session.destroyed) {
+        throw new NodeServiceError(503, 'node-service/unavailable')
+      }
+      this.metrics.revalidateCalls += 1
+      await this.waitWithAbort(timeOperation('nodeLeaseCheck', () => this.services.revalidate(stream)), signal)
+      return this.borrowH2(trunk, signal)
+    } catch (error) {
+      if (!signal.aborted && !trunk.closing) this.destroyH2Trunk(trunk)
+      this.releaseH2Slot(trunk)
+      throw error
+    }
+  }
+
+  private borrowH2(trunk: H2Trunk, signal: AbortSignal): NodeServiceH2Lease {
+    if (this.closed) throw new NodeServiceError(503, 'node-service/closed')
+    if (signal.aborted) throw new NodeServiceError(409, 'node-service/cancelled')
+    const session = trunk.session
+    if (trunk.closing || trunk.stream?.destroyed || session === undefined || session.closed || session.destroyed) {
+      throw new NodeServiceError(503, 'node-service/unavailable')
+    }
+    const reused = trunk.borrowed
+    trunk.borrowed = true
+    if (reused) this.metrics.reused += 1
+    else this.metrics.opened += 1
+    let settled = false
+    const release = () => {
+      if (settled) return
+      settled = true
+      this.releaseH2Slot(trunk)
+    }
+    return { session, reused, release, destroy: release }
+  }
+
+  private releaseH2Slot(trunk: H2Trunk): void {
+    trunk.activeStreams -= 1
+    if (trunk.activeStreams > 0) { this.changed(); return }
+    if (trunk.opening) {
+      // Every waiter cancelled while the trunk was still dialing.
+      this.destroyH2Trunk(trunk)
+      return
+    }
+    if (this.closed || trunk.closing || trunk.stream?.destroyed || trunk.stream?.writableEnded
+      || trunk.session === undefined || trunk.session.closed || trunk.session.destroyed) {
+      this.destroyH2Trunk(trunk)
+      return
+    }
+    clearTimeout(trunk.idle)
+    trunk.idle = setTimeout(() => { this.destroyH2Trunk(trunk) }, this.config.httpIdleTimeoutMs)
+    trunk.idle.unref()
+    this.changed()
+    this.trimIdle(trunk.nodeId)
+  }
+
+  private destroyH2Trunk(trunk: H2Trunk): void {
+    trunk.closing = true
+    this.h2Trunks.delete(trunk)
+    clearTimeout(trunk.idle); trunk.idle = undefined
+    trunk.owner.abort()
+    if (trunk.session !== undefined && !trunk.session.destroyed) {
+      if (trunk.activeStreams > 0) trunk.session.destroy(new NodeServiceError(503, 'node-service/unavailable'))
+      else trunk.session.destroy()
+    }
+    trunk.stream?.destroy()
+  }
 
   /**
    * Borrow a matching idle connection or open one without replaying an HTTP request.
@@ -119,13 +352,17 @@ export class NodeServiceHttpPool {
    * @returns an exclusive request lease.
    */
   acquire(nodeId: RuntimeNodeId, signal: AbortSignal, interactive = false): Promise<NodeServiceHttpLease> {
-    const operation = this.acquireOrWait(nodeId, signal, interactive)
+    return this.trackOpening(this.acquireOrWait(nodeId, signal, interactive, false, () => this.tryAcquire(nodeId, signal, interactive)))
+  }
+
+  private trackOpening<T>(operation: Promise<T>): Promise<T> {
     this.openings.add(operation)
     void operation.then(() => { this.openings.delete(operation) }, () => { this.openings.delete(operation) })
     return operation
   }
 
-  private async acquireOrWait(nodeId: RuntimeNodeId, signal: AbortSignal, interactive: boolean): Promise<NodeServiceHttpLease> {
+  private async acquireOrWait<T>(nodeId: RuntimeNodeId, signal: AbortSignal, interactive: boolean, h2: boolean,
+    tryAcquire: () => Acquisition<T> | undefined): Promise<T> {
     let deadline: number | undefined
     let busyRevision: number | undefined
     for (;;) {
@@ -133,10 +370,10 @@ export class NodeServiceHttpPool {
       if (signal.aborted) throw new NodeServiceError(409, 'node-service/cancelled')
       if (deadline !== undefined && performance.now() >= deadline) throw new NodeServiceError(504, 'node-service/timeout')
       this.dispatch()
-      let grant = busyRevision === this.revision ? undefined : this.tryAcquire(nodeId, signal, interactive)
+      let grant = busyRevision === this.revision ? undefined : tryAcquire()
       if (grant === undefined) {
         deadline ??= performance.now() + this.config.httpQueueTimeoutMs
-        grant = await this.waitForGrant(nodeId, signal, interactive, deadline, busyRevision)
+        grant = await this.waitForGrant(nodeId, signal, interactive, h2, tryAcquire, deadline, busyRevision)
       }
       try { return await grant.operation } catch (error) {
         if (!(error instanceof NodeServiceError) || error.code !== 'node-service/busy') throw error
@@ -157,18 +394,30 @@ export class NodeServiceHttpPool {
     }
     for (const waiter of this.waiters) if (waiter.interactive) waiter.grant()
     for (const waiter of this.waiters) if (!waiter.interactive) waiter.grant()
-    if (this.waiters.size === 0 || [...this.transports.keys()].some(entry => !this.entries.has(entry))) return
+    if (this.waiters.size === 0
+      || [...this.transports.keys()].some(entry => !this.entries.has(entry))
+      || [...this.h2Transports.keys()].some(trunk => !this.h2Trunks.has(trunk))) return
     for (const waiter of this.waiters) {
-      if (this.services.capacity(waiter.nodeId) !== 'global') continue
+      const pressure = this.services.capacity(waiter.nodeId)
+      if (pressure === 'node') {
+        const idleHttp = waiter.h2 && [...this.entries].find(entry => entry.nodeId === waiter.nodeId && !entry.busy)
+        if (idleHttp) { this.destroy(idleHttp); break }
+        const idleTrunk = [...this.h2Trunks].find(trunk => trunk.nodeId === waiter.nodeId && !trunk.opening && trunk.activeStreams === 0 && this.h2Transports.has(trunk))
+        if (idleTrunk !== undefined) { this.destroyH2Trunk(idleTrunk); break }
+        continue
+      }
+      if (pressure !== 'global') continue
       const idle = [...this.entries].filter(entry => !entry.busy && this.transports.has(entry))
       const evict = idle.find(entry => !entry.interactive) ?? idle[0]
-      if (evict !== undefined) this.destroy(evict)
-      break
+      if (evict !== undefined) { this.destroy(evict); break }
+      const idleTrunk = [...this.h2Trunks].find(trunk => !trunk.opening && trunk.activeStreams === 0 && this.h2Transports.has(trunk))
+      if (idleTrunk !== undefined) { this.destroyH2Trunk(idleTrunk); break }
     }
   }
 
-  private waitForGrant(nodeId: RuntimeNodeId, signal: AbortSignal, interactive: boolean, deadline: number, busyRevision?: number): Promise<Acquisition> {
-    if (!this.canWait(nodeId, interactive)) return Promise.reject(new NodeServiceError(503, 'node-service/busy'))
+  private waitForGrant<T>(nodeId: RuntimeNodeId, signal: AbortSignal, interactive: boolean, h2: boolean,
+    tryAcquire: () => Acquisition<T> | undefined, deadline: number, busyRevision?: number): Promise<Acquisition<T>> {
+    if (!this.canWait(nodeId, interactive, h2)) return Promise.reject(new NodeServiceError(503, 'node-service/busy'))
     const waitingOnNode = this.waitingByNode.get(nodeId) ?? 0
     if (this.waiters.size >= this.config.httpMaxPendingRequests || waitingOnNode >= this.config.httpMaxPendingPerNode) {
       return Promise.reject(new NodeServiceError(503, 'node-service/busy'))
@@ -176,7 +425,7 @@ export class NodeServiceHttpPool {
     const remaining = deadline - performance.now()
     if (remaining <= 0) return Promise.reject(new NodeServiceError(504, 'node-service/timeout'))
     const stopWaiting = operationPhase('nodeQueue')
-    return new Promise<Acquisition>((resolve, reject) => {
+    return new Promise<Acquisition<T>>((resolve, reject) => {
       const finish = (): void => {
         if (!this.waiters.delete(waiter)) return
         const remainingOnNode = this.waitingByNode.get(nodeId)! - 1
@@ -186,12 +435,12 @@ export class NodeServiceHttpPool {
         stopWaiting()
       }
       const waiter: PendingAcquisition = {
-        nodeId, interactive,
+        nodeId, interactive, h2,
         grant: AsyncLocalStorage.bind(() => {
           if (signal.aborted) { cancel(); return }
           if (performance.now() >= deadline) { waiter.reject(new NodeServiceError(504, 'node-service/timeout')); return }
           if (busyRevision === this.revision) return
-          const grant = this.tryAcquire(nodeId, signal, interactive)
+          const grant = tryAcquire()
           if (grant !== undefined) { finish(); resolve(grant) }
         }),
         reject: error => { finish(); reject(error) },
@@ -208,14 +457,18 @@ export class NodeServiceHttpPool {
     })
   }
 
-  private canWait(nodeId: RuntimeNodeId, interactive: boolean): boolean {
+  private canWait(nodeId: RuntimeNodeId, interactive: boolean, h2: boolean): boolean {
     const pressure = this.services.capacity(nodeId)
-    return [...this.entries, ...this.transports.keys()].some(entry =>
+    if ([...this.entries, ...this.transports.keys()].some(entry =>
       (pressure === 'global' || entry.nodeId === nodeId) && (entry.owner.signal.aborted ||
-        !entry.upgraded && (pressure === 'global' || entry.busy && (interactive || !entry.interactive))))
+        !entry.upgraded && (h2 || pressure === 'global' || entry.busy && (interactive || !entry.interactive))))) {
+      return true
+    }
+    return [...this.h2Trunks, ...this.h2Transports.keys()].some(trunk =>
+      pressure === 'global' || trunk.nodeId === nodeId)
   }
 
-  private tryAcquire(nodeId: RuntimeNodeId, signal: AbortSignal, interactive: boolean): Acquisition | undefined {
+  private tryAcquire(nodeId: RuntimeNodeId, signal: AbortSignal, interactive: boolean): Acquisition<NodeServiceHttpLease> | undefined {
     const revision = this.revision
     let reserved: Entry | undefined, ordinary: Entry | undefined
     for (const entry of this.entries) {
@@ -294,7 +547,7 @@ export class NodeServiceHttpPool {
         this.changed()
         // A waiter can outlive all eligible HTTP borrowers if the last one becomes a WebSocket.
         for (const waiter of this.waiters) {
-          if (!this.canWait(waiter.nodeId, waiter.interactive)) waiter.reject(new NodeServiceError(503, 'node-service/busy'))
+          if (!this.canWait(waiter.nodeId, waiter.interactive, waiter.h2)) waiter.reject(new NodeServiceError(503, 'node-service/busy'))
         }
       },
       destroy: () => {
@@ -316,11 +569,22 @@ export class NodeServiceHttpPool {
   }
 
   private trimIdle(nodeId: RuntimeNodeId): void {
-    const idle = [...this.entries].filter(entry => !entry.busy).sort((a, b) => Number(a.interactive) - Number(b.interactive))
+    const idle = [
+      ...[...this.entries].filter(entry => !entry.busy).sort((a, b) => Number(a.interactive) - Number(b.interactive)),
+      ...[...this.h2Trunks].filter(trunk => !trunk.opening && !trunk.closing && trunk.activeStreams === 0),
+    ]
+    const evict = (entry: Entry | H2Trunk) => {
+      if ('activeStreams' in entry) this.destroyH2Trunk(entry)
+      else this.destroy(entry)
+    }
+    let globalExcess = idle.length - this.config.httpMaxIdleConnections
     const own = idle.filter(entry => entry.nodeId === nodeId)
-    for (const entry of own.slice(0, Math.max(0, own.length - this.config.httpMaxIdlePerNode))) this.destroy(entry)
-    const remaining = idle.filter(entry => this.entries.has(entry))
-    for (const entry of remaining.slice(0, Math.max(0, remaining.length - this.config.httpMaxIdleConnections))) this.destroy(entry)
+    const removed = new Set(own.slice(0, Math.max(0, own.length - this.config.httpMaxIdlePerNode)))
+    for (const entry of removed) { evict(entry); globalExcess-- }
+    for (const entry of idle) {
+      if (globalExcess <= 0) break
+      if (!removed.has(entry)) { evict(entry); globalExcess-- }
+    }
   }
 
   private destroy(entry: Entry): void {
@@ -343,21 +607,31 @@ export class NodeServiceHttpPool {
       if (entry.busy) active += 1
       else idle += 1
     }
+    for (const trunk of this.h2Trunks) {
+      if (trunk.activeStreams > 0) active += 1
+      else idle += 1
+    }
     return { ...this.metrics, revalidateSkipped: 0, active, idle, waiting: this.waiters.size }
   }
 
   /**
    * Drain retained idle transports before the existing node detachment fence.
    * @param nodeId - affected computer, or all computers when omitted.
+   * @param invalidateActive - prevent further reuse of active trunks when node authority has changed.
    * @returns after the selected idle transports have actually closed.
    */
-  async closeIdle(nodeId?: RuntimeNodeId): Promise<void> {
+  async closeIdle(nodeId?: RuntimeNodeId, invalidateActive = false): Promise<void> {
+    if (invalidateActive) {
+      for (const trunk of this.h2Trunks) if (nodeId === undefined || trunk.nodeId === nodeId) trunk.closing = true
+    }
     if (nodeId === undefined) this.metrics.idleInvalidationsGlobal += 1
     else this.metrics.idleInvalidationsNode += 1
     const entries = [...this.transports].filter(([entry]) => !entry.busy && (nodeId === undefined || entry.nodeId === nodeId))
-    this.metrics.closedIdleEntries += entries.length
+    const trunks = [...this.h2Transports].filter(([trunk]) => trunk.activeStreams === 0 && (nodeId === undefined || trunk.nodeId === nodeId))
+    this.metrics.closedIdleEntries += entries.length + trunks.length
     for (const [entry] of entries) this.destroy(entry)
-    await Promise.all(entries.map(([, closed]) => closed))
+    for (const [trunk] of trunks) this.destroyH2Trunk(trunk)
+    await Promise.all([...entries.map(([, closed]) => closed), ...trunks.map(([, closed]) => closed)])
   }
 
   /** Stop admission and await opening and established service transports. @returns after all owned transports settle. */
@@ -367,8 +641,10 @@ export class NodeServiceHttpPool {
       this.changed()
       const entries = [...this.entries]
       for (const entry of entries) this.destroy(entry)
+      const trunks = [...this.h2Trunks]
+      for (const trunk of trunks) this.destroyH2Trunk(trunk)
       await Promise.allSettled([...this.openings])
-      await Promise.all(this.transports.values())
+      await Promise.all([...this.transports.values(), ...this.h2Transports.values()])
     })()
   }
 }

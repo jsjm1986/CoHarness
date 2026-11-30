@@ -15,6 +15,7 @@ import type { PerformanceUsageMode } from '../../submission-settings.ts'
 import type {} from '@deepseek-ai/dsh-session-stats/client'
 import type { TokenUsageProjection } from '@deepseek-ai/dsh-token-meter/client'
 import type { ChatViewSlotProps } from '../contract/slots.ts'
+import stripCss from '../contract/ComposerStatsStrip.module.css'
 import { formatTokensPerSecond, formatTurnStepCounts } from './message-chrome.ts'
 import { deriveStats, type WindowStats } from './window-stats.ts'
 import { formatCacheHitPercent, formatExactTokens, formatTokens } from './token-format.ts'
@@ -283,7 +284,7 @@ export const StatsPills = memo(function StatsPills({ useSession, useProjection, 
     const cacheHit = hasTokens ? cacheHitPercent(usage) : null
     if (speed === null && cacheHit === null) return null
     return (
-      <div className={css.root} data-composer-stats role="group" aria-label={t('stats.details')}>
+      <div className={stripCss.strip} data-composer-stats role="group" aria-label={t('stats.details')}>
         {speed !== null && <span className={css.pill}><IconGaugeOutline16 />{speed}</span>}
         {cacheHit !== null && (
           <span className={css.pill}><IconDatabaseOutline16 />{t('stats.cacheHit', { percent: cacheHit })}</span>
@@ -295,7 +296,7 @@ export const StatsPills = memo(function StatsPills({ useSession, useProjection, 
   // data-composer-stats: InputBar's `.root:has([data-composer-stats])` rule
   // tightens the composer's bottom clearance only while this row renders.
   return (
-    <div className={css.root} data-composer-stats role="group" aria-label={t('stats.details')}>
+    <div className={stripCss.strip} data-composer-stats role="group" aria-label={t('stats.details')}>
       {stats.steps > 0 && (
         <TimePill
           stats={stats}

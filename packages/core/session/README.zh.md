@@ -156,6 +156,8 @@ kind: "package-reference"
 - 回放／fork：`create(id, { seed })` 校验并冻结连续的当前格式日志，再重建 surface；请求头必须包含提供方／模型，assistant 消息必须包含提供方／模型来源。持久化层在构造该当前格式 seed 前负责读取兼容性处理。`fork(source, boundary?, childSessionId?)` 选择已完成轮次前缀并记录谱系。
 - 压缩：`dsh-compaction-basic` 为摘要检查点追加一个替换用 `user/message`，而 `dsh-compaction-tool-result-pruner` 追加仅修改内容的 `tool/result` 替换。工具配对边界策略及其缓存归 [`dsh-compaction` seam](../../compaction/compaction/README.zh.md) 所有；此包拥有有序 surface 成员关系、替换校验与 `replaceGeneration`。
 
+`Session.appendConfirmed` 为有条件的存储事务预留下一序号。写入器确认后，它才一并发布候选事件、模型可见内容和观察者通知。若写入结果无法确认，当前写入器必须等待重新加载会话。
+
 <a id="model-experience"></a>
 ## 模型体验
 

@@ -13,7 +13,7 @@ kind: "package-reference"
 
 冷新建与历史准备只续等经核验的 Gateway 待启动凭据，保留原载荷和确切目标。每次请求沿用普通超时；第一份凭据给出总等待上限，后续响应不能延长。取消、网络响应丢失、凭据无效或变化以及普通 HTTP 失败均不自动重放。热准备仍为一次请求，标签页草稿和选择继续由现有 Session runtime 持有。 对话意图失败时只发布安全类别（`denied`、`preset-unavailable` 或 `unavailable`），并保留原操作 ID 和预约身份。Host 诊断消息和详情不进入展示状态；显式重试会清除类别并复用同一意图。 排队消息恢复按连接退避查询原回执，原所属 Host 确认就绪后可立即查询。
 
-账户工作台在此对象层上增加惰性的 `SessionRuntimePool`。池只为当前账户聚合列表和标准 props 查询，每个目标运行时仍保留自己的 API client、ConnectionController、SessionManager、事件流和 scope 资源。目标只有在 Gateway 校验成员关系并签发绑定 generation 的 principal 后才会接入；移除面板只释放其引用，不会停止 Host 任务。独立消费方持有引用期间，目标连接继续保留。 Runtime 的来源快照、目标和可见会话集合都未变化时，复用该 Runtime 的会话列表。工作区通知只在草稿变化或前次写入需要重试时保存标签页恢复索引。
+账户工作台在此对象层上增加惰性的 `SessionRuntimePool`。池只为当前账户聚合列表和标准 props 查询，每个目标运行时仍保留自己的 API client、ConnectionController、SessionManager、事件流和 scope 资源。运行时组装提供镜像工厂，为每个目标连接创建自己的工作区镜像。目标只有在 Gateway 校验成员关系并签发绑定 generation 的 principal 后才会接入；移除面板只释放其引用，不会停止 Host 任务。独立消费方持有引用期间，目标连接继续保留。 Runtime 的来源快照、目标和可见会话集合都未变化时，复用该 Runtime 的会话列表。工作区通知只在草稿变化或前次写入需要重试时保存标签页恢复索引。
 
 已认证的浏览器页面在本标签页的 session storage 中，以 `dsh.sessions.current.v3.<accountId>.<runtimeId>.<target>` 保存引导连接的选择，其中 `<target>` 为 `personal` 或 `project-<projectId>`。只有已认证页面的确切 Runtime 能确定该命名空间。刷新时，在初始列表请求期间并行恢复本标签页的历史；账号与 Runtime 基线仍决定其可见性。缺少确切身份或作用域记录时采用通常的历史优先选择。旧的 local storage 记录保留但不被接纳。独立 Host 和显式载体保留既有选择行为。
 
@@ -120,6 +120,8 @@ Session 权限目录要求存在当前所有者。撤下 runtime 时，先移除
 <a id="workspace-and-session-lists"></a>
 ## Workspace 与 Session 列表
 
+已认证的 Web 客户端按账户、运行时和作用域保存侧栏预览，有效期为 24 小时。Host 的实时会话列表确认成员资格后，客户端才会打开已保存的会话正文。仅已获 Host 确认的工作区改动和归档状态会写入侧栏缓存。退出或切换账户时，浏览器会清除两层存储。
+
 应用加载期间，已认证的 Web 文档可以提供 `startupDraft` 输入桥接。Runtime 核对桥接提供的账号、节点、Runtime 和范围与当前文档一致后，才将其作为提前读取 Session 历史的依据。
 
 `WorkspaceRuntime.startInitialSelection()` 在等待首次列表基线及准备好的 Session 时，通过工作区列表发布可选标记 `initialSelectionPending`。完成、被新导航取代、工作区基线读取失败、准备失败或释放都会移除标记。释放只取消本次导航等待，不影响其他历史读取者；失败后仅在权威列表输入变化时重试。
@@ -158,6 +160,8 @@ SlotRegistry 分别为 renderer 提供 `useSessions` 与 `useWorkspaces` 的裸 
 
 `SessionRuntime.search(query, signal, progress?)` 是基于 `session.search` RPC 的无状态操作。可选回调独立发布各已连接 Runtime 的结果及待完成或失败状态；最终 Promise 仍返回合并结果。搜索不会建立新的 Runtime 连接。取消后不再发布进度，结果身份始终包含 Runtime。它返回经过排序的会话／snippet 对，但不会将查询条件、加载状态或错误状态写入共享 Session 列表，因此每个 UI 所有者都自行负责防抖、取消、抑制陈旧响应和回退呈现。`searchResultLimit` 将 `SESSION_SEARCH_RESULT_LIMIT`——即响应 schema 自身强制执行的上限——作为注入的呈现数据重新公开，使客户端插件无需复制该值。它是协议常量而非逐连接状态，因此连接 handle 不携带它。
 
+Sessions Pool 保存当前账号下已连接且已核验的 Runtime 和电脑组合的最近一次成功列表读取耗时。测量从浏览器发起 RPC 到解码回复，最多 32 条，在内存中保留 30 秒。账号验证变化、连接换代或目标释放时清除相应数据。采样复用 Sessions 服务正常发起的读取。
+
 <a id="new-session-and-the-blank-mirror"></a>
 ## New Session 与 blank 镜像
 
@@ -181,6 +185,8 @@ SlotRegistry 分别为 renderer 提供 `useSessions` 与 `useWorkspaces` 的裸 
 `ConversationSnapshot.queue` 是 Host 提供的 `agent.inbox.nextTurn` 权威瞬态快照；待处理的 next-step steering（中途引导）不进入此投影。每行携带其 `MessageId`、所有内容块均为文本时的完整可编辑文本，以及扁平化预览；图片块会从预览中省略，因为对话 dock 会单独渲染其持久化缩略图。Host 根据持久 `agent/inbox/spliced` 变更派生完整 `session/queue` 快照，并在重连时发送基线；面向单条消息的 `agent/inbox/inserted`、`claimed` 与 `discarded` 通知不用于重建该投影。`Session.updateQueue()` 经 Host 侧 `Inbox.splice()` 发送编辑／移除操作，客户端不做乐观变更，因此下一份 Host 快照是唯一可见的提交结果，claim 竞态则可能呈现 `queue-item-not-found`。
 
 `session.beginSubmission` 在调用方开始序列化和发送之前，同步地把一条本地回显写入 `SessionSnapshot.pendingSubmissions`，使会话界面能在提交点击的同一帧渲染该消息。Session 依据自身实时 running 状态与请求 mode 固定 `transcript`、`queued` 或 `steering` 位置；prompt 的 `requestId` 即关联身份，Host 会把它回显为持久 user source 的 `rpcId`。每个身份都会跟踪其队列与 splice 位置：queued 与 steering 回显在 Host 发布已接受的队列身份后延迟一个动画帧退役；transcript 回显等待持久录取——已录取回显会一直登记到携带它的队列发布移除其行为止。仅从队列移除并不构成失败证据：`canceled` splice 会立即使被移除的回显失败，而已离开队列且未录取的回显会在移除之后记录的下一条 `request/context` 或 `turn/end` 边界处失败。新的 follow 基线会把所有在 `asOfSeq` 及之前已被队列观察到的身份按已观察接受，即使其持久录取不在已加载窗口内。缓冲、重放或从更早历史页补入的持久用户消息即使早于已安装历史窗口，也会确认身份匹配的提交；处理该回执不会追加旧内容或重放旧队列变更。当首次打开或重连修复把未决 transcript 回执留在恢复尾页之前时，Session 会按连续顺序最多补读 `MAX_HISTORY_EXPANSION_PAGES` 页更早历史；找到回执时只 prepend 到达该回执所需的页面，未找到时丢弃这些读取结果，而不是扩大驻留窗口。此前为空的完整窗口在重连尾页修复后可以恢复 `hasMore`，因为之后的输入录取可能已经创建更早前缀。已识别的 prompt 失败与 `abandon()` 会立即使未录取回显退役；销毁则按已观察处理已录取回显、按失败处理其余未决回显。每次退役恰好触发一次 `onRetire`；已观察的退役携带按内容顺序排列的持久图片引用，以便 composer 释放成功的草稿。回显只存在于 Client 内存中；重新加载与重连后，会话仅从持久事件重建。
+
+本地回显会在提交期间显示进度。宿主收件箱观测或托管持久回执确认同一请求后，回显显示电脑已收到。对应队列或对话事件到达后，由事件接替回显。
 
 在明确所属电脑的受管对话中，排队发送可以等待短暂断线恢复。原标签页保留草稿和请求 ID，直到所属 Runtime 确认受理。每次补发前读取持久回执，并重新核对账号、电脑、Runtime 和 Session。目标变化、明确拒绝或等候到期时，输入框保留草稿并恢复操作。自动补发适用于排队输入。
 

@@ -5,7 +5,7 @@
 // streaming fences highlight (with their banner language visible) since the
 // incremental fence-highlight decision, so `*.streaming.txt` fixtures with
 // fenced code pin shiki span trees where react-markdown had the plain arm.
-import { cleanup, render } from '@testing-library/react'
+import { cleanup, render, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { MarkdownText } from './markdown-test-components.tsx'
 
@@ -52,8 +52,9 @@ function serializeChildren(element: Element, indent: string, inPre: boolean): st
   return out
 }
 
-function renderCase(text: string, streaming: boolean): string {
+async function renderCase(text: string, streaming: boolean): Promise<string> {
   const { container, unmount } = render(<MarkdownText text={text} streaming={streaming} />)
+  await waitFor(() => { expect(container.querySelector('.katex-pending')).toBeNull() })
   const out = [...container.childNodes].map(child => serialize(child, '', false)).join('')
   unmount()
   return out
@@ -258,10 +259,10 @@ const CORPUS: Record<string, string> = {
 describe('MarkdownText DOM parity fixtures', () => {
   for (const [name, text] of Object.entries(CORPUS)) {
     it(`settled: ${name}`, async () => {
-      await expect(renderCase(text, false)).toMatchFileSnapshot(`./fixtures/markdown-dom/${name}.settled.txt`)
+      await expect(await renderCase(text, false)).toMatchFileSnapshot(`./fixtures/markdown-dom/${name}.settled.txt`)
     })
     it(`streaming: ${name}`, async () => {
-      await expect(renderCase(text, true)).toMatchFileSnapshot(`./fixtures/markdown-dom/${name}.streaming.txt`)
+      await expect(await renderCase(text, true)).toMatchFileSnapshot(`./fixtures/markdown-dom/${name}.streaming.txt`)
     })
   }
 })

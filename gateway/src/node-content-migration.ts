@@ -10,7 +10,8 @@ import { NodeContentPublication,recordNodeContentDomainReceipt, type NodeContent
 const relations = {
   conversation_sessions:['id'],conversation_events:['session_id','seq'],conversation_search:['session_id','event_seq'],
   conversation_append_batches:['batch_id'],conversation_participants:['conversation_id','user_id'],
-  conversation_interaction_responses:['interaction_kind','interaction_id'],conversation_draft_reservations:['scope_key','draft_id'],
+  conversation_interaction_responses:['interaction_kind','interaction_id'],project_decisions:['decision_id'],
+  project_decision_versions:['decision_id','version'],conversation_draft_reservations:['scope_key','draft_id'],
   conversation_migrations:['id'],conversation_migrated_events:['migration_id','seq'],execution_sessions:['id'],execution_inputs:['id'],
   execution_scopes:['id'],execution_relays:['id'],desktop_session_confirmations:['id'],
   project_journal:['id'],project_journal_state:['project_id'],project_journal_requests:['request_id'],
@@ -29,7 +30,7 @@ const scopedValues=(b:NodeContentBinding,t:Relation):string[]=>[b.organizationId
 const jobCoordinates=(b:NodeContentBinding):string[]=>[b.organizationId,b.projectId,b.runtimeId,b.nodeId,b.volumeId]
 const coreManifestDomains:Partial<Record<NodeContentDomain,Relation[]>>={
   sessions:['conversation_sessions','conversation_events','conversation_search','conversation_append_batches','conversation_draft_reservations','conversation_migrations','conversation_migrated_events'],
-  collaboration:['conversation_participants','conversation_interaction_responses'],
+  collaboration:['conversation_participants','conversation_interaction_responses','project_decisions','project_decision_versions'],
   execution:['execution_sessions','execution_inputs','execution_scopes','execution_relays','desktop_session_confirmations'],
   progress:['project_journal','project_journal_state','project_journal_requests','project_journal_materials'],
   search:['conversation_search','conversation_archive_search'],

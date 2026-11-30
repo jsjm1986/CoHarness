@@ -60,7 +60,7 @@ Add one entry per server; nothing else is required. After the harness starts, th
 | `serverName` | required | Namespace for the server's tool names; `[A-Za-z0-9_-]{1,32}`, unique inside one registration scope |
 | `command` / `args` / `env` / `cwd` | — | stdio: executable, arguments, extra env merged over scrubbed ambient env, working directory |
 | `processGraceMs` / `processCloseTimeoutMs` | `2000` / `5000` | stdio: termination grace and managed-range observation bound |
-| `startupTimeoutMs` | unset | Optional budget for template resolution, negotiation, connection, and the initial tool sync; stdio process admission defaults to `120,000` |
+| `startupTimeoutMs` | unset | Optional budget for SDK loading, template resolution, negotiation, connection, and the initial tool sync; stdio process admission defaults to `120,000` |
 | `closeTimeoutMs` | `5,000` | Budget for transport closure and pending local work to settle |
 | `expandTemplates` | `false` | Resolve `${credential:REF}` in transport strings at runtime and redact resolved values from diagnostics |
 | `url` / `headers` | — | streamable-http: endpoint URL and extra request headers |
@@ -246,6 +246,8 @@ These limits describe what you cannot do with this plugin and when it needs oper
 
 <a id="dev-note"></a>
 ### Dev Note
+
+The package includes the JavaScript chunks generated beside its runtime entry so deferred imports resolve in an installed deployment.
 
 <details>
 <summary>Working context for maintainers — click to expand</summary>

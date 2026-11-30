@@ -22,7 +22,7 @@ import {
   createApiProxy,
   DEFAULT_COLD_BLANK_PROBE_MAX_BYTES,
 } from './api-proxy.ts'
-import { DEFAULT_WORKSPACE_FILE_MAX_BYTES, DEFAULT_WORKSPACE_FILE_MAX_ENTRIES, DEFAULT_WORKSPACE_FILE_MAX_LINES, DEFAULT_WORKSPACE_FILE_MAX_RESOURCES } from './workspace-files.ts'
+import { DEFAULT_WORKSPACE_FILE_STAT_CONCURRENCY, DEFAULT_WORKSPACE_FILE_MAX_BYTES, DEFAULT_WORKSPACE_FILE_MAX_ENTRIES, DEFAULT_WORKSPACE_FILE_MAX_LINES, DEFAULT_WORKSPACE_FILE_MAX_RESOURCES } from './workspace-files.ts'
 import { DEFAULT_COLD_SUMMARY_CACHE_MAX_BYTES, DEFAULT_COLD_SUMMARY_CACHE_MAX_ENTRIES } from './cold-summary-cache.ts'
 import {
   DEFAULT_SESSION_LOG_COMPRESSION_LEVEL,
@@ -89,6 +89,8 @@ export interface Config {
   workspaceFileMaxLines?: number
   /** Maximum direct children returned by one remote Workspace listing. */
   workspaceFileMaxEntries?: number
+  /** Maximum concurrent metadata reads for one directory listing. */
+  workspaceFileStatConcurrency?: number
   /** Maximum Client metadata records retained for this runtime. */
   workspaceFileMaxResources?: number
 }
@@ -113,10 +115,12 @@ export class ApiProxyService extends Service implements ApiProxy {
     coldSummaryCacheMaxBytes: z.number().step(1).min(0).max(Number.MAX_SAFE_INTEGER).default(DEFAULT_COLD_SUMMARY_CACHE_MAX_BYTES),
     workspaceFileMaxBytes: z.number().step(1).min(1).default(DEFAULT_WORKSPACE_FILE_MAX_BYTES),
     workspaceFileMaxLines: z.number().step(1).min(1).default(DEFAULT_WORKSPACE_FILE_MAX_LINES),
+    workspaceFileStatConcurrency: z.number().step(1).min(1).default(DEFAULT_WORKSPACE_FILE_STAT_CONCURRENCY),
     workspaceFileMaxEntries: z.number().step(1).min(1).default(DEFAULT_WORKSPACE_FILE_MAX_ENTRIES),
     workspaceFileMaxResources: z.number().step(1).min(1).default(DEFAULT_WORKSPACE_FILE_MAX_RESOURCES),
   })
 
+  readonly openPersonalSessionCatalog: NonNullable<ApiProxy['openPersonalSessionCatalog']>
   readonly desktop: ApiProxy['desktop']
   readonly sessions: ApiProxy['sessions']
   readonly subagents: ApiProxy['subagents']
@@ -154,9 +158,11 @@ export class ApiProxyService extends Service implements ApiProxy {
       ...(config.coldSummaryCacheMaxBytes === undefined ? {} : { coldSummaryCacheMaxBytes: config.coldSummaryCacheMaxBytes }),
       ...(config.workspaceFileMaxBytes === undefined ? {} : { workspaceFileMaxBytes: config.workspaceFileMaxBytes }),
       ...(config.workspaceFileMaxLines === undefined ? {} : { workspaceFileMaxLines: config.workspaceFileMaxLines }),
+      ...(config.workspaceFileStatConcurrency === undefined ? {} : { workspaceFileStatConcurrency: config.workspaceFileStatConcurrency }),
       ...(config.workspaceFileMaxEntries === undefined ? {} : { workspaceFileMaxEntries: config.workspaceFileMaxEntries }),
       ...(config.workspaceFileMaxResources === undefined ? {} : { workspaceFileMaxResources: config.workspaceFileMaxResources }),
     })
+    this.openPersonalSessionCatalog = api.openPersonalSessionCatalog.bind(api)
     this.desktop = api.desktop
     this.sessions = api.sessions
     this.subagents = api.subagents

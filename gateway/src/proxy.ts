@@ -303,11 +303,13 @@ export function createProxyHandlers(
 
   const targetFor = (context: GatewayRequestContext): RuntimeTarget => runtimeTargetOf(context.runtime)
 
-  function refuseStopped(req: IncomingMessage, res: ServerResponse, target: RuntimeTarget, lang: GatePageLanguage): void {
+  function refuseStopped(req: IncomingMessage, res: ServerResponse, context: GatewayRequestContext, lang: GatePageLanguage): void {
     res.setHeader('cache-control', 'no-store')
     if (wantsHtml(req)) {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
-      res.end(stoppedPage(target, lang))
+      const handoff = deps.projectDecisions !== undefined && context.scope.kind === 'project' && !context.scope.steward && context.environment !== undefined
+        ? { projectId: context.scope.projectId, runtimeId: context.environment.id, nodeId: context.environment.nodeId, principalId: context.user.id } : undefined
+      res.end(stoppedPage(targetFor(context), lang, handoff))
     } else {
       res.writeHead(409, { 'content-type': 'application/json' })
       res.end(JSON.stringify({ error: { code: 'INSTANCE_STOPPED', message: `${gateCopy(lang)('stoppedHeading')} ${gateCopy(lang)('stoppedBody')}` } }))
@@ -387,7 +389,7 @@ export function createProxyHandlers(
     const endpoint = await instances.liveEndpoint(target)
     if (endpoint === null) {
       if (await instances.stopReasonOf(target) === 'manual') {
-        if (res !== null) refuseStopped(req, res, target, lang)
+        if (res !== null) refuseStopped(req, res, context, lang)
         return null
       }
       if (isRuntimeAssetRequest(req.method, selection.pathname)) {
@@ -495,7 +497,7 @@ export function createProxyHandlers(
         }
       } catch (error) {
         if (error instanceof RuntimeStartBlockedError) {
-          if (error.code === 'INSTANCE_STOPPED') refuseStopped(req, res, ready.target, lang)
+          if (error.code === 'INSTANCE_STOPPED') refuseStopped(req, res, context, lang)
           else { res.writeHead(503, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: error.reason })) }
           return
         }

@@ -735,7 +735,9 @@ export function apply(ctx: Context): void {
       return {
         views,
         releaseSessionImages: (id) => { conversation.releaseSessionImages(id) },
-        bindDraftMirror: (write, initialDraft) => inputHub.shell(sessionId).bindMirror(write, initialDraft),
+        bindDraftMirror: write => inputHub.shell(sessionId).bindMirror(
+          write, slots.bindStore(chatStore, sessionId).store.getSnapshot().draft,
+        ),
       }
     },
   }, ConversationSession)

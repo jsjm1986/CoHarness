@@ -1,4 +1,6 @@
 /** Project membership is governed centrally; private roots, participants and interaction results stay on the owning volume. */
+import { changeProjectDecision, readAccountDecisions, type ProjectDecisionMutation, type ProjectDecisionView } from './project-decisions.ts'
+import { decisionAccount, decisionParticipant, decisionWriterEligibility } from './project-decision-account.ts'
 import type { Pool, PoolClient } from 'pg'
 import { CollaborationDeniedError, type AccountConversationView, type CollaborationAction, type ConversationAccess, type ConversationCollaborationView } from './collaboration.ts'
 import type { NodeContentBinding, NodeContentStore } from './node-content-store.ts'
@@ -148,27 +150,124 @@ export class NodeContentCollaboration {
    * @param projectId - public project id. @param ids - requested ids. @returns readable ids within this Runtime.
    */
   async readableSessionIds(userId: number, runtimeId: RuntimeId, projectId: number, ids: readonly string[]): Promise<string[]> {
+    return (await this.readableSessionMetadata(userId, runtimeId, projectId, ids)).map(row => row.sessionId)
+  }
+
+  /** Filter supplied Session ids and return inherited visibility + project metadata in one query.
+   * @param userId - account. @param runtimeId - allocation. @param projectId - public project id.
+   * @param ids - requested ids. @returns readable ids paired with inherited visibility and project id.
+   */
+  async readableSessionMetadata(
+    userId: number,
+    runtimeId: RuntimeId,
+    projectId: number,
+    ids: readonly string[],
+  ): Promise<Array<{ readonly sessionId: string; readonly visibility: 'project' | 'private'; readonly projectId: number }>> {
     this.checkRuntime(runtimeId)
-    return this.authorizedRead(userId,async (actor,read)=>{
-    if (actor.project !== projectId) throw new CollaborationDeniedError('forbidden')
-    return read(async tx=>(await tx.query<{ id: string }>(`SELECT c.id FROM node_content.conversation_sessions c
-      JOIN node_content.conversation_sessions r ON r.organization_id=c.organization_id AND r.runtime_id=c.runtime_id AND r.id=c.root_session_id
-      WHERE c.organization_id=$1 AND c.runtime_id=$2 AND ${visible} AND c.id=ANY($5::text[])
-        AND c.status<>'deleted' AND r.status<>'deleted'`, [this.binding.organizationId,runtimeId,actor.id,actor.administrator,ids])).rows.map(r=>r.id))
+    return this.authorizedRead(userId, async (actor, read) => {
+      if (actor.project !== projectId) throw new CollaborationDeniedError('forbidden')
+      return read(async tx => (await tx.query<{ id: string; visibility: 'project' | 'private' }>(`SELECT c.id, r.visibility FROM node_content.conversation_sessions c
+        JOIN node_content.conversation_sessions r ON r.organization_id=c.organization_id AND r.runtime_id=c.runtime_id AND r.id=c.root_session_id
+        WHERE c.organization_id=$1 AND c.runtime_id=$2 AND ${visible} AND c.id=ANY($5::text[])
+          AND c.status<>'deleted' AND r.status<>'deleted'`, [this.binding.organizationId, runtimeId, actor.id, actor.administrator, ids])).rows
+        .map(row => ({ sessionId: row.id, visibility: row.visibility, projectId: actor.project })))
     })
   }
 
-  private change<T>(userId: number, sessionId: string, action: CollaborationAction, work: (tx: PoolClient, actor: Actor, root: Root)=>Promise<T>): Promise<T> {
+  private change<T>(userId: number, sessionId: string, action: CollaborationAction, work: (tx: PoolClient, actor: Actor, root: Root, control: PoolClient)=>Promise<T>): Promise<T> {
     return transaction(this.control,async control => {
       const initial = await this.actor(control,userId,false)
+      if (action === 'write' && initial.mode !== 'rw') throw new CollaborationDeniedError('forbidden')
       return this.store.write(this.binding,async tx => {
         const root = await this.root(tx,sessionId)
         this.admit(initial,root,action)
         const actor=await this.actor(control,userId,true)
         this.admit(actor,root,action)
-        return work(tx,actor,root)
+        return work(tx,actor,root,control)
       },this.generation)
     })
+  }
+
+  /** @param userId - authenticated account. @param runtimeId - content allocation. @param projectId - public project.
+   * @param sessionId - optional Session filter. @returns questions on readable, unarchived roots.
+   */
+  listProjectDecisions(
+    userId: number,
+    runtimeId: RuntimeId,
+    projectId: number,
+    sessionId?: string,
+  ): Promise<ProjectDecisionView[]> {
+    this.checkRuntime(runtimeId)
+    const b = this.binding,
+      scope = { ...b, project: projectId }
+    return this.authorizedRead(userId, (actor, read) => {
+      if (actor.project !== projectId) throw new CollaborationDeniedError('forbidden')
+      return read(tx =>
+        readAccountDecisions(
+          tx,
+          'node_content',
+          b,
+          { sessionId },
+          { actorId: actor.id, administrator: actor.administrator, canWrite: actor.mode === 'rw' },
+          decisionWriterEligibility(this.control, scope, false),
+        ),
+      )
+    })
+  }
+
+  /** @param userId - authenticated account. @param runtimeId - content allocation. @param projectId - public project.
+   * @param sessionId - originating Session. @param decisionId - originating decision. @param mutation - versioned command.
+   * @returns the receipt and whether this transaction changed the local ledger.
+   */
+  async mutateProjectDecision(
+    userId: number,
+    runtimeId: RuntimeId,
+    projectId: number,
+    sessionId: string,
+    decisionId: string,
+    mutation: ProjectDecisionMutation,
+  ): ReturnType<typeof changeProjectDecision> {
+    this.checkRuntime(runtimeId)
+    const b = this.binding,
+      scope = { ...b, project: projectId }
+    const apply = (tx: PoolClient, actor: Actor, root: Root, control: Queryable, canWrite: boolean) => {
+      if (actor.project !== projectId) throw new CollaborationDeniedError('forbidden')
+      const eligible = decisionWriterEligibility(control, scope, true)
+      return changeProjectDecision(
+        tx,
+        'node_content',
+        b,
+        sessionId,
+        decisionId,
+        {
+          actorId: actor.id,
+          userId,
+          canWrite,
+          canManage: canWrite && (actor.administrator || actor.id === root.creator_user_id),
+        },
+        mutation,
+        async () => {
+          const current = await decisionAccount(control, scope, userId, true)
+          if (current?.mode !== 'rw') throw new CollaborationDeniedError('forbidden')
+          return decisionParticipant(current, scope, tx)
+        },
+        writer => eligible(writer, root),
+      )
+    }
+    try {
+      return await this.change(userId, sessionId, 'write', (tx, actor, root, control) =>
+        apply(tx, actor, root, control, true),
+      )
+    } catch (error) {
+      if (!(error instanceof CollaborationDeniedError) || error.code !== 'forbidden') throw error
+      return this.authorizedRead(userId, (actor, read) =>
+        read(async tx => {
+          const root = await this.root(tx, sessionId)
+          this.admit(actor, root, 'read')
+          return apply(tx, actor, root, this.control, false)
+        }),
+      )
+    }
   }
 
   /** Change inherited visibility after checking other contributors. @param userId - account. @param runtimeId - allocation.

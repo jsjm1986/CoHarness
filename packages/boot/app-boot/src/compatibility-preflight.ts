@@ -15,8 +15,12 @@ import { evaluatePluginCompatibility, pluginCompatibilityWarning } from './plugi
 import { readProfileCompatibility } from './profile-compatibility.ts'
 import { prepareRecoveryEntries } from './recovery-policy.ts'
 
-function readManifest(filename: string): object {
-  return JSON.parse(readFileSync(filename, 'utf8')) as object
+function readManifest(filename: string, cache?: Map<string, object>): object {
+  const cached = cache?.get(filename)
+  if (cached !== undefined) return cached
+  const parsed = JSON.parse(readFileSync(filename, 'utf8')) as object
+  cache?.set(filename, parsed)
+  return parsed
 }
 
 /** Render the patch wording an Include would report, through the profile's logger. */
@@ -27,18 +31,18 @@ function patchWarning(ctx: Context): (message: string, ...args: unknown[]) => vo
   }
 }
 
-function manifestOf(ctx: Context, name: string, parentURL: string): object | undefined {
+function manifestOf(ctx: Context, name: string, parentURL: string, cache: Map<string, object>): object | undefined {
   if (name.startsWith('cordis:')) return undefined
   const specifier = name.startsWith('#') ? resolvePluginResource(name, parentURL) : name
   const packages = ctx.get('pluginPackages')
   const pkg = packages?.packageOf(specifier, parentURL)
-  if (pkg !== undefined) return readManifest(pkg.manifestPath)
+  if (pkg !== undefined) return pkg.manifest
   const bare = barePackageName(specifier)
   if (bare !== undefined && packages === undefined) {
     // An embedder without the package service falls back to Node's own lookup, as `packageDirFromParent` does.
     for (const path of createRequire(parentURL).resolve.paths(bare) as string[]) {
       const filename = join(path, bare, 'package.json')
-      if (existsSync(filename)) return readManifest(filename)
+      if (existsSync(filename)) return readManifest(filename, cache)
     }
   }
   if (!isAbsolute(specifier) && !specifier.startsWith('.') && !specifier.startsWith('file:')) return undefined
@@ -51,7 +55,7 @@ function manifestOf(ctx: Context, name: string, parentURL: string): object | und
     throw error
   }
   while (true) {
-    try { return readManifest(join(dir, 'package.json')) }
+    try { return readManifest(join(dir, 'package.json'), cache) }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
       const parent = dirname(dir)
@@ -99,10 +103,11 @@ function preflight(
   const { exemptions, warnings } = readProfileCompatibility(profile.dir)
   for (const warning of warnings) process.stderr.write(`${warning}\n`)
   const includes = new Set<string>()
+  const manifests = new Map<string, object>()
   /** Only a compatibility conflict denies a row; every other failure keeps the Loader's own diagnosis. */
   const denial = (row: EntryOptions, base: string): string | undefined => {
     try {
-      const manifest = manifestOf(ctx, row.name, base)
+      const manifest = manifestOf(ctx, row.name, base, manifests)
       if (manifest === undefined) return undefined
       const issue = evaluatePluginCompatibility(manifest, exemptions)
       return issue === undefined || issue.exempted ? undefined : pluginCompatibilityWarning(issue)

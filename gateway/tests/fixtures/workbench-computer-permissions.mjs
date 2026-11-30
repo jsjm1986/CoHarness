@@ -107,6 +107,7 @@ try {
   await pool.query('UPDATE harness.computer_use_permissions SET enabled=false WHERE organization_id=$1 AND user_id=$2 AND node_id=$3', [organizationId, userUuid, a.nodeId])
   await observe('source-computer-revoked', cookie, remote.runtimeId)
   await observe('stranger-after-revocation', strangerCookie, strangerRemote.runtimeId)
+  await pool.query('UPDATE harness.computer_use_permissions SET enabled=true WHERE organization_id=$1 AND user_id=$2 AND node_id=$3', [organizationId, userUuid, a.nodeId])
   const before = (await pool.query('SELECT runtime_id,generation,observed_state FROM harness.instances WHERE organization_id=$1 ORDER BY runtime_id', [organizationId])).rows
   labels.set('cache-only-root', 'cached-only')
   for (const [label, runtimeId, owner, context] of [['a-primary', primary.runtimeId, user.id, a], ['a-secondary', second.runtimeId, user.id, a],
@@ -119,7 +120,6 @@ try {
   const cached = new PostgresWorkspaceCatalog(b)
   workbenchCatalog = createGatewayWorkbenchCatalogHandler({ instances: manager, collaboration, principals, workspaceCatalog: cached,
     maxResponseBytes: cfg.upstreamResponseLimitBytes, upstreamTimeoutMs: cfg.upstreamTimeoutMs })
-  await pool.query('UPDATE harness.computer_use_permissions SET enabled=true WHERE organization_id=$1 AND user_id=$2 AND node_id=$3', [organizationId, userUuid, a.nodeId])
   await observe('cached-both-computers-stopped', cookie, remote.runtimeId)
   const roots = await workbenchCatalog(user, new AbortController().signal)
   assert.equal(new Set(roots.items.filter(row => row.sessionId === 'cache-only-root').map(row => row.runtime.runtimeId)).size, 3)

@@ -226,17 +226,35 @@ export async function databaseUrlFromFile(env: NodeJS.ProcessEnv = process.env):
  * @returns the configured URL, with only the authority port replaced when a forward is configured.
  */
 export function databaseControlUrl(connectionString: string, tunnelPort: string | undefined): string {
+  return databaseTunnelUrl(connectionString,tunnelPort,'HGW_DATABASE_CONTROL_TUNNEL_PORT')
+}
+
+/**
+ * Resolve a separate foreground admission forward to the same governance database.
+ * @param connectionString - shared governance database URL.
+ * @param tunnelPort - optional loopback port for Session admission.
+ * @param controlPort - configured control forward, reserved for node control and access invalidations.
+ * @returns the unchanged business URL or the identical database through the dedicated port.
+ */
+export function databaseAdmissionUrl(connectionString: string, tunnelPort: string | undefined, controlPort: string | undefined): string {
+  if (tunnelPort !== undefined && tunnelPort === controlPort) {
+    throw new Error('HGW_DATABASE_ADMISSION_TUNNEL_PORT must differ from the control database port')
+  }
+  return databaseTunnelUrl(connectionString,tunnelPort,'HGW_DATABASE_ADMISSION_TUNNEL_PORT')
+}
+
+function databaseTunnelUrl(connectionString: string, tunnelPort: string | undefined, setting: string): string {
   if (tunnelPort === undefined) return connectionString
   if (!/^[1-9][0-9]{0,4}$/u.test(tunnelPort) || Number(tunnelPort) > 65_535) {
-    throw new Error('HGW_DATABASE_CONTROL_TUNNEL_PORT must be a TCP port from 1 to 65535')
+    throw new Error(`${setting} must be a TCP port from 1 to 65535`)
   }
   const url = URL.parse(connectionString)
   if (url === null || (url.protocol !== 'postgres:' && url.protocol !== 'postgresql:')
     || !['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname)
     || url.searchParams.has('host') || url.searchParams.has('port')) {
-    throw new Error('HGW_DATABASE_CONTROL_TUNNEL_PORT requires a loopback PostgreSQL URL with its host and port in the authority')
+    throw new Error(`${setting} requires a loopback PostgreSQL URL with its host and port in the authority`)
   }
-  if ((url.port || '5432') === tunnelPort) throw new Error('HGW_DATABASE_CONTROL_TUNNEL_PORT must differ from the business database port')
+  if ((url.port || '5432') === tunnelPort) throw new Error(`${setting} must differ from the business database port`)
   url.port = tunnelPort
   return url.href
 }
@@ -246,9 +264,10 @@ export function createPostgresPool(connectionString: string, overrides: GatewayP
   const checkoutQueueLimit = checkoutLimit(maxCheckoutQueue)
   const pool = new GatewayPostgresPool({
     connectionString,
-    max: 10,
-    idleTimeoutMillis: 30_000,
+    max: 20,
+    idleTimeoutMillis: 120_000,
     connectionTimeoutMillis: 5_000,
+    keepAlive: true,
     application_name: 'dsh-gateway',
     statement_timeout: DEFAULT_DATABASE_STATEMENT_TIMEOUT_MS,
     lock_timeout: DEFAULT_DATABASE_LOCK_TIMEOUT_MS,

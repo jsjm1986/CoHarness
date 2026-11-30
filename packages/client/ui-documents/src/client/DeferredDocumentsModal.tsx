@@ -8,9 +8,6 @@ type View =
   | { kind: 'failed' }
   | { kind: 'ready'; Body: typeof DocumentsModal }
 
-/** Keep short requests from flashing a separate loading dialog. */
-const LOADING_DIALOG_DELAY_MS = 240
-
 /**
  * Prepare the same revisioned manager chunk used by a picker request.
  */
@@ -20,6 +17,9 @@ export function preloadDocumentsModal(): void {
     // A failed speculative load leaves the picker free to request the chunk on demand.
   })
 }
+
+/** Keep short requests from flashing a separate loading dialog. */
+const LOADING_DIALOG_DELAY_MS = 240
 
 /**
  * Deduplicate requests from one document surface and retain the resolved component.

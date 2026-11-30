@@ -35,7 +35,7 @@ kind: "package-reference"
 <a id="the-tree"></a>
 ## 树
 
-根是会话的工作目录，读自 `useSessions().byId[sessionId].cwd`。`/` 和 Windows 盘根等文件系统根路径均可作为树的根。每一层以绝对路径为键；子路径是父路径以 `/` 拼上条目名。一层在首次展开时经 Session 目标连接上的 `connection.api.workspaceFiles.list({ sessionId, path })` 列出，`path` 为工作区相对路径——face 依据 Session 的 `cwd` 把显示的绝对路径换算成相对路径；适配器保留列表的条目与截断标志。行序为目录优先，其后按自然序、不分大小写的名称排列；dotfiles 与其他条目一样显示。
+根是会话的工作目录，读自 `useSessions().byId[sessionId].cwd`。`/` 和 Windows 盘根等文件系统根路径均可作为树的根。每一层以绝对路径为键；子路径是父路径以 `/` 拼上条目名。一层在首次展开时经 Session 目标连接上的 `connection.api.workspaceFiles.list({ sessionId, path })` 列出，`path` 为工作区相对路径——face 依据 Session 的 `cwd` 把显示的绝对路径换算成相对路径；适配器保留列表的条目与截断标志。行序为目录优先，其后按自然序、不分大小写的名称排列；dotfiles 与其他条目一样显示。展开的大目录保留嵌套列表与原生键盘焦点顺序。
 
 目录读取失败时在对应分支显示，包括传输失败。刷新会重试打开的分支，并保留展开状态。
 

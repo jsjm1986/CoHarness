@@ -2,7 +2,7 @@
 import { fileURLToPath } from 'node:url'
 import { computerBrowser } from './computer-browser.ts'
 import { expect, it } from 'vitest'
-import type { Page } from 'playwright'
+import type { Page, WebSocketRoute } from 'playwright'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { launchPersonalComputersFixture, personalTargets } from './personal-computers-fixture.ts'
 import { compareOrRefreshGolden, webSnapshotMode } from './scaffold.ts'
@@ -150,5 +150,62 @@ it('recovers the lost admission after reload, then sends the same text independe
       if (!scenarioFailure) throw error
       console.error('Managed prompt replay cleanup failed after its scenario:', String(error))
     }
+  }
+}, 120_000)
+
+it('shows the verified computer receipt while the corresponding input event is in transit', async () => {
+  const replay = fileURLToPath(new URL('./snapshots/lifecycle-chrome/session.jsonl', import.meta.url))
+  const fixture = await launchPersonalComputersFixture({ remoteReplay: { file: replay, children: [] } })
+  const browser = await computerBrowser()
+  const page = await browser.newPage({ viewport: { width: 1600, height: 1000 }, locale: 'en-US' })
+  const target = personalTargets[1]!
+  const words = 'Keep this message visible during its receipt'
+  const releaseReceipt = Promise.withResolvers<undefined>()
+  const buffered: Array<{ socket: WebSocketRoute; message: string | Buffer }> = []
+  let holdDownlink = false
+  try {
+    await page.routeWebSocket(/\/api\/events\.mux(?:\?|$)/u, (socket) => {
+      const server = socket.connectToServer()
+      server.onMessage((message) => {
+        if (holdDownlink && new URL(socket.url()).searchParams.get('dshRuntime') === target.runtimeId) {
+          buffered.push({ socket, message })
+        } else socket.send(message)
+      })
+    })
+    await page.route('**/api/admit/v1/session.prompt?**', async (route) => {
+      const response = await route.fetch()
+      expect(response.headers()['x-dsh-runtime-id']).toBe(target.runtimeId)
+      expect(await response.json()).toMatchObject({ result: { ok: true, value: { accepted: true } } })
+      await releaseReceipt.promise
+      await route.fulfill({ response })
+    })
+    await page.goto(fixture.url, { waitUntil: 'networkidle' })
+    const editor = await selectComputeConversation(page, words)
+    holdDownlink = true
+    await editor.fill(words)
+    await editor.press('Enter')
+    const conversation = page.locator('[data-conversation-scroll]:visible')
+    const echo = conversation.locator('[data-time-hover-root]').filter({ has: page.getByText(words, { exact: true }) })
+    const sending = conversation.getByText('Sending…', { exact: true })
+    await sending.waitFor({ timeout: 8_000 })
+    const labels = [await sending.textContent()]
+    expect(await echo.count()).toBe(1)
+    releaseReceipt.resolve(undefined)
+    const received = conversation.getByText('Received by computer', { exact: true })
+    await received.waitFor({ timeout: 8_000 })
+    labels.push(await received.textContent())
+    expect(await echo.count()).toBe(1)
+    holdDownlink = false
+    for (const { socket, message } of buffered) socket.send(message)
+    await received.waitFor({ state: 'hidden' })
+    expect(await echo.count()).toBe(1)
+    await compareOrRefreshGolden(
+      fileURLToPath(new URL('./expected/personal-computers/submission-status.expected.md', import.meta.url)),
+      labels.join('\n'),
+      webSnapshotMode(),
+    )
+  } finally {
+    releaseReceipt.resolve(undefined)
+    try { await browser.close() } finally { await fixture.close() }
   }
 }, 120_000)

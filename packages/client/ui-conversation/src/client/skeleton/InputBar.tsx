@@ -259,6 +259,8 @@ export const InputBar = memo(function InputBar({
   const { context: contextSeat, status: statusSeat } = useComposerStatusLayout(rowRef)
   const notice = useNotices(s => s)
   const lexicon = useLexicon(s => s)
+  const referenceNames = useMemo(() => new Map([...lexicon].map(([trigger, names]) =>
+    [trigger, new Set(names)] as const)), [lexicon])
   const commandMenuOpen = useMenuLauncher(source => source === 'command')
   const documentSnapshot = useDocuments(s => s)
   const promptError = useSession(s => s.promptError) ?? null
@@ -804,6 +806,16 @@ export const InputBar = memo(function InputBar({
     toggleCommandMenu?.(selectionOf(el))
   }
 
+  const [stopRequest, setStopRequest] = useState<{ session: typeof sessionId; error: typeof promptError } | null>(null)
+  const stopping = running && stopRequest !== null && stopRequest.session === sessionId && stopRequest.error === promptError
+  useEffect(() => {
+    if (!stopping) setStopRequest(null)
+  }, [stopping])
+  const requestStop = useCallback(() => {
+    setStopRequest({ session: sessionId, error: promptError })
+    stop?.()
+  }, [stop, sessionId, promptError])
+
   // An empty or owner-blocked ordinary composer keeps Stop. A sendable draft
   // uses the same delivery as Enter; continuable children keep independent Stop.
   const primaryStops = running && subagent === null && (empty || blocked !== undefined)
@@ -817,7 +829,7 @@ export const InputBar = memo(function InputBar({
       : t('input.send')
   const onPrimary = (): void => {
     if (primaryStops) {
-      stop?.()
+      requestStop()
       return
     }
     if (keyboard === undefined) return // absent machine: the button is disabled
@@ -885,7 +897,10 @@ export const InputBar = memo(function InputBar({
   // Mirror-layer decorations: a visible backdrop with transparent textarea
   // text. Claim tokens and references retain the draft's own glyph metrics,
   // so their decoration cannot drift from wrapping, selection, or the caret.
-  const deco = input === undefined ? INERT_DECORATIONS : deriveDecorations(input, lexicon)
+  const deco = useMemo(
+    () => (input === undefined ? INERT_DECORATIONS : deriveDecorations(input, referenceNames)),
+    [input, referenceNames],
+  )
   const backdrop: ReactNode[] = []
   {
     // Segment boundaries: the token range end, every structured-reference
@@ -1153,9 +1168,11 @@ export const InputBar = memo(function InputBar({
                   type="button"
                   className={css.primary}
                   aria-label={t('input.stop')}
+                  aria-busy={stopping || undefined}
+                  data-stopping={stopping || undefined}
                   disabled={stop === undefined}
                   onMouseDown={keepFocus}
-                  onClick={stop}
+                  onClick={requestStop}
                 >
                   <IconStopFill16 aria-hidden />
                 </button>
@@ -1166,6 +1183,8 @@ export const InputBar = memo(function InputBar({
                 type="button"
                 className={css.primary}
                 aria-label={primaryLabel}
+                aria-busy={primaryStops && stopping || undefined}
+                data-stopping={primaryStops && stopping || undefined}
                 disabled={primaryDisabled}
                 onMouseDown={keepFocus}
                 onClick={onPrimary}

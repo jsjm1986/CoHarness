@@ -16,7 +16,9 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
  * @param container - application mount point.
  * @returns resolves once the dependency fiber exists; with `uiRenderer`
  * already provided (as after `bootClient`) the mount effect is installed by
- * then, otherwise it installs when the service arrives.
+ * then, otherwise it installs when the service arrives. Settlement of the
+ * optional-entry startup, including per-entry failures, sets the document's
+ * `data-dsh-optional-settled` attribute for boot diagnostics.
  */
 export async function mountClient(ctx: Context, container: HTMLElement): Promise<void> {
   const mounted = ctx.inject(['uiRenderer'], (scope) => {
@@ -24,9 +26,20 @@ export async function mountClient(ctx: Context, container: HTMLElement): Promise
     const entries = ctx.get('modules')?.entries
     if (entries !== undefined) {
       scope.effect(() => {
-        const timer = setTimeout(() => {
+        const start = (): void => {
           void entries.startOptional().catch((error: unknown) => { ctx.logger.warn(error) })
-        }, 0)
+            .finally(() => { document.documentElement.dataset.dshOptionalSettled = '' })
+        }
+        const idle = (globalThis as {
+          requestIdleCallback?: (cb: () => void, options?: { timeout: number }) => number
+          cancelIdleCallback?: (handle: number) => void
+        })
+        if (typeof idle.requestIdleCallback === 'function' && typeof idle.cancelIdleCallback === 'function') {
+          const cancel = idle.cancelIdleCallback
+          const handle = idle.requestIdleCallback(start, { timeout: 400 })
+          return () => { cancel(handle) }
+        }
+        const timer = setTimeout(start, 0)
         return () => { clearTimeout(timer) }
       }, 'web boot: optional entries after renderer mount')
     }

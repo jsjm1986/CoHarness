@@ -69,15 +69,16 @@ export class DeploymentContextRuntime {
   private timer: ReturnType<typeof setTimeout> | undefined
   private account: number | undefined
   private managed = false
+  private lastReadyAt = 0
   private disposed = false
 
   constructor(private readonly timing: ConnectionHandle['metadataTiming']) {}
 
-  private schedule(): void {
+  private schedule(elapsedMs = 0): void {
     clearTimeout(this.timer)
     if (this.disposed || !this.managed || this.account === undefined || globalThis.document.visibilityState === 'hidden') return
     const interval = this.store.getSnapshot().context?.refreshAfterMs ?? this.timing.retryAfterMs
-    this.timer = setTimeout(() => { void this.refresh() }, interval)
+    this.timer = setTimeout(() => { void this.refresh() }, Math.max(0, interval - elapsedMs))
   }
 
   /** Read current entry policy; metadata requests never connect to other Runtimes. */
@@ -93,6 +94,7 @@ export class DeploymentContextRuntime {
       if (!response.ok) throw new Error(`Deployment context returned HTTP ${response.status}`)
       const context = parse(await readApiResponseJson(response))
       if (request.signal.aborted || account !== this.account) return
+      this.lastReadyAt = performance.now()
       const previous = this.store.getSnapshot()
       if (previous.phase !== 'ready' || JSON.stringify(previous.context) !== JSON.stringify(context)) {
         this.store.set({ phase: 'ready', context, showComputer: context.mode === 'multi',
@@ -139,14 +141,18 @@ export class DeploymentContextRuntime {
   start(connection: ConnectionHandle, policy: ProjectUiPolicyRuntime): () => Promise<void> {
     const changed = (): void => {
       const next = policy.getSnapshot().verifiedAccountId
-      if (next !== this.account) {
+      const accountChanged = next !== this.account
+      if (accountChanged) {
         this.account = next; this.request?.abort(); this.request = undefined; this.flight = undefined; this.followUp = undefined
         this.invalidated = false
+        this.lastReadyAt = 0
         clearTimeout(this.timer)
         this.store.set({ phase: 'unknown', showComputer: this.store.getSnapshot().showComputer, aggregateComputers: false })
       }
       const description = connection.hostDescription.getSnapshot()
-      this.managed = description?.executionAuthorityRequired === true
+      const nextManaged = description?.executionAuthorityRequired === true
+      const managedChanged = nextManaged !== this.managed
+      this.managed = nextManaged
       if (description !== undefined && !this.managed) {
         this.request?.abort(); this.request = undefined; this.flight = undefined; this.followUp = undefined; clearTimeout(this.timer)
         this.invalidated = false
@@ -154,7 +160,9 @@ export class DeploymentContextRuntime {
           this.store.set({ phase: 'ready', showComputer: false, aggregateComputers: false })
         }
       }
-      void this.refresh()
+      if (accountChanged || managedChanged || this.store.getSnapshot().phase !== 'ready') {
+        void this.refresh()
+      }
     }
     let foreground: Promise<void> | undefined
     const focus = (): void => {
@@ -162,6 +170,11 @@ export class DeploymentContextRuntime {
         foreground = undefined
         clearTimeout(this.timer)
       } else if (foreground === undefined) {
+        const elapsed = performance.now() - this.lastReadyAt
+        if (this.flight === undefined && this.store.getSnapshot().phase === 'ready' && elapsed < 2_000) {
+          this.schedule(elapsed)
+          return
+        }
         const flight = this.invalidate().finally(() => { if (foreground === flight) foreground = undefined })
         foreground = flight
       }

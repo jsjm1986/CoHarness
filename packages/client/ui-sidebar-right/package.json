@@ -77,7 +77,8 @@
     "@deepseek-ai/dsh-client-runtime": "workspace:*",
     "@deepseek-ai/dsh-client-connection": "workspace:*",
     "@deepseek-ai/dsh-client-shortcuts": "workspace:*",
-    "@deepseek-ai/dsh-brand": "workspace:*"
+    "@deepseek-ai/dsh-brand": "workspace:*",
+    "zod": "^4.4.3"
   },
   "files": [
     "locale/*.json",
@@ -86,7 +87,6 @@
     "lib/types/**/*.d.ts"
   ],
   "dependencies": {
-    "picomatch": "^4.0.4",
-    "zod": "^4.4.3"
+    "picomatch": "^4.0.4"
   }
 }

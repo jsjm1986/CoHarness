@@ -1,0 +1,22 @@
+- main:
+  - heading "Project handoff" [level=1]
+  - button "Refresh"
+  - heading "Project progress" [level=2]
+  - article:
+    - paragraph: Release readiness review is complete.
+  - heading "Decisions" [level=2]
+  - status
+  - article:
+    - heading "Awaiting an answer" [level=3]
+    - paragraph: Original conversation · release-window-review
+    - paragraph: Version 1
+    - group "Which release window should we use?":
+      - text: Which release window should we use?
+      - radio "Thursday 09:00 UTC"
+      - text: Thursday 09:00 UTC
+      - radio "Friday 14:00 UTC"
+      - text: Friday 14:00 UTC
+      - radio "Your own answer"
+      - text: Your own answer
+      - textbox "Your own answer"
+    - button "Submit answer"

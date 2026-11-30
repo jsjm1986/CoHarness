@@ -12,6 +12,7 @@ import Collaboration, {
   type CollaborationInteractionKind,
   type CollaborationParticipant,
   type CollaborationSessionCreation,
+  type CollaborationSessionMetadata,
 } from '@deepseek-ai/dsh-collaboration'
 import { readGatewayResponseJson } from '@deepseek-ai/dsh-gateway-runtime'
 import type { GatewayRequestPrincipal, GatewayRuntime } from '@deepseek-ai/dsh-gateway-runtime'
@@ -185,14 +186,22 @@ class GatewayAuthority implements CollaborationAuthority {
   }
 
   async readableSessionIds(sessionIds: readonly SessionIdentity[]): Promise<ReadonlySet<SessionIdentity>> {
+    return new Set((await this.readableSessions(sessionIds)).keys())
+  }
+
+  async readableSessions(
+    sessionIds: readonly SessionIdentity[],
+  ): Promise<ReadonlyMap<SessionIdentity, CollaborationSessionMetadata>> {
     this.assertAuthority()
-    if (sessionIds.length === 0) return new Set()
-    if (this.participant.scope.kind === 'personal') return new Set(sessionIds)
-    // Deduplicate before issuing requests: the public result is a Set, so
-    // repeated ids only add authorization work and request bytes. Process
-    // fixed-size batches so a large project inventory cannot create one
-    // Promise.all or one JSON body proportional to the whole inventory.
-    const readable = new Set<SessionIdentity>()
+    if (sessionIds.length === 0) return new Map()
+    if (this.participant.scope.kind === 'personal') {
+      return new Map(sessionIds.map(id => [id, {}] as const))
+    }
+    // Deduplicate before issuing requests: repeated ids only add authorization
+    // work and request bytes. Process fixed-size batches so a large project
+    // inventory cannot create one Promise.all or one JSON body proportional to
+    // the whole inventory.
+    const readable = new Map<SessionIdentity, CollaborationSessionMetadata>()
     const unique = [...new Map(sessionIds.map(id => [String(id), id] as const)).values()]
     for (let offset = 0; offset < unique.length; offset += READABLE_SESSION_BATCH_SIZE) {
       this.assertAuthority()
@@ -208,12 +217,24 @@ class GatewayAuthority implements CollaborationAuthority {
       if (!Array.isArray(value?.sessionIds) || !value.sessionIds.every(id => typeof id === 'string')) {
         throw new CollaborationError('gateway-unavailable', 'Gateway returned invalid readable session ids')
       }
+      const metadataMap = record(value.metadata)
+      if (value.metadata !== undefined && metadataMap === undefined) {
+        throw new CollaborationError('gateway-unavailable', 'Gateway returned invalid readable session metadata')
+      }
       const candidates = new Set(batch.map(String))
       for (const id of value.sessionIds) {
         if (!candidates.has(id)) {
           throw new CollaborationError('gateway-unavailable', 'Gateway returned an unrequested readable session id')
         }
-        readable.add(SessionId(id))
+        let metadata: CollaborationSessionMetadata = {}
+        if (metadataMap !== undefined && Object.hasOwn(metadataMap, id)) {
+          const entry = record(metadataMap[id])
+          if ((entry?.visibility !== 'project' && entry?.visibility !== 'private') || !positiveInteger(entry.projectId)) {
+            throw new CollaborationError('gateway-unavailable', 'Gateway returned invalid readable session metadata')
+          }
+          metadata = { visibility: entry.visibility, projectId: entry.projectId }
+        }
+        readable.set(SessionId(id), metadata)
       }
     }
     return readable

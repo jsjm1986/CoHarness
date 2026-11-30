@@ -16,7 +16,9 @@ export const MIN_COMPRESS_BYTES = 1024
 
 const BROTLI_QUALITY = 4
 const GZIP_LEVEL = 4
-const IMMUTABLE_BROTLI_QUALITY = 9
+/** Quality 5 + 512 KiB window gives near-q9 ratio with ~6× lower CPU and 8× smaller window memory. */
+const IMMUTABLE_BROTLI_QUALITY = 5
+const IMMUTABLE_BROTLI_LGWIN = 19
 const IMMUTABLE_GZIP_LEVEL = 6
 
 const COMPRESSIBLE_MEDIA_TYPES = new Set([
@@ -90,15 +92,20 @@ export function compressBuffer(raw: Buffer, coding: ContentCoding): Promise<Buff
 }
 
 /**
- * Compress immutable release bytes with higher-density settings intended for cached reuse.
- * Brotli quality 9 matches the Host runtime's precompressed bundle output.
+ * Compress immutable release bytes with balanced density and low native memory overhead for cached reuse.
+ * Quality 5 + 512 KiB window (`LGWIN=19`) matches `ReleaseAssets` without triggering q9/LGWIN=22 arena spikes.
  * @param raw - complete immutable uncompressed bytes.
  * @param coding - negotiated content coding.
  * @returns compressed buffer.
  */
 export function compressImmutableBuffer(raw: Buffer, coding: ContentCoding): Promise<Buffer> {
   return coding === 'br'
-    ? brotli(raw, { params: { [constants.BROTLI_PARAM_QUALITY]: IMMUTABLE_BROTLI_QUALITY } })
+    ? brotli(raw, {
+      params: {
+        [constants.BROTLI_PARAM_QUALITY]: IMMUTABLE_BROTLI_QUALITY,
+        [constants.BROTLI_PARAM_LGWIN]: IMMUTABLE_BROTLI_LGWIN,
+      },
+    })
     : deflate(raw, { level: IMMUTABLE_GZIP_LEVEL })
 }
 

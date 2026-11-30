@@ -161,7 +161,11 @@ describe('gateway runtime admission', () => {
         expect((await call(gateway.origin, '/', headers)).status).toBe(401)
         expect((await call(gateway.origin, '/api/probe/ping', { ...headers, 'content-type': 'application/json' }, 'POST', '{}')).status).toBe(401)
       }
-      for (const invalid of ['/api/probe/ping', '/plugins/events', '/plugins/fixture/settings.js?rev=012345abcdef']) {
+      for (const asset of ['/assets/langs/rust-1234abcd.js', '/assets/fonts/mono-1234abcd.woff2']) {
+        expect(gateway.ctx.bail('connection/authenticate', { kind: 'http', method: 'GET', url: asset,
+          headers: principalHeaders(gateway.origin, issueAsset('GET', asset)) })).toBe('allow')
+      }
+      for (const invalid of ['/assets/other/rust-1234abcd.js', '/api/probe/ping', '/plugins/events', '/plugins/fixture/settings.js?rev=012345abcdef']) {
         expect((await call(gateway.origin, invalid, principalHeaders(gateway.origin, issueAsset('GET', invalid)))).status).toBe(401)
       }
     } finally { unregister(); await gateway.dispose() }
@@ -512,6 +516,78 @@ describe('gateway runtime admission', () => {
       release.resolve(undefined)
       await pending
       await gateway.dispose()
+    }
+  })
+
+  it('adopts a valid preloaded resource registration and falls back on malformed or failed preloads', async () => {
+    const reply = { nextSequence: 3, policy: {
+      sampleMs: 20, staleMs: 500, cpuTarget: 0.85, eventLoopTargetMs: 100, linuxMemoryReserveRatio: 0.1,
+      maxQueued: 16, maxQueuedPerUser: 8, maxQueuedPerProject: 8, maxQueuedBytes: 64 * 1024, maxWaitMs: 10_000,
+    } }
+    let registerCalls = 0
+    const external = createServer((request, response) => {
+      request.resume()
+      if (request.url === '/internal/runtime/resources/register') registerCalls += 1
+      response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(reply))
+    })
+    onTestFinished(async () => {
+      external.closeAllConnections()
+      await new Promise<void>((resolve, reject) => {
+        external.close((error) => { if (error === undefined) resolve(); else reject(error) })
+      })
+    })
+    await new Promise<void>(resolve => external.listen(0, '127.0.0.1', resolve))
+    const address = external.address()
+    if (address === null || typeof address === 'string') throw new Error('expected a loopback listener')
+    const gatewayUrl = `http://127.0.0.1:${String(address.port)}`
+
+    // Valid preloaded registration satisfies init without an extra HTTP call.
+    const fast = await loadGatewayComposition({ gatewayUrl })
+    let registration: import('../src/index.ts').PreloadedResourceRegistration | undefined
+    fast.ctx.provide('gatewayLaunchPreload', { takeCredential: () => undefined, takeRegistration: () => {
+      const value = registration
+      registration = undefined
+      return value
+    } })
+    try {
+      registration = { gatewayUrl, token: fast.credential.token, promise: Promise.resolve(reply), abort: () => {} }
+      const fiber = await fast.ctx.plugin(GatewayResourceBudget, { requestTimeoutMs: 2000, cleanupTimeoutMs: 5000 })
+      expect(registerCalls).toBe(0)
+      await fiber.dispose()
+
+      // Malformed preloaded payload falls back cleanly to POST /register.
+      registration = { gatewayUrl, token: fast.credential.token, promise: Promise.resolve({ invalid: true }), abort: () => {} }
+      const fallbackMalformed = await fast.ctx.plugin(GatewayResourceBudget, { requestTimeoutMs: 2000, cleanupTimeoutMs: 5000 })
+      expect(registerCalls).toBe(1)
+      await fallbackMalformed.dispose()
+
+      // Rejected preloaded promise falls back cleanly to POST /register.
+      registration = { gatewayUrl, token: fast.credential.token, promise: Promise.reject(new Error('transient')), abort: () => {} }
+      const fallbackError = await fast.ctx.plugin(GatewayResourceBudget, { requestTimeoutMs: 2000, cleanupTimeoutMs: 5000 })
+      expect(registerCalls).toBe(2)
+      await fallbackError.dispose()
+
+      const draining = Promise.withResolvers<unknown>()
+      const cancelled: PromiseWithResolvers<void> = Promise.withResolvers()
+      registration = { gatewayUrl, token: fast.credential.token, promise: draining.promise, abort: cancelled.resolve }
+      const timedOut = fast.ctx.plugin(GatewayResourceBudget, { requestTimeoutMs: 50, cleanupTimeoutMs: 5000 })
+      try {
+        await cancelled.promise
+        expect(registerCalls).toBe(2)
+      } finally { draining.resolve(reply) }
+      await timedOut
+      expect(registerCalls).toBe(3)
+      await timedOut.dispose()
+
+      // Disposal while awaiting a pending preloaded registration aborts cleanly.
+      const stuck = Promise.withResolvers<unknown>()
+      registration = { gatewayUrl, token: fast.credential.token, promise: stuck.promise, abort: () => { stuck.resolve(undefined) } }
+      const mounting = fast.ctx.plugin(GatewayResourceBudget, { requestTimeoutMs: 2000, cleanupTimeoutMs: 5000 })
+      await mounting.dispose()
+      await Promise.allSettled([mounting])
+      expect(registerCalls).toBe(3)
+    } finally {
+      await fast.dispose()
     }
   })
 })

@@ -1,6 +1,9 @@
 import {requireNodeContentRelations,type NodeContentCheckInput} from '../node-content-publication.ts'
 import { getProjectContentBinding, NodeContentUnavailable, type NodeContentBinding, type NodeContentStore } from '../node-content-store.ts'
 import { NodeContentCollaboration, type CollaborationContentStore } from '../node-content-collaboration.ts'
+import { notifyProjectQuestions } from '../access-invalidation.ts'
+import { changeProjectDecision, readAccountDecisions, type ProjectDecisionMutation, type ProjectDecisionReceipt, type ProjectDecisionView } from '../project-decisions.ts'
+import { decisionAccount, decisionParticipant, decisionWriterEligibility } from '../project-decision-account.ts'
 import { escapeLiteral, type PoolClient } from 'pg'
 import type { RuntimeId } from '../runtime-catalog.ts'
 import type { RuntimeCredentialSubject } from '../runtime-api.ts'
@@ -49,7 +52,7 @@ export class PostgresCollaborationService {
   /** Check local collaboration storage and the actual owning computer reader. */
   async verifyNodeContent(input:NodeContentCheckInput):Promise<void>{
     if(!this.contentStore?.confirmCollaborationRead || !this.nodeProjects || input.binding.nodeId!==this.context.nodeId || input.binding.organizationId!==this.context.organizationId) throw new NodeContentUnavailable()
-    await requireNodeContentRelations(input.local,['conversation_sessions','conversation_participants','conversation_interaction_responses','project_name_versions','conversation_acl_versions'])
+    await requireNodeContentRelations(input.local,['conversation_sessions','conversation_participants','conversation_interaction_responses','project_name_versions','conversation_acl_versions','project_decisions','project_decision_versions'])
   }
 
   /** Open only the local collaboration service named by the authenticated credential.
@@ -65,10 +68,11 @@ export class PostgresCollaborationService {
    * @param subject - verified Runtime principal.
    * @returns access operations retaining account and membership revalidation.
    */
-  forAuthenticatedRuntime(subject:RuntimeCredentialSubject): Pick<PostgresCollaborationService,'access'|'readableSessionIds'|'claimInteraction'> {
+  forAuthenticatedRuntime(subject:RuntimeCredentialSubject): Pick<PostgresCollaborationService,'access'|'readableSessionIds'|'readableSessionMetadata'|'claimInteraction'> {
     return {
       access:(user,runtime,id,action)=>this.access(user,runtime,id,action,subject),
       readableSessionIds:(user,runtime,project,ids)=>this.readableSessionIds(user,runtime,project,ids,subject),
+      readableSessionMetadata:(user,runtime,project,ids)=>this.readableSessionMetadata(user,runtime,project,ids,subject),
       claimInteraction:(user,runtime,id,kind,interaction,outcome,callId)=>this.claimInteraction(user,runtime,id,kind,interaction,outcome,callId,subject),
     }
   }
@@ -341,6 +345,91 @@ export class PostgresCollaborationService {
     }
   }
 
+  /** @param userId - authenticated account. @param runtimeId - authorized allocation. @param projectId - public project.
+   * @param sessionId - optional Session filter. @returns current readable questions without starting the Runtime.
+   */
+  async listProjectDecisions(
+    userId: number,
+    runtimeId: RuntimeId,
+    projectId: number,
+    sessionId?: string,
+  ): Promise<ProjectDecisionView[]> {
+    const local = await this.localContent(runtimeId)
+    if (local) return local.listProjectDecisions(userId, runtimeId, projectId, sessionId)
+    const scope = {
+      organizationId: this.context.organizationId,
+      nodeId: this.context.nodeId,
+      runtimeId,
+      project: projectId,
+    }
+    return transaction(this.context.pool, async tx => {
+      await tx.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
+      const actor = await decisionAccount(tx, scope, userId, false)
+      if (!actor || (await getProjectContentBinding(tx, scope.organizationId, runtimeId)))
+        throw new CollaborationDeniedError('not-member')
+      return readAccountDecisions(
+        tx,
+        'harness',
+        { ...scope, projectId: actor.project_id },
+        { sessionId },
+        { actorId: actor.id, administrator: actor.administrator, canWrite: actor.mode === 'rw' },
+        decisionWriterEligibility(tx, scope, false),
+      )
+    })
+  }
+
+  /** @param userId - authenticated account. @param runtimeId - content allocation. @param projectId - public project.
+   * @param sessionId - originating Session. @param decisionId - originating decision. @param mutation - versioned command.
+   * @returns the historical acknowledgement for this submission.
+   */
+  async mutateProjectDecision(
+    userId: number,
+    runtimeId: RuntimeId,
+    projectId: number,
+    sessionId: string,
+    decisionId: string,
+    mutation: ProjectDecisionMutation,
+  ): Promise<ProjectDecisionReceipt> {
+    const local = await this.localContent(runtimeId)
+    const scope = {
+      organizationId: this.context.organizationId,
+      nodeId: this.context.nodeId,
+      runtimeId,
+      project: projectId,
+    }
+    const result = local
+      ? await local.mutateProjectDecision(userId, runtimeId, projectId, sessionId, decisionId, mutation)
+      : await transaction(this.context.pool, async tx => {
+          const locked = await this.lockedAccessRow(tx, userId, runtimeId, sessionId, 'update')
+          const actor = await decisionAccount(tx, scope, userId, true)
+          if (
+            !locked ||
+            !actor ||
+            locked.authority?.userId !== actor.id ||
+            locked.access.project_id !== actor.project_id
+          )
+            throw new CollaborationDeniedError('forbidden')
+          const root = locked.access,
+            owner = actor.administrator || actor.id === root.creator_user_id
+          if (!owner && root.visibility !== 'project') throw new CollaborationDeniedError('forbidden')
+          const eligible = decisionWriterEligibility(tx, scope, true)
+          return changeProjectDecision(
+            tx,
+            'harness',
+            { ...scope, projectId: root.project_id },
+            sessionId,
+            decisionId,
+            { actorId: actor.id, userId, canWrite: actor.mode === 'rw', canManage: actor.mode === 'rw' && owner },
+            mutation,
+            () => decisionParticipant(actor, scope),
+            writer => eligible(writer, root),
+          )
+        })
+    if (result.changed)
+      await notifyProjectQuestions(this.context.pool, { organizationId: scope.organizationId, projectId, runtimeId })
+    return result.receipt
+  }
+
   async listConversations(userId: number, runtimeId: RuntimeId, projectId: number): Promise<ConversationCollaborationView[]> {
     const local = await this.localContent(runtimeId)
     if (local !== undefined) return local.listConversations(userId,runtimeId,projectId)
@@ -504,10 +593,24 @@ export class PostgresCollaborationService {
   }
 
   async readableSessionIds(userId: number, runtimeId: RuntimeId, projectId: number, sessionIds: readonly string[],credential?:RuntimeCredentialSubject): Promise<string[]> {
-    const local = await this.localContent(runtimeId,credential)
-    if (local !== undefined) return local.readableSessionIds(userId,runtimeId,projectId,sessionIds)
+    return (await this.readableSessionMetadata(userId, runtimeId, projectId, sessionIds, credential)).map(row => row.sessionId)
+  }
+
+  async readableSessionMetadata(
+    userId: number,
+    runtimeId: RuntimeId,
+    projectId: number,
+    sessionIds: readonly string[],
+    credential?: RuntimeCredentialSubject,
+  ): Promise<Array<{ readonly sessionId: string; readonly visibility: 'project' | 'private'; readonly projectId: number }>> {
+    const local = await this.localContent(runtimeId, credential)
+    if (local !== undefined) return local.readableSessionMetadata(userId, runtimeId, projectId, sessionIds)
     if (sessionIds.length === 0) return []
-    const result = await this.context.pool.query<{ session_id: string }>(`SELECT c.id session_id
+    const result = await this.context.pool.query<{
+      session_id: string
+      visibility: 'project' | 'private'
+      project_public_id: string
+    }>(`SELECT c.id session_id, r.visibility, p.public_id::text project_public_id
       FROM unnest($4::text[]) requested(session_id)
       JOIN harness.conversation_sessions c ON c.id=requested.session_id
         AND c.organization_id=$1 AND ${this.runtimePredicate('c', runtimeId)} AND c.status<>'deleted'
@@ -530,7 +633,11 @@ export class PostgresCollaborationService {
         OR p.kind<>'steward' AND (membership.role='admin' OR (member.user_id IS NOT NULL
           AND (r.visibility='project' OR r.creator_user_id=actor.id))))`,
     [this.context.organizationId, userId, projectId, sessionIds])
-    return result.rows.map(row => row.session_id)
+    return result.rows.map(row => ({
+      sessionId: row.session_id,
+      visibility: row.visibility,
+      projectId: publicNumber(row.project_public_id, 'project'),
+    }))
   }
 
   async setVisibility(userId: number, runtimeId: RuntimeId, sessionId: string, visibility: 'project' | 'private'): Promise<void> {

@@ -1,17 +1,17 @@
 // Root conversation viewport and its resident Session pane. The pane keeps
 // Hero/composer identity while the root owns explicit per-pane bindings.
 
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import clsx from 'clsx'
 import { Button, IconLoadingOutline16, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
-import { parseClientSessionKey, SessionCreateError, type ConversationIntent, type SessionId, type WorkspaceId } from '@deepseek-ai/dsh-client-runtime/client'
+import { parseClientSessionKey, SessionCreateError, type ConversationIntent, type PendingWait, type SessionId, type WorkspaceId } from '@deepseek-ai/dsh-client-runtime/client'
 import type {
-  ConversationContentProps, ConversationSlotProps, ConversationViewsProps, InputZone, WorkbenchLayoutPreset,
+  ConversationContentProps, ConversationSlotProps, ConversationViewsProps, WorkbenchLayoutPreset,
 } from '../contract/slots.ts'
 import { HeroGlow, HeroShell, WorkspaceChip, workspaceLabel } from './EmptyHero.tsx'
 import { CHAT_CONTENT_WIDTH_RANGE } from '../../submission-settings.ts'
 import inputCss from './InputBar.module.css'
-import statsCss from '../chat/StatsPills.module.css'
+import stripCss from '../contract/ComposerStatsStrip.module.css'
 import css from './ConversationRoot.module.css'
 
 function invokePointerCapture(target: HTMLElement, method: 'setPointerCapture' | 'releasePointerCapture', pointerId: number): void {
@@ -219,9 +219,51 @@ function PendingIntentComposer({ intent, t, onInput, onRetry, onHide, onFocusCha
     {/* The strip the session stats pills take over: it rides their .root
         class, so the handoff is a content swap at an identical seat and
         metrics, not a layout event. */}
-    <p className={clsx(statsCss.root, css.pendingCaption)}>{intent.label}</p>
+    <p className={clsx(stripCss.strip, css.pendingCaption)}>{intent.label}</p>
   </div>
 }
+
+const EMPTY_PENDING: readonly PendingWait[] = []
+
+type InputZoneSlotName =
+  | 'conversation.input.left'
+  | 'conversation.input.right'
+  | 'conversation.composer.dock'
+  | 'conversation.input.dock'
+
+/** Leaf subscriber that supplies the point-in-time InputZone currency without
+ *  subscribing ConversationContent itself to every keystroke or stream tick. */
+const InputZoneSlot = memo(function InputZoneSlot({
+  slot, useSession, useInput, renderSlot,
+}: {
+  slot: InputZoneSlotName
+  useSession: ConversationContentOwnProps['useSession']
+  useInput: ConversationContentOwnProps['useInput']
+  renderSlot: ConversationContentOwnProps['renderSlot']
+}) {
+  const session = useSession(s => s)
+  const input = useInput(s => s)
+  if (session === undefined || input === undefined) return null
+  return <>{renderSlot(slot, { session, input })}</>
+})
+
+/** Leaf subscriber for the composer takeover chain so 20Hz stream snapshots do
+ *  not re-render ConversationContent or its fallback InputBar tree, while
+ *  keeping one stable React seat across bypass transitions (e.g. recovery-read-only). */
+const ComposerChainSlot = memo(function ComposerChainSlot({
+  bypass, useSession, renderSlotChain, active, fallback,
+}: {
+  bypass: boolean
+  useSession: ConversationContentOwnProps['useSession']
+  renderSlotChain: ConversationContentOwnProps['renderSlotChain']
+  active: boolean
+  fallback: ReactNode
+}) {
+  const session = useSession(s => bypass ? undefined : s)
+  if (bypass) return <>{fallback}</>
+  const pending = session?.pending ?? EMPTY_PENDING
+  return <>{renderSlotChain('conversation.composer', { interactions: pending, session, active }, { fallback, overlay: true })}</>
+})
 
 /** Render one Session's complete conversation surface. */
 export function ConversationContent({
@@ -233,9 +275,9 @@ export function ConversationContent({
   const Views = useFactorySlot('views', ConversationSessionView)
   const openState = useSession(s => s.openState)
   const composerPhase = useSession(s => s.composerPhase)
-  const pending = useSession(s => s.pending) ?? []
-  const session = useSession(s => s)
-  const inputState = useInput(s => s)
+  const hasUnsentDraft = useInput(
+    s => s.draft !== '' || s.imageIds.length > 0 || s.documentIds.length > 0,
+  ) ?? false
   const cwd = useSessions(s => sessionId === undefined ? undefined : s.byId[sessionId]?.cwd)
   const workspaceName = useSessions(s => sessionId === undefined ? undefined : s.byId[sessionId]?.workspaceName)
   const summaryBlank = useSessions(s => sessionId === undefined ? undefined : s.byId[sessionId]?.blank)
@@ -334,11 +376,6 @@ export function ConversationContent({
   const discardWorkspace = workspaces.items.find(
     workspace => workspace.workspaceId === discardWorkspaceId,
   )
-  const hasUnsentDraft = inputState !== undefined && (
-    inputState.draft !== ''
-    || inputState.imageIds.length > 0
-    || inputState.documentIds.length > 0
-  )
 
   const navigateWorkspace = (workspaceId: WorkspaceId, discardDraft = false): void => {
     setPendingWorkspaceId(workspaceId)
@@ -412,8 +449,32 @@ export function ConversationContent({
     && summaryBlank !== true))
   const hero = !preparing && (sessionId === undefined
     || (composerPhase === 'blank' && (openState === 'open' || summaryBlank === true)))
-  const zone: InputZone | undefined =
-    preparing || session === undefined || inputState === undefined ? undefined : { session, input: inputState }
+  const hasZone = !preparing && sessionId !== undefined
+  const onRequestWorkspace = useCallback(() => { setPickerOpen(true) }, [])
+  const leftItems = useMemo(
+    () => hasZone
+      ? <InputZoneSlot slot="conversation.input.left" useSession={useSession} useInput={useInput} renderSlot={renderSlot} />
+      : null,
+    [hasZone, useSession, useInput, renderSlot],
+  )
+  const rightItems = useMemo(
+    () => hasZone
+      ? <InputZoneSlot slot="conversation.input.right" useSession={useSession} useInput={useInput} renderSlot={renderSlot} />
+      : null,
+    [hasZone, useSession, useInput, renderSlot],
+  )
+  const footer = useMemo(
+    () => !hero && hasZone
+      ? <InputZoneSlot slot="conversation.composer.dock" useSession={useSession} useInput={useInput} renderSlot={renderSlot} />
+      : null,
+    [hero, hasZone, useSession, useInput, renderSlot],
+  )
+  const inputDock = useMemo(
+    () => !recoveryReadOnly && hasZone
+      ? <InputZoneSlot slot="conversation.input.dock" useSession={useSession} useInput={useInput} renderSlot={renderSlot} />
+      : null,
+    [recoveryReadOnly, hasZone, useSession, useInput, renderSlot],
+  )
 
   // The chip is a selector; label resolution walks the flow top-down:
   //   1. a just-picked workspace (pending) → its title;
@@ -480,7 +541,7 @@ export function ConversationContent({
             disabled: true,
             placeholder: t('placeholder.workspace'),
             workspacePickerOpen: pickerOpen,
-            onRequestWorkspace: () => { setPickerOpen(true) },
+            onRequestWorkspace,
           }
           : blocked
           // `blocked`, not `disabled`: the bar refuses input either way, but a
@@ -494,11 +555,11 @@ export function ConversationContent({
             : stewardScope ? { placeholder: t('placeholder.steward') }
               : hero ? { placeholder: t('placeholder.hero') } : {}),
       overlay: renderSlot('conversation.input.overlay', {}),
-      leftItems: zone === undefined ? null : renderSlot('conversation.input.left', zone),
-      rightItems: zone === undefined ? null : renderSlot('conversation.input.right', zone),
+      leftItems,
+      rightItems,
       // Stats band under the card, inside the bar's width column so both
       // share one constraint (composer.dock = session-stats pill family).
-      footer: !hero && zone !== undefined ? renderSlot('conversation.composer.dock', zone) : null,
+      footer,
     })
 
   const composerBar = (
@@ -507,18 +568,13 @@ export function ConversationContent({
       {hero && <HeroShell t={t} renderSlot={renderSlot} />}
       {hero && heroWorkspaceRow}
       {workspaceError !== undefined && <p role="alert" className={css.workspaceError}>{workspaceError}</p>}
-      {!recoveryReadOnly && zone !== undefined && renderSlot('conversation.input.dock', zone)}
+      {inputDock}
       {recoveryReadOnly && <p role="status" className={css.recoveryNotice}>{t('recovery.historyReadOnly')}</p>}
       {inputBar}
     </div>
   )
 
   const phase = settling ? 'settling' : hero ? 'hero' : 'active'
-  const composer = renderSlotChain(
-    'conversation.composer',
-    { interactions: pending, session, active },
-    { fallback: composerBar, overlay: true },
-  )
 
   // Sticky wraps the whole chain output (fallback + elected overlay), not
   // only `.composerStack`: overlay:true renders those as siblings, and sticky
@@ -527,7 +583,13 @@ export function ConversationContent({
   const composerSeat = (
     <div ref={seatResizeRef} className={css.composerSeat} data-composer-seat="" data-conversation-region="composer"
       aria-hidden={initialSelectionPending || undefined}>
-      {preparing || recoveryReadOnly ? composerBar : composer}
+      <ComposerChainSlot
+        bypass={preparing || recoveryReadOnly}
+        useSession={useSession}
+        renderSlotChain={renderSlotChain}
+        active={active}
+        fallback={composerBar}
+      />
     </div>
   )
 

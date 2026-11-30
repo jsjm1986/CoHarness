@@ -146,6 +146,10 @@ describe('loadConfig', () => {
     expect(loadConfig({}).performanceEnabled).toBe(true)
     expect(loadConfig({}).performanceEventLoopResolutionMs).toBe(20)
     expect(loadConfig({ HGW_PERFORMANCE_ENABLED: 'false' }).performanceEnabled).toBe(false)
+    expect(loadConfig({}).browserPerformanceSamplePercent).toBe(1)
+    expect(loadConfig({ HGW_BROWSER_PERFORMANCE_SAMPLE_PERCENT: '15' }).browserPerformanceSamplePercent).toBe(15)
+    expect(loadConfig({ HGW_PERFORMANCE_ENABLED: 'false' }).browserPerformanceSamplePercent).toBe(0)
+    expect(() => loadConfig({ HGW_BROWSER_PERFORMANCE_SAMPLE_PERCENT: '101' })).toThrow(/HGW_BROWSER_PERFORMANCE_SAMPLE_PERCENT/)
     for (const key of ['HGW_RUNTIME_MAX_STARTING', 'HGW_RUNTIME_MAX_RESIDENT', 'HGW_RUNTIME_MAX_QUEUED', 'HGW_RUNTIME_QUEUE_WAIT_MS', 'HGW_PERFORMANCE_EVENT_LOOP_RESOLUTION_MS']) {
       for (const value of ['-1', '1.5', 'wat', '9007199254740992']) expect(() => loadConfig({ [key]: value })).toThrow(key)
       if (key !== 'HGW_RUNTIME_MAX_RESIDENT') expect(() => loadConfig({ [key]: '0' })).toThrow(key)
@@ -159,17 +163,23 @@ describe('loadConfig', () => {
   })
 
   it('validates production PostgreSQL pool capacity and checkout deadlines', () => {
-    expect(loadConfig({})).toMatchObject({ databaseMaxConnections: 10, databaseMaxCheckoutQueue: 256, databaseConnectionTimeoutMs: 5000,
-      databaseControlMaxConnections: 2, databaseControlMaxCheckoutQueue: 32 })
-    expect(loadConfig({ HGW_DATABASE_MAX_CONNECTIONS: '12', HGW_DATABASE_MAX_CHECKOUT_QUEUE: '20', HGW_DATABASE_CONNECTION_TIMEOUT_MS: '750' }))
-      .toMatchObject({ databaseMaxConnections: 12, databaseMaxCheckoutQueue: 20, databaseConnectionTimeoutMs: 750 })
+    expect(loadConfig({})).toMatchObject({ databaseMaxConnections: 20, databaseMinConnections: 4, databaseMaxCheckoutQueue: 256,
+      databaseConnectionTimeoutMs: 5000, databaseControlMaxConnections: 6, databaseControlMaxCheckoutQueue: 32,
+      sessionRenewIntervalMs: 30_000 })
+    expect(loadConfig({ HGW_DATABASE_MAX_CONNECTIONS: '12', HGW_DATABASE_MAX_CHECKOUT_QUEUE: '20', HGW_DATABASE_CONNECTION_TIMEOUT_MS: '750',
+      HGW_SESSION_RENEW_INTERVAL_MS: '0' }))
+      .toMatchObject({ databaseMaxConnections: 12, databaseMinConnections: 4, databaseMaxCheckoutQueue: 20, databaseConnectionTimeoutMs: 750,
+        sessionRenewIntervalMs: 0 })
     expect(loadConfig({ HGW_DATABASE_MAX_CONNECTIONS: '1', HGW_DATABASE_CONTROL_MAX_CONNECTIONS: '3',
       HGW_DATABASE_CONTROL_MAX_CHECKOUT_QUEUE: '8' })).toMatchObject({
-      databaseMaxConnections: 1, databaseControlMaxConnections: 3, databaseControlMaxCheckoutQueue: 8,
+      databaseMaxConnections: 1, databaseMinConnections: 1, databaseControlMaxConnections: 3, databaseControlMaxCheckoutQueue: 8,
     })
     for (const key of ['HGW_DATABASE_MAX_CONNECTIONS', 'HGW_DATABASE_MAX_CHECKOUT_QUEUE', 'HGW_DATABASE_CONNECTION_TIMEOUT_MS',
       'HGW_DATABASE_CONTROL_MAX_CONNECTIONS', 'HGW_DATABASE_CONTROL_MAX_CHECKOUT_QUEUE']) {
       for (const value of ['0', '-1', '1.5', 'invalid', '9007199254740992']) expect(() => loadConfig({ [key]: value })).toThrow(key)
+    }
+    for (const value of ['-1', '1.5', 'invalid', '9007199254740992', String(MAX_TIMER_DELAY_MS + 1)]) {
+      expect(() => loadConfig({ HGW_SESSION_RENEW_INTERVAL_MS: value })).toThrow('HGW_SESSION_RENEW_INTERVAL_MS')
     }
     expect(() => loadConfig({ HGW_DATABASE_CONNECTION_TIMEOUT_MS: String(MAX_TIMER_DELAY_MS + 1) })).toThrow('HGW_DATABASE_CONNECTION_TIMEOUT_MS')
   })

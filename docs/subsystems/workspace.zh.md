@@ -70,10 +70,9 @@ interface Workspace {
    * Prepend a session to this workspace's candidate account. An already
    * accounted id resolves without writing, aside from the durable
    * filtered-candidate prune every accepted mutation performs. A new id's
-   * live or persisted
-   * header cwd must resolve to an existing directory equal to {@link path};
-   * unknown ids, missing or invalid cwd values, and mismatches reject without
-   * writing.
+   * live or persisted header cwd must resolve to the existing directory at {@link path}.
+   * A Session held by another Workspace must be detached there first, including when
+   * its cwd has changed target and its previous membership is hidden.
    * @param sessionId - The session to record.
    * @returns resolution after durability.
    */
@@ -486,10 +485,13 @@ Complete archive snapshot after a durable archive or restore mutation.
 /**
  * Complete archive snapshot after a durable archive or restore mutation.
  * @param snapshot - committed registry archive snapshot.
+ * @param changedSessionId - Session archived or restored by this mutation, when identified by the publisher.
  * @mode emit
  */
-'workspace/archive-changed': (snapshot: WorkspaceArchiveSnapshot) => void
+'workspace/archive-changed': (snapshot: WorkspaceArchiveSnapshot, changedSessionId?: SessionId) => void
 ```
+
+Types: [SessionId](core.zh.md)
 
 Source: [`packages/workspace/workspace/src/index.ts`](../../packages/workspace/workspace/src/index.ts)
 
@@ -497,14 +499,15 @@ Source: [`packages/workspace/workspace/src/index.ts`](../../packages/workspace/w
 
 #### `workspace/catalog-changed` — emit
 
-The durable Workspace catalog has settled and its ordered entities are readable.
+The Workspace catalog has settled and its ordered entities are readable.
 
 ```ts cordis-catalog
 /**
- * The durable Workspace catalog has settled and its ordered entities are readable.
+ * The Workspace catalog has settled and its ordered entities are readable.
+ * @param change - affected row, order, or acknowledgment of unchanged rows. Omission requests a complete refresh.
  * @mode emit
  */
-'workspace/catalog-changed'(): void
+'workspace/catalog-changed'(change?: WorkspaceCatalogChange): void
 ```
 
 Source: [`packages/workspace/workspace/src/index.ts`](../../packages/workspace/workspace/src/index.ts)

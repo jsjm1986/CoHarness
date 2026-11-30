@@ -35,9 +35,19 @@ export function ExcelBody({ data, format, limits, t, loading }: LoadedExcelBodyP
     const element = workbookRef.current
     if (element === null || typeof ResizeObserver === 'undefined') return
     // FortuneSheet measures its canvas on window resize, but pane resizing does not emit that event.
-    const observer = new ResizeObserver(() => { window.dispatchEvent(new Event('resize')) })
+    let frame: number | undefined
+    const observer = new ResizeObserver(() => {
+      if (frame !== undefined) return
+      frame = requestAnimationFrame(() => {
+        frame = undefined
+        window.dispatchEvent(new Event('resize'))
+      })
+    })
     observer.observe(element)
-    return () => { observer.disconnect() }
+    return () => {
+      if (frame !== undefined) cancelAnimationFrame(frame)
+      observer.disconnect()
+    }
   }, [state])
   if (state?.data !== data || state.format !== format) return loading
   if ('error' in state) return <div className={css.status} role="alert">

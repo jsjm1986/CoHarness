@@ -10,7 +10,8 @@ import { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionId } from '@deepseek-ai/dsh-api-remotes/client'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import { SessionCreateError, SessionRuntime, scopeOf } from '../src/client/sessions/service.ts'
+import { SessionCreateError } from '../src/client/contract/session-create.ts'
+import { SessionRuntime, scopeOf } from '../src/client/sessions/service.ts'
 import { FakeApiClient, deferred, err, fakeRemote, ok } from './fake-api.client.ts'
 
 const sid = (s: string): SessionId => s as SessionId
@@ -519,7 +520,9 @@ describe('cell (render-layer session kit)', () => {
     expect(b.svc.binding(ids[2]!)!.session.getSnapshot().openState).toBe('open')
     b.svc.setAdditionalStaged([])
     b.svc.open(ids[0]!)
-    expect(historyIds()).toEqual([...ids, ids[0]])
+    // Reopening a recently visited session hits the warm bounded tail cache (0 extra history RPC).
+    expect(historyIds()).toEqual(ids)
+    expect(b.svc.binding(ids[0]!)!.session.getSnapshot().openState).toBe('open')
   })
 
   it('startup restore: a persisted selection validated by the first projection opens its window unprompted', async () => {

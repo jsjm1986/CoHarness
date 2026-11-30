@@ -11,11 +11,11 @@ export type IndexInjectionPlacement = 'head' | 'body'
 /** One structured index injection row. */
 export type IndexInjection =
   | { kind: 'global'; name: string; value: unknown }
-  | { kind: 'script'; placement: IndexInjectionPlacement; text: string }
+  | { kind: 'script'; placement: IndexInjectionPlacement; text: string; role?: 'module-bootstrap' | 'theme-bootstrap' }
   | { kind: 'script-src'; placement: IndexInjectionPlacement; src: string }
   /** Advisory preload for an external classic script; static workers may ignore it. */
   | { kind: 'script-preload'; src: string }
-  | { kind: 'style'; text: string }
+  | { kind: 'style'; text: string; role?: 'theme-bootstrap' }
   | { kind: 'html'; placement: IndexInjectionPlacement; html: string }
 
 function escapeHtmlAttribute(value: string): string {
@@ -39,14 +39,18 @@ function renderRow(row: IndexInjection): { placement: IndexInjectionPlacement; m
         : JSON.stringify(row.value).replaceAll('<', '\\u003c')
       return { placement: 'head', markup: `<script>globalThis[${name}] = ${value}</script>` }
     }
-    case 'script':
-      return { placement: row.placement, markup: `<script>${row.text}</script>` }
+    case 'script': {
+      const marker = row.role === 'module-bootstrap'
+        ? ' data-dsh-module-queue'
+        : row.role === 'theme-bootstrap' ? ' data-dsh-theme-boot' : ''
+      return { placement: row.placement, markup: `<script${marker}>${row.text}</script>` }
+    }
     case 'script-src':
       return { placement: row.placement, markup: `<script src="${escapeHtmlAttribute(row.src)}"></script>` }
     case 'script-preload':
       return { placement: 'head', markup: `<link rel="preload" as="script" href="${escapeHtmlAttribute(row.src)}">` }
     case 'style':
-      return { placement: 'head', markup: `<style>${row.text}</style>` }
+      return { placement: 'head', markup: `<style${row.role === 'theme-bootstrap' ? ' data-dsh-theme-boot' : ''}>${row.text}</style>` }
     case 'html':
       return { placement: row.placement, markup: row.html }
     default:

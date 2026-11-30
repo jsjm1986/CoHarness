@@ -54,7 +54,7 @@ export interface ProviderRow {
 
 /** Page snapshot. */
 export interface ModelsSettingsState {
-  status: 'idle' | 'loading' | 'ready' | 'error'
+  status: 'idle' | 'loading' | 'onboarding-ready' | 'ready' | 'error'
   /** Whole-load failure text; row-level write failures stay in the editor. */
   error: string | null
   /** Credential enrichment failure; provider/settings rows remain usable. */
@@ -220,6 +220,20 @@ export class ModelsSettingsStore {
   ) {}
 
   /**
+   * Check whether an organization-managed route can serve requests before reading settings or credentials.
+   * @returns settlement of this onboarding check or its superseding full refresh.
+   */
+  loadForOnboarding(): Promise<void> {
+    if (this.store.getSnapshot().status !== 'idle') {
+      if (this.pendingLoads.size === 0) return Promise.resolve()
+      const joined = Promise.withResolvers<void>()
+      this.pendingLoads.add(joined)
+      return joined.promise
+    }
+    return this.refresh(true)
+  }
+
+  /**
    * Refresh the whole page snapshot: the provider directory and the mirror's
    * settings answer in parallel, then one batched credential describe over
    * every referenced ref. Provider failure or absence of an initial settings
@@ -230,18 +244,22 @@ export class ModelsSettingsStore {
    * @throws the current read's unexpected rejection; superseded rejections are ignored.
    */
   load(): Promise<void> {
+    return this.refresh(false)
+  }
+
+  private refresh(onboarding: boolean): Promise<void> {
     const pending = Promise.withResolvers<void>()
     this.pendingLoads.add(pending)
     const generation = ++this.generation
-    void this.read(generation).then(
+    void this.read(generation, onboarding).then(
       () => { this.settleLoads(generation, (load) => { load.resolve() }) },
       (error: unknown) => { this.settleLoads(generation, (load) => { load.reject(error) }) },
     )
     return pending.promise
   }
 
-  /** Publish one joined answer; stale answers leave the current refresh in charge. */
-  private async read(generation: number): Promise<void> {
+  /** Publish the current read only while its generation still owns the surface. */
+  private async read(generation: number, onboarding: boolean): Promise<void> {
     this.store.update((s) => { s.status = 'loading'; s.error = null })
     let providersResponse: Awaited<ReturnType<IApiClient['llm']['providers']>>
     let modelsResponse: Awaited<ReturnType<IApiClient['llm']['models']>>
@@ -249,8 +267,17 @@ export class ModelsSettingsStore {
       ;[providersResponse, modelsResponse] = await Promise.all([
         this.api.llm.providers({}),
         this.api.llm.models({}),
-        this.describeFace.ensure(),
+        onboarding ? undefined : this.describeFace.ensure(),
       ])
+      if (generation !== this.generation) return
+      if (onboarding && providersResponse.result.ok && modelsResponse.result.ok) {
+        const available = new Set(modelsResponse.result.value.groups.filter(group => group.models.length > 0).map(group => group.id))
+        if (providersResponse.result.value.providers.some(entry => entry.active && entry.management === 'organization' && available.has(entry.provider))) {
+          this.store.update((state) => { state.status = 'onboarding-ready' })
+          return
+        }
+        await this.describeFace.ensure()
+      }
     } catch (error) {
       // The wire's unexpected kind still publishes a failure — the page shows
       // its error surface instead of spinning forever — while the rejection
@@ -406,6 +433,7 @@ export type OnboardingReadiness =
  * @returns the onboarding state without reading a parallel fact source.
  */
 export function onboardingReadiness(state: ModelsSettingsState): OnboardingReadiness {
+  if (state.status === 'onboarding-ready') return { kind: 'provider-ready' }
   if ((state.status === 'idle' || state.status === 'loading') && state.rows.length === 0) {
     return { kind: 'loading' }
   }

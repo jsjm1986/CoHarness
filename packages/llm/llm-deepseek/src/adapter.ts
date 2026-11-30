@@ -15,6 +15,7 @@ import { serialize } from './serialize.ts'
 import { parseSse } from './sse.ts'
 import { translate } from './translate.ts'
 import { providerError, providerErrorDetail } from './transport.ts'
+import { DispatchRefusal, guardDispatch } from './dispatch.ts'
 import { deepSeekSearchOperations } from './search-operation.ts'
 
 /** DeepSeek provider using Messages content and native thinking replay. */
@@ -64,7 +65,8 @@ export class DeepSeekAdapter<C extends Connection = Connection> extends LlmAdapt
     const consumer = new AbortController()
     const signal = options.signal === undefined ? consumer.signal : AbortSignal.any([consumer.signal, options.signal])
     using watchdog = idleWatchdog(signal, connection.streamIdleTimeoutMs, 'MESSAGES_IDLE')
-    const iterator = this.request(options, connection, watchdog.signal, () => { watchdog.pulse() }, dispatchRequest)
+    const iterator = this.request(options, connection, watchdog.signal, () => { watchdog.pulse() },
+      dispatchRequest === undefined ? undefined : guardDispatch(dispatchRequest))
     try {
       while (true) {
         const next = await watchdog.next(iterator)
@@ -72,6 +74,7 @@ export class DeepSeekAdapter<C extends Connection = Connection> extends LlmAdapt
         yield next.value
       }
     } catch (error) {
+      if (error instanceof DispatchRefusal) throw error.cause
       if (timeoutOf(watchdog.signal, 'MESSAGES_IDLE') !== undefined) throw new LlmError('DeepSeek Messages stream idle timeout', 'TIMEOUT', { cause: error })
       if (options.signal?.aborted) throw new LlmError('DeepSeek Messages request aborted', 'ABORTED', { cause: error })
       if (error instanceof LlmError) throw error
@@ -171,7 +174,7 @@ export class DeepSeekAdapter<C extends Connection = Connection> extends LlmAdapt
         return
       }
     } catch (error) {
-      if (auth.onRequestError !== undefined) {
+      if (!(error instanceof DispatchRefusal) && auth.onRequestError !== undefined) {
         let mapped: unknown
         try { mapped = await auth.onRequestError(error) }
         catch (_credentialUpdateFailed) { throw error }

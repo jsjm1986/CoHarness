@@ -131,6 +131,19 @@ interface GatewayRuntimeRequestInit extends RequestInit {
 }
 ```
 
+托管启动器可以在 Host 启动期间发起资源注册。Gateway 运行时只会接手与自身凭据和 Gateway URL 相符的在途注册。
+
+```ts type-equiv
+/** Credential-bound resource registration started during managed profile composition. */
+interface PreloadedResourceRegistration {
+  readonly gatewayUrl: string
+  readonly token: string
+  readonly promise: Promise<unknown>
+  /** Abort the loopback exchange. Its promise settles after the response body is released. */
+  abort(): void
+}
+```
+
 ## 根对话 ACL
 
 授权区分读取、写入、创建者或管理员管理以及人类交互响应。审批与问题 id 使用独立 namespace，并通过 Gateway 原子抢占提交。
@@ -237,6 +250,14 @@ interface CollaborationAuthority {
    * @returns the readable subset.
    */
   readableSessionIds(sessionIds: readonly SessionId[]): Promise<ReadonlySet<SessionId>>
+
+  /**
+   * Filter a batch to readable sessions and return their project listing metadata
+   * in the same backend round-trip, avoiding N per-session `authorize()` calls.
+   * @param sessionIds - candidate root or descendant session ids.
+   * @returns map from readable session id to its visibility and project metadata.
+   */
+  readableSessions?(sessionIds: readonly SessionId[]): Promise<ReadonlyMap<SessionId, CollaborationSessionMetadata>>
 
   /**
    * Atomically claim one pending human response for a shared conversation.
@@ -417,6 +438,17 @@ Authority operations shared by input transports, delegated work, and privilege c
 abstract stamp(session: Session, message: UserMessage): Promise<UserMessage>
 
 /**
+ * Re-enter an adopted project reply from the original work's execution scope.
+ * @param agent - original live root in the running project.
+ * @param reply - exact committed Session event carrying the verified answer.
+ * @param scopeId - immutable execution scope captured at the original question.
+ * @param turn - dedicated continuation turn receiving the bound scope.
+ * @param signal - cancellation of this turn.
+ * @returns after the Gateway has verified both the stored input and original scope.
+ */
+enterProjectReply?(agent: Agent, reply: SessionEvent<'user/message'>, scopeId: ExecutionScopeId, turn: number, signal: AbortSignal): Promise<void>
+
+/**
  * Claim a verified human answer and include its responder before delivery.
  * @param session - Session owning the live question.
  * @param questionId - exact pending question identity verified by the transport.
@@ -500,7 +532,7 @@ abstract authorize(capability: ExecutionCapability, agent: Agent, signal?: Abort
 abstract authorizeSelection(agent: Agent, preset: string): Promise<void>
 ```
 
-Types: [Agent](core.zh.md) · [MessageId](llm-streaming.zh.md) · [Session](session.zh.md) · [SessionId](core.zh.md) · [ToolExecution](tools.zh.md) · [UserMessage](session.zh.md)
+Types: [Agent](core.zh.md) · [MessageId](llm-streaming.zh.md) · [Session](session.zh.md) · [SessionEvent](session.zh.md) · [SessionId](core.zh.md) · [ToolExecution](tools.zh.md) · [UserMessage](session.zh.md)
 
 Source: [`packages/context/execution-authority/src/index.ts`](../../packages/context/execution-authority/src/index.ts)
 
@@ -543,6 +575,14 @@ registerSessionCreation( sessionId: SessionId, authorization: Promise<GatewaySes
  * @returns the capability promise, or undefined after materialization or rollback.
  */
 sessionCreation(sessionId: SessionId): Promise<GatewaySessionCreationAuthorization> | undefined
+
+/**
+ * Adopt one launcher exchange only when the validated credential identifies its exact coordinator.
+ * @param registration - one-time launch-owned request handed to the budget provider.
+ * @param signal - provider lifetime and registration deadline.
+ * @returns its response, or undefined when the provider must register normally.
+ */
+async adoptResourceRegistration(registration: PreloadedResourceRegistration, signal: AbortSignal): Promise<unknown>
 
 /**
  * Call the authenticated loopback API without exposing its bearer token to other plugins.

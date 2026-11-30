@@ -7,6 +7,8 @@ kind: "package-reference"
 
 [English](README.md) | 中文
 
+实时助手通知使用不透明的 UUID 关联 ID。同一会话生命周期内的 ID 共享随机命名空间，便于压缩转发复用重复字节。事件顺序和重连游标由帧载荷提供。
+
 所有客户端共用的 API 网关由三部分组成：TypeScript API 约定（`src/api/`，不依赖 Node，可从浏览器导入）、fetch 载体对（`src/fetch/`：宿主侧的 `toFetchHandler`，以及客户端侧的 `AbstractApiClient` 与平台子类）和宿主侧实现（`src/api-proxy.ts`：`createApiProxy` 加上默认导出的 `ApiProxyService` 网关插件，其配置为 `{nativeOpen?, sessionExportCompressionLevel?, coldBlankProbeMaxBytes?, coldSummaryCacheMaxEntries?, coldSummaryCacheMaxBytes?, workspaceFileMaxBytes?, workspaceFileMaxLines?, workspaceFileMaxEntries?, workspaceFileMaxResources?}`，提供 `ctx.apiProxy`）。该包不注册任何路由；HTTP 等载体自行包装 `ctx.apiProxy`。随发行版交付的 Web 组合位于 [`packages/bundle/web-app/cordis.patch.yml`](../../bundle/web-app/cordis.patch.yml)，其默认 Agent（智能体）模型选择属于 base 组合包中的 [`@deepseek-ai/dsh-agent-default-model`](../../core/agent-default-model/README.zh.md)。
 
 版本化准备接口接收原生 `session.create` 和 `session.history` 请求。新建可登记 Host 的默认工作区并返回其位置。打开历史要求 Session 可读且未归档。`/api/admit/v1/session.prompt` 要求固定的请求 ID，并在核验收件箱事件落盘后返回成功。带回执的入队事件与草稿前缀一起落盘，输入仍在排队时即可确认。核验只读取该序号的已提交事件，允许模型同时追加后续输出。响应丢失后使用原账号、电脑、Runtime、Session 和请求 ID 调用 `/api/admit/v1/session.status`。传入 `confirmInput: true` 时，已确认的回执提供该次操作专用的 `inputProof`，供客户端匹配待确认输入。状态查询不会投递消息。当前个人 JSONL 日志的提供方只定位和校验一次已提交前缀，即可读回该回执。
@@ -17,7 +19,7 @@ Runtime 换代后，若未落盘项目草稿的创建者仍持有有效预留，
 
 Mux 实时队列快照可复用相同事件序号下已校验的收件箱投影。初始快照和缺少该投影的组合可以读取 Agent 持有的队列。
 
-`workspaceFiles.*` 在 Session 授权、canonical containment、符号链接检查和已组合的 `workspace-files/authorize` 目录策略通过后，读取 Session 相对文件。冷读取只加载 header。Host 在返回相对元数据、UTF-8 文本页或 Base64 窗口前复核文件身份与权限；可选版本保护拒绝混合版本分页。`host.describe.workspaceFiles` 声明支持情况与配置上限：默认每页／窗口 2 MiB、5,000 行、2,000 个目录项和 512 条 Client 元数据记录。Agent 工具继续拥有写入、CAS 与审计语义。
+`workspaceFiles.*` 在 Session 授权、canonical containment、符号链接检查和已组合的 `workspace-files/authorize` 目录策略通过后，读取 Session 相对文件。冷读取只加载 header。Host 在返回相对元数据、UTF-8 文本页或 Base64 窗口前复核文件身份与权限；可选版本保护拒绝混合版本分页。`host.describe.workspaceFiles` 声明支持情况与配置上限：默认每页／窗口 2 MiB、5,000 行、2,000 个目录项和 512 条 Client 元数据记录。Agent 工具继续拥有写入、CAS 与审计语义。`workspaceFileStatConcurrency` 限制每次目录列表并发读取条目元数据的数量（默认 32）。列表失败时会取消同批读取并等待它们结束。
 
 文本页的偏移量和上限均按行计数。最后一页即使恰好达到行数上限，也会报告 `eof: true`。行窗口填满后检查已缓冲文本，或推进提供方迭代器，直到遇到下一个非空分块或结束；分页循环既不追加也不扫描下一行。所选页超过字节上限时仍会拒绝，而不是截断。
 
@@ -120,9 +122,13 @@ Mux 与 Host stream 仅合并尚未完成的授权请求。每批发布都会复
 
 后台任务共用经过授权的 mux。组合中有 `ctx.jobs` 时，网关在每次注册、进度变化、进入 stopping、结算或移除后发布完整的 `session/jobs` 名册，并保留生命周期发布顺序。输出追加不刷新该名册；展开的查看器通过 `jobs.output` 读取字节。只有 Session 已有可见任务时才发送订阅基线；缺少基线表示空集，之后清空集合的移除会发送 `[]`。有主变更与基线按 Session id 读取，不恢复冷 Session。无主变更向可读 Session 扇出。线路视图携带展示、状态、时间与输出坐标，所有权、执行作用域及生产者输出上限保留在内部。没有注册表的组合不发送任务帧，一元方法返回 `internal`。`jobs.output({ sessionId?, jobId, from? })` 使用非消费的 `readAt`，返回新鲜视图、保留块、`next` 及丢失信息。带会话作用域的读取要求该 Session 的 `read` 授权，可见其自有与无主任务；未指定会话的读取使用 `captureCollaboration('read')`，仅可见无主任务。未知或越权 id 返回 `job-not-found`。`jobs.kill({ sessionId, jobId })` 要求 Session 的 `write` 授权，转发 `cancelled by the user`，并返回受理结果（`requested` 或 `already-finished`）；名册帧携带最终状态变化。
 
-Workspace 列表与 Session 列表是相互独立的重连基线。`workspace.create({ path })` 会接纳已有的规范目录，并允许由 basename 派生的标题重复。`workspace.insertBefore({ workspaceId, beforeWorkspaceId? })` 提交一次注册表顺序移动并应答完整顺序；单纯重排序会通过 `host/workspace-order-changed` 推送同一份完整顺序，而未知来源或锚点返回 `workspace-not-found`。`workspace.delete` 只移除 Workspace 注册记录，`session.create` 接受可选的预分配 Session id，`host/workspace-changed`、`host/workspace-removed` 与 `host/session-added` 则以任意到达顺序携带已提交的增量。已命名的 id 会按记录的组合收养活动 Session 或恢复持久化 Session，不匹配时以 `agent-preset-conflict`、`session-conflict` 或 `ssh-target-conflict` 拒绝。携带 `reuseWorkspaceBlank` 时，同一命名 id 改为复用候选：仅当其为空白会话、属于请求 Workspace 的非归档成员且可写时，候选运行请求的 `agentPreset` 或配置的默认预设，而非其记录的组合——空白会话没有可重放的轮次，因此此前被删除的预设不会阻塞新建会话——组合变更只在 setup 成功后提交 `agent-preset/selected`。在检查与恢复之间已填入内容或丢失写者的候选保持不变，请求改为创建并挂载全新 Session；草稿保留其记录的预设，仅在该预设未声明时降级为默认。create 响应报告 Session 实际运行的预设。`workspace.archiveSession` 向注册表级全局归档集合添加一个会话，并应答完整的更新后集合；`workspace.list` 携带该集合作为重连基线，`host/archived-sessions-changed` 在每次持久变更后推送完整快照。归档只把会话从各分组视图中隐藏，不触碰其日志和 workspace 记账；既非活动会话也未持久化的会话以 `session-not-found` 失败。`workspace.unarchiveSession` 是幂等的逆操作：它把会话移出集合、恢复其记录的 Workspace 位置，不在集合中的 id 以当前快照应答而非报错。删除注册记录会保留目录和会话日志；相关 Session 仍留在 `session.list` 中，并进入 Ungrouped。`SessionSummary.blank` 与 `host/session-added` 帧携带会话是否有可见对话内容：客户端隐藏空白会话并按 workspace 复用它们，收到可见消息事件后才转为非 blank，`session.list` 仍是重连权威。已附加摘要折叠实时日志。冷摘要信任缓存的 `blank: false`，但把缓存的 `true` 与 cache miss 都视为未经验证；当 `locate()` 报告的工件不大于 `coldBlankProbeMaxBytes` 资格阈值（默认 1 KiB）时，网关通过 `readFrom()` 读取该 Session，同时折叠空白状态与最新真人 prompt。更大、无位置、已消失或不可读的工件保持可见。异步冷读取结束后，期间已附加的 Session 会改用实时日志生成摘要。`updatedAt` 依次采用实时折叠、小工件精确折叠或 projection cache，缺失时回退到 `createdAt`；拾起边界及其他写入都不会提升 Session 排序。
+Workspace 列表与 Session 列表是相互独立的重连基线。`workspace.create({ path })` 会接纳已有的规范目录，并允许由 basename 派生的标题重复。`workspace.insertBefore({ workspaceId, beforeWorkspaceId? })` 提交一次注册表顺序移动并应答完整顺序；单纯重排序会通过 `host/workspace-order-changed` 推送同一份完整顺序，而未知来源或锚点返回 `workspace-not-found`。`workspace.delete` 只移除 Workspace 注册记录，`session.create` 接受可选的预分配 Session id，`host/workspace-changed`、`host/workspace-removed` 与 `host/session-added` 则以任意到达顺序携带已提交的增量。已命名的 id 会按记录的组合收养活动 Session 或恢复持久化 Session，不匹配时以 `agent-preset-conflict`、`session-conflict` 或 `ssh-target-conflict` 拒绝。携带 `reuseWorkspaceBlank` 时，同一命名 id 改为复用候选：仅当其为空白会话、属于请求 Workspace 的非归档成员且可写时，候选运行请求的 `agentPreset` 或配置的默认预设，而非其记录的组合——空白会话没有可重放的轮次，因此此前被删除的预设不会阻塞新建会话——组合变更只在 setup 成功后提交 `agent-preset/selected`。在检查与恢复之间已填入内容或丢失写者的候选保持不变，请求改为创建并挂载全新 Session；草稿保留其记录的预设，仅在该预设未声明时降级为默认。create 响应报告 Session 实际运行的预设。`workspace.archiveSession` 向注册表级全局归档集合添加一个会话，并应答完整的更新后集合；`workspace.list` 携带该集合作为重连基线，`host/archived-sessions-changed` 在每次持久变更后推送完整快照。归档只把会话从各分组视图中隐藏，不触碰其日志和 workspace 记账；既非活动会话也未持久化的会话以 `session-not-found` 失败。`workspace.unarchiveSession` 是幂等的逆操作：它把会话移出集合、恢复其记录的 Workspace 位置，不在集合中的 id 以当前快照应答而非报错。删除注册记录会保留目录和会话日志；相关 Session 仍留在 `session.list` 中，并进入 Ungrouped。`SessionSummary.blank` 与 `host/session-added` 帧携带会话是否有可见对话内容：客户端隐藏空白会话并按 workspace 复用它们，收到可见消息事件后才转为非 blank，`session.list` 仍是重连权威。已附加摘要折叠实时日志。冷摘要信任缓存的 `blank: false`。提示为空白或缺失时，Host 会探查小型工件，折叠空白状态与最新真人 prompt。Host 可以读取列表所示修订的有界前缀。提供方没有可用观测时，Host 通过 `locate()` 检查大小并使用 `readFrom()`。`coldBlankProbeMaxBytes` 默认 1 KiB。更大、无位置、已消失或不可读的工件保持可见。异步冷读取结束后，期间已附加的 Session 会改用实时日志生成摘要。`updatedAt` 依次采用实时折叠、小工件精确折叠或 projection cache，缺失时回退到 `createdAt`；拾起边界及其他写入都不会提升 Session 排序。
 
 归档响应在异步 Collaboration ACL 过滤前，一并捕获 id 集合及其 `archiveRevision`。`session.prompt` 和 `session.updateQueue` 的 edit/steer 操作以 `session-archived` 拒绝已归档的目标；执行器在内容转换或执行身份标记完成后的最后一个同步准入点再次检查，因此请求处理期间提交的归档会阻止输入插入。队列移除与取消仍然可用。未组合 `workspaceRegistry` 的运行时没有归档集合。[池化会话归档一致性决策](../../../.agents/notes/implemented/bug-fix/2026-10-04-pooled-session-archive-consistency.zh.md) 记录了客户端投影与执行器的设计理由。
+
+同一 ApiProxy 可复用存储提供方的目录读取器。每次读取仍检查当前存储。读取器忙时，并发请求独立读取。Host 仍在返回结果前核验可见性。
+
+Host 本地的 `openPersonalSessionCatalog()` 返回与 `session.list` 完全同序的行，包括活动与持久化 Session 时间相同的情况。首次全量读取后，每次发布都会核对持久化目录的有序版本、活动 Session 的实例及事件序号、已存检查点的身份，即使没有指定变化 ID 也会核对。发生变化或新近可见的行复用列表的草稿、元数据及投影规则。读取器为当前目录保留标量元数据。发布未收到确认时须重新全量读取。装有协作服务的组合每次发布都以捕获的参与者身份重新核验全部可见行。只提供头信息的持久化实现也使用全量读取。
 
 `session.search` 是以 `session.list` 所列会话为范围的有界内容搜索投影。网关向可选的 `ctx.sessionQuery` 服务请求全局排序后的当前内容视图中的用户和助手消息匹配项。对于托管调用者，Host 在发布列表摘要或检索结果前复核当前访问权限。检索会按顺序用后续命中补足撤权留下的空位，仅在另有可读命中时设置 `hasMore`。提供方分页初始请求 20 个命中；如果第一页请求因这一上限被拒绝，网关会依次探测 10、5、2、1，并在续传和陈旧世代重启中沿用探测所得的页面大小。返回的 snippet 最多包含 240 个 Unicode 码点，响应 schema 则会在每个客户端边界独立强制执行该上限。将授权集合保留在宿主内存中，可在不削弱可见性或排序的前提下避开有效大型语料库的 SQLite 变量上限。
 
@@ -163,6 +169,8 @@ preset 名单、按会话选择与创作接口由 [`dsh-agent-preset-registry`](
 
 项目 RPC 准入、工作区读取、会话列表和本地打开能力提示遵循[应用授权要求](../../context/collaboration/README.zh.md#application-authorization)。
 
+如果项目答复已预留会话的下一序号，提示提交会等待该写入获确认，再次检查目标后才将新输入排队。
+
 <a id="model-experience"></a>
 ## 模型体验
 
@@ -181,7 +189,7 @@ preset 名单、按会话选择与创作接口由 [`dsh-agent-preset-registry`](
 - **没有协议版本字段**：客户端与宿主一同发布；只有出现独立发布的客户端后，`host.describe` 才会增加版本协商字段。
 - **搜索失败会包含提供方诊断信息**：网关是单用户本地服务。将其暴露给多名用户的载体必须用可安全公开的诊断信息替代内部搜索细节。
 - **Linux 原生选择器依赖桌面工具**：在 `native` 能力下，Zenity 和 KDialog 均未安装时，`host.pickDirectory` 会给出包含解决建议的错误提示；组合层面的回退是 browse 后端（见 [native 后端 README](../directory-picker-native/README.zh.md)）。
-- **冷列表提示只向“保持可见、排序偏旧”降级**：projection cache miss 或陈旧的 `lastPromptAt` 会回退到 `createdAt`，除非符合资格的小工件提供精确折叠，因此最近工作过的大 Session 可能在下一个 checkpoint 前排得偏低。大于 `coldBlankProbeMaxBytes` 的空白工件，或来自不提供 `locate()` 的后端的空白工件会保持可见。该阈值在 `readFrom()` 前检查，而非由 persistence 强制，因此工件并发增长可能增加一次探测的读取成本，但不会改变空白状态的安全方向。[有界空白验证决策](../../../.agents/notes/implemented/bug-fix/2026-08-13-bounded-cold-blank-verification.zh.md)规定了这个安全方向；权威且精确的最近时间索引仍属于[最后活动索引提案](../../../.agents/notes/proposed/architecture/2026-07-29-durable-last-activity-index.zh.md)的范围。
+- **冷列表提示只向“保持可见、排序偏旧”降级**：projection cache miss 或陈旧的 `lastPromptAt` 会回退到 `createdAt`，除非符合资格的小工件提供精确折叠，因此最近工作过的大 Session 可能在下一个 checkpoint 前排得偏低。大于 `coldBlankProbeMaxBytes` 的空白工件，或来自不提供 `locate()` 的后端的空白工件会保持可见。回退路径在 `readFrom()` 前检查大小。工件并发增长可能增加回退读取的成本，空白状态的安全方向保持一致。[有界空白验证决策](../../../.agents/notes/implemented/bug-fix/2026-08-13-bounded-cold-blank-verification.zh.md)规定了这个安全方向；权威且精确的最近时间索引仍属于[最后活动索引提案](../../../.agents/notes/proposed/architecture/2026-07-29-durable-last-activity-index.zh.md)的范围。
 
 <a id="dev-note"></a>
 ### 开发备注

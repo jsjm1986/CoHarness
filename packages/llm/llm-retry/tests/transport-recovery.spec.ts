@@ -1,4 +1,4 @@
-import { createUserMessage, expandAssistantStream } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, expandAssistantStream, LlmError } from '@deepseek-ai/dsh-llm'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -159,6 +159,33 @@ describe('bounded retry through the real DeepSeek HTTP/SSE adapter', () => {
     expect(agent.session.snapshotEvents().filter(event => event.type === 'llm/retry').map(event => event.data.failure.code))
       .toEqual(['TRANSPORT'])
     expect(finalAssistantText(agent)).toBe('recovered response')
+  })
+
+  it('stops a provider retry when execution authorization was withdrawn after the first attempt', async () => {
+    const server = await start(['connection_reset', 'success'], { apiKey: 'mock-key' })
+    context = await harness(server.baseURL)
+    const agent = await context.agentLoop.create(SessionId('wire-retry-revoked'), {
+      provider: 'deepseek-official',
+      model: 'mock-model',
+    })
+    let revoked = false
+    context.on('session/event', (session, event) => {
+      if (session === agent.session && event.type === 'llm/retry') revoked = true
+    })
+    context.on('llm/authorize', async () => {
+      if (revoked) throw new LlmError('Execution was revoked.', 'MODEL_FORBIDDEN')
+    })
+
+    await sendAndWait(context, agent)
+
+    expect(server.requests).toHaveLength(1)
+    const events = agent.session.snapshotEvents()
+    expect(events.filter(event => event.type === 'llm/retry')).toHaveLength(1)
+    expect(events.some(event => event.type === 'assistant/message')).toBe(false)
+    expect(events.at(-1)).toMatchObject({
+      type: 'turn/end',
+      data: { reason: { kind: 'error', error: { code: 'MODEL_FORBIDDEN' } } },
+    })
   })
 
   it('retries a wire-valid content-less completion without committing an empty message', async () => {

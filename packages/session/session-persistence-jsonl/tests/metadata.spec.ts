@@ -2,7 +2,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { SESSION_FORMAT_VERSION, type SessionHeader } from '@deepseek-ai/dsh-session'
 import { SessionFormatUnsupportedError, SessionPersistence } from '@deepseek-ai/dsh-session-persistence'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -54,6 +54,163 @@ async function fixture(compression: JsonlCompression) {
 }
 
 describe.each(['none', 'zstd'] as const)('targeted JSONL metadata (%s)', (compression) => {
+  it('validates encoding and collects the first published directory in a single traversal', async () => {
+    const f = await fixture(compression)
+    const first = meta('first', '/one'), second = meta('second', '/two')
+    await f.write(first)
+    await f.write(second)
+    const discovery = f.persistence as typeof f.persistence & { listProjectDirs(signal?: AbortSignal): Promise<string[]> }
+    const roots = vi.spyOn(discovery, 'listProjectDirs')
+    const snapshot = await f.persistence.openSnapshotListing()()
+    expect(snapshot.map(row => row.header.id)).toEqual([first.id, second.id])
+    expect(roots).toHaveBeenCalledTimes(1)
+    expect(await f.persistence.listSnapshots()).toEqual(snapshot)
+  })
+
+  it('keeps a concurrent point read usable when the first directory observation is cancelled', async () => {
+    const f = await fixture(compression), target = { ...meta('concurrent-point'), delegationDepth: 0 }
+    await f.write(target)
+    const entered = Promise.withResolvers<undefined>(), release = Promise.withResolvers<undefined>()
+    const discovery = f.persistence as typeof f.persistence & { listProjectDirs(signal?: AbortSignal): Promise<string[]> }
+    const listProjects = discovery.listProjectDirs.bind(discovery)
+    vi.spyOn(discovery, 'listProjectDirs').mockImplementationOnce(async (signal) => {
+      entered.resolve(undefined)
+      await release.promise
+      return listProjects(signal)
+    })
+    const controller = new AbortController(), reason = new Error('cancel directory observation')
+    const reading = f.persistence.openSnapshotListing()(controller.signal)
+    await entered.promise
+    const results = Promise.allSettled([reading, f.persistence.readHeader(target.id)])
+    controller.abort(reason)
+    release.resolve(undefined)
+    expect(await results).toEqual([{ status: 'rejected', reason }, { status: 'fulfilled', value: target }])
+  })
+
+  it('stops an initial observation without starting another directory scan after cancellation', async () => {
+    const f = await fixture(compression), target = meta('cancel-first')
+    await f.write(target)
+    const controller = new AbortController(), reason = new Error('stop discovery')
+    const discovery = f.persistence as typeof f.persistence & { listSessionDirs(project: string, signal?: AbortSignal): Promise<string[]> }
+    const listDirs = discovery.listSessionDirs.bind(discovery)
+    const reads = vi.spyOn(discovery, 'listSessionDirs').mockImplementationOnce(async (...args) => {
+      const dirs = await listDirs(...args)
+      controller.abort(reason)
+      return dirs
+    })
+    await expect(f.persistence.openSnapshotListing()(controller.signal)).rejects.toBe(reason)
+    expect(reads).toHaveBeenCalledTimes(1)
+    expect((await f.persistence.readHeader(target.id))?.id).toBe(target.id)
+  })
+
+  it('reuses validated headers within a single observer and discovers independent edits', async () => {
+    const f = await fixture(compression)
+    const stable = meta('stable'), changed = meta('changed'), removed = meta('removed')
+    const stablePath = await f.write(stable)
+    const changedPath = await f.write(changed)
+    const removedPath = await f.write(removed)
+    const read = f.persistence.openSnapshotListing()
+    const reads = vi.spyOn(f.headerReader, f.reader)
+    const first = await read()
+    expect(reads).toHaveBeenCalledTimes(3)
+    first[0]!.header = { ...first[0]!.header, createdAt: 0 }
+    reads.mockClear()
+    const unchanged = await read()
+    expect(reads).not.toHaveBeenCalled()
+    expect(unchanged.find(row => row.header.id === stable.id)?.header.createdAt).toBe(stable.createdAt)
+    await rename(changedPath, changedPath + '.displaced')
+    await f.write({ ...changed, createdAt: changed.createdAt + 1 })
+    await rm(removedPath)
+    const addedPath = await f.write(meta('added'))
+    const latest = await read()
+    expect(reads.mock.calls.map(([path]) => path).sort()).toEqual([changedPath, addedPath].sort())
+    expect(latest).toEqual(await f.persistence.listSnapshots())
+    expect(latest.find(row => row.header.id === changed.id)?.revision)
+      .not.toBe(unchanged.find(row => row.header.id === changed.id)?.revision)
+    expect(latest.some(row => row.header.id === removed.id)).toBe(false)
+    reads.mockClear()
+    expect(await f.persistence.openSnapshotListing()()).toEqual(latest)
+    expect(reads.mock.calls.map(([path]) => path).sort()).toEqual([stablePath, changedPath, addedPath].sort())
+  })
+
+  it('revalidates a header replaced during its read and keeps cancelled observations out of the next read', async () => {
+    const f = await fixture(compression)
+    const target = meta('replacement')
+    const path = await f.write(target)
+    const read = f.persistence.openSnapshotListing()
+    const original = f.headerReader[f.reader].bind(f.headerReader)
+    const reads = vi.spyOn(f.headerReader, f.reader).mockImplementationOnce(async (...args) => {
+      const value = await original(...args)
+      await rename(path, path + '.displaced')
+      await f.write({ ...target, createdAt: target.createdAt + 1 })
+      return value
+    })
+    await read()
+    reads.mockClear()
+    const controller = new AbortController()
+    const reason = new Error('cancel header validation')
+    reads.mockImplementationOnce(async (...args) => {
+      const value = await original(...args)
+      controller.abort(reason)
+      return value
+    })
+    await expect(read(controller.signal)).rejects.toBe(reason)
+    reads.mockClear()
+    expect((await read())[0]?.header.createdAt).toBe(target.createdAt + 1)
+    expect(reads).toHaveBeenCalledOnce()
+    reads.mockClear()
+    await read()
+    expect(reads).not.toHaveBeenCalled()
+  })
+
+  it('reads the restored Session after its directory is replaced only during the physical header read', async () => {
+    const f = await fixture(compression)
+    const staging = await fixture(compression)
+    const target = meta('directory-swap')
+    const path = await f.write(target)
+    const directory = dirname(path)
+    const replacement = dirname(await staging.write({ ...target, createdAt: target.createdAt + 1 }))
+    const parked = join(staging.root, 'parked')
+    const before = await stat(path, { bigint: true })
+    const listing = f.persistence.openSnapshotListing()
+    const readLine = f.headerReader[f.reader].bind(f.headerReader)
+    const reads = vi.spyOn(f.headerReader, f.reader).mockImplementationOnce(async (...args) => {
+      await rename(directory, parked)
+      try {
+        await rename(replacement, directory)
+        try { return await readLine(...args) }
+        finally { await rename(directory, replacement) }
+      } finally { await rename(parked, directory) }
+    })
+    await listing()
+    expect(reads).toHaveBeenCalled()
+    const next = await listing()
+    const full = await f.persistence.listSnapshots()
+    const after = await stat(path, { bigint: true })
+    expect([after.dev, after.ino, after.size, after.mtimeNs, after.ctimeNs])
+      .toEqual([before.dev, before.ino, before.size, before.mtimeNs, before.ctimeNs])
+    expect(full.map(row => row.header.createdAt)).toEqual([target.createdAt])
+    expect(next).toEqual(full)
+  })
+
+  it('rechecks historical headers, corpus changes and a newly selected unsupported generation', async () => {
+    const f = await fixture(compression)
+    const parent = meta('parent'), current = meta('current')
+    const oldPath = await f.write(parent, 6)
+    await f.write(current)
+    const read = f.persistence.openSnapshotListing()
+    const first = await read()
+    const addedPath = await f.write(meta('child'))
+    const reads = vi.spyOn(f.headerReader, f.reader)
+    const next = await read()
+    expect(reads.mock.calls.map(([path]) => path).sort()).toEqual([oldPath, addedPath].sort())
+    expect(next.find(row => row.header.id === parent.id)?.revision)
+      .not.toBe(first.find(row => row.header.id === parent.id)?.revision)
+    await f.write(current, SESSION_FORMAT_VERSION + 1)
+    expect((await read()).some(row => row.header.id === current.id)).toBe(false)
+    expect(await read()).toEqual(await f.persistence.listSnapshots())
+  })
+
   it.each(methods)('%s reads one header instead of the catalog', async (method) => {
     const f = await fixture(compression)
     const target = meta('target')
@@ -151,6 +308,19 @@ describe.each(['none', 'zstd'] as const)('targeted JSONL metadata (%s)', (compre
     await writeFile(unrelated, compression === 'none' ? wrong : await compressZstdFrame(wrong))
     await expect(f.persistence.list()).rejects.toThrow('header id')
     expect(await f.persistence[method](header.id)).toEqual(expected)
+  })
+
+  it('refuses the newest generation when its filename sorts before a lower version', async () => {
+    const f = await fixture(compression)
+    const header = meta('numeric-generation')
+    await f.write(header)
+    const read = f.persistence.openSnapshotListing()
+    expect((await read()).map(row => row.header.id)).toEqual([header.id])
+    const nextPowerOfTen = 10 ** String(SESSION_FORMAT_VERSION).length
+    await f.write(header, nextPowerOfTen - 1)
+    const newest = await f.write(header, nextPowerOfTen)
+    expect(await read()).toEqual([])
+    await expect(f.persistence.readHeader(header.id)).rejects.toThrow(newest)
   })
 
   it.each(methods)('%s refuses a filename/header version conflict without using its predecessor', async (method) => {

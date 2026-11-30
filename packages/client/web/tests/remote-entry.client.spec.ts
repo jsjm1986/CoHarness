@@ -129,12 +129,12 @@ describe('loadRemoteEntry', () => {
     const preload = await started.promise
     const bootstrap = document.head.querySelector<HTMLScriptElement>(`script[src="${BOOTSTRAP_SRC}"]`)!
     expect(appended).toEqual([BOOTSTRAP_SRC, PRELOAD_SRC])
-    expect(preload.fetchPriority).toBe('low')
+    expect(preload.fetchPriority).toBe('high')
     expect(bootstrap.fetchPriority).toBe('high')
     bootstrap.onerror?.(new Event('error'))
     await finishedBootstrap.promise
     preload.onload?.(new Event('load'))
-    await expect(loading).resolves.toEqual({ kind: 'injections', preloadedBundles: new Map([[APPLICATION_SRC, 'executed']]) })
+    await expect(loading).resolves.toEqual({ kind: 'injections', reusable: false, preloadedBundles: new Map([[APPLICATION_SRC, 'executed']]) })
     expect(appended).toEqual([BOOTSTRAP_SRC, PRELOAD_SRC, BOOTSTRAP_SRC])
     expect(preload.isConnected).toBe(false)
     expect(fetchMock).toHaveBeenCalledOnce()
@@ -159,7 +159,7 @@ describe('loadRemoteEntry', () => {
     })
 
     await expect(loadRemoteEntry(ENTRY, new AbortController().signal))
-      .resolves.toEqual({ kind: 'injections', preloadedBundles: new Map([[APPLICATION_SRC, 'load-failed']]) })
+      .resolves.toEqual({ kind: 'injections', reusable: false, preloadedBundles: new Map([[APPLICATION_SRC, 'load-failed']]) })
     expect(document.head.querySelector(`script[src="${PRELOAD_SRC}"]`)).toBeNull()
   })
 
@@ -258,6 +258,34 @@ describe('loadRemoteEntry', () => {
     await expect(loadRemoteEntry(ENTRY, controller.signal)).rejects.toThrow('page closed')
   })
 
+  it('marks theme-bootstrap rows reusable and skips duplicate theme injection when deferred HTML already inlined it', async () => {
+    const themeStyle = { kind: 'style', role: 'theme-bootstrap', text: ':root{color-scheme:dark}' } as const
+    const themeScript = { kind: 'script', placement: 'body', role: 'theme-bootstrap', text: 'window.__THEME_COUNT__ = (window.__THEME_COUNT__ ?? 0) + 1' } as const
+    const bootGraph = { kind: 'global', name: '__DSH_BOOT__', value: { batches: [{ phase: 'bootstrap', url: BOOTSTRAP_SRC, entries: ['modules'] }] } } as const
+    const rows = [
+      IDENTITY_ROW,
+      bootGraph,
+      { kind: 'script', placement: 'head', role: 'module-bootstrap', text: QUEUE_ROW.text },
+      { kind: 'script-src', placement: 'head', src: BOOTSTRAP_SRC },
+      themeStyle,
+      themeScript,
+    ]
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => jsonResponse({ version: 1, kind: 'injections', rows }))
+    interceptScripts((node, src) => { if (src === BOOTSTRAP_SRC) node.onload?.(new Event('load')) })
+
+    // Without pre-inlined theme markers, theme-bootstrap rows are applied once and marked reusable.
+    const first = await loadRemoteEntry(ENTRY, new AbortController().signal)
+    expect(first).toEqual({ kind: 'injections', reusable: true, preloadedBundles: new Map() })
+    expect(document.head.querySelectorAll('style[data-dsh-theme-boot]')).toHaveLength(1)
+    expect(document.body.querySelectorAll('script[data-dsh-theme-boot]')).toHaveLength(1)
+
+    // When deferred HTML already carries [data-dsh-theme-boot], duplicate theme rows are skipped.
+    const second = await loadRemoteEntry(ENTRY, new AbortController().signal)
+    expect(second).toEqual({ kind: 'injections', reusable: true, preloadedBundles: new Map() })
+    expect(document.head.querySelectorAll('style[data-dsh-theme-boot]')).toHaveLength(1)
+    expect(document.body.querySelectorAll('script[data-dsh-theme-boot]')).toHaveLength(1)
+  })
+
   it('handles body-cancel rejection on account switch and an already-aborted signal before script append', async () => {
     const cancel = vi.fn(() => Promise.reject(new Error('stream locked')))
     const failingCancelResponse = new Response(new ReadableStream({ cancel }), { status: 401 })
@@ -301,6 +329,6 @@ describe('loadRemoteEntry', () => {
         queueMicrotask(() => { script.onload?.(new Event('load')) })
       }
     })
-    await expect(loadRemoteEntry(ENTRY, new AbortController().signal)).resolves.toEqual({ kind: 'injections', preloadedBundles: new Map() })
+    await expect(loadRemoteEntry(ENTRY, new AbortController().signal)).resolves.toEqual({ kind: 'injections', reusable: false, preloadedBundles: new Map() })
   })
 })

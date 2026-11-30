@@ -13,7 +13,7 @@
 // ChatNodeSeat subscribes to one Node key, so Assistant deltas and Tool
 // lifecycle updates replace only their own row without remounting it.
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type {
   ChatConversationViewNode, ConversationTimelineSnapshot, PendingSubmission, TurnNavigationItem,
 } from '@deepseek-ai/dsh-client-runtime/client'
@@ -324,7 +324,7 @@ function TurnStatus({ startTime, t }: {
  * The chat view slot entry: pure component over the composed props; each
  * ordered business Node crosses the keyed renderer seat.
  */
-export function ChatView({
+export const ChatView = memo(function ChatView({
   useSession, useSessions, useStore, renderSlot, sessionId, openFile, openDetails, openExternalLink, loadOlder,
   loadHistoryUntil, loadImage, inspectCall, chatScroll, forkAt,
   fileMentions, presentation, useRevealTarget, ackReveal, t,
@@ -366,6 +366,30 @@ export function ChatView({
   const [activeTurn, setActiveTurn] = useState<number | null>(null)
   const [busyTurn, setBusyTurn] = useState<number | null>(null)
   const [processOpen, setProcessOpen] = useState<ReadonlyMap<number, boolean>>(new Map())
+  // Cache turnProcess handles per turn so unchanged turns preserve prop identity
+  // and memo(ChatNodeSeat) skips reconciling them on unrelated ChatView renders.
+  const turnProcessCacheRef = useRef(new Map<number, {
+    readonly open: boolean
+    readonly setOpen: (open: boolean) => void
+    readonly foldable: boolean
+    readonly hasContent: boolean
+  }>())
+  const getTurnProcess = (turn: number, open: boolean, foldable: boolean, hasContent: boolean) => {
+    const cached = turnProcessCacheRef.current.get(turn)
+    if (cached !== undefined && cached.open === open && cached.foldable === foldable && cached.hasContent === hasContent) {
+      return cached
+    }
+    const setOpen = cached?.setOpen ?? ((value: boolean) => {
+      setProcessOpen((previous) => {
+        const next = new Map(previous)
+        next.set(turn, value)
+        return next
+      })
+    })
+    const entry = { open, setOpen, foldable, hasContent }
+    turnProcessCacheRef.current.set(turn, entry)
+    return entry
+  }
   // Close/retry must ignore a settlement that started before the latest
   // gesture; otherwise a cancelled in-flight refusal reopens the dialog.
   const fileOpenRequest = useRef(0)
@@ -497,6 +521,11 @@ export function ChatView({
     }
     return result
   }, [nodeStore, order])
+  useEffect(() => {
+    for (const turn of turnProcessCacheRef.current.keys()) {
+      if (!processByTurn.has(turn)) turnProcessCacheRef.current.delete(turn)
+    }
+  }, [processByTurn])
   /** Newest turn owning a process node; the next-input timing defers only it. */
   const latestTurn = useMemo(() => {
     let latest: number | undefined
@@ -1029,22 +1058,16 @@ export function ChatView({
                 ? node.location.turn
                 : undefined
               const turnProcess = node?.kind === 'turn-process' && turn !== undefined
-                ? {
+                ? getTurnProcess(
+                  turn,
                   open,
-                  setOpen: (value: boolean) => {
-                    setProcessOpen((previous) => {
-                      const next = new Map(previous)
-                      next.set(turn, value)
-                      return next
-                    })
-                  },
                   // The window exists once the Turn boundary is loaded; the
                   // toggle's outcome gate lives on `turnProcessAlwaysOpen`.
-                  foldable: presentationPolicy.foldCompletedTurns
+                  presentationPolicy.foldCompletedTurns
                     && (turnLocation?.start !== undefined || turnLocation?.status === 'closed'),
-                  hasContent: !openTurns.interleaved.has(turn)
+                  !openTurns.interleaved.has(turn)
                     && ((contentfulTurns.get(turn) ?? 0) > 0 || process?.inlineReasoning === true),
-                }
+                )
                 : undefined
               return (
                 <ChatNodeSeat
@@ -1149,7 +1172,7 @@ export function ChatView({
       </div>
     </MarkdownDelegateProvider>
   )
-}
+})
 
 /** In-page Host open-path refusal: the wire reason plus a retry of the same path. */
 function FileOpenErrorDialog({

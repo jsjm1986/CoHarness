@@ -165,6 +165,7 @@ const JSON_INDENT = '  '
  * formatted output remains linear in the canonical JSON size.
  */
 const MAX_JSON_INDENT_CHARS = 10
+const CONCLUDING_BINDING = Symbol('concluding PTC sub-call')
 
 /** A pending fragment in the iterative JSON presentation traversal. */
 type JsonRenderTask =
@@ -377,6 +378,7 @@ export function createRunCodeTool(
         // (its executor kills on this signal) instead of orphaned, and
         // queued-unstarted dispatches are abandoned.
         const runController = new AbortController()
+        const stopped: { value?: JsonValue } = {}
         const onOuterAbort = (): void => { runController.abort(callSignal.reason) }
         callSignal.addEventListener('abort', onOuterAbort, { once: true })
 
@@ -623,7 +625,15 @@ export function createRunCodeTool(
                 // nested result can carry the terminal marker
                 // (ToolExecutionFailure types it never), so a policy-converted
                 // failure cannot stop the turn through a recovering program.
-                if (result.concludesTurn) exec.concludeTurn()
+                if (result.concludesTurn) {
+                  exec.concludeTurn()
+                  const agent = exec.agent
+                  if (agent !== undefined
+                    && ctx.bail(scopeTarget(ctx.tools, agent), 'tools/ptc-stop-program', { agent, subCallId }) === 'stop') {
+                    stopped.value = result.value
+                    runController.abort(CONCLUDING_BINDING)
+                  }
+                }
                 settle(result)
                 // Backpressure on pending event-append tasks: each task retains
                 // a full result while a slow backend stores it, so the pool cap
@@ -697,7 +707,12 @@ export function createRunCodeTool(
             })
             maxSubCalls = spec.timeoutMs === null ? Infinity
               : Math.floor(spec.timeoutMs / 60_000 * maxSubCallsPerMinute)
-            result = await runtime.run(spec)
+            try {
+              result = await runtime.run(spec)
+            } catch (error) {
+              if (runController.signal.reason !== CONCLUDING_BINDING || callSignal.aborted) throw error
+              result = { logs: [] }
+            }
           } finally {
             // Abort sub-dispatches and drain every in-flight dispatch before
             // closing the turn (queued-unstarted ones are abandoned unlogged).
@@ -706,6 +721,11 @@ export function createRunCodeTool(
             await drainDispatches()
           }
 
+          if (stopped.value !== undefined && runController.signal.reason === CONCLUDING_BINDING
+            && (result.error === undefined || result.error.kind === 'abort')) {
+            callSignal.throwIfAborted()
+            return { result: stopped.value, logs: result.logs, ...(result.sandbox === undefined ? {} : { sandbox: result.sandbox }) }
+          }
           if (result.error) {
             const limitError = runController.signal.reason instanceof ToolCallLimitExceededError
               ? runController.signal.reason : undefined

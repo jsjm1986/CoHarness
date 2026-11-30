@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { JsonBlock, MarkdownText } from './markdown-test-components.tsx'
 import { cjkFriendlyStrong } from '../src/markdown/cjkFriendlyStrong.ts'
@@ -96,7 +96,7 @@ describe('MarkdownText', () => {
     }
   })
 
-  it('keeps the CJK strong extension out of escaped, code, math, and ASCII contexts', () => {
+  it('keeps the CJK strong extension out of escaped, code, math, and ASCII contexts', async () => {
     const source = [
       String.raw`\**注意：**内容`,
       '`**注意：**内容`',
@@ -114,6 +114,7 @@ describe('MarkdownText', () => {
     expect([...container.querySelectorAll('strong')].map(node => node.textContent)).toEqual(['普通'])
     expect([...container.querySelectorAll('em')].map(node => node.textContent)).toEqual(['普通'])
     expect(container.querySelector('code')?.textContent).toBe('**注意：**内容')
+    await waitFor(() => { expect(container.querySelector('.katex-pending')).toBeNull() })
     expect(container.querySelector('.katex annotation')?.textContent).toBe('**注意：**内容')
     expect(container.querySelector('pre code')?.textContent).toContain('**注意：**内容')
     expect(container.textContent).toContain('**Notice:**text')
@@ -268,6 +269,7 @@ describe('MarkdownText', () => {
       <MarkdownText text={'```cobol\nDISPLAY "X".\n```\n\n```\nno language\n```\n\n```math\n\\sqrt{2}\n```'} streaming />,
     )
     expect(live.container.querySelector('pre.shiki')).toBeNull()
+    expect(live.container.querySelector('.katex-pending')).toBeNull()
     expect(live.container.querySelector('.katex')).toBeNull()
     expect(live.container.textContent).toContain('\\sqrt{2}')
   })
@@ -343,7 +345,7 @@ describe('MarkdownText', () => {
     expect(screen.getByText('**unfinished')).toBeTruthy()
   })
 
-  it('renders inline and display TeX through KaTeX without enabling trusted commands', () => {
+  it('renders inline and display TeX through KaTeX without enabling trusted commands', async () => {
     const source = [
       'Einstein wrote $E = mc^2$.',
       '',
@@ -355,13 +357,14 @@ describe('MarkdownText', () => {
     ].join('\n')
     const { container } = render(<MarkdownText text={source} />)
 
+    await waitFor(() => { expect(container.querySelector('.katex-pending')).toBeNull() })
     expect(container.querySelectorAll('.katex')).toHaveLength(3)
     expect(container.querySelectorAll('.katex-display')).toHaveLength(1)
     expect(container.querySelector('.katex-display annotation')?.textContent).toContain('\\frac{\\partial \\mathbf{u}}')
     expect(container.querySelector('a')).toBeNull()
   })
 
-  it('renders common TeX delimiters and same-line tagged display blocks after the reply settles', () => {
+  it('renders common TeX delimiters and same-line tagged display blocks after the reply settles', async () => {
     const source = [
       'Inline dollar $\\theta$ and backslash \\(\\frac{1}{5}\\).',
       '',
@@ -375,6 +378,7 @@ describe('MarkdownText', () => {
     ].join('\n')
     const { container } = render(<MarkdownText text={source} />)
 
+    await waitFor(() => { expect(container.querySelector('.katex-pending')).toBeNull() })
     expect(container.querySelectorAll('.katex')).toHaveLength(6)
     expect(container.querySelectorAll('.katex-display')).toHaveLength(2)
     expect(container.querySelector('.katex-display annotation')?.textContent).toContain('\\frac{\\pi}{4}')
@@ -384,7 +388,7 @@ describe('MarkdownText', () => {
     expect(container.querySelector('table .katex')).not.toBeNull()
   })
 
-  it('keeps backslash delimiters correct across Markdown boundaries and malformed candidates', () => {
+  it('keeps backslash delimiters correct across Markdown boundaries and malformed candidates', async () => {
     const cases = [
       {
         source: '\\(\\alpha \\, \\beta\\)',
@@ -423,6 +427,7 @@ describe('MarkdownText', () => {
 
     for (const item of cases) {
       const rendered = render(<MarkdownText text={item.source} />)
+      await waitFor(() => { expect(rendered.container.querySelector('.katex-pending')).toBeNull() })
       expect(rendered.container.querySelectorAll('.katex')).toHaveLength(item.math)
       expect(rendered.container.querySelectorAll('.katex-display')).toHaveLength(item.display)
       expect(rendered.container.querySelector('.katex-error')).toBeNull()
@@ -433,12 +438,13 @@ describe('MarkdownText', () => {
     }
 
     const literal = render(<MarkdownText text={'\\\\(x\\)\n\n\\[x'} />)
+    await waitFor(() => { expect(literal.container.querySelector('.katex-pending')).toBeNull() })
     expect(literal.container.querySelectorAll('.katex')).toHaveLength(0)
     expect(literal.container.querySelector('.katex-display')).toBeNull()
     expect(literal.container.textContent).toContain('[x')
   })
 
-  it('keeps ordinary dollar blocks and incomplete delimiter candidates parseable', () => {
+  it('keeps ordinary dollar blocks and incomplete delimiter candidates parseable', async () => {
     const cases = [
       { source: '$$\n\\theta\n$$', math: 1, display: 1 },
       { source: '$$$\\theta$$$', math: 1, display: 0 },
@@ -452,6 +458,7 @@ describe('MarkdownText', () => {
 
     for (const item of cases) {
       const rendered = render(<MarkdownText text={item.source} />)
+      await waitFor(() => { expect(rendered.container.querySelector('.katex-pending')).toBeNull() })
       expect(rendered.container.querySelectorAll('.katex')).toHaveLength(item.math)
       expect(rendered.container.querySelectorAll('.katex-display')).toHaveLength(item.display)
       expect(rendered.container.querySelector('.katex-error')).toBeNull()
@@ -459,25 +466,27 @@ describe('MarkdownText', () => {
     }
   })
 
-  it('lets display math interrupt an open paragraph', () => {
+  it('lets display math interrupt an open paragraph', async () => {
     for (const source of ['Prose line\n\\[x\\]', 'Prose line\n$$x$$']) {
       const rendered = render(<MarkdownText text={source} />)
       expect(rendered.container.querySelectorAll('p')).toHaveLength(1)
+      await waitFor(() => { expect(rendered.container.querySelector('.katex-pending')).toBeNull() })
       expect(rendered.container.querySelectorAll('.katex-display')).toHaveLength(1)
       rendered.unmount()
     }
   })
 
-  it('leaves a dollar block with trailing text to upstream inline math', () => {
+  it('leaves a dollar block with trailing text to upstream inline math', async () => {
     const { container } = render(<MarkdownText text="$$x$$ trailing" />)
 
+    await waitFor(() => { expect(container.querySelector('.katex-pending')).toBeNull() })
     expect(container.querySelectorAll('.katex')).toHaveLength(1)
     expect(container.querySelector('.katex-display')).toBeNull()
     expect(container.querySelector('annotation')?.textContent).toBe('x')
     expect(container.textContent).toContain('trailing')
   })
 
-  it('renders escaped dollars and even backslash pairs before closing fences', () => {
+  it('renders escaped dollars and even backslash pairs before closing fences', async () => {
     const source = [
       String.raw`$$100\$$$`,
       '',
@@ -486,6 +495,7 @@ describe('MarkdownText', () => {
       String.raw`\[b\\\]`,
     ].join('\n')
     const { container } = render(<MarkdownText text={source} />)
+    await waitFor(() => { expect(container.querySelector('.katex-pending')).toBeNull() })
     const values = [...container.querySelectorAll('annotation')].map(node => node.textContent)
 
     expect(values).toEqual([String.raw`100\$`, String.raw`a\\`, String.raw`b\\`])
@@ -497,6 +507,7 @@ describe('MarkdownText', () => {
     const { container } = render(<MarkdownText text={'\\(x '.repeat(6_400)} />)
 
     expect(performance.now() - startedAt).toBeLessThan(3_000)
+    expect(container.querySelector('.katex-pending')).toBeNull()
     expect(container.querySelector('.katex')).toBeNull()
   })
 
@@ -504,6 +515,7 @@ describe('MarkdownText', () => {
     const source = '```tex\n\\[\\frac{1}{5}\\]\n$$x \\tag{1}$$\n```'
     const { container } = render(<MarkdownText text={source} />)
 
+    expect(container.querySelector('.katex-pending')).toBeNull()
     expect(container.querySelector('.katex')).toBeNull()
     expect(container.querySelector('pre code')?.textContent).toContain('\\[\\frac{1}{5}\\]')
     expect(container.querySelector('pre code')?.textContent).toContain('$$x \\tag{1}$$')
@@ -516,16 +528,18 @@ describe('MarkdownText', () => {
     expect(mathCompatibility()).toBe(extension)
   })
 
-  it('defers TeX rendering while streaming so incomplete formulas never flash KaTeX errors', () => {
+  it('defers TeX rendering while streaming so incomplete formulas never flash KaTeX errors', async () => {
     const partial = '$$\n\\frac{\\partial \\mathbf{u}}{\\partial'
     const complete = '$$\n\\frac{\\partial \\mathbf{u}}{\\partial t}\n$$'
     const live = render(<MarkdownText text={partial} streaming />)
 
+    expect(live.container.querySelector('.katex-pending')).toBeNull()
     expect(live.container.querySelector('.katex')).toBeNull()
     expect(live.container.querySelector('.katex-error')).toBeNull()
     expect(live.container.textContent).toContain('\\frac{\\partial \\mathbf{u}}{\\partial')
 
     live.rerender(<MarkdownText text={complete} />)
+    await waitFor(() => { expect(live.container.querySelector('.katex-pending')).toBeNull() })
     expect(live.container.querySelectorAll('.katex')).toHaveLength(1)
     expect(live.container.querySelectorAll('.katex-display')).toHaveLength(1)
     expect(live.container.querySelector('.katex-error')).toBeNull()

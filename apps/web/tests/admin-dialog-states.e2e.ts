@@ -102,6 +102,27 @@ async function state(page: Page, name: string, surface: Locator): Promise<void> 
   await auditAdminState(page, name, surface)
 }
 
+it('shows Gateway volume headroom and aggregated browser timings in Deployment', async () => {
+  await visit('/deployment', async (page) => {
+    const recorded = await page.evaluate(async () => {
+      const response = await fetch('/account/api/performance/browser', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ samples: [['pageMount', 37], ['pageMount', 102]] }),
+      })
+      return response.status
+    })
+    expect(recorded).toBe(204)
+    await page.getByRole('button', { name: '展开诊断' }).click()
+    const diagnostics = page.locator('section').filter({ has: page.getByText('网关所在磁盘可用空间', { exact: true }) })
+    await diagnostics.getByText('网关所在磁盘可用空间', { exact: true }).waitFor()
+    expect(await diagnostics.getByText(/^总容量 /).isVisible()).toBe(true)
+    const timing = diagnostics.getByRole('row').filter({ hasText: '浏览器页面挂载' })
+    await timing.waitFor()
+    await compareOrRefreshGolden(join(dirname(fileURLToPath(import.meta.url)), 'snapshots/admin-dialog-states',
+      'deployment-browser-performance.expected.md'), await timing.ariaSnapshot(), webSnapshotMode())
+  })
+})
+
 async function close(dialog: Locator): Promise<void> {
   await dialog.getByRole('button', { name: '关闭', exact: true }).first().tap()
   await dialog.waitFor({ state: 'hidden' })

@@ -217,6 +217,12 @@ jobs:
       - name: Fetch pinned public upstream inputs
         run: node scripts/fetch-upstream-baseline.ts
 
+      # Knip resolves Gateway-only dependencies through gateway/node_modules,
+      # which the pnpm workspace install does not create; without it every
+      # Gateway-only dependency reports as a false positive.
+      - name: Install Gateway dependencies
+        run: npm ci --prefix gateway
+
       - name: Run static gates
         env:
           DSH_ARCHIVE_BASE_REF: ${{ github.event.pull_request.base.sha }}

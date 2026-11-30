@@ -12,14 +12,26 @@
  * @module @deepseek-ai/dsh-session-telemetry-otel/processor
  */
 
-import { ExportResultCode } from '@opentelemetry/core'
-import { JsonLogsSerializer } from '@opentelemetry/otlp-transformer'
+import { createRequire } from 'node:module'
+import type { ExportResultCode as ExportResultCodeType } from '@opentelemetry/core'
+import type { JsonLogsSerializer as JsonLogsSerializerType } from '@opentelemetry/otlp-transformer'
 import type {
   BatchLogRecordProcessorOptions,
   LogRecordExporter,
   LogRecordProcessor,
   SdkLogRecord,
 } from '@opentelemetry/sdk-logs'
+
+const requireOtel = createRequire(import.meta.url)
+
+function loadProcessorSdk(): {
+  ExportResultCode: typeof ExportResultCodeType
+  JsonLogsSerializer: typeof JsonLogsSerializerType
+} {
+  const { ExportResultCode } = requireOtel('@opentelemetry/core') as { ExportResultCode: typeof ExportResultCodeType }
+  const { JsonLogsSerializer } = requireOtel('@opentelemetry/otlp-transformer') as { JsonLogsSerializer: typeof JsonLogsSerializerType }
+  return { ExportResultCode, JsonLogsSerializer }
+}
 
 /** Collector request ceiling in uncompressed UTF-8 bytes, including the OTLP envelope. */
 export const TELEMETRY_MAX_REQUEST_BYTES = 4_000_000
@@ -99,13 +111,19 @@ export class ByteBoundedLogProcessor implements LogRecordProcessor {
   private active: Promise<void> | undefined
   private shutdownPromise: Promise<void> | undefined
   private stopped = false
+  private readonly exportSuccessCode: ExportResultCodeType
+  private readonly jsonLogsSerializer: typeof JsonLogsSerializerType
 
   constructor(
     private readonly exporter: LogRecordExporter,
     private readonly limit: number,
     private readonly config: ResolvedTelemetryProcessorConfig,
     private readonly warn: TelemetryWarn,
-  ) {}
+  ) {
+    const sdk = loadProcessorSdk()
+    this.exportSuccessCode = sdk.ExportResultCode.SUCCESS
+    this.jsonLogsSerializer = sdk.JsonLogsSerializer
+  }
 
   /**
    * Accept one SDK-produced record into the batching queue.
@@ -119,7 +137,7 @@ export class ByteBoundedLogProcessor implements LogRecordProcessor {
     }
     let bytes: number
     try {
-      const serialized = JsonLogsSerializer.serializeRequest([record])
+      const serialized = this.jsonLogsSerializer.serializeRequest([record])
       if (serialized === undefined) throw new Error('telemetry record serialization produced no request')
       bytes = serialized.byteLength
     } catch (error) {
@@ -185,7 +203,7 @@ export class ByteBoundedLogProcessor implements LogRecordProcessor {
       }
       try {
         this.exporter.export(records, (result) => {
-          finish(result.code === ExportResultCode.SUCCESS
+          finish(result.code === this.exportSuccessCode
             ? undefined : result.error ?? new Error('telemetry HTTP export failed'))
         })
       } catch (error) {

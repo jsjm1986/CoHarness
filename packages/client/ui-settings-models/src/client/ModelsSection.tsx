@@ -397,6 +397,13 @@ function Loaded({ injected, renderSlot, onEditingChange }: {
       .finally(() => { setDeleting(false) })
   }
 
+  useEffect(() => {
+    if (!projectUnavailable && (state.status === 'idle' || state.status === 'onboarding-ready')) {
+      // The store publishes failures to the section's error surface.
+      void controller.load().catch(() => {})
+    }
+  }, [controller, projectUnavailable, state.status])
+
   if (projectUnavailable) {
     return (
       <div className={styles['section']}>
@@ -405,7 +412,6 @@ function Loaded({ injected, renderSlot, onEditingChange }: {
       </div>
     )
   }
-  if (state.status === 'idle') refresh()
   if (state.status === 'error') {
     /* v8 ignore next -- an error status always carries text; the fallback satisfies the nullable type */
     const errorText = state.error ?? ''

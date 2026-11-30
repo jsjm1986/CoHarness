@@ -9,7 +9,7 @@ kind: "package-reference"
 
 一个可选启用的 SQLite `SessionPersistence` 提供方。它将每个事件存为一行，对较大的负载按需应用 Zstandard 压缩，并紧凑编码来源事件序列，恢复完整一致的逻辑 `SessionEvent[]`。部署方需显式挂载本包并配置数据库路径。
 
-`locate(meta)` 返回 `undefined`，因为所有会话共享同一个数据库。该提供方不暴露逐会话原始产物。`revision(id, signal?)` 读取带索引的会话行，不扫描其他会话元数据或事件行。
+`locate(meta)` 返回 `undefined`，因为所有会话共享同一个数据库。该提供方不暴露逐会话原始产物。`revision(id, signal?)` 和 `readHeader(id, signal?)` 通过索引读取会话行。`stat(id)` 先检查本地待创建的会话，再使用同一索引。对于已落盘的草稿，它在读取修订号的同一读事务内验证该会话的事件前缀，返回与目录一致的内容摘要。
 
 ## 概述
 
@@ -44,7 +44,7 @@ SQLite Session 存储会拒绝创建绑定受管 SSH 目标的 Session。此类 
 
 全新数据库初始化为 schema 21。打开时会拒绝其他应用的标识、非空且没有版本号的文件、其他 SQLite schema 版本或不兼容的 schema 对象。升级 SQLite schema 必须显式离线转换。[Schema 20 转换工具](../../../.agents/notes/implemented/architecture/2026-08-29-session-sqlite-schema20.zh.md) 支持文档所列的 v18 与 v20 互转。
 
-每次写入均在写事务内校验应用标识、版本号和实际的有序 schema 定义。仅空白有差异的等价定义仍兼容。运行时语句和 pragma 位于随包发布的 `.sql` 资源中。
+每次写入均在写事务内校验应用标识、格式版本、schema 版本和外部写入版本。连接首次写入、schema 版本变化或另一连接提交后，均重新校验有序的 schema 定义。仅空白有差异的等价定义仍兼容。运行时语句和 pragma 位于随包发布的 `.sql` 资源中。
 
 逻辑 Session 格式迁移独立于数据库 schema。提供方按检查时的源修订号验证，在同一事务中发布迁移后的头信息和事件。
 

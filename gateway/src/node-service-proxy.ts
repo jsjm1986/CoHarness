@@ -2,7 +2,9 @@ import { forwardingMarks, operationPhase, recordNodeTransport, timeOperation } f
 import { createHash } from 'node:crypto'
 /** Forward existing authenticated Gateway operations to their owning computer. */
 import { request, STATUS_CODES, type Agent, type IncomingHttpHeaders, type IncomingMessage, type OutgoingHttpHeaders, type ServerResponse } from 'node:http'
-import type { Duplex } from 'node:stream'
+import type http2 from 'node:http2'
+import type { OutgoingHttpHeaders as Http2OutgoingHeaders } from 'node:http2'
+import { PassThrough, Readable, type Duplex } from 'node:stream'
 import { finished, pipeline } from 'node:stream/promises'
 import { BROWSER_RUNTIME_ASSET_CACHE_CONTROL, isDelegatablePersonalRead, isExplicitScopeRequest, isExplicitSessionRequest, isImmutableRuntimeAssetRequest, isReadyRuntimeInteractive, pinRuntimeRequestPath, withoutRuntimeAssetPreload } from './runtime-request-path.ts'
 import type { UserRow } from './auth.ts'
@@ -66,6 +68,27 @@ function forwardRequestOf(req: IncomingMessage): ForwardRequest {
     path: new URL(req.url ?? '/', 'http://gateway').pathname,
     sessionHash: createHash('sha256').update(token).digest('hex'),
   }
+}
+
+const H2_OMITTED_HEADERS = new Set(['host', 'connection', 'keep-alive', 'proxy-connection', 'transfer-encoding', 'upgrade', 'te'])
+
+function toHttp2RequestHeaders(method: string, path: string, forwarded: OutgoingHttpHeaders): Http2OutgoingHeaders {
+  const authority = typeof forwarded.host === 'string' && forwarded.host.length > 0 ? forwarded.host : 'node.gateway.invalid'
+  const result: Http2OutgoingHeaders = { ':method': method, ':path': path, ':authority': authority }
+  for (const [key, value] of Object.entries(forwarded)) {
+    if (value === undefined || key.startsWith(':') || H2_OMITTED_HEADERS.has(key)) continue
+    result[key] = value
+  }
+  return result
+}
+
+function fromHttp2ResponseHeaders(raw: http2.IncomingHttpHeaders): IncomingHttpHeaders {
+  const result: IncomingHttpHeaders = {}
+  for (const [key, value] of Object.entries(raw)) {
+    if (key.startsWith(':') || value === undefined) continue
+    result[key] = value
+  }
+  return result
 }
 
 function headers(input: IncomingHttpHeaders, upgrade = false): OutgoingHttpHeaders {
@@ -173,7 +196,8 @@ export class GatewayNodeServiceProxy {
    * @param monitor - existing durable permission-change monitor, when present.
    */
   constructor(private readonly directory: NodeServiceProxyDirectory,
-    services: Pick<GatewayNodeServices, 'open' | 'revalidate' | 'released' | 'capacity'>,
+    services: Pick<GatewayNodeServices, 'open' | 'revalidate' | 'released' | 'capacity'>
+      & Partial<Pick<GatewayNodeServices, 'supportsH2'>>,
     private readonly timeoutMs: number,
     config: NodeServiceConfig,
     private readonly monitor?: GatewayAccessMonitor,
@@ -193,7 +217,7 @@ export class GatewayNodeServiceProxy {
     // Idle node transports carry no user or project credentials; only node- or
     // organization-scoped invalidations need to drain unused byte connections.
     if (subject.userId === undefined && subject.projectId === undefined) {
-      void this.httpPool.closeIdle(subject.nodeId)
+      void this.httpPool.closeIdle(subject.nodeId, true)
     }
     for (const operation of this.active) {
       if (subject.nodeId !== undefined && subject.nodeId !== operation.nodeId) continue
@@ -211,8 +235,9 @@ export class GatewayNodeServiceProxy {
 
   private async target(actor: UserRow, url: URL, cookie: string | undefined, method?: string, onLocal?: (placement: RuntimePlacement) => void): Promise<Target | null> {
     const runtime = url.searchParams.get('dshRuntime'), node = url.searchParams.get('dshNode')
-    // Account-wide metadata remains available before the user selects one of several personal Runtimes.
-    if (/^\/account\/api\/(?:users|preferences|push-devices(?:\/[^/]+)?|workbench\/catalog|invitations(?:\/[^/]+\/accept|\/count)?)$/u.test(url.pathname)
+    // Account-wide requests can reach the entry Gateway before a Runtime is selected.
+    if (url.pathname === '/account/api/performance/browser'
+      || /^\/account\/api\/(?:users|preferences|push-devices(?:\/[^/]+)?|workbench\/catalog|invitations(?:\/[^/]+\/accept|\/count)?)$/u.test(url.pathname)
       || url.pathname === '/account/api/projects' && method === 'GET') return null
     const nodeMetadata = method === 'GET' && (url.pathname === '/account/api/project-metadata' || url.pathname === '/account/api/node-document-overview')
     if ((url.pathname.startsWith('/api/documents') || url.pathname === '/account/api/projects' && method === 'POST' || nodeMetadata) && runtime === null) {
@@ -244,7 +269,7 @@ export class GatewayNodeServiceProxy {
       return authorized === this.directory.localNodeId ? null : { nodeId: authorized }
     }
     const scopeChange = url.pathname === '/account/api/scope' || url.pathname === '/account/runtime/start'
-    const runtimePath = url.pathname === '/' || url.pathname.startsWith('/assets/') || url.pathname.startsWith('/plugins/') || url.pathname === '/favicon.ico' || url.pathname === '/favicon.svg'
+    const runtimePath = url.pathname === '/' || url.pathname === '/account/project-handoff' || url.pathname.startsWith('/assets/') || url.pathname.startsWith('/plugins/') || url.pathname === '/favicon.ico' || url.pathname === '/favicon.svg'
       || /^\/admin\/projects\/[1-9][0-9]*\/settings$/u.test(url.pathname) || url.pathname === '/api' || url.pathname.startsWith('/api/') || url.pathname.startsWith('/account/api/') || scopeChange
     if (runtime === null && node === null && (!runtimePath || scopeChange || this.directory.resolvePlacement === undefined)) return null
     if (this.closed) throw new NodeServiceError(503, 'node-service/closed')
@@ -286,8 +311,8 @@ export class GatewayNodeServiceProxy {
     return operation
   }
 
-  private outgoing(req: IncomingMessage, target: Target, agent: Agent, upgrade: boolean, body?: string, assertion?: string,
-    releaseDigest?: string, noBody = false) {
+  private prepareOutgoing(req: IncomingMessage, target: Target, upgrade: boolean, body?: string, assertion?: string,
+    releaseDigest?: string, noBody = false): { path: string; headers: OutgoingHttpHeaders } {
     const forwarded = headers(req.headers, upgrade)
     forwarded[NODE_SERVICE_TARGET_HEADER] = target.nodeId
     delete forwarded[NODE_SERVICE_ASSET_GENERATION_HEADER]
@@ -304,6 +329,12 @@ export class GatewayNodeServiceProxy {
     } else if (body !== undefined) {
       forwarded['content-length'] = Buffer.byteLength(body)
     }
+    return { path, headers: forwarded }
+  }
+
+  private outgoing(req: IncomingMessage, target: Target, agent: Agent, upgrade: boolean, body?: string, assertion?: string,
+    releaseDigest?: string, noBody = false) {
+    const { path, headers: forwarded } = this.prepareOutgoing(req, target, upgrade, body, assertion, releaseDigest, noBody)
     return request({ hostname: 'node.gateway.invalid', port: 80, method: req.method,
       path, headers: forwarded, agent })
   }
@@ -423,12 +454,15 @@ export class GatewayNodeServiceProxy {
         else this.metrics.preparedReadFallback += 1
       }
       signal.throwIfAborted()
-      const lease = await timeOperation('nodeConnection',()=>this.httpPool.acquire(target.nodeId, signal, interactive))
-      recordNodeTransport(lease.reused ? 'reused' : 'opened')
+      const h2Lease = await timeOperation('nodeConnection', () => this.httpPool.acquireH2(target.nodeId, signal))
+      const lease = h2Lease === null
+        ? await timeOperation('nodeConnection', () => this.httpPool.acquire(target.nodeId, signal, interactive))
+        : undefined
+      recordNodeTransport((h2Lease?.reused ?? lease!.reused) ? 'reused' : 'opened')
       const mark = forwardingMarks()
       mark('leaseAcquired')
-      const receivedHeaders=operationPhase('upstream')
-      dispose = () => { lease.destroy() }
+      const receivedHeaders = operationPhase('upstream')
+      dispose = () => { h2Lease !== null ? h2Lease.destroy() : lease!.destroy() }
       signal.throwIfAborted()
       let complete = false
       let reusable = false
@@ -439,12 +473,184 @@ export class GatewayNodeServiceProxy {
       mark('assertionReady')
       signal.throwIfAborted()
       const release = assertion === undefined ? undefined : releaseCandidate
-      const outgoing = this.outgoing(req, target, lease.agent, false, body, assertion, release?.sha256, noBody)
+
+      const deliverResponse = async (
+        status: number,
+        rawHeaders: IncomingHttpHeaders,
+        responseStream: Readable,
+        onReleaseUpstreamBeforeLocalServe: () => void,
+      ): Promise<void> => {
+        receivedHeaders()
+        mark('responseHeaders')
+        if (rawHeaders[NODE_SERVICE_TARGET_HEADER] !== target.nodeId) throw new NodeServiceError(409, 'node-service/mismatch')
+        if (approval !== undefined && personalRead !== undefined) {
+          this.metrics.preparedReadReleaseChecks += 1
+          const current = await timeOperation('entryReadRelease', () => this.directory.approvePersonalRead!(approval))
+          if (current === null || current.accessRevision !== personalRead.accessRevision
+            || current.generation !== personalRead.generation || current.port !== personalRead.port
+            || current.startedAt !== personalRead.startedAt || current.launchStamp !== personalRead.launchStamp
+            || Math.min(current.expiresAt, personalRead.expiresAt) <= Date.now()) {
+            throw new NodeServiceError(409, 'node-service/cancelled')
+          }
+        }
+        signal.throwIfAborted()
+        const assetGeneration = rawHeaders[NODE_SERVICE_ASSET_GENERATION_HEADER]
+        if (expectedAssetGeneration !== undefined && assetGeneration !== undefined && assetGeneration !== expectedAssetGeneration) {
+          throw new NodeServiceError(409, 'node-service/mismatch')
+        }
+        const matchedDigest = rawHeaders[RELEASE_COMBO_DIGEST_HEADER]
+        if (asset !== undefined && matchedDigest !== undefined) {
+          if (release === undefined || status !== 204 || matchedDigest !== release.sha256
+            || assetGeneration !== expectedAssetGeneration || rawHeaders['set-cookie'] !== undefined) {
+            throw new NodeServiceError(409, 'node-service/mismatch')
+          }
+          responseStream.resume()
+          await finished(responseStream, { cleanup: true, signal })
+          signal.throwIfAborted()
+          // The node attestation is complete while the browser still owns local delivery.
+          onReleaseUpstreamBeforeLocalServe()
+          await release.serve(signal)
+          return
+        }
+        const forwardedHeaders = responseHeaders(rawHeaders, target.resetCookie)
+        if (res.hasHeader('x-dsh-operation-id')) delete forwardedHeaders['x-dsh-operation-id']
+        if (asset !== undefined) forwardedHeaders['cache-control'] = BROWSER_RUNTIME_ASSET_CACHE_CONTROL
+        const declaredLength = typeof rawHeaders['content-length'] === 'string'
+          ? Number(rawHeaders['content-length']) : undefined
+        const rawCacheControl = typeof rawHeaders['cache-control'] === 'string' ? rawHeaders['cache-control'] : ''
+        const rawVary = Array.isArray(rawHeaders.vary) ? rawHeaders.vary.join(',')
+          : typeof rawHeaders.vary === 'string' ? rawHeaders.vary : ''
+        const cacheableVary = rawVary.split(',').map(part => part.trim().toLowerCase()).filter(part => part !== '')
+          .every(token => token === 'accept-encoding')
+        const freshUntil = capture === undefined ? undefined : immutableFreshness(rawCacheControl, rawHeaders.age)
+        const shouldCapture = capture !== undefined && req.method === 'GET' && status === 200
+          && assetGeneration !== undefined && assetGeneration === expectedAssetGeneration
+          && target.resetCookie === undefined && rawHeaders['set-cookie'] === undefined
+          && freshUntil !== undefined && cacheableVary
+          && (declaredLength === undefined || (Number.isSafeInteger(declaredLength) && declaredLength >= 0 && declaredLength <= capture.maxBytes))
+        let capturedChunks: Buffer[] | undefined = shouldCapture ? [] : undefined
+        let capturedBytes = 0
+        if (capturedChunks !== undefined) {
+          responseStream.on('data', (chunk: Buffer | string) => {
+            if (capturedChunks === undefined) return
+            const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+            capturedBytes += buf.byteLength
+            if (capturedBytes > capture!.maxBytes) { capturedChunks = undefined; return }
+            capturedChunks.push(buf)
+          })
+        }
+        const contentType = typeof rawHeaders['content-type'] === 'string'
+          ? rawHeaders['content-type'] : 'application/octet-stream'
+        const streamCoding = status === 200 && req.method !== 'HEAD' && req.headers.range === undefined
+          && rawHeaders['content-encoding'] === undefined
+          && (declaredLength === undefined || (Number.isSafeInteger(declaredLength) && declaredLength >= MIN_COMPRESS_BYTES))
+          && isCompressibleContentType(contentType)
+          ? preferredCompression(req.headers['accept-encoding'])
+          : undefined
+        if (streamCoding !== undefined) {
+          await pipeCompressedResponse(responseStream, res, status, forwardedHeaders, streamCoding, declaredLength, signal)
+        } else {
+          res.writeHead(status, forwardedHeaders)
+          await pipeline(responseStream, res, { signal })
+        }
+        if (capturedChunks !== undefined && freshUntil !== undefined && !signal.aborted) {
+          const etag = typeof rawHeaders.etag === 'string' ? rawHeaders.etag : undefined
+          const contentEncoding = typeof rawHeaders['content-encoding'] === 'string'
+            ? rawHeaders['content-encoding'].trim().toLowerCase() : undefined
+          capture!.onComplete({
+            status,
+            contentType,
+            freshUntil,
+            ...(etag === undefined ? {} : { etag }),
+            ...(contentEncoding === undefined ? {} : { contentEncoding }),
+            body: Buffer.concat(capturedChunks, capturedBytes),
+          })
+        }
+      }
+
+      if (h2Lease !== null) {
+        const prepared = this.prepareOutgoing(req, target, false, body, assertion, release?.sha256, noBody)
+        const method = req.method ?? 'GET'
+        const h2Headers = toHttp2RequestHeaders(method, prepared.path, prepared.headers)
+        const hasFramedBody = Number(req.headers['content-length'] ?? 0) > 0 || req.headers['transfer-encoding'] !== undefined
+        const emptyBody = noBody || body === '' || (body === undefined && !hasFramedBody && (method === 'GET' || method === 'HEAD'))
+        const controller = new AbortController()
+        const cancel = () => { controller.abort() }
+        const h2Req = h2Lease.session.request(h2Headers, { endStream: emptyBody, signal: controller.signal })
+        mark('socketAssigned')
+        dispose = () => {
+          if (!complete || !h2Req.writableEnded) cancel()
+          h2Lease.release()
+        }
+        h2Req.once('finish', () => { mark('requestWritten') })
+        signal.addEventListener('abort', cancel, { once: true })
+        const unavailable = () => new NodeServiceError(signal.aborted ? 409 : 503,
+          signal.aborted ? 'node-service/cancelled' : 'node-service/unavailable')
+        let timer: ReturnType<typeof setTimeout> | undefined
+        const upstreamFailure = (error: Error) => { h2Req.destroy(error) }
+        try {
+          const response = new Promise<http2.IncomingHttpHeaders>((resolve, reject) => {
+            timer = setTimeout(() => { reject(new NodeServiceError(504, 'node-service/timeout')); cancel() }, this.timeoutMs)
+            timer.unref()
+            h2Req.on('error', reject)
+            h2Req.once('aborted', () => { reject(unavailable()) })
+            h2Req.once('close', () => { reject(unavailable()) })
+            h2Req.once('response', resolve)
+          })
+          submitted = true
+          if (!emptyBody) {
+            if (body !== undefined) h2Req.end(body)
+            else {
+              req.once('error', upstreamFailure)
+              req.pipe(h2Req)
+            }
+          }
+          const raw = await response
+          clearTimeout(timer)
+          signal.throwIfAborted()
+          receivedResponse = true
+          // HTTP/2 can close its protocol stream with DATA still buffered.
+          // Drain the readable bytes and check the RST code before ending the downstream response.
+          const checked = Readable.from((async function* () {
+            if (h2Req.destroyed && !h2Req.readableEnded) throw unavailable()
+            const bodyStream = new PassThrough()
+            const failBody = (error: Error) => { bodyStream.destroy(error) }
+            const closeBody = () => { if (!h2Req.readableEnded) failBody(unavailable()) }
+            h2Req.once('error', failBody)
+            h2Req.once('close', closeBody)
+            try {
+              h2Req.pipe(bodyStream)
+              for await (const chunk of bodyStream) yield chunk
+              if (h2Req.rstCode !== 0) throw unavailable()
+            } finally {
+              h2Req.unpipe(bodyStream)
+              h2Req.removeListener('error', failBody)
+              h2Req.removeListener('close', closeBody)
+              bodyStream.destroy()
+            }
+          })(), { objectMode: false })
+          await deliverResponse(Number(raw[':status']), fromHttp2ResponseHeaders(raw), checked, () => {
+            signal.removeEventListener('abort', cancel)
+            dispose = () => {}
+            h2Lease.release()
+          })
+          complete = true
+          return true
+        } finally {
+          clearTimeout(timer)
+          signal.removeEventListener('abort', cancel)
+          req.removeListener('error', upstreamFailure)
+          req.unpipe(h2Req)
+          if (!req.complete && !req.destroyed) req.resume()
+        }
+      }
+
+      const outgoing = this.outgoing(req, target, lease!.agent, false, body, assertion, release?.sha256, noBody)
       const canReuseLease = (response: IncomingMessage): boolean =>
         outgoing.writableFinished && response.complete
       dispose = () => {
-        if (complete && reusable) lease.release()
-        else { outgoing.destroy(); lease.destroy() }
+        if (complete && reusable) lease!.release()
+        else { outgoing.destroy(); lease!.destroy() }
       }
       outgoing.once('socket', () => { mark('socketAssigned') })
       outgoing.once('finish', () => { mark('requestWritten') })
@@ -459,101 +665,17 @@ export class GatewayNodeServiceProxy {
             receivedResponse = true
             clearTimeout(timer)
             response.once('error', reject)
-            void (async () => {
-              receivedHeaders()
-              mark('responseHeaders')
-              if (response.headers[NODE_SERVICE_TARGET_HEADER] !== target.nodeId) throw new NodeServiceError(409, 'node-service/mismatch')
-              if (approval !== undefined && personalRead !== undefined) {
-                this.metrics.preparedReadReleaseChecks += 1
-                const current = await timeOperation('entryReadRelease', () => this.directory.approvePersonalRead!(approval))
-                if (current === null || current.accessRevision !== personalRead.accessRevision
-                  || current.generation !== personalRead.generation || current.port !== personalRead.port
-                  || current.startedAt !== personalRead.startedAt || current.launchStamp !== personalRead.launchStamp
-                  || Math.min(current.expiresAt, personalRead.expiresAt) <= Date.now()) {
-                  throw new NodeServiceError(409, 'node-service/cancelled')
-                }
-              }
-              signal.throwIfAborted()
-              const status = response.statusCode ?? 502
-              const assetGeneration = response.headers[NODE_SERVICE_ASSET_GENERATION_HEADER]
-              if (expectedAssetGeneration !== undefined && assetGeneration !== undefined && assetGeneration !== expectedAssetGeneration) {
-                throw new NodeServiceError(409, 'node-service/mismatch')
-              }
-              const matchedDigest = response.headers[RELEASE_COMBO_DIGEST_HEADER]
-              if (asset !== undefined && matchedDigest !== undefined) {
-                if (release === undefined || status !== 204 || matchedDigest !== release.sha256
-                  || assetGeneration !== expectedAssetGeneration || response.headers['set-cookie'] !== undefined) {
-                  throw new NodeServiceError(409, 'node-service/mismatch')
-                }
-                response.resume()
-                await finished(response, { cleanup: true, signal })
-                signal.throwIfAborted()
-                // The node attestation is complete while the browser still owns local delivery.
-                signal.removeEventListener('abort', cancel)
-                response.removeListener('error', reject)
-                upstreamReleased = true
-                dispose = () => {}
-                if (canReuseLease(response)) lease.release()
-                else { outgoing.destroy(); lease.destroy() }
-                await release.serve(signal)
-                return
-              }
-              const forwardedHeaders = responseHeaders(response.headers, target.resetCookie)
-              if (res.hasHeader('x-dsh-operation-id')) delete forwardedHeaders['x-dsh-operation-id']
-              if (asset !== undefined) forwardedHeaders['cache-control'] = BROWSER_RUNTIME_ASSET_CACHE_CONTROL
-              const declaredLength = typeof response.headers['content-length'] === 'string'
-                ? Number(response.headers['content-length']) : undefined
-              const rawCacheControl = typeof response.headers['cache-control'] === 'string' ? response.headers['cache-control'] : ''
-              const rawVary = Array.isArray(response.headers.vary) ? response.headers.vary.join(',')
-                : typeof response.headers.vary === 'string' ? response.headers.vary : ''
-              const cacheableVary = rawVary.split(',').map(part => part.trim().toLowerCase()).filter(part => part !== '')
-                .every(token => token === 'accept-encoding')
-              const freshUntil = capture === undefined ? undefined : immutableFreshness(rawCacheControl, response.headers.age)
-              const shouldCapture = capture !== undefined && req.method === 'GET' && status === 200
-                && assetGeneration !== undefined && assetGeneration === expectedAssetGeneration
-                && target.resetCookie === undefined && response.headers['set-cookie'] === undefined
-                && freshUntil !== undefined && cacheableVary
-                && (declaredLength === undefined || (Number.isSafeInteger(declaredLength) && declaredLength >= 0 && declaredLength <= capture.maxBytes))
-              let capturedChunks: Buffer[] | undefined = shouldCapture ? [] : undefined
-              let capturedBytes = 0
-              if (capturedChunks !== undefined) {
-                response.on('data', (chunk: Buffer | string) => {
-                  if (capturedChunks === undefined) return
-                  const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
-                  capturedBytes += buf.byteLength
-                  if (capturedBytes > capture!.maxBytes) { capturedChunks = undefined; return }
-                  capturedChunks.push(buf)
-                })
-              }
-              const contentType = typeof response.headers['content-type'] === 'string'
-                ? response.headers['content-type'] : 'application/octet-stream'
-              const streamCoding = status === 200 && req.method !== 'HEAD' && req.headers.range === undefined
-                && response.headers['content-encoding'] === undefined
-                && (declaredLength === undefined || (Number.isSafeInteger(declaredLength) && declaredLength >= MIN_COMPRESS_BYTES))
-                && isCompressibleContentType(contentType)
-                ? preferredCompression(req.headers['accept-encoding'])
-                : undefined
-              if (streamCoding !== undefined) {
-                await pipeCompressedResponse(response, res, status, forwardedHeaders, streamCoding, declaredLength, signal)
-              } else {
-                res.writeHead(status, forwardedHeaders)
-                await pipeline(response, res, { signal })
-              }
-              if (capturedChunks !== undefined && freshUntil !== undefined && !signal.aborted) {
-                const etag = typeof response.headers.etag === 'string' ? response.headers.etag : undefined
-                const contentEncoding = typeof response.headers['content-encoding'] === 'string'
-                  ? response.headers['content-encoding'].trim().toLowerCase() : undefined
-                capture!.onComplete({
-                  status,
-                  contentType,
-                  freshUntil,
-                  ...(etag === undefined ? {} : { etag }),
-                  ...(contentEncoding === undefined ? {} : { contentEncoding }),
-                  body: Buffer.concat(capturedChunks, capturedBytes),
-                })
-              }
+            void deliverResponse(response.statusCode ?? 502, response.headers, response, () => {
+              signal.removeEventListener('abort', cancel)
+              response.removeListener('error', reject)
+              upstreamReleased = true
+              dispose = () => {}
+              if (canReuseLease(response)) lease!.release()
+              else { outgoing.destroy(); lease!.destroy() }
+            }).then(() => {
               reusable = canReuseLease(response)
-            })().then(resolve, (error: unknown) => {
+              resolve()
+            }, (error: unknown) => {
               if (!upstreamReleased) response.destroy()
               reject(error)
             })

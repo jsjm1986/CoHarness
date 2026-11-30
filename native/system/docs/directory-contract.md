@@ -16,6 +16,12 @@ Each handle owns its descriptor; children remain usable after their parent close
 
 System calls run in asynchronous Node-API work. Syscall failures reject with code, positive errno and syscall name; invalid arguments, unavailable addons and unsupported platforms reject without a filesystem fallback. No operation compiles a binding at installation or runtime.
 
+## Path enumeration with selected file metadata
+
+`readDirectoryFileMetadata(path, filename)` uses the addon already loaded by `tryLockExclusive` or `DirectoryHandle.open` in the same Node environment. When the operation is unavailable, every call returns `undefined` synchronously. When available, it returns a promise for every name in Node's bytewise `readdir` order. The worker resolves the absolute directory path, including links, and performs a path stat for the requested regular file. `file` carries the `dev`, `ino`, `size`, `mtimeNs` and `ctimeNs` bigint fields from that stat. The enumeration and lookup can observe different concurrent changes.
+
+A missing file result requires the caller to use its ordinary stat on the name it selects. This includes links, special files, failed file lookups and identifiers or nanosecond timestamps outside the signed 64-bit range. Directory lookup failures report the same code, negative errno, syscall, path and message as Node's `readdir`. When Node's permission model is active or the platform, binary or export is unavailable, the entire result is `undefined` and the caller must enumerate the directory itself. Each call releases its native resources before its promise settles.
+
 ## Completion and cleanup
 
 Operations on one handle run serially. `close()` refuses subsequent work and returns the same promise on repeated calls; it closes the reader and descriptor after all previously admitted operations settle. Stopping a caller's wait does not cancel a running syscall or permit early resource release.

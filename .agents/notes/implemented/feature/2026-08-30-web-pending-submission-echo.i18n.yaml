@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-08-30-web-pending-submission-echo.md
 document:
-  en: 35fcb6d7c4c91e9ce89b5c3d94cc1c2a0bcb21ad
-  zh: a4d87a404688514b965f506629b94f67a7f301df
+  en: f4305880424419fdd31e003e2fabdb4bc245588a
+  zh: bdd5242152c2e87da91f14ee96f938566685eb47
 /agent-note-web-pending-submission-echoes-converge-by-request-identity:
   en: 58c20a3e86da97b6
   zh: 0e61e11bd332cfaa
@@ -12,8 +12,8 @@ document:
   en: a718e8dfc2a5537c
   zh: 350ccef02c1c9f3b
 /agent-note-web-pending-submission-echoes-converge-by-request-identity/decision:
-  en: 1a0fa921e34573c9
-  zh: 8aa57b51161a733b
+  en: 5e599377ff0c22ce
+  zh: 07b490037e4185e6
 /agent-note-web-pending-submission-echoes-converge-by-request-identity/verification:
   en: 879c4054a7ed6386
   zh: 3b2afcefb21faec5

@@ -4,13 +4,13 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, expect, it, vi } from 'vitest'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { Config } from '../src/config.ts'
-import { en, zh } from '../src/client/excel/locales.ts'
-import type { ExcelBodyProps, LoadedExcelBodyProps } from '../src/client/excel/viewer.ts'
+import { en, zh } from '../src/client/components/excel/locales.ts'
+import type { ExcelBodyProps, LoadedExcelBodyProps } from '../src/client/components/excel/viewer.ts'
 
 const mocked = vi.hoisted(() => ({ parse: vi.fn(), workbook: vi.fn((_props: unknown) => null) }))
-vi.mock('../src/client/excel/parse.ts', () => ({ parseExcel: mocked.parse }))
+vi.mock('../src/client/components/excel/parse.ts', () => ({ parseExcel: mocked.parse }))
 vi.mock('@fortune-sheet/react', () => ({ Workbook: mocked.workbook }))
-import { ExcelBody } from '../src/client/excel/excel.tsx'
+import { ExcelBody } from '../src/client/components/excel/excel.tsx'
 
 const props = { data: new Uint8Array([1]), limits: Config({}).excel, t: makeTranslate(en), path: 'book.xlsx' } as ExcelBodyProps
 const loadedProps = { ...props, format: 'xlsx', loading: <p role="status">{en.loading}</p> } satisfies LoadedExcelBodyProps
@@ -25,20 +25,32 @@ it('refreshes the existing workbook on pane resize and disconnects on file repla
     disconnect = vi.fn()
     constructor(callback: ResizeObserverCallback) { observers.push({ callback, observe: this.observe, disconnect: this.disconnect }) }
   })
+  const frames: FrameRequestCallback[] = []
+  const cancel = vi.fn()
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback) - 1)
+  vi.stubGlobal('cancelAnimationFrame', cancel)
   const dispatch = vi.spyOn(window, 'dispatchEvent')
   mocked.parse.mockResolvedValue(value)
   const view = render(<ExcelBody {...loadedProps} />)
   await waitFor(() => { expect(observers).toHaveLength(1) })
   const first = observers[0]!
   expect(first.observe).toHaveBeenCalledWith(view.container.querySelector('[data-excel-preview] > div'))
-  act(() => { first.callback([], {} as ResizeObserver) })
+  act(() => {
+    first.callback([], {} as ResizeObserver)
+    first.callback([], {} as ResizeObserver)
+  })
+  expect(frames).toHaveLength(1)
+  expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'resize' }))
+  act(() => { frames.shift()!(0) })
   expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: 'resize' }))
   expect(mocked.workbook).toHaveBeenCalledOnce()
   expect(mocked.parse).toHaveBeenCalledOnce()
   view.rerender(<ExcelBody {...loadedProps} data={new Uint8Array([2])} />)
   await waitFor(() => { expect(observers).toHaveLength(2) })
   expect(first.disconnect).toHaveBeenCalledOnce()
+  act(() => { observers[1]!.callback([], {} as ResizeObserver) })
   view.unmount()
+  expect(cancel).toHaveBeenCalledExactlyOnceWith(0)
   expect(observers[1]!.disconnect).toHaveBeenCalledOnce()
 })
 

@@ -103,11 +103,12 @@ function answerResult(result: AskUserQuestionAnswer): ToolAnswerResult {
  * Register the opt-in timed tool definition.
  * @param ctx - Agent-scoped context receiving the tool.
  * @param timeout - Default foreground wait in seconds.
+ * @returns disposer for this exact tool registration.
  */
-export function registerTimedAskUser(ctx: Context, timeout = 120): void {
+export function registerTimedAskUser(ctx: Context, timeout = 120): () => void {
   const defaultTimeout = validateTimeout(timeout)
   /* jscpd:ignore-start -- The timed schema intentionally shares question fields with the legacy tool. */
-  ctx.tools.register(defineTool({
+  return ctx.tools.register(defineTool({
     name: 'ask_user_question',
     description,
     parameters: {

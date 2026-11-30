@@ -27,7 +27,7 @@ import type {
   SessionHandleReadOptions,
   SessionHandleReadResult,
 } from './handle.ts'
-import type { SessionPersistence } from './index.ts'
+import type { SessionHandleInspection, SessionPersistence } from './index.ts'
 
 /**
  * One open channel onto a stored session, adapted onto the coordinator's
@@ -44,6 +44,7 @@ export class ContractSessionHandle implements SessionHandle {
     readonly header: SessionHeader,
     readonly inheritedEventCount: SessionLogOffset,
     readonly access: SessionAccess,
+    private readPrefix?: SessionHandleInspection['readPrefix'],
   ) {}
 
   async read(
@@ -63,6 +64,12 @@ export class ContractSessionHandle implements SessionHandle {
       // A pending create has no stored log yet; reads observe the empty prefix
       // until the first append materializes it.
       return { eventState: 'detached' as SessionSeedEventState, events: [] }
+    }
+    const readPrefix = this.readPrefix
+    this.readPrefix = undefined
+    if (offset === 0 && readPrefix !== undefined) {
+      const events = await readPrefix(length, options?.signal)
+      if (events !== undefined) return { eventState: 'shared-frozen', events }
     }
     const suffix = await this.owner.readFrom(this.id, toLogOffset(offset), options?.signal)
     return {
@@ -92,6 +99,7 @@ export class ContractSessionHandle implements SessionHandle {
   async close(): Promise<void> {
     if (this.closed) return
     this.closed = true
+    this.readPrefix = undefined
     try {
       if (this.access === 'write' && this.owner.isPending(this.id)) {
         await this.owner.discardDetached(this.id)

@@ -16,6 +16,8 @@ WebSocket carries only the host→browser downlink. All client→host unary call
 
 The Host sends protocol-level Ping frames to every open downlink at the configured `websocketHeartbeatIntervalMs` interval, defaulting to 30 seconds. Browsers answer with Pong without adding application frames; the unref'ed timer is stopped during teardown.
 
+High-frequency assistant notifications use UUIDv8 correlation IDs with a random per-session prefix and a sequential suffix. Keeping the namespace session-local avoids exposing traffic counts across sessions. Relays compress the shared prefix while the application retains complete ordered events, including attempt revisions and durable cursors. Other RPC identifiers use their existing owners.
+
 ## Upgrade and lifecycle boundaries
 
 `dsh-host-webserver` provides an exact upgrade-route registration point alongside ordinary routes, dispatches Node upgrade sockets by pathname only, contains raw-socket errors, and waits for surviving upgraded connections to close during server teardown; it knows nothing about Harness frames or WebSocket messages. `dsh-client-connection` owns the WebSocket handshake, frame output, and stream cancellation, and reuses the `/api` Host/Origin trust fence before upgrade. An untrusted authority or cross-origin Origin is rejected before `ctx.apiProxy.events.*` starts.

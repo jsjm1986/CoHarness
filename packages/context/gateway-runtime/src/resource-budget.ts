@@ -15,6 +15,16 @@ import { readGatewayResponseJson, type GatewayRuntime } from './index.ts'
 import { recordModelResourceFinish } from './model-tail-timing.ts'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 
+/**
+ * Read a resource coordinator response within its protocol byte limit.
+ * @param response - coordinator HTTP response.
+ * @param signal - request lifetime and deadline.
+ * @returns the decoded JSON for domain validation.
+ */
+export function readResourceResponse(response: Response, signal: AbortSignal): Promise<unknown> {
+  return readGatewayResponseJson(response, RESOURCE_MESSAGE_MAX_BYTES, signal)
+}
+
 /** Bounded coordinator transport and disposal timing, in milliseconds. */
 export interface Config {
   /** Maximum lifetime of one HTTP exchange, including its body. */
@@ -244,7 +254,24 @@ export class GatewayResourceBudget extends ResourceBudget {
   private available(): boolean { return this.initialized && !this.closed }
 
   async [Service.init](): Promise<void> {
-    const registered = resourceRegistrationSchema.parse(await this.post('register', {}, undefined, this.lifetime.signal))
+    let registered: ReturnType<typeof resourceRegistrationSchema.parse> | undefined
+    const preloaded = this.ctx.root.get('gatewayLaunchPreload')?.takeRegistration()
+    if (preloaded !== undefined) {
+      try {
+        const candidate = await this.owner.runtime.adoptResourceRegistration(preloaded, AbortSignal.any([
+          this.lifetime.signal,
+          AbortSignal.timeout(this.owner.config.requestTimeoutMs),
+        ]))
+        if (candidate !== undefined) {
+          const parsed = resourceRegistrationSchema.safeParse(candidate)
+          if (parsed.success) registered = parsed.data
+        }
+      } catch {
+        if (this.lifetime.signal.aborted || this.closed) throw cancellation(this.lifetime.signal)
+        // Fall back to the ordinary registration request on transient startup errors.
+      }
+    }
+    registered ??= resourceRegistrationSchema.parse(await this.post('register', {}, undefined, this.lifetime.signal))
     this.lifetime.signal.throwIfAborted()
     if (this.closed) throw new ResourceAdmissionError('unavailable', 'Resource admission is stopping.')
     this.policy = registered.policy
@@ -451,7 +478,15 @@ export class GatewayResourceBudget extends ResourceBudget {
         entry.delivered = true
         clearTimeout(entry.timer)
         entry.result.resolve({ operationId: entry.id, signal: entry.signal,
-          release: () => this.release(entry), uncertain: () => this.complete(entry, 'uncertain') })
+          release: (options) => {
+            const completion = this.release(entry)
+            if (request.kind !== 'model' || !options?.deferAcknowledgement) return completion
+            this.track(completion.catch((error: unknown) => {
+              this.ctx.logger.warn('Model resource completion could not be acknowledged.', { error })
+            }))
+            return Promise.resolve()
+          },
+          uncertain: () => this.complete(entry, 'uncertain') })
         return
       }
       case 'queued':
@@ -684,7 +719,7 @@ export class GatewayResourceBudget extends ResourceBudget {
           ...(confirmingModel ? { [RESOURCE_ACTIVE_MODEL_CHECK_HEADER]: '1' } : {}),
           ...(cursor === undefined ? {} : { [RESOURCE_CHANGE_CURSOR_HEADER]: cursor }) }, body, signal,
       })
-      const payload = await readGatewayResponseJson(response, RESOURCE_MESSAGE_MAX_BYTES, signal)
+      const payload = await readResourceResponse(response, signal)
       if (!response.ok) {
         const error = resourceErrorSchema.safeParse(payload)
         throw new ResourceHttpError(response.status, error.success ? error.data.error : 'resource-response')

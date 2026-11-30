@@ -1,7 +1,8 @@
 /** One transport lifetime, including pending work and confirmed closure. */
 
 import type { Client, Transport } from '@modelcontextprotocol/client'
-import { withDeadline } from './deadline.ts'
+export { Client } from '@modelcontextprotocol/client'
+import { waitForOperation, withDeadline } from './deadline.ts'
 import { McpLocalError } from './diagnostic.ts'
 import type { McpProcessOwner } from './managed-stdio.ts'
 import { createTransport } from './transport.ts'
@@ -84,13 +85,7 @@ export class McpGeneration {
     })
     this.pending.add(task)
     void task.then(() => this.pending.delete(task), () => this.pending.delete(task))
-    const interrupted = new Promise<T>((resolve, reject) => {
-      const abort = (): void => { reject(signal.reason as Error) }
-      signal.addEventListener('abort', abort, { once: true })
-      if (signal.aborted) abort()
-      void task.then(resolve, reject).finally(() => { signal.removeEventListener('abort', abort) })
-    })
-    return timeoutMs === undefined ? interrupted : withDeadline(interrupted, timeoutMs, 'MCP operation timed out')
+    return waitForOperation(task, signal, timeoutMs)
   }
 
   /**

@@ -9,3 +9,9 @@ it.each(['/?dshRuntime=10000000-0000-4000-8000-000000000001', '/admin/computers/
 it.each([undefined, null, '', '//example.com/admin', 'https://example.com/admin', '/\\example.com/admin', '/admin\r\nLocation:evil', '/admin/api/users/7', '/api/documents/purge?id=7', '/logout', '/account/password'])('returns to the environment entry for %j', value => {
   expect(browserReturnPath(value)).toBe('/')
 })
+
+it('retains the handoff view through login and excludes its write endpoints', () => {
+  const query = '?dshRuntime=10000000-0000-4000-8000-000000000001&dshTarget=project:1'
+  expect(browserReturnPath('/account/project-handoff' + query)).toBe('/account/project-handoff' + query)
+  expect(browserReturnPath('/account/api/project-decisions/question/answer' + query)).toBe('/')
+})

@@ -1841,4 +1841,27 @@ describe('command launcher chrome and control seats', () => {
     const live = bench({ running: true, permissions })
     expect((live.view.getByLabelText(/^访问模式/) as HTMLButtonElement).disabled).toBe(false)
   })
+
+  it('marks the stop control as stopping immediately on click and clears when idle or switching sessions', () => {
+    const { interruptButton, stop, session, view, props } = bench({ running: true })
+    expect(interruptButton?.hasAttribute('data-stopping')).toBe(false)
+    fireEvent.click(interruptButton!)
+    expect(stop).toHaveBeenCalledOnce()
+    expect(interruptButton?.getAttribute('aria-busy')).toBe('true')
+    act(() => { session.set(snapshotOf({
+      running: true,
+      promptError: { op: 'stop', error: { code: 'internal', message: 'Disconnected', details: {} } },
+    })) })
+    expect(interruptButton?.hasAttribute('aria-busy')).toBe(false)
+    fireEvent.click(interruptButton!)
+    expect(stop).toHaveBeenCalledTimes(2)
+    expect(interruptButton?.getAttribute('data-stopping')).toBe('true')
+    act(() => { session.set(snapshotOf({ running: false })) })
+    act(() => { session.set(snapshotOf({ running: true })) })
+    expect(view.container.querySelector<HTMLButtonElement>('button[aria-label="停止生成"]')?.hasAttribute('data-stopping')).toBe(false)
+    fireEvent.click(view.container.querySelector<HTMLButtonElement>('button[aria-label="停止生成"]')!)
+    expect(view.container.querySelector<HTMLButtonElement>('button[aria-label="停止生成"]')?.getAttribute('data-stopping')).toBe('true')
+    view.rerender(<InputBar {...props} sessionId={'s2' as SessionId} />)
+    expect(view.container.querySelector<HTMLButtonElement>('button[aria-label="停止生成"]')?.hasAttribute('data-stopping')).toBe(false)
+  })
 })

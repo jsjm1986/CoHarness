@@ -22,7 +22,8 @@ import type {} from '@deepseek-ai/dsh-session-title/client'
 import type { SessionProjectionMap } from '@deepseek-ai/dsh-session-projection/types'
 import { Notifier } from './notifier.ts'
 import { ProjectionValueStore } from './projection-store.ts'
-import { hasConversationContent, Session } from './session.ts'
+import { hasConversationContent, PAGE_MESSAGES, Session, type WarmTailHit } from './session.ts'
+import { WarmTailCache, warmTailLastSeq, type WarmTailSnapshot } from './warm-tail.ts'
 import type { SessionRemotes } from './remotes.ts'
 import type { RemoteFailure } from '@deepseek-ai/dsh-typert-protocol'
 
@@ -76,8 +77,17 @@ interface CatalogInflight {
 
 /** Maximum resident-session history rebuilds admitted after one reconnect. */
 const MAX_RESYNC_CONCURRENCY = 4
+/** Maximum concurrent hover/pointerdown tail prefetches per Runtime. */
+const MAX_PREFETCH_CONCURRENCY = 2
 /** Bounded per-job render tail, in UTF-16 code units. */
 const JOB_RENDER_TAIL_LIMIT = 128 * 1024
+
+interface PrefetchInflight {
+  readonly controller: AbortController
+  promise: Promise<Awaited<ReturnType<IApiClient['sessions']['history']>> | undefined>
+  maxObservedSeq: number | null
+  stale: boolean
+}
 /** Observation poll cadence for one expanded job row, in milliseconds. */
 const JOB_OBSERVE_POLL_MS = 1_000
 
@@ -208,6 +218,22 @@ export class SessionManager {
   private resyncWorkers = 0
   /** One resync per session at a time; a newer generation waits then retries. */
   private readonly resyncInflight = new Map<SessionId, Promise<void>>()
+  /** Bounded pure-data LRU cache of off-stage Session tails for instant re-entry. */
+  private readonly warmTailCache = new WarmTailCache()
+  private readonly persistedTails = new WeakSet<WarmTailSnapshot>()
+  /** Single-flight speculative tail prefetches started from hover/pointerdown intent. */
+  private readonly prefetchInflight = new Map<SessionId, PrefetchInflight>()
+  /** True between disconnect and reconnect so speculative prefetches do not fire into a dead carrier. */
+  private disconnected = false
+  /** True while `summaries` holds only locally hydrated shell rows awaiting live Host validation. */
+  private shellHydratedPending = false
+  /** True after an explicit local selection or Host-accepted restore while `listPhase === 'pending'`. */
+  private selectionValidated = false
+  /** Optional persistent tail cache observer (Tier 2 IndexedDB). */
+  private localTailHooks: {
+    readonly onTailUpdated: (sessionId: SessionId, snapshot: WarmTailSnapshot) => void
+    readonly onSessionRemoved: (sessionId: SessionId) => void
+  } | undefined
   /**
    * Background jobs per session, last-wins from `session/jobs`. An empty set
    * is stored as an absent key, so absence and `[]` are one representation.
@@ -249,6 +275,11 @@ export class SessionManager {
 
   // ---- Selection ----
 
+  /** Current in-memory selection candidate, even while `listPhase === 'pending'` suppresses `current`. */
+  get selectedSessionId(): SessionId | undefined {
+    return this.selected
+  }
+
   /**
    * Validate an address and configure its Session without changing view selection.
    * @param target - known identity or direct-parent child address.
@@ -284,9 +315,10 @@ export class SessionManager {
         : this.catalogs.get(address.parentSessionId)?.parentAvailable ?? false,
     )
     this.selected = sessionId
+    this.selectionValidated = true
     // Looking at the session consumes its completion reminder (dot clears).
     this.completedNotifications.delete(sessionId)
-    void this.refreshSubagents(sessionId)
+    void this.ensureSubagents(sessionId)
     this.notifier.notifyNow()
   }
 
@@ -342,8 +374,9 @@ export class SessionManager {
     this.addresses.set(address.childSessionId, address)
     this.sessions.get(address.childSessionId)?.configureSubagent(address, catalog?.parentAvailable ?? false)
     this.selected = address.childSessionId
+    this.selectionValidated = true
     this.completedNotifications.delete(address.childSessionId)
-    void this.refreshSubagents(address.childSessionId)
+    void this.ensureSubagents(address.childSessionId)
     this.notifier.notifyNow()
   }
 
@@ -357,6 +390,7 @@ export class SessionManager {
   dispose(): void {
     this.resyncGeneration++
     this.resyncQueue = []
+    this.clearWarmCache()
     this.draftWorkspaceIds.clear()
     for (const session of this.sessions.values()) session.dispose()
     for (const timer of this.catalogDebounce.values()) clearTimeout(timer)
@@ -481,8 +515,173 @@ export class SessionManager {
         this.notifier.markDirty()
       },
       projections: this.projectionStore(sessionId),
+      consumeWarmTail: () => this.consumeWarmTail(sessionId),
+      onWarmTailWithdrawn: () => { this.localTailHooks?.onSessionRemoved(sessionId) },
       ...this.conversation === undefined ? {} : { conversation: this.conversation },
     })
+  }
+
+  /**
+   * Capture a departing Session's bounded tail page into the warm LRU before
+   * its scope and instance are disposed.
+   * @param sessionId - Session identity.
+   * @param session - resident instance about to leave the stage.
+   */
+  captureWarmTail(sessionId: SessionId, session: Session): void {
+    if (!this.summaries.some(summary => summary.sessionId === sessionId)) return
+    const snapshot = session.captureWarmTail()
+    if (snapshot !== undefined) {
+      this.warmTailCache.set(sessionId, snapshot)
+      this.localTailHooks?.onTailUpdated(sessionId, snapshot)
+    }
+  }
+
+  /**
+   * Hydrate cached Tier 1 sidebar summaries before the first live Host baseline lands.
+   * Keeps `listPhase === 'pending'` and suppresses unvalidated `current` projection so
+   * authoritative Host reconciliation replaces the shell seamlessly.
+   * @param items - cached non-blank session summaries.
+   * @param titles - cached session titles keyed by session id.
+   */
+  hydrateShell(items: readonly WireSessionSummary[], titles: Readonly<Record<string, string>>): void {
+    if (this.listPhase !== 'pending' || this.summaries.length > 0 || items.length === 0) return
+    this.summaries = items.map(item => ({ ...item, running: false }))
+    this.shellHydratedPending = true
+    for (const [id, title] of Object.entries(titles)) {
+      if (title !== '') this.projectionStore(id as SessionId).apply('title', title, -1)
+    }
+    this.notifier.notifyNow()
+  }
+
+  /**
+   * Seed one persisted Tier 2 tail snapshot into the warm LRU (always marked `stale: true`
+   * so re-entry paints immediately and reconciles via background SWR).
+   * @param sessionId - Session identity.
+   * @param snapshot - bounded tail snapshot from persistent local storage.
+   */
+  seedWarmTail(sessionId: SessionId, snapshot: WarmTailSnapshot): void {
+    if (this.sessions.has(sessionId) || this.warmTailCache.peek(sessionId) !== undefined) return
+    if (this.listPhase === 'ready' && !this.summaries.some(row => row.sessionId === sessionId)) {
+      this.localTailHooks?.onSessionRemoved(sessionId)
+      return
+    }
+    const stored = { ...snapshot, stale: true }
+    this.persistedTails.add(stored)
+    this.warmTailCache.set(sessionId, stored)
+  }
+
+  /**
+   * Register persistent local-tail persistence callbacks (Tier 2 IndexedDB).
+   * @param hooks - callbacks for tail writes and permanent session deletions, or undefined to detach.
+   */
+  setLocalTailHooks(hooks: {
+    readonly onTailUpdated: (sessionId: SessionId, snapshot: WarmTailSnapshot) => void
+    readonly onSessionRemoved: (sessionId: SessionId) => void
+  } | undefined): void {
+    this.localTailHooks = hooks
+  }
+
+  /**
+   * Export live summaries and titles for Tier 1 shell persistence once the Host baseline is ready.
+   * @returns shell data when `listPhase === 'ready'`, or undefined while pending.
+   */
+  shellPersistenceData(): { readonly items: readonly WireSessionSummary[]; readonly titles: Readonly<Record<string, string>> } | undefined {
+    if (this.listPhase !== 'ready') return undefined
+    const titles: Record<string, string> = {}
+    for (const summary of this.summaries) {
+      const title = this.projectionStores.get(summary.sessionId)?.confirmed('title')
+      if (typeof title === 'string' && title !== '') titles[summary.sessionId] = title
+    }
+    return { items: this.summaries, titles }
+  }
+
+  /**
+   * Persist a live Session's current bounded tail snapshot (e.g. right after open settles).
+   * @param sessionId - Session identity whose tail is captured.
+   * @param session - Live Session instance supplying the bounded tail.
+   */
+  persistLiveTail(sessionId: SessionId, session: Session): void {
+    if (this.localTailHooks === undefined || !this.summaries.some(summary => summary.sessionId === sessionId)) return
+    const snapshot = session.captureWarmTail()
+    if (snapshot !== undefined) this.localTailHooks.onTailUpdated(sessionId, snapshot)
+  }
+
+  /** Drop every cached off-stage tail and cancel any in-flight speculative prefetches. */
+  clearWarmCache(): void {
+    this.warmTailCache.clear()
+    this.cancelAllPrefetches()
+  }
+
+  /**
+   * Speculatively fetch one listed Session's bounded tail page before explicit
+   * open. Concurrent opens join the same in-flight promise.
+   * @param sessionId - listed Session identity.
+   */
+  prefetch(sessionId: SessionId): void {
+    if (this.disconnected || this.sessions.has(sessionId) || this.addresses.has(sessionId)
+      || this.prefetchInflight.has(sessionId) || this.prefetchInflight.size >= MAX_PREFETCH_CONCURRENCY) return
+    const summary = this.summaries.find(candidate => candidate.sessionId === sessionId)
+    if (summary === undefined || summary.blank || summary.origin === 'subagent') return
+    const existing = this.warmTailCache.peek(sessionId)
+    if (existing !== undefined && !existing.stale) return
+    const controller = new AbortController()
+    const inflight: PrefetchInflight = {
+      controller,
+      promise: Promise.resolve(undefined),
+      maxObservedSeq: null,
+      stale: false,
+    }
+    this.prefetchInflight.set(sessionId, inflight)
+    const promise = this.api.sessions.history(
+      { sessionId, maxMessages: PAGE_MESSAGES, detail: 'conversation' },
+      controller.signal,
+    ).then((response) => {
+      if (controller.signal.aborted) return undefined
+      if (response.result.ok && !this.sessions.has(sessionId)
+        && this.summaries.some(candidate => candidate.sessionId === sessionId)) {
+        const value = response.result.value
+        const omittedSpans = [...(value.omittedSpans ?? [])]
+        const tailSeq = warmTailLastSeq(value.events, omittedSpans)
+        const snapshot: WarmTailSnapshot = {
+          entries: [...value.events],
+          hasMore: value.hasMore,
+          omittedSpans,
+          ...(value.projections === undefined ? {} : { projections: value.projections }),
+          historyDetail: 'conversation',
+          ...(value.executionRestriction === undefined ? {} : { executionRestriction: value.executionRestriction }),
+          tailSeq,
+          stale: inflight.stale || (inflight.maxObservedSeq !== null && inflight.maxObservedSeq > (tailSeq ?? -1)),
+        }
+        this.warmTailCache.set(sessionId, snapshot)
+      }
+      return response
+    }, () => undefined).finally(() => {
+      if (this.prefetchInflight.get(sessionId) === inflight) this.prefetchInflight.delete(sessionId)
+    })
+    inflight.promise = promise
+  }
+
+  private consumeWarmTail(sessionId: SessionId): WarmTailHit | undefined {
+    const snapshot = this.warmTailCache.take(sessionId)
+    if (snapshot !== undefined && (!this.persistedTails.has(snapshot)
+      || this.listPhase === 'ready' && this.summaries.some(row => row.sessionId === sessionId))) {
+      return { kind: 'snapshot', snapshot }
+    }
+    const inflight = this.prefetchInflight.get(sessionId)
+    if (inflight !== undefined) return { kind: 'inflight', promise: inflight.promise }
+    return undefined
+  }
+
+  private cancelPrefetch(sessionId: SessionId): void {
+    const inflight = this.prefetchInflight.get(sessionId)
+    if (inflight === undefined) return
+    this.prefetchInflight.delete(sessionId)
+    inflight.controller.abort()
+  }
+
+  private cancelAllPrefetches(): void {
+    for (const inflight of this.prefetchInflight.values()) inflight.controller.abort()
+    this.prefetchInflight.clear()
   }
 
   /** Rebuild every resident Session after one coalesced registry transaction. */
@@ -504,12 +703,27 @@ export class SessionManager {
   }
 
   /**
+   * Ensure one direct-child catalog has been loaded without issuing redundant
+   * pulls when a fresh catalog is already cached and uninvalidated.
+   * @param parentSessionId - catalog owner.
+   */
+  ensureSubagents(parentSessionId: SessionId): Promise<void> {
+    if (this.catalogs.get(parentSessionId)?.state === 'ready'
+      && !this.catalogStale.has(parentSessionId)
+      && !this.catalogDebounce.has(parentSessionId)) {
+      return Promise.resolve()
+    }
+    return this.refreshSubagents(parentSessionId)
+  }
+
+  /**
    * Refresh one direct-child catalog, reusing its in-flight request.
    * @param parentSessionId - catalog owner.
    */
   refreshSubagents(parentSessionId: SessionId): Promise<void> {
     const existing = this.catalogInflight.get(parentSessionId)
     if (existing !== undefined) return existing.promise
+    this.catalogStale.delete(parentSessionId)
     const previous = this.catalogs.get(parentSessionId)
     const expandableRows = new Set<SessionId>()
     const activityRows = new Map<SessionId, 'running' | 'inactive'>()
@@ -598,6 +812,16 @@ export class SessionManager {
 
   // ---- List API ----
 
+  private listReadStart: (() => ((durationMs: number) => void) | undefined) | undefined
+
+  /**
+   * Replace the observer used by subsequent Session-list requests.
+   * @param observe - captures the current generation, or omitted to stop observation.
+   */
+  observeListReads(observe?: () => ((durationMs: number) => void) | undefined): void {
+    this.listReadStart = observe
+  }
+
   /** Full refresh via session.list (single-flight: an in-flight call is reused). */
   refreshList(): Promise<void> {
     if (this.listInflight !== null) return this.listInflight
@@ -608,9 +832,13 @@ export class SessionManager {
     this.listMutations = mutations
     this.notifier.markDirty()
     this.listInflight = (async () => {
+      const observe = this.listReadStart
+      const record = observe?.()
+      const started = record === undefined ? undefined : performance.now()
       try {
         const { result } = await this.api.sessions.list({})
         if (result.ok) {
+          const duration = started === undefined ? undefined : performance.now() - started
           const rawBaseline = this.listPhase === 'pending'
             ? result.value.items
             : mergeOrderedBaseline(established, result.value.items, summary => summary.sessionId)
@@ -645,11 +873,18 @@ export class SessionManager {
           }
           this.summaries = summaries
           const present = new Set(summaries.map(summary => summary.sessionId))
+          for (const sessionId of this.warmTailCache.ids()) {
+            if (!present.has(sessionId)) {
+              this.warmTailCache.delete(sessionId)
+              this.localTailHooks?.onSessionRemoved(sessionId)
+            }
+          }
           for (const sessionId of this.engagedSessions) {
             if (!present.has(sessionId)) this.engagedSessions.delete(sessionId)
           }
           this.listState = 'idle'
           this.listPhase = 'ready'
+          this.shellHydratedPending = false
           // Covers the empty-mutations pull (a plain baseline carries no edge).
           this.syncCompletedNotifications()
           // Push running/blank bits down to instantiated Sessions (the list is the authoritative summary source).
@@ -672,6 +907,7 @@ export class SessionManager {
             const values = block.values as Record<string, unknown>
             for (const key of Object.keys(values)) store.apply(key, values[key], block.asOfSeq)
           }
+          if (duration !== undefined && this.listReadStart === observe) record?.(duration)
         } else {
           this.listState = 'error'
           this.listError = result.error
@@ -824,9 +1060,17 @@ export class SessionManager {
    * @param summary - exact selection returned with its prepared history.
    */
   acceptRestoredSelection(summary: WireSessionSummary): void {
-    if (this.listPhase !== 'pending' || this.selected !== summary.sessionId || this.addresses.has(summary.sessionId)
-      || this.summaries.some(item => item.sessionId === summary.sessionId)) return
-    this.summaries = [...this.summaries, summary]
+    if (this.listPhase !== 'pending' || this.selected !== summary.sessionId || this.addresses.has(summary.sessionId)) return
+    const existingIndex = this.summaries.findIndex(item => item.sessionId === summary.sessionId)
+    if (existingIndex !== -1) {
+      if (!this.shellHydratedPending) return
+      const next = [...this.summaries]
+      next[existingIndex] = summary
+      this.summaries = next
+    } else {
+      this.summaries = [...this.summaries, summary]
+    }
+    this.selectionValidated = true
     this.sessions.get(summary.sessionId)?.handleRunning(summary.running)
     this.notifier.notifyNow()
   }
@@ -994,6 +1238,15 @@ export class SessionManager {
           else this.pendingBuffers.set(frame.sessionId, kept)
         }
       }
+      if (!this.sessions.has(frame.sessionId)) {
+        this.warmTailCache.onSubscribed(frame.sessionId, frame.lastSeq)
+        const inflight = this.prefetchInflight.get(frame.sessionId)
+        if (inflight !== undefined) {
+          inflight.maxObservedSeq = inflight.maxObservedSeq === null
+            ? frame.lastSeq
+            : Math.max(inflight.maxObservedSeq, frame.lastSeq)
+        }
+      }
     }
     // List-level pending-interaction status (the sidebar amber dot): tracked
     // for every session, instantiated or not; stable keys make replays idempotent.
@@ -1043,6 +1296,22 @@ export class SessionManager {
           if (buffer.length === 0) this.pendingBuffers.delete(frame.sessionId)
           return
         }
+        case 'session/event': {
+          this.warmTailCache.applyMuxEvent(frame.sessionId, frame.event, frame.view)
+          const inflight = this.prefetchInflight.get(frame.sessionId)
+          if (inflight !== undefined) {
+            inflight.maxObservedSeq = inflight.maxObservedSeq === null
+              ? frame.event.seq
+              : Math.max(inflight.maxObservedSeq, frame.event.seq)
+          }
+          return
+        }
+        case 'session/assistant-stream': {
+          this.warmTailCache.markStale(frame.sessionId)
+          const inflight = this.prefetchInflight.get(frame.sessionId)
+          if (inflight !== undefined) inflight.stale = true
+          return
+        }
         default:
           return
       }
@@ -1088,9 +1357,12 @@ export class SessionManager {
         if (frame.origin === 'subagent' && frame.parentSessionId !== undefined) {
           this.markCatalogParentExpandable(frame.parentSessionId)
         }
-        if (frame.parentSessionId !== undefined
-          && (this.selected === frame.parentSessionId || this.openCatalogs.has(frame.parentSessionId))) {
-          this.scheduleCatalogRefresh(frame.parentSessionId)
+        if (frame.parentSessionId !== undefined) {
+          if (this.selected === frame.parentSessionId || this.openCatalogs.has(frame.parentSessionId)) {
+            this.scheduleCatalogRefresh(frame.parentSessionId)
+          } else if (this.catalogs.has(frame.parentSessionId)) {
+            this.catalogStale.add(frame.parentSessionId)
+          }
         }
         return
       }
@@ -1106,6 +1378,9 @@ export class SessionManager {
           // keep its lineage and conversation while returning it to idle.
           this.sessions.get(frame.sessionId)?.handleRunning(false)
         } else {
+          this.warmTailCache.delete(frame.sessionId)
+          this.cancelPrefetch(frame.sessionId)
+          this.localTailHooks?.onSessionRemoved(frame.sessionId)
           this.sessions.get(frame.sessionId)?.handleRemoved()
         }
         this.pendingBuffers.delete(frame.sessionId) // a removed session's buffered frames must not replay on a future instantiation
@@ -1168,8 +1443,12 @@ export class SessionManager {
     // in-flight Session.resync owns its own history AbortController and will
     // settle against the transport's disconnect; a later connected generation
     // waits for that promise before retrying the same session.
+    this.disconnected = true
     this.resyncGeneration++
     this.resyncQueue = []
+    this.cancelAllPrefetches()
+    this.warmTailCache.markAllStale()
+    for (const parentSessionId of this.catalogs.keys()) this.catalogStale.add(parentSessionId)
     if (this.pendingInteractions.size > 0) {
       this.pendingInteractions.clear()
       this.notifier.markDirty()
@@ -1185,6 +1464,7 @@ export class SessionManager {
 
   /** After each connection generation: refresh the session baseline and rebuild opened windows. */
   handleConnected(): void {
+    this.disconnected = false
     void this.refreshList()
     const selectedAddress = this.selected === undefined ? undefined : this.addresses.get(this.selected)
     if (selectedAddress !== undefined) void this.refreshSubagents(selectedAddress.parentSessionId)
@@ -1524,6 +1804,7 @@ export class SessionManager {
     if (!sameOrder) this.itemsCache = items
     const selected = this.selected
     const current = selected !== undefined
+      && (!this.shellHydratedPending || this.selectionValidated)
       && (items.some(item => item.sessionId === selected) || this.addresses.has(selected))
       ? selected
       : undefined

@@ -152,7 +152,8 @@ function TurnMaxTokensItem({ t }: {
 
 /** Right-aligned bubble shared by user and steering rows. */
 function UserStyleBubble({
-  content, source, renderMessageImages, actions, pending = false, referenceLabels = [], skillNames = [], references, previewImages, t,
+  content, source, renderMessageImages, actions, pending = false, referenceLabels = [], skillNames = [],
+  references, previewImages, deliveryStatus, t,
 }: {
   content: readonly unknown[]
   source?: unknown
@@ -169,6 +170,7 @@ function UserStyleBubble({
   references?: Parameters<typeof projectUserText>[4]
   /** Local submission previews replacing content-derived durable images. */
   previewImages?: readonly MessageImageSource[]
+  deliveryStatus?: string
   t: ChatViewSlotProps['t']
 }): ReactNode {
   const { text, images: contentImages, rest } = contentParts(content)
@@ -190,6 +192,7 @@ function UserStyleBubble({
           {projectUserText(text, referenceLabels, skillNames, 'skill', references, { reveal: t('secret.reveal'), hide: t('secret.hide') })}
           {rest.map((block, i) => <JsonBlock key={i} label={t('message.extraBlock')} payload={block} truncatedLabel={truncated} />)}
         </div>}
+        {deliveryStatus !== undefined && <span className={css.deliveryStatus} role="status">{deliveryStatus}</span>}
         {referenceLabels.length > 0 && (
           <div className={css.referenceSummary}>
             {t('message.referenceSummary', { labels: referenceLabels.join(t('message.referenceSeparator')) })}
@@ -257,6 +260,7 @@ export function PendingSubmissionBubble({ submission, renderMessageImages, t }: 
       renderMessageImages={renderMessageImages}
       pending={submission.placement === 'steering'}
       previewImages={previewImages}
+      deliveryStatus={t(submission.received ? 'queue.received' : 'queue.sending')}
       t={t}
       actions={text => (
         <MessageIconActions

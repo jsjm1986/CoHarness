@@ -146,6 +146,36 @@ it('keeps a live resource Service through fresh Cordis tracing proxies', async (
   } finally { await ctx.fiber.dispose() }
 })
 
+it('keeps model finalization pending while the resource owner retains release work', async () => {
+  const ctx = new Context()
+  const releasing: PromiseWithResolvers<void> = Promise.withResolvers()
+  const acknowledged: PromiseWithResolvers<void> = Promise.withResolvers()
+  try {
+    await ctx.plugin(LlmRuntime)
+    const release = vi.fn(async () => { releasing.resolve(); await acknowledged.promise })
+    ctx.provide('resourceBudget', { acquire: async () => ({
+      signal: new AbortController().signal, release, uncertain: async () => {},
+    }) })
+    class Physical extends LlmAdapter {
+      override async *stream() { yield { type: 'finish' as const, reason: { kind: 'stop' as const } } }
+    }
+    ctx.effect(() => ctx.llm.registerAdapter(['physical'], new Physical()))
+    let settled = false
+    const consumed = (async () => {
+      const chunks: StreamChunk[] = []
+      for await (const chunk of ctx.llm.stream({ provider: 'physical', model: 'm', messages: [] })) chunks.push(chunk)
+      settled = true
+      return chunks
+    })()
+    await releasing.promise
+    await new Promise<void>(resolve => setImmediate(resolve))
+    expect(settled).toBe(false)
+    acknowledged.resolve()
+    expect(await consumed).toEqual([{ type: 'finish', reason: { kind: 'stop' } }])
+    expect(release).toHaveBeenCalledOnce()
+  } finally { acknowledged.resolve(); await ctx.fiber.dispose() }
+})
+
 it.each(['stream', 'prepared'] as const)('admits nested models under their current owner after an orchestration %s wait', async (mode) => {
   const ctx = new Context(), entered = Promise.withResolvers<undefined>(), proceed = Promise.withResolvers<undefined>()
   const originalAcquire = vi.fn(async () => { throw new Error('The orchestration must not reserve model capacity.') })

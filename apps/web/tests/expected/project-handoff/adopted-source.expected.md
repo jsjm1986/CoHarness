@@ -1,0 +1,9 @@
+- article:
+  - heading "Used in the original conversation" [level=3]
+  - paragraph: Original conversation · release-window-review
+  - paragraph: Continuation completed
+  - link "Open original conversation":
+    - /url: /?dshRuntime=10000000-0000-4000-8000-000000000009&dshTarget=project%3A9&dshNode=20000000-0000-4000-8000-000000000009&dshPrincipal=7#projectDecisionRoot=release-window-review&dshRuntime=10000000-0000-4000-8000-000000000009&dshTarget=project%3A9&dshNode=20000000-0000-4000-8000-000000000009&dshPrincipal=7
+  - paragraph: Receipt · Version 4 · Rae <review>
+  - heading "Which release window should we use?" [level=3]
+  - paragraph: Thursday 09:00 UTC

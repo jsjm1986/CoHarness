@@ -74,6 +74,7 @@ function fixture(failing: readonly string[]) {
     instances: { beginShutdown: () => {}, stopAll: asynchronous('instances') }, stewardPreparation: { abort: () => {} },
     governanceRebuildLifetime: { abort: () => {} }, governanceRebuildTimer: undefined, governanceRebuildTask: undefined,
     closeModelGovernanceRefresh: async () => {}, runtimeAssets: { close: async () => {} },
+    releaseAssets: { close: asynchronous('release-assets') },
     peerBackups: { close: asynchronous('peer-backups') }, peerBackupRelay: { close: asynchronous('relay') },
     progress: { close: asynchronous('progress') }, gatewayModelBudget: { close: asynchronous('model-budget') },
     resourcePressure: { dispose: asynchronous('pressure') }, tunnelAccess: { shutdown: asynchronous('tunnel') },
@@ -92,11 +93,11 @@ function fixture(failing: readonly string[]) {
   return { sandbox, shutdown: loadShutdown(sandbox), calls, causes, exit, report, write, clearTimeout, timer }
 }
 
-const CLEANUP_ORDER = ['peer-backups', 'relay', 'progress', 'model-budget', 'pressure', 'tunnel', 'reaper', 'archives',
+const CLEANUP_ORDER = ['peer-backups', 'relay', 'release-assets', 'progress', 'model-budget', 'pressure', 'tunnel', 'reaper', 'archives',
   'retention', 'desktop', 'progress-sweep', 'proxy', 'instances', 'channels', 'services', 'documents', 'topology', 'access', 'server', 'intake',
   'writers', 'drafts', 'index', ...POOL_CLEANUP_ORDER, 'volume', 'performance']
 
-it.each(['peer-backups', 'relay', 'progress', 'reaper', 'channels', 'services', 'proxy', 'documents', 'topology', 'access', 'server',
+it.each(['peer-backups', 'relay', 'release-assets', 'progress', 'reaper', 'channels', 'services', 'proxy', 'documents', 'topology', 'access', 'server',
   'drafts', 'index', 'instances', 'volume', 'performance'])(
   'continues later shutdown stages after %s fails', async (failing) => {
     const f = fixture([failing])
@@ -148,7 +149,7 @@ const cfg = { drainRuntimesOnShutdown: false };
 const heartbeatTimer = undefined, reaper = undefined, archiveRetentionSweep = undefined;
 const documentRetentionSweep = undefined, desktopSweep = undefined, progressSweep = undefined;
 const SHUTDOWN_TIMEOUT_MS = 20;
-const peerBackups = { close }, peerBackupRelay = { close }, nodeServiceProxy = undefined;
+const peerBackups = { close }, peerBackupRelay = { close }, nodeServiceProxy = undefined, releaseAssets = { close };
 const nodeChannels = { close }, nodeServices = { close };
 const progress = { close }, gatewayModelBudget = { close }, resourcePressure = { dispose: close };
 const tunnelAccess = { shutdown: close };
@@ -258,7 +259,7 @@ it('cancels accepted tunnel startup before waiting for its HTTP writer to drain'
     desktopSweepTask: { wait: close }, progressSweepTask: { wait: close }, proxyHandlers: { close }, localDocuments: { dispose: close }, topology: { dispose: close },
     accessMonitor: { close }, server: {}, intake: {}, closeListeningServer: close,
     governanceRebuildLifetime: { abort: () => {} }, governanceRebuildTimer: undefined, governanceRebuildTask: undefined,
-    closeModelGovernanceRefresh: close, runtimeAssets: { close },
+    closeModelGovernanceRefresh: close, runtimeAssets: { close }, releaseAssets: { close },
     waitForWriters: () => { waiting.resolve(); return writers.promise }, heartbeatInFlight: Promise.resolve(), tunnelAccess,
     localDrafts: { close }, personalIndex: { close },
     deps: {}, gatewayPools: [{ end: close }], poolClosure: undefined, contentVolume: { close },

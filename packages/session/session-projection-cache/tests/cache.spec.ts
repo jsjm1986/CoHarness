@@ -200,6 +200,25 @@ afterEach(async () => {
 })
 
 describe('SessionProjectionCache write policy', () => {
+  it('identifies each durable checkpoint replacement independently of log sequence or wire views', async () => {
+    const { ctx, cache } = await harness()
+    const id = SessionId('checkpoint-revision')
+    expect(cache.checkpointRevision(id)).toBeUndefined()
+    const created = whenWritten(ctx, id)
+    const session = ctx.sessions.create(id)
+    await created
+    const first = cache.checkpointRevision(id)
+    expect(first).toBeDefined()
+    expect(cache.checkpointRevision(id)).toBe(first)
+    await cache.write(session)
+    const replacement = cache.checkpointRevision(id)
+    expect(replacement).toBeDefined()
+    expect(replacement).not.toBe(first)
+    expect(cache.checkpointRevision(id)).toBe(replacement)
+    await ctx.storageDomain.get(projectionCacheDomainSpec.name)?.table('sessions').delete(id)
+    expect(cache.checkpointRevision(id)).toBeUndefined()
+  })
+
   it('writes a durable checkpoint at turn/end (mandatory point)', async () => {
     const { ctx, root } = await harness()
     // The interval cannot substitute for the mandatory turn/end trigger.
@@ -458,6 +477,8 @@ describe('SessionProjectionCache listing read', () => {
     const { ctx, cache } = await harness({ root })
     ctx.sessionProjections.register(secondaryMarksUnit)
 
+    expect(cache.cachedSnapshot(headerOf(SessionId('watermark-higher')), SessionLogOffset(0), undefined, 4)).toBeUndefined()
+    expect(cache.cachedSnapshot(headerOf(SessionId('watermark-lower')), SessionLogOffset(0), undefined, 4)).toBeUndefined()
     expect(cache.cachedSnapshot(headerOf(SessionId('watermark-lower')), SessionLogOffset(0))?.asOfSeq)
       .toBe(2)
     expect(cache.cachedSnapshot(headerOf(SessionId('watermark-higher')), SessionLogOffset(0))?.asOfSeq)
@@ -576,6 +597,7 @@ describe('SessionProjectionCache listing read', () => {
       'cache-test/marks3': { marks: ['b'] },
     })
     expect(block?.asOfSeq).toBe(4)
+    expect(cache.cachedSnapshot(headerOf(SessionId('multi-row')), SessionLogOffset(0), undefined, 4)).toEqual(block)
   })
 
   it('returns undefined when the stored record version is not accepted', async () => {

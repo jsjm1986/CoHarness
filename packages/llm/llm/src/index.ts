@@ -1384,8 +1384,9 @@ export class LlmRuntime extends TypertRemoteService {
         }
       } finally {
         if (lease !== undefined) {
-          if (quiescent) await lease.release()
-          else {
+          if (quiescent) {
+            await lease.release(completed ? { deferAcknowledgement: true } : undefined)
+          } else {
             const retained = lease
             const uncertain = retained.uncertain()
             // A close deadline ends the caller's wait. The original iterator

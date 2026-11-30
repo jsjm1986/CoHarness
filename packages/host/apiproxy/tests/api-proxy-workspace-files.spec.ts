@@ -162,6 +162,37 @@ describe('workspaceFiles RPC', () => {
     expect(closed).toHaveBeenCalledOnce()
   })
 
+  it('drains directory metadata reads before returning a failed listing', async () => {
+    const { api, ctx, root, session } = await harness()
+    for (const name of ['a', 'b']) writeFileSync(join(root, name), '')
+    const bothStarted: PromiseWithResolvers<void> = Promise.withResolvers()
+    const drained: PromiseWithResolvers<void> = Promise.withResolvers()
+    const cancelled: PromiseWithResolvers<void> = Promise.withResolvers()
+    const original = ctx.fs.lstat.bind(ctx.fs)
+    vi.spyOn(ctx.fs, 'lstat').mockImplementation(async (path, options, signal) => {
+      if (path === 'a') {
+        await bothStarted.promise
+        throw new Error('metadata unavailable')
+      }
+      if (path === 'b') {
+        signal?.addEventListener('abort', () => { cancelled.resolve() }, { once: true })
+        bothStarted.resolve()
+        await drained.promise
+        return
+      }
+      return original(path, options, signal)
+    })
+    const done = vi.fn()
+    const listing = api.workspaceFiles.list(request({ sessionId: session.id })).then((result) => { done(); return result })
+    try {
+      await Promise.race([cancelled.promise, listing])
+      expect(done).not.toHaveBeenCalled()
+    } finally {
+      drained.resolve()
+    }
+    expect((await listing).result.ok).toBe(false)
+  })
+
   it('reports EOF for an exact terminal text page starting after line one', async () => {
     const { api, root, session } = await harness({ maxLines: 2 })
     writeFileSync(join(root, 'lines.txt'), 'first\nsecond\nthird\nfourth\n')

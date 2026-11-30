@@ -32,6 +32,7 @@ import type { SessionFormatEvent, SessionFormatHeader } from '@deepseek-ai/dsh-s
 import { sessionLogicalFormatCatalog as sessionFormatCatalog } from '@deepseek-ai/dsh-session-format-catalog'
 import type {
   SessionEventSuffix,
+  SessionHandleInspection,
   SessionInspection,
   SessionStorageMetadata,
 } from './index.ts'
@@ -40,6 +41,7 @@ import {
   SessionAlreadyExistsError,
   SessionFormatUnsupportedError,
   SessionPersistenceCorruptionError,
+  SessionPersistenceNotFoundError,
   sessionFormatVersionRefusal,
 } from './errors.ts'
 import { SessionPersistenceReadError } from './page.ts'
@@ -228,6 +230,7 @@ export interface PersistenceBackend<TornMarker = unknown> {
     storage: SessionStorageMetadata,
     events: readonly SessionEvent[],
     isMaterialized: boolean,
+    signal?: AbortSignal,
   ): Promise<void>
 
   /**
@@ -781,6 +784,23 @@ function adoptStoredEvents(events: SessionEvent[], id: SessionId): SessionEvent[
  * @typeParam TornMarker - the backend's opaque torn-tail repair token.
  */
 export class PersistenceCoordinator<TornMarker = unknown> {
+  private readonly confirmed = new WeakSet<SessionEvent>()
+
+  /**
+   * Drain earlier writes and commit the candidate ahead of its local publication.
+   * @param session - exact live writer owning the publication barrier.
+   * @param event - immutable candidate at its next sequence.
+   * @param signal - cancellation of this candidate while its owner remains live.
+   * @returns completion after the backend's transaction commits.
+   */
+  async confirmPublication(session: Session, event: SessionEvent, signal?: AbortSignal): Promise<void> {
+    if (this.ctx.sessions.get(session.id) !== session || session.writeBarrier === undefined || event.seq !== Number(session.seq)) {
+      throw new Error('a confirmed write requires the exact live Session and reserved sequence')
+    }
+    await this.flush(session)
+    await this.serialize(session.id, () => this.appendCore(session.id, [event], false, signal))
+    this.confirmed.add(event)
+  }
   /** Backend bookkeeping keyed by session id (NOT the live Session object). */
   private states = new Map<SessionId, SessionState>()
   /** Lifecycle and write-behind state keyed by the exact live Session. */
@@ -926,8 +946,17 @@ export class PersistenceCoordinator<TornMarker = unknown> {
    * @returns true while the session exists only as an in-process reservation.
    */
   isPending(id: SessionId): boolean {
+    return this.pendingStorage(id) !== undefined
+  }
+
+  /**
+   * Read one detached pending create before it materializes.
+   * @param id - Session identity in this coordinator.
+   * @returns the reserved metadata, or undefined for absent, live, and durable Sessions.
+   */
+  pendingStorage(id: SessionId): SessionStorageMetadata | undefined {
     const state = this.states.get(id)
-    return state !== undefined && state.owner === undefined && !state.materialized
+    return state !== undefined && state.owner === undefined && !state.materialized ? state.storage : undefined
   }
 
   /**
@@ -1035,7 +1064,8 @@ export class PersistenceCoordinator<TornMarker = unknown> {
     return this.serialize(id, () => this.appendCore(id, batch, false))
   }
 
-  private async appendCore(id: SessionId, events: readonly SessionEvent[], deferDraft = true): Promise<void> {
+  private async appendCore(id: SessionId, events: readonly SessionEvent[], deferDraft = true, signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted()
     // Every append route converges here: the public service, live write-behind
     // drains, and HMR seed/suffix adoption. Legacy-shape rejection stays at
     // this shared boundary so a stale JavaScript plugin cannot persist a
@@ -1078,7 +1108,7 @@ export class PersistenceCoordinator<TornMarker = unknown> {
     const storage: SessionStorageMetadata = state.storage.meta.draft === true && durableEvents.some(hasConversationContent)
       ? { ...state.storage, meta: { ...state.storage.meta, draft: false } }
       : state.storage
-    await this.backend.appendBatch(storage, durableEvents, state.materialized)
+    await this.backend.appendBatch(storage, durableEvents, state.materialized, signal)
     // The durable write is the transaction: mark materialized + advance the
     // cursor as soon as it commits (uniform across backends).
     state.materialized = true
@@ -1185,6 +1215,46 @@ export class PersistenceCoordinator<TornMarker = unknown> {
    * @returns immutable prepared metadata and events; a live view may have an open turn.
    */
   async inspect(id: SessionId, signal?: AbortSignal): Promise<SessionInspection> {
+    const source = await this.inspectSource(id, signal)
+    return 'inspection' in source ? source.inspection : source
+  }
+
+  /**
+   * Open a handle with a one-use reference to the committed part of a validated cold source.
+   * Live inspections may include unflushed writes and only supply metadata.
+   * @param id - persisted Session identity.
+   * @param signal - optional cancellation for inspection.
+   * @returns storage metadata and, for a cold source, a revision-checked prefix reader.
+   */
+  async inspectForHandle(id: SessionId, signal?: AbortSignal): Promise<SessionHandleInspection> {
+    const source = await this.inspectSource(id, signal)
+    if (!('inspection' in source)) return { meta: source.meta, inheritedEventCount: source.inheritedEventCount }
+    const { meta, inheritedEventCount, events } = source.inspection
+    const count = events.length - source.closers.length
+    return { meta, inheritedEventCount, readPrefix: this.readPreparedPrefix.bind(this, id, source.revision, new WeakRef(events), count) }
+  }
+
+  private async readPreparedPrefix(
+    id: SessionId,
+    revision: SessionPersistenceRevision,
+    reference: WeakRef<readonly SessionEvent[]>,
+    count: number,
+    length?: number,
+    signal?: AbortSignal,
+  ): Promise<readonly SessionEvent[] | undefined> {
+    const prefix = reference.deref()
+    if (prefix === undefined) return undefined
+    await this.waitForRetirement(id, signal)
+    return this.serialize(id, async () => {
+      const current = await this.backend.readStoredRevision(id, signal)
+      signal?.throwIfAborted()
+      if (current === undefined) throw new SessionPersistenceNotFoundError(id)
+      if (current !== revision) return undefined
+      return prefix.slice(0, Math.min(length ?? count, count))
+    }, signal)
+  }
+
+  private async inspectSource(id: SessionId, signal?: AbortSignal): Promise<SessionInspection | PreparedSessionSource<TornMarker>> {
     for (;;) {
       signal?.throwIfAborted()
       if (this.retirements.has(id)) await this.waitForRetirement(id, signal)
@@ -1205,10 +1275,8 @@ export class PersistenceCoordinator<TornMarker = unknown> {
         )
         const published = this.ctx.sessions.get(id)
         if (published !== undefined) return this.inspectLive(published)
-        if (current) return source.inspection
-        if (this.preparations.discardReady(id, source) === 'retained') {
-          return source.inspection
-        }
+        if (current) return source
+        if (this.preparations.discardReady(id, source) === 'retained') return source
       } catch (error: unknown) {
         signal?.throwIfAborted()
         const attached = this.ctx.sessions.get(id)
@@ -1615,6 +1683,7 @@ export class PersistenceCoordinator<TornMarker = unknown> {
 
     // The Session publishes deeply frozen events, so the write queue can borrow them.
     ctx.on('session/event', (session, event) => {
+      if (this.confirmed.delete(event)) return
       const live = this.initFor(session)
       live.writes.enqueue(event)
     })

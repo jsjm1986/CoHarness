@@ -187,7 +187,7 @@ export function CordisPanel({
     if (discovered !== undefined && !open) { setCaptured(discovered.sessionId); setOpen(true) }
   }, [pendingApprovals, open])
 
-  useEffect(() => { onRefresh() }, [onRefresh])
+  useEffect(() => { if (!inventory.read && inventory.error === undefined) onRefresh() }, [inventory.error, inventory.read, onRefresh])
   useEffect(() => { if (open) onRefresh() }, [onRefresh, open])
 
   const byPlugin = new Map<CordisDynamicPluginId, RowView>()

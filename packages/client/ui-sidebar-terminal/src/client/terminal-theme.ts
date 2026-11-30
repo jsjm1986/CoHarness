@@ -7,6 +7,8 @@ const specialKeys = ['foreground', 'background', 'cursor'] as const
 
 /** Keep program color overrides separate from the DSH defaults used by OSC resets. */
 export class TerminalTheme implements IDisposable {
+  /** Changes whenever application or DSH colors can change what a cell displays. */
+  revision = 0
   private defaults: ITheme = {}
   private readonly indexed = new Map<number, string>()
   private readonly special = new Map<(typeof specialKeys)[number], string>()
@@ -18,7 +20,7 @@ export class TerminalTheme implements IDisposable {
    */
   constructor(private readonly terminal: Terminal) {
     const observe = (code: number, change: (data: string) => void): IDisposable =>
-      terminal.parser.registerOscHandler(code, (data) => { change(data); return false })
+      terminal.parser.registerOscHandler(code, (data) => { change(data); this.revision += 1; return false })
     this.subscriptions = [
       observe(4, (data) => {
         const parts = data.split(';')
@@ -56,6 +58,7 @@ export class TerminalTheme implements IDisposable {
    */
   update(background: string, foreground: string): void {
     if (this.defaults.background === background && this.defaults.foreground === foreground) return
+    this.revision += 1
     this.defaults = {
       background, foreground, cursor: foreground, cursorAccent: background,
       selectionBackground: foreground, selectionForeground: background, selectionInactiveBackground: foreground,

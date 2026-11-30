@@ -7,7 +7,7 @@
  */
 import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, vi } from 'vitest'
-import { PendingWait } from '@deepseek-ai/dsh-client-runtime/client'
+import { PendingWait, ProjectUiPolicyRuntime } from '@deepseek-ai/dsh-client-runtime/client'
 import { SlotRegistry } from '@deepseek-ai/dsh-client-runtime/client'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
@@ -40,7 +40,7 @@ function wireWait(rpcId = 'question-1', payload: object = { questions: [...QUEST
  * (attachWait stream + late answer), the conversation node registry, and the
  * slot/locale seats.
  */
-async function bench(declare = true) {
+async function bench(declare = true, source?: (ctx: Context) => void) {
   const ctx = new Context()
   await ctx.plugin(SlotRegistry).await()
   const slots = ctx.get('slots') as SlotRegistry
@@ -71,6 +71,7 @@ async function bench(declare = true) {
   const list = createSnapshotStore({
     ids: [SESSION_ID],
     byId: { [SESSION_ID]: { id: SESSION_ID } },
+    archivedById: {},
     phase: 'ready',
   })
   const binding = vi.fn((sessionId: SessionId) => (
@@ -106,6 +107,7 @@ async function bench(declare = true) {
   ctx.provide('remote', { userQuestions: { attachWait, answer } } as never)
   const registerNode = vi.fn((_definition: { kind: string }) => () => {})
   ctx.provide('conversationEvents', { register: registerNode } as never)
+  source?.(ctx)
 
   const fiber = ctx.plugin({ inject: [...inject], apply })
   await fiber.await()
@@ -141,6 +143,41 @@ describe('apply', () => {
     const b = await bench()
     expect(b.registerNode).toHaveBeenCalledWith(expect.objectContaining({ kind: 'user-question-reply' }))
     expect(b.slots.entries('conversation.chat.node').some(entry => entry.options.key === 'question-reply')).toBe(true)
+  })
+
+  it('registers and disposes the project question at the opening event', async () => {
+    const b = await bench()
+    const entry = b.slots.entries('conversation.chat.node').find(item => item.options.key === 'project-question')
+    expect(b.registerNode).toHaveBeenCalledWith(expect.objectContaining({ kind: 'project-question' }))
+    expect(entry).toBeDefined()
+    const injected = (entry!.inject as (id: typeof SESSION_ID) => { address?: unknown })(SESSION_ID)
+    expect(injected.address).toBeUndefined()
+    await b.fiber.dispose()
+    expect(b.slots.entries('conversation.chat.node').some(item => item.options.key === 'project-question')).toBe(false)
+  })
+
+  it('consumes an authenticated project source on mount and removes the fragment after showing its root', async () => {
+    const subject = new URL('https://gateway.test/?dshRuntime=runtime')
+    subject.hash = new URLSearchParams({ projectDecisionRoot: SESSION_ID, dshTarget: 'project:4', dshRuntime: 'runtime',
+      dshNode: 'node', dshPrincipal: '7' }).toString()
+    const replaceState = vi.fn(), replaceActive = vi.fn(() => ({ ok: true }))
+    vi.stubGlobal('location', subject)
+    vi.stubGlobal('history', { state: { current: true }, replaceState })
+    try {
+      const b = await bench(true, (ctx) => {
+        const policy = new ProjectUiPolicyRuntime()
+        policy.setVerifiedAccountId(7)
+        ctx.provide('projectUiPolicy', policy)
+        ctx.provide('connection', { hostDescription: createSnapshotStore({ runtimeTarget: {
+          kind: 'project', projectId: 4, runtimeId: 'runtime', nodeId: 'node',
+        } }) } as never)
+        ctx.provide('conversationViewport', { snapshot: createSnapshotStore({ mode: 'workbench' }), replaceActive } as never)
+      })
+      try {
+        await vi.waitFor(() => { expect(replaceActive).toHaveBeenCalledExactlyOnceWith(SESSION_ID) })
+        expect(replaceState).toHaveBeenCalledWith({ current: true }, '', new URL('https://gateway.test/?dshRuntime=runtime'))
+      } finally { await b.fiber.dispose() }
+    } finally { vi.unstubAllGlobals() }
   })
 
   it('adopts a wire wait into a published card that answers through respond', async () => {

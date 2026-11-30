@@ -2,6 +2,8 @@
 export const peerProjectTables = [
   'spaces',
   'conversation_sessions',
+  'project_decisions',
+  'project_decision_versions',
   'conversation_events',
   'conversation_append_batches',
   'conversation_search',

@@ -39,6 +39,8 @@ export interface CordisInventorySnapshot {
 export interface CordisInventory extends HostObservable<CordisInventorySnapshot> {
   /** Read the registry unless a read is already in flight. */
   refresh(): void
+  /** Obtain the first successful registry read, retrying an overlapping failed read once. */
+  ensure(): void
   /** Record an explicit remove and drop the live row immediately. */
   retire(pluginId: CordisDynamicPluginId): void
   /** Drop what was read; the next refresh starts from nothing (a reconnect may be a new host). */
@@ -66,38 +68,46 @@ export function createCordisInventory(
     for (const listener of [...listeners]) listener()
   }
 
+  const refresh = (): void => {
+    if (inFlight !== undefined) return
+    const issued = generation
+    inFlight = port.inventory().then(
+      (rows) => {
+        if (issued !== generation) return
+        const removed = new Set(snapshot.removed)
+        const live = new Set(rows.map(row => row.pluginId))
+        for (const previous of snapshot.rows) {
+          if (!live.has(previous.pluginId)) removed.add(previous.pluginId)
+        }
+        publish({ rows, removed, read: true })
+      },
+      (error: unknown) => {
+        if (issued !== generation) return
+        onError(error)
+        // A failed read keeps whatever was shown and says why: dropping the
+        // rows would turn a transient wire failure into "nothing is defined".
+        publish({
+          rows: snapshot.rows,
+          removed: snapshot.removed,
+          read: snapshot.read,
+          error: error instanceof Error ? error.message : 'reading the cordis inventory failed',
+        })
+      },
+    ).then(() => { if (issued === generation) inFlight = undefined })
+  }
+
   return {
     getSnapshot: () => snapshot,
     subscribe: (fn) => {
       listeners.add(fn)
       return () => { listeners.delete(fn) }
     },
-    refresh: () => {
-      if (inFlight !== undefined) return
+    refresh,
+    ensure: () => {
+      if (snapshot.read) return
+      if (inFlight === undefined) { refresh(); return }
       const issued = generation
-      inFlight = port.inventory().then(
-        (rows) => {
-          if (issued !== generation) return
-          const removed = new Set(snapshot.removed)
-          const live = new Set(rows.map(row => row.pluginId))
-          for (const previous of snapshot.rows) {
-            if (!live.has(previous.pluginId)) removed.add(previous.pluginId)
-          }
-          publish({ rows, removed, read: true })
-        },
-        (error: unknown) => {
-          if (issued !== generation) return
-          onError(error)
-          // A failed read keeps whatever was shown and says why: dropping the
-          // rows would turn a transient wire failure into "nothing is defined".
-          publish({
-            rows: snapshot.rows,
-            removed: snapshot.removed,
-            read: snapshot.read,
-            error: error instanceof Error ? error.message : 'reading the cordis inventory failed',
-          })
-        },
-      ).then(() => { if (issued === generation) inFlight = undefined })
+      void inFlight.then(() => { if (issued === generation && !snapshot.read) refresh() })
     },
     retire: (pluginId) => {
       const removed = new Set(snapshot.removed)

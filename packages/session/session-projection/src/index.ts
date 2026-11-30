@@ -474,11 +474,13 @@ export class SessionProjectionRegistry extends Service {
    * values are as stale as their rows, never wrong.
    * @param checkpoint - persisted rows for one session (possibly stale or empty).
    * @param keys - optional wire keys to view.
-   * @returns whole values per key with a usable row; empty when none.
+   * @param exactSeq - when supplied, every selected active wire unit must have a valid row at this sequence.
+   * @returns the usable wire values, or an empty object when an exact cut is unavailable.
    */
   viewCheckpoint(
     checkpoint: ProjectionCheckpoint,
     keys?: readonly Extract<keyof SessionProjectionMap, string>[],
+    exactSeq?: number,
   ): Partial<SessionProjectionMap> {
     const values: Record<string, unknown> = {}
     const selected = keys === undefined ? undefined : new Set<string>(keys)
@@ -488,11 +490,15 @@ export class SessionProjectionRegistry extends Service {
       if (def.wire === undefined) continue
       if (selected !== undefined && !selected.has(def.key)) continue
       const row = checkpoint[def.key]
-      if (row === undefined || row.ver !== def.stateVersion) continue
+      if (row === undefined || row.ver !== def.stateVersion || (exactSeq !== undefined && row.seq !== exactSeq)) {
+        if (exactSeq !== undefined) return {}
+        continue
+      }
       let state: unknown
       try {
         state = def.stateSchema.parse(row.val)
       } catch {
+        if (exactSeq !== undefined) return {}
         continue
       }
       values[def.key] = def.wire.viewSchema.parse(def.wire.view(state))

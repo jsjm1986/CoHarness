@@ -1,6 +1,7 @@
 import { MessageId, createMessage } from '@deepseek-ai/dsh-llm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
+import * as nativeDirectory from '@deepseek-ai/node-addon-system/directory'
 import { appendFile, mkdtemp, mkdir, rm, readFile, writeFile, readdir, stat, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
@@ -1298,6 +1299,34 @@ describe('JsonlSessionPersistence: durability and crash semantics', () => {
   })
   afterEach(async () => { await ctx.fiber.dispose() })
 
+  it('decodes the writer’s latest committed event from its durable source ranges', async () => {
+    const m = meta('committed-ranges', '/work')
+    const handle = await ctx.sessionPersistence.create(m)
+    const events = oneTurnLog()
+    const prompt = events[1] as SessionEvent<'user/message'>
+    const message = { ...prompt, data: { ...prompt.data, id: MessageId('derived') }, seq: SessionSeq(3), sourceEventSeqs: [0, 1, 2].map(SessionSeq) }
+    try {
+      await handle.append(events.slice(0, 3))
+      await handle.append([message])
+      expect(await readFile(rawLogPath(root, m.cwd, m.id), 'utf8')).toContain('"sourceEventSeqs":[[0,2]]')
+      expect(await ctx.sessionPersistence.readCommittedEvent(m.id, SessionLogOffset(3))).toEqual(message)
+    } finally { await handle.close() }
+  })
+
+  it('validates the earlier turn structure before serving a newly appended committed event', async () => {
+    const m = meta('committed-required-prefix', '/work')
+    const handle = await ctx.sessionPersistence.create(m)
+    const events = oneTurnLog()
+    try {
+      await handle.append(events.slice(0, 3))
+      const path = rawLogPath(root, m.cwd, m.id)
+      const current = await readFile(path, 'utf8')
+      await writeFile(path, current.replace('"turn":1', '"turn":2'))
+      await handle.append(events.slice(3))
+      await expect(ctx.sessionPersistence.readCommittedEvent(m.id, SessionLogOffset(3))).rejects.toThrow(/turn/u)
+    } finally { await handle.close() }
+  })
+
   it('lazy materialization: create() writes no file until the first append', async () => {
     const m = meta('lazy', '/work')
     const handle = await ctx.sessionPersistence.create(m)
@@ -1930,6 +1959,48 @@ describe('JsonlSessionPersistence: durability and crash semantics', () => {
 
     await expect(ctx.sessionPersistence.list()).resolves.toEqual([])
     discovery.mockRestore()
+  })
+
+  it('checks the selected file for removal and propagates errors when directory metadata is unavailable', async () => {
+    vi.spyOn(nativeDirectory, 'readDirectoryFileMetadata').mockReturnValue(undefined)
+    const header = meta('observed-file')
+    await writeLog(ctx.sessionPersistence, header, oneTurnLog())
+    const read = ctx.sessionPersistence.openSnapshotListing()
+    const first = await read()
+    statFailure.path = rawLogPath(root, header.cwd, header.id)
+    const denied = Object.assign(new Error('metadata unavailable'), { code: 'EACCES' })
+    statFailure.error = denied
+    await expect(read(new AbortController().signal)).rejects.toBe(denied)
+    statFailure.error = Object.assign(new Error('removed'), { code: 'ENOENT' })
+    await expect(read()).resolves.toEqual([])
+    statFailure.error = undefined
+    await expect(read()).resolves.toEqual(first)
+  })
+
+  it('uses metadata from directory discovery for stable files without a second path lookup', async () => {
+    const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+    const header = meta('directory-file-metadata')
+    await writeLog(ctx.sessionPersistence, header, oneTurnLog())
+    const directories = vi.spyOn(nativeDirectory, 'readDirectoryFileMetadata').mockImplementation(async (dir, name) => {
+      const names = await fs.readdir(dir)
+      return names.includes(name) ? { names, file: await fs.stat(join(dir, name), { bigint: true }) } : { names }
+    })
+    const read = ctx.sessionPersistence.openSnapshotListing()
+    const expected = await ctx.sessionPersistence.listSnapshots()
+    await expect(read()).resolves.toEqual(expected)
+    expect(directories).not.toHaveBeenCalled()
+    statRace.path = rawLogPath(root, header.cwd, header.id)
+    const backend = ctx.sessionPersistence as unknown as {
+      listLimit(work: () => Promise<unknown>): Promise<unknown>
+      listSessionDirs(project: string): Promise<string[]>
+    }
+    const queued = vi.spyOn(backend, 'listLimit')
+    const projects = vi.spyOn(backend, 'listSessionDirs')
+    directories.mockClear()
+    await expect(read()).resolves.toEqual(expected)
+    expect(directories).toHaveBeenCalledWith(dirname(statRace.path), generationLogFilename(SESSION_FORMAT_VERSION, 'none'))
+    expect(queued.mock.calls.length).toBeLessThanOrEqual(1 + projects.mock.calls.length + directories.mock.calls.length)
+    expect(statRace.reads).toBe(0)
   })
 
   it('surfaces non-ENOENT stat failures during listing', async () => {
@@ -2565,6 +2636,10 @@ describe('JsonlSessionPersistence: edge cases', () => {
 
     expect((await readAll(ctx.sessionPersistence, m.id)).meta.cwd).toBe(aliasCwd)
     expect((await ctx.sessionPersistence.list()).map(s => s.header.id)).toContain(m.id)
+    const observe = ctx.sessionPersistence.openSnapshotListing()
+    expect((await observe()).map(s => s.header.id)).toContain(m.id)
+    await rm(projectDir(root, aliasCwd), { recursive: true })
+    await expect(observe()).rejects.toThrow(/and cwd identify/)
   })
 
   it('list rejects a session header whose id cannot name a storage path', async () => {
@@ -2633,7 +2708,7 @@ describe('JsonlSessionPersistence: edge cases', () => {
   it('per-id lookup surfaces non-ENOENT storage errors', async () => {
     const blocker = join(root, 'not-a-directory')
     await writeFile(blocker, 'x')
-    const backend = ctx.sessionPersistence as unknown as { exists(path: string): Promise<boolean> }
+    const backend = ctx.sessionPersistence as typeof ctx.sessionPersistence & { exists(path: string): Promise<boolean> }
 
     await expect(backend.exists(join(blocker, 'child.jsonl'))).rejects.toThrow(/ENOTDIR/)
   })

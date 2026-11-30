@@ -6,7 +6,7 @@
  * GET/HEAD, and seat release on fiber disposal (HMR safety).
  */
 
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rename, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -135,6 +135,15 @@ describe('real Loader composition', () => {
     expect(hashed.headers.get('vary')).toBe('accept-encoding')
     await hashed.text()
 
+    const fontDir = join(root!, 'dist/assets/fonts')
+    await mkdir(fontDir)
+    await writeFile(join(fontDir, 'mono-1234abcd.woff2'), 'font')
+    const font = await fetch(new URL('/assets/fonts/mono-1234abcd.woff2', launchUrl), { headers: { 'accept-encoding': 'br' } })
+    expect(font.headers.get('cache-control')).toContain('immutable')
+    expect(font.headers.get('content-encoding')).toBeNull()
+    expect(font.headers.get('vary')).toBeNull()
+    expect(await font.text()).toBe('font')
+
     // The first read schedules Brotli and gzip variants in the background;
     // once settled, Brotli wins among the accepted codings.
     const assetUrl = `http://127.0.0.1:${String(port)}/assets/app-12345678.js`
@@ -194,13 +203,42 @@ describe('real Loader composition', () => {
       type: 'text/html; charset=utf-8',
       body: '',
     })
+    expect((await request(port, '/', authenticated())).body).not.toContain('dsh-runtime-switch-sources')
     untap()
+    // Default theme-bootstrap rows preserve SPA switch eligibility; untagged style/script rows do not.
+    const offTheme = loaded.on('webserver/index-inject', (rows) => {
+      rows.push(
+        { kind: 'style', role: 'theme-bootstrap', text: ':root{color-scheme:dark}' },
+        { kind: 'script', placement: 'body', role: 'theme-bootstrap', text: 'document.documentElement.dataset.dsThemeSource="dark"' },
+      )
+    })
+    const withTheme = await request(port, '/', authenticated())
+    expect(withTheme.body).toContain('dsh-runtime-switch-sources')
+    expect(withTheme.body).toContain('<style data-dsh-theme-boot>')
+    expect(withTheme.body).toContain('<script data-dsh-theme-boot>')
+    offTheme()
+    const offCustomStyle = loaded.on('webserver/index-inject', (rows) => {
+      rows.push({ kind: 'style', text: 'body{margin:0}' })
+    })
+    expect((await request(port, '/', authenticated())).body).not.toContain('dsh-runtime-switch-sources')
+    offCustomStyle()
+    expect((await request(port, '/', authenticated())).body).toContain('dsh-runtime-switch-sources')
     expect((await request(port, '/', authenticated())).body).not.toContain('__T__')
     const boot = await request(port, '/?dshBootstrap=1', authenticated())
     expect(boot).toMatchObject({ status: 200, type: 'application/json; charset=utf-8' })
     const injection = JSON.parse(boot.body) as { version: number; kind: string; rows: { kind: string; name: string }[] }
     expect(injection).toMatchObject({ version: 1, kind: 'injections' })
     expect(injection.rows.some(row => row.kind === 'global' && row.name === '__DSH_CONNECTION_RECOVERY__')).toBe(true)
+
+    const index = join(root!, 'dist/index.html')
+    const replacement = join(root!, 'dist/replacement.html')
+    const fixed = new Date('2020-01-01T00:00:00Z')
+    await utimes(index, fixed, fixed)
+    expect((await request(port, '/', authenticated())).body).toContain('shell')
+    await writeFile(replacement, '<head></head><body>fresh</body>')
+    await utimes(replacement, fixed, fixed)
+    await rename(replacement, index)
+    expect((await request(port, '/', authenticated())).body).toContain('fresh')
 
     // A missing configured index follows the same empty-404 contract for both
     // of its public entry paths and for both supported methods.

@@ -288,7 +288,7 @@ export function QueueDock({ useSession, updateQueue, notify, loadImage, t }: Que
                 </span>
               )}
               {submission.text !== '' && <span className={css.preview}>{submission.text}</span>}
-              <span className={css.status} role="status">{t('queue.sending')}</span>
+              <span className={css.status} role="status">{t(submission.received ? 'queue.received' : 'queue.sending')}</span>
             </li>
           ))}
         </ul>

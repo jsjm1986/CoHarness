@@ -458,8 +458,8 @@ async open(id: SessionId, access: SessionAccessType, options?: SessionPersistenc
 async flush(): Promise<void>
 
 /**
- * Observe one stored session without reading its event log or taking
- * ownership; pending creates count before they materialize.
+ * Observe one stored Session without taking ownership. A detached pending
+ * create is visible immediately. Durable snapshots carry the provider's catalog facts.
  * @param id - the stored session to observe.
  * @param options - optional cancellation.
  * @returns the snapshot, or `undefined` when the session does not exist.
@@ -701,6 +701,15 @@ async inspect(id: SessionId, signal?: AbortSignal): Promise<SessionInspection>
 async readFrom(id: SessionId, fromSeq: SessionLogOffset, signal?: AbortSignal): Promise<SessionEventSuffix>
 
 /**
+ * Read the committed prefix of a listed revision through a provider-owned file observation.
+ * @param snapshot - the exact snapshot returned by this provider's listing.
+ * @param maxBytes - maximum physical artifact size eligible for this read.
+ * @param signal - optional cancellation for the read.
+ * @returns the validated prefix, or undefined when the observation cannot supply a bounded read.
+ */
+readListedPrefix?(snapshot: SessionPersistenceSnapshot, maxBytes: number, signal?: AbortSignal): Promise<SessionEventSuffix | undefined>
+
+/**
  * Read one exact event from the validated committed prefix.
  * @param id - stored Session identity.
  * @param seq - logical sequence to verify.
@@ -771,6 +780,13 @@ readHistoryIndex( _id: SessionId, _maxItems: number = DEFAULT_SESSION_HISTORY_IN
  * @returns one header and opaque revision per materialized session without loading full logs.
  */
 async listSnapshots(signal?: AbortSignal): Promise<SessionPersistenceSnapshot[]>
+
+/**
+ * Open one consumer's repeated metadata listing. Each call observes current storage,
+ * including independent writers. Dropping the function releases observer-local reuse.
+ * @returns a cancellable listing with the same snapshots and order as `listSnapshots`.
+ */
+openSnapshotListing(): (signal?: AbortSignal) => Promise<SessionPersistenceSnapshot[]>
 
 /**
  * Reserve a browser draft before an Agent is created. Local providers return

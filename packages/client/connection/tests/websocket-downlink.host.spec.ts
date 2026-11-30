@@ -76,6 +76,17 @@ async function acceptedSocket(downlinks: WebSocketDownlinks): Promise<WebSocket>
 }
 
 describe('WebSocket downlinks', () => {
+  it.each([true, false])('negotiates compression only when enabled (%s)', async (enabled) => {
+    const host = await serve(new WebSocketDownlinks(api(idle, idle), 30_000, enabled ? { thresholdBytes: 64, level: 1 } : false))
+    running.push(host.close)
+    const socket = new WebSocket(`${host.origin}${MUX_EVENTS_PATH}`)
+    await once(socket, 'open')
+    expect(socket.extensions.includes('permessage-deflate')).toBe(enabled)
+    const closed = once(socket, 'close')
+    socket.close()
+    await closed
+  })
+
   it('sends protocol Ping/Pong frames without adding application messages', async () => {
     const downlinks = new WebSocketDownlinks(api(idle, idle), 20)
     const host = await serve(downlinks)
@@ -216,6 +227,14 @@ describe('WebSocket downlinks', () => {
     expect(code).toBe(1008)
     expect(String(reason)).toBe('downlink only')
     await vi.waitFor(() => { expect(aborted).toBe(true) })
+
+    // Oversized compressed or uncompressed client frames are rejected at the ws maxPayload bound.
+    const oversized = new WebSocket(`${host.origin}${MUX_EVENTS_PATH}`, { perMessageDeflate: true })
+    await once(oversized, 'open')
+    const oversizedClosed = once(oversized, 'close')
+    oversized.send('x'.repeat(4096))
+    const [oversizedCode] = await oversizedClosed as [number, Buffer]
+    expect(oversizedCode).toBe(1009)
   })
 
   it('sends stream/error before closing when a source fails', async () => {
@@ -367,5 +386,36 @@ describe('WebSocket downlinks', () => {
       releaseCleanup()
       await closing
     }
+  })
+
+  it('negotiates permessage-deflate and delivers large frames intact', async () => {
+    const big = 'diff-chunk-'.repeat(400)
+    const downlinks = new WebSocketDownlinks(api(
+      idle,
+      async function * () {
+        yield {
+          rpcId: RpcId('big-1'),
+          payload: {
+            type: 'host/remote-event',
+            event: 'test/big',
+            args: [big],
+          },
+        }
+      },
+    ))
+    const host = await serve(downlinks)
+    running.push(host.close)
+    const socket = new WebSocket(`${host.origin}${HOST_EVENTS_PATH}`, { perMessageDeflate: true })
+    const upgradePromise = once(socket, 'upgrade') as Promise<[import('node:http').IncomingMessage]>
+    const messagePromise = read(socket)
+    const [upgradeResponse] = await upgradePromise
+    expect(upgradeResponse.headers['sec-websocket-extensions'] ?? '').toContain('permessage-deflate')
+    expect(await messagePromise).toEqual({
+      type: 'server-request',
+      rpcId: 'big-1',
+      method: 'host/remote-event',
+      payload: { type: 'host/remote-event', event: 'test/big', args: [big] },
+    })
+    socket.close()
   })
 })

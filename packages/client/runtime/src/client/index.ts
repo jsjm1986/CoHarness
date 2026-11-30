@@ -17,6 +17,7 @@ import { SlotRegistry } from './slots.ts'
 import { SessionRuntime } from './sessions/service.ts'
 import { SessionRuntimePool } from './sessions/pool.ts'
 import type { SessionListState } from './sessions/service.ts'
+import { WorkspaceManager } from './workspaces/manager.ts'
 import { WorkspaceRuntime } from './workspaces/service.ts'
 import { installPersonalDirectory } from './personal-directory.ts'
 import { createRuntimeEnvironments } from './runtime-environments.ts'
@@ -28,6 +29,12 @@ import { ConversationViewRegistry } from './conversation/view-registry.ts'
 import { ProjectUiPolicyRuntime } from './project-policy.ts'
 import { PermissionCatalogDirectory } from './permission-catalog.ts'
 import { WorkspaceResourceRegistry } from './workspace-resources.ts'
+import {
+  deleteLocalSessionTail, isLocalTailCacheAllowed, preloadLocalSessionTails, pruneForeignLocalHydration,
+  pruneForeignLocalTails, readLocalShellSnapshot, writeLocalSessionTail,
+  writeLocalShellSnapshot, type LocalHydrationScope,
+} from './local-hydration.ts'
+import { MAX_WARM_TAIL_ENTRIES } from './sessions/warm-tail.ts'
 
 export { isAppendSurfaceEvent, isReplacementSurfaceEvent } from '@deepseek-ai/dsh-session/surface'
 
@@ -56,7 +63,8 @@ export type {
 } from './contract/conversation.ts'
 export type { ConversationRuntime } from './sessions/conversation-assembler.ts'
 export type { RootOwnerProps } from './slots.ts'
-export { SessionCreateError, SessionRuntime, scopeOf, workspaceTitleOf } from './sessions/service.ts'
+export { SessionCreateError } from './contract/session-create.ts'
+export { SessionRuntime, scopeOf, workspaceTitleOf } from './sessions/service.ts'
 export { SessionRuntimePool } from './sessions/pool.ts'
 export { indexSubagentDescendants } from './sessions/subagent-lineage.ts'
 export type { SubagentDescendantSummary } from './sessions/subagent-lineage.ts'
@@ -112,7 +120,7 @@ export type {
   SessionFace,
   SubmissionHandle,
 } from './contract/session.ts'
-export type { AgentContext, ISessions, SessionRuntimeTarget, SessionSearchProgress, SessionTarget, SessionReference, SessionRetainOptions, SessionRetainInfo } from './contract/sessions.ts'
+export type { AgentContext, ISessions, SessionRuntimeTarget, SessionListReadTiming, SessionSearchProgress, SessionTarget, SessionReference, SessionRetainOptions, SessionRetainInfo } from './contract/sessions.ts'
 export type { IWorkspaces, StartSessionOptions } from './contract/workspaces.ts'
 export type { SessionBlankReuseRequest, SessionCreateOptions } from './contract/session-create.ts'
 export type {
@@ -366,7 +374,8 @@ export const inject = ['connection', 'typert', 'remote', 'remote.commands', 'rem
  */
 export function apply(ctx: Context): void {
   ctx.plugin(SlotRegistry)
-  ctx.provide('projectUiPolicy', new ProjectUiPolicyRuntime())
+  const projectUiPolicy = new ProjectUiPolicyRuntime()
+  ctx.provide('projectUiPolicy', projectUiPolicy)
   const workspaceResources = new WorkspaceResourceRegistry()
   ctx.provide('workspaceResources', workspaceResources)
   const connection = ctx.get('connection') as ConnectionHandle
@@ -444,7 +453,8 @@ export function apply(ctx: Context): void {
     ...(identity === undefined ? {} : selectionPersistenceKey === undefined
       ? { persistSelection: false } : { selectionPersistenceKey }),
   })
-  const sessions = new SessionRuntimePool(ctx, baseSessions, connection, ctx.remote, conversation)
+  const sessions = new SessionRuntimePool(ctx, baseSessions, connection, ctx.remote,
+    api => new WorkspaceManager(api), conversation, projectUiPolicy)
   ctx.effect(() => {
     const stopAccount = ctx.projectUiPolicy.subscribe(() => {
       const id = ctx.projectUiPolicy.getSnapshot().verifiedAccountId
@@ -471,6 +481,81 @@ export function apply(ctx: Context): void {
     },
   })
   const workspaces = new WorkspaceRuntime(ctx, connection.api, sessions)
+  const hydrationScope: LocalHydrationScope | undefined = identity?.runtimeTarget.runtimeId === undefined
+    ? undefined
+    : {
+      principalId: identity.principalId,
+      runtimeId: identity.runtimeTarget.runtimeId,
+      kind: identity.runtimeTarget.kind,
+      ...(identity.runtimeTarget.kind === 'project' ? { projectId: identity.runtimeTarget.projectId } : {}),
+    }
+  if (hydrationScope !== undefined) {
+    pruneForeignLocalHydration(hydrationScope.principalId)
+    const cachedShell = readLocalShellSnapshot(hydrationScope)
+    if (cachedShell?.sessions !== undefined) {
+      baseSessions.hydrateShell(cachedShell.sessions.items, cachedShell.sessions.titles)
+    }
+    if (cachedShell?.workspaces !== undefined) {
+      workspaces.hydrateShell(cachedShell.workspaces)
+    }
+    const tailAllowed = isLocalTailCacheAllowed(hydrationScope, {
+      allowProjectLocalTailCache: (globalThis as { __DSH_PROJECT_TAIL_CACHE__?: unknown }).__DSH_PROJECT_TAIL_CACHE__ === true,
+    })
+    void pruneForeignLocalTails(hydrationScope.principalId, tailAllowed ? undefined : hydrationScope)
+    let disposedHydration = false
+    if (tailAllowed) {
+      void preloadLocalSessionTails(hydrationScope, MAX_WARM_TAIL_ENTRIES).then((tails) => {
+        if (disposedHydration) return
+        for (const { sessionId, snapshot } of tails.reverse()) baseSessions.seedWarmTail(sessionId, snapshot)
+      })
+    }
+    baseSessions.setLocalTailHooks({
+      onTailUpdated: (sessionId, snapshot) => {
+        if (disposedHydration || !tailAllowed) return
+        void writeLocalSessionTail(hydrationScope, sessionId, snapshot)
+      },
+      onSessionRemoved: (sessionId) => {
+        if (disposedHydration) return
+        void deleteLocalSessionTail(hydrationScope, sessionId)
+      },
+    })
+    let shellSaveTimer: ReturnType<typeof setTimeout> | null = null
+    const scheduleShellSave = (): void => {
+      if (disposedHydration || shellSaveTimer !== null) return
+      shellSaveTimer = setTimeout(() => {
+        shellSaveTimer = null
+        if (disposedHydration) return
+        const sessionData = baseSessions.shellPersistenceData()
+        const wsSnapshot = workspaces.baseWorkspaceSnapshot()
+        const wsData = wsSnapshot.phase === 'ready'
+          ? {
+            items: wsSnapshot.items,
+            archivedSessionIds: wsSnapshot.archivedSessionIds,
+            pinnedSessionIds: wsSnapshot.pinnedSessionIds,
+            ...(wsSnapshot.archiveRevision === undefined ? {} : { archiveRevision: wsSnapshot.archiveRevision }),
+          }
+          : undefined
+        if (sessionData === undefined && wsData === undefined) return
+        writeLocalShellSnapshot(hydrationScope, {
+          ...(sessionData === undefined ? {} : { sessions: sessionData }),
+          ...(wsData === undefined ? {} : { workspaces: wsData }),
+        })
+      }, 250)
+    }
+    const stopSessionPersist = baseSessions.list.subscribe(() => {
+      if (baseSessions.list.getSnapshot().phase === 'ready') scheduleShellSave()
+    })
+    const stopWorkspacePersist = workspaces.list.subscribe(() => {
+      if (workspaces.list.getSnapshot().phase === 'ready') scheduleShellSave()
+    })
+    ctx.effect(() => () => {
+      disposedHydration = true
+      if (shellSaveTimer !== null) { clearTimeout(shellSaveTimer); shellSaveTimer = null }
+      stopSessionPersist()
+      stopWorkspacePersist()
+      baseSessions.setLocalTailHooks(undefined)
+    }, 'runtime: tiered local hydration')
+  }
   const personalDirectory = installPersonalDirectory(ctx, connection, sessions, workspaces)
   ctx.provide('runtimeEnvironments', createRuntimeEnvironments(ctx, connection, sessions, workspaces, deploymentContext, personalDirectory))
   ctx.effect(

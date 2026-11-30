@@ -314,6 +314,7 @@ describe('mcp-manager', () => {
     // sibling referencing the same credential never mounted.
     await credentials!.set(credentialRef('MCP_SPEC_UNRELATED'), 'noise')
     await manager.restart('remote')
+    await waitForState(manager, 'remote', 'connected')
     expect(instances.length).toBe(clientsBefore + 2)
     expect(manager.list().find(view => view.name === 'dormant')!.status).toEqual({ state: 'disabled' })
   })
@@ -814,8 +815,19 @@ describe('mcp-manager', () => {
   })
 
   it.each(['removed configuration', 'failed probe cleanup'] as const)('settles failed startup alongside %s during credential resolution', async (action) => {
-    const { ctx, manager, settings, credentials, events } = await mountWorld({ withCredentials: true })
-    await applyMcpClient(ctx, ClientConfig({ transport: 'stdio', serverName: 'dup', command: 'static' }))
+    const { ctx, manager, settings, credentials, events } = await mountWorld({
+      withCredentials: true,
+      settingsDoc: { mcp: { servers: { live: stdioEntry() } } },
+    })
+    await waitForState(manager, 'live', 'connected')
+    await applyMcpClient(ctx, ClientConfig({ transport: 'stdio', serverName: 'dup', command: 'static', failOnStartupError: true }))
+    const closing: PromiseWithResolvers<void> = Promise.withResolvers()
+    const releaseClose: PromiseWithResolvers<void> = Promise.withResolvers()
+    mockClose.mockImplementationOnce(async function (this: InstanceType<typeof MockClient>) {
+      closing.resolve()
+      await releaseClose.promise
+      await this.transport?.close()
+    })
     const entered: PromiseWithResolvers<void> = Promise.withResolvers()
     const gate: PromiseWithResolvers<void> = Promise.withResolvers()
     const resolution = gate.promise.then(() => ({ value: 'token', source: 'memory' }))
@@ -823,34 +835,91 @@ describe('mcp-manager', () => {
       entered.resolve()
       return resolution
     })
+    const startupFailed: PromiseWithResolvers<void> = Promise.withResolvers()
+    const detachFailure = ctx.on('internal/status', (fiber) => {
+      if (fiber.runtime?.callback === applyMcpClient && fiber.state === FiberState.FAILED) startupFailed.resolve()
+    }, { global: true })
+    let restarting: Promise<void> | undefined
     let probing: ReturnType<McpServerManager['probe']> | undefined
     const detach = ctx.on('mcp-manager/status', (name, status) => {
-      if (name === 'dup' && status.state === 'connecting') probing = manager.probe(name)
+      if (name !== 'dup' || status.state !== 'connecting') return
+      probing = manager.probe(name)
+      // Keep startup-failure handling queued until the probe reaches credentials.
+      restarting = manager.restart('live')
     })
-    vi.useFakeTimers()
     try {
       await settings.update('mcp', { servers: { dup: stdioEntry({ env: { TOKEN: '${credential:MCP_SPEC_COLLISION}' }, closeTimeoutMs: 50 }) } })
-      await entered.promise
+      await Promise.all([closing.promise, entered.promise, startupFailed.promise])
       if (action === 'removed configuration') {
-        await settings.replace('mcp', {})
+        await settings.replace('mcp', { servers: { live: stdioEntry() } })
         gate.resolve()
+        releaseClose.resolve()
         expect(await probing).toMatchObject({ ok: false, closeConfirmed: true })
-        await vi.waitFor(() => { expect(manager.list()).toEqual([]) })
+        await vi.waitFor(() => { expect(manager.list().map(server => server.name)).toEqual(['live']) })
         expect(events.some(event => event.name === 'dup' && event.status.state === 'failed')).toBe(false)
       } else {
-        await vi.advanceTimersByTimeAsync(51)
+        releaseClose.resolve()
         expect(await probing).toMatchObject({ ok: false, closeConfirmed: true, cleanupError: containing('MCP cleanup did not settle') })
         await waitForState(manager, 'dup', 'failed')
-        expect(manager.list()[0]!.status).toMatchObject({ state: 'failed', reason: 'cleanup' })
+        expect(manager.list().find(server => server.name === 'dup')!.status).toMatchObject({ state: 'failed', reason: 'cleanup' })
       }
+      await restarting
       expect(ctx.tools.get('mcp__dup__remote')).toBeDefined()
     } finally {
       detach()
+      detachFailure()
+      releaseClose.resolve()
       gate.resolve()
-      await resolution
-      await probing
+      await Promise.allSettled([resolution, restarting, probing])
       await ctx.fiber.dispose()
-      vi.useRealTimers()
+    }
+  })
+
+  it('suppresses a load failure when the entry is removed during probe cleanup', async () => {
+    const { ctx, manager, settings, events } = await mountWorld({
+      settingsDoc: { mcp: { servers: { live: stdioEntry() } } },
+    })
+    await waitForState(manager, 'live', 'connected')
+    await applyMcpClient(ctx, ClientConfig({ transport: 'stdio', serverName: 'dup', command: 'static', failOnStartupError: true }))
+    const releaseRestart = Promise.withResolvers<undefined>()
+    const connecting = Promise.withResolvers<undefined>()
+    const connected = Promise.withResolvers<undefined>()
+    const closing = Promise.withResolvers<undefined>()
+    const releaseClose = Promise.withResolvers<undefined>()
+    mockConnect.mockImplementationOnce(() => { connecting.resolve(undefined); return connected.promise })
+    mockClose.mockImplementationOnce(async function (this: InstanceType<typeof MockClient>) {
+      await releaseRestart.promise
+      await this.transport?.close()
+    }).mockImplementationOnce(async function (this: InstanceType<typeof MockClient>) {
+      closing.resolve(undefined)
+      await releaseClose.promise
+      connected.resolve(undefined)
+      await this.transport?.close()
+    })
+    let restarting: Promise<void> | undefined
+    let probing: ReturnType<McpServerManager['probe']> | undefined
+    const detach = ctx.on('mcp-manager/status', (name, status) => {
+      if (name !== 'dup' || status.state !== 'connecting') return
+      probing = manager.probe(name)
+      restarting = manager.restart('live')
+    })
+    try {
+      await settings.update('mcp', { servers: { dup: stdioEntry() } })
+      await connecting.promise
+      releaseRestart.resolve(undefined)
+      await closing.promise
+      await settings.replace('mcp', { servers: { live: stdioEntry() } })
+      releaseClose.resolve(undefined)
+      expect(await probing).toMatchObject({ ok: false, message: 'probe aborted', closeConfirmed: true })
+      await expect(manager.restart('dup')).rejects.toThrow('unknown server "dup"')
+      expect(manager.list().map(server => server.name)).toEqual(['live'])
+      expect(events.some(event => event.name === 'dup' && event.status.state === 'failed')).toBe(false)
+    } finally {
+      detach()
+      releaseRestart.resolve(undefined)
+      releaseClose.resolve(undefined)
+      connected.resolve(undefined)
+      await Promise.allSettled([restarting, probing])
     }
   })
 

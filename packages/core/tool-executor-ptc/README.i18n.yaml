@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/core/tool-executor-ptc/README.md
 document:
-  en: 786e94a845a72ebc350d2526bbb0f847dbdc6bda
-  zh: 182070a6d6fc807866930f3ff2cc67a860d3b54d
+  en: a45df4c6c19ce5816aa572811d2b58efa3abf880
+  zh: 47ec88f1cbfc2197b6eb9b1b1870e8440c3089f9
 /:
   en: 93b346254eff025a
   zh: 69aa6364ca2ffa7d
@@ -27,8 +27,8 @@ document:
   en: 5623dd6cdd26bda2
   zh: 0b93be49e84ef52c
 /deepseek-ai-dsh-tool-executor-ptc/further-exploration:
-  en: ee69078c38c655a9
-  zh: fb0873407f23c8c5
+  en: 35594df4a164a989
+  zh: 3372dcd620d3be1f
 /deepseek-ai-dsh-tool-executor-ptc/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90

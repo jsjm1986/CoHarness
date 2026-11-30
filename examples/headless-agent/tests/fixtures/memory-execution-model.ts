@@ -115,7 +115,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     return state
   }
   const request = async (path: string, init: GatewayRuntimeRequestInit = {}): Promise<Response> => {
-    if (path.endsWith('/watch')) {
+    if (path === '/internal/runtime/execution/watch?projectQuestions=1') {
       if (revoked && revocation?.reason === 'disconnect') return new Response(null, { status: 503 })
       return new Response(new ReadableStream<Uint8Array>({ start(controller) {
         watch = controller

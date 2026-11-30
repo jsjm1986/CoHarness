@@ -33,6 +33,9 @@ import { verifySlowConversationRevocation } from './node-content-read-revocation
 import { verifyAdminProjectMigration } from './node-content-migration-admin-flow.ts'
 import { verifyNodeProjectNames } from './node-content-project-flow.ts'
 import { verifyNodePluginStorage } from './node-content-plugin-flow.ts'
+import { PostgresAccessMonitor } from '../src/access-invalidation.ts'
+import { projectQuestionWatchProbe } from './project-decision-watch-flow.ts'
+import { verifyAtomicProjectDecision } from './project-decision-atomic-pg.ts'
 import { verifyPublishedArchive } from './node-archive-flow.ts'
 import { verifyPersonalDocumentHistory } from './node-content-personal-document-history.ts'
 import { verifyPublishedDocuments } from './node-content-documents-flow.ts'
@@ -53,6 +56,8 @@ describe.skipIf(skip)('physical project content PostgreSQL', () => {
     appUrl.username='hgw_node_app_'+randomUUID().replaceAll('-','')
     appUrl.password=randomUUID()
     const application=createPostgresPool(appUrl.href,{ max:3 })
+    const watchPool=createPostgresPool(controlUrl!,{max:2})
+    let monitor: PostgresAccessMonitor | undefined
     const server = createServer()
     const work=await mkdtemp(resolve(await realpath(tmpdir()),'hgw-content-workspace-'))
     try {
@@ -105,6 +110,10 @@ describe.skipIf(skip)('physical project content PostgreSQL', () => {
       const event:ConversationEvent = { seq:0,time:1001,type:'user/message',surfaceOp:'append',data:{
         source:{kind:'user',participant:{userId:Number(owner.public_id)}},content:[{type:'text',text:words}] } }
       expect(await repository.append(sessionId,batch,[event],header)).toBe('inserted')
+      const catalogScope = { ...scope, projectId: b.projectId }
+      const listed = (await repository.listScoped(catalogScope)).find(item => item.header.id === sessionId)
+      expect(listed?.content).toEqual({ blank: false, visibleContentSeq: 0, lastPromptAt: 1001 })
+      expect(await repository.readCatalogSnapshot(catalogScope, sessionId)).toEqual(listed)
       expect(await repository.append(sessionId,batch,[event],header)).toBe('duplicate')
       await expect(repository.append(sessionId,batch,[{...event,time:1002}],header)).rejects.toThrow('different content')
       expect((await repository.load(sessionId))?.events).toEqual([event])
@@ -133,7 +142,8 @@ describe.skipIf(skip)('physical project content PostgreSQL', () => {
       const syntheticKey=randomUUID()
       let observedPrompt:string|undefined
       let digestRequest:string|undefined
-      const handler = createRuntimeApiHandler({ context, instances, conversations, nodeContent:store,
+      monitor=new PostgresAccessMonitor(context,60_000,watchPool)
+      const handler = createRuntimeApiHandler({ context, instances, conversations, nodeContent:store, accessMonitor:monitor,
         collaboration:new PostgresCollaborationService(context,undefined,store),
         principals,governance })
       server.on('request',(req,res)=>{ void (async()=>{
@@ -220,12 +230,13 @@ describe.skipIf(skip)('physical project content PostgreSQL', () => {
       const restoredRead = await fetch(endpoint + `read-event?sessionId=${checkpointSession}&seq=1`, { headers })
       expect(restoredRead.status).toBe(200)
       expect(await restoredRead.json()).toMatchObject({ header: { id: checkpointSession }, events: [finalEvent] })
-      const principal = principals.issue({ user:{id:Number(owner.public_id),username:'owner',displayName:'Owner',role:'user',
+      const principalFor = (generation: number) => principals.issue({ user:{id:Number(owner.public_id),username:'owner',displayName:'Owner',role:'user',
         status:'active',homePath:'/owner',mustChangePassword:false,autoReviewEligible:false},
-        runtime,scope:{kind:'project',projectId:projectNumber,projectName:privateName,mode:'rw'} })
+        runtime:{...runtime,generation},scope:{kind:'project',projectId:projectNumber,projectName:privateName,mode:'rw'} })
+      const principal = principalFor(runtime.generation)
       const executionUrl=new URL('../execution/',endpoint)
-      const invoke=async(action:string,input:Record<string,unknown>)=>{
-        const response=await fetch(new URL(action,executionUrl),{method:'POST',headers:{...headers,[PRINCIPAL_HEADER]:principal},body:JSON.stringify({sessionId,...input})})
+      const invoke=async(action:string,input:Record<string,unknown>,assertion=principal)=>{
+        const response=await fetch(new URL(action,executionUrl),{method:'POST',headers:{...headers,[PRINCIPAL_HEADER]:assertion},body:JSON.stringify({sessionId,...input})})
         const json=await response.json();expect(response.status,JSON.stringify(json)).toBe(200);return json
       }
       expect(await invoke('register-session',{})).toMatchObject({registered:true})
@@ -274,10 +285,14 @@ describe.skipIf(skip)('physical project content PostgreSQL', () => {
       expect(await append.json()).toMatchObject({result:'inserted'})
       const loaded=await fetch(endpoint+'load?sessionId='+sessionId,{headers})
       expect(await loaded.json()).toMatchObject({header:{id:sessionId},events:[event,follow]})
+      const watchProbe=projectQuestionWatchProbe(control,monitor,new URL('../execution/watch',endpoint),headers,
+        {organizationId:org,projectId:projectNumber,runtimeId:b.runtimeId,generation:1})
+      const nodeDecisions=await verifyAtomicProjectDecision(context,content,'node_content',store,b,owner,member,watchProbe)
       await control.query('UPDATE harness.computer_use_permissions SET enabled=false WHERE organization_id=$1 AND node_id=$2 AND user_id=$3',[org,node,member.id])
       await expect(localAcl.access(Number(member.public_id),b.runtimeId,sessionId,'read')).rejects.toThrow()
       await expect(repository.append(sessionId,randomUUID(),[{...event,seq:2,data:{source:{kind:'user',participant:{userId:Number(member.public_id)}},content:[]}}])).rejects.toThrow()
       await store.write(b,async()=>{},2)
+      await expect(repository.readCatalogSnapshot(catalogScope, sessionId)).rejects.toBeInstanceOf(NodeContentUnavailable)
       await expect(repository.append(sessionId,randomUUID(),[{...follow,seq:2}])).rejects.toBeInstanceOf(NodeContentUnavailable)
       await expect(store.read({...b,writerEpoch:'2'},async()=>{})).rejects.toBeInstanceOf(NodeContentUnavailable)
       expect(()=>new PostgresConversationStore(control).forRuntime(scope,subject)).toThrow(NodeContentUnavailable)
@@ -300,6 +315,12 @@ describe.skipIf(skip)('physical project content PostgreSQL', () => {
       const legacyRepository=conversations.forRuntime({organizationId:org,runtimeId:legacy.runtimeId})
       const original=randomUUID(),oldHeader={...header,id:original,projectId:legacy.projectId,runtimeId:legacy.runtimeId,cwd:'/legacy'}
       await legacyRepository.append(original,randomUUID(),[event],oldHeader)
+      await control.query("INSERT INTO harness.project_members(organization_id,project_id,user_id,access_mode) VALUES($1,$2,$3,'rw')",[org,legacy.projectId,member.id])
+      await control.query('UPDATE harness.computer_use_permissions SET enabled=true WHERE organization_id=$1 AND node_id=$2 AND user_id=$3',[org,node,member.id])
+      await control.query("UPDATE harness.instances SET generation=1,desired_state='running',observed_state='ready',runtime_token_hash=$2,runtime_token_issued_at=now() WHERE runtime_id=$1",[legacy.runtimeId,Buffer.alloc(32,71)])
+      const legacyDecision=await verifyAtomicProjectDecision(context,control,'harness',store,legacy,owner,member)
+      await control.query("UPDATE harness.instances SET desired_state='stopped',observed_state='stopped',runtime_token_hash=NULL WHERE runtime_id=$1",[legacy.runtimeId])
+      await control.query('UPDATE harness.computer_use_permissions SET enabled=false WHERE organization_id=$1 AND node_id=$2 AND user_id=$3',[org,node,member.id])
       const legacyPublic=Number((await control.query('SELECT public_id FROM harness.projects WHERE id=$1',[legacy.projectId])).rows[0].public_id)
       const historicalUsage=new PostgresProgressUsage(context,governance,16,undefined,store)
       const historicalRequest=await historicalUsage.prepare({projectId:legacyPublic,internalProjectId:legacy.projectId,actorId:0,
@@ -314,6 +335,10 @@ describe.skipIf(skip)('physical project content PostgreSQL', () => {
       expect(await migration.copy()).toEqual(snapshot)
       await migration.materialize(snapshot)
       await migration.materialize(snapshot)
+      expect((await content.query('SELECT state,adopted_event_seq FROM node_content.project_decisions WHERE runtime_id=$1 AND decision_id=$2',
+        [legacy.runtimeId,legacyDecision.decisionId])).rows[0]).toMatchObject({state:'adopted',adopted_event_seq:'3'})
+      expect((await content.query('SELECT answers FROM node_content.project_decision_versions WHERE runtime_id=$1 AND decision_id=$2 AND version=6',
+        [legacy.runtimeId,legacyDecision.decisionId])).rows[0]?.answers).toEqual([{id:'q',selected:['A']}])
       expect((await content.query('SELECT request,completed FROM node_content.project_journal_requests WHERE project_id=$1 AND request_id=$2',[legacy.projectId,historicalRequest])).rows[0]).toMatchObject({
         request:{messages:[{content:'Historical journal '+words}]},completed:true})
       expect((await content.query('SELECT domain FROM node_content.migration_domain_receipts WHERE snapshot_id=$1 ORDER BY domain',[snapshot.id])).rows.map(r=>r.domain))
@@ -372,7 +397,7 @@ describe.skipIf(skip)('physical project content PostgreSQL', () => {
           await progressUsage.flush()
           expect((await control.query('SELECT 1 FROM harness.node_journal_deliveries WHERE project_id=$1',[b.projectId])).rows).toEqual([])
         } finally { await progress.close() }
-        await verifyProjectRecoveryPoint(control,store,b,directory)
+        await verifyProjectRecoveryPoint(control,store,b,directory,nodeDecisions)
         const nameAuthority=await verifyNodeProjectNames(context,store,b,owner,member,privateName,rootPath,directory)
         await verifyAdminProjectMigration(context,store,nameAuthority,progress,processOwner,Number(owner.public_id),Number(member.public_id),directory)
         await verifyNodePluginStorage(context,store,b,Number(owner.public_id),rootPath,directory)
@@ -396,9 +421,58 @@ describe.skipIf(skip)('physical project content PostgreSQL', () => {
       }
       await content.query("UPDATE node_content.migration_batches SET body='[]' WHERE snapshot_id=$1 AND relation='conversation_events'",[changed.id])
       await expect(migration.verify(changed)).rejects.toThrow('failed verification')
+
+      const active = await instances.authenticateRuntimeToken(token)
+      if (active === null) throw new Error('The original node-content writer is unavailable.')
+      const oldAssertion = principalFor(active.generation)
+      const requestId = randomUUID(), queuedMessageId = randomUUID()
+      const queuedContent = [{ type: 'text', text: 'durable queued fixture input' }]
+      const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+      const input = { sessionId: checkpointSession, messageId: queuedMessageId, kind: 'message', contentHash: hash(queuedContent) }
+      await invoke('register-session', { sessionId: checkpointSession }, oldAssertion)
+      const queuedInput = await invoke('input', input, oldAssertion)
+      const queued: ConversationEvent = { seq: 2, time: 1003, type: 'agent/inbox/spliced', data: {
+        target: 'next-turn', start: 0, removedCount: 0, inserted: [{ id: queuedMessageId, role: 'user', content: queuedContent,
+          source: { kind: 'user', rpcId: requestId, participant: { userId: Number(owner.public_id) },
+            gatewayExecutionInput: queuedInput.inputId,
+            admission: { key: hash([checkpointSession, Number(owner.public_id), requestId]), digest: hash(['queue', null, queuedContent]) } },
+        }],
+      } }
+      const inboxBatch = JSON.stringify({ sessionId: checkpointSession, batchId: randomUUID(), events: [queued] })
+      const appendInbox = (runtimeHeaders: Record<string, string>) =>
+        fetch(endpoint + 'append', { method: 'POST', headers: runtimeHeaders, body: inboxBatch })
+      const committed = await appendInbox(headers)
+      expect(committed.status).toBe(200)
+      await committed.arrayBuffer()
+      expect(await instances.markStopped(runtime, active.generation)).toBe(true)
+      const nextToken = randomUUID()
+      const generation = await instances.beginStart(runtime, Date.now(), createHash('sha256').update(nextToken).digest(), 'explicit')
+      expect(generation).toBeGreaterThan(active.generation)
+      await instances.markReady(runtime, generation)
+      const replacementHeaders = { ...headers, authorization: 'Bearer ' + nextToken }
+      const retryInput = (runtimeHeaders: Record<string, string>, assertion: string) => fetch(new URL('input', executionUrl), {
+        method: 'POST', headers: { ...runtimeHeaders, [PRINCIPAL_HEADER]: assertion }, body: JSON.stringify(input),
+      })
+      const fenced = await retryInput(headers, oldAssertion)
+      expect(fenced.status).toBe(401)
+      await fenced.arrayBuffer()
+      const retried = await retryInput(replacementHeaders, principalFor(generation))
+      expect(await retried.json()).toEqual(queuedInput)
+      expect(retried.status).toBe(200)
+      const replay = await appendInbox(replacementHeaders)
+      expect(await replay.json()).toMatchObject({ result: 'duplicate' })
+      expect(replay.status).toBe(200)
+      const recovered = await fetch(endpoint + 'read-event?sessionId=' + checkpointSession + '&seq=2', { headers: replacementHeaders })
+      expect(await recovered.json()).toMatchObject({ header: { id: checkpointSession }, events: [queued] })
+      expect(recovered.status).toBe(200)
+      expect((await content.query('SELECT id FROM node_content.execution_inputs WHERE runtime_id=$1 AND message_id=$2',
+        [b.runtimeId, queuedMessageId])).rows).toEqual([{ id: queuedInput.inputId }])
+      expect((await content.query('SELECT seq::int FROM node_content.conversation_events WHERE runtime_id=$1 AND session_id=$2 AND event_type=$3',
+        [b.runtimeId, checkpointSession, 'agent/inbox/spliced'])).rows).toEqual([{ seq: 2 }])
     } finally {
       if (server.listening) { server.closeAllConnections(); await new Promise<void>((done,reject)=>server.close(error=>error?reject(error):done())) }
-      await Promise.all([control.end(),application.end(),content.end()])
+      await monitor?.close()
+      await Promise.all([control.end(),watchPool.end(),application.end(),content.end()])
       await rm(work,{recursive:true,force:true})
     }
   }, 75_000)

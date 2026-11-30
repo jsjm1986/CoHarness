@@ -27,6 +27,13 @@ export type { AgentContext } from '../scope.ts'
 /** Account Gateway target used to bind a workbench pane to one runtime. */
 export type SessionRuntimeTarget = ConnectionRuntimeTarget
 
+/** Browser-observed time to read a successful Session list on a verified Runtime and computer. */
+export interface SessionListReadTiming {
+  readonly nodeId: NonNullable<SessionRuntimeTarget['nodeId']>
+  readonly runtimeId: NonNullable<SessionRuntimeTarget['runtimeId']>
+  readonly durationMs: number
+}
+
 /** Request-local content results and independent outcomes of already connected Runtime searches. */
 export interface SessionSearchProgress {
   readonly items: readonly SessionSearchResultItem[]
@@ -104,6 +111,8 @@ export interface ISessions {
   readonly list: ObservableSnapshot<SessionListState>
   /** Current authenticated space list; unlike list, it excludes staged workbench targets. */
   readonly currentScopeList?: ObservableSnapshot<SessionListState>
+  /** Recent successful Session-list reads for verified, connected Runtime targets. */
+  readonly listReadTimings?: HostObservable<readonly SessionListReadTiming[]>
   /**
    * Refresh the authenticated current space's Session baseline, sharing an in-flight pull.
    * Additional workbench targets are unaffected. Failures remain in list state/error;
@@ -190,6 +199,13 @@ export interface ISessions {
   noteAgentPreset(sessionId: SessionId, agentPreset: string): void
   /** Clear the current selection into the no-session view state. */
   clear(): void
+  /**
+   * Speculatively warm a listed Session's bounded tail page before explicit open.
+   * No-op when the Session is already staged, warm, blank, archived, or at the
+   * concurrent prefetch cap; an explicit open joins any in-flight prefetch.
+   * @param id - listed Session identity.
+   */
+  prefetch?(id: SessionId): void
   /** Replace additional history windows retained alongside the current Session.
    * @param ids - eligible Session identities; duplicates and unknown ids are ignored.
    */

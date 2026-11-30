@@ -221,6 +221,8 @@ export type WorkspaceBrowserInjected = {
     viewport: HostObservable<ConversationViewportSnapshot>
     /** Session list for the authenticated current space, excluding workbench targets. */
     currentSessions: HostObservable<SessionListState>
+    /** Recent reads on authorized, already-connected computers. */
+    sessionListReads: HostObservable<readonly import('@deepseek-ai/dsh-client-runtime/client').SessionListReadTiming[]>
     /** Authorized blank Sessions holding this document's composer input. */
     inputDraftSessions: HostObservable<readonly SessionId[]>
     /** Current generation's Host description, bound by the slot renderer. */
@@ -239,6 +241,8 @@ export type WorkspaceBrowserInjected = {
   startSession: (workspaceId?: WorkspaceId) => void
   /** Open a real Session. */
   open: (sessionId: SessionId) => void | Promise<void>
+  /** Speculatively warm a Session's bounded tail on hover or pointerdown intent. */
+  prefetch?: (sessionId: SessionId) => void
   /** Retry failed Session and Workspace baselines in the authenticated current space. */
   retryLists: () => void
   /**

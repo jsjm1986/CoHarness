@@ -76,10 +76,13 @@ it.each([
     const pending = session.prompt([{ type: 'text', text: input.text }], 'queue', undefined, echo.requestId)
     await blocked.promise
     expect(session.getSnapshot().pendingSubmissions?.[0]?.text).toBe(input.text)
+    expect(session.getSnapshot().pendingSubmissions?.[0]?.received).toBeUndefined()
     expect(JSON.stringify([...slots])).not.toContain(input.text)
     accountVerified = true
     expect(await pending).toEqual({ ok: true, value: { accepted: true } })
     expect(calls).toEqual(committed ? ['prompt', 'status', 'status'] : ['prompt', 'status', 'status', 'prompt'])
+    if (committed) expect(session.getSnapshot().pendingSubmissions).toEqual([])
+    else expect(session.getSnapshot().pendingSubmissions).toMatchObject([{ requestId: echo.requestId, received: true }])
     if (!committed) expect(dispatched[0]).toEqual(dispatched[1])
     expect([...durable.keys()]).toEqual([echo.requestId])
     expect(slots.size).toBe(0)

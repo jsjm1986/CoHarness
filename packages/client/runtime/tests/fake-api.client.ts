@@ -2,7 +2,7 @@
 // data source on a real clock; behavior tests need per-case responses and
 // deferred-controlled timing). Streams are hand pumps: pushMux/pushHost.
 import type {
-  ClientResponse, HostFrame, IApiClient, ModelSelection, MuxFrame,
+  ClientResponse, HistoryEntry, HostFrame, IApiClient, ModelSelection, MuxFrame,
   RpcError, RpcReceipt, RpcRequest, RpcResponse, SessionId, SessionModels, SessionSearchItem, SkillEntry,
   WorkspaceId, WorkspaceView,
 } from '@deepseek-ai/dsh-api-remotes/client'
@@ -110,7 +110,7 @@ export class FakeApiClient implements IApiClient {
     detail?: 'conversation' | 'full'
   })
   => Promise<RpcResponse<{
-    events: never[]
+    events: HistoryEntry[]
     hasMore: boolean
     omittedSpans?: readonly { startSeq: number; endSeq: number }[]
   }>> =

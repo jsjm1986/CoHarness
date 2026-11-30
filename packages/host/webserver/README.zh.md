@@ -21,7 +21,7 @@ Web HTTP 与 upgrade route 注册插件（默认导出 `WebServer`，配置为 `
 
 `script-preload` 行在 head 中添加建议性的经典脚本预加载。URL 按 HTML 属性转义；该行不执行脚本，也不确认启动就绪，这些职责仍由有序的 `script-src` 行和末尾就绪脚本承担。
 
-`renderIndex(html, request?)` 与 `collectIndexInjections(request?)` 把当前 index 请求原样传给 `webserver/index-inject` 监听器。请求缺省时，监听器仅收集静态 worker 等调用方使用的非请求专属行。调用方必须在渲染前认证 index；收集注入行既不准入请求，也不建立 Connection 请求上下文。
+`renderIndex(html, request?)` 与 `collectIndexInjections(request?)` 把当前 index 请求原样传给 `webserver/index-inject` 监听器。请求缺省时，监听器仅收集静态 worker 等调用方使用的非请求专属行。调用方必须在渲染前认证 index；收集注入行既不准入请求，也不建立 Connection 请求上下文。模块加载器使用可选的 `module-bootstrap` 角色标记 index 队列脚本，主题引导使用可选的 `theme-bootstrap` 角色（`data-dsh-theme-boot`）标记 head 样式与 body 脚本，使客户端在复用文档前能够核验已安装的行并避免重复注入主题。
 
 `registerRequestGuard(guard)` 在具名路由和回退分发之前安装同步 HTTP 检查。守卫按注册顺序运行；返回 false 表示该守卫持有响应，并跳过后续守卫和处理器。返回的 disposer 移除该检查。Upgrade 准入仍由升级路由所有者负责。载体自身不提供认证或来源策略。
 

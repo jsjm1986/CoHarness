@@ -27,6 +27,14 @@ export interface GatewayPerformanceOptions {
   readonly eventLoopResolutionMs: number
 }
 
+/** Privacy-bounded browser measurements accepted without identifiers. */
+export const BROWSER_PERFORMANCE_METRICS = [
+  'pageMount', 'switchMount', 'hostDescribe', 'workspaceList', 'sessionList', 'sessionCreate', 'sessionSend',
+] as const
+
+/** One predefined browser measurement category. */
+export type BrowserPerformanceMetric = typeof BROWSER_PERFORMANCE_METRICS[number]
+
 /** Lifetime request durations; percentiles are histogram upper-bound estimates. */
 export interface GatewayDurationHistogram {
   readonly count: number
@@ -125,6 +133,7 @@ export interface GatewayPerformanceSnapshot<Capacity> {
   readonly requests: GatewayRequestMetrics
   readonly operationClasses: Readonly<Record<GatewayOperationClass, GatewayRequestMetrics>>
   readonly readySession: Readonly<Record<ReadySessionRoute, Readonly<Record<ReadySessionOutcome, number>>>>
+  readonly browser: Readonly<Partial<Record<BrowserPerformanceMetric, GatewayDurationHistogram>>>
   readonly eventLoop: {
     /** Delay samples since construction; zero until Node collects its first sample. */
     readonly samples: number
@@ -152,6 +161,7 @@ export class GatewayPerformanceObserver {
   }
   private readonly readySession = { forwarded: { ...READY_SESSION_OUTCOMES }, ordinary: { ...READY_SESSION_OUTCOMES } }
   private readonly responseCleanups = new Set<() => void>()
+  private readonly browser = new Map<BrowserPerformanceMetric, RequestMetrics>()
   private endedAt: number | undefined
   private endedUtilization: number | undefined
 
@@ -223,6 +233,19 @@ export class GatewayPerformanceObserver {
   }
 
   /**
+   * Add a validated browser duration to its process-local histogram.
+   * @param metric - fixed measurement category.
+   * @param durationMs - bounded client-observed duration.
+   */
+  recordBrowser(metric: BrowserPerformanceMetric, durationMs: number): void {
+    if (!this.options.enabled || this.endedAt !== undefined) return
+    let histogram = this.browser.get(metric)
+    if (histogram === undefined) this.browser.set(metric, histogram = new RequestMetrics())
+    histogram.start()
+    histogram.finish(durationMs, 200, false)
+  }
+
+  /**
    * Read cumulative diagnostics without resetting the histogram or retaining the supplied capacity value.
    * @param runtimeCapacity - Snapshot supplied by the runtime-capacity owner; no identifiers are added here.
    * @returns Request, process and externally supplied capacity measurements.
@@ -246,6 +269,7 @@ export class GatewayPerformanceObserver {
         internal: this.operationClasses.internal.snapshot(),
       },
       readySession: { forwarded: { ...this.readySession.forwarded }, ordinary: { ...this.readySession.ordinary } },
+      browser: Object.fromEntries([...this.browser].map(([metric, histogram]) => [metric, histogram.snapshot().durationMs])),
       eventLoop: {
         samples, meanMs: measured ? delay.mean / 1e6 : 0, maxMs: measured ? delay.max / 1e6 : 0,
         p50Ms: measured ? delay.percentile(50) / 1e6 : 0,

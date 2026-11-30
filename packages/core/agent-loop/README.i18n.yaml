@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/core/agent-loop/README.md
 document:
-  en: bcbca88e5466ed496b8fac5db6d6c507e5b0fe56
-  zh: 8c1cddf4715747c54c146f4b7191bc0b6a55e4f2
+  en: dc383ef00907d728212abebef69561ecd773b76b
+  zh: 0dea48b003aab67ae8ca37594d936d47f0867df6
 /:
   en: c66a79e8f336e414
   zh: 61495d48365178df
@@ -39,8 +39,8 @@ document:
   en: 7e3ced6757774f4a
   zh: ad801aaa5ed29195
 /dsh-agent-loop/service-agentloop-ctx-key-agentloop/planned-shutdown:
-  en: 9887bc866dc0f056
-  zh: 947a976ac5076b30
+  en: a3f9893165ed3a50
+  zh: c3c6c7fa092dee60
 /dsh-agent-loop/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90

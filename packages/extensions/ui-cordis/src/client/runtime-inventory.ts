@@ -65,7 +65,14 @@ export function createRuntimeCordisInventories(ctx: ClientContext): {
     remote.$on('@deepseek-ai/cordis/dynamic-retract', () => { inventory.refresh() })
     remote.$on('@deepseek-ai/cordis/request-run', () => { inventory.refresh() })
     remote.$on('@deepseek-ai/cordis/request-run-resolved', () => { inventory.refresh() })
-    if (target === undefined) ctx.on('connection/reset', () => { inventory.reset(); inventory.refresh() })
+    if (target === undefined) ctx.on('connection/reset', (initialConnection) => {
+      if (initialConnection === true) {
+        inventory.ensure()
+        return
+      }
+      inventory.reset()
+      inventory.refresh()
+    })
     else ctx.effect(() => transport.state.subscribe(() => {
       if (transport.state.getSnapshot() === 'connected') inventory.refresh()
     }), 'ui-cordis: Runtime inventory reconnect')

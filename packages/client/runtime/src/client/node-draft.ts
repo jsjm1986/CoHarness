@@ -29,6 +29,9 @@ function parseRow(value: unknown): DraftRow {
   return { revision: value.revision, text: value.text, ...(head === undefined ? {} : { currentRevision: head }) }
 }
 
+/** Trailing debounce for non-empty draft edits to coalesce keystroke bursts into one PUT. */
+const WRITE_DEBOUNCE_MS = 300
+
 /** One document's serialized draft writer. A duplicated tab claims its own acknowledged copy before advertising recovery. */
 export class NodeDraft {
   private readonly controller = new AbortController()
@@ -46,6 +49,7 @@ export class NodeDraft {
   private desired: string | undefined
   private acknowledged: string | undefined
   private inflight: Promise<void> | undefined
+  private debounceTimer: ReturnType<typeof setTimeout> | undefined
   private ambiguous: string | undefined
   private failed = false
   private pointerSaved = false
@@ -128,7 +132,13 @@ export class NodeDraft {
     if (this.invalidPointer) { this.markUnavailable(); return }
     await (this.claimed ??= this.claimWriter())
     if (this.controller.signal.aborted) return
-    if (this.source === null) { this.received = true; this.acknowledged = ''; this.pointerSaved = true; return }
+    if (this.source === null) {
+      this.received = true
+      this.acknowledged = ''
+      this.pointerSaved = true
+      this.drain()
+      return
+    }
     try {
       const row = await this.request(this.source, 'GET', undefined, this.sourceRevision)
       if (this.destination === this.source && row.currentRevision !== undefined && row.currentRevision !== row.revision) {
@@ -165,7 +175,27 @@ export class NodeDraft {
   write(text: string): void {
     if (this.controller.signal.aborted || text === this.desired) return
     this.desired = text
-    if (!this.failed) this.drain()
+    if (this.failed) return
+    if (text === '') {
+      this.clearDebounce()
+      this.drain()
+      return
+    }
+    this.scheduleDrain()
+  }
+
+  private clearDebounce(): void {
+    if (this.debounceTimer === undefined) return
+    clearTimeout(this.debounceTimer)
+    this.debounceTimer = undefined
+  }
+
+  private scheduleDrain(): void {
+    this.clearDebounce()
+    this.debounceTimer = setTimeout(() => {
+      this.debounceTimer = undefined
+      this.drain()
+    }, WRITE_DEBOUNCE_MS)
   }
 
   private publish(text: string): void {
@@ -182,10 +212,11 @@ export class NodeDraft {
   }
 
   private drain(): void {
-    if (this.inflight !== undefined || this.desired === undefined || this.desired === this.acknowledged
+    if (this.inflight !== undefined || this.debounceTimer !== undefined || this.desired === undefined || this.desired === this.acknowledged
       || !this.received || this.failed || this.controller.signal.aborted) return
     const persist = async (): Promise<void> => {
-      while (!this.controller.signal.aborted && this.desired !== undefined && this.desired !== this.acknowledged) {
+      while (!this.controller.signal.aborted && this.debounceTimer === undefined
+        && this.desired !== undefined && this.desired !== this.acknowledged) {
         const text = this.desired
         this.ambiguous = text
         const method = text === '' ? 'DELETE' : 'PUT'
@@ -198,15 +229,19 @@ export class NodeDraft {
     }
     this.inflight = persist().catch(() => { if (!this.controller.signal.aborted) { this.failed = true; this.changed() } }).finally(() => {
       this.inflight = undefined
-      if (!this.failed && this.desired !== this.acknowledged) this.drain()
+      if (!this.failed && this.debounceTimer === undefined && this.desired !== this.acknowledged) this.drain()
     })
   }
 
   /** Finish an initial restoration and any queued writes. @returns after the current writes stop. */
   async settle(): Promise<void> {
     await this.restore()
-    this.drain()
-    await this.inflight
+    do {
+      this.clearDebounce()
+      this.drain()
+      if (this.inflight === undefined) return
+      await this.inflight
+    } while (!this.controller.signal.aborted && !this.failed && this.desired !== this.acknowledged)
   }
 
   /** Reconcile an ambiguous write against the node before issuing a new mutation. @returns after reconciliation. */
@@ -253,5 +288,5 @@ export class NodeDraft {
   get unsynchronized(): boolean { return this.desired !== undefined && !this.canRestore(this.desired) }
 
   /** Retire this verified owner and suppress all late receipts. */
-  dispose(): void { this.controller.abort(); this.releaseLock?.() }
+  dispose(): void { this.clearDebounce(); this.controller.abort(); this.releaseLock?.() }
 }

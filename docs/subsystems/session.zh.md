@@ -557,6 +557,8 @@ interface SurfaceFoldResult {
  * @typert object
  */
 declare class Session {
+  /** An exclusive storage commit currently owns the next sequence. Input transports await its release before accepting another write. */
+  get writeBarrier(): Promise<void> | undefined;
   /** The ordered surface over this session's event log. */
   get surface(): SessionSurface;
   /**
@@ -742,6 +744,14 @@ declare class Session {
       data?: SessionEventMap[SessionEventType],
       ...opts: [opts?: SurfaceIntent]
     ): SessionEvent | readonly SessionEvent[];
+  /**
+     * Publish a new event only after the owning writer confirms these exact bytes.
+     * A rejected transaction publishes nothing and releases synchronous append admissions.
+     * @param input - typed event payload and optional surface operation.
+     * @param write - exclusive writer that confirms or rejects this immutable candidate.
+     * @returns the confirmed event with the writer's sequence and time.
+     */
+  async appendConfirmed(input: SessionEventInput, write: (event: SessionEvent) => Promise<void>): Promise<SessionEvent>;
   /**
      * The {@link EpochHeader} in force after the log's last header event — the
      * header the NEXT request will be compared against — or undefined before

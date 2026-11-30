@@ -259,13 +259,16 @@ function validateRequiredSchema(
  * @param Database - constructor used to validate the canonical schema.
  * @param db - open owned database with an active immediate transaction.
  * @param path - database location used in ownership diagnostics.
+ * @param verified - schema and external-write versions last verified on this open database.
+ * @returns the versions confirmed inside the mutation transaction.
  * @throws when another writer changed the application identity, schema, or version.
  */
 export function validateSchemaForMutation(
   Database: DatabaseSyncConstructor,
   db: DatabaseSync,
   path: string,
-): void {
+  verified?: Readonly<{ schema: number; data: number }>,
+): Readonly<{ schema: number; data: number }> {
   const version = integerField(db.prepare(sql('select-user-version')).get(), 'user_version')
   const applicationId = integerField(db.prepare(sql('select-application-id')).get(), 'application_id')
   if (applicationId !== SESSION_PERSISTENCE_SQLITE_APPLICATION_ID) {
@@ -273,10 +276,14 @@ export function validateSchemaForMutation(
       `session database application id changed before mutation (expected ${SESSION_PERSISTENCE_SQLITE_APPLICATION_ID}, got ${applicationId})`,
     )
   }
-  validateRequiredSchema(Database, db, path)
+  const versions = db.prepare(sql('select-schema-version')).get()
+  const schema = integerField(versions, 'schema_version')
+  const data = integerField(versions, 'data_version')
+  if (verified?.schema !== schema || verified.data !== data) validateRequiredSchema(Database, db, path)
   if (version !== SCHEMA_VERSION) {
     throw new Error(`session database schema changed before mutation (expected ${SCHEMA_VERSION}, got ${version})`)
   }
+  return { schema, data }
 }
 
 /**

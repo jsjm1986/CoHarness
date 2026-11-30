@@ -106,19 +106,25 @@ function TerminalScreen({ state, model, visible, label, theme }: {
     xterm.open(node)
     const palette = new TerminalTheme(xterm)
     colors.current = palette
-    const cursor = observeTerminalCursor(xterm, node, () => palette.cursor)
+    const cursor = observeTerminalCursor(xterm, node, palette)
     xterm.textarea?.setAttribute('aria-label', label)
     terminal.current = xterm
     fit.current = addon
     lastRevision.current = 0
     const input = xterm.onData((data) => { model.write(data) })
+    let resizeFrame: number | undefined
     const measure = (): void => {
-      if (!current.current.visible || !current.current.state.writable || node.clientWidth === 0 || node.clientHeight === 0) return
-      fitScreen(xterm, addon, current.current.state, model)
+      if (resizeFrame !== undefined) return
+      resizeFrame = requestAnimationFrame(() => {
+        resizeFrame = undefined
+        if (!current.current.visible || !current.current.state.writable || !node.clientWidth || !node.clientHeight) return
+        fitScreen(xterm, addon, current.current.state, model)
+      })
     }
     const observer = new ResizeObserver(measure)
     observer.observe(node)
     return () => {
+      if (resizeFrame !== undefined) cancelAnimationFrame(resizeFrame)
       observer.disconnect()
       input.dispose()
       cursor.dispose()

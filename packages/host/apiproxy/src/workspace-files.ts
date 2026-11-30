@@ -78,11 +78,15 @@ function wireVersion(version: FsVersion): string {
   return createHash('sha256').update(version).digest('hex')
 }
 
-interface Limits { maxBytes: number; maxLines: number; maxEntries: number }
+/** Maximum parallel directory-entry metadata reads per Workspace file listing by default. */
+export const DEFAULT_WORKSPACE_FILE_STAT_CONCURRENCY = 32
+
+interface Limits { maxBytes: number; maxLines: number; maxEntries: number; statConcurrency: number }
 interface ReadOptions {
   maxBytes: number | undefined
   maxLines: number | undefined
   maxEntries: number | undefined
+  statConcurrency?: number | undefined
   authorize(sessionId: SessionId): Promise<{ authority: CollaborationAuthority | undefined } | { error: RpcError }>
   validateRoot(cwd: string, authority: CollaborationAuthority | undefined): Promise<string>
   principalSignal(signal: AbortSignal, authority: CollaborationAuthority | undefined): AbortSignal
@@ -187,6 +191,7 @@ export function createWorkspaceFilesApi(ctx: Context, options: ReadOptions): Wor
     maxBytes: options.maxBytes ?? DEFAULT_WORKSPACE_FILE_MAX_BYTES,
     maxLines: options.maxLines ?? DEFAULT_WORKSPACE_FILE_MAX_LINES,
     maxEntries: options.maxEntries ?? DEFAULT_WORKSPACE_FILE_MAX_ENTRIES,
+    statConcurrency: options.statConcurrency ?? DEFAULT_WORKSPACE_FILE_STAT_CONCURRENCY,
   }
   for (const [name, value] of Object.entries(limits)) {
     if (!Number.isSafeInteger(value) || value < 1 || value >= Number.MAX_SAFE_INTEGER) throw new RangeError(`workspaceFiles: ${name} must be a positive safe integer below MAX_SAFE_INTEGER`)
@@ -293,16 +298,45 @@ export function createWorkspaceFilesApi(ctx: Context, options: ReadOptions): Wor
       if (file.info.type !== 'directory') refuse('workspace-file/not-directory', file.sessionId, file.path)
       const limit = bound(request.payload.maxEntries, limits.maxEntries, file.sessionId, file.path)
       const children = await file.fs.listDir(file.target, abort, limit + 1)
-      const entries: WorkspaceFileEntry[] = []
+      const candidates: Array<{ name: string; path: string }> = []
       for (const child of children.slice(0, limit)) {
         if (child.name === '.' || child.name === '..' || /[\\/\0]/u.test(child.name)) continue
-        const path = file.path === '.' ? child.name : `${file.path}/${child.name}`
         if (!file.fs.contains(file.root, child.target)) continue
-        const info = await file.fs.lstat(path, { cwd: file.cwd }, abort)
-        if (info === undefined || info.type === 'symlink' || info.type === 'other') continue
-        entries.push({ name: child.name, path, type: info.type, version: wireVersion(info.version),
-          ...(info.type !== 'file' || info.size === undefined ? {} : { bytes: info.size }) })
+        candidates.push({
+          name: child.name,
+          path: file.path === '.' ? child.name : `${file.path}/${child.name}`,
+        })
       }
+      const results = new Array<WorkspaceFileEntry | undefined>(candidates.length)
+      let cursor = 0
+      const failure = new AbortController()
+      const signal = AbortSignal.any([abort, failure.signal])
+      const workers = Array.from({ length: Math.min(limits.statConcurrency, candidates.length) }, async () => {
+        while (cursor < candidates.length) {
+          signal.throwIfAborted()
+          const index = cursor++
+          const item = candidates[index]
+          /* v8 ignore next -- index stays within candidates.length by the loop guard */
+          if (item === undefined) break
+          const info = await file.fs.lstat(item.path, { cwd: file.cwd }, signal)
+          if (info === undefined || info.type === 'symlink' || info.type === 'other') continue
+          results[index] = {
+            name: item.name,
+            path: item.path,
+            type: info.type,
+            version: wireVersion(info.version),
+            ...(info.type !== 'file' || info.size === undefined ? {} : { bytes: info.size }),
+          }
+        }
+      })
+      try {
+        await Promise.all(workers)
+      } catch (error) {
+        failure.abort(error)
+        await Promise.allSettled(workers)
+        throw error
+      }
+      const entries = results.filter((entry): entry is WorkspaceFileEntry => entry !== undefined)
       return { path: file.path, entries, truncated: children.length > limit }
     }),
     stat: (request, signal) => unary(request, signal, file => Promise.resolve(metadata(file))),

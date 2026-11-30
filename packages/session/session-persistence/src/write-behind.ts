@@ -114,6 +114,7 @@ export class SessionWriteBehind {
     this.cancelTimer()
     this.deadlineExpired = false
     this.automaticPaused = false
+    if (!this.hasWork) return Promise.resolve()
     const barrier = Promise.withResolvers<undefined>()
     this.barrier = barrier.promise
     void this.drainBarrier(() => { barrier.resolve(undefined) }, barrier.reject)

@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import type { Pool } from 'pg'
+import type { Pool, PoolClient } from 'pg'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { PostgresComputerAccess } from '../src/computer-access.ts'
 import { PostgresAccessMonitor } from '../src/access-invalidation.ts'
@@ -27,6 +27,7 @@ import { PersonalNodeIndex } from '../src/personal-index.ts'
 import type { RuntimeId, RuntimeNodeId } from '../src/runtime-catalog.ts'
 import { workbenchRows } from '../src/workbench-rows.ts'
 import { testConfig } from './test-config.ts'
+import { barrier } from './barrier.ts'
 import { postgresTestDatabaseUrl } from './postgres-test-database.mjs'
 import { removeFixtureOrganization } from './postgres-fixture-cleanup.ts'
 
@@ -198,6 +199,127 @@ describePg('organization computer use', () => {
     expect(await catalog.personal(f.member)).toEqual([])
     expect((await pool.query('SELECT items FROM harness.runtime_workspace_catalog WHERE organization_id=$1', [f.organization])).rows)
       .toEqual([{ items: [entry] }])
+  })
+
+  it('applies only the current personal catalog base across competing publishers and a node-local cutover', async () => {
+    const f = await fixture()
+    const local = new PersonalNodeIndex(f.root)
+    releases.push(() => local.close())
+    const catalog = new PostgresWorkspaceCatalog(f.a, f.a.nodeId as RuntimeNodeId, local)
+    const runtimeId = (await pool.query<{ id: RuntimeId }>(`SELECT i.runtime_id id FROM harness.instances i JOIN harness.users u
+      ON (u.organization_id,u.id)=(i.organization_id,i.user_id) WHERE i.organization_id=$1 AND u.public_id=$2 AND i.assigned_node_id=$3`,
+    [f.organization,f.member.id,f.a.nodeId])).rows[0]!.id
+    const generation = Number((await pool.query('SELECT generation FROM harness.instances WHERE runtime_id=$1',[runtimeId])).rows[0]!.generation)
+    const subject = { organizationId:f.organization, target:{kind:'user' as const,id:f.member.id,runtimeId}, generation }
+    const owner = { organizationId:f.organization,nodeId:f.a.nodeId,runtimeId,userId:f.member.id }
+    const timestamp = '2026-11-29T00:00:00.000Z'
+    const workspace = (id:string,members:string[]) => ({workspaceId:id,path:'/'+id,title:id,sessionIds:members,createdAt:timestamp,updatedAt:timestamp})
+    const session = (id:string,title=id) => ({sessionId:id,blank:false,updatedAt:4,title})
+    const full = { revision:1,items:[workspace('a',['x','y']),workspace('b',[]),workspace('obsolete',[])],
+      conversations:[session('x'),session('y'),session('old')] }
+    const head = await catalog.publish(subject,full)
+    expect(head).toMatch(/^v1:\d+:1:control:/u)
+    const adminRuntime = (await pool.query<{id:RuntimeId;generation:number}>(`SELECT i.runtime_id id,i.generation::float8 generation
+      FROM harness.instances i JOIN harness.users u ON (u.organization_id,u.id)=(i.organization_id,i.user_id)
+      WHERE i.organization_id=$1 AND u.public_id=$2 AND i.assigned_node_id=$3`,[f.organization,f.admin.id,f.a.nodeId])).rows[0]!
+    const otherSubject = {...subject,generation:adminRuntime.generation,target:{...subject.target,id:f.admin.id,runtimeId:adminRuntime.id}}
+    await catalog.publish(otherSubject,full)
+    expect(await catalog.publish(otherSubject,{kind:'delta-v1',base:head,revision:2,conversations:{drop:['x']}})).toBeNull()
+    expect((await catalog.personal(f.admin))[0]?.conversations).toEqual(full.conversations)
+    const update = {kind:'delta-v1',base:head,revision:2,
+      items:{put:[workspace('a',['z','x'])],drop:['obsolete'],first:['b']},
+      conversations:{put:[session('x','Changed'),session('z')],drop:['old'],first:['z']}}
+    const queryCounts: Array<() => number> = []
+    const observe = (client: PoolClient) => {
+      const query = vi.spyOn(client,'query')
+      queryCounts.push(() => {
+        const count = query.mock.calls.length
+        query.mockRestore()
+        return count
+      })
+    }
+    pool.on('acquire',observe)
+    let second: Awaited<ReturnType<typeof catalog.publish>>
+    try {
+      second = await catalog.publish(subject,update)
+    } finally {
+      pool.off('acquire',observe)
+      expect(queryCounts.map(count => count())).toEqual([1])
+    }
+    expect(second).toMatch(/^v1:\d+:2:control:/u)
+    const expected={items:[workspace('b',[]),workspace('a',['z','x'])],conversations:[session('z'),session('x','Changed'),session('y')]}
+    expect((await catalog.personal(f.member))[0]).toMatchObject(expected)
+    expect(await catalog.publish(subject,update)).toBeNull()
+    expect(await catalog.publish(subject,{...update,base:second,revision:4})).toBeNull()
+    await expect(catalog.publish({...subject,target:{...subject.target,id:f.admin.id}}, {...update,base:second,revision:3})).rejects.toMatchObject({code:'forbidden'})
+    await expect(catalog.publish(subject,{...update,base:second,revision:3,items:{put:[workspace('a',[]),workspace('a',[])]}})).rejects.toThrow('invalid workspace catalog')
+    const contender = (title:string) => ({kind:'delta-v1',base:second,revision:3,conversations:{put:[session('x',title)]}})
+    const outcomes = await Promise.all([catalog.publish(subject,contender('First')),catalog.publish(subject,contender('Second'))])
+    const winners = outcomes.filter((entry):entry is string => typeof entry==='string')
+    expect(winners).toHaveLength(1)
+    expect(outcomes).toContain(null)
+    const latest = (await catalog.personal(f.member))[0]!
+    expect(latest.conversations?.map(row=>row.title)).toEqual(['z',outcomes[0] ? 'First':'Second','y'])
+    const applicationName = 'catalog-cutover-' + randomUUID()
+    const publishingPool = createPostgresPool(databaseUrl!, { max:1, application_name:applicationName })
+    releases.push(() => publishingPool.end())
+    const concurrent = new PostgresWorkspaceCatalog({ ...f.a, pool:publishingPool }, f.a.nodeId as RuntimeNodeId, local)
+    const cuttingOver = barrier(), releaseCutover = barrier()
+    const publishLocal = local.publish.bind(local)
+    const beforeCutover = vi.spyOn(local,'publish').mockImplementationOnce(async (...args) => {
+      cuttingOver.resolve()
+      await releaseCutover.promise
+      return publishLocal(...args)
+    })
+    const promoting = catalog.promotePersonal(f.admin.id,runtimeId)
+    const oldDelta = {kind:'delta-v1',base:winners[0],revision:4,conversations:{drop:['x']}}
+    let racing: Promise<unknown> | undefined
+    try {
+      await Promise.race([cuttingOver.promise, promoting.then(() => { throw new Error('Promotion committed before reaching the local index') })])
+      racing = concurrent.publish(subject,oldDelta).catch((error:unknown) => error)
+      await vi.waitFor(async () => {
+        expect((await pool.query(`SELECT 1 FROM pg_stat_activity WHERE application_name=$1 AND wait_event_type='Lock'`,
+          [applicationName])).rowCount).toBe(1)
+      }, { timeout:10_000 })
+    } finally {
+      releaseCutover.resolve()
+      beforeCutover.mockRestore()
+      await Promise.all([promoting,racing])
+    }
+    expect(await racing).toBeNull()
+    expect(await local.contains(owner,'x')).toBe(true)
+    expect(await catalog.publish(subject,oldDelta)).toBeNull()
+    const rebuilt = await catalog.publish(subject,{revision:4,items:latest.items,conversations:latest.conversations})
+    expect(rebuilt).toMatch(/^v1:\d+:4:node:/u)
+    const localChange = {kind:'delta-v1',base:rebuilt,revision:5,items:{put:[workspace('a',['z'])]},conversations:{drop:['x']}}
+    const saved = await catalog.publish(subject,localChange)
+    expect(saved).toMatch(/^v1:\d+:5:node:/u)
+    expect(await catalog.publish(subject,localChange)).toBe(saved)
+    expect(await local.contains(owner,'x')).toBe(false)
+    expect(await local.contains(owner,'z')).toBe(true)
+    const entered = barrier(), release = barrier()
+    const apply = local.patch.bind(local)
+    const delayed = vi.spyOn(local,'patch').mockImplementationOnce(async (...args) => {
+      entered.resolve()
+      await release.promise
+      return apply(...args)
+    })
+    const committing = catalog.publish(subject,{kind:'delta-v1',base:saved,revision:6})
+    try {
+      await Promise.race([entered.promise, committing.then(() => { throw new Error('Publication completed before reaching the local index') })])
+      await expect(pool.query(`SELECT FROM harness.computer_use_permissions g JOIN harness.users u
+        ON (u.organization_id,u.id)=(g.organization_id,g.user_id) WHERE g.organization_id=$1 AND g.node_id=$2 AND u.public_id=$3
+        FOR UPDATE OF g NOWAIT`,[f.organization,f.a.nodeId,f.member.id])).rejects.toMatchObject({code:'55P03'})
+    } finally { release.resolve(); delayed.mockRestore() }
+    const checked = await committing
+    expect(checked).toMatch(/^v1:\d+:6:node:/u)
+    const revoked = await f.access.page(f.admin,{},f.member.id)
+    const grant = revoked.items.find(row=>row.nodeId===f.a.nodeId)!
+    await f.access.set(f.admin,f.member.id,f.a.nodeId,{enabled:false,revision:grant.revision})
+    await expect(catalog.publish(subject,{kind:'delta-v1',base:checked,revision:7,conversations:{drop:['z']}})).rejects.toMatchObject({code:'forbidden'})
+    expect(await local.contains(owner,'z')).toBe(true)
+    await expect(catalog.personalPage(f.member,runtimeId,{kind:'conversations',workspaceId:null,query:'',afterId:'',afterTime:null,limit:5}))
+      .rejects.toMatchObject({code:'forbidden'})
   })
 
   it('pages an authorized personal directory in one governance round trip and rechecks access after a local read', async () => {

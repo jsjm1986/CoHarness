@@ -41,6 +41,8 @@ Session selection loads history before changing the current view. Failed loading
 
 Personal space groups the existing Workspace tree or flat list by authorized computer. The directory reads synchronized metadata without opening other Runtime connections; opening or creating a conversation connects only its owning Runtime. Each computer has independent loose-session and flat-list orders. Directory picking retains the opening Runtime through browsing and creation. The selected personal conversation and its drafts recover within the same browser tab; another tab retains its own selection.
 
+Personal computer groups can show the last successful Session-list read time for a connected Runtime with a [current local observation](../runtime/README.md#workspace-and-session-lists). Unobserved computers have no duration label.
+
 Session and Workspace rename inputs reserve IME confirmation Enter for text composition, including Safari's composition-end ordering; a subsequent Enter submits the completed name.
 
 The remote entry's unsent text transfers to the draft writer only after the saved Session and its exact account, Runtime and computer have been confirmed. A different or unavailable Session leaves the text in the entry document.

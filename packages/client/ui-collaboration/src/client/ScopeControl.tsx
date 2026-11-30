@@ -306,7 +306,9 @@ export function ScopeControl({
   )
 
   useEffect(() => {
-    if (getInvitationCount === undefined) return
+    // Invitation badges only appear inside the open popover or manager dialog;
+    // avoid querying the endpoint eagerly on page boot or popover close.
+    if (getInvitationCount === undefined || (!open && managerMode === undefined)) return
     let active = true
     void getInvitationCount()
       .then((next) => { if (active) setInvitationCount(next.pending) })

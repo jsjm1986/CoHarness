@@ -7,8 +7,9 @@ import ExecutionAuthority from '@deepseek-ai/dsh-execution-authority'
 import Schema from '@deepseek-ai/schemastery'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage, freezeMessage, MessageId, type UserMessage } from '@deepseek-ai/dsh-llm'
-import { materializesSession, type Session, type SessionHeader, type SessionId } from '@deepseek-ai/dsh-session'
+import { materializesSession, type Session, type SessionEvent, type SessionHeader, type SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-query'
+import type {} from '@deepseek-ai/dsh-user-questions'
 import type {} from '@deepseek-ai/dsh-hmr'
 import { readGatewayResponseJson, type GatewayRequestPrincipal } from '@deepseek-ai/dsh-gateway-runtime'
 import type { ToolExecution, ToolExecutionToken } from '@deepseek-ai/dsh-tools'
@@ -423,8 +424,8 @@ export class GatewayExecution extends ExecutionAuthority {
         const timing = timings?.input.get(agent)
         const started = timing !== undefined && timing.turn === turn && timing.step === step ? performance.now() : undefined
         let authorizeOperationId: string | undefined
-        await this.authorizeWithTiming(this.capabilityFor(agent), agent, signal, undefined,
-          started === undefined ? undefined : (id) => { authorizeOperationId = id })
+        await this.authorizeOperation(this.capabilityFor(agent), agent, signal,
+          started === undefined ? {} : { onOperationId: (id) => { authorizeOperationId = id } })
         if (timing !== undefined && started !== undefined) {
           timing.request = {
             started, authorized: performance.now(),
@@ -633,6 +634,46 @@ export class GatewayExecution extends ExecutionAuthority {
       if (this.mirror(session).state.scopeId === undefined) this.record(session, executionState(state))
       this.inherited.set(session, scope)
     }
+  }
+
+  override async enterProjectReply(agent: Agent, reply: SessionEvent<'user/message'>, scopeId: ExecutionScopeId, turn: number, signal: AbortSignal): Promise<void> {
+    const ctx = this.dependencies.ctx
+    signal.throwIfAborted()
+    const inputId = executionInputOf(reply.data)
+    if (ctx.gatewayRuntime.identity.kind !== 'project' || !agent.session.isOwnSeq(reply.seq)
+      || !ctx.agents.roots().includes(agent) || reply.data.source.kind !== 'user-question-reply'
+      || reply.data.source.projectDecision === undefined || inputId === undefined) {
+      throw this.denied('execute', 'The committed project decision is unavailable.')
+    }
+    const work = ctx.get('userQuestions')?.projectWork(agent.session).get(reply.data.source.projectDecision.id)
+    if (work?.reply?.seq !== reply.seq || work.reply.id !== reply.data.id
+      || work.reply.version !== reply.data.source.projectDecision.version
+      || work.continuedTurn !== turn || work.scopeId !== scopeId
+      || work.needsReview || work.complete) throw this.denied('execute', 'The original project work is unavailable.')
+    let state = executionState(await this.post('/enter', {
+      sessionId: agent.id, inputId, messageId: reply.data.id, contentHash: inputDigest(reply.data.content),
+      currentScopeId: scopeId, unverifiedHistory: false,
+    }, undefined, signal))
+    if (state.scopeId === undefined || !state.inputs.includes(inputId) || state.unverifiedHistory) {
+      throw this.denied('execute', 'The original work and adopted answer could not be verified.')
+    }
+    const prior = this.admittedTurns.get(agent) === turn ? this.currentStep.get(agent) : undefined
+    if (prior?.scopeId !== undefined && prior.scopeId !== state.scopeId) {
+      state = executionState(await this.post('/combine', {
+        sessionId: agent.id, scopeIds: [prior.scopeId, state.scopeId], unverified: false,
+      }, undefined, signal))
+      if (state.scopeId === undefined || state.unverifiedHistory || !state.inputs.includes(inputId)
+        || !prior.inputs.every(input => state.inputs.includes(input))) {
+        throw this.denied('execute', 'The project decision participants could not be verified together.')
+      }
+    }
+    signal.throwIfAborted()
+    if (!ctx.agents.roots().includes(agent) || ctx.sessions.get(agent.id) !== agent.session) {
+      throw this.denied('execute', 'The original project conversation is unavailable.')
+    }
+    this.admittedTurns.set(agent, turn)
+    this.currentStep.set(agent, state)
+    this.record(agent.session, state)
   }
 
   /**
@@ -931,15 +972,14 @@ export class GatewayExecution extends ExecutionAuthority {
    * @returns Gateway-confirmed participants for auditing and attribution; permission checks do not bill model requests.
    */
   async authorize(capability: ExecutionCapability, agent: Agent, signal?: AbortSignal, execution?: ToolExecution): Promise<ExecutionState> {
-    return this.authorizeWithTiming(capability, agent, signal, execution)
+    return this.authorizeOperation(capability, agent, signal, execution === undefined ? {} : { execution })
   }
 
-  private async authorizeWithTiming(
+  private async authorizeOperation(
     capability: ExecutionCapability,
     agent: Agent,
-    signal?: AbortSignal,
-    execution?: ToolExecution,
-    onOperationId?: (id: string) => void,
+    signal: AbortSignal | undefined,
+    { execution, onOperationId, desktop }: { execution?: ToolExecution; onOperationId?: (id: string) => void; desktop?: string },
   ): Promise<ExecutionState> {
     if (!this.available(agent)) throw this.denied(capability, 'Gateway execution authorization is unavailable.')
     const scope = execution === undefined ? this.currentScope(agent) : this.resolvedScope(this.toolScope(execution, agent))
@@ -953,9 +993,19 @@ export class GatewayExecution extends ExecutionAuthority {
       if (capability !== 'execute' && (scope.scopeId === undefined ? this.mirror(agent.session).unverified : scope.unverifiedHistory)) {
         throw this.denied(capability, 'This execution includes input without verified human identity. Use an ordinary permission mode.')
       }
-      const state = executionState(await this.post('/authorize', {
-        sessionId: agent.id, capability, scopeId: scope.scopeId, unverifiedHistory: scope.unverifiedHistory,
-      }, undefined, signal, onOperationId))
+      const address = { sessionId: agent.id, scopeId: scope.scopeId }
+      let state: ExecutionState
+      if (desktop === undefined) {
+        state = executionState(await this.post('/authorize', {
+          ...address, capability, unverifiedHistory: scope.unverifiedHistory,
+        }, undefined, signal, onOperationId))
+      } else {
+        const owners = this.desktopOwners(agent)
+        state = executionState(await this.post('/desktop-authorize', { ...address, desktop, ownerSessionIds: owners }, undefined, signal))
+        if (!this.available(agent) || JSON.stringify(owners) !== JSON.stringify(this.desktopOwners(agent))) {
+          throw this.denied('desktop', 'Desktop runtime ownership changed during authorization.')
+        }
+      }
       if (!this.available(agent) || generation !== this.watchGeneration || invalidation !== this.invalidationOf(agent, scope)
         || pending.invalidated || state.actors.some(actor => pending.users.has(actor.userId))
         || signal?.aborted
@@ -973,11 +1023,22 @@ export class GatewayExecution extends ExecutionAuthority {
       if (scopes === undefined) this.scopeRequirements.set(agent, scopes = new Map<string, RequiredScope>())
       const key = scope.scopeId ?? 'legacy'
       let entry = scopes.get(key)
-      if (entry === undefined) scopes.set(key, entry = { scope, state, capabilities: new Set() })
+      if (entry === undefined) {
+        const admitted = scope.scopeId === undefined ? this.scopeOf(agent.id, state) : scope
+        scopes.set(key, entry = { scope: admitted, state, capabilities: new Set() })
+      } else if (scope.scopeId === undefined && entry.state.revision !== state.revision) {
+        entry.scope = this.scopeOf(agent.id, state)
+        entry.state = state
+      }
       entry.capabilities.add(capability)
       let grants = this.grants.get(agent)
       if (grants === undefined) this.grants.set(agent, grants = new Map<ExecutionCapability, string>())
       grants.set(capability, state.revision)
+      if (desktop !== undefined) {
+        let desktops = this.desktops.get(agent)
+        if (desktops === undefined) this.desktops.set(agent, desktops = new Set())
+        desktops.add(desktop)
+      }
       return state
     } finally {
       this.pendingAuthorizations.delete(pending)
@@ -992,22 +1053,9 @@ export class GatewayExecution extends ExecutionAuthority {
    * @returns canonical actor state after qualification and consent checks.
    */
   async authorizeDesktop(agent: Agent, desktop: string, signal: AbortSignal): Promise<ExecutionState> {
-    await this.authorize('desktop', agent, signal)
-    const owners = this.desktopOwners(agent)
-    const scope = this.currentScope(agent)
-    const generation = this.watchGeneration, invalidation = this.invalidationOf(agent, scope)
-    const value = executionState(await this.post('/desktop-authorize', {
-      sessionId: agent.id, desktop, ownerSessionIds: owners, scopeId: this.currentScope(agent).scopeId,
-    }, undefined, signal))
-    if (!this.available(agent) || generation !== this.watchGeneration || invalidation !== this.invalidationOf(agent, scope)
-      || signal.aborted || JSON.stringify(owners) !== JSON.stringify(this.desktopOwners(agent))) {
-      throw this.denied('desktop', 'Desktop runtime ownership changed during authorization.')
-    }
-    if (value.scopeId === undefined) this.record(agent.session, value)
-    const desktops = this.desktops.get(agent) ?? new Set<string>()
-    desktops.add(desktop)
-    this.desktops.set(agent, desktops)
-    return value
+    // Legacy unverified history must reach /authorize to persist the restriction before refusal.
+    if (this.available(agent) && this.currentScope(agent).unverifiedHistory) await this.authorize('desktop', agent, signal)
+    return this.authorizeOperation('desktop', agent, signal, { desktop })
   }
 
   /**
@@ -1164,7 +1212,9 @@ export class GatewayExecution extends ExecutionAuthority {
     const signal = this.lifetime.signal
     while (!signal.aborted) {
       try {
-        const response = await this.dependencies.ctx.gatewayRuntime.request('/internal/runtime/execution/watch', { signal })
+        const ctx = this.dependencies.ctx
+        const project = ctx.gatewayRuntime.identity.kind === 'project'
+        const response = await ctx.gatewayRuntime.request('/internal/runtime/execution/watch' + (project ? '?projectQuestions=1' : ''), { signal })
         if (!response.ok || response.body === null) {
           discardGatewayRead(response.body)
           throw new Error('Gateway execution updates unavailable')
@@ -1182,7 +1232,13 @@ export class GatewayExecution extends ExecutionAuthority {
               const update: unknown = JSON.parse(pending.slice(0, at))
               pending = pending.slice(at + 1)
               if (typeof update !== 'object' || update === null || !('type' in update)) throw new Error('invalid execution update')
-              if (update.type === 'ready') { this.watchGeneration++; this.watching = true }
+              if (update.type === 'ready') {
+                this.watchGeneration++
+                this.watching = true
+                if (project) ctx.emit('project-questions/changed')
+              } else if (project && this.watching && update.type === 'project-questions/changed') {
+                ctx.emit('project-questions/changed')
+              }
               else if (update.type === 'heartbeat' && this.watching) { /* connection liveness never grants authority */ }
               else if (update.type === 'invalidate') {
                 const subject = update as { userId?: unknown; projectId?: unknown }

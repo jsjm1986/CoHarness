@@ -166,7 +166,7 @@ function isPendingResult(content: readonly ContentBlock[]): boolean {
   if (text === undefined) return false
   try {
     const parsed: unknown = JSON.parse(text.text)
-    return typeof parsed === 'object' && parsed !== null && (parsed as { pending?: unknown }).pending === true
+    return typeof parsed === 'object' && parsed !== null && !('decisionId' in parsed) && (parsed as { pending?: unknown }).pending === true
   } catch (error) {
     // A non-JSON result text is a failure message, never the pending payload.
     void error
@@ -235,6 +235,10 @@ function settleQuestion(
 export function applyUserQuestionEvent(fold: UserQuestionFold, event: SessionEvent): UserQuestionFold {
   const view = fold.questions
   switch (event.type) {
+    case 'project-question/opened': {
+      const active = view.active.filter(question => question.callId !== event.data.callId)
+      return active.length === view.active.length ? fold : { ...fold, questions: { ...view, active } }
+    }
     case 'request/header': {
       // The log records the exact schema list the model saw; a seeded or
       // tool-less header carries none, which reads as the legacy tool.
@@ -294,7 +298,7 @@ export function applyUserQuestionEvent(fold: UserQuestionFold, event: SessionEve
     }
     case 'user/message': {
       const source = event.data.source
-      if (source.kind !== 'user-question-reply') return fold
+      if (source.kind !== 'user-question-reply' || source.projectDecision !== undefined) return fold
       const questions = settleQuestion(view, source.callId, answerBatchOf(event.data.content) ?? [])
       return questions === view ? fold : { ...fold, questions }
     }

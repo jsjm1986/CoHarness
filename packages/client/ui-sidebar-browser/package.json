@@ -67,15 +67,13 @@
     "@deepseek-ai/dsh-client-runtime": "workspace:*",
     "@deepseek-ai/dsh-client-connection": "workspace:*",
     "@deepseek-ai/dsh-session": "workspace:*",
-    "@deepseek-ai/dsh-client-ui-layout": "workspace:*"
+    "@deepseek-ai/dsh-client-ui-layout": "workspace:*",
+    "zod": "^4.4.3"
   },
   "files": [
     "locale/*.json",
     "lib/index.js",
     "lib/client.js",
     "lib/types/**/*.d.ts"
-  ],
-  "dependencies": {
-    "zod": "^4.4.3"
-  }
+  ]
 }

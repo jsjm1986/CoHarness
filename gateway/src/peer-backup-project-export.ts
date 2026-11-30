@@ -32,7 +32,7 @@ const tableRecord = z
   .strict()
 const inventorySchema = z
   .object({
-    version: z.literal(1),
+    version: z.union([z.literal(1),z.literal(2)]),
     projectId: z.uuid(),
     runtimeId: z.uuid(),
     nodeId: z.uuid(),
@@ -173,6 +173,7 @@ export class PeerProjectExporter implements PeerBackupExporter {
             (await tx.query('SELECT max(version) AS version FROM node_content.schema_migrations')).rows[0]?.version,
           )
           const addedAt: Partial<Record<Table, number>> = {
+            project_decisions:19,project_decision_versions:19,
             document_roots: 8,
             document_entries: 8,
             document_events: 8,
@@ -197,7 +198,7 @@ export class PeerProjectExporter implements PeerBackupExporter {
             records.push(await exportTable(tx, name, binding, directory, budget, signal, sourceSpace))
           }
           const inventory = inventorySchema.parse({
-            version: 1,
+            version: installed>=19 ? 2 : 1,
             projectId: binding.projectId,
             runtimeId: binding.runtimeId,
             nodeId: binding.nodeId,
@@ -281,6 +282,8 @@ export async function validatePeerProject(
     new Set(manifest.tables.map(t => t.name)).size !== manifest.tables.length
   )
     throw new PeerBackupError(409, 'peer-backup/invalid-export')
+  const decisionTables = manifest.tables.filter(table=>table.name==='project_decisions'||table.name==='project_decision_versions')
+  if ((manifest.version===2 || decisionTables.length!==0) && decisionTables.length!==2) throw new PeerBackupError(409,'peer-backup/unverified-domain')
   if (manifest.tables.some(table => table.name === 'project_file_anchors') !== (manifest.sourceOnlyFileWitnesses === true)) {
     throw new PeerBackupError(409, 'peer-backup/invalid-file-manifest')
   }
@@ -319,6 +322,7 @@ export async function validatePeerProject(
             throw new PeerBackupError(409, 'peer-backup/session-order')
           counts.set(row.id, { count: Number(row.event_count), seen: 0, previous: -1 })
         } else if (table.name === 'conversation_events') {
+          if (row.event_type==='project-question/opened' && decisionTables.length!==2) throw new PeerBackupError(409,'peer-backup/unverified-domain')
           const session = counts.get(String(row.session_id)),
             seq = Number(row.seq)
           if (!session || !Number.isSafeInteger(seq) || seq < 0 || (session.seen > 0 && seq !== session.previous + 1))

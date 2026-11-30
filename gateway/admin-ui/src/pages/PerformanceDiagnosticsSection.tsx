@@ -1,10 +1,16 @@
 /** On-demand collapsible diagnostics panel displaying live Gateway latency, forwarding pool, and asset cache metrics. */
 import { Activity, ChevronDown, ChevronUp, RefreshCw } from 'lucide-react'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import { getPerformanceDiagnostics, type PerformanceDiagnosticsSnapshot } from '../performance-api.ts'
+import { getPerformanceDiagnostics, type BrowserMetric, type PerformanceDiagnosticsSnapshot } from '../performance-api.ts'
 import { Button, ErrorBanner, IconButton, LoadingState, Section, StatusBadge } from '../components/ui.tsx'
 import { adminLanguage, translateCopy } from '../language.ts'
 import { zh, en } from './performance-diagnostics.copy.ts'
+
+const browserMeasurements = [
+  ['pageMount', 'browserPageMount'], ['switchMount', 'browserSwitchMount'], ['hostDescribe', 'browserHostDescribe'],
+  ['workspaceList', 'browserWorkspaceList'], ['sessionList', 'browserSessionList'],
+  ['sessionCreate', 'browserSessionCreate'], ['sessionSend', 'browserSessionSend'],
+] as const satisfies readonly (readonly [BrowserMetric, keyof typeof en])[]
 
 function formatMs(value: number | undefined): string {
   if (value === undefined || !Number.isFinite(value)) return '—'
@@ -89,6 +95,10 @@ export function PerformanceDiagnosticsSection() {
   const forwarding = snapshot?.nodeForwarding ?? null
   const assets = snapshot?.runtimeAssets ?? null
   const db = snapshot?.databasePool ?? null
+  const volume = snapshot?.gatewayVolume
+  const clock = snapshot?.clockOffset
+  const clockOutsideUncertainty = clock != null && (clock.minimumMs > 0 || clock.maximumMs < 0)
+  const signedMs = (value: number) => `${value < 0 ? '−' : '+'}${formatMs(Math.abs(value))}`
   const dbActive = db === null ? 0 : Math.max(0, db.total - db.idle)
   const formatMaximum = (maximum: number | null): string => maximum === null ? t('na') : String(maximum)
 
@@ -189,6 +199,24 @@ export function PerformanceDiagnosticsSection() {
                     })}</span>
                   </div>
                 )}
+                {clock === undefined ? null : (
+                  <div className={clockOutsideUncertainty ? 'metric metric-warning' : 'metric'}>
+                    <span>{t('clockOffset')}</span>
+                    <strong>{clock === null ? t('clockUnavailable') : signedMs((clock.minimumMs + clock.maximumMs) / 2)}</strong>
+                    {clock === null ? null : (
+                      <span className="metricSub">{t('clockRange', { min: signedMs(clock.minimumMs), max: signedMs(clock.maximumMs) })}</span>
+                    )}
+                  </div>
+                )}
+                {volume === undefined ? null : (
+                  <div className="metric">
+                    <span>{t('volumeAvailable')}</span>
+                    <strong>{volume === null ? t('volumeUnavailable') : formatMiB(volume.availableBytes)}</strong>
+                    {volume === null ? null : (
+                      <span className="metricSub">{t('volumeCapacity', { size: formatMiB(volume.capacityBytes) })}</span>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="tableWrap" role="region" aria-label={t('tableAria')} tabIndex={0}>
@@ -263,6 +291,19 @@ export function PerformanceDiagnosticsSection() {
                         })}</td>
                       </tr>
                     )}
+                    {browserMeasurements.map(([kind, label]) => {
+                      const histogram = snapshot.browser?.[kind]
+                      return histogram === undefined ? null : (
+                        <tr key={kind}>
+                          <td>{t(label)}</td>
+                          <td>{t('browserSamples', { count: String(histogram.count) })}</td>
+                          <td>{t('na')}</td>
+                          <td>{t('latencyTriplet', {
+                            p50: formatMs(histogram.p50Ms), p95: formatMs(histogram.p95Ms), p99: formatMs(histogram.p99Ms),
+                          })}</td>
+                        </tr>
+                      )
+                    })}
                     {db === null ? null : (
                       <tr>
                         <td>{t('rowDatabase')}</td>
@@ -276,6 +317,22 @@ export function PerformanceDiagnosticsSection() {
                           pending: String(db.admission.pending),
                           maxPending: String(db.admission.maxPending),
                           rejected: String(db.admission.rejected),
+                        })}</td>
+                      </tr>
+                    )}
+                    {db?.sessionAdmission == null ? null : (
+                      <tr>
+                        <td>{t('rowDatabaseAdmission')}</td>
+                        <td>{t('dbCounts', { max: formatMaximum(db.sessionAdmission.maximum) })}</td>
+                        <td>{t('dbLive', {
+                          active: String(Math.max(0, db.sessionAdmission.total - db.sessionAdmission.idle)),
+                          idle: String(db.sessionAdmission.idle),
+                          waiting: String(db.sessionAdmission.waiting),
+                        })}</td>
+                        <td>{db.sessionAdmission.admission == null ? t('na') : t('dbAdmission', {
+                          pending: String(db.sessionAdmission.admission.pending),
+                          maxPending: String(db.sessionAdmission.admission.maxPending),
+                          rejected: String(db.sessionAdmission.admission.rejected),
                         })}</td>
                       </tr>
                     )}

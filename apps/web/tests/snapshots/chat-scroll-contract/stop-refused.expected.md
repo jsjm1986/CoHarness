@@ -1,0 +1,2 @@
+- text: Cancellation unavailable (internal)
+- button "Stop generating"

@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-11-29-session-catalog-point-lookups.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-11-29-session-catalog-point-lookups.md
+document:
+  en: 0af181bea00512035110365484f87cd440b845b5
+  zh: 9fbd943d9ab6538fd3b27b23289ee965f33e30a1
+/agent-note-single-session-catalog-snapshots:
+  en: 58aa14f620a47b37
+  zh: 982c949b623eafc8
+/agent-note-single-session-catalog-snapshots/problem:
+  en: 96c24640d6f4686f
+  zh: 74723f33f685890a
+/agent-note-single-session-catalog-snapshots/decision:
+  en: a36e61540ee9941e
+  zh: 2978724071a236ac
+/agent-note-single-session-catalog-snapshots/alternatives-considered:
+  en: 6cd0a682f9381417
+  zh: b0d10e390d6c158d
+/agent-note-single-session-catalog-snapshots/consequences:
+  en: 1de88d417b4f7106
+  zh: fb4c6a699cb3c089
