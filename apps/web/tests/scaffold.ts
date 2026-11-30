@@ -75,7 +75,7 @@ import type {} from '@deepseek-ai/dsh-session-persistence'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type {} from '@deepseek-ai/dsh-agent'
 import { provideCmdline } from '@deepseek-ai/dsh-cmdline'
-import { REPO_ROOT, requireDist, waitForOptionalSettled } from './support.ts'
+import { REPO_ROOT, requireDist } from './support.ts'
 
 import { webSnapshotMode, type WebSnapshotMode } from './expected.ts'
 import { normalizeAria, type AriaPathDecl } from './aria-normalize.ts'
@@ -1160,7 +1160,6 @@ export async function captureStableAria(
   workspaceCwd: string,
   paths: readonly AriaPathDecl[] = [],
 ): Promise<string> {
-  await waitForOptionalSettled(page)
   const region = page.locator(selector).first()
   let previous = normalizeAria(await region.ariaSnapshot(), workspaceCwd, paths)
   await expect.poll(async () => {
