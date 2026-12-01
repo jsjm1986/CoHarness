@@ -27,17 +27,32 @@ import { catalogModels } from './catalog.ts'
 
 /** Host-owned profile inputs that a configuration draft deliberately omits. */
 export interface StoredModelDiscoveryProfile {
+  /** The endpoint prefix permitted to receive the stored inputs. */
+  readonly baseURL: string | undefined
+  /** The protocol permitted to receive the stored inputs. */
+  readonly api: string | undefined
+  /** Managed routes only permit discovery against their saved endpoint. */
+  readonly managed: boolean
   /** Deployment headers configured on the named route. */
   readonly headers: Readonly<Record<string, string>> | undefined
   /** Resolve the named route's credential only when the draft carries none. */
   readonly resolveApiKey: () => Promise<string | undefined>
 }
 
+/** Compare the prefix used by the listing request, including its path and query. */
+function endpointIdentity(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const endpoint = URL.parse(value)
+  if (endpoint === null) return undefined
+  endpoint.pathname = endpoint.pathname.replace(/\/+$/u, '')
+  return endpoint.href
+}
+
 /**
  * Interrogate one draft provider endpoint for the models it advertises.
  * @param request - the endpoint, protocol, and one-shot credential to use.
  * @param storedProfile - Host-owned headers and lazy credential resolution for
- *   the named route. It is read only on the path that reaches the network; the
+ *   the named route. They are used only for the same endpoint and protocol; the
  *   credential is resolved only when the draft carries none. A configuration
  *   surface edits a redacted descriptor and holds neither, so without this an
  *   already-configured route would be interrogated unauthenticated.
@@ -77,7 +92,8 @@ export async function discoverModels(
   // Keep the stored-key lookup below out of unsupported protocols. The shared
   // helper owns the protocol set; this guard only preserves pi-ai's catalog
   // and credential ordering for its settings surface.
-  const api = request.api ?? 'openai-completions'
+  const profile = storedProfile?.()
+  const api = request.api ?? profile?.api ?? 'openai-completions'
   if (!supportsModelListing(api)) {
     throw new LlmError(
       `pi-ai protocol "${api}" has no model listing this build can read; enter this provider's models by hand`,
@@ -91,7 +107,12 @@ export async function discoverModels(
   // probe carrying no key stays unauthenticated — how a route relying on the
   // provider's own ambient discovery is meant to be asked — unless a
   // deployment-owned Authorization header on the profile authenticates it.
-  const stored = storedProfile?.()
+  const endpoint = endpointIdentity(request.baseURL)
+  const stored = profile !== undefined && endpoint !== undefined && endpoint === endpointIdentity(profile.baseURL)
+    && api === (profile.api ?? 'openai-completions') ? profile : undefined
+  if (profile?.managed === true && stored === undefined) {
+    throw new LlmError('Model discovery for a managed provider requires its configured endpoint and protocol.', 'DISCOVERY_FAILED')
+  }
   const supplied = request.apiKey ?? await stored?.resolveApiKey()
   return discoverModelsAtEndpoint({
     baseURL: request.baseURL,

@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-01-project-runtime-process-isolation.md
 document:
-  en: 49bdb768f4b65bceb5d64b9fad7f4f65237fa73c
-  zh: 549336198c5b3eec0e7ad35675c5fa829f558095
+  en: 966be019e7f714c398a0446559fcee9f12d2b86f
+  zh: ef4f349e08a620b1cac11b1651d2b29a8deaef93
 /agent-note-isolate-linux-project-runtime-processes-within-the-shared-account:
   en: dacffb8c89c8648a
   zh: 0969f61971418af0
@@ -12,8 +12,8 @@ document:
   en: cd0ec538ccae7673
   zh: f580dd75224c3320
 /agent-note-isolate-linux-project-runtime-processes-within-the-shared-account/decision:
-  en: 88b1daf3c50fcbd5
-  zh: ada31f6e43a839ca
+  en: d715f44410db8c54
+  zh: 0fbad48a585eaacd
 /agent-note-isolate-linux-project-runtime-processes-within-the-shared-account/alternatives-considered:
   en: b16f4b20904ba2f1
   zh: 2e0a8894fb1f70a0

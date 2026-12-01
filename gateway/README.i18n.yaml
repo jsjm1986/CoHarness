@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write gateway/README.md
 document:
-  en: ae118069d370dbcb4813d01dd94ae0cd4ee44a9d
-  zh: 1d5697bc5fd913587844ef9098c9bbb64306a480
+  en: f176be7a25df65816a4c5bb74a31221ec48b52a5
+  zh: 6a0cb539f2f9219a8ad99a2d0b9dd09ce4ac0af5
 /harness-gateway:
   en: d06b73ef2a831bb8
   zh: 8a3e3f0d5c13677e
@@ -15,8 +15,8 @@ document:
   en: a77ce9b5f8e6ce6c
   zh: 835862c43f7a99e3
 /harness-gateway/performance-and-runtime-admission:
-  en: f6c54d7b491337fc
-  zh: 2a0e40468718f413
+  en: f37b315c04dd17de
+  zh: 5595b791da438f41
 /harness-gateway/public-access-tunnel:
   en: cb899eb32564dc68
   zh: c6d16f6215cb0aa8
@@ -24,14 +24,14 @@ document:
   en: 705aa54d1431a4cd
   zh: 37dcded65d1b171e
 /harness-gateway/admin-console-and-project-grants/project-progress:
-  en: cdb75148dd5d3a1f
-  zh: 43cbdf834e1c0018
+  en: 2311393694d0060e
+  zh: 4c45009b9338236c
 /harness-gateway/plugin-management:
-  en: 2ed55c2170def308
-  zh: 67152de95779fbad
+  en: 1fd51e66d8b49076
+  zh: f891b7e885f63634
 /harness-gateway/steward-maintenance-space:
-  en: a02f8470109cbe24
-  zh: 5b01e37e39d74420
+  en: 800e6b9e5cd19b04
+  zh: 89ea7db962bd125a
 /harness-gateway/user-terminals:
   en: ae20bf6b23f64cca
   zh: 06c32c6ef4c1a08b

@@ -10,8 +10,7 @@ import { WebError } from '@deepseek-ai/dsh-web'
 import type { WebFetchBody, WebFetchProvider, WebFetchRequest, WebFetchResult } from '@deepseek-ai/dsh-web'
 import { deadline, timeoutOf } from '@deepseek-ai/dsh-timeout'
 import type { Response } from 'undici'
-import { proxyRouteFor } from '@deepseek-ai/dsh-http-proxy'
-import { DEFAULT_DNS64_DISCOVERY_TIMEOUT_MS, publicHttpNetwork } from './network.ts'
+import { publicHttpNetwork, requestPublicWeb } from './network.ts'
 import type { Dns64Verification, PublicAddress } from './network.ts'
 import { classifyContentType, decoderForCharset, isSameOrigin, parseCharset, validateFetchUrl } from './policy.ts'
 
@@ -126,20 +125,12 @@ export class HttpFetchProvider implements WebFetchProvider {
       'accept': 'text/html,application/xhtml+xml,text/*;q=0.9,application/json;q=0.8',
     }
     try {
-      // Each hop retains its selected proxy and complete verified address set across DNS resolution.
-      const route = proxyRouteFor(url)
-      const addresses = await this.resolveAddresses(url.hostname, signal, {
-        timeoutMs: this.limits.dns64DiscoveryTimeoutMs ?? DEFAULT_DNS64_DISCOVERY_TIMEOUT_MS,
-        ipv4Fallback: !route.proxied,
+      const trusted = this.trustedProxyOrigins?.()
+      return await requestPublicWeb(url, headers, signal, {
+        resolve: this.resolveAddresses,
+        ...trusted === undefined ? {} : { trustedProxyOrigins: trusted },
+        ...this.limits.dns64DiscoveryTimeoutMs === undefined ? {} : { dns64DiscoveryTimeoutMs: this.limits.dns64DiscoveryTimeoutMs },
       })
-      if (route.proxied) {
-        const trusted = this.trustedProxyOrigins?.()
-        if (trusted !== undefined && !trusted.includes(new URL(route.proxy).origin)) {
-          return await publicHttpNetwork.requestViaPinned(route.proxy, url, addresses, headers, signal)
-        }
-        return await publicHttpNetwork.requestVia(route.dispatcher, url, headers, signal)
-      }
-      return await publicHttpNetwork.request(url, addresses, headers, signal)
     } catch (error: unknown) {
       if (error instanceof WebError) throw error
       throw translateAbortOrNetwork(error, signal)

@@ -62,6 +62,8 @@ With [managed model timings](../gateway-runtime/README.md#resource-admission) en
 
 This provider owns `pluginManagementAuthorization` and `permissionPresetAuthorization`. Interactive profile operations require a current Gateway administrator or an explicit plugin-management grant. The profile manager protects active deployment components for sandboxing, approvals, document authority, and steward tools. Agent-initiated operations use the Agent's full participant set. Missing authorization does not fall back to an earlier HTTP request or browser role. [Profile management authorization](../../../.agents/notes/implemented/architecture/2026-09-22-gateway-profile-management-authority.md) defines the protected operations and cancellation behavior.
 
+The launch credential carries the Gateway’s `HGW_PLUGIN_INSTALL_SOURCES` policy to personal and project Runtimes. The provider checks the package spec and the registry selected for inspection or installation.
+
 <a id="revocation-and-cancellation"></a>
 ## Revocation and cancellation
 

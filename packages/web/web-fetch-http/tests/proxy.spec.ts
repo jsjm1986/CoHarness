@@ -3,7 +3,7 @@ import { connect, type AddressInfo } from 'node:net'
 import type { Duplex } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { installProxyFromEnvironment } from '@deepseek-ai/dsh-http-proxy'
-import { HttpFetchProvider } from '@deepseek-ai/dsh-web-fetch-http'
+import { HttpFetchProvider, requestPublicWeb } from '@deepseek-ai/dsh-web-fetch-http'
 import type { HttpFetchLimits } from '@deepseek-ai/dsh-web-fetch-http'
 import { publicHttpNetwork, resolvePublicAddresses } from '../src/network.ts'
 
@@ -98,6 +98,26 @@ async function installProxy(): Promise<() => Promise<void>> {
 }
 
 describe('fetching through a proxy', () => {
+  it('does not replay a credential-bearing POST after a tunnel delivers it', async () => {
+    const received: Array<string | undefined> = []
+    origin.removeAllListeners('request')
+    origin.on('request', (request) => {
+      received.push(request.headers.authorization)
+      request.socket.destroy()
+    })
+    const attempted: string[] = []
+    tunnelTo((origin.address() as AddressInfo).port, attempted)
+    disposeProxy = await installProxy()
+    await expect(requestPublicWeb(new URL('http://origin.test:8088/api'), { authorization: 'Bearer test-key' },
+      AbortSignal.timeout(3500), {
+        body: '{}', trustedProxyOrigins: [], resolve: async () => [
+          ...publicAnswer, { address: '8.8.8.8', family: 4 },
+        ],
+      })).rejects.toMatchObject({ cause: { code: expect.stringMatching(/^(UND_ERR_SOCKET|ECONNRESET)$/u) } })
+    expect(attempted).toEqual(['93.184.216.34:8088'])
+    expect(received).toEqual(['Bearer test-key'])
+  })
+
   it('pins a managed CONNECT target and sends the original name inside the tunnel', async () => {
     const hostnames: Array<string | undefined> = []
     origin.removeAllListeners('request')

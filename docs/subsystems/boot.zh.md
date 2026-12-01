@@ -162,7 +162,7 @@ Deployment-owned authority for current-profile management.
 authorize(capability?: PluginManagementCapability): Promise<void>
 
 /**
- * Gate one installable spec by its form before pnpm runs. Present only in
+ * Gate one installable spec before inspection or installation. Present only in
  * deployments that restrict install sources; absent means any spec form is
  * acceptable. The parsed spec, not the raw string, reaches the policy so a
  * URL spelled several ways cannot slip past a host rule.
@@ -171,6 +171,15 @@ authorize(capability?: PluginManagementCapability): Promise<void>
  * 'plugin-management/install-source' otherwise.
  */
 authorizeInstall?(spec: ParsedInstallSpec): Promise<void>
+
+/**
+ * Admit an effective registry URL before lookup or installation. Omit for
+ * profiles that accept caller-selected registries.
+ * @param registry - the normalized URL supplied to pnpm.
+ * @param configured - whether the profile's deployment configuration offers this URL.
+ * @returns Whether this registry may be contacted.
+ */
+allowsInstallRegistry?(registry: string, configured: boolean): boolean
 
 /**
  * Read the profile's saved desired state. Present only in deployments with

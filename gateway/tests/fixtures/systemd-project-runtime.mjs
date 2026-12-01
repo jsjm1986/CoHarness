@@ -2,7 +2,7 @@
 import { createHash, createHmac, randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync, readdirSync, readFileSync, readlinkSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, readlinkSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 
 const credential = readFileSync(process.env.DSH_GATEWAY_CREDENTIAL_FILE, 'utf8')
@@ -27,6 +27,7 @@ process.on('SIGTERM', () => {
 writeFileSync(`${state}.tmp`, JSON.stringify({
   uid: process.getuid(), cwd: process.cwd(), pid: process.pid, background: background.pid, boot: randomUUID(),
   namespace: readlinkSync('/proc/self/ns/pid'), processes: readdirSync('/proc').filter(name => /^\d+$/u.test(name)),
+  ipcNamespace: readlinkSync('/proc/self/ns/ipc'), sharedMemoryDevice: statSync('/dev/shm').dev,
   status: readFileSync('/proc/self/status', 'utf8'),
   credentialHash: createHash('sha256').update(credential).digest('hex'),
   recoveryHash: createHash('sha256').update(recovery).digest('hex'),

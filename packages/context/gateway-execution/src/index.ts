@@ -160,7 +160,7 @@ export class GatewayExecution extends ExecutionAuthority {
     const policy = gatewayPluginManagementAuthorization({
       current: () => ctx.gatewayRuntime.interactive(),
       request: (path, options) => ctx.gatewayRuntime.request(path, options),
-    }, this.lifetime.signal, parseInstallSourcePolicy(process.env.HGW_PLUGIN_INSTALL_SOURCES))
+    }, this.lifetime.signal, parseInstallSourcePolicy(ctx.gatewayRuntime.pluginInstallSources ?? process.env.HGW_PLUGIN_INSTALL_SOURCES))
     ctx.provide('pluginManagementAuthorization', {
       protectedModules: policy.protectedModules,
       ...ctx.gatewayRuntime.identity.kind === 'project'
@@ -179,6 +179,7 @@ export class GatewayExecution extends ExecutionAuthority {
       reportInventory: policy.reportInventory?.bind(policy),
       // Install sources are deployment policy, uniform for every caller.
       authorizeInstall: policy.authorizeInstall?.bind(policy),
+      allowsInstallRegistry: policy.allowsInstallRegistry?.bind(policy),
     })
     ctx.provide('permissionPresetAuthorization', {
       canSelect: (preset: string) => {

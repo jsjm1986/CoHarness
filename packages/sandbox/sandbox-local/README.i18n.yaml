@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/sandbox/sandbox-local/README.md
 document:
-  en: d0ad699b730037ecf237c7606379d5b82d4bfef9
-  zh: 9d1d6030e73f0b185c848b6b404d2c2bc70b9ace
+  en: b20c7c1f6c99bd7f0e7ce806cc82d0a0bae1ee61
+  zh: 8bd9608b208aa1e6c87a1d369a217038d43126aa
 /:
   en: f172767891b86bf4
   zh: e66e1cc8c96cc259
@@ -39,8 +39,8 @@ document:
   en: f0c44248c2ca6acc
   zh: 554e9f706671d222
 /deepseek-ai-dsh-sandbox-local/understand-the-implementation/platform-profiles:
-  en: 5ba7caa9cfa61bf4
-  zh: 19fb38dabd0af48d
+  en: 15795c7e322b696e
+  zh: 2e762e643cb6d145
 /deepseek-ai-dsh-sandbox-local/understand-the-implementation/denial-and-runner-failure-dialects:
   en: 62adfc9229c656cc
   zh: 11b1534b6d61e5de

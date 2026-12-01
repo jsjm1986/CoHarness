@@ -23,7 +23,7 @@ import { bundleManifest, readProfileRegistry, registryArguments, runProfilePnpm,
 import { installationStream } from './install-stream.ts'
 import { classifyInstallFailure } from './install-failure.ts'
 import { dependencySpec, InvalidInstallSpecError, parseInstallSpec } from './install-spec.ts'
-import { attributeFailure, normalizeRegistry, NPMMIRROR_REGISTRY, registryPlan } from './registry.ts'
+import { attributeFailure, normalizeRegistry, NPMMIRROR_REGISTRY, OFFICIAL_NPM_REGISTRY, registryPlan } from './registry.ts'
 import { writePluginConfig, writePluginEnabled } from './patch.ts'
 import { applyDesiredState, readDesiredState } from './desired-state.ts'
 import { incompatiblePlugin, ManagementFailure } from './failure.ts'
@@ -470,6 +470,26 @@ export class PluginManager extends TypertRemoteService {
     }
   }
 
+  private async packageRegistryPlan(spec: ParsedInstallSpec, requested: Registry | undefined, signal: AbortSignal): Promise<Registry[]> {
+    const policy = this.ownerContext.get('pluginManagementAuthorization')
+    await policy?.authorizeInstall?.(spec)
+    const registries = await this.readRegistries(signal)
+    const plan = registryPlan(requested, registries)
+    if (policy?.allowsInstallRegistry === undefined) return plan
+    const configured = new Set([OFFICIAL_NPM_REGISTRY, this.configuredRegistries.registry, ...this.configuredRegistries.fallbackRegistries])
+    // Pin the URL that was authorized, including when pnpm's own registry was selected.
+    const resolved = registries.resolved === null ? OFFICIAL_NPM_REGISTRY : normalizeRegistry(registries.resolved)
+    const admitted: Registry[] = []
+    for (const [index, candidate] of plan.entries()) {
+      const registry = candidate ?? resolved
+      if (policy.allowsInstallRegistry(registry, configured.has(registry))) admitted.push(registry)
+      else if (index === 0) {
+        throw new RemoteError('plugin-management/install-source', 'The organization did not approve the selected package registry.', {})
+      }
+    }
+    return admitted
+  }
+
   /** Read what a spec names before installing it.
    * @param spec One package spec: a registry name, an absolute path, a git address, or a tarball.
    * @param options The registry asked first.
@@ -494,12 +514,17 @@ export class PluginManager extends TypertRemoteService {
       if (!(error instanceof InvalidInstallSpecError)) throw error
       return refused('invalid-spec', error.reason)
     }
+    let plan: Registry[]
+    try { plan = await this.packageRegistryPlan(parsed, options?.registry, signal) }
+    catch (error) {
+      if (remoteErrorOf(error)?.code === 'plugin-management/install-source') return refused('invalid-spec', messageOf(error))
+      throw error
+    }
     const manifest = readProfileManifest('dsh', this.profile.dir)
     const installation = JSON.parse(readFileSync(this.profile.installAnchor, 'utf8')) as InstallationManifest
     const known = new Set([
       ...bundleSelection(manifest), ...Object.keys(manifest.dependencies ?? {}), ...Object.keys(installation.dependencies ?? {}),
     ])
-    const plan = registryPlan(options?.registry, await this.readRegistries(this.abort.signal))
     const registry = plan[0] as Registry
     switch (parsed.kind) {
       case 'git': return { status: 'accepted', kind: 'git', bundle: null, registry, host: parsed.host }
@@ -691,15 +716,18 @@ export class PluginManager extends TypertRemoteService {
       if (spec.trim() === '' || spec.startsWith('-')) throw new ManagementFailure('invalid-spec')
       if (stopped()) throw new InstallCancelledError()
       const sourcePolicy = this.ownerContext.get('pluginManagementAuthorization')
-      if (sourcePolicy?.authorizeInstall !== undefined) {
+      let admitted: Registry[] | undefined
+      if (sourcePolicy?.authorizeInstall !== undefined || sourcePolicy?.allowsInstallRegistry !== undefined) {
         let parsed: ParsedInstallSpec
         try { parsed = parseInstallSpec(spec) } catch { throw new ManagementFailure('invalid-spec') }
-        try { await sourcePolicy.authorizeInstall(parsed) }
+        try { admitted = await this.packageRegistryPlan(parsed, options?.registry, AbortSignal.any([operationSignal, this.abort.signal])) }
         catch (error) {
           if (remoteErrorOf(error)?.code === 'plugin-management/install-source') throw new ManagementFailure('install-source')
+          if (stopped()) throw new InstallCancelledError()
           throw error
         }
       }
+      if (stopped()) throw new InstallCancelledError()
       const before = readProfileManifest('dsh', this.profile.dir).dependencies ?? {}
       // With HMR, an installed package is removed before another version is installed, so its plugins stop first.
       const known = specPackageName(spec, before, this.profile.dir)
@@ -731,7 +759,7 @@ export class PluginManager extends TypertRemoteService {
           throw new Error(connectionFailure.output)
         }
         // The last run is the result's; the registries asked stay listed whatever the outcome.
-        const plan = registryPlan(options?.registry, await this.registries())
+        const plan = admitted ?? registryPlan(options?.registry, await this.registries())
         let run: PackageResult | undefined
         let used: Registry = null
         for (const [index, registry] of plan.entries()) {

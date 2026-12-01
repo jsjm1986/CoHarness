@@ -12,6 +12,7 @@ import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-agent'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-web'
+import { launchedByGateway, launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
 import { installSettingsSection, settingsNamespace } from '@deepseek-ai/dsh-settings'
 import { DeepSeekFetchApiProvider } from './fetch.ts'
 import { DEEPSEEK_DEFAULT_COUNT, DEEPSEEK_WEB_API_BASE_URL, DeepSeekSearchApiProvider } from './search.ts'
@@ -119,10 +120,12 @@ export function apply(ctx: Context, config: Config): void {
     const configuredRef = config.apiKeyEnv.get()
     const baseURL = section.baseURL ?? configuredURL
     const apiKeyEnv = section.apiKeyEnv ?? configuredRef
-    const projectKeyOnly = ctx.get('collaborationRequired') === true
-      && (baseURL.replace(/\/+$/u, '') !== configuredURL.replace(/\/+$/u, '') || apiKeyEnv !== configuredRef)
+    const managed = launchedByGateway(launchEnvironmentOf(ctx)) || ctx.get('collaborationRequired') === true
+    const moved = baseURL.replace(/\/+$/u, '') !== configuredURL.replace(/\/+$/u, '')
+    const localKeyOnly = managed && (moved || apiKeyEnv !== configuredRef)
     return {
-      ...deepSeekWebAuth(ctx, { apiKey: projectKeyOnly ? undefined : config.apiKey.get(), apiKeyEnv, projectKeyOnly }),
+      ...deepSeekWebAuth(ctx, { apiKey: localKeyOnly ? undefined : config.apiKey.get(), apiKeyEnv, localKeyOnly }),
+      ...managed && moved ? { publicProxyOrigins: ctx.root.get('webFetchTrustedProxyOrigins') ?? [] } : {},
       baseURL,
       count: section.count ?? config.count.get(),
       ...(section.sendOriginalQuestion ?? config.sendOriginalQuestion.get()) ? {

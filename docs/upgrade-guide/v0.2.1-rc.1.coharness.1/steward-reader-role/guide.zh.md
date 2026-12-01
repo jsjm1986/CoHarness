@@ -10,6 +10,8 @@ description: 维护中枢 SQL 读取与预览需要各组织专用的 PostgreSQL
 
 维护中枢的读取与 `dry_run` 预览使用本组织专用的 PostgreSQL 登录。该角色可访问运维元数据。PostgreSQL 按组织筛选这些表的记录。经批准的写入沿用带审计的事务。启用维护中枢且读取角色缺失或无效时，读取和预览返回 `steward-reader-unavailable`。
 
+读取与预览拒绝解释嵌套语句的 SQL 封装函数，以及可能挂起或锁住其他工作的函数。两种操作都在收集结果后回滚读取事务。
+
 ## 迁移
 
 1. 应用 Gateway PostgreSQL 迁移 `152_steward_read_role.sql`。

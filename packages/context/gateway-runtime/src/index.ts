@@ -112,6 +112,8 @@ export interface GatewayRuntimeCredential {
   streamPrincipalRenewal?: StreamPrincipalRenewalConfig
   /** Canonical operator-approved market URLs for a project Runtime. */
   approvedPluginMarketIndexes?: readonly string[]
+  /** Operator package-source policy carried to either kind of managed Runtime. */
+  pluginInstallSources?: string
   /** Exact proxy origins authorized to enforce public-target validation for a project Runtime. */
   trustedWebProxyOrigins?: readonly string[]
 }
@@ -382,6 +384,9 @@ export function parseGatewayRuntimeCredential(value: unknown): GatewayRuntimeCre
     return url.href === value && (url.protocol === 'http:' || url.protocol === 'https:')
         && url.username === '' && url.password === '' && !url.href.includes('#')
   }))) throw new Error('invalid Gateway project plugin market index policy')
+  if (credential.pluginInstallSources !== undefined && typeof credential.pluginInstallSources !== 'string') {
+    throw new Error('invalid Gateway plugin install source policy')
+  }
   const proxies = credential.trustedWebProxyOrigins
   if (proxies !== undefined && (runtime.kind !== 'project' || !Array.isArray(proxies)
     || proxies.length !== new Set(proxies).size || !proxies.every((value: unknown) => {
@@ -611,6 +616,8 @@ export class GatewayRuntime extends Service {
   readonly organization: string
   /** Launch-time approval for project index destinations. Personal Runtimes have no project policy. */
   readonly approvedPluginMarketIndexes: readonly string[] | undefined
+  /** Package-source policy supplied by the Runtime's launching Gateway. */
+  readonly pluginInstallSources: string | undefined
   /** Whether managed model phases may emit metadata-only timing samples. */
   readonly modelTimings: boolean
 
@@ -676,6 +683,7 @@ export class GatewayRuntime extends Service {
     this.organization = this.credential.organization
     this.approvedPluginMarketIndexes = this.identity.kind === 'project'
       ? Object.freeze([...(this.credential.approvedPluginMarketIndexes ?? [])]) : undefined
+    this.pluginInstallSources = this.credential.pluginInstallSources
     this.gatewayUrl = new URL(this.credential.gatewayUrl)
     this.publicKey = authority.publicKey
     this.streamPrincipals = this.credential.streamPrincipalRenewal === undefined ? undefined : new StreamPrincipalLeasePool({

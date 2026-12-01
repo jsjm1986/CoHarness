@@ -77,6 +77,14 @@ describe('computeLaunchStamps', () => {
     for (const stamp of before.stamps) expect(after.stamps.has(stamp)).toBe(false)
   })
 
+  it('replaces the launch identities of both Runtime kinds after a package-source policy change', () => {
+    const { cfg } = fixture()
+    const before = computeLaunchStamps(cfg, '', INSTANCE_PROFILE)
+    const after = computeLaunchStamps({ ...cfg, pluginInstallSources: 'registry:mirror.example.org' }, '', INSTANCE_PROFILE)
+    expect(after.stamps.size).toBe(before.stamps.size)
+    for (const stamp of before.stamps) expect(after.stamps.has(stamp)).toBe(false)
+  })
+
   it('keeps launch identity after documentation, declarations and unrelated workspaces change', () => {
     const { root, cfg } = fixture()
     const before = computeLaunchStamps(cfg, '', INSTANCE_PROFILE)

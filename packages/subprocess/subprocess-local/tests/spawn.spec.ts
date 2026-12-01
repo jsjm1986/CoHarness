@@ -3,7 +3,7 @@ import { spawn as nodeSpawn, spawnSync as nodeSpawnSync } from 'node:child_proce
 import { mkdtempSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { afterAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   bindManagedProcess,
   childEnv,
@@ -1175,11 +1175,13 @@ describe('coverage seams', () => {
   })
 
   it('hides the taskkill helper window', () => {
+    vi.stubEnv('SystemRoot', 'R:\\Windows')
+    onTestFinished(() => { vi.unstubAllEnvs() })
     const taskkill = vi.mocked(nodeSpawnSync)
     taskkill.mockReturnValueOnce({} as never)
     taskkillProcessTree(77, 1000)
     expect(taskkill).toHaveBeenLastCalledWith(
-      'taskkill',
+      'R:\\Windows\\System32\\taskkill.exe',
       ['/PID', '77', '/T', '/F'],
       { stdio: 'ignore', windowsHide: true, timeout: 1000, killSignal: 'SIGKILL' },
     )

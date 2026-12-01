@@ -106,6 +106,8 @@ interface GatewayRuntimeCredential {
   streamPrincipalRenewal?: StreamPrincipalRenewalConfig
   /** Canonical operator-approved market URLs for a project Runtime. */
   approvedPluginMarketIndexes?: readonly string[]
+  /** Operator package-source policy carried to either kind of managed Runtime. */
+  pluginInstallSources?: string
   /** Exact proxy origins authorized to enforce public-target validation for a project Runtime. */
   trustedWebProxyOrigins?: readonly string[]
 }

@@ -1044,7 +1044,7 @@ it('reads what a spec names before installing it', async () => {
   })
   const expectedSignal = expect.any(AbortSignal) as AbortSignal
   expect(view).toHaveBeenCalledWith(dir, 'dsh-x', { command: 'pnpm-test', timeoutMs: 1000, registry: null, signal: expectedSignal })
-  const signal = AbortSignal.abort()
+  const signal = new AbortController().signal
   answers(JSON.stringify([{ name: 'dsh-lib', version: '1.0.0', dsh: { bundle: {} } }, { name: 'dsh-lib', version: '1.1.0', dsh: null }]))
   expect(await manager.inspect('dsh-lib@^1', undefined, signal)).toEqual({ status: 'refused', problem: 'not-a-bundle', reason: 'dsh-lib declares no dsh.bundle', registries: [null] })
   expect(view).toHaveBeenLastCalledWith(dir, 'dsh-lib@^1', { command: 'pnpm-test', timeoutMs: 1000, signal: expectedSignal, registry: null })
@@ -1528,6 +1528,39 @@ it('requires deployment authorization before mutating a managed profile', async 
   }, { authorization: 'required' })
   await expect(manager.setBundleEnabled('extra', false)).rejects.toThrow('administrator required')
   expect(authorize).toHaveBeenCalledOnce()
+})
+
+it('checks managed sources before both inspection and installation and pins the selected configured registry', async () => {
+  const { manager, connection } = await fixture('startup', false, (ctx) => {
+    ctx.provide('pluginManagementAuthorization', {
+      authorize: async () => {}, protectedModules: new Set<string>(),
+      authorizeInstall: async (spec) => {
+        if (spec.kind !== 'registry') throw new RemoteError('plugin-management/install-source', 'Registry packages only.', {})
+      },
+      allowsInstallRegistry: (_url, configured) => configured,
+    })
+  }, { authorization: 'required' })
+  const inspect = vi.spyOn(operations, 'viewProfilePackage').mockResolvedValue({
+    exitCode: 0, stdout: JSON.stringify({ name: 'optional-bundle', dsh: { bundle: {} } }), stderr: '', timedOut: false,
+  })
+  const install = vi.spyOn(operations, 'runProfilePnpm').mockResolvedValue({
+    exitCode: 1, output: 'Fixture stops after admission.', truncated: false, logPath: 'fixture.log', kind: 'unknown',
+  })
+  onTestFinished(() => { inspect.mockRestore(); install.mockRestore() })
+  await expect(manager.inspect('github:example/bundle')).resolves.toMatchObject({ status: 'refused', problem: 'invalid-spec', reason: 'Registry packages only.' })
+  const registry = { registry: 'https://registry.example.test/' }
+  await expect(manager.inspect('optional-bundle', registry)).resolves.toMatchObject({
+    status: 'refused', problem: 'invalid-spec', reason: 'The organization did not approve the selected package registry.',
+  })
+  await expect(manager.installBundle('optional-bundle', registry)).resolves.toMatchObject({ changed: false, error: { code: 'install-source' } })
+  expect(connection).not.toHaveBeenCalled()
+  expect(inspect).not.toHaveBeenCalled()
+  expect(install).not.toHaveBeenCalled()
+
+  await manager.inspect('optional-bundle')
+  await manager.installBundle('optional-bundle')
+  expect(inspect).toHaveBeenCalledWith(expect.any(String), 'optional-bundle', expect.objectContaining({ registry: 'https://registry.npmjs.org/' }))
+  expect(install.mock.calls[0]?.[1]).toContain('--registry=https://registry.npmjs.org/')
 })
 
 it('denies reads to an unqualified caller and reports the manage grant through access', async () => {

@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/subprocess/subprocess-local/README.md
 document:
-  en: 1a842a5210fbfd6ee454d50381ac5fccc8071b92
-  zh: c6abaf698e3b432f18d0a52cffcf16d4ccb8f532
+  en: a7c42193d4777e77e45cb56ccdaa39182f6a2eef
+  zh: dd3995f604e39a0dfb15013bd32b6f3bd3515012
 /:
   en: 6569fcd132144a11
   zh: 2f632189747feb07
@@ -33,8 +33,8 @@ document:
   en: 7f14cd108b614c98
   zh: da54e49e2b1896d2
 /deepseek-ai-dsh-subprocess-local/use-this-package/running-terminal-sessions:
-  en: d65a2eb0f75b1460
-  zh: c34d7120753e68c5
+  en: 46a2afc4c45d557c
+  zh: aff9ec574422a518
 /deepseek-ai-dsh-subprocess-local/use-this-package/shutdown-behavior:
   en: 4053116a858115ac
   zh: de6f7542c85b2942

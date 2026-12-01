@@ -1,5 +1,5 @@
 import { spawnSync as nodeSpawnSync } from 'node:child_process'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   createWindowsProcessInspector,
   isInvalidHandle,
@@ -94,6 +94,8 @@ describe('windowsProcessTree', () => {
 
 describe('WindowsProcessInspector (injected internals)', () => {
   it('hides the default taskkill helper window for both termination tiers', () => {
+    vi.stubEnv('SystemRoot', 'R:\\Windows')
+    onTestFinished(() => { vi.unstubAllEnvs() })
     const taskkill = vi.mocked(nodeSpawnSync)
     taskkill.mockReturnValueOnce({} as never).mockReturnValueOnce({} as never)
     const inspector = createWindowsProcessInspector(1000)
@@ -103,13 +105,13 @@ describe('WindowsProcessInspector (injected internals)', () => {
     expect(taskkill).toHaveBeenCalledTimes(2)
     expect(taskkill).toHaveBeenNthCalledWith(
       1,
-      'taskkill',
+      'R:\\Windows\\System32\\taskkill.exe',
       ['/PID', '77', '/T', '/F'],
       { stdio: 'ignore', windowsHide: true, timeout: 1000, killSignal: 'SIGKILL' },
     )
     expect(taskkill).toHaveBeenNthCalledWith(
       2,
-      'taskkill',
+      'R:\\Windows\\System32\\taskkill.exe',
       ['/PID', '78', '/T'],
       { stdio: 'ignore', windowsHide: true, timeout: 1000, killSignal: 'SIGKILL' },
     )

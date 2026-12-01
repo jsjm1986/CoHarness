@@ -12,11 +12,11 @@
  * @module dsh-subprocess-local/windows-inspector
  */
 
-import { spawnSync } from 'node:child_process'
 import type { SubprocessTerminalSignal } from '@deepseek-ai/dsh-subprocess'
 import { createLazyRequire } from '@deepseek-ai/dsh-lazy-require'
 import { Win32Error } from '@deepseek-ai/dsh-win32-process'
 import type { ProcessIdentity, ProcessInspector, ProcessSnapshot } from './process-inspector.ts'
+import { signalWindowsTree } from './windows-taskkill.ts'
 
 type Koffi = typeof import('koffi')['default']
 type KoffiType = ReturnType<Koffi['pointer']>
@@ -147,19 +147,6 @@ export function createWindowsProcessInspector(
   internals: WindowsProcessInspectorInternals = defaultWindowsProcessInternals(commandTimeoutMs),
 ): WindowsProcessInspector {
   return new WindowsProcessInspector(commandTimeoutMs, internals)
-}
-
-/** Terminate one Windows process tree with taskkill, contained like POSIX group signalling. */
-function taskkillTree(pid: number, force: boolean, commandTimeoutMs: number): void {
-  if (pid <= 0) return
-  // Outcome deliberately unchecked: an already-absent tree, exit races, and a
-  // missing taskkill binary are as tolerable here as ESRCH is for POSIX.
-  spawnSync('taskkill', ['/PID', String(pid), '/T', ...(force ? ['/F'] : [])], {
-    stdio: 'ignore',
-    windowsHide: true,
-    timeout: Math.ceil(commandTimeoutMs),
-    killSignal: 'SIGKILL',
-  })
 }
 
 declare const nativePtr: unique symbol
@@ -375,6 +362,6 @@ function defaultWindowsProcessInternals(commandTimeoutMs: number): WindowsProces
   return {
     snapshot: () => snapshotWindowsProcesses(win32Bindings()),
     processState: pid => windowsProcessState(win32Bindings(), pid),
-    taskkill: (pid, force) => { taskkillTree(pid, force, commandTimeoutMs) },
+    taskkill: (pid, force) => { signalWindowsTree(pid, force, commandTimeoutMs) },
   }
 }

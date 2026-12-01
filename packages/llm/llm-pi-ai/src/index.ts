@@ -402,6 +402,9 @@ export function apply(ctx: Context, config: Config): void {
     const profile = profiles().get(provider)
     if (profile === undefined) return undefined
     return {
+      baseURL: profile.baseURL,
+      api: profile.api,
+      managed: provider.startsWith(ORGANIZATION_PROVIDER_PREFIX) || provider.startsWith(PROJECT_PROVIDER_PREFIX),
       headers: profile.headers,
       resolveApiKey: async () => {
         const resolved = await resolveApiKey(provider, profile)

@@ -12,6 +12,7 @@ import { isIP } from 'node:net'
 import type { Dispatcher, Response } from 'undici'
 
 import ipaddr from 'ipaddr.js'
+import { proxyRouteFor } from '@deepseek-ai/dsh-http-proxy'
 import { WebError } from '@deepseek-ai/dsh-web'
 import { deadline } from '@deepseek-ai/dsh-timeout'
 
@@ -32,10 +33,14 @@ export interface PinnedResponse {
 }
 
 function fetchPublicPage(
-  fetch: typeof import('undici').fetch, dispatcher: Dispatcher, url: URL, headers: Record<string, string>, signal: AbortSignal,
+  fetch: typeof import('undici').fetch, dispatcher: Dispatcher, url: URL, headers: Record<string, string>,
+  signal: AbortSignal, body?: string,
 ): Promise<Response> {
   // proxy-exempt: the caller supplies the policy-selected dispatcher or a request-owned pinned transport.
-  return fetch(url, { method: 'GET', redirect: 'manual', headers, signal, dispatcher })
+  return fetch(url, {
+    ...(body === undefined ? { method: 'GET', redirect: 'manual' as const } : { method: 'POST', redirect: 'error' as const, body }),
+    headers, signal, dispatcher,
+  })
 }
 
 function ownPublicResponse(dispatcher: Dispatcher, response: Response): PinnedResponse {
@@ -205,6 +210,7 @@ function embeddedIpv4Address(bytes: readonly number[], prefixLength: Nat64Prefix
  * @param addresses - public addresses returned by {@link resolvePublicAddresses}.
  * @param headers - request headers.
  * @param signal - request and body-read cancellation signal.
+ * @param body - JSON for a POST that refuses redirects; omit for a GET.
  * @returns a response plus the disposer its consumer must call.
  */
 export async function requestPinned(
@@ -212,6 +218,7 @@ export async function requestPinned(
   addresses: readonly PublicAddress[],
   headers: Record<string, string>,
   signal: AbortSignal,
+  body?: string,
 ): Promise<PinnedResponse> {
   // Keep the Node-only transport out of browser-worker startup. The preview can load the provider
   // and fail loud at its DNS stub without evaluating Undici; a real request resolves it here.
@@ -221,7 +228,7 @@ export async function requestPinned(
   // proxy-exempt: pinning one request's validated addresses, on a URL the policy routes directly.
   const dispatcher = new Agent({ autoSelectFamily: true, connect: { lookup: createPinnedLookup(addresses) } })
   try {
-    return ownPublicResponse(dispatcher, await fetchPublicPage(fetch, dispatcher, url, headers, signal))
+    return ownPublicResponse(dispatcher, await fetchPublicPage(fetch, dispatcher, url, headers, signal, body))
   } catch (error: unknown) {
     await dispatcher.close()
     throw error
@@ -239,6 +246,7 @@ export async function requestPinned(
  * @param url - validated HTTP(S) URL the policy routes through a proxy.
  * @param headers - request headers.
  * @param signal - request and body-read cancellation signal.
+ * @param body - JSON for a POST that refuses redirects; omit for a GET.
  * @returns a response plus a disposer that releases nothing, so both paths close alike.
  */
 export async function requestVia(
@@ -246,9 +254,10 @@ export async function requestVia(
   url: URL,
   headers: Record<string, string>,
   signal: AbortSignal,
+  body?: string,
 ): Promise<PinnedResponse> {
   const { fetch } = await import('undici')
-  const response = await fetchPublicPage(fetch, dispatcher, url, headers, signal)
+  const response = await fetchPublicPage(fetch, dispatcher, url, headers, signal, body)
   return { response, close: () => Promise.resolve() }
 }
 
@@ -260,10 +269,11 @@ export async function requestVia(
  * @param addresses - all eligible pinned addresses in resolver order.
  * @param headers - request headers inside the tunnel.
  * @param signal - cancellation and the shared request deadline.
+ * @param body - JSON for a POST that refuses redirects; omit for a GET.
  * @returns a response plus the disposer of this request's private tunnel.
  */
 export async function requestViaPinned(
-  proxy: string, url: URL, addresses: readonly PublicAddress[], headers: Record<string, string>, signal: AbortSignal,
+  proxy: string, url: URL, addresses: readonly PublicAddress[], headers: Record<string, string>, signal: AbortSignal, body?: string,
 ): Promise<PinnedResponse> {
   const { Pool, ProxyAgent, fetch } = await import('undici')
   let lastFailure: unknown
@@ -289,7 +299,7 @@ export async function requestViaPinned(
       }))
     } })
     try {
-      return ownPublicResponse(dispatcher, await fetchPublicPage(fetch, dispatcher, url, headers, signal))
+      return ownPublicResponse(dispatcher, await fetchPublicPage(fetch, dispatcher, url, headers, signal, body))
     } catch (error: unknown) {
       await dispatcher.destroy()
       if (tunnel.established || signal.aborted) throw error
@@ -306,6 +316,49 @@ export const publicHttpNetwork = {
   request: requestPinned,
   requestVia,
   requestViaPinned,
+}
+
+/** Public destination policy for a single HTTP request. */
+export interface PublicWebRequestOptions {
+  /** Allow only these proxies to resolve the origin themselves. Omit in standalone compositions. */
+  trustedProxyOrigins?: readonly string[]
+  /** Milliseconds allowed for DNS64 discovery within the request lifetime. */
+  dns64DiscoveryTimeoutMs?: number
+  /** Resolve and validate the hostname. Defaults to the system public-address resolver. */
+  resolve?: typeof publicHttpNetwork.resolve
+  /** JSON for a POST with redirects disabled. Omit for a GET with manual redirects. */
+  body?: string
+}
+
+/**
+ * Send one request to a verified public destination. An explicitly trusted
+ * proxy may resolve the origin and enforce its own destination policy.
+ * @param url - absolute HTTP(S) destination without URL credentials.
+ * @param headers - request headers.
+ * @param signal - cancels resolution, dispatch, and body reads.
+ * @param options - proxy approval, resolution, and request body.
+ * @returns the response and the disposer to call after consuming the body.
+ */
+export async function requestPublicWeb(
+  url: URL, headers: Record<string, string>, signal: AbortSignal, options: PublicWebRequestOptions = {},
+): Promise<PinnedResponse> {
+  if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.username !== '' || url.password !== '') {
+    throw new WebError('The Web endpoint must be an HTTP(S) URL without credentials.', 'WEB_BLOCKED_URL')
+  }
+  if (options.body !== undefined && url.hash !== '') {
+    throw new WebError('The Web API endpoint must be a URL without a fragment.', 'WEB_BLOCKED_URL')
+  }
+  const route = proxyRouteFor(url)
+  const addresses = await (options.resolve ?? publicHttpNetwork.resolve)(url.hostname, signal, {
+    timeoutMs: options.dns64DiscoveryTimeoutMs ?? DEFAULT_DNS64_DISCOVERY_TIMEOUT_MS,
+    ipv4Fallback: !route.proxied,
+  })
+  if (!route.proxied) return await publicHttpNetwork.request(url, addresses, headers, signal, options.body)
+  const trusted = options.trustedProxyOrigins
+  if (trusted !== undefined && !trusted.includes(new URL(route.proxy).origin)) {
+    return await publicHttpNetwork.requestViaPinned(route.proxy, url, addresses, headers, signal, options.body)
+  }
+  return await publicHttpNetwork.requestVia(route.dispatcher, url, headers, signal, options.body)
 }
 
 type LookupCallback = (

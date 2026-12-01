@@ -190,8 +190,7 @@ const PLATFORM_CHAINS: Record<string, readonly SelectedRunner['runner'][]> = {
 
 /**
  * Enforcement completeness a rung claims when selected WITHOUT a probe (a
- * chain of one). `bwrap` and Seatbelt govern every promised file effect by
- * construction, so the claim is a profile fact; `landlock` is listed for the
+ * chain of one). `landlock` is listed for the
  * table's totality but is unreachable without a probe (the Linux chain has
  * two rungs, so it is only ever selected through its probe, whose report is
  * what distinguishes full from per-ABI-partial — and the launcher additionally
@@ -200,7 +199,8 @@ const PLATFORM_CHAINS: Record<string, readonly SelectedRunner['runner'][]> = {
 const STATIC_ENFORCEMENT: Record<SelectedRunner['runner'], SandboxEnforcement> = {
   bwrap: 'full',
   landlock: 'full',
-  seatbelt: 'full',
+  // External services can act with their own authority outside the process profile.
+  seatbelt: 'partial',
   // Everyone stays in both restricting lists for process initialization, but
   // the Low label denies the write authority it used to confer. NTFS hard
   // links still alias a granted workspace file to a path outside it, reads
@@ -587,12 +587,6 @@ export class LocalSandboxProvider extends SandboxProvider {
 
   /** One rung's functional probe (each at most once, via the chain walk). */
   private probeRunner(runner: SelectedRunner['runner']): SandboxEnforcement | 'unusable' {
-    // bwrap's mount profile and Seatbelt's deny-file-write* profile govern
-    // every promised file effect by construction, so their passing probes
-    // are always full enforcement; the Landlock launcher's probe report
-    // distinguishes full from per-ABI-partial, while windows-acl is always
-    // partial for its documented hard-link, unconfined-read, and
-    // AppContainer-ACL boundaries.
     switch (runner) {
       case 'bwrap': {
         const probe = this.internals.probeBwrap ?? (() => defaultProbeBwrap(this.probeTimeoutMs))
@@ -604,7 +598,7 @@ export class LocalSandboxProvider extends SandboxProvider {
       }
       case 'seatbelt': {
         const probe = this.internals.probeSeatbelt ?? (exec => defaultProbeSeatbelt(exec, this.probeTimeoutMs))
-        return probe(this.seatbeltExec()) ? 'full' : 'unusable'
+        return probe(this.seatbeltExec()) ? STATIC_ENFORCEMENT.seatbelt : 'unusable'
       }
       case 'windows-acl': {
         const probe = this.internals.probeWindowsAcl

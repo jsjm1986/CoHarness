@@ -41,9 +41,44 @@ afterEach(async () => {
   context = undefined
   await closeMockServers()
   vi.unstubAllEnvs()
+  vi.unstubAllGlobals()
 })
 
 describe('organization-managed Provider composition', () => {
+  it('binds listing discovery and its stored headers to the managed endpoint and protocol', async () => {
+    const provider = {
+      provider: 'org-listing', displayName: 'Managed listing', driver: 'pi-ai' as const,
+      protocol: 'openai-completions' as const, baseURL: 'https://models.example.test/company',
+      credentialRef: 'DSH_ORG_LISTING_API_KEY', headers: { 'x-tenant': 'private' }, models: [{ id: 'example', name: 'Example' }],
+    }
+    const ctx = new Context()
+    context = ctx
+    const resolve = await managedResolver(ctx, provider, 'fixture-key')
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(StaticModelProviderConfig, { revision: 1, providers: [provider] })
+    await ctx.plugin(LlmPiAi, {})
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({ data: [{ id: 'example' }] }))
+    vi.stubGlobal('fetch', fetch)
+    const probe = { provider: provider.provider, baseURL: provider.baseURL }
+
+    for (const change of [
+      { baseURL: 'https://other.example.test/company' }, { baseURL: `${provider.baseURL}/different` },
+      { api: 'anthropic-messages', apiKey: 'draft-key' },
+    ]) {
+      await expect(ctx.llm.discoverModels('llm-pi-ai', { ...probe, ...change })).rejects.toMatchObject({ code: 'DISCOVERY_FAILED' })
+    }
+    expect(resolve).not.toHaveBeenCalled()
+    expect(fetch).not.toHaveBeenCalled()
+
+    await expect(ctx.llm.discoverModels('llm-pi-ai', { ...probe, baseURL: `${provider.baseURL}/` }))
+      .resolves.toEqual([{ id: 'example', name: 'example' }])
+    expect(resolve).toHaveBeenCalledWith(provider.credentialRef, { provider: provider.provider, baseURL: provider.baseURL })
+    expect(fetch).toHaveBeenCalledOnce()
+    const [url, options] = fetch.mock.calls[0] ?? []
+    expect(url).toEqual(new URL(`${provider.baseURL}/models`))
+    expect(new Headers(options?.headers).get('x-tenant')).toBe('private')
+  })
+
   it('materializes the complete managed profile into capabilities, defaults, and request options', async () => {
     const server = await mockServer([{ events: textEvents }])
     const snapshot: ModelProviderConfigSnapshot = {

@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.1-rc.1.coharness.1/runtime-startup-inputs/guide.md
 document:
-  en: e8f8f49661cdc471c2cc39d0f28ee79f711e868f
-  zh: daafc51763bd0a133d0a9fd4efeb3cdb23e7096c
+  en: 82b2acda286cb63f260b3561a6a8b2f3828e7cbb
+  zh: 5354ab573260302c636abce358ba55c1b3a2943d
 /:
   en: a91b030add31d7f1
   zh: d631fccf42c6049e
@@ -12,8 +12,8 @@ document:
   en: dbab00c1a5a4a734
   zh: 4cb9c3bf11648349
 /runtime-startup-inputs/change:
-  en: 9621137a4e79321b
-  zh: 99c3ab786b3fef07
+  en: 3aa972eaf4815d8e
+  zh: 57dec6bbf30481fa
 /runtime-startup-inputs/migration:
-  en: 9332db55d60bfeae
-  zh: 224de03615fa935b
+  en: 8500d429432c2806
+  zh: 9269776b83f71feb

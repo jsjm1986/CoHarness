@@ -86,6 +86,9 @@ static int start_namespace(void *data) {
       mount("proc", "/proc", "proc", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL) < 0) {
     return failed("project supervisor: mount private proc");
   }
+  if (mount("tmpfs", "/dev/shm", "tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, "mode=1777") < 0) {
+    return failed("project supervisor: mount private shared memory");
+  }
   if (drop_capabilities() < 0) return failed("project supervisor: drop namespace capabilities");
   pid_t runtime = fork();
   if (runtime < 0) return failed("project supervisor: start Runtime");
@@ -123,8 +126,8 @@ int main(int argc, char **argv) {
   struct launch launch = { .argv = argv + 1 };
   if (pipe2(launch.status_pipe, O_CLOEXEC) < 0) return failed("project supervisor: open exit channel");
   _Alignas(max_align_t) static char stack[64 * 1024];
-  pid_t child = clone(start_namespace, stack + sizeof(stack), CLONE_NEWPID | CLONE_NEWNS | SIGCHLD, &launch);
-  if (child < 0) return failed("project supervisor: create process and mount namespaces");
+  pid_t child = clone(start_namespace, stack + sizeof(stack), CLONE_NEWPID | CLONE_NEWNS | CLONE_NEWIPC | SIGCHLD, &launch);
+  if (child < 0) return failed("project supervisor: create process, mount and IPC namespaces");
   close(launch.status_pipe[1]);
   if (drop_capabilities() < 0) {
     kill(child, SIGKILL);

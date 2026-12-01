@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-01-managed-source-admission.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-01-managed-source-admission.md
+document:
+  en: 46f174396a8a72a26fc3ea418220f6316fbbe0dc
+  zh: d81d5e6e8f8a2d09766805eb50cd62173f6d69b6
+/agent-note-managed-destination-approval:
+  en: 4321437bd74ac833
+  zh: c4113d93266126c2
+/agent-note-managed-destination-approval/problem:
+  en: 0f6d1a7f3c6cf781
+  zh: a02837fde9347c6f
+/agent-note-managed-destination-approval/decision:
+  en: 9466d2df332e6fe8
+  zh: 7e74f078366b5d3c
+/agent-note-managed-destination-approval/alternatives-considered:
+  en: cca5c4fcf9c70837
+  zh: 2569281191289973
+/agent-note-managed-destination-approval/consequences:
+  en: f3ad77fd4ede3ca9
+  zh: 0b09ce41aabb646f

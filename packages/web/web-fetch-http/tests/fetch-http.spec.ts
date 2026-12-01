@@ -92,6 +92,34 @@ describe('policy helpers', () => {
 })
 
 describe('public-network policy', () => {
+  it('accepts a public IPv4 answer without looking up DNS64 prefixes', async () => {
+    const resolve = vi.fn(async () => [{ address: '93.184.216.34', family: 4 }])
+    await expect(resolvePublicAddresses('example.test', new AbortController().signal, resolve))
+      .resolves.toEqual([{ address: '93.184.216.34', family: 4 }])
+    expect(resolve).toHaveBeenCalledOnce()
+  })
+
+  it.each(['file:///fixture', 'https://fixture@web.example/', 'https://:fixture@web.example/', 'https://web.example/#fragment'])(
+    'refuses invalid API destinations before resolving %s',
+    async (endpoint) => {
+      await expect(fetchPlugin.requestPublicWeb(new URL(endpoint), {}, new AbortController().signal, { body: '{}' }))
+        .rejects.toMatchObject({ code: 'WEB_BLOCKED_URL' })
+      expect(publicHttpNetwork.resolve).not.toHaveBeenCalled()
+    },
+  )
+
+  it('refuses to follow a validated credential-bearing POST redirect', async () => {
+    const received: Array<{ path: string | undefined; method: string | undefined; authorization: string | undefined }> = []
+    handler = (req, res) => {
+      received.push({ path: req.url, method: req.method, authorization: req.headers.authorization })
+      req.on('end', () => { res.writeHead(307, { location: `${base}/next` }); res.end() })
+      req.resume()
+    }
+    await expect(fetchPlugin.requestPublicWeb(new URL(`${base}/api`), { authorization: 'Bearer test-key' },
+      AbortSignal.timeout(5000), { body: '{}', trustedProxyOrigins: [] })).rejects.toThrow()
+    expect(received).toEqual([{ path: '/api', method: 'POST', authorization: 'Bearer test-key' }])
+  })
+
   it('accepts only globally reachable unicast addresses', () => {
     for (const address of ['8.8.8.8', '2001:4860:4860::8888', '::ffff:8.8.8.8']) {
       expect(isPublicIpAddress(address), address).toBe(true)

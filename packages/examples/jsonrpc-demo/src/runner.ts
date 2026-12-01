@@ -5,7 +5,7 @@
  */
 
 import { existsSync } from 'node:fs'
-import { boot, installFailLoud, loadEnv, resolveConfigPath } from '@deepseek-ai/dsh-app-boot'
+import { boot, installFailLoud, loadLayeredEnv, resolveConfigPath } from '@deepseek-ai/dsh-app-boot'
 
 /* v8 ignore start -- composition over tested app-boot/jsonrpc and executable acceptance paths */
 const NAME = 'dsh-jsonrpc-agent'
@@ -19,7 +19,7 @@ const NAME = 'dsh-jsonrpc-agent'
  */
 export async function runJsonrpcAgent(bareModuleBaseUrl?: string): Promise<void> {
   installFailLoud(NAME)
-  loadEnv(NAME)
+  const environment = loadLayeredEnv(NAME)
 
   // Env wins over argv; empty values are absent. External config defines the deployment.
   const fromEnv = process.env['DSH_CORDIS_CONFIG']
@@ -35,7 +35,9 @@ export async function runJsonrpcAgent(bareModuleBaseUrl?: string): Promise<void>
     process.exit(1)
   }
 
-  const ctx = await boot(NAME, configPath, undefined, undefined, bareModuleBaseUrl)
+  const ctx = await boot(NAME, configPath, undefined, (ctx) => {
+    ctx.provide('launchEnvironment', environment)
+  }, bareModuleBaseUrl)
   let exiting = false
 
   async function disposeAndExit(code: number): Promise<void> {

@@ -1,7 +1,7 @@
 /** Native process helpers use the owning command's cleanup budget. */
 import { execFileSync, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createProcessInspector } from '../src/process-inspector.ts'
 import { createWindowsProcessInspector } from '../src/windows-inspector.ts'
 import { spawnSubprocess, taskkillProcessTree } from '../src/spawn.ts'
@@ -12,6 +12,10 @@ vi.mock('node:child_process', async (importOriginal) => {
 })
 
 describe('native process control deadlines', () => {
+  const systemTaskkill = 'R:\\Windows\\System32\\taskkill.exe'
+  beforeEach(() => { vi.stubEnv('SystemRoot', 'R:\\Windows') })
+  afterEach(() => { vi.unstubAllEnvs() })
+
   it('bounds macOS table and foreground queries with an uncatchable timeout signal', () => {
     const execute = vi.mocked(execFileSync)
     execute.mockReturnValueOnce('77 1 start\n').mockReturnValueOnce('77')
@@ -28,7 +32,7 @@ describe('native process control deadlines', () => {
 
   it('bounds ordinary Windows fallback signalling', () => {
     taskkillProcessTree(77, 41)
-    expect(spawnSync).toHaveBeenLastCalledWith('taskkill', ['/PID', '77', '/T', '/F'], {
+    expect(spawnSync).toHaveBeenLastCalledWith(systemTaskkill, ['/PID', '77', '/T', '/F'], {
       stdio: 'ignore', windowsHide: true, timeout: 41, killSignal: 'SIGKILL',
     })
   })
@@ -36,13 +40,21 @@ describe('native process control deadlines', () => {
   it('bounds both Windows terminal termination tiers', () => {
     const inspector = createWindowsProcessInspector(43)
     inspector.signalGroup(77, 'SIGTERM')
-    expect(spawnSync).toHaveBeenLastCalledWith('taskkill', ['/PID', '77', '/T'], {
+    expect(spawnSync).toHaveBeenLastCalledWith(systemTaskkill, ['/PID', '77', '/T'], {
       stdio: 'ignore', windowsHide: true, timeout: 43, killSignal: 'SIGKILL',
     })
     inspector.signalGroup(77, 'SIGKILL')
-    expect(spawnSync).toHaveBeenLastCalledWith('taskkill', ['/PID', '77', '/T', '/F'], {
+    expect(spawnSync).toHaveBeenLastCalledWith(systemTaskkill, ['/PID', '77', '/T', '/F'], {
       stdio: 'ignore', windowsHide: true, timeout: 43, killSignal: 'SIGKILL',
     })
+  })
+
+  it('does not search for a tree-signalling helper when the system root is unavailable', () => {
+    vi.stubEnv('SystemRoot', 'relative')
+    vi.mocked(spawnSync).mockClear()
+    taskkillProcessTree(77, 41)
+    createWindowsProcessInspector(43).signalGroup(77, 'SIGTERM')
+    expect(spawnSync).not.toHaveBeenCalled()
   })
 
   it('rounds positive fractional grace up to a supported native timeout', () => {
@@ -52,11 +64,11 @@ describe('native process control deadlines', () => {
       encoding: 'utf8', timeout: 1, killSignal: 'SIGKILL',
     })
     taskkillProcessTree(77, 0.5)
-    expect(spawnSync).toHaveBeenLastCalledWith('taskkill', expect.any(Array), {
+    expect(spawnSync).toHaveBeenLastCalledWith(systemTaskkill, expect.any(Array), {
       stdio: 'ignore', windowsHide: true, timeout: 1, killSignal: 'SIGKILL',
     })
     createWindowsProcessInspector(0.5).signalGroup(77, 'SIGKILL')
-    expect(spawnSync).toHaveBeenLastCalledWith('taskkill', expect.any(Array), {
+    expect(spawnSync).toHaveBeenLastCalledWith(systemTaskkill, expect.any(Array), {
       stdio: 'ignore', windowsHide: true, timeout: 1, killSignal: 'SIGKILL',
     })
   })
@@ -81,7 +93,7 @@ describe('native process control deadlines', () => {
         return {} as never
       })
       handle.terminateForHostExit()
-      expect(spawnSync).toHaveBeenLastCalledWith('taskkill', expect.any(Array), {
+      expect(spawnSync).toHaveBeenLastCalledWith(systemTaskkill, expect.any(Array), {
         stdio: 'ignore', windowsHide: true, timeout: 47, killSignal: 'SIGKILL',
       })
       await handle.done

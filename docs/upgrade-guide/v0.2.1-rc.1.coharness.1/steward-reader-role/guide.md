@@ -10,6 +10,8 @@ English | [中文](guide.zh.md)
 
 Steward reads and `dry_run` plans authenticate to PostgreSQL with an organization-specific login. Its grants cover operational metadata. PostgreSQL filters those relations by organization. Approved writes continue through the existing audited transaction. With Steward enabled and the reader absent or invalid, reads and previews return `steward-reader-unavailable`.
 
+The read and preview lane rejects SQL wrappers that interpret nested statements and functions that can suspend or lock other work. Both operations roll back the reader transaction after collecting the result.
+
 ## Migration
 
 1. Apply Gateway PostgreSQL migration `152_steward_read_role.sql`.

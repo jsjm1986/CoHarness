@@ -128,7 +128,20 @@ it('gates install specs by the deployment source policy', async () => {
     .rejects.toMatchObject({ code: 'plugin-management/install-source' })
   await expect(policy.authorizeInstall!({ kind: 'tarball', spec: 'https://cdn.example.com/x.tgz', host: 'cdn.example.com' }))
     .resolves.toBeUndefined()
+  await expect(policy.authorizeInstall!({ kind: 'tarball', spec: '/opt/bundle.tgz', path: '/opt/bundle.tgz' }))
+    .rejects.toMatchObject({ code: 'plugin-management/install-source' })
   expect(request).not.toHaveBeenCalled()
+})
+
+it('admits configured registries or destinations explicitly selected by the operator host policy', () => {
+  const { current, request, lifetime } = fixture()
+  const configured = gatewayPluginManagementAuthorization({ current, request }, lifetime.signal, parseInstallSourcePolicy(undefined))
+  expect(configured.allowsInstallRegistry?.('https://registry.example.test/', true)).toBe(true)
+  expect(configured.allowsInstallRegistry?.('https://registry.example.test/', false)).toBe(false)
+  const sources = parseInstallSourcePolicy('registry:registry.example.test:8443')
+  const restricted = gatewayPluginManagementAuthorization({ current, request }, lifetime.signal, sources)
+  expect(restricted.allowsInstallRegistry?.('https://registry.example.test:8443/deployment/', false)).toBe(true)
+  expect(restricted.allowsInstallRegistry?.('https://registry.example.test/', true)).toBe(false)
 })
 
 it('defaults the source policy to registry specs only and opens every form without one', async () => {

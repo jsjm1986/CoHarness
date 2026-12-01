@@ -1767,6 +1767,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [],
       },
       {
+        signature: 'readonly pluginInstallSources: string | undefined',
+        description: 'Package-source policy supplied by the Runtime\'s launching Gateway.',
+        parameters: [],
+      },
+      {
         signature: 'readonly modelTimings: boolean',
         description: 'Whether managed model phases may emit metadata-only timing samples.',
         parameters: [],
@@ -2569,9 +2574,15 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'authorizeInstall?(spec: ParsedInstallSpec): Promise<void>',
-        description: 'Gate one installable spec by its form before pnpm runs. Present only in deployments that restrict install sources; absent means any spec form is acceptable. The parsed spec, not the raw string, reaches the policy so a URL spelled several ways cannot slip past a host rule.',
+        description: 'Gate one installable spec before inspection or installation. Present only in deployments that restrict install sources; absent means any spec form is acceptable. The parsed spec, not the raw string, reaches the policy so a URL spelled several ways cannot slip past a host rule.',
         parameters: [{ name: 'spec', description: 'the parsed install spec.' }],
         returns: 'After the deployment permits the source; rejects with \'plugin-management/install-source\' otherwise.',
+      },
+      {
+        signature: 'allowsInstallRegistry?(registry: string, configured: boolean): boolean',
+        description: 'Admit an effective registry URL before lookup or installation. Omit for profiles that accept caller-selected registries.',
+        parameters: [{ name: 'registry', description: 'the normalized URL supplied to pnpm.' }, { name: 'configured', description: 'whether the profile\'s deployment configuration offers this URL.' }],
+        returns: 'Whether this registry may be contacted.',
       },
       {
         signature: 'readDesiredState?(): Promise<PluginDesiredStateSnapshot>',
@@ -7631,7 +7642,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'GatewayRuntimeCredential',
-    declaration: 'export interface GatewayRuntimeCredential {\n    version: 1;\n    gatewayUrl: string;\n    organization: string;\n    runtime: GatewayRuntimeIdentity;\n    nodeId?: Branded<\'RuntimeNodeId\'>;\n    token: string;\n    principalPublicKey: string;\n    streamPrincipalRenewal?: StreamPrincipalRenewalConfig;\n    approvedPluginMarketIndexes?: readonly string[];\n    trustedWebProxyOrigins?: readonly string[];\n}',
+    declaration: 'export interface GatewayRuntimeCredential {\n    version: 1;\n    gatewayUrl: string;\n    organization: string;\n    runtime: GatewayRuntimeIdentity;\n    nodeId?: Branded<\'RuntimeNodeId\'>;\n    token: string;\n    principalPublicKey: string;\n    streamPrincipalRenewal?: StreamPrincipalRenewalConfig;\n    approvedPluginMarketIndexes?: readonly string[];\n    pluginInstallSources?: string;\n    trustedWebProxyOrigins?: readonly string[];\n}',
   },
   {
     name: 'GatewayRuntimeIdentity',

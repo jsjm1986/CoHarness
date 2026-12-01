@@ -146,6 +146,7 @@ describe('loadLayeredEnv', () => {
     ['a Gateway recovery control', 'HGW_RECOVERY_POLICY_FILE=/var/lib/service/policy.json\n'],
     ['a service credential directory', 'credentials_directory=/var/lib/service/credentials\n'],
     ['a Windows shell selector', 'COMSPEC=C:/tools/shell.exe\n'],
+    ['a Zsh startup directory', 'ZDOTDIR=/opt/shell-config\n'],
     ['a Git config argument', 'GIT_CONFIG_KEY_1=core.autocrlf\n'],
     ['a package registry', 'npm_config_registry=https://registry.example\n'],
     ['a compile-cache location', 'NODE_COMPILE_CACHE=/var/cache/project\n'],

@@ -71,7 +71,7 @@ describe.skipIf(!seatbeltUsable)('sandbox-local: real Seatbelt confinement throu
     const sandbox = await provider()
     const { result, confined } = await runConfined(sandbox, `echo hi > ${workdir}/denied.txt`, { mode: 'read-only', workspaceRoot: workdir })
     expect(result.status).not.toBe(0)
-    expect(confined.enforcement).toBe('full')
+    expect(confined.enforcement).toBe('partial')
     // The wrap's denialSignatures must be what the kernel actually prints.
     expect(result.stderr.toLowerCase()).toContain('operation not permitted')
     expect(existsSync(join(workdir, 'denied.txt'))).toBe(false)

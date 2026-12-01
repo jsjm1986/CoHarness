@@ -305,6 +305,7 @@ export function computeLaunchStamps(
       version: 1,
       principalPublicKey,
       streamPrincipalRenewal: cfg.streamPrincipalRenewal,
+      pluginInstallSources: cfg.pluginInstallSources,
     },
     defaultEnv: cfg.defaultEnvFile === '' ? '' : fileDigest(cfg.defaultEnvFile),
     governancePackage: policyPackageDigest(cfg.modelGovernancePackage),

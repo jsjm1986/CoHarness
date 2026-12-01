@@ -47,13 +47,10 @@ export interface StewardQueryResult {
 }
 
 /**
- * Functions denied on the read lane: every entry escapes the READ ONLY
- * wrapper — `set_config` and session-level advisory locks persist on the
- * pooled connection past COMMIT, signaling functions reach other backends,
- * file readers exfiltrate host files, `dblink`/`postgres_fdw` open side
- * channels, and `pg_sleep` burns pool slots. The write lane still permits
- * them through an approved statement. Plans use the restricted login because
- * PostgreSQL can evaluate expressions during planning.
+ * The read lane excludes functions that alter session or server state, block
+ * other tenants, or run statements outside this lane's SQL screening. Plans
+ * use the same restricted login because PostgreSQL can evaluate expressions
+ * during planning.
  */
 const READ_LANE_DENY = new Set([
   'pg_terminate_backend', 'pg_cancel_backend', 'pg_signal_backend', 'pg_reload_conf',
@@ -61,13 +58,16 @@ const READ_LANE_DENY = new Set([
   'pg_advisory_lock', 'pg_advisory_lock_shared', 'pg_advisory_unlock',
   'pg_advisory_unlock_shared', 'pg_advisory_unlock_all',
   'pg_try_advisory_lock', 'pg_try_advisory_lock_shared',
+  'pg_advisory_xact_lock', 'pg_advisory_xact_lock_shared',
+  'pg_try_advisory_xact_lock', 'pg_try_advisory_xact_lock_shared',
   'pg_notify', 'pg_read_file', 'pg_read_binary_file', 'pg_stat_file',
   'pg_ls_dir', 'pg_ls_logdir', 'pg_ls_waldir', 'pg_ls_archive_statusdir', 'pg_ls_tmpdir',
   'lo_import', 'lo_export',
   'dblink', 'dblink_exec', 'dblink_send_query', 'dblink_cancel_query',
   'dblink_connect', 'dblink_connect_u',
   'postgres_fdw_disconnect', 'postgres_fdw_disconnect_all',
-  'pg_sleep',
+  'pg_sleep', 'pg_sleep_for', 'pg_sleep_until',
+  'query_to_xml', 'query_to_xmlschema', 'query_to_xml_and_xmlschema',
 ])
 
 /**
@@ -258,7 +258,7 @@ export class StewardQueryService {
         ])
         await client.query('COMMIT')
       } else {
-        await client.query('COMMIT')
+        await client.query('ROLLBACK')
         afterRelease = () => this.journal(subject, statement, classification, false, 'ok', null, rowCount, bytes, null, input.approvalId)
       }
       return output
@@ -301,7 +301,7 @@ export class StewardQueryService {
       // closed the grammar requires an ExplainableStmt, so a leading ANALYZE
       // in the statement is a syntax error, and ANALYZE OFF is pinned anyway.
       const { output, bytes } = await boundedStatement(client, `EXPLAIN (ANALYZE OFF) ${statement}`, classification, true, rowLimit)
-      await client.query('COMMIT')
+      await client.query('ROLLBACK')
       afterRelease = () => this.journal(subject, statement, classification, true, 'ok', null, output.rowCount, bytes, null, approvalId)
       return output
     } catch (error) {

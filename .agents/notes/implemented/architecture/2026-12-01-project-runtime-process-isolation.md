@@ -10,7 +10,7 @@ Shared Linux project accounts preserve the permission and ownership of existing 
 
 ## Decision
 
-systemd starts a statically linked, host-installed supervisor with the existing Runtime UID. Only setup needs `CAP_SYS_ADMIN` and `CAP_SETPCAP`. It creates the PID and mount namespaces, mounts the corresponding `/proc`, and drops all capabilities in both supervisor processes. Namespace PID 1 forwards signals to the Runtime, reaps descendants and waits for the Runtime exit. The host supervisor joins namespace exit and reports the exact child's normal exit or signal to systemd. The inherited systemd credential files, work directory, mounts, and resource limits apply to the Runtime.
+systemd starts a statically linked, host-installed supervisor with the existing Runtime UID. Only setup needs `CAP_SYS_ADMIN` and `CAP_SETPCAP`. It creates PID, mount and IPC namespaces, mounts their own `/proc` and `/dev/shm`, and drops all capabilities in both supervisor processes. System V IPC and POSIX shared memory are isolated by separate kernel mechanisms. Namespace PID 1 forwards signals to the Runtime, reaps descendants and waits for the Runtime exit. The host supervisor joins namespace exit and reports the exact child's normal exit or signal to systemd. The inherited systemd credential files, work directory, mounts, and resource limits apply to the Runtime.
 
 The binary and path components are root-owned. The executable contributes to project launch stamps, including Steward. A unit with a reserved shutdown code may report failure while its masked generation has no remaining process range. Gateway checks that state separately from the existing signed durability receipt.
 

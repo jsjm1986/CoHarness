@@ -38,7 +38,8 @@ export function recoveryArtifactHasher(): (filename: string, dependencyClosure?:
     const buffer = Buffer.allocUnsafe(64 * 1024)
     const walk = (dir: string): void => {
       for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
-        if (entry.name === 'node_modules' || entry.name === '.git' || /(?:\.map|\.tsbuildinfo|\.d\.[cm]?ts)$/.test(entry.name)) continue
+        if (!dependencyClosure && (entry.name === 'node_modules' || entry.name === '.git')) continue
+        if (/(?:\.map|\.tsbuildinfo|\.d\.[cm]?ts)$/.test(entry.name)) continue
         if (gatewayPolicyProjection && dir === root && !['package.json', 'lib', 'locale', 'cordis.patch.yml', 'cordis.admin.patch.yml'].includes(entry.name)) continue
         const path = join(dir, entry.name)
         if (entry.isDirectory()) walk(path)

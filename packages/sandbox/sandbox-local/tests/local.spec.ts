@@ -338,7 +338,7 @@ describe('the platform chains', () => {
     const confined = await sandbox.confine(['bash', '-c', 'echo hi'], RO)
     expect(confined).toEqual({
       argv: ['sandbox-exec', ...seatbeltProfileArgs(RO), '--', 'bash', '-c', 'echo hi'],
-      enforcement: 'full',
+      enforcement: 'partial',
       denialSignatures: ['operation not permitted'],
       runnerFailureRules: [{ fatalSignatures: ['sandbox-exec: '] }],
     })
@@ -388,7 +388,7 @@ describe('the platform chains', () => {
     const { sandbox } = await setup({}, { chain: ['bwrap', 'seatbelt'], probeBwrap, seatbeltExec: exec })
     const confined = await sandbox.confine(['true'], RO)
     expect(confined.argv[0]).toBe(exec)
-    expect(confined.enforcement).toBe('full')
+    expect(confined.enforcement).toBe('partial')
     expect(probeBwrap).toHaveBeenCalledTimes(1)
   })
 
@@ -503,7 +503,7 @@ describe('the default seatbelt probe (sandbox-exec contract)', () => {
     const confined = await sandbox.confine(['true'], RO)
     expect(confined).toEqual({
       argv: [exec, ...seatbeltProfileArgs(RO), '--', 'true'],
-      enforcement: 'full',
+      enforcement: 'partial',
       denialSignatures: ['operation not permitted'],
       runnerFailureRules: [{ fatalSignatures: ['sandbox-exec: '] }],
     })

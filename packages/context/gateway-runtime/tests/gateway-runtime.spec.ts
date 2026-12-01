@@ -67,6 +67,16 @@ afterEach(() => {
 })
 
 describe('Gateway runtime credential', () => {
+  it('carries the operator’s package-source policy to both Runtime kinds', () => {
+    const { credential } = fixture()
+    const pluginInstallSources = 'registry:mirror.example.org:8443'
+    for (const kind of ['project', 'user']) {
+      expect(parseGatewayRuntimeCredential({ ...credential, runtime: { ...credential.runtime, kind }, pluginInstallSources })
+        .pluginInstallSources).toBe(pluginInstallSources)
+    }
+    expect(() => parseGatewayRuntimeCredential({ ...credential, pluginInstallSources: [] })).toThrow('invalid Gateway plugin install source policy')
+  })
+
   it('accepts canonical proxy origin approvals only on a project launch credential', () => {
     const { credential } = fixture()
     const trustedWebProxyOrigins = ['http://mirror.example:8080', 'https://market.example']

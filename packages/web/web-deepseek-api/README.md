@@ -52,7 +52,7 @@ Run the real API tests with `DEEPSEEK_API_KEY` and `DEEPSEEK_SEARCH_API_TEST_BAS
 
 A Session using the `deepseek-account` route asks the account service for a token authorized for the resolved endpoint and sends it as `x-dsh-auth-token`; the public Search and Fetch routes accepted it on 2026-10-16. Otherwise a non-empty literal `apiKey` wins over `apiKeyEnv`; the reference resolves through `ctx.credentials`, or the launch environment when that service is absent. API keys use `Authorization: Bearer`. Credential resolution and endpoint selection share one settings snapshot.
 
-In a managed shared project, the deployment key stays bound to the configured API base and reference. A project settings override can use a key from the project credential file or project workspace environment.
+In personal and project Gateway Runtimes, the deployment key applies to the configured API base and credential reference. Settings overrides use keys from the local credential store or workspace environment. An API base selected in settings must resolve to public addresses. Requests pin the verified addresses unless the administrator has approved the selected proxy to validate and resolve the target. Deployment configuration can name a private endpoint directly.
 
 ### Results and failures
 

@@ -12,6 +12,7 @@ import type {} from '@deepseek-ai/dsh-agent'
 import { credentialRef, type CredentialRef } from '@deepseek-ai/dsh-credentials'
 import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
 import { readWebResponseJson, WebError } from '@deepseek-ai/dsh-web'
+import { requestPublicWeb } from '@deepseek-ai/dsh-web-fetch-http'
 
 const ACCOUNT_PROVIDER = 'deepseek-account'
 
@@ -37,6 +38,8 @@ export interface DeepSeekWebAuth {
   resolveApiKey?: () => Promise<string | undefined>
   /** Credential reference named by missing-key diagnostics. */
   apiKeyEnv?: CredentialRef
+  /** For user-selected managed endpoints, validate and pin public addresses except at these trusted proxies. */
+  publicProxyOrigins?: readonly string[]
 }
 
 /** User-owned endpoint settings named by dispatch failures. */
@@ -80,7 +83,7 @@ interface DeepSeekWebRequest<T> {
  */
 export function deepSeekWebAuth(
   ctx: Context,
-  config: { apiKey: string | undefined; apiKeyEnv: string; projectKeyOnly: boolean },
+  config: { apiKey: string | undefined; apiKeyEnv: string; localKeyOnly: boolean },
 ): DeepSeekWebAuth {
   const apiKeyEnv = credentialRef(config.apiKeyEnv)
   const literalApiKey = config.apiKey !== undefined && config.apiKey.length > 0
@@ -98,7 +101,7 @@ export function deepSeekWebAuth(
     resolveApiKey: async () => {
       const credentials = ctx.get('credentials')
       const credential = credentials === undefined ? launchEnvironmentOf(ctx).get(apiKeyEnv) : await credentials.resolve(apiKeyEnv)
-      if (config.projectKeyOnly && credential?.source !== 'project-env' && credential?.source !== 'file') return undefined
+      if (config.localKeyOnly && credential?.source !== 'project-env' && credential?.source !== 'file') return undefined
       return credential !== undefined && credential.value.length > 0 ? credential.value : undefined
     },
     apiKeyEnv,
@@ -147,29 +150,37 @@ interface SearchAuth {
 export async function dispatchDeepSeekWeb<T>(
   options: DeepSeekWebAuth, request: DeepSeekWebRequest<T>, signal?: AbortSignal,
 ): Promise<T> {
-  const { endpoint, body, decode, recordRequest, guidance } = request
+  const { endpoint, body, recordRequest, guidance } = request
   const auth = await authHeaders(options, request, signal)
   throwIfSearchAborted(signal)
   recordRequest?.(endpoint)
   throwIfSearchAborted(signal)
-  let response: Response
+  const headers = {
+    ...auth.headers,
+    ...request.headers,
+    'content-type': 'application/json',
+    'accept': 'application/json',
+    'user-agent': USER_AGENT,
+  }
+  const json = JSON.stringify(body)
+  let response: Response | Awaited<ReturnType<typeof requestPublicWeb>>['response']
+  let close: (() => Promise<void>) | undefined
   /* jscpd:ignore-start */
   try {
-    response = await fetch(endpoint, {
-      method: 'POST',
-      redirect: 'error',
-      headers: {
-        ...auth.headers,
-        ...request.headers,
-        'content-type': 'application/json',
-        'accept': 'application/json',
-        'user-agent': USER_AGENT,
-      },
-      body: JSON.stringify(body),
-      ...signal !== undefined ? { signal } : {},
-    })
+    if (options.publicProxyOrigins === undefined) {
+      response = await fetch(endpoint, {
+        method: 'POST', redirect: 'error', headers, body: json, ...signal !== undefined ? { signal } : {},
+      })
+    } else {
+      const dispatched = await requestPublicWeb(new URL(endpoint), headers, signal ?? new AbortController().signal, {
+        body: json, trustedProxyOrigins: options.publicProxyOrigins,
+      })
+      response = dispatched.response
+      close = () => dispatched.close()
+    }
   } catch (error: unknown) {
     if (signal?.aborted === true || isAbortError(error)) throw searchAborted(signal, error)
+    if (error instanceof WebError && error.code === 'WEB_BLOCKED_URL') throw error
     throw searchEndpointError(
       guidance,
       endpoint,
@@ -178,7 +189,19 @@ export async function dispatchDeepSeekWeb<T>(
     )
   }
   /* jscpd:ignore-end */
+  try {
+    return await decodeDeepSeekResponse(response, request, auth.kind, signal)
+  } finally {
+    await close?.()
+  }
+}
 
+async function decodeDeepSeekResponse<T>(
+  response: Response | Awaited<ReturnType<typeof requestPublicWeb>>['response'],
+  { endpoint, guidance, decode }: DeepSeekWebRequest<T>,
+  authKind: SearchAuth['kind'],
+  signal: AbortSignal | undefined,
+): Promise<T> {
   if (!response.ok) {
     const status = response.status
     let message = `DeepSeek API error (HTTP ${status})`
@@ -200,7 +223,7 @@ export async function dispatchDeepSeekWeb<T>(
     }
     // The account service released this token only for its inference
     // origin, so the endpoint is not what the user must change.
-    if (status === 401 && auth.kind === 'account') throw accountRejectedError(message)
+    if (status === 401 && authKind === 'account') throw accountRejectedError(message)
     throw searchEndpointError(guidance, endpoint, message)
   }
 

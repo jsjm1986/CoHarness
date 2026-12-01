@@ -8,7 +8,7 @@
  * @module dsh-subprocess-local/spawn
  */
 
-import { type ChildProcess, type SpawnOptions, spawn, spawnSync } from 'node:child_process'
+import { type ChildProcess, type SpawnOptions, spawn } from 'node:child_process'
 import type { Readable } from 'node:stream'
 import { setTimeout as sleepMs } from 'node:timers/promises'
 import { scrubbedParentEnv, SubprocessError } from '@deepseek-ai/dsh-subprocess'
@@ -25,6 +25,7 @@ import { waitWithAbort } from './managed-owner.ts'
 import { controlEnvironment, controlPipe } from './control-spawn.ts'
 import { SUBPROCESS_CONTROL_FD } from '@deepseek-ai/dsh-subprocess/control'
 import { linuxProcessGroupLiveMember } from './process-inspector.ts'
+import { signalWindowsTree } from './windows-taskkill.ts'
 import { OutputCollector, prepareManagedProcessBinding, type SpillFailureReporter } from './output.ts'
 
 type SpawnProcess = (
@@ -114,16 +115,7 @@ export function killGroup(pid: number | undefined, sig: NodeJS.Signals): void {
  * @param commandTimeoutMs - owning spawn's grace period, bounding this native helper.
  */
 export function taskkillProcessTree(pid: number | undefined, commandTimeoutMs: number): void {
-  if (pid === undefined || pid <= 0) return
-  // Outcome deliberately unchecked: an already-absent tree (status 128), exit
-  // races, and a missing taskkill binary (spawnSync reports, never throws) are
-  // as tolerable here as ESRCH is for a POSIX group signal.
-  spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
-    stdio: 'ignore',
-    windowsHide: true,
-    timeout: Math.ceil(commandTimeoutMs),
-    killSignal: 'SIGKILL',
-  })
+  signalWindowsTree(pid, true, commandTimeoutMs)
 }
 
 /**

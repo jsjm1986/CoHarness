@@ -51,8 +51,8 @@ const pluginStatePath = '/internal/runtime/plugin-state'
 /**
  * The spec forms the organization lets a managed profile install from, keyed by
  * kind. A kind's host set is undefined when every host is allowed; git and
- * tarball specs carrying a host not in the set are refused. Registry specs
- * resolve through the profile's own registries, so no host list applies.
+ * tarball specs require a matching host when the form has a host rule.
+ * A registry host rule restricts the actual pnpm registry destinations.
  */
 export type InstallSourcePolicy = ReadonlyMap<InstallSpecKind, ReadonlySet<string> | undefined>
 
@@ -160,13 +160,22 @@ export function gatewayPluginManagementAuthorization(
         if (sources === undefined) return
         const host = 'host' in spec ? spec.host : undefined
         const rule = sources.get(spec.kind)
-        if (sources.has(spec.kind) && (rule === undefined || host === undefined || rule.has(host))) return
+        if (sources.has(spec.kind) && (spec.kind === 'registry' || rule === undefined
+          || (host !== undefined && rule.has(host.toLowerCase())))) return
         throw new RemoteError(
           'plugin-management/install-source',
           `The organization does not allow installing plugins from ${spec.kind}${host === undefined ? '' : ` host ${host}`} specs.`,
           {},
         )
       })
+    },
+    allowsInstallRegistry(registry, configured) {
+      signal.throwIfAborted()
+      const url = new URL(registry)
+      if (url.username !== '' || url.password !== '' || url.hash !== '') return false
+      if (sources === undefined) return true
+      const rule = sources.get('registry')
+      return rule === undefined ? configured : rule.has(url.host)
     },
   }
 }

@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
 import type { EntryOptions } from '@deepseek-ai/cordis-plugin-loader'
@@ -195,6 +195,21 @@ it('reviews a custom plugin separately and invalidates its approval when a decla
   expect(f.output()).toContain('import:custom-plugin')
   expect(readFileSync(file, 'utf8')).toContain('apply')
   writeFileSync(dependency, 'export const value = 2')
+  expect(() => prepareProfileEntries(ctx, entries, f.parentURL)).toThrow('artifact changed')
+})
+
+it('includes bytes present in a custom package’s bundled dependency directories in its approval', async () => {
+  const f = fixture()
+  const file = f.plugin('custom-plugin')
+  const nested = join(dirname(file), 'node_modules', 'bundled-library')
+  mkdirSync(nested, { recursive: true })
+  const artifact = join(nested, 'index.mjs')
+  writeFileSync(artifact, 'export const value = 1')
+  const entries = [{ id: 'custom', name: 'custom-plugin' }]
+  const inspection = inspectRecoveryComposition({ entries, trustedEntries: [], parentURL: f.parentURL, resolveTrustedModule: f.modulePath })
+  const permission = f.policy(entries, [], [inspection.items[0]!.itemDigest])
+  const ctx = await f.run(entries, permission)
+  writeFileSync(artifact, 'export const value = 2')
   expect(() => prepareProfileEntries(ctx, entries, f.parentURL)).toThrow('artifact changed')
 })
 

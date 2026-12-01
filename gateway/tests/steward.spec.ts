@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { Pool } from 'pg'
 import type { RuntimeId } from '../src/runtime-catalog.ts'
 import { createPostgresPool, runMigrations, transaction } from '../src/postgres/database.ts'
@@ -443,6 +443,9 @@ describePg('PostgreSQL steward space', () => {
       "SELECT '/* ', pg_sleep(60), ' */'",
       "SELECT E'\\'', pg_sleep(60), ''",
       'SELECT U&"pg_\\0073leep"(60)',
+      ...['pg_sleep_for', 'pg_sleep_until', 'pg_advisory_xact_lock', 'pg_advisory_xact_lock_shared',
+        'pg_try_advisory_xact_lock', 'pg_try_advisory_xact_lock_shared', 'query_to_xml', 'query_to_xmlschema',
+        'query_to_xml_and_xmlschema', 'pg_notify'].map(name => `SELECT 1 AS "${name}"`),
     ]
     for (const sql of deniedStatements) {
       await expect(stewardQueries.query(subject, { sql, dryRun: false, rowLimit: 1 }))
@@ -593,6 +596,21 @@ describePg('PostgreSQL steward space', () => {
     expect(empty).toMatchObject({ columns: ['value'], rows: [], rowCount: 0, truncated: false })
     const quoted = await stewardQueries.query(subject, { sql: "SELECT '; COMMIT;' AS value", dryRun: false, rowLimit: 1 })
     expect(quoted.rows).toEqual([{ value: '; COMMIT;' }])
+  })
+
+  it('returns results and plans before releasing the rolled-back read transaction', async () => {
+    const subject = { organizationId, projectInternalId: stewardInternalId, runtimeId: stewardRuntimeId, generation: 1 }
+    const client = await reader.connect()
+    const query = vi.spyOn(client, 'query')
+    client.release()
+    try {
+      const sql = 'SELECT 1 AS value'
+      await expect(stewardQueries.query(subject, { sql, dryRun: false, rowLimit: 1 })).resolves.toMatchObject({ rows: [{ value: 1 }] })
+      await expect(stewardQueries.query(subject, { sql, dryRun: true, rowLimit: 1 })).resolves.toMatchObject({ plan: expect.any(Array) })
+      expect(query.mock.calls.map(call => call[0]).filter(statement => typeof statement === 'string'
+        && ['BEGIN READ ONLY', 'COMMIT', 'ROLLBACK', 'DISCARD ALL'].includes(statement)))
+        .toEqual(['BEGIN READ ONLY', 'ROLLBACK', 'DISCARD ALL', 'BEGIN READ ONLY', 'ROLLBACK', 'DISCARD ALL'])
+    } finally { query.mockRestore() }
   })
 
   it('drains write RETURNING rows without returning them or losing the affected count', async () => {

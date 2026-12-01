@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { chmod, chown, copyFile, mkdir, mkdtemp, readFile, readlink, rm, writeFile } from 'node:fs/promises'
+import { chmod, chown, copyFile, mkdir, mkdtemp, readFile, readlink, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
 import { SystemdLauncher } from '../lib/launcher.js'
@@ -81,11 +81,17 @@ try {
   assert.ok(second.state.roots.includes(first.runtime.runtimeKey))
   assert.notEqual(first.state.namespace, second.state.namespace)
   assert.notEqual(first.state.namespace, await readlink('/proc/self/ns/pid'))
+  assert.notEqual(first.state.ipcNamespace, second.state.ipcNamespace)
+  assert.notEqual(first.state.ipcNamespace, await readlink('/proc/self/ns/ipc'))
+  assert.notEqual(first.state.sharedMemoryDevice, second.state.sharedMemoryDevice)
+  assert.notEqual(first.state.sharedMemoryDevice, (await stat('/dev/shm')).dev)
   const adopted = new SystemdLauncher(options).attach(first.runtime)
   assert.equal(await adopted.isAlive(), true)
   await writeFile(join(first.runtime.dshHome, 'crash-once'), '', { mode: 0o644 })
   const restarted = await first.ready(first.state.boot)
   assert.notEqual(restarted.namespace, second.state.namespace)
+  assert.notEqual(restarted.ipcNamespace, second.state.ipcNamespace)
+  assert.notEqual(restarted.sharedMemoryDevice, second.state.sharedMemoryDevice)
   assert.equal(restarted.credentialHash, first.state.credentialHash)
   assert.equal(await adopted.isAlive(), true)
   assert.equal(await adopted.terminate(5_000), 'confirmed')
@@ -102,7 +108,7 @@ try {
   assert.equal(systemctl('show', second.unit, '--property=ExecMainStatus', '--value').trim(), '80')
   assert.notEqual(systemctl('show', second.unit, '--property=SubState', '--value').trim(), 'auto-restart')
   assert.equal(systemctl('show', second.unit, '--property=NRestarts', '--value').trim(), '0')
-  process.stdout.write('Project units retained their shared UID, credentials, restart policy and signed stop receipt in distinct PID namespaces.\n')
+  process.stdout.write('Project units retained their shared UID, credentials, restart policy and signed stop receipt with separate PID, IPC and shared-memory state.\n')
 } finally {
   for (const { unit, legacy } of scopes) {
     try { systemctl('stop', unit) }

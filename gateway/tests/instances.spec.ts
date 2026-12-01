@@ -1143,6 +1143,18 @@ describe('InstanceManager', () => {
     } finally { info.mockRestore() }
   })
 
+  it('delivers package-source policy in the private launch credential', async () => {
+    const sources = 'registry:registry.example.org,tarball:packages.example.org'
+    const { alice, cfg, db } = await setup({ HGW_PLUGIN_INSTALL_SOURCES: sources })
+    const launcher = new LocalLauncher(cfg)
+    const start = vi.fn((runtime: Parameters<LocalLauncher['start']>[0]) => launcher.start(runtime))
+    manager = new InstanceManager(db, cfg, { instancesOutliveGateway: false, start })
+    await manager.ensureRunning(alice, 'explicit')
+    expect(start).toHaveBeenCalledOnce()
+    const credential = start.mock.calls[0]?.[0].gatewayCredential
+    expect(JSON.parse(credential ?? '{}')).toMatchObject({ pluginInstallSources: sources, runtime: { kind: 'user' } })
+  })
+
   it('cancels before local allocation even when node admission resolves after stop', async () => {
     const { alice, cfg, db } = await setup()
     let entered!: () => void, grant!: () => void

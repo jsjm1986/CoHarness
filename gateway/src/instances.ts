@@ -1890,6 +1890,7 @@ export class InstanceManager {
         gatewayUrl: `http://127.0.0.1:${String(this.cfg.port)}`,
         organization: this.cfg.organizationSlug,
         runtime: { ...runtime.target, generation },
+        ...this.cfg.pluginInstallSources === undefined ? {} : { pluginInstallSources: this.cfg.pluginInstallSources },
         ...(runtime.kind === 'project' ? {
           approvedPluginMarketIndexes: this.cfg.projectPluginMarketIndexes,
           trustedWebProxyOrigins: this.cfg.trustedProjectWebProxyOrigins,

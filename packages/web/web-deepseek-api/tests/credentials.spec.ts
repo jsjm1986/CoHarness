@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { Response as UndiciResponse } from 'undici'
 import { Context } from '@deepseek-ai/cordis'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import LocalCredentialProvider from '@deepseek-ai/dsh-credentials-local'
@@ -10,6 +11,7 @@ import { DSH_LAUNCH_ENVIRONMENT_KEY, createLaunchEnvironmentSnapshot } from '@de
 import { SettingsProvider } from '@deepseek-ai/dsh-settings'
 import WebRuntime from '@deepseek-ai/dsh-web'
 import * as webApiPlugin from '@deepseek-ai/dsh-web-deepseek-api'
+import * as publicHttp from '@deepseek-ai/dsh-web-fetch-http'
 
 const BASE = 'https://api.deepseek.test/v1/tools'
 
@@ -41,7 +43,7 @@ async function mount(ctx: Context, config: Record<string, unknown>, environment:
   await ctx.plugin(webApiPlugin, { baseURL: BASE, ...config })
 }
 
-afterEach(() => { vi.unstubAllGlobals() })
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 describe('web-deepseek-api API-key resolution', () => {
   it('resolves the referenced credential for each request, so a stored or rotated key needs no restart', async () => {
@@ -111,6 +113,10 @@ describe('web-deepseek-api API-key resolution', () => {
       { DEEPSEEK_API_KEY: 'service-key' }, { PROJECT_WEB_KEY: 'project-key' }, ['Bearer project-key']],
   ] as const)('%s in shared projects', async (_name, settings, processEnv, projectEnv, expected) => {
     const authorization = captureAuthorization()
+    const release = vi.fn(async () => {})
+    const dispatch = vi.spyOn(publicHttp, 'requestPublicWeb').mockImplementation(async () => ({
+      response: UndiciResponse.json({ results: [] }), close: release,
+    }))
     const ctx = new Context()
     try {
       ctx.provide('collaborationRequired', true)
@@ -121,10 +127,47 @@ describe('web-deepseek-api API-key resolution', () => {
       await ctx.plugin(WebRuntime, { searchProvider: 'deepseek-search-api' })
       await ctx.plugin(webApiPlugin, { baseURL: BASE })
       expect(ctx.settings.get(webApiPlugin.WEB_DEEPSEEK_API_SETTINGS_NAMESPACE)).toMatchObject({ baseURL: BASE, ...settings })
-      const request = ctx.web.search({ query: 'project search' })
+      const signal = new AbortController().signal
+      const request = ctx.web.search({ query: 'project search' }, signal)
       if (expected.length === 0) await expect(request).rejects.toMatchObject({ code: 'WEB_PROVIDER_CREDENTIAL_MISSING' })
       else await request
-      expect(authorization()).toEqual(expected)
+      expect([...authorization(), ...dispatch.mock.calls.map(([, headers]) => new Headers(headers).get('authorization'))]).toEqual(expected)
+      if ('baseURL' in settings && expected.length > 0) {
+        expect(dispatch).toHaveBeenCalledWith(new URL(`${settings.baseURL}/search`), expect.any(Object), expect.any(AbortSignal),
+          expect.objectContaining({ trustedProxyOrigins: [] }))
+        expect(release).toHaveBeenCalledOnce()
+      }
     } finally { await ctx.fiber.dispose() }
+  })
+
+  it('confines personal Gateway overrides to explicit local credentials and verified public API destinations', async () => {
+    const authorization = captureAuthorization()
+    const dir = await mkdtemp(join(tmpdir(), 'dsh-managed-web-'))
+    const ctx = new Context()
+    try {
+      ctx.provide(DSH_LAUNCH_ENVIRONMENT_KEY, createLaunchEnvironmentSnapshot([
+        { source: 'process', values: { DSH_GATEWAY_CREDENTIAL_FILE: '/service/credential' } },
+        { source: 'user-env', values: { DEEPSEEK_API_KEY: 'service-key' } },
+      ]))
+      await ctx.plugin(LocalCredentialProvider, { path: join(dir, 'credentials.yaml'), watch: false })
+      await ctx.plugin(ProjectWebSettings, { baseURL: 'http://127.0.0.1:1/tools' })
+      await ctx.plugin(WebRuntime, { searchProvider: 'deepseek-search-api', fetchProvider: 'deepseek-fetch-api' })
+      await ctx.plugin(webApiPlugin, { baseURL: BASE })
+      await expect(ctx.web.search({ query: 'q' })).rejects.toMatchObject({ code: 'WEB_PROVIDER_CREDENTIAL_MISSING' })
+      await ctx.credentials.set(credentialRef('DEEPSEEK_API_KEY'), 'local-key')
+      await expect(ctx.web.search({ query: 'q' })).rejects.toMatchObject({ code: 'WEB_BLOCKED_URL' })
+      await expect(ctx.web.fetch({ url: 'https://example.test/page' })).rejects.toMatchObject({ code: 'WEB_BLOCKED_URL' })
+      expect(authorization()).toEqual([])
+    } finally {
+      await ctx.fiber.dispose()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('validates a direct public-only provider request without a caller signal', async () => {
+    const provider = new webApiPlugin.DeepSeekSearchApiProvider(() => ({
+      baseURL: 'http://127.0.0.1:1/tools', apiKey: 'fixture-key', publicProxyOrigins: [], count: 1,
+    }))
+    await expect(provider.search({ query: 'q' })).rejects.toMatchObject({ code: 'WEB_BLOCKED_URL' })
   })
 })

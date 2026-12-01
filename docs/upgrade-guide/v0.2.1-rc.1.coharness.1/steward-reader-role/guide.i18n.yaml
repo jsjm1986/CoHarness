@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.1-rc.1.coharness.1/steward-reader-role/guide.md
 document:
-  en: 0c1e3a1e85b043f65ebb193ace440c0b96250359
-  zh: 5ed98e18fcf14145ee46c0b33e5dea6df87358be
+  en: 430fa35415ba0c86dc1270432eae0e7021a3d7b9
+  zh: 4e6e163e929dc110b8ffd7e7f823659f03e02bc7
 /:
   en: 1c5d348e4b76d72e
   zh: b19090984c41a8ce
@@ -12,8 +12,8 @@ document:
   en: 61720a544d31d041
   zh: 14f202f416a70fd9
 /steward-sql-reader-login/change:
-  en: c8014753a391ceb0
-  zh: d11c99f1fdb8fef4
+  en: 4bbdbc894edd23ed
+  zh: b193b8d190e6d670
 /steward-sql-reader-login/migration:
   en: 49c8990046ce8ee1
   zh: 82b3a9b244d4883e

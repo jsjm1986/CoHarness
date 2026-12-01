@@ -20,6 +20,8 @@ import { DEFAULT_SYSTEMD_PROJECT_SUPERVISOR } from './systemd-project-supervisor
 export interface GatewayConfig {
   /** Exact operator-approved index URLs for project profiles. */
   projectPluginMarketIndexes: readonly string[]
+  /** Operator policy governing package specs and registry hosts in managed profiles. */
+  pluginInstallSources?: string
   /** Operator-approved proxy origins that apply an equivalent public-target policy. */
   trustedProjectWebProxyOrigins: readonly string[]
   /** Primary-only organization project-name key ring file. */
@@ -1041,6 +1043,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
   }
   return {
     projectPluginMarketIndexes: approvedProjectUrls(env.HGW_PLUGIN_MARKET_INDEXES, 'index'),
+    ...env.HGW_PLUGIN_INSTALL_SOURCES === undefined ? {} : { pluginInstallSources: env.HGW_PLUGIN_INSTALL_SOURCES },
     trustedProjectWebProxyOrigins: approvedProjectUrls(env.HGW_TRUSTED_PROJECT_WEB_PROXY_ORIGINS, 'proxy'),
     releaseRoot,
     releaseId: releaseRoot === undefined ? undefined : basename(releaseRoot),

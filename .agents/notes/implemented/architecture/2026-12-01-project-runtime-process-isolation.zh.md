@@ -10,7 +10,7 @@ Linux 项目共享账号保留已有工作区的权限与属主。挂载命名�
 
 ## 决策
 
-systemd 以现有 Runtime UID 启动静态链接的宿主机监督程序。仅在建立命名空间期间使用 `CAP_SYS_ADMIN` 和 `CAP_SETPCAP`。建立 PID 和挂载命名空间并挂载对应的 `/proc` 后，两层监督进程都清空 capabilities。命名空间的 PID 1 转发信号给 Runtime，回收后代，并等待 Runtime 退出。宿主监督进程等待命名空间退出，把子进程的退出码或信号原样报告给 systemd。Runtime 继承 systemd 凭据文件、工作目录、挂载与资源限制。
+systemd 以现有 Runtime UID 启动静态链接的宿主机监督程序。仅在建立命名空间期间使用 `CAP_SYS_ADMIN` 和 `CAP_SETPCAP`。建立 PID、挂载及 IPC 命名空间并挂载私有 `/proc` 和 `/dev/shm` 后，两层监督进程都清空 capabilities。System V IPC 和 POSIX 共享内存各自由不同的内核机制隔离。命名空间的 PID 1 转发信号给 Runtime，回收后代，并等待 Runtime 退出。宿主监督进程等待命名空间退出，把子进程的退出码或信号原样报告给 systemd。Runtime 继承 systemd 凭据文件、工作目录、挂载与资源限制。
 
 可执行文件及各级路径由 root 所有。程序参与项目启动指纹计算，包括 Steward。以保留停机码结束的已屏蔽单元可能被标为失败，同时已没有进程。Gateway 分开判断进程状态和现有签名持久化回执。
 
