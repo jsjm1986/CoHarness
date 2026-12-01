@@ -1,4 +1,5 @@
 /** Index sources persisted through the profile's Loader and Settings services. */
+import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -76,7 +77,8 @@ it('saves index sources without remounting, announces them, and restores them at
     const saved = readFileSync(join(home, 'settings.yaml'), 'utf8')
     expect(saved).toContain('plugin-market')
     expect(saved).toContain('https://second.example/index.json')
-    const manager = ctx.pluginManager as unknown as StubPluginManager
+    const manager = ctx.pluginManager
+    assert(manager instanceof StubPluginManager)
     manager.approved = ['https://first.example/index.json']
     manager.canManage = false
     await expect(market.indexOptions()).rejects.toThrow('Profile management is unavailable.')
@@ -88,7 +90,8 @@ it('saves index sources without remounting, announces them, and restores them at
     const restored = ctx.pluginMarket
     expect(restored.listIndexes().map(index => index.url)).toEqual(['https://second.example/index.json', 'http://127.0.0.1:8080/index.json'])
     const approved = 'https://first.example/index.json'
-    const restoredManager = ctx.pluginManager as unknown as StubPluginManager
+    const restoredManager = ctx.pluginManager
+    assert(restoredManager instanceof StubPluginManager)
     restoredManager.approved = [approved]
     await expect(restored.indexOptions()).resolves.toEqual([approved])
     expect(restored.listIndexes()[0]).toMatchObject({ error: 'The operator has not approved this index.' })

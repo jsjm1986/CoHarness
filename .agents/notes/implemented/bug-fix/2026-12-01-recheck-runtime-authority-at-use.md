@@ -22,4 +22,4 @@ Continuing to authorize from forwarded metadata or mutable settings would avoid 
 
 ## Consequences
 
-The receiving Gateway bears an authority lookup on forwarded reads. Steward operators provision a reader login per organization. Model adapters that support personal BYOK report credential provenance before provider I/O. Filesystem tools delegate path spelling to the active provider.
+The receiving Gateway bears an authority lookup on forwarded reads. Steward operators provision a reader login per organization. Model adapters that support personal BYOK report the credential source before provider I/O. Filesystem tools delegate path spelling to the active provider.

@@ -238,7 +238,8 @@ function persistentShells(ctx: Context, config: ResolvedConfig): PersistentShell
     lifecycle.abort(new Error('tool-pwsh-persistent disposed during shell creation'))
     await Promise.allSettled([...creating])
     const outcomes = await Promise.allSettled([...live.keys()].map(owner => reset(owner, 'tool-pwsh-persistent disposed')))
-    const failures = outcomes.flatMap(outcome => outcome.status === 'rejected' ? [outcome.reason as unknown] : [])
+    const failures: unknown[] = []
+    for (const outcome of outcomes) if (outcome.status === 'rejected') failures.push(outcome.reason)
     if (failures.length > 0) throw new AggregateError(failures, 'persistent pwsh shell cleanup failed')
   }, 'tool-pwsh-persistent shell cleanup')
 

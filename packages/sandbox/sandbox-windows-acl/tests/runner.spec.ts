@@ -704,11 +704,20 @@ describe.skipIf(!isWin32 || !pwshAvailable())('windows-acl runner', () => {
     mkdirSync(jobs)
     const tempSid = tempWriteSid(temp), grant = AclWriteGrant.create(tempSid)
     grant.add(temp)
-    const ready = join(temp, 'ready'), late = join(temp, 'late')
+    const ready = join(temp, 'ready'), late = join(temp, 'late'), registryProof = join(jobs, 'restricted-write')
     const flags = ['--workspace', writableDir, '--temp', temp, '--mode', 'workspace-write',
       '--write-sid', workspaceWriteSid(writableDir), '--temp-write-sid', tempSid, '--job-control', jobs]
-    const runner = spawn(process.execPath, ['--import', 'tsx/esm', runnerEntry, ...flags, '--', process.execPath, '-e',
-      "const fs = require('node:fs'); fs.writeFileSync(process.argv[1], 'ready'); setTimeout(() => fs.writeFileSync(process.argv[2], 'late'), 20000)", ready, late])
+    const child = `
+      const fs = require('node:fs')
+      const [registry, ready, late] = process.argv.slice(1)
+      try { fs.writeFileSync(registry, 'unexpected'); process.exit(23) }
+      catch (error) { if (error.code !== 'EACCES' && error.code !== 'EPERM') throw error }
+      fs.writeFileSync(ready, 'ready')
+      setTimeout(() => fs.writeFileSync(late, 'late'), 20000)
+    `
+    const runner = spawn(process.execPath, [
+      '--import', 'tsx/esm', runnerEntry, ...flags, '--', process.execPath, '-e', child, registryProof, ready, late,
+    ])
     const closed = once(runner, 'close')
     try {
       let diagnostic = ''
@@ -716,6 +725,7 @@ describe.skipIf(!isWin32 || !pwshAvailable())('windows-acl runner', () => {
       const deadline = AbortSignal.timeout(10_000)
       while (!existsSync(ready) && runner.exitCode === null) await pause(20, undefined, { signal: deadline })
       expect(existsSync(ready), diagnostic).toBe(true)
+      expect(existsSync(registryProof)).toBe(false)
       await retireAclJobs(jobs)
       await closed
       expect(runner.exitCode).toBe(1)

@@ -15887,7 +15887,7 @@
         "packages/sandbox/sandbox-windows-acl/src/token.ts",
         "packages/sandbox/sandbox-windows-acl/tests/runner.spec.ts"
       ],
-      "localSovereignty": "tracked",
+      "localSovereignty": "adapted",
       "alpha2History": {
         "record": "upgrades/alignment/UPSTREAM-ALIGNMENT-MATRIX-dsh-v0.2.1-rc.2.json",
         "area": "packages/sandbox/sandbox-windows-acl",

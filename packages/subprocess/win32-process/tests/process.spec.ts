@@ -225,8 +225,8 @@ describe('wait and pipe cleanup', () => {
     let nextPipe = 10n
     const terminateProcess = vi.fn(() => 1)
     const closeHandle = vi.fn(() => 1)
-    const api = {
-      createJobObjectW: vi.fn(() => 50n),
+    const api: Partial<Win32ProcessBindings> = {
+      createJobObjectW: vi.fn(() => 50n as NativePtr),
       setInformationJobObject: vi.fn(() => 1),
       createPipe: vi.fn((readSlot, writeSlot) => {
         koffi.encode(readSlot, PVOID, nextPipe++)
@@ -245,8 +245,8 @@ describe('wait and pipe cleanup', () => {
       }),
       terminateProcess,
       closeHandle,
-    } as unknown as Win32ProcessBindings
-    expect(() => spawnPipedProcess(api, {
+    }
+    expect(() => spawnPipedProcess(api as Win32ProcessBindings, {
       command: 'cmd.exe',
       args: [],
       cwd: 'C:\\work',

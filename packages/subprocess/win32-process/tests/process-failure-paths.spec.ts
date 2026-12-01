@@ -30,8 +30,8 @@ function pipeFailureApi(): { api: Win32ProcessBindings; closed: bigint[]; closeH
     closed.push(handle)
     return 1
   })
-  const api = {
-    createJobObjectW: vi.fn(() => 50n),
+  const api: Partial<Win32ProcessBindings> = {
+    createJobObjectW: vi.fn(() => 50n as NativePtr),
     setInformationJobObject: vi.fn(() => 1),
     createPipe: vi.fn((readSlot: NativePtr, writeSlot: NativePtr) => {
       koffi.encode(readSlot, PVOID, next++)
@@ -43,8 +43,8 @@ function pipeFailureApi(): { api: Win32ProcessBindings; closed: bigint[]; closeH
     getLastError: vi.fn(() => 5), // ERROR_ACCESS_DENIED: the failure the branch reports
     closeHandle,
     formatMessageW: vi.fn(() => 0),
-  } as unknown as Win32ProcessBindings
-  return { api, closed, closeHandle }
+  }
+  return { api: api as Win32ProcessBindings, closed, closeHandle }
 }
 
 describe('spawn failure paths close their handles', () => {
@@ -80,8 +80,8 @@ function pipeOkApi(overrides: Partial<Win32ProcessBindings> = {}): {
     closed.push(handle)
     return 1
   })
-  const api = {
-    createJobObjectW: vi.fn(() => 50n),
+  const api: Partial<Win32ProcessBindings> = {
+    createJobObjectW: vi.fn(() => 50n as NativePtr),
     setInformationJobObject: vi.fn(() => 1),
     createPipe: vi.fn((readSlot: NativePtr, writeSlot: NativePtr) => {
       koffi.encode(readSlot, PVOID, next++)
@@ -100,8 +100,8 @@ function pipeOkApi(overrides: Partial<Win32ProcessBindings> = {}): {
     closeHandle,
     formatMessageW: vi.fn(() => 0),
     ...overrides,
-  } as unknown as Win32ProcessBindings
-  return { api, closed, closeHandle }
+  }
+  return { api: api as Win32ProcessBindings, closed, closeHandle }
 }
 
 describe('spawn pipe failures close their handles', () => {
@@ -416,7 +416,7 @@ describe('piped Job capture settlement', () => {
       pending.delete(handle)
       return 1
     })
-    const api = {
+    const api: Partial<Win32ProcessBindings> = {
       waitForSingleObject: vi.fn(() => answerExit ? 0 : abi.WAIT_TIMEOUT),
       getExitCodeProcess: vi.fn((_process: NativePtr, slot: NativePtr) => { koffi.encode(slot, 'uint32', 5); return 1 }),
       queryInformationJobObject: vi.fn((_job: NativePtr, _type: number, info: Buffer) => {
@@ -431,8 +431,8 @@ describe('piped Job capture settlement', () => {
         return 1
       }),
       getLastError: vi.fn(() => abi.ERROR_BROKEN_PIPE),
-    } as unknown as Win32ProcessBindings
-    return { api, terminateJobObject, closeHandle, readFile }
+    }
+    return { api: api as Win32ProcessBindings, terminateJobObject, closeHandle, readFile }
   }
 
   it('captures both streams and terminates descendants before releasing the Job', async () => {

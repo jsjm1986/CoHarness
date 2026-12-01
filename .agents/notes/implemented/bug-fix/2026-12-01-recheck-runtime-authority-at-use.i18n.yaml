@@ -3,7 +3,7 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-01-recheck-runtime-authority-at-use.md
 document:
-  en: 36e29c5ec01463b162e764714306d8b1ed1f0870
+  en: 0a45b89006cdd71362f30ee9291ae5a628a9293a
   zh: 951b23369949185bbdeda49fb6cbf6fa7215455f
 /agent-note-check-authority-where-runtime-work-is-performed:
   en: b5a5059d61f99a17
@@ -18,5 +18,5 @@ document:
   en: 1a069defaff8f399
   zh: d4d021ca929c7362
 /agent-note-check-authority-where-runtime-work-is-performed/consequences:
-  en: d006ba48ceedd3c6
+  en: 85b512bf933f1294
   zh: 68bb50584afb9d7c

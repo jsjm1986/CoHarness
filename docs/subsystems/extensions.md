@@ -33,7 +33,7 @@ register(registration: HostCordisInspectProviderRegistration): () => void
  * @param connectionId - exact Host-issued project event stream identity.
  * @returns whether the manifest was installed for a current owner.
  */
-syncClientManifest(providers: readonly CordisInspectProviderManifest[], userId?: number, connectionId?: CordisInspectConnectionId): boolean
+syncClientManifest( providers: readonly CordisInspectProviderManifest[], userId?: number, connectionId?: CordisInspectConnectionId, ): boolean
 
 /**
  * Return the complete known Host and Client provider directory.

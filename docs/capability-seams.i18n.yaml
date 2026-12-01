@@ -3,11 +3,11 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/capability-seams.md
 document:
-  en: 54319346c24eaf9cfd6080e4bc04afbc1097e1ab
-  zh: 9f1c1d71b93949b4a773dbdaf8449dd78e7a230c
+  en: facf3b13290e4496a3fad336ebbaef8cdcf749be
+  zh: 92dc63c0844f55e2c668003868b47833979b96f1
 /:
   en: 41d772192075e133
   zh: 5ef3da69b4de1d8a
 /capability-seams-and-core-services:
-  en: 90ce5ddf44e7f9b1
-  zh: 9abd5371df0563e1
+  en: 660d58aa4d76c581
+  zh: 10248837dcf4729a

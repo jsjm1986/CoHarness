@@ -1472,7 +1472,6 @@
     "31baf58634605a3bc0d4dfbd2636b0e684ae337a78996560e9453bc98fd055da": 2
   },
   "packages/extensions/tool-cordis/src/index.ts": {
-    "13adc0c508c202091c9929de9cf6c9cd8182d78ff5953a64e6ec61394bbf4552": 1,
     "18ed884b310c104b7709778201a72ae4f3dbeb2f149782634b728a8479f1c845": 1,
     "524c78e0a8292348fd9bbbab01b4168f71d9b74712d57892a82a64425d44f952": 1,
     "5710908756c832cb9ae46df2856aaa3d145a10f1ed3fa52fe7dae1f25ea9144b": 1,
@@ -1865,7 +1864,7 @@
   },
   "packages/mcp/mcp-client/src/tools.ts": {
     "063e3ecccec43fb70cf70f0265b19eb2ce3b6faa0efd8701433905a7b275cbc5": 1,
-    "6fe9024d30e0d4757a348b83d246925b3f5aeaf2e79a0eff4bf12f3c9fb5826b": 3
+    "6fe9024d30e0d4757a348b83d246925b3f5aeaf2e79a0eff4bf12f3c9fb5826b": 2
   },
   "packages/memory/memory-context/src/index.ts": {
     "04bc8a44533574365dfedf563e2356458bcf95f990a00906938c977c1d683356": 1
@@ -2537,9 +2536,6 @@
   "packages/subprocess/subprocess-local/tests/windows-inspector-failures.spec.ts": {
     "238825efe286f47b47f10c725d3bf428d309554ed827ca2a7f51411d0954aa79": 1
   },
-  "packages/subprocess/win32-process/src/ffi.ts": {
-    "fc73c05ee6f9acfa4a33e3db6263c1f2af3fb298205dab5e8df2d2033f9882ea": 1
-  },
   "packages/subprocess/win32-process/tests/ffi.spec.ts": {
     "f667e6322907a6bb5f3faa1ca70e6fc107b1e0fb688dc91dc0353cad16310f0b": 1
   },
@@ -2550,13 +2546,11 @@
     "374fe644f4b9e4117459dd37537f4a60ba55acbf8a094263710d07756d64a556": 1,
     "8715263f401fb174278db914926db94418102d05c534a3416ed58bd678114d51": 1,
     "9c943345ba8ddba381f016a98acd292680256d31cfd1686982352fc51d8ec538": 1,
-    "bf868a5979bb680aa95ebdc9ec4b23f8c3bc505d953603a3380de2ca517a38f8": 1,
     "c3aebe4f2f9b698b29a8718fdfa04df08838ddee53a80585a8839b5d94f8be5d": 1
   },
   "packages/subprocess/win32-process/tests/process-failure-paths.spec.ts": {
     "0926d9ed3c6954bff6c33a47aa14367220f2eeba644af1324be89bdad58dab81": 1,
     "092ad129e80a6a9900b4dfe27e457e9d303bf91d6cb024576ef6706776d1b71e": 1,
-    "0f9407160cbea499fe50dfe5578c760bfae9fad6fc7c11d2dab8d271f2de8ccd": 1,
     "10dc8138c86187603f4a5e82fc5d1f20e3630c06a8acc0d2c66e0790b7eefa6b": 1,
     "1d6d413b15170bcd3cb5122b7e669f52146f2c74311f68c5b7509a6772e07899": 1,
     "3e48e8a587158dbb8020f5ac5423e0982b8df35ecb72949bfcabb934672e55e3": 1,
@@ -2564,12 +2558,10 @@
     "5c99a7715c482c4ac75609c3770da0be5a6cb3b170c12fd70be19ab0019fcd0e": 1,
     "609b9ad201cf6c5591856f02a53183cca897ad3b88f0e1b64a14441d142a305e": 1,
     "6a25678b631ac67122d26b6cf13b67adc0190c344a224fd5923c3756fd7b4502": 1,
-    "c7d8f7a40efd6ff31a10617083557b5e652e91686780a6ccdd0ebfcd47642649": 1,
-    "d30046292448557d7755e46ef1a335c0f92fe29ec40624aee563bda7259d01f7": 1
+    "c7d8f7a40efd6ff31a10617083557b5e652e91686780a6ccdd0ebfcd47642649": 1
   },
   "packages/subprocess/win32-process/tests/process.spec.ts": {
     "0e5e16451a64b77aaf268f7b49fdf757fb1725cbe69901221c1db28689358eff": 1,
-    "574bce326cab70f3080b19219844405565d1c4c23df4eec85e7838f9ec1038ed": 1,
     "f5b7ed19aea21153c86ef4e2596f39d1b667b3b8a1d1ba2b2a2a95bf90869b58": 1
   },
   "packages/subprocess/win32-process/tests/quote.spec.ts": {
@@ -2583,9 +2575,7 @@
     "9112a2d5c1256fa954c76768f4135294dd6a6a4ffd13871fab2e54d90a894e90": 1,
     "9890d3018d70b3a93d39d6c12b2a56c3011e77d38cd6b34919e93ba526360c6e": 2,
     "9f84551b52cab038fe0cb49c70862fcd68d5008c8f32d8f43b8c6bfaea694f66": 1,
-    "ad770543b1406f728aa6a91fc8ede6bf3a6b6a2b76b32870151d77ffd28c6711": 1,
     "b33f57d0f6305110b507b0caa10a49574fa86ed9fcd41992e6a7b9aec8db9769": 1,
-    "b35ecf6f26fe1f37a664a8845e319f31d8e53a954f8fa0b882cbca3bbef70f15": 1,
     "cd1ee4add9efb17e75b8490177dbe86cb0c4de4d5db404650376de3841be180a": 1
   },
   "packages/terminal/terminal-bash/tests/session.spec.ts": {

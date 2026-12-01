@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import type { CredentialProvider, ModelCredentialUse } from '@deepseek-ai/dsh-credentials'
+import type { CredentialRef, ModelCredentialUse } from '@deepseek-ai/dsh-credentials'
 import LlmRuntime from '@deepseek-ai/dsh-llm'
 import ModelProviderConfig from '@deepseek-ai/dsh-model-provider-config'
 import type { ModelProviderConfigSnapshot } from '@deepseek-ai/dsh-model-provider-config'
 import * as LlmPiAi from '@deepseek-ai/dsh-llm-pi-ai'
 import { assemble } from './assemble.ts'
 import { closeMockServers, mockServer, taggedThinkingEvents, textEvents } from './mock-server.ts'
+import { MemoryCredentials } from '../../../credentials/credentials/tests/memory.ts'
 
 class StaticModelProviderConfig extends ModelProviderConfig {
   constructor(ctx: Context, private readonly current: ModelProviderConfigSnapshot) {
@@ -18,12 +19,18 @@ class StaticModelProviderConfig extends ModelProviderConfig {
   }
 }
 
-function managedResolver(ctx: Context, profile: ModelProviderConfigSnapshot['providers'][number], value: string) {
-  const resolve = vi.fn(async (ref: string, use?: ModelCredentialUse) => {
+async function managedResolver(ctx: Context, profile: ModelProviderConfigSnapshot['providers'][number], value: string) {
+  const resolve = vi.fn(async (ref: CredentialRef, use?: ModelCredentialUse) => {
     return ref === profile.credentialRef && use?.provider === profile.provider && use.baseURL === profile.baseURL
       ? { source: 'organization', value } : undefined
   })
-  ctx.provide('credentials', { resolve } as unknown as CredentialProvider)
+  await ctx.plugin(MemoryCredentials)
+  ctx.credentials.registerReadOnlyLayer({
+    id: 'organization',
+    owns: ref => ref === profile.credentialRef,
+    resolve,
+    describe: async () => ({ configured: true, source: 'organization', writable: false }),
+  })
   return resolve
 }
 
@@ -71,7 +78,7 @@ describe('organization-managed Provider composition', () => {
 
     const ctx = new Context()
     context = ctx
-    const resolve = managedResolver(ctx, snapshot.providers[0]!, 'organization-key')
+    const resolve = await managedResolver(ctx, snapshot.providers[0]!, 'organization-key')
     await ctx.plugin(LlmRuntime)
     await ctx.plugin(StaticModelProviderConfig, snapshot)
     await ctx.plugin(LlmPiAi, {})
@@ -127,7 +134,7 @@ describe('organization-managed Provider composition', () => {
 
     const ctx = new Context()
     context = ctx
-    managedResolver(ctx, snapshot.providers[0]!, 'organization-glm-key')
+    await managedResolver(ctx, snapshot.providers[0]!, 'organization-glm-key')
     await ctx.plugin(LlmRuntime)
     await ctx.plugin(StaticModelProviderConfig, snapshot)
     await ctx.plugin(LlmPiAi, {})

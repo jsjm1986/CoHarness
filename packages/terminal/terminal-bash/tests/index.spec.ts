@@ -205,10 +205,9 @@ describe('BashTerminalBackend startup rollback', () => {
     const entered = Promise.withResolvers<undefined>()
     const finish = Promise.withResolvers<undefined>()
     const closed = Promise.withResolvers<undefined>()
-    const session = {
-      initialize: async () => { entered.resolve(undefined); await finish.promise },
+    const session = Object.assign(stubLocalSession(async () => { entered.resolve(undefined); await finish.promise }), {
       close: async () => { closed.resolve(undefined) },
-    } as unknown as LocalPtySession
+    })
     const backend = new BashTerminalBackend(ctx, config(), async () => terminalHandle(), () => session)
     const controller = new AbortController()
     const reason = new Error('stop before readiness')
@@ -545,8 +544,7 @@ describe('BashTerminalBackend startup rollback', () => {
       let sends = 0
       let cancellations = 0
       let closes = 0
-      const session = {
-        motd: '',
+      const session = Object.assign(stubLocalSession(), {
         startSend: () => {
           sends += 1
           return {
@@ -566,7 +564,7 @@ describe('BashTerminalBackend startup rollback', () => {
           pending.resolve({ viewport: '', waitReason: 'session_exit', sessionStatus: { kind: 'running' }, truncated: false })
           return Promise.resolve()
         },
-      } as unknown as LocalPtySession
+      })
       const backend = new BashTerminalBackend(
         ctx,
         { ...config(), shellDialect: 'pwsh', shellPath: 'pwsh' },

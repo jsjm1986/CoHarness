@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import type { Pool, PoolClient } from 'pg'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { RuntimeId } from '../src/runtime-catalog.ts'
 import { ConversationArchiveService } from '../src/postgres/conversation-archive-service.ts'
 import { ArchiveFileStaging } from '../src/archive-file-staging.ts'
@@ -89,12 +89,16 @@ describePg('archive file cleanup task ownership', () => {
       const lane = Object.create(db) as Pool
       lane.connect = (async () => {
         const client = await db.connect()
-        const original = client.query.bind(client) as PoolClient['query']
-        client.query = vi.fn(async (statement: string, values?: unknown[]) => {
-          if (statement !== 'COMMIT') return original(statement, values)
-          if (committed) await original('COMMIT')
-          throw new Error('cleanup commit acknowledgement interrupted')
-        }) as unknown as PoolClient['query']
+        const original = client.query.bind(client)
+        client.query = new Proxy(original, {
+          apply(target, _receiver, args: Parameters<PoolClient['query']>) {
+            if (args[0] !== 'COMMIT') return target(...args)
+            return (async () => {
+              if (committed) await original('COMMIT')
+              throw new Error('cleanup commit acknowledgement interrupted')
+            })()
+          },
+        })
         return client
       }) as Pool['connect']
       const interrupted = new ConversationArchiveService({ ...a!.context, pool: lane }, 30, undefined, false, undefined, undefined, new ArchiveFileStaging(directory))
