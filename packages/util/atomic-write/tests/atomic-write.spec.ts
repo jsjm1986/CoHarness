@@ -419,6 +419,30 @@ describe('withFileLock', () => {
     expect(await readFile(`${target}.lock`, 'utf8')).toBe(`${process.pid}\n`)
   })
 
+  it('cancels a contender after confirming the writer lock is still held', async ({ onTestFinished }) => {
+    const target = join(await scratch(), 'document')
+    const lock = `${target}.lock`
+    const holderPid = EXITED_PID - 1
+    const holder = record(holderPid)
+    await writeFile(lock, holder)
+    const observedHolder = Promise.withResolvers<undefined>()
+    const kill = process.kill.bind(process)
+    vi.spyOn(process, 'kill').mockImplementation((pid, signal) => {
+      if (pid !== holderPid || signal !== 0) return kill(pid, signal)
+      observedHolder.resolve(undefined)
+      return true
+    })
+    const controller = new AbortController()
+    onTestFinished(() => { controller.abort() })
+    const operation = vi.fn(async () => 'called')
+    const contender = withFileLock(target, operation, { waitMs: 10_000, signal: controller.signal })
+    await Promise.race([observedHolder.promise, contender])
+    controller.abort()
+    await expect(contender).rejects.toMatchObject({ name: 'AbortError' })
+    expect(operation).not.toHaveBeenCalled()
+    expect(await readFile(lock, 'utf8')).toBe(holder)
+  })
+
   it('recovers an exited claimant before taking over the original lock', async () => {
     const claimant = EXITED_PID - 1
     probeExited([EXITED_PID, claimant])

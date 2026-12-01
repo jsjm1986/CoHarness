@@ -100,20 +100,20 @@ it('joins an output deletion already started by its retention timer', async () =
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   const { outputs } = store({ retentionMs: 1000 })
   const path = await outputs.save('a', 'one.pdf', new Uint8Array(8))
-  const deletion = Promise.withResolvers<void>()
+  const deletion = Promise.withResolvers<undefined>()
   io.rmGate = deletion.promise
   try {
     await vi.advanceTimersByTimeAsync(1000)
     expect(io.rmBlocked).toBe(1)
     const releasing = outputs.release('a')
-    deletion.resolve()
+    deletion.resolve(undefined)
     await releasing
     expect(io.rmBlocked).toBe(1)
     expect(await exists(path)).toBe(false)
     expect(await outputs.save('b', 'two.pdf', new Uint8Array(8))).toMatch(/two\.pdf$/u)
     expect(await storedBytes(join(root, 'outputs'))).toBe(8)
   } finally {
-    deletion.resolve()
+    deletion.resolve(undefined)
     io.rmGate = undefined
   }
 })

@@ -299,7 +299,7 @@ export class TurnRecorder {
         if (directory !== undefined) await this.executionScratch.storage.remove(directory)
       }
     } finally {
-      const directory = await this.scratch?.catch(() => undefined)
+      const directory = await this.scratch
       if (directory !== undefined) await rm(directory, { recursive: true, force: true })
     }
   }
