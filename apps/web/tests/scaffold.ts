@@ -1144,10 +1144,32 @@ async function persistSeedSession(
 }
 
 /**
+ * Await the Web client boot's optional-entry settlement signal. Optional
+ * entries activate in a browser task after the renderer mounts, so any
+ * measurement of their contributions — an aria capture or a direct element
+ * count — taken before their startup settles races the contribution pop-in.
+ * Skipped when the document is still in the boot page — boot-state captures
+ * are intentional pre-mount milestones whose scenarios may never mount at
+ * all — or when the document is not the Web client shell at all: the Admin
+ * application shares these helpers and has neither the boot page nor
+ * optional entries.
+ * @param page - the page under test.
+ */
+export async function awaitOptionalEntrySettlement(page: Page): Promise<void> {
+  await page.waitForFunction(
+    () => 'dshOptionalSettled' in document.documentElement.dataset
+      || document.querySelector('[data-dsh-boot]') !== null
+      || !('__DSH_BOOT__' in window),
+    undefined,
+    { timeout: 20_000 },
+  )
+}
+
+/**
  * Capture the region's aria snapshot at a settled milestone: await the
- * optional-entry startup settlement, then poll until two
- * consecutive normalized captures are equal — a single-shot capture races the
- * last React commits. A captured model trigger must be idle: its `aria-busy`
+ * optional-entry startup settlement, then poll until two consecutive
+ * normalized captures are equal — a single-shot capture races the last
+ * React commits. A captured model trigger must be idle: its `aria-busy`
  * loading state does not appear in the aria snapshot and otherwise holds
  * steady across both captures.
  * @param page - the page under test.
@@ -1162,6 +1184,7 @@ export async function captureStableAria(
   workspaceCwd: string,
   paths: readonly AriaPathDecl[] = [],
 ): Promise<string> {
+  await awaitOptionalEntrySettlement(page)
   const region = page.locator(selector).first()
   let previous = normalizeAria(await region.ariaSnapshot(), workspaceCwd, paths)
   await expect.poll(async () => {
