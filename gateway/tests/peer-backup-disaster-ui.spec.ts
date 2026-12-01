@@ -251,7 +251,7 @@ createRoot(document.getElementById('root')).render(React.createElement(PendingEd
       expect((await pool.query('SELECT FROM harness.node_recovery_quarantines WHERE organization_id=$1', [f.org])).rowCount).toBe(1)
       await page.emulateMedia({ colorScheme: 'light' })
       await page.goto(`${origin}/?access`)
-      const isolated = page.getByRole('row').filter({ has: page.getByRole('cell', { name: 'source', exact: true }) })
+      const isolated = page.getByRole('row').filter({ has: page.getByRole('rowheader', { name: 'source', exact: true }) })
       await isolated.getByText('Quarantined', { exact: true }).waitFor()
       expect(await isolated.getByRole('button').count()).toBe(0)
       await isolated.getByText('This computer is quarantined after disaster recovery and cannot enroll again.', { exact: true }).waitFor()
