@@ -41,6 +41,14 @@ describe('MessageDecoder', () => {
     expect(decoder.push(Buffer.from(body, 'utf8'))).toEqual([{ x: 1 }])
   })
 
+  it('uses consumed buffer space when completing a partial next header', () => {
+    const decoder = new MessageDecoder(1_000)
+    const first = { value: 'a longer message' }
+    const next = frame('{"next":true}')
+    expect(decoder.push(Buffer.concat([frame(JSON.stringify(first)), next.subarray(0, 4)]))).toEqual([first])
+    expect(decoder.push(next.subarray(4))).toEqual([{ next: true }])
+  })
+
   it('decodes long fragmented UTF-8 and carries a partial next header without joining every chunk', () => {
     const decoder = new MessageDecoder(40_000)
     const message = { value: '界'.repeat(8_000) }

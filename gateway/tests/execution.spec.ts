@@ -13,6 +13,7 @@ import { createExecutionFixture, type Receipt } from './execution-fixture.ts'
 import { PRINCIPAL_HEADER } from '../src/principal.ts'
 import { PostgresWebhookDeliveryService, type WebhookEndpointId } from '../src/postgres/webhook-delivery-service.ts'
 import { PostgresWebhookEndpointService, WebhookSecretCipher } from '../src/postgres/webhook-endpoint-service.ts'
+import { PostgresCollaborationService } from '../src/postgres/collaboration-service.ts'
 import { hashPassword } from '../src/password.ts'
 
 const databaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
@@ -48,6 +49,18 @@ describePg('Gateway execution identities', () => {
     await runMigrations(pool, resolve(import.meta.dirname, '../deploy/postgres/migrations'))
   })
   afterAll(async () => { await pool?.end() })
+
+  it('filters queued references using the receipt author and current Session visibility', async () => {
+    const f = await fixture()
+    const target = await f.session()
+    const source = await f.session()
+    const { inputId, messageId, contentHash } = await f.admit(target, f.member)
+    const payload = { sessionId: target, inputId, messageId, contentHash, sessionIds: [source] }
+    const readable = () => f.call('/internal/runtime/collaboration/readable-input', payload)
+    expect(await readable()).toMatchObject({ status: 200, body: { sessionIds: [source] } })
+    await new PostgresCollaborationService(f.context).setVisibility(f.admin.id, f.project.runtimeId, source, 'private')
+    expect(await readable()).toMatchObject({ status: 200, body: { sessionIds: [] } })
+  })
 
   it('reserves each webhook delivery once across Gateway coordinators and refuses a foreign computer', async () => {
     const f = await fixture()

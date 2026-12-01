@@ -331,6 +331,7 @@ export class ToolsService extends Service {
    * Rendering any executor-owned section requires the viewing scope's selection to remain available.
    * @param executor - initialized provider owned by the contributing plugin.
    * @returns the effect disposer. Unloading leaves the selection unavailable until it is replaced.
+   * @throws when an executor contributes prompt sections without access to `systemPrompt`.
    */
   setExecutor(executor: ToolExecutor): Disposable<Promise<void>> {
     const scope = scopeOf(this.ctx)

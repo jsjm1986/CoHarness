@@ -28,7 +28,7 @@ An alignment release matches exactly one manifest: `targetVersion` owns dsh; `re
 
 Missing or ambiguous records, pending decisions, empty verification, unclaimed inputs, mismatched commits, changed artifacts, failed checks and invalid environments stop publication. Correct the underlying record or verification and produce new evidence. Existing failures and missing environments are not waivers. Do not relabel a changed upstream target as an ordinary product release.
 
-A timestamp-rewritten legacy baseline cannot substitute for a committed family version. The legacy publisher also calls the shared guard; the protected family workflows own accepted publication. Native releases use the version/tag rule in their [existing verifier](../../native/system/scripts/verify-release.mjs).
+`pnpm run publish:npm-baseline pack` builds a timestamp-versioned local bundle from a stable source commit. `pnpm run publish:npm-baseline verify --manifest <path>` checks an existing publication. The legacy `release` and `publish` subcommands exit before building or contacting a registry. Publish committed family versions through the protected Release (dsh) or Release (vendor) workflow with the candidate evidence above. Native releases use the version and tag rule in their [existing verifier](../../native/system/scripts/verify-release.mjs).
 
 <a id="verification-owner"></a>
 

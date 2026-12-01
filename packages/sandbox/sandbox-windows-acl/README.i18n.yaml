@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/sandbox/sandbox-windows-acl/README.md
 document:
-  en: cfea96a6c60024c6a60e09683d1ee5795e6c249e
-  zh: d5f16a0d738fb0da828460cbe6df0fcec301bd28
+  en: 1622d45ee537a0e9e0277731aaa90b76c0307b09
+  zh: 066d3f13998025049f85e3894c574cd54ea75dc7
 /:
   en: 14d3fdd57b94c86f
   zh: abcd3b4f9dd908fa
@@ -30,8 +30,8 @@ document:
   en: 289e65bddf20dd79
   zh: 7ff72ed64c4b4d1c
 /deepseek-ai-dsh-sandbox-windows-acl/use-this-package/failures-and-recovery:
-  en: 7fc0707debb1e67c
-  zh: e3b5529bf82f868e
+  en: a23a3560e10184d8
+  zh: 65af9517f02bee17
 /deepseek-ai-dsh-sandbox-windows-acl/understand-the-implementation:
   en: c2cde86c85c2c619
   zh: a29a114e591f9d3f
@@ -42,8 +42,8 @@ document:
   en: d0fe886f098b2f43
   zh: af169ef9c8102030
 /deepseek-ai-dsh-sandbox-windows-acl/understand-the-implementation/the-confinement-runner:
-  en: 4b5a9ac1a7431438
-  zh: e4787cb4238ecf31
+  en: 921394be01b68bfb
+  zh: c5c5b087e5656d06
 /deepseek-ai-dsh-sandbox-windows-acl/understand-the-implementation/verified-boundaries:
   en: ad02570eae90037f
   zh: fd78c2318de18dda

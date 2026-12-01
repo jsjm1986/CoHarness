@@ -587,6 +587,17 @@ describe('HttpFetchProvider body cancellation on error paths', () => {
       .rejects.toThrow(expect.objectContaining({ code: 'WEB_PROVIDER_ERROR' }))
     expect(cancelled()).toBe(true)
   })
+
+  it('cancels the body before releasing a response with an invalid redirect location', async () => {
+    const { response, cancelled } = fakeResponse({ status: 302, headers: {}, location: 'https://[' })
+    const release = vi.fn<(bodyCancelled: boolean) => void>()
+    vi.spyOn(publicHttpNetwork, 'request').mockResolvedValue({
+      response: response as import('undici').Response, close: async () => { release(cancelled()) },
+    })
+    await expect(provider().fetch({ url: 'http://127.0.0.1:9/' }))
+      .rejects.toMatchObject({ code: 'WEB_PROVIDER_ERROR', message: 'invalid redirect Location' })
+    expect(release).toHaveBeenCalledExactlyOnceWith(true)
+  })
 })
 
 describe('web-fetch-http plugin registration', () => {

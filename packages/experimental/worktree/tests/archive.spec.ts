@@ -123,7 +123,7 @@ async function persisted(f: Fixture, session: Session): Promise<void> {
 }
 
 /** A live Session whose store entry the test detaches itself, leaving only its persisted log. */
-function detachable(f: Fixture, id: string, meta: { cwd?: string }): { session: Session; detach: () => void } {
+function detachable(f: Fixture, id: string, meta: { cwd?: string }) {
   const session = f.ctx.sessions.prepare(SessionId(id), { meta })
   const detach = f.ctx.sessions.enter(session)
   f.ctx.sessions.announce(session)
@@ -295,8 +295,7 @@ describe('archive-triggered worktree cleanup', { timeout: 30_000 }, () => {
     await persisted(f, owner.session)
     await persisted(f, bystander.session)
     await registration()
-    owner.detach()
-    bystander.detach()
+    await Promise.all([owner.detach(), bystander.detach()])
     expect(f.ctx.sessions.get(owner.session.id)).toBeUndefined()
     const inspect = vi.spyOn(f.ctx.sessionQuery, 'inspectSession')
     await f.ctx.workspaceRegistry.archiveSession(owner.session.id)
@@ -328,7 +327,7 @@ describe('archive-triggered worktree cleanup', { timeout: 30_000 }, () => {
     const nowhere = detachable(f, 'cold-nowhere', {})
     await f.ctx.sessionProjectionCache.write(nowhere.session)
     await persisted(f, nowhere.session)
-    nowhere.detach()
+    await nowhere.detach()
     await f.ctx.workspaceRegistry.archiveSession(f.session.id)
     expect(await settled(f)).toMatchObject({ status: 'removed' })
   })
@@ -337,7 +336,7 @@ describe('archive-triggered worktree cleanup', { timeout: 30_000 }, () => {
     const f = await fixture()
     const borrower = detachable(f, 'cold-borrower', { cwd: f.worktree.path })
     await persisted(f, borrower.session)
-    borrower.detach()
+    await borrower.detach()
     expect(f.ctx.sessions.get(borrower.session.id)).toBeUndefined()
     await f.ctx.workspaceRegistry.archiveSession(f.session.id)
     expect(await settled(f)).toMatchObject({ status: 'retained' })
@@ -425,7 +424,7 @@ describe('archive-triggered worktree cleanup', { timeout: 30_000 }, () => {
     const f = await fixture()
     const cold = detachable(f, 'cold-empty', { cwd: f.root })
     await persisted(f, cold.session)
-    cold.detach()
+    await cold.detach()
     await f.ctx.workspaceRegistry.archiveSession(cold.session.id)
     // A cold Session's creations are only known once its log or cache was read, so the placeholder settles to nothing.
     expect(await settled(f, cold.session)).toBeNull()

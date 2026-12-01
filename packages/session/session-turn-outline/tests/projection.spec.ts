@@ -137,6 +137,15 @@ describe('turn outline projection unit', () => {
     expect(entry?.response).toHaveLength(120)
   })
 
+  it('keeps an emoji intact when its code units cross a preview limit', async () => {
+    const { ctx, session } = await harness(true)
+    session.append('turn/start', { turn: 1 })
+    appendPrompt(session, `${'a'.repeat(48)}🙂rest`)
+    appendAssistant(session, 1, 1, `${'b'.repeat(118)}🙂rest`)
+    endTurn(session, 1)
+    expect(outlineOf(ctx, session)[0]).toMatchObject({ prompt: `${'a'.repeat(48)}…`, response: `${'b'.repeat(118)}…` })
+  })
+
   it('ignores non-human user/message sources and pre-turn prompts', async () => {
     const { ctx, session } = await harness(true)
     appendPrompt(session, 'queued before any turn')

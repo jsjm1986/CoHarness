@@ -1206,18 +1206,17 @@ describe('revision and conflict detection', () => {
     await expect(ctx.settings.update(REV, { b: 'stale' }, 0)).rejects.toThrow(SettingsConflictError)
   })
 
-  it('moves the revision past a stored section that was not an object', async () => {
-    // A hand-edited file can leave a namespace holding a scalar. The resolved
-    // value keeps its last good reading, and the repair that follows still has
-    // to announce itself — an open editor is reading a document it cannot see.
+  it('moves the revision on a malformed edit and on its repair', async () => {
     const ctx = await mounted()
     ctx.settings.register(REV, RevSchema)
     const settings = ctx.settings as unknown as { publish(doc: Record<string, unknown>): void }
-    settings.publish({ rev: 'not a section' })
     const documents: Array<[string, number]> = []
     ctx.on('settings/document-updated', (ns, revision) => { documents.push([String(ns), revision]) })
+    settings.publish({ rev: 'not a section' })
+    expect(ctx.settings.get(REV)).toEqual({ a: 'base-a' })
+    await expect(ctx.settings.replace(REV, { b: 'stale' }, 0)).rejects.toThrow(SettingsConflictError)
     settings.publish({ rev: { b: 'repaired by hand' } })
-    expect(documents).toEqual([['rev', 1]])
+    expect(documents).toEqual([['rev', 1], ['rev', 2]])
   })
 
   it('contains a throwing document listener and keeps the rest of the fan-out running', async () => {

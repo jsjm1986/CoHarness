@@ -184,7 +184,7 @@ const CREATE_DESCRIPTION =
   'Create a reminder in the current session that delivers prompt when it becomes due. '
   + 'Supply exactly one timing parameter: after_seconds, at, every_seconds, daily, weekly, or cron. '
   + 'Local times that do not exist in the zone are skipped; repeated local times fire once, at the earlier instant. '
-  + 'After downtime, a recurring reminder delivers only its latest missed occurrence. Delivery can repeat after a crash.'
+  + 'After downtime, a recurring reminder delivers only its latest missed occurrence. If delivery could not be confirmed, it may repeat.'
 
 const LIST_DESCRIPTION = 'List the active reminders in the current session.'
 
@@ -517,14 +517,14 @@ function registerScheduleTools(ctx: Context): void {
     },
     output: { schema: DELETE_OUTPUT_SCHEMA, render: renderValue },
     async execute(args, exec): Promise<ScheduleDeleteValue> {
-      if (args.id.length === 0 || args.id.trim() !== args.id) {
-        return { code: 'invalid_rule', message: 'schedule_delete id must be non-empty without surrounding whitespace.' }
-      }
-      const id = ScheduleId(args.id)
       const agent = exec.agent
       if (agent === undefined) return internalError()
       const refusal = subagentCallerRefusal(agent)
       if (refusal !== undefined) return refusal
+      if (args.id.length === 0 || args.id.trim() !== args.id) {
+        return { code: 'invalid_rule', message: 'schedule_delete id must be non-empty without surrounding whitespace.' }
+      }
+      const id = ScheduleId(args.id)
       if (exec.signal.aborted) return internalError()
       try {
         return await ctx.schedule.delete({ sessionId: agent.session.id, id }, exec.signal)

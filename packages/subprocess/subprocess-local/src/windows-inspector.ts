@@ -6,9 +6,8 @@
  * The koffi bindings load lazily so
  * non-Windows processes never touch Win32 libraries; all decision logic takes
  * an injectable internals boundary so suites can pin it on any host.
- * Known limit: identity check and taskkill are separate calls, so a process
- * that exits and has its pid recycled between them could be hit by the kill;
- * the window is milliseconds and the Job-owner path never reaches this code.
+ * Identified signals hold the inspected process object through taskkill so
+ * Windows cannot recycle its PID during the helper call.
  * @module dsh-subprocess-local/windows-inspector
  */
 
@@ -41,8 +40,8 @@ export interface WindowsProcessState {
 export interface WindowsProcessInspectorInternals {
   /** Enumerate the current process table (pid/parent pairs). */
   snapshot(): ProcessEntry[]
-  /** Return one process's identity and wait state, or undefined if absent; unreadable state throws. */
-  processState(pid: number): WindowsProcessState | undefined
+  /** Read identity and wait state, invoking the observer while the process handle is held. */
+  processState(pid: number, observe?: (state: WindowsProcessState) => void): WindowsProcessState | undefined
   /** Terminate one process tree; `force` maps to taskkill `/F`. */
   taskkill(pid: number, force: boolean): void
 }
@@ -131,7 +130,11 @@ export class WindowsProcessInspector implements ProcessInspector {
   }
 
   signalProcess(identity: ProcessIdentity, signal: 'SIGTERM' | 'SIGKILL'): void {
-    if (this.isAlive(identity)) this.internals.taskkill(identity.pid, signal === 'SIGKILL')
+    this.internals.processState(identity.pid, (state) => {
+      if (state.active && state.started === identity.started) {
+        this.internals.taskkill(identity.pid, signal === 'SIGKILL')
+      }
+    })
   }
 }
 /* jscpd:ignore-end */
@@ -318,7 +321,9 @@ function snapshotWindowsProcesses(bindings: Win32Bindings): ProcessEntry[] {
 }
 
 /** Read one process's creation identity and current wait state. */
-function windowsProcessState(bindings: Win32Bindings, pid: number): WindowsProcessState | undefined {
+function windowsProcessState(
+  bindings: Win32Bindings, pid: number, observe?: (state: WindowsProcessState) => void,
+): WindowsProcessState | undefined {
   const koffi = requireKoffi()
   const { FILETIME } = win32Structs()
   const handle = bindings.openProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, 0, pid)
@@ -344,10 +349,12 @@ function windowsProcessState(bindings: Win32Bindings, pid: number): WindowsProce
     if (wait !== WAIT_OBJECT_0 && wait !== WAIT_TIMEOUT) {
       throw new Win32Error('WaitForSingleObject', bindings.getLastError())
     }
-    return {
+    const state = {
       started: `${record.dwHighDateTime}:${record.dwLowDateTime}`,
       active: wait === WAIT_TIMEOUT,
     }
+    observe?.(state)
+    return state
   } finally {
     freeNative(creation)
     freeNative(exit)
@@ -361,7 +368,7 @@ function windowsProcessState(bindings: Win32Bindings, pid: number): WindowsProce
 function defaultWindowsProcessInternals(commandTimeoutMs: number): WindowsProcessInspectorInternals {
   return {
     snapshot: () => snapshotWindowsProcesses(win32Bindings()),
-    processState: pid => windowsProcessState(win32Bindings(), pid),
+    processState: (pid, observe) => windowsProcessState(win32Bindings(), pid, observe),
     taskkill: (pid, force) => { signalWindowsTree(pid, force, commandTimeoutMs) },
   }
 }

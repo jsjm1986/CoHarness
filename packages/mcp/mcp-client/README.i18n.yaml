@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/mcp/mcp-client/README.md
 document:
-  en: 050d8d9cb10073a5b52471bf9136b64a70586ad4
-  zh: 8148389baebe005084a38e3b11ac6c5d410027c1
+  en: f643c9fc55aa2e1d40c4a68ae2798006ec2cb0ee
+  zh: a5365c0a2357b568a109aa03eb0871134750f1c4
 /:
   en: 6440e0efb151c0fa
   zh: d767308eb95b9d3f
@@ -33,8 +33,8 @@ document:
   en: 213d2d67088beccc
   zh: b360aafce96369d6
 /deepseek-ai-dsh-mcp-client/use-this-package/runtime-templates-and-credentials:
-  en: d8f149e5f85f9aa7
-  zh: f09894633ab19d25
+  en: 023b09d31f1ccf7f
+  zh: 5747b777c1d202be
 /deepseek-ai-dsh-mcp-client/understand-the-implementation:
   en: d33ddd080880b3f5
   zh: 64328f5239c26752
@@ -42,14 +42,14 @@ document:
   en: dc5647187103cb24
   zh: 0602112369690c32
 /deepseek-ai-dsh-mcp-client/understand-the-implementation/source-map:
-  en: 2c207c414dc14259
-  zh: 85556104e3be8882
+  en: 8b0b61591e5d84b7
+  zh: 6ce081c9322aaada
 /deepseek-ai-dsh-mcp-client/understand-the-implementation/lifecycle-and-sync:
-  en: c1f262c246cd8587
-  zh: 005a015a0c1cc64d
+  en: 814da6e073d82ebc
+  zh: c4c98a009075aa3f
 /deepseek-ai-dsh-mcp-client/understand-the-implementation/tool-execution-internals:
-  en: 8c75e621bce9e91d
-  zh: 8ace161078aad96b
+  en: c31057f62ed4537d
+  zh: 76097904a96b5b0c
 /deepseek-ai-dsh-mcp-client/understand-the-implementation/environment-scrubbing-stdio:
   en: 482df2d6bcf532c5
   zh: acafad89548e703d

@@ -67,6 +67,7 @@ type ResolvedConfig = Required<Config>
 
 interface WorkflowRecorder {
   start(parent: Agent, run: WorkflowRun, ownership: 'foreground' | 'background'): void
+  retain(runId: WorkflowRunId, retryOnShutdown: () => Promise<void>): void
   finish(runId: WorkflowRunId, stopReason: WorkflowStopReason): void
   abandon(runId: WorkflowRunId): void
 }
@@ -89,15 +90,16 @@ function renderContainedError(error: unknown): string {
 
 /**
  * Project top-level runs through subscriptions owned by the exact parent scope.
- * Tool withdrawal preserves accepted records; background parent teardown joins
- * its Job's final record before releasing subscriptions. Recording failure
- * leaves an incomplete prefix without changing execution or cleanup.
+ * Tool withdrawal preserves accepted records. Parent teardown joins background
+ * Jobs and retries retained foreground cleanup before releasing subscriptions.
+ * Recording failure leaves an incomplete prefix without changing execution or cleanup.
  */
 function createWorkflowRecorder(ctx: Context): WorkflowRecorder {
   const active = new Map<WorkflowRunId, {
     readonly parent: Agent
     readonly dispose: () => Promise<void>
     readonly released: PromiseWithResolvers<undefined>
+    retryOnShutdown?: () => Promise<void>
   }>()
   const abandon = (runId: WorkflowRunId): void => {
     const record = active.get(runId)
@@ -155,8 +157,10 @@ function createWorkflowRecorder(ctx: Context): WorkflowRecorder {
           if (!append(session, 'tool-workflow/agent-end', data)) abandon(run.id)
         })
         yield async () => {
-          if (ownership === 'background' && active.has(run.id)) {
-            await released.promise
+          const record = active.get(run.id)
+          if (record !== undefined) {
+            if (ownership === 'background') await released.promise
+            else await record.retryOnShutdown?.()
           }
           active.delete(run.id)
         }
@@ -166,6 +170,10 @@ function createWorkflowRecorder(ctx: Context): WorkflowRecorder {
       } else {
         void dispose()
       }
+    },
+    retain(runId, retryOnShutdown) {
+      const record = active.get(runId)
+      if (record !== undefined) record.retryOnShutdown = retryOnShutdown
     },
     finish(runId, stopReason) {
       const session = active.get(runId)?.parent.session
@@ -297,6 +305,7 @@ function startBackgroundRun(
     throw new Error('background jobs unavailable: load @deepseek-ai/dsh-jobs and @deepseek-ai/dsh-tool-jobs')
   }
   let run!: WorkflowRun
+  let setupFailure: { error: unknown } | undefined
   const jobId = jobs.start({
     kind: 'workflow',
     label: args.meta.name,
@@ -312,8 +321,13 @@ function startBackgroundRun(
         ...args.args !== undefined ? { args: args.args } : {},
         parent,
       })
-      const stopMirror = startWorkflowRecordMirror(parent.ctx, run.id, job)
-      if (recordsRun) deps.recorder.start(parent, run, 'background')
+      let stopMirror: (() => void) | undefined
+      try {
+        stopMirror = startWorkflowRecordMirror(parent.ctx, run.id, job)
+        if (recordsRun) deps.recorder.start(parent, run, 'background')
+      } catch (error: unknown) {
+        setupFailure = { error }
+      }
       let retryCleanup: (() => void) | undefined
       const done = run.result.then(async (result): Promise<JobOutcome> => {
         let cleanupFailure: string | undefined
@@ -326,17 +340,19 @@ function startBackgroundRun(
             cleanupFailure = renderContainedError(error)
             const retry = Promise.withResolvers<undefined>()
             retryCleanup = () => { retry.resolve(undefined) }
-            stopMirror()
+            stopMirror?.()
             job.updateProgress(`Workflow cleanup is unconfirmed; request termination again to retry. ${cleanupFailure}`)
             ctx.logger.warn(`background workflow run ${run.id} dispose failed: ${cleanupFailure}`)
             try { await retry.promise } finally { retryCleanup = undefined }
           }
         }
-        const settled: WorkflowResult = cleanupFailure === undefined ? result : {
+        const failure = cleanupFailure !== undefined ? `Workflow cleanup failed: ${cleanupFailure}`
+          : setupFailure === undefined ? undefined : `Workflow recording setup failed: ${renderContainedError(setupFailure.error)}`
+        const settled: WorkflowResult = failure === undefined ? result : {
           value: null, stopReason: 'error', agentsStarted: result.agentsStarted,
-          error: `Workflow cleanup failed: ${cleanupFailure}`,
+          error: failure,
         }
-        stopMirror()
+        stopMirror?.()
         if (recordsRun) {
           deps.recorder.finish(run.id, settled.stopReason)
           deps.recorder.abandon(run.id)
@@ -352,6 +368,10 @@ function startBackgroundRun(
       }
     },
   })
+  if (setupFailure !== undefined) {
+    run.cancel('workflow recording setup failed')
+    throw setupFailure.error
+  }
   return { kind: 'background' as const, jobId, runId: run.id }
 }
 
@@ -481,26 +501,28 @@ export function apply(ctx: Context, config: Config): void {
           parent,
           signal: signal,
         })
-        const recordsRun = exec.parent === undefined
-        // The engine publishes member events after start() returns and this run record is active.
-        if (recordsRun) recorder.start(parent, run, 'foreground')
+        let recordsRun = false
 
         // Bridge the tool's abort signal to the run: if the parent step is aborted while the
         // script is in flight, cancel the whole run. The signal also enters the engine directly, but
         // this local bridge preserves the tool contract even if an implementation ignores it.
         const onAbort = (): void => { run.cancel('parent step aborted') }
         signal.addEventListener('abort', onAbort, { once: true })
-        if (signal.aborted) run.cancel('parent step aborted')
-
-        let result: WorkflowResult | undefined
-        const finishRecord = (): void => {
-          if (!recordsRun) return
-          /* v8 ignore next -- WorkflowRun.result never rejects by contract, so result is assigned before finally. */
-          if (result === undefined) throw new Error('workflow run settled without a result')
-          recorder.finish(run.id, result.stopReason)
+        const finishRecord = async (): Promise<void> => {
+          if (recordsRun) recorder.finish(run.id, (await run.result).stopReason)
         }
         try {
-          result = await run.result
+          if (signal.aborted) run.cancel('parent step aborted')
+          if (exec.parent === undefined) {
+            try {
+              recorder.start(parent, run, 'foreground')
+              recordsRun = true
+            } catch (error: unknown) {
+              run.cancel('workflow recording setup failed')
+              throw error
+            }
+          }
+          const result = await run.result
           const error = stopReasonError(result)
           if (error !== undefined) {
             // Map a non-clean finish to an isError result (the registry turns a
@@ -519,14 +541,28 @@ export function apply(ctx: Context, config: Config): void {
           try {
             await run.dispose()
           } catch (error: unknown) {
-            void run.retainFailedCleanup().then(finishRecord).catch((failure: unknown) => {
+            const handleRecoveryFailure = (failure: unknown): void => {
               if (recordsRun) recorder.abandon(run.id)
               ctx.logger.warn(`workflow: retained cleanup failed: ${renderContainedError(failure)}`)
-            })
+            }
+            if (recordsRun) {
+              recorder.retain(run.id, async () => {
+                try {
+                  await run.dispose()
+                  await finishRecord()
+                } catch (failure: unknown) {
+                  handleRecoveryFailure(failure)
+                }
+              })
+            }
+            void (async () => {
+              await run.retainFailedCleanup()
+              await finishRecord()
+            })().catch(handleRecoveryFailure)
             throw error
           }
           try {
-            finishRecord()
+            await finishRecord()
           } finally {
             if (recordsRun) recorder.abandon(run.id)
           }

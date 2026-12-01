@@ -81,6 +81,23 @@ function appendSummaryMeter(ctx: Context, session: Session, start: SessionSeqTyp
 }
 
 describe('contextBreakdown session projection', () => {
+  it('restores the minimum known price after compacting a larger unpriced historical replacement', async () => {
+    const { ctx, session } = await harness()
+    try {
+      const old = appendUser(session, 'small')
+      const previous = session.append('user/message', createUserMessage({
+        source: { kind: 'user' }, content: [{ type: 'text', text: 'historical input '.repeat(300) }],
+      }), { surfaceOp: { op: 'replace', startSeq: old, endSeq: old }, sourceEventSeqs: [old] }).seq
+      appendSummaryMeter(ctx, session, previous, previous)
+      const summary = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'short retained text' }] })
+      session.append('user/message', summary, {
+        surfaceOp: { op: 'replace', startSeq: previous, endSeq: previous }, sourceEventSeqs: [previous],
+      })
+      expect(projected(ctx, session).messageTokens).toBe(estimateMessage(summary))
+      expect(ctx.sessionProjections.checkpoint(session).contextPressure?.val).toMatchObject({ surfaceTokens: estimateMessage(summary) })
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it('serves zeros for an empty log', async () => {
     const { ctx, session } = await harness()
     expect(projected(ctx, session)).toEqual({ systemTokens: 0, toolsTokens: 0, messageTokens: 0 })

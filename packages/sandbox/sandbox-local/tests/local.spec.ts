@@ -14,7 +14,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { LAUNCHER_FAILURE_EXIT } from '@deepseek-ai/node-addon-system/landlock-run'
-import { SANDBOX_UNAVAILABLE, SandboxUnavailableError } from '@deepseek-ai/dsh-sandbox'
+import { classifyRunnerFailure, SANDBOX_UNAVAILABLE, SandboxUnavailableError } from '@deepseek-ai/dsh-sandbox'
 import type { SandboxPolicy } from '@deepseek-ai/dsh-sandbox'
 import {
   LocalSandboxProvider,
@@ -129,6 +129,10 @@ describe('profile dialects', () => {
     expect(bwrapProfileArgs(WW, ['/ws/credentials/']).slice(-5)).toEqual([
       '--bind', '/ws', '/ws', '--tmpfs', '/ws/credentials',
     ])
+  })
+
+  it.skipIf(process.platform === 'win32')('rejects mounting over the filesystem root as a credential directory', () => {
+    expect(() => bwrapProfileArgs(RO, ['/'])).toThrow('The filesystem root cannot be a service credential directory')
   })
 
   it('landlock omits service-credential directories from the read allow-list', () => {
@@ -528,9 +532,10 @@ describe('the windows-acl probe (runner invocation contract)', () => {
     writeFileSync(file, 'file')
     try {
       const original = await sandbox.confine(['true'], policy)
-      await expect(sandbox.confine(['true'], {
+      const withExtraRoots = await sandbox.confine(['true'], {
         ...policy, additionalWritableRoots: [extra, join(extra, 'missing'), file],
-      })).resolves.toEqual(original)
+      })
+      expect(withExtraRoots.argv.slice(4)).toEqual(original.argv.slice(4))
     } finally {
       await ctx.fiber.dispose()
     }
@@ -546,12 +551,14 @@ describe('the windows-acl probe (runner invocation contract)', () => {
       probeBwrap: () => false,
       windowsAclRunnerArgs: ['node', 'windows-acl-runner.js'],
     })
-    const confined = await sandbox.confine(['true'], RO)
+    const confined = await sandbox.confine(['true'], RO, undefined, { reportStartupFailure: true })
+    onTestFinished(() => { confined.releaseStartupFailureReport?.() })
     expect(probeWindowsAcl).toHaveBeenCalledTimes(1)
     expect(confined.argv.slice(-4)).toEqual(['--mode', 'read-only', '--', 'true'])
     expect(confined.enforcement).toBe('partial')
     expect(confined.denialSignatures).toEqual(['access is denied', 'access to the path', 'permission denied', 'operation not permitted'])
-    expect(confined.runnerFailureRules).toEqual([{ allowedExitCodes: [127], fatalSignatures: ['windows-acl-run: '] }])
+    expect(confined.runnerFailureRules).toMatchObject([{ allowedExitCodes: [127], fatalSignatures: [] }])
+    expect(confined.runnerFailureRules[0]?.readStartupFailure).toBeTypeOf('function')
   })
 
   it('reads a failing probe as unusable and walks to the next rung', async () => {
@@ -598,9 +605,12 @@ describe('the windows-acl probe (runner invocation contract)', () => {
       probeWindowsAcl: () => true,
       windowsAclRunnerEntry: absentRunnerEntry(),
     })
-    const { argv } = await sandbox.confine(['true'], RO)
     for (const ambientConfig of [undefined, join(cwd, 'absent-ambient-tsconfig.json')]) {
-      const result = spawnSync(argv[0]!, argv.slice(1, 4), {
+      const { argv, runnerFailureRules, releaseStartupFailureReport } = await sandbox.confine(['true'], RO, undefined, {
+        reportStartupFailure: true,
+      })
+      onTestFinished(() => { releaseStartupFailureReport?.() })
+      const result = spawnSync(argv[0]!, argv.slice(1, 6), {
         cwd,
         encoding: 'utf8',
         timeout: 5000,
@@ -610,6 +620,8 @@ describe('the windows-acl probe (runner invocation contract)', () => {
       expect(result.signal).toBeNull()
       expect(result.status, result.stderr).toBe(127)
       expect(result.stderr).toBe('windows-acl-run: missing --workspace\n')
+      expect(classifyRunnerFailure(result.status, result.stderr, runnerFailureRules))
+        .toEqual({ detail: 'windows-acl-run: missing --workspace' })
     }
   }, 10_000)
 

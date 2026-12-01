@@ -2454,6 +2454,7 @@ export async function handleUserDocHttp(host: UserDocHttpHost, req: UserDocReque
 /** Register the streaming document subtree in the current Connection transport. */
 export function apply(ctx: Context): void {
   const host = userDocHttpHost(ctx)
+  const store = ctx.userDocs
   const warm = host.userDocs.warm
   if (typeof warm === 'function') {
     ctx.effect(() => {
@@ -2466,7 +2467,12 @@ export function apply(ctx: Context): void {
   }
   ctx.effect(function* () {
     const scope = new UserDocHttpScope(host)
-    yield ctx.effect(() => () => scope.dispose(), 'host-userdoc-http: drain requests and catalog')
+    yield ctx.effect(() => {
+      const release = store.retainConsumer(() => scope.dispose())
+      return async () => {
+        try { await scope.dispose() } finally { release() }
+      }
+    }, 'host-userdoc-http: drain requests and catalog')
     yield ctx.connection.http.handlePrefix(
       USERDOC_HTTP_PATH,
       (req, res) => scope.handle(req, res),

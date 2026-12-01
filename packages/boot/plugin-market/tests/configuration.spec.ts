@@ -65,6 +65,7 @@ it('saves index sources without remounting, announces them, and restores them at
     await firstCaller.dispose()
     const market = ctx.get('pluginMarket')!
     expect(market.listIndexes()).toEqual([{ url: 'https://first.example/index.json' }])
+    await expect(market.indexOptions()).resolves.toBeNull()
     const fiberOf = (): unknown => [...ctx!.loader.entries()].find(entry => entry.options.id === 'plugin-market')?.fiber
     const fiber = fiberOf()
     let changes = 0
@@ -94,6 +95,10 @@ it('saves index sources without remounting, announces them, and restores them at
     assert(restoredManager instanceof StubPluginManager)
     restoredManager.approved = [approved]
     await expect(restored.indexOptions()).resolves.toEqual([approved])
+    const choices = restored.indexOptions()
+    restoredManager.approved = undefined
+    await expect(choices).resolves.toEqual([])
+    restoredManager.approved = [approved]
     expect(restored.listIndexes()[0]).toMatchObject({ error: 'The operator has not approved this index.' })
     await expect(restored.search('https://second.example/index.json', { offset: 0, limit: 1, sort: { kind: 'index' } }))
       .rejects.toThrow('The operator has not approved this index.')

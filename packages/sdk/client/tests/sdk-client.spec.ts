@@ -551,6 +551,35 @@ describe('HarnessClient', () => {
     await expect(client.request('initialize', {})).rejects.toThrow('exit code: 3')
   })
 
+  it.each([false, true])('delivers a completion frame drained after runtime exit (explicit close: %s)', async (closeAtExit) => {
+    const result = { sessionId: 'tail-session', commandId: 'tail-command', finishReason: 'completed', finalResponse: 'finished' }
+    const frame = JSON.stringify({ jsonrpc: '2.0', method: 'session.query.completed', params: result })
+    const program = `process.stdin.once('data', () => process.stdout.write(${JSON.stringify(frame + '\n')}, () => process.exit(0)))`
+    const client = createProcessHarnessClient({ ...fakeLaunch(), args: ['-e', program] })
+    cleanups.push(() => client.close())
+    client.start()
+    const subscription = client.subscribe()
+    const child: unknown = Reflect.get(client, 'child')
+    if (!(child instanceof ChildProcess) || child.stdin === null || child.stdout === null) {
+      throw new Error('The SDK has no owned runtime pipes')
+    }
+    const stdout = child.stdout
+    const order: string[] = []
+    let closing: Promise<void> | undefined
+    stdout.pause()
+    stdout.once('data', () => { order.push('stdout') })
+    child.once('exit', () => {
+      order.push('exit')
+      if (closeAtExit) closing = client.close()
+      stdout.resume()
+    })
+    child.stdin.write('complete\n')
+    await expect(subscription.next()).resolves.toMatchObject({ method: 'session.query.completed', params: result })
+    expect(order).toEqual(['exit', 'stdout'])
+    await expect(subscription.next()).rejects.toThrow(TransportClosedError)
+    await closing
+  })
+
   it('flushes an unterminated stderr line into the tail at close', async () => {
     const client = createProcessHarnessClient(fakeLaunch({ FAKE_STDERR_NO_NEWLINE: 'no trailing newline', FAKE_EXIT_BEFORE_INIT: '1' }))
     cleanups.push(() => client.close())

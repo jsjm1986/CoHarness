@@ -4,6 +4,7 @@ import type { StandardSchemaV1 } from '@standard-schema/spec'
 
 const kSchema = Symbol.for('schemastery')
 const kValidationError = Symbol.for('ValidationError')
+const kReferenceOrder = Symbol.for('schemastery.referenceOrder')
 
 declare global {
   namespace Schemastery {
@@ -206,14 +207,16 @@ declare global {
   }
 }
 
+type SchemaReferences = Record<number, Schema> & { [kReferenceOrder]?: number[] }
+
 declare namespace globalThis {
   // eslint-disable-next-line @typescript-eslint/naming-convention
   export let __schemastery_index__: number
-  export let __schemastery_refs__: Record<number, Schema> | undefined
+  export let __schemastery_refs__: SchemaReferences | undefined
 }
 
 globalThis.__schemastery_index__ ??= 0
-globalThis.__schemastery_refs__ = undefined
+if (!Object.hasOwn(globalThis, '__schemastery_refs__')) globalThis.__schemastery_refs__ = undefined
 
 class ValidationError extends TypeError {
   name = 'ValidationError'
@@ -309,16 +312,36 @@ Object.defineProperty(Schema.prototype, '~standard', {
 Schema.ValidationError = ValidationError
 
 Schema.prototype.toJSON = function toJSON() {
-  if (globalThis.__schemastery_refs__) {
-    globalThis.__schemastery_refs__[this.uid] ??= JSON.parse(JSON.stringify({ ...this }))
-    return this.uid as any
+  const enclosing = globalThis.__schemastery_refs__
+  const refs: SchemaReferences = enclosing ?? {}
+  if (enclosing === undefined) {
+    Object.defineProperty(refs, kReferenceOrder, { value: [], configurable: true })
+    globalThis.__schemastery_refs__ = refs
   }
-
-  globalThis.__schemastery_refs__ = { [this.uid]: { ...this } as Schema }
-  globalThis.__schemastery_refs__[this.uid] = JSON.parse(JSON.stringify({ ...this }))
-  const result = { uid: this.uid, refs: globalThis.__schemastery_refs__ }
-  globalThis.__schemastery_refs__ = undefined
-  return result
+  try {
+    if (!Object.hasOwn(refs, this.uid)) {
+      // Reserve the ID before recursing so back references are emitted as IDs.
+      const order = refs[kReferenceOrder]
+      const checkpoint = order?.length ?? 0
+      order?.push(this.uid)
+      refs[this.uid] = this
+      try {
+        refs[this.uid] = JSON.parse(JSON.stringify({ ...this }))
+      } catch (error) {
+        // A metadata callback may handle the error and then serialize another node from this subtree.
+        const discarded = order?.splice(checkpoint) ?? [this.uid]
+        for (const uid of discarded) delete refs[uid]
+        throw error
+      }
+    }
+    // During a traversal, JSON.stringify consumes the reference ID in place of the full schema.
+    return enclosing === undefined ? { uid: this.uid, refs } : this.uid as any
+  } finally {
+    if (enclosing === undefined) {
+      globalThis.__schemastery_refs__ = undefined
+      Reflect.deleteProperty(refs, kReferenceOrder)
+    }
+  }
 }
 
 Schema.prototype.set = function set(key, value) {

@@ -16,15 +16,16 @@ import {
   createCoharnessJsonlFormatCatalogWithChildren,
 } from '@deepseek-ai/dsh-session-format-catalog'
 import { constants, readdirSync, type Dirent } from 'node:fs'
-import { open, mkdir, readdir, realpath, link, rm, stat, truncate, type FileHandle } from 'node:fs/promises'
+import { open, lstat, mkdir, readdir, realpath, link, rm, stat, truncate, type FileHandle } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
+import { StringDecoder } from 'node:string_decoder'
 import { scheduler } from 'node:timers/promises'
 import { createHash, randomBytes } from 'node:crypto'
 import pLimit, { type LimitFunction } from 'p-limit'
 import {
   SessionPersistence, SessionPersistenceRevision, SessionFormatUnsupportedError,
-  SessionPersistenceCorruptionError,
+  SessionPersistenceCorruptionError, SessionPersistenceReadError,
   SessionAlreadyExistsError, SessionPersistenceNotFoundError,
   assertStoredId, materializeCreateHeader, sessionFormatVersionRefusal, validateStoredEvents,
   type SessionAccess, type SessionEventSuffix, type SessionHandle,
@@ -36,7 +37,10 @@ import {
   type SessionRawArtifact,
 } from '@deepseek-ai/dsh-session-persistence'
 import { JsonlBackendTracker, JsonlSessionHandle, type StorageHandleState } from './storage.ts'
-import { SessionWriteLease } from './lease.ts'
+import { LEASE_FILENAME, SessionWriteLease } from './lease.ts'
+import {
+  assertJsonlReadSize, DEFAULT_JSONL_READ_BYTES, MAX_JSONL_HEADER_BYTES, MAX_JSONL_READ_BYTES,
+} from './limits.ts'
 import { DEFAULT_MAX_PENDING_BYTES, DEFAULT_MAX_PENDING_EVENTS, type JsonlRetentionLimits } from './retention.ts'
 import { SESSION_FORMAT_VERSION, Session, SessionId as makeSessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type { SessionEvent, SessionId, SessionHeader, SessionLogOffset as SessionLogOffsetType } from '@deepseek-ai/dsh-session'
@@ -115,6 +119,8 @@ export interface Config extends JsonlRetentionLimits {
   verificationConcurrency?: number
   /** Maximum queued verification requests owned by this backend; defaults to 128. */
   maxQueuedVerifications?: number
+  /** Maximum physical and decoded bytes for a full log read, default 512 MiB. */
+  maxReadBytes?: number
 }
 
 /** One stored event graph whose producer has established immutable sharing. */
@@ -335,6 +341,7 @@ class JsonlSessionPersistence extends SessionPersistence {
   private readonly opening = new Set<Promise<unknown>>()
   private openingClosed = false
   private readonly listLimit: LimitFunction
+  private readonly maxReadBytes: number
 
   constructor(ctx: Context, public config: Config, private readonly tracker: JsonlBackendTracker,
     private readonly verifier: JsonlMigrationVerifier) {
@@ -352,6 +359,10 @@ class JsonlSessionPersistence extends SessionPersistence {
     this.compression = config.compression ?? DEFAULT_COMPRESSION
     this.currentFilename = generationLogFilename(SESSION_FORMAT_VERSION, this.compression)
     this.listLimit = pLimit(config.listConcurrency ?? DEFAULT_LIST_CONCURRENCY)
+    this.maxReadBytes = config.maxReadBytes ?? DEFAULT_JSONL_READ_BYTES
+    if (!Number.isSafeInteger(this.maxReadBytes) || this.maxReadBytes < 1 || this.maxReadBytes > MAX_JSONL_READ_BYTES) {
+      throw new TypeError('session-persistence-jsonl: invalid maxReadBytes')
+    }
     this.generationFormat = {
       currentVersion: sessionFormatCatalog.currentVersion,
       createRestore: header => sessionFormatCatalog.createRestore(header, {
@@ -387,7 +398,12 @@ class JsonlSessionPersistence extends SessionPersistence {
    * @param options - optional cancellation.
    * @returns the owned write handle.
    */
-  override async create(header: SessionHeader, options?: SessionPersistenceCreateOptions): Promise<SessionHandle> {
+  override create(header: SessionHeader, options?: SessionPersistenceCreateOptions): Promise<SessionHandle> {
+    if (this.openingClosed) return Promise.reject(new Error('session-persistence-jsonl is closed'))
+    return this.trackOpen(this.createAccepted(header, options))
+  }
+
+  private async createAccepted(header: SessionHeader, options?: SessionPersistenceCreateOptions): Promise<SessionHandle> {
     options?.signal?.throwIfAborted()
     const snapshot = materializeCreateHeader(header)
     // Fail fast on a seeded/cut mismatch with the exact refusal the header
@@ -663,7 +679,7 @@ class JsonlSessionPersistence extends SessionPersistence {
       signal?.throwIfAborted()
       const before = await handle.stat({ bigint: true })
       signal?.throwIfAborted()
-      if (!before.isFile() || !(before.size <= maxBytes) || fileRevision(before) !== revision) return undefined
+      if (!before.isFile() || !(before.size <= Math.min(maxBytes, this.maxReadBytes)) || fileRevision(before) !== revision) return undefined
       bytes = Buffer.allocUnsafe(Number(before.size))
       const { bytesRead } = await handle.read(bytes, 0, bytes.length, 0)
       signal?.throwIfAborted()
@@ -820,7 +836,7 @@ class JsonlSessionPersistence extends SessionPersistence {
       this.coldLogMemo.set(id, memoized)
       return memoized
     }
-    const current = await readStableJsonlFile(selected.sourcePath, signal)
+    const current = await readStableJsonlFile(selected.sourcePath, signal, this.maxReadBytes)
     return this.decodeStoredLog(
       selected.sourcePath,
       id,
@@ -886,7 +902,7 @@ class JsonlSessionPersistence extends SessionPersistence {
       const children = async () => (await this.listArtifacts(signal))
         .filter(source => source.header.origin === 'subagent' && source.header.parentSession === id)
       const sources = await children()
-      const related = await prepareCatalogFacts(id, sources, this.compression, signal)
+      const related = await prepareCatalogFacts(id, sources, this.compression, signal, this.maxReadBytes)
       for (const failure of related.failures) {
         this.ctx.logger.warn(`${this.name}: session "${id}" catalog retained a child with unknown descriptor (raw log: ${failure.path}): ${String(failure.error)}`)
       }
@@ -904,6 +920,7 @@ class JsonlSessionPersistence extends SessionPersistence {
         sourceVersion: selected.sourceVersion,
         currentPath: selected.currentPath,
         compression: this.compression,
+        maxReadBytes: this.maxReadBytes,
         format: {
           ...this.generationFormat,
           createRestore: header => createCoharnessJsonlFormatCatalogWithChildren(related.facts).createRestore(header, {
@@ -979,8 +996,10 @@ class JsonlSessionPersistence extends SessionPersistence {
         { kind: 'jsonl', path: selected.sourcePath },
       )
     }
-    if (error instanceof JsonlGenerationSourceChangedError || error instanceof ResourceAdmissionError) return error
-    if (error instanceof SessionFormatUnsupportedError
+    if (error instanceof JsonlGenerationSourceChangedError
+      || error instanceof ResourceAdmissionError
+      || error instanceof SessionPersistenceReadError
+      || error instanceof SessionFormatUnsupportedError
       || error instanceof SessionPersistenceCorruptionError
       || isErrnoException(error)
       || error instanceof DOMException && error.name === 'AbortError') return error
@@ -1006,7 +1025,7 @@ class JsonlSessionPersistence extends SessionPersistence {
       this.coldLogMemo.set(expectedId, memoized)
       return memoized
     }
-    const { bytes, identity } = await readStableJsonlFile(path, signal)
+    const { bytes, identity } = await readStableJsonlFile(path, signal, this.maxReadBytes)
     return this.decodeStoredLog(path, expectedId, bytes, fileRevision(identity), signal)
   }
 
@@ -1017,6 +1036,7 @@ class JsonlSessionPersistence extends SessionPersistence {
     buffer: Buffer,
     revision: PersistenceRevision,
     signal?: AbortSignal,
+    onCompleteFrame?: (plaintext: Buffer) => void,
   ): Promise<CurrentStoredLog> {
     let parsed: {
       meta: SessionHeader
@@ -1027,9 +1047,11 @@ class JsonlSessionPersistence extends SessionPersistence {
     }
     try {
       if (this.compression === 'zstd') {
-        parsed = await this.readZstdPrefix(buffer, signal)
+        parsed = await this.readZstdPrefix(buffer, signal, onCompleteFrame)
       } else {
         signal?.throwIfAborted()
+        const headerEnd = buffer.indexOf(0x0A)
+        assertJsonlReadSize(headerEnd === -1 ? buffer.length : headerEnd + 1, MAX_JSONL_HEADER_BYTES, 'JSONL header')
         const { meta, inheritedEventCount, events, committedBytes } = scanLog(buffer)
         signal?.throwIfAborted()
         parsed = {
@@ -1044,6 +1066,7 @@ class JsonlSessionPersistence extends SessionPersistence {
       }
     } catch (error: unknown) {
       signal?.throwIfAborted()
+      if (error instanceof SessionPersistenceReadError) throw error
       // A parse-time format refusal predates any SessionHeader, so attach the
       // artifact this read actually refused; every other parse failure is
       // committed bytes the decoder cannot interpret — damage, classified for
@@ -1121,24 +1144,12 @@ class JsonlSessionPersistence extends SessionPersistence {
     signal?.throwIfAborted()
     const path = await this.resolveCurrentLog(id, signal)
     if (path === undefined) return undefined
-    const { bytes } = await readStableJsonlFile(path, signal)
-    signal?.throwIfAborted()
-    let content: string
-    if (this.compression === 'zstd') {
-      const { frames } = scanZstdFrames(bytes)
-      if (frames.length === 0) throw new Error('empty or header-less Zstandard session log')
-      const plaintexts: Buffer[] = []
-      // The decoder yields views into a reused buffer; copy each frame's
-      // plaintext immediately so a later concat cannot read overwritten memory.
-      for (const plaintext of createZstdFrameDecoder().decode(bytes, frames)) {
-        signal?.throwIfAborted()
-        plaintexts.push(Buffer.from(plaintext))
-      }
-      content = Buffer.concat(plaintexts).toString('utf-8')
-    } else {
-      content = bytes.toString('utf-8')
-    }
-    const stored = await this.readStoredLog(path, id, signal)
+    const { bytes, identity } = await readStableJsonlFile(path, signal, this.maxReadBytes)
+    const text = this.compression === 'zstd' ? new StringDecoder('utf8') : undefined
+    const chunks: string[] = []
+    const onCompleteFrame = text === undefined ? undefined : (plaintext: Buffer) => { chunks.push(text.write(plaintext)) }
+    const stored = await this.decodeStoredLog(path, id, bytes, fileRevision(identity), signal, onCompleteFrame)
+    const content = text === undefined ? bytes.toString('utf8') : chunks.join('') + text.end()
     return {
       meta: stored.meta,
       inheritedEventCount: stored.inheritedEventCount,
@@ -1148,19 +1159,60 @@ class JsonlSessionPersistence extends SessionPersistence {
   }
 
   /**
-   * Remove one session's complete artifact tree (all committed generations and
-   * any lock/state files) for the destructive archive lifecycle.
+   * Remove the session's stored data while holding its write leases. Keep the
+   * POSIX lease inode available for a later same-id creation.
    * @param id - the session to remove.
    * @param signal - optional cancellation for directory work.
-   * @returns after the session directory is gone.
+   * @returns after the stored data is gone and the leases are released.
+   * @throws {SessionAlreadyOwnedError} while a writer owns this session.
    */
   override async remove(id: SessionId, signal?: AbortSignal): Promise<void> {
     signal?.throwIfAborted()
-    for (const project of await this.listProjectDirs(signal)) {
-      const dir = join(project, encodeSegment(id))
-      if (await this.exists(dir)) await rm(dir, { recursive: true, force: true })
-      signal?.throwIfAborted()
+    if (this.openingClosed) throw new Error('session-persistence-jsonl is closed')
+    return this.trackOpen(this.removeStored(id, signal))
+  }
+
+  private async removeStored(id: SessionId, signal?: AbortSignal): Promise<void> {
+    this.tracker.claimWrite(id)
+    const claimed: { directory: string; dev: bigint; ino: bigint; lease: SessionWriteLease }[] = []
+    const failures: unknown[] = []
+    try {
+      for (const project of await this.listProjectDirs(signal)) {
+        const directory = join(project, encodeSegment(id))
+        const entry = await lstat(directory, { bigint: true }).catch((error: unknown) => {
+          if (isENOENT(error)) return undefined
+          throw error
+        })
+        if (entry === undefined) continue
+        if (!entry.isDirectory()) throw new Error(`session "${id}": storage path is not a directory`)
+        const lease = await this.acquireLease(id, undefined, directory)
+        claimed.push({ directory, dev: entry.dev, ino: entry.ino, lease })
+        signal?.throwIfAborted()
+      }
+      for (const { directory, dev, ino } of claimed) {
+        const checkDirectory = async () => {
+          const current = await lstat(directory, { bigint: true })
+          if (!current.isDirectory() || current.dev !== dev || current.ino !== ino) {
+            throw new Error(`session "${id}": storage directory changed during removal`)
+          }
+        }
+        await checkDirectory()
+        for (const name of await readdir(directory)) {
+          signal?.throwIfAborted()
+          if (name === LEASE_FILENAME) continue
+          await checkDirectory()
+          await rm(join(directory, name), { recursive: true, force: true })
+        }
+      }
+    } catch (error: unknown) {
+      failures.push(error)
+    } finally {
+      const releases = await Promise.allSettled(claimed.map(({ lease }) => lease.release()))
+      this.tracker.releaseClaim(id)
+      for (const outcome of releases) if (outcome.status === 'rejected') failures.push(outcome.reason)
     }
+    if (failures.length > 1) throw new AggregateError(failures, `session "${id}": removal failed`)
+    if (failures.length === 1) throw failures[0]
   }
 
   /**
@@ -1169,7 +1221,12 @@ class JsonlSessionPersistence extends SessionPersistence {
    * @param session - the live session whose header is persisted.
    * @returns after the header-only artifact is durable.
    */
-  override async ensureMaterialized(session: Session): Promise<void> {
+  override ensureMaterialized(session: Session): Promise<void> {
+    if (this.openingClosed) return Promise.reject(new Error('session-persistence-jsonl is closed'))
+    return this.trackOpen(this.ensureMaterializedAccepted(session))
+  }
+
+  private async ensureMaterializedAccepted(session: Session): Promise<void> {
     // Route through the active write handle when one owns this session: a
     // direct header write would publish the artifact while the handle still
     // believes itself unmaterialized, and its first flush would then refuse
@@ -1179,7 +1236,13 @@ class JsonlSessionPersistence extends SessionPersistence {
       await writer.flush()
       return
     }
-    await this.persistHeader(session.header, session.inheritedEventCount)
+    this.tracker.claimWrite(session.id)
+    try {
+      await this.ensureRootEncoding()
+      const lease = await this.acquireWriteLease(session.header)
+      try { await this.persistHeader(session.header, session.inheritedEventCount) }
+      finally { await lease.release() }
+    } finally { this.tracker.releaseClaim(session.id) }
   }
 
   /**
@@ -1303,6 +1366,7 @@ class JsonlSessionPersistence extends SessionPersistence {
   private async readZstdPrefix(
     buffer: Buffer,
     signal?: AbortSignal,
+    onCompleteFrame?: (plaintext: Buffer) => void,
   ): Promise<{
     meta: SessionHeader
     inheritedEventCount: SessionLogOffsetType
@@ -1318,19 +1382,21 @@ class JsonlSessionPersistence extends SessionPersistence {
     const decoder = createZstdFrameDecoder()
     let yieldDeadline = performance.now() + ZSTD_DECODE_YIELD_INTERVAL_MS
     try {
-      const decodedFrames = decoder.decode(buffer, frames)
+      const decodedFrames = decoder.decode(buffer, frames, this.maxReadBytes, MAX_JSONL_HEADER_BYTES)
       signal?.throwIfAborted()
       const headerFrame = decodedFrames.next()
       signal?.throwIfAborted()
       /* v8 ignore next -- a non-empty structural frame list makes the decoder yield its first frame or throw. */
       if (headerFrame.done) throw new Error('empty or header-less Zstandard session log')
       assertZstdHeaderFrame(headerFrame.value)
+      onCompleteFrame?.(headerFrame.value)
       const scanner = new SessionLogScanner(headerFrame.value)
 
       let remainingFrames = frames.length - 1
       for (const plaintext of decodedFrames) {
         signal?.throwIfAborted()
         scanner.write(plaintext)
+        onCompleteFrame?.(plaintext)
         remainingFrames -= 1
         if (remainingFrames > 0 && performance.now() >= yieldDeadline) {
           await scheduler.yield()
@@ -1359,8 +1425,11 @@ class JsonlSessionPersistence extends SessionPersistence {
       let recoveredPlaintext: Buffer = Buffer.alloc(0)
       try {
         signal?.throwIfAborted()
-        recoveredPlaintext = await decompressZstdPrefix(buffer.subarray(tornStart))
-      } catch {
+        const remaining = this.maxReadBytes - complete.inputBytes
+        assertJsonlReadSize(1, remaining, 'JSONL recovery tail')
+        recoveredPlaintext = await decompressZstdPrefix(buffer.subarray(tornStart), remaining)
+      } catch (error: unknown) {
+        if (error instanceof SessionPersistenceReadError) throw error
         /* v8 ignore next -- decoder failure plus concurrent abort is timing-dependent */
         if (signal?.aborted) signal.throwIfAborted()
         // A structurally incomplete final frame may end before Node's decoder
@@ -1417,7 +1486,9 @@ class JsonlSessionPersistence extends SessionPersistence {
       try {
         return await readHeader(selected)
       } catch (error: unknown) {
-        if (error instanceof SessionFormatUnsupportedError || error instanceof SessionPersistenceCorruptionError) {
+        if (error instanceof SessionFormatUnsupportedError
+          || error instanceof SessionPersistenceCorruptionError
+          || error instanceof SessionPersistenceReadError && error.code === 'too-large') {
           return undefined
         }
         throw error
@@ -1428,8 +1499,7 @@ class JsonlSessionPersistence extends SessionPersistence {
     for (const [index, outcome] of headers.entries()) {
       if (outcome.status === 'rejected') throw outcome.reason
       const metadata = outcome.value
-      // Listing skips a foreign or corrupt artifact while opening its id
-      // still refuses with the selected physical location.
+      // An unavailable header must not hide other Sessions from discovery.
       if (metadata === undefined) continue
       const selected = generations[index] as ResolvedJsonlGeneration
       if (ids.has(metadata.id)) {
@@ -1708,6 +1778,7 @@ class JsonlSessionPersistence extends SessionPersistence {
     events: readonly SessionEvent[],
   ): Promise<Buffer | string> {
     const header = JSON.stringify(toHeaderLine(meta, meta.isSeeded ? inheritedEventCount : undefined)) + '\n'
+    assertJsonlReadSize(Buffer.byteLength(header), MAX_JSONL_HEADER_BYTES, 'JSONL header')
     if (events.length === 0) {
       return this.compression === 'none' ? header : compressZstdFrame(header)
     }
@@ -1808,6 +1879,7 @@ class JsonlSessionPersistence extends SessionPersistence {
       if (observeFile !== undefined) await observeFile(handle)
       const chunks: Buffer[] = []
       const buf = Buffer.alloc(8192)
+      let used = 0
       for (;;) {
         signal?.throwIfAborted()
         const { bytesRead } = await handle.read(buf, 0, buf.length, null)
@@ -1815,6 +1887,8 @@ class JsonlSessionPersistence extends SessionPersistence {
         if (bytesRead === 0) return undefined // EOF with no newline → no complete line
         const slice = buf.subarray(0, bytesRead)
         const nl = slice.indexOf(0x0a)
+        used += nl === -1 ? bytesRead : nl + 1
+        assertJsonlReadSize(used, MAX_JSONL_HEADER_BYTES, 'JSONL header')
         if (nl !== -1) {
           chunks.push(slice.subarray(0, nl))
           return Buffer.concat(chunks).toString('utf8')
@@ -1834,29 +1908,38 @@ class JsonlSessionPersistence extends SessionPersistence {
     try {
       signal?.throwIfAborted()
       if (observeFile !== undefined) await observeFile(handle)
-      let content: Buffer | undefined
+      const compressedLimit = 2 * MAX_JSONL_HEADER_BYTES
+      let content = Buffer.allocUnsafe(8192)
+      let used = 0
       for (;;) {
         signal?.throwIfAborted()
-        const chunk = Buffer.allocUnsafe(8192)
-        const { bytesRead } = await handle.read(chunk, 0, chunk.length, null)
+        assertJsonlReadSize(used + 1, compressedLimit, 'Compressed JSONL header')
+        if (used === content.length) {
+          const next = Buffer.allocUnsafe(Math.min(2 * content.length, compressedLimit))
+          content.copy(next, 0, 0, used)
+          content = next
+        }
+        const { bytesRead } = await handle.read(content, used, content.length - used, null)
         signal?.throwIfAborted()
         if (bytesRead === 0) return undefined
         signal?.throwIfAborted()
-        const slice = chunk.subarray(0, bytesRead)
-        content = content === undefined ? slice : Buffer.concat([content, slice])
+        used += bytesRead
         signal?.throwIfAborted()
         let plaintext: Buffer
         try {
-          const first = scanZstdFrames(content, 1).frames[0]
+          const first = scanZstdFrames(content.subarray(0, used), 1).frames[0]
           if (first === undefined) continue
           // The complete compressed frame is in memory. Both operations settle before the limiter releases this read.
           closing = handle.close()
-          const [decoded] = await Promise.allSettled([decompressZstdFrame(content.subarray(first.start, first.end)), closing])
+          const [decoded] = await Promise.allSettled([
+            decompressZstdFrame(content.subarray(first.start, first.end), MAX_JSONL_HEADER_BYTES), closing,
+          ])
           if (decoded.status === 'rejected') throw decoded.reason
           plaintext = decoded.value
           signal?.throwIfAborted()
           assertZstdHeaderFrame(plaintext)
         } catch (error) {
+          if (error instanceof SessionPersistenceReadError) throw error
           /* v8 ignore next -- decoder failure plus concurrent abort is timing-dependent */
           if (signal?.aborted) signal.throwIfAborted()
           throw new SessionPersistenceCorruptionError(
@@ -2162,6 +2245,7 @@ export const Config: z<Config> = z.object({
   maxQueuedVerifications: z.natural().max(Number.MAX_SAFE_INTEGER).default(DEFAULT_MAX_QUEUED_VERIFICATIONS),
   maxPendingEvents: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(DEFAULT_MAX_PENDING_EVENTS),
   maxPendingBytes: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(DEFAULT_MAX_PENDING_BYTES),
+  maxReadBytes: z.number().step(1).min(1).max(MAX_JSONL_READ_BYTES).default(DEFAULT_JSONL_READ_BYTES),
 })
 
 /**
@@ -2181,6 +2265,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     const verifier = new JsonlMigrationVerifier({
       concurrency: config.verificationConcurrency ?? DEFAULT_VERIFICATION_CONCURRENCY,
       maxQueued: config.maxQueuedVerifications ?? DEFAULT_MAX_QUEUED_VERIFICATIONS,
+      maxReadBytes: config.maxReadBytes ?? DEFAULT_JSONL_READ_BYTES,
     }, { budget: () => resourceBudgetOf(ctx), report: (error) => { logger.error(error) } })
     yield () => verifier.dispose()
     yield tracker.install(ctx)

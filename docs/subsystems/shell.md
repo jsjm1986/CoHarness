@@ -191,6 +191,12 @@ interface ShellProcess {
    * rejection settles as `killed` with a stage-neutral error on stderr).
    */
   readonly done: Promise<void>
+  /**
+   * Wait for the provider's managed process range to become empty. A provider
+   * that manages only the command itself can omit this operation.
+   * @returns After the provider confirms range exit. Rejects if exit cannot be observed.
+   */
+  waitForRangeExit?(): Promise<void>
   /** Sandbox facts, stamped once a confined process settles. */
   sandbox?: ShellSandboxInfo
   /**

@@ -15,6 +15,7 @@ import LocalUserDocStore, {
   DEFAULT_UPLOAD_SESSION_TTL_MS,
   MAX_UPLOAD_TIMER_DELAY_MS,
 } from '../src/index.ts'
+import { LocalUserDocFs } from '../src/local-fs.ts'
 
 const roots: string[] = []
 
@@ -81,6 +82,41 @@ describe('local user-document service', () => {
     await expect(service.list()).resolves.toEqual([])
     const created = await lstat(uploadRoot)
     expect(created.isDirectory()).toBe(true)
+  })
+
+  it('stores a distinct collision name for a long multibyte extension', async () => {
+    const service = await store()
+    const name = `a.${'年'.repeat(84)}`
+    const first = await service.save(await service.resolveTarget({ name }), stream('first'))
+    const second = await service.save(await service.resolveTarget({ name }), stream('second'))
+    expect(first.name).toBe(name)
+    expect(second.name).toMatch(/^a \(2\)\.年+$/u)
+    expect(Buffer.byteLength(second.name)).toBeLessThanOrEqual(255)
+    expect((await service.read(second.docId)).data).toEqual(new TextEncoder().encode('second'))
+  })
+
+  it('reports a filesystem shutdown failure through the provider lifecycle', async () => {
+    const ctx = new Context()
+    const uploadRoot = await mkdtemp(join(tmpdir(), 'dsh-userdoc-disposal-'))
+    roots.push(uploadRoot)
+    const error = new Error('Document filesystem shutdown failed.')
+    // oxlint-disable-next-line typescript/unbound-method -- The spy calls the captured method with its fixture instance.
+    const original = LocalUserDocFs.prototype.dispose
+    const dispose = vi.spyOn(LocalUserDocFs.prototype, 'dispose').mockImplementationOnce(async function (this: LocalUserDocFs) {
+      await original.call(this)
+      throw error
+    })
+    const log = vi.spyOn(ctx.logger, 'error').mockImplementation(() => {})
+    try {
+      const provider = ctx.plugin(LocalUserDocStore, { uploadRoot })
+      await provider
+      await provider.dispose()
+      expect(log).toHaveBeenCalledWith(error)
+    } finally {
+      dispose.mockRestore()
+      log.mockRestore()
+      await ctx.fiber.dispose()
+    }
   })
 
   it('carries one document through save, stat, read, list, and remove', async () => {

@@ -14,6 +14,7 @@ import type { ImageOffloadTarget } from './projection.ts'
  * @returns whether any occurrence remained to offload.
  */
 export function offloadOldestImages(session: Session, sourceEventSeqs: readonly SessionSeq[], count: number): boolean {
+  if (!Number.isSafeInteger(count) || count <= 0) return false
   const targets: ImageOffloadTarget[] = []
   for (const seq of sourceEventSeqs) {
     if (count === 0) break

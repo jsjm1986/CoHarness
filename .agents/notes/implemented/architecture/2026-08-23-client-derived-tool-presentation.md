@@ -4,6 +4,8 @@ Status: implemented
 
 English | [中文](2026-08-23-client-derived-tool-presentation.zh.md)
 
+This record covers the upstream DeepSeek Harness design. See the [Tools README](../../../../packages/core/tools/README.md) for the transport used by CoHarness.
+
 ## Problem
 
 Session history is a durable journal interface, while tool cards are Client presentation. Computing card views during `page` or `follow` would couple history reads to the Tools registry, Agent presets, restored scopes, presenter execution, and transient UI types.

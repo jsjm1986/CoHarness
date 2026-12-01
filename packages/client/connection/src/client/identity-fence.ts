@@ -55,10 +55,10 @@ const HTTP1_CONVERSATION_ACTIONS = new Set([
   '/api/admit/v1/session.status',
 ])
 
-function navigationRead(url: URL, method: string): boolean {
-  if (method === 'POST') return HTTP1_NAVIGATION_READS.has(url.pathname)
+function navigationRead(url: URL, path: string, method: string): boolean {
+  if (method === 'POST') return HTTP1_NAVIGATION_READS.has(path)
   const params = url.searchParams
-  return method === 'GET' && url.pathname === '/account/api/workbench/rows'
+  return method === 'GET' && path === '/account/api/workbench/rows'
     && params.get('kind') === 'workspaces' && params.get('include') === 'conversations'
     && !params.has('q') && !params.has('workspaceId') && !params.has('cursor')
 }
@@ -133,6 +133,12 @@ export interface BrowserIdentityFence {
  * @returns one fence shared by every pooled runtime connection.
  */
 export function createBrowserIdentityFence(fetcher: typeof fetch, origin: string, reload: () => void, search = ''): BrowserIdentityFence {
+  const base = (globalThis as { document?: { baseURI?: string } }).document?.baseURI
+  const documentUrl = base === undefined ? undefined : new URL(base)
+  const mount = documentUrl?.origin === origin && origin !== 'null' ? new URL('.', documentUrl).pathname : '/'
+  const routePath = (url: URL): string => url.origin === origin && mount !== '/' && url.pathname.startsWith(mount)
+    ? `/${url.pathname.slice(mount.length)}` : url.pathname
+  const privatePath = (path: string): boolean => path === '/api' || path.startsWith('/api/') || path.startsWith('/account/api/')
   const navigation = globalThis.performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
   const protocol = navigation?.nextHopProtocol
   const admitBackground = protocol === 'h2' || protocol?.startsWith('h3') ? undefined : http1BackgroundAdmission()
@@ -171,11 +177,12 @@ export function createBrowserIdentityFence(fetcher: typeof fetch, origin: string
       signal.throwIfAborted()
     } finally { signal.removeEventListener('abort', abort) }
   }
-  const scopeSensitive = (url: URL): boolean => url.pathname === '/api' || url.pathname.startsWith('/api/')
-    || ['/account/api/context', '/account/api/workbench/context', '/account/api/workbench/catalog', '/account/api/usage', '/account/api/activity'].includes(url.pathname)
+  const scopeSensitive = (path: string): boolean => path === '/api' || path.startsWith('/api/')
+    || ['/account/api/context', '/account/api/workbench/context', '/account/api/workbench/catalog', '/account/api/usage', '/account/api/activity'].includes(path)
   const pinRuntime = (url: URL, target?: ClientRuntimeTarget): void => {
-    if (!scopeSensitive(url) || url.searchParams.has('dshRuntime') || url.searchParams.has('dshTarget')
-      || url.pathname.startsWith('/api/documents') && url.searchParams.has('dshNode')) return
+    const path = routePath(url)
+    if (!scopeSensitive(path) || url.searchParams.has('dshRuntime') || url.searchParams.has('dshTarget')
+      || path.startsWith('/api/documents') && url.searchParams.has('dshNode')) return
     const owner = target ?? runtime
     if (owner !== undefined) addressRuntimeUrl(url, owner)
     else for (const key of ['dshRuntime', 'dshTarget']) {
@@ -187,8 +194,8 @@ export function createBrowserIdentityFence(fetcher: typeof fetch, origin: string
     const request = typeof input !== 'string' && 'url' in input ? input : undefined
     const address = typeof input === 'string' ? input : 'href' in input ? input.href : input.url
     const url = new URL(address, origin)
-    const owned = url.origin === origin && (url.pathname === '/api' || url.pathname.startsWith('/api/')
-      || url.pathname.startsWith('/account/api/'))
+    const path = routePath(url)
+    const owned = url.origin === origin && privatePath(path)
     if (!owned) return fetcher(input, init)
     lifetime.signal.throwIfAborted()
     const headers = new Headers(request?.headers)
@@ -196,7 +203,7 @@ export function createBrowserIdentityFence(fetcher: typeof fetch, origin: string
     const suppliedSignal = init?.signal ?? request?.signal
     const signal = suppliedSignal === undefined ? lifetime.signal
       : AbortSignal.any([lifetime.signal, suppliedSignal])
-    if (url.pathname !== '/api/host.describe' && scopeSensitive(url) && !url.searchParams.has('dshTarget')
+    if (path !== '/api/host.describe' && scopeSensitive(path) && !url.searchParams.has('dshTarget')
       && !url.searchParams.has('dshRuntime') && !url.searchParams.has('dshNode')) {
       await waitFor(runtimeReady.promise, signal)
     }
@@ -206,13 +213,13 @@ export function createBrowserIdentityFence(fetcher: typeof fetch, origin: string
     const method = (init?.method ?? request?.method ?? 'GET').toUpperCase()
     const scoped = url.searchParams.has('dshRuntime')
     const limited = scoped && admitBackground !== undefined
-    const navigation = limited && navigationRead(url, method)
-    const desktopHint = url.pathname === '/api/desktop.status' && init?.priority === 'low'
-    const catalog = method === 'POST' && (ADVISORY_READS.has(url.pathname)
-      || limited && (HTTP1_ADVISORY_READS.has(url.pathname) || desktopHint))
+    const navigation = limited && navigationRead(url, path, method)
+    const desktopHint = path === '/api/desktop.status' && init?.priority === 'low'
+    const catalog = method === 'POST' && (ADVISORY_READS.has(path)
+      || limited && (HTTP1_ADVISORY_READS.has(path) || desktopHint))
     const advisory = scoped && (navigation || catalog) && init?.priority !== 'high'
-    const synchronization = limited && method === 'POST' && HTTP1_SYNCHRONIZATION.has(url.pathname) && init?.priority !== 'high'
-    const foreground = limited && method === 'POST' && HTTP1_CONVERSATION_ACTIONS.has(url.pathname)
+    const synchronization = limited && method === 'POST' && HTTP1_SYNCHRONIZATION.has(path) && init?.priority !== 'high'
+    const foreground = limited && method === 'POST' && HTTP1_CONVERSATION_ACTIONS.has(path)
     const priority = advisory ? 'low' : foreground && init?.priority === undefined ? 'high' : undefined
     const release = (advisory || synchronization) && admitBackground !== undefined
       ? await admitBackground(signal, synchronization ? 'synchronization' : navigation ? 'navigation' : 'catalog') : undefined
@@ -268,8 +275,7 @@ export function createBrowserIdentityFence(fetcher: typeof fetch, origin: string
     privateUrl: (value, target) => {
       lifetime.signal.throwIfAborted()
       const url = new URL(value, origin)
-      if (url.origin !== origin || (url.pathname !== '/api' && !url.pathname.startsWith('/api/')
-        && !url.pathname.startsWith('/account/api/')) || principal === undefined) return value
+      if (url.origin !== origin || !privatePath(routePath(url)) || principal === undefined) return value
       pinRuntime(url, target)
       url.searchParams.set('dshPrincipal', String(principal))
       return value.startsWith('/') && !value.startsWith('//') ? `${url.pathname}${url.search}${url.hash}` : url.toString()

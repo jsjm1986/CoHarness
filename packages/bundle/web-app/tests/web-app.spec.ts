@@ -451,6 +451,33 @@ describe('web-app runtime glue', () => {
     await torn.fiber.dispose()
   })
 
+  it('withholds readiness when a required service goes away during the startup audit', async () => {
+    stageDist()
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    provideLoader(ctx)
+    const services = await ctx.plugin((child: Context) => {
+      child.provide('webServer', fakeHttpServer().server)
+      provideConnection(child)
+    })
+    const auditing = Promise.withResolvers<undefined>()
+    const finishAudit = Promise.withResolvers<undefined>()
+    vi.spyOn(AppBoot, 'auditStartupEntries').mockImplementationOnce(async () => {
+      auditing.resolve(undefined)
+      await finishAudit.promise
+    })
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const browser = vi.fn(async () => {})
+    internals.openBrowser = browser
+    apply(ctx, new Config({ openBrowser: true, printUrl: true, surfaceContext: false }))
+    await auditing.promise
+    try { await services.dispose() } finally { finishAudit.resolve(undefined) }
+    await finishAudit.promise
+    await Promise.resolve()
+    expect(log).not.toHaveBeenCalled()
+    expect(browser).not.toHaveBeenCalled()
+  })
+
   it.each([
     { id: 'webserver', announces: false },
     { id: 'modules', announces: false },

@@ -346,8 +346,8 @@ export class DocumentIdentityStore {
   }
 
   /**
-   * Acquire persistent volume evidence after the offline backup verifier proves the original storage and retained files.
-   * @param binding - descriptor-derived UUIDs and unchanged original directory inodes; every writer must remain stopped.
+   * Normalize a remount after the provider verifies the original storage and admits its write.
+   * @param binding - descriptor-derived UUIDs and unchanged original directory inodes.
    * @returns after device normalization and UUID acquisition commit together; known UUIDs may never change.
    */
   recoverMount(binding: DocumentStorageBinding): void {

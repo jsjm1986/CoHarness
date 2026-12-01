@@ -46,7 +46,7 @@ The profile package lock (`<profile>/package.json.lock`) made the cost visible. 
 
 ## Consequences
 
-- Locks left by an exited process, including those written before this change, no longer need an operator; the next writer proceeds without waiting for its deadline.
+- The acquisition deadline includes recovery. A zero wait budget permits one immediate retry after recovering an exited holder. If execution and lock release both fail, the caller receives both errors in an `AggregateError`.
 - A PID that a live process reused after a reboot keeps the lock in place until an operator removes it, as before.
 - Processes that share the lock file but not a PID namespace, such as containers over one volume or hosts over a network filesystem, can see a live holder as exited. Such deployments are not supported.
 - A contender that crashes while it holds a complete claim leaves a recoverable record. Empty or incomplete claims still need operator recovery because they do not identify an exited holder.

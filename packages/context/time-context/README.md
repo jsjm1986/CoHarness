@@ -11,7 +11,7 @@ Opt-in durable context with the current zoned time, the browser zone attached to
 
 ## Summary
 
-`dsh-time-context` gives the model a clock: on eligible steps it appends a durable, source-attributed reading with the current time, the browser zone attached to the open request, and the elapsed time since the preceding model-visible message. It helps the model interpret otherwise-unqualified dates and times in the user's browser zone, and tells it to ask when current-turn browser zones are mixed or missing. The plugin is opt-in: default compositions leave it disabled, and the Schedule Web overlay mounts it. A positive `refreshIntervalMs` reduces how often readings accumulate; omission or `0` injects at every eligible step.
+`dsh-time-context` gives the model a clock: on eligible steps it appends a durable, source-attributed reading with the current time, the browser zone attached to the open request, and the elapsed time since the preceding model-visible message. It helps the model interpret otherwise-unqualified dates and times in the user's browser zone, and tells it to ask when current-turn browser zones are mixed or missing. The plugin is opt-in: default compositions leave it disabled, and the Schedule Web overlay mounts it. The default `refreshIntervalMs` is 600,000 ms. Set it to `0` to inject at every eligible step.
 
 ## Table of Contents
 
@@ -32,12 +32,12 @@ Opt-in durable context with the current zoned time, the browser zone attached to
   name: '@deepseek-ai/dsh-time-context'
   config:
     timeZone: Asia/Shanghai  # optional fallback when the request has no unique browser zone
-    refreshIntervalMs: 60000 # optional; omit or set to 0 for every eligible attempt
+    refreshIntervalMs: 60000 # optional; default 600000, 0 for every eligible attempt
 ```
 
 When the open turn contains one Host-validated browser zone, that request-local zone formats the timestamp. With missing or mixed browser-zone records, `timeZone` supplies the display fallback; omitting it resolves the Node process zone once at plugin load. Node honors `TZ`, and every explicit fallback is validated through `Intl.DateTimeFormat`.
 
-`refreshIntervalMs` must be a non-negative safe integer. Omission or `0` adds context to every eligible entering pre-step whose signal is not already aborted. A positive value adds it only when the Session has no earlier time-context injection, wall time moved backward, or at least that many milliseconds elapsed since the latest injection.
+`refreshIntervalMs` must be a non-negative safe integer. An explicit `0` adds context to every eligible entering pre-step whose signal is not already aborted. A positive value adds it only when the Session has no earlier time-context injection, wall time moved backward, or at least that many milliseconds elapsed since the latest injection.
 
 <a id="request-zone-ownership"></a>
 ## Request-zone ownership
@@ -51,7 +51,7 @@ The resolved instruction tells the model to interpret otherwise-unqualified date
 
 The plugin prepends an `agent/pre-step` listener and delegates first. When an injection is due and the downstream decision enters, it appends one sourced `UserMessage` to the returned batch. AgentLoop records the final batch after `step/start` and before request derivation. Rejection, listener failure, or an already-aborted signal records nothing.
 
-Positive-interval scheduling scans raw durable Session events for the latest plugin-attributed message, including a reading shadowed by compaction. It therefore survives resume without a process-local cache. A positive interval can intentionally let a later request reuse existing history without a fresh reading; the Schedule Web overlay omits the interval.
+The Session projection retains the latest time-context reading, including one shadowed by compaction. A positive interval can let a later request reuse existing history without a fresh reading. The Schedule Web overlay uses the default interval.
 
 Step 1 measures from the latest preceding durable user, assistant, or tool-result message. The prompt proposed for that step has not been appended yet. Later steps measure from the preceding time-context event in the same turn. Missing baselines report `unavailable`, and backward wall-clock movement clamps elapsed time to zero.
 
@@ -84,7 +84,7 @@ Elapsed since the preceding step context: <duration-or-unavailable>.
 
 #### Token effect
 
-Each reading accumulates until compaction shadows it. A positive interval reduces additions; omission or `0` adds one at every eligible preparation attempt.
+Each reading accumulates until compaction shadows it. A positive interval reduces additions. An explicit `0` adds one at every eligible preparation attempt.
 
 #### KV Cache effect
 
@@ -96,7 +96,7 @@ Append-only; newly visible content follows the reusable request prefix and does 
 - **Mixed turns ask** — if one open turn contains prompts from different browser zones, the model is told to clarify rather than guess which one owns an unqualified time.
 - **Fallback is not user authority** — the configured or process zone formats the clock when browser-zone records are missing or mixed, but the model-facing policy still says to clarify.
 - **Whole-second display** — timestamps and durations omit sub-second precision even though durable event times retain milliseconds.
-- **History cost between compactions** — omission or `0` retains one reading for every eligible attempt; a positive interval reduces but does not eliminate this cost and may leave a later request without fresh browser-zone guidance.
+- **History cost between compactions** — an explicit `0` retains one reading for every eligible attempt; a positive interval reduces but does not eliminate this cost and may leave a later request without fresh browser-zone guidance.
 
 <a id="dev-note"></a>
 ### Dev Note

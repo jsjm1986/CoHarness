@@ -1,5 +1,6 @@
 /** Provider withdrawal retains the application's collaboration requirement. */
 import { Context } from '@deepseek-ai/cordis'
+import { SessionId, type UserMessage } from '@deepseek-ai/dsh-session'
 import { afterEach, expect, it } from 'vitest'
 import Collaboration, { collaborationOf, isCollaborationRequired } from '../src/index.ts'
 import type { CollaborationAuthority, CollaborationSessionCreation } from '../src/index.ts'
@@ -44,4 +45,13 @@ it('retains required authorization across provider withdrawal and replacement', 
   expect(collaborationOf(ctx)).toBeInstanceOf(FixtureProvider)
   await replacement.dispose()
   expect(() => collaborationOf(ctx)).toThrow('required collaboration provider is unavailable')
+})
+
+it('denies queued input references when the provider has no durable input authority', async () => {
+  const ctx = new Context(); contexts.push(ctx)
+  await ctx.plugin(FixtureProvider)
+  const message: UserMessage = { id: 'queued-message' as UserMessage['id'], role: 'user',
+    content: [{ type: 'text', text: 'Show the referenced conversation.' }], source: { kind: 'user' } }
+  await expect(ctx.collaboration.readableSessionIdsForInput(SessionId('target'), message, [SessionId('reference')]))
+    .rejects.toMatchObject({ code: 'forbidden' })
 })

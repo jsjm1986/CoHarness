@@ -28,6 +28,7 @@ function fixture(request: GatewayRuntime['request'], maxPendingRequests = 1) {
     inputs: [], unverifiedHistory: false, primaryActorUserId: 7 })
   ctx.provide('executionAuthority', authority)
   const transport = new DocumentTransport(ctx, { maxMetadataBytes: 4096, maxPendingRequests, requestTimeoutMs: 60_000 })
+  ctx.effect(() => () => transport.dispose())
   return { ctx, transport }
 }
 
@@ -52,7 +53,7 @@ it('carries exact file and trash selections through every managed mutation', asy
     return new Response(documentFrame({ version: 1, kind: 'success', operation: kind, result }, 4096))
   })
   transport.bindRoot(root, root)
-  const store = new GatewayUserDocStore(ctx, transport, { root, limits })
+  const store = new GatewayUserDocStore(transport, { root, limits })
   try {
     await store.trash(docId, undefined, active)
     await store.restore(docId, undefined, undefined, undefined, trash)

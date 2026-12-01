@@ -245,7 +245,7 @@ export default class PluginMarket extends TypertRemoteService {
       authorizeWrite: async ({ indexes }) => {
         const approved = await this.authorizeIndexChoice()
         if (approved === undefined) return
-        const previous = this.scope?.get().indexes ?? this.config.indexes.get()
+        const previous = scope.get().indexes
         const rejected = indexes.find(url => !approved.includes(url) && !previous.includes(url))
         if (rejected !== undefined) {
           throw new RemoteError('plugin-market/invalid-index-url', 'Choose an index approved by the operator.', {
@@ -262,7 +262,7 @@ export default class PluginMarket extends TypertRemoteService {
     this.scope = scope
     ctx.effect(() => () => {
       unwatch()
-      if (this.scope === scope) this.scope = undefined
+      this.scope = undefined
     }, 'plugin-market: index settings observer')
     return scope
   }

@@ -676,10 +676,13 @@ async function runRecall(
   if (signal.aborted) return
   const preparedRows = recallRows(ctx, agent, candidates)
   if (preparedRows.length === 0) return
-  const instruction = RECALL_INSTRUCTION
-    .replace('{max}', String(config.recallMaxSelections))
-    .replace('{catalogBlock}', preparedRows.map(catalogLine).join('\n'))
-    .replace('{userMessage}', humanText)
+  const instruction = RECALL_INSTRUCTION.replace(/\{(?:max|catalogBlock|userMessage)\}/g, (slot) => {
+    switch (slot) {
+      case '{max}': return String(config.recallMaxSelections)
+      case '{catalogBlock}': return preparedRows.map(catalogLine).join('\n')
+      default: return humanText
+    }
+  })
   const request: MemoryRecallRequestEventData['request'] = deepFreeze({
     ...call.config,
     messages: [{ role: 'user', content: [{ type: 'text', text: instruction }] }],

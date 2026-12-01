@@ -144,14 +144,15 @@ describe('document migration failures', () => {
     const target = join(documents, 'old.txt')
     await fs.writeFile(source, 'legacy document')
     const error = failure('EACCES')
+    const cleanup = failure('EBUSY')
     if (point === 'publish') vi.mocked(fs.link).mockRejectedValueOnce(error)
     else {
       vi.mocked(fs.unlink).mockRejectedValueOnce(error)
-      if (point === 'rollback') vi.mocked(fs.unlink).mockRejectedValueOnce(failure('EBUSY'))
+      if (point === 'rollback') vi.mocked(fs.unlink).mockRejectedValueOnce(cleanup)
     }
 
     await expect(migrateLegacyDocuments(legacy, documents)).rejects.toMatchObject({
-      code: DOCUMENT_MIGRATION_FAILED_CODE, cause: error,
+      code: DOCUMENT_MIGRATION_FAILED_CODE, cause: point === 'rollback' ? { errors: [error, cleanup] } : error,
     })
     expect(await fs.readFile(source, 'utf8')).toBe('legacy document')
     if (point === 'rollback') expect(await fs.readFile(target, 'utf8')).toBe('legacy document')

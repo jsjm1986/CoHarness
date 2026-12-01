@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-08-10-host-plane-ownership-after-presets.md
 document:
-  en: 1e2a5d08466c18a1e55d1a00102af548a877670c
-  zh: 403bbf0b881d1ecc0013d84fcf4531a5e844f2a0
+  en: 3ba2114c9b3b5d376ed1ad5c4504468fc9e38da5
+  zh: 386ad754950ff45a9cecf948cdbee6c4525fcb4e
 /agent-note-host-ownership-of-token-accounting-across-presets:
   en: 45be5970f9d763c9
   zh: 9401a4292c7b40d0
@@ -12,8 +12,8 @@ document:
   en: c3bb938617e59943
   zh: 6c52e5cb4688178f
 /agent-note-host-ownership-of-token-accounting-across-presets/decision:
-  en: adc02a3b2d93ba58
-  zh: 8d7f88a3463d57c9
+  en: 37fe547619826e74
+  zh: 1f56864c96c3d255
 /agent-note-host-ownership-of-token-accounting-across-presets/testing:
   en: b167ed775db04507
   zh: 11cc182da2f69593

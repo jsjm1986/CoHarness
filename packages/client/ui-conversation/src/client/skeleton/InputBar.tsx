@@ -26,7 +26,7 @@ import type {} from '@deepseek-ai/dsh-goal/client'
 // api-remotes import already places it in every client program.
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ComposerBarProps, ComposerDocument } from '../contract/slots.ts'
-import type { DraftDocumentId, EditRange } from '../input/contract.ts'
+import type { DraftDocumentId, EditRange, InputState } from '../input/contract.ts'
 import { resolveSubmitMode } from '../contract/composer-submission.ts'
 import { deriveDecorations } from '../contract/decorations.ts'
 import type { DraftDecorations } from '../contract/decorations.ts'
@@ -87,9 +87,10 @@ function documentStatusText(document: ComposerDocument, t: InputBarProps['t']): 
 }
 
 function DocumentRail({
-  documents, onRemove, onRetry, keepFocus, t,
+  documents, lockedDocumentIds, onRemove, onRetry, keepFocus, t,
 }: {
   documents: readonly ComposerDocument[]
+  lockedDocumentIds: InputState['lockedDocumentIds']
   onRemove: (id: DraftDocumentId) => void
   onRetry: (id: DraftDocumentId) => void
   keepFocus: (event: MouseEvent<HTMLButtonElement>) => void
@@ -141,6 +142,7 @@ function DocumentRail({
                 type="button"
                 className={clsx(css.documentAction, css.documentActionRemove)}
                 aria-label={t('document.removeNamed', { name: document.name })}
+                disabled={lockedDocumentIds?.includes(document.id) === true}
                 onMouseDown={keepFocus}
                 onClick={() => { onRemove(document.id) }}
               >
@@ -1032,6 +1034,7 @@ export const InputBar = memo(function InputBar({
         })}
         <DocumentRail
           documents={documents}
+          lockedDocumentIds={input?.lockedDocumentIds}
           onRemove={(id) => { removeDocument?.(id) }}
           onRetry={(id) => { retryDocument?.(id) }}
           keepFocus={keepFocus}

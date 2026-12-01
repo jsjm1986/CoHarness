@@ -4,7 +4,7 @@ import { registerManagedDataPath } from '@deepseek-ai/dsh-managed-data'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { AttachmentStore } from '@deepseek-ai/dsh-attachment'
+import { AttachmentError, AttachmentStore } from '@deepseek-ai/dsh-attachment'
 import type {
   FileAttachmentRef,
   ImageAttachmentLimits,
@@ -24,6 +24,7 @@ import {
   readFileStreamVerbatim, saveFileStreamVerbatim, saveFileVerbatim, storedFilePath,
 } from './file-store.ts'
 import { readRequestImageFile, requestImageVariantId } from './request-image.ts'
+import { DEFAULT_REQUEST_IMAGE_CACHE_LIMITS, RequestImageCache } from './request-cache.ts'
 
 export { canPassThroughNormalization, normalizeImage } from './normalization.ts'
 export type { NormalizedImage, NormalizationPolicy } from './normalization.ts'
@@ -61,6 +62,8 @@ export const DEFAULT_NORMALIZED_IMAGE_MAX_BYTES = 4 * 1024 * 1024
 export const DEFAULT_IMAGE_COMPRESSION_CONCURRENCY = 2
 /** Maximum configurable native image transformations per store. */
 export const MAX_IMAGE_COMPRESSION_CONCURRENCY = 8
+const DEFAULT_REQUEST_CACHE_SWEEP_INTERVAL_MS = 15 * 60 * 1000
+const MAX_TIMER_DELAY_MS = 0x7fff_ffff
 
 /** Local attachment backend configuration. */
 export interface Config {
@@ -87,6 +90,21 @@ export interface Config {
   normalizedImageMaxBytes?: number
   /** Maximum simultaneous normalization or request-image transformations in this service instance. */
   imageCompressionConcurrency?: number
+  /** Maximum persisted bytes in the derived request-image cache. */
+  requestImageCacheMaxBytes?: number
+  /** Maximum number of persisted variants in the derived request-image cache. */
+  requestImageCacheMaxEntries?: number
+  /** Maximum idle age in milliseconds for a saved variant. */
+  requestImageCacheTtlMs?: number
+  /** Interval in milliseconds for idle cache cleanup. */
+  requestImageCacheSweepIntervalMs?: number
+}
+
+function cacheLimit(name: string, value: number, ceiling = Number.MAX_SAFE_INTEGER): number {
+  if (!Number.isSafeInteger(value) || value < 1 || value > ceiling) {
+    throw new RangeError(`attachment-local: ${name} must be a positive integer no greater than ${String(ceiling)}`)
+  }
+  return value
 }
 
 function abortReason(signal: AbortSignal): Error {
@@ -162,6 +180,11 @@ export class LocalAttachmentStore extends AttachmentStore {
     normalizedImageMaxBytes: z.number().step(1).min(1).default(DEFAULT_NORMALIZED_IMAGE_MAX_BYTES),
     imageCompressionConcurrency: z.number().step(1).min(1).max(MAX_IMAGE_COMPRESSION_CONCURRENCY)
       .default(DEFAULT_IMAGE_COMPRESSION_CONCURRENCY),
+    requestImageCacheMaxBytes: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(DEFAULT_REQUEST_IMAGE_CACHE_LIMITS.maxBytes),
+    requestImageCacheMaxEntries: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER)
+      .default(DEFAULT_REQUEST_IMAGE_CACHE_LIMITS.maxEntries),
+    requestImageCacheTtlMs: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(DEFAULT_REQUEST_IMAGE_CACHE_LIMITS.ttlMs),
+    requestImageCacheSweepIntervalMs: z.number().step(1).min(1).max(MAX_TIMER_DELAY_MS).default(DEFAULT_REQUEST_CACHE_SWEEP_INTERVAL_MS),
   })
 
   /** Absolute versioned storage root. */
@@ -171,16 +194,17 @@ export class LocalAttachmentStore extends AttachmentStore {
   readonly normalizationPolicy: Readonly<NormalizationPolicy>
   /** Resolved instance-level compression limit. */
   readonly imageCompressionConcurrency: number
-  private readonly cacheRoot: string
+  private readonly cache: RequestImageCache
   private readonly compression: CompressionLimiter
   private readonly requestInflight = new Map<string, SharedRequest<RequestImageAttachment>>()
+  private readonly pending = new Set<Promise<unknown>>()
+  private closing = false
 
   constructor(ctx: Context, config: Config) {
     super(ctx)
     const dshHome = resolveDshHome(config.dshHome)
     this.root = join(dshHome, 'attachments', 'v1')
     registerManagedDataPath({ owner: '@deepseek-ai/dsh-attachment-local', kind: 'directory', path: this.root }, process.env.DSH_MANAGED_DATA_MANIFEST)
-    this.cacheRoot = dshCachePath({ dshHome }, 'attachments')
     this.imageLimits = Object.freeze({
       maxImageBytes: config.maxImageBytes ?? DEFAULT_MAX_IMAGE_BYTES,
       maxImagesPerMessage: config.maxImagesPerMessage ?? DEFAULT_MAX_IMAGES_PER_MESSAGE,
@@ -204,27 +228,66 @@ export class LocalAttachmentStore extends AttachmentStore {
     }
     this.imageCompressionConcurrency = compressionConcurrency
     this.compression = new CompressionLimiter(compressionConcurrency)
+    const defaults = DEFAULT_REQUEST_IMAGE_CACHE_LIMITS
+    this.cache = new RequestImageCache(dshCachePath({ dshHome }, 'attachments'), {
+      maxBytes: cacheLimit('requestImageCacheMaxBytes', config.requestImageCacheMaxBytes ?? defaults.maxBytes),
+      maxEntries: cacheLimit('requestImageCacheMaxEntries', config.requestImageCacheMaxEntries ?? defaults.maxEntries),
+      ttlMs: cacheLimit('requestImageCacheTtlMs', config.requestImageCacheTtlMs ?? defaults.ttlMs),
+    }, (error) => { ctx.logger.warn('Unable to maintain the request-image cache.', error) })
+    const interval = cacheLimit('requestImageCacheSweepIntervalMs',
+      config.requestImageCacheSweepIntervalMs ?? DEFAULT_REQUEST_CACHE_SWEEP_INTERVAL_MS, MAX_TIMER_DELAY_MS)
+    ctx.effect(() => {
+      let active: Promise<void> | undefined
+      const sweep = (): void => {
+        if (active !== undefined) return
+        active = this.track(this.cache.sweep().finally(() => { active = undefined }))
+      }
+      const timer = setInterval(sweep, interval)
+      timer.unref()
+      sweep()
+      return async () => {
+        this.closing = true
+        clearInterval(timer)
+        while (this.pending.size !== 0) await Promise.allSettled(this.pending)
+      }
+    }, 'attachment-local: drain image operations and cache')
+  }
+
+  private track<T>(task: Promise<T>): Promise<T> {
+    this.pending.add(task)
+    const settled = (): void => { this.pending.delete(task) }
+    void task.then(settled, settled)
+    return task
+  }
+
+  private assertOpen(code: 'ATTACHMENT_READ_FAILED' | 'ATTACHMENT_WRITE_FAILED'): void {
+    if (this.closing) throw new AttachmentError('The attachment store is stopping.', code)
   }
 
   async validateImage(input: SaveImageAttachment): Promise<void> {
-    await this.compression.run(() => validateImageFile(input, this.imageLimits, this.normalizationPolicy))
+    this.assertOpen('ATTACHMENT_WRITE_FAILED')
+    await this.track(this.compression.run(() => validateImageFile(input, this.imageLimits, this.normalizationPolicy)))
   }
 
   override async saveImages(inputs: readonly SaveImageAttachment[]): Promise<readonly ImageAttachmentRef[]> {
+    this.assertOpen('ATTACHMENT_WRITE_FAILED')
     this.validateImageBatch(inputs)
-    const prepared = await Promise.all(inputs.map(input => this.compression.run(
+    const preparing = Promise.all(inputs.map(input => this.track(this.compression.run(
       () => prepareImageFile(input, this.imageLimits, this.normalizationPolicy),
-    )))
-    const refs: ImageAttachmentRef[] = []
-    for (const image of prepared) refs.push(await commitPreparedImageFile(this.root, image))
-    return refs
+    ))))
+    return this.track(preparing.then(async (prepared) => {
+      const refs: ImageAttachmentRef[] = []
+      for (const image of prepared) refs.push(await commitPreparedImageFile(this.root, image))
+      return refs
+    }))
   }
 
   async saveImage(input: SaveImageAttachment): Promise<ImageAttachmentRef> {
-    const prepared = await this.compression.run(
+    this.assertOpen('ATTACHMENT_WRITE_FAILED')
+    const preparing = this.compression.run(
       () => prepareImageFile(input, this.imageLimits, this.normalizationPolicy),
     )
-    return commitPreparedImageFile(this.root, prepared)
+    return this.track(preparing.then(prepared => commitPreparedImageFile(this.root, prepared)))
   }
 
   async readImage(ref: ImageAttachmentRef, signal?: AbortSignal): Promise<StoredImageAttachment> {
@@ -256,16 +319,8 @@ export class LocalAttachmentStore extends AttachmentStore {
     target: ImageRequestTarget,
     signal?: AbortSignal,
   ): Promise<RequestImageAttachment> {
-    return this.requestVersion(ref, target, undefined, signal)
-  }
-
-  private requestVersion(
-    ref: ImageAttachmentRef,
-    target: ImageRequestTarget,
-    stored: StoredImageAttachment | undefined,
-    signal: AbortSignal | undefined,
-  ): Promise<RequestImageAttachment> {
     signal?.throwIfAborted()
+    this.assertOpen('ATTACHMENT_READ_FAILED')
     const variantId = requestImageVariantId(ref, target)
     const key = String(variantId)
     let operation = this.requestInflight.get(key)
@@ -274,17 +329,12 @@ export class LocalAttachmentStore extends AttachmentStore {
       operation = undefined
     }
     if (operation === undefined) {
-      const shared = new SharedRequest<RequestImageAttachment>(sharedSignal => this.compression.run(async () => {
-        const request = await readRequestImageFile(
-          this.cacheRoot,
-          stored ?? await this.readImage(ref, sharedSignal),
-          target,
-          sharedSignal,
-        )
-        return request
-      }))
+      const shared = new SharedRequest<RequestImageAttachment>(sharedSignal => this.compression.run(async () => readRequestImageFile(
+        this.cache, await this.readImage(ref, sharedSignal), target, sharedSignal,
+      )))
       operation = shared
       this.requestInflight.set(key, shared)
+      void this.track(shared.promise)
       void shared.promise.finally(() => {
         if (this.requestInflight.get(key) === shared) this.requestInflight.delete(key)
       }).catch(() => {})

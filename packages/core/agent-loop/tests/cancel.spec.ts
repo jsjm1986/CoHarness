@@ -8,7 +8,8 @@ import { ToolCallId, createUserMessage, expandAssistantStream } from '@deepseek-
  * @module dsh-agent-loop/tests/cancel
  */
 
-import { describe, expect, it } from 'vitest'
+import { setImmediate } from 'node:timers/promises'
+import { describe, expect, it, onTestFinished } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import LlmRuntime from '@deepseek-ai/dsh-llm'
 import SessionStore, { SessionId, TurnEndReason } from '@deepseek-ai/dsh-session'
@@ -330,6 +331,79 @@ describe('Agent.cancel()', () => {
 
     expect(adapter.requests).toHaveLength(1)
     expect(userTexts(agent)).toEqual(['active'])
+  })
+
+  it('cancels maintenance before draining its confirmed write and a queued confirmation', async () => {
+    const ctx = await harness(new MockAdapter([]))
+    const pending = Promise.withResolvers<AbortSignal>()
+    const releaseMaintenance = Promise.withResolvers<undefined>()
+    const queued = Promise.withResolvers<undefined>()
+    const releaseQueued = Promise.withResolvers<undefined>()
+    onTestFinished(async () => {
+      releaseMaintenance.resolve(undefined)
+      releaseQueued.resolve(undefined)
+      await ctx.fiber.dispose()
+    })
+    const id = SessionId('dispose-confirmed-write')
+    const handle = await ctx.agents.create({ sessionId: id, agentOptions: { provider: 'mock', model: 'mock' } })
+    const { agent } = handle
+    const message = (text: string) => createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
+    agent.inbox.append('next-turn', message('parked input'))
+    const maintenance = agent.runMaintenance(signal => agent.session.appendConfirmed(
+      ['user/message', message('unconfirmed'), { surfaceOp: 'append' }],
+      async () => {
+        pending.resolve(signal)
+        await releaseMaintenance.promise
+        signal.throwIfAborted()
+      },
+    ))
+    const outcome = maintenance.catch((error: unknown) => error)
+    const signal = await pending.promise
+    const confirmation = agent.session.appendConfirmed(['user/message', message('confirmed'), { surfaceOp: 'append' }], async () => {
+      queued.resolve(undefined)
+      await releaseQueued.promise
+    })
+    void confirmation.catch(() => {})
+    const disposal = handle.dispose()
+    void disposal.catch(() => {})
+
+    await setImmediate()
+    expect(signal.aborted).toBe(true)
+    expect(ctx.sessions.get(id)).toBe(agent.session)
+    expect(() => agent.runMaintenance(async () => {})).toThrow('input is closed')
+    releaseMaintenance.resolve(undefined)
+    expect(await outcome).toEqual({ kind: 'disposed' })
+    await queued.promise
+    expect(ctx.sessions.get(id)).toBe(agent.session)
+    releaseQueued.resolve(undefined)
+    await expect(confirmation).resolves.toMatchObject({ type: 'user/message' })
+    await disposal
+    expect(ctx.sessions.get(id)).toBeUndefined()
+    expect(userTexts(agent)).toEqual(['confirmed'])
+  })
+
+  it('leaves context parked when a wake accepted during maintenance is withdrawn', async () => {
+    const adapter = new MockAdapter([textResponse('answer')])
+    const ctx = await harness(adapter)
+    const release = Promise.withResolvers<undefined>()
+    onTestFinished(async () => { release.resolve(undefined); await ctx.fiber.dispose() })
+    const agent = await ctx.agentLoop.create(SessionId('maintenance-removed-wake'), { provider: 'mock', model: 'mock' })
+    const maintenance = agent.runMaintenance(() => release.promise)
+    const waking = createUserMessage({ content: [{ type: 'text', text: 'withdrawn' }], source: { kind: 'user' } })
+    const context = createUserMessage({ content: [{ type: 'text', text: 'retained' }], source: { kind: 'user' } })
+    agent.followup(waking)
+    agent.inject(context)
+    agent.inbox.remove(waking.id)
+    release.resolve(undefined)
+    await maintenance
+    await agent.whenIdle()
+    expect(agent.session.snapshotEvents().some(event => event.type === 'turn/start')).toBe(false)
+    expect(agent.inbox.nextStep.map(message => message.id)).toEqual([context.id])
+
+    send(agent, 'start with the retained context')
+    await agent.whenIdle()
+    expect(adapter.requests).toHaveLength(1)
+    expect(userTexts(agent)).toEqual(['retained', 'start with the retained context'])
   })
 
   it('cancel after waking send closes its synchronously opened turn without a step', async () => {

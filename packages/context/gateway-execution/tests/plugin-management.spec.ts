@@ -32,9 +32,19 @@ it('requires a fresh Gateway decision for every profile operation', async () => 
   await expect(policy.authorize()).rejects.toMatchObject({ code: 'plugin-management/forbidden' })
   expect(request).toHaveBeenCalledTimes(2)
   for (const module of ['model-governance', 'directory-guard', 'fs-sandbox', 'sandbox-local', 'bash-sandbox', 'pwsh-sandbox',
-    'permission-presets', 'user-approval', 'userdoc-gateway', 'steward-tools']) {
+    'permission-presets', 'user-approval', 'userdoc-gateway', 'steward-tools', 'gateway-runtime/resource-budget',
+    'gateway-execution/desktop-availability', 'project-questions-gateway']) {
     expect(policy.protectedModules).toContain(`@deepseek-ai/dsh-${module}`)
   }
+})
+
+it('rejects oversized plugin-state replies on read and conflicting publication', async () => {
+  const { request, policy } = fixture()
+  const headers = { 'content-length': String(64 * 1024 * 1024 + 1) }
+  request.mockResolvedValueOnce(new Response('{}', { status: 200, headers }))
+  await expect(policy.readDesiredState!()).rejects.toThrow('Gateway response exceeds')
+  request.mockResolvedValueOnce(new Response('{}', { status: 409, headers }))
+  await expect(policy.publishDesiredState!({ entries: [], bundles: [] }, '1')).rejects.toThrow('Gateway response exceeds')
 })
 
 it.each(['absent', 'expired', 'scoped'] as const)('refuses %s authority before contacting the Gateway', async (reason) => {

@@ -49,9 +49,11 @@ Stdout 只承载 JSON-RPC 帧。部署不得组合 stdout logger；诊断应写�
 <a id="wire-notes"></a>
 ## 协议说明
 
-`initialize` 是运行时就绪边界：服务器由 Loader 组合挂载时，会等待当前插件树完成所有加载任务后再响应，因此首次提示词能够看到 MCP 初始工具发现等异步同级能力。没有 Loader 的手工组装上下文仍可立即使用。`initialize.serverInfo.name` 的协议稳定值为 `deepseek-harness-sdk-runtime`。可选的正整数 `initialize.maxTokens` 会成为每个 SDK 创建的 agent 及其进程内后代的请求输出上限；非法值会使初始化失败，省略时则不发送 SDK 上限，并应用所选适配器或提供方路由的默认值。`session/prompt` 将一条带标识的用户消息排入队列，并立即返回 `{ messageId }`。服务器将每个持久事实作为 `session.event` 流式发出，并将整个 agent 生命周期的每次状态转换作为 `session.status` 发出；它不会把某条助手消息或 `turn/end` 归属于该提示词。同一会话上的独立请求可以继续排入更多工作。持久化根目录和 persona 由 `cordis.yml` 提供。
+`initialize` 是运行时就绪边界：服务器由 Loader 组合挂载时，会等待当前插件树完成所有加载任务后再响应，因此首次提示词能够看到 MCP 初始工具发现等异步同级能力。没有 Loader 的手工组装上下文仍可立即使用。`initialize.serverInfo.name` 的协议稳定值为 `deepseek-harness-sdk-runtime`。可选的正整数 `initialize.maxTokens` 会成为每个 SDK 创建的 agent 及其进程内后代的请求输出上限；非法值会使初始化失败，省略时则不发送 SDK 上限，并应用所选适配器或提供方路由的默认值。`session/prompt` 将一条带标识的用户消息排入队列，并立即返回 `{ messageId }`。服务器将已提交的会话事件作为 `session.event` 流式发出，并将整个 agent 生命周期的每次状态转换作为 `session.status` 发出；它不会把某条助手消息或 `turn/end` 归属于该提示词。会话检查点策略决定这些事件何时落盘。同一会话上的独立请求可以继续排入更多工作。持久化根目录和 persona 由 `cordis.yml` 提供。
 
 `session/query` 路由单个输入：先校验内容块再创建会话；若首个文本块以受支持的命令定义开头（按定义 id 匹配而非显示名），经 `dsh-commands` 原生执行，其余输入则按普通提示词入队。命令执行返回 `{ kind: 'command', execution }`，发出 `command/run`/`command/done` 会话事件，并在 `session.query.completed` 处结束该查询；提示词返回 `{ kind: 'prompt', messageId }`。未识别的斜杠文本按字面提示词保留；参数空白原样保留，包括 Unicode 分隔符；识别到命令后混入非图片内容会直接拒绝而不执行；原生受理遵循各定义的图片附件规则。
+
+并发的原生命令各自保留调用归属和完成标识。后续输入归属于将其入队的命令。轮次领取这些输入后，命令观察该轮次的结果，并在 Agent 完成排队活动后报告完成。创建或恢复目标的命令还会观察该目标的自动轮次，包括目标终止所在轮次的最后回复。即使另一条提示词已经入队，完成通知也保留该命令自己的回复和结束原因。
 
 两条 opt-in 的服务器到客户端流程桥接运行时的交互能力：`initialize.approvalRequests` 把 `approval/request` 调用转发给客户端，并在拒绝或传输丢失时按拒绝关闭审批；`capabilities.userQuestions` 仅为 SDK 直接创建的 agent 转发 `user-question/ask` 批次，提问方撤回时发出 `user-question.cancelled`。两者对组合中无关的 agent 均不生效。
 

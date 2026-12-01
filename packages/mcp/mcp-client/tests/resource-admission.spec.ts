@@ -170,6 +170,7 @@ it('retries retained process cleanup on a repeated dispose and confirms the clos
   const status = McpClient.connectionStatusOf(fiber)
   reportingUnavailable = true
   await mounted?.dispose()
+  expect(status?.closure().closeConfirmed).toBe(false)
   expect(status?.closure().cleanupError).toBeTypeOf('string')
   expect(occupied.size).toBe(1)
   // The report is still unavailable: the repeated call settles and the record stands.

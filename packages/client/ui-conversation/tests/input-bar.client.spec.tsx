@@ -547,6 +547,60 @@ describe('document draft rail', () => {
     fireEvent.keyDown(textarea, { key: 'Enter' })
     expect(sink).toHaveBeenCalledWith('请阅读', [], ['document-1'], 'queue', expect.any(AbortSignal))
   })
+
+  it.each([{ draft: '请阅读', kind: 'text' }, { draft: '', kind: 'document only' }])(
+    'disables removing a document during $kind submission and re-enables it on failure',
+    async ({ draft }) => {
+      const pending = Promise.withResolvers<SubmitOutcome>()
+      const { view, textarea, removeDocument, shell, sink } = bench({ documents: [documentDraft()], draft })
+      sink.mockReturnValueOnce(pending.promise)
+      const remove = view.getByRole('button', { name: '移除文档 notes.md' })
+      if (!(remove instanceof HTMLButtonElement)) throw new Error('expected a native Remove button')
+      expect(remove.disabled).toBe(false)
+      await act(async () => { fireEvent.keyDown(textarea, { key: 'Enter' }) })
+      expect(sink).toHaveBeenCalledOnce()
+      expect(remove.disabled).toBe(true)
+      fireEvent.click(remove)
+      expect(removeDocument).not.toHaveBeenCalled()
+
+      await act(async () => { pending.resolve({ kind: 'error' }) })
+      expect(shell.snapshot.draft).toBe(draft)
+      expect(remove.disabled).toBe(false)
+      fireEvent.click(remove)
+      expect(removeDocument).toHaveBeenCalledWith('document-1')
+    },
+  )
+
+  it('sends new text without reusing the document already reserved by an attachment-only submission', async () => {
+    const attachment = Promise.withResolvers<SubmitOutcome>()
+    const text = Promise.withResolvers<SubmitOutcome>()
+    const { sink, textarea, shell } = bench({ documents: [documentDraft()] })
+    sink.mockReturnValueOnce(attachment.promise).mockReturnValueOnce(text.promise)
+    await act(async () => { fireEvent.keyDown(textarea, { key: 'Enter' }) })
+    expect(sink).toHaveBeenNthCalledWith(1, '', [], ['document-1'], 'queue', expect.any(AbortSignal))
+
+    fireEvent.change(textarea, { target: { value: '下一条消息' } })
+    await act(async () => { fireEvent.keyDown(textarea, { key: 'Enter' }) })
+    expect(sink).toHaveBeenNthCalledWith(2, '下一条消息', [], [], 'queue', expect.any(AbortSignal))
+
+    await act(async () => { attachment.resolve({ kind: 'success' }) })
+    expect(shell.snapshot.documentIds).toEqual([])
+    await act(async () => { text.resolve({ kind: 'error' }) })
+    expect(textarea.value).toBe('下一条消息')
+  })
+
+  it('preserves the next draft when a pending document-only send succeeds', async () => {
+    const attachment = Promise.withResolvers<SubmitOutcome>()
+    const { sink, textarea, shell } = bench({ documents: [documentDraft()] })
+    sink.mockReturnValueOnce(attachment.promise)
+    await act(async () => { fireEvent.keyDown(textarea, { key: 'Enter' }) })
+    expect(sink).toHaveBeenCalledOnce()
+    fireEvent.change(textarea, { target: { value: '下一条草稿' } })
+
+    await act(async () => { attachment.resolve({ kind: 'success' }) })
+    expect(shell.snapshot.documentIds).toEqual([])
+    expect(textarea.value).toBe('下一条草稿')
+  })
 })
 
 describe('Enter semantics', () => {

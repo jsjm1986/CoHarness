@@ -36,9 +36,9 @@ function fetchPublicPage(
   fetch: typeof import('undici').fetch, dispatcher: Dispatcher, url: URL, headers: Record<string, string>,
   signal: AbortSignal, body?: string,
 ): Promise<Response> {
-  // proxy-exempt: the caller supplies the policy-selected dispatcher or a request-owned pinned transport.
   return fetch(url, {
     ...(body === undefined ? { method: 'GET', redirect: 'manual' as const } : { method: 'POST', redirect: 'error' as const, body }),
+    // proxy-exempt: use the selected proxy or preserve the validated addresses in its pinned transport.
     headers, signal, dispatcher,
   })
 }
@@ -294,7 +294,6 @@ export async function requestViaPinned(
           tunnel.established = args[1] === 200
           handler.onRequestUpgrade?.(...args)
         },
-        onResponseStart: (...args) => { handler.onResponseStart?.(...args) },
         onResponseError: (...args) => { handler.onResponseError?.(...args) },
       }))
     } })

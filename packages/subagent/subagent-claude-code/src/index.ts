@@ -25,7 +25,7 @@ import {
   type SubagentCapabilities,
   type SubagentProvider,
 } from '@deepseek-ai/dsh-subagent'
-import { ExternalBindingStore, externalMemberIdentity } from '@deepseek-ai/dsh-subagent/external'
+import { ExternalBindingStore, bindExternalMemberRoute, externalMemberIdentity } from '@deepseek-ai/dsh-subagent/external'
 import {
   CLAUDE_CODE_PERMISSION_MODES,
   CLAUDE_CODE_SETTING_SOURCES,
@@ -117,35 +117,30 @@ type ResolvedConfig = Omit<Required<Config>, 'model' | 'stateDir' | 'memberCwd'>
 class ClaudeCodeProvider implements SubagentProvider {
   readonly capabilities: SubagentCapabilities = NO_START_CAPABILITIES
   readonly inheritsParentContext = false
-  readonly agentRouteDefaults?: Readonly<{ provider: string; model: string }>
+  readonly agentRouteDefaults: Readonly<{ provider: string; model: string }>
 
   constructor(
     readonly name: string,
     private readonly ctx: Context,
     private readonly config: ResolvedConfig,
-    memberRoute: string | undefined,
+    memberRoute: string,
+    private readonly assertMemberRoute: () => void,
   ) {
-    if (memberRoute !== undefined) {
-      this.agentRouteDefaults = {
-        provider: memberRoute,
-        model: config.model ?? CLAUDE_MEMBER_MODEL,
-      }
-      // Continuable members are in-process Agents whose model calls resolve to
-      // this provider's member route; the external Claude session is bound and
-      // resumed by the member adapter.
-      this.prepareContinuable = async (request: ContinuableCreateRequest) => {
-        assertExternalModelExecution(ctx)
-        assertExternalModelExecution(request.parent.ctx)
-        const execution = await resolveChildExecution(ctx, request.parent, config.memberCwd ?? request.cwd, request.signal)
-        if (execution.remote) await execution.subprocess.resolveExecutable(config.remoteCommand, config.env, request.signal)
-        return {}
-      }
+    this.agentRouteDefaults = {
+      provider: memberRoute,
+      model: config.model ?? CLAUDE_MEMBER_MODEL,
     }
   }
 
-  declare prepareContinuable?: (
-    request: ContinuableCreateRequest,
-  ) => Promise<ContinuableCreateSpec>
+  async prepareContinuable(request: ContinuableCreateRequest): Promise<ContinuableCreateSpec> {
+    this.assertMemberRoute()
+    assertExternalModelExecution(this.ctx)
+    assertExternalModelExecution(request.parent.ctx)
+    const execution = await resolveChildExecution(this.ctx, request.parent, this.config.memberCwd ?? request.cwd, request.signal)
+    if (execution.remote) await execution.subprocess.resolveExecutable(this.config.remoteCommand, this.config.env, request.signal)
+    this.assertMemberRoute()
+    return {}
+  }
 
   async start(request: ResolvedSubagentStartRequest) {
     assertExternalModelExecution(this.ctx)
@@ -216,47 +211,34 @@ export function apply(ctx: Context, config: Config): void {
       `subagent-claude-code: disposeGraceMs must be no greater than ${MAX_TIMER_DELAY_MS}`,
     )
   }
-  // Persistent members need the `llm` service to resolve their model route.
-  // When no LLM capability is mounted the provider stays one-shot only:
-  // without `prepareContinuable` the service rejects continuable starts.
-  const llm = ctx.get('llm')
   const identity = externalMemberIdentity(resolved.providerName, DEFAULT_PROVIDER_NAME, CLAUDE_MEMBER_ROUTE)
-  let memberRoute: string | undefined
-  if (llm !== undefined) {
-    const store = new ExternalBindingStore(
-      join(resolved.stateDir ?? join(homedir(), '.dsh', 'external-members'), identity.filename),
-    )
-    const transport = async (child: SessionId, signal: AbortSignal) => {
-      assertExternalModelExecution(ctx)
-      const agent = externalMemberAgent(ctx, child)
-      assertExternalModelExecution(agent.ctx)
-      const execution = await resolveChildExecution(ctx, agent, resolved.memberCwd, signal)
-      store.assertExecution(child, execution)
-      const memberConfig: ClaudeMemberConfig = {
-        cwd: execution.cwd, remote: execution.remote,
-        ...execution.remote ? {
-          executable: await execution.subprocess.resolveExecutable(resolved.remoteCommand, resolved.env, signal),
-        } : {},
-        ...resolved.model === undefined ? {} : { model: resolved.model },
-        permissionMode: resolved.permissionMode, settingSources: resolved.settingSources,
-        env: resolved.env, disposeGraceMs: resolved.disposeGraceMs,
-      }
-      return new ClaudeMemberTransport(memberConfig, spec => execution.subprocess.spawn({ ...spec, sessionId: child, resourceOrigin: 'execution' }))
+  const store = new ExternalBindingStore(
+    join(resolved.stateDir ?? join(homedir(), '.dsh', 'external-members'), identity.filename),
+  )
+  const transport = async (child: SessionId, signal: AbortSignal) => {
+    assertExternalModelExecution(ctx)
+    const agent = externalMemberAgent(ctx, child)
+    assertExternalModelExecution(agent.ctx)
+    const execution = await resolveChildExecution(ctx, agent, resolved.memberCwd, signal)
+    store.assertExecution(child, execution)
+    const memberConfig: ClaudeMemberConfig = {
+      cwd: execution.cwd, remote: execution.remote,
+      ...execution.remote ? {
+        executable: await execution.subprocess.resolveExecutable(resolved.remoteCommand, resolved.env, signal),
+      } : {},
+      ...resolved.model === undefined ? {} : { model: resolved.model },
+      permissionMode: resolved.permissionMode, settingSources: resolved.settingSources,
+      env: resolved.env, disposeGraceMs: resolved.disposeGraceMs,
     }
-    ctx.effect(() => {
-      const registration = llm.registerAdapter(
-        [identity.route],
-        new ClaudeMemberAdapter(transport, store),
-      )
-      return () => { registration() }
-    })
-    memberRoute = identity.route
+    return new ClaudeMemberTransport(memberConfig, spec => execution.subprocess.spawn({ ...spec, sessionId: child, resourceOrigin: 'execution' }))
   }
+  const { assertAvailable } = bindExternalMemberRoute(ctx, identity.route, new ClaudeMemberAdapter(transport, store))
   ctx.subagents.registerProvider(new ClaudeCodeProvider(
     resolved.providerName,
     ctx,
     resolved,
-    memberRoute,
+    identity.route,
+    assertAvailable,
   ))
 }
 /* jscpd:ignore-end */

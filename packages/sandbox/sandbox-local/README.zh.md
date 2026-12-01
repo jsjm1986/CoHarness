@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`dsh-sandbox-local` 在共享宿主内核和文件系统的同时，限制 Linux、macOS 与 Windows 上的命令及其派生进程。它自动选择受支持的平台 runner；没有可用 runner 时以 `SANDBOX_UNAVAILABLE` 失败，因此命令绝不会静默无限制运行。每次执行都会报告 `full` 或 `partial` 强制执行，以及拒绝和 runner 失败签名，让调用方能区分不可用或损坏的沙箱与策略拒绝。宿主本地 bash 或 pwsh 执行适合选择它；进程需要隔离环境时应改用容器或远程执行器。
+`dsh-sandbox-local` 在共享宿主内核和文件系统的同时，限制 Linux、macOS 与 Windows 上的命令及其派生进程。它自动选择受支持的平台 runner；没有可用 runner 时以 `SANDBOX_UNAVAILABLE` 失败，因此命令绝不会静默无限制运行。每次执行都会报告 `full` 或 `partial` 强制执行，以及拒绝签名与 runner 启动证据，让调用方能区分不可用或损坏的沙箱与策略拒绝。宿主本地 bash 或 pwsh 执行适合选择它；进程需要隔离环境时应改用容器或远程执行器。
 
 ## 目录
 
@@ -50,11 +50,11 @@ kind: "package-reference"
 
 ### 受限执行与强制执行
 
-挂载提供方后，命令在你逐调用解析的模式下运行。强制执行是报告的事实，而非承诺：`full` 表示后端管辖模式承诺的每个文件操作，`partial` 表示它只管辖子集——Windows ACL 档（硬链接、读取不受限与 AppContainer ACL 边界）与较旧的 Landlock ABI 是当前的部分强制执行情形，因此需要绝对边界的消费方可以拒绝或向上暴露它们。被拒绝的文件操作通过后端的拒绝方言呈现，执行命令前失败的 runner 会报告结构化的 runner 失败签名。
+挂载提供方后，命令在你逐调用解析的模式下运行。强制执行是报告的事实，而非承诺：`full` 表示后端管辖模式承诺的每个文件操作，`partial` 表示它只管辖子集——Windows ACL 档（硬链接、读取不受限与 AppContainer ACL 边界）与较旧的 Landlock ABI 是当前的部分强制执行情形，因此需要绝对边界的消费方可以拒绝或向上暴露它们。被拒绝的文件操作通过后端的拒绝方言呈现，执行命令前失败的 runner 会报告启动失败。
 
 ### 失败与恢复
 
-不受支持的平台或不可用的 runner 会拒绝执行：`confine()` 以 `SANDBOX_UNAVAILABLE` 拒绝 并列出该平台的 runner 选项，消费方会呈现该错误，而不是让命令不受限制地运行。启动后拒绝自身 profile 的 runner 由其致命 stderr 签名与退出码识别，因此损坏的沙箱不会被误认为被拒绝的命令。`runnerCommand` 覆盖是操作方断言：它跳过功能探测，并假定配置的 runner 诚实实现与 bwrap 兼容的 profile。
+不受支持的平台或不可用的 runner 会拒绝执行：`confine()` 以 `SANDBOX_UNAVAILABLE` 拒绝 并列出该平台的 runner 选项，消费方会呈现该错误，而不是让命令不受限制地运行。请求 Windows 启动证据的消费方持有私有报告，直到完成结算分类或放弃本次启动。提供方撤回写入授权时保留这些报告。其他 runner 通过 stderr 和退出状态报告启动失败。`runnerCommand` 覆盖是操作方断言：它跳过功能探测，并假定配置的 runner 诚实实现与 bwrap 兼容的 profile。
 
 功能探测在 `probeTimeoutMs` 到期时强制终止停滞的原生客户端，并在客户端关闭后返回。超时使候选不可用，不能授权未隔离执行。提供者缓存已完成的选择结果。[探测所有权决策](../../../.agents/notes/implemented/bug-fix/2026-10-29-native-capability-probe-closure.zh.md)记录失败及生命周期规则。
 
@@ -83,7 +83,7 @@ Seatbelt profile 通过 `(deny file-write*)` 和 `writableRoots` 生成的允许
 
 Windows 档为每个工作区保留一个确定性写入 SID 和常驻 ACE，同时为每个活跃的会话/工作区对分配一个随机私有临时目录，以及不同的 SID 和可撤销 ACE——共享工作区的会话共享其预期写权限，却不会继承彼此的临时目录权限。新的提供方总会选择新的临时路径和 SID，因此崩溃残留既无法阻止恢复的会话，也无法向其授权。该档报告 `partial` 强制执行，因为 NTFS 硬链接会把同一文件对象别名为多个路径、读取仍不受限，且被其他 AppContainer 工具以包 SID 标记过的目录树对 Low 完整性子进程不可读。
 
-Windows 提供方卸载时先关闭临时授权的准入。已登记的 Job 清空后，才撤销 ACE 并移除私有临时目录。无法确认 Job 已清空时保留该授权的磁盘状态。见 [Windows 授权生命周期](../../../.agents/notes/implemented/architecture/2026-12-01-windows-temp-grant-jobs.zh.md)。
+Windows 提供方卸载时先写入关闭准入的标记，再等待已经开始的准入操作。确认所有已登记的 Job 都已退出后，才撤销 ACE 并移除私有临时目录。无法确认时，卸载会报告故障，并保留授权及其控制目录。见 [Windows 授权生命周期](../../../.agents/notes/implemented/architecture/2026-12-01-windows-temp-grant-jobs.zh.md)。
 
 当内置 Windows runner 与技能注册表同时可用时，此提供方会注册 [ACL 诊断技能](../sandbox-windows-acl/README.zh.md#failures-and-recovery)。自定义 `runnerCommand` 不注册该技能；提供方释放时移除技能及其提取的资源。
 
@@ -91,7 +91,7 @@ Windows 提供方卸载时先关闭临时授权的准入。已登记的 Job 清�
 
 ### 拒绝与 runner 失败方言
 
-每个 runner 的内核都有自己的拒绝方言，随每次包装以 `denialSignatures` 携带，`runnerFailureRules` 则给出每个 runner 的致命签名，因此消费方先分类 runner 拒绝，再检查拒绝签名。精确的字符串与退出码位于 [`src/index.ts`](src/index.ts)。
+每次调用都携带后端的 `denialSignatures` 与 `runnerFailureRules`。消费方先检查启动失败证据，再检查拒绝签名。证据规则和退出码定义在 [`src/index.ts`](src/index.ts)。
 
 ### 源码地图
 

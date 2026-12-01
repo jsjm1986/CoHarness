@@ -43,10 +43,10 @@ get(session: Session): string
  * @param agent - live or unpublished Agent owning the Session.
  * @param signal - cancellation for filesystem inspection.
  * @returns the existing directory; recovery is committed before fulfillment.
- * A notice failure is warned without reverting the committed state. A provider
- * transport failure returns the recorded directory without committing anything
- * and warns once per Session until a later validation succeeds.
- * @throws when the original project is also unavailable.
+ * A notice failure is warned without reverting the committed state. An
+ * unanswered filesystem request keeps the recorded directory and warns once
+ * per Session until validation succeeds.
+ * @throws for a definite filesystem refusal or when recovery has no existing directory.
  */
 ensure(agent: Agent, signal?: AbortSignal): Promise<string>
 

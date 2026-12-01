@@ -10,6 +10,7 @@ DeepSeek Harness 公网化门户网关：PostgreSQL 支撑的登录/会话、用
 
 - **Node 25**（`.nvmrc`；dsh 仓库 engines `^22.19 || >=24` 亦兼容）。`better-sqlite3` 与 `argon2` 是原生模块，ABI 绑定安装时的 Node 大版本——切换 Node 后运行 `npm rebuild better-sqlite3 argon2`，否则报 `NODE_MODULE_VERSION` 不匹配。
 - `npm run dev` 通过 tsx 启动源码，`npm run build` 生成生产入口 `lib/index.js`。`npm run typecheck` 检查 Gateway 源码、测试及测试导入的 Runtime 模块。CI 运行 `npm test` 执行单元测试，运行 `npm run test:postgres` 验证 PostgreSQL。PostgreSQL 套件在 `HGW_TEST_DATABASE_URL` 指定的可丢弃数据库上串行执行，并替换其中的 `harness` schema。
+- 以源码启动离线 Session 恢复 worker 时使用 Gateway 的运行时 tsconfig。生产使用编译后的 JavaScript 和该发布中已安装的 Runtime 依赖。
 - PostgreSQL 夹具 URI 必须显式选择以 `_test`、`_accept` 或 `_acceptance` 结尾的数据库；检查的是驱动实际解析出的名称，凭据或查询字段中的后缀不提供资格。必需命令包含项目管理者、管理员、账户、邀请及删除 HTTP 回放。增量组织夹具保留其他组织数据；重置 schema 的迁移与恢复套件要求独占数据库。 单独运行的 spec、诊断及子夹具使用同一选择器；必需启动夹具在运行时准备前拒绝缺失配置。
 - 托管执行：在仓库根目录，将 `HGW_TEST_DATABASE_URL` 指向可丢弃的 PostgreSQL 数据库，再运行 `pnpm run test:gateway:execution`。它需要工作区和 Gateway 运行时依赖，先用普通 Node 检查编译产物的 Runtime 压力准入，再通过真实 Loader 和 HTTP 授权验证，无需模型 API Key；CI 在 Gateway 相关变更时于现有消费者任务中执行它。
 - Web 生命周期：工作区构建后，在本目录运行 `npm run test:built-web-assembly`，并用 `HGW_TEST_DATABASE_URL` 指向名称以 `_test`、`_accept` 或 `_acceptance` 结尾的可丢弃数据库。`npm run test:local-web-assembly` 选择源码启动器。两者通过登录、个人／共享范围选择、不改变执行活跃时间的带修订资源 GET/HEAD、手动停止拒绝、Gateway 崩溃恢复与正常关闭验证发布的 Web 配置，无需模型 API Key。CI 在消费者构建后运行编译产物场景。在仓库根运行 `HGW_TEST_PG_BINDIR=<PostgreSQL-bin> node gateway/tests/run-node-content-postgres.mjs --web-assembly` 会为编译场景持有一次性本地数据库集群；`--assets` 选择聚焦授权和实时撤权的数据库套件。
@@ -129,7 +130,7 @@ API 请求可通过 `dshRuntime=<环境 UUID>` 选择获授权的环境。显式
 | `HGW_RUNTIME_BROWSER_RPC_TIMEOUT_MS` | 30 秒 | 受管浏览器有界 RPC 期限；由用户控制完成的调用及持续流保留原有生命周期 |
 | `HGW_RUNTIME_PREPARED_HISTORY_MESSAGES` | 未设置 | 可选的正整数，限定本机准备的对话首屏包含多少条追加消息。见 [Connection 配置](../packages/client/connection/README.zh.md#host-configuration)。 |
 | `HGW_UPSTREAM_RESPONSE_LIMIT_BYTES` | 64 MiB | Gateway 保留或转发的运行时响应最大字节数 |
-| `HGW_LAUNCHER` | `local` | 实例启动驱动：`local`（macOS/Linux 开发监督进程）/ `systemd`（Linux 生产每用户单元） |
+| `HGW_LAUNCHER` | `local` | 实例启动驱动为 `local`（本地监督进程）或 `systemd`（Linux 生产每用户单元）。显式配置其他值会使启动失败。 |
 | `HGW_OFFICE_FONT_METADATA_CACHE_DIR` | `local` 为 `<state-root>/cache/office-font-metadata`；`systemd` 未设置 | 本机运行时共享 Office 字体元数据的绝对目录；`off` 保留各运行时的 kit 缓存。`systemd` 拒绝显式共享目录。 |
 | `HGW_SYSTEMD_UNIT_DIR` | `/etc/systemd/system` | systemd 驱动写每用户单元文件的目录 |
 | `HGW_SYSTEMD_COMMAND_TIMEOUT_MS` | 120 秒 | 每个原生 systemctl 客户端的期限，须为正数且不超过 2,147,483,647 毫秒 |
@@ -310,7 +311,7 @@ Linux Runtime 单元使用 `Type=exec`，并保留其所有者私有的凭据源
 
 计划停机关闭新工作准入并等待 Host 验证最后的 Session 检查点。本地监督进程按确切的 Runtime 分配记录结果。systemd 确认整个进程范围退出后，Gateway 用该代次的启动凭据验证签名回执。项目停机期间，存储允许追加和回读现有 Session 的后缀，仍检查当前写入者权限、数据放置和部署写入代次。 Windows 本地的所有权记录和检查点回执通过原子改名发布时，已设置受保护的 DACL，仅允许文件所有者、LocalSystem 和 Administrators 访问。
 
-Windows Gateway 的控制操作从操作系统的 `SystemRoot` 选择 PowerShell 和 taskkill。工作区命令沿用子进程提供方对请求的可执行文件选择规则。
+Windows 本地监督进程先加入专用 Job Object，再启动 Runtime。Job 分配失败时，启动在创建任何 Runtime 进程前中止。只有分配租约释放，且该命名 Job 不存在或内核报告其中已无进程，恢复操作才会释放该代次的占用。缺少 Job 证据的 Windows 代次需要经过确认的系统重启。Windows Gateway 从操作系统的 `SystemRoot` 选择 PowerShell。工作区命令沿用子进程提供方对请求的可执行文件选择规则。
 
 排空节点继续为管理员的精确 Runtime 停止请求同步撤权。停止仍检查所属电脑和指定代次。普通准入和执行就绪保持关闭，监听器观察到排空后关闭已有代理流。正在停止的项目可在排空期间为当前存储中的已有 Session 写入检查点。受管节点需要该代次的当前连接和租约。离线或隔离节点拒绝此类检查点。
 
@@ -358,7 +359,7 @@ Linux Runtime 启动与项目文档访问会重新检查保存的项目来源。
 
 Linux 项目启动前，配置的执行账号必须已存在。Gateway 通过保留的目录描述符，将该项目固定的私有 Profile 目录、受管清单和 Gateway 生成的策略文件准备为对应 UID/GID，目录和文件分别保持 0700／0600。其他项目文件保留原有所有权和内容。账号查询、外部所有权、清单链接或目录替换失败时，不启动 Runtime 进程。
 
-Linux 上的高权限配置准备通过目录描述符固定受管 home、策略包安装和清理使用的目录。生成的补丁、默认环境和策略投影均以私有文件权限原子发布。项目导入会排除独立配置的 Gateway 状态、备份、维护和凭据位置。已登记的 Steward 项目可以使用其确切配置的工作区。
+Linux 上的高权限配置准备通过目录描述符固定受管 home、策略包安装和清理使用的目录。生成的补丁、默认环境和策略投影均以私有文件权限原子发布。项目导入会排除独立配置的 Gateway 状态、备份、维护和凭据位置。Gateway 在确切配置的工作区为本节点创建并运行 Steward 项目。
 
 项目删除要求在停止意图和目录移除前具备当前管理员权限。删除 Steward 返回409，不停止其 Runtime。停止意图前的撤权返回403且不改变 Runtime；之后的撤权可以保留已停止的项目。持久的 Gateway 所有操作在存储工作期间阻止替代进程启动及节点重分配，停机失败返回503。按[升级指南](../docs/upgrade-guide/v0.2.1-rc.1.coharness.1/project-deletion-lifecycle/guide.zh.md)应用迁移 078 并更新自定义组装；记账及部分失败恢复由[删除生命周期](../.agents/notes/implemented/bug-fix/2026-10-28-project-deletion-lifecycle.zh.md)说明。
 
@@ -417,6 +418,8 @@ Admin 的**归档**频道从 Gateway 归档索引列出组织级根对话，包�
 归档记录使用稳定的 `archiveId`，独立于 Runtime 内的 Host Session ID。元数据、搜索、运行时命令、详情缓存和文件清理都保留该身份；正文读取与删除还要求匹配已记录的 Runtime。不同 Runtime 的同名 Host ID 独立保留，未分配的历史数据不授予新 Runtime 归属。Admin 表格标明所属 Runtime；选择、轮询和操作使用归档 ID。草稿预留接收已认证的 Runtime UUID，因此兄弟 Runtime 的清理标记不能阻止新建本地草稿。参见[归档身份升级指南](../docs/upgrade-guide/v0.2.1-rc.1.coharness.1/archive-administration-authority/guide.zh.md)。
 
 归档创建者筛选在共享存储和电脑内容卷中均包含保留的停用及逻辑删除账号。操作者仍须满足当前管理员资格；创建者的登录资格不决定历史记录是否可见。
+
+永久清理会隔离存储摘要或长度存在冲突的附件路径。所属数据库的清理队列保留归档 ID、路径和每组不同的摘要与长度，供人工核查。请在文件所属电脑上检查 `conversation_archive_file_cleanup` 中的 `last_error`，并在删除前用可信证据核实文件。
 
 归档恢复、移入回收站、永久清理、结束等待和空白草稿清理将当前活跃组织、管理员账号及成员资格保留到事务提交，幂等重试也需要当前权限。准入前资格被撤销时拒绝操作，不改动归档或命令账本。批量端点继续逐项返回结果；空白草稿清理返回403。服务调用中省略永久清理或结束等待的操作者只用于可信维护。参见[归档管理权限升级指南](../docs/upgrade-guide/v0.2.1-rc.1.coharness.1/archive-administration-authority/guide.zh.md)。
 
@@ -608,7 +611,7 @@ Runtime 准备及请求转发仍要求取得目标 Runtime 的当前策略。个
 
 home patch 投影按 YAML 序列编辑，保留用户条目、注释和未经求值的 `!!js` 表达式。空文档、行内序列及显式文档标记在默认模型变更和移除后仍可加载。无效 patch 会在替换前失败；序列化可能规范化 YAML 格式。
 
-文档目录 reconcile 会在写入前校验完整的元数据请求；PostgreSQL 批量方法可用时，删除列表会在同一作用域事务中一次应用，兼容提供方则保留逐文档回退。普通项目目录读取放行当前成员与组织管理员，写入要求 `rw` 成员身份或管理员权限。Steward 文档还要求当前管理员成员身份及已启用的 Steward 资格。用户总览的列表、总数与统计均排除已归档项目。只读成员已获准的文件系统列表，在尽力而为的目录同步被拒绝后仍然可用。
+文档目录 reconcile 会在写入前校验完整的元数据请求；PostgreSQL 批量方法可用时，删除列表会在同一作用域事务中一次应用，兼容提供方则保留逐文档回退。个人文档目录历史仅所有者可读。普通项目目录读取放行当前成员与组织管理员，写入要求 `rw` 成员身份或管理员权限。Steward 文档还要求当前管理员成员身份及已启用的 Steward 资格。用户总览的列表、总数与统计均排除已归档项目。只读成员已获准的文件系统列表，在尽力而为的目录同步被拒绝后仍然可用。
 
 浏览器文档多目标复制会在每次源文件读取、上传请求及后续目标前，重新检查有效管理员角色。账号降权后，即使保留项目写成员资格，剩余请求仍会停止；成员获准的单目标复制继续可用。参见[多目标复制授权指南](../docs/upgrade-guide/v0.2.1-rc.1.coharness.1/browser-document-fanout-authority/guide.zh.md)。
 
@@ -645,6 +648,8 @@ Admin 用量 API 保留原有主体汇总，并新增 `/admin/api/usage/overview
 ## 部署维护与协调恢复
 
 治理库恢复保留当前节点内容与互备授权；归属或受保护 schema 不兼容时，需要隔离恢复。参见[维护决策](../.agents/notes/implemented/architecture/2026-09-25-gateway-deployment-maintenance.zh.md)。
+
+治理重建点绑定源迁移台账和已审核的列清单。归档清理的摘要和字节数归节点存储所有。Schema 153 增加了这两列，它们的值不进入治理重建点。此前已验证的重建点沿用各自的原始清单。
 
 数据库维护使用私密连接输入；原生客户端需要单独构建 libpq 适配器，自定义 Docker／SSH 包装命令必须实现其就绪协议。安装、配置及取消语义见 [PostgreSQL 维护客户端参考](deploy/postgres/README.zh.md#private-maintenance-connections)。
 

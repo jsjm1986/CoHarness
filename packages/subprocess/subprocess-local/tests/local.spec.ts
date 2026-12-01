@@ -1,9 +1,10 @@
+import { ChildProcess } from 'node:child_process'
 import { PassThrough } from 'node:stream'
 import os from 'node:os'
 import { syncBuiltinESMExports } from 'node:module'
 import { describe, expect, it, vi } from 'vitest'
 import { basename, dirname, join, relative, resolve } from 'node:path'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { Context } from '@deepseek-ai/cordis'
 import type { IPtyForkOptions, IWindowsPtyForkOptions } from 'node-pty'
@@ -58,6 +59,17 @@ function spec(command: string, overrides: Partial<SubprocessSpawnSpec> = {}): Su
   }
 }
 
+function armFixtureHostExit(service: object) {
+  // These teardown fixtures inject an owned handle without launching a process.
+  const before = new Set(process.listeners('exit'))
+  const arm: unknown = Reflect.get(service, 'armHostExit')
+  if (typeof arm !== 'function') throw new Error('Expected the host-exit registration method')
+  Reflect.apply(arm, service, [])
+  const listener = process.listeners('exit').find(candidate => !before.has(candidate))
+  if (listener === undefined) throw new Error('Expected the fixture to register an exit listener')
+  return listener
+}
+
 describe('LocalSubprocessRuntime', () => {
   it('discovers the platform shell without inventing a missing default and honors cancellation', async () => {
     let loginShell: string | null = '/account/shell'
@@ -110,29 +122,140 @@ describe('LocalSubprocessRuntime', () => {
     }
   })
 
-  it('places the host-exit finalizer before listeners that predate the service', async () => {
+  it('mounts independent idle subprocess providers without registering exit listeners', async () => {
+    const baseline = process.listeners('exit')
+    const contexts = Array.from({ length: 11 }, () => new Context())
+    try {
+      for (const ctx of contexts) await ctx.plugin(LocalSubprocessRuntime)
+      expect(process.listeners('exit')).toEqual(baseline)
+    } finally {
+      for (const ctx of contexts) await ctx.fiber.dispose()
+    }
+    expect(process.listeners('exit')).toEqual(baseline)
+  })
+
+  it('retains completed output across retirement and gives a replacement runtime its own spill directory', async () => {
+    const ctx = new Context()
+    const baseline = process.listeners('exit')
+    const roots = new Set<string>()
+    const runSpill = async (): Promise<string> => {
+      const handle = await ctx.subprocess.spawn(spec('true', {
+        argv: [process.execPath, '-e', 'process.stdout.write("complete output")'],
+        stdio: { stdin: 'ignore', stdout: { maxBytes: 4, spill: { maxBytes: 64 } }, stderr: 'inherit' },
+      }))
+      await handle.done
+      await handle.waitForExit()
+      const path = handle.collected.stdout?.readFrom(0).spillPath
+      if (path === undefined) throw new Error('Expected the complete stdout spill')
+      roots.add(dirname(path))
+      return path
+    }
+
+    try {
+      const first = await ctx.plugin(LocalSubprocessRuntime)
+      const firstPath = await runSpill()
+      await first.dispose()
+      expect(readFileSync(firstPath, 'utf8')).toBe('complete output')
+      expect(process.listeners('exit')).toEqual(baseline)
+
+      const next = await ctx.plugin(LocalSubprocessRuntime)
+      const nextPath = await runSpill()
+      expect(dirname(nextPath)).not.toBe(dirname(firstPath))
+      await next.dispose()
+      expect(readFileSync(nextPath, 'utf8')).toBe('complete output')
+      expect(process.listeners('exit')).toEqual(baseline)
+    } finally {
+      await ctx.fiber.dispose()
+      for (const root of roots) rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it.each([false, true])('retains pipe delivery after the native range exits (direct failure: %s)', async (failed) => {
+    const ctx = new Context()
+    const fiber = await ctx.plugin(LocalSubprocessRuntime)
+    const baseline = process.listeners('exit')
+    const stdout = new PassThrough()
+    // No PID lets the fallback owner observe an empty native range independently of stream delivery.
+    const child = Object.assign(new ChildProcess(), { stdout })
+    const runtime = ctx.subprocess as LocalSubprocessRuntime
+    runtime.internals = { platform: 'darwin', spawn: () => child }
+    const startedDisposal = Promise.withResolvers<undefined>()
+    let spillPath: string | undefined
+    let disposing: Promise<void> | undefined
+    try {
+      const handle = await ctx.subprocess.spawn(spec('true', {
+        stdio: { stdin: 'ignore', stdout: { maxBytes: 4, spill: { maxBytes: 64 } }, stderr: 'inherit' },
+      }))
+      await expect(handle.waitForExit()).resolves.toBe(true)
+      const terminate = handle.terminate.bind(handle)
+      vi.spyOn(handle, 'terminate').mockImplementation(() => {
+        startedDisposal.resolve(undefined)
+        terminate()
+      })
+      disposing = Promise.resolve(fiber.dispose())
+      await startedDisposal.promise
+      await expect(Promise.race([
+        disposing.then(() => 'retired'),
+        new Promise<string>(resolve => setImmediate(resolve, 'collecting')),
+      ])).resolves.toBe('collecting')
+
+      const failure = new Error('direct observation failed after pipe delivery')
+      const settled = failed
+        ? expect(handle.done).rejects.toBe(failure)
+        : expect(handle.done).resolves.toEqual({ exitCode: 0, signal: null })
+      stdout.end('late complete output')
+      if (failed) child.emit('error', failure)
+      else child.emit('exit', 0, null)
+      await settled
+      await disposing
+      spillPath = handle.collected.stdout?.readFrom(0).spillPath
+      if (spillPath === undefined) throw new Error('Expected spill from the last pipe delivery')
+      expect(readFileSync(spillPath, 'utf8')).toBe('late complete output')
+      expect(process.listeners('exit')).toEqual(baseline)
+    } finally {
+      if (!stdout.writableEnded) stdout.end()
+      child.emit('exit', 0, null)
+      await disposing
+      await ctx.fiber.dispose()
+      if (spillPath !== undefined) rmSync(dirname(spillPath), { recursive: true, force: true })
+    }
+  })
+
+  it('prepends the host-exit finalizer for each newly owned range after an idle gap', async () => {
     const baseline = new Set(process.listeners('exit'))
     const prior = vi.fn()
     process.on('exit', prior)
     const ctx = new Context()
-    const fiber = await ctx.plugin(LocalSubprocessRuntime)
     try {
-      const listeners = process.listeners('exit')
-      const finalizer = listeners.find(candidate => !baseline.has(candidate) && candidate !== prior)
-      expect(finalizer).toBeTypeOf('function')
-      expect(listeners.indexOf(finalizer!)).toBeLessThan(listeners.indexOf(prior))
+      await ctx.plugin(LocalSubprocessRuntime)
+      const owned = () => {
+        const listeners = process.listeners('exit')
+        return listeners.slice(0, listeners.indexOf(prior)).filter(candidate => !baseline.has(candidate))
+      }
+      expect(owned()).toEqual([])
+      for (let launch = 0; launch < 2; launch += 1) {
+        const handle = await ctx.subprocess.spawn(spec('true', {
+          stdio: { stdin: 'ignore', stdout: 'inherit', stderr: 'inherit' },
+        }))
+        const listeners = process.listeners('exit')
+        const finalizers = owned()
+        expect(finalizers).toHaveLength(1)
+        const [finalizer] = finalizers
+        expect(listeners.indexOf(finalizer!)).toBeLessThan(listeners.indexOf(prior))
+        await handle.done
+        await handle.waitForExit()
+        await new Promise(resolve => setImmediate(resolve))
+        expect(owned()).toEqual([])
+      }
     } finally {
       process.off('exit', prior)
-      await fiber.dispose()
+      await ctx.fiber.dispose()
     }
   })
 
   it('keeps the host-exit finalizer active until normal disposal reaches quiescence', async () => {
-    const before = new Set(process.listeners('exit'))
     const ctx = new Context()
     const fiber = await ctx.plugin(LocalSubprocessRuntime)
-    const listener = process.listeners('exit').find(candidate => !before.has(candidate))
-    expect(listener).toBeTypeOf('function')
 
     let finishExit!: () => void
     const exited = new Promise<void>((resolve) => { finishExit = resolve })
@@ -152,13 +275,14 @@ describe('LocalSubprocessRuntime', () => {
       terminateForHostExit,
       waitForExit: async () => { await exited; return true },
     })
+    const listener = armFixtureHostExit(ctx.subprocess)
 
     let disposed = false
     const disposing = fiber.dispose().then(() => { disposed = true })
     await new Promise(resolve => setImmediate(resolve))
     expect(disposed).toBe(false)
     expect(live.size).toBe(1)
-    listener?.(0)
+    listener(0)
     expect(terminate).toHaveBeenCalledOnce()
     expect(terminateForHostExit).toHaveBeenCalledOnce()
 
@@ -169,12 +293,10 @@ describe('LocalSubprocessRuntime', () => {
   })
 
   it('observes range failure without waiting for a stuck direct result', async () => {
-    const before = new Set(process.listeners('exit'))
     const ctx = new Context()
     const disposalErrors: unknown[] = []
     ctx.logger.error = ((error: unknown) => { disposalErrors.push(error) }) as typeof ctx.logger.error
     const fiber = await ctx.plugin(LocalSubprocessRuntime)
-    const listener = process.listeners('exit').find(candidate => !before.has(candidate))
     const rangeFailure = new Error('managed range became unreadable')
     const terminate = vi.fn()
     const terminateForHostExit = vi.fn()
@@ -192,6 +314,7 @@ describe('LocalSubprocessRuntime', () => {
       terminateForHostExit,
       waitForExit: async () => { throw rangeFailure },
     })
+    const listener = armFixtureHostExit(ctx.subprocess)
 
     await expect(Promise.race([
       fiber.dispose().then(() => 'disposed'),
@@ -202,17 +325,14 @@ describe('LocalSubprocessRuntime', () => {
     expect(disposalErrors).toEqual([rangeFailure])
     expect(live.size).toBe(1)
     expect(process.listeners('exit')).toContain(listener)
-    listener?.(0)
+    listener(0)
     expect(terminateForHostExit).toHaveBeenCalledTimes(2)
-    if (listener !== undefined) process.off('exit', listener)
+    process.off('exit', listener)
   })
 
   it('contains each host-exit termination failure and continues with the other targets', async () => {
-    const before = new Set(process.listeners('exit'))
     const ctx = new Context()
     const fiber = await ctx.plugin(LocalSubprocessRuntime)
-    const listener = process.listeners('exit').find(candidate => !before.has(candidate))
-    expect(listener).toBeTypeOf('function')
     const ordinaryFailure = vi.fn(() => { throw new Error('ordinary failed') })
     const ordinarySuccess = vi.fn()
     const terminalFailure = vi.fn(() => { throw new Error('terminal failed') })
@@ -225,8 +345,9 @@ describe('LocalSubprocessRuntime', () => {
     service.live.add({ terminateForHostExit: ordinarySuccess })
     service.terminals.add({ terminateForHostExit: terminalFailure })
     service.terminals.add({ terminateForHostExit: terminalSuccess })
+    const listener = armFixtureHostExit(service)
 
-    expect(() => { listener?.(0) }).not.toThrow()
+    expect(() => { listener(0) }).not.toThrow()
     expect(ordinaryFailure).toHaveBeenCalledOnce()
     expect(ordinarySuccess).toHaveBeenCalledOnce()
     expect(terminalFailure).toHaveBeenCalledOnce()
@@ -324,11 +445,8 @@ describe('LocalSubprocessRuntime', () => {
   })
 
   it('waits for every terminal cleanup and aggregates teardown failures', async () => {
-    const before = new Set(process.listeners('exit'))
     const ctx = new Context()
     const fiber = await ctx.plugin(LocalSubprocessRuntime)
-    const listener = process.listeners('exit').find(candidate => !before.has(candidate))
-    expect(listener).toBeTypeOf('function')
     const service = ctx.subprocess
     const firstFailure = new Error('first cleanup failure')
     const secondFailure = new Error('second cleanup failure')
@@ -361,6 +479,7 @@ describe('LocalSubprocessRuntime', () => {
     terminals.add(failedTerminal)
     terminals.add(secondFailedTerminal)
     terminals.add(drainingTerminal)
+    const listener = armFixtureHostExit(service)
 
     let disposed = false
     const disposing = fiber.dispose().then(() => { disposed = true })
@@ -375,18 +494,15 @@ describe('LocalSubprocessRuntime', () => {
       message: 'local subprocess teardown failed',
     })
     expect(process.listeners('exit')).toContain(listener)
-    if (listener !== undefined) process.off('exit', listener)
+    process.off('exit', listener)
   })
 
   it('reports one cleanup failure without wrapping it', async () => {
-    const before = new Set(process.listeners('exit'))
     const ctx = new Context()
     const failure = new Error('single cleanup failure')
     const disposalErrors: unknown[] = []
     ctx.logger.error = ((error: unknown) => { disposalErrors.push(error) }) as typeof ctx.logger.error
     const fiber = await ctx.plugin(LocalSubprocessRuntime)
-    const listener = process.listeners('exit').find(candidate => !before.has(candidate))
-    expect(listener).toBeTypeOf('function')
     const service = ctx.subprocess
     const terminal: SubprocessTerminalHandle = {
       pid: 1,
@@ -401,21 +517,19 @@ describe('LocalSubprocessRuntime', () => {
     }
     const terminals = (service as unknown as { terminals: Set<SubprocessTerminalHandle> }).terminals
     terminals.add(terminal)
+    const listener = armFixtureHostExit(service)
 
     await fiber.dispose()
 
     expect(disposalErrors).toEqual([failure])
     expect(terminals.has(terminal)).toBe(true)
     expect(process.listeners('exit')).toContain(listener)
-    if (listener !== undefined) process.off('exit', listener)
+    process.off('exit', listener)
   })
 
   it('force-terminates and retains failed disposal targets for host exit', async () => {
-    const before = new Set(process.listeners('exit'))
     const ctx = new Context()
     const fiber = await ctx.plugin(LocalSubprocessRuntime)
-    const listener = process.listeners('exit').find(candidate => !before.has(candidate))
-    expect(listener).toBeTypeOf('function')
     const failure = new Error('cleanup failed')
     const terminateForHostExit = vi.fn(() => {
       expect(process.listeners('exit')).toContain(listener)
@@ -426,15 +540,16 @@ describe('LocalSubprocessRuntime', () => {
     }
     const terminals = (ctx.subprocess as unknown as { terminals: Set<typeof terminal> }).terminals
     terminals.add(terminal)
+    const listener = armFixtureHostExit(ctx.subprocess)
 
     await fiber.dispose()
 
     expect(terminateForHostExit).toHaveBeenCalledOnce()
     expect(terminals.size).toBe(1)
     expect(process.listeners('exit')).toContain(listener)
-    listener?.(0)
+    listener(0)
     expect(terminateForHostExit).toHaveBeenCalledTimes(2)
-    if (listener !== undefined) process.off('exit', listener)
+    process.off('exit', listener)
   })
 
   it('releases a terminal after top-level exit reaches quiescence', async () => {
@@ -1317,6 +1432,7 @@ describe('LocalSubprocessRuntime', () => {
       fiber = await ctx.plugin(IsolatedLocalSubprocessRuntime)
       const runtime = ctx.subprocess as InstanceType<typeof IsolatedLocalSubprocessRuntime>
       runtime.internals = { platform: 'darwin' }
+      const baseline = new Set(process.listeners('exit'))
       const spawned = await runtime.spawn(spec('true', {
         stdio: { stdin: 'ignore', stdout: 'inherit', stderr: 'inherit', control: 'pipe' },
       }))
@@ -1324,6 +1440,8 @@ describe('LocalSubprocessRuntime', () => {
       await new Promise(resolve => setImmediate(resolve))
       expect(waitForExit).toHaveBeenCalledOnce()
       expect(control.destroyed).toBe(false)
+      const finalizer = process.listeners('exit').find(candidate => !baseline.has(candidate))
+      expect(finalizer).toBeTypeOf('function')
 
       let disposed = false
       const disposal = fiber.dispose().then(() => { disposed = true })
@@ -1335,6 +1453,7 @@ describe('LocalSubprocessRuntime', () => {
       finishClose.resolve(undefined)
       await disposal
       expect(control.closed).toBe(true)
+      expect(process.listeners('exit')).not.toContain(finalizer)
     } finally {
       finishClose.resolve(undefined)
       control.destroy()

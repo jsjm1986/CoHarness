@@ -14,7 +14,7 @@ Status: implemented
 
 `AgentPresets` 的 standing 挂载增加 realm 维度，键为 `ssh-target/<targetId>/u<userId>[/p<projectId>]`。已注册的 realm 钩子在新的 standing scope 内、组合挂载之前运行，因此 SSH 提供方遮蔽整个 preset 子树的 `fs`/`subprocess`/`sandbox`/`ssh`——包括在自身注册上下文上解析服务的工具，这是逐 agent isolate 遮蔽无法触及的。`packages/host/apiproxy/src/ssh-execution.ts` 注册该钩子；`packages/preset/agent-presets` 拥有 realm 机制。
 
-准入按加入粒度执行：`composeAgent` 解析调用方自己的 `sshAuthorization` 授权，以该授权的主体作为 realm 键，并返回一个在 setup 全部 await 落定后重新执行 `signal.throwIfAborted()` 的发布提交——与挂载竞态的撤权能否决发布。钩子在所属授权的失效信号中止时退役该 realm 代次并销毁连接。Resume 读取存储的绑定、以 resume 调用方身份重新解析，并把不一致的请求拒绝为 `ssh-target-conflict`；fork 继承绑定，因为种子历史是在那台主机上产生的。
+准入按加入粒度执行：`composeAgent` 解析调用方自己的 `sshAuthorization` 授权，以该授权的主体作为 realm 键，并返回一个在 setup 全部 await 落定后重新执行 `signal.throwIfAborted()` 的发布提交——与挂载竞态的撤权能否决发布。钩子在所属授权的失效信号中止时退役该 realm 代次并销毁连接。Resume 读取存储的绑定、以 resume 调用方身份重新解析，并把不一致的请求拒绝为 `ssh-target-conflict`；fork 继承绑定，因为种子历史是在那台主机上产生的。子 Agent 通过在线组合所有者加入已有 realm。独立选择的 preset 需要该 realm 中存在活动挂载。realm 失效后拒绝新的继承加入，已有绑定保留至清理完成。
 
 自助共享限定在项目管理权：`share` 与 `listForProject` 准入组织管理员或项目的 `owner_user_id`，并在同一写入事务内复查。`/account/api/projects/<id>/ssh-targets` 向项目管理者提供共享标志列表（GET）与共享开关（POST）；`capabilities.sshTargets` 显式汇报能力，UI 不必凭角色推断。目标登记、机密与带修订的变更仍归管理员在 `/admin` 管理。目标编辑器在每次更新中保留运行时密码凭据引用。API 省略该引用时保留已有值，明确传入 null 才移除引用，且不会删除其所属凭据存储中的密码。
 

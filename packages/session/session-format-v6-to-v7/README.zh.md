@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-相邻的 V6 → V7 Session 迁移与正式发布的 V7 编解码器。V7 重写生产者来源声明，并把工具结果原地提升为独立的 tool 角色消息。每个事件坐标原样保留：`seq`、`surfaceOp` 与 `sourceEventSeqs` 值不变，不插入、删除或重排任何事件。
+相邻的 V6 → V7 Session 迁移与正式发布的 V7 编解码器。V7 重写生产者来源声明，并把工具结果原地提升为独立的 tool 角色消息。已存事件保留 `seq`、`surfaceOp` 和 `sourceEventSeqs`。迁移根据日志中的子会话引用和可用的直属子会话证据，在末尾追加缺失的 `subagent/catalog` 条目。
 
 ## 目录
 

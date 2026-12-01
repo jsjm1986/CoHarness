@@ -330,7 +330,7 @@ export function apply(ctx: Context): void {
     const attributedId = explicitId ?? initiatorId
     const authority = ctx.get('executionAuthority')
     deployment.managed ||= ctx.get('executionAuthorityRequired') === true || authority !== undefined
-    const billingAgent = infrastructure ? undefined : initiator ?? (explicitId === undefined ? undefined : agents?.get(explicitId))
+    const invocationAgent = infrastructure ? undefined : initiator ?? (explicitId === undefined ? undefined : agents?.get(explicitId))
     const base: Omit<UsageRecord, 'credentialSource' | 'credentialClass' | 'status' | 'usage'> = {
       eventId: randomUUID(), occurredAt: Date.now(), provider: options.provider, model: options.model,
       purpose: options.purpose ?? 'assistant', ...attributedId === undefined ? {} : { sessionId: String(attributedId) },
@@ -358,8 +358,13 @@ export function apply(ctx: Context): void {
           options.signal?.throwIfAborted()
           assertExecutionIssuer(ctx, { authority, deployment })
           const captured = infrastructure ? undefined : authority?.current()
-          agent = billingAgent ?? (explicitId === undefined && captured !== undefined ? agents?.get(captured.parentSessionId) : undefined)
-          execution = await billingExecution(options, billingAgent, authority)
+          agent = invocationAgent
+          if (agent === undefined && explicitId === undefined && captured !== undefined) {
+            agent = agents?.get(captured.parentSessionId)
+            if (agent === undefined) throw new Error('The captured model execution owner is unavailable.')
+            base.sessionId = String(agent.session.id)
+          }
+          execution = await billingExecution(options, agent, authority)
           decision = await currentAccess(options, options.signal)
           options.signal?.throwIfAborted()
           assertExecutionIssuer(ctx, { authority, deployment })
@@ -374,7 +379,7 @@ export function apply(ctx: Context): void {
           return
         }
         if (execution.identity !== undefined) {
-          if (execution.identity.primaryActorUserId === undefined || attributedId === undefined) {
+          if (execution.identity.primaryActorUserId === undefined || base.sessionId === undefined) {
             enqueue({ ...base, credentialSource: 'none', credentialClass: 'unknown', status: 'failed' })
             yield { type: 'finish', reason: { kind: 'error', failure: {
               message: 'model-governance: verified billing inputs require a Session and primary actor', code: 'MODEL_EXECUTION_IDENTITY_FAILED',

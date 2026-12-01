@@ -66,7 +66,12 @@ function compareWindowsEnvironmentKeys(
 
 function encodeWindowsEnvironment(env: Readonly<Record<string, string>>): Buffer {
   const entries = Object.entries(env).sort(compareWindowsEnvironmentKeys)
-  const strings = entries.map(([key, value]) => `${key}=${value}`)
+  const strings = entries.map(([key, value]) => {
+    if (key.length === 0 || key.includes('\0') || key.includes('=') && !/^=[A-Za-z]:$/u.test(key) || value.includes('\0')) {
+      throw Object.assign(new TypeError('Invalid Windows environment entry'), { code: 'ERR_INVALID_ARG_VALUE' })
+    }
+    return `${key}=${value}`
+  })
   return Buffer.from(`${strings.join('\0')}\0\0`, 'utf16le')
 }
 
@@ -83,7 +88,7 @@ interface ProcessSpawnOptions {
 export interface CurrentTokenProcessSpawnOptions extends ProcessSpawnOptions {
   /** Resolved executable path passed separately from the preserved argv entry. */
   applicationName: string
-  /** Complete target environment passed without mutating the runner. */
+  /** Complete target environment with ordinary names or Windows drive-directory entries. */
   env: Readonly<Record<string, string>>
   /** Runner CRT descriptors carrying target stdin, stdout, and stderr. */
   stdio: CurrentTokenStdioFileDescriptors

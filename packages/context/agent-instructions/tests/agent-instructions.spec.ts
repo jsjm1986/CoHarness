@@ -2,6 +2,7 @@ import { chmod, mkdtemp, mkdir, rm, stat, symlink, utimes, writeFile } from 'nod
 import { provideWorkingDirectoryFixture } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { tmpdir } from 'node:os'
+import { setImmediate as afterMicrotasks } from 'node:timers/promises'
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
@@ -227,18 +228,26 @@ class RecordingFileSystem extends FileSystem {
 
 class BlockingReadFileSystem extends RecordingFileSystem {
   readonly started = Promise.withResolvers<undefined>()
+  readonly closing = Promise.withResolvers<undefined>()
+  closeGate: Promise<undefined> | undefined
 
   override async streamText(target: FsTarget, signal?: AbortSignal): Promise<AsyncIterable<string>> {
     if (signal !== undefined) this.signals.push(signal)
     this.readTargets.push(target.targetKey)
     this.started.resolve(undefined)
+    const { closing, closeGate } = this
     return (async function* () {
-      await new Promise<void>((_resolve, reject) => {
-        const abortReason = (): Error => signal?.reason instanceof Error ? signal.reason : new Error('aborted')
-        if (signal?.aborted) { reject(abortReason()); return }
-        signal?.addEventListener('abort', () => { reject(abortReason()) }, { once: true })
-      })
-      yield 'unreachable'
+      try {
+        await new Promise<void>((_resolve, reject) => {
+          const abortReason = (): Error => signal?.reason instanceof Error ? signal.reason : new Error('aborted')
+          if (signal?.aborted) { reject(abortReason()); return }
+          signal?.addEventListener('abort', () => { reject(abortReason()) }, { once: true })
+        })
+        yield 'unreachable'
+      } finally {
+        closing.resolve(undefined)
+        await closeGate
+      }
     })()
   }
 }
@@ -5871,6 +5880,73 @@ describe('workspace context inbox synchronization', () => {
       expect(text).toContain('restored A')
       expect(text).toContain('restored B')
     } finally {
+      vi.unstubAllEnvs()
+      await ctx.fiber.dispose()
+      await rm(root, { recursive: true, force: true })
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it('releases cancelled pre-steps and drains an active tool projection on withdrawal', async () => {
+    const root = await tempRepo()
+    const home = await tempRepo()
+    const ctx = new Context()
+    const cleanupGate = Promise.withResolvers<undefined>()
+    let withdrawal: Promise<boolean> | undefined
+    try {
+      await ctx.plugin(BlockingReadFileSystem)
+      const fs = ctx.fs as BlockingReadFileSystem
+      fs.entries.set(join(root, '.git'), { type: 'directory' })
+      fs.entries.set(join(root, 'pkg/AGENTS.md'), { type: 'file', content: 'nested scope' })
+      let closed = false
+      fs.closeGate = cleanupGate.promise.then(() => { closed = true; return undefined })
+      pinHarnessHome(home)
+      const fiber = await mountAgentInstructionsPlugin(ctx, { maxBytes: 65536 })
+      const agent = await stubAgent(root)
+      const touch = stubToolExecution({
+        signal: testToolSignal, callId: ToolCallId('active-file-touch'), name: 'read',
+        arguments: { file_path: join('pkg', 'file.txt') }, agent,
+      })
+      const pendingDelivery = ctx.events.dispatch('emit', ['tools/result', touch, acceptedResult])
+      ctx.emit('tools/result', touch, acceptedResult)
+      await fs.started.promise
+
+      const prepare = (signal: AbortSignal) => {
+        const entered = Promise.withResolvers<undefined>()
+        const result = agentEvents(ctx, agent).waterfall(
+          'agent/pre-step', { messages: [], turn: 1, step: 1, signal },
+          async () => {
+            entered.resolve(undefined)
+            return { kind: 'enter' as const, messages: [] }
+          },
+        ).catch((error: unknown) => error)
+        return { entered: entered.promise, result }
+      }
+
+      const controller = new AbortController()
+      const cancelled = prepare(controller.signal)
+      await cancelled.entered
+      const reason = new Error('request cancelled')
+      controller.abort(reason)
+      expect(await Promise.race([cancelled.result, afterMicrotasks()])).toBe(reason)
+      expect(fs.signals.every(signal => !signal.aborted)).toBe(true)
+
+      const running = prepare(testToolSignal)
+      await running.entered
+      withdrawal = fiber.dispose().then(() => closed)
+      expect(await Promise.race([running.result, afterMicrotasks()])).toMatchObject({ message: 'agent-instructions disposed' })
+      await fs.closing.promise
+      for (const deliver of pendingDelivery) deliver(touch, acceptedResult)
+      expect(await Promise.race([withdrawal, afterMicrotasks('closing')])).toBe('closing')
+      expect(agent.inbox.nextStep).toEqual([])
+
+      cleanupGate.resolve(undefined)
+      expect(await withdrawal).toBe(true)
+      expect(fs.readTargets).toHaveLength(1)
+      expect(agent.inbox.nextStep).toEqual([])
+    } finally {
+      cleanupGate.resolve(undefined)
+      await withdrawal
       vi.unstubAllEnvs()
       await ctx.fiber.dispose()
       await rm(root, { recursive: true, force: true })

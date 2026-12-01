@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/core/agent-tool-presentation/README.md
 document:
-  en: ee1b253d964eb0b2a9bf1e16990f5b6c58c98c58
-  zh: dbbbce83ea0ee4dbe752ad738546c46bfd72de2a
+  en: 159d4a0ab56c5a64889684cbb1fdc43425c92c2b
+  zh: 4d0c2643fa2f7f2d171282271166789e9c0076e4
 /:
   en: 01dc876624b59496
   zh: 61495d48365178df
 /dsh-agent-tool-presentation:
-  en: 3c52cecbc769a068
-  zh: e6d9febe9391b078
+  en: cb0967b10c5abadd
+  zh: a9a662982d3039db
 /dsh-agent-tool-presentation/summary:
   en: 9c67450fb880d639
   zh: 74b88ce5e4ac1e64
@@ -18,8 +18,8 @@ document:
   en: ea2017d1b5fda4ac
   zh: ff2ed8099b93098c
 /dsh-agent-tool-presentation/why-a-row-rather-than-a-registry:
-  en: 704b2e2d99089f96
-  zh: d09629a1f34d5f53
+  en: 0d635070d0e69f59
+  zh: 204e5cf5335d274e
 /dsh-agent-tool-presentation/what-it-does:
   en: a363b1831cb8b88c
   zh: 21922d0468c56a17
@@ -30,8 +30,8 @@ document:
   en: c75b16e38577f026
   zh: 45648c63631b8b82
 /dsh-agent-tool-presentation/known-limitations-and-deferred-work:
-  en: edcc7c005d1bfcb5
-  zh: cae06004c0f480c2
+  en: 96ed895e80b9b34f
+  zh: 1ba2f3398e60f022
 /dsh-agent-tool-presentation/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

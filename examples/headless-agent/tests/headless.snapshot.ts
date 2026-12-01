@@ -184,6 +184,8 @@ async function taggedThinkingServer(): Promise<TaggedThinkingServer> {
         'data: {"choices":[{"delta":{"role":"assistant","content":""}}]}',
         'data: {"choices":[{"delta":{"content":"<thinking>"}}]}',
         'data: {"choices":[{"delta":{"content":"plan</thinking>answer"}}]}',
+        'data: {"choices":[{"delta":{"content":" <analysis>"}}]}',
+        'data: {"choices":[{"delta":{"content":" is a literal tag."}}]}',
         'data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":3}}',
         'data: [DONE]',
         '',
@@ -811,7 +813,7 @@ describe('headless stream-json snapshots', () => {
           const message = final?.message as JsonObject | undefined
           expect(message?.content).toEqual([
             { type: 'reasoning', text: 'plan' },
-            { type: 'text', text: 'answer' },
+            { type: 'text', text: 'answer <analysis> is a literal tag.' },
           ])
 
           const context = contextFromLogs([actual.content])
@@ -832,7 +834,7 @@ describe('headless stream-json snapshots', () => {
       if (refreshing) await writeFile(taggedThinkingStreamExpected, normalized)
       expect(normalized).toBe(await readFile(taggedThinkingStreamExpected, 'utf8'))
       expect(normalized).toContain('"type":"reasoning","text":"plan"')
-      expect(normalized).toContain('"type":"text","text":"answer"')
+      expect(normalized).toContain('"type":"text","text":"answer <analysis> is a literal tag."')
     } finally {
       await server.close()
     }

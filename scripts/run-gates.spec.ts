@@ -237,6 +237,7 @@ describe('gate graph validation', () => {
     'ci-windows-blocking',
     'ci-windows-complete',
     'ci-windows-observational-ready',
+    'gateway-plugins',
     'node-compat',
     'check-all',
     'hygiene',
@@ -839,7 +840,7 @@ describe('Node 24 lane ownership', () => {
 })
 
 describe('plugin test gates', () => {
-  it.each(['ci-primary', 'ci-linux-primary', 'ci-consumers', 'ci-consumers-scoped', 'check-all'] as const)(
+  it.each(['gateway-plugins', 'ci-primary', 'ci-linux-primary', 'ci-consumers', 'ci-consumers-scoped', 'check-all'] as const)(
     'runs the source plugin suites as required gates in %s', (mode) => {
       const gates = withPnpmEntrypoint(() => gatesForMode(mode))
       for (const plugin of ['dsh-directory-guard', 'dsh-model-governance', 'dsh-steward-tools']) {
@@ -854,8 +855,7 @@ describe('plugin test gates', () => {
   )
 
   it.each(['dsh-directory-guard', 'dsh-model-governance', 'dsh-steward-tools'])('reports a failing %s process as a required failure', async (plugin) => {
-    const gates = withPnpmEntrypoint(() => gatesForMode('ci-consumers-scoped'))
-      .filter(item => item.id.startsWith('test-dsh-'))
+    const gates = withPnpmEntrypoint(() => gatesForMode('gateway-plugins'))
     expect(gates).toHaveLength(3)
     const results = await runGates(gates, 2, subject => runGate({
       ...subject,

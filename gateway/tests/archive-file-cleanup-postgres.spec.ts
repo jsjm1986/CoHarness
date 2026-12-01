@@ -1,5 +1,5 @@
 /** Archive cleanup completes its own leased tasks while retaining references and foreign-computer work. @module */
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -60,9 +60,13 @@ describePg('archive file cleanup task ownership', () => {
     await new ConversationRepository(db, { organizationId, runtimeId: a!.runtimeId }).create({ id: a!.sessionId, organizationId, runtimeId: a!.runtimeId, creatorUserId: account.id, sessionFormatVersion: 1, createdAt: 1000, visibility: 'personal' })
     await db.query(`INSERT INTO harness.content_files(organization_id,runtime_id,owner_user_id,session_id,kind,local_path,sha256,byte_length,media_type)
       VALUES($1,$6,$2,$3,'attachment',$4,$5,8,'text/plain')`, [organizationId, account.id, a!.sessionId, paths.referenced, 'a'.repeat(64), a!.runtimeId])
-    for (const [key, path] of Object.entries(paths)) {
+    const enqueueFile = (path: string, bytes: string, owner = a!) => db.query(`INSERT INTO harness.conversation_archive_file_cleanup
+      (organization_id,archive_id,node_id,local_path,expected_sha256,expected_bytes) VALUES($1,$2,$3,$4,$5,$6)`,
+    [organizationId, owner.archiveId, owner.context.nodeId, path, createHash('sha256').update(bytes).digest('hex'), Buffer.byteLength(bytes)])
+    const recordedBytes = { completed: 'completed', missing: 'gone', referenced: 'retained', unsafe: 'before', foreign: 'foreign' }
+    for (const [key, bytes] of Object.entries(recordedBytes)) {
       const owner = key === 'foreign' ? b! : a!
-      await db.query('INSERT INTO harness.conversation_archive_file_cleanup(organization_id,archive_id,node_id,local_path) VALUES($1,$2,$3,$4)', [organizationId, owner.archiveId, owner.context.nodeId, path])
+      await enqueueFile(paths[key as keyof typeof paths], bytes, owner)
     }
     const claims = await Promise.all([a!.service.cleanupDue(), a!.service.cleanupDue()])
     expect(claims[0]! + claims[1]!).toBe(3)
@@ -85,7 +89,7 @@ describePg('archive file cleanup task ownership', () => {
     for (const committed of [false, true]) {
       const path = join(directory, `interrupted-${String(committed)}.bin`)
       await writeFile(path, 'retired')
-      await db.query('INSERT INTO harness.conversation_archive_file_cleanup(organization_id,archive_id,node_id,local_path) VALUES($1,$2,$3,$4)', [organizationId, a!.archiveId, a!.context.nodeId, path])
+      await enqueueFile(path, 'retired')
       const lane = Object.create(db) as Pool
       lane.connect = (async () => {
         const client = await db.connect()
@@ -109,5 +113,71 @@ describePg('archive file cleanup task ownership', () => {
       await expect(readFile(path, 'utf8')).resolves.toBe('next attachment')
     }
     expect((await readdir(join(directory, 'archive-file-staging'))).filter(name => name.endsWith('.attachment'))).toEqual([])
+
+    const predecessor = join(directory, 'predecessor.bin')
+    await db.query('INSERT INTO harness.conversation_archive_file_cleanup(organization_id,archive_id,node_id,local_path) VALUES($1,$2,$3,$4)',
+      [organizationId, a!.archiveId, a!.context.nodeId, predecessor])
+    await writeFile(predecessor, 'current attachment')
+    expect(await a!.service.cleanupDue()).toBe(0)
+    expect(await a!.service.cleanupDue()).toBe(0)
+    await expect(readFile(predecessor, 'utf8')).resolves.toBe('current attachment')
+    expect((await db.query(`SELECT attempts, next_attempt_at='infinity' quarantined,lease_until IS NULL unleased
+      FROM harness.conversation_archive_file_cleanup WHERE organization_id=$1 AND local_path=$2`, [organizationId, predecessor])).rows)
+      .toEqual([{ attempts: 1, quarantined: true, unleased: true }])
+
+    const migrated = join(directory, 'migration-attachment.bin')
+    await writeFile(migrated, 'retained through migration')
+    await db.query('INSERT INTO harness.conversation_archive_file_cleanup(organization_id,archive_id,node_id,local_path) VALUES($1,$2,$3,$4)',
+      [organizationId, a!.archiveId, a!.context.nodeId, migrated])
+    const quarantineMigration = new URL('../deploy/postgres/migrations/155_archive_cleanup_quarantine.sql', import.meta.url)
+    await db.query(await readFile(quarantineMigration, 'utf8'))
+    expect(await a!.service.cleanupDue()).toBe(0)
+    expect((await db.query(`SELECT attempts, next_attempt_at='infinity' quarantined
+      FROM harness.conversation_archive_file_cleanup WHERE organization_id=$1 AND local_path=$2`, [organizationId, migrated])).rows)
+      .toEqual([{ attempts: 0, quarantined: true }])
+    await expect(readFile(migrated, 'utf8')).resolves.toBe('retained through migration')
+  })
+
+  it('keeps conflicting byte proofs with the quarantined path when the archive is settled', async () => {
+    const db = pool!, directory = root!, slug = randomUUID(), sessionId = randomUUID()
+    const organizationId = (await db.query<{ id: string }>(`INSERT INTO harness.organizations(slug,display_name)
+      VALUES($1,'Attachment proof quarantine') RETURNING id`, [slug])).rows[0]!.id
+    const account = (await db.query<{ id: string; public_id: string }>(`INSERT INTO harness.users(organization_id,username,display_name,home_path)
+      VALUES($1,'owner','Owner',$2) RETURNING id,public_id`, [organizationId, directory])).rows[0]!
+    await db.query('INSERT INTO harness.compute_nodes(organization_id,name) VALUES($1,$2)', [organizationId, 'archive-computer'])
+    const context = await resolvePostgresRuntimeContext(db, slug, 'archive-computer')
+    const runtimeId = (await db.query<{ runtime_id: RuntimeId }>(`INSERT INTO harness.instances(organization_id,user_id,assigned_node_id,port,storage_layout)
+      VALUES($1,$2,$3,48000,'isolated') RETURNING runtime_id`, [organizationId, account.id, context.nodeId])).rows[0]!.runtime_id
+    const service = new ConversationArchiveService(context, 30, undefined, false, undefined, undefined, new ArchiveFileStaging(directory))
+    await new ConversationRepository(db, { organizationId, runtimeId }).create({ id: sessionId, organizationId, runtimeId,
+      creatorUserId: account.id, sessionFormatVersion: 1, createdAt: 1000, visibility: 'personal' })
+    const runtime = { kind: 'user' as const, id: Number(account.public_id), runtimeId }
+    const archiveId = await service.syncSnapshot({ rootSessionId: sessionId, runtime, creatorUserId: runtime.id, syncRevision: 1 })
+    const conflicting = join(directory, 'conflicting.bin'), certain = join(directory, 'certain.bin'), body = 'attachment'
+    const bytes = Buffer.byteLength(body), digest = createHash('sha256').update(body).digest('hex'), otherDigest = 'f'.repeat(64)
+    await Promise.all([writeFile(conflicting, body), writeFile(certain, body)])
+    for (const [path, sha256, size] of [[conflicting, digest, bytes], [conflicting, digest, bytes + 1],
+      [conflicting, otherDigest, bytes], [conflicting, digest, bytes], [certain, digest, bytes], [certain, digest, bytes]]) {
+      await db.query(`INSERT INTO harness.content_files(organization_id,runtime_id,owner_user_id,session_id,kind,local_path,sha256,byte_length,media_type)
+        VALUES($1,$2,$3,$4,'attachment',$5,$6,$7,'text/plain')`, [organizationId, runtimeId, account.id, sessionId, path, sha256, size])
+    }
+    await db.query(`INSERT INTO harness.conversation_archive_file_cleanup(organization_id,archive_id,node_id,local_path,expected_sha256,expected_bytes,lease_until)
+      VALUES($1,$2,$3,$4,$5,$6,now()+interval '1 minute')`, [organizationId, archiveId, context.nodeId, conflicting, digest, bytes])
+
+    expect(await service.purge(archiveId)).toBe(true)
+    expect(await service.settle(archiveId)).toMatchObject({ state: 'purged', syncState: 'synced' })
+    expect((await db.query('SELECT FROM harness.content_files WHERE organization_id=$1 AND session_id=$2', [organizationId, sessionId])).rowCount).toBe(0)
+    expect(await service.cleanupDue()).toBe(1)
+    expect(await service.cleanupDue()).toBe(0)
+    await expect(stat(certain)).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(readFile(conflicting, 'utf8')).resolves.toBe(body)
+    expect((await db.query(`SELECT local_path,expected_sha256,expected_bytes,next_attempt_at='infinity' quarantined,
+      lease_until IS NULL unleased,attempts,last_error::jsonb evidence FROM harness.conversation_archive_file_cleanup
+      WHERE organization_id=$1 AND archive_id=$2`, [organizationId, archiveId])).rows).toEqual([{
+      local_path: conflicting, expected_sha256: null, expected_bytes: null, quarantined: true, unleased: true, attempts: 0,
+      evidence: { reason: 'conflicting-attachment-proofs', proofs: [
+        { sha256: digest, bytes: String(bytes) }, { sha256: digest, bytes: String(bytes + 1) }, { sha256: otherDigest, bytes: String(bytes) },
+      ] },
+    }])
   })
 })

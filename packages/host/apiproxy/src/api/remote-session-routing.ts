@@ -43,7 +43,7 @@ export const REMOTE_SESSION_POLICIES: Readonly<Record<string, RemoteSessionPolic
   'claudeCodeMods/watchBand': { action: 'read', path: ['agentId'] },
   'claudeCodeMods/pressBand': { action: 'write', path: ['agentId'], execution: 'operation' },
   'userQuestions/answer': { action: 'write', path: ['agentId'], execution: 'operation' },
-  'userQuestions/attachWait': { action: 'read', path: ['agentId'] },
+  'userQuestions/attachWait': { action: 'write', path: ['agentId'], execution: 'none' },
   // Uploads stage bytes under the receiving Session only; no execution origin.
   'fileUploads/upload': { action: 'write', path: ['agentId'], execution: 'none' },
   // Translation is a session-bound provider call when the Client supplies one; it starts no execution.

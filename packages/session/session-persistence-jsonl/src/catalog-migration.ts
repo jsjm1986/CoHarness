@@ -11,6 +11,7 @@ import { parseGenerationLogFilename } from './format.ts'
 import type { JsonlCompression } from './format.ts'
 import { JsonlGenerationSourceChangedError, readDecodedJsonlSource } from './generation.ts'
 import type { JsonlPhysicalIdentity } from './generation.ts'
+import { SessionPersistenceReadError } from '@deepseek-ai/dsh-session-persistence'
 
 /** Per-parent supplemental facts and the source checks required before serving or publishing them. */
 interface PreparedCatalogFacts {
@@ -26,6 +27,7 @@ interface PreparedCatalogFacts {
  * @param sources - header-indexed direct children in the selected source corpus.
  * @param compression - configured source encoding.
  * @param signal - cancellation forwarded through each source read.
+ * @param maxReadBytes - physical and plaintext byte budget per source.
  * @returns compact facts and child-local failures; complete child event arrays are released after extraction.
  */
 export async function prepareCatalogFacts(
@@ -33,6 +35,7 @@ export async function prepareCatalogFacts(
   sources: readonly { readonly header: SessionHeader; readonly path: string }[],
   compression: JsonlCompression,
   signal: AbortSignal,
+  maxReadBytes?: number,
 ): Promise<PreparedCatalogFacts> {
   const facts: SessionFormatJsonObject[] = []
   const failures: { path: string; error: unknown }[] = []
@@ -53,9 +56,10 @@ export async function prepareCatalogFacts(
         createRestore: header => (version <= 6 ? historicalSessionFormatCatalog : sessionFormatCatalog).createRestore(header, {
           recovery: 'recoverable', validation: 'current',
         }),
-      }, signal)
+      }, signal, maxReadBytes)
     } catch (error: unknown) {
       signal.throwIfAborted()
+      if (error instanceof SessionPersistenceReadError) throw error
       failures.push({ path: source.path, error })
       facts.push(unavailable)
       continue

@@ -38,12 +38,12 @@ kind: "package-reference"
 - `replace(ns, section)` — 整体替换用户分节：这是刻意的重置（`replace({})` 重新继承 `base` 与 schema 默认值）。
 - `mutate(ns, ops)` — 在写入排到队首那一刻的分节上，按序施加 `{ op: 'set' | 'unset', path }` 编辑。这是任何持有**不完整**视图的调用方的删除路径：配置 UI 读到的是脱敏后的 descriptor，据此重建分节再整体替换，会把 wire 从未回传的每个机密都删掉，而一条 op 只点名它真正要改的那个字段。
 - 每次写入都可携带可选的 `expectedRevision`。每个 descriptor 都带有该 namespace 的 `revision`——一个针对其**原始**分节的单调计数器；期望值不再匹配的写入会以 `SettingsConflictError`（`code: 'SETTINGS_CONFLICT'`，并附上两个 revision）被拒绝，而不是覆盖先完成写入的写入方。写队列只保证写入的先后次序，它本身分辨不出持有新鲜快照的写入方与持有陈旧快照的写入方。
-- 服务卸载先拒绝新写入与观察者调用的启动，再排干全部排队写入与已启动的观察者调用后才完成；已交给持久化的写入在 registrant 卸载后仍到达存储，但不会提交或通知；仍在等待授权的写入则在存储前拒绝。
+- 服务卸载停止接收新写入与启动观察者，撤回服务并等待依赖方清理，然后排干写入和已启动的观察者，再关闭提供方资源。已交给持久化的写入会完成存储，也不会通知已卸载的注册方。尚未开始的写入和仍在等待授权的写入会被拒绝。
 
 <a id="provider-contract"></a>
 ## 提供方约定
 
-子类实现 `writable`、`load()`、`persist(ns, section)`，可选择为一个本地用户可编辑文件重写 `documentPath` 与 `prepareDocument()`，并通过受保护的 `publish(doc)` 推入外部观察到的文档。基类服务 init 在服务可注入前加载并发布一次文档；拥有自有 init（watcher、连接）的提供方会先通过 `yield* super[Service.init]()` 委托给基类。publish 时每个已注册 namespace 独立重解析：非法分节保留该 namespace 的最后可用值并告警——热重载绝不拖垮进程；启动期与注册期校验则立即报错。
+子类实现 `writable`、`load()`、`persist(ns, section)`，可选择为一个本地用户可编辑文件重写 `documentPath` 与 `prepareDocument()`，并通过受保护的 `publish(doc)` 推入外部观察到的文档。基类加载文档并调用可选的 `start()` 钩子，再允许注入服务。可选的 `close()` 钩子在撤回服务并排干操作后释放提供方资源。支持多个写入方的提供方可重写 `withWriteTransaction(operation)`，在持有存储锁期间读取最新原始文档并执行一个写入阶段。授权在两个阶段之间执行，最后一个阶段在持久化前复核该分节的修订号。格式无效的分节保留最后可用的解析值，同时推进原始修订号，防止旧编辑界面覆盖外部变更。
 
 <a id="events"></a>
 ## 事件
@@ -68,7 +68,7 @@ kind: "package-reference"
 
 - **单一用户层** — 解析只认识 schema 默认值、一个组合 `base` 与一个用户文档；它尚未记录每个解析值由哪一层提供。
 - **`redactSecrets` 会对不透明 schema 节点故意 fail-closed**：walker 只跟随 `object`/`dict`/`array`；union、intersection、tuple、transform 或 lazy 子树会被省略，并记录为不透明机密位置，而不是原样返回。schema 序列化仍由调用方负责：协议接口除了请求值脱敏，也必须从 `schema.toJSON()` 封装中移除机密默认值。
-- **跨进程并发由提供方定义** — seam 仅在进程内按 namespace 串行化写入；跨进程并发按提供方行为收敛（本地文件提供方在写锁下读-改-写，因此 namespace 在并发写入者下不会丢失，同 namespace 冲突按后写胜出解决）。
+- **跨进程并发由提供方定义** — seam 仅在进程内按 namespace 串行化写入；跨进程并发按提供方行为收敛（本地文件提供方在写锁下读-改-写，因此 namespace 在并发写入者下不会丢失，不同字段的编辑都能保留，修订号以最新文件为准解决）。
 
 <a id="dev-note"></a>
 ### 开发备注

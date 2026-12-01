@@ -129,8 +129,8 @@ class FifoQueue<T> {
 export interface NotificationSubscription extends AsyncIterable<HarnessNotification> {
   /**
    * Await the next matching notification.
-   * @returns the notification; after the runtime died, drains what was
-   * already delivered and then rejects; after {@link close}, rejects
+   * @returns the notification; after runtime stdio closes, drains queued
+   * frames and then rejects; after {@link close}, rejects
    * immediately (the queue is dropped).
    */
   next(): Promise<HarnessNotification>
@@ -331,32 +331,19 @@ export class HarnessClient {
         stderrBuffer = stderrBuffer.slice(newline + 1)
       }
     })
-    let signalStreamsSettled!: () => void
-    this.streamsSettled = new Promise((resolve) => { signalStreamsSettled = resolve })
-    const settled = { stderr: false, process: false }
-    const maybeSettle = (): void => {
-      if (settled.stderr && settled.process) signalStreamsSettled()
-    }
-    child.stderr.once('close', () => {
-      if (stderrBuffer.length > 0) this.appendStderr([stderrBuffer])
-      settled.stderr = true
-      maybeSettle()
-    })
     child.once('exit', (code) => {
       this.exitCode = code
-      settled.process = true
-      maybeSettle()
-      this.sessionParents.clear()
-      this.failSubscriptions(this.closedError('DeepSeek Harness runtime exited'))
     })
-    child.once('close', () => {
-      // Failed spawns emit close without an exit event.
-      settled.process = true
-      maybeSettle()
-      // All stdio has settled: stdout 'end' already drained every tail frame,
-      // so closing now cannot drop responses — it only fails requests that
-      // will never be answered.
-      this.transport?.close()
+    this.streamsSettled = new Promise<void>((resolve) => {
+      child.once('close', () => {
+        // Node's child close follows stdio drainage, including frames and
+        // descendant lineage still in the pipe at the process exit event.
+        if (stderrBuffer.length > 0) this.appendStderr([stderrBuffer])
+        this.transport?.close()
+        this.sessionParents.clear()
+        this.failSubscriptions(this.closedError('DeepSeek Harness runtime exited'))
+        resolve()
+      })
     })
     const transport = new JsonRpcLineTransport(child.stdout, child.stdin, {
       ...(this.options.maxLineBytes === undefined ? {} : { maxLineBytes: this.options.maxLineBytes }),
@@ -438,7 +425,7 @@ export class HarnessClient {
   }
 
   /**
-   * Queue one prompt and return its durable inbox identity.
+   * Queue one prompt and return its inbox admission identity.
    * @param sessionId - target session; an unknown id creates it.
    * @param contentBlocks - the user message, sent verbatim.
    * @returns the queued message id.
@@ -586,8 +573,9 @@ export class HarnessClient {
   /**
    * Shut the runtime down and reap it: a best-effort protocol `shutdown`
    * bounded by `shutdownTimeoutMs`, then the shared stdin-EOF → SIGTERM →
-   * SIGKILL ladder until the process actually exited. Calls share pending or
-   * successful teardown; a failed attempt can be retried on the same child.
+   * SIGKILL ladder until the process actually exits. The remaining streams
+   * drain within the disposal grace. Calls share pending or successful
+   * teardown; a failed attempt can be retried on the same child.
    * Starting or submitting new work remains forbidden after the first call.
    * @returns settlement of the complete teardown; rejects when exit is unconfirmed.
    */
@@ -623,6 +611,9 @@ export class HarnessClient {
       disposeEofGraceMs: this.options.disposeEofGraceMs ?? 6_000,
       disposeGraceMs: this.options.disposeGraceMs ?? 3_000,
     })
+    await this.settleStreams(this.options.disposeGraceMs ?? 3_000)
+    child.stdout?.destroy()
+    child.stderr?.destroy()
     this.transport?.close()
     this.sessionParents.clear()
     this.failSubscriptions(this.closedError('DeepSeek Harness runtime closed'))
@@ -695,10 +686,10 @@ export class HarnessClient {
     }
   }
 
-  private settleStreams(): Promise<void> {
+  private settleStreams(timeoutMs = STREAM_SETTLE_MS): Promise<void> {
     return new Promise<void>((resolve) => {
       let settled = false
-      const timer = setTimeout(() => { finish() }, STREAM_SETTLE_MS)
+      const timer = setTimeout(() => { finish() }, timeoutMs)
       timer.unref()
       const finish = (): void => {
         if (settled) return

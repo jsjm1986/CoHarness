@@ -147,6 +147,25 @@ describe('Agent', () => {
     expect(agent.status).toBe('idle')
   })
 
+  it('returns to idle after background preparation rejects and can process a later wake', async () => {
+    const adapter = new MockAdapter([textResponse('recovered first'), textResponse('recovered second')])
+    const ctx = await harness(adapter)
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => undefined)
+    const agent = await ctx.agentLoop.create(SessionId('failed-background'), { provider: 'mock', model: 'mock' })
+    const unregister = ctx.on('agent/background', async () => { throw new Error('background preparation failed') })
+    try {
+      send(agent, 'first')
+      await agent.whenIdle()
+      expect(agent.status).toBe('idle')
+      expect(adapter.requests).toHaveLength(0)
+      expect(warn).toHaveBeenCalledWith(expect.any(String), agent.id, expect.stringContaining('background preparation failed'))
+      unregister()
+      send(agent, 'second')
+      await agent.whenIdle()
+      expect(adapter.requests).toHaveLength(2)
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it('whenIdle() waits for active work until explicit cancellation', async () => {
     const ctx = await harness(new MockAdapter(['hang']))
     const agent = await ctx.agentLoop.create(SessionId('a1'), { provider: 'mock', model: 'mock' })

@@ -155,6 +155,8 @@ entry config 与可编辑的 `llm-pi-ai` settings namespace 属于个人 Provide
 
 适配器强制 pi-ai SDK `maxRetries` 为零。只有明确的端点路径不匹配才会额外发起一次 URL 兼容请求；认证失败（401/403）、限流（429）、服务端失败（5xx）、网络失败和真正的 SSE 截断都会直接返回，不会切换 URL。已移除 profile 字段 `maxRetries` 和 `maxRetryDelayMs` 会使加载失败，而不是静默倍增或隐藏单独组合的 agent（智能体）级重试预算。空闲超时会 abort SDK 的稳定请求信号，并以 `TIMEOUT` 呈现；较早的调用方 abort 仍为 `ABORTED`。OpenAI 兼容文本思考前缀尚未确定时使用的临时顺序队列最多保留 4,096 个事件或 8 MiB，流式文本／工具分片会在块结束时一次合并。
 
+模型调用空闲超时时，适配器报告 `TIMEOUT`，并把尚待结束的确认交给 [LLM 资源所有者](../llm/README.zh.md)。OpenAI HTTP 流的确认包含 SDK 对响应体的取消，即使 SDK 的事件流已经结束。原生 Responses 请求还会等待已发出的响应头读取，并取消超时后才收到的响应体。
+
 <a id="endpoint-interrogation"></a>
 ## 端点询问
 
@@ -214,7 +216,7 @@ OpenAI 兼容 Chat Completions 使用进程级 fetch 调度器，可在直连或
 <a id="request-headers"></a>
 ## 请求标头
 
-插件可以通过同步的 `llm-pi-ai/request-headers` waterfall 贡献对模型隐藏的传输元数据。每次推理调用提供不可变的路由元数据（`PiAiRequestHeaderContext`）与其 profile 标头的一份新 `Headers` 副本；配置名仅在大小写上不同的时候，最后一个条目生效。端点属于预备好的模型，因此并发调用与配置变更不会交换标头状态。监听器编辑该副本、调用 `next()` 并在返回时释放引用；`ctx.on()` 会在所属插件卸载时移除其注册。Harness 归因在所有贡献者之后应用，pi-ai 收到的是分离的标头记录。
+插件可以通过同步的 `llm-pi-ai/request-headers` waterfall 贡献对模型隐藏的传输元数据。每次推理调用提供不可变的路由元数据（`PiAiRequestHeaderContext`）与其 profile 标头的一份新 `Headers` 副本；配置名仅在大小写上不同的时候，最后一个条目生效。端点属于预备好的模型，因此并发调用与配置变更不会交换标头状态。监听器编辑该副本、调用 `next()` 并在返回时释放引用；`ctx.on()` 会在所属插件卸载时移除其注册。Harness 归因在所有贡献者之后应用，pi-ai 收到的是分离的标头记录。 请求元数据使用本次尝试实际选择的候选端点。受管配置使用治理服务提供的凭据引用，并通过个人设置目录之外的入口显示。
 
 <a id="dependency-weight"></a>
 ## 依赖体量

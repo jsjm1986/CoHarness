@@ -29,7 +29,7 @@ The **local-filesystem** implementation of the [`@deepseek-ai/dsh-spill`](../spi
 
 Files land at `<root>/session-<hash>/​<random>-<safeName>`:
 
-- **`root`** — the config `root` (resolved to absolute), or a lazily-created private (0700) per-process directory under the OS temp dir when omitted. A predictable, world-readable root would let other local users read spilled tool output or plant symlinks.
+- **`root`** — the config `root` (resolved to absolute), or an instance-owned private (0700) directory under the OS temp dir when omitted. A predictable, world-readable root would let other local users read spilled tool output or plant symlinks.
 - **`session-<hash>`** — a short `sha256(sessionId)` prefix, so a session's spill files group together and a future cleanup can drop them per session.
 - **`<random>-<safeName>`** — an unpredictable hex prefix (defeats symlink planting in a shared root) plus the caller's `suggestedName` sanitized to one safe path segment (traversal-proof; mirrors the JSONL persistence backend's `encodeSegment`). The write is exclusive + owner-only (`open(path, 'wx', 0o600)`): it fails on any pre-existing path, symlink or not, so a planted target cannot redirect it.
 
@@ -46,7 +46,7 @@ Files land at `<root>/session-<hash>/​<random>-<safeName>`:
 <a id="startup-cleanup"></a>
 ## Startup cleanup
 
-One best-effort sweep starts after activation without delaying service availability. It scans the configured root and prior default `dsh-spill-*` roots under the OS temp directory, deletes regular files whose modification time is strictly older than the configured cutoff, prunes empty session directories, and removes only empty prior-default roots. A long-lived process does not sweep again until restart. Disposal waits for the sweep, and a concurrent write recreates a session directory if cleanup removes it.
+One best-effort sweep runs after activation and finishes before disposal. It scans the configured root and retired default roots under the OS temp directory for regular files older than the retention cutoff. A generated root names its owning process and is kept while that process is live. The sweep prunes an empty generated root after the process exits. Legacy roots remain eligible for file expiry, and the root directory remains when its owner cannot be determined. A concurrent write may recreate a session directory under its original root.
 
 The sweep resolves filesystem identities, never follows or deletes symlinks, and skips unrelated entries. On POSIX it admits only roots and session directories owned by the current user, not writable by group or others, and protected from replacement through their ancestor path; writable sticky temporary directories such as `/tmp` are permitted. Unsafe paths produce a warning and remain untouched. Filesystem and warning-sink failures are contained, so cleanup cannot fail activation or a concurrent spill write. The [startup cleanup Agent Note](../../../.agents/notes/implemented/feature/2026-09-14-spill-local-startup-cleanup.md) records the retention decision.
 

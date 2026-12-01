@@ -1,18 +1,16 @@
-/** Run publint over the exact manifest-declared publication view of every package. */
+/** Check the files selected by pnpm pack for the dsh release family. */
 
-import {
-  globSync,
-  readdirSync,
-  readFileSync,
-  statSync,
-} from 'node:fs'
-import { dirname, posix, relative, resolve, sep } from 'node:path'
+import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import { posix, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { publint, type Message, type PackFile } from 'publint'
 import { formatMessage } from 'publint/utils'
 import ts from 'typescript'
 import { defaultParallelism } from './parallelism.ts'
 import { isBrowserBundleFormatFalsePositive } from './publint-browser-format.ts'
+import { releaseFamily, type ReleaseMember } from './release/families.ts'
+import { pnpmCommand } from './release/process.ts'
 
 const CONCURRENCY_ENV = 'DSH_PUBLINT_CONCURRENCY'
 const repositoryRoot = resolve(import.meta.dirname, '..')
@@ -21,17 +19,6 @@ const { values: options } = parseArgs({
   options: { 'packages-root': { type: 'string' } },
 })
 const packagesRoot = resolve(options['packages-root'] ?? repositoryRoot)
-
-interface PackageTarget {
-  path: string
-  directory: string
-  manifest: PackageManifest
-}
-
-interface PackageManifest {
-  name?: string
-  files?: unknown
-}
 
 type PublintResult =
   | {
@@ -50,19 +37,7 @@ type PublintResult =
     failure?: string
   }
 
-function workspacePackages(): PackageTarget[] {
-  return globSync('packages/*/*/package.json', { cwd: packagesRoot })
-    .sort()
-    .map((manifestPath) => {
-      const absoluteManifestPath = resolve(packagesRoot, manifestPath)
-      const manifest = JSON.parse(readFileSync(absoluteManifestPath, 'utf8')) as PackageManifest
-      return { path: dirname(manifestPath), directory: dirname(absoluteManifestPath), manifest }
-    })
-}
-
 function publintConcurrency(total: number): number {
-  if (total === 0) return 0
-
   const raw = process.env[CONCURRENCY_ENV]
   if (raw !== undefined && raw !== '') {
     const parsed = Number.parseInt(raw, 10)
@@ -75,47 +50,39 @@ function publintConcurrency(total: number): number {
   return Math.min(total, defaultParallelism())
 }
 
-function publicationFiles(target: PackageTarget): PackFile[] {
-  const paths = new Set<string>()
-  addPath(resolve(target.directory, 'package.json'), paths)
-  const declared = Array.isArray(target.manifest.files)
-    ? target.manifest.files.filter((value): value is string => typeof value === 'string')
-    : []
-  for (const pattern of [
-    ...declared,
-    'README*',
-    'LICENSE*',
-    'LICENCE*',
-    'CHANGELOG*',
-    'CHANGES*',
-    'HISTORY*',
-    'NOTICE*',
-  ]) {
-    for (const match of globSync(pattern, { cwd: target.directory })) {
-      addPath(resolve(target.directory, match), paths)
+function parsePackReport(output: string): ReadonlyMap<string, readonly string[]> {
+  const report: unknown = JSON.parse(output)
+  const records: unknown[] = Array.isArray(report) ? report : [report]
+  const packed = new Map<string, readonly string[]>()
+  for (const record of records) {
+    if (record === null || typeof record !== 'object' || !('name' in record) || typeof record.name !== 'string'
+      || !('files' in record) || !Array.isArray(record.files) || packed.has(record.name)) {
+      throw new Error('pnpm pack returned an invalid or duplicate package')
     }
+    const name = record.name
+    const fileRecords: unknown[] = record.files
+    const files = fileRecords.map((file) => {
+      const path = file !== null && typeof file === 'object' && 'path' in file ? file.path : undefined
+      if (typeof path !== 'string' || path === '.' || path === '..' || posix.isAbsolute(path)
+        || /^[A-Za-z]:/u.test(path) || path.startsWith('../')
+        || path.includes('\\') || posix.normalize(path) !== path) {
+        throw new Error(`pnpm pack returned an invalid path for ${name}`)
+      }
+      return path
+    })
+    packed.set(name, files)
   }
-
-  return [...paths]
-    .sort()
-    .map(path => ({
-      name: `package/${relative(target.directory, path).split(sep).join('/')}`,
-      data: readFileSync(path),
-    }))
+  return packed
 }
 
-function addPath(path: string, paths: Set<string>): void {
-  const stat = statSync(path)
-  if (stat.isDirectory()) {
-    // readdirSync, not globSync: `**/*` skips dot-prefixed segments, but npm
-    // pack publishes dotfiles inside included directories, and this view must
-    // match what npm publishes.
-    for (const entry of readdirSync(path, { recursive: true, withFileTypes: true })) {
-      if (entry.isFile()) paths.add(resolve(entry.parentPath, entry.name))
-    }
-  } else if (stat.isFile()) {
-    paths.add(path)
-  }
+function publicationFiles(target: ReleaseMember, paths: readonly string[]): PackFile[] {
+  const directory = resolve(packagesRoot, target.directory)
+  return paths.map(path => ({
+    name: `package/${path}`,
+    // Licenses inherited from the workspace and generated ancillary entries
+    // have no package-local bytes. Publint needs their presence only.
+    data: /\.(?:[cm]?[jt]s|jsx|tsx|json)$/u.test(path) ? readFileSync(resolve(directory, path)) : '',
+  }))
 }
 
 interface RelativeImport {
@@ -124,7 +91,7 @@ interface RelativeImport {
 }
 
 /** Return relative imports whose targets are absent from the publication view. */
-function publicationClosureViolations(target: PackageTarget, files: readonly PackFile[]): string[] {
+function publicationClosureViolations(target: ReleaseMember, files: readonly PackFile[]): string[] {
   const published = new Set(files.map(file => file.name))
   const violations: string[] = []
   for (const file of files) {
@@ -135,8 +102,8 @@ function publicationClosureViolations(target: PackageTarget, files: readonly Pac
       const resolved = posix.normalize(posix.join(posix.dirname(file.name), imported.specifier))
       if (resolutionCandidates(resolved).some(candidate => published.has(candidate))) continue
       violations.push(
-        `${target.path}/${file.name.slice('package/'.length)}:${String(imported.line)}`
-        + ` imports ${JSON.stringify(imported.specifier)}, but ${target.manifest.name ?? target.path}`
+        `${target.directory}/${file.name.slice('package/'.length)}:${String(imported.line)}`
+        + ` imports ${JSON.stringify(imported.specifier)}, but ${target.name}`
         + ` does not publish ${JSON.stringify(resolved.slice('package/'.length))}`,
       )
     }
@@ -178,32 +145,43 @@ function relativeImports(file: string, sourceText: string): RelativeImport[] {
   return imports
 }
 
-async function runPublint(target: PackageTarget): Promise<PublintResult> {
+function isWorkspaceSourceExport(message: Message, target: ReleaseMember): boolean {
+  const exports = target.manifest.exports
+  if (exports === null || typeof exports !== 'object' || Array.isArray(exports)) return false
+  return message.code === 'EXPORTS_GLOB_NO_MATCHED_FILES'
+    && message.path.length === 2 && message.path[0] === 'exports' && message.path[1] === './src/*'
+    && (exports as Record<string, unknown>)['./src/*'] === './src/*'
+}
+
+async function runPublint(target: ReleaseMember, paths: readonly string[]): Promise<PublintResult> {
   try {
-    const files = publicationFiles(target)
+    const files = publicationFiles(target, paths)
     const closureViolations = publicationClosureViolations(target, files)
     const result = await publint({
       pkgDir: 'package',
       pack: { files },
     })
     const manifest = result.pkg as Record<string, unknown>
-    const messages = result.messages.filter(message => !isBrowserBundleFormatFalsePositive(message))
+    const messages = result.messages.filter(message =>
+      !isBrowserBundleFormatFalsePositive(message) && !isWorkspaceSourceExport(message, target))
     return messages.some(message => message.type === 'error') || closureViolations.length > 0
-      ? { path: target.path, status: 'failed', messages, closureViolations, manifest }
-      : { path: target.path, status: 'passed', messages, closureViolations, manifest }
+      ? { path: target.directory, status: 'failed', messages, closureViolations, manifest }
+      : { path: target.directory, status: 'passed', messages, closureViolations, manifest }
   } catch (error: unknown) {
     return {
-      path: target.path,
+      path: target.directory,
       status: 'failed',
       messages: [],
       closureViolations: [],
-      manifest: target.manifest as Record<string, unknown>,
+      manifest: target.manifest,
       failure: error instanceof Error ? error.message : String(error),
     }
   }
 }
 
-async function runAll(targets: PackageTarget[], concurrency: number): Promise<PublintResult[]> {
+async function runAll(
+  targets: ReleaseMember[], concurrency: number, packed: ReadonlyMap<string, readonly string[]>,
+): Promise<PublintResult[]> {
   let next = 0
   const results: Array<PublintResult | undefined> = []
   await Promise.all(Array.from({ length: concurrency }, async () => {
@@ -212,13 +190,15 @@ async function runAll(targets: PackageTarget[], concurrency: number): Promise<Pu
       next += 1
       const target = targets[index]
       if (target === undefined) return
-      results[index] = await runPublint(target)
+      const paths = packed.get(target.name)
+      if (paths === undefined) throw new Error(`publint-all: pnpm pack omitted ${target.directory}`)
+      results[index] = await runPublint(target, paths)
     }
   }))
 
   return targets.map((target, index) => {
     const result = results[index]
-    if (result === undefined) throw new Error(`publint-all: missing result for ${target.path}.`)
+    if (result === undefined) throw new Error(`publint-all: missing result for ${target.directory}.`)
     return result
   })
 }
@@ -235,11 +215,19 @@ function printResult(result: PublintResult): void {
   }
 }
 
-const packages = workspacePackages()
+const family = releaseFamily('dsh')
+const packages = family.members(packagesRoot)
+if (packages.length === 0) throw new Error('publint-all: no publishable packages')
 const concurrency = publintConcurrency(packages.length)
 console.log(`publint-all: linting ${packages.length} package(s) with ${concurrency} worker(s).`)
 
-const results = await runAll(packages, concurrency)
+const [pnpm, ...prefix] = pnpmCommand()
+const selectors = family.patterns.flatMap(pattern => ['--filter', `./${pattern.slice(0, -'/package.json'.length)}`])
+const packed = parsePackReport(execFileSync(pnpm, [
+  ...prefix, ...selectors, 'pack', '--recursive', '--dry-run', '--json', '--config.ignore-scripts=true',
+  `--workspace-concurrency=${String(concurrency)}`,
+], { cwd: packagesRoot, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }))
+const results = await runAll(packages, concurrency, packed)
 for (const result of results) printResult(result)
 
 if (results.some(result => result.status === 'failed')) process.exit(1)

@@ -4,6 +4,7 @@ import { lookupRemoteSessionPolicy, remoteSessionId } from '../src/api/remote-se
 
 it('keeps continued-question input attestation with its producer rather than a transient request scope', () => {
   expect(lookupRemoteSessionPolicy('userQuestions/answer')).toMatchObject({ action: 'write', execution: 'operation' })
+  expect(lookupRemoteSessionPolicy('userQuestions/attachWait')).toMatchObject({ action: 'write', execution: 'none' })
 })
 
 it('addresses child delivery through its parent without interpreting message content', () => {

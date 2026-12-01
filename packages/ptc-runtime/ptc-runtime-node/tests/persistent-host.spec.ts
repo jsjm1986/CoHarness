@@ -593,8 +593,9 @@ it('reserves the owner while parse-output overflow releases its environment', as
 it.each([true, false])('classifies confined process spawn failure with runner evidence %s', async (runnerFailure) => {
   const h = await setup()
   const runner = '/missing-ptc-sandbox-runner'
+  const releaseStartupFailureReport = vi.fn()
   const confine = vi.spyOn(h.ctx.sandbox, 'confine').mockResolvedValue({
-    argv: [runner], enforcement: 'partial', denialSignatures: [], runnerFailureRules: [],
+    argv: [runner], enforcement: 'partial', denialSignatures: [], runnerFailureRules: [], releaseStartupFailureReport,
   })
   h.spawn.mockImplementation(async () => {
     throw Object.assign(new Error('spawn failed'), { code: 'ENOENT', path: runnerFailure ? runner : '/other', syscall: `spawn ${runner}` })
@@ -603,24 +604,31 @@ it.each([true, false])('classifies confined process spawn failure with runner ev
     const result = await h.start({ ...request, sandboxPolicy: { mode: 'read-only', workspaceRoot: process.cwd() } }, NO_INITIAL_FRAME)
     expect(result.error?.kind).toBe(runnerFailure ? 'sandbox-unavailable' : 'worker-exit')
     expect(result.sandbox?.enforcement).toBe('partial')
+    expect(releaseStartupFailureReport).toHaveBeenCalledOnce()
   } finally { confine.mockRestore() }
 })
 
 it('reports a sandbox runner refusal before the REPL is ready', async () => {
   const h = await setup()
+  const readStartupFailure = vi.fn(() => 'sandbox runner rejected the file policy')
+  const releaseStartupFailureReport = vi.fn(() => {
+    expect(readStartupFailure).toHaveBeenCalledOnce()
+  })
   const confine = vi.spyOn(h.ctx.sandbox, 'confine').mockResolvedValue({
     argv: ['sandbox-runner'], enforcement: 'full', denialSignatures: [],
-    runnerFailureRules: [{ allowedExitCodes: [127], fatalSignatures: ['sandbox runner rejected'] }],
+    runnerFailureRules: [{ allowedExitCodes: [127], fatalSignatures: [], readStartupFailure }],
+    releaseStartupFailureReport,
   })
   const pending = h.start({ ...request, sandboxPolicy: { mode: 'read-only', workspaceRoot: process.cwd() } }, NO_INITIAL_FRAME)
   try {
     await vi.waitFor(() => { expect(h.spawn).toHaveBeenCalledOnce() })
     h.stdout.end()
-    h.stderr.end('sandbox runner rejected the file policy')
+    h.stderr.end()
     h.direct.resolve({ exitCode: 127, signal: null })
     const result = await pending
     expect(result.error?.kind).toBe('sandbox-unavailable')
     expect(result.sandbox).toEqual({ mode: 'read-only', denied: false, enforcement: 'full' })
+    expect(releaseStartupFailureReport).toHaveBeenCalledOnce()
   } finally { h.direct.resolve({ exitCode: 127, signal: null }); await pending; confine.mockRestore() }
 })
 

@@ -140,9 +140,10 @@ export abstract class JobRegistry extends Service {
    * result. Throws for an unknown or foreign job.
    * @param id - job to read.
    * @param caller - reading session checked against the owner.
-   * @returns the chunks since the cursor, the lossy flag, the result once, and the post-read projection.
+   * @param mode - preview leaves the cursor and result untouched. Omission consumes the read.
+   * @returns the chunks since the cursor, the lossy flag, and any unread result.
    */
-  abstract read(id: JobId, caller?: SessionId): JobRead
+  abstract read(id: JobId, caller?: SessionId, mode?: 'preview'): JobRead
 
   /**
    * Read retained ring output without moving the model cursor. Resume with

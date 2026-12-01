@@ -4,9 +4,12 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { createMessage, createUserMessage, type StreamChunk } from '@deepseek-ai/dsh-llm'
+import { Context } from '@deepseek-ai/cordis'
+import { createMessage, createUserMessage, LlmRuntime, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import { MockAdapter } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import {
+  bindExternalMemberRoute,
   EXTERNAL_TURN_OUTCOME_UNKNOWN,
   ExternalBindingStore,
   externalMemberIdentity,
@@ -18,6 +21,31 @@ import {
   type ExternalTurnBound,
   type ExternalTurnOutcome,
 } from '../src/external.ts'
+
+it('withdraws an external member route and binds it to the replacement LLM service', async () => {
+  const ctx = new Context()
+  const routeId = 'member-fixture'
+  try {
+    const firstProvider = await ctx.plugin(LlmRuntime)
+    const original = ctx.llm
+    const route = bindExternalMemberRoute(ctx, routeId, new MockAdapter([]))
+    await route.ready()
+    expect(route.assertAvailable).not.toThrow()
+    expect(original.listProviders()).toContainEqual({ id: routeId, name: routeId })
+
+    const withdrawn = firstProvider.dispose()
+    expect(route.assertAvailable).toThrow('requires an active LLM service')
+    await withdrawn
+    expect(original.listProviders()).toEqual([])
+    expect(route.assertAvailable).toThrow('requires an active LLM service')
+
+    await ctx.plugin(LlmRuntime)
+    await route.ready()
+    expect(route.assertAvailable).not.toThrow()
+    expect(ctx.llm.listProviders()).toContainEqual({ id: routeId, name: routeId })
+    expect(original.listProviders()).toEqual([])
+  } finally { await ctx.fiber.dispose() }
+})
 
 function userMessages(texts: string[]) {
   return texts.map(text => createUserMessage({

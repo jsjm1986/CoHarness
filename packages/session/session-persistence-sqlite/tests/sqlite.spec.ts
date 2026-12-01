@@ -15,6 +15,7 @@ import SessionStore, { SESSION_FORMAT_VERSION, SessionId, type SessionEvent, Ses
 import SessionPersistenceSqlite, {
   DEFAULT_BUSY_TIMEOUT_MS,
   SCHEMA_VERSION,
+  SqliteSessionPersistence,
 } from '@deepseek-ai/dsh-session-persistence-sqlite'
 import {
   runCoordinatorContract,
@@ -394,6 +395,26 @@ describe('SessionPersistenceSqlite physical rows', () => {
     await second.close()
   })
 
+  it('retains the stored header when a first append races with materialization by another connection', async () => {
+    const path = await freshDbPath()
+    const owner = new SqliteStore({ path, journalMode: 'wal', busyTimeoutMs: DEFAULT_BUSY_TIMEOUT_MS })
+    const contender = new SqliteStore({ path, journalMode: 'wal', busyTimeoutMs: DEFAULT_BUSY_TIMEOUT_MS })
+    const header = meta(SessionId('header-owner'), '/owner')
+    const storage = { meta: header, inheritedEventCount: SessionLogOffset(0) }
+    try {
+      expect(await contender.loadStored(header.id)).toBeUndefined()
+      await owner.materializeHeader(storage)
+      await expect(contender.appendBatch({
+        ...storage, meta: { ...header, cwd: '/contender' },
+      }, [attempt(0)], false)).rejects.toMatchObject({ name: 'SessionAlreadyExistsError' })
+      expect(await owner.loadStored(header.id)).toMatchObject({ meta: { cwd: '/owner' }, events: [] })
+      await owner.appendBatch(storage, [attempt(0)], true)
+      expect((await contender.loadStored(header.id))?.events).toEqual([attempt(0)])
+    } finally {
+      await Promise.all([owner.close(), contender.close()])
+    }
+  })
+
   it('rejects a stale repair without deleting a newer winning tail', async () => {
     const path = await freshDbPath('dsh-sqlite-stale-repair-')
     const stale = new SqliteStore({ path, journalMode: 'wal', busyTimeoutMs: DEFAULT_BUSY_TIMEOUT_MS })
@@ -724,13 +745,46 @@ describe('SessionPersistenceSqlite schema ownership', () => {
 })
 
 describe('SessionPersistenceSqlite edge behavior', () => {
+  it('persists a consumer cleanup event before the provider closes SQLite', async () => {
+    const path = await freshDbPath()
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    const provider = await ctx.plugin(SessionPersistenceSqlite, { path })
+    const id = SessionId('sqlite-unload-consumer')
+    const session = ctx.sessions.create(id)
+    const data = { title: 'Saved on unload', messageSeqs: [], source: { kind: 'user' as const } }
+    const cleanup = vi.fn(async () => {
+      session.append('session/title', data)
+      await ctx.sessions.flush(session)
+    })
+    await ctx.inject(['sessionPersistence'], (inner) => {
+      inner.effect(() => cleanup)
+    })
+    try {
+      await provider.dispose()
+      expect(cleanup).toHaveBeenCalledOnce()
+      const store = new SqliteStore({ path, journalMode: 'wal', busyTimeoutMs: DEFAULT_BUSY_TIMEOUT_MS })
+      try {
+        expect((await store.loadStored(id))?.events).toEqual([
+          expect.objectContaining({ type: 'session/title', data }),
+        ])
+      } finally {
+        await store.close()
+      }
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('publishes a body-migrated generation transactionally when event content changes', async () => {
     const path = await freshDbPath('dsh-sqlite-format-migration-')
     const id = SessionId('sqlite-legacy-format')
     const first = new Context()
     await first.plugin(SessionStore)
     await first.plugin(SessionPersistenceSqlite, { path })
-    await first.sessionPersistence.createStored({ id, version: SESSION_FORMAT_VERSION, createdAt: 1, cwd: '/work', isSeeded: false })
+    await first.sessionPersistence.createStored({
+      id, version: SESSION_FORMAT_VERSION, createdAt: 1, cwd: '/work', isSeeded: false, agentPreset: 'code',
+    })
     await first.sessionPersistence.append(id, attemptLog(1))
     await first.fiber.dispose()
 
@@ -751,6 +805,7 @@ describe('SessionPersistenceSqlite edge behavior', () => {
     const store = new SqliteStore({ path, journalMode: 'wal', busyTimeoutMs: DEFAULT_BUSY_TIMEOUT_MS })
     const reread = await store.loadStored(id)
     expect(reread?.meta.version).toBe(SESSION_FORMAT_VERSION)
+    expect(reread?.meta.agentPreset).toBe('ptc')
     expect(reread?.events.map(event => event.type)).toEqual(loaded.events.map(event => event.type))
     expect(reread?.events.map(event => event.type)).toContain('system/message')
     await store.close()
@@ -768,6 +823,14 @@ describe('SessionPersistenceSqlite edge behavior', () => {
     expect(Reflect.get(process, 'emitWarning')).toBe(emitWarning)
     expect(typeof (await stat(path)).size).toBe('number')
     await ctx.fiber.dispose()
+  })
+
+  it('keeps an unopened store closed against subsequent lazy reads', async () => {
+    const path = await freshDbPath()
+    const store = new SqliteStore({ path, journalMode: 'wal', busyTimeoutMs: DEFAULT_BUSY_TIMEOUT_MS })
+    await Promise.all([store.close(), store.close()])
+    await expect(store.loadStored(SessionId('closed'))).rejects.toThrow('closed')
+    await expect(stat(path)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('refuses to create a Session whose SSH target cannot survive a restart', async () => {
@@ -874,9 +937,9 @@ describe('SessionPersistenceSqlite edge behavior', () => {
   it('uses constructor defaults and exposes locate and prepare directly', async () => {
     const ctx = new Context()
     await ctx.plugin(SessionStore)
-    let persistence!: SessionPersistenceSqlite
+    let persistence!: SqliteSessionPersistence
     await ctx.plugin(Object.assign((inner: Context) => {
-      persistence = new SessionPersistenceSqlite(inner, { path: ':memory:' })
+      persistence = new SqliteSessionPersistence(inner, { path: ':memory:' })
     }, { inject: ['sessions'] }))
 
     const header = meta('direct-provider')

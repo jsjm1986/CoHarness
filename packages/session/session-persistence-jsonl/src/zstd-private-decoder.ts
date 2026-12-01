@@ -99,13 +99,18 @@ export class NodePrivateZstdFrameDecoder extends ZstdFrameDecoderBase {
     source: Buffer,
     frames: readonly ZstdFrameRange[],
     maxOutputBytes?: number,
+    maxFirstFrameBytes?: number,
   ): Generator<Buffer, void, void> {
     this.assertStartable()
     let totalOutputBytes = 0
+    let first = true
     try {
       for (const frame of frames) {
         try {
-          const decoded = this.decodeFrame(source.subarray(frame.start, frame.end), maxOutputBytes, totalOutputBytes)
+          const limit = first && maxFirstFrameBytes !== undefined
+            ? Math.min(maxFirstFrameBytes, maxOutputBytes ?? Infinity) : maxOutputBytes
+          first = false
+          const decoded = this.decodeFrame(source.subarray(frame.start, frame.end), limit, totalOutputBytes)
           totalOutputBytes += decoded.length
           yield decoded
         } catch (error) {

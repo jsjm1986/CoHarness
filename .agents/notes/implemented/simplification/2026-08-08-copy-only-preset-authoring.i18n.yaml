@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/simplification/2026-08-08-copy-only-preset-authoring.md
 document:
-  en: 5f1f413d835ed96a02a01c9b541ef8660b9bf2a9
-  zh: 31517591feca8e7fc270377032af862db9a4227e
+  en: 51e657fce44e708f0c2ffe03d8fb60685fdeee0e
+  zh: c77f96272f1bca4583ce962865fe93af81794376
 /agent-note-copy-only-preset-authoring-and-the-way-into-a-preset-s-files:
   en: 5a1fd2580086909c
   zh: 83dac7d0f6703b01
@@ -15,8 +15,8 @@ document:
   en: c3af83082b8bae6e
   zh: 53ea74e220c5c2c2
 /agent-note-copy-only-preset-authoring-and-the-way-into-a-preset-s-files/consequences:
-  en: 7df20f4957120a1c
-  zh: 2a2489508778b9ce
+  en: fd0b258d44fcb538
+  zh: cae07016850d0266
 /agent-note-copy-only-preset-authoring-and-the-way-into-a-preset-s-files/load-bearing-details:
   en: d2b36019ef46db43
   zh: 8e172a7d3d3e1c95

@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -67,6 +67,19 @@ describe('getOrCreateAnonymousUserId', () => {
     const home = join(tempHome(), 'nested', 'home')
     const id = getOrCreateAnonymousUserId({ env: { DSH_HOME: home } })
     expect(readFileSync(join(home, ANONYMOUS_USER_ID_FILE_NAME), 'utf8')).toBe(`${id}\n`)
+    if (process.platform !== 'win32') {
+      expect(statSync(home).mode & 0o077).toBe(0)
+      expect(statSync(join(home, ANONYMOUS_USER_ID_FILE_NAME)).mode & 0o077).toBe(0)
+    }
+  })
+
+  it.skipIf(process.platform === 'win32')('keeps the target of an identity symlink untouched', () => {
+    const home = tempHome()
+    const other = join(home, 'notes.txt')
+    writeFileSync(other, 'notes\n')
+    symlinkSync(other, join(home, ANONYMOUS_USER_ID_FILE_NAME))
+    expect(getOrCreateAnonymousUserId({ env: { DSH_HOME: home } })).toMatch(UUID)
+    expect(readFileSync(other, 'utf8')).toBe('notes\n')
   })
 
   it('returns the persisted id on subsequent calls, tolerating surrounding whitespace', () => {

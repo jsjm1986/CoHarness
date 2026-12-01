@@ -116,6 +116,17 @@ describe('runHook — payload + env + stdin plumbing', () => {
     expect(specs[0]!.sandboxPolicy).toBe(policy)
   })
 
+  it('reports a scoped shell without a sandbox policy service before launching the hook', async () => {
+    const ctx = new Context()
+    const session = Session.create(SessionId('hook-session'))
+    const { bash, specs } = recordingBash(async () => result())
+    const { output } = await runHook({ ...bash, sandboxMode: 'workspace-write' }, { command: 'h' }, {
+      payload: {}, scope: { ctx, session }, signal: testSignal(), defaultTimeoutMs: 1000, trailingNewline: true,
+    }, clock())
+    expect(specs).toHaveLength(0)
+    expect(output).toMatchObject({ failure: 'execution-error', stderr: 'Hook shell has no sandbox policy service' })
+  })
+
   it('a per-hook timeoutSec (seconds) overrides the default (ms)', async () => {
     const { bash, specs } = recordingBash(async () => result())
     await runHook(bash, { command: 'h', timeoutSec: 3 }, { payload: {}, signal: testSignal(), defaultTimeoutMs: 60000, trailingNewline: true }, clock())
@@ -180,6 +191,19 @@ describe('runHook — outcome decoding + duration', () => {
     expect(output.exitCode).toBeUndefined()
     expect(output.stderr).toBe('bad workdir: ENOENT')
     expect(output.decision).toBeUndefined()
+  })
+
+  it('reports cancellation when a withdrawn executor rejects', async () => {
+    const cancellation = new AbortController()
+    const reason = new Error('caller cancelled')
+    const { bash } = recordingBash(async () => {
+      cancellation.abort(reason)
+      throw reason
+    })
+    const { output } = await runHook(bash, { command: 'h' }, {
+      payload: {}, signal: cancellation.signal, defaultTimeoutMs: 1000, trailingNewline: true,
+    }, clock())
+    expect(output).toMatchObject({ failure: 'cancelled', stderr: 'caller cancelled' })
   })
 
   it('a non-Error rejection is stringified onto stderr', async () => {

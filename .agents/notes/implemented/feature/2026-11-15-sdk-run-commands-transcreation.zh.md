@@ -13,7 +13,7 @@ Status: implemented
 按转译方式移植：线缆词汇与客户端可见行为保持一致，所有权内部实现不同。
 
 - **协议**（`packages/sdk/protocol`）原样承载词汇：`session/query` 请求/结果种类、`CommandExecution`/`CommandResult`、`session.query.completed`、`approval/request` 及 `allowed-once`/`rejected`/`cancelled` 结果联合、`user-question/ask`/`user-question.cancelled`、`capabilities.userQuestions`，以及 transport 中对端请求的 `AbortSignal` 支持。
-- **服务器**（`packages/sdk/server`）在本地原语上重新实现 query-content 校验、query-input 路由、query-activity 跟踪与 user-question 桥接。Agent 所有权是显式状态：存活 `this.sessions` 条目优先，再以 `ctx.subagents.rootOf(agent)` 认领受管后代；`SubagentError`/`UNAUTHORIZED` 的查找视为「不属于」，其余查找失败按关闭语义上抛。持久会话谱系（`origin: 'subagent'` 加 `parentSession`）控制 `subagent.started` 通知并提供子会话归属，替代上游的激活注册表。命令归因采用区间模型——一个活动认领最内层的开启 run——而非上游的活跃查询簿记。shutdown 保留 `initialized`，使迟到的 `session/query` 仍收到 `SDK server is shutting down` 而非未初始化错误。
+- **服务器**（`packages/sdk/server`）在本地原语上重新实现 query-content 校验、query-input 路由、query-activity 跟踪与 user-question 桥接。存活的 `this.sessions` 条目标识直接持有的 Agent，`ctx.subagents.rootOf(agent)` 标识受管后代。查找收到 `SubagentError`/`UNAUTHORIZED` 时，该 Agent 不属于 SDK，其余查找失败直接上抛。持久会话谱系（`origin: 'subagent'` 与 `parentSession`）控制 `subagent.started` 通知。每个命令携带自己的调用标识，用于把它排入队列的消息关联到领取消息的轮次。创建和恢复目标还会关联匹配目标 id 与运行修订版本的自动轮次。整个 Agent 进入空闲后发送回执。即使另一个输入已经排队，最后回复和结束原因也来自归属该命令的轮次。shutdown 保留初始化状态，使迟到的 `session/query` 收到 `SDK server is shutting down`。
 - **TypeScript 客户端**把 `run()` 路由到内部 `session/query`，校验命令生命周期与完成字段，暴露 `onRequest`/`onUserQuestion`，并在 initialize 中通告 `capabilities.userQuestions`（现在 initialize 先调用 `start()`，保证先捕获处理函数再宣告能力）。上游分歧处的 fork 语义予以保留：`serializeSessionRun` 串行化同会话高层 run；客户端释放已完成谱系边，已结束子会话的后代离开根树；`close()` 后 `start()` 仍然禁止；`normalizeInput` 位于 `client.ts`。
 - **Python SDK** 镜像相同路由与模型（`CommandExecution`、`ApprovalRequestParams`/`Result`、`UserQuestionRequest`/`Answer`）、`_serialize_session` 按会话加锁，以及对端请求的 `next_request`/`respond`。
 
@@ -31,6 +31,7 @@ Status: implemented
 
 ## Verification
 
+- 共享的无密钥目标夹具在目标轮次进入后，通过同一传输排入独立提示词，验证原生命令返回目标回复且两条助手回复均进入 Session。 [TypeScript](../../../../apps/cli/tests/profiles/sdk/goal-attribution.expected.e2e.ts) · [Python](../../../../python/sdk/tests/test_goal_attribution_expected.py)
 - `npx vitest run packages/sdk/server/tests/` ——263 个测试通过（移植的 approval、commands、query-input、query-activity、user-questions 与 parity 套件，以及适配后的 server spec）。
 - `npx vitest run packages/sdk/client/tests/ packages/sdk/protocol/` ——195 个测试通过，其中 `close-recovery-example.host.spec.ts` 在真实构建的运行时上执行 `session/query`。
 - `python/sdk/.venv/bin/python -m pytest tests/test_run.py tests/test_approval.py tests/test_user_questions.py` ——70 个测试通过。

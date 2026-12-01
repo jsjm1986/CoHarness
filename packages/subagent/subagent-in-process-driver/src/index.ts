@@ -122,6 +122,9 @@ export async function startInProcessRun(
 
   let structured: StructuredAttachment | undefined
   const setup = async (childCtx: Context, child: Agent): Promise<void> => {
+    const target = child.session.header.sshTarget
+    const compose = () => applyChildComposition(childCtx, parent, { agentPreset: request.agentPreset }, target)
+    if (target !== undefined) await compose()
     const workingDirectory = childCtx.get('workingDirectory')
     if (workingDirectory === undefined) {
       throw new Error('in-process subagents require the working-directory service')
@@ -130,7 +133,7 @@ export async function startInProcessRun(
     // durably on the child before composition and publication.
     await workingDirectory.set(child, request.cwd, request.signal)
     appendDelegatedPolicyOverrides(childCtx, child.session, inherited)
-    await applyChildComposition(childCtx, parent, { agentPreset: request.agentPreset })
+    if (target === undefined) await compose()
     if (request.agentPreset !== undefined) {
       child.session.append('agent-preset/selected', { agentPreset: request.agentPreset })
     }
@@ -182,16 +185,19 @@ function drivePublishedRun(
   executionScope?: ExecutionInheritance,
 ): SubagentRun {
   const child = handle.agent
+  const lifetime = new AbortController()
+  const runSignal = AbortSignal.any([signal, lifetime.signal])
+  const relayCancelled = (): boolean => runSignal.aborted
   const flags = { cancelled: false }
   const onAbort = (): void => {
     flags.cancelled = true
     child.cancel({ kind: 'parent' })
   }
-  signal.addEventListener('abort', onAbort, { once: true })
+  runSignal.addEventListener('abort', onAbort, { once: true })
   // Agent creation detaches its creation-only listener before returning. The
   // post-registration check closes that handoff without treating an already
   // published child as a failed start.
-  if (signal.aborted) onAbort()
+  if (runSignal.aborted) onAbort()
 
   const result: Promise<SubagentResult> = (async () => {
     try {
@@ -202,7 +208,13 @@ function drivePublishedRun(
       }
       const authority = executionAuthorityOf(parent.ctx)
       if (authority !== undefined) {
-        await authority.relay(parent.session, authority.capture(child), MessageId(`subagent-result:${child.id}`), signal)
+        if (relayCancelled()) return { output: [], stopReason: 'aborted' }
+        try {
+          await authority.relay(parent.session, authority.capture(child), MessageId(`subagent-result:${child.id}`), runSignal)
+        } catch (error: unknown) {
+          if (relayCancelled()) return { output: [], stopReason: 'aborted' }
+          throw error
+        }
       }
       return readResult(
         child,
@@ -211,7 +223,7 @@ function drivePublishedRun(
         structured ? { captured: structured.captured() } : undefined,
       )
     } finally {
-      signal.removeEventListener('abort', onAbort)
+      runSignal.removeEventListener('abort', onAbort)
     }
   })()
 
@@ -220,8 +232,9 @@ function drivePublishedRun(
     localAgent: child,
     result,
     async dispose(): Promise<void> {
-      signal.removeEventListener('abort', onAbort)
+      runSignal.removeEventListener('abort', onAbort)
       flags.cancelled = true
+      lifetime.abort()
       const settlements = await Promise.allSettled([handle.dispose(), result])
       const disposal = settlements[0]
       // The result channel owns run faults; disposal reports only failure to

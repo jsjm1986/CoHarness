@@ -6,7 +6,7 @@
 
 import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { CompactionEngine, ManualCompactionError } from '@deepseek-ai/dsh-compaction'
+import { CompactionEngine, ManualCompactionError, ToolPairingIndex } from '@deepseek-ai/dsh-compaction'
 import type { CompactionResult, CompactionTrigger } from '@deepseek-ai/dsh-compaction'
 import type { EpochHeader, Session, SessionSeq } from '@deepseek-ai/dsh-session'
 import { CONTEXT_WINDOW_EXCEEDED_CODE, LlmError } from '@deepseek-ai/dsh-llm'
@@ -132,11 +132,30 @@ export class BasicCompactionEngine extends CompactionEngine {
   private readonly warnedPressureConfigTargets = new Set<string>()
   private readonly overflowRetries = new WeakMap<Agent, number>()
   private readonly overflowAgents = new WeakMap<Session, Agent>()
+  private readonly pairing = new ToolPairingIndex()
+  private readonly lifetime = new AbortController()
+  private readonly operations = new Set<Promise<void>>()
 
   constructor(ctx: Context, config: BasicCompactionConfig = {}) {
     super(ctx)
     this.config = resolveConfig(config)
+    ctx.effect(() => async () => {
+      this.lifetime.abort(new Error('Compaction provider withdrawn.'))
+      await Promise.all(this.operations)
+    }, 'Drain compaction operations')
     if (this.config.auto) this._registerAutomaticCompaction()
+  }
+
+  /** Join accepted work through its Session close and optional durability checkpoint. */
+  private async runOwned<T>(signal: AbortSignal | undefined, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    const active = signal === undefined ? this.lifetime.signal : AbortSignal.any([signal, this.lifetime.signal])
+    active.throwIfAborted()
+    const done = Promise.withResolvers<void>()
+    this.operations.add(done.promise)
+    try { return await run(active) } finally {
+      this.operations.delete(done.promise)
+      done.resolve()
+    }
   }
 
   /**
@@ -185,7 +204,7 @@ export class BasicCompactionEngine extends CompactionEngine {
         || (previous.config.provider === config.provider && previous.config.model === config.model)) return config
       try {
         const header = { ...previous, config }
-        const result = await this.compactPressure(agent, header, signal, true)
+        const result = await this.runOwned(signal, active => this.compactPressure(agent, header, active, true))
         if (result !== null) logResult(result, 'model switch')
       } catch (error: unknown) {
         signal.throwIfAborted()
@@ -287,11 +306,15 @@ export class BasicCompactionEngine extends CompactionEngine {
    * @param signal - live turn cancellation signal forwarded to summarization.
    * @returns the latest summary compaction result, or `null` when no summary ran.
    */
-  override async compactIfNeeded(
+  override compactIfNeeded(
     agent: Agent,
     trigger: CompactionTrigger,
     signal: AbortSignal,
   ): Promise<CompactionResult | null> {
+    return this.runOwned(signal, active => this.compactFromHeader(agent, trigger, active))
+  }
+
+  private async compactFromHeader(agent: Agent, trigger: CompactionTrigger, signal: AbortSignal): Promise<CompactionResult | null> {
     const header = agent.session.requestHeader()
     if (header === undefined || routedTarget(agent.session) === undefined) return null
     switch (trigger) {
@@ -300,7 +323,7 @@ export class BasicCompactionEngine extends CompactionEngine {
       case 'context-overflow': {
         this.ctx.get('toolResultPruner')?.pruneSession(agent.session)
         const measurement = this.ctx.tokenMeter.measure(agent.session)
-        const range = selectCompactableRange(agent.session, measurement, 0)
+        const range = selectCompactableRange(agent.session, measurement, 0, this.pairing)
         if (range === null) return null
         return this.compactRegion(range.start, range.end, agent, signal)
       }
@@ -323,6 +346,7 @@ export class BasicCompactionEngine extends CompactionEngine {
     let measurement = meter.measure(agent.session, header)
     const prune = this.ctx.get('toolResultPruner')
     const info = await this.ctx.llm.resolveModelInfo(target.provider, target.model, signal)
+    signal.throwIfAborted()
     assertNoActiveCompaction(agent.session, 'automatic pressure compaction')
     const targetKey = `${target.provider}/${target.model}`
     if (info.context === undefined) {
@@ -349,7 +373,7 @@ export class BasicCompactionEngine extends CompactionEngine {
 
     let result: CompactionResult | null = null
     for (let attempt = 0; attempt <= spec.compactionRetries; attempt += 1) {
-      const range = selectCompactableRange(agent.session, measurement, spec.retainTokens)
+      const range = selectCompactableRange(agent.session, measurement, spec.retainTokens, this.pairing)
       if (range === null) {
         if (result === null && !requireFit) return null
         throw new Error(
@@ -358,6 +382,7 @@ export class BasicCompactionEngine extends CompactionEngine {
         )
       }
       result = await this.compactRegion(range.start, range.end, agent, signal)
+      signal.throwIfAborted()
       measurement = meter.measure(agent.session, header)
       if (measurement.totalTokens < spec.thresholdTokens) return result
     }
@@ -377,21 +402,21 @@ export class BasicCompactionEngine extends CompactionEngine {
    * @param signal - optional summarization cancellation signal.
    * @returns the successful durable compaction result.
    */
-  override async compactRegion(
+  override compactRegion(
     start: SessionSeq,
     end: SessionSeq,
     agent: Agent,
     signal?: AbortSignal,
   ): Promise<CompactionResult> {
-    return compactSurfaceRegion(
+    return this.runOwned(signal, active => compactSurfaceRegion(
       this.regionDependencies(),
       agent.session,
       start,
       end,
       agent,
       { owner: 'current-turn', stability: 'whole-surface' },
-      signal,
-    )
+      active,
+    ))
   }
 
   /**
@@ -407,7 +432,11 @@ export class BasicCompactionEngine extends CompactionEngine {
     signal: AbortSignal,
     sourceCommandId?: CommandId,
   ): Promise<CompactionResult | null> {
-    signal.throwIfAborted()
+    return this.runOwned(signal, active => this.compactIdle(agent, active, sourceCommandId))
+  }
+
+  private compactIdle(agent: Agent, signal: AbortSignal, sourceCommandId?: CommandId): Promise<CompactionResult | null> {
+    const sessions = this.ctx.sessions
     try {
       return agent.runMaintenance(async (agentSignal) => {
         const operationSignal = AbortSignal.any([agentSignal, signal])
@@ -417,6 +446,7 @@ export class BasicCompactionEngine extends CompactionEngine {
             agent.session,
             this.ctx.tokenMeter.measure(agent.session),
             0,
+            this.pairing,
           )
           if (range === null) return null
           return await compactSurfaceRegion(
@@ -430,7 +460,7 @@ export class BasicCompactionEngine extends CompactionEngine {
               stability: 'selected-span',
               ...sourceCommandId === undefined ? {} : { sourceCommandId },
               flush: async () => {
-                await this.ctx.sessions.flush(agent.session)
+                await sessions.flush(agent.session)
               },
             },
             operationSignal,
@@ -460,12 +490,13 @@ export class BasicCompactionEngine extends CompactionEngine {
   private regionDependencies(): Parameters<typeof compactSurfaceRegion>[0] {
     return {
       meter: this.ctx.tokenMeter,
+      pairing: this.pairing,
       summarize: (input, owner, abort) => this.summarize(input, owner, abort),
       recover: (error, agent, sourceEventSeqs, signal) => this.ctx.waterfall('compaction/summary-error', {
         session: agent.session,
         sourceEventSeqs,
         error,
-        ...signal === undefined ? {} : { signal },
+        signal,
       }, () => false),
     }
   }

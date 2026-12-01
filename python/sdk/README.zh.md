@@ -82,7 +82,7 @@ with DeepSeekHarness(
 
 ## 结果与通知
 
-`Session.run()` 的活动区间从提示词被持久 inbox 接收时开始，到整个 agent 下一次进入空闲状态时结束，并返回 `RunResult(session_id, final_response, finish_reason, events, notifications)`。`final_response` 是该区间内根会话最后提交的助手文本。`finish_reason` 是最后一个根会话 `turn/end` 的 `kind`，例如 `completed`、`max-tokens` 或 `error`；没有轮次结束时为 `None`。缺少字符串 `data.reason.kind` 的 `turn/end` 违反协议，并会抛出 `SdkProtocolError`。
+`Session.run()` 的活动区间从收到提示词已入队的 `agent/inbox/spliced` 通知时开始，到整个 agent 下一次进入空闲状态时结束，并返回 `RunResult(session_id, final_response, finish_reason, events, notifications)`。会话检查点策略决定已入队提示词何时落盘。`final_response` 是该区间内根会话最后提交的助手文本。`finish_reason` 是最后一个根会话 `turn/end` 的 `kind`，例如 `completed`、`max-tokens` 或 `error`；没有轮次结束时为 `None`。缺少字符串 `data.reason.kind` 的 `turn/end` 违反协议，并会抛出 `SdkProtocolError`。
 
 所属后台任务会在根运行事件中发布 `job/registered` 与 `job/settled`，保留原始所有者、确切工具调用 id 与根调用 id。这些历史事实不会恢复实时控制；见[本地注册表生命周期](../../packages/jobs/jobs-local/README.zh.md#lifecycle)。
 

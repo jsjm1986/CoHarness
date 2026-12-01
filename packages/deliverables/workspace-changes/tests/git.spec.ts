@@ -1,10 +1,10 @@
 /** Git command bounds, snapshot recovery, and diff failure reporting. */
-import { chmod, mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readdir, readFile, realpath, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
-import { GitRunner, blobText, canSkipLocalGitDiscovery, diffTrees, ignoredPaths, locateGitWorkspace, snapshotTree, treeBlob } from '../src/git.ts'
+import { GitRunner, blobText, canSkipLocalGitDiscovery, diffTrees, gitlinkPaths, ignoredPaths, locateGitWorkspace, snapshotTree, treeBlob } from '../src/git.ts'
 import { TurnRecorder } from '../src/recorder.ts'
 import { ReviewStore } from '../src/review-store.ts'
 import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
@@ -87,6 +87,49 @@ describe('GitRunner', () => {
 })
 
 describe('snapshots and diffs', () => {
+  it('uses private Git metadata while preserving tracked files and all ignore sources', async () => {
+    const cwd = await scratchDir('dsh-git-private-', cleanups)
+    const store = await scratchDir('dsh-git-store-', cleanups)
+    git(cwd, 'init', '-q')
+    const index = join(cwd, '.git', 'index')
+    await writeFile(join(cwd, 'tracked.txt'), 'before\n')
+    git(cwd, 'add', 'tracked.txt')
+    git(cwd, 'update-index', '--split-index')
+    const originalIndex = await readFile(index)
+    const shared = (await readdir(join(cwd, '.git'))).find(name => name.startsWith('sharedindex.'))!
+    const sharedIndex = join(cwd, '.git', shared)
+    const oldTime = new Date('2020-01-01T00:00:00Z')
+    await utimes(sharedIndex, oldTime, oldTime)
+    await writeFile(join(cwd, 'tracked.txt'), 'after\n')
+    await writeFile(join(cwd, '.gitignore'), 'ignored-worktree\ntracked.txt\n')
+    await writeFile(join(cwd, '.git', 'info', 'exclude'), 'ignored-repo\n')
+    const globalIgnore = join(store, 'ignore')
+    await writeFile(globalIgnore, 'ignored-user\n')
+    git(cwd, 'config', 'core.excludesFile', globalIgnore)
+    for (const name of ['ignored-worktree', 'ignored-repo', 'ignored-user']) await writeFile(join(cwd, name), 'ignored\n')
+    const { git: isolated } = await runner()
+    const workspace = (await locateGitWorkspace(isolated, cwd, objectsIn(store), signal))!
+    const calls = vi.spyOn(isolated, 'run')
+    const tree = await snapshotTree(isolated, workspace, signal)
+    const add = calls.mock.calls.find(([args]) => args[0] === 'add')?.[1]
+    expect(add?.env?.GIT_DIR).toBe(join(await realpath(store), 'objects', 'repository'))
+    expect(add?.env?.GIT_CONFIG_NOSYSTEM).toBe('1')
+    expect(await readFile(index)).toEqual(originalIndex)
+    expect((await stat(sharedIndex)).mtimeMs).toBe(oldTime.valueOf())
+    const tracked = await treeBlob(isolated, workspace, tree, 'tracked.txt', signal)
+    expect(tracked?.size).toBe(6)
+    const ignored = ['ignored-worktree', 'ignored-repo', 'ignored-user']
+    expect(await ignoredPaths(isolated, workspace, [...ignored, 'tracked.txt'], signal)).toEqual(new Set(ignored))
+    for (const name of ignored) expect(await treeBlob(isolated, workspace, tree, name, signal)).toBeNull()
+    await writeFile(join(cwd, '.git', 'info', 'exclude'), '')
+    const next = await snapshotTree(isolated, workspace, signal)
+    expect(await treeBlob(isolated, workspace, next, 'ignored-repo', signal)).toMatchObject({ size: 8 })
+    git(cwd, 'update-index', '--no-split-index')
+    const { git: tiny } = await runner({ timeoutMs: 30_000, outputMaxBytes: 8 })
+    await expect(gitlinkPaths(tiny, workspace, signal)).rejects.toThrow('git ls-files output exceeded')
+    await expect(ignoredPaths(tiny, workspace, ignored, signal)).rejects.toThrow('git check-ignore output exceeded')
+  })
+
   it('snapshots a repository whose index holds unmerged entries without touching that index', async () => {
     const cwd = await scratchDir('dsh-git-conflict-', cleanups)
     git(cwd, 'init', '-q', '-b', 'main')
@@ -194,6 +237,31 @@ describe('treeBlob and blobText', () => {
 })
 
 describe('TurnRecorder', () => {
+  it('allows a new turn to retry scratch allocation after the storage path is repaired', async () => {
+    const cwd = await scratchDir('dsh-recorder-retry-', cleanups)
+    const directory = await scratchDir('dsh-recorder-scratch-', cleanups)
+    git(cwd, 'init', '-q')
+    const tempRoot = join(directory, 'temporary')
+    await writeFile(tempRoot, 'occupied')
+    const { ctx, git: command } = await runner()
+    const session = ctx.sessions.create(SessionId('scratch-retry'), { meta: { cwd } })
+    const recorder = new TurnRecorder(session, cwd, {
+      reviewStore: new ReviewStore(join(directory, 'reviews'), 1_000_000),
+      git: () => Promise.resolve(command), tempRoot, maxFiles: 10, maxFileBytes: 1024, diffTimeoutMs: 100,
+      warn: vi.fn(),
+    })
+    try {
+      recorder.start(1)
+      await expect(recorder.settled()).rejects.toThrow('Historical review did not complete')
+      await rm(tempRoot)
+      await mkdir(tempRoot)
+      recorder.start(2)
+      await recorder.settled()
+      expect(await readdir(tempRoot)).toHaveLength(1)
+    } finally { await recorder.dispose() }
+    expect(await readdir(tempRoot)).toEqual([])
+  })
+
   it('stays silent when disposed while git work is pending, and warns on failures otherwise', async () => {
     const cwd = await scratchDir('dsh-recorder-', cleanups)
     git(cwd, 'init', '-q', '-b', 'main')

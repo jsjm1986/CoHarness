@@ -78,6 +78,9 @@ describe('background job ownership during asynchronous shell startup', () => {
 
   it('cancels a published process once and keeps done pending until exit', async () => {
     const child = processHandle()
+    const rangeEmpty = Promise.withResolvers<undefined>()
+    const observing = Promise.withResolvers<undefined>()
+    child.process.waitForRangeExit = () => { observing.resolve(undefined); return rangeEmpty.promise }
     const hooks = processJob(async () => child.process, processOutcome)
     await Promise.resolve()
     let settled = false
@@ -88,6 +91,12 @@ describe('background job ownership during asynchronous shell startup', () => {
     expect(child.kill).toHaveBeenCalledOnce()
     expect(settled).toBe(false)
     child.exited.resolve(undefined)
+    await observing.promise
+    try {
+      expect(settled).toBe(false)
+    } finally {
+      rangeEmpty.resolve(undefined)
+    }
     expect((await hooks.done).status).toBe('killed')
   })
 

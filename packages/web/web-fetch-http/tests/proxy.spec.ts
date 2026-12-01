@@ -113,7 +113,7 @@ describe('fetching through a proxy', () => {
         body: '{}', trustedProxyOrigins: [], resolve: async () => [
           ...publicAnswer, { address: '8.8.8.8', family: 4 },
         ],
-      })).rejects.toMatchObject({ cause: { code: expect.stringMatching(/^(UND_ERR_SOCKET|ECONNRESET)$/u) } })
+      })).rejects.toHaveProperty('cause.code', expect.stringMatching(/^(UND_ERR_SOCKET|ECONNRESET)$/u))
     expect(attempted).toEqual(['93.184.216.34:8088'])
     expect(received).toEqual(['Bearer test-key'])
   })
@@ -136,6 +136,18 @@ describe('fetching through a proxy', () => {
     expect(attempted).toEqual(['[2001:4860:4860::8888]:80', '93.184.216.34:80'])
     expect(hostnames).toEqual(['origin.test'])
     expect(proxied).toEqual([])
+  })
+
+  it('uses the default HTTPS port and refuses a proxy that drops the CONNECT exchange', async () => {
+    const attempted: string[] = []
+    proxy.on('connect', (request, client) => {
+      attempted.push(request.url ?? '')
+      client.destroy()
+    })
+    disposeProxy = await installProxy()
+    const fetcher = new HttpFetchProvider(limits, async () => publicAnswer, () => [])
+    await expect(fetcher.fetch({ url: 'https://origin.test/page' })).rejects.toMatchObject({ code: 'WEB_PROVIDER_ERROR' })
+    expect(attempted).toEqual(['93.184.216.34:443'])
   })
 
   it('allows hostname delegation only for the operator-approved proxy origin', async () => {

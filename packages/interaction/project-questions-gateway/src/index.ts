@@ -11,7 +11,7 @@ import { readGatewayResponseJson } from '@deepseek-ai/dsh-gateway-runtime'
 import { createUserMessage, type ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionLogOffset, SessionPublicationUncertainError, type SessionEvent, type SessionEventInput } from '@deepseek-ai/dsh-session'
 import { SessionPersistenceReadError } from '@deepseek-ai/dsh-session-persistence'
-import GatewaySessionPersistence from '@deepseek-ai/dsh-session-persistence-gateway'
+import { GatewaySessionPersistence } from '@deepseek-ai/dsh-session-persistence-gateway'
 import type { AskUserQuestionItem, ProjectDecisionId, ProjectQuestionWork, ProjectQuestionsGateway } from '@deepseek-ai/dsh-user-questions'
 import { pendingDecisions, type Decision } from './wire.ts'
 

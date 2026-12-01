@@ -35,7 +35,7 @@
 | `event:browser-use/stagehand-llm-request` | event | `c3b2c073648b07e31af29d4d878106e24de93519914fd95900194998a08fd129` | [`event:browser-use/stagehand-llm-request`](#persistence-type-eventbrowser-usestagehand-llm-request) |
 | `event:command/done` | event | `15196447222782e773eb943c92b18316ce96b9af0f0cfddb6e57ba8274ecc5ff` | [`event:command/done`](#persistence-type-eventcommanddone) |
 | `event:command/run` | event | `37184378c6439257d105c4e2022d80fc9c3a3f7c7f6ac661b00bc9f18d871006` | [`event:command/run`](#persistence-type-eventcommandrun) |
-| `event:compaction/end` | event | `b0127044ab31a702bddfd785d345f5abd7a70876746e895ce443afa3e60ddf2d` | [`event:compaction/end`](#persistence-type-eventcompactionend) |
+| `event:compaction/end` | event | `af468850378e995191eadffb8fca4aec2bcff6f5ce660494246f14119f2c0ec5` | [`event:compaction/end`](#persistence-type-eventcompactionend) |
 | `event:compaction/prune` | event | `7f7fd5a6b0064f597534b29ff62ef26e786dffccf5e14f654a7d4fcea2c35f04` | [`event:compaction/prune`](#persistence-type-eventcompactionprune) |
 | `event:compaction/start` | event | `db874d463b0fdec77e9da1c4568f37cb70bd6596781eb93800db44fb8a116965` | [`event:compaction/start`](#persistence-type-eventcompactionstart) |
 | `event:compaction/summary` | event | `e2f9a41e0989f54ed8cee80f8db2bcf9d60a5c810dc9d45b83fa050b9dce7602` | [`event:compaction/summary`](#persistence-type-eventcompactionsummary) |
@@ -420,10 +420,17 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
  * Marks the end of a compaction — log-only, releases the lock. Its owner
  * matches `compaction/start`; `error` records an unsuccessful attempt.
  */
-'compaction/end': { compactionId: CompactionId; sourceCommandId?: CommandId; turn: number | null; error?: string }
+'compaction/end': {
+  compactionId: CompactionId
+  sourceCommandId?: CommandId
+  turn: number | null
+  error?: string
+  /** Completed model work when the replacement could not be published. */
+  unappliedSummary?: CompactionSummaryRecord
+}
 ```
 
-来源：[`packages/compaction/compaction/src/types.ts:72`](../packages/compaction/compaction/src/types.ts)
+来源：[`packages/compaction/compaction/src/types.ts:75`](../packages/compaction/compaction/src/types.ts)
 
 <a id="compactionprune--log-only"></a>
 
@@ -449,7 +456,7 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 }
 ```
 
-来源：[`packages/compaction/compaction/src/types.ts:82`](../packages/compaction/compaction/src/types.ts)
+来源：[`packages/compaction/compaction/src/types.ts:92`](../packages/compaction/compaction/src/types.ts)
 
 <a id="compactionstart--log-only"></a>
 
@@ -464,7 +471,7 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 'compaction/start': { compactionId: CompactionId; sourceCommandId?: CommandId; turn: number | null }
 ```
 
-来源：[`packages/compaction/compaction/src/types.ts:24`](../packages/compaction/compaction/src/types.ts)
+来源：[`packages/compaction/compaction/src/types.ts:60`](../packages/compaction/compaction/src/types.ts)
 
 <a id="compactionsummary--log-only"></a>
 
@@ -480,45 +487,10 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
  * consumer may pair a replacement with the metering event directly
  * before it (`compaction/prune` documents the shared protocol).
  */
-'compaction/summary': {
-  compactionId: CompactionId
-  sourceCommandId?: CommandId
-  summary: ContentBlock[]
-  shadowedRange: { start: SessionSeq; end: SessionSeq }
-  shadowedSeqs: SessionSeq[]
-  shadowedTokenCount: number
-  /** The provider route that wrote the summary. */
-  provider: string
-  /**
-   * The model that wrote the summary — the summarize call's envelope,
-   * reported by the backend that made the call, logged so the one-shot
-   * request is reconstructable from log + code and "which model wrote
-   * this summary" has a durable answer (the reconstructability Agent Note).
-   */
-  model: string
-  /** The generation cap the summarize call sent, when one applied. */
-  maxTokens?: number
-  /** Provider-reported token usage for the summarization request, when emitted. */
-  usage?: TokenUsage
-} & (
-  | {
-    /** Complete provider output before the backend's safe summary projection. */
-    rawOutput: ContentBlock[]
-    /** Identifies exactly one call through this context's `ctx.llm.stream()`. */
-    llmStreamCall: true
-  }
-  | {
-    /** Optional complete output from an unmarked template, remote, or other summarizer. */
-    rawOutput?: ContentBlock[]
-    /** An unmarked summary does not identify a call through this context's LLM seam. */
-    llmStreamCall?: never
-  }
-)
+'compaction/summary': CompactionSummaryRecord
 ```
 
-类型：[ContentBlock](subsystems/core.zh.md) · [TokenUsage](subsystems/llm-streaming.zh.md)
-
-来源：[`packages/compaction/compaction/src/types.ts:34`](../packages/compaction/compaction/src/types.ts)
+来源：[`packages/compaction/compaction/src/types.ts:70`](../packages/compaction/compaction/src/types.ts)
 
 ### `deliverables/*`
 
@@ -1532,7 +1504,7 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 }
 ```
 
-来源：[`packages/session/working-directory/src/index.ts:53`](../packages/session/working-directory/src/index.ts)
+来源：[`packages/session/working-directory/src/index.ts:54`](../packages/session/working-directory/src/index.ts)
 
 ### `workspace/*`
 
@@ -2431,7 +2403,7 @@ SHA-256: `6292bcbedaa97feaec5b48a03bb8144b581b93309d9d6c905f26da7a6a7a0a4f`
 
 SHA-256: `2235d957bf4b7c6cf959231d480f0ba1f3a6d72d82981493fb6c7c963021d3d5`
 
-来源：[`packages/session/working-directory/src/index.ts:46`](../packages/session/working-directory/src/index.ts)
+来源：[`packages/session/working-directory/src/index.ts:47`](../packages/session/working-directory/src/index.ts)
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
@@ -4524,7 +4496,7 @@ SHA-256: `a853902cfab417b8f08aa51ad6855fea46f34ed4588a74e47403035111d0fb86`
 
 ### `event:compaction/end`
 
-SHA-256: `b0127044ab31a702bddfd785d345f5abd7a70876746e895ce443afa3e60ddf2d`
+SHA-256: `af468850378e995191eadffb8fca4aec2bcff6f5ce660494246f14119f2c0ec5`
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
@@ -4538,9 +4510,9 @@ SHA-256: `b0127044ab31a702bddfd785d345f5abd7a70876746e895ce443afa3e60ddf2d`
 
 ### `event:compaction/end.data`
 
-SHA-256: `ca59530d1a4f3e191b4032bc4a20eded0d827db8b5a7efb27b3af9e9b456c6f2`
+SHA-256: `a7e2f67e694252320140c018d65aa28e4067285da8763aa2e245f077804c300d`
 
-来源：[`packages/compaction/compaction/src/types.ts:72`](../packages/compaction/compaction/src/types.ts)
+来源：[`packages/compaction/compaction/src/types.ts:75`](../packages/compaction/compaction/src/types.ts)
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
@@ -4548,6 +4520,61 @@ SHA-256: `ca59530d1a4f3e191b4032bc4a20eded0d827db8b5a7efb27b3af9e9b456c6f2`
 | `error` | 可选 | `string` |
 | `sourceCommandId` | 可选 | `string` |
 | `turn` | 必需 | [`packages/core/session/src/types.ts#OptionalSessionSeq`](#persistence-type-packagescoresessionsrctypestsoptionalsessionseq) |
+| `unappliedSummary` | 可选 | [`packages/compaction/compaction/src/types.ts#CompactionSummaryRecord`](#persistence-type-packagescompactioncompactionsrctypestscompactionsummaryrecord) |
+
+<a id="persistence-type-eventcompactionenddataunappliedsummaryvariant-0"></a>
+
+### `event:compaction/end.data.unappliedSummary.variant-0`
+
+SHA-256: `a99ec0993c62c058e50af9f68922202a3b54f5e259bc2abf1915a73381d2316d`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `compactionId` | 必需 | `string` |
+| `llmStreamCall` | 必需 | `true` |
+| `maxTokens` | 可选 | `number` |
+| `model` | 必需 | `string` |
+| `provider` | 必需 | `string` |
+| `rawOutput` | 必需 | [`event:agent/inbox/spliced.data.inserted.item.content`](#persistence-type-eventagentinboxspliceddatainserteditemcontent) |
+| `shadowedRange` | 必需 | [`event:compaction/end.data.unappliedSummary.variant-0.shadowedRange`](#persistence-type-eventcompactionenddataunappliedsummaryvariant-0shadowedrange) |
+| `shadowedSeqs` | 必需 | [`SessionEventEnvelope.variant-0.sourceEventSeqs`](#persistence-type-sessioneventenvelopevariant-0sourceeventseqs) |
+| `shadowedTokenCount` | 必需 | `number` |
+| `sourceCommandId` | 可选 | `string` |
+| `summary` | 必需 | [`event:agent/inbox/spliced.data.inserted.item.content`](#persistence-type-eventagentinboxspliceddatainserteditemcontent) |
+| `usage` | 可选 | [`packages/llm/llm/src/types.ts#TokenUsage`](#persistence-type-packagesllmllmsrctypeststokenusage) |
+
+<a id="persistence-type-eventcompactionenddataunappliedsummaryvariant-0shadowedrange"></a>
+
+### `event:compaction/end.data.unappliedSummary.variant-0.shadowedRange`
+
+SHA-256: `9e41386b3a0c9572b0d63078492ebb3997da7d3a830d44e0259418bd02f4bcb2`
+
+来源：[`packages/compaction/compaction/src/types.ts:22`](../packages/compaction/compaction/src/types.ts) · [`packages/compaction/compaction/src/types.ts:94`](../packages/compaction/compaction/src/types.ts)
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `end` | 必需 | `number` |
+| `start` | 必需 | `number` |
+
+<a id="persistence-type-eventcompactionenddataunappliedsummaryvariant-1"></a>
+
+### `event:compaction/end.data.unappliedSummary.variant-1`
+
+SHA-256: `576a2de8355eb09850963ff5953420b172e274d9283666eb7d889097db120796`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `compactionId` | 必需 | `string` |
+| `maxTokens` | 可选 | `number` |
+| `model` | 必需 | `string` |
+| `provider` | 必需 | `string` |
+| `rawOutput` | 可选 | [`event:agent/inbox/spliced.data.inserted.item.content`](#persistence-type-eventagentinboxspliceddatainserteditemcontent) |
+| `shadowedRange` | 必需 | [`event:compaction/end.data.unappliedSummary.variant-0.shadowedRange`](#persistence-type-eventcompactionenddataunappliedsummaryvariant-0shadowedrange) |
+| `shadowedSeqs` | 必需 | [`SessionEventEnvelope.variant-0.sourceEventSeqs`](#persistence-type-sessioneventenvelopevariant-0sourceeventseqs) |
+| `shadowedTokenCount` | 必需 | `number` |
+| `sourceCommandId` | 可选 | `string` |
+| `summary` | 必需 | [`event:agent/inbox/spliced.data.inserted.item.content`](#persistence-type-eventagentinboxspliceddatainserteditemcontent) |
+| `usage` | 可选 | [`packages/llm/llm/src/types.ts#TokenUsage`](#persistence-type-packagesllmllmsrctypeststokenusage) |
 
 <a id="persistence-type-eventcompactionprune"></a>
 
@@ -4569,26 +4596,13 @@ SHA-256: `7f7fd5a6b0064f597534b29ff62ef26e786dffccf5e14f654a7d4fcea2c35f04`
 
 SHA-256: `5dd766ccd1702a1142ad8b4bd44f2242f8e8a6752669ad3de0a5d224329b1438`
 
-来源：[`packages/compaction/compaction/src/types.ts:82`](../packages/compaction/compaction/src/types.ts)
+来源：[`packages/compaction/compaction/src/types.ts:92`](../packages/compaction/compaction/src/types.ts)
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
-| `shadowedRange` | 必需 | [`event:compaction/prune.data.shadowedRange`](#persistence-type-eventcompactionprunedatashadowedrange) |
+| `shadowedRange` | 必需 | [`event:compaction/end.data.unappliedSummary.variant-0.shadowedRange`](#persistence-type-eventcompactionenddataunappliedsummaryvariant-0shadowedrange) |
 | `shadowedSeqs` | 必需 | [`SessionEventEnvelope.variant-0.sourceEventSeqs`](#persistence-type-sessioneventenvelopevariant-0sourceeventseqs) |
 | `shadowedTokenCount` | 必需 | `number` |
-
-<a id="persistence-type-eventcompactionprunedatashadowedrange"></a>
-
-### `event:compaction/prune.data.shadowedRange`
-
-SHA-256: `9e41386b3a0c9572b0d63078492ebb3997da7d3a830d44e0259418bd02f4bcb2`
-
-来源：[`packages/compaction/compaction/src/types.ts:38`](../packages/compaction/compaction/src/types.ts) · [`packages/compaction/compaction/src/types.ts:84`](../packages/compaction/compaction/src/types.ts)
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `end` | 必需 | `number` |
-| `start` | 必需 | `number` |
 
 <a id="persistence-type-eventcompactionstart"></a>
 
@@ -4610,7 +4624,7 @@ SHA-256: `db874d463b0fdec77e9da1c4568f37cb70bd6596781eb93800db44fb8a116965`
 
 SHA-256: `3e4e7683b0192c9f0e6a75c59076108f017892cdb302a98032c2632fd79c356f`
 
-来源：[`packages/compaction/compaction/src/types.ts:24`](../packages/compaction/compaction/src/types.ts)
+来源：[`packages/compaction/compaction/src/types.ts:60`](../packages/compaction/compaction/src/types.ts)
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
@@ -4626,63 +4640,11 @@ SHA-256: `e2f9a41e0989f54ed8cee80f8db2bcf9d60a5c810dc9d45b83fa050b9dce7602`
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
-| `data` | 必需 | [`event:compaction/summary.data`](#persistence-type-eventcompactionsummarydata) |
+| `data` | 必需 | [`packages/compaction/compaction/src/types.ts#CompactionSummaryRecord`](#persistence-type-packagescompactioncompactionsrctypestscompactionsummaryrecord) |
 | `ignorable` | 可选 | `true` |
 | `seq` | 必需 | `number` |
 | `time` | 必需 | `number` |
 | `type` | 必需 | `"compaction/summary"` |
-
-<a id="persistence-type-eventcompactionsummarydata"></a>
-
-### `event:compaction/summary.data`
-
-SHA-256: `9947aa5938fe19a895298da412917acbf9ffb5093a73ab8baa257e6ae9e63a07`
-
-以下类型之一：
-
-- [`event:compaction/summary.data.variant-0`](#persistence-type-eventcompactionsummarydatavariant-0)
-- [`event:compaction/summary.data.variant-1`](#persistence-type-eventcompactionsummarydatavariant-1)
-
-<a id="persistence-type-eventcompactionsummarydatavariant-0"></a>
-
-### `event:compaction/summary.data.variant-0`
-
-SHA-256: `a99ec0993c62c058e50af9f68922202a3b54f5e259bc2abf1915a73381d2316d`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `compactionId` | 必需 | `string` |
-| `llmStreamCall` | 必需 | `true` |
-| `maxTokens` | 可选 | `number` |
-| `model` | 必需 | `string` |
-| `provider` | 必需 | `string` |
-| `rawOutput` | 必需 | [`event:agent/inbox/spliced.data.inserted.item.content`](#persistence-type-eventagentinboxspliceddatainserteditemcontent) |
-| `shadowedRange` | 必需 | [`event:compaction/prune.data.shadowedRange`](#persistence-type-eventcompactionprunedatashadowedrange) |
-| `shadowedSeqs` | 必需 | [`SessionEventEnvelope.variant-0.sourceEventSeqs`](#persistence-type-sessioneventenvelopevariant-0sourceeventseqs) |
-| `shadowedTokenCount` | 必需 | `number` |
-| `sourceCommandId` | 可选 | `string` |
-| `summary` | 必需 | [`event:agent/inbox/spliced.data.inserted.item.content`](#persistence-type-eventagentinboxspliceddatainserteditemcontent) |
-| `usage` | 可选 | [`packages/llm/llm/src/types.ts#TokenUsage`](#persistence-type-packagesllmllmsrctypeststokenusage) |
-
-<a id="persistence-type-eventcompactionsummarydatavariant-1"></a>
-
-### `event:compaction/summary.data.variant-1`
-
-SHA-256: `576a2de8355eb09850963ff5953420b172e274d9283666eb7d889097db120796`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `compactionId` | 必需 | `string` |
-| `maxTokens` | 可选 | `number` |
-| `model` | 必需 | `string` |
-| `provider` | 必需 | `string` |
-| `rawOutput` | 可选 | [`event:agent/inbox/spliced.data.inserted.item.content`](#persistence-type-eventagentinboxspliceddatainserteditemcontent) |
-| `shadowedRange` | 必需 | [`event:compaction/prune.data.shadowedRange`](#persistence-type-eventcompactionprunedatashadowedrange) |
-| `shadowedSeqs` | 必需 | [`SessionEventEnvelope.variant-0.sourceEventSeqs`](#persistence-type-sessioneventenvelopevariant-0sourceeventseqs) |
-| `shadowedTokenCount` | 必需 | `number` |
-| `sourceCommandId` | 可选 | `string` |
-| `summary` | 必需 | [`event:agent/inbox/spliced.data.inserted.item.content`](#persistence-type-eventagentinboxspliceddatainserteditemcontent) |
-| `usage` | 可选 | [`packages/llm/llm/src/types.ts#TokenUsage`](#persistence-type-packagesllmllmsrctypeststokenusage) |
 
 <a id="persistence-type-eventdeliverablespresented"></a>
 
@@ -6681,7 +6643,7 @@ SHA-256: `124aa62078ca3311353b39cc3bf6c75da281338be6bbf672f8b361d828cddca3`
 
 SHA-256: `da60ed58a8fa23d7aa4920ab5c1f4e3d28109cb0797ef9e5c8b125721b847582`
 
-来源：[`packages/session/working-directory/src/index.ts:53`](../packages/session/working-directory/src/index.ts)
+来源：[`packages/session/working-directory/src/index.ts:54`](../packages/session/working-directory/src/index.ts)
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
@@ -7404,6 +7366,19 @@ SHA-256: `31907de9563751822af6d9be02bafaf26faa098bbd1cb412524134d577cc1648`
 | `compactionId` | 必需 | `string` |
 | `kind` | 必需 | `"compact-checkpoint"` |
 | `sourceCommandId` | 可选 | `string` |
+
+<a id="persistence-type-packagescompactioncompactionsrctypestscompactionsummaryrecord"></a>
+
+### `packages/compaction/compaction/src/types.ts#CompactionSummaryRecord`
+
+SHA-256: `9947aa5938fe19a895298da412917acbf9ffb5093a73ab8baa257e6ae9e63a07`
+
+来源：[`packages/compaction/compaction/src/types.ts:18`](../packages/compaction/compaction/src/types.ts)
+
+以下类型之一：
+
+- [`event:compaction/end.data.unappliedSummary.variant-0`](#persistence-type-eventcompactionenddataunappliedsummaryvariant-0)
+- [`event:compaction/end.data.unappliedSummary.variant-1`](#persistence-type-eventcompactionenddataunappliedsummaryvariant-1)
 
 <a id="persistence-type-packagescontextagent-instructionssrcrendertsagentinstructionchange"></a>
 

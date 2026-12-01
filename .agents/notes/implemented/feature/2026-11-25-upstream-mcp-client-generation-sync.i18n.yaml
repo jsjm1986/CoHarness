@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-11-25-upstream-mcp-client-generation-sync.md
 document:
-  en: 7d0a74a0ad015e2c30253e50445109723875e372
-  zh: c675db47aefb78b6991417f002f6201cc5dc60e0
+  en: ba17d1d0910b0df2398043550bc323871bdd4963
+  zh: da11a1b0228efebb5dccfba3b7934040143bad68
 /agent-note-upstream-mcp-client-generation-sync:
   en: 27074a0dfce9019e
   zh: 60ed43a3553d80f4
@@ -12,8 +12,8 @@ document:
   en: dd0e6112fadd2fa9
   zh: a90966091b4e7d89
 /agent-note-upstream-mcp-client-generation-sync/decision:
-  en: 887f688ce553094a
-  zh: 625eb6d6f8512db1
+  en: 26fd06087ef784c2
+  zh: 5c5bfa7ddd3e8a97
 /agent-note-upstream-mcp-client-generation-sync/consequences:
   en: ea82e279537f0d81
   zh: ef8d32ebf68511b0
@@ -21,5 +21,5 @@ document:
   en: 5e4a74a87f8338f0
   zh: 7af4f774c4ea3efd
 /agent-note-upstream-mcp-client-generation-sync/verification:
-  en: 8eeef6766a535408
-  zh: 0ce220021d7fcaac
+  en: 21559f6170e71224
+  zh: e45d4125deb8573d

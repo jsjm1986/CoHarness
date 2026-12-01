@@ -124,6 +124,18 @@ describe('tool-str-replace-editor', () => {
     expect(text(result)).toContain('Write grant expired')
     await expect(readFile(path)).rejects.toMatchObject({ code: 'ENOENT' })
   })
+
+  it('reports a filesystem failure during authorization of a directory entry', async () => {
+    const { ctx, root, owner } = await setup()
+    const entry = join(root, 'candidate.txt')
+    await writeFile(entry, 'content')
+    const target = ctx.fs.processPath(await ctx.fs.resolve(entry))
+    ctx.on('fs/authorize-target', (path) => {
+      if (path === target) throw new FsError('Entry disappeared during authorization', 'FS_NOT_FOUND')
+    })
+    const result = await call(ctx, owner, { command: 'view', path: root })
+    expect(result.error).toMatchObject({ message: 'Entry disappeared during authorization', info: { code: 'FS_NOT_FOUND' } })
+  })
   it('registers the standalone schema and configurable description', async () => {
     const { ctx, fiber } = await setup({ description: 'custom editor description' })
     const schema = ctx.tools.schemas()[0]

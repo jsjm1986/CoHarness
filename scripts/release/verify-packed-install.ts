@@ -1,10 +1,9 @@
 /**
  * Install packed tarballs into a throwaway consumer outside the repository and
- * drive the installed executable with plain Node.
+ * exercise the installed executable or library imports with plain Node.
  *
- * Every tarball the installed tree needs comes from `--from`, so the only
- * registry traffic is for external dependencies. That matters beyond hermetic
- * verification: the harness packages declare the vendored framework as a peer,
+ * `--from` supplies the release tarballs and their internal prerequisites.
+ * The harness packages declare the vendored framework as a peer,
  * those packages live in another release sequence, and this job must not depend
  * on the registry already carrying versions that match — one pull request may
  * bump both families before either publishes — so a dsh verification passes the
@@ -16,15 +15,38 @@
  * checkout cannot stand in for a missing file here.
  */
 
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
-import { releaseFamily } from './families.ts'
+import { releaseFamily, type ReleaseMember } from './families.ts'
 import { verifyInstalledProductIsolation } from './installed-product-isolation.ts'
 import { capture, isEntry } from './process.ts'
 import { packedIdentity } from './tarball.ts'
+
+interface PackedDependency {
+  url: string
+  version: string
+}
+
+const IMPORT_INSTALLED_LIBRARY = `
+import { readFileSync, realpathSync } from 'node:fs'
+import { join, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const [name, version] = process.argv.slice(2)
+const directory = join(realpathSync('.'), 'node_modules', name)
+const manifest = JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8'))
+if (manifest.name !== name || manifest.version !== version) {
+  throw new Error('installed package identity does not match ' + name + '@' + version)
+}
+const entry = realpathSync(fileURLToPath(import.meta.resolve(name)))
+if (!entry.startsWith(join(directory, 'lib') + sep)) {
+  throw new Error('import did not resolve inside installed lib for ' + name + ': ' + entry)
+}
+await import(name)
+`
 
 /**
  * Environment for the installed artifact: no host Node hooks, no host DeepSeek
@@ -56,21 +78,56 @@ function consumerEnvironment(consumerRoot: string): NodeJS.ProcessEnv {
  * @param directories - absolute directories holding packed tarballs.
  * @returns Package name to tarball file URL, and the version each carries.
  */
-function packedDependencies(directories: readonly string[]): Map<string, { url: string; version: string }> {
-  const dependencies = new Map<string, { url: string; version: string }>()
+function packedDependencies(directories: readonly string[]): Map<string, PackedDependency> {
+  const dependencies = new Map<string, PackedDependency>()
   for (const directory of directories) {
     const tarballs = readdirSync(directory).filter(name => name.endsWith('.tgz')).sort()
     if (tarballs.length === 0) throw new Error(`${directory} holds no packed tarball`)
     for (const filename of tarballs) {
       const tarball = join(directory, filename)
       const { name, version } = packedIdentity(tarball)
+      if (dependencies.has(name)) throw new Error(`multiple tarballs provide ${name}: ${tarball}`)
       dependencies.set(name, { url: pathToFileURL(tarball).href, version })
     }
   }
   return dependencies
 }
 
-/** Install every tarball under `--from` and drive the `--family` entry. */
+function requireArchive(packed: ReadonlyMap<string, PackedDependency>, name: string): PackedDependency {
+  const archive = packed.get(name)
+  if (archive === undefined) throw new Error(`${name} is not among the packed tarballs`)
+  return archive
+}
+
+function requireLibraryArchives(
+  members: readonly ReleaseMember[], packed: ReadonlyMap<string, PackedDependency>,
+): readonly ReleaseMember[] {
+  if (members.length === 0) throw new Error('vendor has no publishable library to verify')
+  for (const { name, version } of members) {
+    const archive = requireArchive(packed, name)
+    if (archive.version !== version) {
+      throw new Error(`${name} archive has version ${archive.version}, expected ${version}`)
+    }
+  }
+  if (members.length !== packed.size) throw new Error('vendor archive set contains packages outside the release family')
+  return members
+}
+
+function verifyVendorDependencyCopies(consumerRoot: string, libraries: readonly ReleaseMember[], environment: NodeJS.ProcessEnv): void {
+  const modules = join(realpathSync(consumerRoot), 'node_modules')
+  const expected = new Map(libraries.map(({ name }) => [name, join(modules, name)]))
+  const installed = capture('npm', ['ls', '--all', '--parseable'], { cwd: consumerRoot, env: environment })
+  for (const path of installed.split(/\r?\n/u)) {
+    const directory = realpathSync(path)
+    const manifest = JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8')) as { name: string }
+    const candidate = expected.get(manifest.name)
+    if (candidate !== undefined && directory !== candidate) {
+      throw new Error(`installed vendor library ${manifest.name} has a second copy at ${directory}`)
+    }
+  }
+}
+
+/** Install every tarball under `--from` and exercise the selected family. */
 function main(): void {
   const { values } = parseArgs({
     options: { family: { type: 'string' }, from: { type: 'string', multiple: true } },
@@ -79,18 +136,17 @@ function main(): void {
   if (values.family === undefined || values.from === undefined || values.from.length === 0) {
     throw new Error('usage: verify-packed-install.ts --family <dsh|vendor> --from <packed directory> [--from ...]')
   }
+  if (values.family !== 'dsh' && values.family !== 'vendor') {
+    throw new Error(`unsupported packed-install family ${values.family}; expected dsh or vendor`)
+  }
 
   const family = releaseFamily(values.family)
   const entry = family.installedEntry
-  if (entry === undefined) {
-    console.log(`release verify-packed-install: family ${family.id} publishes no executable, nothing to drive`)
-    return
-  }
-
   const root = process.cwd()
   const packed = packedDependencies(values.from.map(directory => resolve(root, directory)))
-  const expected = packed.get(entry.packageName)
-  if (expected === undefined) throw new Error(`${entry.packageName} is not among the packed tarballs`)
+  const proof = entry === undefined
+    ? { libraries: requireLibraryArchives(family.members(root), packed) }
+    : { executable: { ...entry, version: requireArchive(packed, entry.packageName).version } }
 
   const consumerRoot = mkdtempSync(join(tmpdir(), `dsh-packed-${family.id}-`))
   try {
@@ -103,8 +159,20 @@ function main(): void {
 
     const environment = consumerEnvironment(consumerRoot)
     console.log(`release verify-packed-install: installing ${String(packed.size)} tarball(s) into ${consumerRoot}`)
-    capture('npm', ['install', '--no-audit', '--no-fund', '--package-lock=false', '--loglevel=http'],
-      { cwd: consumerRoot, env: environment })
+    const install = ['install', '--no-audit', '--no-fund', '--package-lock=false', '--loglevel=http']
+    if (proof.libraries !== undefined) install.push('--ignore-scripts')
+    capture('npm', install, { cwd: consumerRoot, env: environment })
+
+    if (proof.libraries !== undefined) {
+      verifyVendorDependencyCopies(consumerRoot, proof.libraries, environment)
+      const probe = join(consumerRoot, 'verify-installed-library.mjs')
+      writeFileSync(probe, IMPORT_INSTALLED_LIBRARY)
+      for (const { name, version } of proof.libraries) {
+        capture(process.execPath, [probe, name, version], { cwd: consumerRoot, env: environment })
+        console.log(`release verify-packed-install: imported installed ${name}@${version}`)
+      }
+      return
+    }
 
     // A consumer that cannot provide the optional platform binaries must still
     // start — which is what optional means here. npm cannot omit only the
@@ -117,15 +185,16 @@ function main(): void {
       if (name.startsWith('node-addon-system-')) rmSync(join(scopedModules, name), { recursive: true, force: true })
     }
 
-    const installedEntry = join(consumerRoot, 'node_modules', entry.packageName)
+    const { packageName, binPath, version: expectedVersion } = proof.executable
+    const installedEntry = join(consumerRoot, 'node_modules', packageName)
     const packageCount = verifyInstalledProductIsolation(installedEntry)
     console.log(`release verify-packed-install: ${String(packageCount)} default-product packages exclude experimental packages`)
-    const bin = join(consumerRoot, 'node_modules', ...entry.packageName.split('/'), entry.binPath)
+    const bin = join(installedEntry, binPath)
     const version = capture(process.execPath, [bin, '--version'], { cwd: consumerRoot, env: environment })
-    if (version !== expected.version) {
-      throw new Error(`installed ${entry.packageName} --version reported ${JSON.stringify(version)}, expected ${expected.version}`)
+    if (version !== expectedVersion) {
+      throw new Error(`installed ${packageName} --version reported ${JSON.stringify(version)}, expected ${expectedVersion}`)
     }
-    console.log(`release verify-packed-install: installed ${entry.packageName} reports ${version}`)
+    console.log(`release verify-packed-install: installed ${packageName} reports ${version}`)
   } finally {
     rmSync(consumerRoot, { recursive: true, force: true })
   }

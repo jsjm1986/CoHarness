@@ -91,11 +91,13 @@ it('removes encoded selectors after authorization and retains unrelated argument
     .toBe(`/assets/plugin-client.js?rev=7&dshRuntime=${runtime}`)
 })
 
-it.each(['/account/api/scope', '/account/runtime/start'])('treats a %s scope POST with dshRuntime as explicit', pathname => {
-  expect(isExplicitScopeRequest('POST', new URL(`http://gateway${pathname}?dshRuntime=${runtime}`))).toBe(true)
-  expect(isExplicitScopeRequest('POST', new URL(`http://gateway${pathname}`))).toBe(false)
-  expect(isExplicitScopeRequest('GET', new URL(`http://gateway${pathname}?dshRuntime=${runtime}`))).toBe(false)
-})
+it.each(['/account/api/scope', '/account/api/scope/prepare', '/account/runtime/start'])(
+  'treats a %s scope POST with dshRuntime as explicit', pathname => {
+    expect(isExplicitScopeRequest('POST', new URL(`http://gateway${pathname}?dshRuntime=${runtime}`))).toBe(true)
+    expect(isExplicitScopeRequest('POST', new URL(`http://gateway${pathname}`))).toBe(false)
+    expect(isExplicitScopeRequest('GET', new URL(`http://gateway${pathname}?dshRuntime=${runtime}`))).toBe(false)
+  },
+)
 
 it.each([
   ['POST', '/api/session.history', true],

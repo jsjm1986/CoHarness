@@ -98,15 +98,7 @@ export class DocumentMutationExecutor {
     return withFileLock(this.storage.mutationPath, async () => {
       if (!this.initialized) {
         await admitDocumentWrite(this.admit, async () => {
-          try {
-            await this.storage.bindDomain(this.store.rootId)
-          } catch (conflict) {
-            try {
-              await this.storage.recoverDomainMount(this.store.rootId)
-            } catch {
-              throw conflict
-            }
-          }
+          await this.storage.bindDomain(this.store.rootId, true, { recoverMount: true })
           try {
             this.store.bindStorage(this.storage.binding)
           } catch (conflict) {
@@ -120,15 +112,9 @@ export class DocumentMutationExecutor {
         })
         this.initialized = true
       } else {
-        try {
-          await this.storage.bindDomain(this.store.rootId, false)
-        } catch (conflict) {
-          try {
-            await this.storage.recoverDomainMount(this.store.rootId)
-          } catch {
-            throw conflict
-          }
-        }
+        await this.storage.bindDomain(this.store.rootId, false, {
+          recoverMount: true, ...(this.admit === undefined ? {} : { admit: this.admit }),
+        })
       }
       return operation()
     })

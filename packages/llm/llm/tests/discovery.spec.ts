@@ -79,6 +79,19 @@ describe('endpoint candidate resolution', () => {
     expect(cache.generation).toBe(1)
   })
 
+  it('evicts the oldest endpoint only when a new route exceeds capacity', () => {
+    const cache = new LlmEndpointResolutionCache()
+    const protocol = 'openai-responses'
+    const base = (index: number) => `https://provider.example/route-${index}`
+    for (let index = 0; index < 256; index++) cache.set(protocol, base(index), base(index) + '/v1')
+    cache.set(protocol, base(1), base(1))
+    expect(cache.get(protocol, base(0))).toBe(base(0) + '/v1')
+    cache.set(protocol, base(256), base(256) + '/v1')
+    expect(cache.get(protocol, base(0))).toBeUndefined()
+    expect(cache.get(protocol, base(1))).toBe(base(1))
+    expect(cache.get(protocol, base(256))).toBe(base(256) + '/v1')
+  })
+
   it('classifies only explicit status or content-type path mismatches', () => {
     expect(isEndpointPathMismatch({ status: 404, headers: {} })).toBe(true)
     expect(isEndpointPathMismatch({ status: 405, headers: {} })).toBe(true)

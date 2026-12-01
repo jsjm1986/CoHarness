@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-01-accepted-work-cleanup.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-01-accepted-work-cleanup.md
+document:
+  en: a5110eefe6b6c547b22425680b8d0ab6b98ea955
+  zh: 468310a2659aeb0d760c7ea062e56ffa9a4969b2
+/agent-note-preserve-ownership-of-accepted-background-work:
+  en: 87f23a353449e93d
+  zh: f6a3aee0e8326546
+/agent-note-preserve-ownership-of-accepted-background-work/problem:
+  en: e885de0e609a3ff0
+  zh: 97f6978553246039
+/agent-note-preserve-ownership-of-accepted-background-work/decision:
+  en: b556c63e59d1964f
+  zh: 719f876a1710b8d8
+/agent-note-preserve-ownership-of-accepted-background-work/alternatives-considered:
+  en: 0b893498c018cacd
+  zh: 4ef366414ad74a1a
+/agent-note-preserve-ownership-of-accepted-background-work/consequences:
+  en: 9076ace863fc645e
+  zh: 2e3286d56a3cb834

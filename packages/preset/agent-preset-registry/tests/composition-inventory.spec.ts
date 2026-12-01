@@ -158,7 +158,7 @@ describe('AgentPresetRegistry.compositionInventory', () => {
       id: 'documented', trust: 'user', name: '我的模式', isDefault: true,
       rows: [{ entryId: 'child', moduleName: '@deepseek-ai/dsh-system-prompt', enabled: true }],
     }])
-    expect(livePresetMounts()).toEqual([])
+    expect(livePresetMounts(ctx.root.fiber)).toEqual([])
   })
 
   it('prefers live mounted rows and preserves a broken discovered preset', async () => {

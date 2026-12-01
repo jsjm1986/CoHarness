@@ -122,15 +122,7 @@ export class DocumentIdentityFs {
             if (!(conflict instanceof DocumentIdentityConflict)) throw conflict
             legacy.verifyLegacyStorage(storage.binding, true)
           }
-          try {
-            await storage.bindDomain(legacy.rootId)
-          } catch (conflict) {
-            try {
-              await storage.recoverDomainMount(legacy.rootId)
-            } catch {
-              throw conflict
-            }
-          }
+          await storage.bindDomain(legacy.rootId, true, { recoverMount: true })
         }
         const store = new DocumentIdentityStore(root, database)
         return new DocumentIdentityFs(root, database, new DocumentMutationExecutor(storage, store, admit), storage)

@@ -245,6 +245,29 @@ describe('AuthorizationService.begin', () => {
       .resolves.toEqual({ status: 'cancelled' })
   })
 
+  it('reports cancellation when withdrawal arrives as a flow rejection propagates', async () => {
+    const ctx = await harness()
+    const controller = new AbortController()
+    const flow = Promise.withResolvers<undefined>()
+    const started = Promise.withResolvers<undefined>()
+    ctx.authorization.registerFlow({ ...committingFlow(ctx), run: () => {
+      started.resolve(undefined)
+      return flow.promise
+    } })
+    const attempt = ctx.authorization.begin({ key: KEY, interaction: surface(), signal: controller.signal })
+    try {
+      await started.promise
+      flow.reject(new Error('flow failed'))
+      await Promise.resolve()
+      controller.abort()
+      await expect(attempt).resolves.toEqual({ status: 'cancelled' })
+      await expect(ctx.credentials.readRecord(KEY)).resolves.toBeUndefined()
+    } finally {
+      flow.resolve(undefined)
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('withdraws a running attempt through cancel(), and ignores cancel() for an idle key', async () => {
     const ctx = await harness()
     const started = Promise.withResolvers<undefined>()

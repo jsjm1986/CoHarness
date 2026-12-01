@@ -7,7 +7,7 @@ kind: "package-reference"
 
 [English](README.md) | 中文
 
-[agent preset](../../preset/agent-preset-registry/README.zh.md) 用来声明「模型看到的工具是哪一种形态」的那一行：`native`（全部 schema）或 `ptc`（只有 `run_code` 加一份生成的 TypeScript SDK）。
+为 [Agent preset](../../preset/agent-preset-registry/README.zh.md) 选择执行器的兼容配置。新 preset 直接挂载[原生执行器](../tool-executor-native/README.zh.md)或 [PTC 执行器](../tool-executor-ptc/README.zh.md)。
 
 ## 概述
 
@@ -28,7 +28,7 @@ kind: "package-reference"
 
 工具注册表搬不进 preset。它的消费者全在宿主平面——[`dsh-agent-loop`](../agent-loop/README.zh.md) 读它的调度器，[`dsh-apiproxy`](../../host/apiproxy/README.zh.md) 读它的 presenter 来渲染工具卡，每个工具插件都往里注册——而一个服务只有在**所有**消费者一起下沉时才能下沉。
 
-preset 能拥有的是这份注册表的**呈现方式**。`ctx.tools.presentAs()` 只为正在挂载的那个 agent 声明，于是一个 PTC mode 会话可以和多个 native 会话同进程并存，各自看到各自的清单。[`dsh-tools`](../tools/README.zh.md) 那一行上的 `mode` 仍然是默认值，供未作声明的 agent 使用。
+preset 为其常驻作用域选择执行器。这一配置会在该作用域中挂载所选执行器，加入 preset 的 Agent 使用对应工具目录。没有作用域执行器的 preset 继承部署的执行器。
 
 <a id="what-it-does"></a>
 ## 它做什么
@@ -51,7 +51,7 @@ preset 能拥有的是这份注册表的**呈现方式**。`ctx.tools.presentAs(
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与暂缓事项
 
-- **运行时仍在宿主平面** —— preset 可以选择 PTC mode，却无法自带它所需的 TypeScript 运行时；未组装运行时的部署也就无法组装任何 PTC mode 的 preset。
+- **运行时仍在宿主平面。** PTC 工具代码使用部署安装的运行时所支持的语言及其生成的 SDK。
 
 <a id="dev-note"></a>
 ### 开发备注

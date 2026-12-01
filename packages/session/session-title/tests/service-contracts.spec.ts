@@ -155,9 +155,10 @@ describe('SessionTitleService configuration and refresh boundaries', () => {
     await settle()
     const disposedRefresh = disposeCtx.sessionTitle.refresh(disposed)
     await settle()
-    detach()
+    const detaching = detach()
     disposePending.resolve({ title: 'ignored', messageSeqs: [disposedMessage.seq] })
     await expect(disposedRefresh).rejects.toThrow(/session disposed/)
+    await detaching
     expect(disposeSignal?.aborted).toBe(true)
   })
 
@@ -331,17 +332,32 @@ describe('SessionTitleService configuration and refresh boundaries', () => {
     const session = ctx.sessions.prepare(SessionId('fallback-detach'))
     const detach = ctx.sessions.enter(session)
     ctx.sessions.announce(session)
+    const detachments: Promise<void>[] = []
     ctx.on('session/event', (subject, event) => {
-      if (subject === session && event.type === 'user/message') detach()
+      if (subject === session && event.type === 'user/message') detachments.push(Promise.resolve(detach()))
     })
     session.append('turn/start', {
       turn: 1,
     })
     appendPrompt(session, 'Detach before the fallback microtask')
+    await Promise.all(detachments)
     await settle()
 
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('fallback title update failed'))
     expect(ctx.sessionTitle.get(session)).toBeUndefined()
+  })
+
+  it('ignores a creation notice for a Session outside the service store', async () => {
+    const ctx = await setup()
+    onTestFinished(() => ctx.fiber.dispose())
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => undefined)
+    const detached = Session.create(SessionId('outside-title-store'))
+    detached.append('turn/start', { turn: 1 })
+    appendPrompt(detached, 'A Session prepared outside this store')
+    ctx.emit('session/created', detached)
+    await settle()
+    expect(ctx.sessionTitle.get(detached)).toBeUndefined()
+    expect(warn).not.toHaveBeenCalled()
   })
 
   it.each(['detached', 'service-unloading'] as const)('contains restored title repair failure when %s', async (kind) => {
@@ -355,7 +371,7 @@ describe('SessionTitleService configuration and refresh boundaries', () => {
     appendPrompt(session, 'Restored prompt without a title')
     const detach = ctx.sessions.enter(session)
     ctx.sessions.announce(session)
-    if (kind === 'detached') detach()
+    if (kind === 'detached') await detach()
     else {
       await Promise.resolve()
       await fiber.dispose()

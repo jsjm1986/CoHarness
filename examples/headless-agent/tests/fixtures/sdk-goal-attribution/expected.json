@@ -1,0 +1,5 @@
+{
+  "finalResponse": "Goal closing reply.",
+  "finishReason": "completed",
+  "replies": ["Goal closing reply.", "Ordinary prompt reply."]
+}

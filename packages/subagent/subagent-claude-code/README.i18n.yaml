@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/subagent/subagent-claude-code/README.md
 document:
-  en: 9f4afc889895264cf3f9885aa92ff257d27230c1
-  zh: 8e3a6c4bb14b91b6002509f7f29876bcdb250f38
+  en: 09ad651cda84696f00c0059e9f9e4f3eda826e87
+  zh: b5c087cf531b486db05992d3205478472f67252b
 /:
   en: 106a80259eef465a
   zh: 07bde2df0c861ceb
@@ -30,8 +30,8 @@ document:
   en: dcb85d9a60cb3472
   zh: f81bd5a258a6abf3
 /deepseek-ai-dsh-subagent-claude-code/persistent-members:
-  en: ebd33436c7cb3752
-  zh: 34eb085600ede579
+  en: 1b66b549ac97f3d4
+  zh: c866448efad7de0f
 /deepseek-ai-dsh-subagent-claude-code/product-compatibility-and-evidence:
   en: d5b832a5ae316139
   zh: cba475777857c7af

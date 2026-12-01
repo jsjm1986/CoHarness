@@ -1226,6 +1226,13 @@ describe('Node errno classification', () => {
     await expect(readWholeBytes(localTarget(file), undefined, 1024)).rejects.toMatchObject({ name: 'FsError', code: 'FS_NOT_REGULAR_FILE' })
   })
 
+  it('assembles a full chunk and a short final chunk without changing any bytes', async () => {
+    const file = join(dir, 'chunk-boundary.bin')
+    const content = Buffer.concat([Buffer.alloc(64 * 1024, 0x15), Buffer.from([0x36, 0xff])])
+    await writeFile(file, content)
+    expect(await readWholeBytes(localTarget(file), undefined, content.length)).toEqual(content)
+  })
+
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('maps unreadable file content to FS_PERMISSION_DENIED', async () => {
     const file = join(dir, 'locked.txt')
     await writeFile(file, 'secret')

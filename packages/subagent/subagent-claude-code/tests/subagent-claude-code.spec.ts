@@ -250,6 +250,10 @@ function permissionDenied(): SDKPermissionDeniedMessage {
   }
 }
 
+const initializedQuery: Awaited<ReturnType<Query['initializationResult']>> = {
+  commands: [], agents: [], output_style: 'default', available_output_styles: [], models: [], account: {},
+}
+
 function queryFrom(
   messages: readonly SDKMessage[],
   after?: Error,
@@ -259,7 +263,10 @@ function queryFrom(
     for (const message of messages) yield message
     if (after !== undefined) throw after
   }
-  return Object.assign(stream(), { close }) as unknown as Query
+  const query: Partial<Query> = Object.assign(stream(), {
+    close, initializationResult: () => Promise.resolve(initializedQuery),
+  })
+  return query as Query
 }
 
 function waitingQuery(signal: AbortSignal, close = vi.fn()): Query {
@@ -344,6 +351,26 @@ afterEach(() => {
 })
 
 describe('named persistent member routes', () => {
+  it('binds the member route when LLM starts after the provider and when LLM is replaced', async () => {
+    const ctx = new Context()
+    try {
+      provideWorkingDirectoryFixture(ctx)
+      await ctx.plugin(SubagentRuntime)
+      await ctx.plugin(LocalSubprocessRuntime)
+      await ctx.plugin(claudeCode, { providerName: 'claude-code' })
+      const provider = ctx.subagents.getProvider('claude-code')!
+      const route = provider.agentRouteDefaults!.provider
+      const first = await ctx.plugin(LlmRuntime)
+      expect(ctx.llm.listProviders().map(entry => entry.id)).toEqual([route])
+      await first.dispose()
+      await ctx.plugin(LlmRuntime)
+      expect(ctx.subagents.getProvider('claude-code')!.agentRouteDefaults!.provider).toBe(route)
+      expect(ctx.llm.listProviders().map(entry => entry.id)).toEqual([route])
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('keeps default and named routes independent through registration and disposal', async () => {
     const ctx = new Context()
     try {
@@ -1515,6 +1542,28 @@ describe('run publication, cancellation, and settlement', () => {
     await run.dispose()
   })
 
+  it('waits for the SDK spawn callback across an asynchronous initialization step', async () => {
+    const child = fakeChild()
+    const receivedInit = Promise.withResolvers<undefined>()
+    const releaseInit = Promise.withResolvers<undefined>()
+    const unused = fakeRun()
+    queryMock.mockImplementationOnce(({ options }) => Object.assign(queryFrom([]), {
+      initializationResult: async () => {
+        receivedInit.resolve(undefined)
+        await releaseInit.promise
+        options.spawnClaudeCodeProcess!(sdkSpawnOptions())
+        return initializedQuery
+      },
+    }))
+    const runPromise = startClaudeCodeRun(request(), { ...unused.spec, spawn: () => child.handle })
+    await receivedInit.promise
+    releaseInit.resolve(undefined)
+    const run = await runPromise
+    await run.result
+    await run.dispose()
+    expect(child.waitForExit).toHaveBeenCalledOnce()
+  })
+
   it('rejects pre-abort and every incomplete startup transaction', async () => {
     const preAborted = new AbortController()
     preAborted.abort()
@@ -1784,6 +1833,18 @@ describe('run publication, cancellation, and settlement', () => {
 })
 
 describe('query and process disposal', () => {
+  it('retains independent query, managed range and provider outcome failures', async () => {
+    const closeError = new Error('query close detail')
+    const waitForExitError = new Error('range observation detail')
+    const doneError = new Error('command outcome detail')
+    const child = fakeChild({ waitForExitError, doneError })
+    const completion = disposeClaudeCodeChild({ close: () => { throw closeError } }, child.handle)
+    await expect(completion).rejects.toThrow(expectedFailureDiagnostic('teardown', 'unknown'))
+    const failure = await completion.catch((error: unknown) => error)
+    if (!(failure instanceof Error) || !(failure.cause instanceof AggregateError)) throw new Error('missing cleanup failures')
+    expect(failure.cause.errors).toEqual([closeError, waitForExitError, doneError])
+  })
+
   it('closes the query, terminates the tree, and waits for direct-child outcome', async () => {
     const child = fakeChild()
     const close = vi.fn()

@@ -200,6 +200,68 @@ afterEach(async () => {
 })
 
 describe('SessionProjectionCache write policy', () => {
+  it('drains a checkpoint already waiting on persistence before retiring the storage domain', async () => {
+    const { ctx, root, fiber, cache } = await harness()
+    const id = SessionId('checkpoint-during-unload')
+    const created = whenWritten(ctx, id)
+    const session = ctx.sessions.create(id)
+    await created
+    const entered = Promise.withResolvers<undefined>()
+    const persisted = Promise.withResolvers<undefined>()
+    const withdraw = ctx.on('session/flush', (target) => {
+      if (target !== session) return
+      entered.resolve(undefined)
+      return persisted.promise
+    })
+    try {
+      mark(session, ['durable at retirement'])
+      const checkpoint = cache.write(session)
+      await entered.promise
+      const retired = fiber.dispose()
+      persisted.resolve(undefined)
+      await Promise.all([checkpoint, retired])
+      expect((await storedRows(root, id))?.['cache-test/marks']?.val).toEqual({ marks: ['durable at retirement'] })
+    } finally {
+      persisted.resolve(undefined)
+      withdraw()
+    }
+  })
+
+  it('stops checkpoint admission and scheduling when the storage domain withdraws before the cache', async () => {
+    const { ctx, root, cache } = await harness()
+    const id = SessionId('checkpoint-after-storage-withdrawal')
+    const created = whenWritten(ctx, id)
+    const session = ctx.sessions.create(id)
+    await created
+    vi.useFakeTimers()
+    try {
+      mark(session, ['dirty before withdrawal'])
+      expect(vi.getTimerCount()).toBe(1)
+      await ctx.storageDomain.closeAll()
+      expect(vi.getTimerCount()).toBe(0)
+
+      mark(session, ['dirty after withdrawal'])
+      expect(vi.getTimerCount()).toBe(0)
+      await expect(cache.write(session)).rejects.toThrow('session projection cache is closed')
+      expect((await storedRows(root, id))?.['cache-test/marks']?.seq).toBe(-1)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('stores and reopens a Session whose identifier cannot be a per-record filename', async () => {
+    const first = await harness()
+    const id = SessionId('workspace/notes:2026')
+    const session = first.ctx.sessions.create(id)
+    mark(session, ['fresh'])
+    await first.cache.write(session)
+    await first.fiber.dispose()
+
+    const reopened = await harness({ root: first.root })
+    expect(reopened.cache.cachedSnapshot(session.header, SessionLogOffset(0))).toEqual({
+      asOfSeq: 0,
+      values: { 'cache-test/marks': { marks: ['fresh'] } },
+    })
+  })
+
   it('identifies each durable checkpoint replacement independently of log sequence or wire views', async () => {
     const { ctx, cache } = await harness()
     const id = SessionId('checkpoint-revision')
@@ -818,6 +880,38 @@ describe('SessionProjectionCache cold-read seeding', () => {
     expect(apply).toHaveBeenCalledTimes(7) // 2 tail + 5 full
     await created
     expect((await storedRows(root, fresh.id))?.['cache-test/count']?.seq).toBe(4)
+  })
+
+  it('rebuilds a stale cold-read checkpoint from the authoritative events', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-projcache-'))
+    roots.push(root)
+    const meta = headerOf(SessionId('cold-stale-row'))
+    await seedRecord(root, meta.id, {
+      'cache-test/marks': { ver: 1, seq: SessionSeq(1), val: { marks: 'previous representation' } },
+    })
+    const { cache, ctx } = await harness({ root })
+    const refreshed = whenWritten(ctx, meta.id)
+    expect(cache.coldSnapshot(meta, SessionLogOffset(0), storedLog([['fresh']]))).toEqual({
+      asOfSeq: 2,
+      values: { 'cache-test/marks': { marks: ['fresh'] } },
+    })
+    await refreshed
+    expect((await storedRows(root, meta.id))?.['cache-test/marks']?.val).toEqual({ marks: ['fresh'] })
+  })
+
+  it('propagates a full-log projection failure when there is no checkpoint to discard', async () => {
+    const { cache, ctx } = await harness()
+    const failure = new Error('projection cannot interpret the stored log')
+    ctx.sessionProjections.register({
+      ...secondaryMarksUnit,
+      apply: () => { throw failure },
+    })
+    const restore = vi.spyOn(ctx.sessionProjections, 'restore')
+    const meta = headerOf(SessionId('cold-fold-failure'))
+
+    expect(() => cache.coldSnapshot(meta, SessionLogOffset(0), storedLog([['fresh']]))).toThrow(failure)
+    expect(restore).toHaveBeenCalledOnce()
+    expect(cache.checkpointRevision(meta.id)).toBeUndefined()
   })
 
   it('coldSnapshot write-back is fail-soft: a failed durable write logs and never throws', async () => {

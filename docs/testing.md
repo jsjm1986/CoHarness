@@ -6,7 +6,7 @@ Testing tiers and evidence requirements. Commands: [AGENTS.md](../AGENTS.md); ra
 
 ## Tiers
 
-- **Gateway plugins** (`pnpm run test:plugins`): plugin suites are required runtime CI checks; plugin changes trigger Gateway integration checks ([details](../.agents/notes/implemented/testing/2026-09-17-required-gateway-plugin-tests.md)).
+- **Gateway plugin tests** (`pnpm run test:plugins`) run the same source suites as runtime CI. Plugin changes also trigger Gateway integration checks ([details](../.agents/notes/implemented/testing/2026-09-17-required-gateway-plugin-tests.md)).
 
 - **Unit** (`pnpm run test`): Vitest runs package/example `tests/**` and `scripts/**/*.spec.ts` beside their owners. Every registry needs an HMR-safety test: dispose its contributing fiber and assert cleanup. Prioritize edge cases, failures, ordering, races and permanent regressions; see `packages/core/agent-loop/tests/contract-regressions.spec.ts`.
 - **Coverage gate** (`pnpm run test:coverage`): the gating run, per-file 100% on `packages/*/*/src`. Uncovered lines may be dead code to delete. Coverage is necessary but cannot prove shipped behavior. `packages/shell/pwsh-local/src` needs a real `pwsh`: executor suites self-skip on pwsh-less hosts where `vitest.config.ts` exempts the file; CI ships pwsh and enforces the bar.

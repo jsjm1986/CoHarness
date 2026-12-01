@@ -733,38 +733,46 @@ export async function apply(ctx: Context, config: Config, session?: Session): Pr
   const agents = ctx.get('agents')
   /* v8 ignore next -- shipped preset compositions always include the Agent registry. */
   if (agents === undefined) throw new Error('tool-subagent: standing `modelSelectionSettings` requires the Agent registry')
-  const scopedInstalls = new WeakMap<Agent, ReturnType<Context['inject']>>()
+  const scopedInstalls = new Map<Agent, { fiber: ReturnType<Context['inject']>; close(): void }>()
+  const withdrawals = new Set<Promise<void>>()
   const installing = new WeakSet<Agent>()
+  let closed = false
   const belongsToComposition = (candidate: Agent): boolean =>
     scopeChainOf(scopeOf(candidate.ctx)).includes(compositionScope)
   const installScoped = (candidate: Agent): ReturnType<Context['inject']> | undefined => {
+    if (closed) return
     const existing = scopedInstalls.get(candidate)
-    if (existing !== undefined) return existing
+    if (existing !== undefined) return existing.fiber
     if (installing.has(candidate)) return
     // Reserve before the injected fiber runs: tool registration emits
     // `tools/change` synchronously, which re-enters the reconciliation below.
     installing.add(candidate)
     let fiber: ReturnType<Context['inject']>
+    let open = true
     try {
       const policy = selectForSession(candidate.session)
       fiber = candidate.ctx.inject(['tools', 'subagents', 'systemPrompt'], async (runtimeCtx) => {
         if (presets.configured) await presets.validate(ctx)
-        install(runtimeCtx, policy)
+        if (open && !closed) install(runtimeCtx, policy)
       })
     } finally {
       installing.delete(candidate)
     }
-    scopedInstalls.set(candidate, fiber)
+    scopedInstalls.set(candidate, { fiber, close: () => { open = false } })
     return fiber
   }
   const removeScoped = (candidate: Agent): void => {
-    const fiber = scopedInstalls.get(candidate)
-    if (fiber === undefined) return
+    const installation = scopedInstalls.get(candidate)
+    if (installation === undefined) return
     scopedInstalls.delete(candidate)
+    installation.close()
     /* v8 ignore next 3 -- Cordis Fiber disposal contains registration cleanup failures; this is the final diagnostic sink. */
-    void fiber.dispose().catch((error: unknown) => {
+    const withdrawal = installation.fiber.dispose().catch((error: unknown) => {
       ctx.logger.warn(`tool-subagent: failed to remove recomposed Agent "${candidate.id}" definitions: ${renderSubagentFailure(error)}`)
+    }).finally(() => {
+      withdrawals.delete(withdrawal)
     })
+    withdrawals.add(withdrawal)
   }
   const reconcileComposedAgents = (): void => {
     for (const candidate of agents.list()) {
@@ -786,5 +794,10 @@ export async function apply(ctx: Context, config: Config, session?: Session): Pr
   // Presets are optional for this Consumer; keep the event name available at
   // runtime without making the package depend on the preset roster's types.
   ctx.on('agent-preset/recomposed' as never, reconcileComposedAgents as never)
+  ctx.effect(() => async () => {
+    closed = true
+    for (const candidate of scopedInstalls.keys()) removeScoped(candidate)
+    await Promise.all(withdrawals)
+  }, 'tool-subagent: Agent definitions')
   reconcileComposedAgents()
 }

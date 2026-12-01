@@ -76,6 +76,51 @@ describe('startInProcessRun', () => {
     await run.dispose()
   })
 
+  it('rejects completed child output when execution authority cannot relay it', async () => {
+    const { ctx, parent } = await setup([textResponse('driver answer')])
+    const scope = {
+      parentSessionId: parent.id, inputs: [], primaryActorUserId: 1, unverifiedHistory: false,
+    }
+    const failure = new Error('execution authority relay failed')
+    const relay = vi.fn(async () => { throw failure })
+    ctx.provide('executionAuthority', { relay, capture: () => scope, inherit: vi.fn() })
+    try {
+      const run = await startInProcessRun(request(parent), {})
+      try {
+        await expect(run.result).rejects.toBe(failure)
+        expect(relay).toHaveBeenCalledOnce()
+      } finally { await run.dispose() }
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it.each(['child', 'relay'] as const)('settles managed cancellation during the %s without releasing unrelayed output', async (stage) => {
+    const { ctx, parent, adapter } = await setup(stage === 'child' ? ['hang'] : [textResponse('driver answer')])
+    const controller = new AbortController()
+    const relayEntered = Promise.withResolvers<undefined>()
+    const scope = {
+      parentSessionId: parent.id, inputs: [], primaryActorUserId: 1, unverifiedHistory: false,
+    }
+    const relay = vi.fn(async (_session: unknown, _scope: unknown, _id: unknown, signal: AbortSignal) => {
+      relayEntered.resolve(undefined)
+      await new Promise<never>((_resolve, reject) => {
+        signal.addEventListener('abort', () => { reject(new Error('relay canceled')) }, { once: true })
+      })
+    })
+    ctx.provide('executionAuthority', { relay, capture: () => scope, inherit: vi.fn() } as never)
+    const run = await startInProcessRun(request(parent, controller.signal), {})
+    try {
+      if (stage === 'child') await vi.waitFor(() => { expect(adapter.requests).toHaveLength(1) })
+      else await relayEntered.promise
+      controller.abort()
+      await expect(run.result).resolves.toEqual({ output: [], stopReason: 'aborted' })
+      expect(relay).toHaveBeenCalledTimes(stage === 'child' ? 0 : 1)
+    } finally {
+      controller.abort()
+      await run.dispose()
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('returns only after publication, drives a fresh child, and disposes it', async () => {
     const { ctx, parent } = await setup([textResponse('driver answer')])
     const run = await startInProcessRun(request(parent), {})

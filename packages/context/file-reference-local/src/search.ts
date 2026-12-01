@@ -88,6 +88,7 @@ export class WorkspaceFileSearch {
   /** Monotonic invalidation counter; a settled index below it is stale. */
   private invalidations = 0
   private disposed = false
+  private retirement: Promise<void> | undefined
 
   constructor(
     private readonly root: string,
@@ -140,13 +141,15 @@ export class WorkspaceFileSearch {
     this.invalidations += 1
   }
 
-  /** Abort traversal and make later queries return no candidates. */
-  dispose(): void {
-    if (this.disposed) return
+  /** Abort traversal, close admission, and wait for any in-flight scan. */
+  dispose(): Promise<void> {
+    if (this.retirement !== undefined) return this.retirement
     this.disposed = true
-    this.generation?.controller.abort(new Error('file search index disposed'))
+    const generation = this.generation
+    generation?.controller.abort(new Error('file search index disposed'))
     this.generation = undefined
     this.settled = undefined
+    return this.retirement = Promise.allSettled(generation === undefined ? [] : [generation.promise]).then(() => undefined)
   }
 
   /**
@@ -183,7 +186,7 @@ export class WorkspaceFileSearch {
          * rejection handler instead; the guard only covers a scan that finished
          * its last directory in the instant before the abort landed, and must
          * not hand a disposed index its entries back. */
-        if (this.disposed) return entries
+        if (this.disposed) return []
         this.generation = undefined
         this.settled = { entries, startedAt }
         return entries

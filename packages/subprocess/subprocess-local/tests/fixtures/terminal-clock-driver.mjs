@@ -75,19 +75,13 @@ for (const scenario of selected === 'all' ? ['normal', 'frozen', 'recovery', 'pa
   const root = await mkdtemp(join(tmpdir(), 'dsh-terminal-clock-'))
   const originalNow = Date.now, originalPath = process.env.PATH
   const originalReadDirectory = filesystem.readdirSync, originalReadFile = filesystem.readFileSync, originalCommand = childProcess.execFileSync
-  const originalPrepend = process.prependListener
   let ctx, handle, descendant, sibling, siblingDescendant, termination, primaryError, retainedExits = [], unreadable = false
   let windowsInput
   const failures = []
   const confirmed = new Set()
   const close = async operation => { try { await operation() } catch (error) { failures.push(error) } }
   try {
-    if (scenario === 'recovery' || scenario === 'partial' || scenario === 'windows-read') process.prependListener = function (event, listener) {
-      if (event === 'exit') retainedExits.push(listener)
-      return originalPrepend.call(this, event, listener)
-    }
     ctx = await boot('terminal-clock', resolveConfigPath(config, undefined))
-    process.prependListener = originalPrepend
     if (scenario === 'windows-read') {
       const inspectorEntry = process.env.DSH_TERMINAL_CLOCK_WINDOWS_INSPECTOR_ENTRY
       const posixEntry = process.env.DSH_TERMINAL_CLOCK_POSIX_INSPECTOR_ENTRY
@@ -100,8 +94,10 @@ for (const scenario of selected === 'all' ? ['normal', 'frozen', 'recovery', 'pa
     }
     // Without a user-manager executable, Linux selects its documented terminal-session fallback.
     process.env.PATH = ''
+    const exitListenersBeforeSpawn = new Set(process.listeners('exit'))
     handle = await ctx.subprocess.spawnTerminal({ argv: [process.execPath, '-e', leaderProgram, join(root, 'child.json'), join(root, 'term.json')],
       cwd: root, rows: 24, cols: 80, terminalType: 'dumb', graceMs: 100, shellActivity: scenario === 'partial' || scenario === 'windows-read' })
+    retainedExits = process.listeners('exit').filter(listener => !exitListenersBeforeSpawn.has(listener))
     handle.output.resume()
     descendant = (await json(join(root, 'child.json'))).pid
     assert.ok(Number.isSafeInteger(descendant) && descendant > 0 && descendant !== handle.pid)
@@ -218,7 +214,6 @@ for (const scenario of selected === 'all' ? ['normal', 'frozen', 'recovery', 'pa
   } catch (error) { primaryError = error; throw error }
   finally {
     Date.now = originalNow
-    process.prependListener = originalPrepend
     unreadable = false
     windowsInput?.setUnavailable(false)
     filesystem.readdirSync = originalReadDirectory; filesystem.readFileSync = originalReadFile; childProcess.execFileSync = originalCommand; syncBuiltinESMExports()

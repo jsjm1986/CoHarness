@@ -2,7 +2,7 @@ import type { Fiber } from '@deepseek-ai/cordis'
 import type { McpCloseResult, McpConnectionStatus } from './types.ts'
 
 /**
- * Connection status and cleanup results keyed by the owning Cordis Fiber.
+ * Connection status and cleanup results stored on the owning Cordis Fiber.
  * The cell survives reloads of that Fiber and remains readable after final
  * disposal, which detaches existing observers.
  *
@@ -106,7 +106,8 @@ export class McpStatusCell implements McpConnectionStatusHandle {
   }
 }
 
-const cellsByFiber = new WeakMap<Fiber, McpStatusCell>()
+const statusCell = Symbol('mcp-client.statusCell')
+type McpFiber = Fiber & { [statusCell]?: McpStatusCell }
 
 /**
  * Create or reuse a Fiber's status cell without discarding prior cleanup results.
@@ -115,10 +116,11 @@ const cellsByFiber = new WeakMap<Fiber, McpStatusCell>()
  * @returns the stable writable cell for this Fiber.
  */
 export function registerStatusCell(fiber: Fiber, warn: (message: string, error: unknown) => void): McpStatusCell {
-  let cell = cellsByFiber.get(fiber)
+  const owner: McpFiber = fiber.ctx.fiber
+  let cell = owner[statusCell]
   if (cell === undefined) {
     cell = new McpStatusCell(warn)
-    cellsByFiber.set(fiber, cell)
+    owner[statusCell] = cell
   } else cell.setWarningSink(warn)
   return cell
 }
@@ -129,5 +131,6 @@ export function registerStatusCell(fiber: Fiber, warn: (message: string, error: 
  * @returns the retained cell, or `undefined` before the MCP instance registers one.
  */
 export function connectionStatusIn(fiber: Fiber): McpConnectionStatusHandle | undefined {
-  return cellsByFiber.get(fiber.ctx.fiber)
+  const owner: McpFiber = fiber.ctx.fiber
+  return owner[statusCell]
 }

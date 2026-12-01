@@ -136,13 +136,15 @@ function* preserveEmptyNativeText(state: TextBlockState): Generator<StreamChunk>
 /**
  * Map pi-ai usage (reasoning folded into output by pi-ai).
  * @param usage - cumulative usage from the terminal pi-ai event.
- * @returns harness counts with pi-ai's exact total; cache buckets are always
+ * @returns harness counts with pi-ai's exact total, or undefined for an invalid sample. Cache buckets are always
  *   emitted because pi-ai reports a numeric zero — a measured bucket, not
  *   absence — and turn-level aggregation treats an omitted bucket as
  *   unreported, which would hide a whole turn's cache totals when one
  *   zero-cache step sits beside cache-using steps.
  */
-export function mapUsage(usage: PiUsage): TokenUsage {
+export function mapUsage(usage: PiUsage): TokenUsage | undefined {
+  if (![usage.input, usage.output, usage.totalTokens, usage.cacheRead, usage.cacheWrite,
+    usage.input + usage.cacheRead + usage.cacheWrite].every(count => Number.isSafeInteger(count) && count >= 0)) return undefined
   return {
     inputTokens: usage.input,
     outputTokens: usage.output,
@@ -574,7 +576,8 @@ export async function* toStreamChunks(
       }
       const transformedTextThinking = [...textStates.values()]
         .some(state => state.parser.transformed)
-      yield { type: 'usage', usage: mapUsage(event.message.usage) }
+      const usage = mapUsage(event.message.usage)
+      if (usage !== undefined) yield { type: 'usage', usage }
       yield {
         type: 'finish',
         reason: mapStopReason(
@@ -595,7 +598,8 @@ export async function* toStreamChunks(
           yield* drainQueued()
         } while (queuedCount() > 0 || pendingNativeIndex() !== undefined)
       }
-      yield { type: 'usage', usage: mapUsage(event.error.usage) }
+      const usage = mapUsage(event.error.usage)
+      if (usage !== undefined) yield { type: 'usage', usage }
       yield {
         type: 'finish',
         reason: mapStopReason(

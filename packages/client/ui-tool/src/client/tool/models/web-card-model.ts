@@ -12,9 +12,10 @@
  * a running call always takes the generic path.
  * @module
  */
-import type { WebBlockProps } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { WebBlockProps, WebSourceView } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ToolCallBlock } from './tool-call-model.ts'
 import { parsedToolCall } from './raw-tool-call.ts'
+import { detailRecord } from './detail-model-shared.ts'
 
 /** Distributive `Omit` over a discriminated union. */
 type DistributiveOmit<T, K extends keyof T> = T extends unknown ? Omit<T, K> : never
@@ -37,39 +38,32 @@ export type WebCardModelProps = DistributiveOmit<WebBlockProps, 'labels' | 'clas
  *   cannot be trusted to be one of the compiled variants, and a generic result
  *   view (a web tool's error path returns the generic card, whose text the
  *   generic path preserves).
- * - A web card whose `kind` this UI version does not know (a newer host's
- *   value): the wire cannot be trusted to be `search` or `fetch`, so it takes
- *   the generic path rather than rendering as a malformed fetch.
+ * - A web card with an unknown `kind` or invalid display fields.
  * @param block - RunningToolCall or ToolResultNode off the snapshot caches.
  * @returns the web-card props, or null for the generic path.
  */
 export function webCardModel(block: ToolCallBlock): WebCardModelProps | null {
   // Running calls have no result view; the web card is result-only.
   if (!('kind' in block)) return null
-  const result = block.resultView
-  if (result?.card !== 'web') return null
+  const result: unknown = block.resultView
+  if (!detailRecord(result) || result.card !== 'web' || typeof result.truncated !== 'boolean') return null
   if (result.kind === 'search') {
-    return {
-      kind: 'search',
-      answer: result.answer,
-      sources: result.sources.map(source => ({
-        url: source.url,
-        title: source.title,
-        snippet: source.snippet,
-        publishedAt: source.publishedAt,
-      })),
-      truncated: result.truncated,
+    const { answer, sources: entries } = result
+    if ((answer !== undefined && typeof answer !== 'string') || !Array.isArray(entries)) return null
+    const candidates: readonly unknown[] = entries
+    const sources: WebSourceView[] = []
+    for (const source of candidates) {
+      if (!detailRecord(source)) return null
+      const { url, title, snippet, publishedAt } = source
+      if (typeof url !== 'string' || (title !== undefined && typeof title !== 'string')
+        || (snippet !== undefined && typeof snippet !== 'string')
+        || (publishedAt !== undefined && typeof publishedAt !== 'string')) return null
+      sources.push({ url, title, snippet, publishedAt })
     }
+    return { kind: 'search', answer, sources, truncated: result.truncated }
   }
-  // Discriminate `fetch` explicitly rather than treating it as the else of
-  // `search`: a `kind` this UI version does not know arrives over the wire from
-  // a newer host, and reading it as a fetch would draw an empty URL and
-  // `HTTP undefined`. It takes the generic path, the same wire-boundary default
-  // an unknown `card` tag takes above. The static union narrows `kind` to
-  // `'fetch'` here, but the runtime value is off the wire, so the guard and its
-  // null fallthrough are load-bearing despite the type.
-  // oxlint-disable-next-line typescript/no-unnecessary-condition
   if (result.kind === 'fetch') {
+    if (typeof result.url !== 'string' || typeof result.statusCode !== 'number' || !Number.isInteger(result.statusCode)) return null
     return {
       kind: 'fetch',
       url: result.url,

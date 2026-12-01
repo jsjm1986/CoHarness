@@ -1,6 +1,6 @@
 /** User-uploaded document storage seam (`ctx.userDocs`). @module @deepseek-ai/dsh-userdoc */
 
-import { Context, Service } from '@deepseek-ai/cordis'
+import type { Context } from '@deepseek-ai/cordis'
 import type {
   ResolveUserDocTarget,
   BeginUserDocUpload,
@@ -239,9 +239,35 @@ declare module '@deepseek-ai/cordis' {
  * policy therefore has one auditable home, and `save` never defaults a target
  * of its own.
  */
-export abstract class UserDocStore extends Service {
-  constructor(ctx: Context) {
-    super(ctx, 'userDocs')
+export abstract class UserDocStore {
+  private readonly consumerDrains = new Set<() => Promise<void>>()
+
+  /** @param ctx - optional publication context for implementations without resources to drain. */
+  constructor(ctx?: Context) {
+    if (ctx !== undefined) ctx.provide('userDocs', this)
+  }
+
+  /**
+   * Retain a consumer's admitted document operations through shared-owner shutdown.
+   * @param drain - idempotent stop-and-join operation that keeps the store usable until it settles.
+   * @returns a disposer to release the registration after the consumer has drained.
+   */
+  retainConsumer(drain: () => Promise<void>): () => void {
+    this.consumerDrains.add(drain)
+    return () => { this.consumerDrains.delete(drain) }
+  }
+
+  /**
+   * Wait for admitted consumers before closing provider resources.
+   * @param dispose - teardown for this provider after the store is withdrawn.
+   * @returns after every retained consumer and the provider finish; preserves cleanup failures.
+   */
+  protected async disposeAfterConsumers(dispose: () => Promise<void>): Promise<void> {
+    const settled = await Promise.allSettled([...this.consumerDrains].map(async drain => drain()))
+    const errors = settled.filter(result => result.status === 'rejected').map((result): unknown => result.reason)
+    try { await dispose() } catch (error) { errors.push(error) }
+    if (errors.length === 1) throw errors[0]
+    if (errors.length > 1) throw new AggregateError(errors, 'Document store cleanup failed.')
   }
 
   /** Deployment-resolved upload policy, shared with client-side intake pre-checks. */

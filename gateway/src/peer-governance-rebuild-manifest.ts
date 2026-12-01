@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import type { ProjectNameKeyring } from './project-name-keyring.ts'
 
-export const GOVERNANCE_REBUILD_SCHEMA_VERSION = 152
+export const GOVERNANCE_REBUILD_SCHEMA_VERSION = 155
 const dispositions = {safe:'restore-safe',reset:'reset-and-review',node:'node-owned',ephemeral:'ephemeral'} as const
 export type GovernanceColumnDisposition = typeof dispositions[keyof typeof dispositions]
 export interface GovernanceRebuildColumn {name:string;disposition:GovernanceColumnDisposition}
@@ -199,10 +199,17 @@ const schema148Tables = {
   ...schema144Tables,
   conversation_draft_reservations: columns({"node":"organization_id,scope_key,draft_id,session_id,user_id,project_id,cwd,visibility,agent_preset,created_at,updated_at,lease_expires_at,ssh_target_id,runtime_id,runtime_namespace,model_selection"}),
 } as const
-export const governanceRebuildTables = {
+const schema152Tables = {
   ...schema148Tables,
   project_decisions:columns({node:'organization_id,runtime_id,project_id,runtime_namespace,decision_id,session_id,root_session_id,call_id,questions,scope_id,opened_seq,version,state,adopted_event_seq,adopted_batch_id,opening_turn,opening_step,continuation_turn,continuation_seq,historical,continuation'}),
   project_decision_versions:columns({node:'organization_id,runtime_id,decision_id,version,submission_id,actor_id,actor_public_id,action,answers,reason,input_id,participant,recorded_at'}),
+} as const
+export const governanceRebuildTables = {
+  ...schema152Tables,
+  conversation_archive_file_cleanup: [
+    ...schema152Tables.conversation_archive_file_cleanup,
+    ...columns({ node: 'expected_bytes,expected_sha256' }),
+  ].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
 } as const
 export type GovernanceRebuildTable = keyof typeof governanceRebuildTables
 type GovernanceInventoryTables = Partial<Record<GovernanceRebuildTable,readonly GovernanceRebuildColumn[]>>
@@ -216,6 +223,7 @@ const schema139Inventory=inventory(schema139Tables)
 const schema143Inventory=inventory(schema143Tables)
 const schema144Inventory=inventory(schema144Tables)
 const schema148Inventory=inventory(schema148Tables)
+const schema152Inventory=inventory(schema152Tables)
 const currentInventory=inventory(governanceRebuildTables)
 /** Resolve only reviewed immutable payload inventories; no newer-schema fallback is permitted.
  * @param version - final migration version sealed into the source package.
@@ -228,7 +236,8 @@ export function governanceRebuildInventory(version:number){
     :version===143?schema143Inventory
     :version===144||version===145||version===146||version===147?schema144Inventory
     :version===148||version===149?schema148Inventory
-    :version===150||version===151||version===GOVERNANCE_REBUILD_SCHEMA_VERSION?currentInventory:undefined
+    :version===150||version===151||version===152?schema152Inventory
+    :version===153||version===154||version===155?currentInventory:undefined
 }
 /** Stable per-column decisions also accompany the encrypted package for administrator review. */
 export const governanceRebuildDispositions = currentInventory.dispositions

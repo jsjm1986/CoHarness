@@ -46,7 +46,7 @@ The package needs a session store, a session persistence backend, and the storag
 - name: '@deepseek-ai/dsh-workspace'
 ```
 
-With these rows mounted, creating a project shows up in the list immediately and survives a restart; the first start also groups existing sessions by the directory they ran in. If a required peer is missing, the workspace feature stays unavailable until it is mounted.
+With these rows mounted, a new project appears in lookups and lists once its record and position are durable. The first start groups existing sessions by their recorded directories. If a required peer is missing, the workspace feature stays unavailable until it is mounted. Archive checks begin when the registry has loaded its stored state. Registry or storage shutdown stops admission and drains queued registry mutations before closing the storage domain.
 
 ### Creating and ordering projects
 

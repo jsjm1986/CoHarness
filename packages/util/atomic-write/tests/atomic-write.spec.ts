@@ -236,6 +236,31 @@ describe('writeFileAtomic', () => {
     expect((await readdir(dir)).filter(entry => entry.includes('.tmp'))).toEqual([])
   })
 
+  it('cancels Windows rename backoff without another attempt', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    await writeFile(target, 'old')
+    const controller = new AbortController()
+    const cancelled = new Error('cancelled by owner')
+    const waiting = Promise.withResolvers<undefined>()
+    const addListener = controller.signal.addEventListener.bind(controller.signal)
+    vi.spyOn(controller.signal, 'addEventListener').mockImplementation((...args) => {
+      addListener(...args)
+      if (args[0] === 'abort') waiting.resolve(undefined)
+    })
+    state.renameFailures.push('EBUSY')
+
+    const replacement = writeFileAtomic(target, 'new', { mode: 0o600, signal: controller.signal })
+    const outcome = replacement.catch((error: unknown) => error)
+    await waiting.promise
+    controller.abort(cancelled)
+    expect(await outcome).toBe(cancelled)
+    expect(state.renameAttempts).toBe(1)
+    expect(await readFile(target, 'utf8')).toBe('old')
+    expect(await readdir(dir)).toEqual(['document'])
+  })
+
   it('does not retry a Windows rename failure without a transient code', async () => {
     vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
     const dir = await scratch()
@@ -355,6 +380,43 @@ describe('withFileLock', () => {
     await expect(withFileLock(target, async () => await readFile(`${target}.lock`, 'utf8'), { waitMs: 0 }))
       .resolves.toBe(record(process.pid))
     expect(await readdir(dir)).toEqual([])
+  })
+
+  it('does not start an operation when lock recovery uses up its acquisition deadline', async () => {
+    probeExited()
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    await writeFile(`${target}.lock`, record(EXITED_PID))
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000)
+    state.afterClaim = () => {
+      clock.mockReturnValue(1_100)
+      return Promise.resolve()
+    }
+    const operation = vi.fn(async () => 'acquired')
+    await expect(withFileLock(target, operation, { waitMs: 100 })).rejects.toThrow(/timed out/)
+    expect(operation).not.toHaveBeenCalled()
+    expect(await readdir(dir)).toEqual([])
+  })
+
+  it('preserves the operation error when releasing the writer lock also fails', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const original = new Error('disk write failed')
+    state.lockRemovalFails = true
+    await expect(withFileLock(target, () => Promise.reject(original))).rejects.toMatchObject({
+      name: 'AggregateError',
+      errors: [original, expect.objectContaining({ code: 'EBUSY' })],
+    })
+  })
+
+  it('reports an unreleased writer lock after the operation succeeds', async () => {
+    const target = join(await scratch(), 'document')
+    state.lockRemovalFails = true
+    await expect(withFileLock(target, async () => {
+      await writeFile(target, 'committed')
+    })).rejects.toMatchObject({ code: 'EBUSY', message: 'EBUSY: injected lock removal failure' })
+    expect(await readFile(target, 'utf8')).toBe('committed')
+    expect(await readFile(`${target}.lock`, 'utf8')).toBe(`${process.pid}\n`)
   })
 
   it('recovers an exited claimant before taking over the original lock', async () => {

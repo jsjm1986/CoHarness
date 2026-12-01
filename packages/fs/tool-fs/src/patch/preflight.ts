@@ -15,7 +15,7 @@ interface SimulatedFile {
   exists: boolean
   info: FsInfo | undefined
   content?: string
-  contentBytes?: number
+  contentBytes: number
   touched: boolean
 }
 
@@ -33,7 +33,7 @@ class Preflight {
     const known = this.states.get(target.targetKey)
     if (known) return known
     const info = await this.ctx.fs.stat(target, this.exec.signal)
-    const state = { exists: info !== undefined, info, touched: false }
+    const state = { exists: info !== undefined, info, touched: false, contentBytes: 0 }
     this.states.set(target.targetKey, state)
     return state
   }
@@ -81,16 +81,19 @@ class Preflight {
     )
   }
 
-  private publish(target: FsTarget, content?: string, movedFrom?: FsTarget): void {
+  private publish(
+    target: FsTarget, previousBytes: number, content?: string, movedFrom?: { targetKey: FsTargetKey; contentBytes: number },
+  ): void {
     const bytes = content === undefined ? 0 : Buffer.byteLength(content)
-    const previous = this.states.get(target.targetKey)?.contentBytes ?? 0
-    const moved = movedFrom === undefined ? 0 : this.states.get(movedFrom.targetKey)?.contentBytes ?? 0
-    const retained = this.retainedBytes - previous - moved + bytes
+    const moved = movedFrom?.contentBytes ?? 0
+    const retained = this.retainedBytes - previousBytes - moved + bytes
     if (retained > this.ctx.fs.editMaxBytes) throw this.overBudget(target)
     this.retainedBytes = retained
-    this.states.set(target.targetKey, { exists: content !== undefined, info: undefined, touched: true,
-      ...(content === undefined ? {} : { content, contentBytes: bytes }) })
-    if (movedFrom !== undefined) this.states.set(movedFrom.targetKey, { exists: false, info: undefined, touched: true })
+    this.states.set(target.targetKey, { exists: content !== undefined, info: undefined, touched: true, contentBytes: bytes,
+      ...(content === undefined ? {} : { content }) })
+    if (movedFrom !== undefined) {
+      this.states.set(movedFrom.targetKey, { exists: false, info: undefined, touched: true, contentBytes: 0 })
+    }
   }
 
   /** Simulate one operation; a filesystem refusal becomes the operation's failure. */
@@ -115,18 +118,20 @@ class Preflight {
     switch (operation.kind) {
       case 'add':
         await this.destination(state, operation.target)
-        this.publish(operation.target, operation.content)
+        this.publish(operation.target, state.contentBytes, operation.content)
         return
       case 'delete':
         await this.source(state, operation.target, 'delete')
-        this.publish(operation.target)
+        this.publish(operation.target, state.contentBytes)
         return
       case 'update':
       case 'move': {
         await this.source(state, operation.target, operation.kind === 'move' ? 'move' : 'edit')
+        let destination = state
         if (operation.kind === 'move') {
           this.failurePath = operation.destination.displayPath
-          await this.destination(await this.state(operation.destination), operation.destination)
+          destination = await this.state(operation.destination)
+          await this.destination(destination, operation.destination)
           this.failurePath = operation.target.displayPath
         }
         const result = applyHunks(await this.content(state, operation.target), operation.hunks)
@@ -139,8 +144,10 @@ class Preflight {
         }
         if (operation.kind === 'move') {
           this.failurePath = operation.destination.displayPath
-          this.publish(operation.destination, result.after, operation.target)
-        } else this.publish(operation.target, result.after)
+          this.publish(operation.destination, destination.contentBytes, result.after, {
+            targetKey: operation.target.targetKey, contentBytes: state.contentBytes,
+          })
+        } else this.publish(operation.target, state.contentBytes, result.after)
         return
       }
       /* v8 ignore next -- Closed parsed-operation union; assertNever checks exhaustiveness at compile time. */

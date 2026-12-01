@@ -117,7 +117,11 @@ Configuration accepts Messages only and has no `protocol` field. If resolution r
 
 Successful Files responses must contain valid JSON. JSON decoding failures from upload, list, retrieve, and delete throw `INVALID_RESPONSE` with the operation and HTTP status in the message, the status in `LlmError.failure`, and the original parser error as `cause`. Body-read transport and cancellation errors retain their identity.
 
+Successful Files JSON and each Messages SSE data payload have an 8 MiB byte limit. The SSE limit applies to the reconstructed payload across transport reads. Oversized success payloads fail with `RESPONSE_TOO_LARGE`. Error diagnostics have a 64 KiB limit, with HTTP status used for classification when the diagnostic body exceeds it.
+
 Non-2xx responses fail with stable codes: `AUTH` (401/403), `QUOTA`, `RATE_LIMIT`, `CONTEXT_WINDOW_EXCEEDED`, `INVALID_REQUEST`, `SERVER`, and `HTTP_<status>` otherwise; pre-response transport failures throw `TRANSPORT`, caller aborts throw `ABORTED`, and stream-idle expiry throws `TIMEOUT`. Request-extension preparation, field collision, or post-2xx acceptance fails with `REQUEST_EXTENSION`. A normalized-image rejection names every plausible attachment and its durable position when the provider does not identify a file id. Stale-file rejection removes every named mapping (or every mapping used by the attempt) in one upload-index update and permits one replacement model request. Protocol violations throw `STREAM_CLOSED` or `MALFORMED_RESPONSE`, and a terminal `stop` with no content blocks becomes `EMPTY_RESPONSE`, which the default retry policy retries. A request on the official route without an API key fails with `MISSING_CREDENTIAL`, and a malformed credential fails with `INVALID_CREDENTIAL` naming the reference to fix — never any part of the key.
+
+If the idle deadline fires while a Messages read is still pending, the adapter reports `TIMEOUT` and passes the original iterator's shutdown acknowledgement to the [LLM resource owner](../llm/README.md).
 
 Provider plugins own catalog availability. The transport supplies shared default model metadata and capability resolution.
 

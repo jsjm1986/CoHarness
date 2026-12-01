@@ -5,14 +5,19 @@
  * is mocked; native access checks live in sandbox-windows-acl's runner suite.
  */
 
-import { chmodSync, existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import type { SandboxPolicy } from '@deepseek-ai/dsh-sandbox'
+import { classifyRunnerFailure, type SandboxPolicy } from '@deepseek-ai/dsh-sandbox'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { LocalSandboxProvider } from '@deepseek-ai/dsh-sandbox-local'
+
+vi.mock('node:fs', async (original) => {
+  const fs = await original<typeof import('node:fs')>()
+  return { ...fs, mkdirSync: vi.fn(fs.mkdirSync), mkdtempSync: vi.fn(fs.mkdtempSync), rmSync: vi.fn(fs.rmSync) }
+})
 
 /** Cross-file state shared with the vi.mock factory (hoisting contract). */
 const mockState = vi.hoisted(() => ({
@@ -96,12 +101,18 @@ describe('windows-acl write grants (LocalSandboxProvider)', () => {
     mockState.createTempFailure = undefined
     mockState.createWorkspaceFailure = undefined
     mockState.disposeFailure = undefined
+    vi.mocked(mkdirSync).mockReset()
+    vi.mocked(mkdtempSync).mockReset()
+    vi.mocked(rmSync).mockReset()
   })
 
   const cleanup = () => {
     for (const grant of mockState.grants) {
       for (const added of grant.added) {
-        if (!added.standing) rmSync(added.path, { recursive: true, force: true })
+        if (!added.standing) {
+          rmSync(added.path, { recursive: true, force: true })
+          rmSync(`${added.path}.jobs`, { recursive: true, force: true })
+        }
       }
     }
     for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true })
@@ -120,6 +131,37 @@ describe('windows-acl write grants (LocalSandboxProvider)', () => {
     } finally { await fiber.dispose(); cleanup() }
   })
 
+  it('reports a startup-report directory creation failure without launching', async () => {
+    const { sandbox, fiber } = await setup()
+    const failure = new Error('temporary volume unavailable')
+    vi.mocked(mkdtempSync).mockImplementationOnce(() => { throw failure })
+    try {
+      await expect(sandbox.confine(['true'], { mode: 'read-only', workspaceRoot: '/ws' },
+        undefined, { reportStartupFailure: true })).rejects.toMatchObject({
+        cause: failure,
+        message: expect.stringContaining('runner report directory creation failed') as string,
+      })
+    } finally { await fiber.dispose() }
+  })
+
+  it.each(['not a regular file', 'exceeds its size limit'])('discards Windows ACL diagnostics when the report %s', async (problem) => {
+    const { sandbox, fiber } = await setup()
+    try {
+      const confined = await sandbox.confine(['true'], { mode: 'read-only', workspaceRoot: '/ws' },
+        undefined, { reportStartupFailure: true })
+      const report = flag(confined.argv, '--failure-report')!
+      scratch.push(dirname(report))
+      if (problem === 'not a regular file') mkdirSync(report)
+      else writeFileSync(report, 'x'.repeat(6145))
+      const rmCalls = vi.mocked(rmSync)
+      rmCalls.mockImplementationOnce(() => { throw new Error('directory removal temporarily unavailable') })
+      expect(classifyRunnerFailure(127, '', confined.runnerFailureRules)).toBeUndefined()
+      expect(existsSync(dirname(report))).toBe(true)
+      confined.releaseStartupFailureReport?.()
+      expect(existsSync(dirname(report))).toBe(false)
+    } finally { await fiber.dispose(); cleanup() }
+  })
+
   it('workspace-write materializes one standing workspace grant and one private temp capability, then reuses both', async () => {
     try {
       const { sandbox, fiber } = await setup()
@@ -127,15 +169,19 @@ describe('windows-acl write grants (LocalSandboxProvider)', () => {
       scratch.push(ws)
       const policy: SandboxPolicy = { mode: 'workspace-write', workspaceRoot: ws, sessionId: SessionId('sess-1') }
 
-      const confined = await sandbox.confine(['pwsh', '/Command', 'x'], policy)
+      const confined = await sandbox.confine(['pwsh', '/Command', 'x'], policy, undefined, { reportStartupFailure: true })
       const tempDir = flag(confined.argv, '--temp')
       const tempSid = flag(confined.argv, '--temp-write-sid')
+      const report = flag(confined.argv, '--failure-report')!
+      scratch.push(dirname(report))
+      expect(dirname(report)).not.toBe(flag(confined.argv, '--job-control'))
       expect(tempDir).toBeDefined()
       expect(basename(tempDir ?? '')).toMatch(/^dsh-[A-Za-z0-9_-]{6}$/u)
       expect(tempSid).toBe(`TEMP:${tempDir}`)
       expect(tempSid).not.toBe(WORKSPACE_SID)
       expect(confined.argv).toEqual([
         'node', 'windows-acl-runner.js',
+        '--failure-report', report,
         '--workspace', ws,
         '--temp', tempDir,
         '--mode', 'workspace-write',
@@ -153,15 +199,23 @@ describe('windows-acl write grants (LocalSandboxProvider)', () => {
 
       const extra = workspaceRoot()
       scratch.push(extra)
-      expect((await sandbox.confine(['pwsh', '/Command', 'x'], {
+      const next = await sandbox.confine(['pwsh', '/Command', 'x'], {
         ...policy, additionalWritableRoots: [extra],
-      })).argv).toEqual(confined.argv)
+      }, undefined, { reportStartupFailure: true })
+      scratch.push(dirname(flag(next.argv, '--failure-report')!))
+      expect(next.argv.slice(4)).toEqual(confined.argv.slice(4))
+      expect(flag(next.argv, '--failure-report')).not.toBe(report)
       expect(mockState.grants).toHaveLength(2)
       expect(mockState.grants.flatMap(grant => grant.added.map(added => added.path))).toEqual([ws, tempDir])
 
       await fiber.dispose()
       expect(mockState.grants.every(grant => grant.disposed)).toBe(true)
       expect(existsSync(tempDir ?? '')).toBe(false)
+      expect(existsSync(`${tempDir}.jobs`)).toBe(false)
+      writeFileSync(report, 'startup rejected', { flag: 'wx' })
+      expect(classifyRunnerFailure(127, '', confined.runnerFailureRules)).toEqual({ detail: 'startup rejected' })
+      expect(existsSync(dirname(report))).toBe(false)
+      next.releaseStartupFailureReport?.()
     } finally {
       cleanup()
     }
@@ -188,6 +242,29 @@ describe('windows-acl write grants (LocalSandboxProvider)', () => {
     expect(existsSync(dir)).toBe(false)
   })
 
+  it('retains the temporary grant and its records when retirement cannot confirm quiescence', async () => {
+    const { ctx, sandbox, fiber } = await setup()
+    const ws = workspaceRoot()
+    scratch.push(ws)
+    const policy = { mode: 'workspace-write', workspaceRoot: ws, sessionId: SessionId('blocked-drain') } as const
+    const prepared = await sandbox.confine(['true'], policy)
+    const dir = flag(prepared.argv, '--temp')!
+    const records = flag(prepared.argv, '--job-control')!
+    const fail = new Error('Job ownership did not settle')
+    mockState.retire.mockRejectedValueOnce(fail)
+    try {
+      await fiber.dispose()
+      expect(mockState.grants.at(-1)?.disposed).toBe(false)
+      expect(existsSync(dir)).toBe(true)
+      expect(existsSync(records)).toBe(true)
+      await expect(sandbox.confine(['true'], policy)).rejects.toMatchObject({ code: 'SANDBOX_UNAVAILABLE' })
+    } finally {
+      rmSync(records, { recursive: true, force: true })
+      await ctx.fiber.dispose()
+      cleanup()
+    }
+  })
+
   it('read-only materializes no capability; upgrade creates them and downgrade leaves them reusable', async () => {
     try {
       const { sandbox, fiber } = await setup()
@@ -212,7 +289,7 @@ describe('windows-acl write grants (LocalSandboxProvider)', () => {
       await sandbox.confine(['true'], readOnly)
       expect(mockState.grants).toHaveLength(2)
       expect(mockState.grants.every(grant => !grant.disposed)).toBe(true)
-      expect((await sandbox.confine(['true'], workspaceWrite)).argv).toEqual(upgraded.argv)
+      expect((await sandbox.confine(['true'], workspaceWrite)).argv.slice(4)).toEqual(upgraded.argv.slice(4))
 
       await fiber.dispose()
     } finally {
@@ -360,6 +437,27 @@ describe('windows-acl write grants (LocalSandboxProvider)', () => {
     expect(mockState.grants).toHaveLength(0)
   })
 
+  it('removes the private temp when creation of its Job control directory fails', async () => {
+    const { sandbox, fiber } = await setup()
+    try {
+      const ws = workspaceRoot()
+      scratch.push(ws)
+      const failure = new Error('Job control directory creation failed')
+      let jobs: string | undefined
+      vi.mocked(mkdirSync).mockImplementationOnce((path) => {
+        jobs = String(path)
+        scratch.push(jobs.slice(0, -'.jobs'.length))
+        throw failure
+      })
+      await expect(sandbox.confine(['true'], {
+        mode: 'workspace-write', workspaceRoot: ws, sessionId: SessionId('control-create-fail'),
+      })).rejects.toMatchObject({ cause: failure })
+      expect(jobs).toMatch(/\.jobs$/u)
+      expect(existsSync(jobs!.slice(0, -'.jobs'.length))).toBe(false)
+      expect(mockState.grants).toHaveLength(1)
+    } finally { await fiber.dispose(); cleanup() }
+  })
+
   it('temp grant creation/add failures remove the random directory; cleanup failures aggregate', async () => {
     try {
       const { sandbox } = await setup()
@@ -394,12 +492,39 @@ describe('windows-acl write grants (LocalSandboxProvider)', () => {
       mockState.addFailureStanding = false
       mockState.addFailure = new Error('temp add exploded')
       mockState.disposeFailure = new Error('temp cleanup exploded')
+      const controlFailure = new Error('Job control directory cleanup failed')
+      vi.mocked(rmSync).mockImplementationOnce(() => { throw controlFailure })
       await expect(sandbox.confine(['true'], {
         mode: 'workspace-write', workspaceRoot: ws, sessionId: SessionId('aggregate-fail'),
-      })).rejects.toThrow(/temp grant materialization failed and its cleanup also failed/u)
+      })).rejects.toMatchObject({
+        message: expect.stringMatching(/temp grant materialization failed and its cleanup also failed/u) as string,
+        cause: { errors: [mockState.addFailure, mockState.disposeFailure, controlFailure] },
+      })
     } finally {
       cleanup()
     }
+  })
+
+  it('reports control directory removal failures after retiring the Jobs', async () => {
+    const { sandbox, fiber } = await setup()
+    try {
+      const ws = workspaceRoot()
+      scratch.push(ws)
+      const confined = await sandbox.confine(['true'], { mode: 'workspace-write', workspaceRoot: ws, sessionId: SessionId('control-cleanup') })
+      const jobs = flag(confined.argv, '--job-control')!
+      scratch.push(jobs)
+      const failure = new Error('cannot remove empty Job control directory')
+      sandbox.internals.rmTempDir = (path) => { rmSync(path, { recursive: true, force: true }) }
+      const remove = vi.mocked(rmSync)
+      const removeNormally = remove.getMockImplementation()!
+      remove.mockImplementation((...args) => {
+        if (args[0] === jobs) throw failure
+        removeNormally(...args)
+      })
+      try { await fiber.dispose() } finally { remove.mockReset() }
+      expect(mockState.retire).toHaveBeenCalledWith(jobs)
+      expect(existsSync(jobs)).toBe(true)
+    } finally { cleanup() }
   })
 
   it('agentless calls pass a temp root and no capabilities; the runner owns the private child lifecycle', async () => {
@@ -415,6 +540,7 @@ describe('windows-acl write grants (LocalSandboxProvider)', () => {
         'pwsh', '/Command', 'x',
       ])
       expect(mockState.grants).toHaveLength(0)
+      expect(classifyRunnerFailure(127, 'ordinary child diagnostics', confined.runnerFailureRules)).toBeUndefined()
       await fiber.dispose()
     } finally {
       cleanup()

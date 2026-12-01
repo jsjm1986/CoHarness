@@ -108,11 +108,14 @@ export class McpGeneration {
       await Promise.allSettled([...this.pending])
       if (this.started && !this.closeObserved) await this.closed.promise
     }
+    // Protocol dispatch can stop before the process owner confirms cleanup.
+    const rangeRetained = (): boolean => this.transport !== undefined && this.processes?.owns(this.transport) === true
     try {
       await withDeadline(work(), this.closeTimeoutMs, 'MCP cleanup did not settle')
-      return { closeConfirmed: true, ...cleanupError === undefined ? {} : { cleanupError } }
+      return { closeConfirmed: !rangeRetained(), ...cleanupError === undefined ? {} : { cleanupError } }
     } catch (error) {
-      return { closeConfirmed: this.transport === undefined || this.closeObserved, cleanupError: cleanupError ?? this.diagnostic(error) }
+      return { closeConfirmed: (this.transport === undefined || this.closeObserved) && !rangeRetained(),
+        cleanupError: cleanupError ?? this.diagnostic(error) }
     }
   }
 }

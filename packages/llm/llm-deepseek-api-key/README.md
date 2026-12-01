@@ -39,7 +39,7 @@ Authentication retains the resolved credential source alongside its validated ke
 
 The endpoint and credential reference come from one configuration resolution. In-flight requests retain that snapshot; subsequent updates affect subsequent calls. Account login state cannot change this route’s credential.
 
-`models` is an independently configurable catalog for this provider; defaults and protocol capabilities come from the shared transport. Discovery does not probe inference endpoints. The settings namespace is the Cordis entry id, or the plugin name without an entry. Product profiles retain the official entry id `llm-deepseek` and use `llm-deepseek-account` for the account route.
+`models` is this route’s independent catalog. The shared transport supplies protocol defaults. Discovery uses the catalog, and both composition and Settings reserve managed credential references for their owners. The official route uses the `llm-deepseek` settings namespace.
 
 <a id="understand-the-implementation"></a>
 ## Understand the implementation

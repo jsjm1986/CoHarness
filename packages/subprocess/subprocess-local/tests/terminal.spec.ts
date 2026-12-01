@@ -866,6 +866,25 @@ describe('LocalTerminalHandle on Windows', () => {
     expect(pty.writes).toEqual([])
   })
 
+  it('rejects foreground signals after a Windows console exits', async () => {
+    const pty = new FakePty()
+    const handle = new LocalTerminalHandle(pty.asPty(), new FakeInspector(), 10, win32)
+    pty.emitExit()
+    await expect(handle.signalForeground('SIGINT')).rejects.toThrow('console 123 has exited')
+    expect(pty.writes).toEqual([])
+  })
+
+  it('refuses to terminate a Windows console whose root identity is no longer alive', async () => {
+    const pty = new FakePty()
+    const inspector = new FakeInspector()
+    inspector.members = [{ pid: pty.pid, started: 'root' }]
+    inspector.alive.add(pty.pid)
+    const handle = new LocalTerminalHandle(pty.asPty(), inspector, 10, win32)
+    inspector.alive.delete(pty.pid)
+    await expect(handle.signalForeground('SIGTERM')).rejects.toThrow('cannot verify the Windows console root')
+    expect(inspector.processes).toEqual([])
+  })
+
   it('still refuses to SIGKILL the terminal shell on Windows', async () => {
     const pty = new FakePty()
     const inspector = new FakeInspector()

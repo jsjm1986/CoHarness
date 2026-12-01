@@ -224,7 +224,7 @@ function readEntries(
  * Reject an administrator-imported project path that can expose Gateway-owned data.
  * @param cfg - Gateway filesystem and launcher configuration
  * @param canonical - existing canonical directory selected for the project
- * @param options - allow an already assigned managed user project or the persisted Steward workspace.
+ * @param options - allow an assigned managed user project or the exact provisioned Steward workspace.
  */
 export function assertProjectImportPathAllowed(
   cfg: GatewayConfig,

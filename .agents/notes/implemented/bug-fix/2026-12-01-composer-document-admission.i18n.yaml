@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for 2026-12-01-composer-document-admission.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-01-composer-document-admission.md
+document:
+  en: 5725ecbe9b4e9c2e4dd8e52eba8dd0e888fbebf7
+  zh: 45b9f6fd656ed8c1d1fdc67a2e656ecae580da4b
+/agent-note-composer-documents-stay-attached-during-admission:
+  en: fe7ada1706c85a51
+  zh: fd7cba451aae9fda
+/agent-note-composer-documents-stay-attached-during-admission/problem:
+  en: c13f68eed7075d56
+  zh: 426db8a6e280ce46
+/agent-note-composer-documents-stay-attached-during-admission/decision:
+  en: 8350ace1648ff51c
+  zh: 0dea32b82fd2afa4
+/agent-note-composer-documents-stay-attached-during-admission/alternatives-considered:
+  en: 4e7fef0faf1c9c51
+  zh: 2c2d9b15bb71c1d7
+/agent-note-composer-documents-stay-attached-during-admission/consequences:
+  en: 5fd63b703817e6e5
+  zh: 21b18b1a10f26cb7
+/agent-note-composer-documents-stay-attached-during-admission/verification:
+  en: 586874dff833e66b
+  zh: 3c8f722b989cf7a2

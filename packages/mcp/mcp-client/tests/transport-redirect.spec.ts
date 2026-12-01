@@ -1,4 +1,5 @@
 import { createServer, type Server, type ServerResponse } from 'node:http'
+import { LATEST_PROTOCOL_VERSION, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createTransport } from '../src/transport.ts'
 
@@ -109,6 +110,31 @@ describe('HTTP MCP request destinations', () => {
     await closed.promise
   })
 
+  it('accepts a bodyless response after terminating an HTTP session', async () => {
+    let deletedSession: string | undefined
+    const url = await listen(createServer((request, response) => {
+      request.resume()
+      if (request.method === 'DELETE') {
+        deletedSession = request.headers['mcp-session-id'] as string | undefined
+        response.writeHead(204).end()
+        return
+      }
+      response.writeHead(200, { 'Content-Type': 'application/json', 'Mcp-Session-Id': 'fixture-session' })
+      response.end('{"jsonrpc":"2.0","id":1,"result":{}}')
+    }))
+    const client = transport(url)
+    if (!(client instanceof StreamableHTTPClientTransport)) throw new Error('Expected an HTTP MCP transport')
+    await client.start()
+    await client.send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {
+      protocolVersion: LATEST_PROTOCOL_VERSION,
+      clientInfo: { name: 'fixture', version: '1.0.0' },
+      capabilities: {},
+    } })
+    await client.terminateSession()
+    expect(deletedSession).toBe('fixture-session')
+    expect(client.sessionId).toBeUndefined()
+  })
+
   it('counts open event-stream blocks independently and closes an oversized pending block', async () => {
     const seen = Promise.withResolvers<undefined>(), closed = Promise.withResolvers<undefined>(), failed = Promise.withResolvers<Error>()
     let serverResponse: ServerResponse | undefined
@@ -137,5 +163,26 @@ describe('HTTP MCP request destinations', () => {
     expect((await failed.promise).message).toContain('MCP HTTP event exceeds 96 bytes')
     await closed.promise
     expect(notifications).toBe(2)
+  })
+
+  it('counts both bytes of a CRLF line ending against the event budget', async () => {
+    const closed = Promise.withResolvers<undefined>(), failed = Promise.withResolvers<Error>()
+    let opened = false
+    const url = await listen(createServer((request, response) => {
+      request.resume()
+      if (request.method === 'POST') { response.writeHead(202).end(); return }
+      if (opened) { response.writeHead(405).end(); return }
+      opened = true
+      response.once('close', () => { closed.resolve(undefined) })
+      response.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      response.write('data: ' + 'x'.repeat(89) + '\r')
+      response.write('\n')
+    }))
+    const client = transport(url, 96)
+    client.onerror = (error) => { if (error.message.includes('MCP HTTP event exceeds')) failed.resolve(error) }
+    await client.start()
+    await client.send({ jsonrpc: '2.0', method: 'notifications/initialized' })
+    expect((await failed.promise).message).toContain('MCP HTTP event exceeds 96 bytes')
+    await closed.promise
   })
 })

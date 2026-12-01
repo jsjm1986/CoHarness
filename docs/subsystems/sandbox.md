@@ -105,15 +105,16 @@ interface SandboxPolicy extends SandboxExecutionPolicy {
 
 ## Wrapped argv and classification dialects
 
-`RunnerFailureRule` combines evidence that a runner failed before executing the command. A consumer requires a nonzero exit, the optional allowed-exit-code gate, and a case-insensitive fatal signature within one remaining stderr line. Case-insensitive exact full-line informational exclusions are removed first, so a benign runner notice cannot prove failure by itself. The matched line remains available as error detail; classification does not rewrite stderr.
+`RunnerFailureRule` identifies failures before command launch. Consumers require a nonzero exit that satisfies the rule's optional allowed exit codes. If the rule provides a private evidence reader, consumers use its result. Other rules match fatal signatures within a single stderr line after excluding exact informational lines. Both stderr comparisons ignore case.
 
 ```ts type-equiv
 /**
  * Evidence that identifies a sandbox runner failing before it executes the
  * wrapped command. A consumer first applies {@link allowedExitCodes} when
- * present, removes {@link informationalLines} by case-insensitive exact line
- * equality, then matches {@link fatalSignatures} case-insensitively within
- * each remaining stderr line. Exit status alone never proves runner failure.
+ * present, then reads {@link readStartupFailure} when supplied. A rule without
+ * a private reader removes {@link informationalLines} by case-insensitive
+ * exact line equality and matches {@link fatalSignatures} case-insensitively
+ * within each remaining stderr line. Exit status alone never proves runner failure.
  */
 interface RunnerFailureRule {
   /** Nonzero process exit codes on which this rule may match; omitted permits any nonzero exit. */
@@ -122,10 +123,12 @@ interface RunnerFailureRule {
   fatalSignatures: readonly string[]
   /** Benign stderr lines excluded by exact full-line equality before fatal matching. */
   informationalLines?: readonly string[]
+  /** Read after process settlement. Returns the same private startup result to all observers of this launch. */
+  readStartupFailure?: () => string | undefined
 }
 ```
 
-`ConfinedArgv` is what the consumer spawns. Besides the replacement argv, it carries the backend's enforcement fact and two orthogonal stderr classifiers. `denialSignatures` identify the confined command being blocked while the sandbox works correctly. `runnerFailureRules` identify the sandbox runner refusing or failing before it executes the command; consumers check these first and surface a sandbox infrastructure failure, never an ordinary task failure.
+`ConfinedArgv` carries the command for a single launch and the backend's enforcement level. Consumers check `runnerFailureRules` first to identify sandbox startup failures. `denialSignatures` identifies operations the running sandbox blocked.
 
 ```ts type-equiv
 /**
@@ -148,12 +151,12 @@ interface ConfinedArgv {
    */
   denialSignatures: readonly string[]
   /**
-   * Structured runner-failure evidence rules. Consumers require a matching
-   * fatal stderr line (after informational exclusions) and any rule-specific
-   * exit-code gate before checking denial signatures: runner failure means the
-   * command never ran, while denial means confinement worked and blocked it.
+   * Runner-failure rules for one launch. Consumers apply the exit-code gate
+   * and check private startup evidence or the configured stderr signatures.
    */
   runnerFailureRules: readonly RunnerFailureRule[]
+  /** Release a private report after reading the settled outcome or abandoning the launch. Safe to call repeatedly. */
+  releaseStartupFailureReport?: () => void
 }
 ```
 
@@ -189,10 +192,11 @@ Abstract process-sandbox service. confine must return enforcing argv or fail clo
  * @param policy - the file-effect policy this execution runs under,
  *   carried per call (see {@link SandboxPolicy}).
  * @param signal - cancellation while the provider resolves the policy and runner.
+ * @param options - request private startup evidence when this caller classifies and releases the settled report.
  * @returns the argv to spawn instead, plus the enforcement completeness
  *   the selected backend achieves for it.
  */
-abstract confine(argv: readonly string[], policy: SandboxPolicy, signal?: AbortSignal): Promise<ConfinedArgv>
+abstract confine( argv: readonly string[], policy: SandboxPolicy, signal?: AbortSignal, options?: { reportStartupFailure?: boolean }, ): Promise<ConfinedArgv>
 ```
 
 Source: [`packages/sandbox/sandbox/src/index.ts`](../../packages/sandbox/sandbox/src/index.ts)

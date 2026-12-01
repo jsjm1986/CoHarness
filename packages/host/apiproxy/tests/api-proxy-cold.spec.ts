@@ -350,8 +350,8 @@ describe('cold history recovery view', () => {
     const events = [userMessage(0, 'retained history')]
     const original = JSON.stringify(events)
     const inspect = vi.fn(async () => ({ meta, events }))
-    const standingKeyFor = vi.fn(async () => { throw new Error('restored preset must stay unmounted') })
-    ctx.provide('agentPresets', { standingKeyFor } as never)
+    const acquireScope = vi.fn(async () => { throw new Error('restored preset must stay unmounted') })
+    ctx.provide('agentPresets', { acquireScope } as never)
     ctx.provide('sessionPersistence', {
       list: async () => [{ header: meta }], listHeaders: async () => [meta],
       inspect, locate: () => undefined,
@@ -376,7 +376,7 @@ describe('cold history recovery view', () => {
     ]) {
       expect(response.result).toMatchObject({ ok: false, error: { code: 'recovery-read-only', details: { sessionId } } })
     }
-    expect(standingKeyFor).not.toHaveBeenCalled()
+    expect(acquireScope).not.toHaveBeenCalled()
     expect(factory.createAgent).not.toHaveBeenCalled()
     expect(factory.resume).not.toHaveBeenCalled()
     expect(ctx.sessions.get(sessionId)).toBeUndefined()

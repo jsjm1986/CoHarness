@@ -132,41 +132,35 @@ export interface PresetMount {
   readonly key: ScopeKey | undefined
 }
 
-const mounts = new Set<PresetMount>()
-
-/**
- * Drop every record whose subtree is gone.
- *
- * Records are pruned by observation rather than through a disposal hook
- * because a subtree can be torn down by its owning agent, by a failed mount, or
- * by the whole tree unloading, and a cleared `uid` is what all three share.
- *
- * Pruning therefore has to happen on a path this module owns. Reading is one
- * such path, but not a reliable one. Mounting is the
- * other, and it is the one every session takes, which bounds the set at one
- * generation of dead records rather than one per session ever composed. Each
- * record would otherwise retain its whole disposed subtree: the fiber holds
- * its config, and that config is the key its `EntryTree` is stored under.
- */
-function pruneDisposedMounts(): void {
-  for (const mount of mounts) {
-    if (mount.fiber.uid === null) mounts.delete(mount)
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    /** Preset inventory owned by this Runtime root. */
+    presetMountInventory: Set<PresetMount>
   }
 }
 
+function recordMount(ctx: Context, mount: PresetMount): void {
+  const root = ctx.root
+  let inventory = root.get('presetMountInventory')
+  if (inventory === undefined) {
+    const owned = new Set<PresetMount>()
+    root.effect(() => root.provide('presetMountInventory', owned), 'agent-preset: Runtime inventory')
+    inventory = owned
+  }
+  const inventoryOwner = inventory
+  mount.fiber.ctx.effect(() => {
+    inventoryOwner.add(mount)
+    return () => { inventoryOwner.delete(mount) }
+  }, 'agent-preset: mount inventory')
+}
+
 /**
- * Every preset composition still installed, pruning fibers disposed since the
- * last read.
- *
- * The record set is module state and spans Cordis runtimes in one process. A
- * reader for one root must not report a same-id mount owned by another root.
- * @param within - optional runtime root used to restrict the result.
+ * Every preset composition still installed within the supplied fiber.
+ * @param within - owning Runtime root or subtree.
  * @returns the live mounts.
  */
-export function livePresetMounts(within?: Fiber): PresetMount[] {
-  pruneDisposedMounts()
-  const all = [...mounts]
-  return within === undefined ? all : all.filter(mount => withinFiber(mount.fiber, within))
+export function livePresetMounts(within: Fiber): PresetMount[] {
+  return [...within.ctx.root.get('presetMountInventory') ?? []].filter(mount => withinFiber(mount.fiber, within))
 }
 
 /**
@@ -238,7 +232,7 @@ export function standingMountFor(agentCtx: Context): JoinedPresetMount | undefin
   if (agentKey === undefined) return undefined
   const standingKey = scopeParentOf(agentKey)
   if (standingKey === undefined) return undefined
-  return livePresetMounts().find(
+  return livePresetMounts(agentCtx.root.fiber).find(
     (candidate): candidate is JoinedPresetMount => candidate.key === standingKey,
   )
 }
@@ -544,8 +538,7 @@ export async function mountDefinition(
   if (audit.failed.length > 0) throw new Error(audit.failed.join('\n'))
   if (leaked.length > 0) throw new Error(`Preset services require isolate realms: ${leaked.join(', ')}`)
   const mount = { presetId: id, fiber: ctx.fiber, environment: ctx.fiber, tree, key: scopeOf(ctx) }
-  pruneDisposedMounts()
-  mounts.add(mount)
+  recordMount(ctx, mount)
   return mount
 }
 
@@ -579,10 +572,6 @@ export async function mountPreset(agentCtx: Context, preset: FileAgentPreset): P
   // harness and is therefore where a row's package name has to resolve from.
   /* v8 ignore next -- the Loader sets `baseUrl` on the root before any scoped context derives from it */
   if (agentCtx.baseUrl !== undefined) harnessBase.set(config, agentCtx.baseUrl)
-  // Before the record this mount is about to add: standing mounts are one per
-  // preset and live until whole-tree teardown, so pruning here only sweeps
-  // records of torn-down runtimes (tests; an HMR reload of the roster).
-  pruneDisposedMounts()
   const handle = agentCtx.plugin(PresetTree, config)
   try {
     await handle.await()
@@ -614,7 +603,7 @@ export async function mountPreset(agentCtx: Context, preset: FileAgentPreset): P
         + 'a preset service must sit behind an `isolate` realm or move to the host composition',
       )
     }
-    mounts.add({ presetId: preset.id, fiber, environment: agentCtx.fiber, key: scopeOf(agentCtx), tree })
+    recordMount(agentCtx, { presetId: preset.id, fiber, environment: agentCtx.fiber, key: scopeOf(agentCtx), tree })
   } catch (error) {
     try {
       await handle.dispose()

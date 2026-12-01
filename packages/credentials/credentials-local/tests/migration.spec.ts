@@ -107,6 +107,18 @@ describe('flat-layout boot migration', () => {
     expect(await ctx.credentials.resolve(credentialRef('DSH_CRED_TEST'))).toEqual({ value: 'stored', source: 'file' })
   })
 
+  it('reads a regular credential document with the Windows open flags', async () => {
+    const path = join(await tempDir(), '.credentials.yaml')
+    await writeCredentials(path, MIGRATED)
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+    Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })
+    try {
+      const ctx = await boot({ path, watch: false })
+      await expect(ctx.credentials.resolve(credentialRef('DSH_CRED_TEST')))
+        .resolves.toEqual({ value: 'stored', source: 'file' })
+    } finally { Object.defineProperty(process, 'platform', platform) }
+  })
+
   it('yields to a concurrent migrator under the writer lock', async () => {
     const dir = await tempDir()
     const path = join(dir, '.credentials.yaml')
@@ -144,6 +156,15 @@ describe('flat-layout boot migration', () => {
     await expect(boot({ path, watch: false })).rejects.toThrow('readable beyond its owner')
     expect(await readFile(path, 'utf8')).toBe(replacement)
     expect((await stat(path)).mode & 0o777).toBe(0o644)
+  })
+
+  it('keeps a credential document removed during migration absent', async () => {
+    const path = join(await tempDir(), '.credentials.yaml')
+    await writeCredentials(path, FLAT)
+    migration.beforeLockedRead = async (locked) => { await rm(locked) }
+    const ctx = await boot({ path, watch: false })
+    await expect(stat(path)).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(ctx.credentials.resolve(credentialRef('DSH_CRED_TEST'))).resolves.toBeUndefined()
   })
 
   it('leaves an empty flow mapping alone', async () => {

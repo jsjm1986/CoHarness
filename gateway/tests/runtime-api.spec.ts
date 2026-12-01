@@ -1739,7 +1739,7 @@ describe('runtime session body migration', () => {
     let transform: Parameters<NonNullable<MigrateCall['migrate']>>[4] | undefined
     migrateBody(runtime, vi.fn(async (_id, _mid, _rev, _target, migrate) => {
       transform = migrate
-      const migrated = migrate(legacyHeader, [
+      const migrated = migrate({ ...legacyHeader, agentPreset: 'code' }, [
         { type: 'permission/preset', seq: 0, time: CREATED_AT, data: { preset: 'workspace-write' } },
         { type: 'turn/start', seq: 1, time: CREATED_AT + 1, data: { turn: 1 } },
         { type: 'step/start', seq: 2, time: CREATED_AT + 2, data: { turn: 1, step: 1 } },
@@ -1759,6 +1759,7 @@ describe('runtime session body migration', () => {
         { type: 'session/end-seed', seq: 7, time: CREATED_AT + 7, data: {} },
       ])
       expect(migrated.sessionFormatVersion).toBe(sessionFormatCatalog.currentVersion)
+      expect(migrated.agentPreset).toBe('ptc')
       expect(migrated.events.map((event: ConversationEvent) => event.seq)).toEqual(
         migrated.events.map((_event: ConversationEvent, index: number) => index),
       )
@@ -1775,7 +1776,9 @@ describe('runtime session body migration', () => {
         seedLength: migrated.seedLength,
       }
     }))
-    const response = await migrateRequest(runtime)
+    const response = await migrateRequest(runtime, {
+      targetHeader: { id: 'session-legacy', version: sessionFormatCatalog.currentVersion, createdAt: CREATED_AT, agentPreset: 'unused-client-value' },
+    })
     expect(response).toMatchObject({ handled: true, status: 200, body: { result: 'committed' } })
     expect(transform).toBeDefined()
   })

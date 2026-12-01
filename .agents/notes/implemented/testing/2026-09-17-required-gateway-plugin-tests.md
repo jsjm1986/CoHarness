@@ -10,7 +10,7 @@ Gateway plugin suites outside the root Vitest include patterns need explicit req
 
 ## Decision
 
-Root [`test:plugins`](../../../../package.json) runs the `dsh-directory-guard` and `dsh-model-governance` Vitest configs. [`run-gates`](../../../../scripts/run-gates.ts) runs each as a required check in `ci-primary`, `ci-linux-primary`, `ci-consumers`, `ci-consumers-scoped`, and `check-all`. Both configs use root [`tsconfig.base.json`](../../../../tsconfig.base.json) source paths and [`standardDecoratorPlugin`](../../../../vitest.shared.ts). Both plugin prefixes select the Gateway lane through the [scope policy](../../../../scripts/ci-scope-policy.json).
+Root [`test:plugins`](../../../../package.json) and the required CI checks use one list of Vitest configs in [`run-gates`](../../../../scripts/run-gates.ts). The list covers `dsh-directory-guard`, `dsh-model-governance`, and `dsh-steward-tools`. Each config uses root [`tsconfig.base.json`](../../../../tsconfig.base.json) source paths and [`standardDecoratorPlugin`](../../../../vitest.shared.ts). The [scope policy](../../../../scripts/ci-scope-policy.json) selects the Gateway lane for changes under any of those plugin directories.
 
 ## Alternatives considered
 
@@ -24,4 +24,4 @@ Plugin failures block the owning aggregates without depending on built workspace
 
 ## Testing
 
-[`run-gates.spec.ts`](../../../../scripts/run-gates.spec.ts), [`ci-workflow.spec.ts`](../../../../scripts/ci-workflow.spec.ts), and [`ci-pr-scope.spec.ts`](../../../../scripts/ci-pr-scope.spec.ts) cover required execution, failed child processes, workflow ownership, and plugin-prefix selection. Both plugin suites pass locally. Gaps: source suites do not prove packaged-plugin loading or deployed shutdown; no hosted CI run is claimed.
+[`run-gates.spec.ts`](../../../../scripts/run-gates.spec.ts), [`ci-workflow.spec.ts`](../../../../scripts/ci-workflow.spec.ts), and [`ci-pr-scope.spec.ts`](../../../../scripts/ci-pr-scope.spec.ts) cover local and CI suite selection, failed child processes, workflow ownership, and plugin-prefix selection. Packaged plugin loading and deployed shutdown require separate verification.

@@ -3658,13 +3658,28 @@ describe('continuable errors', () => {
     await ctx.plugin(SubagentSpawn, { providerName: 'spawn' })
     ctx.llm.registerAdapter(['mock'], adapter)
     const parent = await ctx.agentLoop.create(SessionId('parent'), { provider: 'mock', model: 'mock' })
+    await parent.whenIdle()
     const started = await ctx.subagents.startContinuable(startSpec(parent))
     await vi.waitFor(() => { expect(ctx.agents.get(started.childId)).toBeDefined() })
 
-    // Manager unload uses the same drain, so no child outlives its runtime.
+    const activation = continuationActivations(ctx).get(started.childId)!
+    const finishing = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    const dispose = activation.handle.dispose.bind(activation.handle)
+    activation.handle.dispose = async () => {
+      finishing.resolve(undefined)
+      await release.promise
+      await dispose()
+    }
     const disposal = serviceFiber.dispose()
-    hold.resolve(undefined)
-    await disposal
+    try {
+      await finishing.promise
+      expect(ctx.bail(agentCarrier(parent), 'agent/idle-release-check', { agent: parent })).toBe('busy')
+    } finally {
+      hold.resolve(undefined)
+      release.resolve(undefined)
+      await disposal
+    }
     expect(ctx.agents.get(started.childId)).toBeUndefined()
   })
 })

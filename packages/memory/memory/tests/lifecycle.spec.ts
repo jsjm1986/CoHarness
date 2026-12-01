@@ -48,3 +48,31 @@ it('closes a domain acquired while its provider is unloading and permits replace
   await result.value.ctx.plugin(MemoryService)
   expect(await result.value.ctx.memory.entries({ kind: 'personal' })).toEqual([])
 })
+
+it.each(['provider', 'facility'] as const)('drains an admitted cursor before %s shutdown closes storage', async (owner) => {
+  const { ctx, facility, fiber, service } = await memoryHarness()
+  contexts.push(ctx)
+  const admitted = gate(), release = gate()
+  const committed = service.writeCursor('extraction-example', { lastSeq: 12 }, undefined, async () => {
+    admitted.resolve()
+    await release.promise
+    return () => {}
+  })
+  const outcome = expect(committed).resolves.toBeUndefined()
+  let stopped: Promise<void> | undefined
+  try {
+    await admitted.promise
+    stopped = owner === 'provider' ? fiber.dispose() : facility.closeAll()
+    await new Promise<void>((resolve) => { setImmediate(resolve) })
+    expect(facility.get('memory')).toBeDefined()
+    await expect(service.writeCursor('extraction-late', { lastSeq: 13 })).rejects.toThrow('Memory service is stopping')
+  } finally {
+    release.resolve()
+    await Promise.all([outcome, stopped])
+  }
+  expect(facility.get('memory')).toBeUndefined()
+  if (owner === 'provider') {
+    await ctx.plugin(MemoryService)
+    expect(await ctx.memory.getCursor('extraction-example')).toEqual({ lastSeq: 12 })
+  }
+})

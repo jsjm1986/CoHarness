@@ -33,9 +33,11 @@ Schema 21 使用整数内部会话键和稳定的外部 `session_key`。复合�
 
 序列化后的 `data` 小于 4 KiB 时保留为 SQLite `TEXT`。达到该阈值后，写入方使用固定字典以 Zstandard 级别 3 压缩，仅在压缩结果比原文本小时存为 `BLOB`。每行可独立解压。带标签的变长整数使用连续区间或差值编码，保留完整且有序的 `source_event_seqs` 数组。
 
-追加使用 `BEGIN IMMEDIATE` 校验 schema 和事件尾部的有限范围，插入新批次，并递增 Session 修订号。尾部校验会在变更数据前拦截过期写入。默认 200 毫秒的写后缓冲间隔会把新事件合成一个批次。
+追加使用 `BEGIN IMMEDIATE` 校验 schema 和事件尾部的有限范围，插入新批次，并递增 Session 修订号。事务会在变更数据前拦截过期尾部，以及遇到另一所有者已有头部的首次追加。默认 200 毫秒的写后缓冲间隔会把新事件合成一个批次。
 
 读取按序列号扫描事件。`readFrom(id, fromSeq)` 从指定序号开始，避免解码更早的前缀。已提交前缀受损会导致读取失败。修复可以在持有写锁并重新确认未完成尾部的起始序列号后删除该尾部。
+
+单个事件最多接受 256 MiB 的 UTF-8 `data` 和 1,000,000 个来源引用。超出任一限制的行会报告 `too-large`，并留在数据库中供检查。
 
 <a id="schema-compatibility"></a>
 ## Schema 兼容性
@@ -46,7 +48,7 @@ SQLite Session 存储会拒绝创建绑定受管 SSH 目标的 Session。此类 
 
 每次写入均在写事务内校验应用标识、格式版本、schema 版本和外部写入版本。连接首次写入、schema 版本变化或另一连接提交后，均重新校验有序的 schema 定义。仅空白有差异的等价定义仍兼容。运行时语句和 pragma 位于随包发布的 `.sql` 资源中。
 
-逻辑 Session 格式迁移独立于数据库 schema。提供方按检查时的源修订号验证，在同一事务中发布迁移后的头信息和事件。
+逻辑 Session 格式迁移独立于数据库 schema。提供方按检查时的源修订号验证，在同一事务中发布迁移后的头信息和事件，并返回该后继版本的精确修订号。
 
 <a id="configuration-schemastery"></a>
 ## 配置（schemastery）
@@ -63,7 +65,7 @@ interface Config {
 }
 ```
 
-`journalMode` 默认为 `wal`，`busyTimeoutMs` 默认为 `5,000`，`preparedSessionCacheSize` 默认为 `5`，`writeBatchMaxDelayMs` 默认为 `200`，`maxPendingEvents` 默认为 `100,000`，`maxPendingBytes` 默认为 `64 MiB`。该超时限制每次同步 SQLite 锁等待的时长。SQLite 在切换 journal mode 时可能立即返回 `SQLITE_BUSY`，因此冷打开会在尝试之间让出执行，并在从打开时开始计算的重试截止点后不再发起新尝试。正在执行的同步 SQLite 调用可能在该截止点之后才完成。提供方会在每个连接上禁用可信 schema 与内存映射 I/O，然后读回这两项设置。提供方还会读回所选 journal mode 并要求它匹配；内存数据库显式接受 SQLite 返回的 `memory`。选择 journal 后，提供方会把 `synchronous` 固定为 `FULL` 并验证该设置，避免 SQLite 构建默认值削弱已提交追加的持久性。在 POSIX 上，数据库父目录和文件必须归当前用户所有，父目录不得允许组或其他用户写入，文件不得授予组或其他用户任何权限。符号链接和非普通文件会被拒绝。Windows 同样拒绝符号链接与非普通文件，但部署方仍负责把目录和文件 ACL 限制给 harness 用户。路径与所有权错误会拒绝插件初始化。Node SQLite 在第一次持久化操作时才加载；导入时只抑制 Node 22 精确的 SQLite `ExperimentalWarning`。存储身份与 schema 错误会在暴露或变更数据前拒绝该操作。
+`journalMode` 默认为 `wal`，`busyTimeoutMs` 默认为 `5,000`，`preparedSessionCacheSize` 默认为 `5`，`writeBatchMaxDelayMs` 默认为 `200`，`maxPendingEvents` 默认为 `100,000`，`maxPendingBytes` 默认为 `64 MiB`。该超时限制每次同步 SQLite 锁等待的时长。SQLite 在切换 journal mode 时可能立即返回 `SQLITE_BUSY`，因此冷打开会在尝试之间让出执行，并在从打开时开始计算的重试截止点后不再发起新尝试。正在执行的同步 SQLite 调用可能在该截止点之后才完成。提供方会在每个连接上禁用可信 schema 与内存映射 I/O，然后读回这两项设置。提供方还会读回所选 journal mode 并要求它匹配；内存数据库显式接受 SQLite 返回的 `memory`。选择 journal 后，提供方会把 `synchronous` 固定为 `FULL` 并验证该设置，避免 SQLite 构建默认值削弱已提交追加的持久性。在 POSIX 上，数据库父目录和文件必须归当前用户所有，父目录不得允许组或其他用户写入，文件不得授予组或其他用户任何权限。符号链接和非普通文件会被拒绝。Windows 同样拒绝符号链接与非普通文件，但部署方仍负责把目录和文件 ACL 限制给 harness 用户。路径与所有权错误会拒绝插件初始化。第一次持久化操作会在请求该操作的存储实例中加载 Node SQLite，沿用 Node 的常规警告行为。已关闭的存储拒绝新操作。存储身份与 schema 错误会在暴露或变更数据前拒绝该操作。
 
 <a id="model-experience"></a>
 ## 模型体验

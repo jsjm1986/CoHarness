@@ -15,6 +15,7 @@ export interface ExecutionPaths {
 
 /** Remote file capture and git storage; paths are never passed to Host filesystem operations. */
 export class PosixRecorderExecution implements GitStorage {
+  readonly path = posix
   private readonly directories = new Set<string>()
 
   constructor(
@@ -53,6 +54,10 @@ export class PosixRecorderExecution implements GitStorage {
     return this.fs.processPath(await this.fs.resolve(path, { cwd: this.cwd, ...signal === undefined ? {} : { signal } }))
   }
 
+  async userConfigRoot(signal: AbortSignal): Promise<string> {
+    return this.run('printf "%s" "${XDG_CONFIG_HOME:-$HOME/.config}"', [], signal)
+  }
+
   /** @param path - private object directory. @param signal - cancellation. */
   async mkdir(path: string, signal?: AbortSignal): Promise<void> {
     await this.run('mkdir -p -- "$1"', [path], signal)
@@ -68,7 +73,20 @@ export class PosixRecorderExecution implements GitStorage {
 
   /** @param source - repository index. @param destination - private index. @param signal - cancellation. */
   async copyIndex(source: string, destination: string, signal?: AbortSignal): Promise<void> {
-    await this.run('if [ -e "$1" ] || [ -L "$1" ]; then cp -- "$1" "$2"; fi', [source, destination], signal)
+    await this.run('if [ -L "$1" ]; then exit 1; elif [ -f "$1" ]; then cp -- "$1" "$2"; elif [ -e "$1" ]; then exit 1; else rm -f -- "$2"; fi', [source, destination], signal)
+  }
+
+  async copySharedIndexes(sourceDir: string, destinationDir: string, signal: AbortSignal): Promise<void> {
+    await this.run(`
+      for file in "$1"/sharedindex.*; do
+        [ -e "$file" ] || continue
+        name=\${file##*/}
+        digest=\${name#sharedindex.}
+        case "$digest" in ''|*[!0123456789abcdef]*) continue ;; esac
+        case \${#digest} in 40|64) ;; *) continue ;; esac
+        [ -f "$file" ] && [ ! -L "$file" ] || exit 1
+        cp -- "$file" "$2/$name"
+      done`, [sourceDir, destinationDir], signal)
   }
 
   /** @param path - directory allocated by this recorder. */
@@ -103,6 +121,7 @@ export class PosixRecorderExecution implements GitStorage {
       offset += chunk.length
     }
     if (offset > maxBytes) return { kind: 'oversized' }
+    signal.throwIfAborted()
     return storeCapture(bytes.subarray(0, offset), directory)
   }
 

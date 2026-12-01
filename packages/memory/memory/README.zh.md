@@ -60,7 +60,7 @@ kind: "package-reference"
 
 `save(request, writer)` 与 `delete(request, writer)` 把每次读取-检查-写入串行到服务内的一条 promise 链上，并在任何变更前按以下顺序执行：
 
-1. 作用域必须属于该空间——否则 `memory_invalid` / `scope-unavailable`。
+1. 作用域必须属于该空间且满足持久化模式，否则写入返回 `memory_invalid` / `scope-unavailable`。
 2. 代理写入者只能寻址本会话自己的工作区作用域（directory 与 `sshTarget` 均相同）——否则 `memory_invalid` / `workspace-mismatch`；没有 `cwd` 的会话得到 `scope-unavailable`。
 3. 字段校验（仅 save）：key `^[a-z0-9]+(?:-[a-z0-9]+)*$` 且至多 64 字符 → `key`；修剪后非空、单行的 summary 至多 `summaryMaxChars` 码点 → `summary`；修剪后非空的 content 至多 `entryMaxBytes` UTF-8 字节 → `content`。存储的 summary 与 content 均为修剪后的值。
 4. project 作用域加代理写入者通过 `ctx.get('executionAuthority')` 鉴权：策略拒绝原样传播且不写入任何内容；获证的 `primaryActorUserId` 进入来源记录。
@@ -82,7 +82,7 @@ kind: "package-reference"
 <a id="storage"></a>
 ## 存储
 
-`memory` 域声明 `layout: 'per-record'` 与 `invalidRecords: 'backup-and-skip'`：每个条目一个 JSON 文档，位于 `<backend-root>/memory/entries/<recordKey>.json`，每条整理游标一个文档位于 `memory/cursors/`，损坏的记录会被移到一边（`<key>.json.bak.<timestamp>`）而不会阻塞整个域。记录键为 `${scopeId}_${key}`：`_` 作为分隔符，因为作用域 id（`personal`、`project`、`workspace-<sha256(JSON.stringify([sshTarget ?? null, directory])) 前 16 位十六进制>`）和条目键 slug 都不含 `_`，且整体键满足 per-record 单元路径安全的 `[a-zA-Z0-9_-]+` 文法。记录模式是 `MemoryEntry` 的严格 zod 镜像；域在服务构造时打开一次（每次访问都要等待的就绪 promise），在处置时关闭。提供方卸载会等待待决打开完成，并关闭迟到的域，使替换方能够重新打开；参见[生命周期决策](../../../.agents/notes/implemented/bug-fix/2026-10-24-memory-domain-open-disposal.zh.md)。
+`memory` 域声明 `layout: 'per-record'` 与 `invalidRecords: 'backup-and-skip'`：每个条目一个 JSON 文档，位于 `<backend-root>/memory/entries/<recordKey>.json`，每条整理游标一个文档位于 `memory/cursors/`，损坏的记录会被移到一边（`<key>.json.bak.<timestamp>`）而不会阻塞整个域。记录键为 `${scopeId}_${key}`：`_` 作为分隔符，因为作用域 id（`personal`、`project`、`workspace-<sha256(JSON.stringify([sshTarget ?? null, directory])) 前 16 位十六进制>`）和条目键 slug 都不含 `_`，且整体键满足 per-record 单元路径安全的 `[a-zA-Z0-9_-]+` 文法。记录模式是 `MemoryEntry` 的严格 zod 镜像；域在服务构造时打开一次（每次访问都要等待的就绪 promise），在处置时关闭。提供方卸载会等待打开完成。提供方或存储设施关闭时会停止接收写入，并等待已接收的条目和游标写入结束，再释放存储域。参见[生命周期决策](../../../.agents/notes/implemented/bug-fix/2026-10-24-memory-domain-open-disposal.zh.md)。
 
 该服务要求 `storageDomain`：目前存储族只在 Web 包中挂载，因此 `dsh-memory` 在 `web-app` 包中位于 `storage-domain` 之后挂载；在没有它的组合中，代理侧行保持惰性。
 

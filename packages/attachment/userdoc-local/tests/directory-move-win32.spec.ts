@@ -10,9 +10,13 @@ const native = vi.hoisted(() => ({
   fail: '' as string, nativeCode: 183, failOpen: 2, badAttributes: false, badIdentity: false,
   closeFailure: false, unloadFailure: false, bindingFailure: false, callbackFailure: undefined as Error | string | undefined,
   asyncError: undefined as Error | string | undefined, asyncMoveResult: undefined as number | undefined,
+  placeholder: undefined as 'directory' | 'file' | undefined,
 }))
 
 vi.mock('node:fs/promises', () => ({ lstat: async (path: string) => {
+  if (native.placeholder !== undefined && path.endsWith(join('b', 'target'))) {
+    return { isFile: () => native.placeholder === 'file' }
+  }
   const selected = [...native.opened].find(([, opened]) => opened === toNamespacedPath(path))
   if (selected === undefined) throw new Error('The adapter inspected a directory without owning its handle.')
   return { isDirectory: () => true, isSymbolicLink: () => false, dev: 1n, ino: BigInt(selected[0] + (native.badIdentity ? 1 : 0)) }
@@ -73,6 +77,7 @@ beforeEach(() => {
   native.badAttributes = false; native.badIdentity = false; native.closeFailure = false; native.unloadFailure = false
   native.bindingFailure = false; native.callbackFailure = undefined
   native.asyncError = undefined; native.asyncMoveResult = undefined
+  native.placeholder = undefined
 })
 
 function move<T>(operation: Parameters<typeof withWindowsDirectoryMove<T>>[3], expectedRoot?: { device: string; inode: string }) {
@@ -95,6 +100,17 @@ it('owns every non-reparse parent without delete sharing through write-through r
   }, { device: '1', inode: '100' })).resolves.toBe('moved')
   expect(native.shares).toEqual([3, 3, 3])
   expect(native.moveFlags).toEqual([8])
+  expectClosed()
+})
+
+it.each(['directory', 'file'] as const)('only replaces the private placeholder when it is a regular file: %s', async (type) => {
+  native.placeholder = type
+  await move(async (scope) => {
+    if (type === 'file') await scope.replaceFile()
+    else await expect(scope.replaceFile()).rejects.toThrow('regular private move placeholder')
+    expect(scope.renamed).toBe(type === 'file')
+  })
+  expect(native.moveFlags).toEqual(type === 'file' ? [9] : [])
   expectClosed()
 })
 

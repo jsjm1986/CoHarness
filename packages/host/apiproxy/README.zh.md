@@ -100,7 +100,7 @@ Mux 与 Host stream 仅合并尚未完成的授权请求。每批发布都会复
 
 `session.historyIndex` 是导航条使用的独立提示性读取。它最多返回 2,000 个轮次范围及 160 个 Unicode code point 的问答预览；冷会话使用带索引的 persistence 提供方，结果绝不包含事件或流式 chunk 正文。浏览器在刷新期间保留上一次成功的索引；选择尚未加载的标记时，只读取到该标记所需的更早页面。
 
-`session.history` 与 `subagent.history` 会在该会话记录的组合中计算工具卡片 presenter：已附着会话使用现有 Agent 作用域，冷读则使用 preset 的 standing 作用域而不恢复 Agent。带索引的冷读只从 blank 前缀恢复 `agent-preset/selected`，遇到首个可见对话事件就停止，不会为了选择 presenter 检查大型 tail。因此已附着的 subagent 会显示 child-local presenter；冷读对于只存在于 child 作用域的 presenter 保留通用卡片。
+`session.history` 与 `subagent.history` 会在该会话记录的组合中计算工具卡片 presenter：已附着会话使用现有 Agent 作用域，冷读持有 preset 的常驻作用域直到投影完成，无需恢复 Agent。带索引的冷读只从 blank 前缀恢复 `agent-preset/selected`，遇到首个可见对话事件就停止，不会为了选择 presenter 检查大型 tail。因此已附着的 subagent 会显示 child-local presenter；冷读对于只存在于 child 作用域的 presenter 保留通用卡片。
 
 `session.history` 的尾页（不带 `beforeSeq`）额外携带一个可选的 `projections` 块——`ctx.sessionProjections`（`@deepseek-ai/dsh-session-projection`）上每个已注册单元的水位线快照，`asOfSeq` = 这些值共同反映到的最后一个事件 seq（空日志为 `-1`）。网关还订阅注册表的变更流，为每个状态发生变化的单元生成一个 `session/projection` mux 帧（`{sessionId, key, value, seq}`——实时推送状态，绝不入日志；客户端按 seq 高者胜维护一个按会话的通用值仓）。载体不持有其他领域的知识（每个值在注册表内部已过其单元自己的 schema；协议 schema 对 `values`/`value` 保持宽松）；loadOlder 页永不携带该块，未装注册表的组合则两个面都不提供。网关拥有两个单元：`sessionListMetadata` 缓存用于 `session.list` 的非空消息转换与最新真人 prompt 时间；`imageLimits` 则把 prompt 准入时执行的 attachments 配置作为每次启动恒定的值发布（`apply` 保持状态引用不变，因此只靠基线携带、绝不产生变更帧），供客户端在提交前拒绝超限的加入并给上传入口标注上限，后者仅在注册表与 attachments 服务同时组合时激活。
 
@@ -144,7 +144,7 @@ preset 名单、按会话选择与创作接口由 [`dsh-agent-preset-registry`](
 
 `agentPreset.openDocument` 是该领域仅存的一元 RPC。它把一个本地创作 preset 的**目录**交给平台打开器——请求只携带 id、绝不携带路径，因此没有任何浏览器载荷能选中任意文件系统目标；部署没有原生打开器时回答 `{ opened: false, path }` 供界面以文本展示，随附 preset 以 `agent-preset-read-only` 拒绝，而网关的 `nativeOpen` 配置可在平台探测（`canOpenNativePath`）失真处钉死该能力。
 
-`command.*` 与 `skill.*` 领域通过 `sessionId` 寻址 Session。命令操作沿用 `session.*` 的路径恢复冷会话。技能读取先核验访问权限，再解析已挂载 Session 的当前工作目录与 preset 作用域，不激活 Agent。可选的 `workingDirectory` 服务提供目录；未挂载它的组合使用会话头的项目根目录。存活 preset 内的技能注册表优先于 Host 注册表；冷读取使用已记录 preset 的常驻作用域，若该 preset 不可用则使用全局作用域。
+`command.*` 与 `skill.*` 领域通过 `sessionId` 寻址 Session。命令操作沿用 `session.*` 的路径恢复冷会话。技能读取先核验访问权限，再解析已挂载 Session 的当前工作目录与 preset 作用域，不激活 Agent。可选的 `workingDirectory` 服务提供目录；未挂载它的组合使用会话头的项目根目录。存活 preset 内的技能注册表优先于 Host 注册表；冷读取持有已记录 preset 的常驻作用域，直到提供方完成读取。Preset 不可用时使用全局作用域。
 
 `skill.list` 返回每个允许用户调用的技能及其 `modelInvocable` 标志，包括仅限用户的条目。`skill.get` 按名称读取当前 Markdown 说明，不返回提供方路径或元数据。缺失或隐藏的名称不返回预览；加载前与取得定义后都会检查可见性。两种读取都把取消传给提供方。预览不会展开参数、执行内嵌命令、调用技能或改变 Session 历史。调用仍使用普通 `session.prompt` 文本：`dsh-tool-skill` 识别以空白为界的 `/name` token，并在模型步骤前注入 `<skill_content>`，Web、TUI 与 ACP 的行为一致。
 

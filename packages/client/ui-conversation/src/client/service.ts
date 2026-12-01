@@ -473,13 +473,15 @@ export class ConversationController extends Service implements IConversation {
   }
 
   /**
-   * Remove one document draft and delete its durable file when it exists.
+   * Remove one unreserved document draft and delete the durable file if the draft owns it.
    * @param sessionId - owning session for the draft.
    * @param id - browser-local draft document id.
    */
   removeDraftDocument(sessionId: SessionId, id: DraftDocumentId): void {
     const entry = this.draftDocuments.get(id)
     if (entry === undefined || entry.sessionId !== sessionId) return
+    const binding = this.ctx.get('sessions')?.binding(sessionId)
+    if (binding !== undefined && this.input.for(binding.ctx).state.getSnapshot().lockedDocumentIds?.includes(id) === true) return
     entry.controller.abort()
     this.draftDocuments.delete(id)
     this.publishDocuments(sessionId)

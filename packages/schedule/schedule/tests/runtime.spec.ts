@@ -150,11 +150,13 @@ describe('Host Schedule timer', () => {
     expect(tasks[0]?.record.scheduledAt).toBe('2026-09-16T00:05:00.000Z')
     expect(tasks[1]?.record.scheduledAt).toBe('2026-09-16T00:00:00.000Z')
     expect(tasks[1]?.lastDelivery).toBeUndefined()
+    const message = test.followup.mock.calls[0]![0]
     expect(vi.getTimerCount()).toBe(1)
     await vi.advanceTimersByTimeAsync(300_000)
     expect(test.followup).toHaveBeenCalledTimes(2)
     expect(tasks[0]?.record.scheduledAt).toBe('2026-09-16T00:10:00.000Z')
     expect(tasks[1]?.record.scheduledAt).toBe('2026-09-17T00:00:00.000Z')
+    expect(tasks[1]?.lastDelivery?.messageId).toBe(message.id)
   })
 
   it('keeps the daily task identity and rule across two deliveries with distinct message receipts', async () => {
@@ -532,6 +534,22 @@ describe('Schedule dispatch failures and concurrent changes', () => {
     } finally {
       flush.mockRestore()
     }
+  })
+
+  it('keeps using the confirmed inbox receipt across repeated row failures', async () => {
+    const oneShot = createAfterScheduleRecord(ScheduleId('retry-ack'), 'Record once', 1, Date.now() - 2000, 'Record once')
+    const records = [task(oneShot)]
+    const test = await setup(records)
+    test.commit.mockRejectedValueOnce(new Error('first failure')).mockRejectedValueOnce(new Error('second failure'))
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      test.runtime.requestDrive()
+      await vi.advanceTimersByTimeAsync(0)
+    }
+    expect(test.followup).toHaveBeenCalledOnce()
+    expect(test.flush).toHaveBeenCalledOnce()
+    expect(test.commit).toHaveBeenCalledTimes(3)
+    expect(records[0]?.status).toBe('inactive')
+    expect(records[0]?.lastDelivery?.messageId).toBe(test.followup.mock.calls[0]![0].id)
   })
 
   it('retires a recurring task after the final representable occurrence', async () => {

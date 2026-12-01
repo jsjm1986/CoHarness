@@ -68,6 +68,10 @@ export const Config: z<Config> = z.object({
  */
 export class DomainFacility {
   private readonly domains = new Map<string, DomainImpl>()
+  private readonly routes: ReadonlyMap<string, string>
+  private readonly openings = new Set<Promise<unknown>>()
+  private readonly openingCloseFailures: unknown[] = []
+  private closing?: Promise<void>
   /** Names reserved by an in-flight or completed open, so concurrent opens of one name fail loud. */
   private readonly reserved = new Set<string>()
 
@@ -79,7 +83,9 @@ export class DomainFacility {
   constructor(
     private readonly ctx: Context,
     private readonly config: Config,
-  ) {}
+  ) {
+    this.routes = new Map(Object.entries(config.routes ?? {}))
+  }
 
   /**
    * Open one declared domain. Steps, each failing the whole call: reject a
@@ -98,15 +104,26 @@ export class DomainFacility {
    * facility does not tie the domain to any consumer fiber. Domains still
    * open when the facility unmounts are closed by the plugin disposer.
    * @param spec - The domain declaration, typically from `defineDomain`.
+   * @param drainOwner - Optional owner callback that stops admission and joins
+   *   work still using the unit before any close, including facility shutdown.
    * @returns the opened domain handle, typed by the spec.
    */
-  async open<S extends DomainSpec>(spec: S): Promise<Domain<S>> {
+  open<S extends DomainSpec>(spec: S, drainOwner?: () => Promise<void>): Promise<Domain<S>> {
+    if (this.closing !== undefined) return Promise.reject(new DomainError('closed', 'storage domain facility is closing'))
+    const opening = this.openDomain(spec, drainOwner)
+    this.openings.add(opening)
+    const settled = (): void => { this.openings.delete(opening) }
+    void opening.then(settled, settled)
+    return opening
+  }
+
+  private async openDomain<S extends DomainSpec>(spec: S, drainOwner?: () => Promise<void>): Promise<Domain<S>> {
     if (this.reserved.has(spec.name)) {
       throw new DomainError('already-open', `domain '${spec.name}' is already open`)
     }
     this.reserved.add(spec.name)
     try {
-      const backendName = this.config.routes?.[spec.name] ?? this.config.backend
+      const backendName = this.routes.get(spec.name) ?? this.config.backend
       const backend = this.ctx.storage.backend.get(backendName)
       if (!backend.kv) {
         throw new DomainError(
@@ -149,20 +166,25 @@ export class DomainFacility {
           : snapshot.global === null
             ? globalSpec.initial
             : parseRecord(spec.name, '', '', () => globalSpec.schema.parse(snapshot.global))
+        if (this.closing !== undefined) throw new DomainError('closed', 'storage domain facility is closing')
         // The onClosed hook runs strictly after teardown completes: writes
         // landing during the drain still emit domain/changed, and the name
         // frees up for reopening only once the domain is fully closed.
         const domain: DomainImpl = new DomainImpl(this.ctx, spec, unit, tables, globalValue, () => {
           this.domains.delete(spec.name)
           this.reserved.delete(spec.name)
-        })
+        }, drainOwner)
         this.domains.set(spec.name, domain)
         // The single type-erasure point: DomainImpl is the untyped runtime,
         // Domain<S> the spec-typed view; the unknown hop is required because
         // S's conditional global-handle type stays unresolved here.
         return domain as unknown as Domain<S>
       } catch (error) {
-        await unit.close()
+        try { await unit.close() }
+        catch (closeError: unknown) {
+          if (this.closing !== undefined) this.openingCloseFailures.push(closeError)
+          throw new AggregateError([error, closeError], `domain '${spec.name}' could not open or release its unit`)
+        }
         throw error
       }
     } catch (error) {
@@ -189,8 +211,18 @@ export class DomainFacility {
    * idempotent, so double-closing an already-closed domain is harmless.
    * @returns resolution after every unit is released.
    */
-  async closeAll(): Promise<void> {
-    await Promise.all([...this.domains.values()].map(domain => domain.close()))
+  closeAll(): Promise<void> {
+    return this.closing ??= this.closeDomains()
+  }
+
+  private async closeDomains(): Promise<void> {
+    await Promise.allSettled([...this.openings])
+    const closed = await Promise.allSettled([...this.domains.values()].map(domain => domain.close()))
+    const failures = this.openingCloseFailures.splice(0)
+    for (const result of closed) {
+      if (result.status === 'rejected') failures.push(result.reason)
+    }
+    if (failures.length > 0) throw new AggregateError(failures, 'storage domains failed to close')
   }
 }
 
@@ -215,23 +247,27 @@ function parseRecord<T>(domain: string, table: string, key: string, parse: () =>
  * @returns resolution after an already-available backend set activates the form.
  */
 export function apply(ctx: Context, config: Config): Promise<void> {
-  const backendServices = [...new Set([
+  const backends = [...new Set([
     config.backend,
     ...Object.values(config.routes ?? {}),
-  ])].map(storageBackendServiceKey)
+  ])]
 
-  const fiber = ctx.inject(backendServices, (domainCtx) => {
+  const fiber = ctx.inject(backends.map(storageBackendServiceKey), (domainCtx) => {
     const facility = new DomainFacility(domainCtx, config)
-    domainCtx.effect(() => {
-      const unmount = domainCtx.storage.mount('domain', facility)
-      return async () => {
-        // Close leftovers before unmounting: draining writes still emit
-        // domain/changed.
-        await facility.closeAll()
-        unmount()
+    const registry = domainCtx.storage.backend
+    domainCtx.effect(function* () {
+      for (const name of backends) {
+        yield domainCtx.effect(() => registry.trackDrain(registry.get(name), () => facility.closeAll()))
       }
+      yield domainCtx.effect(() => {
+        const unmount = domainCtx.storage.mount('domain', facility)
+        return async () => {
+          try { await facility.closeAll() }
+          finally { unmount() }
+        }
+      })
+      yield domainCtx.provide('storageDomain', facility)
     })
-    domainCtx.provide('storageDomain', facility)
   })
   return Promise.resolve(fiber).then(() => {})
 }

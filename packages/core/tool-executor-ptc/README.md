@@ -52,7 +52,7 @@ Shared dispatch events and the `ptc-mode` message-source declaration live in `@d
 <details>
 <summary>Implementation internals — click to expand</summary>
 
-The executor receives the entire raw call batch and owns parsing, scheduling, cancellation, and optional model-step logging. It reuses the shared invocation pipeline for policy, tool bodies, and result notifications. After abort, it waits for started work and returns ordered error results for skipped calls. Unloading the executor aborts active Agent-owned programs whose runtime supports sandboxing or retains state, and waits for their nested calls to settle. Accepted batches still settle through that executor, potentially with cancellation errors.
+The executor owns parsing, policy, scheduling, cancellation, and optional step records for the raw call batch. An unload cancels all accepted programs and waits for their started nested tools. A failed ordered dispatch stops new work and surfaces the recording or scheduling failure after the started work settles. Queued calls cancelled before dispatch settle in submission order.
 
 ### PTC mode
 

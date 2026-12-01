@@ -39,6 +39,22 @@ function bench() {
 afterEach(cleanup)
 
 describe('Session export Header action', () => {
+  it('keeps the same contribution usable across layout changes and resets confirmation for another Session', async () => {
+    const b = bench()
+    fireEvent.click(b.view.getByRole('button', { name: 'Session log' }))
+    b.view.rerender(<SessionLogDownloadHeaderAction {...b.props} compact />)
+    expect(b.view.queryByRole('button', { name: 'Confirm download?' })).toBeNull()
+    b.view.rerender(<SessionLogDownloadHeaderAction {...b.props} />)
+    fireEvent.click(b.view.getByRole('button', { name: 'Session log' }))
+
+    const next = 'another-session' as SessionId
+    b.view.rerender(<SessionLogDownloadHeaderAction {...b.props} sessionId={next} />)
+    fireEvent.click(b.view.getByRole('button', { name: 'Session log' }))
+    expect(b.request).not.toHaveBeenCalled()
+    fireEvent.click(b.view.getByRole('button', { name: 'Confirm download?' }))
+    await waitFor(() => { expect(b.request).toHaveBeenCalledExactlyOnceWith(next) })
+  })
+
   it('renders the 111×32 text capsule and downloads through the shared controller', async () => {
     const b = bench()
     const button = b.view.getByRole('button', { name: 'Session log' })

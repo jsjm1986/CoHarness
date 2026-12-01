@@ -10,6 +10,7 @@ import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 /** The smallest real provider: one in-memory document, always writable. */
 class MemorySettings extends SettingsProvider {
   doc: Record<string, unknown> = {}
+  beforePersist?: (section: Record<string, unknown>) => Promise<void>
 
   get writable(): boolean {
     return true
@@ -19,9 +20,9 @@ class MemorySettings extends SettingsProvider {
     return Promise.resolve(structuredClone(this.doc))
   }
 
-  protected persist(ns: SettingsNamespace, section: Record<string, unknown>): Promise<void> {
+  protected async persist(ns: SettingsNamespace, section: Record<string, unknown>): Promise<void> {
+    await this.beforePersist?.(section)
     this.doc = { ...this.doc, [ns]: structuredClone(section) }
-    return Promise.resolve()
   }
 }
 
@@ -41,6 +42,33 @@ async function boot(): Promise<{
 }
 
 describe('AgentDefaultModelConfig', () => {
+  it.each(['dispose', 'restart'] as const)('settles accepted settings writes in order during %s', async (operation) => {
+    const ctx = new Context()
+    await ctx.plugin(MemorySettings)
+    const settings = ctx.settings as MemorySettings
+    const fiber = await ctx.plugin(AgentDefaultModelConfig, { provider: 'p', model: 'initial' })
+    const entered = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    settings.beforePersist = async (section) => {
+      if (section.model === 'first') { entered.resolve(undefined); await release.promise }
+    }
+    const model = ctx.agentDefaultModel
+    const first = model.saveSelection({ provider: 'p', model: 'first' })
+    const second = model.saveSelection({ provider: 'p', model: 'second' })
+    try {
+      await entered.promise
+      const withdrawal = operation === 'dispose' ? fiber.dispose() : fiber.restart()
+      await expect(model.saveSelection({ provider: 'p', model: 'late' })).rejects.toThrow('Default model settings are closing.')
+      release.resolve(undefined)
+      await Promise.all([first, second, withdrawal])
+      await expect(model.saveSelection({ provider: 'p', model: 'stale' })).rejects.toThrow('Default model settings are closing.')
+      expect(settings.doc[AGENT_DEFAULT_MODEL_SETTINGS_NAMESPACE]).toEqual({ provider: 'p', model: 'second' })
+    } finally {
+      release.resolve(undefined)
+      await Promise.allSettled([first, second])
+      await ctx.fiber.dispose()
+    }
+  })
   it('resolves the user layer over the composition entry', async () => {
     const bench = await boot()
     expect(bench.defaultModel.currentSelection()).toEqual({

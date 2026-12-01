@@ -3396,9 +3396,9 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
       }
       const events = toolHistoryTurn(observation.events, callId)
       if (events.length === 0) return { events: [], hasMore: false }
-      const scope = await presenterScopeFor(sessionId, observation, { lookupLiveAgent: observation.source === 'live' })
+      await using scope = await presenterScopeFor(sessionId, observation, { lookupLiveAgent: observation.source === 'live' })
       signal?.throwIfAborted()
-      return { ...historyPage(ctx, events, undefined, Number.MAX_SAFE_INTEGER, scope), hasMore: false }
+      return { ...historyPage(ctx, events, undefined, Number.MAX_SAFE_INTEGER, scope?.key), hasMore: false }
     } finally {
       observation[Symbol.dispose]()
     }
@@ -3501,16 +3501,16 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
    * @param session - that session's header and log (attached or inspected).
    * @param options - whether this read may inspect an already-attached Agent;
    * cold reads disable that lookup and use the recorded preset's standing key.
-   * @returns the scope to pass to presenter lookups, or undefined for global.
+   * @returns the presenter scope retained for the read, or undefined for global.
    */
   async function presenterScopeFor(
     sessionId: SessionId,
     session: PresetBearingSession,
     options: { readonly lookupLiveAgent?: boolean } = {},
-  ): Promise<ScopeKey | undefined> {
+  ): Promise<(AsyncDisposable & { readonly key: ScopeKey }) | undefined> {
     if (ctx.get('agentExecutionAdmission')?.restriction(sessionId) !== undefined) return undefined
     const live = options.lookupLiveAgent === false ? undefined : ctx.get('agents')?.get(sessionId)
-    if (live !== undefined) return live
+    if (live !== undefined) return { key: live, [Symbol.asyncDispose]: async () => {} }
     const presets = ctx.get('agentPresets')
     if (presets === undefined) return undefined
     try {
@@ -3518,7 +3518,8 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
       // through the DEFAULT preset's standing layer: that is the composition
       // an unnamed session composes today, and presenters are pure display,
       // so the worst a mismatch produces is the generic card it had anyway.
-      return await presets.standingKeyFor(resolveSessionPreset(session))
+      const lease = await presets.acquireScope(resolveSessionPreset(session))
+      return { key: lease.key, [Symbol.asyncDispose]: lease.dispose }
     } catch {
       // Swallows only the unknown/unusable-preset rejection from the roster:
       // a deleted or broken preset must degrade this read, never fail it.
@@ -3532,7 +3533,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
    * sessions read through their recorded preset's standing scope.
    */
   async function skillViewFor(sessionId: SessionId, signal?: AbortSignal): Promise<
-    { registry: SkillRegistry; options: SkillViewOptions } | { error: RpcError }
+    { registry: SkillRegistry; options: SkillViewOptions; lease: AsyncDisposable | undefined } | { error: RpcError }
   > {
     const authorized = await authorizeSession(sessionId, 'read')
     if ('error' in authorized) return authorized
@@ -3559,9 +3560,10 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         details: {},
       } }
     }
-    return { registry, options: {
+    const lease = await presenterScopeFor(sessionId, session)
+    return { registry, lease, options: {
       cwd,
-      scope: await presenterScopeFor(sessionId, session),
+      scope: lease?.key,
       ...signal === undefined ? {} : { signal },
     } }
   }
@@ -4926,7 +4928,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           // missing every preset-owned key; and an attached session keeps
           // appending, so awaiting between the two reads would pair events cut
           // at N with a baseline folded to N+1.
-          const scope = await presenterScopeFor(sessionId, sourceSession(source))
+          await using scope = await presenterScopeFor(sessionId, sourceSession(source))
           let detachedBaseline: SessionProjectionsBlock | undefined
           if (beforeSeq === undefined) {
             try {
@@ -4951,7 +4953,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             }
           }
           const cut = historyCutOf(source, beforeSeq === undefined, detachedBaseline)
-          const page = historyPage(ctx, cut.events, beforeSeq, maxMessages, scope)
+          const page = historyPage(ctx, cut.events, beforeSeq, maxMessages, scope?.key)
           const value: HistoryValue = historyValue({
             events: page.events,
             hasMore: page.hasMore || (source.kind === 'detached' && source.hasMore),
@@ -5825,7 +5827,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         // recorded standing preset instead; an attached child may use its
         // already-published Agent scope so child-local presenters (for
         // example `report`) remain visible without activating anything.
-        const scope = await presenterScopeFor(childSessionId, { header, events }, {
+        await using scope = await presenterScopeFor(childSessionId, { header, events }, {
           lookupLiveAgent: attached !== undefined,
         })
         if (signal?.aborted) {
@@ -5835,7 +5837,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             details: {},
           })
         }
-        const page = historyPage(ctx, events, beforeSeq, maxMessages, scope)
+        const page = historyPage(ctx, events, beforeSeq, maxMessages, scope?.key)
         return reply(historyValue({
           events: page.events,
           hasMore: page.hasMore || (source.kind === 'detached' && source.hasMore),
@@ -6443,6 +6445,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         const view = await skillViewFor(request.payload.sessionId, signal)
         if ('error' in view) return err(request, view.error)
         try {
+          await using _scope = view.lease
           const skills = (await view.registry.list(view.options)).filter(isUserInvocable)
           return ok(request, {
             skills: skills.map(skill => ({
@@ -6460,6 +6463,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         const view = await skillViewFor(request.payload.sessionId, signal)
         if ('error' in view) return err(request, view.error)
         try {
+          await using _scope = view.lease
           const visible = (await view.registry.list(view.options))
             .some(skill => skill.name === request.payload.name && isUserInvocable(skill))
           if (!visible) return ok(request, {})

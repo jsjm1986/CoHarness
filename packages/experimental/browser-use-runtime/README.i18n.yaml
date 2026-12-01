@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/experimental/browser-use-runtime/README.md
 document:
-  en: cddaaf26860a49d9ccd08da4862ecc89955e0b0f
-  zh: 8a3e464cc820fbc0a8206c061eeaced5a4409043
+  en: a99aa3f7f39b219bf505a35290b74086e3cbbdab
+  zh: e70a906e859f746af32e256f2a05de5f4393efed
 /:
   en: 32bd01db6a5146ed
   zh: 31e56827b98bc1b3
@@ -18,8 +18,8 @@ document:
   en: d152484eb41ac6b4
   zh: f14f34fce35a8d90
 /deepseek-ai-dsh-experimental-browser-use-runtime/use-this-package:
-  en: 37aa86853caeb0b5
-  zh: 438435061f8466dc
+  en: 08b385a4bbae7417
+  zh: c1774242235325aa
 /deepseek-ai-dsh-experimental-browser-use-runtime/understand-the-implementation:
   en: 139765b23e30cfbd
   zh: a465473fa312314b

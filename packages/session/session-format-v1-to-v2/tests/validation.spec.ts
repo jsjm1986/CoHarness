@@ -12,6 +12,7 @@ import {
   restoreReleasedV2Artifact,
 } from '@deepseek-ai/dsh-session-format-v1-to-v2'
 import { assertReleasedV2Artifact } from '../src/testing/validation.ts'
+import { RELEASED_V2_EVENT_DISPOSITIONS } from '../src/dispositions.ts'
 
 const textBlock = { type: 'text', text: 'hello' } as const
 const usage = { inputTokens: 3, outputTokens: 2 } as const
@@ -148,6 +149,10 @@ describe('released v2 header validation', () => {
 })
 
 describe('released v2 event envelopes and payloads', () => {
+  it('keeps the frozen event inventory independent of object prototypes', () => {
+    expect(Object.getPrototypeOf(RELEASED_V2_EVENT_DISPOSITIONS)).toBeNull()
+  })
+
   it('accepts empty artifacts and ordinary log events with a true ignorable marker', () => {
     expect(() => { assertReleasedV2Artifact(artifact([])) }).not.toThrow()
     expect(() => { assertReleasedV2Artifact(artifact([

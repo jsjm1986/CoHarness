@@ -25,7 +25,7 @@ import { anthropicMessagesApi } from '@earendil-works/pi-ai/api/anthropic-messag
 import { googleGenerativeAIApi } from '@earendil-works/pi-ai/api/google-generative-ai.lazy'
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy'
 import { openAIResponsesApi } from '@earendil-works/pi-ai/api/openai-responses.lazy'
-import { catalogProvider, PiAiCatalogError } from './catalog.ts'
+import { createCatalogProviders, PiAiCatalogError } from './catalog.ts'
 import { createProvider } from './models.ts'
 
 /**
@@ -56,7 +56,11 @@ const PROTOCOLS: Readonly<Record<string, () => ProviderStreams>> = {
 /** Remove Anthropic's version suffix before its SDK appends `/v1/messages`. */
 function providerBaseURL(baseURL: string | undefined, api: string | undefined): string | undefined {
   if (baseURL === undefined || api !== 'anthropic-messages') return baseURL
-  return normalizeAnthropicBaseURL(new URL(baseURL)).toString()
+  try {
+    return normalizeAnthropicBaseURL(new URL(baseURL)).toString()
+  } catch (cause) {
+    throw new PiAiCatalogError('llm-pi-ai: invalid Anthropic provider baseURL', { cause })
+  }
 }
 
 /** Normalize each model URL before pi-ai's provider SDK appends its endpoint path. */
@@ -141,6 +145,7 @@ export interface ProviderSpec {
  * method beside the provider's own restores that route. A keyless profile adds
  * nothing and retains the catalog's stored and ambient authentication.
  * @param spec - the resolved route facts.
+ * @param providers - the calling owner's installed providers, or an isolated catalog for standalone callers.
  * @param catalog - the installed catalog provider, when pi-ai ships one.
  * @returns the auth to construct this route's provider with.
  */
@@ -178,11 +183,12 @@ function reuseCatalogProvider(base: Provider, spec: ProviderSpec): Provider {
 /**
  * Build the pi-ai provider for one resolved route.
  * @param spec - the resolved route facts.
+ * @param providers - the catalog instances owned by the caller.
  * @returns the provider to register in the adapter's `Models` collection.
  * @throws Error when the route names a wire protocol this build cannot serve.
  */
-export function buildProvider(spec: ProviderSpec): Provider {
-  const catalog = catalogProvider(spec.provider)
+export function buildProvider(spec: ProviderSpec, providers = createCatalogProviders()): Provider {
+  const catalog = providers.get(spec.provider)
   // A catalog route keeping its catalog protocol reuses the catalog provider;
   // an explicit protocol means the deployment is repointing the route at a
   // different wire format, which only the protocol table can serve.

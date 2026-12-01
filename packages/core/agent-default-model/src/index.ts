@@ -4,11 +4,11 @@
  * @module @deepseek-ai/dsh-agent-default-model
  */
 
-import { Context, Service } from '@deepseek-ai/cordis'
+import { Context, FiberState, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { ModelSelection } from '@deepseek-ai/dsh-agent'
 import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
-import { installSettingsSection, settingsNamespace } from '@deepseek-ai/dsh-settings'
+import { settingsNamespace } from '@deepseek-ai/dsh-settings'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -67,20 +67,30 @@ export class AgentDefaultModelConfig extends Service {
     model: z.string().required(),
   })
 
-  private saves: Promise<void> = Promise.resolve()
+  private readonly saves = new Set<Promise<void>>()
+  private readonly owner: Context['fiber']
+  private retired = false
 
   private source: () => AgentDefaultModelSettings
 
   constructor(ctx: Context, config: Config) {
     super(ctx, 'agentDefaultModel')
+    this.owner = ctx.fiber
     const entry: AgentDefaultModelSettings = { provider: config.provider, model: config.model }
     this.source = () => entry
-    installSettingsSection(ctx, AGENT_DEFAULT_MODEL_SETTINGS_NAMESPACE, AGENT_DEFAULT_MODEL_SETTINGS_SCHEMA, entry, {
-      setSource: (current) => { this.source = current },
-      // Every consumer reads through currentSelection(), so no registration-level fact
-      // needs rebuilding when the settings document changes.
-      onChange: () => {},
-    })
+    ctx.effect(function* (this: AgentDefaultModelConfig) {
+      const fiber = ctx.inject(['settings'], (owner) => {
+        owner.settings.installSection(ctx, AGENT_DEFAULT_MODEL_SETTINGS_NAMESPACE, AGENT_DEFAULT_MODEL_SETTINGS_SCHEMA, entry, {
+          setSource: (current) => { this.source = current },
+          onChange: () => {},
+        })
+      })
+      yield fiber.dispose
+      yield async () => {
+        this.retired = true
+        await Promise.allSettled(this.saves)
+      }
+    }.bind(this), 'Default model settings')
   }
 
   /**
@@ -97,15 +107,21 @@ export class AgentDefaultModelConfig extends Service {
    * failed save rejects its caller without blocking later saves.
    * @param next - resolved selection accepted by an entry point.
    * @returns fulfillment after the optional settings write settles.
+   * @throws when the default model owner is unloading.
    */
   async saveSelection(next: ModelSelection): Promise<void> {
-    const saved = this.saves.then(() => this.ctx.get('settings')?.replace(AGENT_DEFAULT_MODEL_SETTINGS_NAMESPACE, {
+    if (this.retired || this.owner.uid === null || this.owner.state === FiberState.UNLOADING) {
+      throw new Error('Default model settings are closing.')
+    }
+    const settings = this.ctx.get('settings')
+    if (settings === undefined) return
+    const saved = settings.replace(AGENT_DEFAULT_MODEL_SETTINGS_NAMESPACE, {
       provider: next.provider,
       model: next.model,
       ...next.reasoningEffort === undefined ? {} : { reasoningEffort: String(next.reasoningEffort) },
-    }))
-    this.saves = saved.then(() => {}, () => {})
-    await saved
+    })
+    this.saves.add(saved)
+    try { await saved } finally { this.saves.delete(saved) }
   }
 }
 

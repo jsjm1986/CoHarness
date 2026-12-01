@@ -55,6 +55,7 @@ JSONL 持久会话存储后端：`SessionPersistence` 的一个具体实现（`d
 | `listConcurrency` | `number`（正整数） | 枚举会话时文件系统读取的最大并发数；默认 `3`。 |
 | `verificationConcurrency` | `number`（正安全整数） | 本提供者已准入或正在运行的迁移校验上限；默认 `2`。 |
 | `maxQueuedVerifications` | `number`（非负安全整数） | 等待提供者空位的迁移校验上限；默认 `128`。队列满时在分配 Worker 前拒绝请求。 |
+| `maxReadBytes` | `number`（正整数） | 全量读取日志时，磁盘数据和解码后的数据各自可用的字节数上限，默认 `536870912`（512 MiB）。有效日志超出默认值时，可在 Node Buffer 的容量限制内调高此值。 |
 | `maxPendingEvents` | `number`（正安全整数） | 本提供者所有写句柄共同预留的事件上限，包含正在写入的批次；默认 `100000`。 |
 | `maxPendingBytes` | `number`（正安全整数） | 这些写入共同预留的完整 UTF-8 JSON 事件字节上限；默认 `67108864`（64 MiB）。 |
 
@@ -65,7 +66,9 @@ JSONL 持久会话存储后端：`SessionPersistence` 的一个具体实现（`d
 
 默认产物是独立 [Zstandard frame](../../../.agents/notes/implemented/architecture/2026-07-19-zstandard-jsonl-session-logs.zh.md) 的标准拼接：一个仅包含 header 行的带 checksum frame，后跟每个持久 append 批次一个带 checksum frame。后端使用 Node 内置 Zstandard API 和默认压缩级别，不提供级别开关。列表只读取并验证 header frame。`compression: 'none'` 在原始表示中保留相同逻辑行。
 
-`readRaw()` 返回解压后的 JSONL，代次文件名以 `.jsonl` 结尾；压缩后缀仅用于存储。导出读取不会改变已提交的代次。
+`readRaw()` 返回解压后的 JSONL，代次文件名以 `.jsonl` 结尾；压缩后缀仅用于存储。导出校验和内容使用同一个物理快照，并保留已提交的代次。
+
+全量读取、导出和迁移在读取或解码前应用读取上限。头部探测接受最多 1 MiB 的解码数据，压缩日志接受最多 1,000,000 个完整帧。超过上限时报告 `too-large`，保留已存储的代次。
 
 一个根只属于一种编码。启动发现和定向查找会拒绝相反 suffix，错误会命名不兼容产物，并指示调用方选择匹配 mode 或独立根。平铺 `<project>/<id>.jsonl*` 产物也会被拒绝，而不是忽略。格式迁移会保留已配置编码；不支持压缩转换、混合根回退或双写。
 
@@ -122,8 +125,9 @@ JSONL 存储不修改实时请求前缀。只有重建历史、当前 envelope �
 - **只加载已配置编码和 catalog 中的 generation**：此后端将[catalog 收录的历史代次](../session-format-catalog/README.zh.md)迁移到当前格式，并保留源文件；更改压缩需要独立 root，保留的旧 generation 不提供自动回退或降级。
 - **平铺文件存储布局不加载**：加载前使用独立根，或将预发布产物移入项目/会话目录布局。
 - **压缩文件不能直接按行读取**：使用后端加载；或在写入新根前选择 `compression: 'none'`，以便外部行 reader 使用。
-- **显式永久移除** — 日志持续保留，直到生命周期所有者调用 `SessionPersistenceBackend.remove(id)`。归档永久清理所有者会释放空闲运行时资源，并先移除后代、再移除其根会话；普通读取与迁移保留已提交代次。
-- **每会话一个活动 writer**：写句柄在整个生命期持有 `<root>/.locks/<id>.lock` 上的内核租约（POSIX 非阻塞 `flock`；Windows 命名内核信号量），因此第二个后端实例或进程写打开同一会话时以 `SessionAlreadyOwnedError` 失败，直到所有者释放或其进程退出。活着但卡死的持有者会一直阻塞到进程退出——删除锁文件是 POSIX 上的显式放弃手段——且咨询式 `flock` 在 NFSv3 上不可靠，此类根目录上的排他会退化为仅进程内。初始同 id 发布仍通过 POSIX 无覆盖硬链接或 Windows 无替换 write-through rename 保持冲突安全。
+- **显式永久移除** — 归档永久清理会释放空闲运行时资源，并先移除后代、再移除根会话。移除与写入使用同一租约，活动写入者存在时拒绝删除数据。租约文件留在原位。普通读取与迁移保留已提交代次。
+- **每会话一个活动写入者** — 已实体化的写句柄持有 `session.lock` 的内核租约。POSIX 使用非阻塞 `flock`，Windows 以只允许共享读取的方式打开同一文件，目录别名也适用。写入者关闭句柄或退出时释放租约，仍存活的持有者继续阻止其他写入。POSIX 识别旧写入者的活动 PID 记录，带 flock 标识的记录由内核仲裁。NFSv3 上的建议式 `flock` 不可靠。
+- **Windows 升级** — 启动此提供方前，先停止共享同一根目录的旧版会话写入进程。内核文件租约取代早期的命名信号量。会话日志保留在原处，无需转换。
 - **POSIX 实体化需要硬链接支持**：第一次 append 使用 `link()`，使同 id 竞态失败，而不覆盖已提交日志；Windows 使用无替换 write-through rename。
 
 <a id="dev-note"></a>

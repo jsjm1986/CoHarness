@@ -6,6 +6,7 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { resolve } from 'node:path'
 import { QueryActivity } from './query-activity.ts'
 import { SdkUserQuestionBridge } from './user-questions.ts'
@@ -103,7 +104,7 @@ export class HarnessSdkJsonRpcServer {
   private readonly sessionCreations = new Map<string, Promise<SessionRecord>>()
   private readonly commandTasks = new Set<Promise<CommandExecution | undefined>>()
   private readonly queryActivities = new Set<QueryActivity>()
-  private readonly commandClaims = new Map<string, Set<CommandExecution['commandId']>>()
+  private readonly commandInvocation = new AsyncLocalStorage<symbol>()
   private readonly goalLifetime: { dispose(): Promise<void> }
   private readonly disposers: (() => void)[] = []
   private shutdownTask: Promise<Record<string, never>> | undefined
@@ -292,7 +293,7 @@ export class HarnessSdkJsonRpcServer {
   /**
    * Queue one identified prompt without assigning later activity to it.
    * @param params - target session and user content.
-   * @returns the durable message identity.
+   * @returns the admitted message identity.
    */
   async prompt(params: SessionPromptParams): Promise<SessionPromptResult> {
     if (!this.initialized) throw new Error('SDK server must be initialized before session/prompt')
@@ -345,26 +346,16 @@ export class HarnessSdkJsonRpcServer {
         const line = queryCommand(text.text, commands.list(rec.handle.agent))
         if (line !== undefined) {
           const images = queryCommandImages(params.contentBlocks, text)
-          let claimed = this.commandClaims.get(params.sessionId)
-          if (claimed === undefined) this.commandClaims.set(params.sessionId, claimed = new Set())
-          const claims = claimed
+          const invocation = Symbol()
           const activity: QueryActivity = new QueryActivity(this.ctx, rec.handle.agent, this.transport,
-            claims, this.lifetime.signal,
-            (current) => {
-              this.queryActivities.delete(current)
-              if (claims.size === 0) this.commandClaims.delete(params.sessionId)
-            })
+            () => this.commandInvocation.getStore() === invocation, this.lifetime.signal,
+            (current) => { this.queryActivities.delete(current) })
           this.queryActivities.add(activity)
           try {
-            // The invocation window covers only the synchronous execute entry, which
-            // appends this run's own command/run event — the fork's substitute for
-            // upstream's AsyncLocalStorage invocation store.
-            activity.invocationOpen = true
-            const task = commands.execute(rec.handle.agent, line, images.map(image => ({
+            const task = this.commandInvocation.run(invocation, () => commands.execute(rec.handle.agent, line, images.map(image => ({
               type: 'image' as const, data: image.data, mediaType: image.mimeType,
               ...image.name === undefined ? {} : { name: image.name },
-            })), this.lifetime.signal)
-            activity.invocationOpen = false
+            })), this.lifetime.signal))
             this.commandTasks.add(task)
             try {
               const execution = await task
@@ -514,7 +505,6 @@ export class HarnessSdkJsonRpcServer {
     const pendingCreations = [...this.sessionCreations.values()]
     await Promise.allSettled(pendingCreations)
     await Promise.allSettled([...this.commandTasks])
-    this.commandClaims.clear()
     this.sessionCreations.clear()
     const records = [...this.sessions.values()]
     this.sessions.clear()

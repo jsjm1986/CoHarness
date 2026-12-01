@@ -3,7 +3,7 @@ import { deepFreeze } from './call-config.ts'
 import type { LlmCallConfig } from './call-config.ts'
 import { LlmError } from './error.ts'
 import type { LlmOperationMap, PreparedLlmCall, PreparedLlmOperation } from './index.ts'
-import type { LlmOperationDispatch, LlmOperationFactories, LlmOperationInput, LlmOperationParameters, LlmOperationResult } from './operations.ts'
+import type { LlmDeferCleanup, LlmOperationDispatch, LlmOperationFactories, LlmOperationInput, LlmOperationParameters, LlmOperationResult } from './operations.ts'
 import type { GenerateOptions, StreamChunk } from './types.ts'
 
 /**
@@ -30,7 +30,9 @@ export function createPreparedOperation<Name extends keyof LlmOperationMap>(
   parameters: LlmOperationParameters<Name>,
   factories: LlmOperationFactories | undefined,
   bind: (
-    dispatch: (options: GenerateOptions, dispatchRequest: LlmOperationDispatch) => AsyncIterable<StreamChunk>,
+    dispatch: (
+      options: GenerateOptions, dispatchRequest: LlmOperationDispatch, deferCleanup?: LlmDeferCleanup,
+    ) => AsyncIterable<StreamChunk>,
     input: LlmOperationInput,
   ) => PreparedLlmCall,
 ): PreparedLlmOperation<Name> {
@@ -43,7 +45,7 @@ export function createPreparedOperation<Name extends keyof LlmOperationMap>(
   // TypeScript does not retain the mapped name/request correlation for a generic object literal.
   const input = deepFreeze({ name, request }) as LlmOperationInput
   const capture: { outcome: { ready: false } | { ready: true; result: LlmOperationResult<Name> } } = { outcome: { ready: false } }
-  const call = bind(async function* (options, dispatchRequest): AsyncIterable<StreamChunk> {
+  const call = bind(async function* (options, dispatchRequest, deferCleanup): AsyncIterable<StreamChunk> {
     let usage: Extract<StreamChunk, { type: 'usage' }> | undefined
     let dispatched = false
     try {
@@ -53,6 +55,7 @@ export function createPreparedOperation<Name extends keyof LlmOperationMap>(
           dispatched = true
           return dispatchRequest(request, credentialSource)
         },
+        ...deferCleanup === undefined ? {} : { deferCleanup },
         usage: (counts, credentialSource) => {
           usage = { type: 'usage', usage: structuredClone(counts), ...credentialSource === undefined ? {} : { credentialSource } }
         },
@@ -74,10 +77,12 @@ export function createPreparedOperation<Name extends keyof LlmOperationMap>(
       for await (const chunk of call.stream(deepFreeze({ ...options, messages: [], operation: input }))) {
         if (chunk.type !== 'finish') continue
         switch (chunk.reason.kind) {
-          case 'error':
-            throw new LlmError(chunk.reason.failure.message, chunk.reason.failure.code, { cause: chunk.reason.failure })
+          case 'error': {
+            const failure = chunk.reason.failure
+            throw new LlmError(failure.message, failure.code, { ...failure, cause: failure })
+          }
           case 'aborted':
-            throw new LlmError(chunk.reason.failure.message, 'ABORTED', { cause: chunk.reason.failure })
+            throw new LlmError(chunk.reason.failure.message, 'ABORTED', { ...chunk.reason.failure, cause: chunk.reason.failure })
           default:
             // Merge-extensible non-error terminal reasons retain the adapter's completed result.
             break

@@ -14,7 +14,7 @@ Gateway retains the organization, account, computer permission, project assignme
 
 Streamable HTTP MCP checks the resolved endpoint scheme, keeps redirects on the same origin, and caps decoded input before SDK parsing. An open GET event stream has a per-event budget. Image admission checks decoded length against the attachment store’s limits before allocating image bytes. LSP caps the UTF-8 result of static configuration fanout before allocating the response array, while preserving the same framed receive limit.
 
-Web provider removal stops selection, cancels in-flight operations, and waits for that provider to settle. Direct Web fetch can keep already validated IPv4 addresses if the DNS64 probe fails. IPv6 candidates require completed prefix discovery. Managed project fetches bind proxy CONNECT to a validated address while retaining origin Host and TLS verification. A launch policy can delegate target validation to an exact operator-approved proxy origin.
+Web provider removal stops selection, cancels in-flight operations, and waits for that provider to settle. Direct Web fetch can keep already validated IPv4 addresses if the DNS64 probe fails. IPv6 candidates require completed prefix discovery. Managed project fetches bind proxy CONNECT to a validated address while retaining origin Host and TLS verification. The pinned CONNECT dispatcher observes Undici's tunnel upgrade to detect establishment and forwards transport failures. A launch policy can delegate target validation to an exact operator-approved proxy origin.
 
 ## Alternatives considered
 

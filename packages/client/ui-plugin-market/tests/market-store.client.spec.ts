@@ -164,6 +164,7 @@ describe('DiscoverController', () => {
   it.each([
     ['plugin-market/invalid-index-url', { url: 'x', reason: 'scheme' }, { kind: 'invalid' }],
     ['plugin-market/invalid-index-url', { url: 'x', reason: 'duplicate' }, { kind: 'duplicate' }],
+    ['plugin-market/invalid-index-url', { url: 'x', reason: 'not-approved' }, { kind: 'not-approved' }],
     ['plugin-market/settings-unavailable', {}, { kind: 'unavailable' }],
     ['gateway/internal', {}, { kind: 'other', reason: 'broken' }],
   ])('words a refused source change %s', async (code, details, expected) => {
@@ -177,6 +178,15 @@ describe('DiscoverController', () => {
     expect(snapshot()).toMatchObject({ saving: false, draft: 'x' })
     face.editDraft('y')
     expect(snapshot().sourceFailure).toBeNull()
+  })
+
+  it('reports unavailable operator choices when opening the source editor', async () => {
+    const { face, market, snapshot } = setup()
+    market.indexOptions.mockImplementationOnce(() => fail('gateway/internal', 'down', {}))
+    face.toggleSources()
+    await vi.waitFor(() => {
+      expect(snapshot()).toMatchObject({ editing: true, indexOptions: undefined, sourceFailure: { kind: 'options' } })
+    })
   })
 
   it('reacts to Host changes only after the first render', async () => {

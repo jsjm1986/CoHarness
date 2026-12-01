@@ -193,6 +193,12 @@ it('bounds retained patch contents across files before publishing any mutation',
   expect(await t.bytes('a')).toBe('old\n')
   expect(await t.bytes('b')).toBe('old\n')
 
+  expect(await t.run(patch(update('a', 'old', '123456789012')))).toMatchObject({
+    phase: 'preflight',
+    refusals: [{ operation: t.record('update', 'a'), failure: { code: 'FS_TOO_LARGE' } }],
+  })
+  expect(await t.bytes('a')).toBe('old\n')
+
   expect(await t.run(patch(move('a', 'c', 'old', '123456789')))).toMatchObject({ phase: 'commit' })
   expect(await t.bytes('c')).toBe('123456789\n')
 })

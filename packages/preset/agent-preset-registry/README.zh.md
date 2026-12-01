@@ -41,7 +41,7 @@ kind: "package-reference"
 - `ctx.agentPresets.composeFrom(agentCtx, parentCtx): string | undefined` 让一个 agent 加入另一个 agent 已在运行的常驻组装，返回所加入的 preset id——父方未加入任何 preset 时返回 `undefined`，那是无 roster 的部署，不是错误。这是认父而非挂载，因此同步、且自身没有组装失败模式；调用方用错（上下文无 scope、agent 已加入过）仍会拒绝。
 - `ctx.agentPresets.composedPreset(agentCtx): string | undefined` 某个**活着的** agent 正在运行的 preset，从其 scope 链读取而不是从其会话读取——对于持久化 header 尚在构建中的 agent，这是唯一能拿到的答案。
 - `ctx.agentPresets.recompose(agentCtx, id): Promise<AgentPreset>` 把一个 agent 重链到另一个 preset 的常驻组装。仅在该 agent 尚无任何产出时合法——**由调用方负责该检查**；新挂载在链移动之前确保完成，失败时 agent 原封不动。与 `mount()` 一样拒绝损坏的 preset。
-- `ctx.agentPresets.standingKeyFor(id?): Promise<ScopeKey>` 没有 agent 的宿主读取方（冷读记录）解析 preset 注册所用的常驻 scope key；确保挂载而不启动任何 agent、会话或轮次。与 `mount()` 一样拒绝损坏的 preset。
+- `ctx.agentPresets.standingKeyFor(id?): Promise<ScopeKey>` 校验挂载并返回其 key。需要读取注册项时，用 `acquireScope(id)` 持有该挂载，读取完成后等待 `dispose()`。
 - `ctx.agentPresets.acquireScope(id?): Promise<{ key: ScopeKey; dispose(): Promise<void> }>` 在冷读期间持有声明式代际；读取结束后释放。重复释放会等待同一次释放完成。
 - `ctx.agentPresets.roots: readonly PresetRoot[]` 本 roster 实际扫描的根目录——全部已配置根目录按序在前，随后是推导出的 harness home 根目录。它不是 `config.roots`：判断「是否已组装 roster」应读它，从而由同一处推导决定。
 - `ctx.agentPresets.authorable: boolean` 上述根目录中是否有任一具备 `user` 信任级别，因而 preset 是否可创建。
@@ -75,7 +75,9 @@ subagent 的子 agent 通过 `composeFrom()` 加入其父方的常驻组装，�
 
 ### 切换空白 agent
 
-`recompose()` 先卸载已装入的子树、再装入新的，因为两份组装无法共存——它们会把相同的工具名注册进同一个层。挂载失败会恢复先前的组装，而不是让 agent 一无所有；未知 id 则在任何东西被拆除之前就被拒绝。
+`recompose()` 先在 Agent 当前的 realm 准备好新的常驻组合，再把该 Agent 重新关联到它。其他 Agent 保留已有组合。Preset 不存在或不可用时，现有关联仍然有效。同一 realm 的并发加入共用一次声明式激活。realm 失效后，退役作用域拒绝新的直接加入与继承加入。已有 Agent 保留绑定以完成清理。子 Agent 独立选择的 preset 可以加入父级已获授权 realm 中的现有挂载。
+
+新加入发现组装文件的标记变化，或通过注册表移除文件 preset 时，注册表会让旧代际退役。已有 Agent 和带作用域的读取会持有该代际，直到清理或读取完成。继承活跃父 Agent 本地组合的子 Agent 共用父级代际。最后一个使用者离开后，退役会关闭目录监听器等插件资源。当前代际即使没有 Agent 加入，也可供后续使用。
 
 "仅限尚未产出任何内容的 agent"是一条产品规则而非机制约束：在对话进行中调换工具，会留下新组装无法执行的、已被记录的工具调用。该规则由网关在传输层执行（[`dsh-apiproxy`](../../host/apiproxy/README.zh.md) 返回 `agent-preset-locked`），因为会话历史在那里才拿得到。
 
@@ -193,7 +195,6 @@ preset 就是组装，因此一个 preset 的权限恰好等于它所引用的�
 - **位于可写根目录之外的 preset 可被发现却无法删除** —— `remove()` 拒绝任何不在**第一个** `user` 根目录下的 preset，因此一个既配置了自有可写根、又保留 `includeUserRoot` 的部署，会列出并挂载 harness home 下的 preset，却对每次删除回答「它不在可写 preset 根目录之下」。roster 按设计只有一个可写根；只想要自有根的部署应设置 `includeUserRoot: false`。
 - **会话一旦产出内容便无法更换 preset** —— `recompose` 把**空白**会话的父作用域重链到另一个常驻挂载，且仅限空白会话：切换已运行过的组装会抽走模型已调用的工具。更改默认值只影响此后创建的会话。
 - **代际只以组装文件为键** —— stamp 检查只察觉 `agent.cordis.yml` 的变化，察觉不到旁边 skill 文件或资产的编辑；那些编辑要等组装文件本身变动或进程重启才达到新会话。
-- **被替代的文件 preset 代际保留到 Host 释放** —— 文件挂载不统计已加入的使用者，因此反复编辑组合可能保留插件资源。声明式代际统计使用者，并在已退役且无人使用时释放。
 - **副本从不被实际挂载以校验** —— 它与来源逐字节相同，因此磁盘上已坏的来源会产出与来源同样损坏的副本；发现过程的健康检查会在下一次读取名单时把两行都标出来，而不是把失败推迟到会话启动。
 - **健康检查已安装模块但不执行 import** —— 发现过程证明组装能以加载器方言解析、由具名行组成，并能从 harness／preset 根解析启用的包或文件说明符。会抛错或等待缺失服务的插件仍在挂载时失败，并回滚会话创建。
 - **副本是会漂移的快照** —— 升级部署不会更新随附 preset 的副本，本层也没有表达「standard 加一处改动」的 patch 语义（那是 bundle 层 `cordis.patch.yml` 的能力）；随附集合自己也接受同样的代价——`cordis` 与 `ptc` 就是 `standard` 的完整副本——换来整份组装在一个文件里可读。

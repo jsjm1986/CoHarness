@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/util/atomic-write/README.md
 document:
-  en: a3b415bbb1e18ce235295c91924a1b7d8c37e5ce
-  zh: 764e247904b149da6cda860fc5d1db4c5003a6a2
+  en: 6c9189f5edc6be8d247a02fd0049725123edf4d9
+  zh: b14721e56fc6e0f3762f2538cd59cb83a8421783
 /:
   en: 1065a4fcafd0430d
   zh: 40bc911b6d01288b
@@ -36,8 +36,8 @@ document:
   en: aee5320dc8746377
   zh: f35dbbf350f7b5cf
 /deepseek-ai-dsh-atomic-write/understand-the-implementation/write-path:
-  en: dd1627461c846e03
-  zh: a8213afdf86235f3
+  en: 7f1ea97b125778b9
+  zh: b7e0a5ef924975ee
 /deepseek-ai-dsh-atomic-write/understand-the-implementation/why-the-swap-stays-safe:
   en: 784e985c1fb3a25e
   zh: 4afda1b9bf5f29cc

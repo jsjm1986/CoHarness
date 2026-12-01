@@ -35,6 +35,14 @@ export interface ResolvedDeepSeekOptions extends DeepSeekConnectionOptions {
   /** Credential reference used only for this connection snapshot. */
   apiKeyEnv: CredentialRef
 }
+/**
+ * Enforce ownership of reserved Gateway credential references.
+ * @param ref - credential reference from composition or Settings.
+ * @throws when a managed reference is named by the personal API-key route.
+ */
+export function assertPersonalCredentialRef(ref?: string): void {
+  if (ref?.toUpperCase().startsWith('DSH_')) throw new Error('llm-deepseek: credential reference is reserved for managed routes')
+}
 /** Read one validated provider configuration.
  * @param config - live plugin configuration.
  * @returns detached resolver inputs.
@@ -48,5 +56,7 @@ export function plainOptions(config: Config): Options {
  * @returns validated endpoint facts and the matching credential reference.
  */
 export function resolveAdapterOptions(config: Options, environment?: LaunchEnvironmentSnapshot): ResolvedDeepSeekOptions {
-  return { ...resolveProtocolOptions(config, environment), apiKeyEnv: credentialRef(config.apiKeyEnv ?? 'DEEPSEEK_API_KEY') }
+  const ref = config.apiKeyEnv ?? 'DEEPSEEK_API_KEY'
+  assertPersonalCredentialRef(ref)
+  return { ...resolveProtocolOptions(config, environment), apiKeyEnv: credentialRef(ref) }
 }

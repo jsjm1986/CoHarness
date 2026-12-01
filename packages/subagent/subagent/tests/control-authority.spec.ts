@@ -92,6 +92,16 @@ function prompt(f: Awaited<ReturnType<typeof fixture>>, signal: AbortSignal) {
     content: [{ type: 'text', text: 'continue' }] }, signal)
 }
 
+it('returns the authorization refusal before consulting the live parent registry', async () => {
+  const f = await fixture('project')
+  vi.spyOn(f.authority, 'authorize').mockRejectedValue(new CollaborationError('gateway-unavailable'))
+  const live = vi.spyOn(f.ctx.agents, 'get')
+  await expect(prompt(f, new AbortController().signal)).rejects.toMatchObject({
+    code: 'collaboration-forbidden', details: { reason: 'gateway-unavailable' },
+  })
+  expect(live).not.toHaveBeenCalled()
+})
+
 it.each(['personal', 'project'] as const)('keeps a %s request bound to its original provider when a replacement arrives', async (scope) => {
   const f = await fixture(scope), entered = Promise.withResolvers<undefined>(), finish = Promise.withResolvers<undefined>()
   const delivery = vi.spyOn(f.ctx.subagents as unknown as HostPromptDeliverer, deliverSubagentPrompt).mockResolvedValue(MessageId('fresh-delivery'))

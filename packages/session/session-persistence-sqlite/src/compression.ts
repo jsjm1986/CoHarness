@@ -9,6 +9,7 @@ import { readFileSync } from 'node:fs'
 import { TextDecoder } from 'node:util'
 import { constants, zstdCompressSync, zstdDecompressSync } from 'node:zlib'
 import type { SessionEvent, SessionSeq, SurfaceEventType, SurfaceOp } from '@deepseek-ai/dsh-session'
+import { SessionPersistenceReadError } from '@deepseek-ai/dsh-session-persistence'
 import type { EventRow } from './schema.ts'
 
 /** One physical row ready for SQLite parameter binding. */
@@ -28,6 +29,12 @@ export const ZSTD_DATA_THRESHOLD_BYTES = 4_096
 
 const MAX_SAFE_INTEGER = BigInt(Number.MAX_SAFE_INTEGER)
 const MAX_ZIGZAG_INTEGER = MAX_SAFE_INTEGER * 2n
+const MAX_EVENT_DATA_BYTES = 256 * 1024 * 1024
+const MAX_SOURCE_EVENT_REFS = 1_000_000
+
+class SqliteRecordLimitError extends SessionPersistenceReadError {
+  constructor(message: string, options?: ErrorOptions) { super('too-large', message, options) }
+}
 const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true })
 const ZSTD_COMPRESSION_LEVEL = 3
 const DELTA_TAG = 0
@@ -75,19 +82,45 @@ export function bindRecord(event: SessionEvent): BoundRecord {
 }
 
 function encodeData(serialized: string): string | Uint8Array {
+  const size = Buffer.byteLength(serialized)
+  assertDataSize(size)
+  if (size < ZSTD_DATA_THRESHOLD_BYTES) return serialized
   const bytes = Buffer.from(serialized)
-  if (bytes.length < ZSTD_DATA_THRESHOLD_BYTES) return serialized
   const compressed = zstdCompressSync(bytes, DATA_ZSTD_OPTIONS)
   return compressed.length < bytes.length ? compressed : serialized
 }
 
 function decodeData(value: string | Uint8Array): string {
-  if (typeof value === 'string') return value
-  const decoded = zstdDecompressSync(value, { dictionary: ZSTD_DICTIONARY })
+  if (typeof value === 'string') {
+    assertDataSize(Buffer.byteLength(value))
+    return value
+  }
+  assertDataSize(value.byteLength)
+  let decoded: Buffer
+  try {
+    decoded = zstdDecompressSync(value, {
+      dictionary: ZSTD_DICTIONARY,
+      maxOutputLength: MAX_EVENT_DATA_BYTES,
+    })
+  } catch (error: unknown) {
+    if (error instanceof Error && 'code' in error && error.code === 'ERR_BUFFER_TOO_LARGE') {
+      throw new SqliteRecordLimitError(`SQLite Session event data exceeds ${MAX_EVENT_DATA_BYTES} bytes`, { cause: error })
+    }
+    throw error
+  }
   return UTF8_DECODER.decode(decoded)
 }
 
+function assertDataSize(bytes: number): void {
+  if (bytes > MAX_EVENT_DATA_BYTES) throw new SqliteRecordLimitError(`SQLite Session event data exceeds ${MAX_EVENT_DATA_BYTES} bytes`)
+}
+
+function assertSourceCount(count: number): void {
+  if (count > MAX_SOURCE_EVENT_REFS) throw new SqliteRecordLimitError(`SQLite Session event exceeds ${MAX_SOURCE_EVENT_REFS} source references`)
+}
+
 function encodeSourceEventSeqs(values: readonly number[]): Uint8Array {
+  assertSourceCount(values.length)
   if (values.length === 0) return new Uint8Array()
   const deltas = [DELTA_TAG]
   let previous = 0n
@@ -155,6 +188,7 @@ function decodeDeltaVarints(bytes: Uint8Array, startOffset: number): number[] {
   let previous = 0n
   let offset = startOffset
   while (offset < bytes.length) {
+    assertSourceCount(values.length + 1)
     const first = values.length === 0
     const decoded = readVarint(bytes, offset, first ? MAX_SAFE_INTEGER : MAX_ZIGZAG_INTEGER)
     offset = decoded.offset
@@ -186,6 +220,7 @@ function decodeRunVarints(bytes: Uint8Array, startOffset: number, maxEntries: nu
     if (length < 1 || first <= previousEnd || !Number.isSafeInteger(first + length - 1)) {
       throw new Error('malformed source_event_seqs storage value: invalid ascending range')
     }
+    assertSourceCount(values.length + length)
     if (length > maxEntries - values.length) {
       throw new Error('malformed source_event_seqs storage value: run exceeds its event sequence')
     }
@@ -262,12 +297,14 @@ export function scanRows(
 ): { preserved: SessionEvent[]; tornFrom?: number } {
   let lastTurnEndRow = -1
   for (let index = rows.length - 1; index >= 0; index -= 1) {
+    const physical = rows[index] as EventRow
+    if (physical.type !== 'turn/end') continue
     try {
-      if (decodeRow(rows[index] as EventRow).some(event => event.type === 'turn/end')) {
-        lastTurnEndRow = index
-        break
-      }
-    } catch {
+      decodeRow(physical)
+      lastTurnEndRow = index
+      break
+    } catch (error: unknown) {
+      if (error instanceof SqliteRecordLimitError) throw error
       // A malformed row cannot prove that an earlier physical prefix committed.
     }
   }
@@ -279,7 +316,8 @@ export function scanRows(
     let logicalEvents: SessionEvent[] | undefined
     try {
       logicalEvents = decodeRow(physical)
-    } catch {
+    } catch (error: unknown) {
+      if (error instanceof SqliteRecordLimitError) throw error
       // The committed-prefix rule below owns whether this invalid row is fatal or repairable.
     }
     if (logicalEvents === undefined) {

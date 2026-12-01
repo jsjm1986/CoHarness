@@ -14,6 +14,8 @@ The sandbox provider keeps the existing shared workspace grant and stable privat
 
 The owner joins Windows Job accounting before revoking the temp ACE or removing the directory. A normal runner joins its Job before acknowledging the record. During provider teardown the owner can open and drain a registered Job independently of which execution plugin started the runner.
 
+Shell and Node PTC consumers request a private startup failure report for each launch they classify. The report remains readable through process settlement and provider teardown. The consumer releases it after reading the result, a failed spawn, or abandoned preparation.
+
 ## Alternatives considered
 
 **Wait for the process that launched the runner.** That process can exit before the Job has finished terminating its descendants.
@@ -24,4 +26,4 @@ If the provider cannot establish quiescence, it retains the grant and directory.
 
 ## Verification
 
-The native Windows fixture runs a restricted child, checks that it can write its granted temp directory, and confirms that the separate control directory refuses a write. Retirement drains the live Job and refuses a delayed launch under the same grant. The provider test holds the Job verdict open and observes the grant until it settles.
+The native Windows fixture runs a restricted child, checks that it can write its granted temp directory, and confirms that the separate control directory refuses a write. Retirement drains the live Job and refuses a delayed launch under the same grant. The provider test holds the Job verdict open and observes the grant until it settles. The provider chain test retires the grant before checking the startup report and confirms that the consumer can still classify and release it.

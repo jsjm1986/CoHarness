@@ -620,7 +620,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
   if (tunnelProbeIntervalMs > tunnelStartupTimeoutMs) throw new Error('HGW_TUNNEL_PROBE_INTERVAL_MS must not exceed HGW_TUNNEL_STARTUP_TIMEOUT_MS')
   const cloudflaredBin = env.HGW_CLOUDFLARED === undefined || env.HGW_CLOUDFLARED === ''
     ? undefined : normalizedAbsolutePath(env.HGW_CLOUDFLARED)
-  const launcher = env.HGW_LAUNCHER === 'systemd' ? 'systemd' : 'local'
+  const launcher = env.HGW_LAUNCHER ?? 'local'
+  if (launcher !== 'local' && launcher !== 'systemd') throw new Error('HGW_LAUNCHER must be local or systemd')
   const configuredFontMetadataCache = env.HGW_OFFICE_FONT_METADATA_CACHE_DIR
   if (launcher !== 'local' && configuredFontMetadataCache !== undefined && configuredFontMetadataCache !== 'off') {
     throw new Error('HGW_OFFICE_FONT_METADATA_CACHE_DIR requires HGW_LAUNCHER=local')

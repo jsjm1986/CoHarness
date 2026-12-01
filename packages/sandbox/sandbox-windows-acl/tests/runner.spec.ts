@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, onTestFinished } from 'vitest'
 
 import { resolvePwshPath } from '@deepseek-ai/dsh-pwsh-local'
 import { AclWriteGrant, retireAclJobs, tempWriteSid, workspaceWriteSid } from '../src/index.ts'
@@ -37,6 +37,33 @@ function runRunner(args: string[], timeoutMs = 30_000) {
     return spawnSync(process.execPath, ['--import', 'tsx/esm', runnerEntry, ...argv], { timeout: timeoutMs, encoding: 'utf8' })
   } finally { if (fixtureJobs) rmSync(fixtureJobs, { recursive: true, force: true }) }
 }
+
+it('preserves the preflight error when the startup report cannot be created', () => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-acl-report-'))
+  onTestFinished(() => { rmSync(root, { recursive: true, force: true }) })
+  const report = join(root, 'missing', 'failure')
+  const result = runRunner(['--failure-report', report], 10_000)
+  expect(result.error).toBeUndefined()
+  expect(result.status, result.stderr).toBe(127)
+  expect(result.stderr).toContain('windows-acl-run: missing --workspace')
+  expect(result.stderr).toContain('windows-acl-run: cleanup: ')
+  expect(existsSync(report)).toBe(false)
+}, 15_000)
+
+it.skipIf(!isWin32)('passes through a command exit of 127 without publishing startup failure', () => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-acl-runner-status-'))
+  onTestFinished(() => { rmSync(root, { recursive: true, force: true }) })
+  const workspace = join(root, 'workspace')
+  mkdirSync(workspace)
+  const report = join(root, 'ordinary-exit-report')
+  const result = runRunner([
+    '--failure-report', report, '--workspace', workspace, '--temp', root, '--mode', 'read-only',
+    '--', process.execPath, '-e', 'process.exit(127)',
+  ], 10_000)
+  expect(result.error).toBeUndefined()
+  expect(result.status, result.stderr).toBe(127)
+  expect(existsSync(report)).toBe(false)
+}, 15_000)
 
 describe.skipIf(!isWin32 || !pwshAvailable())('windows-acl runner', () => {
   let scratchRoot!: string

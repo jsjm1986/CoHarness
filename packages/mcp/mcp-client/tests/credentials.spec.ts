@@ -84,6 +84,20 @@ describe('McpTemplateBinding', () => {
     expect(binding.redact('no secret here')).toBe('no secret here')
   })
 
+  it('redacts a canonical URL credential while retaining unrelated diagnostic bytes', async () => {
+    const value = 'fixture+green blue/雪🌿'
+    provider.values.set(ref, value)
+    const binding = new McpTemplateBinding(ctx, httpConfig())
+    await binding.resolve(new AbortController().signal)
+
+    const canonical = new URL('https://mcp.invalid/?value=' + value).href
+    const encoded = encodeURIComponent(value).replaceAll(/%[A-F0-9]{2}/gu, escape => escape.toLowerCase())
+    expect(binding.redact('source %E0%80%80 %2F: ' + canonical + ' echoed ' + encoded + '%FF'))
+      .toBe('source %E0%80%80 %2F: https://mcp.invalid/?value=[redacted] echoed [redacted]%FF')
+    expect(binding.redact('%E0%80%80 %FF literal ' + value))
+      .toBe('%E0%80%80 %FF literal [redacted]')
+  })
+
   it('keeps literal diagnostics unprefixed and unredacted', () => {
     const binding = new McpTemplateBinding(ctx, Config({ ...httpConfig(), expandTemplates: false }))
     expect(binding.diagnostic(new Error('Bearer ${credential:MCP_TOKEN}'), 'startup')).toBe('Error: Bearer ${credential:MCP_TOKEN}')

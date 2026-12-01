@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.1-rc.1.coharness.1/archive-attachment-staging/guide.md
 document:
-  en: 7bce04b4244dfb329feb7ba51f2de009c52f1f07
-  zh: 89718f6d9d89213477a889bf08f51732af76c8e3
+  en: ca1241d151fd6ccdb4c3d4079103832e45df4898
+  zh: 4a066f31dd784d56eaf942ddc9044d365328738c
 /:
   en: f88e4638a9fa3a10
   zh: 7d45df29979607f8
@@ -12,8 +12,8 @@ document:
   en: aeee9b1bc135c1ca
   zh: af778d6c0423d8e7
 /prepare-private-archive-staging/change:
-  en: 8d0fb98771591531
-  zh: 5d97f4d3f3d040da
+  en: d5aae4f52e4641ba
+  zh: 89771e24252ca3e4
 /prepare-private-archive-staging/migration:
   en: e4da055b58fa9b86
   zh: 098a5338c2c3e930

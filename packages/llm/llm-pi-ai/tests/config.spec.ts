@@ -66,6 +66,13 @@ describe('modality schema boundary', () => {
 })
 
 describe('assertServiceable', () => {
+  it('retains an invalid URL as a per-route diagnostic when reading stored configuration', () => {
+    const profiles = { anthropic: { api: 'anthropic-messages' as const, baseURL: 'incomplete endpoint' }, openai: {} }
+    const resolved = resolveProfiles(profiles, 'deferred')
+    expect(resolved.get('anthropic')?.catalogError).toContain('requires an absolute HTTP(S) baseURL')
+    expect(resolved.get('openai')?.piProvider).toBeDefined()
+    expect(() => resolveProfiles(profiles)).toThrow('requires an absolute HTTP(S) baseURL')
+  })
   it('checks only providers the edit changed', () => {
     // A stored entry the catalog no longer serves must not block an edit
     // elsewhere; only the changed route is revalidated.

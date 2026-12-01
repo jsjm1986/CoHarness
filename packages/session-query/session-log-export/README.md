@@ -81,7 +81,7 @@ This section explains how the package wires the export control and points at the
 
 The package has two halves. The Host half ([`src/index.ts`](src/index.ts)) registers the `/export` command; the bounded ZIP stream and its `GET`/`HEAD /api/session.export` route are owned by the API layer. The browser half ([`src/client/index.ts`](src/client/index.ts)) provides the shared download controller and UI, and observes `command/executed` so only the submitting browser starts a download.
 
-The desktop capsule requires a second click within four seconds; the compact header offers a direct export action. Both use the same Session-scoped download state.
+The desktop capsule requires a second click within four seconds for the same Session. Changing Sessions or switching to the compact header clears confirmation. The compact header offers direct export. Both use the same Session-scoped download state.
 
 ### Download flow
 

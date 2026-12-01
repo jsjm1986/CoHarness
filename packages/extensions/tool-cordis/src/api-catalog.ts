@@ -97,6 +97,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Save the complete default model selection. A deployment without a settings provider keeps its composition entry. Saves commit in submission order; a failed save rejects its caller without blocking later saves.',
         parameters: [{ name: 'next', description: 'resolved selection accepted by an entry point.' }],
         returns: 'fulfillment after the optional settings write settles.',
+        throws: ['when the default model owner is unloading.'],
       },
     ],
   },
@@ -182,10 +183,15 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'composeFrom(agentCtx: Context, parentCtx: Context): string | undefined',
-        description: 'Join one agent to the SAME standing composition another already runs on.\n\nThis is how a child agent inherits its parent\'s capabilities. It is a bind, not a mount: the parent\'s generation is already composed, so the child gets that exact instance — the same plugin objects, the same tool registrations, the same prompt sections. Re-resolving the parent\'s preset by id instead would re-read the roster, and a composition file edited since the parent started would hand the child a DIFFERENT generation than the one its parent\'s history was produced under (and a preset deleted since would fail the child outright while its parent keeps running).\n\nSynchronous, and with no composition failure mode of its own — it reads no roster, mounts nothing, and touches no file — which is what lets a child creation window use it: the two in-process subagent drivers compose their children inside a synchronous `setup`. It still rejects a caller error, as the `@throws` below record.\n\nA parent that joined no preset — a rosterless deployment — yields no join and no error: there, the model-facing rows sit in the host composition and the child already sees them through the global layer.',
+        description: 'Join one agent to the SAME standing composition another already runs on.\n\nThis is how a child agent inherits its parent\'s capabilities. It is a bind, not a mount: the parent\'s generation is already composed, so the child gets that exact instance — the same plugin objects, the same tool registrations, the same prompt sections. Re-resolving the parent\'s preset by id instead would re-read the roster, and a composition file edited since the parent started would hand the child a DIFFERENT generation than the one its parent\'s history was produced under (and a preset deleted since would fail the child outright while its parent keeps running).\n\nSynchronous: it reads no roster, mounts nothing, and touches no file.\n\nA parent that joined no preset — a rosterless deployment — yields no join and no error: there, the model-facing rows sit in the host composition and the child already sees them through the global layer.',
         parameters: [{ name: 'agentCtx', description: 'the joining agent\'s scope context.' }, { name: 'parentCtx', description: 'the scope context of the agent whose composition to join.' }],
         returns: 'the preset id joined, or undefined when the parent joined none.',
-        throws: ['when `agentCtx` carries no scope, or has already joined a preset.'],
+        throws: ['when the child\'s scope has already joined a preset, carries no scope key, or the parent\'s standing realm has been invalidated.'],
+      },
+      {
+        signature: 'async composeInParentRealm(agentCtx: Context, parentCtx: Context, presetId?: string): Promise<void>',
+        description: 'Compose a delegated Agent in the parent\'s already authorized remote realm. An independent preset must have a current mount in that realm. A child cannot acquire a fresh SSH grant or use a Host-local preset for a bound target.',
+        parameters: [{ name: 'agentCtx', description: 'the delegated Agent\'s unpublished scope.' }, { name: 'parentCtx', description: 'the live composition owner in the source realm.' }, { name: 'presetId', description: 'independent preset selection or omission to inherit the parent.' }],
       },
       {
         signature: 'composedPreset(agentCtx: Context): string | undefined',
@@ -260,16 +266,16 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'async recompose(agentCtx: Context, id: string): Promise<AgentPreset>',
-        description: 'Re-link one agent to a different preset\'s standing composition.\n\nOnly valid while the agent has produced nothing: swapping tools mid conversation would leave logged tool calls the new composition cannot make. The CALLER owns that check — this method does not read session history.\n\nThe swap is a parent re-link, not an unmount: standing mounts are shared and permanent, so the old composition stays for its other agents and the new one is ensured BEFORE the link moves. An unknown or unusable preset therefore throws with the agent exactly as it was — there is no torn-down state to restore. The re-link runs through the binding this roster kept from the agent\'s mount — dsh-scope\'s only re-link authority. An agent that never composed one has nothing to re-link: the switch is then the agent\'s first bind, exactly a mount.',
+        description: 'Re-link one agent to a different preset\'s standing composition.\n\nOnly valid while the agent has produced nothing: swapping tools mid conversation would leave logged tool calls the new composition cannot make. The CALLER owns that check — this method does not read session history.\n\nThe replacement must be ready before the link moves. Other Agents and scope leases keep their existing composition. An unknown or unusable preset leaves the Agent\'s link intact.',
         parameters: [{ name: 'agentCtx', description: 'the agent\'s scope context.' }, { name: 'id', description: 'the preset to compose the agent from instead.' }],
         returns: 'the preset now installed.',
         throws: ['when the preset is unknown or its composition is unusable.'],
       },
       {
         signature: 'async standingKeyFor(id?: string): Promise<ScopeKey>',
-        description: 'The standing scope key of one preset, for a host reader with no agent.\n\nA cold transcript read resolves tool presenters against the composition the session recorded, and the standing mount makes that possible without resuming anything: ensuring the mount composes plugins but starts no agent, no session, and no turn.',
+        description: 'Validate that a preset mounts and obtain its current standing key. Consumers that read its registrations hold acquireScope for the duration of the read.',
         parameters: [{ name: 'id', description: 'the preset id, or `undefined` for {@link defaultId}.' }],
-        returns: 'the standing scope key readers pass as a registry view scope.',
+        returns: 'the validated mount\'s scope key, without a lifetime reservation.',
         throws: ['when the preset is unknown or its composition is unusable.'],
       },
       {
@@ -287,7 +293,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'invalidateRealm(realm: string): void',
-        description: 'Drop every standing generation created under `realm`.\n\nInvalidation retires the POINTER only — joined agents keep the mounted subtree, whose providers fail closed on their own — so the next join re-runs the realm hook and re-resolves the environment\'s admission. An SSH revocation uses this: the dead generation stops accepting new sessions while the already-joined ones unwind through their own teardown.',
+        description: 'Drop every standing generation created under `realm`.\n\nInvalidation closes admission. Joined Agents keep the mounted subtree, whose providers fail closed on their own — so the next join re-runs the realm hook and re-resolves the environment\'s admission. An SSH revocation uses this: the dead generation stops accepting new sessions while the already-joined ones unwind through their own teardown.',
         parameters: [{ name: 'realm', description: 'the realm key to retire.' }],
       },
       {
@@ -745,6 +751,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Capture the authenticated principal for one request or event stream.',
         parameters: [],
         returns: 'an authority with participant identity and collaboration operations.',
+      },
+      {
+        signature: 'readableSessionIdsForInput( _sessionId: SessionId, _message: UserMessage, _sessionIds: readonly SessionId[], _signal?: AbortSignal, ): Promise<ReadonlySet<SessionId>>',
+        description: 'Resolve current read access for the author of a queued input.',
+        parameters: [{ name: '_sessionId', description: 'target Session owning the input.' }, { name: '_message', description: 'original queued input before context rendering.' }, { name: '_sessionIds', description: 'referenced Sessions to check.' }, { name: '_signal', description: 'caller cancellation.' }],
+        returns: 'the readable subset. Providers without durable input authority deny it.',
       },
       {
         signature: 'abstract currentCreation(): CollaborationSessionCreation | undefined',
@@ -1795,9 +1807,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the verified principal bound to the current operation.',
       },
       {
-        signature: 'registerSessionCreation( sessionId: SessionId, authorization: Promise<GatewaySessionCreationAuthorization>, ): () => void',
+        signature: 'registerSessionCreation( sessionId: SessionId, authorization: Promise<GatewaySessionCreationAuthorization> | (() => Promise<GatewaySessionCreationAuthorization>), ): () => void',
         description: 'Publish one pending lazy-creation capability for other Gateway Consumers.',
-        parameters: [{ name: 'sessionId', description: 'project root whose first append will materialize it.' }, { name: 'authorization', description: 'in-flight or resolved Gateway capability.' }],
+        parameters: [{ name: 'sessionId', description: 'project root whose first append will materialize it.' }, { name: 'authorization', description: 'in-flight or resolved capability, or a provider-owned acquisition function.' }],
         returns: 'an exact-registration disposer.',
       },
       {
@@ -1814,7 +1826,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'request(path: string, options: GatewayRuntimeRequestInit = {}): Promise<Response>',
-        description: 'Call the authenticated loopback API without exposing its bearer token to other plugins.',
+        description: 'Call the authenticated loopback API without exposing its bearer token to other plugins. The fetch rejects redirects so the request stays on the selected internal route.',
         parameters: [{ name: 'path', description: 'absolute internal runtime API path.' }, { name: 'options', description: 'fetch options and optional current-principal forwarding.' }],
         returns: 'the Gateway HTTP response.',
       },
@@ -2033,10 +2045,10 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'a fresh projection.',
       },
       {
-        signature: 'abstract read(id: JobId, caller?: SessionId): JobRead',
+        signature: 'abstract read(id: JobId, caller?: SessionId, mode?: \'preview\'): JobRead',
         description: 'Consume the ring from the model cursor and advance it to the current total. After settlement the first read also carries the producer\'s result. Throws for an unknown or foreign job.',
-        parameters: [{ name: 'id', description: 'job to read.' }, { name: 'caller', description: 'reading session checked against the owner.' }],
-        returns: 'the chunks since the cursor, the lossy flag, the result once, and the post-read projection.',
+        parameters: [{ name: 'id', description: 'job to read.' }, { name: 'caller', description: 'reading session checked against the owner.' }, { name: 'mode', description: 'preview leaves the cursor and result untouched. Omission consumes the read.' }],
+        returns: 'the chunks since the cursor, the lossy flag, and any unread result.',
       },
       {
         signature: 'abstract readAt(id: JobId, from: number, caller?: SessionId): JobOutputRead',
@@ -3058,9 +3070,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Abstract process-sandbox service. confine must return enforcing argv or fail closed at wrap or runner-execution time; silent unconfined passthrough is forbidden. Functional probes arbitrate multi-runner chains and may be skipped for a sole candidate, whose own refusal remains the fail-closed end.',
     methods: [
       {
-        signature: 'abstract confine(argv: readonly string[], policy: SandboxPolicy, signal?: AbortSignal): Promise<ConfinedArgv>',
+        signature: 'abstract confine( argv: readonly string[], policy: SandboxPolicy, signal?: AbortSignal, options?: { reportStartupFailure?: boolean }, ): Promise<ConfinedArgv>',
         description: 'Wrap `argv` so it executes confined under `policy` on this host; the caller spawns the returned argv in place of its own.',
-        parameters: [{ name: 'argv', description: 'the exact argv the caller is about to spawn (program plus arguments), NOT a shell string — a shell-shaped consumer passes `[\'bash\', \'-c\', command]`.' }, { name: 'policy', description: 'the file-effect policy this execution runs under, carried per call (see {@link SandboxPolicy}).' }, { name: 'signal', description: 'cancellation while the provider resolves the policy and runner.' }],
+        parameters: [{ name: 'argv', description: 'the exact argv the caller is about to spawn (program plus arguments), NOT a shell string — a shell-shaped consumer passes `[\'bash\', \'-c\', command]`.' }, { name: 'policy', description: 'the file-effect policy this execution runs under, carried per call (see {@link SandboxPolicy}).' }, { name: 'signal', description: 'cancellation while the provider resolves the policy and runner.' }, { name: 'options', description: 'request private startup evidence when this caller classifies and releases the settled report.' }],
         returns: 'the argv to spawn instead, plus the enforcement completeness the selected backend achieves for it.',
       },
     ],
@@ -3114,7 +3126,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     methods: [
       {
         signature: 'async create(sessionId: SessionId, request: ScheduleCreateRequest, signal?: AbortSignal): Promise<ScheduleRecord>',
-        description: 'Create a reminder bound to the caller-selected Session without activating it.\n\nThe request must supply a title; a missing, blank-after-trim, or over-long title rejects with `invalid_prompt` instead of deriving one from the prompt. A Session a delegated child owns rejects with `subagent_session`, because delivery can never reach it: the child is one whose delegation depth is above zero. The record is built from the clock reading taken before the request joins the serialized queue, so a create that waits behind a longer operation keeps its request-time anchor and may already be due when the queue reaches it.',
+        description: 'Create a reminder bound to the caller-selected Session without activating it.\n\nThe request must supply a title; a missing, blank-after-trim, or over-long title rejects with `invalid_prompt` instead of deriving one from the prompt. A Session a delegated child owns rejects with `subagent_session`, because delivery can never reach it: the Session records delegated origin or positive depth. The record is built from the clock reading taken before the request joins the serialized queue, so a create that waits behind a longer operation keeps its request-time anchor and may already be due when the queue reaches it.',
         parameters: [{ name: 'sessionId', description: 'Original Session receiving the reminder.' }, { name: 'request', description: 'Validated tool selector, required title, and reminder content.' }, { name: 'signal', description: 'Optional cancellation checked before persistence begins, including after FIFO waits.' }],
         returns: 'The durably stored schedule. Cancellation does not roll back an in-flight write.',
       },
@@ -3450,7 +3462,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'all projection values at the event cut.',
       },
       {
-        signature: 'async write(session: Session): Promise<void>',
+        signature: 'write(session: Session): Promise<void>',
         description: 'Durably checkpoint a live Session using a detached registry cut. Replaces the Session\'s stored record only after the log reaches that cut. Storage failures reject the call.',
         parameters: [{ name: 'session', description: 'the live session to checkpoint.' }],
         returns: 'resolution after durability and event emission.',
@@ -3702,10 +3714,10 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         throws: ['if a session with `id` already exists, metadata is not a plain lossless-JSON record with valid scalar fields, or `meta.cwd` is a non-absolute path.'],
       },
       {
-        signature: 'enter(session: Session): () => void',
+        signature: 'enter(session: Session): () => Promise<void> | void',
         description: 'Enter a prepared session into the store: install the module-private append publication hooks and add it to the store. Returns the DETACH disposer (hooks + store removal). Does NOT emit `session/created` — the caller yields this disposer inside its effect and THEN calls announce, so a throwing `session/created` listener rolls the attach back instead of leaking it.\n\nRe-checks the id for a duplicate: `prepare` and `enter` are public cross-package primitives and a caller may interleave arbitrary work (or another create) between them, so a stale prepared session must NOT overwrite a live store entry of the same id — its detach disposer would later delete the REAL session. The create convenience and the agent factory call the two back-to-back so they never trip this, but the public API cannot assume that.',
         parameters: [{ name: 'session', description: 'a {@link prepare}d session not yet in the store.' }],
-        returns: 'the detach disposer (publication hooks + store removal). When called from a synchronous `session/created` listener, removal and disposal wait until that creation dispatch unwinds.',
+        returns: 'the detach disposer (publication hooks + store removal). When called from a synchronous `session/created` listener, removal and disposal wait until that creation dispatch unwinds. A pending confirmed write returns a drain promise.',
         throws: ['if a session with this id is already in the store.'],
       },
       {
@@ -4140,9 +4152,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'The mounted domain facility. Opens declared domains over routed backends; one facility instance owns the open-domain table and enforces single-open per domain name.',
     methods: [
       {
-        signature: 'async open<S extends DomainSpec>(spec: S): Promise<Domain<S>>',
+        signature: 'open<S extends DomainSpec>(spec: S, drainOwner?: () => Promise<void>): Promise<Domain<S>>',
         description: 'Open one declared domain. Steps, each failing the whole call: reject a name that is already open (`already-open`); resolve the backend route (`backend-not-found` passes through from the hub); require its `kv` facet (`facet-unsupported`); open the unit projected from the spec (backend `version-mismatch`/`malformed-medium` pass through); load and validate every stored record against the spec\'s zod schemas (`invalid-record` with the offending table and key — unless the spec declares `invalidRecords: \'backup-and-skip\'` and the unit can move documents aside, in which case the failing record is backed up, logged, and skipped); construct the domain.\n\nLifecycle: the CALLER owns the returned handle and closes it via `Domain.close()` (typically as its own `ctx.effect` disposer) — the facility does not tie the domain to any consumer fiber. Domains still open when the facility unmounts are closed by the plugin disposer.',
-        parameters: [{ name: 'spec', description: 'The domain declaration, typically from `defineDomain`.' }],
+        parameters: [{ name: 'spec', description: 'The domain declaration, typically from `defineDomain`.' }, { name: 'drainOwner', description: 'Optional owner callback that stops admission and joins work still using the unit before any close, including facility shutdown.' }],
         returns: 'the opened domain handle, typed by the spec.',
       },
       {
@@ -4152,7 +4164,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the open domain runtime, or `undefined` when not open.',
       },
       {
-        signature: 'async closeAll(): Promise<void>',
+        signature: 'closeAll(): Promise<void>',
         description: 'Close every domain still open on this facility. The unmount path for consumers that never called `Domain.close()` themselves; closing is idempotent, so double-closing an already-closed domain is harmless.',
         parameters: [],
         returns: 'resolution after every unit is released.',
@@ -4700,6 +4712,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Provide the executor for the calling scope; an unscoped contribution is the deployment default. Rendering any executor-owned section requires the viewing scope\'s selection to remain available.',
         parameters: [{ name: 'executor', description: 'initialized provider owned by the contributing plugin.' }],
         returns: 'the effect disposer. Unloading leaves the selection unavailable until it is replaced.',
+        throws: ['when an executor contributes prompt sections without access to `systemPrompt`.'],
       },
       {
         signature: 'async execute(input: ToolBatchInput): Promise<ToolBatchResult>',
@@ -4839,6 +4852,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     summary: 'Storage for documents a user uploads into their own workspace.',
     description: 'Storage for documents a user uploads into their own workspace.\n\nThe stored form is an ordinary named file, not an opaque object: a document lands at a real path the agent\'s filesystem and shell tools can read, which is what lets one uploaded file serve every format without this seam knowing any of them. Nothing here inspects, parses, or whitelists content — `mediaType` is recorded and never acted upon, so an unrecognized format is stored exactly like a recognized one and the agent decides how to read it.\n\nWrites are two explicit steps. `resolveTarget` sanitizes the untrusted client name and computes the path; `save` streams bytes to that path. Naming policy therefore has one auditable home, and `save` never defaults a target of its own.',
     methods: [
+      {
+        signature: 'retainConsumer(drain: () => Promise<void>): () => void',
+        description: 'Retain a consumer\'s admitted document operations through shared-owner shutdown.',
+        parameters: [{ name: 'drain', description: 'idempotent stop-and-join operation that keeps the store usable until it settles.' }],
+        returns: 'a disposer to release the registration after the consumer has drained.',
+      },
       {
         signature: 'abstract readonly limits: UserDocLimits',
         description: 'Deployment-resolved upload policy, shared with client-side intake pre-checks.',
@@ -5249,8 +5268,8 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         signature: 'ensure(agent: Agent, signal?: AbortSignal): Promise<string>',
         description: 'Validate the current directory and restore the original project when it disappeared.',
         parameters: [{ name: 'agent', description: 'live or unpublished Agent owning the Session.' }, { name: 'signal', description: 'cancellation for filesystem inspection.' }],
-        returns: 'the existing directory; recovery is committed before fulfillment. A notice failure is warned without reverting the committed state. A provider transport failure returns the recorded directory without committing anything and warns once per Session until a later validation succeeds.',
-        throws: ['when the original project is also unavailable.'],
+        returns: 'the existing directory; recovery is committed before fulfillment. A notice failure is warned without reverting the committed state. An unanswered filesystem request keeps the recorded directory and warns once per Session until validation succeeds.',
+        throws: ['for a definite filesystem refusal or when recovery has no existing directory.'],
       },
       {
         signature: 'resolve(agent: Agent, path: string, signal?: AbortSignal): Promise<string>',
@@ -5497,6 +5516,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'payload', description: '.frame - one ordered start, chunk, or end publication. Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.' }],
   },
   {
+    name: 'agent/background',
+    mode: 'waterfall',
+    signature: '\'agent/background\'(this: Scoped<Agent>, payload: { agent: Agent }, next: () => Promise<void>): Promise<void>',
+    summary: 'Start one background driver.',
+    description: 'Start one background driver. Request providers can leave their ingress context around `next()` while preserving the driver\'s own initiator.',
+    parameters: [{ name: 'payload', description: '.agent - the agent whose queued work the driver owns.' }, { name: 'next', description: 'starts the driver and resolves when that activity settles.' }],
+  },
+  {
     name: 'agent/before-inbox-claim',
     mode: 'bail',
     signature: '\'agent/before-inbox-claim\'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; signal: AbortSignal }): \'park\' | \'history\' | undefined',
@@ -5571,7 +5598,7 @@ export const EVENT_API: readonly EventApiEntry[] = [
   {
     name: 'agent/pre-step',
     mode: 'waterfall',
-    signature: '\'agent/pre-step\'(this: Scoped<Agent>, payload: { agent: Agent; messages: UserMessage[]; turn: number; step: number; signal: AbortSignal }, next: () => Promise<PreStepDecision>): Promise<PreStepDecision>',
+    signature: '\'agent/pre-step\'(this: Scoped<Agent>, payload: { agent: Agent; messages: UserMessage[]; fromHistory?: true; turn: number; step: number; signal: AbortSignal }, next: () => Promise<PreStepDecision>): Promise<PreStepDecision>',
     summary: 'Reject a proposed step or replace the messages that enter it.',
     description: 'Reject a proposed step or replace the messages that enter it. Calling `next()` preserves the current messages.',
     parameters: [{ name: 'payload', description: '.signal - the current turn\'s cancellation signal. Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.' }],
@@ -6196,8 +6223,8 @@ export const EVENT_API: readonly EventApiEntry[] = [
     name: 'tools/result',
     mode: 'emit',
     signature: '\'tools/result\'(this: Scoped<ToolsService>, exec: Readonly<ToolExecution>, result: Readonly<ToolExecutionResult>): undefined',
-    summary: 'Observe the frozen, lossless-JSON final outcome.',
-    description: 'Observe the frozen, lossless-JSON final outcome. Listener failures are contained. Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): keyed by `exec.agent`.',
+    summary: 'Observe the frozen, lossless-JSON outcome of a call admitted to the pipeline.',
+    description: 'Observe the frozen, lossless-JSON outcome of a call admitted to the pipeline. Batch entries cancelled before admission still settle in the batch result and Session log. Listener failures are contained. Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): keyed by `exec.agent`.',
     parameters: [{ name: 'exec', description: 'the execution object that traversed the pipeline.' }, { name: 'result', description: 'a deep-frozen snapshot of the final returned result.' }],
   },
   {
@@ -6610,7 +6637,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'BackendRegistry',
-    declaration: 'export class BackendRegistry {\n    register(name: string, backend: StorageBackend): () => void;\n    get(name: string): StorageBackend;\n    names(): string[];\n}',
+    declaration: 'export class BackendRegistry {\n    register(name: string, backend: StorageBackend): () => void;\n    trackDrain(backend: StorageBackend, drain: () => Promise<void>): () => void;\n    async drain(backend: StorageBackend): Promise<void>;\n    get(name: string): StorageBackend;\n    names(): string[];\n}',
   },
   {
     name: 'BashEnvContributor',
@@ -6846,7 +6873,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ConfinedArgv',
-    declaration: 'export interface ConfinedArgv {\n    argv: string[];\n    enforcement: SandboxEnforcement;\n    denialSignatures: readonly string[];\n    runnerFailureRules: readonly RunnerFailureRule[];\n}',
+    declaration: 'export interface ConfinedArgv {\n    argv: string[];\n    enforcement: SandboxEnforcement;\n    denialSignatures: readonly string[];\n    runnerFailureRules: readonly RunnerFailureRule[];\n    releaseStartupFailureReport?: () => void;\n}',
   },
   {
     name: 'ConfinedSandboxMode',
@@ -7202,7 +7229,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'DomainImpl',
-    declaration: 'export class DomainImpl {\n    readonly name: string;\n    constructor(private readonly ctx: Context, spec: DomainSpec, private readonly unit: KvUnit, records: Map<string, Map<string, unknown>>, globalValue: unknown, private readonly onClosed: () => void);\n    get global(): DomainGlobal<unknown>;\n    table(name: string): KvTable<string, unknown>;\n    close(): Promise<void>;\n}',
+    declaration: 'export class DomainImpl {\n    readonly name: string;\n    constructor(private readonly ctx: Context, spec: DomainSpec, private readonly unit: KvUnit, records: Map<string, Map<string, unknown>>, globalValue: unknown, private readonly onClosed: () => void, private readonly drainOwner?: () => Promise<void>);\n    get global(): DomainGlobal<unknown>;\n    table(name: string): KvTable<string, unknown>;\n    close(): Promise<void>;\n}',
   },
   {
     name: 'DomainSpec',
@@ -7650,7 +7677,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'GatewayRuntimeRequestInit',
-    declaration: 'export interface GatewayRuntimeRequestInit extends RequestInit {\n    duplex?: \'half\';\n    principal?: boolean | GatewayRequestPrincipal;\n}',
+    declaration: 'export interface GatewayRuntimeRequestInit extends RequestInit {\n    duplex?: \'half\';\n    principal?: boolean | GatewayRequestPrincipal;\n    redirect?: RequestRedirect;\n}',
   },
   {
     name: 'GatewaySessionCreationAuthorization',
@@ -7954,7 +7981,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'LlmAdapter',
-    declaration: 'export abstract class LlmAdapter {\n    readonly callKind: LlmCallKind;\n    readonly reportsDispatchCredential: boolean;\n    providerInfo(provider: string): LlmProviderInfo;\n    providerRetryPolicy(_provider: string): ResolvedRetryPolicy | undefined;\n    imageRequestPricing(_provider: string, _model: string): import(\'./types.ts\').LlmImageRequestPricing | undefined;\n    listModels(_provider: string): Promise<readonly LlmModelInfo[]>;\n    resolveModel(provider: string, model: string, _signal?: AbortSignal): Promise<LlmResolvedModelInfo>;\n    async prepareCall(provider: string, model: string, signal?: AbortSignal): Promise<PreparedAdapterCall>;\n    abstract stream(options: GenerateOptions, dispatchRequest?: LlmOperationDispatch): AsyncIterable<StreamChunk>;\n}',
+    declaration: 'export abstract class LlmAdapter {\n    readonly callKind: LlmCallKind;\n    readonly reportsDispatchCredential: boolean;\n    providerInfo(provider: string): LlmProviderInfo;\n    providerRetryPolicy(_provider: string): ResolvedRetryPolicy | undefined;\n    imageRequestPricing(_provider: string, _model: string): import(\'./types.ts\').LlmImageRequestPricing | undefined;\n    listModels(_provider: string): Promise<readonly LlmModelInfo[]>;\n    resolveModel(provider: string, model: string, _signal?: AbortSignal): Promise<LlmResolvedModelInfo>;\n    async prepareCall(provider: string, model: string, signal?: AbortSignal): Promise<PreparedAdapterCall>;\n    abstract stream(options: GenerateOptions, dispatchRequest?: LlmOperationDispatch, deferCleanup?: LlmDeferCleanup): AsyncIterable<StreamChunk>;\n}',
   },
   {
     name: 'LlmAttemptId',
@@ -7975,6 +8002,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'LlmConfigurableProvider',
     declaration: 'export interface LlmConfigurableProvider {\n    provider: string;\n    displayName: string;\n    settingsNs: string;\n    settingsPath: readonly string[];\n    declared?: boolean;\n    error?: string;\n    defaultBaseURL?: string;\n    baseURLEnv?: readonly string[];\n    nativeAuth?: LlmNativeAuth;\n    management?: \'personal\' | \'organization\' | \'project\' | \'external\';\n    projectId?: number;\n}',
+  },
+  {
+    name: 'LlmDeferCleanup',
+    declaration: 'export type LlmDeferCleanup = (closed: Promise<void>) => void;',
   },
   {
     name: 'LlmDiscoveredModel',
@@ -8034,7 +8065,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'LlmOperationObserver',
-    declaration: 'export interface LlmOperationObserver {\n    dispatch: LlmOperationDispatch;\n    usage(usage: TokenUsage, credentialSource?: string): void;\n}',
+    declaration: 'export interface LlmOperationObserver {\n    dispatch: LlmOperationDispatch;\n    deferCleanup?: LlmDeferCleanup;\n    usage(usage: TokenUsage, credentialSource?: string): void;\n}',
   },
   {
     name: 'LlmOperationParameters',
@@ -8722,7 +8753,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PreparedAdapterCall',
-    declaration: 'export interface PreparedAdapterCall {\n    readonly model: LlmResolvedModelInfo;\n    readonly operations?: LlmOperationFactories;\n    stream(options: GenerateOptions, dispatchRequest?: LlmOperationDispatch): AsyncIterable<StreamChunk>;\n}',
+    declaration: 'export interface PreparedAdapterCall {\n    readonly model: LlmResolvedModelInfo;\n    readonly operations?: LlmOperationFactories;\n    stream(options: GenerateOptions, dispatchRequest?: LlmOperationDispatch, deferCleanup?: LlmDeferCleanup): AsyncIterable<StreamChunk>;\n}',
   },
   {
     name: 'PreparedAdapterOperation',
@@ -9254,7 +9285,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'RunnerFailureRule',
-    declaration: 'export interface RunnerFailureRule {\n    allowedExitCodes?: readonly number[];\n    fatalSignatures: readonly string[];\n    informationalLines?: readonly string[];\n}',
+    declaration: 'export interface RunnerFailureRule {\n    allowedExitCodes?: readonly number[];\n    fatalSignatures: readonly string[];\n    informationalLines?: readonly string[];\n    readStartupFailure?: () => string | undefined;\n}',
   },
   {
     name: 'SandboxEnforcement',
@@ -9878,7 +9909,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ShellProcess',
-    declaration: 'export interface ShellProcess {\n    status: ShellProcessStatus;\n    exitCode: number | null;\n    signal: NodeJS.Signals | null;\n    readonly done: Promise<void>;\n    sandbox?: ShellSandboxInfo;\n    readOutput(): ShellProcessRead;\n    observed: ShellObservedStreams;\n    kill(): boolean;\n}',
+    declaration: 'export interface ShellProcess {\n    status: ShellProcessStatus;\n    exitCode: number | null;\n    signal: NodeJS.Signals | null;\n    readonly done: Promise<void>;\n    waitForRangeExit?(): Promise<void>;\n    sandbox?: ShellSandboxInfo;\n    readOutput(): ShellProcessRead;\n    observed: ShellObservedStreams;\n    kill(): boolean;\n}',
   },
   {
     name: 'ShellProcessRead',

@@ -13,6 +13,7 @@ import { StorageError } from './error.ts'
  */
 export class BackendRegistry {
   private readonly backends = new Map<string, StorageBackend>()
+  private readonly drains = new WeakMap<StorageBackend, Set<() => Promise<void>>>()
 
   /**
    * Register a named backend. Registration is an effect: the returned
@@ -34,6 +35,39 @@ export class BackendRegistry {
         this.backends.delete(name)
       }
     }
+  }
+
+  /**
+   * Keep one consumer's cleanup reachable during backend withdrawal.
+   * The consumer detaches the callback only after releasing the backend.
+   * @param backend - Exact backend instance the consumer uses.
+   * @param drain - Stops consumer admission and waits for accepted work.
+   * @returns the disposer that removes this callback.
+   */
+  trackDrain(backend: StorageBackend, drain: () => Promise<void>): () => void {
+    let callbacks = this.drains.get(backend)
+    if (callbacks === undefined) {
+      callbacks = new Set()
+      this.drains.set(backend, callbacks)
+    }
+    callbacks.add(drain)
+    return () => { callbacks.delete(drain) }
+  }
+
+  /**
+   * Wait for the consumers of an unregistering backend to release it.
+   * @param backend - Exact backend instance about to close.
+   * @returns resolution after every drain, or rejection with their failures.
+   */
+  async drain(backend: StorageBackend): Promise<void> {
+    const callbacks = this.drains.get(backend)
+    if (callbacks === undefined) return
+    const settled = await Promise.allSettled([...callbacks].map(callback => Promise.resolve().then(callback)))
+    const failures: unknown[] = []
+    for (const result of settled) {
+      if (result.status === 'rejected') failures.push(result.reason)
+    }
+    if (failures.length > 0) throw new AggregateError(failures, 'storage consumers failed to drain')
   }
 
   /**

@@ -338,6 +338,7 @@ function runtimeHeader(header: ConversationHeader): RuntimeSessionHeader {
 function migrateSessionBody(header: ConversationHeader, events: readonly ConversationEvent[]): {
   sessionFormatVersion: number
   seedLength: number | null
+  agentPreset?: string
   events: ConversationEvent[]
 } {
   const emitted: ConversationEvent[] = []
@@ -369,6 +370,7 @@ function migrateSessionBody(header: ConversationHeader, events: readonly Convers
   return {
     sessionFormatVersion: migrated.version,
     seedLength,
+    ...(migrated.agentPreset === undefined ? {} : { agentPreset: migrated.agentPreset }),
     events: emitted,
   }
 }
@@ -2007,6 +2009,20 @@ export function createRuntimeApiHandler(
             payload.outcome,
             typeof payload.callId === 'string' ? payload.callId : undefined,
           ),
+        })
+        return true
+      }
+
+      if (pathname === '/internal/runtime/collaboration/readable-input' && req.method === 'POST') {
+        const payload = record(JSON.parse(body))
+        if (subject.target.kind !== 'project' || !Array.isArray(payload?.sessionIds) || payload.sessionIds.length > READABLE_SESSION_BATCH_SIZE
+          || !payload.sessionIds.every(id => typeof id === 'string' && id !== '' && id.length <= 512)) {
+          throw new Error('invalid input reference request')
+        }
+        const { sessionIds, ...receipt } = payload as { sessionIds: string[] } & Record<string, unknown>
+        const author = await execution.referenceInputAuthor(subject, receipt)
+        send(res, 200, {
+          sessionIds: await collaboration(subject).readableSessionIds(author, sessionScope(subject).runtimeId, subject.target.id, sessionIds, subject),
         })
         return true
       }

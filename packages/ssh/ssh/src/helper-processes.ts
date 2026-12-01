@@ -8,7 +8,7 @@ import type { Duplex, Readable, Writable } from 'node:stream'
 import { finished, pipeline } from 'node:stream/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import type { SubprocessHandle, SubprocessSpawnSpec, SubprocessTerminalHandle } from '@deepseek-ai/dsh-subprocess'
-import { logSpillFailure, OutputCollector, prepareManagedProcessBinding, type SpillFailureReporter } from '@deepseek-ai/dsh-subprocess-local/output'
+import { DefaultSpillDirectory, logSpillFailure, OutputCollector, type SpillFailureReporter } from '@deepseek-ai/dsh-subprocess-local/output'
 import { doneSchema, outputSnapshotFrameLimit, spawnSchema, type SshProcessId, type SshStreamEndpoint } from './schemas.ts'
 import { z } from 'zod'
 import { SSH_STREAM_TLS_OPTIONS } from './stream-security.ts'
@@ -92,6 +92,7 @@ export class RemoteProcesses {
   // Settled promises preserve the original rejection for late done requests.
   private readonly completed = new Map<SshProcessId, Promise<Completion>>()
   private readonly cleanups = new Set<() => Promise<void>>()
+  private readonly spillStorage = new DefaultSpillDirectory()
   private closing = false
   private closure: Promise<void> | undefined
 
@@ -223,9 +224,8 @@ export class RemoteProcesses {
       const mode = stdio[name]
       const socket = await (record.endpoints[name] as Endpoint).connected
       if (typeof mode === 'object') {
-        const binding = prepareManagedProcessBinding({ onSpillFailure: this.reportSpillFailure })
         const collector = new OutputCollector(mode.maxBytes, name, mode.spill === undefined ? undefined : {
-          maxBytes: mode.spill.maxBytes, dir: binding.spillDir, onFailure: binding.onSpillFailure,
+          maxBytes: mode.spill.maxBytes, dir: this.spillStorage.get(), onFailure: this.reportSpillFailure,
         })
         collectors[name] = collector
         const forwarder = new CollectedOutputForwarder(socket, collector, mode.maxBytes)
@@ -375,6 +375,7 @@ export class RemoteProcesses {
     const outcomes = await Promise.allSettled([...releases, ...[...this.cleanups].map(close => close())])
     const errors = [...new Set(outcomes.flatMap(result => result.status === 'rejected' ? [result.reason as unknown] : []))]
     if (errors.length > 0) throw new AggregateError(errors, 'SSH remote process cleanup failed')
+    this.spillStorage.dispose()
   }
 
   private async release(id: SshProcessId): Promise<void> {
@@ -386,7 +387,10 @@ export class RemoteProcesses {
       await Promise.all(Object.values(record.endpoints).map(closeEndpoint))
       await record.start?.catch(() => {})
       record.ordinary?.terminate()
-      if (record.ordinary !== undefined) await record.ordinary.waitForExit()
+      if (record.ordinary !== undefined) {
+        await record.ordinary.waitForExit()
+        await record.done?.catch(() => {})
+      }
       if (record.terminal !== undefined) await record.terminal.terminate()
       await rm(record.directory, { recursive: true, force: true })
       this.records.delete(id)

@@ -116,7 +116,7 @@ Prefers terse replies without trailing summaries.
 
 完整消息文本必须不超过 `catalogMaxBytes` UTF-8 字节。超出时，从目录顺序的末尾丢弃条目，直到包含省略行（`{n} more saved memories are not listed here; use memory_search to find them.`——或无工具变体）的文本装入为止；`omitted` 在持久 source 中记录丢弃数。当零条目加省略行仍超限时，该步骤不发布任何内容，监听器每会话记录一次警告。
 
-人类输入与条目正文截断保留完整 UTF-8 字符，切口不会新增替换字符。召回另有三重边界：单条注入消息不超过 `recallMaxBytes`（条目按挑选顺序从末尾丢弃直至帧装入；装不下任何条目的帧不注入），每条召回内容截断至 `recallEntryMaxBytes` UTF-8 字节，且会话表面上可见的召回文本不超过 `recallSessionMaxBytes`——即使压缩回收了字节，键仍在会话范围内保持去重。
+人类输入与条目正文截断保留完整 UTF-8 字符，切口不会新增替换字符。选择器将限额内的问题和目录文本原样插入指令。召回另有三重边界：单条注入消息不超过 `recallMaxBytes`（条目按挑选顺序从末尾丢弃直至帧装入；装不下任何条目的帧不注入），每条召回内容截断至 `recallEntryMaxBytes` UTF-8 字节，且会话表面上可见的召回文本不超过 `recallSessionMaxBytes`——即使压缩回收了字节，键仍在会话范围内保持去重。
 
 <a id="invariants"></a>
 ## 不变式

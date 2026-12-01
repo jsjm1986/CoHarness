@@ -1,7 +1,8 @@
 /** Authenticated shared-project uploads through the real Gateway, local store and PostgreSQL catalog. */
 import { postgresTestDatabaseUrl } from './postgres-test-database.mjs'
 import { createHash, generateKeyPairSync, randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import type { PathLike } from 'node:fs'
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import type { AddressInfo } from 'node:net'
@@ -41,17 +42,23 @@ import { PostgresAccessMonitor } from '../src/access-invalidation.ts'
 import { documentRetirementSchema } from '../src/document-scope-storage.ts'
 import { LocalUserDocFs } from '@deepseek-ai/dsh-userdoc-local'
 
-const writes = vi.hoisted(() => ({ partial: 0 }))
+const fixtureDisk = vi.hoisted(() => ({ partialWrites: 0, root: undefined as string | undefined, freeBytes: 1024 ** 3 }))
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
   const path = await import('node:path')
-  return { ...actual, async open(...args: Parameters<typeof actual.open>) {
+  return { ...actual, async statfs(file: PathLike, options?: { bigint?: boolean }) {
+    const info = await actual.statfs(file, options)
+    if (typeof file !== 'string' || typeof info.bsize !== 'number' || fixtureDisk.root === undefined) return info
+    const relative = path.relative(fixtureDisk.root, await actual.realpath(file))
+    if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return info
+    return { ...info, bavail: Math.ceil(fixtureDisk.freeBytes / info.bsize) }
+  }, async open(...args: Parameters<typeof actual.open>) {
     const handle = await actual.open(...args)
     if (typeof args[0] !== 'string' || path.basename(args[0]) !== 'data.part') return handle
     const write = handle.write.bind(handle)
     Object.defineProperty(handle, 'write', {
       value: async (data: Uint8Array, offset = 0, length = data.byteLength - offset, position: number | null = null) => {
-        if (length > 2) writes.partial += 1
+        if (length > 2) fixtureDisk.partialWrites += 1
         return write(data, offset, Math.min(length, 2), position)
       },
     })
@@ -94,6 +101,7 @@ describePg('PostgreSQL shared-project upload ownership', () => {
     let clearRuntimeSlots: (() => Promise<void>) | undefined, failure: unknown
     let accessMonitor: PostgresAccessMonitor | undefined
     try {
+      fixtureDisk.root = await realpath(root)
       await pool.query("INSERT INTO harness.compute_nodes(organization_id,name) VALUES($1,'upload-node')", [organizationId])
       const context = await resolvePostgresRuntimeContext(pool, slug, 'upload-node')
       const cfg = testConfig(root), users = new PostgresUserService(context, cfg)
@@ -179,15 +187,25 @@ describePg('PostgreSQL shared-project upload ownership', () => {
           ...init, headers: { cookie, origin: base, ...init.headers },
         },
       )
+      const beginRequest = (cookie: string, fingerprint: string) => request(cookie, '', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ version: 1, name: 'shared.txt', directory: '', bytes: 4,
+          fingerprint, ownerId: `user:${String(peer.id)}` }),
+      })
       const begin = async (cookie: string, fingerprint = 'same-browser-file'): Promise<Upload> => {
-        const response = await request(cookie, '', { method: 'POST', headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ version: 1, name: 'shared.txt', directory: '', bytes: 4,
-            fingerprint, ownerId: `user:${String(peer.id)}` }) })
+        const response = await beginRequest(cookie, fingerprint)
         expect(response.status).toBe(200)
         const upload = await response.json() as Upload
         expect(Object.hasOwn(upload, 'ownerId')).toBe(false)
         return upload
       }
+      const capacity = fixtureDisk.freeBytes
+      fixtureDisk.freeBytes = 0
+      try {
+        const full = await beginRequest(a, 'insufficient-capacity')
+        expect(full.status).toBe(507)
+        expect(await full.json()).toMatchObject({ error: { code: 'DOCUMENT_UPLOAD_STORAGE' } })
+      } finally { fixtureDisk.freeBytes = capacity }
       const first = await begin(a), second = await begin(b)
       expect(first.uploadId).not.toBe(second.uploadId)
       expect(first.name).not.toBe(second.name)
@@ -261,7 +279,7 @@ describePg('PostgreSQL shared-project upload ownership', () => {
       expect(overview.documents).toHaveLength(2)
       expect(await readFile(join(project.path, 'documents', first.name), 'utf8')).toBe('AAAA')
       expect(await readFile(join(project.path, 'documents', second.name), 'utf8')).toBe('BBBB')
-      expect(writes.partial).toBeGreaterThan(0)
+      expect(fixtureDisk.partialWrites).toBeGreaterThan(0)
       const recordedOwners = (await pool.query<{ name: string; username: string }>(`SELECT c.name,u.username::text
         FROM harness.document_catalog c JOIN harness.users u ON u.id=c.owner_user_id
         WHERE c.organization_id=$1 ORDER BY c.name`, [organizationId])).rows
@@ -795,6 +813,7 @@ describePg('PostgreSQL shared-project upload ownership', () => {
       failure = error
       throw error
     } finally {
+      fixtureDisk.root = undefined
       const failures: unknown[] = []
       if (server !== undefined) {
         server.closeAllConnections()

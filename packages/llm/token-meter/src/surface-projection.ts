@@ -41,6 +41,8 @@ export interface ShadowPriceClaim {
 export interface SurfaceTokensFold {
   /** Signed change in the surface total; 0 for events off the surface. */
   readonly deltaTokens: number
+  /** Price of the installed node, when a valid claim prices its replacement. */
+  readonly replacementTokens?: number
   /** Claim to carry into the next event; undefined when none survives. */
   readonly claim: ShadowPriceClaim | undefined
 }
@@ -96,5 +98,5 @@ export function foldSurfaceProjection(
       + ` (armed claim covers ${claim.start}-${claim.end})`,
     )
   }
-  return { deltaTokens: tokens - claim.tokens, claim: undefined }
+  return { deltaTokens: tokens - claim.tokens, replacementTokens: tokens, claim: undefined }
 }

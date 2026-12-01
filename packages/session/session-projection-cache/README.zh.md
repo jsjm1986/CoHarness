@@ -51,6 +51,8 @@ kind: "package-reference"
 
 在 cordis.yml 中填写这两个必填字段。装有 Agent 服务时，间隔回调在没有发起 Agent 的上下文中执行。检查点仍绑定到已提交事件指定的会话。
 
+插件停机时会等已受理的检查点写入完成，再关闭对应存储域。
+
 <a id="listing-read-cachedsnapshotmeta-inheritedeventcount-keys"></a>
 ## 列表读（`cachedSnapshot(meta, inheritedEventCount, keys?)`）
 
@@ -63,12 +65,16 @@ kind: "package-reference"
 
 调用方提供该会话完整有序的日志（session-query 观察层是出厂生产者）；缓存在可用时以检查点行为每个单元播种，把供入事件折叠到切点，并刷新记录而不自行读取持久化。来自另一 Session 格式世代或生命周期的行永不匹配：每条记录绑定完整身份（`formatVersion`、`createdAt`、`cwd`、`isSeeded`、`inheritedEventCount`）。`hydratePrepared(session, events)` 是对已准备好的未发布 Session 做同样的播种再折叠，不写任何内容。
 
+如果检查点无法恢复投影状态，缓存从头重放权威日志中的事件。
+
 `write(session)` 是所有必写点共用的同步切面检查点；载体可以直接调用（非 fail-soft——由 fail-soft 包装层负责遏制）。仍在等待 flush 的写若发现已有更新的写启动，则丢弃自己的旧切面而不再发布——最后触发的写始终赢得该会话的持久记录。
 
 <a id="upgrade-compatibility"></a>
 ## 升级兼容性
 
 该域以 `per-record` 布局把每个会话存为一份带版本戳的文档（`<root>/session_projcache/sessions/` 下），因此陈旧或畸形的记录单独丢弃，而不会使整个单元拒绝打开。`compatibleVersions: [3, 4, 5, 6]` 使结构有效的前任文档保持可读、供当前检查点重写，并允许旧的整体文件 `session_projcache.json` 在其存储版本被接受时做一次引导迁移；schema 校验失败的记录按 `invalidRecords: 'backup-and-skip'` 移到 `<id>.json.bak.<stamp>`，由下一次检查点重建。
+
+需要编码的 Session ID 以序列化 ID 的摘要作为键，存放在 `encoded_sessions/` 下。原有可直接作文件名的 ID 继续使用 `sessions/` 下的记录。
 
 <a id="composition"></a>
 ## 组合

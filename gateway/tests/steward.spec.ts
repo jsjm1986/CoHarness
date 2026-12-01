@@ -359,6 +359,14 @@ describePg('PostgreSQL steward space', () => {
   })
 
   it('reads operational rows using the organization database login and preserves separate approved writes', async () => {
+    const privileges = await reader.query(`SELECT
+      has_function_privilege('harness.retirement_source_cluster()','EXECUTE') retirement,
+      has_column_privilege('harness.projects','name','UPDATE') rename`)
+    expect(privileges.rows).toEqual([{ retirement: false, rename: true }])
+    expect((await reader.query('UPDATE harness.projects SET name=name')).rowCount).toBe(0)
+    expect((await pool.query(`SELECT cmd,permissive FROM pg_policies
+      WHERE schemaname='harness' AND tablename='projects' AND policyname='steward_projects_no_reader_updates'`)).rows)
+      .toEqual([{ cmd: 'UPDATE', permissive: 'RESTRICTIVE' }])
     const foreign = (await pool.query<{ id: string }>(`INSERT INTO harness.organizations(slug,display_name)
       VALUES($1,'Other Steward fixture') RETURNING id`, [`steward-other-${randomUUID()}`])).rows[0]!.id
     await pool.query(`INSERT INTO harness.projects(organization_id,name) VALUES($1,'Other project')`, [foreign])

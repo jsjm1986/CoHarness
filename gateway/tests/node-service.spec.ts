@@ -1130,6 +1130,21 @@ it('delivers parsed scope changes to the existing owning service and rejects sel
   expect(f.remoteStarts).toEqual([f.admin.id]); expect(f.localStarts).toEqual([])
 })
 
+it('prepares the selected remote Runtime without repairing the current tab scope cookie', async () => {
+  const f = await fixture({}, true)
+  const response = await fetch(`${f.base}/account/api/scope/prepare`, {
+    method: 'POST',
+    headers: { cookie: `${f.cookie}; hgw_scope=project:999`, origin: f.base, 'content-type': 'application/json' },
+    body: JSON.stringify({ kind: 'personal' }),
+  })
+  expect(response.status).toBe(204)
+  expect(response.headers.get('location')).toBe(`/?dshRuntime=${f.environment.id}`)
+  expect(response.headers.get('set-cookie')).toBeNull()
+  expect(f.remoteStarts).toEqual([f.admin.id])
+  expect(f.localStarts).toEqual([])
+  await response.arrayBuffer()
+})
+
 it('reuses existing remote Admin APIs while refusing a non-administrator node selector', async () => {
   const f = await fixture()
   const response = await fetch(`${f.base}/admin/api/users?dshNode=${f.nodeId}`, { headers: { cookie: f.cookie } })

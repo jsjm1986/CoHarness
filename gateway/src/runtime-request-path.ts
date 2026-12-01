@@ -164,9 +164,17 @@ export function isDelegatablePersonalRead(method: string | undefined, url: URL, 
   return accept === 'application/json' && isReadyRuntimeRead(method, url)
 }
 
+/**
+ * @param pathname - the Gateway request path.
+ * @returns whether the selected scope comes from the request body.
+ */
+export function isScopeSelectionPath(pathname: string): boolean {
+  return pathname === '/account/api/scope' || pathname === '/account/api/scope/prepare' || pathname === '/account/runtime/start'
+}
+
 /** @param method - original HTTP method. @param url - original request coordinates. @returns whether a scope change explicitly prepares an allocation. */
 export function isExplicitScopeRequest(method: string | undefined, url: URL): boolean {
-  return method === 'POST' && (url.pathname === '/account/api/scope' || url.pathname === '/account/runtime/start') && url.searchParams.has('dshRuntime')
+  return method === 'POST' && isScopeSelectionPath(url.pathname) && url.searchParams.has('dshRuntime')
 }
 
 /**

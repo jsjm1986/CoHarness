@@ -22,13 +22,17 @@ afterEach(async () => {
 })
 
 function fixture(options: {
+  directory?: string
   exportPath?: string
+  sourceExport?: string
+  include?: string[]
   indexSource?: string
   files?: Record<string, string>
 } = {}): string {
   const root = mkdtempSync(join(tmpdir(), 'dsh-publint-all-'))
   roots.push(root)
-  const packageDir = join(root, 'packages/core/probe')
+  const packageDir = join(root, options.directory ?? 'packages/core/probe')
+  writeFileSync(join(root, 'pnpm-workspace.yaml'), 'packages:\n  - packages/*/*\n  - apps/*\n')
   mkdirSync(join(packageDir, 'lib'), { recursive: true })
   writeFileSync(join(packageDir, 'package.json'), `${JSON.stringify({
     name: '@deepseek-ai/dsh-probe',
@@ -37,8 +41,11 @@ function fixture(options: {
     license: 'Apache-2.0',
     engines: { node: '>=22.19' },
     sideEffects: false,
-    files: ['lib'],
-    exports: { '.': { default: options.exportPath ?? './lib/index.js' } },
+    files: options.include ?? ['lib'],
+    exports: {
+      '.': { default: options.exportPath ?? './lib/index.js' },
+      ...options.sourceExport === undefined ? {} : { './src/*': options.sourceExport },
+    },
   }, null, 2)}\n`)
   writeFileSync(join(packageDir, 'README.md'), '# Probe\n')
   writeFileSync(join(packageDir, 'lib/index.js'), options.indexSource ?? 'export const probe = true\n')
@@ -163,5 +170,30 @@ describe('publint package runner', () => {
     expect(result.exitCode).toBe(1)
     expect(result.stderr).toContain('imports "./missing.js"')
     expect(result.stderr).toContain('imports "./missing.css"')
+  })
+
+  it('checks public apps using the packer’s ordered exclusions', async ({ signal }) => {
+    const result = await run(fixture({
+      directory: 'apps/probe',
+      include: ['lib', '!lib/helper.js'],
+      indexSource: "export { helper } from './helper.js'\n",
+      files: { 'lib/helper.js': 'export const helper = true\n' },
+    }), signal)
+    expect(result.exitCode).toBe(1)
+    expect(result.stdout).toContain('Running publint for apps/probe')
+    expect(result.stderr).toContain('does not publish "lib/helper.js"')
+  })
+
+  it('checks other exports while omitting the workspace-only source warning', async ({ signal }) => {
+    const result = await run(fixture({
+      sourceExport: './src/*',
+      exportPath: './lib/missing.js',
+    }), signal)
+    expect(result.exitCode).toBe(1)
+    expect(result.stdout).toContain('missing.js')
+    expect(result.stdout).not.toContain('./src/*')
+    const otherWildcard = await run(fixture({ sourceExport: './lib/undeclared/*' }), signal)
+    expect(otherWildcard.exitCode).toBe(0)
+    expect(otherWildcard.stdout).toContain('./lib/undeclared/*')
   })
 })

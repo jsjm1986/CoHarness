@@ -479,6 +479,23 @@ describe('SessionProjectionRegistry drive', () => {
     expect(ctx.sessionProjections.stateOf(session, 'test/marks')).toBeUndefined()
   })
 
+  it('keeps yielded change listeners live through the owning composite cleanup', async () => {
+    const { ctx, session } = await harness()
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+    ctx.sessionProjections.register(marksUnit())
+    const notifications: string[] = []
+    const fiber = await ctx.plugin(Object.assign((inner: Context) => {
+      inner.effect(function* () {
+        yield inner.sessionProjections.onChanged((_session, key) => { notifications.push(key) })
+        yield inner.sessionProjections.onEventChanged((_session, changes) => { notifications.push(changes[0]?.key ?? '') })
+        yield () => { mark(session, ['during composite cleanup']) }
+      })
+    }, { inject: ['sessionProjections'] }))
+    await fiber.dispose()
+    mark(session, ['after cleanup'])
+    expect(notifications).toEqual(['test/marks', 'test/marks'])
+  })
+
   it('snapshot serves client views and excludes host-only state', async () => {
     const { ctx, session } = await harness()
     ctx.sessionProjections.register(marksUnit())

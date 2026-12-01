@@ -15,7 +15,11 @@ const header: SessionFormatHeader = {
 }
 const seeded: SessionFormatHeader = { ...header, isSeeded: true }
 
-function run(rows: readonly { type: string; time: number; data?: unknown }[], sourceHeader = header, cut: number | undefined = 0) {
+function run(
+  rows: readonly { type: string; time: number; data?: unknown }[],
+  sourceHeader = header,
+  cut = sourceHeader.isSeeded ? undefined : 0,
+) {
   const stage = sessionFormatV3ToV4.createStage({
     sourceHeader,
     targetHeader: sessionFormatV3ToV4.migrateHeader(sourceHeader),
@@ -161,12 +165,22 @@ describe('v3-to-v4 inherited cut', () => {
     ], seeded, 5)).toThrow('disagrees with its seed cut')
   })
 
-  it('treats later end-seed events as ordinary delimiters', () => {
-    const { events } = run([
+  it.each([1, undefined])('keeps the final cut in a nested fork (source cut %s)', (cut) => {
+    const { events, inheritedEventCount } = run([
       { type: 'session/end-seed', time: 1, data: { inherited: true } },
       { type: 'session/end-seed', time: 2, data: { inherited: true } },
-      { type: 'turn/end', time: 3, data: { turn: 1, reason: 'done' } },
+      { type: 'session/end-seed', time: 3, data: {} },
+    ], seeded, cut)
+    expect(inheritedEventCount).toBe(1)
+    expect(events.filter(item => item.type === 'session/end-seed')).toHaveLength(3)
+  })
+
+  it('leaves a later resume delimiter outside the inherited cut', () => {
+    const { events, inheritedEventCount } = run([
+      { type: 'session/end-seed', time: 1, data: { inherited: true } },
+      { type: 'session/end-seed', time: 2, data: {} },
     ], seeded, 0)
+    expect(inheritedEventCount).toBe(0)
     expect(events.filter(item => item.type === 'session/end-seed')).toHaveLength(2)
   })
 

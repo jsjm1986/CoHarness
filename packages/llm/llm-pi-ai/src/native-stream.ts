@@ -2,7 +2,7 @@
 import type { Api, Model } from '@earendil-works/pi-ai'
 import { createParser, type EventSourceMessage } from 'eventsource-parser'
 import { attributionHeaders, LlmError, type LlmOperationFactories, type TokenUsage } from '@deepseek-ai/dsh-llm'
-import { idleWatchdog } from '@deepseek-ai/dsh-timeout'
+import { idleWatchdog, timeoutOf } from '@deepseek-ai/dsh-timeout'
 import type { PiAiAdapterOptions } from './adapter.ts'
 import type { ResolvedPiAiProviderProfile } from './config.ts'
 
@@ -31,6 +31,23 @@ function responseUsage(response: Record<string, unknown> | undefined): TokenUsag
   }
 }
 
+async function closeResponse(
+  reader: ReadableStreamDefaultReader<Uint8Array> | undefined,
+  response: Response | undefined,
+  pending: Promise<Response> | undefined,
+): Promise<void> {
+  try {
+    if (reader !== undefined) {
+      try { await reader.cancel() } finally { reader.releaseLock() }
+    } else {
+      const received = response ?? await pending?.catch(() => undefined)
+      await received?.body?.cancel()
+    }
+  } catch (error) {
+    if (!(error instanceof Error && error.name === 'AbortError')) throw error
+  }
+}
+
 /**
  * Contribute native streaming only for API-key-authenticated Responses routes.
  * @param profile - frozen configuration retained during preparation.
@@ -55,13 +72,16 @@ export function nativeStreamOperations(
         throw new LlmError('Native streaming requires an explicit API-key reference or configured Responses route.',
           'MODEL_OPERATION_AUTH_UNSUPPORTED')
       }
-      const body = {
+      const body: Record<string, unknown> = {
         ...structuredClone(parameters.body), model: config.model, stream: true, store: false,
         ...config.maxTokens === undefined ? {} : { max_output_tokens: config.maxTokens },
         ...config.temperature === undefined ? {} : { temperature: config.temperature },
-        ...config.reasoningEffort === undefined ? {} : {
-          reasoning: { ...object(parameters.body.reasoning), effort: config.reasoningEffort },
-        },
+      }
+      if (config.reasoningEffort !== undefined) {
+        const { effort: _previous, ...reasoning } = object(body.reasoning) ?? {}
+        if (config.reasoningEffort !== 'off') body.reasoning = { ...reasoning, effort: config.reasoningEffort }
+        else if (Object.keys(reasoning).length > 0) body.reasoning = reasoning
+        else delete body.reasoning
       }
       const endpoint = `${baseURL.replace(/\/+$/u, '')}/responses`
       return {
@@ -73,6 +93,7 @@ export function nativeStreamOperations(
           const controller = new AbortController()
           const signal = options.signal === undefined ? controller.signal : AbortSignal.any([options.signal, controller.signal])
           using watchdog = idleWatchdog(signal, profile.streamIdleTimeoutMs, 'NATIVE_MODEL_STREAM_IDLE_TIMEOUT')
+          let pendingResponse: Promise<Response> | undefined
           let response: Response | undefined
           let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
           try {
@@ -82,12 +103,13 @@ export function nativeStreamOperations(
             headers.set('content-type', 'application/json')
             headers.set('accept', 'text/event-stream')
             if (options.sessionId !== undefined) headers.set('x-deepseek-harness-session-id', options.sessionId)
-            const header = await watchdog.next<Response>({ next: async () => ({ done: false,
-              value: await observer.dispatch(() => fetch(endpoint, {
+            const header = await watchdog.next<Response>({ next: async () => {
+              pendingResponse = observer.dispatch(() => fetch(endpoint, {
                 method: 'POST', redirect: 'error', signal: watchdog.signal,
                 headers, body: JSON.stringify(body),
-              }), source),
-            }) })
+              }), source)
+              return { done: false, value: await pendingResponse }
+            } })
             // This single-value iterator yields only the completed fetch result.
             response = header.value as Response
             if (!response.ok) throw new LlmError(`Native model request failed (HTTP ${response.status}).`,
@@ -135,16 +157,17 @@ export function nativeStreamOperations(
                 throw new LlmError('Native model response exceeds its byte limit.', 'RESPONSE_TOO_LARGE')
               }
             }
+          } catch (error) {
+            const timeout = timeoutOf(watchdog.signal, 'NATIVE_MODEL_STREAM_IDLE_TIMEOUT')
+            if (timeout !== undefined) throw new LlmError(timeout.message, 'TIMEOUT', { cause: error })
+            throw error
           } finally {
+            const timedOut = timeoutOf(watchdog.signal, 'NATIVE_MODEL_STREAM_IDLE_TIMEOUT') !== undefined
             controller.abort()
-            try {
-              if (reader !== undefined) {
-                try { await reader.cancel() } finally { reader.releaseLock() }
-              } else if (response?.body !== null) await response?.body?.cancel()
-            } catch (error) {
-              // This owner aborts fetch before cancelling its already-aborted body.
-              if (!(error instanceof Error && error.name === 'AbortError')) throw error
-            }
+            const closing = closeResponse(reader, response, pendingResponse)
+            if (!timedOut) await closing
+            else if (observer.deferCleanup !== undefined) observer.deferCleanup(closing)
+            else void closing.catch(() => { /* direct operation calls have no permit to settle */ })
           }
         },
       }

@@ -1,9 +1,10 @@
 /** Loopback-only managed webhook dispatch: a Gateway-verified delivery becomes one Session. */
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-collaboration'
+import type { ConnectionHttpHandler } from '@deepseek-ai/dsh-client-connection'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { GATEWAY_WEBHOOK_DISPATCH_PATH, type GatewayRuntime } from '@deepseek-ai/dsh-gateway-runtime'
+import { GATEWAY_WEBHOOK_DISPATCH_PATH, type GatewayRequestPrincipal, type GatewayRuntime } from '@deepseek-ai/dsh-gateway-runtime'
 import { createWebhookSession, WebhookPresetError, WebhookRuntime, WebhookDeliveryId, WebhookRuleId, WebhookSourceId, type VerifiedWebhookDelivery } from '@deepseek-ai/dsh-webhook'
 import { isJsonValue, type JsonValue } from '@deepseek-ai/dsh-util-values'
 import { z } from 'zod'
@@ -40,16 +41,25 @@ function send(res: ServerResponse, status: number, body: unknown): void {
 }
 
 class DispatchBodyTooLargeError extends Error {}
+type WebhookAdmission = (principal: GatewayRequestPrincipal, operation: () => Promise<SessionId>) => Promise<SessionId>
 
-async function readBody(req: IncomingMessage, limit: number): Promise<string> {
+async function readBody(req: IncomingMessage, limit: number, signal: AbortSignal): Promise<string> {
+  signal.throwIfAborted()
   const chunks: Buffer[] = []
   let bytes = 0
-  for await (const chunk of req.iterator({ destroyOnReturn: false }) as AsyncIterable<Buffer>) {
-    bytes += chunk.byteLength
-    if (bytes > limit) throw new DispatchBodyTooLargeError('dispatch body too large')
-    chunks.push(chunk)
+  const abort = (): void => { req.destroy() }
+  signal.addEventListener('abort', abort, { once: true })
+  try {
+    for await (const chunk of req.iterator({ destroyOnReturn: false }) as AsyncIterable<Buffer>) {
+      bytes += chunk.byteLength
+      if (bytes > limit) throw new DispatchBodyTooLargeError('dispatch body too large')
+      chunks.push(chunk)
+    }
+    signal.throwIfAborted()
+    return Buffer.concat(chunks, bytes).toString('utf8')
+  } finally {
+    signal.removeEventListener('abort', abort)
   }
-  return Buffer.concat(chunks, bytes).toString('utf8')
 }
 
 /**
@@ -58,33 +68,38 @@ async function readBody(req: IncomingMessage, limit: number): Promise<string> {
  * dispatch requires collaboration; personal dispatch has no such dependency.
  * @param ctx - runtime context carrying gatewayRuntime and the webhook services.
  * @param signal - owning plugin lifetime; disposal aborts in-flight admission.
+ * @param admit - owns execution attestation for this dispatch's creation only.
  */
-export function registerWebhookDispatch(ctx: Context, signal: AbortSignal): void {
-  ctx.inject(WebhookRuntime.inject, (scope) => {
-    const lifetime = new AbortController()
-    scope.effect(() => () => { lifetime.abort(new Error('Webhook Session services disposed')) }, 'gateway-execution: webhook admission lifetime')
-    registerRoute(scope, AbortSignal.any([signal, lifetime.signal]))
-  })
+export function registerWebhookDispatch(ctx: Context, signal: AbortSignal, admit: WebhookAdmission = (_principal, next) => next()): void {
+  ctx.inject(WebhookRuntime.inject, (scope) => { registerRoute(scope, signal, admit) })
 }
 
-function registerRoute(ctx: Context, signal: AbortSignal): void {
+function registerRoute(ctx: Context, ownerSignal: AbortSignal, admit: WebhookAdmission): void {
   const connection = ctx.get('connection') as {
-    http?: { handlePrefix?: (path: string, handler: (req: IncomingMessage, res: ServerResponse) => void, options: { authority: 'loopback' }) => () => Promise<void> }
+    http?: { handlePrefix?: (path: string, handler: ConnectionHttpHandler, options: { authority: 'loopback' }) => () => Promise<void> }
   } | undefined
   const runtime = ctx.get('gatewayRuntime') as Pick<GatewayRuntime, 'current'> | undefined
   const http = connection?.http
   const handlePrefix = http?.handlePrefix
   if (http === undefined || handlePrefix === undefined || runtime === undefined) return
-  ctx.effect(() => handlePrefix.call(http, GATEWAY_WEBHOOK_DISPATCH_PATH, (req, res) => {
+  const lifetime = new AbortController()
+  const routeSignal = AbortSignal.any([ownerSignal, lifetime.signal])
+  const pending = new Set<Promise<void>>()
+  const dispatch = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     let CollaborationFailure: typeof import('@deepseek-ai/dsh-collaboration').CollaborationError | undefined
-    void (async () => {
+    const peer = new AbortController()
+    const signal = AbortSignal.any([routeSignal, peer.signal])
+    const disconnected = (): void => { peer.abort(new Error('Webhook dispatcher disconnected')) }
+    res.once('close', disconnected)
+    try {
+      signal.throwIfAborted()
       const principal = runtime.current()
       if (req.method !== 'POST' || principal === undefined || principal.claims.purpose !== 'webhook-dispatch'
         || principal.claims.expiresAt <= Date.now()) {
         send(res, 403, { error: 'webhook-dispatch-required' })
         return
       }
-      const raw = await readBody(req, DISPATCH_BODY_LIMIT)
+      const raw = await readBody(req, DISPATCH_BODY_LIMIT, signal)
       let parsedBody: z.infer<typeof dispatchBody>
       try {
         const parsed = dispatchBody.safeParse(JSON.parse(raw))
@@ -118,13 +133,13 @@ function registerRoute(ctx: Context, signal: AbortSignal): void {
       if (principal.claims.scope.kind === 'project') {
         if (collaboration === undefined) throw new Error('Project webhook dispatch requires collaboration')
         CollaborationFailure = (await import('@deepseek-ai/dsh-collaboration')).CollaborationError
-        sessionId = await collaboration.withSessionCreation({ visibility: projectVisibility }, create)
+        sessionId = await admit(principal, () => collaboration.withSessionCreation({ visibility: projectVisibility }, create))
       } else {
-        sessionId = await create()
+        sessionId = await admit(principal, create)
       }
       send(res, 200, { sessionId })
-    })().catch((error: unknown) => {
-      if (res.writableEnded) return
+    } catch (error: unknown) {
+      if (res.writableEnded || res.destroyed) return
       if (error instanceof DispatchBodyTooLargeError) {
         res.writeHead(413, { 'content-type': 'application/json', 'cache-control': 'no-store', connection: 'close' })
         res.end('{"error":"dispatch-body-too-large"}')
@@ -137,6 +152,23 @@ function registerRoute(ctx: Context, signal: AbortSignal): void {
           : status === 400 ? 'invalid-dispatch' : 'dispatch-failed',
       })
       ctx.logger.warn('webhook dispatch failed', { error: error instanceof Error ? error.message : String(error) })
-    })
-  }, { authority: 'loopback' }), 'gateway-execution: webhook dispatch route')
+    } finally {
+      res.off('close', disconnected)
+    }
+  }
+  ctx.effect(function* () {
+    yield handlePrefix.call(http, GATEWAY_WEBHOOK_DISPATCH_PATH, (req, res) => {
+      if (routeSignal.aborted) {
+        send(res, 503, { error: 'dispatch-unavailable' })
+        return
+      }
+      const operation = dispatch(req, res).finally(() => { pending.delete(operation) })
+      pending.add(operation)
+      return operation
+    }, { authority: 'loopback' })
+    yield ctx.effect(() => async () => {
+      lifetime.abort(new Error('Webhook Session services disposed'))
+      await Promise.allSettled(pending)
+    }, 'gateway-execution: drain webhook dispatch')
+  }, 'gateway-execution: webhook dispatch route')
 }

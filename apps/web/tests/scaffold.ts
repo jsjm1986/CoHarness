@@ -203,6 +203,8 @@ export interface WebScaffold {
 export interface LaunchOptions {
   /** Record actual storage roots inside this isolated Harness home for backup integration scenarios. */
   managedDataInventory?: boolean
+  /** Minimum free bytes reserved by document uploads in this isolated workspace. */
+  documentUploadMinFreeBytes?: number
   /** Compose the optional multi-session workbench; ordinary scenarios exercise single-session fallback. */
   workbench?: boolean
   /** Disable the optional native Open In app rows when the host package is not built in a fixture. */
@@ -482,7 +484,7 @@ export async function launchWebScaffold(options: LaunchOptions = {}): Promise<We
     { id: 'workspace-changes', config: { storageRoot: join(harnessHome, 'workspace-reviews') } },
     // An explicit document root also disables implicit ~/uploads migration.
     // The real store still warms, locks, sweeps and drains inside this world.
-    { id: 'userdoc-local', config: { uploadRoot: documentRoot } },
+    { id: 'userdoc-local', config: { uploadRoot: documentRoot, uploadMinFreeBytes: options.documentUploadMinFreeBytes } },
     // Content search is enabled here although the shipped bundles default it
     // off (`openAt: never`, pinned by apps/cli/tests/lazy-search-startup):
     // the seeded-session scenarios navigate by content search, and these e2e

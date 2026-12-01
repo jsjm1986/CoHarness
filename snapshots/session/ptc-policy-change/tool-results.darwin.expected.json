@@ -1,0 +1,4 @@
+{
+  "call_wait": "Error: code run failed (abort): sandbox mode changed\nFile sandbox: workspace-write; enforcement: partial.",
+  "call_check": "{\"denied\":true}\nFile sandbox enforcement is partial on this host."
+}

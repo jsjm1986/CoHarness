@@ -8,10 +8,11 @@ import { classifyCiPrProofs, parseProviderAcceptance } from './ci-pr-proofs.ts'
 
 const root = resolve(import.meta.dirname, '..')
 const callees = ['sandbox.yml', 'e2e.yml', 'pi-ai-provider-e2e.yml', 'release.yml', 'release-vendor.yml', 'landlock-run.yml']
+interface WorkflowStep { name?: string; if?: string; run?: string; with?: Record<string, unknown> }
 interface Workflow {
   on: Record<string, { inputs?: Record<string, unknown>; secrets?: Record<string, unknown>; paths?: string[] } | null>
   concurrency: { group: string }
-  jobs: Record<string, { if?: string; needs?: string; steps?: { name?: string; if?: string; run?: string }[] }>
+  jobs: Record<string, { if?: string; needs?: string; steps?: WorkflowStep[] }>
 }
 function workflow(name: string): Workflow {
   return parseYaml(readFileSync(join(root, '.github/workflows', name), 'utf8')) as Workflow
@@ -163,6 +164,17 @@ describe('reusable proof workflows', () => {
       expect(loaded.jobs.publish?.if).toBe("github.event_name == 'workflow_dispatch' && inputs.publish && !inputs.required_proof")
       expect(loaded.jobs.pack?.steps?.some(step => step.name === 'Verify packed install')).toBe(true)
     }
+  })
+
+  it('checks the vendor archive directory before recording its installation evidence', () => {
+    const steps = workflow('release-vendor.yml').jobs.pack?.steps ?? []
+    const verification = steps.findIndex(step => step.name === 'Verify packed install')
+    const evidence = steps.findIndex(step => step.name === 'Record tested packed bytes')
+    expect(verification).toBeGreaterThanOrEqual(0)
+    expect(evidence).toBeGreaterThan(verification)
+    const command = 'pnpm run release:verify-packed-install --family vendor --from dist/npm-vendor'
+    expect(steps[verification]?.run).toBe(command)
+    expect(steps[evidence]?.with).toMatchObject({ external: 'npm-pack', command })
   })
 
   it('withholds credential-bound proofs from untrusted actors without dropping unkeyed lanes', () => {

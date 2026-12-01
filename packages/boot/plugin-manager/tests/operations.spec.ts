@@ -932,6 +932,20 @@ it('reads the registry pnpm\'s own configuration names in the profile, and answe
   expect(await readProfileRegistry(dir, { timeoutMs: 5 })).toBeNull()
 })
 
+it('passes cancellation into a profile registry lookup and rejects an answer that arrives after cancellation', async () => {
+  const { dir } = fixture()
+  const controller = new AbortController()
+  const cancelled = new Error('The profile lookup was cancelled')
+  const result = Promise.withResolvers<{ exitCode: number; stdout: string; stderr: string }>()
+  command.run.mockReturnValueOnce(result.promise as never)
+  const lookup = readProfileRegistry(dir, { timeoutMs: 5000, signal: controller.signal })
+  expect(command.run).toHaveBeenLastCalledWith('pnpm', ['config', 'get', 'registry'],
+    expect.objectContaining({ cwd: dir, cancelSignal: controller.signal }))
+  controller.abort(cancelled)
+  result.resolve({ exitCode: 0, stdout: 'https://registry.example/', stderr: '' })
+  await expect(lookup).rejects.toBe(cancelled)
+})
+
 it('asks the registry through pnpm view in the profile directory, without pnpm\'s own retries, and reports how the lookup ended', async () => {
   const { dir } = fixture()
   const answer = (value: object) => command.run.mockResolvedValueOnce(value as never)

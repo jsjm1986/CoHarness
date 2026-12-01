@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/shell/tool-pwsh-persistent/README.md
 document:
-  en: 95108475993f62937b5301f9795712fba2ee687b
-  zh: f7fc8675b85635275429bb6cfbdd37f0103d0412
+  en: 59b354bd9085b322ab8c46566ce575d6e04f310d
+  zh: ba26b3a28e54cc4126a606a73d3de519abe6c0f9
 /:
   en: 07c1a52a0f913391
   zh: a0c8579b535a1782
@@ -30,8 +30,8 @@ document:
   en: 9f4c22b06f940caf
   zh: 61f755cec7ff5b76
 /deepseek-ai-dsh-tool-pwsh-persistent/use-this-package/what-can-go-wrong:
-  en: 6080d95206030961
-  zh: b14dd2ea6b2dd859
+  en: 9aef04ef14bc585b
+  zh: 5015bbaa3b1d9d47
 /deepseek-ai-dsh-tool-pwsh-persistent/understand-the-implementation:
   en: 8d94a7381bca3fa9
   zh: f4bd2866fff6fa8d

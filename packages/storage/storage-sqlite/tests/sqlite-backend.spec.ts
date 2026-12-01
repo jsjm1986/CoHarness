@@ -1,9 +1,10 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { readManagedDataPaths } from '@deepseek-ai/dsh-managed-data'
 import Storage, { storageBackendServiceKey } from '@deepseek-ai/dsh-storage'
 import type { KvUnitDescriptor } from '@deepseek-ai/dsh-storage'
 import { runKvBackendContract } from '../../storage/tests/contract.ts'
@@ -42,6 +43,36 @@ const DESCRIPTOR: KvUnitDescriptor = {
 }
 
 describe('sqlite backend specifics', () => {
+  it('keeps its connection available to accepted work during plugin withdrawal', async () => {
+    const path = await freshDbPath()
+    const ctx = new Context()
+    await ctx.plugin(Storage)
+    const fiber = await ctx.plugin(StorageSqlite, { path })
+    const backend = ctx.storage.backend.get('sqlite') as SqliteStorageBackend
+    const unit = await backend.kv.open(DESCRIPTOR)
+    const draining = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    const detach = ctx.storage.backend.trackDrain(backend, async () => {
+      draining.resolve(undefined)
+      await release.promise
+      await unit.putRecord('records', 'k', { n: 1 })
+    })
+    const withdrawal = fiber.dispose()
+    try {
+      await expect(Promise.race([draining.promise.then(() => 'draining'), withdrawal.then(() => 'closed')]))
+        .resolves.toBe('draining')
+      expect(ctx.storage.backend.names()).toEqual([])
+    } finally {
+      release.resolve(undefined)
+      detach()
+      await withdrawal
+      await ctx.fiber.dispose()
+    }
+    const reopened = backendAt(path)
+    try { expect((await (await reopened.kv.open(DESCRIPTOR)).loadAll()).tables['records']).toEqual({ k: { n: 1 } }) }
+    finally { await reopened.close() }
+  })
+
   it('opens an in-memory database', async () => {
     const backend = backendAt(':memory:')
     const unit = await backend.kv.open(DESCRIPTOR)
@@ -108,6 +139,19 @@ describe('sqlite backend specifics', () => {
     await again.putRecord('records', 'k', 1)
     await backend.close()
     await expect(backend.kv.open(DESCRIPTOR)).rejects.toMatchObject({ code: 'closed' })
+  })
+
+  it('closes before a pending open can stamp a new unit', async () => {
+    const path = await freshDbPath()
+    const backend = backendAt(path)
+    const opening = backend.kv.open(DESCRIPTOR)
+    const closing = backend.close()
+    await Promise.all([expect(opening).rejects.toMatchObject({ code: 'closed' }), closing])
+
+    const db = new DatabaseSync(path)
+    try {
+      expect(db.prepare('SELECT name FROM units WHERE name = ?').get(DESCRIPTOR.name)).toBeUndefined()
+    } finally { db.close() }
   })
 
   it('round-trips prototype-polluting keys as own properties', async () => {
@@ -222,6 +266,35 @@ describe('sqlite backend specifics', () => {
     const backend = backendAt(`${path}\0invalid`)
     await expect(backend.kv.open(DESCRIPTOR)).rejects.toThrow(/null bytes/i)
     await backend.close()
+  })
+
+  it('reports a foreign file as malformed and preserves its contents', async () => {
+    const path = await freshDbPath()
+    const content = 'Ordinary storage notes held outside the database.'
+    await writeFile(path, content)
+    const backend = backendAt(path)
+    await expect(backend.kv.open(DESCRIPTOR)).rejects.toMatchObject({ code: 'malformed-medium' })
+    await backend.close()
+    expect(await readFile(path, 'utf8')).toBe(content)
+  })
+
+  it('defaults to WAL for programmatic callers and inventories only the disk database', async () => {
+    const path = await freshDbPath()
+    const inventory = join(dirname(path), 'managed-data.jsonl')
+    vi.stubEnv('DSH_MANAGED_DATA_MANIFEST', inventory)
+    const disk = new SqliteStorageBackend({ path })
+    const memory = new SqliteStorageBackend({ path: ':memory:' })
+    try {
+      await Promise.all([disk.kv.open(DESCRIPTOR), memory.kv.open(DESCRIPTOR)])
+      const inspector = new DatabaseSync(path, { readOnly: true })
+      try {
+        expect(inspector.prepare('PRAGMA journal_mode').get()).toEqual({ journal_mode: 'wal' })
+      } finally { inspector.close() }
+      expect(readManagedDataPaths(inventory)).toEqual([{ owner: '@deepseek-ai/dsh-storage-sqlite', kind: 'file', path }])
+    } finally {
+      vi.unstubAllEnvs()
+      await Promise.all([disk.close(), memory.close()])
+    }
   })
 
   it('preserves the mode of an existing database file', async () => {

@@ -515,6 +515,9 @@ describe('LocalJobRegistry reads and settlement', () => {
 
     p.settle({ status: 'completed', result: 'final answer' })
     await tick()
+    const firstPreview = jobs.read(id, undefined, 'preview')
+    expect(firstPreview.result).toBe('final answer')
+    expect(jobs.read(id, undefined, 'preview')).toEqual(firstPreview)
     const read = jobs.read(id)
     expect(read.result).toBe('final answer')
     expect(read.job).toMatchObject({ status: 'completed' })
@@ -1188,6 +1191,26 @@ describe('LocalJobRegistry idle release veto', () => {
 })
 
 describe('LocalJobRegistry disposal', () => {
+  it('announces one removal when Agent and registry disposal overlap', async () => {
+    const ctx = new Context()
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+    await ctx.plugin(AgentRegistry)
+    const registry = await ctx.plugin(LocalJobRegistry)
+    const owner = stubAgent(ctx, 'overlapping-owner')
+    await ctx.agents.register(owner)
+    ctx.jobs.attachController('test-controller')
+    const entered = Promise.withResolvers<undefined>()
+    const source = producer({ owner, cancel: () => { entered.resolve(undefined) } })
+    const events = collect(ctx, { owners: 'all' }, ['removed'])
+    const id = ctx.jobs.start(source.spec)
+    const ownerDisposal = disposeAgentScope(owner)
+    await entered.promise
+    const registryDisposal = registry.dispose()
+    source.settle({ status: 'killed' })
+    await Promise.all([ownerDisposal, registryDisposal])
+    expect(events).toMatchObject([{ type: 'removed', job: { id } }])
+  })
+
   it('refuses new starts through a captured registry while teardown waits for accepted work', async () => {
     const ctx = new Context()
     const cancelling = Promise.withResolvers<undefined>()

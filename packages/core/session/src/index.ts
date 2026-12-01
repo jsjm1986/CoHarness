@@ -1016,8 +1016,12 @@ export class Session {
       this.eventsSnapshot = undefined
       publishSurface()
       const args = [this, event]
-      const callbacks = collectSessionCallbacks(entry.emitCtx, [entry.carrier, 'session/event', ...args])
-      invokeContainedSessionObservers(entry.emitCtx, 'session/event', entry.id, args, callbacks)
+      try {
+        const callbacks = collectSessionCallbacks(entry.emitCtx, [entry.carrier, 'session/event', ...args])
+        invokeContainedSessionObservers(entry.emitCtx, 'session/event', entry.id, args, callbacks)
+      } catch (error) {
+        entry.emitCtx.logger.warn(`session "${entry.id}": confirmed publication notification failed: ${formatThrownValue(error)}`)
+      }
       return event
     } catch (error) {
       if (error instanceof SessionPublicationUncertainError) entry.uncertainPublication = error
@@ -1102,6 +1106,7 @@ export class Session {
    * @returns the record's sequence number.
    */
   #appendRecord(type: PluginRecordType, data: unknown): SessionSeq {
+    this.publicationEntry()
     const dataSnapshot = snapshotJsonValue(data)
     if (dataSnapshot === undefined) {
       throw new Error(`plugin record "${type}" carries non-JSON-serializable data`)
@@ -1134,6 +1139,7 @@ export class Session {
       throw new Error(`session "${this.id}" cannot append before session/created completes`)
     }
     if (entry?.sealed) throw new Error(`session "${this.id}" is sealed for shutdown`)
+    if (entry?.detachRequested) throw new Error(`session "${this.id}" is detaching`)
     if (entry?.appending) {
       throw new Error('session append cannot reenter while another append is being published')
     }
@@ -1509,10 +1515,10 @@ export class SessionStore extends Service {
    * @param session - a {@link prepare}d session not yet in the store.
    * @returns the detach disposer (publication hooks + store removal). When called from
    *   a synchronous `session/created` listener, removal and disposal wait until
-   *   that creation dispatch unwinds.
+   *   that creation dispatch unwinds. A pending confirmed write returns a drain promise.
    * @throws if a session with this id is already in the store.
    */
-  enter(session: Session): () => void {
+  enter(session: Session): () => Promise<void> | void {
     const id = session.id
     const carrier = scopeTarget(session, scopeOf(this.ctx))
     // This is the authoritative collision boundary after arbitrary unpublished
@@ -1534,15 +1540,17 @@ export class SessionStore extends Service {
     this.store.set(id, entry)
     attachments.set(session, entry)
     let entered = true
-    const detach = (): void => {
-      if (!entered) return
+    let closing: Promise<void> | undefined
+    const detach = (): Promise<void> | void => {
+      if (!entered) return closing
       entered = false
       // A lifecycle listener may own the advanced detach capability. Keep the
       // entry and its publication hooks live until synchronous creation or append
       // publication unwinds, then publish the paired disposal edge.
       if (entry.announcement === 'dispatching' || entry.appending) {
         entry.detachRequested = true
-        return
+        closing = session.writeBarrier
+        return closing
       }
       entry.detach()
     }

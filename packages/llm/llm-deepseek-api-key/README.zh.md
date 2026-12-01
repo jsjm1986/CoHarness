@@ -39,7 +39,7 @@ kind: "package-reference"
 
 端点和凭据引用来自同一次配置解析；进行中的请求保留该快照，后续配置更新仅影响后续请求。账号登录态不影响该路由使用的凭据。
 
-`models` 是该 provider 独立的可配置目录；默认值和协议能力来自共享传输包。目录判断不探测推理端点。设置命名空间采用 Cordis entry id，没有 entry 时采用插件名。产品保留 official 的 `llm-deepseek` entry id，账号使用 `llm-deepseek-account`。
+`models` 是这条路由的独立目录。共享传输包提供协议默认值。模型发现读取该目录，组合配置和设置都会保留凭据引用给对应的受管路由。官方路由使用 `llm-deepseek` 设置命名空间。
 
 <a id="understand-the-implementation"></a>
 ## 理解实现

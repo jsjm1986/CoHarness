@@ -384,13 +384,13 @@ export function apply(ctx: Context, config: Config): void {
     const captured = event.job.executionScope
     const scope = authority === undefined || captured === undefined ? captured
       : authority.runCaptured(owner, captured, () => authority.capture(owner))
-    // A stream longer than the bound cannot fit, so the read stays in the
-    // registry. A read whose result makes the notice too long is held for
-    // `job_output`, whose result the tool pipeline bounds and spills.
-    const held = inlineBytes > 0 && event.job.output.total <= inlineBytes
-      ? readBody(ctx.jobs.read(event.job.id, event.job.owner)).text
+    // Only consume reads embedded in the notice; an oversized result must
+    // stay in the registry so a later tool mount can collect it.
+    const preview = inlineBytes > 0 && event.job.output.total <= inlineBytes
+      ? readBody(ctx.jobs.read(event.job.id, event.job.owner, 'preview')).text
       : undefined
-    const inline = held === undefined ? undefined : inlineCompletionNotice(event.job, held, inlineBytes)
+    const inline = preview === undefined ? undefined : inlineCompletionNotice(event.job, preview, inlineBytes)
+    const held = inline === undefined ? undefined : readBody(ctx.jobs.read(event.job.id, event.job.owner)).text
     const message = createUserMessage({
       content: [{
         type: 'text',

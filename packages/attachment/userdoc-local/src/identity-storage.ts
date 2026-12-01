@@ -7,6 +7,8 @@ import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import type { UserDocRootId } from '@deepseek-ai/dsh-userdoc'
 import { isInside } from './name.ts'
 import { withDocumentHandle } from './handle.ts'
+import { admitDocumentWrite } from './admission.ts'
+import type { UserDocBackgroundWrite } from './upload.ts'
 
 // oxlint-disable-next-line typescript/no-unnecessary-condition -- filesystem constants vary by host.
 const PRIVATE_READ_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
@@ -211,27 +213,32 @@ export class DocumentIdentityStorage {
    * Bind retained objects to one metadata domain without adopting another domain's files.
    * @param rootId - durable identifier from the private metadata database.
    * @param initialize - permit a fresh, empty store to acquire its private domain marker.
-   * @param recovered - admit unchanged witness inodes after a verified remount normalized device numbers.
+   * @param options - allow original witnesses to normalize a verified remount, and admit writes when the marker needs to change.
    * @returns after the existing private marker agrees or an empty object store is initialized.
    */
-  async bindDomain(rootId: UserDocRootId, initialize = true, recovered = false): Promise<void> {
+  async bindDomain(rootId: UserDocRootId, initialize = true,
+    options: { recoverMount?: boolean; admit?: UserDocBackgroundWrite } = {},
+  ): Promise<void> {
     await withFileLock(join(this.locations.filesRoot, 'domain'), async () => {
       await this.verify()
       const databaseId = await this.metadataFile()
       const path = join(this.locations.filesRoot, 'domain.json')
       const raw = await this.domainMarker()
+      const persist = () => admitDocumentWrite(options.admit, () => writeFileAtomic(path, JSON.stringify({
+        version: 2, rootId, state: this.state, database: databaseId,
+      }), { mode: 0o600, dirMode: 0o700 }))
       if (raw !== undefined) {
         if (typeof raw !== 'object' || raw === null || Array.isArray(raw) || !('version' in raw) || raw.version !== 1 && raw.version !== 2
-          || !('rootId' in raw) || raw.rootId !== rootId
-          || !('state' in raw) || !recordedObject(raw.state, this.state, raw.version === 2, recovered)
-          || !('database' in raw) || !recordedObject(raw.database, databaseId, raw.version === 2, recovered)) {
+          || !('rootId' in raw) || raw.rootId !== rootId || !('state' in raw) || !('database' in raw)) {
           throw new Error('Retained document objects belong to another metadata domain or database file.')
         }
-        if (raw.version === 1 || recovered) {
-          await writeFileAtomic(path, JSON.stringify({ version: 2, rootId, state: this.state, database: databaseId }), {
-            mode: 0o600, dirMode: 0o700,
-          })
+        const persistent = raw.version === 2
+        const matches = recordedObject(raw.state, this.state, persistent) && recordedObject(raw.database, databaseId, persistent)
+        if (!matches && !(options.recoverMount === true && this.state.volume !== undefined
+          && recordedObject(raw.state, this.state, persistent, true) && recordedObject(raw.database, databaseId, persistent, true))) {
+          throw new Error('Retained document objects belong to another metadata domain or database file.')
         }
+        if (!persistent || !matches) await persist()
         return
       }
       if (!initialize) throw new Error('The private document domain marker is missing.')
@@ -239,22 +246,8 @@ export class DocumentIdentityStorage {
       if (entries.some(name => name !== 'domain.lock' && !/^domain\.json\.[a-f0-9]{12}\.tmp$/u.test(name))) {
         throw new Error('An unbound private document store contains existing files.')
       }
-      await writeFileAtomic(path, JSON.stringify({ version: 2, rootId, state: this.state, database: databaseId }), {
-        mode: 0o600, dirMode: 0o700,
-      })
+      await persist()
     })
-  }
-
-  /**
-   * Normalize the private domain marker after original witness inodes prove a remount on a UUID-capable filesystem.
-   * @param rootId - durable identifier from the private metadata database.
-   * @returns after the marker rewrites to persistent descriptors; volume-less hosts and refuted witnesses throw.
-   */
-  async recoverDomainMount(rootId: UserDocRootId): Promise<void> {
-    /* v8 ignore start -- the recovery body requires a POSIX volume id; win32 lanes can only reach the refusal. */
-    if (this.state.volume === undefined) throw new Error('Mount recovery requires persistent filesystem UUIDs.')
-    await this.bindDomain(rootId, false, true)
-    /* v8 ignore stop */
   }
 
   /**

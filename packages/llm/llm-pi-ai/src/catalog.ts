@@ -163,8 +163,6 @@ const CHAT_TEMPLATE_VAR_GATE: Record<PiAiChatTemplateVar, true> = {
 /** The request-state placeholders a profile may name. */
 export const CHAT_TEMPLATE_VARS = Object.keys(CHAT_TEMPLATE_VAR_GATE) as readonly PiAiChatTemplateVar[]
 
-let providerIndex: Map<string, Provider> | undefined
-
 /**
  * Whether this adapter serves one installed catalog provider. It dispatches
  * chat requests only, so a provider whose catalog lists models but no chat
@@ -179,15 +177,15 @@ function servesChat(provider: Provider): boolean {
 }
 
 /**
- * Installed catalog providers this adapter serves, by id, constructed once.
- * Each entry owns the API implementations for its own models, which is why a
- * catalog route reuses this provider instead of being rebuilt from parts.
- * @returns the catalog provider index, in catalog order.
+ * Construct the providers for one adapter or authorization owner. Each
+ * Provider retains its own API implementations and lazy OAuth state.
+ * @returns a fresh catalog provider index, in catalog order.
  */
-function catalogProviders(): Map<string, Provider> {
-  providerIndex ??= new Map(builtinProviders().filter(servesChat).map(provider => [provider.id, provider]))
-  return providerIndex
+export function createCatalogProviders(): ReadonlyMap<string, Provider> {
+  return new Map(builtinProviders().filter(servesChat).map(provider => [provider.id, provider]))
 }
+
+const catalogIds = Object.freeze([...createCatalogProviders().keys()])
 
 /**
  * The installed catalog provider for one route, when pi-ai ships one this
@@ -197,7 +195,7 @@ function catalogProviders(): Map<string, Provider> {
  *   or ships without a chat model.
  */
 export function catalogProvider(provider: string): Provider | undefined {
-  return catalogProviders().get(provider)
+  return catalogIds.includes(provider) ? createCatalogProviders().get(provider) : undefined
 }
 
 /**
@@ -206,7 +204,7 @@ export function catalogProvider(provider: string): Provider | undefined {
  * @returns the catalog provider ids, in catalog order.
  */
 export function catalogProviderIds(): readonly string[] {
-  return [...catalogProviders().keys()]
+  return catalogIds
 }
 
 /**
@@ -288,7 +286,7 @@ const LEGACY_MODEL_ENTRIES: Record<string, Record<string, Model<Api>>> = {
  * @returns catalog models by id; empty for a route pi-ai does not ship.
  */
 export function catalogModels(provider: string): Map<string, Model<Api>> {
-  if (!catalogProviders().has(provider)) return new Map()
+  if (!catalogIds.includes(provider)) return new Map()
   const models = getBuiltinModels(provider as BuiltinProvider) as Model<Api>[]
   const byId = new Map(models.map(model => [model.id, model]))
   for (const [id, entry] of Object.entries(LEGACY_MODEL_ENTRIES[provider] ?? {})) {
@@ -929,15 +927,17 @@ export interface RouteCatalog {
  * `providers: { deepseek: { apiKeyEnv: … } }` profile working untouched.
  * @param request - the route-level catalog facts.
  * @param validation - strict writes reject every error; deferred reads retain model diagnostics.
+ * @param providers - the calling owner's installed providers, or an isolated catalog for standalone callers.
  * @returns the materialized models and the explicitly configured request caps.
  */
 export function resolveRouteModels(
   request: RouteCatalogRequest,
   validation: 'strict' | 'deferred' = 'strict',
+  providers = createCatalogProviders(),
 ): RouteCatalog {
   const { provider } = request
   const defaults = catalogModels(provider)
-  const providerBaseUrl = catalogProvider(provider)?.baseUrl
+  const providerBaseUrl = providers.get(provider)?.baseUrl
   // An absent `models` key and an empty one are the same request: the config
   // schema materializes `[]` for the absent case, and an empty catalog could
   // serve no request anyway, so both mean "serve the installed catalog".

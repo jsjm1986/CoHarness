@@ -69,7 +69,7 @@ import { BROWSER_PERFORMANCE_METRICS, GatewayPerformanceObserver, type BrowserPe
 import { RuntimeCapacityError } from './runtime-capacity.ts'
 import { RuntimeAccountError } from './launcher.ts'
 import { RuntimeCatalogError, type RuntimeId, type RuntimeNodeId } from './runtime-catalog.ts'
-import { isDelegatablePersonalRead, isExplicitScopeRequest, isExplicitSessionRequest, isImmutableRuntimeAssetRequest, isPersonalExecutionWriteRequest, isReadyRuntimeInteractive, isReadyRuntimeRead, isRuntimeResourceCompletionRequest, isRuntimeStreamControlRequest, pinRuntimeRequestPath, RUNTIME_MODEL_CREDENTIAL_PATH } from './runtime-request-path.ts'
+import { isDelegatablePersonalRead, isExplicitScopeRequest, isExplicitSessionRequest, isImmutableRuntimeAssetRequest, isPersonalExecutionWriteRequest, isReadyRuntimeInteractive, isReadyRuntimeRead, isRuntimeResourceCompletionRequest, isRuntimeStreamControlRequest, isScopeSelectionPath, pinRuntimeRequestPath, RUNTIME_MODEL_CREDENTIAL_PATH } from './runtime-request-path.ts'
 import { sendCompressed } from './http-compression.ts'
 import { DocumentCatalogError, parseDocumentOverviewOptions } from './document-catalog.ts'
 import { BROWSER_DOCUMENT_OVERVIEW_STREAM } from './browser-documents.ts'
@@ -1581,14 +1581,18 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
     if (recoveryRestricted && (session.user.id !== recovery.bootstrapUserId || session.user.role !== 'admin')) {
       req.resume(); send(res, 403, '{"error":"governance-recovery-bootstrap-required"}', 'application/json'); return
     }
+    const runtimeStart = req.method === 'POST' && pathname === '/account/runtime/start'
     if (runtimeRead || pathname === '/api' || pathname.startsWith('/api/') || pathname.startsWith('/account/api/')
-      || pathname === '/account/project-handoff') {
+      || pathname === '/account/project-handoff' || runtimeStart) {
       res.setHeader('x-dsh-principal-id', String(session.user.id))
       if (!browserPrincipalMatches(req, session.user)) {
         req.resume()
         if (pathname === '/account/project-handoff' && wantsHtml(req)) {
           res.setHeader('cache-control', 'no-store')
           send(res, 409, handoffAccountChangedPage(gateLanguage(req.headers.cookie)), 'text/html; charset=utf-8')
+        } else if (runtimeStart && wantsHtml(req)) {
+          res.setHeader('cache-control', 'no-store')
+          send(res, 409, runtimeStartFailurePage('changed', null, gateLanguage(req.headers.cookie)), 'text/html; charset=utf-8')
         } else send(res, 409, JSON.stringify({ error: 'account-changed' }), 'application/json')
         return
       }
@@ -2216,12 +2220,17 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
       return
     }
 
-    if ((pathname === '/account/api/scope' || pathname === '/account/runtime/start') && req.method === 'POST') {
+    if (req.method === 'POST' && isScopeSelectionPath(pathname)) {
       const htmlStart = pathname === '/account/runtime/start'
+      const prepareOnly = pathname === '/account/api/scope/prepare'
       const finish = (scope: 'personal' | `project:${number}`, runtimeId?: import('./runtime-catalog.ts').RuntimeId): void => {
         const destination = runtimeId === undefined ? '/' : `/?dshRuntime=${encodeURIComponent(runtimeId)}`
         if (htmlStart) redirect(res, destination, runtimeId === undefined ? [scopeCookie(scope, cfg)] : [])
-        else { res.writeHead(204, runtimeId === undefined ? { 'set-cookie': scopeCookie(scope, cfg) } : { location: destination }); res.end() }
+        else {
+          res.writeHead(204, runtimeId !== undefined ? { location: destination }
+            : prepareOnly ? {} : { 'set-cookie': scopeCookie(scope, cfg) })
+          res.end()
+        }
       }
       let requested: unknown
       let body: string

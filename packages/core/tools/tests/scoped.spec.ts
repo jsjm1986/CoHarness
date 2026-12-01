@@ -263,6 +263,19 @@ describe('restrict() over an inherited scope layer', () => {
     expect(ctx.tools.schemas(child.key).map(t => t.name)).toEqual(['bash'])
     expect(ctx.tools.schemas(parent.key).map(t => t.name)).toEqual(['bash'])
   })
+
+  it('exempts only the viewing scope when an inherited allow-list filters a local tool', async () => {
+    const ctx = await mount()
+    ctx.tools.register(tool('read'))
+    const parent = await mintAgentScope(ctx, 'parent')
+    parent.scope.ctx.tools.register(tool('parent-local'))
+    parent.scope.ctx.tools.restrict({ allow: ['read'] })
+    const child = await mintChild(ctx, parent.key, 'child')
+    child.scope.ctx.tools.register(tool('report'))
+
+    expect(ctx.tools.schemas(parent.key).map(t => t.name).sort()).toEqual(['parent-local', 'read'])
+    expect(ctx.tools.schemas(child.key).map(t => t.name).sort()).toEqual(['read', 'report'])
+  })
 })
 
 describe('scoped execution dispatch', () => {

@@ -179,6 +179,9 @@ export class AgentPresetRegistry extends TypertRemoteService {
   constructor(ctx: Context, public config: Config) {
     super(ctx, 'agentPresets')
     this.selfCtx = ctx
+    ctx.effect(() => async () => {
+      while (this.retirements.size > 0) await Promise.all(this.retirements)
+    }, 'agent-preset retirement')
     if (ctx.baseUrl === undefined && (config.roots.length > 0 || config.includeUserRoot)) {
       throw new Error(
         'agent-presets: the roster needs `ctx.baseUrl` to resolve the plugins a composition names; '
@@ -410,12 +413,10 @@ export class AgentPresetRegistry extends TypertRemoteService {
    * been fixed; a settled success serves until the composition FILE visibly
    * changes — each generation records its file stamp, and a stale stamp
    * starts the next generation for sessions created afterwards. Sessions
-   * already joined keep the generation they run on; a superseded one is
-   * never disposed while the process lives (reclaimed only by whole-tree
-   * teardown), so editing files is bounded by how often compositions change,
-   * not by session count.
+   * already joined and scoped reads retain the generation until they leave.
    */
-  private readonly standing = new Map<string, Map<string | undefined, Promise<StandingMount>>>()
+  private readonly standing = new Map<string, Map<string | undefined, StandingMount>>()
+  private readonly retirements = new Set<Promise<void>>()
 
   /**
    * Realm mount hooks by realm key. A hook runs inside a fresh standing
@@ -426,20 +427,23 @@ export class AgentPresetRegistry extends TypertRemoteService {
    */
   private readonly realms = new Map<string, StandingRealmHook>()
 
+  /** Admission identities change on realm invalidation while existing joins retain their scope. */
+  private readonly realmAdmissions = new Map<string, object>()
+  private readonly scopeAdmissions = new WeakMap<ScopeKey, object>()
+
   /**
    * Parent bindings of the agents this roster composed, keyed by the agent's
    * scope key. The binding is dsh-scope's only re-link capability; holding it
    * here makes this service the sole authority that can move an agent between
-   * standing compositions. WeakMap: entries die with their agents. An agent
-   * joined to a declared generation also records that generation, so a rebind
-   * or agent teardown releases its user count.
+   * standing compositions. The Agent's scope holds its generation through
+   * teardown or until an explicit rebind.
    */
-  private readonly bindings = new WeakMap<ScopeKey, { parent: ScopeParentBinding; generation?: DeclaredGeneration }>()
+  private readonly bindings = new WeakMap<ScopeKey, { parent: ScopeParentBinding; generation: StandingGeneration }>()
 
   /** Plugin-declared presets by id, registered through {@link register}. */
   private readonly declarations = new Map<string, DeclaredRecord>()
-  /** Live declared generations by their scope key. */
-  private readonly declaredGenerations = new Map<ScopeKey, DeclaredGeneration>()
+  /** Mounted generations available to inheriting Agents. */
+  private readonly generations = new Map<ScopeKey, StandingGeneration>()
 
   /**
    * Preset switches per session, queued so two racing `select` calls cannot
@@ -470,17 +474,10 @@ export class AgentPresetRegistry extends TypertRemoteService {
     }
     const preset = await this.resolveMountable(id)
     const record = this.declarations.get(preset.id)
-    if (record !== undefined) {
-      const lease = await this.retainDeclared(record, realm)
-      await this.bindDeclared(agentCtx, agentKey, lease)
-      return preset
-    }
-    const standing = await this.ensureStanding(preset as FileAgentPreset, realm)
-    // The one bind of this agent's ancestry. The binding is the only re-link
-    // authority, held privately so nothing outside this roster can move a
-    // composed agent to another preset; a later recompose layer re-links
-    // through it under the caller-owned blank-session contract.
-    this.joinScope(agentCtx, agentKey, standing.key)
+    const lease = record === undefined
+      ? await this.retainStanding(preset as FileAgentPreset, realm)
+      : await this.retainDeclared(record, realm)
+    await this.bindGeneration(agentCtx, agentKey, lease)
     return preset
   }
 
@@ -496,11 +493,7 @@ export class AgentPresetRegistry extends TypertRemoteService {
    * parent's history was produced under (and a preset deleted since would fail
    * the child outright while its parent keeps running).
    *
-   * Synchronous, and with no composition failure mode of its own — it reads no
-   * roster, mounts nothing, and touches no file — which is what lets a child
-   * creation window use it: the two in-process subagent drivers compose their
-   * children inside a synchronous `setup`. It still rejects a caller error, as
-   * the `@throws` below record.
+   * Synchronous: it reads no roster, mounts nothing, and touches no file.
    *
    * A parent that joined no preset — a rosterless deployment — yields no join
    * and no error: there, the model-facing rows sit in the host composition and
@@ -508,7 +501,8 @@ export class AgentPresetRegistry extends TypertRemoteService {
    * @param agentCtx - the joining agent's scope context.
    * @param parentCtx - the scope context of the agent whose composition to join.
    * @returns the preset id joined, or undefined when the parent joined none.
-   * @throws when `agentCtx` carries no scope, or has already joined a preset.
+   * @throws when the child's scope has already joined a preset, carries no
+   * scope key, or the parent's standing realm has been invalidated.
    */
   composeFrom(agentCtx: Context, parentCtx: Context): string | undefined {
     const agentKey = scopeOf(agentCtx)
@@ -516,14 +510,52 @@ export class AgentPresetRegistry extends TypertRemoteService {
       throw new Error('agent-presets: refusing to compose an unscoped context; the scope key is what joins an agent to its preset')
     }
     const standing = standingMountFor(parentCtx)
-    if (standing === undefined) return undefined
-    const generation = this.declaredGenerations.get(standing.key)
-    if (generation !== undefined) {
-      this.joinScope(agentCtx, agentKey, generation.key, generation)
-      return standing.presetId
+    if (standing === undefined) {
+      const parentKey = scopeOf(parentCtx)
+      const parentMount = parentKey === undefined ? undefined : scopeParentOf(parentKey)
+      if (parentMount !== undefined && 'realm' in parentMount && typeof parentMount.realm === 'string') {
+        throw new Error('agent-presets: the parent Agent has no live standing composition for its realm')
+      }
+      return undefined
     }
-    this.joinScope(agentCtx, agentKey, standing.key)
+    const generation = this.generations.get(standing.key)
+    if (generation === undefined) throw new Error('agent-presets: the parent Agent has no live standing composition')
+    this.joinScope(agentCtx, agentKey, generation)
     return standing.presetId
+  }
+
+  /**
+   * Compose a delegated Agent in the parent's already authorized remote realm.
+   * An independent preset must have a current mount in that realm. A child
+   * cannot acquire a fresh SSH grant or use a Host-local preset for a bound target.
+   * @param agentCtx - the delegated Agent's unpublished scope.
+   * @param parentCtx - the live composition owner in the source realm.
+   * @param presetId - independent preset selection or omission to inherit the parent.
+   */
+  async composeInParentRealm(agentCtx: Context, parentCtx: Context, presetId?: string): Promise<void> {
+    const parent = standingMountFor(parentCtx)
+    const parentKey = parent?.key
+    if (parentKey === undefined || !('realm' in parentKey) || typeof parentKey.realm !== 'string') {
+      throw new Error('agent-presets: the parent Agent has no remote standing realm')
+    }
+    this.assertRealmAdmission(parentKey)
+    if (presetId === undefined) {
+      this.composeFrom(agentCtx, parentCtx)
+      return
+    }
+    const key = scopeOf(agentCtx)
+    if (key === undefined) throw new Error('agent-presets: refusing to compose an unscoped context')
+    const preset = await this.resolveMountable(presetId)
+    const realm = parentKey.realm
+    const declared = this.declarations.get(preset.id)
+    const file = declared === undefined ? this.standing.get(preset.id)?.get(realm) : undefined
+    await file?.ready
+    const selected = declared?.generations.get(realm) ?? file
+    if (selected === undefined || selected.retired) {
+      throw new PresetMountError(preset.id, 'the selected preset is unavailable in the parent Agent’s remote realm')
+    }
+    this.assertRealmAdmission(parentKey)
+    this.joinScope(agentCtx, key, selected)
   }
 
   /**
@@ -707,7 +739,7 @@ export class AgentPresetRegistry extends TypertRemoteService {
         ? parent.realm
         : undefined
       const currentKey = this.declarations.get(preset.id)?.generations.get(realm)?.key ??
-        (await this.standing.get(preset.id)?.get(realm))?.key
+        this.standing.get(preset.id)?.get(realm)?.key
       if (currentKey !== undefined && parent === currentKey) return agentPreset
     }
     try {
@@ -791,7 +823,7 @@ export class AgentPresetRegistry extends TypertRemoteService {
     // A settled mount under this id can only be stale (its preset was deleted
     // from disk outside `remove`); the new preset must not inherit it. Every
     // session already joined keeps the generation it runs on regardless.
-    this.standing.delete(id)
+    this.retireFilePreset(id)
   }
 
   /**
@@ -809,7 +841,7 @@ export class AgentPresetRegistry extends TypertRemoteService {
     await deleteComposition(this.resolvedRoots, preset as FileAgentPreset)
     // Sessions on the deleted preset keep their standing mount; only new
     // sessions see the roster without it.
-    this.standing.delete(id)
+    this.retireFilePreset(id)
     // Storing a default that does not exist YET is deliberate — the roster is a
     // live directory, so a name absent now may exist by the time a session asks
     // for it, and `resolve` reports it then. A default this call just deleted is
@@ -870,14 +902,9 @@ export class AgentPresetRegistry extends TypertRemoteService {
    * make. The CALLER owns that check — this method does not read session
    * history.
    *
-   * The swap is a parent re-link, not an unmount: standing mounts are shared
-   * and permanent, so the old composition stays for its other agents and the
-   * new one is ensured BEFORE the link moves. An unknown or unusable preset
-   * therefore throws with the agent exactly as it was — there is no torn-down
-   * state to restore. The re-link runs through the binding this roster kept
-   * from the agent's mount — dsh-scope's only re-link authority. An agent
-   * that never composed one has nothing to re-link: the switch is then the
-   * agent's first bind, exactly a mount.
+   * The replacement must be ready before the link moves. Other Agents and
+   * scope leases keep their existing composition. An unknown or unusable
+   * preset leaves the Agent's link intact.
    * @param agentCtx - the agent's scope context.
    * @param id - the preset to compose the agent from instead.
    * @returns the preset now installed.
@@ -895,25 +922,10 @@ export class AgentPresetRegistry extends TypertRemoteService {
     const parent = scopeParentOf(agentKey)
     const realm = parent !== undefined && 'realm' in parent && typeof parent.realm === 'string' ? parent.realm : undefined
     const declared = this.declarations.get(preset.id)
-    if (declared !== undefined) {
-      const lease = await this.retainDeclared(declared, realm)
-      await this.bindDeclared(agentCtx, agentKey, lease)
-      agentCtx.emit('agent-preset/recomposed')
-      return preset
-    }
-    const standing = await this.ensureStanding(preset as FileAgentPreset, realm)
-    const binding = this.bindings.get(agentKey)
-    if (binding === undefined) {
-      this.joinScope(agentCtx, agentKey, standing.key)
-    } else {
-      binding.parent.rebind(standing.key)
-      const released = binding.generation
-      if (released !== undefined) {
-        delete binding.generation
-        released.users--
-        await this.collectDeclared(released)
-      }
-    }
+    const lease = declared === undefined
+      ? await this.retainStanding(preset as FileAgentPreset, realm)
+      : await this.retainDeclared(declared, realm)
+    await this.bindGeneration(agentCtx, agentKey, lease)
     // Scope re-linking changes inherited registries without changing a tool
     // registration itself. Notify consumers that reconcile Agent-owned rows
     // after the new chain is live.
@@ -922,26 +934,17 @@ export class AgentPresetRegistry extends TypertRemoteService {
   }
 
   /**
-   * The standing scope key of one preset, for a host reader with no agent.
-   *
-   * A cold transcript read resolves tool presenters against the composition
-   * the session recorded, and the standing mount makes that possible without
-   * resuming anything: ensuring the mount composes plugins but starts no
-   * agent, no session, and no turn.
+   * Validate that a preset mounts and obtain its current standing key.
+   * Consumers that read its registrations hold {@link acquireScope} for the
+   * duration of the read.
    * @param id - the preset id, or `undefined` for {@link defaultId}.
-   * @returns the standing scope key readers pass as a registry view scope.
+   * @returns the validated mount's scope key, without a lifetime reservation.
    * @throws when the preset is unknown or its composition is unusable.
    */
   async standingKeyFor(id?: string): Promise<ScopeKey> {
-    const preset = await this.resolveMountable(id)
-    const record = this.declarations.get(preset.id)
-    if (record !== undefined) {
-      const lease = await this.retainDeclared(record)
-      const key = lease.generation.key
-      await lease.dispose()
-      return key
-    }
-    return (await this.ensureStanding(preset as FileAgentPreset)).key
+    const lease = await this.acquireScope(id)
+    await lease.dispose()
+    return lease.key
   }
 
   /**
@@ -956,11 +959,10 @@ export class AgentPresetRegistry extends TypertRemoteService {
   async acquireScope(id?: string): Promise<{ key: ScopeKey; dispose: () => Promise<void> }> {
     const preset = await this.resolveMountable(id)
     const record = this.declarations.get(preset.id)
-    if (record !== undefined) {
-      const lease = await this.retainDeclared(record)
-      return { key: lease.generation.key, dispose: lease.dispose }
-    }
-    return { key: (await this.ensureStanding(preset as FileAgentPreset)).key, dispose: async () => {} }
+    const lease = record === undefined
+      ? await this.retainStanding(preset as FileAgentPreset)
+      : await this.retainDeclared(record)
+    return { key: lease.generation.key, dispose: lease.dispose }
   }
 
   /**
@@ -985,7 +987,7 @@ export class AgentPresetRegistry extends TypertRemoteService {
   /**
    * Drop every standing generation created under `realm`.
    *
-   * Invalidation retires the POINTER only — joined agents keep the mounted
+   * Invalidation closes admission. Joined Agents keep the mounted
    * subtree, whose providers fail closed on their own — so the next join
    * re-runs the realm hook and re-resolves the environment's admission. An
    * SSH revocation uses this: the dead generation stops accepting new
@@ -994,8 +996,28 @@ export class AgentPresetRegistry extends TypertRemoteService {
    * @param realm - the realm key to retire.
    */
   invalidateRealm(realm: string): void {
-    for (const generations of this.standing.values()) {
+    this.realmAdmissions.delete(realm)
+    for (const [id, generations] of this.standing) {
+      const generation = generations.get(realm)
+      if (generation === undefined) continue
       generations.delete(realm)
+      if (generations.size === 0) this.standing.delete(id)
+      this.retireStanding(generation)
+    }
+    for (const record of this.declarations.values()) {
+      record.activating.delete(realm)
+      record.diagnostics.delete(realm)
+      const generation = record.generations.get(realm)
+      if (generation === undefined) continue
+      record.generations.delete(realm)
+      generation.retired = true
+      const retiring = this.collectGeneration(generation)
+      record.inFlight.add(retiring)
+      const settled = (): void => { record.inFlight.delete(retiring) }
+      void retiring.then(settled, (error: unknown) => {
+        settled()
+        this.selfCtx.logger.warn('agent-presets: realm retirement failed: %o', error)
+      })
     }
   }
 
@@ -1013,26 +1035,60 @@ export class AgentPresetRegistry extends TypertRemoteService {
       context: this.selfCtx,
       ready: Promise.resolve(undefined),
       generations: new Map(),
+      activating: new Map(),
+      inFlight: new Set(),
+      diagnostics: new Map(),
+      closing: false,
     }
     this.declarations.set(definition.id, record)
-    let disposed = false
-    const unregister = async (): Promise<void> => {
-      if (disposed) return
-      disposed = true
+    let disposal: Promise<void> | undefined
+    const unregister = (): Promise<void> => disposal ??= (async () => {
+      record.closing = true
       this.declarations.delete(definition.id)
-      await record.ready
-      for (const generation of record.generations.values()) {
-        generation.retired = true
-        await this.collectDeclared(generation)
-      }
-    }
-    record.ready = this.activateDeclared(record, undefined)
+      const generations = [...record.generations.values()]
+      record.generations.clear()
+      for (const generation of generations) generation.retired = true
+      const results = await Promise.allSettled([...record.inFlight,
+        ...generations.map(generation => this.collectGeneration(generation)),
+      ])
+      const failures: unknown[] = []
+      for (const result of results) if (result.status === 'rejected') failures.push(result.reason)
+      if (failures.length > 0) throw new AggregateError(failures, 'Declared preset retirement failed')
+    })()
+    record.ready = this.startDeclared(record, undefined)
     await record.ready
     return unregister
   }
 
-  private async activateDeclared(record: DeclaredRecord, realm: string | undefined): Promise<DeclaredGeneration | undefined> {
-    const key: ScopeKey = realm === undefined ? { agentPreset: record.config.id } : { agentPreset: record.config.id, realm }
+  private startDeclared(record: DeclaredRecord, realm: string | undefined): Promise<DeclaredGeneration | undefined> {
+    const pending: Promise<DeclaredGeneration | undefined> = Promise.resolve().then(async () => {
+      try {
+        const generation = await this.activateDeclared(record, realm)
+        if (record.closing || record.activating.get(realm) !== pending) {
+          await generation.scope.dispose()
+          return undefined
+        }
+        record.diagnostics.delete(realm)
+        record.generations.set(realm, generation)
+        this.generations.set(generation.key, generation)
+        return generation
+      } catch (error: unknown) {
+        const message = error instanceof Error ? error.message : String(error)
+        if (!record.closing && record.activating.get(realm) === pending) record.diagnostics.set(realm, message)
+        this.selfCtx.logger.warn('agent preset %s: %s', record.config.id, message)
+        return undefined
+      } finally {
+        if (record.activating.get(realm) === pending) record.activating.delete(realm)
+        record.inFlight.delete(pending)
+      }
+    })
+    record.activating.set(realm, pending)
+    record.inFlight.add(pending)
+    return pending
+  }
+
+  private async activateDeclared(record: DeclaredRecord, realm: string | undefined): Promise<DeclaredGeneration> {
+    const key = this.standingScopeKey(record.config.id, realm)
     const scope = createScope(this.selfCtx, key)
     try {
       const problem = entryListProblem(record.config.plugins)
@@ -1044,15 +1100,12 @@ export class AgentPresetRegistry extends TypertRemoteService {
       }
       const context = scope.ctx.extend({ baseUrl: record.context.baseUrl })
       const mount = await mountDefinition(context, record.config.id, record.config.plugins)
-      const generation: DeclaredGeneration = { scope, key, mount, users: 0, retired: false }
-      record.generations.set(realm, generation)
-      this.declaredGenerations.set(key, generation)
-      return generation
-    } catch (error) {
-      record.broken = (error as Error).message
-      this.selfCtx.logger.warn(`agent preset ${record.config.id}: ${record.broken}`)
-      await scope.dispose()
-      return undefined
+      return { scope, key, mount, users: 0, retired: false }
+    } catch (error: unknown) {
+      try { await scope.dispose() } catch (cleanup: unknown) {
+        throw new AggregateError([error, cleanup], 'Declared preset mount and cleanup failed')
+      }
+      throw error
     }
   }
 
@@ -1064,9 +1117,9 @@ export class AgentPresetRegistry extends TypertRemoteService {
   private async declaredDiagnostic(record: DeclaredRecord): Promise<string | undefined> {
     await record.ready
     const generation = record.generations.get(undefined)
-    if (generation === undefined) return record.broken
+    if (generation === undefined) return record.diagnostics.get(undefined)
     const tree = generation.mount.tree
-    if (tree === undefined) return record.broken
+    if (tree === undefined) return record.diagnostics.get(undefined)
     let audit = await auditRows(tree)
     if (audit.pending.length > 0) {
       await this.selfCtx.loader.await()
@@ -1076,68 +1129,98 @@ export class AgentPresetRegistry extends TypertRemoteService {
     return lines.length === 0 ? undefined : lines.join('\n')
   }
 
-  /** Dispose a retired declared generation once its last user is gone. */
-  private async collectDeclared(generation: DeclaredGeneration): Promise<void> {
+  /** Dispose a retired generation once its last user is gone. */
+  private async collectGeneration(generation: StandingGeneration): Promise<void> {
     if (!generation.retired || generation.users !== 0) return
-    this.declaredGenerations.delete(generation.key)
+    this.generations.delete(generation.key)
     await generation.scope.dispose()
   }
 
   /** Ensure the declared record's generation under `realm`, audited and user-counted. */
-  private async retainDeclared(record: DeclaredRecord, realm?: string): Promise<DeclaredLease> {
-    let generation = record.generations.get(realm)
-    if (generation === undefined) {
-      generation = await this.activateDeclared(record, realm)
-      if (generation === undefined) {
-        const reason = record.broken ?? 'the declared composition failed to mount'
-        throw new PresetMountError(record.config.id, reason)
-      }
+  private async retainDeclared(record: DeclaredRecord, realm?: string): Promise<GenerationLease> {
+    if (record.closing) throw new PresetMountError(record.config.id, 'the declaration was withdrawn')
+    const generation = record.generations.get(realm)
+      ?? await (record.activating.get(realm) ?? this.startDeclared(record, realm))
+    if (generation === undefined || generation.retired) {
+      throw new PresetMountError(record.config.id, record.diagnostics.get(realm) ?? 'the declared composition is unavailable')
     }
+    return this.retainGeneration(generation)
+  }
+
+  private retainGeneration(generation: StandingGeneration): GenerationLease {
     generation.users++
-    const retained = generation
     let disposing: Promise<void> | undefined
-    return { generation: retained, dispose: () => disposing ??= (async () => {
-      retained.users--
-      await this.collectDeclared(retained)
-    })() }
+    return { generation, dispose: () => disposing ??= this.releaseGeneration(generation) }
+  }
+
+  private releaseGeneration(generation: StandingGeneration): Promise<void> {
+    generation.users--
+    return this.collectGeneration(generation)
+  }
+
+  private trackRetirement(work: Promise<void>): Promise<void> {
+    const settled = work.catch((error: unknown) => {
+      this.selfCtx.logger.warn('agent-presets: standing retirement failed: %o', error)
+    }).finally(() => this.retirements.delete(settled))
+    this.retirements.add(settled)
+    return settled
   }
 
   /** Join a standing scope; teardown releases the generation currently bound to the agent. */
-  private joinScope(ctx: Context, key: ScopeKey, parent: ScopeKey, generation?: DeclaredGeneration): void {
-    const binding: { parent: ScopeParentBinding; generation?: DeclaredGeneration } = {
-      parent: bindScopeParent(key, parent), ...generation === undefined ? {} : { generation },
-    }
-    if (generation !== undefined) generation.users++
+  private joinScope(ctx: Context, key: ScopeKey, generation: StandingGeneration): void {
+    this.assertRealmAdmission(generation.key)
+    ctx.fiber.assertActive()
+    const binding = { parent: bindScopeParent(key, generation.key), generation }
+    generation.users++
     this.bindings.set(key, binding)
-    ctx.effect(() => async () => {
+    ctx.effect(() => () => {
       if (this.bindings.get(key) !== binding) return
       this.bindings.delete(key)
       const released = binding.generation
-      if (released !== undefined) {
-        delete binding.generation
-        released.users--
-        await this.collectDeclared(released)
-      }
+      // Sibling effects can still need this composition during Agent teardown.
+      void this.trackRetirement((async () => {
+        while (ctx.fiber.inertia !== undefined) await ctx.fiber.inertia
+        await this.releaseGeneration(released)
+      })())
     }, 'agent-preset.binding')
   }
 
+  private standingScopeKey(agentPreset: string, realm: string | undefined): ScopeKey {
+    if (realm === undefined) return { agentPreset }
+    let admission = this.realmAdmissions.get(realm)
+    if (admission === undefined) {
+      admission = {}
+      this.realmAdmissions.set(realm, admission)
+    }
+    const key = { agentPreset, realm }
+    this.scopeAdmissions.set(key, admission)
+    return key
+  }
+
+  private assertRealmAdmission(key: ScopeKey): void {
+    if (!('realm' in key) || typeof key.realm !== 'string') return
+    const admission = this.scopeAdmissions.get(key)
+    if (admission === undefined || admission !== this.realmAdmissions.get(key.realm)) {
+      throw new Error('agent-presets: the standing realm was invalidated')
+    }
+  }
+
   /** Transfer a temporary lease into the agent's binding and release its reservation. */
-  private async bindDeclared(ctx: Context, key: ScopeKey, lease: DeclaredLease): Promise<void> {
+  private async bindGeneration(ctx: Context, key: ScopeKey, lease: GenerationLease): Promise<void> {
     try {
       const generation = lease.generation
+      this.assertRealmAdmission(generation.key)
       const binding = this.bindings.get(key)
       if (binding?.generation !== generation) {
         if (binding === undefined) {
-          this.joinScope(ctx, key, generation.key, generation)
+          this.joinScope(ctx, key, generation)
         } else {
+          ctx.fiber.assertActive()
           binding.parent.rebind(generation.key)
           const released = binding.generation
           generation.users++
           binding.generation = generation
-          if (released !== undefined) {
-            released.users--
-            await this.collectDeclared(released)
-          }
+          await this.trackRetirement(this.releaseGeneration(released))
         }
       }
     } catch (error) {
@@ -1149,73 +1232,81 @@ export class AgentPresetRegistry extends TypertRemoteService {
     await lease.dispose()
   }
 
-  /** Resolve (or create, single-flight) the standing mount of one preset. */
-  private async ensureStanding(preset: FileAgentPreset, realm?: string): Promise<StandingMount> {
-    let generations = this.standing.get(preset.id)
-    if (generations === undefined) {
-      generations = new Map()
-      this.standing.set(preset.id, generations)
-    }
-    const pending = generations.get(realm)
-    if (pending !== undefined) {
-      const mounted = await pending
-      // Files are the only composition editor (authoring is copy/delete), so
-      // the stamp is what notices an edit: a changed file starts the next
-      // generation here, for this and later sessions. An unreadable stamp
-      // serves the current generation — a mount must survive its file
-      // disappearing, and failing the session over a stat would not.
-      const current = await compositionStamp(preset.path)
-      if (current === undefined || sameStamp(mounted.stamp, current)) return mounted
-      // TODO: reclaim the superseded generation once the last agent joined to
-      // it is gone. The subtree is not inert — `dsh-skill-filesystem` watches its
-      // roots — and the settings-page authoring flow turns "a composition
-      // changed" into a per-save event. This needs a joined-agent count on
-      // StandingMount, incremented in `mount`/`composeFrom`/`recompose` and
-      // decremented when the agent's scope key dies.
-      // Guarded delete: a caller that raced this one may have already started
-      // the next generation, and dropping THAT pointer would fork a third.
-      if (generations.get(realm) === pending) generations.delete(realm)
-      return this.ensureStanding(preset, realm)
-    }
-    const created = (async (): Promise<StandingMount> => {
-      const key: ScopeKey = realm === undefined
-        ? { agentPreset: preset.id }
-        : { agentPreset: preset.id, realm }
-      const scope = createScope(this.selfCtx, key)
-      try {
-        // Stamped before the file is read: an edit racing the mount makes the
-        // stamp stale rather than silently current, so the next session
-        // refreshes instead of trusting a composition older than its stamp.
-        const stamp = await compositionStamp(preset.path)
-        if (stamp === undefined) {
-          throw new PresetMountError(preset.id, `composition file is unreadable: ${preset.path}`)
-        }
-        if (realm !== undefined) {
-          const environment = this.realms.get(realm)
-          if (environment === undefined) {
-            throw new Error(`agent-presets: unknown standing realm "${realm}"`)
-          }
-          // The realm hook installs the environment the composition resolves
-          // services from — SSH providers shadowing `fs`/`subprocess`/
-          // `sandbox` — BEFORE the rows load, so their inject captures the
-          // shadowed implementations rather than the host's.
-          await environment(scope.ctx)
-        }
-        await mountPreset(scope.ctx, preset)
-        return { key, scope, stamp }
-      } catch (error) {
-        await scope.dispose()
-        throw error
+  private retireFilePreset(id: string): void {
+    const generations = this.standing.get(id)
+    if (generations === undefined) return
+    this.standing.delete(id)
+    for (const generation of generations.values()) this.retireStanding(generation)
+  }
+
+  private retireStanding(generation: StandingMount): void {
+    generation.retired = true
+    void this.trackRetirement(generation.ready.then(() => this.collectGeneration(generation), () => {
+      // A failed activation disposes its own scope.
+    }))
+  }
+
+  /** Reserve the current ready composition; replacement waits share the same activation. */
+  private async retainStanding(preset: FileAgentPreset, realm?: string): Promise<GenerationLease> {
+    while (true) {
+      let generations = this.standing.get(preset.id)
+      if (generations === undefined) {
+        generations = new Map()
+        this.standing.set(preset.id, generations)
       }
-    })()
-    generations.set(realm, created)
-    // Guarded delete: a copy/remove may have cleared this pointer and a later
-    // ensureStanding installed the next generation already — dropping THAT
-    // pointer would fork a third standing mount.
-    void created.catch(() => {
-      if (generations.get(realm) === created) generations.delete(realm)
+      const existing = generations.get(realm)
+      const generation = existing ?? this.startStanding(preset, realm, generations)
+      const stamp = await generation.ready
+      const current = existing === undefined ? stamp : await compositionStamp(preset.path)
+      this.assertRealmAdmission(generation.key)
+      if (generation.retired) continue
+      if (current === undefined || sameStamp(stamp, current)) return this.retainGeneration(generation)
+      generations.delete(realm)
+      this.retireStanding(generation)
+    }
+  }
+
+  private startStanding(
+    preset: FileAgentPreset, realm: string | undefined, generations: Map<string | undefined, StandingMount>,
+  ): StandingMount {
+    const key = this.standingScopeKey(preset.id, realm)
+    const scope = createScope(this.selfCtx, key)
+    const assertAdmission = (): void => {
+      this.assertRealmAdmission(key)
+      if (generation.retired) throw new PresetMountError(preset.id, 'the composition was retired during startup')
+    }
+    const ready = Promise.resolve().then(async () => {
+      // Stamp before loading so edits during activation trigger a later refresh.
+      const stamp = await compositionStamp(preset.path)
+      if (stamp === undefined) {
+        throw new PresetMountError(preset.id, `composition file is unreadable: ${preset.path}`)
+      }
+      if (realm !== undefined) {
+        const environment = this.realms.get(realm)
+        if (environment === undefined) {
+          throw new Error(`agent-presets: unknown standing realm "${realm}"`)
+        }
+        await environment(scope.ctx)
+      }
+      assertAdmission()
+      await mountPreset(scope.ctx, preset)
+      assertAdmission()
+      this.generations.set(key, generation)
+      return stamp
+    }).catch(async (error: unknown) => {
+      try { await scope.dispose() } catch (cleanup: unknown) {
+        throw new AggregateError([error, cleanup], 'Preset activation and scope disposal failed.')
+      } finally {
+        if (this.standing.get(preset.id) === generations && generations.get(realm) === generation) {
+          generations.delete(realm)
+          if (generations.size === 0) this.standing.delete(preset.id)
+        }
+      }
+      throw error
     })
-    return created
+    const generation: StandingMount = { key, scope, ready, users: 0, retired: false }
+    generations.set(realm, generation)
+    return generation
   }
 }
 
@@ -1257,13 +1348,20 @@ function sameStamp(a: CompositionStamp, b: CompositionStamp): boolean {
 export type StandingRealmHook = (scopeCtx: Context) => unknown
 
 /** One preset's standing composition. */
-interface StandingMount {
+interface StandingMount extends StandingGeneration {
+  /** Resolves to the file stamp after the mount passes the readiness audit. */
+  readonly ready: Promise<CompositionStamp>
+}
+
+interface StandingGeneration {
   /** Scope key agents are parented to; also the mount's registration scope. */
   readonly key: ScopeKey
-  /** Disposal boundary; held for whole-tree teardown, never per-session. */
+  /** Disposal boundary; released when retired and its last user leaves. */
   readonly scope: Scope
-  /** Stamp of the composition file this generation was mounted from. */
-  readonly stamp: CompositionStamp
+  /** Joined Agents and outstanding leases. */
+  users: number
+  /** Whether fresh direct joins are closed. */
+  retired: boolean
 }
 
 /** One plugin-declared preset's registration record. */
@@ -1276,27 +1374,25 @@ interface DeclaredRecord {
   ready: Promise<DeclaredGeneration | undefined>
   /** Live generations by realm; absent means the mount is not or not yet. */
   generations: Map<string | undefined, DeclaredGeneration>
-  /** Final mount failure reason, when activation rejected. */
-  broken?: string
+  /** At most one publishable activation per realm. */
+  activating: Map<string | undefined, Promise<DeclaredGeneration | undefined>>
+  /** Superseded activations and retirements still belong to the declaration. */
+  inFlight: Set<Promise<unknown>>
+  /** Activation failures pinned to their own realm. */
+  diagnostics: Map<string | undefined, string>
+  /** Withdrawal has closed admission. */
+  closing: boolean
 }
 
 /** One mounted generation of a declared preset. */
-interface DeclaredGeneration {
-  /** Disposal boundary; released when retired and its last user leaves. */
-  scope: Scope
-  /** Scope key agents are parented to. */
-  key: ScopeKey
+interface DeclaredGeneration extends StandingGeneration {
   /** The registered mount under this generation. */
   mount: PresetMount
-  /** Joined agents plus outstanding leases. */
-  users: number
-  /** Set once the declaring plugin unregisters. */
-  retired: boolean
 }
 
 /** One idempotently releasable reservation against a declared generation. */
-interface DeclaredLease {
-  readonly generation: DeclaredGeneration
+interface GenerationLease {
+  readonly generation: StandingGeneration
   readonly dispose: () => Promise<void>
 }
 

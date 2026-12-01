@@ -66,7 +66,7 @@ function bench(options: {
   const liveBlock = { values: {}, asOfSeq: 3 }
   const coldBlock = { values: {}, asOfSeq: 0 }
   const standingScope = { agentPreset: options.agentPreset ?? 'default' }
-  const standingKeyFor = vi.fn(() => Promise.resolve(standingScope))
+  const acquireScope = vi.fn(() => Promise.resolve({ key: standingScope, dispose: async () => {} }))
   const toolDefinition = {
     presentCall: () => ({ card: 'generic', title: 'child tool' }),
   }
@@ -101,7 +101,7 @@ function bench(options: {
     onChanged: () => () => {},
     register: () => () => {},
   })
-  ctx.provide('agentPresets', { standingKeyFor })
+  ctx.provide('agentPresets', { acquireScope })
   ctx.provide('tools', {
     get: (name: string, scope: object | undefined) => {
       if (name !== 'child-tool') return undefined
@@ -113,7 +113,7 @@ function bench(options: {
   const api = createApiProxy(ctx, {
     defaultModelSelection: () => ({ provider: 'p', model: 'm' }), cwd: '/tmp',
   })
-  return { api, ctx, getAgent, listChildren, inspect, snapshot, restore, standingKeyFor, parent }
+  return { api, ctx, getAgent, listChildren, inspect, snapshot, restore, acquireScope, parent }
 }
 
 describe('subagent gateway', () => {
@@ -146,7 +146,7 @@ describe('subagent gateway', () => {
   })
 
   it('renders cold history through the recorded preset without looking up an Agent', async () => {
-    const { api, getAgent, standingKeyFor } = bench({
+    const { api, getAgent, acquireScope } = bench({
       presenterHistory: true,
       agentPreset: 'coding',
     })
@@ -160,11 +160,11 @@ describe('subagent gateway', () => {
       view: { for: 'call', view: { card: 'generic', title: 'child tool' } },
     })
     expect(getAgent).not.toHaveBeenCalled()
-    expect(standingKeyFor).toHaveBeenCalledWith('coding')
+    expect(acquireScope).toHaveBeenCalledWith('coding')
   })
 
   it('uses the attached child Agent scope for child-local history presenters', async () => {
-    const { api, getAgent, standingKeyFor } = bench({
+    const { api, getAgent, acquireScope } = bench({
       presenterHistory: true,
       agentPreset: 'coding',
       liveChild: true,
@@ -180,7 +180,7 @@ describe('subagent gateway', () => {
       view: { for: 'call', view: { card: 'generic', title: 'child tool' } },
     })
     expect(getAgent).toHaveBeenCalledWith(CHILD)
-    expect(standingKeyFor).not.toHaveBeenCalled()
+    expect(acquireScope).not.toHaveBeenCalled()
   })
 
   it('serves the page without projections when a hostile unit breaks the fold', async () => {

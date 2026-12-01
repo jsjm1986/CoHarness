@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/sandbox/sandbox-local/README.md
 document:
-  en: b20c7c1f6c99bd7f0e7ce806cc82d0a0bae1ee61
-  zh: 8bd9608b208aa1e6c87a1d369a217038d43126aa
+  en: fcac58b95e8af93fe638cc1265a22a0940911630
+  zh: 76550afec3f5894fc0edd4fd0e451eefa5b0d89b
 /:
   en: f172767891b86bf4
   zh: e66e1cc8c96cc259
@@ -12,8 +12,8 @@ document:
   en: 2331db3e4dfa8f89
   zh: 0182771f7e1b1cd4
 /deepseek-ai-dsh-sandbox-local/summary:
-  en: e8341fe6e38c08f6
-  zh: e38d6ff18fd2b701
+  en: 51469bc99338428d
+  zh: 0450d50839b21939
 /deepseek-ai-dsh-sandbox-local/table-of-contents:
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
@@ -27,11 +27,11 @@ document:
   en: 5d5ac6aaea69b3db
   zh: 8049d91463b6347d
 /deepseek-ai-dsh-sandbox-local/use-this-package/confined-execution-and-enforcement:
-  en: 7282c9ec77fd6f01
-  zh: 10e385a9489105e3
+  en: 920400561e23a803
+  zh: d4d5f5055b48a955
 /deepseek-ai-dsh-sandbox-local/use-this-package/failures-and-recovery:
-  en: 0e8635af978fa9bf
-  zh: a7f5e5fcfa06f557
+  en: 0a17763f2a0d9fe8
+  zh: 86d11ba0e1c99876
 /deepseek-ai-dsh-sandbox-local/understand-the-implementation:
   en: 15db6ec303151ccc
   zh: 91f62c1f64192f92
@@ -39,11 +39,11 @@ document:
   en: f0c44248c2ca6acc
   zh: 554e9f706671d222
 /deepseek-ai-dsh-sandbox-local/understand-the-implementation/platform-profiles:
-  en: 15795c7e322b696e
-  zh: 2e762e643cb6d145
+  en: 3d409399988f19f9
+  zh: 176fda7fc1cdb5d4
 /deepseek-ai-dsh-sandbox-local/understand-the-implementation/denial-and-runner-failure-dialects:
-  en: 62adfc9229c656cc
-  zh: 11b1534b6d61e5de
+  en: b4f1d2d66f6cdb7d
+  zh: 3c895ff2af62e289
 /deepseek-ai-dsh-sandbox-local/understand-the-implementation/source-map:
   en: 215bb6bac514b8b4
   zh: 41e7777eea10a480

@@ -289,9 +289,14 @@ export class ProgramWorker {
     const argv = [executable, ...packaged ? [] : [heapFlag],
       ...bootstrapArgs(this.ctx.fs, this.config.launch, this.config.maxMessageBytes)]
     const policy = this.policy
-    this.confined = policy.mode === 'danger-full-access' ? undefined : await this.ctx.sandbox.confine(argv, { ...policy, mode: policy.mode }, this.controller.signal)
+    const confined = this.confined = policy.mode === 'danger-full-access' ? undefined
+      : await this.ctx.sandbox.confine(argv, { ...policy, mode: policy.mode }, this.controller.signal, { reportStartupFailure: true })
+    const releaseReport = confined?.releaseStartupFailureReport
     // oxlint-disable-next-line typescript/no-unnecessary-condition -- Confinement may yield while disposal closes the process.
-    if (this.closed) return
+    if (this.closed) {
+      releaseReport?.()
+      return
+    }
     const env: NodeJS.ProcessEnv = Object.fromEntries(Object.keys(process.env)
       .filter(key => !STARTUP_ENVIRONMENT_NAMES.has(key.toUpperCase()) && key.toUpperCase() !== 'ELECTRON_RUN_AS_NODE')
       .map(key => [key, undefined]))
@@ -299,10 +304,23 @@ export class ProgramWorker {
       env.DSH_PTC_RUNTIME_NODE = '1'
       env.NODE_OPTIONS = `${heapFlag} --experimental-vm-modules`
     }
-    const handle = await this.ctx.subprocess.spawn({ argv: this.confined?.argv ?? argv, cwd, env,
-      stdio: { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', control: 'pipe' },
-      graceMs: this.config.graceMs, signal: this.controller.signal })
+    let handle: SubprocessHandle
+    try {
+      handle = await this.ctx.subprocess.spawn({ argv: confined?.argv ?? argv, cwd, env,
+        stdio: { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', control: 'pipe' },
+        graceMs: this.config.graceMs, signal: this.controller.signal })
+    } catch (error) {
+      releaseReport?.()
+      throw error
+    }
     this.handle = handle
+    if (confined !== undefined && releaseReport !== undefined) {
+      void handle.done.then(({ exitCode }) => {
+        // Capture private evidence even when cancellation ends stdout and RPC observation.
+        try { classifyRunnerFailure(exitCode, '', confined.runnerFailureRules) }
+        finally { releaseReport() }
+      }, releaseReport)
+    }
     if (this.controller.signal.aborted) {
       handle.control?.destroy()
       return

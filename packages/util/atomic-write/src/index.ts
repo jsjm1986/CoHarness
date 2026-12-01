@@ -40,7 +40,12 @@ async function renameAtomicTemp(temp: string, filename: string, signal: AbortSig
       if (!isTransientWindowsRenameError(error)) throw error
       if (retries >= WINDOWS_RENAME_RETRY_LIMIT) throw error
     }
-    await new Promise(resolve => setTimeout(resolve, delay))
+    try {
+      await pause(delay, undefined, signal === undefined ? {} : { signal })
+    } catch (error) {
+      signal?.throwIfAborted()
+      throw error
+    }
     delay = Math.min(delay * 2, WINDOWS_RENAME_RETRY_MAX_MS)
   }
 }
@@ -252,6 +257,7 @@ export interface FileLockOptions {
    * holding the lock, and leaving the default in place would fail every other
    * writer of the same file for the duration. Waiting is productive: a
    * contender that acquires the lock afterwards re-reads the committed state.
+   * Zero allows an immediate attempt and one retry after recovering an exited holder.
    */
   waitMs?: number
   /** Cancels lock acquisition without interrupting an operation that already holds it. */
@@ -280,7 +286,8 @@ export interface FileLockOptions {
  * @param filename - the file whose writers this lock serializes.
  * @param operation - the read-render-commit cycle to run while holding the lock.
  * @param options - acquisition options; omitted waits {@link DEFAULT_LOCK_WAIT_MS}.
- * @returns the operation's result; the lock releases on both outcomes.
+ * @returns the operation's result; lock release is attempted on both outcomes.
+ * @throws An AggregateError when both the operation and lock release fail.
  */
 export async function withFileLock<T>(
   filename: string,
@@ -288,11 +295,14 @@ export async function withFileLock<T>(
   options?: FileLockOptions,
 ): Promise<T> {
   const lockPath = `${filename}.lock`
-  const deadline = Date.now() + (options?.waitMs ?? DEFAULT_LOCK_WAIT_MS)
+  const waitMs = options?.waitMs ?? DEFAULT_LOCK_WAIT_MS
+  const deadline = Date.now() + waitMs
+  let immediateRecoveryRetry = waitMs === 0
   let delay = LOCK_RETRY_INITIAL_MS
   let retriedUnconfirmedPermissionError = false
   for (;;) {
     options?.signal?.throwIfAborted()
+    let recovered = false
     try {
       await createOwnedFile(lockPath, `${process.pid}\n`, 0o600, options?.owner)
       break
@@ -303,11 +313,18 @@ export async function withFileLock<T>(
           || (error as NodeJS.ErrnoException | null)?.code !== 'EPERM'
           || retriedUnconfirmedPermissionError) throw error
         retriedUnconfirmedPermissionError = true
-      } else if (await takeOverExitedLock(lockPath, options?.owner)) continue
+      } else {
+        recovered = await takeOverExitedLock(lockPath, options?.owner)
+      }
+    }
+    if (recovered && immediateRecoveryRetry) {
+      immediateRecoveryRetry = false
+      continue
     }
     if (Date.now() >= deadline) {
       throw new Error(`atomic-write: timed out waiting for the writer lock at ${lockPath}`)
     }
+    if (recovered) continue
     await pause(delay, undefined, { ...options?.signal === undefined ? {} : { signal: options.signal } })
     delay = Math.min(delay * 2, LOCK_RETRY_MAX_MS)
   }
@@ -323,11 +340,22 @@ export async function withFileLock<T>(
     }
   }
   process.once('exit', releaseOnExit)
+  let failure: { error: unknown } | undefined
   try {
     options?.signal?.throwIfAborted()
     return await operation()
+  } catch (error) {
+    failure = { error }
+    throw error
   } finally {
     process.removeListener('exit', releaseOnExit)
-    await rm(lockPath, { force: true })
+    try {
+      await rm(lockPath, { force: true })
+    } catch (error) {
+      if (failure !== undefined) {
+        throw new AggregateError([failure.error, error], 'Writer operation and lock release failed.')
+      }
+      throw error
+    }
   }
 }

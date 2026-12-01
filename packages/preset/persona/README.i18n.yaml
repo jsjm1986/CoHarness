@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/preset/persona/README.md
 document:
-  en: 12465dc907020c4f044de8bc2b310c3177f2950d
-  zh: ef474745264fc110483ee4ab0abd98b104df259e
+  en: ced024bc81413171814d960575eb3548dda0b8b2
+  zh: f6d7eda9a598268b0d135e785cc8cd32268cf5ed
 /:
   en: 808306c29f2ea6d5
   zh: 61495d48365178df
@@ -21,8 +21,8 @@ document:
   en: b8b89998a12dbf92
   zh: b49b16a649eeec98
 /dsh-persona/config:
-  en: d821174f0cd21858
-  zh: 80567cb6bffc5b28
+  en: b309109c37fb49be
+  zh: 9cf2cdc53a1e4eb4
 /dsh-persona/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90

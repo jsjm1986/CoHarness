@@ -5,7 +5,7 @@ import { agentEvents } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import GoalService, { GoalId } from '@deepseek-ai/dsh-goal'
-import type { GoalView } from '@deepseek-ai/dsh-goal'
+import type { GoalActivationChanged, GoalView } from '@deepseek-ai/dsh-goal'
 import { createUserMessage, LlmAdapter, LlmError  } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
@@ -83,6 +83,7 @@ interface Harness {
   readonly ctx: Context
   readonly adapter: ScriptedAdapter
   readonly agent: Agent
+  readonly goals: Awaited<ReturnType<Context['plugin']>>
   readonly driver: Awaited<ReturnType<Context['plugin']>>
 }
 
@@ -97,7 +98,7 @@ async function harness(script: ScriptEntry[]): Promise<Harness> {
   const ctx = new Context()
   contexts.push(ctx)
   await mountAgentLoopTestDependencies(ctx)
-  await ctx.plugin(GoalService)
+  const goals = await ctx.plugin(GoalService)
   const driver = await ctx.plugin(goalSession)
   await ctx.plugin(AgentLoop, { agents: [] })
   const adapter = new ScriptedAdapter(script)
@@ -106,7 +107,7 @@ async function harness(script: ScriptEntry[]): Promise<Harness> {
     provider: 'mock',
     model: 'mock',
   })
-  return { ctx, adapter, agent, driver }
+  return { ctx, adapter, agent, goals, driver }
 }
 
 /** Observe inserted inbox messages after the live projection accepts them. */
@@ -973,6 +974,44 @@ describe('same-session goal driving', () => {
     expect(test.adapter.requests).toHaveLength(0)
   })
 
+  it('leaves an exhausted goal disarmed when descendants settle after disarm', async () => {
+    const test = await harness([textResponse('one round complete')])
+    let descendants: ReturnType<typeof provideDescendants> | undefined
+    test.ctx.on('session/event', (_session, event) => {
+      if (event.type === 'user/message' && event.data.source.kind === 'goal' && event.data.source.round === 1) {
+        descendants = provideDescendants(test.ctx)
+      }
+    })
+    test.ctx.goals.create(test.agent, { objective: 'stop at the completed round', maxGoalRounds: 1 })
+    await vi.waitFor(() => { expect(descendants?.waitForChildren).toHaveBeenCalledWith(test.agent) })
+
+    test.ctx.goals.disarm(test.agent)
+    descendants?.settle()
+    await new Promise<void>((resolve) => { setImmediate(resolve) })
+
+    expect(test.ctx.goals.get(test.agent)).toMatchObject({ phase: 'active', activation: 'disarmed', roundsStarted: 1 })
+    expect(test.adapter.requests).toHaveLength(1)
+  })
+
+  it('disarms and drains an admitted round when its projected goal provider is removed', async () => {
+    const test = await harness(['hang'])
+    const listener = vi.fn<(payload: GoalActivationChanged) => void>()
+    test.ctx.on('goal/activation-changed', listener)
+    test.ctx.goals.create(test.agent, { objective: 'drain before provider removal' })
+    await waitForRequests(test.adapter, 1)
+
+    await test.goals.dispose()
+
+    expect(test.ctx.get('goals')).toBeUndefined()
+    expect(test.agent.status).toBe('idle')
+    expect(listener.mock.calls.map(([event]) => event.sessionId)).toEqual([test.agent.id, test.agent.id])
+    expect(listener.mock.calls.map(([event]) => event.goal?.activation)).toEqual(['armed', 'disarmed'])
+    const replacement = await test.ctx.plugin(GoalService)
+    try {
+      expect(test.ctx.goals.get(test.agent)).toMatchObject({ phase: 'active', activation: 'disarmed', roundsStarted: 1 })
+    } finally { await replacement.dispose() }
+  })
+
   it('lets the driver unload while descendants progress', async () => {
     const test = await harness([])
     const descendants = provideDescendants(test.ctx)
@@ -1207,10 +1246,14 @@ describe('same-session goal driving', () => {
     test.ctx.goals.create(test.agent, { objective: 'unload during pre-step' })
     await vi.waitFor(() => { expect(release).toBeDefined() })
 
+    const stepListenerCount = () => test.ctx.events.dispatch('waterfall', ['agent/pre-step']).length
+    const activeStepListeners = stepListenerCount()
     const disposal = Promise.resolve(test.driver.dispose())
-    await waitForGoal(test.ctx, test.agent, goal => goal?.activation === 'disarmed')
-    release?.()
-    await disposal
+    try {
+      await waitForGoal(test.ctx, test.agent, goal => goal?.activation === 'disarmed')
+      expect(stepListenerCount()).toBe(activeStepListeners)
+    } finally { release?.(); await disposal }
+    expect(stepListenerCount()).toBe(activeStepListeners - 1)
 
     expect(test.ctx.goals.get(test.agent)).toMatchObject({ phase: 'active', roundsStarted: 0 })
     expect(test.adapter.requests).toHaveLength(0)

@@ -113,8 +113,9 @@ export function suffixName(name: string, occurrence: number): string {
   if (occurrence === 1) return name
   const { stem, extension } = splitName(name)
   const suffix = ` (${String(occurrence)})`
-  const reserved = new TextEncoder().encode(suffix + extension).byteLength
-  return `${truncateUtf8(stem, Math.max(0, MAX_NAME_BYTES - reserved))}${suffix}${extension}`
+  const budget = MAX_NAME_BYTES - Buffer.byteLength(suffix)
+  const ending = truncateUtf8(extension, budget).replace(/[. ]+$/u, '')
+  return `${truncateUtf8(stem, budget - Buffer.byteLength(ending))}${suffix}${ending}`
 }
 
 /**

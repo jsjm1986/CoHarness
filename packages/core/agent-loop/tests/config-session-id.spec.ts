@@ -1,6 +1,7 @@
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
+import { Loader } from '@deepseek-ai/cordis-plugin-loader'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -48,6 +49,20 @@ async function makeCoreContext(): Promise<Context> {
 }
 
 describe('config-driven session id', () => {
+  it('disposes an exact-id startup while the Loader still has pending work', async () => {
+    const ctx = await makeCoreContext()
+    const otherEntry = Promise.withResolvers<undefined>()
+    onTestFinished(async () => { otherEntry.resolve(undefined); await ctx.fiber.dispose() })
+    class PendingLoader extends Loader {
+      override getTasks() { return [otherEntry.promise] }
+    }
+    await ctx.plugin(PendingLoader)
+    const sessionId = SessionId('unsettled-loader-session')
+    const loop = await ctx.plugin(AgentLoop, { agents: [{ id: 'main', sessionId, provider: 'mock', model: 'mock' }] })
+    expect(ctx.agents.get(sessionId)).toBeUndefined()
+    await loop.dispose()
+    expect(ctx.agents.get(sessionId)).toBeUndefined()
+  })
   it('applies launcher identities by configured id without changing unmatched entries', async () => {
     const ctx = await makeCoreContext()
     ctx.provide(CONFIGURED_AGENT_IDENTITIES_KEY, {
@@ -435,7 +450,7 @@ describe('config-driven session id', () => {
     await ctx2.plugin(ToolRuntime)
     await ctx2.plugin(NativeToolExecutor)
     await ctx2.plugin(AgentRegistry)
-    await ctx2.plugin(JsonlSessionPersistence, { root })
+    const persistence = await ctx2.plugin(JsonlSessionPersistence, { root })
     await ctx2.plugin(SessionProjectionRegistry)
     await ctx2.plugin(AgentLoop, { agents: [{ id: SessionId('main'), provider: 'mock', model: 'mock', resumeSessionId: SessionId('sticky-1') }] })
     ctx2.llm.registerAdapter(['mock'], new MockAdapter([textResponse('second')]))
@@ -449,6 +464,11 @@ describe('config-driven session id', () => {
     expect(resumed.session.id).toBe('sticky-1')
     const derived = resumed.session.deriveMessages()
     expect(JSON.stringify(derived)).toContain('remember me')
+    await persistence.dispose()
+    expect(ctx2.agents.get(SessionId('sticky-1'))).toBeUndefined()
+    await ctx2.plugin(JsonlSessionPersistence, { root })
+    await expect.poll(() => ctx2.agents.get(SessionId('sticky-1'))).toBeDefined()
+    expect(ctx2.agents.get(SessionId('sticky-1'))).not.toBe(resumed)
     await ctx2.fiber.dispose()
   })
 

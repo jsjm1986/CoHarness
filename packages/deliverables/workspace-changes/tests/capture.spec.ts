@@ -12,6 +12,15 @@ afterEach(async () => {
 })
 
 describe('captureFile', () => {
+  it('does not create a retained copy for a cancelled capture', async () => {
+    const root = await scratchDir('dsh-capture-', cleanups)
+    const path = join(root, 'notes.txt')
+    await writeFile(path, 'notes')
+    const reason = new Error('turn stopped')
+    await expect(captureFile(path, join(root, 'captures'), 32, AbortSignal.abort(reason))).rejects.toBe(reason)
+    expect(await readdir(root)).toEqual(['notes.txt'])
+  })
+
   it('stores text once by content, reads no more than the cap, and classifies absent, oversized, binary, and non-regular paths', async () => {
     const root = await scratchDir('dsh-capture-', cleanups)
     const store = join(root, 'captures')

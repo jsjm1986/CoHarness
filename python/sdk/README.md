@@ -82,7 +82,7 @@ The shipped `sdk-minimal` profile is a standalone explicit tree rather than an o
 
 ## Results and notifications
 
-`Session.run()` owns an activity interval from its prompt's durable inbox receipt through the next whole-agent idle and returns `RunResult(session_id, final_response, finish_reason, events, notifications)`. `final_response` is the last committed root-session assistant text in the interval. `finish_reason` is the `kind` of the last root-session `turn/end`, such as `completed`, `max-tokens`, or `error`, and is `None` when no turn ended. A `turn/end` without a string `data.reason.kind` violates the protocol and raises `SdkProtocolError`.
+`Session.run()` owns an activity interval from its prompt's `agent/inbox/spliced` admission notification through the next whole-agent idle and returns `RunResult(session_id, final_response, finish_reason, events, notifications)`. The Session checkpoint policy controls when the admitted prompt reaches storage. `final_response` is the last committed root-session assistant text in the interval. `finish_reason` is the `kind` of the last root-session `turn/end`, such as `completed`, `max-tokens`, or `error`, and is `None` when no turn ended. A `turn/end` without a string `data.reason.kind` violates the protocol and raises `SdkProtocolError`.
 
 Owned background jobs publish `job/registered` and `job/settled` in the root run events with their original owner and exact/root tool-call ids. These historical facts do not restore live controls; see the [local registry lifecycle](../../packages/jobs/jobs-local/README.md#lifecycle).
 

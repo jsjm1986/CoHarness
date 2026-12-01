@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/testing.md
 document:
-  en: 5f8a513953126e8d6c7d8ea94247132ef32572a8
-  zh: 2c67335deca6510c756cfdaea794ef1ecaa8d21e
+  en: 26b4cf1ea67de3777359295f0eda82b166cf800b
+  zh: 09446d2000978fc8df07dd9e6e4c663b3bdedaed
 /testing-policy:
   en: 92cfc6ccbabf05ec
   zh: 79f08df8518ab644
 /testing-policy/tiers:
-  en: 0102e4685b373319
-  zh: 60d7ab211263c6d7
+  en: c99bd4156a2cd402
+  zh: eac482ec59cec94c
 /testing-policy/how-specs-execute:
   en: 0be2a1f5bf0eafbe
   zh: ddfd30cd1f2db2f3

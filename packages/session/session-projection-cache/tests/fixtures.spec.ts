@@ -18,11 +18,12 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
-import { z } from 'zod'
+import { z, type ZodType } from 'zod'
 import SessionStore, { SESSION_FORMAT_VERSION, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type { SessionHeader } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
+import type { SessionProjectionStateMap } from '@deepseek-ai/dsh-session-projection/types'
 import Storage from '@deepseek-ai/dsh-storage'
 import {
   apply as storageJsonApply, Config as storageJsonConfig, inject as storageJsonInject, name as storageJsonName,
@@ -32,17 +33,6 @@ import {
 } from '@deepseek-ai/dsh-storage-domain'
 import SessionProjectionCache from '../src/index.ts'
 import { projectionCacheDomainSpec } from '../src/spec.ts'
-
-// Declarations must match the shipped title unit's exactly (the repo-wide
-// compile face sees both).
-declare module '@deepseek-ai/dsh-session-projection/types' {
-  interface SessionProjectionStateMap {
-    title: string | null
-  }
-  interface SessionProjectionMap {
-    title: string | null
-  }
-}
 
 declare module '@deepseek-ai/dsh-session/types' {
   interface SessionEventMap {
@@ -54,17 +44,20 @@ declare module '@deepseek-ai/dsh-session/types' {
   }
 }
 
-// Mirrors the shipped title unit's storage face: stateVersion 1, bare-string
-// state (the fixture rows carry exactly this shape in every archived
-// version), folding a test event so the rewrite path has fresh data.
+const titleView = z.string().min(1).nullable()
+const titleState: ZodType<SessionProjectionStateMap['title']> = z.object({
+  title: titleView,
+  injectedMessageSeqs: z.array(z.number().int().nonnegative()),
+})
+
 const titleUnit = {
   key: 'title',
-  stateSchema: z.string().nullable(),
-  init: () => null,
-  apply: (state, event) => (event.type === 'fixtures-test/set-title' ? event.data.title : state),
-  wire: { viewSchema: z.string().nullable(), view: state => state },
-  stateVersion: 1,
-} satisfies ProjectionDefinition<'title', string | null>
+  stateSchema: titleState,
+  init: () => ({ title: null, injectedMessageSeqs: [] }),
+  apply: (state, event) => (event.type === 'fixtures-test/set-title' ? { ...state, title: event.data.title } : state),
+  wire: { viewSchema: titleView, view: state => state.title },
+  stateVersion: 2,
+} satisfies ProjectionDefinition<'title'>
 
 const FIXTURES = fileURLToPath(new URL('./fixtures/', import.meta.url))
 
@@ -135,7 +128,10 @@ async function assertRewrite(ctx: Context, root: string, id: SessionId): Promise
       isSeeded: false,
       inheritedEventCount: 0,
     })
-    expect(doc.record.rows['title']?.val).toBe('重写标题')
+    expect(doc.record.rows['title']).toMatchObject({
+      ver: titleUnit.stateVersion,
+      val: { title: '重写标题', injectedMessageSeqs: [] },
+    })
   }, { timeout: REWRITE_BUDGET_MS })
 }
 
@@ -172,10 +168,7 @@ describe('archived version recovery', { timeout: Math.max(120_000, REWRITE_BUDGE
     expect(cache.cachedPredecessorTitle(
       headerFor(SessionId(sid), record.identity),
       SessionLogOffset(0),
-    )).toEqual({
-      asOfSeq: -1,
-      values: { title: record.rows.title?.val },
-    })
+    )).toBeUndefined()
 
     // The one-time bootstrap materialized a current-version document.
     const migrated = JSON.parse(
@@ -206,10 +199,7 @@ describe('archived version recovery', { timeout: Math.max(120_000, REWRITE_BUDGE
       expect(cache.cachedPredecessorTitle(
         headerFor(id, doc.record.identity),
         SessionLogOffset(0),
-      )).toEqual({
-        asOfSeq: -1,
-        values: { title: doc.record.rows.title?.val },
-      })
+      )).toBeUndefined()
 
       await assertRewrite(ctx, root, id)
     })
@@ -219,7 +209,8 @@ describe('archived version recovery', { timeout: Math.max(120_000, REWRITE_BUDGE
     const root = await mkdtemp(join(tmpdir(), 'dsh-projcache-fx-'))
     const sessionsDir = join(root, projectionCacheDomainSpec.name, 'sessions')
     await mkdir(sessionsDir, { recursive: true })
-    const write = async (id: string, formatVersion: number, rowVersion = 1): Promise<void> => {
+    const write = async (id: string, formatVersion: number, rowVersion = titleUnit.stateVersion): Promise<void> => {
+      const title = `${id} title`
       await writeFile(join(sessionsDir, `${id}.json`), JSON.stringify({
         version: projectionCacheDomainSpec.version,
         record: {
@@ -230,14 +221,14 @@ describe('archived version recovery', { timeout: Math.max(120_000, REWRITE_BUDGE
             isSeeded: false,
             inheritedEventCount: 0,
           },
-          rows: { title: { ver: rowVersion, seq: 2, val: `${id} title` } },
+          rows: { title: { ver: rowVersion, seq: 2, val: rowVersion === 1 ? title : { title, injectedMessageSeqs: [] } } },
         },
       }))
     }
     await write('older', SESSION_FORMAT_VERSION - 1)
     await write('current', SESSION_FORMAT_VERSION)
     await write('newer', SESSION_FORMAT_VERSION + 1)
-    await write('stale-title', SESSION_FORMAT_VERSION - 1, 2)
+    await write('stale-title', SESSION_FORMAT_VERSION - 1, 1)
 
     const { cache } = await harness(root)
     const listed = (id: string): SessionHeader => ({

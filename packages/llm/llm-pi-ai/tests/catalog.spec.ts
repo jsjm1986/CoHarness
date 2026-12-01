@@ -398,6 +398,13 @@ describe('hand-declared providers', () => {
     expect(() => buildProvider(spec)).toThrow(/cannot serve; supported protocols are/)
   })
 
+  it('retains a catalog-specific error for an invalid Anthropic provider URL', () => {
+    expect(() => buildProvider({
+      provider: 'acme-gateway', displayName: 'Acme', api: 'anthropic-messages',
+      baseURL: 'invalid endpoint', models: [], namesCredential: true,
+    })).toThrow('invalid Anthropic provider baseURL')
+  })
+
   it('delegates both stream methods from a static provider', () => {
     const [model] = getBuiltinModels('deepseek')
     if (model === undefined) throw new Error('the installed catalog ships no deepseek model')

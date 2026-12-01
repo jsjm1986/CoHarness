@@ -465,10 +465,13 @@ async function runExtraction(
   const scopeText = ctx.memory.space === 'project'
     ? 'Use the project scope.'
     : 'Use the personal scope for facts about the user that apply in every workspace, and the workspace scope for facts specific to the working directory the conversation ran in.'
-  const instruction = EXTRACTION_INSTRUCTION
-    .replace('{catalogBlock}', catalog)
-    .replace('{scopeText}', scopeText)
-    .replace('{maxWrites}', String(config.extractionMaxWrites))
+  const instruction = EXTRACTION_INSTRUCTION.replace(/\{(?:catalogBlock|scopeText|maxWrites)\}/g, (slot) => {
+    switch (slot) {
+      case '{catalogBlock}': return catalog
+      case '{scopeText}': return scopeText
+      default: return String(config.extractionMaxWrites)
+    }
+  })
 
   await runMemoryLoop(ctx, captured, llm, {
     provider: captured.provider,
@@ -569,10 +572,13 @@ async function maybeConsolidateScope(
     warnOnce(ctx, agent.session, warnedService, 'memory curation is enabled but no provider/model is resolvable for the auxiliary call')
     return
   }
-  const instruction = CONSOLIDATION_INSTRUCTION
-    .replace('{scope}', scope.kind)
-    .replace('{catalogBlock}', before.map(catalogLine).join('\n'))
-    .replace('{maxWrites}', String(config.consolidationMaxWrites))
+  const instruction = CONSOLIDATION_INSTRUCTION.replace(/\{(?:scope|catalogBlock|maxWrites)\}/g, (slot) => {
+    switch (slot) {
+      case '{scope}': return scope.kind
+      case '{catalogBlock}': return before.map(catalogLine).join('\n')
+      default: return String(config.consolidationMaxWrites)
+    }
+  })
   const { writes } = await runMemoryLoop(ctx, captured, llm, {
     provider: target.provider,
     model: target.model,

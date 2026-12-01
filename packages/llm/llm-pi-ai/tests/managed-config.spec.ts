@@ -45,6 +45,32 @@ afterEach(async () => {
 })
 
 describe('organization-managed Provider composition', () => {
+  it('removes a withdrawn managed route while preserving personal routes', async () => {
+    const ctx = new Context()
+    context = ctx
+    await ctx.plugin(LlmRuntime)
+    const provider = {
+      provider: 'project-managed', displayName: 'Managed project', driver: 'pi-ai' as const,
+      protocol: 'openai-completions' as const, baseURL: 'https://models.example.test',
+      scope: 'project' as const, projectId: 7, models: [{ id: 'example', name: 'Example' }],
+    }
+    const fiber = await ctx.plugin(StaticModelProviderConfig, { revision: 1, providers: [provider] })
+    await ctx.plugin(LlmPiAi, { providers: { openai: {} } })
+    expect(ctx.llm.listProviders().map(route => route.id)).toEqual(['openai', 'project-managed'])
+    expect(ctx.llm.listConfigurableProviders().some(route => route.provider === provider.provider)).toBe(false)
+    await fiber.dispose()
+    expect(ctx.llm.listProviders().map(route => route.id)).toEqual(['openai'])
+    await ctx.plugin(StaticModelProviderConfig, { revision: 2, providers: [provider] })
+    expect(ctx.llm.listProviders().map(route => route.id)).toEqual(['openai', 'project-managed'])
+  })
+
+  it('refuses a personal composition claiming a reserved route without Settings', async () => {
+    const ctx = new Context()
+    context = ctx
+    await ctx.plugin(LlmRuntime)
+    await expect(ctx.plugin(LlmPiAi, { providers: { 'project-reserved': {} } })).rejects.toThrow('reserved')
+    expect(ctx.llm.listProviders()).toEqual([])
+  })
   it('binds listing discovery and its stored headers to the managed endpoint and protocol', async () => {
     const provider = {
       provider: 'org-listing', displayName: 'Managed listing', driver: 'pi-ai' as const,

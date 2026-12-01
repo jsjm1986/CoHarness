@@ -2,13 +2,11 @@
 import { request } from 'node:http'
 import { performance } from 'node:perf_hooks'
 import type { InstanceProc } from './launcher.ts'
-import { runGatewayChildCommand, runWindowsShellProbe } from './child-command.ts'
 import { LocalRuntimeOwnerStore, type LocalRuntimeOwnerLease, type LocalRuntimeOwnerRecord } from './local-runtime-owner.ts'
 import { localKernelBootId } from './local-runtime-protocol.ts'
 import { localLinuxRuntimeEmpty, stopLocalLinuxRuntime } from './local-runtime-linux.ts'
 import { isDeadlineKilledCommand } from './child-command.ts'
-import { windowsSystemExecutable } from './windows-system-executable.ts'
-import { win32ProcessCreationMatches, win32ProcessCreationMs } from './local-runtime-win32-job.ts'
+import { win32RuntimeJobEmpty } from './local-runtime-win32-job.ts'
 import { readRuntimeShutdownReceipt, type RuntimeShutdownOutcome } from './runtime-shutdown.ts'
 
 const POLL_MS = 25
@@ -19,7 +17,8 @@ export class LocalRuntimeControl implements InstanceProc {
   private stopping: Promise<RuntimeShutdownOutcome> | undefined
   private bootIdentity: string | undefined
 
-  constructor(readonly store: LocalRuntimeOwnerStore, private readonly timeoutMs: number) {}
+  constructor(readonly store: LocalRuntimeOwnerStore, private readonly timeoutMs: number,
+    private readonly observeWindowsJob = process.platform === 'win32' ? win32RuntimeJobEmpty : undefined) {}
 
   hasExited(): boolean { return this.confirmedStopped }
 
@@ -32,7 +31,11 @@ export class LocalRuntimeControl implements InstanceProc {
       const record=await this.requiredRecord(bootId)
       if(record.bootId!==bootId)return
       if(record.phase!=='stopped')throw new Error('Local runtime has no confirmed stopped receipt')
-      if(record.groupPid!==undefined&&this.groupExists(record.groupPid))throw new Error('Local runtime process range is still occupied')
+      if (this.observeWindowsJob !== undefined) {
+        if (!this.windowsRangeEmpty(record)) throw new Error('Local runtime process range is still occupied')
+      } else if (record.groupPid !== undefined && this.groupExists(record.groupPid)) {
+        throw new Error('Local runtime process range is still occupied')
+      }
       if(record.nativeRange==='linux-slice'&&!await localLinuxRuntimeEmpty(record,this.timeoutMs))throw new Error('Local runtime native scope is still occupied')
     }finally{await lease.close()}
   }
@@ -47,7 +50,9 @@ export class LocalRuntimeControl implements InstanceProc {
     }
     try {
       const status = await this.call(record, 'status', 0, this.timeoutMs)
-      return status.runtimeAlive && status.phase === 'running'
+      const alive = status.runtimeAlive && status.phase === 'running'
+      if (alive || this.observeWindowsJob === undefined) return alive
+      throw new Error('Windows Runtime stop has not been confirmed')
     } catch (error) {
       if (await this.confirmStopped(bootId)) return false
       throw error
@@ -62,9 +67,13 @@ export class LocalRuntimeControl implements InstanceProc {
     return this.bootIdentity ??= await localKernelBootId()
   }
 
-  private async requiredRecord(bootId?: string): Promise<LocalRuntimeOwnerRecord> {
+  private async requiredRecord(bootId: string): Promise<LocalRuntimeOwnerRecord> {
     const record = await this.store.read(bootId)
     if (record === undefined) throw new Error('Local runtime owner evidence is missing; termination is unconfirmed')
+    if (this.observeWindowsJob !== undefined && record.bootId === bootId
+      && record.groupPid !== undefined && record.nativeRange !== 'windows-job') {
+      throw new Error('Windows Runtime has no verifiable Job Object. Restart Windows to retire this generation.')
+    }
     return record
   }
 
@@ -94,9 +103,9 @@ export class LocalRuntimeControl implements InstanceProc {
           if (!isDeadlineKilledCommand(error)) throw error
         }
       }
-      if (process.platform === 'win32' && record.bootId === bootId && record.groupPid !== undefined
-        && this.recordedGroupAlive(record) && performance.now() >= forceAfter) {
-        await runGatewayChildCommand(windowsSystemExecutable('taskkill.exe'), ['/PID', String(record.groupPid), '/T', '/F'], this.timeoutMs).catch(() => {})
+      if (record.nativeRange === 'windows-job' && record.bootId === bootId && record.groupPid !== undefined
+        && performance.now() >= forceAfter) {
+        this.observeWindowsJob?.(record.nonce, 'terminate')
       }
       await new Promise(resolve => setTimeout(resolve, Math.min(POLL_MS, Math.max(1, deadline - performance.now()))))
     }
@@ -109,7 +118,7 @@ export class LocalRuntimeControl implements InstanceProc {
         // The lease may be held by an orphan that inherited the supervisor's
         // descriptor: reap the record's dead-leader group so the next poll
         // acquires the lease instead of reporting 'occupied' forever.
-        if (process.platform !== 'win32') await this.reapOrphanedGroup(bootId)
+        if (this.observeWindowsJob === undefined) await this.reapOrphanedGroup(bootId)
         return false
       }
       throw error
@@ -122,25 +131,19 @@ export class LocalRuntimeControl implements InstanceProc {
         this.confirmedStopped = true
         return true
       }
-      if (current.groupPid !== undefined && this.groupExists(current.groupPid)) {
+      if (this.observeWindowsJob !== undefined) {
+        if (!this.windowsRangeEmpty(current)) return false
+      } else if (current.groupPid !== undefined && this.groupExists(current.groupPid)) {
         // POSIX only: a dead supervisor leaves orphaned group members (e.g. a
         // SIGKILLed supervisor's dsh child still holding the instance port).
         // A live process group cannot host foreign members and its pgid is the
         // record-bound spawn allocation, so leader death proves the survivors
         // belong to this generation — reap them instead of reporting
-        // 'occupied' forever. Windows sweeps orphans by parent link below.
-        if (process.platform !== 'win32' && this.leaderDead(current.groupPid) && this.signalGroup(current.groupPid)) {
+        // 'occupied' forever.
+        if (this.leaderDead(current.groupPid) && this.signalGroup(current.groupPid)) {
           await new Promise(resolve => setTimeout(resolve, POLL_MS))
         }
         if (this.groupExists(current.groupPid)) return false
-      }
-      if (process.platform === 'win32' && current.groupPid !== undefined
-        && this.recordedGroupAbsent(current)) {
-        // A dead supervisor leaves no process-group handle; sweep its orphaned
-        // descendants by parent link before the generation may fence. The
-        // reuse fence checks the pid's live process: a foreign pid owner means
-        // the orphans' parent link already resolved to another generation.
-        await this.sweepOrphans(current.groupPid)
       }
       if (current.nativeRange === 'linux-slice') {
         try {
@@ -163,49 +166,13 @@ export class LocalRuntimeControl implements InstanceProc {
     } finally { await lease.close() }
   }
 
-  /**
-   * Whether the recorded `groupPid` still names the process the supervisor published.
-   * Records written before `groupStartedAt` existed carry no creation evidence, so
-   * the boot fence alone applies; a mismatched creation instant means the PID was
-   * reused by an unrelated process, which must never be signalled.
-   */
-  private recordedGroupAlive(record: LocalRuntimeOwnerRecord): boolean {
-    return record.groupStartedAt === undefined || win32ProcessCreationMatches(record.groupPid!, record.groupStartedAt)
-  }
-
-  /**
-   * Whether `groupPid` currently hosts no foreign process — the supervisor is
-   * dead or still itself. Parent-link orphan enumeration is only safe while
-   * this holds: after PID reuse, children of a differently-aged process at the
-   * recorded pid are not this generation's to kill. Legacy records without
-   * `groupStartedAt` cannot prove ownership and fall back to the boot fence.
-   */
-  private recordedGroupAbsent(record: LocalRuntimeOwnerRecord): boolean {
-    return record.groupStartedAt === undefined || !this.recordedGroupForeign(record)
-  }
-
-  /** Whether a live process at `groupPid` fails the recorded creation fence. */
-  private recordedGroupForeign(record: LocalRuntimeOwnerRecord): boolean {
-    const pid = record.groupPid!
-    return win32ProcessCreationMs(pid) !== undefined
-      && !win32ProcessCreationMatches(pid, record.groupStartedAt!)
-  }
-
-  /** Kill every descendant tree rooted at a dead supervisor's children. */
-  private async sweepOrphans(parentPid: number): Promise<void> {
-    const { stdout } = await runWindowsShellProbe([
-      '-NoProfile', '-NonInteractive', '-Command',
-      `& { $ids = @(); foreach ($p in [Management.ManagementObjectSearcher]::new('SELECT ProcessId FROM Win32_Process WHERE ParentProcessId=${String(parentPid)}').Get()) { $ids += [int]$p['ProcessId'] }; $ids -join "," }`,
-    ], this.timeoutMs, undefined, 4096)
-    for (const pid of stdout.trim().split(',').map(Number).filter(pid => Number.isSafeInteger(pid) && pid > 0)) {
-      await runGatewayChildCommand(windowsSystemExecutable('taskkill.exe'), ['/PID', String(pid), '/T', '/F'], this.timeoutMs).catch(() => {})
-    }
+  private windowsRangeEmpty(record: LocalRuntimeOwnerRecord): boolean {
+    // A supervisor must publish its endpoint before spawning the Runtime.
+    return record.groupPid === undefined || this.observeWindowsJob!(record.nonce, 'observe')
   }
 
   private groupExists(pid: number): boolean {
-    // Windows has no process-group probe: groupPid is the supervisor itself.
-    const target = process.platform === 'win32' ? pid : -pid
-    try { process.kill(target, 0); return true } catch (error) {
+    try { process.kill(-pid, 0); return true } catch (error) {
       const code = (error as NodeJS.ErrnoException).code
       if (code === 'ESRCH') return false
       if (code === 'EPERM') return true

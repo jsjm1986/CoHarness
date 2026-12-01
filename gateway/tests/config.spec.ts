@@ -393,6 +393,15 @@ describe('loadConfig', () => {
       .toThrow(/HGW_PROJECT_RUNTIME_USER/)
   })
 
+  it('defaults to local and rejects unrecognized launcher settings', () => {
+    expect(loadConfig({}).launcher).toBe('local')
+    expect(loadConfig({ HGW_LAUNCHER: 'local' }).launcher).toBe('local')
+    expect(loadConfig({ HGW_LAUNCHER: 'systemd', HGW_PROJECT_PATH_ROOTS: '/srv/projects' }).launcher).toBe('systemd')
+    for (const launcher of ['system', 'systemd ', '']) {
+      expect(() => loadConfig({ HGW_LAUNCHER: launcher })).toThrow('HGW_LAUNCHER must be local or systemd')
+    }
+  })
+
   it('requires non-overlapping project path roots for the systemd launcher', () => {
     expect(() => loadConfig({ HGW_LAUNCHER: 'systemd' })).toThrow(/HGW_PROJECT_PATH_ROOTS/)
     expect(loadConfig({ HGW_LAUNCHER: 'systemd', HGW_PROJECT_PATH_ROOTS: '/srv/projects,/mnt/projects' })

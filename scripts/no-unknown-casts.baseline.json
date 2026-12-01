@@ -970,7 +970,6 @@
     "fb9804cc2774409af6935d5a1369497b433c34cd9305cac88e3400eae0f70936": 1
   },
   "packages/client/ui-tool/tests/web-card.client.spec.tsx": {
-    "379adb4c463ca6dcd56f0b72f8b618805688be09ada8a967117a567ef912d462": 1,
     "573e74d6f6939842d2dda8292af6f5b0875ae2a21b21ce60cf4ba77dbcbb7e91": 1,
     "61421a6a2be4d3ea3ad36fcacdc9a6e29c9c2c4f2b29d69cf739123f9dfb4257": 1,
     "eda02ef24697e9665ce4c1f6b3d701854bc9083574011e0f3bbd21161206b32b": 1
@@ -1782,8 +1781,7 @@
     "430df7f7adc302969806296226e1cfda66bccf28e759a7b67a78e386a87db68f": 1
   },
   "packages/llm/llm-retry/src/index.ts": {
-    "3df219493866b820bfcb24557fc4b067accff5bae81d87ffd15845a748b4e42a": 1,
-    "d7af3e0d46b009805a42e6bbdf136c90aa8506bba0a1a461abb722976dcb30b0": 1
+    "3df219493866b820bfcb24557fc4b067accff5bae81d87ffd15845a748b4e42a": 1
   },
   "packages/llm/llm-retry/tests/loader-composition.spec.ts": {
     "59c63f734e8bba862325f776e3fcbebd78a84cfb4161f8df41c216950d9bf351": 1
@@ -1895,7 +1893,7 @@
     "d605b1b21956ba1f53673edb27c22a40631b6d1af18286ae1d0cf81c5ce1ea8b": 1
   },
   "packages/preset/agent-preset-registry/tests/mount.spec.ts": {
-    "92cb9ce1fc5e337381501a17571425bff9c50e31b92c9a8c2460976b652d6283": 3
+    "92cb9ce1fc5e337381501a17571425bff9c50e31b92c9a8c2460976b652d6283": 2
   },
   "packages/preset/agent-preset-registry/tests/user-root.spec.ts": {
     "4b091634b70445a68ff23a94065070b1c0b75a68712b1813bf417120a174422d": 1
@@ -1989,8 +1987,6 @@
   },
   "packages/session-query/session-query-sqlite/src/index.ts": {
     "20bfae3cc1b233176dba57069d0b96692a04c01bc0fff4919513db9df1fcf9f6": 1,
-    "32d63c83e16a78aafcdce18bd5418bb311e22df9e7e1801339d9317483e75201": 1,
-    "67575444382e542a0bc64525e2a376ede2628d0a7e5ce1a4a3778577f9130b72": 1,
     "f5a84e5b62dce1061f913a72acdbc36515889dc362e1a3fe42689bbdf32bb152": 1
   },
   "packages/session-query/session-query-sqlite/tests/sqlite.spec.ts": {
@@ -2297,9 +2293,6 @@
   "packages/settings/settings-file/tests/loader-composition.spec.ts": {
     "59c63f734e8bba862325f776e3fcbebd78a84cfb4161f8df41c216950d9bf351": 1
   },
-  "packages/settings/settings-file/tests/lock-race.spec.ts": {
-    "f73d407dd2fca4f93a7048b093eeb304136332365828ba790e9911cb873ed1fe": 1
-  },
   "packages/settings/settings-file/tests/watcher.spec.ts": {
     "6dfe702b6cb8848eeb1d56c5af6ff723d84841aaa1d96790295db4ed70616c65": 1
   },
@@ -2404,7 +2397,7 @@
     "4e94c461ab08f535e20f71ebe8bb9a8c911a936c7068f24e259956c06d17c05d": 2,
     "87c02601d70d11c9d435d653767f37d287f57be16f703968d319ee720d88c92e": 1,
     "cdcbd6cc73a09b6613864cdfb5b14d0cf66dc2484d26916cb32929deca1032de": 3,
-    "f85c96616fff1bb1e21886bd2fad64e9e34d89d090ab96ab7804f702278cd23d": 2
+    "f85c96616fff1bb1e21886bd2fad64e9e34d89d090ab96ab7804f702278cd23d": 1
   },
   "packages/subagent/subagent-codex/src/rollout.ts": {
     "e3b3858336ae260253abe549d2b763f5087ab4e8650f4eb5b323339eff0a6ce4": 1
@@ -2549,7 +2542,6 @@
     "c3aebe4f2f9b698b29a8718fdfa04df08838ddee53a80585a8839b5d94f8be5d": 1
   },
   "packages/subprocess/win32-process/tests/process-failure-paths.spec.ts": {
-    "0926d9ed3c6954bff6c33a47aa14367220f2eeba644af1324be89bdad58dab81": 1,
     "092ad129e80a6a9900b4dfe27e457e9d303bf91d6cb024576ef6706776d1b71e": 1,
     "10dc8138c86187603f4a5e82fc5d1f20e3630c06a8acc0d2c66e0790b7eefa6b": 1,
     "1d6d413b15170bcd3cb5122b7e669f52146f2c74311f68c5b7509a6772e07899": 1,
@@ -2569,7 +2561,6 @@
     "c6bed0e484d086d8739cba0dc40da3d41085a1387cf6c977d12b618ba0b802f1": 1
   },
   "packages/terminal/terminal-bash/tests/index.spec.ts": {
-    "2878860b606c2614696f97227e4e580a65b1ae1680b6261f233163cd8b838ee0": 1,
     "30c8c859832405858e95a7de1493488b75a9030e3baa8fcaf3647e071bd5bbf1": 1,
     "6d3dc24d166f2c9d373b869b5e9810906741932830e4b7f695014bc121e6ab24": 1,
     "9112a2d5c1256fa954c76768f4135294dd6a6a4ffd13871fab2e54d90a894e90": 1,

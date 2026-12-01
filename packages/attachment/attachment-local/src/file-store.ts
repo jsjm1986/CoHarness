@@ -142,7 +142,7 @@ export async function saveFileStreamVerbatim(
  * @param root - absolute `DSH_HOME/attachments/v1` root.
  * @param ref - durable file reference from the session log.
  * @param signal - optional cancellation for filesystem reads.
- * @returns exact stored bytes in order; integrity failures reject after the final chunk.
+ * @returns verified-length chunks in order; a chunk crossing the declared length is withheld, and EOF verifies the digest.
  */
 export async function* readFileStreamVerbatim(
   root: string,
@@ -161,12 +161,16 @@ export async function* readFileStreamVerbatim(
     for await (const chunk of stream) {
       signal?.throwIfAborted()
       const data = chunk as Buffer
-      hash.update(data)
       bytes += data.byteLength
+      if (bytes > ref.bytes) {
+        throw new AttachmentError('Stored file attachment failed integrity verification.', 'ATTACHMENT_CORRUPT')
+      }
+      hash.update(data)
       yield data
     }
   } catch (error) {
     signal?.throwIfAborted()
+    if (error instanceof AttachmentError) throw error
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
       throw new AttachmentError('File attachment object is missing.', 'ATTACHMENT_NOT_FOUND')
     }

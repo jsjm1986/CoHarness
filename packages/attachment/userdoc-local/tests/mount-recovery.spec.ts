@@ -66,9 +66,32 @@ async function fixture() {
   const saved = join(base, 'immutable-database.sqlite')
   await copyFile(databasePath, saved)
   const reference = { databasePath: saved, entries }
-  const reopen = async () => { const next = await DocumentIdentityFs.open(locations); owners.push(next); return next }
+  const reopen = async (admit?: Parameters<typeof DocumentIdentityFs.open>[1]) => {
+    const next = await DocumentIdentityFs.open(locations, admit)
+    owners.push(next)
+    return next
+  }
   return { locations, reference, active, trash, databasePath, markerPath, oldDevice, reopen, volume }
 }
+
+it.skipIf(process.platform === 'win32')('defers normalization of a recoverable remount marker during maintenance', async () => {
+  const f = await fixture()
+  const legacy = await readFile(f.markerPath)
+  const maintenance = new Error('Document writes are frozen for maintenance.')
+  let frozen = false
+  const active = await f.reopen(async (operation) => {
+    if (frozen) throw maintenance
+    await operation()
+  })
+  await writeFile(f.markerPath, legacy)
+  frozen = true
+  await expect(active.stat(f.active.docId)).rejects.toBe(maintenance)
+  await expect(readFile(f.markerPath)).resolves.toEqual(legacy)
+
+  frozen = false
+  await expect(active.stat(f.active.docId)).resolves.toMatchObject({ identity: f.active.identity })
+  await expect(readFile(f.markerPath, 'utf8')).resolves.toContain('"version":2')
+})
 
 it.skipIf(process.platform === 'win32')('heals an inode-proven legacy remount on open and preserves later purge history and delivery cursors', async () => {
   const f = await fixture()

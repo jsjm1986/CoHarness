@@ -228,6 +228,8 @@ export interface CollaborationTransport {
   loadProjectMetadata?: (nodeId: string, projects: readonly ProjectOwnerRef[], signal: AbortSignal) => Promise<OwnerProjectDisplay[]>
   loadContext: (signal: AbortSignal) => Promise<CollaborationContext>
   switchScope: (scope: SessionRuntimeTarget, signal: AbortSignal) => Promise<void | string>
+  /** Navigate after preparation using the source document's verified account. */
+  commitLegacyScope?: (scope: SessionRuntimeTarget, principalId: CollaborationUser['id']) => void
   /** Read one center-owned directory page without connecting to its computers. */
   loadEnvironments?: (cursor: string | undefined, signal: AbortSignal) => Promise<CollaborationEnvironmentPage>
   /** Resolve saved identities without enumerating nodes or starting Runtimes. */
@@ -667,6 +669,27 @@ export function createBrowserCollaborationTransport(options: {
   const projectModels = options.projectModels
   return {
     canNavigate: options.canNavigate ?? (() => true),
+    commitLegacyScope: (scope, principalId) => {
+      const form = document.createElement('form')
+      form.method = 'post'
+      form.action = `/account/runtime/start?${new URLSearchParams({ dshPrincipal: String(principalId) })}`
+      form.hidden = true
+      const fields = new URLSearchParams({ kind: scope.kind })
+      if (scope.kind === 'project') fields.set('projectId', String(scope.projectId))
+      for (const [name, value] of fields) {
+        const input = document.createElement('input')
+        input.type = 'hidden'
+        input.name = name
+        input.value = value
+        form.append(input)
+      }
+      document.body.append(form)
+      try {
+        form.submit()
+      } finally {
+        form.remove()
+      }
+    },
     ...(options.softSwitch === undefined ? {} : { softSwitch: options.softSwitch }),
     ...(options.loadProjectMetadata === undefined ? {} : { loadProjectMetadata: options.loadProjectMetadata }),
     loadContext: (signal) => {
@@ -676,7 +699,8 @@ export function createBrowserCollaborationTransport(options: {
     },
     switchScope: async (scope, signal) => {
       const suffix = scope.runtimeId === undefined ? '' : `?dshRuntime=${encodeURIComponent(scope.runtimeId)}`
-      const response = await fetcher(`/account/api/scope${suffix}`, {
+      const path = scope.runtimeId === undefined ? '/account/api/scope/prepare' : `/account/api/scope${suffix}`
+      const response = await fetcher(path, {
         method: 'POST', signal, credentials: 'same-origin', headers: jsonHeaders,
         body: JSON.stringify(scope.kind === 'personal' ? { kind: 'personal' } : { kind: 'project', projectId: scope.projectId }),
       })
@@ -1141,7 +1165,8 @@ export class CollaborationClient {
    */
   async switchScope(scope: SessionRuntimeTarget): Promise<void> {
     const snapshot = this.getSnapshot()
-    if (this.disposed || snapshot.scopeBusy || !snapshot.contextVerified) return
+    const context = snapshot.context
+    if (this.disposed || snapshot.scopeBusy || context === undefined || !snapshot.contextVerified) return
     const controller = new AbortController()
     this.scopeSwitch = controller
     const isCurrentSwitch = (): boolean => !controller.signal.aborted && this.scopeSwitch === controller
@@ -1150,7 +1175,7 @@ export class CollaborationClient {
       : {
         kind: 'project',
         projectId: scope.projectId,
-        projectName: snapshot.context?.projects.find(project => project.projectId === scope.projectId)?.name ?? '',
+        projectName: context.projects.find(project => project.projectId === scope.projectId)?.name ?? '',
       }
     const environment = scope.runtimeId === undefined ? undefined
       : [...(snapshot.environments?.items ?? []), ...(snapshot.preferredEnvironments ?? [])]
@@ -1165,7 +1190,7 @@ export class CollaborationClient {
     })
     try {
       let resolved = scope
-      if (scope.kind === 'personal' && scope.runtimeId === undefined && snapshot.context?.environment !== undefined
+      if (scope.kind === 'personal' && scope.runtimeId === undefined && context.environment !== undefined
         && this.transport.loadEnvironments !== undefined) {
         let cursor: string | undefined
         let fallback: SessionRuntimeTarget | undefined
@@ -1184,16 +1209,7 @@ export class CollaborationClient {
           seen.add(page.nextCursor); cursor = page.nextCursor
         } while (isCurrentSwitch())
       }
-      const destination = await this.transport.switchScope(resolved, controller.signal)
-      if (!isCurrentSwitch()) return
-      if (!this.getSnapshot().contextVerified) {
-        this.store.update((draft) => {
-          draft.scopeBusy = false
-          delete draft.scopeTarget
-        })
-        return
-      }
-      const retainDraft = (): boolean => {
+      const retainDraft = (destination?: string): boolean => {
         if (this.transport.canNavigate?.() !== false) return false
         const runtimeId = typeof destination === 'string' ? new URL(destination, 'http://gateway').searchParams.get('dshRuntime') : null
         this.store.update((draft) => {
@@ -1204,7 +1220,19 @@ export class CollaborationClient {
         })
         return true
       }
-      if (retainDraft()) return
+      if (!isCurrentSwitch()) return
+      if (resolved.runtimeId === undefined && context.environment === undefined && retainDraft()) return
+      const destination = await this.transport.switchScope(resolved, controller.signal)
+      if (!isCurrentSwitch()) return
+      if (!this.getSnapshot().contextVerified) {
+        this.store.update((draft) => {
+          draft.scopeBusy = false
+          delete draft.scopeTarget
+        })
+        return
+      }
+      const location = typeof destination === 'string' ? destination : undefined
+      if (retainDraft(location)) return
       let switched = false
       if (typeof destination === 'string' && this.transport.softSwitch !== undefined) {
         const runtimeId = new URL(destination, 'http://gateway').searchParams.get('dshRuntime')
@@ -1223,7 +1251,7 @@ export class CollaborationClient {
             // Soft-switch failure falls back to full document navigation below.
             switched = false
           }
-          if (!isCurrentSwitch() || retainDraft()) return
+          if (!isCurrentSwitch() || retainDraft(location)) return
         }
       }
       this.store.update((draft) => {
@@ -1231,7 +1259,11 @@ export class CollaborationClient {
         delete draft.scopeTarget
       })
       if (switched || !isCurrentSwitch()) return
-      this.transport.reload(typeof destination === 'string' ? destination : undefined)
+      if (location === undefined && this.transport.commitLegacyScope !== undefined) {
+        this.transport.commitLegacyScope(resolved, context.user.id)
+      } else {
+        this.transport.reload(location)
+      }
     } catch (cause) {
       if (!isCurrentSwitch()) return
       this.store.update((draft) => {

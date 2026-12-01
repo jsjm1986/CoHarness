@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/subprocess/subprocess-local/README.md
 document:
-  en: a7c42193d4777e77e45cb56ccdaa39182f6a2eef
-  zh: dd3995f604e39a0dfb15013bd32b6f3bd3515012
+  en: 9ebb1a1cdd30e02540c73139ee3b6946393c7f05
+  zh: 162d8c5d1e914c46efea4a6c4f60c9b72ee80ad6
 /:
   en: 6569fcd132144a11
   zh: 2f632189747feb07
@@ -27,8 +27,8 @@ document:
   en: 382a65b50da75b3c
   zh: 33b49fc4006a4cc6
 /deepseek-ai-dsh-subprocess-local/use-this-package/collecting-output:
-  en: acca70ee8d2a39f5
-  zh: 43ca74a92ef41240
+  en: 5ad92107a42e4ab3
+  zh: da027b9432d09a8a
 /deepseek-ai-dsh-subprocess-local/use-this-package/control-transport:
   en: 7f14cd108b614c98
   zh: da54e49e2b1896d2
@@ -36,8 +36,8 @@ document:
   en: 46a2afc4c45d557c
   zh: aff9ec574422a518
 /deepseek-ai-dsh-subprocess-local/use-this-package/shutdown-behavior:
-  en: 4053116a858115ac
-  zh: de6f7542c85b2942
+  en: 3cfd799cc0fc5936
+  zh: 671804d099ef44f8
 /deepseek-ai-dsh-subprocess-local/use-this-package/what-can-go-wrong:
   en: 1e1ce532b004c92b
   zh: ca7274b7a9207a5d
@@ -54,8 +54,8 @@ document:
   en: 6b6e17fa0d1b39b7
   zh: 0b40691719ce658f
 /deepseek-ai-dsh-subprocess-local/understand-the-implementation/safety-invariants:
-  en: 8a1c2f5be5ac659c
-  zh: 5c108bd23a7eee85
+  en: 10aeb42119719cb1
+  zh: dbf3e6e0550f9f70
 /deepseek-ai-dsh-subprocess-local/further-exploration:
   en: b15c86ee670899d9
   zh: a18f23e9f3e36727
@@ -66,8 +66,8 @@ document:
   en: e290ccc9b3c92c08
   zh: e7633834bd22a05d
 /deepseek-ai-dsh-subprocess-local/known-limitations-and-deferred-work:
-  en: e9cecd0549c5ae3b
-  zh: 312c44d302b51641
+  en: 36b0916891570128
+  zh: 14cd5228ea1ce00d
 /deepseek-ai-dsh-subprocess-local/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

@@ -565,4 +565,21 @@ describe('executeSessionTitleLlm', () => {
     controller.abort(new Error('caller stopped'))
     await rejected
   })
+
+  it('does not record a model request when cancelled as preparation finishes', async () => {
+    const { ctx, adapter } = await withScript(SCRIPT)
+    const controller = new AbortController()
+    const providerRequest = request(ctx, controller.signal)
+    const prepare = ctx.llm.prepareCall.bind(ctx.llm)
+    vi.spyOn(ctx.llm, 'prepareCall').mockImplementationOnce(async (...args) => {
+      const preparedCall = await prepare(...args)
+      controller.abort(new Error('title superseded'))
+      return preparedCall
+    })
+
+    await expect(executeSessionTitleLlm(ctx, resolveSessionTitleLlmConfig(CONFIG),
+      providerRequest, TITLE_PROVIDER, prepared(providerRequest))).rejects.toThrow('title superseded')
+    expect(adapter.requests).toEqual([])
+    expect(providerRequest.session.snapshotEvents().map(event => event.type)).not.toContain('session/title-llm-request')
+  })
 })

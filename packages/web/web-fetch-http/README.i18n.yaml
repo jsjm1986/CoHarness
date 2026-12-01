@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/web/web-fetch-http/README.md
 document:
-  en: 743dc2c5885ec5284d7d745f48dde1df144962c7
-  zh: 2d22917bc5ef7a30813fd4d5b46744c823bb860b
+  en: 7ee7211a1a97b54f969dd2b660c4f58bbf25d7a2
+  zh: a6c2c4d7a0d48d4844fbca2b731d32df71ad7fbe
 /:
   en: c0727a21226aef6a
   zh: 61495d48365178df
@@ -21,8 +21,8 @@ document:
   en: 6afcc75af147586a
   zh: 561d355bce906d00
 /deepseek-ai-dsh-web-fetch-http/transport-hygiene:
-  en: d81a49eeda5d61b4
-  zh: d2d65bf6d1eae858
+  en: 0c60fd112a92f075
+  zh: 4d394f65bf657fed
 /deepseek-ai-dsh-web-fetch-http/config:
   en: 96ef2b674267a819
   zh: eb8ad9385e296562
@@ -33,8 +33,8 @@ document:
   en: 40294c1c31b74824
   zh: e7633834bd22a05d
 /deepseek-ai-dsh-web-fetch-http/known-limitations-and-deferred-work:
-  en: e72cff906ac1192b
-  zh: ebd67547b282cc91
+  en: 12c2058f039ff4e6
+  zh: c257d33f732dd954
 /deepseek-ai-dsh-web-fetch-http/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

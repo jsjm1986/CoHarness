@@ -1,10 +1,12 @@
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
+import type { RequestImageAttachment } from '@deepseek-ai/dsh-attachment'
 import sharp from 'sharp'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CompressionLimiter } from '../src/compression-limiter.ts'
+import { RequestImageCache } from '../src/request-cache.ts'
 import LocalAttachmentStore from '../src/index.ts'
 
 const homes: string[] = []
@@ -17,6 +19,11 @@ async function home(): Promise<string> {
 
 async function store(): Promise<LocalAttachmentStore> {
   return new LocalAttachmentStore(new Context(), { dshHome: await home() })
+}
+
+function cacheFile(dshHome: string, result: RequestImageAttachment): string {
+  const hash = String(result.variantId).slice('sha256:'.length)
+  return join(dshHome, 'cache', 'attachments', 'request-images', hash.slice(0, 2), hash)
 }
 
 async function image(width: number, height: number): Promise<Uint8Array> {
@@ -48,6 +55,104 @@ afterEach(async () => {
 })
 
 describe('local request-image cache', () => {
+  it('refreshes hits and evicts the least recently used variant across stores sharing a home', async () => {
+    const dshHome = await home()
+    const firstCtx = new Context(), secondCtx = new Context()
+    const first = new LocalAttachmentStore(firstCtx, { dshHome, requestImageCacheMaxEntries: 2 })
+    const second = new LocalAttachmentStore(secondCtx, { dshHome, requestImageCacheMaxEntries: 2 })
+    try {
+      const attachment = await first.saveImage({ data: await image(64, 32), mediaType: 'image/png' })
+      const target = { width: 24, height: 12, maxBytes: 4096 }
+      const keep = await first.readImageRequest(attachment, target)
+      const evict = await second.readImageRequest(attachment, { ...target, width: 20, height: 10 })
+      const old = Date.now() - 60_000
+      await utimes(cacheFile(dshHome, keep), new Date(old), new Date(old))
+      await utimes(cacheFile(dshHome, evict), new Date(old + 1000), new Date(old + 1000))
+      await expect(second.readImageRequest(attachment, target)).resolves.toEqual(keep)
+
+      const newest = await first.readImageRequest(attachment, { ...target, width: 16, height: 8 })
+      await expect(readFile(cacheFile(dshHome, keep))).resolves.toEqual(Buffer.from(keep.data))
+      await expect(readFile(cacheFile(dshHome, newest))).resolves.toEqual(Buffer.from(newest.data))
+      await expect(readFile(cacheFile(dshHome, evict))).rejects.toMatchObject({ code: 'ENOENT' })
+      await expect(first.readImage(attachment)).resolves.toMatchObject({ ref: attachment })
+    } finally {
+      await Promise.all([firstCtx.fiber.dispose(), secondCtx.fiber.dispose()])
+    }
+  })
+
+  it('keeps racing publications within the byte budget and drops idle entries', async () => {
+    const dshHome = await home()
+    const cacheRoot = join(dshHome, 'cache', 'attachments')
+    const limits = { maxBytes: 5, maxEntries: 4, ttlMs: 10_000 }
+    const first = new RequestImageCache(cacheRoot, limits)
+    const second = new RequestImageCache(cacheRoot, limits)
+    const a = first.path('a'.repeat(64)), b = second.path('b'.repeat(64))
+    await Promise.all([first.write(a, Uint8Array.of(1, 2, 3)), second.write(b, Uint8Array.of(4, 5, 6))])
+    const cached = await Promise.all([first.usable(a), second.usable(b)])
+    expect(cached.filter(Boolean)).toHaveLength(1)
+    const retained = cached[0] ? a : b
+    const expired = new Date(Date.now() - limits.ttlMs - 1000)
+    await utimes(retained, expired, expired)
+    await first.sweep()
+    await expect(readFile(retained)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('returns verified request bytes even when a variant cannot fit the disk cache', async () => {
+    const dshHome = await home()
+    const ctx = new Context()
+    const attachments = new LocalAttachmentStore(ctx, { dshHome, requestImageCacheMaxBytes: 1 })
+    try {
+      const attachment = await attachments.saveImage({ data: await image(64, 32), mediaType: 'image/png' })
+      const result = await attachments.readImageRequest(attachment, { width: 24, height: 12, maxBytes: 4096 })
+      expect(result.bytes).toBeGreaterThan(1)
+      await expect(readFile(cacheFile(dshHome, result))).rejects.toMatchObject({ code: 'ENOENT' })
+      await expect(attachments.readImage(attachment)).resolves.toMatchObject({ ref: attachment })
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it.each(['source preparation', 'cache publication'])('joins %s when the provider unloads', async (phase) => {
+    const dshHome = await home()
+    const ctx = new Context()
+    const provider = ctx.plugin(LocalAttachmentStore, { dshHome })
+    await provider
+    const attachments = ctx.attachments
+    const attachment = await attachments.saveImage({ data: await image(64, 32), mediaType: 'image/png' })
+    const target = { width: 24, height: 12, maxBytes: 4096 }
+    const entered = Promise.withResolvers<undefined>(), release = Promise.withResolvers<undefined>()
+    const pause = async () => { entered.resolve(undefined); await release.promise }
+    let restore: () => void
+    if (phase === 'source preparation') {
+      const read = attachments.readImage.bind(attachments)
+      const spy = vi.spyOn(attachments, 'readImage').mockImplementation(async (...args) => { await pause(); return read(...args) })
+      restore = () => { spy.mockRestore() }
+    } else {
+      // oxlint-disable-next-line typescript/unbound-method -- The spy calls the captured method with its fixture instance.
+      const write = RequestImageCache.prototype.write
+      const spy = vi.spyOn(RequestImageCache.prototype, 'write').mockImplementationOnce(async function (this: RequestImageCache, ...args) {
+        await pause()
+        return write.apply(this, args)
+      })
+      restore = () => { spy.mockRestore() }
+    }
+    const pending = attachments.readImageRequest(attachment, target)
+    try {
+      await entered.promise
+      let stopped = false
+      const stopping = provider.dispose().then(() => { stopped = true })
+      await vi.waitFor(() => { expect(ctx.get('attachments')).toBeUndefined() })
+      await expect(attachments.readImageRequest(attachment, target)).rejects.toMatchObject({ code: 'ATTACHMENT_READ_FAILED' })
+      expect(stopped).toBe(false)
+      release.resolve(undefined)
+      const finished = await pending
+      await expect(readFile(cacheFile(dshHome, finished))).resolves.toEqual(Buffer.from(finished.data))
+      await stopping
+    } finally {
+      release.resolve(undefined)
+      restore()
+      await Promise.allSettled([pending, ctx.fiber.dispose()])
+    }
+  })
+
   it('rebuilds a cleared cache without moving or losing durable attachments', async () => {
     const fallbackHome = await home()
     vi.stubEnv('DSH_HOME', fallbackHome)

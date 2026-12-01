@@ -92,7 +92,7 @@ Provider 宣告 `agentOptions: true`，而 `agentPreset`/`outputSchema`/`depthLi
 | `controlPollMs` | `100` | 资源观察间隔与输出等待上限。 |
 | `controlCleanupTimeoutMs` | `4000` | 等待控制清理完成的时限。 |
 
-`controlPollMs < controlRequestTimeoutMs < controlCleanupTimeoutMs` 必须成立。EOF 关闭宽限应留足协作清理时间；强制终止时，缺失的资源报告保持为不确定占用。受管模型调用要求父级 LLM 服务和支持私有引导的 CLI。资源容量配置在父级，不在子级安装独立资源提供方。
+定时值必须为正，且不得超过 2,147,483,647 毫秒。`controlPollMs < controlRequestTimeoutMs < controlCleanupTimeoutMs` 必须成立。EOF 关闭宽限应留足协作清理时间；强制终止时，缺失的资源报告保持为不确定占用。受管模型调用要求父级 LLM 服务和支持私有引导的 CLI。资源容量配置在父级，不在子级安装独立资源提供方。
 
 ```yaml
 - id: subagent-dsh-sdk

@@ -1,4 +1,5 @@
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -30,8 +31,9 @@ afterEach(async () => {
   if (errors.length > 0) throw new AggregateError(errors, 'billing fixture cleanup failed')
 })
 
-/** Authorization-only fixture; input transports and captured callbacks remain unavailable. */
+/** Authorization-only fixture with async ownership for captured callbacks. */
 class Authority extends ExecutionAuthority {
+  private readonly captured = new AsyncLocalStorage<ExecutionInheritance>()
   allowed = true
   readonly deniedSessions = new Set<SessionId>()
   readonly states = new Map<SessionId, ExecutionState>()
@@ -39,14 +41,15 @@ class Authority extends ExecutionAuthority {
   state: ExecutionState = { revision: '1', inputs: ['input-a' as ExecutionInputId, 'input-b' as ExecutionInputId], actors: [{ userId: 7 }, { userId: 8 }], primaryActorUserId: 7, unverifiedHistory: false }
   stamp(_session: Session, _message: UserMessage): Promise<UserMessage> { throw new Error('billing fixture has no input transport') }
   answer(_session: Session, _questionId: string, _answer: unknown): Promise<boolean> { throw new Error('billing fixture has no questions') }
-  runCaptured<T>(_agent: Agent, _scope: ExecutionInheritance, _work: () => T): T {
-    throw new Error('billing fixture does not run captured callbacks')
+  runCaptured<T>(agent: Agent, scope: ExecutionInheritance, work: () => T): T {
+    if (scope.parentSessionId !== agent.id) throw new Error('captured scope must match its Agent')
+    return this.captured.run(scope, work)
   }
   runRequest<T>(_agent: Agent, _input: unknown, _work: () => T): Promise<Awaited<T>> {
     throw new Error('billing fixture has no command transport')
   }
   capture(_agent: Agent): ExecutionInheritance { throw new Error('billing fixture does not delegate') }
-  current(): ExecutionInheritance | undefined { return undefined }
+  current(): ExecutionInheritance | undefined { return this.captured.getStore() }
   captureSession(_sessionId: SessionId): Promise<ExecutionInheritance> { throw new Error('billing fixture does not capture another Session') }
   inherit(_session: Session, _scope: ExecutionInheritance): void { throw new Error('billing fixture does not inherit') }
   relay(_session: Session, _scope: ExecutionInheritance, _messageId: MessageId): Promise<ExecutionInheritance> {
@@ -756,6 +759,36 @@ describe('verified execution billing', () => {
     expect(f.authority.calls.length).toBeGreaterThan(0)
     expect(f.authority.calls.every(call => call.agent === f.agent && call.capability === 'execute')).toBe(true)
     expect(await f.records()).toMatchObject([{ actorUserId: 7, executionInputIds: ['input-a', 'input-b'], sessionId: f.session.id }])
+  })
+
+  it('uses fresh billing witnesses for a captured callback without explicit Session or initiator', async () => {
+    const f = await fixture()
+    const detach = f.ctx.agents.enter(f.agent, undefined)
+    cleanups.push(async () => { detach() })
+    const captured = {
+      parentSessionId: f.agent.id, inputs: ['earlier-input' as ExecutionInputId], unverifiedHistory: false, primaryActorUserId: 8,
+    }
+    const chunks = await f.authority.runCaptured(f.agent, captured, async () => {
+      await Promise.resolve()
+      expect(f.ctx.agents.currentInitiator()).toBeUndefined()
+      return f.drain(f.options())
+    })
+    expect(chunks).toMatchObject([{ type: 'usage' }, { type: 'finish', reason: { kind: 'stop' } }])
+    expect(f.adapter.physical).toBe(1)
+    expect(f.authority.calls.every(call => call.agent === f.agent && call.capability === 'execute')).toBe(true)
+    expect(await f.records()).toMatchObject([{
+      status: 'succeeded', sessionId: f.agent.id, actorUserId: 7, executionInputIds: ['input-a', 'input-b'],
+    }])
+  })
+
+  it('refuses captured billing when the owning Agent is unavailable', async () => {
+    const f = await fixture()
+    const captured = { parentSessionId: f.agent.id, inputs: f.authority.state.inputs, unverifiedHistory: false, primaryActorUserId: 7 }
+    const chunks = await f.authority.runCaptured(f.agent, captured, () => f.drain(f.options()))
+    expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'error', failure: { code: 'MODEL_EXECUTION_IDENTITY_FAILED' } } })
+    expect(f.adapter.physical).toBe(0)
+    expect(f.authority.calls).toHaveLength(0)
+    expect(await f.records()).toMatchObject([{ status: 'failed' }])
   })
 
   it('refuses explicit Session dispatch when its captured owner became unavailable during admission', async () => {

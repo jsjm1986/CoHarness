@@ -451,7 +451,8 @@ describe('DiscoverSection', () => {
     expect(actions.addSource).toHaveBeenCalledOnce()
     for (const [failure, text] of [
       [{ kind: 'invalid' }, en.sourceInvalid], [{ kind: 'duplicate' }, en.sourceDuplicate],
-      [{ kind: 'unavailable' }, en.sourceUnavailable], [{ kind: 'other', reason: 'boom' }, en.sourceFailed],
+      [{ kind: 'unavailable' }, en.sourceUnavailable], [{ kind: 'not-approved' }, en.sourceNotApproved],
+      [{ kind: 'options' }, en.sourceOptionsFailed], [{ kind: 'other', reason: 'boom' }, en.sourceFailed],
     ] as const) {
       set({ sourceFailure: failure })
       expect(screen.getByRole('alert').textContent).toBe(text)
@@ -462,6 +463,17 @@ describe('DiscoverSection', () => {
     expect(actions.toggleSources).toHaveBeenCalledOnce()
     set({ indexes: [] })
     expect(screen.queryByRole('list', { name: en.sourcesLabel })).toBeNull()
+  })
+
+  it('shows a source-option failure without offering input while choices are unavailable', () => {
+    const { set } = renderTab({ editing: true, indexOptions: undefined })
+    const dialog = within(screen.getByRole('dialog', { name: en.sourcesTitle }))
+    expect(dialog.queryByRole('button', { name: en.addSource })).toBeNull()
+    expect(screen.getByRole('dialog', { name: en.sourcesTitle }).querySelector('[aria-busy="true"]')).not.toBeNull()
+    set({ sourceFailure: { kind: 'options' } })
+    expect(dialog.getByRole('alert').textContent).toBe(en.sourceOptionsFailed)
+    expect(screen.getByRole('dialog', { name: en.sourcesTitle }).querySelector('[aria-busy="true"]')).toBeNull()
+    expect(dialog.queryByRole('button', { name: en.addSource })).toBeNull()
   })
 
   it('renders the Chinese copy and dates', () => {

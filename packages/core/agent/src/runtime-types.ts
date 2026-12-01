@@ -333,17 +333,26 @@ declare module '@deepseek-ai/cordis' {
     'agent/inbox/discarded'(this: Scoped<Agent>, payload: { agent: Agent; message: UserMessage }): void
     // ---- the machine's extension points ----
     /**
+     * Start one background driver. Request providers can leave their ingress
+     * context around `next()` while preserving the driver's own initiator.
+     * @param payload.agent - the agent whose queued work the driver owns.
+     * @param next - starts the driver and resolves when that activity settles.
+     * @mode waterfall
+     */
+    'agent/background'(this: Scoped<Agent>, payload: { agent: Agent }, next: () => Promise<void>): Promise<void>
+    /**
      * Reject a proposed step or replace the messages that enter it. Calling
      * `next()` preserves the current messages.
      * @param payload.agent - the agent proposing the step.
      * @param payload.messages - messages removed from the inbox for this step.
+     * @param payload.fromHistory - true when admission uses committed history and leaves the inbox untouched.
      * @param payload.turn - the turn that will own the step.
      * @param payload.step - the step proposed by the loop.
      * @param payload.signal - the current turn's cancellation signal.
      * Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.
      * @mode waterfall
      */
-    'agent/pre-step'(this: Scoped<Agent>, payload: { agent: Agent; messages: UserMessage[]; turn: number; step: number; signal: AbortSignal }, next: () => Promise<PreStepDecision>): Promise<PreStepDecision>
+    'agent/pre-step'(this: Scoped<Agent>, payload: { agent: Agent; messages: UserMessage[]; fromHistory?: true; turn: number; step: number; signal: AbortSignal }, next: () => Promise<PreStepDecision>): Promise<PreStepDecision>
     /**
      * Decide whether the proposed step may consume its inbox. A parked step leaves
      * both inboxes intact. History enters the step using already committed inputs.

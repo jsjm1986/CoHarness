@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-11-12-windows-runtime-job-ownership.md
 document:
-  en: cf0b849e3a2a0f3323dadf6362fcbd4278ee119c
-  zh: 00b30667fb503db004e9c19923536b4b6ca1f8a3
+  en: 786ed47f2f9eca1d9e75ab983126cbdf6e88d655
+  zh: bb24c11b24da19927c40fabcbda600de773bd253
 /agent-note-windows-local-runtime-job-ownership-and-pid-reuse-fencing:
   en: 15c38803c295e790
   zh: 2ad2129684e6fe8a
@@ -12,14 +12,14 @@ document:
   en: fe1368500cbca672
   zh: db415a2dd8023e9b
 /agent-note-windows-local-runtime-job-ownership-and-pid-reuse-fencing/decision:
-  en: 61e2f216bc8565e1
-  zh: 05965bb1abc4c86f
+  en: d50b2dc1bfc15408
+  zh: 55fd8fc0f13ab964
 /agent-note-windows-local-runtime-job-ownership-and-pid-reuse-fencing/alternatives-considered:
-  en: 54c93940bf14787b
-  zh: 8fbaee17861bb57a
+  en: 1e2297febf688d83
+  zh: 0decdec47393ed85
 /agent-note-windows-local-runtime-job-ownership-and-pid-reuse-fencing/consequences:
-  en: 812e64f60cdba899
-  zh: 1759f77028ce8e8a
+  en: 2887d4fef3cc2955
+  zh: ff297c2ae2cce2f8
 /agent-note-windows-local-runtime-job-ownership-and-pid-reuse-fencing/verification:
-  en: d611e80043f55a27
-  zh: 0679017592a6e1ff
+  en: e64240ceec90a5e9
+  zh: 67113112e1846540

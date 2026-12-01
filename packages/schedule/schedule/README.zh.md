@@ -54,7 +54,7 @@ cron 输入携带 `expression` 和 `time_zone`。表达式是标准五字段 Vix
 
 `update(ScheduleUpdateRequest)` 使用活动任务的原始 `sessionId` 和 `id`、编辑前捕获的完整 `expected: ScheduleRecord`，以及可选的 `title`、可选的 `prompt` 和可选的带判别字段的 `change`（`at`、`every`、`daily`、`weekly` 或 `cron`）的任意组合，修改任务名称、指令和时间。提供的 `title` 去除首尾空白后必须非空且不超过 120 个字符；提供的 `prompt` 去除首尾空白后必须非空。省略的字段保留已存储的值：提供名称或指令，或省略 `change`，都保留已存储的规则种类和已提交目标，而时间变更会重新确定起算时间。change 的种类可与已存记录的种类不同；所有组合均被接受，新规则按创建时相同的方式、以接受保存的时间计算目标。Daily、Weekly 与 Cron 的时间或时区变化时，按相同的夏令时缺失跳过、重叠选较早时点规则选择首个未来目标；Weekly 变更还会携带完整的星期集合，Cron 变更携带完整表达式。Every 的新间隔必须是至少 60 秒的安全整数；新的首个目标为宿主接受保存的时间加上该间隔。绝对 `at` 目标必须严格未来，并以相同 id 保存为 `kind: "at"`。一次性记录只存储 UTC 时点，不保留输入时区。同一种类内规范化后等价的规则不产生变更：不写入或重设目标，目标不变的一次性记录保留原 `after`/`at` 拼写，Cron 变更比较规范化表达式与时区，相同的 Every 间隔也不会重新确定起算时间。
 
-每次更新都是与创建、删除共用同一 FIFO 的完整记录 compare-and-set，并保留任务 id、原会话绑定、状态、最近一次回执和全部已保存历史。任务不存在或绑定不符返回 `schedule_not_found`；未运行任务返回 `schedule_ended`。若投递、目标推进或其他编辑改变了预期记录，更新返回 `schedule_conflict`，不覆盖该记录。名称、指令和时间校验错误保留各自的错误码；存储失败会拒绝，而非报告持久化成功。冲突后应刷新目录并重新捕获预期记录，再尝试修改。分阶段表单的保存和取消行为见[任务页面](../../client/ui-schedule/README.zh.md)。
+每次更新都是与创建、删除共用同一 FIFO 的完整记录 compare-and-set，并保留任务 id、原会话绑定、状态、最近一次回执和全部已保存历史。任务不存在或绑定不符返回 `schedule_not_found`；未运行任务返回 `schedule_ended`。若投递、目标推进或其他编辑改变了预期记录，更新返回 `schedule_conflict`，不覆盖该记录。名称、指令和时间校验错误保留各自的错误码；存储失败会拒绝，而非报告持久化成功。冲突后应刷新目录并重新捕获预期记录，再尝试修改。分阶段表单的保存和取消行为见[任务页面](../../client/ui-schedule/README.zh.md)。 若已确认的投递仍在等待写入任务行，先提交该投递，再用预期记录比较决定是否接受编辑。
 
 <a id="understand-the-implementation"></a>
 ## 理解实现
@@ -64,7 +64,7 @@ cron 输入携带 `expression` 和 `time_zone`。表达式是标准五字段 Vix
 
 `ScheduleService` 拥有一个版本 1 的 `schedule` domain、全局唯一的任务 id 和一个宿主定时器。每条任务同时存储会话绑定、记录及 `active` 或 `inactive` 状态；仅活动任务驱动定时器。已存储但缺少状态的记录规范化为 `active`，不会扫描或重建历史会话。管理写入与投递写入共用一个 FIFO。更新在队列内比较完整预期记录并采样 `Date.now()`；一次任务 put 修改规则、名称或指令，不替换绑定或发送历史。创建、删除和更新在排队结束、持久化开始前重新检查传入的取消信号；写入一旦开始，取消不会将其回滚。定时器重新读取实际时间，包括时钟回拨时在会话恢复后重新核对到期成员，并分段处理超过平台定时器上限的延迟。同一会话到期的 Every、Daily、Weekly 和 Cron 任务合并为一条消息；每条任务在投递判断后分别推进。即使批次中另一条任务持久化失败，已成功推进的任务仍参与宿主下一次定时计算。
 
-投递通过 `sessionController.resolveAgent` 解析原会话。插件来源的 `followup()` 同步将消息追加到会话收件箱；会话 flush 成功后确认持久投递。随后一次任务行 put 更新 `lastDelivery`，将实际回执与已发送提示文本快照追加到 `deliveryHistory.records`，并保存单次任务的 `inactive` 状态或周期任务的下一目标时间。回执包含发生时点 `scheduledAt`、确认时间 `deliveredAt` 和 `messageId`；它确认收件箱投递，不表示模型执行。flush 或任务 put 失败均不发布新的已保存记录。会话持久化与任务 put 是两次独立的持久写入；会话 flush 后崩溃或任务写入失败可能留下未记入发送记录的已投递消息，并再次投递相同提醒。
+投递通过 `sessionController.resolveAgent` 解析原会话。插件来源的 `followup()` 同步将消息追加到会话收件箱；会话 flush 成功后确认持久投递。随后一次任务行 put 更新 `lastDelivery`，将实际回执与已发送提示文本快照追加到 `deliveryHistory.records`，并保存单次任务的 `inactive` 状态或周期任务的下一目标时间。回执包含发生时点 `scheduledAt`、确认时间 `deliveredAt` 和 `messageId`；它确认收件箱投递，不表示模型执行。flush 或任务 put 失败均不发布新的已保存记录。宿主仍保有已确认的收件箱回执时，后续尝试用同一回执重试任务行写入。会话 flush 未确认或宿主在任务行提交前退出时，提醒可能重投。
 
 版本 1 的可选 `deliveryHistory` 保留在任务行中，其从旧到新排列的 `records` 和 `earlierRecordsUnavailable` 标志与状态及目标时间共同提交。新任务的记录为空，标志为 false。读取没有历史的任务时，仅呈现其已有的 `lastDelivery`（若存在），不含提示文本快照，标志为 true；读取不重写任务，也不从会话日志或当前提示文本重建缺失的投递或提示文本。后续追加保留 true 标志及已有回执。存储历史拒绝重复消息 id，以及与 `lastDelivery` 不一致的最新回执。
 
@@ -153,11 +153,11 @@ This is a scheduled message from the user
 <a id="known-limitations-and-deferred-work"></a>
 
 - 宿主必须运行才能投递提醒。恢复、入队或持久化失败时保留任务并记录警告，没有自动重试定时器。后续任务管理变更、其他计划唤醒或宿主重启可重试未完成投递。
-- 入队与任务写入不具有原子性，因此崩溃恢复不保证恰好投递一次。关闭宿主也会出于同一原因重复投递：同级的 fiber 并发拆卸，存储 facility 可能先于投递排空的确认写入而关闭。
+- 收件箱和任务行各自提交。一次投递中途被打断，重启后可能重复。
 - 删除会移除任务行及其已保存的投递记录：后续投递停止，任务离开 `list` 与 `catalog`，`history` 也不再解析到它。
 - 旧会话日志提醒需要明确重新创建。此前已物理删除的任务不会被恢复或虚构。
 - 仅可修改活动任务的管理字段。不支持暂停、执行状态、原会话以外的投递或每次运行新建会话。名称、指令和时间更新可由模型通过 `schedule_update` 修改其自身 Session 内的提醒，也可在 Web 详情中对所选任务修改；不支持跨会话转交工作流，产品权限策略尚未确定，会话绑定校验不等于调用者鉴权。
-- 对由被委派子 agent 拥有的 Session，当该 Agent 的委派深度大于零时，`create` 与 `update` 会以 `subagent_session` 拒绝（这正是委派封顶本身执行的记账，读取自持久化 session header，因此冷恢复后仍然成立）。投递会经由 Session controller 解析该绑定 Session，而后者拒绝被委派子 agent 的活跃 Agent，因此绑定到那里的任务永远无法投递。调用方限制属于工具层：`@deepseek-ai/dsh-tool-schedule` 会拒绝被委派调用方的每一个工具。`list`、`catalog`、`history` 与 `delete` 仍服务该 Session，所以在这条规则之前存储的任务仍可删除。
+- 对由被委派子 agent 拥有的 Session，当在线 Agent 的来源或深度记录了委派归属，或者冷会话的持久化 header 保存了这个归属时，`create` 与 `update` 会以 `subagent_session` 拒绝。冷会话只需读取 header。投递会经由 Session controller 解析该绑定 Session，而后者拒绝被委派子 agent 的活跃 Agent，因此绑定到那里的任务永远无法投递。调用方限制属于工具层：`@deepseek-ai/dsh-tool-schedule` 会拒绝被委派调用方的每一个工具。`list`、`catalog`、`history` 与 `delete` 仍服务该 Session，所以在这条规则之前存储的任务仍可删除。
 - Cron 使用五字段 Vixie 方言，因此最小间隔为一分钟，不支持亚分钟级调度。不接受扩展表达式：`L`、`W`、`#`、月份或星期名称、`@daily` 风格宏以及秒字段都会被拒绝。存储记录只保留规范化表达式，创建时提供的原始拼写不会被保留。
 - Daily、Weekly 与 Cron 的未来目标使用宿主当前的 IANA 数据；解码和重启绝不重新计算已提交的目标。UTC 目标仅支持 0001–9999 年；没有后续目标时，任务在投递后保留为未运行状态。
 - 已保存的发送记录在追加确认时按配置的 `deliveryHistoryDays` 窗口（以每条回执的 `deliveredAt` 向前计算）与 `deliveryHistoryRecords` 条数上限裁剪；新追加的最近一次回执始终保留，发生裁剪时任务标记更早记录不可用。JSON 后端把 Schedule domain 存在一个 `schedule.json` 文档中，因此每次任务变更都会重写全部保留任务及其历史，宿主也会把全部保留历史加载到内存。历史分页仅限制返回的记录数，不限制存储增长、保留的内存、提示文本字节数或写入成本。

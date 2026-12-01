@@ -145,6 +145,8 @@ export interface GatewayRuntimeRequestInit extends RequestInit {
   duplex?: 'half'
   /** Forward the current browser principal when this operation needs user authority. */
   principal?: boolean | GatewayRequestPrincipal
+  /** Internal runtime calls refuse all redirects, regardless of the supplied fetch option. */
+  redirect?: RequestRedirect
 }
 
 /** Default byte budget for JSON bodies returned by the private Gateway API. */
@@ -628,7 +630,8 @@ export class GatewayRuntime extends Service {
   private readonly verifiedHeaders = new WeakMap<object, { readonly header: string; readonly claims: GatewayPrincipalClaims }>()
   private readonly requests = new AsyncLocalStorage<{ principal: GatewayRequestPrincipal; interactive: boolean; operationId?: string }>()
   private readonly readinessRequests = new AsyncLocalStorage<string>()
-  private readonly sessionCreations = new Map<SessionId, Promise<GatewaySessionCreationAuthorization>>()
+  private readonly sessionCreations = new Map<SessionId,
+    Promise<GatewaySessionCreationAuthorization> | (() => Promise<GatewaySessionCreationAuthorization>)>()
   private readonly readinessPlugins: readonly string[]
   private readonly streamPrincipals: StreamPrincipalLeasePool | undefined
   private executionSettings: () => RuntimeExecutionSettings = () => ({ mode: 'resident' })
@@ -741,6 +744,7 @@ export class GatewayRuntime extends Service {
       ctx.root.effect(() => ctx.root.provide('webFetchTrustedProxyOrigins', approved),
         'gateway-runtime: project Web proxy policy')
     }
+    ctx.on('agent/background', (_payload, next) => this.requests.exit(next), { prepend: true })
     // Connection consults this provider before its token exchange and cookie;
     // a gateway-launched runtime admits only verified principal assertions, so
     // every absent or invalid answer is a denial. The `connection/request`
@@ -810,11 +814,6 @@ export class GatewayRuntime extends Service {
         claims: this.verifyRequestPrincipal(request.headers, header),
       }
       this.assertPurposePermitted(principal.claims, request.kind, requestMeta.method, requestMeta.pathname, request.url)
-      const draftStep = principal.claims.personalDraft
-      if (draftStep !== undefined && (request.kind !== 'http' || requestMeta.method !== 'POST'
-        || requestMeta.pathname !== (draftStep === 'prepare' ? '/api/prepare/v1/session.create' : '/api/admit/v1/session.prompt'))) {
-        throw new Error('personal draft assertion does not match the request')
-      }
       if (request.kind === 'upgrade' && request.signal !== undefined
         && (requestMeta.pathname === '/api/events.mux' || requestMeta.pathname === '/api/events.host')
         && this.streamPrincipals !== undefined) {
@@ -862,6 +861,11 @@ export class GatewayRuntime extends Service {
     pathname: string | undefined,
     url?: string,
   ): void {
+    const draftStep = claims.personalDraft
+    if (draftStep !== undefined && (kind !== 'http' || method !== 'POST'
+      || pathname !== (draftStep === 'prepare' ? '/api/prepare/v1/session.create' : '/api/admit/v1/session.prompt'))) {
+      throw new Error('personal draft assertion does not match the request')
+    }
     if (claims.purpose === 'runtime-asset') {
       const asset = claims.asset as NonNullable<GatewayPrincipalClaims['asset']>
       if (kind !== 'http' || method !== asset.method || url !== asset.path) {
@@ -1048,12 +1052,12 @@ export class GatewayRuntime extends Service {
   /**
    * Publish one pending lazy-creation capability for other Gateway Consumers.
    * @param sessionId - project root whose first append will materialize it.
-   * @param authorization - in-flight or resolved Gateway capability.
+   * @param authorization - in-flight or resolved capability, or a provider-owned acquisition function.
    * @returns an exact-registration disposer.
    */
   registerSessionCreation(
     sessionId: SessionId,
-    authorization: Promise<GatewaySessionCreationAuthorization>,
+    authorization: Promise<GatewaySessionCreationAuthorization> | (() => Promise<GatewaySessionCreationAuthorization>),
   ): () => void {
     const existing = this.sessionCreations.get(sessionId)
     if (existing !== undefined && existing !== authorization) {
@@ -1071,7 +1075,8 @@ export class GatewayRuntime extends Service {
    * @returns the capability promise, or undefined after materialization or rollback.
    */
   sessionCreation(sessionId: SessionId): Promise<GatewaySessionCreationAuthorization> | undefined {
-    return this.sessionCreations.get(sessionId)
+    const authorization = this.sessionCreations.get(sessionId)
+    return typeof authorization === 'function' ? authorization() : authorization
   }
 
   /**
@@ -1112,6 +1117,7 @@ export class GatewayRuntime extends Service {
 
   /**
    * Call the authenticated loopback API without exposing its bearer token to other plugins.
+   * The fetch rejects redirects so the request stays on the selected internal route.
    * @param path - absolute internal runtime API path.
    * @param options - fetch options and optional current-principal forwarding.
    * @returns the Gateway HTTP response.
@@ -1138,7 +1144,7 @@ export class GatewayRuntime extends Service {
     if (principal === true) headers.set(GATEWAY_PRINCIPAL_HEADER, this.requireCurrent().assertion)
     else if (principal !== false) headers.set(GATEWAY_PRINCIPAL_HEADER, principal.assertion)
     else headers.delete(GATEWAY_PRINCIPAL_HEADER)
-    return fetch(target, { ...init, headers })
+    return fetch(target, { ...init, headers, redirect: 'error' })
   }
 }
 

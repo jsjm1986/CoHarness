@@ -113,6 +113,7 @@ export class GatewayExecution extends ExecutionAuthority {
   })
 
   private readonly lifetime = new AbortController()
+  private readonly webhookAdmission = new AsyncLocalStorage<{ principal: GatewayRequestPrincipal; active: boolean }>()
   private readonly execution = new AsyncLocalStorage<{ agent: Agent; scope: ExecutionInheritance }>()
   private readonly toolScopes = new Map<ToolExecutionToken, ToolScope>()
   private readonly answeredScopes = new WeakMap<Session, Map<ExecutionScopeId, ScopedState>>()
@@ -145,7 +146,13 @@ export class GatewayExecution extends ExecutionAuthority {
     ctx.provide('userTerminalAuthorization', this.userTerminals)
     ctx.provide('userTerminalAdministration', this.userTerminals)
     ctx.provide('sshAuthorization', this.ssh)
-    registerWebhookDispatch(ctx, this.lifetime.signal)
+    ctx.on('agent/background', (_payload, next) => this.webhookAdmission.exit(next), { prepend: true })
+    registerWebhookDispatch(ctx, this.lifetime.signal, (principal, operation) => {
+      const admission = { principal, active: true }
+      return this.webhookAdmission.run(admission, async () => {
+        try { return await operation() } finally { admission.active = false }
+      })
+    })
     ctx.effect(() => async () => {
       this.userTerminals.dispose()
       this.ssh.dispose()
@@ -722,18 +729,9 @@ export class GatewayExecution extends ExecutionAuthority {
    */
   private admissionPrincipal(): GatewayRequestPrincipal | undefined {
     const interactive = this.dependencies.ctx.gatewayRuntime.interactive()
-    if (interactive !== undefined) return interactive.claims.purpose === undefined ? interactive : undefined
-    return this.dispatchPrincipal()
-  }
-
-  /**
-   * The purpose-bound dispatch assertion; the Gateway request hook restricts it
-   * to the managed intake route, so reaching it here proves dispatch authority.
-   * @returns the live dispatch principal, or undefined outside dispatch admission.
-   */
-  private dispatchPrincipal(): GatewayRequestPrincipal | undefined {
-    const current = this.dependencies.ctx.gatewayRuntime.current()
-    return current?.claims.purpose === 'webhook-dispatch' ? current : undefined
+    if (interactive !== undefined && interactive.claims.purpose === undefined) return interactive
+    const webhook = this.webhookAdmission.getStore()
+    return webhook?.active === true && webhook.principal.claims.expiresAt > Date.now() ? webhook.principal : undefined
   }
 
   /**
@@ -775,8 +773,8 @@ export class GatewayExecution extends ExecutionAuthority {
   }
 
   async runRequest<T>(agent: Agent, input: unknown, work: () => T): Promise<Awaited<T>> {
-    const principal = this.admissionPrincipal()
-    if (principal === undefined) return await work()
+    const principal = this.dependencies.ctx.gatewayRuntime.interactive()
+    if (principal === undefined || principal.claims.purpose !== undefined) return await work()
     await this.register(agent.session)
     await this.restoreInheritance(agent.session)
     const inherited = this.execution.getStore()?.agent === agent || !this.dependencies.ctx.agents.roots().includes(agent)
@@ -905,21 +903,13 @@ export class GatewayExecution extends ExecutionAuthority {
     } else {
       using observed = await this.dependencies.ctx.sessionQuery.observeSession(sessionId)
       await this.registerHeader(observed.header)
-      unverified = false
       let projected = EXECUTION_PROJECTION.init(observed.header, observed.inheritedEventCount)
-      for (const event of observed.events) {
-        projected = EXECUTION_PROJECTION.apply(projected, event)
-        if (event.type === 'gateway/execution') {
-          if (event.data.kind === 'accepted') {
-            current = executionState(event.data.state)
-            unverified = current.scopeId === undefined ? unverified || current.unverifiedHistory : current.unverifiedHistory
-          } else unverified ||= executionScope(event.data.scope).unverifiedHistory
-        } else if (event.type === 'user/message') {
-          unverified ||= hasUnverifiedExecutionInput(event.data)
-        }
-      }
+      for (const event of observed.events) projected = EXECUTION_PROJECTION.apply(projected, event)
+      current = projected.state
+      unverified = projected.unverified
+        || (projected.seeded && projected.inheritance === null && projected.state.inputs.length === 0)
     }
-    const state = executionState(await this.post('/capture', { sessionId, scopeId: current?.scopeId }))
+    const state = executionState(await this.post('/capture', { sessionId, scopeId: current.scopeId }))
     return executionScope({ parentSessionId: sessionId, scopeId: state.scopeId, inputs: state.inputs,
       primaryActorUserId: state.primaryActorUserId,
       unverifiedHistory: unverified || state.unverifiedHistory || state.inputs.length === 0 })
@@ -1088,7 +1078,7 @@ export class GatewayExecution extends ExecutionAuthority {
   async authorizeSelection(agent: Agent, preset: string): Promise<void> {
     if (preset !== 'auto' && preset !== 'danger-full-access') return
     const capability = preset === 'auto' ? 'auto-review' : 'plugin-management'
-    const principal = this.dependencies.ctx.gatewayRuntime.interactive() ?? this.dispatchPrincipal()
+    const principal = this.admissionPrincipal()
     if (principal === undefined) {
       await this.authorize(capability, agent)
       return

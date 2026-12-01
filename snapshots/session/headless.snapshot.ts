@@ -168,6 +168,24 @@ function records(log: string): JsonObject[] {
     .map(line => JSON.parse(line) as JsonObject)
 }
 
+/** Pin the platform's exact tool text while comparing every recorded event. */
+async function applyExpectedToolResults(events: JsonObject[], path: string): Promise<void> {
+  const remaining = new Map(Object.entries(JSON.parse(await readFile(path, 'utf8')) as Record<string, string>))
+  for (const event of events) {
+    if (event.type !== 'tool/result') continue
+    const { message } = event.data as { message: { toolCallId: string; content: Array<{ type: string; text?: string }> } }
+    const text = remaining.get(message.toolCallId)
+    if (text === undefined) continue
+    const [block] = message.content
+    if (message.content.length !== 1 || block?.type !== 'text') {
+      throw new Error(`Invalid platform expectation for tool result ${message.toolCallId}`)
+    }
+    block.text = text
+    remaining.delete(message.toolCallId)
+  }
+  expect([...remaining.keys()], path).toEqual([])
+}
+
 function headerOf(log: string): JsonObject {
   return records(log)[0] ?? {}
 }
@@ -634,7 +652,10 @@ function verifyAdvancedToolchain(logs: readonly SessionLog[]): void {
   expect(textOf(3)).toContain('WORKFLOW_CHILD_OK')
   expect(finalTextFromSession(logs[1]!.content)).toBe('DIRECT_CHILD_OK')
   expect(finalTextFromSession(logs[2]!.content)).toBe('WORKFLOW_CHILD_OK')
-  const headers = events.flatMap(event => event.type === 'request/header' ? [event.data.header] : [])
+  const declarations = events.filter(event => event.type === 'request/header')
+  expect(declarations.map(event => event.data.startsSeries)).toEqual([undefined, true, true])
+  expect(events.some(event => event.type === 'developer/message' && event.data.message.source.kind === 'tool-registry')).toBe(false)
+  const headers = declarations.map(event => event.data.header)
   expect(headers).toHaveLength(3)
   expect(headers[1]!.tools?.map(tool => tool.name)).toEqual(['run_code'])
   for (const header of [headers[0]!, headers[2]!]) {
@@ -1326,8 +1347,11 @@ describe('headless recorded-session snapshots', () => {
       }
       const actualSnapshots = normalizeSessionSnapshots(actualLogs.map(log => log.content), actualContext)
       const expectedSnapshots = normalizeSessionSnapshots(expected, contextOf(expected))
+      const toolResults = join(scenario.dir, `tool-results.${process.platform}.expected.json`)
       for (const [index, actual] of actualSnapshots.entries()) {
-        expect.soft(records(actual), `${scenario.name}: session ${index}`).toEqual(records(expectedSnapshots[index] as string))
+        const expectedRecords = records(expectedSnapshots[index] as string)
+        if (index === 0 && existsSync(toolResults)) await applyExpectedToolResults(expectedRecords, toolResults)
+        expect.soft(records(actual), `${scenario.name}: session ${index}`).toEqual(expectedRecords)
       }
       await verifyHeaders(scenario, actualLogs, actualContext)
 

@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Context } from '@deepseek-ai/cordis'
-import { SESSION_FORMAT_VERSION, SessionId, SessionSeq, type SessionEvent, type SessionHeader } from '@deepseek-ai/dsh-session'
+import { SESSION_FORMAT_VERSION, Session, SessionId, SessionSeq, type SessionEvent, type SessionHeader } from '@deepseek-ai/dsh-session'
 import type { ArchivedSessionEntry, WorkspaceArchiveSnapshot } from '@deepseek-ai/dsh-workspace'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { GoalId } from '@deepseek-ai/dsh-goal'
@@ -449,6 +449,40 @@ describe('archive-gateway synchronization', () => {
     expect(payload.sessions[0]?.messageCount).toBe(2)
     expect(payload.search.map(row => row.content)).toEqual(['initial', 'incremental'])
     await ctx.fiber.dispose()
+  })
+
+  it('retires the oldest cached projection when a live append fills the shared byte budget', async () => {
+    const first = SessionId('archive-cache-first')
+    const latest = SessionId('archive-cache-latest')
+    const entries = [archivedEntry(first, 1), archivedEntry(latest, 2)]
+    const content = 'x'.repeat(64 * 1024)
+    const histories = new Map(entries.map((entry, index) => [entry.sessionId,
+      Array.from({ length: 255 + index }, (_, seq) => event('user/message', seq, content)),
+    ]))
+    const readFrom = vi.fn(async (id: SessionId) => ({
+      meta: entries.find(entry => entry.sessionId === id)!.header,
+      events: histories.get(id)!,
+    }))
+    const postedLatest = Promise.withResolvers<undefined>()
+    const ctx = await syncContext({
+      snapshot: { revision: 16, archivedSessionIds: [first, latest] },
+      entries,
+      readFrom,
+      request: async (_path, init) => {
+        if (requestBody(init).includes(`"sessionId":"${latest}"`)) postedLatest.resolve(undefined)
+        return gatewayResponse()
+      },
+    })
+    try {
+      await postedLatest.promise
+      expect(readFrom).toHaveBeenCalledTimes(2)
+      const live = event('assistant/message', 256, content)
+      histories.get(latest)!.push(live)
+      ctx.emit('session/event', Session.create(latest), live)
+      await vi.waitFor(() => {
+        expect(readFrom.mock.calls.filter(([id]) => id === first)).toHaveLength(2)
+      }, { timeout: 3_000 })
+    } finally { await ctx.fiber.dispose() }
   })
 
   it('does not cache a projection whose read raced a session event', async () => {

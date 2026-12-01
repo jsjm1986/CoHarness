@@ -42,6 +42,7 @@ export type Mode =
   | 'ci-windows-blocking'
   | 'ci-windows-complete'
   | 'ci-windows-observational-ready'
+  | 'gateway-plugins'
   | 'node-compat'
   | 'check-all'
   | 'hygiene'
@@ -179,6 +180,7 @@ function parseMode(raw: string | undefined): Mode {
     case 'ci-windows-blocking':
     case 'ci-windows-complete':
     case 'ci-windows-observational-ready':
+    case 'gateway-plugins':
     case 'node-compat':
     case 'check-all':
     case 'hygiene':
@@ -187,7 +189,7 @@ function parseMode(raw: string | undefined): Mode {
       return raw
     default:
       throw new Error(
-        `run-gates: expected mode ci-primary | ci-linux-primary | ci-static | ci-lint-contracts-ready | ci-coverage | ci-coverage-scoped | ci-unit | ci-bench | ci-snapshot | ci-artifacts | ci-consumers | ci-consumers-scoped | ci-web-focused | ci-web-full | ci-windows-blocking | ci-windows-complete | ci-windows-observational-ready | node-compat | check-all | hygiene | doc-sync | doc-quick, got ${JSON.stringify(raw)}.`,
+        `run-gates: expected mode ci-primary | ci-linux-primary | ci-static | ci-lint-contracts-ready | ci-coverage | ci-coverage-scoped | ci-unit | ci-bench | ci-snapshot | ci-artifacts | ci-consumers | ci-consumers-scoped | ci-web-focused | ci-web-full | ci-windows-blocking | ci-windows-complete | ci-windows-observational-ready | gateway-plugins | node-compat | check-all | hygiene | doc-sync | doc-quick, got ${JSON.stringify(raw)}.`,
       )
   }
 }
@@ -360,6 +362,8 @@ export function gatesForMode(selected: Mode): Gate[] {
           ...gate.needs === undefined ? {} : { needs: gate.needs.filter(id => id !== 'build') },
           ...gate.after === undefined ? {} : { after: gate.after.filter(id => id !== 'build') },
         }))
+    case 'gateway-plugins':
+      return pluginTestGates()
     case 'node-compat':
       return nodeCompatGates()
     case 'check-all':

@@ -21,6 +21,7 @@ import type {
   WorkspaceListState,
 } from '@deepseek-ai/dsh-client-runtime/client'
 import type { ToolResultView } from '@deepseek-ai/dsh-api-remotes/client'
+import { toolEventViewSchema } from '@deepseek-ai/dsh-host-apiproxy/api/sessions.schema'
 import type { SelectionTarget } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { CHAT_READ_MAX_LINES, readCallLine, readCardModel } from '../src/client/tool/models/read-card-model.ts'
 import { createChatStore } from '@deepseek-ai/dsh-client-ui-conversation/src/client/stores.ts'
@@ -141,6 +142,20 @@ describe('readCardModel', () => {
     // documented generic-card default takes it, not a crash.
     const future = { card: 'chart' } as unknown as ToolResultView
     expect(readCardModel(settled({ resultView: future }))).toBeNull()
+  })
+
+  it.each([
+    ['a filename with no text', { path: null }],
+    ['a title with no text', { title: null }],
+    ['a language with no text', { lang: null }],
+    ['an unknown total', { totalLines: null }],
+    ['a fractional total', { totalLines: 0.5 }],
+    ['a negative total', { totalLines: -1 }],
+    ['an unknown line', { lines: [null] }],
+    ['a zero-based line', { lines: [{ number: 0, text: 'first line' }] }],
+  ])('declines a read view with %s', (_description, fields) => {
+    const wire = toolEventViewSchema.parse({ for: 'result', view: { ...resultRead({ title: 'Read file' }), ...fields } })
+    expect(readCardModel(settled({ resultView: wire.for === 'result' ? wire.view : null }))).toBeNull()
   })
 })
 
@@ -383,10 +398,15 @@ describe('DetailsPanel Output section (read)', () => {
     expect(contentTexts(view.container)).toContain('row-0')
   })
 
-  it('a non-read result keeps the flattened pre form', () => {
+  it.each([
+    ['no presentation', null],
+    ['an incomplete read view', { card: 'read', path: 'src/a.ts', totalLines: 1 }],
+    ['an incomplete line', { card: 'read', path: 'src/a.ts', totalLines: 1, lines: [{ number: 1 }] }],
+  ])('keeps the flattened result with %s', (_description, viewFields) => {
+    const wire = viewFields === null ? null : toolEventViewSchema.parse({ for: 'result', view: viewFields })
     const view = mount(snapshot({
       nodes: [settled({
-        callView: null, resultView: null,
+        callView: null, resultView: wire?.for === 'result' ? wire.view : null,
         content: [{ type: 'text', text: 'plain result' }],
       })],
     }), target)

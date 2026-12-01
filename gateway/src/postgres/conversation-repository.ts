@@ -1613,6 +1613,7 @@ export class ConversationRepository {
     migrate: (header: ConversationHeader, events: ConversationEvent[]) => {
       sessionFormatVersion: number
       seedLength: number | null
+      agentPreset?: string
       events: ConversationEvent[]
     },
   ): Promise<{ status: 'committed' | 'current'; revision: string; nextSeq: number; seedLength: number | null }> {
@@ -1700,9 +1701,10 @@ export class ConversationRepository {
         session_format_version=$2,seed_length=$3,next_seq=$4,event_count=$5,total_payload_bytes=$6,
         has_visible_content=$7,visible_content_seq=$8,
         last_prompt_at=CASE WHEN $9::bigint IS NULL THEN NULL ELSE to_timestamp($9/1000.0) END,
+        agent_preset=$10,
         updated_at=now(),version=version+1 WHERE ${this.predicate()} AND id=$1`,
       [sessionId, migrated.sessionFormatVersion, migrated.seedLength, nextSeq, migrated.events.length,
-        bytes, hasVisibleContent, visibleContentSeq, lastPromptAt])
+        bytes, hasVisibleContent, visibleContentSeq, lastPromptAt, migrated.agentPreset ?? sessionRow.agent_preset])
       if (sessionRow.root_session_id !== sessionId) {
         await client.query(`UPDATE ${this.schema}.conversation_sessions SET
           has_visible_content=tree.has_visible_content,visible_content_seq=tree.visible_content_seq,

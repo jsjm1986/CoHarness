@@ -80,9 +80,7 @@ export class DocumentTransport {
    * @param ctx - owning managed plugin context.
    * @param config - deployment-resolved transport admission and metadata bounds.
    */
-  constructor(private readonly ctx: Context, private readonly config: DocumentTransportConfig) {
-    ctx.effect(() => () => this.dispose(), 'userdoc-gateway: pending document requests')
-  }
+  constructor(private readonly ctx: Context, private readonly config: DocumentTransportConfig) {}
 
   /**
    * Bind the descriptor to the runtime's independently configured public document root.

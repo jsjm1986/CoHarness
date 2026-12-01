@@ -40,7 +40,9 @@ declare module '@deepseek-ai/cordis' {
      */
     'tools/post-execute'(this: Scoped<ToolsService>, exec: ToolExecution, result: Readonly<ToolExecutionResult>, next: () => Promise<PostToolDecision>): Promise<PostToolDecision>
     /**
-     * Observe the frozen, lossless-JSON final outcome. Listener failures are contained.
+     * Observe the frozen, lossless-JSON outcome of a call admitted to the pipeline.
+     * Batch entries cancelled before admission still settle in the batch result and Session log.
+     * Listener failures are contained.
      * Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): keyed by `exec.agent`.
      * @param exec - the execution object that traversed the pipeline.
      * @param result - a deep-frozen snapshot of the final returned result.

@@ -155,6 +155,8 @@ Supported profile fields are `apiKeyEnv`, `displayName`, `api`, `baseURL`, `mode
 
 The adapter forces pi-ai's SDK `maxRetries` to zero. URL compatibility may issue one additional request only after a clear endpoint-path mismatch; authentication (401/403), rate limits (429), server failures (5xx), network failures, and genuine SSE truncation are returned without URL fallback. The removed profile fields `maxRetries` and `maxRetryDelayMs` fail load instead of silently multiplying or hiding the separately composed agent-level retry budget. Idle expiry aborts the SDK's stable request signal and surfaces `TIMEOUT`; an earlier caller abort remains `ABORTED`. The temporary ordering queue used while an OpenAI-compatible text-thinking prefix is undecided is capped at 4,096 events or 8 MiB, and streamed text/tool fragments are joined once at block close.
 
+For an idle model attempt, the adapter reports `TIMEOUT` and transfers outstanding shutdown acknowledgement to the [LLM resource owner](../llm/README.md). OpenAI HTTP streams include any SDK response-body cancellation in that acknowledgement, even if the SDK has already ended its event stream. Native Responses requests retain the receipt of an outstanding header read and cancel any body delivered after expiry.
+
 <a id="endpoint-interrogation"></a>
 ## Endpoint interrogation
 
@@ -214,7 +216,7 @@ Every request carries the shared attribution header from dsh-llm's `attributionH
 <a id="request-headers"></a>
 ## Request headers
 
-Plugins can contribute model-hidden transport metadata through the synchronous `llm-pi-ai/request-headers` waterfall. Each inference call supplies immutable routing metadata (`PiAiRequestHeaderContext`) and a fresh `Headers` copy of its profile headers; when configured names differ only in capitalization, the last entry wins. The endpoint belongs to the prepared model, so concurrent calls and configuration changes cannot exchange header state. Listeners edit that copy, call `next()`, and release their references on return; `ctx.on()` removes their registration when the owning plugin unloads. Harness attribution is applied after all contributors, and pi-ai receives a detached header record.
+Plugins can contribute model-hidden transport metadata through the synchronous `llm-pi-ai/request-headers` waterfall. Each inference call supplies immutable routing metadata (`PiAiRequestHeaderContext`) and a fresh `Headers` copy of its profile headers; when configured names differ only in capitalization, the last entry wins. The endpoint belongs to the prepared model, so concurrent calls and configuration changes cannot exchange header state. Listeners edit that copy, call `next()`, and release their references on return; `ctx.on()` removes their registration when the owning plugin unloads. Harness attribution is applied after all contributors, and pi-ai receives a detached header record. The request metadata names the endpoint candidate selected for that attempt. Managed profiles use the credential reference supplied by governance and appear outside the personal settings directory.
 
 <a id="dependency-weight"></a>
 ## Dependency weight

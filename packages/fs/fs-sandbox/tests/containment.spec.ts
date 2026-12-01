@@ -26,3 +26,8 @@ it('recognizes a directory alias with a real identity', async () => {
   expect(await isPathUnder(alias, root, true)).toBe(true)
   expect(stat).toHaveBeenCalledTimes(2)
 })
+
+it('uses the case-insensitive fast path for differently cased children', async () => {
+  expect(await isPathUnder(resolve(root.toUpperCase(), 'child'), root, false)).toBe(true)
+  expect(stat).not.toHaveBeenCalled()
+})

@@ -348,26 +348,23 @@ describe('ClaudeMemberSession', () => {
     return pieces
   }
 
-  it('propagates an already-aborted open signal into the SDK options', async () => {
+  it('refuses to start a member query when the open signal was already canceled', async () => {
     const dir = root()
     const transport = new ClaudeMemberTransport(memberConfig(dir), spawnDouble())
     const session = await transport.open('claude-session-1', AbortSignal.abort())
-    scriptQuery([success('answer')])
-    await collectTurn(session)
-    // The turn's own signal is live; only the session controller aborted.
-    expect(captured[0]!.options.abortController?.signal.aborted).toBe(true)
+    await expect(collectTurn(session)).rejects.toMatchObject({ name: 'AbortError' })
+    expect(queryMock).not.toHaveBeenCalled()
     await session.dispose()
   })
 
-  it('propagates an open-signal abort that arrives after open', async () => {
+  it('refuses to start a member query when the open signal is later canceled', async () => {
     const dir = root()
     const transport = new ClaudeMemberTransport(memberConfig(dir), spawnDouble())
     const controller = new AbortController()
     const session = await transport.open('claude-session-1', controller.signal)
     controller.abort(new Error('stop'))
-    scriptQuery([success('answer')])
-    await collectTurn(session)
-    expect(captured[0]!.options.abortController?.signal.aborted).toBe(true)
+    await expect(collectTurn(session)).rejects.toMatchObject({ name: 'AbortError' })
+    expect(queryMock).not.toHaveBeenCalled()
     await session.dispose()
   })
 
@@ -384,17 +381,21 @@ describe('ClaudeMemberSession', () => {
     await session.dispose()
   })
 
-  it('refuses a member query that never requests its managed process', async () => {
+  it.each(['closes', 'cannot close'] as const)('refuses a member query without a process when dispose %s it', async (cleanup) => {
     const spawn = vi.fn(spawnDouble())
     const transport = new ClaudeMemberTransport(memberConfig(root()), spawn)
     const session = await transport.open('claude-session-1', signal)
     const query = queryFrom([success('answer')])
     const closing = vi.spyOn(query, 'close')
+    if (cleanup === 'cannot close') closing.mockImplementation(() => { throw new Error('SDK close failed') })
     queryMock.mockReturnValueOnce(query)
     try {
-      await expect(collectTurn(session)).rejects.toThrow('claude member SDK did not request a managed process')
+      await expect(collectTurn(session)).rejects.toThrow('claude member SDK turn failed')
       expect(spawn).not.toHaveBeenCalled()
-    } finally { await session.dispose() }
+    } finally {
+      if (cleanup === 'cannot close') await expect(session.dispose()).rejects.toThrow('claude member SDK cleanup failed')
+      else await session.dispose()
+    }
     expect(closing).toHaveBeenCalledOnce()
   })
 
@@ -421,7 +422,7 @@ describe('ClaudeMemberSession', () => {
     await session.dispose()
   })
 
-  it('fails the turn on a non-success result and keeps the reported errors', async () => {
+  it('fails the turn on a non-success result with a stable diagnostic', async () => {
     const dir = root()
     const transport = new ClaudeMemberTransport(memberConfig(dir), spawnDouble())
     const session = await transport.open('claude-session-1', signal)
@@ -432,12 +433,13 @@ describe('ClaudeMemberSession', () => {
       errors: ['hit the turn cap', 'second detail'],
       session_id: 'claude-session-1',
     } as unknown as SDKResultMessage])
-    await expect(collectTurn(session))
-      .rejects.toThrow('claude member turn failed (error_max_turns): hit the turn cap; second detail')
+    const turn = collectTurn(session)
+    await expect(turn).rejects.toThrow('claude member turn failed')
+    await expect(turn).rejects.not.toThrow('second detail')
     await session.dispose()
   })
 
-  it('reports "no result" when a failure result carries no error list', async () => {
+  it('reports the same diagnostic when a failure result carries no error list', async () => {
     const dir = root()
     const transport = new ClaudeMemberTransport(memberConfig(dir), spawnDouble())
     const session = await transport.open('claude-session-1', signal)
@@ -452,12 +454,11 @@ describe('ClaudeMemberSession', () => {
         session_id: 'claude-session-1',
       } as unknown as SDKResultMessage,
     ])
-    await expect(collectTurn(session))
-      .rejects.toThrow('claude member turn failed (error_during_execution): no result')
+    await expect(collectTurn(session)).rejects.toThrow('claude member turn failed')
     await session.dispose()
   })
 
-  it('rethrows an Error the SDK stream fails with', async () => {
+  it('normalizes an Error the SDK stream fails with', async () => {
     const dir = root()
     const transport = new ClaudeMemberTransport(memberConfig(dir), spawnDouble())
     const session = await transport.open('claude-session-1', signal)
@@ -468,7 +469,9 @@ describe('ClaudeMemberSession', () => {
         throw new Error('sdk stream died')
       })(), { close: vi.fn() })
     })
-    await expect(collectTurn(session)).rejects.toThrow('sdk stream died')
+    const turn = collectTurn(session)
+    await expect(turn).rejects.toThrow('claude member SDK turn failed')
+    await expect(turn).rejects.not.toThrow('sdk stream died')
     await session.dispose()
   })
 
@@ -483,8 +486,23 @@ describe('ClaudeMemberSession', () => {
         throw 'raw sdk failure'
       })(), { close: vi.fn() })
     })
-    await expect(collectTurn(session)).rejects.toThrow('raw sdk failure')
+    const turn = collectTurn(session)
+    await expect(turn).rejects.toThrow('claude member SDK turn failed')
+    await expect(turn).rejects.not.toThrow('raw sdk failure')
     await session.dispose()
+  })
+
+  it('releases the caller cancellation listener when concurrently disposed', async () => {
+    const controller = new AbortController()
+    const added = vi.spyOn(controller.signal, 'addEventListener')
+    const removed = vi.spyOn(controller.signal, 'removeEventListener')
+    const transport = new ClaudeMemberTransport(memberConfig(root()), spawnDouble())
+    const session = await transport.open('claude-session-1', controller.signal)
+    const first = session.dispose()
+    expect(session.dispose()).toBe(first)
+    await first
+    expect(added).toHaveBeenCalledOnce()
+    expect(removed).toHaveBeenCalledWith('abort', added.mock.calls[0]?.[1])
   })
 
   it('fails a turn that ends without a result message', async () => {

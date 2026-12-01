@@ -19,6 +19,7 @@ import {
   DEFAULT_PREPARED_SESSION_CACHE_SIZE,
   DEFAULT_WRITE_BATCH_MAX_DELAY_MS,
   MAX_WRITE_BATCH_DELAY_MS,
+  mountPersistenceProvider,
   PersistenceCoordinator,
   SessionPersistence,
   type SessionEventSuffix,
@@ -80,7 +81,7 @@ export class SqliteSessionPersistence extends SessionPersistence {
   private readonly store: SqliteStore
   private readonly coordinator: PersistenceCoordinator<number>
 
-  constructor(ctx: Context, public config: Config) {
+  constructor(ctx: Context, public config: Config, resources = ctx) {
     super(ctx)
     const preparedSessionCacheSize = config.preparedSessionCacheSize
       ?? DEFAULT_PREPARED_SESSION_CACHE_SIZE
@@ -93,7 +94,7 @@ export class SqliteSessionPersistence extends SessionPersistence {
       journalMode: config.journalMode ?? 'wal',
       busyTimeoutMs: config.busyTimeoutMs ?? DEFAULT_BUSY_TIMEOUT_MS,
     })
-    this.coordinator = new PersistenceCoordinator(this.ctx, this.store, {
+    this.coordinator = new PersistenceCoordinator(resources, this.store, {
       preparedSessionCacheSize,
       writeBatchMaxDelayMs,
       maxPendingEvents,
@@ -102,7 +103,7 @@ export class SqliteSessionPersistence extends SessionPersistence {
   }
 
   /** Reject self-contained path and ownership failures without loading Node SQLite. */
-  protected async [Service.init](): Promise<void> {
+  async [Service.init](): Promise<void> {
     await this.store.validatePath()
   }
 
@@ -172,7 +173,7 @@ export class SqliteSessionPersistence extends SessionPersistence {
    * @param events - validated events.
    * @param sourceRevision - revision used for compare-and-swap.
    * @param signal - optional cancellation before the synchronous transaction.
-   * @returns a promise settled after the transaction commits.
+   * @returns the successor revision committed by the transaction.
    */
   migrateStored(
     sourceStorage: SessionStorageMetadata,
@@ -180,7 +181,7 @@ export class SqliteSessionPersistence extends SessionPersistence {
     events: readonly SessionEvent[],
     sourceRevision: PersistenceRevision,
     signal?: AbortSignal,
-  ): Promise<void> {
+  ): Promise<PersistenceRevision> {
     return this.store.migrateStored(sourceStorage, currentStorage, events, sourceRevision, signal)
   }
   /* jscpd:ignore-end */
@@ -206,4 +207,14 @@ export class SqliteSessionPersistence extends SessionPersistence {
   }
 }
 
-export default SqliteSessionPersistence
+/** Mount SQLite Session persistence with database ownership retained through consumer cleanup. */
+export default {
+  name: 'session-persistence-sqlite',
+  inject: SqliteSessionPersistence.inject,
+  Config: SqliteSessionPersistence.Config,
+  apply(ctx: Context, config: Config): Promise<void> {
+    return mountPersistenceProvider(ctx, 'session-persistence-sqlite', async (service, resources) => {
+      await new SqliteSessionPersistence(service, config, resources)[Service.init]()
+    })
+  },
+}

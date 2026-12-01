@@ -455,6 +455,20 @@ describe('LocalPtySession readiness and output', () => {
     expect(session.status()).toEqual({ kind: 'running' })
   })
 
+  it('drains an in-flight terminal response that rejects after shutdown starts', async () => {
+    const terminal = new FakeTerminal()
+    const started = Promise.withResolvers<undefined>()
+    const response = Promise.withResolvers<undefined>()
+    terminal.write = () => { started.resolve(undefined); return response.promise }
+    const session = new LocalPtySession(terminal, config())
+    terminal.emitData('\x1b[6n')
+    await started.promise
+    const closing = session.close('close during terminal response')
+    response.reject(new Error('connection closed during response'))
+    await closing
+    expect(session.status()).toEqual({ kind: 'exited', exitCode: null, signal: 'SIGTERM' })
+  })
+
   it('coalesces terminal output that arrives while an emulator parse is pending', async () => {
     const terminal = new FakeTerminal()
     const session = new LocalPtySession(terminal, config())
@@ -594,6 +608,17 @@ describe('LocalPtySession readiness and output', () => {
       terminal.emitData('answer\r\n' + marker('B', 2))
       await vi.advanceTimersByTimeAsync(20)
       expect((await resumed.done).waitReason).toBe('stdin_read')
+    } finally { await session.close('test complete') }
+  })
+
+  it('records a basic Windows prompt marker before the first send', async () => {
+    const terminal = new FakeTerminal()
+    const nonce = '0'.repeat(24)
+    const session = new LocalPtySession(terminal, config(), nonce)
+    try {
+      terminal.emitData(`\x1b]133;B;${nonce};0\x07\x1b]133;D;0\x07dsh> `)
+      expect(session.consolePromptWithoutEditor).toBe(true)
+      expect(session.read({}).text).toContain('dsh> ')
     } finally { await session.close('test complete') }
   })
 

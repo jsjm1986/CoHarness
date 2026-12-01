@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -222,13 +222,13 @@ describe('composing a child agent from its parent', () => {
 
   it('joins the parent\'s own generation rather than remounting its preset', async () => {
     const parent = await agentOn(ctx, 'sess-shared', 'standard')
-    const before = livePresetMounts().length
+    const before = livePresetMounts(ctx.root.fiber).length
 
     await childOf(ctx, 'sess-shared-child', parent)
 
     // A remount would compose a second copy of every row in the preset; the
     // child must run on the plugin instances its parent already runs on.
-    expect(livePresetMounts()).toHaveLength(before)
+    expect(livePresetMounts(ctx.root.fiber)).toHaveLength(before)
   })
 
   it('keeps the child composed after its parent is disposed', async () => {
@@ -488,7 +488,7 @@ describe('composing from a broken preset', () => {
     // setup rolls the whole agent creation back.
     await expect(agentOn(scoped, 'sess-broken', 'damaged')).rejects.toThrow(PresetMountError)
     await expect(agentOn(scoped, 'sess-broken-2', 'damaged')).rejects.toThrow(/not valid YAML/)
-    expect(livePresetMounts().filter(mount => mount.presetId === 'damaged')).toHaveLength(0)
+    expect(livePresetMounts(scoped.root.fiber).filter(mount => mount.presetId === 'damaged')).toHaveLength(0)
   })
 
   it('refuses the standing key a cold reader would mount by', async () => {
@@ -595,7 +595,7 @@ describe('attributing a service to a subtree', () => {
       sessionId: SessionId('sess-torn'),
       setup: async (agentCtx: Context) => void await ctx.agentPresets.mount(agentCtx, 'standard'),
     })
-    const [mount] = livePresetMounts().filter(entry => entry.presetId === 'standard')
+    const [mount] = livePresetMounts(ctx.root.fiber).filter(entry => entry.presetId === 'standard')
     expect(mount).toBeDefined()
 
     await handle.dispose()
@@ -768,7 +768,7 @@ describe('editing a composition file', () => {
 
   /**
    * A context over a temp root holding one editable preset. The id is
-   * per-test because `livePresetMounts()` is a process-global registry.
+   * per-test so file mutations remain confined to their own roster.
    */
   async function editable(id: string): Promise<{ scoped: Context; path: string }> {
     const root = await mkdtemp(join(tmpdir(), 'dsh-preset-edit-'))
@@ -793,6 +793,10 @@ describe('editing a composition file', () => {
     expect(toolNames(scoped, second)).toEqual(['afterwards'])
     // The joined session keeps the generation it runs on.
     expect(toolNames(scoped, first)).toEqual(['before'])
+    const child = await scoped.agents.create({ sessionId: SessionId('sess-gen-child'), setup: (agentCtx) => {
+      scoped.agentPresets.composeFrom(agentCtx, first.ctx)
+    } })
+    expect(toolNames(scoped, child.agent)).toEqual(['before'])
   })
 
   it('gives two sessions racing the refreshed file one shared new generation', async () => {
@@ -809,36 +813,92 @@ describe('editing a composition file', () => {
     ])
     expect(toolNames(scoped, left)).toEqual(['afterwards'])
     expect(toolNames(scoped, right)).toEqual(['afterwards'])
-    expect(livePresetMounts().filter(mount => mount.presetId === 'raced')).toHaveLength(2)
+    expect(livePresetMounts(scoped.root.fiber).filter(mount => mount.presetId === 'raced')).toHaveLength(2)
   })
 
-  it('keeps a newer generation pointer when a stale refresh loses the swap race', async () => {
-    const { scoped, path } = await editable('guarded-refresh')
-    const preset = await scoped.agentPresets.resolve('guarded-refresh')
-    await agentOn(scoped, 'sess-guarded-refresh-seed', 'guarded-refresh')
-    const service = scoped.agentPresets as unknown as {
-      standing: Map<string, Map<string | undefined, Promise<{
-        key: unknown
-        scope: unknown
-        stamp: { mtimeMs: number; size: number }
-      }>>>
-      ensureStanding(current: typeof preset): Promise<unknown>
-    }
-    const generations = service.standing.get(preset.id)!
-    const stalePromise = generations.get(undefined)!
-    const stale = await stalePromise
+  it('closes a superseded watcher from a validation-only mount', async () => {
+    const { scoped, path } = await editable('watcher')
+    const directory = dirname(path), opened = join(directory, 'opened'), closed = join(directory, 'closed')
+    await writeFile(path, JSON.stringify([{ id: 'watch', name: pathToFileURL(join(FIXTURES, 'plugins', 'watch-directory.js')).href,
+      config: { directory, opened, closed } }]))
+    const old = await scoped.agentPresets.standingKeyFor('watcher')
+    await expect(readFile(opened, 'utf8')).resolves.toBe('opened')
     await writeFile(path, rowFor('afterwards'))
-    const { mtimeMs, size } = await stat(path)
-    const newer = { ...stale, stamp: { mtimeMs, size } }
-    const newerPromise = Promise.resolve(newer)
 
-    // `await pending` yields before the guarded delete, letting the winning
-    // refresher replace the pointer deterministically instead of by timing.
-    const refresh = service.ensureStanding(preset)
-    generations.set(undefined, newerPromise)
+    expect(await scoped.agentPresets.standingKeyFor('watcher')).not.toBe(old)
+    await vi.waitFor(() => expect(readFile(closed, 'utf8')).resolves.toBe('closed'))
+    expect(livePresetMounts(scoped.root.fiber).map(mount => mount.presetId)).toEqual(['watcher'])
+  })
 
-    expect(await refresh).toBe(newer)
-    expect(service.standing.get(preset.id)!.get(undefined)).toBe(newerPromise)
+  it('retains the edited composition for scoped readers and Agent finalizers', async () => {
+    const { scoped, path } = await editable('retained')
+    const reader = await scoped.agentPresets.acquireScope('retained')
+    const closing = Promise.withResolvers<undefined>(), finish = Promise.withResolvers<undefined>()
+    const handle = await scoped.agents.create({ sessionId: SessionId('retained-agent'), setup: async (agentCtx) => {
+      await scoped.agentPresets.mount(agentCtx, 'retained')
+      agentCtx.effect(() => async () => {
+        closing.resolve(undefined)
+        await finish.promise
+      })
+    } })
+    const keys = () => livePresetMounts(scoped.root.fiber).map(mount => mount.key)
+    try {
+      await writeFile(path, rowFor('afterwards'))
+      const currentKey = await scoped.agentPresets.standingKeyFor('retained')
+      expect(keys()).toEqual(expect.arrayContaining([reader.key, currentKey]))
+      const disposeAgent = handle.dispose()
+      try {
+        await closing.promise
+        await reader.dispose()
+        expect(toolNames(scoped, handle.agent)).toEqual(['before'])
+        expect(keys()).toContain(reader.key)
+      } finally {
+        finish.resolve(undefined)
+        await disposeAgent
+      }
+      await vi.waitFor(() => { expect(keys()).toEqual([currentKey]) })
+    } finally {
+      finish.resolve(undefined)
+      await reader.dispose()
+      await handle.dispose()
+    }
+  })
+
+  it('keeps the replacement when a removed preset finishes its pending activation', async () => {
+    const { scoped, path } = await editable('recreated')
+    const realm = 'recreated-realm'
+    const started = Promise.withResolvers<undefined>(), resume = Promise.withResolvers<undefined>()
+    const released = vi.fn()
+    const hook = vi.fn(async (scope: Context) => {
+      if (hook.mock.calls.length === 1) {
+        scope.effect(() => released)
+        started.resolve(undefined)
+        await resume.promise
+      }
+    })
+    scoped.agentPresets.registerRealm(realm, hook)
+    const join = (id: string) => scoped.agents.create({ sessionId: SessionId(id), setup: async (agentCtx) => {
+      await scoped.agentPresets.mount(agentCtx, 'recreated', realm)
+    } })
+    const pending = join('recreated-pending')
+    const refused = expect(pending).rejects.toThrow('the composition was retired during startup')
+    try {
+      await started.promise
+      await scoped.agentPresets.remove('recreated')
+      await mkdir(dirname(path))
+      await writeFile(path, rowFor('afterwards'))
+      const replacement = await join('recreated-first')
+      resume.resolve(undefined)
+      await refused
+      const next = await join('recreated-second')
+      expect(toolNames(scoped, replacement.agent)).toEqual(['afterwards'])
+      expect(toolNames(scoped, next.agent)).toEqual(['afterwards'])
+      expect(hook).toHaveBeenCalledTimes(2)
+      expect(released).toHaveBeenCalledOnce()
+    } finally {
+      resume.resolve(undefined)
+      await refused
+    }
   })
 
   it('hands a host reader the standing key without starting an agent', async () => {
@@ -848,7 +908,7 @@ describe('editing a composition file', () => {
 
     // The mount exists for the reader; no agent, session, or turn started.
     expect(key).toEqual({ agentPreset: 'cold-read' })
-    expect(livePresetMounts().filter(mount => mount.presetId === 'cold-read')).toHaveLength(1)
+    expect(livePresetMounts(scoped.root.fiber).filter(mount => mount.presetId === 'cold-read')).toHaveLength(1)
     expect(scoped.agents.get(SessionId('cold-read'))).toBeUndefined()
     // A second reader resolves the same generation, not a new mount.
     expect(await scoped.agentPresets.standingKeyFor('cold-read')).toBe(key)
@@ -862,17 +922,17 @@ describe('editing a composition file', () => {
     // before the deletion must get a mount failure, not an unstamped
     // generation that no later edit could ever refresh.
     const racer = scoped.agentPresets as unknown as {
-      ensureStanding(preset: { id: string; trust: 'user'; path: string }): Promise<unknown>
+      retainStanding(preset: { id: string; trust: 'user'; path: string }): Promise<unknown>
     }
-    await expect(racer.ensureStanding({ id: 'unstampable', trust: 'user', path }))
+    await expect(racer.retainStanding({ id: 'unstampable', trust: 'user', path }))
       .rejects.toThrow(PresetMountError)
-    expect(livePresetMounts().filter(mount => mount.presetId === 'unstampable')).toHaveLength(0)
+    expect(livePresetMounts(scoped.root.fiber).filter(mount => mount.presetId === 'unstampable')).toHaveLength(0)
   })
 
   it('keeps serving the mounted generation when the file cannot be statted', async () => {
     const { scoped, path } = await editable('stale')
     await agentOn(scoped, 'sess-stale-served', 'stale')
-    expect(livePresetMounts().filter(mount => mount.presetId === 'stale')).toHaveLength(1)
+    expect(livePresetMounts(scoped.root.fiber).filter(mount => mount.presetId === 'stale')).toHaveLength(1)
 
     await rm(path)
 
@@ -881,10 +941,11 @@ describe('editing a composition file', () => {
     // before the deletion still can, and it must be served the standing
     // generation rather than failed over a stat.
     const racer = scoped.agentPresets as unknown as {
-      ensureStanding(preset: { id: string; trust: 'user'; path: string }): Promise<unknown>
+      retainStanding(preset: { id: string; trust: 'user'; path: string }): Promise<{ dispose: () => Promise<void> }>
     }
-    await racer.ensureStanding({ id: 'stale', trust: 'user', path })
+    const reader = await racer.retainStanding({ id: 'stale', trust: 'user', path })
+    await reader.dispose()
 
-    expect(livePresetMounts().filter(mount => mount.presetId === 'stale')).toHaveLength(1)
+    expect(livePresetMounts(scoped.root.fiber).filter(mount => mount.presetId === 'stale')).toHaveLength(1)
   })
 })

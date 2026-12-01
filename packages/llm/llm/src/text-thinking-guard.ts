@@ -33,7 +33,6 @@ interface PendingTextBlock {
   readonly index: number
   readonly buffered: StreamChunk[]
   readonly sourceParts: string[]
-  sourceLength: number
   sourceBytes: number
   status: PrefixStatus | undefined
   probe: string | undefined
@@ -78,9 +77,9 @@ function possibleOpening(value: string): boolean {
   })
 }
 
-function prefixStatus(value: string): PrefixStatus {
+function prefixStatus(value: string, final = true): PrefixStatus {
   const first = firstNonWhitespace(value)
-  if (first === value.length) return 'plain'
+  if (first === value.length) return final ? 'plain' : 'pending'
   const candidate = value.slice(first)
   const opening = openingTag(value)
   if (opening === undefined) return possibleOpening(value) ? 'pending' : 'plain'
@@ -143,13 +142,12 @@ function assertPendingCapacity(state: PendingTextBlock, bytes: number): void {
 function appendText(state: PendingTextBlock, text: string): PrefixStatus {
   const bytes = deferredEncoder.encode(text).byteLength
   state.sourceParts.push(text)
-  state.sourceLength += text.length
   state.sourceBytes += bytes
   if (state.status === 'plain' || state.status === 'tagged') return state.status
 
   if (state.status === undefined) {
-    const source = sourceText(state)
-    const status = prefixStatus(source)
+    const source = text.trimStart()
+    const status = prefixStatus(source, false)
     state.status = status
     if (status === 'pending') {
       assertPendingCapacity(state, bytes)
@@ -179,15 +177,15 @@ function appendText(state: PendingTextBlock, text: string): PrefixStatus {
     return 'pending'
   }
 
-  const probe = `${state.probe ?? ''}${text}`
-  if (probe.length > MAX_OPENING_PROBE_CHARS) {
+  const probe = state.probe ? state.probe + text : text.trimStart()
+  const status = prefixStatus(probe, false)
+  if (status === 'pending' && probe.length > MAX_OPENING_PROBE_CHARS) {
     throw new GuardFailure(
       `model response prefix exceeded ${String(MAX_OPENING_PROBE_CHARS)} characters while its thinking tag was undecided`,
       'RESPONSE_TOO_LARGE',
     )
   }
   state.probe = probe
-  const status = prefixStatus(probe)
   state.status = status
   if (status === 'pending') {
     const opening = openingTag(probe)
@@ -207,7 +205,6 @@ function emptyPendingTextBlock(index: number): PendingTextBlock {
     index,
     buffered: [],
     sourceParts: [],
-    sourceLength: 0,
     sourceBytes: 0,
     status: undefined,
     probe: undefined,
@@ -256,6 +253,7 @@ export async function* guardTextThinkingStream(
   options: TextThinkingGuardOptions = {},
 ): AsyncGenerator<StreamChunk> {
   const states = new Map<number, PendingTextBlock>()
+  const plainBlocks = new Set<number>()
   const deferred: DeferredChunk[] = []
   let deferredHead = 0
   let deferredBytes = 0
@@ -311,7 +309,7 @@ export async function* guardTextThinkingStream(
           yield chunk
           return
         }
-        if (states.has(chunk.index)) {
+        if (states.has(chunk.index) || plainBlocks.has(chunk.index)) {
           yield chunk
           return
         }
@@ -323,15 +321,23 @@ export async function* guardTextThinkingStream(
         return
       }
       case 'text-delta': {
+        if (plainBlocks.has(chunk.index)) {
+          yield chunk
+          return
+        }
         const state = states.get(chunk.index) ?? emptyPendingTextBlock(chunk.index)
         states.set(chunk.index, state)
         state.buffered.push(chunk)
         const status = appendText(state, chunk.text)
         if (status === 'tagged') throw new GuardFailure(unsafeMessage(options), UNSAFE_MODEL_OUTPUT_CODE)
-        if (status === 'plain') yield* flush(state)
+        if (status === 'plain') {
+          plainBlocks.add(chunk.index)
+          yield* flush(state)
+        }
         return
       }
       case 'block-end': {
+        plainBlocks.delete(chunk.index)
         if (chunk.block.type !== 'text') {
           yield chunk
           return
@@ -343,11 +349,8 @@ export async function* guardTextThinkingStream(
           return
         }
         state.buffered.push(chunk)
-        const sourceStatus = state.status ?? prefixStatus(sourceText(state))
-        const finalStatus = prefixStatus(chunk.block.text)
-        if (sourceStatus !== 'plain' || finalStatus !== 'plain') {
-          throw new GuardFailure(unsafeMessage(options), UNSAFE_MODEL_OUTPUT_CODE)
-        }
+        assertSafe(sourceText(state), options)
+        assertSafe(chunk.block.text, options)
         yield* flush(state)
         return
       }

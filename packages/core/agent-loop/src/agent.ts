@@ -55,6 +55,7 @@ type StepEndReason = Extract<TurnEndReason, { kind: 'completed' | 'max-tokens' }
 
 type PreparedStep =
   | { kind: 'reject' }
+  | { kind: 'empty' }
   | {
     kind: 'enter'
     messages: UserMessage[]
@@ -174,9 +175,14 @@ export class ReactLoopAgent implements Agent {
    * @param preserveInbox - protect admitted human input and keep pending work through cancellation.
    */
   closeAdmission(preserveInbox = false): void {
-    this.admissionClosed = true
+    this.closeActivityAdmission()
     this.preserveInbox ||= preserveInbox
     this.inbox.closeAdmission(preserveInbox)
+  }
+
+  /** Stop new turns and maintenance while the current activity can still finalize its inbox writes. */
+  closeActivityAdmission(): void {
+    this.admissionClosed = true
   }
 
   /** Refuse busy release without cancelling a turn, maintenance task, or queued input. */
@@ -232,12 +238,14 @@ export class ReactLoopAgent implements Agent {
   }
 
   cancel(cause: AgentCancelCause, options: CancelOptions = {}): void {
-    if (!this.preserveInbox && !options.keepInbox) this.inbox.clear()
-    if (this.phase.kind !== 'idle') this.phase.wakeRequested = false
-    // Kept inbox work parks until the next waking send; a cancellation never
-    // turns an already accepted wake into an automatic replay.
-    this.pendingWakes.clear()
-    if (this.phase.kind !== 'idle') this.phase.abort.abort(cause)
+    try {
+      if (!this.preserveInbox && !options.keepInbox) this.inbox.clear()
+    } finally {
+      if (this.phase.kind !== 'idle') this.phase.wakeRequested = false
+      // Kept inbox work parks until the next waking send.
+      this.pendingWakes.clear()
+      if (this.phase.kind !== 'idle') this.phase.abort.abort(cause)
+    }
   }
 
   runMaintenance<T>(job: (signal: AbortSignal) => Promise<T>): Promise<T> {
@@ -261,7 +269,8 @@ export class ReactLoopAgent implements Agent {
         this.setPhase({ kind: 'idle', lastTurn: maintenance.lastTurn })
         try {
           const cause = abortedCancelCause(maintenance.abort.signal)
-          if (cause?.kind !== 'disposed' && maintenance.wakeRequested && this.inbox.hasPending) this.wakeDriver()
+          if (cause?.kind !== 'disposed' && maintenance.wakeRequested
+            && this.pendingWakes.size > 0 && this.inbox.hasPending) this.wakeDriver()
         } finally {
           done.resolve(undefined)
         }
@@ -278,6 +287,7 @@ export class ReactLoopAgent implements Agent {
    *   the inbox insertion so a reentrant cancel cannot reclassify it.
    */
   private wakeDriver(wakeAfterAbort = false): void {
+    if (this.admissionClosed) return
     if (this.phase.kind !== 'idle') {
       // Maintenance and aborted drivers cannot deliver the wake: latch it for
       // replay at convergence. Live drivers claim queued work themselves;
@@ -290,24 +300,34 @@ export class ReactLoopAgent implements Agent {
     }
     const driver = Promise.withResolvers<undefined>()
     this.activityDone = driver.promise
-    this.setPhase({
+    const phase: Phase = {
       kind: 'running',
       abort: new AbortController(),
       turn: this.phase.lastTurn,
       step: 0,
       wakeRequested: false,
-    })
+    }
+    this.setPhase(phase)
+    const settle = (): void => {
+      if (this.phase === phase) {
+        this.pendingWakes.clear()
+        this.setPhase({ kind: 'idle', lastTurn: phase.turn })
+      }
+      driver.resolve(undefined)
+    }
     let task: Promise<void>
     try {
-      task = this.loopCtx.agents.withInitiator(this, () => this.kick())
-    } catch {
-      // withInitiator rejects synchronously only when its scope is closing;
-      // kick is async. No driver started, so teardown can finish quiescence.
-      this.setPhase({ kind: 'idle', lastTurn: this.phase.lastTurn })
-      driver.resolve(undefined)
+      task = this.dispatch.waterfall('agent/background', {},
+        () => this.loopCtx.agents.withInitiator(this, () => this.kick()))
+    } catch (error: unknown) {
+      this.loopCtx.logger.warn('agent %s: background driver failed: %s', this.id, String(error))
+      settle()
       return
     }
-    void task.then(() => { driver.resolve(undefined) }, driver.reject)
+    void task.then(settle, (error: unknown) => {
+      this.loopCtx.logger.warn('agent %s: background driver failed: %s', this.id, String(error))
+      settle()
+    })
   }
 
   async whenIdle(): Promise<void> {
@@ -330,15 +350,14 @@ export class ReactLoopAgent implements Agent {
       while (await this.turn()) {}
     } catch (_error) {
       // Reported failures and cancellation are contained at the driver boundary.
-      // A failed or aborted turn parks accepted-but-unclaimed input until a
-      // later waking send, matching the existing cancellation contract.
-      this.pendingWakes.clear()
+      // Only a waking send received after cancellation can restart a failed or aborted turn.
+      if (this.phase.kind === 'running' && !this.phase.wakeRequested) this.pendingWakes.clear()
     } finally {
       /* v8 ignore next -- kick owns a running phase until this driver boundary */
       if (this.phase.kind === 'running') {
-        const { turn, wakeRequested } = this.phase
+        const { turn } = this.phase
         this.setPhase({ kind: 'idle', lastTurn: turn })
-        if ((wakeRequested || this.pendingWakes.size > 0) && this.inbox.hasPending) this.wakeDriver()
+        if (this.pendingWakes.size > 0 && this.inbox.hasPending) this.wakeDriver()
       }
     }
   }
@@ -379,6 +398,8 @@ export class ReactLoopAgent implements Agent {
     const signal = this.phase.abort.signal
     const admission = this.loopCtx.bail(agentCarrier(this), 'agent/before-inbox-claim', { agent: this, ...position, signal })
     if (admission === 'park') return { kind: 'reject' }
+    signal.throwIfAborted()
+    if (position.step === 1 && admission !== 'history' && this.pendingWakes.size === 0) return { kind: 'empty' }
     const claimed = admission === 'history' ? [] : this.inbox.claim(target, position.turn)
     const selection = this.stepModelSelection()
     const toolSet = await this.loopCtx.tools.resolve({ agent: this, modelSelection: selection, signal })
@@ -386,7 +407,7 @@ export class ReactLoopAgent implements Agent {
       const assembly = await this.loopCtx.systemPrompt.assemble({ ...assembleContextFor(this, signal), toolSet })
       signal.throwIfAborted()
       const decision = await this.dispatch.waterfall(
-        'agent/pre-step', { messages: claimed, ...position, signal },
+        'agent/pre-step', { messages: claimed, ...admission === 'history' ? { fromHistory: true } : {}, ...position, signal },
         (): Promise<PreStepDecision> => {
           const sections = renderContextSections(assembly)
           const context = this.runtimeContext.project(joinContextSections(sections), sections)
@@ -432,11 +453,17 @@ export class ReactLoopAgent implements Agent {
     phase.turn = turn
     let turnEnds: TurnEndReason | null = null
     let target: InboxTarget = 'next-turn'
+    let parkedTurns: readonly UserMessage[] | undefined
     try {
       while (true) {
         signal.throwIfAborted()
         const step = phase.step + 1
+        const queuedTurns = target === 'next-turn' ? this.inbox.nextTurn : undefined
         const decision = await this.preStep(target, { turn, step })
+        if (decision.kind === 'empty') {
+          turnEnds = { kind: 'completed' }
+          return false
+        }
         if (decision.kind === 'reject') {
           // The rejecting listener owns resumption; accepted input stays
           // parked instead of being offered to the same policy immediately.
@@ -454,6 +481,7 @@ export class ReactLoopAgent implements Agent {
           }
           signal.throwIfAborted()
           this.session.append('step/start', { turn, step })
+          if (decision.history && queuedTurns !== undefined) parkedTurns = queuedTurns
           phase.step = step
           const toolRecovery = new ToolCallRecovery()
           const stopRecovery = this.ctx.on('session/event', (session, event) => {
@@ -517,7 +545,12 @@ export class ReactLoopAgent implements Agent {
         this.throwError(error)
       }
     }
-    if (!this.inbox.hasPending) return false
+    if (parkedTurns !== undefined && this.inbox.nextTurn.length > 0) {
+      // A successful history turn releases the prompts parked by its caller's admission gate.
+      const ids = new Set(parkedTurns.map(message => message.id))
+      for (const message of this.inbox.nextTurn) if (ids.has(message.id)) this.pendingWakes.add(message.id)
+    }
+    if (!this.inbox.hasPending || (!phase.wakeRequested && this.pendingWakes.size === 0)) return false
     phase.abort = new AbortController()
     // A fresh controller makes a latch set on the old one stale: the live driver claims the queue itself.
     phase.wakeRequested = false
@@ -793,7 +826,7 @@ export class ReactLoopAgent implements Agent {
     } else if (startsSeries) {
       this.session.append('request/header', { header, reason: 'series' })
     }
-    if (baseline !== undefined && headerSeq !== undefined) {
+    if (baseline !== undefined && headerSeq !== undefined && !startsSeries) {
       const previousNames = new Set(baseline.tools?.map(tool => tool.name))
       const currentNames = new Set(tools.map(tool => tool.name))
       const additions = tools.filter(tool => !previousNames.has(tool.name))

@@ -138,9 +138,10 @@ describe('multiple Session appends', () => {
     const detach = ctx.sessions.enter(session)
     ctx.sessions.announce(session)
     const observed: number[] = []
+    const detachments: Promise<void>[] = []
     ctx.on('session/event', (current, event) => {
       expect(ctx.sessions.get(current.id)).toBe(current)
-      detach()
+      detachments.push(Promise.resolve(detach()))
       observed.push(event.seq)
     })
     session.append([
@@ -149,6 +150,7 @@ describe('multiple Session appends', () => {
     ])
     expect(observed).toEqual([0, 1])
     expect(ctx.sessions.get(session.id)).toBeUndefined()
+    await Promise.all(detachments)
   })
 
   it('folds preceding single appends before admitting an array', () => {

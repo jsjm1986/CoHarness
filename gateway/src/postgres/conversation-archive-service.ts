@@ -450,7 +450,7 @@ export class ConversationArchiveService {
     this.runtimeReader = reader
   }
 
-  /** Queue one archive tree's filesystem paths inside its purge transaction. */
+  /** Queue an archive tree's filesystem paths and retain conflicting byte proofs for manual review. */
   private async enqueueFileCleanup(
     client: PoolClient,
     archiveId: ConversationArchiveId,
@@ -461,14 +461,25 @@ export class ConversationArchiveService {
     if (unique.some(path => path.length === 0 || path.length > 4_096)) {
       throw new Error('archive content path is outside the cleanup path limit')
     }
-    await client.query(`INSERT INTO ${this.schema}.conversation_archive_file_cleanup(node_id,organization_id,archive_id,local_path,expected_sha256,expected_bytes)
-      SELECT ${this.nodeSql},$1,$2,f.local_path,min(f.sha256::text),min(f.byte_length)
-      FROM ${this.schema}.content_files f JOIN ${this.schema}.conversation_sessions s
-        ON (s.organization_id,s.runtime_namespace,s.id)=(f.organization_id,f.runtime_namespace,f.session_id)
-      JOIN ${this.nodeRows('conversation_archive_records')} a ON ${archiveSessionSql('s')}
-      WHERE f.organization_id=$1 AND a.archive_id=$2 AND f.local_path=ANY($3::text[])
-      GROUP BY f.local_path HAVING count(DISTINCT (f.sha256,f.byte_length))=1
-      ON CONFLICT (organization_id,archive_id,local_path) DO NOTHING`, [
+    await client.query(`WITH proofs AS (
+        SELECT DISTINCT f.local_path,f.sha256::text AS sha256,f.byte_length
+        FROM ${this.schema}.content_files f JOIN ${this.schema}.conversation_sessions s
+          ON (s.organization_id,s.runtime_namespace,s.id)=(f.organization_id,f.runtime_namespace,f.session_id)
+        JOIN ${this.nodeRows('conversation_archive_records')} a ON ${archiveSessionSql('s')}
+        WHERE f.organization_id=$1 AND a.archive_id=$2 AND f.local_path=ANY($3::text[])
+      )
+      INSERT INTO ${this.schema}.conversation_archive_file_cleanup AS queued
+        (node_id,organization_id,archive_id,local_path,expected_sha256,expected_bytes,next_attempt_at,last_error)
+      SELECT ${this.nodeSql},$1,$2,local_path,
+        CASE WHEN count(*)=1 THEN min(sha256) END,
+        CASE WHEN count(*)=1 THEN min(byte_length) END,
+        CASE WHEN count(*)=1 THEN now() ELSE 'infinity'::timestamptz END,
+        CASE WHEN count(*)>1 THEN jsonb_build_object('reason','conflicting-attachment-proofs','proofs',
+          jsonb_agg(jsonb_build_object('sha256',sha256,'bytes',byte_length::text) ORDER BY sha256,byte_length))::text END
+      FROM proofs GROUP BY local_path
+      ON CONFLICT (organization_id,archive_id,local_path) DO UPDATE SET
+        expected_sha256=NULL,expected_bytes=NULL,next_attempt_at='infinity',lease_until=NULL,last_error=EXCLUDED.last_error
+      WHERE queued.node_id=EXCLUDED.node_id AND EXCLUDED.next_attempt_at='infinity'`, [
       this.context.organizationId, archiveId, unique,
     ])
   }
@@ -521,6 +532,14 @@ export class ConversationArchiveService {
     row: ArchiveFileCleanupDbRow,
     outcome: ArchiveFileCleanup,
   ): Promise<void> {
+    if (outcome.status === 'quarantined') {
+      await client.query(`UPDATE ${this.schema}.conversation_archive_file_cleanup
+        SET lease_until=NULL,last_error=$3,next_attempt_at='infinity'
+        WHERE node_id=${this.nodeSql} AND organization_id=$1 AND id=$2`, [
+        this.context.organizationId, row.id, outcome.error,
+      ])
+      return
+    }
     if (outcome.status !== 'deferred') {
       await client.query(`DELETE FROM ${this.schema}.conversation_archive_file_cleanup
         WHERE node_id=${this.nodeSql} AND organization_id=$1 AND id=$2`, [this.context.organizationId, row.id])
@@ -556,7 +575,7 @@ export class ConversationArchiveService {
           return !current.has(row.local_path)
         })
       await this.finishFileCleanup(client, row, outcome)
-      if (outcome.status !== 'deferred') {
+      if (outcome.status === 'deleted' || outcome.status === 'missing' || outcome.status === 'retained') {
         completed += 1
         if (outcome.acknowledge) acknowledged.push(outcome.acknowledge)
       }

@@ -102,23 +102,35 @@ export class SandboxPwshExecutor extends PwshLocalExecutor {
         result => ({ ...result, sandbox: { mode, denied: false } }),
       )
     }
-    let confined: ConfinedArgv | undefined
-    const ex = await this.executeArgv(spec, async (signal) => {
-      const prepared = await this.confine(spec, { ...policy, mode }, signal)
-      signal.throwIfAborted()
-      confined = prepared
-      return prepared.argv
-    }, (process) => {
-      const facts = confined as ConfinedArgv
-      this.processFacts.set(process, {
-        mode,
-        enforcement: facts.enforcement,
-        denialSignatures: facts.denialSignatures,
-        runnerFailureRules: facts.runnerFailureRules,
-        runnerProgram: facts.argv[0],
-        workdir: spec.workdir,
+    const launch: { confined?: ConfinedArgv } = {}
+    let ex: ShellExecution
+    try {
+      ex = await this.executeArgv(spec, async (signal) => {
+        const prepared = await this.confine(spec, { ...policy, mode }, signal)
+        if (signal.aborted) {
+          prepared.releaseStartupFailureReport?.()
+          signal.throwIfAborted()
+        }
+        launch.confined = prepared
+        return prepared.argv
+      }, (process) => {
+        const facts = launch.confined as ConfinedArgv
+        this.processFacts.set(process, {
+          mode,
+          enforcement: facts.enforcement,
+          denialSignatures: facts.denialSignatures,
+          runnerFailureRules: facts.runnerFailureRules,
+          runnerProgram: facts.argv[0],
+          workdir: spec.workdir,
+        })
       })
-    })
+    } catch (error) {
+      launch.confined?.releaseStartupFailureReport?.()
+      throw error
+    }
+    const confined = launch.confined
+    const release = confined?.releaseStartupFailureReport
+    if (release !== undefined) void ex.done.then(release, release)
     return SandboxPwshExecutor.decorateResult(ex, (result) => {
       if (confined === undefined) return { ...result, sandbox: { mode, denied: false } }
       const { enforcement, denialSignatures, runnerFailureRules } = confined
@@ -192,7 +204,7 @@ export class SandboxPwshExecutor extends PwshLocalExecutor {
    * @returns the provider's exact argv and settlement-classification facts.
    */
   private confine(spec: ShellExecSpec, policy: SandboxPolicy, signal?: AbortSignal): Promise<ConfinedArgv> {
-    return this.ctx.sandbox.confine(this.argv(spec), policy, signal)
+    return this.ctx.sandbox.confine(this.argv(spec), policy, signal, { reportStartupFailure: true })
   }
 }
 /* jscpd:ignore-end */

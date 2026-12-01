@@ -1,6 +1,7 @@
 /** Gateway PostgreSQL session persistence provider. @module @deepseek-ai/dsh-session-persistence-gateway */
 
 import { createHash } from 'node:crypto'
+import { addAbortListener } from 'node:events'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-collaboration'
@@ -32,11 +33,13 @@ import {
   type SessionPreparation,
 } from '@deepseek-ai/dsh-session'
 import SessionPersistence, {
+  assertVersion,
   DEFAULT_PREPARED_SESSION_CACHE_SIZE,
   DEFAULT_MAX_PENDING_EVENTS_PER_SESSION,
   DEFAULT_WRITE_BATCH_MAX_DELAY_MS,
   DEFAULT_SESSION_HISTORY_INDEX_MAX_ITEMS,
   MAX_WRITE_BATCH_DELAY_MS,
+  mountPersistenceProvider,
   PersistenceCoordinator,
   SessionPersistenceRevision,
   type ReservedProjectDraft,
@@ -61,6 +64,7 @@ import SessionPersistence, {
   type SessionPersistencePageRequest,
   type StoredPrefix,
   type StoredSuffix,
+  validateStoredEvents,
 } from '@deepseek-ai/dsh-session-persistence'
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000
@@ -70,6 +74,7 @@ const GATEWAY_SESSION_RESPONSE_MAX_BYTES = DEFAULT_GATEWAY_RESPONSE_MAX_BYTES
 export const DEFAULT_GATEWAY_MAX_PENDING_BYTES = Math.floor(GATEWAY_SESSION_RESPONSE_MAX_BYTES * 0.75)
 /** One page has a 512 KiB event budget; retain bounded envelope headroom on the wire. */
 const GATEWAY_SESSION_PAGE_RESPONSE_MAX_BYTES = 1024 * 1024
+const MIGRATED_PAGE_CURSOR_PREFIX = 'migrated:'
 const EVENT_ENVELOPE_KEYS = new Set([
   'type',
   'seq',
@@ -83,7 +88,8 @@ const EVENT_ENVELOPE_KEYS = new Set([
 interface PendingSessionCreation {
   visibility: 'project' | 'private'
   header: GatewayWireHeader
-  authorization: Promise<SessionCreationAuthorization>
+  principal: GatewayRequestPrincipal
+  authorization?: Promise<SessionCreationAuthorization>
   unregister: () => void
 }
 
@@ -419,8 +425,10 @@ export class GatewaySessionPersistence extends SessionPersistence implements Per
   private readonly creations = new Map<SessionId, PendingSessionCreation>()
   private readonly drafts = new Map<SessionId, DraftReservationState>()
   private readonly requestTimeoutMs: number
+  private readonly creationLifetime = new AbortController()
+  private readonly creationTasks = new Set<Promise<unknown>>()
 
-  constructor(ctx: Context, config: Config = {}) {
+  constructor(ctx: Context, config: Config = {}, private readonly resources = ctx) {
     super(ctx)
     const requestTimeoutMs = config.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS
     if (!Number.isSafeInteger(requestTimeoutMs) || requestTimeoutMs < 1 || requestTimeoutMs > MAX_TIMER_DELAY_MS) {
@@ -431,30 +439,24 @@ export class GatewaySessionPersistence extends SessionPersistence implements Per
     if (!Number.isSafeInteger(maxPendingBytes) || maxPendingBytes < 1 || maxPendingBytes > DEFAULT_GATEWAY_MAX_PENDING_BYTES) {
       throw new RangeError(`session-persistence-gateway maxPendingBytes must be within 1..${String(DEFAULT_GATEWAY_MAX_PENDING_BYTES)}`)
     }
-    ctx.on('session/created', (session) => { this.rememberCreation(storageOf(session)) })
-    this.coordinator = new PersistenceCoordinator(this.ctx, this, {
+    resources.on('session/created', (session) => { this.rememberCreation(storageOf(session)) })
+    this.coordinator = new PersistenceCoordinator(resources, this, {
       preparedSessionCacheSize: config.preparedSessionCacheSize ?? DEFAULT_PREPARED_SESSION_CACHE_SIZE,
       writeBatchMaxDelayMs: config.writeBatchMaxDelayMs ?? DEFAULT_WRITE_BATCH_MAX_DELAY_MS,
       maxPendingEvents: config.maxPendingEvents ?? DEFAULT_MAX_PENDING_EVENTS_PER_SESSION,
       maxPendingBytes,
     })
-    ctx.on('session/disposed', (session) => {
-      void ctx.sessions.flush(session).then(
+    resources.on('session/disposed', (session) => {
+      if (this.creationLifetime.signal.aborted) return
+      this.trackCreationTask(resources.sessions.flush(session).then(
         async () => {
           this.forgetCreation(session.id)
-          const draft = this.drafts.get(session.id)
-          if (draft !== undefined) {
-            try {
-              await this.releaseDraft(draft.request)
-            } catch (error: unknown) {
-              this.ctx.logger.warn(`session-persistence-gateway: draft release for "${session.id}" deferred: ${String(error)}`)
-            }
-          }
+          await this.releaseDraftBestEffort(session.id)
         },
         () => {
           // The coordinator reports the failed retirement; retain creation identity for its retry.
         },
-      )
+      ))
     })
   }
 
@@ -711,6 +713,37 @@ export class GatewaySessionPersistence extends SessionPersistence implements Per
     request: SessionPersistencePageRequest = {},
     signal?: AbortSignal,
   ): Promise<SessionPersistencePage> {
+    const cursor = request.cursor
+    if (cursor?.startsWith(MIGRATED_PAGE_CURSOR_PREFIX)) {
+      const header = await this.readHeader(id, signal)
+      if (header === undefined) throw new SessionPersistenceNotFoundError(id)
+      if ((header.version as number) >= SESSION_FORMAT_VERSION) {
+        assertVersion(header)
+        throw new SessionPersistenceReadError('dependency', 'legacy page cursor must restart after migration')
+      }
+      return this.migratedPage(id, {
+        ...request,
+        cursor: SessionPersistenceReadCursor(cursor.slice(MIGRATED_PAGE_CURSOR_PREFIX.length)),
+      }, signal)
+    }
+    return this.readIndexedPage(id, request, signal)
+  }
+
+  private async migratedPage(id: SessionId, request: SessionPersistencePageRequest,
+    signal?: AbortSignal): Promise<SessionPersistencePage> {
+    const page = await super.readPage(id, request, signal)
+    return page.nextCursor === undefined ? page : {
+      ...page,
+      nextCursor: SessionPersistenceReadCursor(MIGRATED_PAGE_CURSOR_PREFIX + page.nextCursor),
+    }
+  }
+
+  private async readIndexedPage(
+    id: SessionId,
+    request: SessionPersistencePageRequest,
+    signal?: AbortSignal,
+    migrationError?: SessionPersistenceReadError,
+  ): Promise<SessionPersistencePage> {
     const query = new URLSearchParams({ sessionId: id })
     if (request.cursor !== undefined) query.set('cursor', request.cursor)
     if (request.beforeSeq !== undefined) query.set('beforeSeq', String(request.beforeSeq))
@@ -719,14 +752,15 @@ export class GatewaySessionPersistence extends SessionPersistence implements Per
     if (request.maxBytes !== undefined) query.set('maxBytes', String(request.maxBytes))
     if (request.maxEvents !== undefined) query.set('maxEvents', String(request.maxEvents))
     if (request.maxGroups !== undefined) query.set('maxGroups', String(request.maxGroups))
-    const value = record(await this.request(
+    const raw = await this.optional(
       `/internal/runtime/session/page?${query.toString()}`,
-      {},
       signal,
+      {},
       GATEWAY_SESSION_PAGE_RESPONSE_MAX_BYTES,
-    ))
-    if (value === undefined) throw new Error(`session "${id}" not found`)
-    if (typeof value.revision !== 'string' || value.revision === '') {
+    )
+    if (raw === undefined) throw new SessionPersistenceNotFoundError(id)
+    const value = record(raw)
+    if (typeof value?.revision !== 'string' || value.revision === '') {
       throw new SessionPersistenceReadError('protocol', 'Gateway returned an invalid session page revision')
     }
     let header: SessionHeader
@@ -735,9 +769,26 @@ export class GatewaySessionPersistence extends SessionPersistence implements Per
     } catch (error: unknown) {
       throw protocolReadError(error, 'Gateway returned an invalid session header')
     }
+    if (header.id !== id) {
+      throw new SessionPersistenceReadError('protocol', 'Gateway returned a page for another session')
+    }
+    if ((header.version as number) < SESSION_FORMAT_VERSION) {
+      if (migrationError !== undefined) throw migrationError
+      if (request.cursor !== undefined) {
+        throw new SessionPersistenceReadError('dependency', 'legacy page cursor must restart after migration')
+      }
+      try {
+        return await this.migratedPage(id, request, signal)
+      } catch (error: unknown) {
+        if (!(error instanceof SessionPersistenceReadError) || error.code !== 'dependency') throw error
+        // Publishing a migrated generation changes the source revision read by super.readPage.
+        return this.readIndexedPage(id, request, signal, error)
+      }
+    }
+    assertVersion(header)
     let events: SessionEvent[]
     try {
-      events = eventsFrom(value.events, (header.version as number) !== SESSION_FORMAT_VERSION)
+      events = eventsFrom(value.events)
     } catch (error: unknown) {
       throw protocolReadError(error, 'Gateway returned an invalid session event list')
     }
@@ -755,9 +806,6 @@ export class GatewaySessionPersistence extends SessionPersistence implements Per
     }
     if ((value.hasMore && cursor === undefined) || (!value.hasMore && cursor !== undefined)) {
       throw new SessionPersistenceReadError('protocol', 'Gateway returned an inconsistent session page continuation')
-    }
-    if (header.id !== id) {
-      throw new SessionPersistenceReadError('protocol', 'Gateway returned a page for another session')
     }
     const first = events[0]
     const last = events.at(-1)
@@ -781,7 +829,7 @@ export class GatewaySessionPersistence extends SessionPersistence implements Per
     return {
       meta: header,
       revision: SessionPersistenceRevision(value.revision),
-      events,
+      events: validateStoredEvents(header, events),
       startSeq,
       endSeq,
       hasMore: value.hasMore,
@@ -804,6 +852,7 @@ export class GatewaySessionPersistence extends SessionPersistence implements Per
   }
 
   private rememberCreation(storage: SessionStorageMetadata): PendingSessionCreation | undefined {
+    this.creationLifetime.signal.throwIfAborted()
     const header = wireHeader(storage)
     const creation = this.ctx.get('collaboration')?.currentCreation()
     if (creation === undefined) return this.creations.get(header.id)
@@ -819,17 +868,45 @@ export class GatewaySessionPersistence extends SessionPersistence implements Per
       }
       return existing
     }
-    const authorization = this.prepareCreation(header, creation.visibility, principal)
-    void authorization.catch(() => {})
     const pending: PendingSessionCreation = {
       visibility: creation.visibility,
       header,
-      authorization,
+      principal,
       unregister: () => {},
     }
-    pending.unregister = this.ctx.gatewayRuntime.registerSessionCreation(header.id, authorization)
+    pending.unregister = this.ctx.gatewayRuntime.registerSessionCreation(header.id, () => this.creationAuthorization(pending))
     this.creations.set(header.id, pending)
+    void this.creationAuthorization(pending)
     return pending
+  }
+
+  private creationAuthorization(creation: PendingSessionCreation): Promise<SessionCreationAuthorization> {
+    const signal = this.creationLifetime.signal
+    if (signal.aborted) return Promise.reject(new Error('Gateway Session persistence is closed'))
+    if (creation.authorization !== undefined) return creation.authorization
+    const authorization = this.prepareCreation(creation.header, creation.visibility, creation.principal, signal)
+    creation.authorization = authorization
+    void authorization.catch(() => {
+      if (creation.authorization === authorization) delete creation.authorization
+    })
+    this.trackCreationTask(authorization)
+    return authorization
+  }
+
+  private trackCreationTask(task: Promise<unknown>): void {
+    this.creationTasks.add(task)
+    const settled = () => { this.creationTasks.delete(task) }
+    void task.then(settled, settled)
+  }
+
+  private async awaitCreation(creation: PendingSessionCreation, signal?: AbortSignal): Promise<SessionCreationAuthorization> {
+    signal?.throwIfAborted()
+    const authorization = this.creationAuthorization(creation)
+    if (signal === undefined) return authorization
+    const aborted = Promise.withResolvers<never>()
+    using listener = addAbortListener(signal, () => { aborted.reject(signal.reason) })
+    void listener
+    return await Promise.race([authorization, aborted.promise])
   }
 
   private forgetCreation(id: SessionId, expected?: PendingSessionCreation): void {
@@ -843,13 +920,14 @@ export class GatewaySessionPersistence extends SessionPersistence implements Per
     header: GatewayWireHeader,
     visibility: 'project' | 'private',
     principal: GatewayRequestPrincipal,
+    signal: AbortSignal,
   ): Promise<SessionCreationAuthorization> {
     const value = record(await this.request('/internal/runtime/session/create', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ header, visibility }),
       principal,
-    }))
+    }, signal))
     if (typeof value?.authorization !== 'string' || value.authorization === '') {
       throw new Error('Gateway returned an invalid session creation authorization')
     }
@@ -864,7 +942,7 @@ export class GatewaySessionPersistence extends SessionPersistence implements Per
     signal?: AbortSignal,
   ): Promise<Response> {
     try {
-      return await this.ctx.gatewayRuntime.request(path, { ...init, signal: deadline.signal })
+      return await this.resources.gatewayRuntime.request(path, { ...init, signal: deadline.signal })
     } catch (error: unknown) {
       throw classifyGatewayReadError(error, signal, deadline.signal)
     }
@@ -907,7 +985,8 @@ export class GatewaySessionPersistence extends SessionPersistence implements Per
     }
   }
 
-  private async optional(path: string, signal?: AbortSignal, init: GatewayRuntimeRequestInit = {}): Promise<unknown> {
+  private async optional(path: string, signal?: AbortSignal, init: GatewayRuntimeRequestInit = {},
+    responseLimit = GATEWAY_SESSION_RESPONSE_MAX_BYTES): Promise<unknown> {
     signal?.throwIfAborted()
     const deadline = this.signal(signal)
     try {
@@ -916,7 +995,7 @@ export class GatewaySessionPersistence extends SessionPersistence implements Per
         await response.body?.cancel().catch(() => {})
         return undefined
       }
-      return await this.requestValue(response, GATEWAY_SESSION_RESPONSE_MAX_BYTES, deadline, signal)
+      return await this.requestValue(response, responseLimit, deadline, signal)
     } finally {
       deadline.dispose()
     }
@@ -972,7 +1051,7 @@ export class GatewaySessionPersistence extends SessionPersistence implements Per
    * @param events - migrated logical events; used to verify the committed cursor.
    * @param sourceRevision - revision that the remote transaction must match.
    * @param signal - optional cancellation of the migration request.
-   * @returns after the remote migration request settles.
+   * @returns the exact successor revision when this request committed it.
    */
   async migrateStored(
     sourceStorage: SessionStorageMetadata,
@@ -980,7 +1059,7 @@ export class GatewaySessionPersistence extends SessionPersistence implements Per
     events: readonly SessionEvent[],
     sourceRevision: PersistenceRevision,
     signal?: AbortSignal,
-  ): Promise<void> {
+  ): Promise<PersistenceRevision | undefined> {
     const targetHeader = wireHeader(currentStorage)
     const value = record(await this.optional('/internal/runtime/session/migrate', signal, {
       method: 'POST',
@@ -997,6 +1076,7 @@ export class GatewaySessionPersistence extends SessionPersistence implements Per
     }))
     if (value === undefined) return
     if ((value.result !== 'committed' && value.result !== 'current')
+      || typeof value.revision !== 'string' || value.revision === ''
       || !nonNegativeInteger(value.nextSeq)
       || (value.seedLength !== null && !nonNegativeInteger(value.seedLength))) {
       throw new SessionPersistenceReadError('protocol', 'Gateway returned an invalid session migration result')
@@ -1006,6 +1086,7 @@ export class GatewaySessionPersistence extends SessionPersistence implements Per
     if (value.nextSeq !== expectedNextSeq || (value.seedLength ?? null) !== (targetHeader.seedLength ?? null)) {
       throw new SessionPersistenceReadError('protocol', 'Gateway committed a divergent session migration')
     }
+    return value.result === 'committed' ? SessionPersistenceRevision(value.revision) : undefined
   }
 
   async readStoredRevision(id: SessionId, signal?: AbortSignal): Promise<PersistenceRevision | undefined> {
@@ -1041,7 +1122,7 @@ export class GatewaySessionPersistence extends SessionPersistence implements Per
   ): Promise<void> {
     const meta = storage.meta
     const creation = isMaterialized ? undefined : this.creations.get(meta.id)
-    const authorization = creation === undefined ? undefined : await creation.authorization
+    const authorization = creation === undefined ? undefined : await this.awaitCreation(creation, signal)
     await this.request('/internal/runtime/session/append', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -1055,10 +1136,24 @@ export class GatewaySessionPersistence extends SessionPersistence implements Per
       }),
     }, signal)
     if (creation !== undefined) this.forgetCreation(meta.id, creation)
-    if (!isMaterialized) {
-      const draft = this.drafts.get(meta.id)
-      if (draft !== undefined) await this.releaseDraft(draft.request)
+    if (!isMaterialized) await this.releaseDraftBestEffort(meta.id)
+  }
+
+  private async releaseDraftBestEffort(id: SessionId): Promise<void> {
+    const draft = this.drafts.get(id)
+    if (draft === undefined) return
+    try {
+      await this.releaseDraft(draft.request)
+    } catch (error: unknown) {
+      this.resources.logger.warn(`session-persistence-gateway: draft release for "${id}" deferred: ${String(error)}`)
     }
+  }
+
+  /** Join pending creation work and release its exact local registrations after the coordinator drains writes. */
+  async close(): Promise<void> {
+    this.creationLifetime.abort(new Error('Gateway Session persistence is closed'))
+    for (const id of this.creations.keys()) this.forgetCreation(id)
+    await Promise.allSettled(this.creationTasks)
   }
 
   async commitRepair(storage: SessionStorageMetadata, _tornMarker: undefined, closers: readonly SessionEvent[]): Promise<void> {
@@ -1095,4 +1190,14 @@ export class GatewaySessionPersistence extends SessionPersistence implements Per
   }
 }
 
-export default GatewaySessionPersistence
+/** Mount Gateway Session persistence with write routing retained through consumer cleanup. */
+export default {
+  name: 'session-persistence-gateway',
+  inject: GatewaySessionPersistence.inject,
+  Config: GatewaySessionPersistence.Config,
+  apply(ctx: Context, config: Config): Promise<void> {
+    return mountPersistenceProvider(ctx, 'session-persistence-gateway', (service, resources) => {
+      new GatewaySessionPersistence(service, config, resources)
+    })
+  },
+}

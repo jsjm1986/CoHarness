@@ -366,11 +366,15 @@ export class LocalBashExecutor extends ShellExecutor {
     let stdoutOffset = 0
     let stderrOffset = 0
     let resultPromise: Promise<ShellRunResult> | undefined
+    const range = running
     const proc: ShellExecution = {
       status: 'running',
       exitCode: null,
       signal: null,
       observed: { stdout: collected.stdout, stderr: observedStderr },
+      ...range === undefined ? {} : {
+        waitForRangeExit: async () => { await range.waitForExit() },
+      },
       done: spawned.then((outcome) => {
         // Any signal termination is killed, including a command signaling itself.
         if (proc.status === 'running') {

@@ -39,12 +39,12 @@ export function apply(ctx: Context): void {
 
   let readabilityChecks = 0
   const revokeDuringPreparation = process.env.DSH_SNAPSHOT_REVOKE_SESSION_REFERENCE === '1'
+  const readableSessionIds = (ids: readonly SessionId[]) => {
+    readabilityChecks += 1
+    return Promise.resolve(revokeDuringPreparation && readabilityChecks > 1 ? new Set() : new Set(ids))
+  }
   ctx.provide('collaboration', {
-    capture: () => ({
-      readableSessionIds: (ids: readonly SessionId[]) => {
-        readabilityChecks += 1
-        return Promise.resolve(revokeDuringPreparation && readabilityChecks > 1 ? new Set() : new Set(ids))
-      },
-    }),
+    capture: () => ({ readableSessionIds }),
+    readableSessionIdsForInput: (_target: SessionId, _input: unknown, ids: readonly SessionId[]) => readableSessionIds(ids),
   } as never)
 }

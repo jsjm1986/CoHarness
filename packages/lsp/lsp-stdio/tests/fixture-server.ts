@@ -19,7 +19,7 @@
  * - LSP_FAKE_EXIT_DELAY_MS / LSP_FAKE_EXIT_MARKER: delay protocol exit and record exit/termination.
  * - LSP_FAKE_NO_SHUTDOWN: "1" ignores the shutdown request (forces kill escalation).
  * - LSP_FAKE_ON_OPEN: server→client request to emit when a didOpen arrives, one of
- *   "configuration" | "applyEdit" | "notification" | "unknown"; the reply is logged to stderr.
+ *   "configuration" | "empty-configuration" | "applyEdit" | "notification" | "unknown"; the reply is logged to stderr.
  * - LSP_FAKE_ERROR: "1" answers textDocument/* requests with a JSON-RPC error response.
  * - LSP_FAKE_GARBAGE: "1" emits an unframed garbage byte before the initialize reply.
  *
@@ -183,14 +183,15 @@ function emitServerRequest(kind: string): void {
     return
   }
   const id = serverRequestId++
-  const method = kind === 'configuration'
+  const method = kind === 'configuration' || kind === 'empty-configuration'
     ? 'workspace/configuration'
     : kind === 'applyEdit'
       ? 'workspace/applyEdit'
       : kind === 'lifecycle'
         ? 'client/registerCapability'
         : 'window/showMessageRequest'
-  const params = kind === 'configuration' ? { items: [{ section: 'a' }, { section: 'b' }] } : {}
+  const configurationItems = kind === 'empty-configuration' ? [] : [{ section: 'a' }, { section: 'b' }]
+  const params = method === 'workspace/configuration' ? { items: configurationItems } : {}
   pendingServerRequests.set(id, method)
   send({ id, method, params })
 }

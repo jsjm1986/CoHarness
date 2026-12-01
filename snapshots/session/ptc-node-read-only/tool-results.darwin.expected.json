@@ -1,0 +1,3 @@
+{
+  "call_node_policy": "{\n  \"denied\": true,\n  \"emptyEnvironment\": true,\n  \"sameWorkspace\": true\n}\nFile sandbox enforcement is partial on this host."
+}

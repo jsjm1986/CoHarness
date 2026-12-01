@@ -230,6 +230,47 @@ describe('dsh-tool-workflow', () => {
     }
   })
 
+  it('allows parent shutdown when the foreground cleanup retry still fails', async () => {
+    const { ctx, engine, parent, session } = await setup()
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+    try {
+      engine.disposeError = new Error('cleanup remains unconfirmed')
+      const pending = execute(ctx, { script: SCRIPT, meta: META }, { agent: parent })
+      await vi.waitFor(() => { expect(engine.requests).toHaveLength(1) })
+      engine.settle({ value: null, stopReason: 'completed', agentsStarted: 0 })
+      expect((await pending).isError).toBe(true)
+      await parent.ctx.fiber.dispose()
+      expect(engine.disposed).toBe(2)
+      expect(warn).toHaveBeenCalledWith('workflow: retained cleanup failed: Error: cleanup remains unconfirmed')
+      expect(session.snapshotEvents().map(event => event.type)).not.toContain('tool-workflow/run-end')
+    } finally {
+      engine.retainedCompletion.resolve(undefined)
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('recovers foreground cleanup even after the session recorder is disabled', async () => {
+    const { ctx, engine, parent, session } = await setup()
+    vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+    const append = vi.spyOn(session, 'append').mockImplementation(() => { throw new Error('record unavailable') })
+    try {
+      engine.disposeError = new Error('cleanup remains unconfirmed')
+      const pending = execute(ctx, { script: SCRIPT, meta: META }, { agent: parent })
+      await vi.waitFor(() => { expect(engine.requests).toHaveLength(1) })
+      engine.settle({ value: null, stopReason: 'completed', agentsStarted: 0 })
+      expect((await pending).isError).toBe(true)
+      expect(ctx.bail(agentCarrier(parent), 'agent/idle-release-check', { agent: parent })).toBeUndefined()
+      await parent.ctx.fiber.dispose()
+      expect(engine.disposed).toBe(1)
+      engine.retainedCompletion.resolve(undefined)
+      await engine.retainedCompletion.promise
+      expect(append).toHaveBeenCalledTimes(1)
+    } finally {
+      engine.retainedCompletion.resolve(undefined)
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('drops only the original record when its parent scope ends', async () => {
     const { ctx, engine, parent, session } = await setup()
     const append = vi.spyOn(session, 'append')
@@ -299,6 +340,22 @@ describe('dsh-tool-workflow', () => {
     expect(rendered).toContain('workflow "audit" completed (7 agents)')
     expect(rendered).toContain('"findings"')
     expect(engine.disposed).toBe(1)
+  })
+
+  it('joins the foreground run when recording setup fails', async () => {
+    const { ctx, engine, parent } = await setup()
+    const setupFailure = vi.spyOn(parent.ctx, 'effect').mockImplementationOnce(() => {
+      throw new Error('recording unavailable')
+    })
+    try {
+      const result = await execute(ctx, { script: SCRIPT, meta: META }, { agent: parent })
+      expect(result.isError).toBe(true)
+      expect(engine.cancels).toEqual(['workflow recording setup failed'])
+      expect(engine.disposed).toBe(1)
+    } finally {
+      setupFailure.mockRestore()
+      await ctx.fiber.dispose()
+    }
   })
 
   it('records one top-level run and its members in the calling Session after cleanup', async () => {
@@ -625,6 +682,22 @@ describe('dsh-tool-workflow', () => {
       return ctx.jobs.readAt(jobId, 0, owner.id).chunks.map(chunk => chunk.text).join('')
     }
 
+    it('keeps cleanup under the job registry when background recording setup fails', async () => {
+      const { ctx, engine, parent } = await setupBackground()
+      engine.onStart = () => {
+        vi.spyOn(parent.ctx, 'effect').mockImplementationOnce(() => { throw new Error('recording unavailable') })
+      }
+      const result = await execute(ctx, { script: SCRIPT, meta: META, run_in_background: true }, { agent: parent })
+      expect(result.isError).toBe(true)
+      const [job] = ctx.jobs.list(parent.id)
+      expect(job).toBeDefined()
+      const settled = await ctx.jobs.wait(job!.id, 100, parent.id)
+      expect(settled.status).toBe('failed')
+      expect(settled.detail).toContain('recording unavailable')
+      expect(engine.cancels).toEqual(['workflow recording setup failed'])
+      expect(engine.disposed).toBe(1)
+    })
+
     it('keeps a background durable record after its tool plugin withdraws', async () => {
       const { ctx, engine, parent, session, toolScope } = await setupBackground()
       const append = vi.spyOn(session, 'append')
@@ -918,13 +991,16 @@ describe('dsh-tool-workflow', () => {
   })
 
   describe('composition with the sandboxed PTC workflow engine', () => {
-    it('retries failed foreground child cleanup before admitting another child', async () => {
+    it.each(['admission', 'shutdown'] as const)('retries failed foreground child cleanup during %s', async (recovery) => {
       const ctx = new Context()
       let allowCleanup = false, starts = 0
       const active = new Set<number>()
       const cleanup: Array<() => Promise<void>> = []
+      const recoveryStarted = Promise.withResolvers<undefined>()
+      const releaseChild = Promise.withResolvers<undefined>()
       onTestFinished(async () => {
         allowCleanup = true
+        releaseChild.resolve(undefined)
         await Promise.all(cleanup.map(dispose => dispose()))
         await ctx.fiber.dispose()
       })
@@ -943,6 +1019,10 @@ describe('dsh-tool-workflow', () => {
           active.add(id)
           const dispose = async (): Promise<void> => {
             if (id === 1 && !allowCleanup) throw new Error('foreground child cleanup remains unconfirmed')
+            if (id === 1 && recovery === 'shutdown') {
+              recoveryStarted.resolve(undefined)
+              await releaseChild.promise
+            }
             active.delete(id)
           }
           cleanup.push(dispose)
@@ -971,10 +1051,21 @@ describe('dsh-tool-workflow', () => {
       expect(starts).toBe(1)
       expect([...active]).toEqual([1])
       allowCleanup = true
-      expect((await execute(ctx, args, { agent: parent })).isError).toBe(false)
-      await ended.promise
+      if (recovery === 'admission') {
+        expect((await execute(ctx, args, { agent: parent })).isError).toBe(false)
+        await ended.promise
+      } else {
+        const shutdown = parent.ctx.fiber.dispose()
+        await recoveryStarted.promise
+        try {
+          expect(endings()).toHaveLength(0)
+        } finally {
+          releaseChild.resolve(undefined)
+          await shutdown
+        }
+      }
       expect(endings()).toHaveLength(1)
-      expect(starts).toBe(2)
+      expect(starts).toBe(recovery === 'admission' ? 2 : 1)
       expect(active.size).toBe(0)
     })
 

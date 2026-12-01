@@ -26,7 +26,8 @@ import { controlEnvironment, controlPipe } from './control-spawn.ts'
 import { SUBPROCESS_CONTROL_FD } from '@deepseek-ai/dsh-subprocess/control'
 import { linuxProcessGroupLiveMember } from './process-inspector.ts'
 import { signalWindowsTree } from './windows-taskkill.ts'
-import { OutputCollector, prepareManagedProcessBinding, type SpillFailureReporter } from './output.ts'
+import { OutputCollector, prepareManagedProcessBinding } from './output.ts'
+import type { DefaultSpillDirectory, ManagedProcessBinding, SpillFailureReporter } from './output.ts'
 
 type SpawnProcess = (
   program: string,
@@ -58,7 +59,7 @@ export function childEnv(extra?: Readonly<NodeJS.ProcessEnv>): NodeJS.ProcessEnv
 export interface SpawnInternals {
   /** Process spawner (defaults to `node:child_process` `spawn`). */
   spawn?: SpawnProcess
-  /** Directory for spill files (defaults to the OS temp dir). */
+  /** Caller-owned directory for spill files (defaults to private storage under the OS temp dir). */
   spillDir?: string
   /** Receives spill open/write failures; the runtime supplies its plugin logger, bare callers get a stderr line. */
   onSpillFailure?: SpillFailureReporter
@@ -264,15 +265,15 @@ function fallbackOwner(
  * Bind platform launch facts to the existing stdio, outcome, abort, and termination lifecycle.
  * @param spec - fully resolved argv, cwd, stdio, grace, cancellation, environment.
  * @param launch - platform streams, direct outcome, and managed-range owner.
- * @param internals - spill-directory override and spill failure reporter.
+ * @param binding - prepared binding, or launch-owned default storage.
  * @returns live subprocess handle.
  */
 export function bindManagedProcess(
   spec: SubprocessSpawnSpec,
   launch: ManagedProcessLaunch,
-  internals: Pick<SpawnInternals, 'spillDir' | 'onSpillFailure'> = {},
+  binding: ManagedProcessBinding = prepareManagedProcessBinding(),
 ): LocalSubprocessHandle {
-  const { spillDir, onSpillFailure } = prepareManagedProcessBinding(internals)
+  const { spillDir, onSpillFailure } = binding
   const { stdin, stdout, stderr } = launch
 
   const isCollect = (mode: SubprocessOutputMode): mode is SubprocessCollect =>
@@ -315,6 +316,7 @@ export function bindManagedProcess(
     if (stderrCollector !== undefined) stderr?.destroy()
     stdoutCollector?.seal()
     stderrCollector?.seal()
+    binding.releaseSpill?.()
   }
 
   let graceTimer: ReturnType<typeof setTimeout> | undefined
@@ -451,11 +453,14 @@ export function bindManagedProcess(
 /**
  * Spawn one detached PGID/taskkill fallback and bind the common lifecycle.
  * @param spec - fully resolved argv, cwd, stdio, grace, cancellation, environment.
- * @param internals - test-only spill-directory, platform, and taskkill overrides.
+ * @param internals - optional spill-directory, platform, and taskkill overrides.
+ * @param spillOwner - optional provider-owned default storage.
  * @returns live subprocess handle.
  */
-export function spawnSubprocess(spec: SubprocessSpawnSpec, internals: SpawnInternals = {}): LocalSubprocessHandle {
-  const binding = prepareManagedProcessBinding(internals)
+export function spawnSubprocess(
+  spec: SubprocessSpawnSpec, internals: SpawnInternals = {}, spillOwner?: DefaultSpillDirectory,
+): LocalSubprocessHandle {
+  const binding = prepareManagedProcessBinding(internals, spillOwner)
   const platform = internals.platform ?? process.platform
   const [program, ...args] = spec.argv
   const stdio: import('node:child_process').StdioOptions = [
@@ -467,13 +472,19 @@ export function spawnSubprocess(spec: SubprocessSpawnSpec, internals: SpawnInter
     while (stdio.length < SUBPROCESS_CONTROL_FD) stdio.push('ignore')
     stdio.push('overlapped')
   }
-  const child = (internals.spawn ?? spawn)(program as string, args, {
-    cwd: spec.cwd,
-    env: controlEnvironment(childEnv(spec.env), spec.stdio.control),
-    stdio,
-    detached: platform !== 'win32',
-    windowsHide: platform === 'win32',
-  })
+  let child: ChildProcess
+  try {
+    child = (internals.spawn ?? spawn)(program as string, args, {
+      cwd: spec.cwd,
+      env: controlEnvironment(childEnv(spec.env), spec.stdio.control),
+      stdio,
+      detached: platform !== 'win32',
+      windowsHide: platform === 'win32',
+    })
+  } catch (error) {
+    binding.releaseSpill?.()
+    throw error
+  }
   const direct = directChildResult(child)
   const pid = child.pid
   const owner = fallbackOwner(

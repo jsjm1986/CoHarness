@@ -13,8 +13,11 @@ import css from './HeaderAction.module.css'
  * @returns the persistent Header action and Session-scoped dialog.
  */
 export function SessionLogDownloadHeaderAction(props: SessionLogDownloadDialogProps): ReactNode {
-  const { sessionId, useSessionLogDownload, request, compact = false, t } = props
-  if (compact) return null
+  return props.compact ? null : <DesktopHeaderAction key={props.sessionId} {...props} />
+}
+
+function DesktopHeaderAction(props: SessionLogDownloadDialogProps): ReactNode {
+  const { sessionId, useSessionLogDownload, request, t } = props
   const entry = useSessionLogDownload(state => state.bySession[String(sessionId)])
   const busy = entry?.status === 'downloading'
   const [confirming, setConfirming] = useState(false)

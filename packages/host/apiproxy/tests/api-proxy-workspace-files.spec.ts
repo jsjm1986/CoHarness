@@ -856,8 +856,9 @@ describe('workspaceFiles RPC', () => {
     ctx.emit('fs/observed', target, { kind: 'absent' }, { agent: { session: live } })
     await vi.waitFor(() => { expect(rootCalls).toBe(1) })
     ctx.emit('fs/observed', target, { kind: 'present', version: FsVersion('late') }, { agent: { session: detached } })
-    detach()
+    const detaching = detach()
     releaseRoot()
+    await detaching
     await vi.waitFor(() => { expect(frames).toHaveLength(1) })
     expect(frames[0]).toMatchObject({ type: 'host/workspace-file-changed', sessionId: live.id })
     stop()

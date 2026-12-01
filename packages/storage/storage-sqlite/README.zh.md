@@ -30,6 +30,10 @@ kind: "package-reference"
 
 每个写入原语都是一条预处理语句：SQLite 的逐语句原子性无需显式事务即可满足 KV 约定，写入顺序仍由调用方负责（领域层写入链）。缺失目录和数据库文件会以仅所有者可访问的权限创建（`0o700`／`0o600`），与会话持久化 SQLite 后端一致。
 
+卸载会等待此后端实例的消费方排空，再关闭 SQLite 连接。
+
+配置 `DSH_MANAGED_DATA_MANIFEST` 后，文件数据库会在写入 schema 前将路径记录到受管数据清单。备份前须停下数据库写入方并关闭其连接。
+
 <a id="configuration-schemastery"></a>
 ## 配置（schemastery）
 

@@ -1,8 +1,7 @@
 /** Deterministic cached image versions for model requests. */
 
-import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { createHash } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import type { Sharp } from 'sharp'
 import { AttachmentError, ImageVariantId } from '@deepseek-ai/dsh-attachment'
 import type {
@@ -21,6 +20,7 @@ import {
 } from './encoding.ts'
 import { detectImage, encodedAlphaIsCompatible, probeImage } from './image.ts'
 import { requireSharp } from './sharp.ts'
+import { RequestImageCache } from './request-cache.ts'
 
 /** Transform version included in every cache and upload-index identity. */
 export const REQUEST_IMAGE_TRANSFORM_VERSION = 'request-image-v6'
@@ -117,10 +117,6 @@ async function createRequestImage(
   return isExhaustedEncoding(encodedVersion) ? encodedVersion.smallest : encodedVersion
 }
 
-function cachePath(root: string, hash: string): string {
-  return join(root, 'request-images', hash.slice(0, 2), hash)
-}
-
 async function readCached(
   path: string,
   target: ImageRequestTarget,
@@ -157,27 +153,16 @@ async function verifyRequestImage(
   return { ...image, hasAlpha: detected.hasAlpha }
 }
 
-async function writeCached(path: string, data: Uint8Array): Promise<void> {
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 })
-  const temporary = `${path}.${randomUUID()}.tmp`
-  try {
-    await writeFile(temporary, data, { mode: 0o600, flag: 'wx' })
-    await rename(temporary, path)
-  } finally {
-    await rm(temporary, { force: true })
-  }
-}
-
 /**
  * Generate or reuse one request image below the local attachment cache root.
- * @param root - absolute attachment cache root; variants use its `request-images` child.
+ * @param cacheRoot - absolute attachment cache root or instance-owned cache policy.
  * @param attachment - verified normalized attachment bytes and reference.
  * @param target - exact route-chosen dimensions and byte target; a target above the source keeps the source size.
  * @param signal - optional cancellation for cache I/O and image transformation.
  * @returns verified request bytes and deterministic variant identity.
  */
 export async function readRequestImageFile(
-  root: string,
+  cacheRoot: string | RequestImageCache,
   attachment: StoredImageAttachment,
   target: ImageRequestTarget,
   signal?: AbortSignal,
@@ -187,14 +172,17 @@ export async function readRequestImageFile(
   const source = await probeImage(attachment.data)
   const variantId = requestImageVariantId(attachment.ref, target)
   const hash = String(variantId).slice('sha256:'.length)
-  const path = cachePath(root, hash)
-  const cached = await readCached(path, target, source.hasAlpha, signal)
+  const cache = typeof cacheRoot === 'string' ? new RequestImageCache(cacheRoot) : cacheRoot
+  const path = cache.path(hash)
+  const cached = await cache.usable(path) ? await readCached(path, target, source.hasAlpha, signal) : undefined
   const created = cached ?? await createRequestImage(attachment, target, source.hasAlpha)
   const version = cached ?? (created.data === attachment.data
     ? { ...created, hasAlpha: source.hasAlpha }
     : await verifyRequestImage(created, source.hasAlpha))
   signal?.throwIfAborted()
-  if (cached === undefined && version.data !== attachment.data) await writeCached(path, version.data)
+  if (cached !== undefined) await cache.touch(path)
+  else if (version.data !== attachment.data) await cache.write(path, version.data, signal)
+  signal?.throwIfAborted()
   return {
     variantId,
     attachment: attachment.ref,

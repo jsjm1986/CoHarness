@@ -353,6 +353,67 @@ describe('settings domain', () => {
     expect(JSON.stringify(value)).not.toContain('user-secret')
   })
 
+  it('describes mutually recursive settings through the RPC with intact references and redacted layers', async () => {
+    interface Group { members?: Member[] }
+    interface Member { groups?: Group[]; accessCode?: string }
+
+    const group: z<Group> = z.lazy(() => groupBody)
+    const member: z<Member> = z.lazy(() => memberBody)
+    const accessCode = z.string().role('secret').default('sample-schema-default')
+    const members = z.array(member)
+    const groups = z.array(group)
+    const groupBody = z.object({ members })
+    const memberBody = z.object({ groups, accessCode })
+    const label = z.string().default('sample-public-label')
+    const schema = z.object({ group, member, label })
+    const namespace = settingsNamespace('recursive-directory')
+    const user = { group: { members: [{ groups: [], accessCode: 'sample-user-value' }] } }
+    const base = { member: { groups: [], accessCode: 'sample-base-value' } }
+    const ctx = await harness({ settings: { doc: { [namespace]: user } } })
+    try {
+      ctx.settings.register(namespace, schema, { base })
+      const api = createApiProxy(ctx, DEFAULTS)
+      const reply = expectOk(await api.settings.describe(request({})))
+      const encoded = JSON.stringify(reply)
+      const wire = (JSON.parse(encoded) as typeof reply).namespaces.find(view => view.ns === namespace)
+      if (wire === undefined) throw new Error('Recursive settings are missing from the describe reply')
+      expect(wire).toMatchObject({
+        schema: {
+          uid: schema.uid,
+          refs: {
+            [schema.uid]: { type: 'object', dict: { group: group.uid, member: member.uid, label: label.uid } },
+            [group.uid]: { type: 'lazy', inner: groupBody.uid },
+            [groupBody.uid]: { type: 'object', dict: { members: members.uid } },
+            [members.uid]: { type: 'array', inner: member.uid },
+            [member.uid]: { type: 'lazy', inner: memberBody.uid },
+            [memberBody.uid]: { type: 'object', dict: { groups: groups.uid, accessCode: accessCode.uid } },
+            [groups.uid]: { type: 'array', inner: group.uid },
+            [accessCode.uid]: { type: 'string', meta: { role: 'secret' } },
+            [label.uid]: { type: 'string', meta: { default: 'sample-public-label' } },
+          },
+        },
+        value: { label: 'sample-public-label' },
+        secrets: [{ path: ['group'], set: true }, { path: ['member'], set: true }],
+      })
+      expect(Object.keys((wire.schema as { refs: Record<string, unknown> }).refs)).toHaveLength(9)
+      expect(wire.base).toEqual({})
+      expect(wire.user).toEqual({})
+      expect(encoded).not.toMatch(/sample-(?:schema-default|base-value|user-value)/u)
+
+      const restored = new z(wire.schema as typeof schema)
+      expect(restored({ group: { members: [{ groups: [{ members: [] }] }] } }).group)
+        .toEqual({ members: [{ groups: [{ members: [] }] }] })
+
+      const local = ctx.settings.describe().find(view => view.ns === namespace)
+      expect(local).toMatchObject({
+        schema: { refs: { [accessCode.uid]: { meta: { default: 'sample-schema-default' } } } },
+        base,
+        user,
+        value: { ...base, ...user, label: 'sample-public-label' },
+      })
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it('opens the provider-resolved document without accepting a browser path', async () => {
     const ctx = await harness({ settings: {
       documentPath: '/tmp/described-settings.yaml',

@@ -40,7 +40,7 @@ import {
 } from './content.ts'
 import type { FileAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { guardTextThinkingStream } from './text-thinking-guard.ts'
-import type { LlmOperationDefinition, LlmOperationDispatch, LlmOperationFactories, LlmOperationInput, LlmOperationParameters, LlmOperationRequest, LlmOperationResult } from './operations.ts'
+import type { LlmDeferCleanup, LlmOperationDefinition, LlmOperationDispatch, LlmOperationFactories, LlmOperationInput, LlmOperationParameters, LlmOperationRequest, LlmOperationResult } from './operations.ts'
 import type { NativeModelStreamParameters, NativeModelStreamRequest } from './native-stream.ts'
 import { assertPreparedOperationInput, createPreparedOperation } from './operation-call.ts'
 import { assertModelPolicy, authorizeModelPolicy, captureModelPolicy, type CapturedModelPolicy } from './model-policy.ts'
@@ -238,9 +238,10 @@ export interface PreparedAdapterCall {
    * @param options - assembled request with effective cancellation.
    * @param dispatchRequest - when present, rechecks authorization immediately before
    * each provider request after asynchronous preparation; absent uses direct adapter execution.
+   * @param deferCleanup - report outstanding owned transport cleanup before returning a deadline or cancellation.
    * @returns the owned provider stream.
    */
-  stream(options: GenerateOptions, dispatchRequest?: LlmOperationDispatch): AsyncIterable<StreamChunk>
+  stream(options: GenerateOptions, dispatchRequest?: LlmOperationDispatch, deferCleanup?: LlmDeferCleanup): AsyncIterable<StreamChunk>
 }
 
 /** One native model operation whose exact request is recorded before its once-only execution. */
@@ -339,20 +340,24 @@ export abstract class LlmAdapter {
   async prepareCall(provider: string, model: string, signal?: AbortSignal): Promise<PreparedAdapterCall> {
     return {
       model: await this.resolveModel(provider, model, signal),
-      stream: (options, dispatchRequest) => this.stream(options, dispatchRequest),
+      stream: (options, dispatchRequest, deferCleanup) => this.stream(options, dispatchRequest, deferCleanup),
     }
   }
 
   /**
    * Stream one model call as raw chunks. The only required method.
-   * Iterator completion or rejection includes owned transport cleanup; early
-   * `return()` confirms quiescence only when its result has `done: true`.
+   * Iterator completion or rejection includes owned transport cleanup except
+   * for outstanding work reported through `deferCleanup` before settling.
+   * Early `return()` confirms iterator cleanup only with `done: true`.
    * @param options - the fully-assembled request; implementations must honor `options.signal`.
    * @param dispatchRequest - when present, must wrap each provider request after
    * asynchronous preparation; absent uses direct adapter execution without runtime policy.
+   * @param deferCleanup - report owned transport cleanup that outlives the iterator.
    * @returns the chunk stream, obeying the adapter contract documented on `StreamChunk`.
    */
-  abstract stream(options: GenerateOptions, dispatchRequest?: LlmOperationDispatch): AsyncIterable<StreamChunk>
+  abstract stream(
+    options: GenerateOptions, dispatchRequest?: LlmOperationDispatch, deferCleanup?: LlmDeferCleanup,
+  ): AsyncIterable<StreamChunk>
 }
 
 /**
@@ -1032,7 +1037,8 @@ export class LlmRuntime extends TypertRemoteService {
    */
   async prepareCall(config: LlmCallConfig, signal?: AbortSignal): Promise<PreparedLlmCall> {
     const state = await this.prepareCallState(config, signal)
-    return this.bindPreparedCall(state, (options, dispatchRequest) => state.adapterCall.stream(options, dispatchRequest))
+    return this.bindPreparedCall(state,
+      (options, dispatchRequest, deferCleanup) => state.adapterCall.stream(options, dispatchRequest, deferCleanup))
   }
 
   /**
@@ -1201,6 +1207,7 @@ export class LlmRuntime extends TypertRemoteService {
   ): AsyncGenerator<StreamChunk> {
     let iterator: AsyncIterator<StreamChunk>
     let lease: ResourceLease | undefined
+    const cleanup: { pending?: Promise<void> } = {}
     let dispatched = false
     let signal = options.signal
     const timing = callKind === 'model' ? {
@@ -1239,7 +1246,7 @@ export class LlmRuntime extends TypertRemoteService {
         const adapterCall = await adapter.prepareCall(options.provider, options.model, options.signal)
         modelInfo = this.normalizeModelInfo(registration, options.model, adapterCall.model)
         resolvedConfig = this.resolveCallWithInfo(options, modelInfo).config
-        dispatch = (options, dispatchRequest) => adapterCall.stream(options, dispatchRequest)
+        dispatch = (options, dispatchRequest, deferCleanup) => adapterCall.stream(options, dispatchRequest, deferCleanup)
       } else {
         modelInfo = prepared.modelInfo
         resolvedConfig = prepared.config
@@ -1343,13 +1350,21 @@ export class LlmRuntime extends TypertRemoteService {
         }
         return request()
       }
-      const stream = dispatch(this.forAdapter(projectedOptions, adapter), dispatchRequest)
+      const deferCleanup: LlmDeferCleanup | undefined = lease === undefined ? undefined : (closed) => {
+        cleanup.pending = cleanup.pending === undefined ? closed : Promise.all([cleanup.pending, closed]).then(() => {})
+        // The iterator can still be delivering a terminal chunk when cleanup fails.
+        void cleanup.pending.catch(() => {})
+      }
+      const stream = dispatch(this.forAdapter(projectedOptions, adapter), dispatchRequest, deferCleanup)
       iterator = stream[Symbol.asyncIterator]()
     } catch (error: unknown) {
       const withdrawal = callKind === 'model' ? policy.owner?.lifetimeSignal : undefined
       const withdrawn = withdrawal?.aborted === true && signal?.reason === withdrawal.reason
       const failure = withdrawn ? adapterFailureChunk(withdrawal.reason) : adapterFailureChunk(error, signal)
-      if (lease !== undefined) await (dispatched ? lease.uncertain() : lease.release())
+      if (lease !== undefined) {
+        if (dispatched) await this.retainUncertainPermit(lease, cleanup.pending?.then(() => true))
+        else await lease.release()
+      }
       publishTiming('closed')
       yield failure
       return
@@ -1365,10 +1380,7 @@ export class LlmRuntime extends TypertRemoteService {
             ? { done: true }
             : { done: false, value: next.value }
         } catch (error: unknown) {
-          // A transport/adapter rejection is its terminal outcome: do not even
-          // read a potentially hostile `return` getter after iteration fails.
-          // Caller cancellation is different — `nextWithSignal` may have won a
-          // race while the adapter still owns an outstanding read, so close it.
+          // A caller abort can win the race against next() before the iterator reports its cleanup.
           completed = signal?.aborted !== true
           yield adapterFailureChunk(error, signal)
           return
@@ -1384,40 +1396,44 @@ export class LlmRuntime extends TypertRemoteService {
       }
     } finally {
       publishTiming('closed')
-      let quiescent = completed
-      let closing: Promise<IteratorResult<StreamChunk> | void> | undefined
+      let quiescent = completed && cleanup.pending === undefined
+      let confirmation = completed ? cleanup.pending?.then(() => true) : undefined
       try {
         if (!completed) {
           const close = iterator.return?.bind(iterator)
           if (close) {
-            closing = Promise.resolve().then(close)
-            quiescent = await closeWithDeadline(closing, this.streamCloseTimeoutMs)
+            confirmation = Promise.resolve().then(close).then(async (result) => {
+              if (result.done !== true) return false
+              await cleanup.pending
+              return true
+            })
+            quiescent = await closeWithDeadline(confirmation, this.streamCloseTimeoutMs)
           }
         }
       } finally {
         if (lease !== undefined) {
           if (quiescent) {
             await lease.release(completed ? { deferAcknowledgement: true } : undefined)
-          } else {
-            const retained = lease
-            const uncertain = retained.uncertain()
-            // A close deadline ends the caller's wait. The original iterator
-            // can still prove quiescence for this exact permit afterwards.
-            if (closing !== undefined) {
-              const logger = this.ctx.logger
-              void closing.then(async (result) => {
-                if (result?.done !== true) return
-                await uncertain.catch(() => { /* confirmed quiescence can supersede an unacknowledged report */ })
-                await retained.release()
-              }, () => { /* a rejected iterator close leaves occupation uncertain */ }).catch(() => {
-                logger.warn('Model resource completion after adapter close could not be acknowledged.')
-              })
-            }
-            await uncertain
-          }
+          } else await this.retainUncertainPermit(lease, confirmation)
         }
       }
     }
+  }
+
+  /** Keep the exact permit occupied until its transport confirms shutdown. */
+  private async retainUncertainPermit(lease: ResourceLease, confirmation?: Promise<boolean>): Promise<void> {
+    const uncertain = lease.uncertain()
+    if (confirmation !== undefined) {
+      const logger = this.ctx.logger
+      void confirmation.then(async (closed) => {
+        if (!closed) return
+        await uncertain.catch(() => { /* confirmed quiescence can supersede an unacknowledged report */ })
+        await lease.release()
+      }, () => { /* a rejected close leaves occupation uncertain */ }).catch(() => {
+        logger.warn('Model resource completion after adapter close could not be acknowledged.')
+      })
+    }
+    await uncertain
   }
 
   /**
@@ -1449,7 +1465,10 @@ export class LlmRuntime extends TypertRemoteService {
     const request = lifetime === undefined ? options : {
       ...options, signal: options.signal === undefined ? lifetime : AbortSignal.any([options.signal, lifetime]),
     }
-    if (request !== options && Object.isFrozen(options)) Object.freeze(request)
+    if (request !== options) {
+      if (Object.isFrozen(options)) Object.freeze(request)
+      if (this.isAgentLoopRequest(options)) this.markAgentLoopRequest(request)
+    }
     return guardTextThinkingStream(
       this.ctx.waterfall(
         this,
@@ -1547,9 +1566,7 @@ async function nextWithSignal<T>(
 }
 
 /** Await iterator cleanup without allowing a broken adapter to hang disposal. */
-async function closeWithDeadline(
-  closing: Promise<IteratorResult<StreamChunk> | void>, timeoutMs: number,
-): Promise<boolean> {
+async function closeWithDeadline(closing: Promise<boolean>, timeoutMs: number): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const timeout = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => {
@@ -1557,8 +1574,7 @@ async function closeWithDeadline(
     }, timeoutMs)
   })
   try {
-    const result = await Promise.race([closing, timeout])
-    return result?.done === true
+    return await Promise.race([closing, timeout])
   } finally {
     /* v8 ignore next -- setTimeout always returns a timer handle in supported runtimes. */
     if (timer !== undefined) clearTimeout(timer)
@@ -1576,7 +1592,9 @@ interface PreparedDispatch {
   readonly registration: AdapterRegistration
   readonly config: LlmCallConfig
   readonly modelInfo: LlmResolvedModelInfo
-  readonly dispatch: (options: GenerateOptions, dispatchRequest: LlmOperationDispatch) => AsyncIterable<StreamChunk>
+  readonly dispatch: (
+    options: GenerateOptions, dispatchRequest: LlmOperationDispatch, deferCleanup?: LlmDeferCleanup,
+  ) => AsyncIterable<StreamChunk>
   readonly operation: LlmOperationInput | undefined
   readonly guard?: PreparedLlmCallGuard
 }

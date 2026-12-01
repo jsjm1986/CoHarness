@@ -5,7 +5,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { Context } from '@deepseek-ai/cordis'
+import { Context, FiberState } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { z as zod } from 'zod'
 import type { ZodType } from 'zod'
@@ -33,6 +33,7 @@ import type {
   CreateGoalResult,
   EditGoalRequest,
   GoalActivation,
+  GoalActivationChanged,
   GoalBlockReason,
   GoalPhase,
   GoalProjection,
@@ -96,9 +97,6 @@ const goalProjectionStateSchema: ZodType<GoalProjectionState> = zod.object({
   }
   if (state.current.updatedAt < state.current.createdAt) {
     context.addIssue({ code: 'custom', message: 'current goal update cannot precede its creation' })
-  }
-  if (state.current.roundsStarted > state.current.goal.maxGoalRounds) {
-    context.addIssue({ code: 'custom', message: 'current goal rounds cannot exceed its configured limit' })
   }
 })
 
@@ -254,12 +252,14 @@ export class GoalService extends TypertRemoteService {
     defaultMaxGoalRounds: z.number().default(256),
   })
 
+  private readonly ownerFiber: Context['fiber']
   private readonly resolved: ResolvedConfig
   private readonly caches = new WeakMap<Session, GoalCache>()
   private readonly runtimeStates = new WeakMap<Session, GoalRuntimeState>()
 
   constructor(ctx: Context, config: Config = {}) {
     super(ctx, 'goals')
+    this.ownerFiber = ctx.fiber
     this.resolved = {
       defaultMaxGoalRounds: resolveMaxGoalRounds(config.defaultMaxGoalRounds ?? 256),
     }
@@ -521,7 +521,10 @@ export class GoalService extends TypertRemoteService {
     if (projections === undefined) return undefined
     // The projection registration is owned by this live service instance.
     const state = projections.stateOf(session, 'goal')
-    if (state === undefined) throw new Error('goal projection is not registered')
+    if (state === undefined) {
+      if (this.ownerFiber.state === FiberState.UNLOADING) return undefined
+      throw new Error('goal projection is not registered')
+    }
     if (state.failure !== null) throw new Error(state.failure)
     return state
   }
@@ -547,18 +550,15 @@ export class GoalService extends TypertRemoteService {
       && (cache === undefined || cache.activation === activation)) return
     runtime.activation = activation
     if (cache !== undefined) cache.activation = activation
-    const projections = this.ctx.get('sessionProjections')
+    const projected = this.ctx.get('sessionProjections')?.stateOf(session, 'goal')
     let goal: GoalView | undefined
-    if (projections !== undefined) {
-      const state = projections.stateOf(session, 'goal')
-      if (state !== undefined && state.failure === null) {
-        goal = this.viewProjection(state.current, activation)
-      }
-    } else if (cache !== undefined) {
+    if (projected?.failure === null) {
+      goal = this.viewProjection(projected.current, activation)
+    } else if (projected === undefined && cache !== undefined) {
       this.sync(session, cache)
       goal = this.view(cache)
     }
-    this.ctx.emit('goal/activation-changed', {
+    const notification: GoalActivationChanged = {
       sessionId: session.id,
       ...goal === undefined ? {} : {
         goal: {
@@ -567,7 +567,17 @@ export class GoalService extends TypertRemoteService {
           activation: goal.activation,
         },
       },
-    })
+    }
+    const args = ['goal/activation-changed', notification]
+    for (const listener of this.ctx.events.dispatch('emit', args)) {
+      try {
+        void Promise.resolve(listener(...args)).catch((error: unknown) => {
+          this.ctx.logger.warn('goal/activation-changed listener rejected', error)
+        })
+      } catch (error: unknown) {
+        this.ctx.logger.warn('goal/activation-changed listener threw', error)
+      }
+    }
   }
 
   /** Incrementally observe durable events and reconcile local activation intent. */

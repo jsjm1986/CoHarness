@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/session/session-telemetry/README.md
 document:
-  en: f04b45aa8c709ee2da5f4597bda01c2dfc03ed53
-  zh: ea323ec6b18e24663f23031ae472e6ca3d581224
+  en: 00f5300f429e02fe6aabe7772d1b9a9f64e44c86
+  zh: ac839c3dfd3d483df5c69fc4109a041a4dafcddc
 /:
   en: d489cb1940c65bc1
   zh: 0a51af1cad6486b4
@@ -24,20 +24,20 @@ document:
   en: d1f5aa73ffb5c87b
   zh: c59312f095000b73
 /deepseek-ai-dsh-session-telemetry/capture-points:
-  en: 2ffd863b79d15f95
-  zh: a0217f2da860ab35
+  en: 5eb71bc8c3b9a29a
+  zh: 926f561f1a4750cc
 /deepseek-ai-dsh-session-telemetry/the-redact-waterfall:
-  en: 5440eaa95fdde67a
-  zh: 4eb8fd4c1c790017
+  en: c3dcbe7819330a80
+  zh: 5e37b09811781465
 /deepseek-ai-dsh-session-telemetry/the-handoff-cursor:
-  en: 65683170166adf9a
-  zh: 1ee739f338b79202
+  en: d37d17f007e2541a
+  zh: fe1d4f492cb1a872
 /deepseek-ai-dsh-session-telemetry/the-fixed-chunk-projection:
   en: 27e7b1bb37f7ec74
   zh: 23a437e77e1e2d44
 /deepseek-ai-dsh-session-telemetry/the-logical-record:
-  en: f5aa6d92b62e3b6a
-  zh: 163bac6a3583765b
+  en: 6047d909be3bccb7
+  zh: be7288bd7592d4c5
 /deepseek-ai-dsh-session-telemetry/model-experience:
   en: 6a6b429828997572
   zh: bde61df9dab8f840
@@ -45,8 +45,8 @@ document:
   en: 7593cf5d0d2cedd6
   zh: ae5eece628147ab8
 /deepseek-ai-dsh-session-telemetry/known-limitations-and-deferred-work:
-  en: 6644a0dff8f602cf
-  zh: cbfa2592fd2823b9
+  en: 6fb37d43a7f2b07c
+  zh: 92144cdf006b2356
 /deepseek-ai-dsh-session-telemetry/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

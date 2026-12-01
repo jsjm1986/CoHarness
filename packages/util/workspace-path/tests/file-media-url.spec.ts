@@ -29,4 +29,8 @@ describe('fileMediaUrl', () => {
       expect(fileMediaUrl(base, '/work/image.png')).toBeUndefined()
     },
   )
+  it.each(['https://', 'http://[', 'https://example.test:abc/'])('returns no link for a malformed application base %s', (base) => {
+    expect(fileMediaUrl(base, '/work/image.png')).toBeUndefined()
+  })
+
 })

@@ -6,7 +6,7 @@ import type http2 from 'node:http2'
 import type { OutgoingHttpHeaders as Http2OutgoingHeaders } from 'node:http2'
 import { PassThrough, Readable, type Duplex } from 'node:stream'
 import { finished, pipeline } from 'node:stream/promises'
-import { BROWSER_RUNTIME_ASSET_CACHE_CONTROL, isDelegatablePersonalRead, isExplicitScopeRequest, isExplicitSessionRequest, isImmutableRuntimeAssetRequest, isReadyRuntimeInteractive, pinRuntimeRequestPath, withoutRuntimeAssetPreload } from './runtime-request-path.ts'
+import { BROWSER_RUNTIME_ASSET_CACHE_CONTROL, isDelegatablePersonalRead, isExplicitScopeRequest, isExplicitSessionRequest, isImmutableRuntimeAssetRequest, isReadyRuntimeInteractive, isScopeSelectionPath, pinRuntimeRequestPath, withoutRuntimeAssetPreload } from './runtime-request-path.ts'
 import type { UserRow } from './auth.ts'
 import { RuntimeAssetUnavailableError } from './runtime-asset-admission.ts'
 import type { GatewayAccessMonitor, AccessInvalidationSubject } from './access-invalidation.ts'
@@ -268,7 +268,7 @@ export class GatewayNodeServiceProxy {
       const authorized = await this.directory.authorizeAdministratorNode(actor, node!)
       return authorized === this.directory.localNodeId ? null : { nodeId: authorized }
     }
-    const scopeChange = url.pathname === '/account/api/scope' || url.pathname === '/account/runtime/start'
+    const scopeChange = isScopeSelectionPath(url.pathname)
     const runtimePath = url.pathname === '/' || url.pathname === '/account/project-handoff' || url.pathname.startsWith('/assets/') || url.pathname.startsWith('/plugins/') || url.pathname === '/favicon.ico' || url.pathname === '/favicon.svg'
       || /^\/admin\/projects\/[1-9][0-9]*\/settings$/u.test(url.pathname) || url.pathname === '/api' || url.pathname.startsWith('/api/') || url.pathname.startsWith('/account/api/') || scopeChange
     if (runtime === null && node === null && (!runtimePath || scopeChange || this.directory.resolvePlacement === undefined)) return null

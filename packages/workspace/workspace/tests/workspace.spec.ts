@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { basename, join, relative } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import Storage from '@deepseek-ai/dsh-storage'
 import type { StorageBackend } from '@deepseek-ai/dsh-storage'
@@ -14,11 +15,11 @@ import type { SessionHeader } from '@deepseek-ai/dsh-session'
 import { MemoryMediaPool, MemoryStorageBackend } from '../../../storage/storage-domain/tests/helpers/memory-backend.ts'
 import WorkspaceRegistry, {
   WorkspaceId,
-  type workspaceDomainState,
+  workspaceDomainState,
   WorkspaceMoveInvalidError,
   WorkspaceOrderInvalidError,
 } from '../src/index.ts'
-import type { WorkspaceDomainState, WorkspaceRecord } from '../src/index.ts'
+import type { Workspace, WorkspaceDomainState, WorkspaceRecord } from '../src/index.ts'
 
 const DOMAIN_VERSION = 2
 
@@ -228,6 +229,42 @@ describe('WorkspaceRegistry lifecycle and bootstrap', () => {
       await fiber.await()
       expect(ctx.workspaceRegistry.list()).toEqual([])
       expect(list).toHaveBeenCalledTimes(1)
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it('leaves existing agents usable and closes the unit when provider disposal overlaps startup', async () => {
+    const pool = new MemoryMediaPool()
+    const backend = new MemoryStorageBackend(pool)
+    const open = backend.kv.open.bind(backend.kv)
+    const entered = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    vi.spyOn(backend.kv, 'open').mockImplementationOnce(async (descriptor) => {
+      const unit = await open(descriptor)
+      entered.resolve(undefined)
+      await release.promise
+      return unit
+    })
+    const ctx = await storageContext(pool, backend)
+    await ctx.plugin(SessionStore)
+    ctx.provide('sessionPersistence', { listHeaders: async () => [] } as never)
+    const session = ctx.sessions.create()
+    const agent = { session } as Agent
+    const fiber = ctx.plugin(WorkspaceRegistry)
+    let disposal: Promise<void> | undefined
+    try {
+      await entered.promise
+      expect(await ctx.waterfall('agent/pre-step', {
+        agent, messages: [], turn: 1, step: 1, signal: new AbortController().signal,
+      }, async () => ({ kind: 'enter' as const, messages: [] }))).toEqual({ kind: 'enter', messages: [] })
+      disposal = fiber.dispose()
+    } finally {
+      release.resolve(undefined)
+      await disposal
+    }
+    try {
+      expect(ctx.storageDomain.get('workspace')).toBeUndefined()
+      await ctx.plugin(WorkspaceRegistry)
+      expect(ctx.workspaceRegistry.list()).toEqual([])
     } finally { await ctx.fiber.dispose() }
   })
 
@@ -447,6 +484,92 @@ describe('WorkspaceRegistry create and lookup', () => {
     await expect(result.registry.create(dir)).rejects.toThrow(/selected bootstrap put failure/)
     expect(result.registry.list()).toEqual([])
     expect(await result.registry.create(dir)).toBeDefined()
+  })
+
+  it.each(['registry', 'facility'] as const)('drains creation on %s shutdown without exposing the provisional workspace', async (owner) => {
+    const dir = await makeDir('durable-publication')
+    const pool = new MemoryMediaPool()
+    const backend = new MemoryStorageBackend(pool)
+    const open = backend.kv.open.bind(backend.kv)
+    const writing = Promise.withResolvers<WorkspaceId>()
+    const release = Promise.withResolvers<undefined>()
+    vi.spyOn(backend.kv, 'open').mockImplementationOnce(async (descriptor) => {
+      const unit = await open(descriptor)
+      const put = unit.putRecord.bind(unit)
+      vi.spyOn(unit, 'putRecord').mockImplementation(async (table, key, value) => {
+        writing.resolve(WorkspaceId(key))
+        await release.promise
+        await put(table, key, value)
+      })
+      return unit
+    })
+    const run = await harness({ pool, backend })
+    const facility = run.ctx.storageDomain
+    const creating = run.registry.create(dir)
+    const outcome = expect(creating).resolves.toMatchObject({ path: dir })
+    let stopped: Promise<void> | undefined
+    try {
+      const id = await writing.promise
+      expect(run.registry.get(id)).toBeUndefined()
+      expect(run.registry.list()).toEqual([])
+      expect(await run.registry.resolveByPath(dir)).toBeUndefined()
+      stopped = owner === 'registry' ? run.fiber.dispose() : facility.closeAll()
+      await new Promise<void>((resolve) => { setImmediate(resolve) })
+      expect(facility.get('workspace')).toBeDefined()
+      await expect(run.registry.delete(id)).rejects.toThrow('Workspace registry is stopping')
+    } finally {
+      release.resolve(undefined)
+      await Promise.all([outcome, stopped])
+      await run.ctx.fiber.dispose()
+    }
+    const created = await creating
+    expect(storedState(pool).workspaceIds).toEqual([created.id])
+    expect(storedRecord(pool, created.id)).toMatchObject({ path: dir })
+    expect(facility.get('workspace')).toBeUndefined()
+  })
+
+  it('publishes the newly committed workspace to synchronous domain observers', async () => {
+    const dir = await makeDir('observe-committed-creation')
+    const pool = new MemoryMediaPool()
+    const backend = new MemoryStorageBackend(pool)
+    const open = backend.kv.open.bind(backend.kv)
+    const writingOrder = Promise.withResolvers<WorkspaceId>()
+    const release = Promise.withResolvers<undefined>()
+    vi.spyOn(backend.kv, 'open').mockImplementationOnce(async (descriptor) => {
+      const unit = await open(descriptor)
+      const set = unit.setGlobal.bind(unit)
+      vi.spyOn(unit, 'setGlobal').mockImplementation(async (value) => {
+        const id = workspaceDomainState.parse(value).workspaceIds[0]
+        if (id !== undefined) {
+          writingOrder.resolve(id)
+          await release.promise
+        }
+        await set(value)
+      })
+      return unit
+    })
+    const run = await harness({ pool, backend })
+    const observed = vi.fn<(entity: Workspace | undefined, order: Workspace[]) => void>()
+    run.ctx.on('domain/changed', (change) => {
+      if (change.domain !== 'workspace' || change.table !== '' || change.operation !== 'put') return
+      const id = workspaceDomainState.parse(change.value).workspaceIds[0]
+      if (id !== undefined) observed(run.registry.get(id), run.registry.list())
+    })
+    const creating = run.registry.create(dir)
+    try {
+      const id = await writingOrder.promise
+      expect(run.registry.get(id)).toBeUndefined()
+      expect(run.registry.list()).toEqual([])
+      expect(await run.registry.resolveByPath(dir)).toBeUndefined()
+      release.resolve(undefined)
+      const created = await creating
+      expect(observed).toHaveBeenCalledExactlyOnceWith(created, [created])
+      expect(observed.mock.calls[0]?.[0]).toBe(created)
+    } finally {
+      release.resolve(undefined)
+      await Promise.allSettled([creating])
+      await run.ctx.fiber.dispose()
+    }
   })
 
   it('does not publish a Workspace when its pending marker cannot be written', async () => {

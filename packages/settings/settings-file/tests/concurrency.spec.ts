@@ -9,6 +9,7 @@ import { chmod, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promise
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { settingsNamespace } from '@deepseek-ai/dsh-settings'
+import { parse } from 'yaml'
 import { FileSettingsProvider } from '../src/index.ts'
 
 const AlphaSchema: z<{ value: number }> = z.object({ value: z.number().default(0) })
@@ -55,6 +56,86 @@ describe('cross-instance writes', () => {
     expect(third.settings.register(settingsNamespace('alpha'), AlphaSchema).get()).toEqual({ value: 5 })
     expect(third.settings.register(settingsNamespace('beta'), BetaSchema).get()).toEqual({ value: 5 })
   })
+})
+
+describe.each(['yaml', 'json'])('shared %s settings document', (format) => {
+  const ns = settingsNamespace('shared-section')
+  const schema = z.object({ label: z.string(), limit: z.number() })
+
+  async function shared() {
+    const dir = await tempDir()
+    const path = join(dir, `settings.${format}`)
+    const first = await boot({ path, watch: false })
+    const second = await boot({ path, watch: false })
+    second.settings.register(ns, schema)
+    return { path, first, second }
+  }
+
+  it('merges and mutates the latest shared section while replace resets it', async () => {
+    const { path, first, second } = await shared()
+    first.settings.register(ns, schema)
+    await Promise.all([
+      first.settings.update(ns, { label: 'first' }),
+      second.settings.update(ns, { limit: 4 }),
+    ])
+    expect(parse(await readFile(path, 'utf8'))).toEqual({ [ns]: { label: 'first', limit: 4 } })
+
+    await first.settings.update(ns, { label: 'edited' })
+    await second.settings.mutate(ns, [{ op: 'set', path: ['limit'], value: 8 }])
+    expect(second.settings.get(ns)).toEqual({ label: 'edited', limit: 8 })
+    await first.settings.replace(ns, { label: 'reset' })
+    expect(parse(await readFile(path, 'utf8'))).toEqual({ [ns]: { label: 'reset' } })
+  })
+
+  it('checks the requested revision against the shared document before writing', async () => {
+    const { path, first, second } = await shared()
+    first.settings.register(ns, schema)
+    const expected = first.settings.describe()[0]?.revision
+    expect(expected).toBe(0)
+    await second.settings.update(ns, { label: 'current' })
+
+    await expect(first.settings.replace(ns, { label: 'stale' }, expected)).rejects.toMatchObject({
+      code: 'SETTINGS_CONFLICT',
+      expected: 0,
+      actual: 1,
+    })
+    expect(parse(await readFile(path, 'utf8'))).toEqual({ [ns]: { label: 'current' } })
+    await expect(first.settings.update(ns, { limit: 2 }, 1)).resolves.toBeUndefined()
+  })
+
+  it('authorizes against recent edits and refuses an outdated authorized candidate', async () => {
+    const { path, first, second } = await shared()
+    const entered = Promise.withResolvers<unknown>()
+    const letAuthorizationFinish = Promise.withResolvers<undefined>()
+    first.settings.register(ns, schema, {
+      authorizeWrite: async (value) => {
+        entered.resolve(value)
+        await letAuthorizationFinish.promise
+      },
+    })
+    await second.settings.update(ns, { label: 'before approval' })
+    const writing = first.settings.update(ns, { limit: 3 })
+    const rejected = expect(writing).rejects.toMatchObject({ code: 'SETTINGS_CONFLICT' })
+    try {
+      await expect(entered.promise).resolves.toEqual({ label: 'before approval', limit: 3 })
+      await second.settings.update(ns, { label: 'during approval' })
+    } finally {
+      letAuthorizationFinish.resolve(undefined)
+    }
+    await rejected
+    expect(parse(await readFile(path, 'utf8'))).toEqual({ [ns]: { label: 'during approval' } })
+  })
+})
+
+it('removes a user field named toString in YAML and preserves its sibling', async () => {
+  const dir = await tempDir()
+  const path = join(dir, 'settings.yaml')
+  const ns = settingsNamespace('own-labels')
+  await writeFile(path, 'own-labels:\n  labels:\n    toString: custom label\n    title: current title\n')
+  const ctx = await boot({ path, watch: false })
+  ctx.settings.register(ns, z.object({ labels: z.dict(z.string()) }))
+  await ctx.settings.mutate(ns, [{ op: 'unset', path: ['labels', 'toString'] }])
+  expect(parse(await readFile(path, 'utf8'))).toEqual({ [ns]: { labels: { title: 'current title' } } })
 })
 
 describe('writer lock', () => {

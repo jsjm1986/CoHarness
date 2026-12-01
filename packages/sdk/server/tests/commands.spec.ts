@@ -5,7 +5,7 @@ import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import CommandRuntime, { CommandDefinitionId, type CommandDefinition, type CommandInvocation } from '@deepseek-ai/dsh-commands'
 import { AttachmentId, type AttachmentStore, type ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
-import { LlmAdapter, type GenerateOptions, type LlmResolvedModelInfo, type StreamChunk } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, LlmAdapter, type GenerateOptions, type LlmResolvedModelInfo, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { JsonRpcLineTransport, type JsonRpcTransportPeer } from '@deepseek-ai/dsh-sdk-protocol'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -63,6 +63,55 @@ async function setup(registry = true, peer?: JsonRpcTransportPeer) {
 }
 
 describe('SDK command dispatch', () => {
+  it('keeps a model response with its command while a second command is pending', async () => {
+    const notify = vi.fn()
+    const h = await setup(true, { notify, request: async () => { throw new Error('Unexpected runtime request') } })
+    const model = new TextModel()
+    h.ctx.effect(() => h.ctx.llm.registerAdapter(['query-model'], model))
+    await h.server.initialize({ cwd: process.cwd(), provider: 'query-model', model: 'model' })
+    const firstEntered = Promise.withResolvers<undefined>()
+    const secondEntered = Promise.withResolvers<undefined>()
+    const releaseFirst = Promise.withResolvers<undefined>()
+    const releaseSecond = Promise.withResolvers<undefined>()
+    let calls = 0
+    h.register(async ({ agent }) => {
+      if (++calls === 1) {
+        firstEntered.resolve(undefined)
+        await releaseFirst.promise
+        agent.followup(createUserMessage({
+          source: { kind: 'user' },
+          content: [{ type: 'text', text: 'Input from the first command' }],
+        }))
+        return { kind: 'success', text: 'First command result' }
+      }
+      secondEntered.resolve(undefined)
+      await releaseSecond.promise
+      return { kind: 'success', text: 'Second command result' }
+    })
+    try {
+      const first = h.command()
+      await firstEntered.promise
+      const second = h.command()
+      await secondEntered.promise
+      releaseFirst.resolve(undefined)
+      const firstExecution = await first
+      await h.server.wait({ sessionId: SessionId('commands') })
+      expect(notify.mock.calls.filter(([method]) => method === 'session.query.completed')).toEqual([
+        ['session.query.completed', { sessionId: 'commands', commandId: firstExecution.commandId, finishReason: 'completed', finalResponse: 'done' }],
+      ])
+      releaseSecond.resolve(undefined)
+      const secondExecution = await second
+      expect(notify.mock.calls.filter(([method]) => method === 'session.query.completed')).toEqual([
+        ['session.query.completed', { sessionId: 'commands', commandId: firstExecution.commandId, finishReason: 'completed', finalResponse: 'done' }],
+        ['session.query.completed', { sessionId: 'commands', commandId: secondExecution.commandId, finishReason: 'completed', finalResponse: 'Second command result' }],
+      ])
+      expect(model.requests).toHaveLength(1)
+    } finally {
+      releaseFirst.resolve(undefined)
+      releaseSecond.resolve(undefined)
+    }
+  })
+
   it.each([' ', '\t\n', '\u3000'])('accepts leading whitespace through the query wire endpoint: %j', async (prefix) => {
     const h = await setup()
     await h.initialize()

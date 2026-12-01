@@ -37,15 +37,13 @@
  * CreateProcessAsUserW, verified empirically). Read-only leaves the ambient
  * temp entries untouched (writes there are denied anyway).
  *
- * Failure contract: every runner-side failure (bad args, missing
- * directories, token/grant/spawn errors) prints `windows-acl-run: <detail>`
- * to stderr and exits 127 — the seam's RUNNER_FAILURE_RULES matches that
- * signature. The child is NEVER spawned unrestricted.
+ * Startup failures use exit 127 and a private report when the provider
+ * supplies an outcome path. Every child starts with its restricted token.
  * @module @deepseek-ai/dsh-sandbox-windows-acl/runner
  */
 
 import { SUBPROCESS_CONTROL_ENV, SUBPROCESS_CONTROL_FD } from '@deepseek-ai/dsh-subprocess/control'
-import { closeSync, existsSync, mkdtempSync, rmSync, statSync } from 'node:fs'
+import { closeSync, existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { win32 } from './ffi.ts'
@@ -117,8 +115,12 @@ function requireDirectory(label: string, path: string): void {
   }
 }
 
-async function main(): Promise<number> {
-  const parsed = parseArgs(process.argv.slice(2))
+function cleanupFailure(error: unknown): void {
+  process.stderr.write(`${RUNNER_SIGNATURE}: cleanup: ${error instanceof Error ? error.message : String(error)}\n`)
+}
+
+async function main(argv: string[], started: () => void): Promise<number> {
+  const parsed = parseArgs(argv)
   // Both directories are validated in both modes: a provider bug that passes
   // a bogus root must fail loudly at the runner boundary, never mid-child.
   requireDirectory('--workspace', parsed.workspace)
@@ -187,17 +189,25 @@ async function main(): Promise<number> {
     }
 
     const spawner = sandbox
-    const spawn = (jobName?: string) => spawner.spawn({
-      command: parsed.command,
-      args: parsed.args,
-      stdio: 'inherit',
-      ...jobName === undefined ? {} : { jobName },
-      ...process.env[SUBPROCESS_CONTROL_ENV] === 'pipe' ? { controlFileDescriptor: SUBPROCESS_CONTROL_FD } : {},
-    })
+    const spawn = (jobName?: string) => {
+      const child = spawner.spawn({
+        command: parsed.command,
+        args: parsed.args,
+        stdio: 'inherit',
+        ...jobName === undefined ? {} : { jobName },
+        ...process.env[SUBPROCESS_CONTROL_ENV] === 'pipe' ? { controlFileDescriptor: SUBPROCESS_CONTROL_FD } : {},
+      })
+      started()
+      return child
+    }
     const admitted = parsed.jobControl === undefined ? { child: spawn() } : await admitAclJob(parsed.jobControl, spawn)
-    if (process.env[SUBPROCESS_CONTROL_ENV] === 'pipe') closeSync(SUBPROCESS_CONTROL_FD)
+    if (process.env[SUBPROCESS_CONTROL_ENV] === 'pipe') {
+      try { closeSync(SUBPROCESS_CONTROL_FD) } catch (error) { cleanupFailure(error) }
+    }
     const result = await admitted.child.wait()
-    if ('acknowledge' in admitted) await admitted.acknowledge()
+    if ('acknowledge' in admitted) {
+      try { await admitted.acknowledge() } catch (error) { cleanupFailure(error) }
+    }
     return result.exitCode
   } finally {
     // Cleanup failures must not mask the child's exit code: report and keep going.
@@ -205,20 +215,23 @@ async function main(): Promise<number> {
       try {
         sandbox?.dispose()
       } catch (error) {
-        process.stderr.write(`${RUNNER_SIGNATURE}: cleanup: ${error instanceof Error ? error.message : String(error)}\n`)
+        cleanupFailure(error)
       }
     }
     if (ownedTempDir !== undefined) {
       try {
         rmSync(ownedTempDir, { recursive: true, force: true })
       } catch (error) {
-        process.stderr.write(`${RUNNER_SIGNATURE}: cleanup: ${error instanceof Error ? error.message : String(error)}\n`)
+        cleanupFailure(error)
       }
     }
   }
 }
 
-main().then(
+const launchArgs = process.argv.slice(2)
+const failureReport = launchArgs[0] === '--failure-report' ? launchArgs[1] : undefined
+let childStarted = false
+main(failureReport === undefined ? launchArgs : launchArgs.slice(2), () => { childStarted = true }).then(
   (exitCode) => {
     // Exit-code mirroring is full-width on Windows, verified empirically on
     // this machine (Windows 11 build 26200, Node 24): a child that exits
@@ -232,8 +245,17 @@ main().then(
     process.exitCode = exitCode
   },
   (error: unknown) => {
+    const detail = error instanceof Error ? error.message : String(error)
+    const diagnostic = `${RUNNER_SIGNATURE}: ${detail}`
     if (!(error instanceof RunnerFailure)) {
-      process.stderr.write(`${RUNNER_SIGNATURE}: ${error instanceof Error ? error.message : String(error)}\n`)
+      process.stderr.write(`${diagnostic}\n`)
+    }
+    if (!childStarted && failureReport !== undefined) {
+      try {
+        writeFileSync(failureReport, diagnostic.slice(0, 2_048), { flag: 'wx', mode: 0o600 })
+      } catch (reportError) {
+        cleanupFailure(reportError)
+      }
     }
     process.exitCode = RUNNER_FAILURE_EXIT
   },

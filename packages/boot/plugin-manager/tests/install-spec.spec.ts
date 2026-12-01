@@ -63,6 +63,8 @@ describe('parseInstallSpec', () => {
     expect(refusal('has space')).toBe('not a package name the registry accepts')
     expect(refusal('a'.repeat(215))).toBe('not a package name the registry accepts')
     expect(refusal('pkg@')).toBe('a version after @ must not be empty')
+    expect(() => parseInstallSpec('pkg@npm:alias@npm:other')).toThrow('a named source must specify one package source')
+    expect(refusal('pkg@another@^1.2')).toBe('a registry alias must prefix its package name with npm:')
   })
 })
 

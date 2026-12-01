@@ -1,13 +1,13 @@
-/** Windows Job Object ownership and creation-time PID fencing; non-Windows runs prove the unavailable contract. */
+/** Windows Job ownership, named recovery, and legacy journal compatibility. */
 import { mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { setTimeout as delay } from 'node:timers/promises'
 import { afterEach, expect, it as test } from 'vitest'
 import { LocalRuntimeOwnerStore, type LocalRuntimeOwnerLease } from '../src/local-runtime-owner.ts'
-import { assignRuntimeKillJob, win32CurrentProcessCreationMs, win32ProcessCreationMatches, win32ProcessCreationMs } from '../src/local-runtime-win32-job.ts'
+import { assignRuntimeKillJob, win32RuntimeJobEmpty, type Win32RuntimeJob } from '../src/local-runtime-win32-job.ts'
 
 const it = test.skipIf(process.platform !== 'win32')
 const elsewhere = test.skipIf(process.platform === 'win32')
@@ -27,10 +27,8 @@ async function store() {
 
 elsewhere('refuses native ownership calls off Windows without throwing a platform-specific error', () => {
   for (const call of [
-    () => win32CurrentProcessCreationMs(),
-    () => win32ProcessCreationMs(1),
-    () => win32ProcessCreationMatches(1, 0),
-    () => assignRuntimeKillJob(1),
+    () => assignRuntimeKillJob(1, randomUUID()),
+    () => win32RuntimeJobEmpty(randomUUID(), 'observe'),
   ]) expect(call).toThrow('unavailable')
 })
 
@@ -51,26 +49,36 @@ elsewhere('rejects a creation witness with no owning process id', async () => {
     url: 'http://127.0.0.1:43210/' })).rejects.toThrow()
 })
 
-it('reads a live process creation instant and rejects reused or dead PIDs', () => {
-  const self = win32CurrentProcessCreationMs()
-  expect(win32ProcessCreationMs(process.pid)).toBe(self)
-  expect(win32ProcessCreationMatches(process.pid, self)).toBe(true)
-  expect(win32ProcessCreationMatches(process.pid, self + 60_000)).toBe(false)
-  // PID 4 is the kernel System process; its creation predates this process.
-  expect(win32ProcessCreationMatches(4, self)).toBe(false)
+it('reopens and retires the named Job with its inherited descendant', async () => {
+  const nonce = randomUUID()
+  const program = `
+const { spawn } = require('node:child_process')
+process.once('message', () => {
+  const descendant = spawn(process.execPath, ['--eval', 'setInterval(() => {}, 1000)'], { stdio: ['ignore', 'inherit', 'ignore'] })
+  descendant.once('spawn', () => process.send('ready'))
 })
-
-it('ends a whole child tree through its kill-on-close Job', async () => {
-  // `cmd /c ping -t` keeps cmd alive on a ping grandchild; terminating the Job
-  // must end both, or the close below never arrives.
-  const child = spawn('cmd.exe', ['/c', 'ping -t 127.0.0.1'], { stdio: 'ignore' })
-  await once(child, 'spawn')
-  if (child.pid === undefined) throw new Error('The Job fixture spawned without a process id')
-  const job = assignRuntimeKillJob(child.pid)
+`
+  const child = spawn(process.execPath, ['--eval', program], { stdio: ['ignore', 'pipe', 'ignore', 'ipc'] })
+  const closed = once(child, 'close', { signal: AbortSignal.timeout(10_000) })
+  let job: Win32RuntimeJob | undefined
   try {
-    job.terminate(1)
-    await Promise.race([once(child, 'close'),
-      delay(10_000).then(() => { throw new Error('Job termination did not end the child tree') })])
-  } finally { job.close() }
+    await once(child, 'spawn')
+    if (child.pid === undefined) throw new Error('The Job fixture spawned without a process id')
+    job = assignRuntimeKillJob(child.pid, nonce)
+    const ready = once(child, 'message', { signal: AbortSignal.timeout(10_000) })
+    child.send('spawn')
+    expect(await ready).toEqual(['ready'])
+    expect(win32RuntimeJobEmpty(nonce, 'observe')).toBe(false)
+    expect(() => assignRuntimeKillJob(child.pid!, nonce)).toThrow('already exists')
+    expect(win32RuntimeJobEmpty(nonce, 'terminate')).toBe(false)
+    await closed
+  } finally {
+    try { job?.close() }
+    finally {
+      if (child.exitCode === null && child.signalCode === null) child.kill()
+      await closed
+    }
+  }
   expect(child.exitCode).not.toBeNull()
+  expect(win32RuntimeJobEmpty(nonce, 'observe')).toBe(true)
 })

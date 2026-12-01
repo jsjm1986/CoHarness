@@ -1,5 +1,5 @@
 /** Private activity records reject stale input evidence and incomplete observations. */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -8,10 +8,14 @@ import { prepareShellActivity, ShellActivity } from '../src/shell-activity.ts'
 
 vi.mock('node:fs', async (original) => {
   const fs = await original<typeof import('node:fs')>()
-  return { ...fs, writeFileSync: vi.fn(fs.writeFileSync) }
+  return { ...fs, readSync: vi.fn(fs.readSync), writeFileSync: vi.fn(fs.writeFileSync) }
 })
 const cleanups: Array<() => void> = []
-afterEach(() => { for (const cleanup of cleanups.splice(0).reverse()) cleanup(); vi.mocked(writeFileSync).mockReset() })
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0).reverse()) cleanup()
+  vi.mocked(readSync).mockReset()
+  vi.mocked(writeFileSync).mockReset()
+})
 const spec: SubprocessTerminalSpawnSpec = { argv: ['/bin/zsh', '-i'], cwd: '/', rows: 24, cols: 80, terminalType: 'xterm-256color', graceMs: 100, shellActivity: true }
 
 it('accepts only fresh complete records from the original shell and advances revisions on input', () => {
@@ -57,6 +61,16 @@ it('leaves unsupported executables, platforms, and custom launch arguments untou
   expect(prepareShellActivity({ ...spec, argv: ['/bin/zsh', '-l', '-i'] }, {}, 'darwin')).toBeUndefined()
   expect(prepareShellActivity({ ...spec, shellActivity: false }, {}, 'darwin')).toBeUndefined()
   expect(prepareShellActivity(spec, {}, 'win32')).toBeUndefined()
+})
+
+it('rejects an activity read that lost bytes after the file size was observed', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'dsh-activity-record-'))
+  const activity = new ShellActivity(directory, [], {})
+  cleanups.push(() => { activity.dispose() })
+  writeFileSync(join(directory, 'state'), '123:1:idle\n')
+  vi.mocked(readSync).mockReturnValueOnce(0)
+  expect(activity.inspect(123).state).toBe('unknown')
+  expect(activity.inspect(123).state).toBe('idle')
 })
 
 it('supports an unset original ZDOTDIR and removes private files on disposal', () => {

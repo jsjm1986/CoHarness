@@ -126,6 +126,24 @@ describePg('PostgreSQL project creation and mutations', () => {
       .resolves.toMatchObject({ name: 'Shared workspace' })
   })
 
+  it('seeds the configured Steward workspace and keeps ordinary imports and sibling paths reserved', async () => {
+    const f = await fixture()
+    const root = join(f.root, 'steward')
+    const config = testConfig(f.root, { HGW_STEWARD: 'on', HGW_STEWARD_ROOT: root })
+    const workspace = config.steward.workspacePath
+    const sibling = join(root, 'other')
+    await mkdir(workspace, { recursive: true })
+    await mkdir(sibling)
+    const service = new PostgresProjectService(f.context, config)
+
+    await expect(service.create({ name: 'Ordinary project', path: workspace, createdBy: f.creator, actorUserId: f.creator }))
+      .rejects.toThrow('project-path-reserved')
+    await expect(service.ensureSteward({ name: 'Steward', path: sibling })).rejects.toThrow('project-path-reserved')
+    const seeded = await service.ensureSteward({ name: 'Steward', path: workspace })
+    expect(seeded.path).toBe(await realpath(workspace))
+    await expect(service.stewardProject()).resolves.toEqual({ id: seeded.id, name: seeded.name, path: seeded.path })
+  })
+
   it.each(['administrator', 'owner', 'disabled-account', 'deleted-account', 'disabled-membership', 'missing-membership', 'disabled-organization'] as const)(
     'requires current administrator authority for removal (%s)', async state => {
       const f = await fixture(), users = new PostgresUserService(f.context, f.cfg)

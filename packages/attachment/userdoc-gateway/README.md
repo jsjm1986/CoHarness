@@ -27,7 +27,7 @@ Each operation captures its current execution before awaiting transport. A captu
 
 The private POST endpoint `/internal/runtime/documents/store` carries a bounded length-prefixed JSON envelope followed by raw file bytes. Uploads and reads stream without fitting file bytes into the metadata budget. Directory and trash pages are computed on the server. Strict parsers reject unknown operations, fields and error codes; returned paths must match the runtime's independently configured root.
 
-Pending admission remains held through response consumption or explicit `openRead` handoff. Disposal refuses new calls, aborts accepted RPCs and waits for their cleanup. Handed-off read streams belong to their consumer. Failed cancellation retains its cause, closes further admission and makes disposal fail. `read` remains owned until its bytes settle.
+Pending admission remains held through response consumption or explicit `openRead` handoff. Provider withdrawal waits for retained HTTP requests and their catalog delivery. Transport disposal then refuses new calls, aborts remaining RPCs and joins their cleanup. Handed-off read streams belong to their consumer. Failed cancellation retains its cause, closes further admission and makes disposal fail. `read` remains owned until its bytes settle.
 
 <a id="configuration"></a>
 ## Configuration

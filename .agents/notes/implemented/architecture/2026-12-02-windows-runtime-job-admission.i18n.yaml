@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for 2026-12-02-windows-runtime-job-admission.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-02-windows-runtime-job-admission.md
+document:
+  en: 9f5a5308d5d3e7721d0df1321cc0ec8ccdc94ca0
+  zh: d724142ade83f138d57955c1284fdc9ac4557f54
+/agent-note-require-a-dedicated-job-before-windows-runtime-startup:
+  en: 0ae8f33e284ad16e
+  zh: d12af8adc64a2402
+/agent-note-require-a-dedicated-job-before-windows-runtime-startup/problem:
+  en: d8cc1690cc58f31d
+  zh: 9a1c2baf315fc0db
+/agent-note-require-a-dedicated-job-before-windows-runtime-startup/decision:
+  en: 7a8cae568ebd8a6c
+  zh: f0ee3f1e38693871
+/agent-note-require-a-dedicated-job-before-windows-runtime-startup/alternatives-considered:
+  en: d73b81d02a791403
+  zh: d94e23f7c89debbb
+/agent-note-require-a-dedicated-job-before-windows-runtime-startup/consequences:
+  en: a20b924a80128c15
+  zh: d42a80709ed67bbc
+/agent-note-require-a-dedicated-job-before-windows-runtime-startup/verification:
+  en: bfca4849b684c3e7
+  zh: 7320b81e2927b94d

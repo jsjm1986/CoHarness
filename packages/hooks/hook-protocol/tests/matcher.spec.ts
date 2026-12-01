@@ -103,6 +103,13 @@ describe('selectHookGroups', () => {
 })
 
 describe('permission-aware bounded matching', () => {
+  it('skips a malformed matcher and still selects permitted later groups', () => {
+    const select = createHookGroupSelector('codex', 50)
+    const invalid = { matcher: '[', hooks: [{ command: 'invalid' }] }
+    const later = { matcher: '*', hooks: [{ command: 'later' }] }
+    expect(select([invalid, later], 'read', () => true)).toEqual([later])
+  })
+
   it('selects permitted commands in order while keeping regular expression semantics', () => {
     const select = createHookGroupSelector('codex', 50)
     const source = [

@@ -242,6 +242,12 @@ describe.skipIf(skip)('physical project content PostgreSQL', () => {
       expect(await invoke('register-session',{})).toMatchObject({registered:true})
       const messageId=randomUUID(), contentHash=createHash('sha256').update(words).digest('hex')
       const receipt=await invoke('input',{messageId,kind:'message',contentHash})
+      const queuedReferences = await fetch(new URL('../collaboration/readable-input', endpoint), {
+        method: 'POST', headers,
+        body: JSON.stringify({ sessionId, inputId: receipt.inputId, messageId, contentHash, sessionIds: [checkpointSession] }),
+      })
+      expect(queuedReferences.status).toBe(200)
+      expect(await queuedReferences.json()).toEqual({ sessionIds: [checkpointSession] })
       const captured=await invoke('enter',{messageId,inputId:receipt.inputId,contentHash,currentScopeId:null})
       expect(await invoke('authorize',{capability:'execute',scopeId:captured.scopeId})).toMatchObject({actors:[{userId:Number(owner.public_id)}]})
       const question={questionId:randomUUID(),answer:{answers:[{text:words}]},scopeId:captured.scopeId}

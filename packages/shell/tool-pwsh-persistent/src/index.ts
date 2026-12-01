@@ -248,7 +248,9 @@ function persistentShells(ctx: Context, config: ResolvedConfig): PersistentShell
     const id = live.get(owner)
     if (id !== undefined) await close(owner, id, reason)
     live.delete(owner)
-    await ownerCleanups.get(owner)?.()
+    const release = ownerCleanups.get(owner)
+    ownerCleanups.delete(owner)
+    await release?.()
   }
 
   const get = (owner: Agent, signal: AbortSignal): Promise<TerminalSessionId> => {
@@ -257,28 +259,32 @@ function persistentShells(ctx: Context, config: ResolvedConfig): PersistentShell
     if (existing !== undefined) return existing
     const combinedSignal = AbortSignal.any([signal, lifecycle.signal])
     const creation = (async () => {
+      if (live.has(owner)) await reset(owner, 'persistent pwsh retrying shell cleanup')
       try {
+        combinedSignal.throwIfAborted()
         const cwd = await ctx.workingDirectory.ensure(owner, combinedSignal)
         const spawned = await ctx.terminals.spawn(owner, {
           type: config.backendType,
           cwd,
         }, combinedSignal)
         live.set(owner, spawned.sessionId)
-        if (!ownerCleanups.has(owner)) {
-          const release = owner.ctx.effect(() => () => {
-            pending.delete(owner)
-            live.delete(owner)
-            ownerCleanups.delete(owner)
-          }, 'tool-pwsh-persistent owner cache cleanup')
-          ownerCleanups.set(owner, release)
-        }
+        const release = owner.ctx.effect(() => () => {
+          if (live.get(owner) !== spawned.sessionId) return
+          pending.delete(owner)
+          live.delete(owner)
+          ownerCleanups.delete(owner)
+        }, 'tool-pwsh-persistent owner cache cleanup')
+        ownerCleanups.set(owner, release)
         return spawned.sessionId
       } catch (error: unknown) {
         await reset(owner, 'persistent pwsh initialization failed')
         throw error
       }
     })()
-    const tracked = creation.finally(() => {
+    const tracked = creation.catch((error: unknown) => {
+      pending.delete(owner)
+      throw error
+    }).finally(() => {
       creating.delete(tracked)
     })
     creating.add(tracked)

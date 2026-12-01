@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-01-archive-attachment-staging.md
 document:
-  en: 882785811d0df01b73b6776244aa02fa97e472e2
-  zh: 703dc897757cfe31a5f1e2d3fcdc2c18ca306360
+  en: 14755b62005860215d6a73a6f2bc1bd5309978f1
+  zh: 9e9b15217c53eade794b9baec2c5b00e6ff8f7a3
 /agent-note-stage-archive-attachments-before-physical-cleanup:
   en: 0b890fdfde831061
   zh: dec58853b921bc15
@@ -12,14 +12,14 @@ document:
   en: b88104e5f971c6c2
   zh: f0ea88093199a17f
 /agent-note-stage-archive-attachments-before-physical-cleanup/decision:
-  en: 6ebe641b13d02fcf
-  zh: 37bf85ac39b83c51
+  en: d4816f26ceb8ecce
+  zh: b3f0e67897be7180
 /agent-note-stage-archive-attachments-before-physical-cleanup/alternatives-considered:
-  en: a59150e6092cd898
-  zh: e2ef7a85e580d7ea
+  en: 0630db8c2f964015
+  zh: e7e5b57bb6360f29
 /agent-note-stage-archive-attachments-before-physical-cleanup/consequences:
-  en: bc71c8d1e1a481ef
-  zh: 8bc0ae70a0abb001
+  en: b66717fddc9efaea
+  zh: c062a08d94c33948
 /agent-note-stage-archive-attachments-before-physical-cleanup/evidence:
   en: 052301e763068703
   zh: 4b633a837bc764a0

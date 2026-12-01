@@ -201,9 +201,16 @@ export function collectSessionTitleMessages(
  * @returns the latest immutable title snapshot, or `undefined`.
  */
 export function foldSessionTitle(events: readonly SessionEvent[]): SessionTitleSnapshot | undefined {
+  let bySeq: Map<SessionSeq, SessionEvent> | undefined
+  const citesInjected = (seq: SessionSeq): boolean => {
+    const offset = seq - (events[0]?.seq ?? 0)
+    const indexed = events[offset]
+    const cited = indexed?.seq === seq ? indexed : (bySeq ??= new Map(events.map(event => [event.seq, event]))).get(seq)
+    return cited?.type === 'user/message' && cited.data.source.kind !== 'user'
+  }
   const event = events.findLast(
     (item): item is Extract<SessionEvent, { type: 'session/title' }> =>
-      item.type === 'session/title' && !isInjectedTitleEvent(item, events),
+      item.type === 'session/title' && !isInjectedTitleEvent(item, citesInjected),
   )
   if (event === undefined) return undefined
   return deepFreeze({
@@ -222,14 +229,10 @@ export function foldSessionTitle(events: readonly SessionEvent[]): SessionTitleS
  */
 function isInjectedTitleEvent(
   event: Extract<SessionEvent, { type: 'session/title' }>,
-  events: readonly SessionEvent[],
+  citesInjected: (seq: SessionSeq) => boolean,
 ): boolean {
-  if (event.data.source.kind === 'user') return false
-  if (isInjectedTitleText(event.data.title)) return true
-  return event.data.messageSeqs.some((seq) => {
-    const cited = events.find(item => item.seq === seq)
-    return cited?.type === 'user/message' && cited.data.source.kind !== 'user'
-  })
+  return event.data.source.kind !== 'user'
+    && (isInjectedTitleText(event.data.title) || event.data.messageSeqs.some(citesInjected))
 }
 
 /**
@@ -371,19 +374,23 @@ export class SessionTitleService extends Service {
       this.work.clear()
     }, 'sessionTitle lifecycle')
 
-    // The title projection unit: pure last-wins fold of session/title events
-    // (the same events foldSessionTitle consumes), serving the plain title
-    // string clients list rows read. The unit child activates only when a
-    // projection registry is composed (headless assemblies stay unaffected).
+    // The wire view stays a title string while the fold remembers the message
+    // positions needed to recognize titles derived from injected context.
     ctx.inject(['sessionProjections'], (projectionCtx) => {
       const titleSchema = zod.union([zod.string().min(1), zod.null()])
-      projectionCtx.sessionProjections.register<'title', string | null>({
+      projectionCtx.sessionProjections.register({
         key: 'title',
-        stateSchema: titleSchema,
-        init: () => null,
-        apply: (state, event) => (event.type === 'session/title' ? event.data.title : state),
-        wire: { viewSchema: titleSchema, view: state => state },
-        stateVersion: 1,
+        stateSchema: zod.object({ title: titleSchema, injectedMessageSeqs: zod.array(zod.number().int().nonnegative()) }),
+        init: () => ({ title: null, injectedMessageSeqs: [] }),
+        apply: (state, event) => {
+          if (event.type === 'user/message' && event.data.source.kind !== 'user') {
+            return { ...state, injectedMessageSeqs: [...state.injectedMessageSeqs, event.seq] }
+          }
+          if (event.type !== 'session/title' || isInjectedTitleEvent(event, seq => state.injectedMessageSeqs.includes(seq))) return state
+          return { ...state, title: event.data.title }
+        },
+        wire: { viewSchema: titleSchema, view: state => state.title },
+        stateVersion: 2,
       })
     })
 
@@ -393,6 +400,7 @@ export class SessionTitleService extends Service {
     // fresh session would have minted. Sessions entered empty are live
     // creates; their first human message drives the ordinary path.
     ctx.on('session/created', (session) => {
+      if (this.ctx.sessions.get(session.id) !== session) return
       // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
       if (session.snapshotEvents().length === 0) return
       this.defer(async () => {
@@ -434,7 +442,7 @@ export class SessionTitleService extends Service {
       if (state === undefined) return
       state.active?.controller.abort(new Error('session disposed during title generation'))
       this.work.delete(session)
-    })
+    }, { global: true })
   }
 
   /**
@@ -870,6 +878,9 @@ export class SessionTitleService extends Service {
   /** Create the first deterministic fallback if the session still lacks a title. */
   private async ensureFallback(session: Session): Promise<SessionTitleSnapshot | undefined> {
     this.assertServiceActive()
+    if (this.ctx.sessions.get(session.id) !== session) {
+      throw new Error(`session "${session.id}" is not live in this store`)
+    }
     const current = this.get(session)
     if (current !== undefined) return current
     // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.

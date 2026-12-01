@@ -179,7 +179,8 @@ export class LocalLauncher implements Launcher {
     try {
       timing?.mark('localLeaseAcquired')
       const linuxScopeMode = await probeLocalLinuxScope(this.cfg.upstreamTimeoutMs, runtime.signal)
-      const record = await lease.create(bootId, linuxScopeMode === undefined ? undefined : 'linux-slice')
+      const nativeRange = process.platform === 'win32' ? 'windows-job' : linuxScopeMode === undefined ? undefined : 'linux-slice'
+      const record = await lease.create(bootId, nativeRange)
       timing?.mark('localReservationWritten')
       const spec = localBootstrapMessage({
         kind: 'start', directory: control.store.directory, identity: control.store.identity, record,
@@ -233,8 +234,13 @@ export class LocalLauncher implements Launcher {
         child.once('error', failed)
         child.once('exit', () => failed(new Error('Local runtime supervisor exited during startup')))
         child.on('message', (message: unknown) => {
-          if (typeof message === 'object' && message !== null && 'kind' in message && message.kind === 'ready'
+          if (typeof message === 'object' && message !== null && 'kind' in message
             && 'nonce' in message && message.nonce === record.nonce) {
+            if (message.kind === 'windows-job-unavailable') {
+              failed(new Error('Windows Runtime start requires an available dedicated Job Object'))
+              return
+            }
+            if (message.kind !== 'ready') return
             settled()
             resolve(spec.reportTiming === true && 'localSupervisorStagesMs' in message ? { stages: message.localSupervisorStagesMs } : undefined)
           }

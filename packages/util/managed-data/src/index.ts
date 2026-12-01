@@ -20,8 +20,9 @@ function syncDirectories(file: string, firstCreated: string | undefined): void {
   for (;;) {
     const fd = openSync(directory, 'r')
     try { fsyncSync(fd) } finally { closeSync(fd) }
-    if (directory === last) return
-    directory = dirname(directory)
+    const parent = dirname(directory)
+    if (directory === last || parent === directory) return
+    directory = parent
   }
 }
 
@@ -83,13 +84,24 @@ export function readManagedDataPaths(file: string): ManagedDataPath[] {
 export function registerManagedDataPath(entry: ManagedDataPath, inventory: string | undefined): void {
   if (inventory === undefined) return
   if (!isAbsolute(inventory)) throw new Error('DSH_MANAGED_DATA_MANIFEST must be an absolute path')
+  const file = resolve(inventory)
   const record = { owner: entry.owner, kind: entry.kind, path: resolve(entry.path) }
-  const existing = lstatSync(inventory, { throwIfNoEntry: false })
-  const recorded = existing !== undefined && readRecords(inventory).some(previous => previous.owner === record.owner
+  const firstCreated = mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
+  let existing = lstatSync(file, { throwIfNoEntry: false })
+  const append = constants.O_WRONLY | constants.O_APPEND | constants.O_NOFOLLOW
+  let fd: number | undefined
+  if (existing === undefined) {
+    try {
+      fd = openSync(file, append | constants.O_CREAT | constants.O_EXCL, 0o600)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException | null)?.code !== 'EEXIST') throw error
+      existing = lstatSync(file)
+    }
+  }
+  const recorded = existing !== undefined && readRecords(file).some(previous => previous.owner === record.owner
     && previous.kind === record.kind && previous.path === record.path)
-  const firstCreated = mkdirSync(dirname(inventory), { recursive: true, mode: 0o700 })
   // O_APPEND retains concurrent claims from processes sharing a Harness home.
-  const fd = openSync(inventory, existing === undefined ? 'ax' : 'a', 0o600)
+  fd ??= openSync(file, append)
   try {
     const opened = fstatSync(fd)
     if (!opened.isFile() || (existing !== undefined && (opened.ino !== existing.ino || opened.dev !== existing.dev))) {
@@ -102,5 +114,5 @@ export function registerManagedDataPath(entry: ManagedDataPath, inventory: strin
     }
     fsyncSync(fd)
   } finally { closeSync(fd) }
-  syncDirectories(inventory, firstCreated)
+  syncDirectories(file, firstCreated)
 }

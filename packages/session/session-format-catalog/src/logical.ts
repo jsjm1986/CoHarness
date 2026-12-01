@@ -85,6 +85,8 @@ function projectLogicalHeader(value: unknown): SessionFormatHeader {
     throw new SessionFormatError(`stored Session header carries unsupported key ${JSON.stringify(unknown)}`)
   }
   const seedLength = record['seedLength']
+  const storedPreset = record['agentPreset']
+  const agentPreset = typeof storedPreset === 'string' ? logicalSessionAgentPreset(storedPreset) : storedPreset
   if (seedLength !== undefined) sessionFormatCount(seedLength, 'stored Session header seedLength')
   const isSeeded = record['isSeeded'] ?? seedLength !== undefined
   if (record['isSeeded'] !== undefined && seedLength !== undefined && record['isSeeded'] !== true) {
@@ -99,7 +101,7 @@ function projectLogicalHeader(value: unknown): SessionFormatHeader {
     isSeeded,
     ...(record['origin'] === undefined ? {} : { origin: record['origin'] }),
     delegationDepth: record['delegationDepth'] ?? 0,
-    ...(record['agentPreset'] === undefined ? {} : { agentPreset: record['agentPreset'] }),
+    ...(agentPreset === undefined ? {} : { agentPreset }),
     ...(record['draft'] === undefined ? {} : { draft: record['draft'] }),
     ...(record['sshTarget'] === undefined ? {} : { sshTarget: record['sshTarget'] }),
   } as SessionFormatHeader
@@ -203,6 +205,15 @@ function errorDetail(error: unknown): string {
   /* v8 ignore next -- every throw that reaches this boundary is an Error; the
    * fallback only guards a foreign non-Error throw. */
   return error instanceof Error ? error.message : String(error)
+}
+
+/**
+ * Resolve the historical preset name in a current logical Session header.
+ * @param preset - the stored preset name.
+ * @returns the current name for the stored preset.
+ */
+export function logicalSessionAgentPreset(preset: string): string {
+  return preset === 'code' ? 'ptc' : preset
 }
 
 /** The compiled logical chain shares released validation; the v0, v1, and v2 edges add dialect admission. */

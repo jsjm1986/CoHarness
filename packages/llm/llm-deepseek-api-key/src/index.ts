@@ -6,7 +6,7 @@ import type {} from '@deepseek-ai/cordis-plugin-loader'
 import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
 import { installSettingsSection, settingsNamespace } from '@deepseek-ai/dsh-settings'
 import { registerDeepSeekProvider, catalogModelInfo } from '@deepseek-ai/dsh-llm-deepseek'
-import { Config, plainOptions, resolveAdapterOptions, SettingsSchema } from './config.ts'
+import { assertPersonalCredentialRef, Config, plainOptions, resolveAdapterOptions, SettingsSchema } from './config.ts'
 import type { Options, ResolvedDeepSeekOptions } from './config.ts'
 
 export { Config, plainOptions, resolveAdapterOptions } from './config.ts'
@@ -15,8 +15,6 @@ export const name = 'llm-deepseek-api-key'
 export const inject = ['llm']
 
 const PROVIDER = 'deepseek-official'
-
-/** Settings section id shared by every composition that mounts this route. */
 const NS = settingsNamespace('llm-deepseek')
 
 export function apply(ctx: Context, config: Config): void {
@@ -50,7 +48,9 @@ export function apply(ctx: Context, config: Config): void {
     const credentials = ctx.get('credentials')
     if (credentials !== undefined) {
       const hit = await credentials.resolve(ref)
-      if (hit !== undefined) return { value: assertUsableApiKey(hit.value, 'llm-deepseek', ref), source: hit.source }
+      if (hit !== undefined && hit.source !== 'organization' && hit.source !== 'project') {
+        return { value: assertUsableApiKey(hit.value, 'llm-deepseek', ref), source: hit.source }
+      }
     } else {
       const ambient = launchEnvironmentOf(ctx).get(ref)
       if (ambient !== undefined && ambient.value.length > 0) return {
@@ -84,6 +84,7 @@ export function apply(ctx: Context, config: Config): void {
     },
   })
   installSettingsSection(ctx, NS, SettingsSchema, plainOptions(config), {
+    validate: (value) => { assertPersonalCredentialRef(value.apiKeyEnv) },
     setSource: (source) => {
       current = source
     },

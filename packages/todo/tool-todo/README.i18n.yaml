@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/todo/tool-todo/README.md
 document:
-  en: 62c3a1d8ac48aaaa5e84e0643acd54a0ab0d4098
-  zh: 4e81fd1b8df68a046da938925645f8d0b5c83149
+  en: 6cc09351e21114956c4b8f4ae42fdbde51d7f8cb
+  zh: 8cbe910431449c7109ef95a2f2713c8c94f06ecf
 /:
   en: 3c717b564e63b473
   zh: 61495d48365178df
@@ -12,8 +12,8 @@ document:
   en: 674417eaf02adea9
   zh: 0bb1f6a3cf120266
 /deepseek-ai-dsh-tool-todo/summary:
-  en: b6b3f4e412f33da2
-  zh: b4dbbe1a1e093179
+  en: 98bcafe0540dad2a
+  zh: d95539e3c4de42fa
 /deepseek-ai-dsh-tool-todo/table-of-contents:
   en: 096ed992d36fae3d
   zh: 78f442f3e275a5e4

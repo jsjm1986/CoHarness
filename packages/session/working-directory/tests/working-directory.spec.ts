@@ -10,7 +10,7 @@ import Include from '@deepseek-ai/cordis-plugin-include'
 import Group from '@deepseek-ai/cordis-plugin-group'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
-import { FileSystem, FsTargetKey, FsVersion } from '@deepseek-ai/dsh-fs'
+import { FileSystem, FsError, FsTargetKey, FsVersion } from '@deepseek-ai/dsh-fs'
 import type { FsInfo, FsTarget } from '@deepseek-ai/dsh-fs'
 import { PluginPackages } from '@deepseek-ai/dsh-app-boot'
 import AgentPresetRegistry from '@deepseek-ai/dsh-agent-preset-registry'
@@ -440,7 +440,40 @@ describe('project containment', () => {
   })
 })
 
-describe('provider transport failures', () => {
+describe('provider validation outcomes', () => {
+  it('restores the project when a recorded directory parent becomes a file', async () => {
+    await using f = await fixture()
+    const parent = join(f.root, 'generated')
+    const child = join(parent, 'output')
+    await mkdir(child, { recursive: true })
+    await f.ctx.workingDirectory.set(f.agent, child)
+    await rm(parent, { recursive: true })
+    await writeFile(parent, 'build output')
+
+    await expect(f.ctx.workingDirectory.ensure(f.agent)).resolves.toBe(f.root)
+    expect(f.agent.session.snapshotEvents().filter(event => event.type === 'working-directory/change').map(event => event.data.cwd))
+      .toEqual([child, f.root])
+  })
+
+  it.each(['current', 'root', 'recovery'] as const)('propagates a filesystem permission refusal during %s validation', async (phase) => {
+    await using f = await fixture()
+    const child = join(f.root, 'generated')
+    await mkdir(child)
+    await f.ctx.workingDirectory.set(f.agent, child)
+    if (phase === 'recovery') await rm(child, { recursive: true })
+    const refusal = new FsError('directory permission denied', 'FS_PERMISSION_DENIED')
+    const fs = f.ctx.fs
+    const resolve = fs.resolve.bind(fs)
+    const spy = vi.spyOn(fs, 'resolve').mockImplementation(async (path, options) => {
+      if (path === (phase === 'current' ? child : f.root)) throw refusal
+      return await resolve(path, options)
+    })
+    try {
+      await expect(f.ctx.workingDirectory.ensure(f.agent)).rejects.toBe(refusal)
+      expect(f.ctx.workingDirectory.get(f.agent.session)).toBe(child)
+    } finally { spy.mockRestore() }
+  })
+
   it('keeps the recorded directory, appends nothing, and warns once until a validation succeeds', async () => {
     await using f = await fixture()
     const warn = vi.spyOn(f.ctx.logger, 'warn').mockImplementation(() => {})
@@ -448,7 +481,7 @@ describe('provider transport failures', () => {
     try {
       resolve.mockRejectedValueOnce(new Error('transport lost'))
       await expect(f.ctx.workingDirectory.ensure(f.agent)).resolves.toBe(f.root)
-      resolve.mockRejectedValueOnce(new Error('transport lost again'))
+      resolve.mockRejectedValueOnce(new FsError('SSH connection interrupted', 'FS_IO_ERROR'))
       await expect(f.ctx.workingDirectory.ensure(f.agent)).resolves.toBe(f.root)
       expect(warn).toHaveBeenCalledOnce()
       expect(warn.mock.calls[0]?.[0]).toContain('could not validate')

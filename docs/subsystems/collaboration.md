@@ -134,6 +134,8 @@ interface GatewayRuntimeRequestInit extends RequestInit {
   duplex?: 'half'
   /** Forward the current browser principal when this operation needs user authority. */
   principal?: boolean | GatewayRequestPrincipal
+  /** Internal runtime calls refuse all redirects, regardless of the supplied fetch option. */
+  redirect?: RequestRedirect
 }
 ```
 
@@ -371,6 +373,16 @@ Project collaboration Service Definition consumed by host APIs and persistence p
 abstract capture(): CollaborationAuthority
 
 /**
+ * Resolve current read access for the author of a queued input.
+ * @param _sessionId - target Session owning the input.
+ * @param _message - original queued input before context rendering.
+ * @param _sessionIds - referenced Sessions to check.
+ * @param _signal - caller cancellation.
+ * @returns the readable subset. Providers without durable input authority deny it.
+ */
+readableSessionIdsForInput( _sessionId: SessionId, _message: UserMessage, _sessionIds: readonly SessionId[], _signal?: AbortSignal, ): Promise<ReadonlySet<SessionId>>
+
+/**
  * Return new-session metadata visible during the wrapped creation operation.
  * @returns the active creation metadata, or undefined outside a wrapped operation.
  */
@@ -384,6 +396,8 @@ abstract currentCreation(): CollaborationSessionCreation | undefined
  */
 abstract withSessionCreation<T>( creation: CollaborationSessionCreation, operation: () => Promise<T>, ): Promise<T>
 ```
+
+Types: [SessionId](core.md) · [UserMessage](session.md)
 
 Source: [`packages/context/collaboration/src/index.ts`](../../packages/context/collaboration/src/index.ts)
 
@@ -570,10 +584,10 @@ requireCurrent(): GatewayRequestPrincipal
 /**
  * Publish one pending lazy-creation capability for other Gateway Consumers.
  * @param sessionId - project root whose first append will materialize it.
- * @param authorization - in-flight or resolved Gateway capability.
+ * @param authorization - in-flight or resolved capability, or a provider-owned acquisition function.
  * @returns an exact-registration disposer.
  */
-registerSessionCreation( sessionId: SessionId, authorization: Promise<GatewaySessionCreationAuthorization>, ): () => void
+registerSessionCreation( sessionId: SessionId, authorization: Promise<GatewaySessionCreationAuthorization> | (() => Promise<GatewaySessionCreationAuthorization>), ): () => void
 
 /**
  * Read the pending lazy-creation capability for one project root.
@@ -592,6 +606,7 @@ async adoptResourceRegistration(registration: PreloadedResourceRegistration, sig
 
 /**
  * Call the authenticated loopback API without exposing its bearer token to other plugins.
+ * The fetch rejects redirects so the request stays on the selected internal route.
  * @param path - absolute internal runtime API path.
  * @param options - fetch options and optional current-principal forwarding.
  * @returns the Gateway HTTP response.

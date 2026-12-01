@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/memory/memory-context/README.md
 document:
-  en: 107de308ab9940ed7b08bbdd3f7ed065badd5ecf
-  zh: 490e52332ed10536b33fa25124b695e504951f4c
+  en: daf181a5aac73703b5763a224e63c721829977b2
+  zh: 45d1689f65996e49cc33710b97961fd8bb1dcce0
 /:
   en: 178cb0d273c0316e
   zh: 16cd523b71332f11
@@ -33,8 +33,8 @@ document:
   en: 4089fde95a26fcac
   zh: 25813f703f9bbf5c
 /deepseek-ai-dsh-memory-context/byte-budget:
-  en: 357b0bd7ac1cdf66
-  zh: 00a0507bfb1e4f6f
+  en: c8fcca6901fe16bd
+  zh: 11fd068e8548420a
 /deepseek-ai-dsh-memory-context/invariants:
   en: a995ae0700deea02
   zh: a2ae47bc11b44444

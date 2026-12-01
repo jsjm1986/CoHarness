@@ -43,7 +43,7 @@ provideWorkingDirectoryFixture(ctx)
 let handle, loading, calls = 0, effects = 0, entered = 0, queries = 0
 let blocked = false
 const requests = []
-const audited = Promise.withResolvers(), finished = Promise.withResolvers()
+const firstPoll = Promise.withResolvers(), audited = Promise.withResolvers(), finished = Promise.withResolvers()
 const save = list => { for (const event of list) { assert.equal(event.seq, events.length); events.push(event) } }
 ctx.provide('gatewayRuntime', { identity: { kind: 'project', id: 41, generation: 2 }, organization: 'fixture', current() {}, sessionCreation() {},
   async request(path, init = {}) {
@@ -51,6 +51,7 @@ ctx.provide('gatewayRuntime', { identity: { kind: 'project', id: 41, generation:
     const batch = typeof init.body === 'string' ? JSON.parse(init.body) : undefined
     switch (url.pathname) {
       case '/internal/runtime/project-questions/pending':
+        if (queries === 0) firstPoll.resolve()
         if (++queries === 2) audited.resolve()
         return Response.json({ decisions: [decision] })
       case '/internal/runtime/session/revision': return Response.json({ revision: String(events.length) })
@@ -101,6 +102,7 @@ ctx.provide('sessionController', { async resolveAgent(id) {
 const deadline = setTimeout(() => { throw new Error('Cold fixture did not settle: ' + JSON.stringify({ queries, calls, entered, events: events.slice(-6) })) }, 15_000)
 try {
   await ctx.inject(['projectQuestionsGateway'], () => {})
+  await firstPoll.promise
   ctx.emit('project-questions/changed')
   await audited.promise
   if (loading === undefined) throw new Error('No Session was resolved for the pending row: ' + JSON.stringify(decision))

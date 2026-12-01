@@ -888,6 +888,8 @@ interface LlmCallConfigAdapterDefaults {
 
 `PreparedAdapterCall.operations` contains optional `LlmOperationFactories`. Each factory receives parameters and the resolved model config and returns a `PreparedAdapterOperation<Name>`. Preparation performs no provider I/O or credential lookup. Its `request` must match the later wire input. `run(options, observer)` owns execution and transport cleanup; `LlmOperationObserver.usage()` reports actual cumulative counts and their credential source, including counts obtained before a later failure. The last report wins, and absent usage remains absent.
 
+`LlmDeferCleanup` accepts a promise that resolves after the adapter's transport stops. When the transport outlives a reported timeout or cancellation, an ordinary adapter invokes its `deferCleanup` callback before settling the iterator. A native operation invokes `LlmOperationObserver.deferCleanup` before settling `run()`. A pending, absent, or rejected shutdown acknowledgement leaves the permit occupied while closure is unconfirmed.
+
 `LlmRuntime.prepareOperation()` captures the same adapter generation and model metadata as `prepareCall()`. Its `PreparedLlmOperation<Name>` exposes frozen metadata, a detached frozen `request` and once-only `run()` instead of `stream()`. The Consumer records the request in its Session event before calling `run()`. Execution supplies empty conversation messages and `GenerateOptions.operation` through ordinary middleware, checkpoints, policy and model admission. A denied or cancelled operation fails; middleware cannot synthesize success without the actual operation result. Unsupported operations fail with `MODEL_OPERATION_UNSUPPORTED`. [Native Messages search](../../packages/web/web-search-deepseek/README.md) is one Consumer.
 
 Model streams capture their policy owner before asynchronous middleware. They refuse missing required policy, owner withdrawal or replacement across waits, then enforce that owner's route decision after final asynchronous guards. `modelAccessRequired` remains on a Gateway runtime's root lifetime, preventing provider withdrawal from restoring independent execution.
@@ -1017,14 +1019,18 @@ declare abstract class LlmAdapter {
   async prepareCall(provider: string, model: string, signal?: AbortSignal): Promise<PreparedAdapterCall>;
   /**
      * Stream one model call as raw chunks. The only required method.
-     * Iterator completion or rejection includes owned transport cleanup; early
-     * `return()` confirms quiescence only when its result has `done: true`.
+     * Iterator completion or rejection includes owned transport cleanup except
+     * for outstanding work reported through `deferCleanup` before settling.
+     * Early `return()` confirms iterator cleanup only with `done: true`.
      * @param options - the fully-assembled request; implementations must honor `options.signal`.
      * @param dispatchRequest - when present, must wrap each provider request after
      * asynchronous preparation; absent uses direct adapter execution without runtime policy.
+     * @param deferCleanup - report owned transport cleanup that outlives the iterator.
      * @returns the chunk stream, obeying the adapter contract documented on `StreamChunk`.
      */
-  abstract stream(options: GenerateOptions, dispatchRequest?: LlmOperationDispatch): AsyncIterable<StreamChunk>;
+  abstract stream(
+      options: GenerateOptions, dispatchRequest?: LlmOperationDispatch, deferCleanup?: LlmDeferCleanup,
+    ): AsyncIterable<StreamChunk>;
 }
 ```
 

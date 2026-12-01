@@ -4,7 +4,36 @@ import { BrowserIdentityChanged, createBrowserIdentityFence } from '../src/clien
 import { ApiTransportError } from '../src/client/api.ts'
 
 const ORIGIN = 'https://gateway.example'
-const ADVISORY_RUNTIME = '10000000-0000-4000-8000-000000000001'
+const ADVISORY_RUNTIME = '10000000-0000-4000-8000-000000000001' as NonNullable<import('../src/client/index.ts').ConnectionRuntimeTarget['runtimeId']>
+
+it('pins both same-origin mounted private fetches and native download URLs', async () => {
+  vi.stubGlobal('document', { baseURI: `${ORIGIN}/harness/` })
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response())
+  const fence = createBrowserIdentityFence(fetcher, ORIGIN, vi.fn(), `?dshRuntime=${ADVISORY_RUNTIME}`)
+  try {
+    fence.setRuntimeTarget({ kind: 'personal', runtimeId: ADVISORY_RUNTIME })
+    fence.confirm(7)
+    const mount = `${ORIGIN}/harness/api/session.export`
+    const pinned = new URL(fence.privateUrl(mount))
+    expect(pinned.pathname).toBe('/harness/api/session.export')
+    expect(pinned.searchParams.get('dshPrincipal')).toBe('7')
+    expect(pinned.searchParams.get('dshRuntime')).toBe(ADVISORY_RUNTIME)
+    await fence.fetch(mount, { method: 'HEAD' })
+    const [input, init] = fetcher.mock.calls[0]!
+    expect(requestedUrl(input).searchParams.get('dshRuntime')).toBe(ADVISORY_RUNTIME)
+    expect(new Headers(init?.headers).get('x-dsh-expected-principal-id')).toBe('7')
+
+    const adjacent = `${ORIGIN}/harness-assets/api/report`
+    const external = 'https://other.example/harness/api/report'
+    expect(fence.privateUrl(adjacent)).toBe(adjacent)
+    expect(fence.privateUrl(external)).toBe(external)
+    await fence.fetch(adjacent)
+    expect(fetcher).toHaveBeenLastCalledWith(adjacent, undefined)
+  } finally {
+    fence.dispose()
+    vi.unstubAllGlobals()
+  }
+})
 
 it('keeps a passive desktop status read queued while a turn and an explicit refresh proceed over HTTP/1', async () => {
   const catalog = Promise.withResolvers<Response>()

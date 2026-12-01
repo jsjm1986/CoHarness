@@ -789,6 +789,44 @@ describe('tool-pwsh-persistent', () => {
     expect(stub.sessions).toHaveLength(2)
   })
 
+  it('finishes a failed shell close before spawning a replacement', async () => {
+    const { ctx, owner, stub } = await setup()
+    await call(ctx, owner, 'warm up')
+    const first = stub.sessions[0]!
+    const close = vi.spyOn(first, 'close')
+      .mockRejectedValueOnce(new Error('temporary terminal close failure'))
+      .mockRejectedValueOnce(new Error('terminal is still closing'))
+    first.mode = 'send-error'
+    expect(text(await call(ctx, owner, 'fails'))).toContain('temporary terminal close failure')
+    expect(text(await call(ctx, owner, 'still closing'))).toContain('terminal is still closing')
+    expect(stub.sessions).toHaveLength(1)
+    expect(first.sends).toBe(2)
+
+    expect(text(await call(ctx, owner, 'recovery'))).toBe('hello from stub')
+    expect(text(await call(ctx, owner, 'reuse'))).toBe('hello from stub')
+    expect(close).toHaveBeenLastCalledWith('persistent pwsh retrying shell cleanup')
+    expect(stub.sessions).toHaveLength(2)
+    expect(ctx.terminals.list(owner)).toHaveLength(1)
+  })
+
+  it('reports failed shell closes at disposal and still closes other owners', async () => {
+    const { ctx, owner, stub, fiber } = await setup()
+    await call(ctx, owner, 'warm up')
+    const other = await agent(ctx, undefined)
+    await call(ctx, other, 'warm up')
+    const failure = new Error('terminal close failed')
+    vi.spyOn(stub.sessions[0]!, 'close').mockRejectedValueOnce(failure)
+    const report = vi.spyOn(fiber.ctx.logger, 'error').mockImplementation(() => {})
+    try {
+      await fiber.dispose()
+      expect(report).toHaveBeenCalledWith(expect.objectContaining({
+        message: 'persistent pwsh shell cleanup failed', errors: [failure],
+      }))
+      expect(ctx.terminals.list(owner)).toHaveLength(1)
+      expect(ctx.terminals.list(other)).toEqual([])
+    } finally { report.mockRestore() }
+  })
+
   it('releases the owner cache effect when a persistent shell tool is reloaded', async () => {
     const { ctx, owner, stub, fiber } = await setup()
     const toolEffects = () => owner.ctx.fiber.getEffects().filter(effect => effect.label === 'tool-pwsh-persistent owner cache cleanup')
@@ -804,6 +842,16 @@ describe('tool-pwsh-persistent', () => {
     expect(stub.sessions).toHaveLength(2)
     await replacement.dispose()
     expect(toolEffects()).toEqual([])
+  })
+
+  it('closes the shell when its owner scope ends before plugin disposal', async () => {
+    const { ctx, owner, stub, fiber } = await setup()
+    await call(ctx, owner, 'warm up')
+    await owner.ctx.fiber.dispose()
+    expect(ctx.terminals.list(owner)).toEqual([])
+    expect(stub.sessions[0]?.closed).toHaveLength(1)
+    await fiber.dispose()
+    expect(stub.sessions[0]?.closed).toHaveLength(1)
   })
 
   it('cancels and awaits a pending shell spawn when the plugin is disposed', async () => {

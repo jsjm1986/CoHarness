@@ -44,6 +44,19 @@ it.each(['empty', 'nonempty', 'file'] as const)('preserves a concurrently occupi
   expect(await readFile(join(f.source, 'file.txt'), 'utf8')).toBe('selected bytes')
 })
 
+it('requires a regular placeholder before replacing a retired file', async () => {
+  const { root, target } = await fixture()
+  const file = join(root, 'attachment')
+  await writeFile(file, 'selected bytes')
+  await mkdir(target)
+  await withDocumentDirectoryMove(root, file, target, async (move) => {
+    await expect(move.replaceFile()).rejects.toThrow('regular private move placeholder')
+    expect(move.renamed).toBe(false)
+  })
+  expect(await readFile(file, 'utf8')).toBe('selected bytes')
+  expect((await stat(target)).isDirectory()).toBe(true)
+})
+
 it('preserves a destination created immediately before the native rename', async () => {
   const f = await fixture()
   let attempts = 0, occupiedInode: bigint | undefined

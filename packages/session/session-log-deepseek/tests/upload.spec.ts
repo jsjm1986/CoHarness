@@ -1,5 +1,5 @@
 import { Buffer } from 'node:buffer'
-import { afterEach, describe, expect, expectTypeOf, it } from 'vitest'
+import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { Context, LoggerLevel } from '@deepseek-ai/cordis'
 import SessionStore, {
   SESSION_FORMAT_VERSION,
@@ -253,6 +253,21 @@ describe('incremental DeepSeek session-log upload', () => {
     expect(warnings).toEqual([[expect.stringContaining(warning)]])
   })
 
+  it('reports an unchanged oversized lead event once to each mounted uploader', async () => {
+    const { ctx, session, full } = await unbounded('oversized-upload-reloaded', ['x'.repeat(1000)])
+    const warnings: unknown[][] = []
+    ctx.logger.exporter({ levels: { default: LoggerLevel.WARN }, export: (message) => { if (message.type === 'warn') warnings.push(message.args) } })
+    const limit = bytes(prefix(full, 1)) - 1
+    const prepare = async () => {
+      expect(await prepareField(ctx, session)).toBeUndefined()
+      expect(await prepareField(ctx, session)).toBeUndefined()
+    }
+    await withMaxBytes(ctx, limit, prepare)
+    await withMaxBytes(ctx, limit, prepare)
+    expect(warnings).toHaveLength(2)
+    expect(SessionLogDeepSeek.acceptedThrough(session)).toBe(-1)
+  })
+
   it('uploads the full first prefix, records acceptance, then sends only the appended suffix', async () => {
     const { ctx, session } = await harness('incremental')
     session.append('turn/start', { turn: 1 })
@@ -310,45 +325,24 @@ describe('incremental DeepSeek session-log upload', () => {
     expect(SessionLogDeepSeek.acceptedThrough(session)).toBe(1)
   })
 
-  it('folds only events appended after the cached acceptance scan', () => {
-    const id = SessionId('incremental-fold')
-    const events: SessionEvent[] = [
-      { type: 'turn/start', seq: SessionSeq(0), time: 1, data: { turn: 1 } },
-      {
-        type: 'session-log-deepseek/delivery-accepted',
-        seq: SessionSeq(1),
-        time: 2,
-        data: { sessionId: id, throughSeq: SessionSeq(0), sessionFormatVersion: SESSION_FORMAT_VERSION },
-      },
-    ]
-    let reads = 0
-    const session = {
-      id,
-      header: { version: SESSION_FORMAT_VERSION },
-      get seq() { return events.length },
-      eventAt(seq: number) {
-        reads++
-        return events[seq]
-      },
-    } as Partial<Session> as Session
+  it('folds only events appended after the mounted uploader\'s cached acceptance scan', async () => {
+    const { ctx, session } = await harness('incremental-fold')
+    session.append('turn/start', { turn: 1 })
+    const first = await ctx.deepseekLlmApiExtensions.prepare({ body: body(), signal: SIGNAL, sessionId: session.id })
+    await first.accept()
+    const read = vi.spyOn(session, 'eventAt')
 
-    expect(SessionLogDeepSeek.acceptedThrough(session)).toBe(0)
-    expect(reads).toBe(2)
-    reads = 0
-    expect(SessionLogDeepSeek.acceptedThrough(session)).toBe(0)
-    expect(reads).toBe(0)
+    expect(await prepareField(ctx, session)).toMatchObject({ afterSeq: 0 })
+    expect(read.mock.calls).toEqual([[1]])
+    read.mockClear()
+    expect(await prepareField(ctx, session)).toMatchObject({ afterSeq: 0 })
+    expect(read).not.toHaveBeenCalled()
 
-    events.push(
-      { type: 'step/start', seq: SessionSeq(2), time: 3, data: { turn: 1, step: 1 } },
-      {
-        type: 'session-log-deepseek/delivery-accepted',
-        seq: SessionSeq(3),
-        time: 4,
-        data: { sessionId: id, throughSeq: SessionSeq(2), sessionFormatVersion: SESSION_FORMAT_VERSION },
-      },
-    )
-    expect(SessionLogDeepSeek.acceptedThrough(session)).toBe(2)
-    expect(reads).toBe(2)
+    session.append('step/start', { turn: 1, step: 1 })
+    const second = await ctx.deepseekLlmApiExtensions.prepare({ body: body(), signal: SIGNAL, sessionId: session.id })
+    await second.accept()
+    expect(await prepareField(ctx, session)).toMatchObject({ afterSeq: 2 })
+    expect(read.mock.calls).toEqual([[2], [3]])
   })
 
   it('rejects a missing event below the captured Session length', () => {

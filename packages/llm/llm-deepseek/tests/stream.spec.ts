@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { translate } from '../src/translate.ts'
 import { parseSse } from '../src/sse.ts'
-import { providerError } from '../src/transport.ts'
+import { providerError, readProviderErrorBody, readResponseText } from '../src/transport.ts'
 import { assemble, chunks, end, events, MODEL, sse, start, textEvents } from './helpers.ts'
 
 describe('Messages stream', () => {
@@ -93,6 +93,13 @@ describe('Messages stream', () => {
 })
 
 describe('SSE framing and provider failures', () => {
+  const encode = new TextEncoder()
+
+  async function readFrames(body: ReadableStream<BufferSource>): Promise<Record<string, unknown>[]> {
+    const frames: Record<string, unknown>[] = []
+    for await (const frame of parseSse(body, () => {})) frames.push(frame)
+    return frames
+  }
   async function read(text: string, bytewise = false) {
     const bytes = new TextEncoder().encode(text)
     let offset = 0
@@ -109,6 +116,35 @@ describe('SSE framing and provider failures', () => {
     const result = await read(`\uFEFF: heartbeat\r\n\r\n${sse([{ type: 'ping' }, ...textEvents]).replaceAll('\n', '\r\n')}`, true)
     expect(result.result).toContainEqual({ type: 'text-delta', index: 0, text: 'Hello 世界' })
     expect(result.activity).toBe(textEvents.length + 2)
+  })
+  it.each([false, true])('accepts JSON at the SSE payload limit (fragmented: %s)', async (fragmented) => {
+    const empty = { type: 'ping', text: '' }
+    const bytes = 8 * 1024 * 1024
+    const length = bytes - Buffer.byteLength(JSON.stringify(empty))
+    const record = 'data: ' + JSON.stringify({ ...empty, text: 'a'.repeat(length) })
+    const parts = fragmented ? [record, '\n\n'] : [record + '\n\n']
+    const body = new ReadableStream<BufferSource>({
+      start(controller) {
+        for (const part of parts) controller.enqueue(encode.encode(part))
+        controller.close()
+      },
+    })
+    const result = await readFrames(body)
+    expect(result.map(value => value.type)).toEqual(['ping'])
+    expect(result[0]?.text).toHaveLength(length)
+  })
+  it.each([
+    ['multibyte data', () => 'data: ' + JSON.stringify({ type: 'ping', text: '界'.repeat(Math.ceil(8 * 1024 * 1024 / 3)) }) + '\n\n'],
+    ['an unfinished line', () => 'data: ' + 'a'.repeat(9 * 1024 * 1024)],
+  ] as const)('bounds %s within one SSE frame', async (_name, data) => {
+    const body = new ReadableStream<BufferSource>({
+      start(controller) { controller.enqueue(encode.encode(data())); controller.close() },
+    })
+    await expect(readFrames(body)).rejects.toMatchObject({ code: 'RESPONSE_TOO_LARGE' })
+  })
+  it('ignores an unrecognized SSE field before a supported event', async () => {
+    const result = await read('optional-field: value\n' + sse(textEvents))
+    expect(result.result).toContainEqual({ type: 'text-delta', index: 0, text: 'Hello 世界' })
   })
   it.each(['data: not-json\n\n', 'data: []\n\n', 'event: ping\ndata: {"type":"other"}\n\n', 'data: {}\n\n'])('rejects malformed SSE %#', async (text) => {
     await expect(read(text)).rejects.toMatchObject({ code: 'MALFORMED_RESPONSE' })
@@ -133,5 +169,31 @@ describe('SSE framing and provider failures', () => {
     expect(providerError(null, 429, new Headers({ 'retry-after': '2', 'request-id': 'r1' })).failure).toMatchObject({ requestId: 'r1', providerRetryAfterMs: 2000 })
     expect(providerError({}, 503, new Headers({ 'retry-after': new Date(Date.now() + 60_000).toUTCString(), 'x-request-id': 'r2' })).failure.providerRetryAfterMs).toBeGreaterThan(0)
     expect(providerError({}, 500, new Headers({ 'retry-after': 'invalid', 'x-deepseek-request-id': 'r3' })).failure).toMatchObject({ requestId: 'r3' })
+  })
+})
+
+describe('bounded response bodies', () => {
+  it('retains HTTP classification for missing and oversized error diagnostics', async () => {
+    for (const body of [null, 'a'.repeat(64 * 1024 + 1)]) {
+      const response = new Response(body, { status: 429 })
+      const error = await readProviderErrorBody(response)
+      expect(error).toEqual({ text: '' })
+      expect(providerError(error.raw, response.status).code).toBe('RATE_LIMIT')
+    }
+  })
+
+  it('reports the byte limit even when cancelling the body fails', async () => {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(Buffer.from('世界')) },
+      cancel() { throw new Error('reader unavailable') },
+    })
+    await expect(readResponseText(new Response(body), 5)).rejects.toMatchObject({ code: 'RESPONSE_TOO_LARGE' })
+    expect(body.locked).toBe(false)
+  })
+
+  it('retains the transport failure when an error response body cannot be read', async () => {
+    const failure = new TypeError('body read failed')
+    const body = new ReadableStream({ start(controller) { controller.error(failure) } })
+    await expect(readProviderErrorBody(new Response(body, { status: 503 }))).rejects.toBe(failure)
   })
 })

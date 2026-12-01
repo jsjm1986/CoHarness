@@ -8,7 +8,8 @@ import { withAuxiliaryModelHarness } from '../../../../../examples/headless-agen
 import { prepareGovernance } from '../../../../../examples/headless-agent/tests/fixtures/sdk-process-admission/prepare-governance.mjs'
 
 const cases = ['preparation', 'grant', 'authorization', 'physical'].flatMap(phase => ['same', 'different'].map(change => ({ phase, change })))
-cases.push({ phase: 'grant', change: 'inputs' }, { phase: 'grant', change: 'primary' }, { phase: 'none', change: 'none' })
+cases.push({ phase: 'grant', change: 'inputs' }, { phase: 'grant', change: 'primary' },
+  { phase: 'response', change: 'surface' }, { phase: 'none', change: 'none' })
 
 it.each(cases)('retains compaction billing after $change during $phase', async ({ phase, change }) => {
   await withAuxiliaryModelHarness(new URL('../../../../../examples/headless-agent/tests/fixtures/governance-execution/', import.meta.url),
@@ -31,10 +32,15 @@ it.each(cases)('retains compaction billing after $change during $phase', async (
           expect(JSON.parse(await readFile(waiting, 'utf8')) as unknown).toEqual({ phase, change })
           await writeFile(release, 'released')
         }
-        expect((await pending).finalResponse).toBe('GOVERNANCE_NEXT_DONE')
+        const result = await pending
+        expect(result.finalResponse).toBe('GOVERNANCE_NEXT_DONE')
         const observed: unknown = JSON.parse(await readFile(join(options.cwd, 'governance-observation.json'), 'utf8'))
-        const expected = JSON.parse(await readFile(new URL('../../../../../examples/headless-agent/tests/fixtures/governance-execution/expected.json', import.meta.url), 'utf8')) as Record<string, unknown>
-        expect(observed).toEqual(expected[`${phase}/${change}`])
+        const expected = JSON.parse(await readFile(new URL('../../../../../examples/headless-agent/tests/fixtures/governance-execution/expected.json', import.meta.url), 'utf8')) as Record<string, { unapplied?: object }>
+        const proof = expected[`${phase}/${change}`]
+        expect(observed).toEqual(proof)
+        const end = result.events.find(event => event.type === 'compaction/end')
+        if (proof?.unapplied === undefined) expect(end?.data.unappliedSummary).toBeUndefined()
+        else expect(end?.data.unappliedSummary).toMatchObject(proof.unapplied)
       } finally { await writeFile(release, 'released'); await pending?.catch(() => {}) }
     })
 })

@@ -90,6 +90,8 @@ describe('search tools over the real subprocess service + the packaged rg', () =
     })
     expect(text(await call('glob', { pattern: '*.ts', path: 'linked' }, agent()))).toContain(join('src', 'alpha.ts'))
     expect(text(await call('grep', { pattern: 'refit alpha', path: 'linked' }, agent()))).toContain('refit alpha')
+    allowed = ctx.fs.processPath(await ctx.fs.resolve(dir))
+    expect(text(await call('glob', { pattern: '*.ts' }, agent()))).toContain(join('src', 'alpha.ts'))
     allowed = undefined
     const failed = await call('glob', { pattern: '*.ts', path: 'src' }, agent())
     expect(failed.isError).toBe(true)

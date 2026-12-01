@@ -37,9 +37,9 @@ const recordSchema = z.object({
   version: z.literal(1), identity: identitySchema, lock: witnessSchema,
   nonce: z.string().uuid().transform(value => value as LocalRuntimeOwnerNonce), token: z.string().regex(/^[\w-]{43}$/u),
   bootId: z.string().uuid(), phase: phaseSchema,
-  nativeRange: z.literal('linux-slice').optional(),
+  nativeRange: z.enum(['linux-slice', 'windows-job']).optional(),
   url: z.string().optional(), groupPid: z.number().int().positive().safe().optional(),
-  /** Kernel creation instant of `groupPid` in Unix epoch milliseconds; fences PID reuse on kill paths. */
+  /** Creation witness retained for Windows records written before Job ownership. */
   groupStartedAt: z.number().int().positive().safe().optional(),
 }).strict().superRefine((record, ctx) => {
   if (record.url === undefined !== (record.groupPid === undefined)
@@ -403,10 +403,10 @@ export class LocalRuntimeOwnerLease {
   /**
    * Commit the allocation reservation before starting its independent owner.
    * @param bootId - kernel boot identity, independent of the wall clock.
-   * @param nativeRange - positively probed native descendant containment, when available.
+   * @param nativeRange - native containment required before this generation starts, when applicable.
    * @returns newly persisted capability; an existing generation is never reopened.
    */
-  create(bootId: string, nativeRange?: 'linux-slice'): Promise<LocalRuntimeOwnerRecord> {
+  create(bootId: string, nativeRange?: LocalRuntimeOwnerRecord['nativeRange']): Promise<LocalRuntimeOwnerRecord> {
     return this.mutate(async () => {
       if (await this.store.read() !== undefined || await this.store.cancelled()) throw new Error('Local runtime generation is already fenced')
       const record = recordSchema.parse({ version: 1, identity: this.store.identity, lock: this.witness,

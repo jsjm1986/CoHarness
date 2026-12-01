@@ -253,7 +253,7 @@ describe('browser transport', () => {
     expect(fetcher).toHaveBeenNthCalledWith(1, '/account/api/context', {
       credentials: 'same-origin', signal,
     })
-    expect(fetcher).toHaveBeenNthCalledWith(2, '/account/api/scope', {
+    expect(fetcher).toHaveBeenNthCalledWith(2, '/account/api/scope/prepare', {
       credentials: 'same-origin', method: 'POST', signal,
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ kind: 'project', projectId: 9 }),
@@ -268,6 +268,22 @@ describe('browser transport', () => {
     })
     expect(reload).toHaveBeenCalledOnce()
   })
+
+  it.each<SessionRuntimeTarget>([{ kind: 'personal' }, { kind: 'project', projectId: 9 }])(
+    'submits a native scope form with the verified account for $kind', (scope) => {
+      const submit = vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(function (this: HTMLFormElement) {
+        const action = new URL(this.action)
+        expect(this.method).toBe('post')
+        expect(action.pathname).toBe('/account/runtime/start')
+        expect(action.searchParams.get('dshPrincipal')).toBe('7')
+        const fields = new FormData(this)
+        expect(fields.get('kind')).toBe(scope.kind)
+        expect(fields.get('projectId')).toBe(scope.kind === 'project' ? String(scope.projectId) : null)
+      })
+      createBrowserCollaborationTransport().commitLegacyScope?.(scope, 7)
+      expect(submit).toHaveBeenCalledOnce()
+    },
+  )
 
   it('uses the account project and invitation routes', async () => {
     const invitation = {
@@ -469,6 +485,44 @@ describe('CollaborationClient', () => {
       await client.switchScope({ kind: 'personal' })
       expect(client.getSnapshot()).toMatchObject({ scopeBusy: false, scopeError: reason, scopeFailedTarget: { kind: 'personal' } })
     } finally { client.dispose() }
+  })
+
+  it('refuses a legacy scope switch with an unsaved draft before contacting the Gateway', async () => {
+    const link = transport({ canNavigate: () => false })
+    const client = new CollaborationClient(link)
+    try {
+      await client.load()
+      await client.switchScope({ kind: 'personal' })
+      expect(link.switchScope).not.toHaveBeenCalled()
+      expect(link.reload).not.toHaveBeenCalled()
+      expect(client.getSnapshot()).toMatchObject({ scopeBusy: false, scopeError: 'draft-unsaved' })
+    } finally { client.dispose() }
+  })
+
+  it('commits the legacy scope only when input is still safe after preparation', async () => {
+    const preparation = deferred<undefined>()
+    let canNavigate = true
+    const commit = vi.fn()
+    const link = transport({
+      canNavigate: () => canNavigate,
+      switchScope: vi.fn().mockReturnValueOnce(preparation.promise).mockResolvedValueOnce(undefined),
+      commitLegacyScope: commit,
+    })
+    const client = new CollaborationClient(link)
+    try {
+      await client.load()
+      const pending = client.switchScope({ kind: 'personal' })
+      expect(link.switchScope).toHaveBeenCalledOnce()
+      canNavigate = false
+      preparation.resolve(undefined)
+      await pending
+      expect(commit).not.toHaveBeenCalled()
+      expect(client.getSnapshot().scopeError).toBe('draft-unsaved')
+      canNavigate = true
+      await client.switchScope({ kind: 'personal' })
+      expect(commit).toHaveBeenCalledWith({ kind: 'personal' }, personalContext.user.id)
+      expect(link.reload).not.toHaveBeenCalled()
+    } finally { preparation.resolve(undefined); client.dispose() }
   })
 
   it('prepares the destination while preserving transient input in the source tab', async () => {

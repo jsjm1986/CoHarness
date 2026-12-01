@@ -143,6 +143,17 @@ describe('LspInstance server-request handling', () => {
     await expect(run(instance, 'goToDefinition')).resolves.toMatchObject({ kind: 'locations' })
   })
 
+  it('answers an empty workspace configuration request with an empty result', async () => {
+    const reply = Promise.withResolvers<unknown>()
+    const writer: ConnectionWriter = (stream, message, done) => {
+      if (typeof message === 'object' && message !== null && 'result' in message) reply.resolve(message.result)
+      stream.write(encodeMessage(message), done)
+    }
+    const instance = await makeInstance({ LSP_FAKE_ON_OPEN: 'empty-configuration', LSP_FAKE_DEF: locJson() }, {}, writer)
+    await expect(run(instance, 'goToDefinition')).resolves.toMatchObject({ kind: 'locations' })
+    await expect(reply.promise).resolves.toEqual([])
+  })
+
   it('refuses a configuration response over the UTF-8 budget and keeps the same connection alive', async () => {
     const replies: unknown[] = []
     const writer: ConnectionWriter = (stream, message, done) => {

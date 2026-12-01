@@ -90,8 +90,11 @@ export class JsonlSessionHandle implements SessionHandle {
   /** Borrowed immutable live events awaiting their batching deadline. */
   private buffered: SessionEvent[] = []
   private readonly reservations = new Map<SessionEvent, () => void>()
+  /** Admitted events whose Session publication has neither committed nor rolled back. */
+  private readonly unpublished = new Set<SessionEvent>()
+  private publicationsSettled: (() => void) | undefined
   private admissionFailure: Error | undefined
-  /** Final drain has quiesced; lease release must not admit another live event. */
+  /** Close has stopped admitting new events and still honors existing reservations. */
   private liveAdmissionClosed = false
   private batchTimer: ReturnType<typeof setTimeout> | undefined
   /** Set when a drain failed; the automatic timer stays quiet until the next drain. */
@@ -236,24 +239,18 @@ export class JsonlSessionHandle implements SessionHandle {
    */
   close(): Promise<void> {
     return this.closing ??= (async () => {
-      let drainFailure: unknown
-      // Producers on other fibers may still publish while close waits for
-      // in-flight mutations (root disposal is concurrent), so drain again
-      // until a full pass leaves the routed buffer empty. The chain never
-      // rejects because run() swallows each operation's rejection after its
-      // caller observed it.
-      for (;;) {
-        try {
-          await this.drainLive()
-        } catch (error: unknown) {
-          drainFailure = error
-          break
-        }
-        await this.chain
-        if (this.buffered.length === 0) break
-      }
       this.liveAdmissionClosed = true
-      // After a drain failure the chain may still hold in-flight mutations.
+      if (this.unpublished.size > 0) {
+        await new Promise<void>((resolve) => { this.publicationsSettled = resolve })
+      }
+      let drainFailure: unknown
+      try {
+        do {
+          await this.drainLive()
+        } while (this.buffered.length > 0)
+      } catch (error: unknown) {
+        drainFailure = error
+      }
       await this.chain
       // Free the in-process claim no matter how the kernel-lock release
       // fares: a skipped releaseTrackedHandle would wedge the id in this process
@@ -301,9 +298,19 @@ export class JsonlSessionHandle implements SessionHandle {
       throw this.admissionFailure
     }
     this.reservations.set(event, release)
+    this.unpublished.add(event)
     return () => {
       this.reservations.delete(event)
+      this.settlePublication(event)
       release()
+    }
+  }
+
+  private settlePublication(event: SessionEvent): void {
+    this.unpublished.delete(event)
+    if (this.unpublished.size === 0) {
+      this.publicationsSettled?.()
+      this.publicationsSettled = undefined
     }
   }
 
@@ -317,6 +324,7 @@ export class JsonlSessionHandle implements SessionHandle {
   enqueueLive(event: SessionEvent, reportBackgroundFailure: (error: unknown) => void): void {
     if (!this.reservations.has(event)) this.reserveLive(event)
     this.buffered.push(event)
+    this.settlePublication(event)
     if (this.batchTimer !== undefined || this.drainPaused) return
     this.batchTimer = setTimeout(() => {
       this.batchTimer = undefined
@@ -594,24 +602,14 @@ export class JsonlBackendTracker {
    * sessions' events by id; the teardown effect closes every open handle —
    * close drains the routed buffer — and aggregates failures. This provider
    * owns no separate storage connection, so closing handles is the complete
-   * teardown. The returned effect removes listeners before closing handles.
+   * teardown. The routing and admission listeners remain through handle close
+   * so accepted confirmations can settle their reservations.
    * @param ctx - the backend's resource-owning context.
    * @returns the disposer to run after persistence consumers finish unloading.
    */
   install(ctx: Context): () => Promise<void> {
     const { writers, openHandles, name } = this
     return ctx.effect(function* () {
-      yield async () => {
-        const errors: unknown[] = []
-        for (const handle of [...openHandles]) {
-          try {
-            await handle.close()
-          } catch (error: unknown) {
-            errors.push(error)
-          }
-        }
-        if (errors.length > 0) throw new AggregateError(errors, `${name} dispose failed`)
-      }
       const admission = ctx.inject(['sessions'], (sessionCtx) => {
         sessionCtx.sessions.registerAppendAdmission((session, event) => writers.get(session.id)?.reserveLive(event))
       })
@@ -636,6 +634,17 @@ export class JsonlBackendTracker {
           ctx.logger.warn(`session-persistence: final drain for session "${session.id}" failed: ${String(error)}`)
         })
       })
+      yield async () => {
+        const errors: unknown[] = []
+        for (const handle of [...openHandles]) {
+          try {
+            await handle.close()
+          } catch (error: unknown) {
+            errors.push(error)
+          }
+        }
+        if (errors.length > 0) throw new AggregateError(errors, `${name} dispose failed`)
+      }
     }, `${this.name} live routing and open handles`)
   }
 }

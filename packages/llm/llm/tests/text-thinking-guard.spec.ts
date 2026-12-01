@@ -178,6 +178,20 @@ describe('guardTextThinkingStream', () => {
     await expect(collect(guardTextThinkingStream(feed(source)))).resolves.toEqual(source)
   })
 
+  it.each([
+    { parts: ['Use ', '<thinking>', ' as an example.'] },
+    { parts: ['\n', '\t', 'Use ', '<thinking>', ' as an example.'] },
+    { parts: ['\n', ' '] },
+  ])('keeps ordinary text split into $parts', async ({ parts }) => {
+    const source: StreamChunk[] = [
+      { type: 'block-start', index: 0, blockType: 'text' },
+      ...parts.map(text => ({ type: 'text-delta' as const, index: 0, text })),
+      { type: 'block-end', index: 0, block: { type: 'text', text: parts.join('') } },
+      finish(),
+    ]
+    await expect(collect(guardTextThinkingStream(feed(source)))).resolves.toEqual(source)
+  })
+
   it('passes native reasoning, tool, usage, and terminal-only ordinary text blocks', async () => {
     const source: StreamChunk[] = [
       { type: 'block-start', index: 0, blockType: 'reasoning' },

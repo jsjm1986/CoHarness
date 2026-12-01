@@ -21,7 +21,7 @@ type StagingReceipt = z.infer<typeof receiptSchema>
 /** Outcome of one attempt made against the current database claim. */
 export type ArchiveFileCleanup =
   | { readonly status: 'deleted' | 'missing' | 'retained'; readonly acknowledge?: () => Promise<void> }
-  | { readonly status: 'deferred'; readonly error: string }
+  | { readonly status: 'deferred' | 'quarantined'; readonly error: string }
 
 interface Slot {
   readonly root: string
@@ -115,6 +115,11 @@ export class ArchiveFileStaging {
   async clean(scope: string, row: PendingNodeArchiveFile, referenced: boolean,
     project: { root: string; proof: NodeArchiveFileProof | undefined } | undefined,
     canDiscard: () => Promise<boolean>): Promise<ArchiveFileCleanup> {
+    const expectedDigest = row.expected_sha256
+    const expectedBytes = row.expected_bytes
+    if (expectedDigest == null || expectedBytes == null) {
+      return { status: 'quarantined', error: 'Archive cleanup requires the attachment digest and byte length recorded before purge.' }
+    }
     try {
       const root = await privateStageRoot(this.stateRoot)
       const key = createHash('sha256').update(JSON.stringify([scope, row.id, row.archive_id, row.local_path])).digest('hex')
@@ -135,8 +140,7 @@ export class ArchiveFileStaging {
         }
         const file = project?.proof?.file ?? await readArchiveFileEvidence(source.path)
         if (file === null) return { status: 'missing' }
-        if ((row.expected_sha256 != null && row.expected_sha256 !== file.digest)
-          || (row.expected_bytes != null && row.expected_bytes !== file.bytes)) {
+        if (expectedDigest !== file.digest || expectedBytes !== file.bytes) {
           throw new Error('Archive attachment does not match the recorded bytes.')
         }
         if (source.parent.split('/')[0] !== String((await lstat(root, { bigint: true })).dev)) {

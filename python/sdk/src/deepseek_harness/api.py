@@ -257,7 +257,7 @@ class Session:
     ) -> RunResult:
         """Run text or content blocks through native input routing.
 
-        Ordinary prompts finish at the next idle after their inbox receipt.
+        Ordinary prompts finish at the next idle after the inbox admission notification.
         State-only commands finish with their native outcome. Commands that
         submit model input wait for that activity; goal creation and resume wait
         through automatic rounds and the last reply after the goal stops.

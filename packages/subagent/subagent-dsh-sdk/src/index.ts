@@ -82,12 +82,14 @@ export interface Config {
   disposeGraceMs?: number
 }
 
+const MAX_TIMER_DELAY_MS = 2_147_483_647
+
 export const Config: z<Config> = z.object({
   maxControlBytes: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(8 * 1024 * 1024),
   maxControlOperations: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(1024),
-  controlRequestTimeoutMs: z.number().step(1).min(1).max(2_147_483_647).default(1000),
-  controlPollMs: z.number().step(1).min(1).max(2_147_483_647).default(100),
-  controlCleanupTimeoutMs: z.number().step(1).min(1).max(2_147_483_647).default(4000),
+  controlRequestTimeoutMs: z.number().step(1).min(1).max(MAX_TIMER_DELAY_MS).default(1000),
+  controlPollMs: z.number().step(1).min(1).max(MAX_TIMER_DELAY_MS).default(100),
+  controlCleanupTimeoutMs: z.number().step(1).min(1).max(MAX_TIMER_DELAY_MS).default(4000),
   providerName: z.string().default('dsh-sdk'),
   dshBin: z.string(),
   profile: z.string().default('sdk'),
@@ -191,10 +193,12 @@ export function apply(ctx: Context, config: Config): void {
     || resolved.controlRequestTimeoutMs >= resolved.controlCleanupTimeoutMs) {
     throw new TypeError('SDK parent control requires poll < request timeout < cleanup timeout.')
   }
-  assertPositiveFinite('subagent-dsh-sdk', 'initializeTimeoutMs', resolved.initializeTimeoutMs)
-  assertPositiveFinite('subagent-dsh-sdk', 'shutdownTimeoutMs', resolved.shutdownTimeoutMs)
-  assertPositiveFinite('subagent-dsh-sdk', 'disposeEofGraceMs', resolved.disposeEofGraceMs)
-  assertPositiveFinite('subagent-dsh-sdk', 'disposeGraceMs', resolved.disposeGraceMs)
+  for (const field of ['initializeTimeoutMs', 'shutdownTimeoutMs', 'disposeEofGraceMs', 'disposeGraceMs'] as const) {
+    assertPositiveFinite('subagent-dsh-sdk', field, resolved[field])
+    if (resolved[field] > MAX_TIMER_DELAY_MS) {
+      throw new TypeError(`subagent-dsh-sdk ${field} must be no greater than ${MAX_TIMER_DELAY_MS}`)
+    }
+  }
   if (resolved.maxTokens !== undefined && (!Number.isSafeInteger(resolved.maxTokens) || resolved.maxTokens <= 0)) {
     throw new TypeError('subagent-dsh-sdk maxTokens must be a positive safe integer')
   }

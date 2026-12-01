@@ -14,12 +14,12 @@ export {}
 
 declare module '@deepseek-ai/dsh-session-projection/types' {
   interface SessionProjectionStateMap {
-    title: string | null
+    title: { readonly title: string | null; readonly injectedMessageSeqs: readonly number[] }
   }
   interface SessionProjectionMap {
     /**
      * The session's current normalized title — the latest `session/title`
-     * event's text (last-wins), or `null` before the first title lands. A
+     * event's eligible text (last-wins), or `null` before the first title lands. A
      * plain string: the shape the client list rows consume.
      */
     title: string | null

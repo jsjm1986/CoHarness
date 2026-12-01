@@ -28,7 +28,7 @@ DeepSeek Harness uses one anonymous identifier per harness home to correlate tel
 <a id="storage-contract"></a>
 ## Storage contract
 
-Reads and writes are synchronous because both boot-time telemetry construction and direct command execution need one API. The result is memoized per resolved file path for the process lifetime. A first writer uses exclusive creation and a concurrent loser adopts the persisted winner; a corrupt file is replaced. Identity persistence is best-effort, so an unwritable standalone home still receives a process-local UUID. With `DSH_MANAGED_DATA_MANIFEST`, the function records its exact identity file on first lookup and when the selected inventory changes, using [managed-data](../../util/managed-data/README.md); a damaged inventory refuses that admission before identity writes. Cached lookups keep their memory-only path, while backups independently validate the inventory. The stored identifier is therefore included in the deployment backup without claiming its entire Harness home.
+Reads and writes are synchronous because both boot-time telemetry construction and direct command execution need one API. The result is memoized per resolved file path for the process lifetime. The first writer publishes a complete private file atomically. A concurrent writer reads the committed identifier. The provider replaces corrupt regular files and leaves symbolic links untouched. Identity persistence is best-effort, so an unwritable standalone home still receives a process-local UUID. With `DSH_MANAGED_DATA_MANIFEST`, the function records its exact identity file on first lookup and when the selected inventory changes, using [managed-data](../../util/managed-data/README.md); a damaged inventory refuses that admission before identity writes. Cached lookups keep their memory-only path, while backups independently validate the inventory. The stored identifier is therefore included in the deployment backup without claiming its entire Harness home.
 
 <a id="composition"></a>
 ## Composition
@@ -47,7 +47,7 @@ None; the transport header changes neither tokens nor the model-visible prefix.
 ## Known Limitations and Deferred Work
 
 - **No recovery after deletion** — loss mints a new anonymous identity by design; recovery would require stable derivation material that weakens anonymity.
-- **Best-effort concurrency** — a reader landing in the narrow interval between a concurrent process's exclusive create and completed write can use a different in-memory UUID for that run; later launches converge on the persisted value.
+- **Best-effort persistence** — filesystems that cannot atomically publish the identifier keep a process-local value for that run.
 - **No cross-home identity** — different `$DSH_HOME` values cannot be correlated.
 - **Configured DeepSeek gateways receive the id** — `dsh-llm-deepseek` sends the stable header to its resolved `baseURL`, including deployment overrides, independently of telemetry sharing mode.
 

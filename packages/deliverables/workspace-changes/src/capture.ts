@@ -5,7 +5,8 @@
  * survive later edits without depending on git.
  */
 import { createHash } from 'node:crypto'
-import { mkdir, open, writeFile } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { lstat, mkdir, open, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 /** Bytes git inspects for a NUL byte before treating content as binary. */
@@ -32,24 +33,39 @@ function isMissing(error: unknown): boolean {
  * @param absolute - canonical absolute path of the file.
  * @param directory - directory holding content-addressed copies; created when missing.
  * @param maxBytes - inclusive byte cap on a stored copy.
+ * @param signal - cancellation checked between filesystem operations.
  * @returns the capture, or undefined for a path that is neither absent nor a regular file.
  * @throws when the path cannot be opened or read for a reason other than absence, or the copy cannot be written.
  */
-export async function captureFile(absolute: string, directory: string, maxBytes: number): Promise<Capture | undefined> {
+export async function captureFile(
+  absolute: string, directory: string, maxBytes: number, signal?: AbortSignal,
+): Promise<Capture | undefined> {
+  signal?.throwIfAborted()
+  const entry = await lstat(absolute, { bigint: true }).catch((error: unknown) => {
+    if (!isMissing(error)) throw error
+    return undefined
+  })
+  if (entry === undefined) return { kind: 'absent' }
+  if (!entry.isFile()) return undefined
+  signal?.throwIfAborted()
   let handle
   try {
-    handle = await open(absolute, 'r')
+    handle = await open(absolute, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW)
   } catch (error: unknown) {
+    if ((error as NodeJS.ErrnoException).code === 'ELOOP') return undefined
     /* v8 ignore next -- an unopenable present file needs permissions the tests cannot revoke on every host. */
     if (!isMissing(error)) throw error
     return { kind: 'absent' }
   }
   let bytes: Buffer
   try {
-    if (!(await handle.stat()).isFile()) return undefined
+    const opened = await handle.stat({ bigint: true })
+    if (!opened.isFile() || opened.dev !== entry.dev || opened.ino !== entry.ino) return undefined
+    if (opened.size > maxBytes) return { kind: 'oversized' }
     const probe = Buffer.allocUnsafe(maxBytes + 1)
     let length = 0
     while (length < probe.length) {
+      signal?.throwIfAborted()
       const { bytesRead } = await handle.read(probe, length, probe.length - length, length)
       if (bytesRead === 0) break
       length += bytesRead
@@ -59,6 +75,7 @@ export async function captureFile(absolute: string, directory: string, maxBytes:
   } finally {
     await handle.close()
   }
+  signal?.throwIfAborted()
   return storeCapture(bytes, directory)
 }
 

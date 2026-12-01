@@ -75,6 +75,8 @@ function renderThrown(value: unknown): string {
 
 /** Install automatic same-session continuation and its race fences. */
 export function apply(ctx: Context): void {
+  const agents = ctx.agents
+  const goals = ctx.goals
   const states = new Map<Agent, DriverState>()
   // Releases drivers still joining subagents when the plugin unloads.
   const unloading = Promise.withResolvers<void>()
@@ -124,8 +126,7 @@ export function apply(ctx: Context): void {
   /** Remove automatic authority while preserving the durable phase. */
   function disarm(state: DriverState): void {
     try {
-      const goal = currentGoal(state)
-      if (goal?.activation === 'armed') ctx.goals.disarm(state.agent)
+      if (agents.get(state.agent.id) === state.agent) goals.disarm(state.agent)
     } catch (error: unknown) {
       ctx.logger.warn(`goal-round-driver: could not disarm agent "${state.agent.id}": ${renderThrown(error)}`)
     }
@@ -169,16 +170,15 @@ export function apply(ctx: Context): void {
       return
     }
 
-    const goal = currentGoal(state)
-    if (!drivable(goal)) return
+    if (!drivable(currentGoal(state))) return
     // A round started while descendants progress would only wait for them.
-    // Every goal mutation requests a checkpoint, so passing the recheck
-    // proves this goal view is still current.
     const subagents = ctx.get('subagents')
     if (subagents !== undefined) {
       await Promise.race([subagents.waitForChildren(agent), unloading.promise])
       if (!readyAfterCheckpoint(state)) return
     }
+    const goal = currentGoal(state)
+    if (!drivable(goal)) return
     if (goal.roundsStarted >= goal.maxGoalRounds) {
       ctx.goals.block(agent, goalRef(goal), {
         code: 'round-limit',
@@ -261,19 +261,19 @@ export function apply(ctx: Context): void {
   // One composite effect keeps the step fence installed until this
   // plugin's own scheduling tasks settle.
   ctx.effect(function* () {
-    ctx.on('agent/error', ({ agent }) => {
+    yield ctx.on('agent/error', ({ agent }) => {
       const state = stateFor(agent)
       disarm(state)
     })
 
-    ctx.on('agent/disposed', ({ agent }) => { states.delete(agent) })
-    ctx.on('agent/created', ({ agent }) => {
+    yield ctx.on('agent/disposed', ({ agent }) => { states.delete(agent) })
+    yield ctx.on('agent/created', ({ agent }) => {
       const state = stateFor(agent)
       state.attempt = undefined
       state.competingQueued = false
       state.needsCheckpoint = false
     })
-    ctx.on('agent/status', ({ agent, status }) => {
+    yield ctx.on('agent/status', ({ agent, status }) => {
       const state = stateFor(agent)
       if (status === 'idle') {
         state.competingQueued = false
@@ -298,7 +298,7 @@ export function apply(ctx: Context): void {
         requestDrive(state)
       }
     })
-    ctx.on('goal/changed', ({ agent, change }) => {
+    yield ctx.on('goal/changed', ({ agent, change }) => {
       const state = stateFor(agent)
       state.needsCheckpoint = true
       // A human pause must stop an in-flight goal turn immediately. A model
@@ -311,7 +311,7 @@ export function apply(ctx: Context): void {
       requestDrive(state)
     })
 
-    ctx.on('agent/inbox/inserted', ({ agent, message }) => {
+    yield ctx.on('agent/inbox/inserted', ({ agent, message }) => {
       if (!agent.inbox.nextTurn.some(candidate => candidate.id === message.id)) return
       const state = stateFor(agent)
       const attempt = state.attempt
@@ -319,14 +319,14 @@ export function apply(ctx: Context): void {
       state.competingQueued = true
       if (attempt?.phase === 'queued') attempt.stale = true
     })
-    ctx.on('agent/inbox/claimed', ({ agent, message }) => {
+    yield ctx.on('agent/inbox/claimed', ({ agent, message }) => {
       const state = stateFor(agent)
       const attempt = state.attempt
       if (attempt !== undefined && sameQueued(message.content, message.source, attempt)) {
         attempt.phase = 'claimed'
       }
     })
-    ctx.on('agent/inbox/discarded', ({ agent, message }) => {
+    yield ctx.on('agent/inbox/discarded', ({ agent, message }) => {
       const state = stateFor(agent)
       const attempt = state.attempt
       if (attempt !== undefined && sameQueued(message.content, message.source, attempt)) {
@@ -334,7 +334,7 @@ export function apply(ctx: Context): void {
       }
     })
 
-    ctx.on('session/event', (session: Session, event: SessionEvent) => {
+    yield ctx.on('session/event', (session: Session, event: SessionEvent) => {
       const agent = ctx.agents.get(session.id)
       if (agent === undefined || agent.session !== session) return
       const state = stateFor(agent)
@@ -383,7 +383,7 @@ export function apply(ctx: Context): void {
       && source.round === goal.roundsStarted + 1
     }
 
-    ctx.on('agent/pre-step', async ({ agent, messages, signal }, next): Promise<PreStepDecision> => {
+    yield ctx.on('agent/pre-step', async ({ agent, messages, signal }, next): Promise<PreStepDecision> => {
       const submitted = messages.find((message): message is UserMessage & { source: GoalMessageSource } =>
         isGoalRoundSource(message.source))
       if (submitted === undefined) return next()

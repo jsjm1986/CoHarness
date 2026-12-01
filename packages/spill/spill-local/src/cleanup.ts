@@ -12,7 +12,17 @@ import { DEFAULT_ROOT_PREFIX, isErrno } from './store.ts'
  * or a foreign tool's differently-shaped `dsh-spill-…` directory is never
  * mistaken for a backend root to sweep.
  */
-const DEFAULT_ROOT_RE = new RegExp(`^${DEFAULT_ROOT_PREFIX}[A-Za-z0-9]{6}$`)
+const DEFAULT_ROOT_RE = new RegExp(`^${DEFAULT_ROOT_PREFIX}(?:([1-9][0-9]{0,9})-)?[A-Za-z0-9]{6}$`)
+
+function ownerExited(pid: number): boolean {
+  if (pid > 0x7fff_ffff) return false
+  try {
+    process.kill(pid, 0)
+    return false
+  } catch (error: unknown) {
+    return isErrno(error, 'ESRCH')
+  }
+}
 
 /**
  * A backend-generated session directory name: `session-` plus the 12 lowercase
@@ -273,13 +283,13 @@ async function sweepSessionDir(dir: string, cutoffMs: number, warn: WarnFn): Pro
  */
 export async function sweepSpillRoots(options: SweepOptions): Promise<void> {
   const { cutoffMs, warn } = options
-  const roots = new Map<string, SweepRoot>()
+  const roots = new Map<string, SweepRoot & ResolvedRoot>()
   for (const candidate of options.roots) {
     const resolved = await resolveRoot(candidate.path, false, warn)
     if (resolved === undefined) continue
     const existing = roots.get(resolved.identity)
     roots.set(resolved.identity, {
-      path: resolved.path,
+      ...resolved,
       pruneWhenEmpty: (existing?.pruneWhenEmpty ?? true) && candidate.pruneWhenEmpty,
     })
   }
@@ -345,6 +355,8 @@ export async function sweepSpillRoots(options: SweepOptions): Promise<void> {
     // every future startup rescans them. The active root itself is never pruned.
     if (root.pruneWhenEmpty && rootEmptiable) {
       try {
+        const current = await lstat(root.path)
+        if (!isTrustedDirectory(current) || rootIdentity(root.path, current) !== root.identity) continue
         await rmdir(root.path)
       } catch (error: unknown) {
         /* v8 ignore start -- prune runs only on a root whose every child was
@@ -376,7 +388,7 @@ export async function sweepSpillRoots(options: SweepOptions): Promise<void> {
  * @param base The directory to scan; defaults to the OS tmpdir (a test seam).
  * @returns Absolute paths of the discovered default roots (possibly empty).
  */
-async function discoverDefaultRootRecords(warn: WarnFn, base: string): Promise<ResolvedRoot[]> {
+async function discoverDefaultRootRecords(warn: WarnFn, base: string): Promise<Array<ResolvedRoot & SweepRoot>> {
   let entries: string[]
   try {
     entries = await readdir(base)
@@ -384,12 +396,15 @@ async function discoverDefaultRootRecords(warn: WarnFn, base: string): Promise<R
     warnSafely(warn, `spill-local: failed to scan ${base} for default roots: ${String(error)}`)
     return []
   }
-  const roots: ResolvedRoot[] = []
+  const roots: Array<ResolvedRoot & SweepRoot> = []
   for (const name of entries) {
-    if (!DEFAULT_ROOT_RE.test(name)) continue
+    const match = DEFAULT_ROOT_RE.exec(name)
+    if (match === null) continue
+    const pid = match[1]
+    if (pid !== undefined && !ownerExited(Number(pid))) continue
     const path = join(base, name)
     const resolved = await resolveRoot(path, false, warn)
-    if (resolved !== undefined) roots.push(resolved)
+    if (resolved !== undefined) roots.push({ ...resolved, pruneWhenEmpty: pid !== undefined })
   }
   return roots
 }
@@ -425,7 +440,7 @@ export async function gatherSweepRoots(
     resolveRoot(activeRoot, true, warn),
   ])
   const roots = new Map<string, SweepRoot>()
-  for (const root of discovered) roots.set(root.identity, { path: root.path, pruneWhenEmpty: true })
+  for (const root of discovered) roots.set(root.identity, { path: root.path, pruneWhenEmpty: root.pruneWhenEmpty })
   if (active !== undefined) roots.set(active.identity, { path: active.path, pruneWhenEmpty: false })
   return [...roots.values()]
 }

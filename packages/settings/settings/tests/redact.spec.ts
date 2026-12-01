@@ -20,6 +20,53 @@ const Adapter: z<object> = z.object({
 })
 
 describe('redactSecrets', () => {
+  it('removes defaults from every serialized schema reference that reaches a secret', () => {
+    const schema = { uid: 1, refs: {
+      1: { type: 'object', dict: { first: 2, second: 3, visible: 5 } },
+      2: { type: 'union', list: [3, 4] },
+      3: { type: 'union', list: [2], meta: { default: { accessCode: 'configured-example' } } },
+      4: { type: 'string', meta: { role: 'secret' } },
+      5: { type: 'string', meta: { default: 'shown' } },
+    } }
+    const redacted = redactSchemaDefaults(schema) as typeof schema
+    expect(redacted.refs[3].meta).toEqual({})
+    expect(redacted.refs[5].meta).toEqual({ default: 'shown' })
+  })
+
+  it('finds values with declared secrets through every branch of a recursive schema', () => {
+    interface Group {
+      links?: Array<Group | string>
+      accessCode?: string
+    }
+    const group: z<Group> = z.lazy(() => z.object({
+      links: z.array(choice),
+      accessCode: z.string().role('secret'),
+    }))
+    const choice: z<Group | string> = z.union([group, z.string()])
+    const schema = z.object({
+      first: z.union([group, z.boolean()]),
+      second: choice,
+      visible: z.string().default('shown'),
+    })
+
+    const value = schema({
+      first: { links: [] },
+      second: { links: [], accessCode: 'configured-example' },
+    })
+    expect(redactSecrets(schema as z<never>, value)).toEqual({
+      value: { visible: 'shown' },
+      secrets: [{ path: ['first'], set: true }, { path: ['second'], set: true }],
+    })
+  })
+
+  it('reports an unset declared field even when the name matches an inherited method', () => {
+    const schema = z.object({ toString: z.string().role('secret') })
+    expect(redactSecrets(schema as z<never>, {})).toEqual({
+      value: {},
+      secrets: [{ path: ['toString'], set: false }],
+    })
+  })
+
   it('removes serialized defaults from nodes that can contain secrets', () => {
     const Schema = z.object({
       apiKey: z.string().role('secret').default('hidden'),

@@ -8,7 +8,9 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { expect, it } from 'vitest'
 
-it.each([false, true])('registers spill cleanup on first default storage and preserves completed files=%s', async (keepFile) => {
+it.each([
+  [false, 'exit'], [true, 'exit'], [false, 'dispose'], [true, 'dispose'],
+] as const)('preserves completed files=%s when spill ownership ends by %s', async (keepFile, cleanup) => {
   const mode = process.env.DSH_EXAMPLE_MODE ?? 'src'
   if (mode !== 'src' && mode !== 'lib') throw new Error('Spill lifetime replay requires src or lib.')
   const directory = await mkdtemp(join(tmpdir(), 'spill-lifetime-'))
@@ -18,6 +20,7 @@ it.each([false, true])('registers spill cleanup on first default storage and pre
       fileURLToPath(new URL('./fixtures/output-lifetime.mjs', import.meta.url)),
       process.env.DSH_SPILL_OUTPUT_ENTRY ?? new URL(`../${mode}/output.${mode === 'src' ? 'ts' : 'js'}`, import.meta.url).href,
       keepFile ? 'yes' : 'no',
+      cleanup,
     ], { cwd: directory, timeout: 30_000, killSignal: 'SIGKILL', env: { ...process.env,
       NODE_OPTIONS: undefined, NODE_PATH: undefined, TMPDIR: directory,
     } })
@@ -26,9 +29,10 @@ it.each([false, true])('registers spill cleanup on first default storage and pre
       importedHooks: number
       customHooks: number
       defaultHooks: number
+      remainingHooks: number
       sameDirectory: boolean
     }
-    expect(facts).toEqual({ importedHooks: 0, customHooks: 0, defaultHooks: 1, sameDirectory: true })
+    expect(facts).toEqual({ importedHooks: 0, customHooks: 0, defaultHooks: 1, remainingHooks: cleanup === 'exit' ? 1 : 0, sameDirectory: true })
     expect(existsSync(spillDir)).toBe(keepFile)
     if (keepFile) expect(await readFile(join(spillDir, 'completed.txt'), 'utf8')).toBe('retained output')
   } finally { await rm(directory, { recursive: true, force: true }) }

@@ -205,7 +205,7 @@ export function resolveRgPath(): Promise<string> {
       : dependency.replace(/\.asar(?=[\\/])/u, '.asar.unpacked')
   })
   rgPathPromise = attempt
-  void attempt.catch(() => { if (rgPathPromise === attempt) rgPathPromise = undefined })
+  void attempt.catch(() => { rgPathPromise = undefined })
   return attempt
 }
 

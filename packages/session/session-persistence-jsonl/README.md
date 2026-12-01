@@ -55,6 +55,7 @@ Historical CoHarness headers and packed streams are decoded by `coharnessJsonlFo
 | `listConcurrency` | `number` (positive integer) | Maximum concurrent filesystem reads while enumerating sessions; defaults to `3`. |
 | `verificationConcurrency` | `number` (positive safe integer) | Maximum admitted or running migration verifications in this provider; defaults to `2`. |
 | `maxQueuedVerifications` | `number` (nonnegative safe integer) | Maximum migration verifications waiting for a provider slot; defaults to `128`. A full queue refuses the request before Worker allocation. |
+| `maxReadBytes` | `number` (positive integer) | Maximum bytes for each of the stored and decoded forms of a full log read; defaults to `536870912` (512 MiB). For larger valid logs, raise the setting within Node's Buffer size limit. |
 | `maxPendingEvents` | `number` (positive safe integer) | Maximum events reserved across all this provider's write handles, including active writes; defaults to `100000`. |
 | `maxPendingBytes` | `number` (positive safe integer) | Maximum complete UTF-8 JSON event bytes reserved across those writes; defaults to `67108864` (64 MiB). |
 
@@ -65,7 +66,9 @@ Historical CoHarness headers and packed streams are decoded by `coharnessJsonlFo
 
 The default artifact is a standard concatenation of independent [Zstandard frames](../../../.agents/notes/implemented/architecture/2026-07-19-zstandard-jsonl-session-logs.md): one checksummed frame containing only the header line, followed by one checksummed frame per durable append batch. The backend uses Node's built-in Zstandard API with its default compression level and exposes no level knob. Listing reads and validates only the header frame. `compression: 'none'` keeps the same logical lines in the original raw representation.
 
-`readRaw()` returns decompressed JSONL with its generation filename ending in `.jsonl`; compression suffixes belong only to storage. Export reads leave the committed generation unchanged.
+`readRaw()` returns decompressed JSONL with its generation filename ending in `.jsonl`; compression suffixes belong only to storage. Export validation and content use one physical snapshot, and the committed generation stays unchanged.
+
+Full reads, exports, and migrations apply the read budget before reading or decoding the log. Header probes accept up to 1 MiB of decoded data, and compressed logs accept up to 1,000,000 complete frames. A read that exceeds a limit reports `too-large` and preserves the stored generation.
 
 A root belongs to one encoding. Startup discovery and targeted lookup reject the opposite suffix with an error naming the incompatible artifact and instructing the caller to select the matching mode or a separate root. Flat `<project>/<id>.jsonl*` artifacts are also rejected instead of ignored. Format migration preserves the configured encoding; compression conversion, mixed-root fallback, and dual write remain unsupported.
 
@@ -122,8 +125,9 @@ JSONL storage does not mutate live request prefixes. A resumed loop can reuse pr
 - **Only the configured encoding and catalogued generations load** — this backend migrates [catalogued historical generations](../session-format-catalog/README.md) to the current format beside the preserved source; changing compression requires a separate root, and retained predecessors do not provide automatic fallback or downgrade support.
 - **The flat-file storage layout does not load** — use a separate root or move pre-release artifacts into the project/session directory layout before loading.
 - **Compressed files are not directly line-readable** — use the backend to load them, or select `compression: 'none'` before writing a fresh root when external line readers are required.
-- **Explicit permanent removal** — logs persist until a lifecycle owner calls `SessionPersistenceBackend.remove(id)`. The archive purge owner releases idle runtime resources and removes descendants before their root; ordinary reads and migrations retain committed generations.
-- **One live writer per session** — a write handle holds a kernel lease on `<root>/.locks/<id>.lock` for its whole life (non-blocking POSIX `flock`; a named kernel semaphore on Windows), so a second backend instance or process fails write-open with `SessionAlreadyOwnedError` until the owner releases or its process exits. A live but wedged holder keeps blocking until it exits — removing the lock file is the explicit POSIX forfeit — and advisory `flock` is unreliable on NFSv3, where exclusion degrades to in-process. Initial same-id publication remains collision-safe through the POSIX no-overwrite hard link or Windows write-through rename without replacement.
+- **Explicit permanent removal** — the archive purge owner releases idle runtime resources and removes descendants before their root. Removal takes the same leases as the writers and refuses an active writer before deleting data. The lease file remains at its original name. Ordinary reads and migrations retain committed generations.
+- **One live writer per session** — a materialized write handle holds a kernel lease on `session.lock`. POSIX uses non-blocking `flock`; Windows opens the same file with read sharing only, including through directory aliases. Ownership ends when the writer closes its handle or exits. A live holder continues to block other writers. POSIX honours live PID records from older writers and uses the kernel for marked flock records. Advisory `flock` is unreliable on NFSv3.
+- **Windows upgrade** — stop older Session writers sharing the same root before starting this provider. The kernel file lease supersedes the earlier named semaphore. Session logs remain in place and require no conversion.
 - **POSIX materialization requires hard-link support** — first append uses `link()` so same-id races fail instead of overwriting a committed log; Windows uses write-through rename without replacement.
 
 <a id="dev-note"></a>

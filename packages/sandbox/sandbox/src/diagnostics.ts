@@ -48,19 +48,18 @@ export function isRunnerSpawnFailure(
 
 /** Fatal runner evidence retained for infrastructure-error detail. */
 interface RunnerFailureMatch {
-  /** The original stderr line that matched a fatal signature. */
+  /** Startup failure detail observed by the configured runner rule. */
   detail: string
 }
 
 /**
  * Classify one settled process against the selected backend's structured
- * runner-failure rules. Each rule requires a nonzero exit, its optional
- * exit-code gate, and a fatal signature on one stderr line after exact
- * informational lines are excluded.
+ * runner-failure rules. A nonzero exit must match the rule's optional exit
+ * gate and its startup report or stderr signature.
  * @param exitCode - process exit code; null means signal termination.
  * @param stderr - collected stderr text, left unchanged.
  * @param rules - structured runner-failure rules from the active wrap.
- * @returns the first matching fatal line, or undefined when evidence is insufficient.
+ * @returns the first confirmed startup failure, or undefined when evidence is insufficient.
  */
 export function classifyRunnerFailure(
   exitCode: number | null,
@@ -68,15 +67,21 @@ export function classifyRunnerFailure(
   rules: readonly RunnerFailureRule[],
 ): RunnerFailureMatch | undefined {
   if (exitCode === null || exitCode === 0) return undefined
-  const lines = stderr.split(/\r?\n/)
+  let lines: string[] | undefined
   for (const rule of rules) {
     if (rule.allowedExitCodes !== undefined && !rule.allowedExitCodes.includes(exitCode)) continue
+    if (rule.readStartupFailure !== undefined) {
+      const detail = rule.readStartupFailure()
+      if (detail !== undefined) return { detail }
+      continue
+    }
     const informationalLines = new Set((rule.informationalLines ?? []).map(line => line.toLowerCase()))
     // An empty or whitespace-only substring is not meaningful runner evidence.
     // Ignore it while keeping any valid signatures beside it active.
     const fatalSignatures = rule.fatalSignatures
       .filter(signature => signature.trim().length > 0)
       .map(signature => signature.toLowerCase())
+    lines ??= stderr.split(/\r?\n/)
     for (const line of lines) {
       const lowered = line.toLowerCase()
       if (informationalLines.has(lowered)) continue

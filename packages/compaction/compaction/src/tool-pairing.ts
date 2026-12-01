@@ -23,8 +23,6 @@ interface BalanceCache {
   inProgressToolCalls: number
 }
 
-const balanceCacheBySession = new WeakMap<Session, BalanceCache>()
-
 /** Return how one surface event changes the in-progress tool-call count. */
 function eventDelta(event: SessionEvent): number {
   switch (event.type) {
@@ -69,11 +67,11 @@ function extendCache(
 }
 
 /** Return balance state synchronized with the current session surface. */
-function balanceCache(session: Session): BalanceCache {
+function balanceCache(session: Session, owned?: WeakMap<Session, BalanceCache>): BalanceCache {
   const surface = session.surface
   const seqs = surface.nodes
   const generation = surface.replaceGeneration
-  const cached = balanceCacheBySession.get(session)
+  const cached = owned?.get(session)
 
   if (cached === undefined || cached.generation !== generation || cached.cutBalanced.length - 1 > seqs.length) {
     // A rebuild is the same fold started from the empty-surface state, whose
@@ -84,7 +82,7 @@ function balanceCache(session: Session): BalanceCache {
       indexBySeq: new Map(),
       inProgressToolCalls: 0,
     }, seqs)
-    balanceCacheBySession.set(session, rebuilt)
+    owned?.set(session, rebuilt)
     return rebuilt
   }
   if (cached.cutBalanced.length - 1 < seqs.length) return extendCache(session, cached, seqs)
@@ -99,6 +97,22 @@ function cutBalance(cache: BalanceCache, seq: SessionSeq, offset: 0 | 1): boolea
     throw new Error(`tool-pairing balance: surface seq ${seq} not found`)
   }
   return balanced
+}
+
+/** Incremental cut balances owned by one compaction plugin instance. */
+export class ToolPairingIndex {
+  private readonly sessions = new WeakMap<Session, BalanceCache>()
+
+  /**
+   * Read balance at a current surface cut.
+   * @param session - session containing the surface sequence.
+   * @param seq - event at the cut.
+   * @param offset - zero for the cut before the event, one for the cut after it.
+   * @returns whether all tool calls were answered at the cut.
+   */
+  balanced(session: Session, seq: SessionSeq, offset: 0 | 1): boolean {
+    return cutBalance(balanceCache(session, this.sessions), seq, offset)
+  }
 }
 
 /**

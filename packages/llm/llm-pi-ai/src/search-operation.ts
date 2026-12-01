@@ -42,9 +42,10 @@ export function piAiSearchOperations(
           const credential = await resolveApiKey(config.provider, profile)
           const key = typeof credential === 'object' ? credential.value : credential
           const source = typeof credential === 'object' ? credential.source : undefined
-          const headers = { ...key === undefined ? {} : { 'x-api-key': key }, ...model.headers, ...profile.headers }
+          const headers = new Headers({ ...model.headers, ...profile.headers })
+          if (key !== undefined) headers.set('x-api-key', key)
           return observer.dispatch(() => prepared.run(options.signal,
-            (usage) => { observer.usage(usage, source) }, () => Promise.resolve(headers)), source)
+            (usage) => { observer.usage(usage, source) }, () => Promise.resolve(Object.fromEntries(headers))), source)
         },
       }
     },

@@ -309,6 +309,7 @@ export {
   DEFAULT_MAX_PENDING_EVENTS_PER_SESSION,
   DEFAULT_WRITE_BATCH_MAX_DELAY_MS,
   MAX_WRITE_BATCH_DELAY_MS,
+  mountPersistenceProvider,
   PersistenceCoordinator,
 } from './coordinator.ts'
 export type {
@@ -981,7 +982,7 @@ export abstract class SessionPersistence extends Service {
     })
     signal?.throwIfAborted()
     const revision = await this.readRevision(id, signal)
-    if (revision === undefined) throw new Error(`session "${id}" not found`)
+    if (revision === undefined) throw new SessionPersistenceNotFoundError(id)
     let cursorAnchor: number | undefined
     if (normalized.cursor !== undefined) {
       const decoded = decodeSessionPersistenceCursor(normalized.cursor)

@@ -1,16 +1,22 @@
 /** Complete native-range evidence remains required after the original lease becomes free. */
+import { randomUUID } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
+import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, expect, it, vi } from 'vitest'
 import { LocalRuntimeControl } from '../src/local-runtime-control.ts'
-import { LocalRuntimeOwnerStore } from '../src/local-runtime-owner.ts'
+import { LocalRuntimeOwnerStore, type LocalRuntimeOwnerRecord } from '../src/local-runtime-owner.ts'
 import { localKernelBootId } from '../src/local-runtime-protocol.ts'
 
 const native = vi.hoisted(() => ({ localLinuxRuntimeEmpty: vi.fn(), stopLocalLinuxRuntime: vi.fn() }))
 vi.mock('../src/local-runtime-linux.ts', () => native)
 const directories: string[] = []
+const servers: ReturnType<typeof createServer>[] = []
 afterEach(async () => {
+  for (const server of servers.splice(0)) await new Promise<void>((resolve, reject) => {
+    server.close(error => error !== undefined ? reject(error) : resolve())
+  })
   for (const directory of directories.splice(0)) await rm(directory, { recursive: true, force: true })
   native.localLinuxRuntimeEmpty.mockReset(); native.stopLocalLinuxRuntime.mockReset()
 })
@@ -56,4 +62,69 @@ it.skipIf(process.platform === 'win32')('reports retained capacity after deadlin
   await expect(control.terminate(0)).rejects.toThrow('capacity remains occupied')
   expect(control.hasExited()).toBe(false)
   expect((await store.read())?.phase).toBe('reserved')
+})
+
+async function windowsFixture(nativeRange: LocalRuntimeOwnerRecord['nativeRange'], previousBoot = false) {
+  const root = await mkdtemp(join(tmpdir(), 'hgw-windows-job-control-'))
+  directories.push(root)
+  let requests = 0
+  const server = createServer((_request, response) => {
+    requests++
+    response.writeHead(403).end()
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  servers.push(server)
+  const address = server.address()
+  if (address === null || typeof address === 'string') throw new Error('Missing supervisor fixture endpoint')
+  const store = new LocalRuntimeOwnerStore(join(root, 'owners'), {
+    node: 'fixture', kind: 'user', ownerId: 1, runtimeKey: 'user-1', generation: 2, credentialHash: 'a'.repeat(64),
+  })
+  const lease = await store.acquire()
+  try {
+    const reserved = await lease.create(previousBoot ? randomUUID() : await localKernelBootId(), nativeRange)
+    const starting = await lease.publish({
+      ...reserved, phase: 'starting', groupPid: 1234, url: `http://127.0.0.1:${address.port}/`,
+    })
+    const record = await lease.publish({ ...starting, phase: 'running' })
+    return { store, record, requests: () => requests }
+  } finally { await lease.close() }
+}
+
+it('keeps the Windows generation occupied until Job recovery confirms the range exited', async () => {
+  const { store, record } = await windowsFixture('windows-job')
+  const removalFailure = new Error('Windows Job termination refused')
+  const job = vi.fn((_nonce: string, mode: 'observe' | 'terminate') => {
+    if (mode === 'terminate') throw removalFailure
+    return false
+  })
+  const control = new LocalRuntimeControl(store, 10_000, job)
+  await expect(control.terminate(0)).rejects.toBe(removalFailure)
+  expect(job.mock.calls).toEqual([[record.nonce, 'observe'], [record.nonce, 'terminate']])
+  expect(control.hasExited()).toBe(false)
+  expect((await store.read())?.phase).toBe('running')
+
+  job.mockReturnValue(true)
+  await control.terminate(0)
+  expect(job).toHaveBeenLastCalledWith(record.nonce, 'observe')
+  expect(control.hasExited()).toBe(true)
+  expect((await store.read())?.phase).toBe('stopped')
+})
+
+it('requires a distinct boot to retire a legacy Windows range without durable Job evidence', async () => {
+  const same = await windowsFixture(undefined)
+  const previous = await windowsFixture(undefined, true)
+  const job = vi.fn(() => true)
+  const control = new LocalRuntimeControl(same.store, 10_000, job)
+  const restored = new LocalRuntimeControl(previous.store, 10_000, job)
+
+  await expect(control.isAlive()).rejects.toThrow('no verifiable Job Object')
+  await expect(control.terminate(0)).rejects.toThrow('no verifiable Job Object')
+  expect(control.hasExited()).toBe(false)
+  expect((await same.store.read())?.phase).toBe('running')
+  await restored.terminate(0)
+  expect(restored.hasExited()).toBe(true)
+  expect((await previous.store.read())?.phase).toBe('stopped')
+  expect(job).not.toHaveBeenCalled()
+  expect(same.requests()).toBe(0)
+  expect(previous.requests()).toBe(0)
 })

@@ -66,7 +66,7 @@ function search(root: string, overrides: Partial<ConstructorParameters<typeof Wo
 
 afterEach(async () => {
   for (const locked of locks.splice(0)) await chmod(locked, 0o700).catch(() => undefined)
-  for (const instance of searches.splice(0)) instance.dispose()
+  await Promise.all(searches.splice(0).map(instance => instance.dispose()))
   await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })))
   vi.mocked(readdir).mockClear()
 })
@@ -189,9 +189,9 @@ describe('WorkspaceFileSearch', () => {
         { path: 'fresh-file.ts', kind: 'file' },
       ])
     })
-    files.dispose()
+    await files.dispose()
     expect(await files.list('fresh-file', signal)).toEqual([])
-    files.dispose()
+    await files.dispose()
   })
 
   it('keeps the stale entries when the workspace root is unreadable, and retries once it returns', async () => {

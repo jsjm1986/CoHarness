@@ -71,7 +71,7 @@ interface InputDraftActions {
   pruneImages(ids: readonly DraftAttachmentId[]): void
   /** Append ordered browser-owned document ids; busy admission phases refuse. */
   addDocuments(ids: readonly DraftDocumentId[]): boolean
-  /** Remove one browser-owned document id. */
+  /** Remove one browser-owned document id if no pending submission owns it. */
   removeDocument(id: DraftDocumentId): void
   /** Drop document ids whose browser-owned objects no longer exist. */
   pruneDocuments(ids: readonly DraftDocumentId[]): void
@@ -309,6 +309,8 @@ export interface InputState {
   readonly imageIds: readonly DraftAttachmentId[]
   /** Ordered runtime-only document ids; metadata stays in ConversationController. */
   readonly documentIds: readonly DraftDocumentId[]
+  /** Draft document ids reserved by a pending submission; omitted when none are reserved. */
+  readonly lockedDocumentIds?: readonly DraftDocumentId[]
   /** Monotonic draft revision (span CAS compares against this). */
   readonly draftRev: number
   readonly phase: 'plain' | 'adjudicating' | 'claimed' | 'submitting'

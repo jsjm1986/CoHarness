@@ -405,10 +405,10 @@
       "sovereignty": "adapted"
     },
     "compaction/compaction-image-offload": {
-      "sovereignty": "tracked"
+      "sovereignty": "adapted"
     },
     "compaction/compaction-tool-result-pruner": {
-      "sovereignty": "tracked"
+      "sovereignty": "adapted"
     },
     "computer-use/computer-use": {
       "sovereignty": "adapted"
@@ -1043,13 +1043,14 @@
       "sovereignty": "adapted"
     },
     "shell/bash-sandbox": {
-      "sovereignty": "tracked"
+      "sovereignty": "adapted",
+      "note": ".agents/notes/implemented/architecture/2026-12-01-windows-temp-grant-jobs.md"
     },
     "shell/pwsh-local": {
       "sovereignty": "adapted"
     },
     "shell/pwsh-sandbox": {
-      "sovereignty": "tracked"
+      "sovereignty": "adapted"
     },
     "shell/shell": {
       "sovereignty": "adapted"
@@ -1267,7 +1268,8 @@
       "sovereignty": "adapted"
     },
     "util/timeout": {
-      "sovereignty": "tracked"
+      "sovereignty": "adapted",
+      "note": ".agents/notes/implemented/architecture/2026-07-06-timeout-deadline-library.md"
     },
     "util/values": {
       "sovereignty": "adapted"

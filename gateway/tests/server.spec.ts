@@ -1980,6 +1980,49 @@ describe('gateway server', () => {
     expect(personal.status).toBe(204)
     expect(personal.headers.get('set-cookie')).toContain('hgw_scope=personal')
     expect(ensureRunning).toHaveBeenNthCalledWith(2, expect.objectContaining({ id: 1, username: 'root-admin' }), 'explicit')
+
+    const prepared = await fetch(`${base}/account/api/scope/prepare`, {
+      method: 'POST',
+      headers: { cookie, origin: base, 'content-type': 'application/json' },
+      body: JSON.stringify({ kind: 'project', projectId: 42 }),
+    })
+    expect(prepared.status).toBe(204)
+    expect(prepared.headers.get('set-cookie')).toBeNull()
+    const navigation = await fetch(`${base}/account/runtime/start`, {
+      method: 'POST', redirect: 'manual',
+      headers: { cookie, origin: base, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ kind: 'project', projectId: '42' }),
+    })
+    expect(navigation.status).toBe(302)
+    expect(navigation.headers.get('set-cookie')).toContain('hgw_scope=project:42')
+
+    const pinned = await fetch(`${base}/account/runtime/start?dshPrincipal=1`, {
+      method: 'POST', redirect: 'manual', headers: { cookie, origin: base },
+      body: new URLSearchParams({ kind: 'personal' }),
+    })
+    expect(pinned.status).toBe(302)
+    expect(pinned.headers.get('set-cookie')).toContain('hgw_scope=personal')
+  })
+
+  it.each(['application/json', 'text/html'])('refuses runtime form navigation for a different expected account as %s', async (accept) => {
+    const { deps, base } = await setup()
+    const expected = await deps.users.create({ username: 'scope-form-owner', password: 'pw-12345678', role: 'user' })
+    const ensureRunning = vi.spyOn(deps.instances, 'ensureRunning').mockResolvedValue({ port: 43200, generation: 1 })
+    const cookie = await login(base, 'root-admin', 'pw-12345678')
+    const action = `${base}/account/runtime/start?${new URLSearchParams({ dshPrincipal: String(expected.id) })}`
+    const result = await fetch(action, {
+      method: 'POST', redirect: 'manual', headers: { cookie, origin: base, accept },
+      body: new URLSearchParams({ kind: 'personal' }),
+    })
+
+    expect(result.status).toBe(409)
+    expect(result.headers.has('set-cookie')).toBe(false)
+    expect(ensureRunning).not.toHaveBeenCalled()
+    if (accept === 'text/html') {
+      expect(await result.text()).toContain('role="alert"')
+    } else {
+      expect(await result.json()).toEqual({ error: 'account-changed' })
+    }
   })
 
   it('keeps the current scope when the selected runtime cannot start', async () => {

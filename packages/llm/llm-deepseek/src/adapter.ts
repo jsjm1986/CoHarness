@@ -1,7 +1,7 @@
 /** Direct Messages transport with one cancellable lifecycle per model request. */
 
 import { attributionHeaders, LlmAdapter, LlmError } from '@deepseek-ai/dsh-llm'
-import type { GenerateOptions, ImageAttachmentAccessResolver, LlmOperationDispatch, PreparedAdapterCall, StreamChunk } from '@deepseek-ai/dsh-llm'
+import type { GenerateOptions, ImageAttachmentAccessResolver, LlmDeferCleanup, LlmOperationDispatch, PreparedAdapterCall, StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { DeepSeekLlmApiJson } from '@deepseek-ai/dsh-deepseek-llm-api-extensions'
 import { idleWatchdog, timeoutOf } from '@deepseek-ai/dsh-timeout'
 import { modelInfo } from './model-info.ts'
@@ -14,7 +14,7 @@ import { imagePricing, inlineImages, prepareFileIds, prepareImages } from './ima
 import { serialize } from './serialize.ts'
 import { parseSse } from './sse.ts'
 import { translate } from './translate.ts'
-import { providerError, providerErrorDetail } from './transport.ts'
+import { providerError, providerErrorDetail, readProviderErrorBody } from './transport.ts'
 import { DispatchRefusal, guardDispatch } from './dispatch.ts'
 import { deepSeekSearchOperations } from './search-operation.ts'
 
@@ -48,26 +48,29 @@ export class DeepSeekAdapter<C extends Connection = Connection> extends LlmAdapt
     this.dependencies.admit?.(connection, model)
     return {
       model: modelInfo(connection, provider, model),
-      stream: (options, dispatchRequest) => this.generate(options, connection, dispatchRequest),
+      stream: (options, dispatchRequest, deferCleanup) => this.generate(options, connection, dispatchRequest, deferCleanup),
       operations: deepSeekSearchOperations(connection, this.dependencies),
     }
   }
-  stream(options: GenerateOptions, dispatchRequest?: LlmOperationDispatch): AsyncIterable<StreamChunk> {
+  stream(options: GenerateOptions, dispatchRequest?: LlmOperationDispatch, deferCleanup?: LlmDeferCleanup): AsyncIterable<StreamChunk> {
     const connection = this.dependencies.options()
     this.dependencies.admit?.(connection, options.model)
-    return this.generate(options, connection, dispatchRequest)
+    return this.generate(options, connection, dispatchRequest, deferCleanup)
   }
 
   private connection(signal: AbortSignal | undefined): Promise<C> {
     return this.dependencies.connect?.(signal) ?? Promise.resolve(this.dependencies.options())
   }
 
-  private async * generate(options: GenerateOptions, connection: C, dispatchRequest?: LlmOperationDispatch): AsyncGenerator<StreamChunk> {
+  private async * generate(
+    options: GenerateOptions, connection: C, dispatchRequest?: LlmOperationDispatch, deferCleanup?: LlmDeferCleanup,
+  ): AsyncGenerator<StreamChunk> {
     const consumer = new AbortController()
     const signal = options.signal === undefined ? consumer.signal : AbortSignal.any([consumer.signal, options.signal])
     using watchdog = idleWatchdog(signal, connection.streamIdleTimeoutMs, 'MESSAGES_IDLE')
     const iterator = this.request(options, connection, watchdog.signal, () => { watchdog.pulse() },
       dispatchRequest === undefined ? undefined : guardDispatch(dispatchRequest))
+    let abandonedRead = false
     try {
       while (true) {
         const next = await watchdog.next(iterator)
@@ -75,6 +78,7 @@ export class DeepSeekAdapter<C extends Connection = Connection> extends LlmAdapt
         yield next.value
       }
     } catch (error) {
+      abandonedRead = watchdog.signal.aborted
       if (error instanceof DispatchRefusal) throw error.cause
       if (timeoutOf(watchdog.signal, 'MESSAGES_IDLE') !== undefined) throw new LlmError('DeepSeek Messages stream idle timeout', 'TIMEOUT', { cause: error })
       if (options.signal?.aborted) throw new LlmError('DeepSeek Messages request aborted', 'ABORTED', { cause: error })
@@ -82,11 +86,10 @@ export class DeepSeekAdapter<C extends Connection = Connection> extends LlmAdapt
       throw new LlmError('DeepSeek Messages transport failed', 'TRANSPORT', { cause: error })
     } finally {
       consumer.abort()
-      // The abort above owns the socket teardown. A demand the deadline abandoned
-      // can stay pending forever, and this generator queues its own return behind
-      // that demand, so awaiting the drain would re-hang the settled outcome.
-      /* v8 ignore next -- the detached drain only rejects while unwinding an abandoned request. */
-      void iterator.return(undefined).catch(() => {})
+      const closing = iterator.return(undefined)
+      if (!abandonedRead) await closing
+      else if (deferCleanup !== undefined) deferCleanup(closing.then(() => {}))
+      else void closing.catch(() => { /* direct adapter calls have no permit to settle */ })
     }
   }
 
@@ -156,16 +159,12 @@ export class DeepSeekAdapter<C extends Connection = Connection> extends LlmAdapt
         })
         const response = await (dispatch === undefined ? send() : dispatch(send))
         if (!response.ok) {
-          const text = await response.text()
-          let raw: unknown
-          try { raw = JSON.parse(text) } catch (_nonJsonGatewayError) {
-            // HTTP status is authoritative when a gateway does not return JSON.
-          }
+          const { raw, text } = await readProviderErrorBody(response)
           const detail = providerErrorDetail(raw)
           if (await files.retry(detail)) continue
           const failure = providerError(raw, response.status, response.headers)
           const message = files.errorMessage(response.status, failure.message, detail)
-          throw new LlmError(message, failure.code, { ...failure.failure, cause: new Error(text) })
+          throw new LlmError(message, failure.code, { ...failure.failure, cause: text === '' ? failure : new Error(text) })
         }
         await extensions.accept()
         if (response.body === null) throw new LlmError('DeepSeek Messages returned no response body', 'EMPTY_RESPONSE')

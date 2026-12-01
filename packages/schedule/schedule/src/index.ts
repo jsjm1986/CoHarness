@@ -7,6 +7,7 @@ import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import type {} from '@deepseek-ai/dsh-api-remotes/session-controller'
 import { delegationDepthOf } from '@deepseek-ai/dsh-subagent'
 import type { SessionId } from '@deepseek-ai/dsh-session'
+import type {} from '@deepseek-ai/dsh-session-persistence'
 import type { SessionActivity } from '@deepseek-ai/dsh-workspace'
 import { ScheduleRuntime } from './runtime.ts'
 import { scheduleDomain } from './storage.ts'
@@ -109,6 +110,7 @@ export class ScheduleService extends TypertRemoteService {
   private readonly retention: DeliveryRetentionBounds
   private readonly ready: Promise<Domain<typeof scheduleDomain>>
   private readonly initialized: PromiseLike<unknown>
+  private readonly reads = new Set<Promise<unknown>>()
   private chain: Promise<unknown> = Promise.resolve()
   private runtime: ScheduleRuntime | undefined
   private stopping = false
@@ -125,7 +127,7 @@ export class ScheduleService extends TypertRemoteService {
       records: config.deliveryHistoryRecords ?? DEFAULT_DELIVERY_HISTORY_RECORDS,
     }
     let hasActiveTasks: (() => boolean) | undefined
-    this.ready = ctx.storageDomain.open(scheduleDomain).then(async (domain) => {
+    this.ready = ctx.storageDomain.open(scheduleDomain, () => this.drain()).then(async (domain) => {
       for (const [key, task] of domain.table('tasks').entries()) {
         if (key !== task.record.id) {
           // The mismatch is the actionable failure; a rejecting close must not replace it.
@@ -145,15 +147,15 @@ export class ScheduleService extends TypertRemoteService {
         this.stopping || this.pendingOperations > 0 || hasActiveTasks === undefined || hasActiveTasks()
           ? 'busy' : undefined, { global: true })
       let domain: Domain<typeof scheduleDomain>
-      try { domain = await this.ready }
+      try {
+        domain = await this.ready
+        if (this.stopping) throw new Error('Schedule service is stopping')
+      }
       catch (error) { releaseIdle(); throw error }
       let cleanup: () => Promise<void>
       try {
         cleanup = ctx.effect(() => async () => {
           try {
-            this.stopping = true
-            await this.runtime?.dispose()
-            await this.chain // The chain contains failures after returning them to their callers.
             await domain.close()
           } finally { releaseIdle() }
         })
@@ -228,7 +230,7 @@ export class ScheduleService extends TypertRemoteService {
    * The request must supply a title; a missing, blank-after-trim, or over-long
    * title rejects with `invalid_prompt` instead of deriving one from the prompt.
    * A Session a delegated child owns rejects with `subagent_session`, because delivery
-   * can never reach it: the child is one whose delegation depth is above zero.
+   * can never reach it: the Session records delegated origin or positive depth.
    * The record is built from the clock reading taken before the request joins the
    * serialized queue, so a create that waits behind a longer operation keeps its
    * request-time anchor and may already be due when the queue reaches it.
@@ -256,12 +258,18 @@ export class ScheduleService extends TypertRemoteService {
     else if (request.every_seconds !== undefined) {
       record = createEveryScheduleRecord(id, request.prompt, request.every_seconds, now, title)
     }
-    else if (request.daily !== undefined) record = createDailyScheduleRecord(id, request.prompt, request.daily, now, title)
-    else if (request.weekly !== undefined) record = createWeeklyScheduleRecord(id, request.prompt, request.weekly, now, title)
-    else if (request.cron !== undefined) record = createCronScheduleRecord(id, request.prompt, request.cron, now, title)
+    else if (request.daily !== undefined) {
+      record = createDailyScheduleRecord(id, request.prompt, request.daily, now, title)
+    }
+    else if (request.weekly !== undefined) {
+      record = createWeeklyScheduleRecord(id, request.prompt, request.weekly, now, title)
+    }
+    else if (request.cron !== undefined) {
+      record = createCronScheduleRecord(id, request.prompt, request.cron, now, title)
+    }
     else throw new ScheduleInputError('invalid_selector', 'Exactly one reminder selector is required.')
     return this.serialize(async () => {
-      const refusal = this.reminderTargetRefusal(sessionId)
+      const refusal = await this.reminderTargetRefusal(sessionId, signal)
       if (refusal !== undefined) throw new ScheduleInputError('subagent_session', refusal.message)
       const domain = await this.getDomain()
       signal?.throwIfAborted()
@@ -281,10 +289,9 @@ export class ScheduleService extends TypertRemoteService {
    */
   @Remote('list')
   async list(request: ScheduleListRequest): Promise<ScheduleRecord[]> {
-    const domain = await this.getDomain()
-    return [...domain.table('tasks').entries()]
+    return this.readDomain(domain => [...domain.table('tasks').entries()]
       .filter(([, task]) => task.sessionId === request.sessionId && task.status === 'active')
-      .map(([, task]) => task.record)
+      .map(([, task]) => task.record))
   }
 
   /**
@@ -295,13 +302,12 @@ export class ScheduleService extends TypertRemoteService {
    */
   @Remote('catalog')
   async catalog(): Promise<ScheduleCatalogEntry[]> {
-    const domain = await this.getDomain()
-    return [...domain.table('tasks').entries()]
+    return this.readDomain(domain => [...domain.table('tasks').entries()]
       .map(([, task]) => ({
         ...task.record, sessionId: task.sessionId, status: task.status,
         ...(task.lastDelivery === undefined ? {} : { lastDelivery: task.lastDelivery }),
       }))
-      .sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt) || a.id.localeCompare(b.id))
+      .sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt) || a.id.localeCompare(b.id)))
   }
 
   /**
@@ -316,11 +322,13 @@ export class ScheduleService extends TypertRemoteService {
     if (!Number.isSafeInteger(request.limit) || request.limit < 1 || request.limit > 100) {
       throw new ScheduleInputError('invalid_rule', 'Delivery history limit must be a safe integer from 1 through 100.')
     }
-    const task = (await this.getDomain()).table('tasks').get(request.id)
-    if (task === undefined || task.sessionId !== request.sessionId) {
-      return { id: request.id, code: 'schedule_not_found' }
-    }
-    return deliveryHistoryPage(task, request, this.retention)
+    return this.readDomain((domain) => {
+      const task = domain.table('tasks').get(request.id)
+      if (task === undefined || task.sessionId !== request.sessionId) {
+        return { id: request.id, code: 'schedule_not_found' }
+      }
+      return deliveryHistoryPage(task, request, this.retention)
+    })
   }
 
   /**
@@ -367,17 +375,23 @@ export class ScheduleService extends TypertRemoteService {
   @Remote('update')
   async update(request: ScheduleUpdateRequest, signal?: AbortSignal): Promise<ScheduleUpdateResult> {
     return this.serialize<ScheduleUpdateResult>(async () => {
-      const refusal = this.reminderTargetRefusal(request.sessionId)
+      const refusal = await this.reminderTargetRefusal(request.sessionId, signal)
       if (refusal !== undefined) return refusal
       const tasks = (await this.getDomain()).table('tasks')
       signal?.throwIfAborted()
-      const current = tasks.get(request.id)
+      let current = tasks.get(request.id)
       if (current === undefined || current.sessionId !== request.sessionId) {
         return { id: request.id, updated: false, code: 'schedule_not_found' }
+      }
+      const acknowledged = await this.runtime?.finishAcknowledged(current)
+      if (acknowledged !== undefined) {
+        current = acknowledged
+        this.runtime?.requestDrive()
       }
       if (current.status === 'inactive') return { id: request.id, updated: false, code: 'schedule_ended' }
       const result = resolveScheduleUpdate(current.record, request.expected, request.change, Date.now(), request)
       if (!('record' in result) || !result.updated) return result
+      signal?.throwIfAborted()
       await tasks.put(request.id, { ...current, record: result.record })
       this.emitChanged()
       this.runtime?.requestDrive()
@@ -393,17 +407,23 @@ export class ScheduleService extends TypertRemoteService {
    * would stay permanently overdue and retry on every drive. Both operations that can
    * arm a delivery read that same fact here instead of restating it: a delegated child
    * is one whose {@link delegationDepthOf} is above zero, the accounting the delegation
-   * cap itself enforces, which survives a cold resume through the persisted header.
+   * cap itself enforces, or one with a durable subagent origin. For a cold
+   * Session the stored header supplies the same ownership evidence.
    * @param sessionId - Session the task would be bound to.
+   * @param signal - cancellation for persistent header lookup.
    * @returns The stable refusal for a delegated child's Session, or undefined when the Session is eligible.
    */
-  private reminderTargetRefusal(sessionId: SessionId): SubagentSessionError | undefined {
+  private async reminderTargetRefusal(sessionId: SessionId, signal?: AbortSignal): Promise<SubagentSessionError | undefined> {
     const agent = this.ctx.agents.get(sessionId)
-    if (agent === undefined || delegationDepthOf(agent) === 0) return undefined
-    return {
-      code: 'subagent_session',
-      message: 'This Session belongs to subagent routing, which never receives reminder delivery.',
+    const header = agent?.session.header ?? await this.ctx.sessionPersistence.readHeader(sessionId, signal)
+    if (header?.origin === 'subagent'
+      || (agent === undefined ? header?.delegationDepth ?? 0 : delegationDepthOf(agent)) !== 0) {
+      return {
+        code: 'subagent_session',
+        message: 'This Session belongs to subagent routing, which never receives reminder delivery.',
+      }
     }
+    return undefined
   }
 
   /**
@@ -426,6 +446,22 @@ export class ScheduleService extends TypertRemoteService {
   private async getDomain(): Promise<Domain<typeof scheduleDomain>> {
     await this.initialized
     return this.ready
+  }
+
+  private async readDomain<T>(read: (domain: Domain<typeof scheduleDomain>) => T): Promise<T> {
+    if (this.stopping) throw new Error('Schedule service is stopping')
+    const work = this.getDomain().then(read)
+    this.reads.add(work)
+    try { return await work }
+    finally { this.reads.delete(work) }
+  }
+
+  private async drain(): Promise<void> {
+    this.stopping = true
+    if (this.runtime === undefined) return
+    await this.runtime.dispose()
+    await this.chain
+    await Promise.allSettled([...this.reads])
   }
 
   /**

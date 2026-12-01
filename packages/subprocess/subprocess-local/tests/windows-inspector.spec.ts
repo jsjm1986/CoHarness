@@ -28,7 +28,12 @@ function fakeInternals() {
     counts,
     internals: {
       snapshot: () => { counts.enumerations += 1; return [...entries] },
-      processState: (pid) => { counts.stateReads += 1; return states.get(pid) },
+      processState: (pid, observe) => {
+        counts.stateReads += 1
+        const state = states.get(pid)
+        if (state !== undefined) observe?.(state)
+        return state
+      },
       taskkill: (pid: number, force: boolean) => { kills.push([pid, force]) },
     } satisfies WindowsProcessInspectorInternals,
     add(entry: ProcessEntry, started?: string, active = true): void {
@@ -160,6 +165,24 @@ describe('WindowsProcessInspector (injected internals)', () => {
     inspector.signalProcess({ pid: 11, started: 't11' }, 'SIGKILL')
     inspector.signalProcess({ pid: 10, started: 'stale' }, 'SIGTERM')
     expect(fake.kills).toEqual([[10, true]])
+  })
+
+  it('keeps the observed process object through tree signalling', () => {
+    const fake = fakeInternals()
+    const operations: string[] = []
+    const inspector = new WindowsProcessInspector(1000, {
+      ...fake.internals,
+      processState: (_pid, observe) => {
+        const state = { started: 'exact', active: true }
+        operations.push('opened')
+        observe?.(state)
+        operations.push('closed')
+        return state
+      },
+      taskkill: () => { operations.push('signalled') },
+    })
+    inspector.signalProcess({ pid: 10, started: 'exact' }, 'SIGKILL')
+    expect(operations).toEqual(['opened', 'signalled', 'closed'])
   })
 
   it('accepts an injected internals factory through the creator', () => {

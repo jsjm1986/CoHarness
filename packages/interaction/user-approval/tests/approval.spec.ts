@@ -87,7 +87,7 @@ describe('ApprovalService.request', () => {
     expect(Object.keys(appended[0]?.data ?? {}).sort()).toEqual(['id', 'toolName'])
   })
 
-  it('borrows the exact readonly request for scoped dispatch and audit', async () => {
+  it('preserves the scoped request fields and gives the listener a cancellable lifetime', async () => {
     const ctx = await mounted()
     const { agent, appended } = fakeAgent(ctx)
     let scope!: Scope
@@ -109,7 +109,8 @@ describe('ApprovalService.request', () => {
 
     await expect(ctx.approval.request(request)).resolves.toBe('allowed-once')
     expect(carrier).toBe(agent)
-    expect(received).toBe(request)
+    expect(received?.signal).toBeInstanceOf(AbortSignal)
+    expect(received).toMatchObject(request)
     expect(appended).toHaveLength(2)
     expect(appended[0]?.data).toMatchObject({
       toolName: 'scoped-tool',
@@ -172,6 +173,27 @@ describe('ApprovalService.request', () => {
     vi.spyOn(agent.session, 'append').mockImplementation(() => { throw failure })
 
     await expect(ctx.approval.request(requestOf(agent))).rejects.toBe(failure)
+  })
+
+  it('cancels the waiting answerer when the approval service is withdrawn', async () => {
+    const ctx = await context()
+    const provider = ctx.plugin(ApprovalService)
+    await provider
+    const { agent, appended } = fakeAgent(ctx)
+    const entered = Promise.withResolvers<AbortSignal>()
+    const answer = Promise.withResolvers<ApprovalOutcome>()
+    ctx.on('approval/request', ({ signal }) => {
+      if (signal === undefined) throw new Error('approval listener did not receive a cancellation signal')
+      entered.resolve(signal)
+      signal.addEventListener('abort', () => { answer.resolve('cancelled') }, { once: true })
+      return answer.promise
+    })
+    const pending = ctx.approval.request(requestOf(agent))
+    const signal = await entered.promise
+    await provider.dispose()
+    await expect(pending).resolves.toBe('cancelled')
+    expect(signal.aborted).toBe(true)
+    expect(appended.at(-1)?.data).toMatchObject({ outcome: 'cancelled' })
   })
 
   it('returns the first answering listener outcome (single decision slot)', async () => {

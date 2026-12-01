@@ -702,7 +702,8 @@ export function apply(ctx: Context): void {
                   const conversation = concreteConversation(ctx)
                   const moved: DraftDocumentId[] = []
                   for (const doc of conversation.documentStore(sessionId).getSnapshot()) {
-                    if (!documentIds.includes(doc.id) || doc.status !== 'ready' || doc.docId === undefined) continue
+                    if (!documentIds.includes(doc.id) || from.snapshot.lockedDocumentIds?.includes(doc.id) === true
+                      || doc.status !== 'ready' || doc.docId === undefined) continue
                     const ref = { docId: doc.docId, name: doc.name, bytes: doc.bytes, mediaType: doc.mediaType }
                     if (!conversation.attachDocument(nextId, ref)) continue
                     from.removeDocument(doc.id)
@@ -840,8 +841,7 @@ export function apply(ctx: Context): void {
           shell.removeImage(id)
         },
         removeDocument: (id) => {
-          conversation.removeDraftDocument(sessionId, id)
-          shell.removeDocument(id)
+          if (shell.removeDocument(id)) conversation.removeDraftDocument(sessionId, id)
         },
         retryDocument: (id) => {
           conversation.retryDraftDocument(sessionId, id)

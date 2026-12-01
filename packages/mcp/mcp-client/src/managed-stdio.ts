@@ -228,6 +228,12 @@ class ManagedStdioTransport implements Transport {
     this.lifetime.signal.throwIfAborted()
   }
 
+  private reportClose(): void {
+    if (this.closeReported) return
+    this.closeReported = true
+    try { this.onclose?.() } catch (observerError) { this.report(observerError) }
+  }
+
   private notifyError(error: unknown): void {
     const failure = error instanceof Error ? error : new Error('MCP stdio failed', { cause: error })
     try { this.onerror?.(failure) } catch (observerError) { this.report(observerError) }
@@ -254,6 +260,9 @@ class ManagedStdioTransport implements Transport {
       this.handle?.stdin?.end()
       this.lifetime.abort(new Error('MCP stdio transport closed'))
       await this.opening?.catch(() => {})
+      // Notify the SDK once the protocol can no longer deliver messages.
+      // The owner retains the process until range cleanup also succeeds.
+      this.reportClose()
       const handle = this.handle
       if (handle !== undefined) {
         handle.terminate()
@@ -265,10 +274,6 @@ class ManagedStdioTransport implements Transport {
       }
       this.reader?.clear()
       this.released()
-      if (!this.closeReported) {
-        this.closeReported = true
-        try { this.onclose?.() } catch (observerError) { this.report(observerError) }
-      }
     }).catch((error: unknown) => { this.closing = undefined; throw error })
   }
 }
