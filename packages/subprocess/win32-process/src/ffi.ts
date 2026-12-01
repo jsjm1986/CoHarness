@@ -107,7 +107,8 @@ export interface Win32ProcessBindings {
   ): number
   waitForSingleObject(handle: NativePtr, milliseconds: number): number
   getExitCodeProcess(process: NativePtr, exitCode: NativePtr): number
-  createJobObjectW(attributes: null, name: null): NativePtr
+  createJobObjectW(attributes: null, name: string | null): NativePtr
+  openJobObjectW(access: number, inherit: number, name: string): NativePtr
   setInformationJobObject(job: NativePtr, cls: number, information: Buffer, length: number): number
   queryInformationJobObject(
     job: NativePtr,
@@ -299,6 +300,7 @@ function bindings(): CurrentTokenProcessBindings {
     waitForSingleObject: bind(kernel32, 'WaitForSingleObject', 'uint32', [PVOID, 'uint32']),
     getExitCodeProcess: bind(kernel32, 'GetExitCodeProcess', 'int', [PVOID, koffi.pointer('uint32')]),
     createJobObjectW: bind(kernel32, 'CreateJobObjectW', PVOID, [PVOID, 'str16']),
+    openJobObjectW: bind(kernel32, 'OpenJobObjectW', PVOID, ['uint32', 'int', 'str16']),
     setInformationJobObject: bind(kernel32, 'SetInformationJobObject', 'int', [PVOID, 'int', PVOID, 'uint32']),
     queryInformationJobObject: bind(kernel32, 'QueryInformationJobObject', 'int', [
       PVOID, 'int', PVOID, 'uint32', PVOID,

@@ -11,8 +11,8 @@ import type { WebFetchBody, WebFetchProvider, WebFetchRequest, WebFetchResult } 
 import { deadline, timeoutOf } from '@deepseek-ai/dsh-timeout'
 import type { Response } from 'undici'
 import { proxyRouteFor } from '@deepseek-ai/dsh-http-proxy'
-import { publicHttpNetwork } from './network.ts'
-import type { PublicAddress } from './network.ts'
+import { DEFAULT_DNS64_DISCOVERY_TIMEOUT_MS, publicHttpNetwork } from './network.ts'
+import type { Dns64Verification, PublicAddress } from './network.ts'
 import { classifyContentType, decoderForCharset, isSameOrigin, parseCharset, validateFetchUrl } from './policy.ts'
 
 /** Resolved provider limits (the plugin's schemastery Config supplies defaults). */
@@ -25,6 +25,8 @@ export interface HttpFetchLimits {
   maxBodyChars: number
   /** Default fetch timeout in milliseconds. */
   timeoutMs: number
+  /** Additional timeout for DNS64 discovery. */
+  dns64DiscoveryTimeoutMs?: number
   /** Maximum number of (same-origin) redirect hops to follow. */
   maxRedirects: number
   /** `User-Agent` header sent on every request. */
@@ -32,7 +34,7 @@ export interface HttpFetchLimits {
 }
 
 /** Resolve one hostname to an already policy-validated address set. */
-export type HttpFetchResolver = (hostname: string, signal: AbortSignal) => Promise<PublicAddress[]>
+export type HttpFetchResolver = (hostname: string, signal: AbortSignal, verification?: Dns64Verification) => Promise<PublicAddress[]>
 
 /** Stable id this provider registers under. */
 export const LOCAL_FETCH_PROVIDER_ID = 'http'
@@ -44,10 +46,12 @@ export class HttpFetchProvider implements WebFetchProvider {
   /**
    * @param limits - resolved transport and response limits.
    * @param resolveAddresses - resolver that rejects non-public destinations before returning.
+   * @param trustedProxyOrigins - project proxy approvals. Standalone policy is absent.
    */
   constructor(
     private readonly limits: HttpFetchLimits,
     private readonly resolveAddresses: HttpFetchResolver = publicHttpNetwork.resolve,
+    private readonly trustedProxyOrigins?: () => readonly string[] | undefined,
   ) {}
 
   /** No credentials to check — an anonymous public fetcher is always usable. */
@@ -122,16 +126,17 @@ export class HttpFetchProvider implements WebFetchProvider {
       'accept': 'text/html,application/xhtml+xml,text/*;q=0.9,application/json;q=0.8',
     }
     try {
-      // Every hop resolves locally and refuses a non-public answer before any transport is chosen, so a
-      // proxy never receives a destination the direct path would refuse. A proxied hop then tunnels
-      // through the policy dispatcher without pinning: the proxy performs its own origin lookup, and a
-      // connection pinned to the local answer would bypass the proxy.
-      //
-      // One route decides both the branch and the dispatcher, so a mount or disposal between two
-      // reads cannot return a direct, unpinned agent for a URL this branch cleared as proxied.
-      const addresses = await this.resolveAddresses(url.hostname, signal)
+      // Each hop retains its selected proxy and complete verified address set across DNS resolution.
       const route = proxyRouteFor(url)
+      const addresses = await this.resolveAddresses(url.hostname, signal, {
+        timeoutMs: this.limits.dns64DiscoveryTimeoutMs ?? DEFAULT_DNS64_DISCOVERY_TIMEOUT_MS,
+        ipv4Fallback: !route.proxied,
+      })
       if (route.proxied) {
+        const trusted = this.trustedProxyOrigins?.()
+        if (trusted !== undefined && !trusted.includes(new URL(route.proxy).origin)) {
+          return await publicHttpNetwork.requestViaPinned(route.proxy, url, addresses, headers, signal)
+        }
         return await publicHttpNetwork.requestVia(route.dispatcher, url, headers, signal)
       }
       return await publicHttpNetwork.request(url, addresses, headers, signal)

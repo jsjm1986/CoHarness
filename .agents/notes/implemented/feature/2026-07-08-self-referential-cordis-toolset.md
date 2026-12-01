@@ -42,6 +42,10 @@ The boundary normalizes unambiguous JSON-Schema forms into `ParameterSchemaSpec`
 
 Every temporary Plugin is a child of one internal `cordis-dynamic` group beneath the tool plugin, so ordinary fiber disposal handles toolset reload and unload. `cordis_mount` awaits settlement; startup failure disposes the fiber before returning an error. A settled pending Plugin remains visible with its missing injections. `cordis_unmount` awaits the Plugin fiber's disposal.
 
+Dynamic package runners own the flight from an accepted activation or reply through settlement. The Host stops new claims before waiting for current work. The Client closes its admission before releasing mounts and waits for already accepted activations and replies.
+
+Shared project inspection uses the primary verified executing member and Host-issued stream identities. Each connected page owns its manifest. Only live matching pages belonging to that member receive the query. The first valid result for the same Session and stream settles the request.
+
 Temporary Plugins exist only in process memory. They create no Plugin file, install no package, change no `cordis.yml` or personal/project configuration, do not survive restart, and have no automatic save, promote, or install path. Keeping an experiment means asking the Agent to implement a normal project Plugin or installable profile bundle through the regular development workflow.
 
 ### Cross-mount composition via provide/inject

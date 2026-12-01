@@ -267,6 +267,8 @@ export type LlmCallKind = 'model' | 'orchestration'
 export abstract class LlmAdapter {
   /** Registration-owned execution role, model by default; orchestrations govern each nested model request separately. */
   readonly callKind: LlmCallKind = 'model'
+  /** Whether every provider dispatch supplies the source of its resolved credential. */
+  readonly reportsDispatchCredential: boolean = false
   /**
    * Describe one provider route owned by this adapter.
    * @param provider - a route passed to `registerAdapter()` for this instance.
@@ -1313,9 +1315,13 @@ export class LlmRuntime extends TypertRemoteService {
         timing.initialAuthorizationMs = timing.initialAuthorizationEnd - beforeAuthorization
       }
       if (callKind === 'model') assertResourceOwner(this.ctx, resource)
+      if (callKind === 'model' && !adapter.reportsDispatchCredential
+        && authorizeModelPolicy(this.ctx, policy, projectedOptions)) {
+        throw new LlmError('This route requires a verified personal credential.', 'MODEL_FORBIDDEN')
+      }
       prepared?.guard?.assertCurrent()
       dispatched = true
-      const dispatchRequest: LlmOperationDispatch = async (request) => {
+      const dispatchRequest: LlmOperationDispatch = async (request, credentialSource) => {
         const beforeDispatch = timing === undefined ? 0 : performance.now()
         if (timing !== undefined) {
           if (timing.adapterCallbacks === 0) timing.adapterDispatchPreparationMs = beforeDispatch - timing.initialAuthorizationEnd
@@ -1323,7 +1329,10 @@ export class LlmRuntime extends TypertRemoteService {
         }
         await authorize()
         if (callKind === 'model') {
-          authorizeModelPolicy(this.ctx, policy, projectedOptions)
+          if (authorizeModelPolicy(this.ctx, policy, projectedOptions)
+            && credentialSource !== 'file' && credentialSource !== 'project-env') {
+            throw new LlmError('This route requires a verified personal credential.', 'MODEL_FORBIDDEN')
+          }
           assertResourceOwner(this.ctx, resource)
         }
         if (signal?.aborted) throw abortError(signal)
@@ -1337,9 +1346,12 @@ export class LlmRuntime extends TypertRemoteService {
       const stream = dispatch(this.forAdapter(projectedOptions, adapter), dispatchRequest)
       iterator = stream[Symbol.asyncIterator]()
     } catch (error: unknown) {
+      const withdrawal = callKind === 'model' ? policy.owner?.lifetimeSignal : undefined
+      const withdrawn = withdrawal?.aborted === true && signal?.reason === withdrawal.reason
+      const failure = withdrawn ? adapterFailureChunk(withdrawal.reason) : adapterFailureChunk(error, signal)
       if (lease !== undefined) await (dispatched ? lease.uncertain() : lease.release())
       publishTiming('closed')
-      yield adapterFailureChunk(error, signal)
+      yield failure
       return
     }
 
@@ -1433,14 +1445,19 @@ export class LlmRuntime extends TypertRemoteService {
     const policy = captureModelPolicy(this.ctx)
     const resource = captureResourceOwner(this.ctx)
     const callKind = prepared?.registration.callKind ?? this.adapters.get(options.provider)?.callKind ?? 'model'
+    const lifetime = callKind === 'model' ? policy.owner?.lifetimeSignal : undefined
+    const request = lifetime === undefined ? options : {
+      ...options, signal: options.signal === undefined ? lifetime : AbortSignal.any([options.signal, lifetime]),
+    }
+    if (request !== options && Object.isFrozen(options)) Object.freeze(request)
     return guardTextThinkingStream(
       this.ctx.waterfall(
         this,
         streamEvent(callKind, middleware),
-        options,
-        () => this.adapterStream(options, policy, resource, callKind, prepared),
+        request,
+        () => this.adapterStream(request, policy, resource, callKind, prepared),
       ),
-      { provider: options.provider, model: options.model },
+      { provider: options.provider, model: options.model, ...lifetime === undefined ? {} : { ownerSignal: lifetime } },
     )
   }
 }

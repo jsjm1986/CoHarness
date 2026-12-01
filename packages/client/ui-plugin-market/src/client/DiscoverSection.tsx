@@ -1,5 +1,5 @@
 /** Discover: search one plugin market index, read an entry's page, and install a version. */
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
 import {
   Button, IconChevronDownOutline14, IconPlusOutline16, IconRefreshOutline16, IconSearchOutline16,
   IconPersonalizationOutline16, IconTrashOutline16, IconWarningOutline16, Input, Menu, Modal, Pill,
@@ -55,6 +55,8 @@ function sourceFailureText(failure: SourceFailure, t: Translate): string {
     case 'invalid': return t('sourceInvalid')
     case 'duplicate': return t('sourceDuplicate')
     case 'unavailable': return t('sourceUnavailable')
+    case 'not-approved': return t('sourceNotApproved')
+    case 'options': return t('sourceOptionsFailed')
     case 'other': return t('sourceFailed')
   }
 }
@@ -278,10 +280,12 @@ function SourcesDialog({ state, t, face }: {
   readonly t: Translate
   readonly face: DiscoverActions
 }): ReactNode {
+  const sourceInput = useId()
+  const available = state.indexOptions?.filter(url => !state.indexes.some(index => index.url === url))
   return (
     <Modal open={state.editing} onClose={face.toggleSources} title={t('sourcesTitle')} closeLabel={t('close')}
       description={t('sourcesDescription')} className={css.dialog as string}>
-      <div className={css.dialogBody}>
+      <div className={css.dialogBody} aria-busy={state.indexOptions === undefined && state.sourceFailure === null}>
         {state.indexes.length === 0 ? null : (
           <ul className={css.sourceList} aria-label={t('sourcesLabel')}>
             {state.indexes.map(index => (
@@ -293,26 +297,43 @@ function SourcesDialog({ state, t, face }: {
                 </div>
                 <Tooltip label={t('removeSource')} side="bottom" portal delayMs={300}>
                   <Button variant="ghost" size="sm" icon={<IconTrashOutline16 size={13} />}
-                    aria-label={t('removeSourceNamed', { url: index.url })} disabled={state.saving}
+                    aria-label={t('removeSourceNamed', { url: index.url })} disabled={state.saving || state.indexOptions === undefined}
                     onClick={() => { face.removeSource(index.url) }} />
                 </Tooltip>
               </li>
             ))}
           </ul>
         )}
-        <form className={css.sourceForm} onSubmit={(event) => { event.preventDefault(); face.addSource() }}>
-          <Input className={css.grow as string} value={state.draft} placeholder={t('sourcePlaceholder')} aria-label={t('sourceUrl')}
-            aria-invalid={state.sourceFailure !== null} data-modal-autofocus onChange={(event) => { face.editDraft(event.target.value) }} />
-          <Button type="submit" variant="primary" size="sm" icon={<IconPlusOutline16 size={13} />}
-            disabled={state.saving || state.draft.trim() === ''}>
-            {t('addSource')}
-          </Button>
-        </form>
+        {available?.length === 0 ? <p className={css.meta}>{t('noApprovedSource')}</p> : null}
+        {state.indexOptions === null || (available?.length ?? 0) > 0 ? (
+          <form className={css.sourceForm} onSubmit={(event) => { event.preventDefault(); face.addSource() }}>
+            {available === undefined ? (
+              <Input className={css.grow as string} value={state.draft} placeholder={t('sourcePlaceholder')} aria-label={t('sourceUrl')}
+                aria-invalid={state.sourceFailure !== null} data-modal-autofocus
+                onChange={(event) => { face.editDraft(event.target.value) }} />
+            ) : (
+              <>
+                <label className={css.visuallyHidden} htmlFor={sourceInput}>{t('chooseApprovedSource')}</label>
+                <select id={sourceInput} className={`${css.grow} ${css.sourceSelect}`} required disabled={state.saving}
+                  value={available.includes(state.draft) ? state.draft : ''} onChange={(event) => { face.editDraft(event.target.value) }}>
+                  <option value="" disabled>{t('chooseApprovedSource')}</option>
+                  {available.map(url => <option key={url} value={url}>{url}</option>)}
+                </select>
+              </>
+            )}
+            <Button type="submit" variant="primary" size="sm" icon={<IconPlusOutline16 size={13} />}
+              disabled={state.saving || (available === undefined ? state.draft.trim() === '' : !available.includes(state.draft))}>
+              {t('addSource')}
+            </Button>
+          </form>
+        ) : null}
         {state.sourceFailure === null ? null : <p className={css.error} role="alert">{sourceFailureText(state.sourceFailure, t)}</p>}
-        <p className={css.notice} role="note">
-          <IconWarningOutline16 size={14} aria-hidden="true" />
-          <span>{t('sourcesTrust')}</span>
-        </p>
+        {state.indexOptions === null ? (
+          <p className={css.notice} role="note">
+            <IconWarningOutline16 size={14} aria-hidden="true" />
+            <span>{t('sourcesTrust')}</span>
+          </p>
+        ) : null}
       </div>
     </Modal>
   )

@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
+import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import ToolRuntime from '@deepseek-ai/dsh-tools'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { Grant } from '../src/grants.ts'
 import { decideDeny, type GuardExecution } from '../src/guard.ts'
@@ -198,6 +200,8 @@ describe('mounted tools/pre-execute guard', () => {
     const home = scratch()
     const elsewhere = scratch()
     const ctx = new Context()
+    await ctx.plugin(SystemPrompt)
+    await ctx.plugin(ToolRuntime)
     const stop = registerGuard(ctx, () => [{ path: home, mode: 'ro' }])
     try {
       await expect(ctx.serial('fs/authorize-target', join(home, 'input.docx'), 'read')).resolves.toBeUndefined()
@@ -223,6 +227,8 @@ describe('mounted tools/pre-execute guard', () => {
     const ctx = new Context()
     const allow = { kind: 'allow' as const }
     try {
+      await ctx.plugin(SystemPrompt)
+      await ctx.plugin(ToolRuntime)
       await ctx.plugin(LocalFileSystem, { cwd: root })
       ctx.provide('workingDirectory', { ensure: async () => home } as never)
       registerGuard(ctx, () => grants)
@@ -240,6 +246,11 @@ describe('mounted tools/pre-execute guard', () => {
       expect(await run('read_image', { file_path: 'link/../secret.png' })).toMatchObject({ kind: 'deny' })
       expect(await run('read_image', { file_path: 'a.png' })).toBe(allow)
       expect(await run('bash', { command: 'rm -rf /' })).toBe(allow)
+      await expect(ctx.tools.checkGuards({ ...exec('read', { file_path: join(home, 'a.txt') }), agent: undefined } as never))
+        .resolves.toBeUndefined()
+      grants[0] = { path: home, mode: 'ro' }
+      await expect(ctx.tools.checkGuards({ ...exec('write', { file_path: join(home, 'a.txt') }), agent: undefined } as never))
+        .resolves.toMatchObject({ reason: expect.stringContaining('outside your read-write directories') })
     } finally {
       await ctx.fiber.dispose()
     }

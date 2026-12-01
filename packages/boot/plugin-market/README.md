@@ -43,6 +43,10 @@ The Remote methods are:
 
 The service method `entry(url, name)`, which is not a Remote method, returns one plugin of a configured index in the same form, or `undefined` when the index does not list it.
 
+The market owns its index settings namespace and change observer for the lifetime of its plugin.
+
+Project managers use `indexOptions()` to read the operator's approved URLs and `setIndexes()` to select and order them. A removed approval keeps the old selection visible for removal and prevents index reads. The write queue rechecks current project management authority before persisting. Standalone and personal profiles can enter URLs directly.
+
 A query selects plugins with every one of its conditions:
 
 | Field | Meaning |

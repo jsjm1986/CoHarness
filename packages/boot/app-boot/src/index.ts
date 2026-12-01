@@ -146,7 +146,10 @@ export function loadEnv(
 const BOOTSTRAP_NAMES = new Set([
   // Process launch and module resolution.
   'PATH', 'HOME', 'USERPROFILE', 'SHELL',
+  'COMSPEC', 'PATHEXT', 'SYSTEMROOT', 'SYSTEMDRIVE', 'PSMODULEPATH',
+  'TMPDIR', 'TMP', 'TEMP',
   'NODE_OPTIONS', 'NODE_PATH', 'NODE_EXTRA_CA_CERTS',
+  'NODE_COMPILE_CACHE', 'NODE_DISABLE_COMPILE_CACHE', 'NODE_USE_SYSTEM_CA', 'NODE_USE_ENV_PROXY',
   'LD_PRELOAD', 'LD_LIBRARY_PATH', 'LD_AUDIT',
   // Interpreter startup hooks.
   'BASH_ENV', 'ENV', 'SHELLOPTS', 'BASHOPTS',
@@ -156,18 +159,25 @@ const BOOTSTRAP_NAMES = new Set([
   // Version-control hooks, config redirects, and ambient command selectors.
   'GIT_SSH', 'GIT_SSH_COMMAND', 'GIT_EXTERNAL_DIFF', 'GIT_PAGER', 'GIT_EDITOR',
   'GIT_ASKPASS', 'SSH_ASKPASS',
-  'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM', 'GIT_CONFIG_COUNT',
+  'GIT_CONFIG', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_PARAMETERS',
+  'GIT_EXEC_PATH', 'GIT_TEMPLATE_DIR', 'GIT_DIR', 'GIT_WORK_TREE',
   'EDITOR', 'VISUAL', 'PAGER', 'BROWSER',
+  // Supervisor and service-owned state.
+  'CREDENTIALS_DIRECTORY', 'NOTIFY_SOCKET', 'INVOCATION_ID',
   // Network reach and trust.
   'DEEPSEEK_BASE_URL', 'DEEPSEEK_SEARCH_BASE_URL',
   'SSL_CERT_FILE', 'SSL_CERT_DIR',
   'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY',
   'REQUESTS_CA_BUNDLE', 'CURL_CA_BUNDLE',
+  'OPENSSL_CONF', 'SSLKEYLOGFILE',
   'NODE_TLS_REJECT_UNAUTHORIZED',
 ])
 
 /** Name prefixes no discovered file may set. */
-const BOOTSTRAP_PREFIXES = ['DSH_', 'XDG_', 'DYLD_', 'BASH_FUNC_']
+const BOOTSTRAP_PREFIXES = [
+  'DSH_', 'HGW_', 'XDG_', 'DYLD_', 'BASH_FUNC_', 'SYSTEMD_', 'LISTEN_', 'WATCHDOG_',
+  'GIT_CONFIG_KEY_', 'GIT_CONFIG_VALUE_', 'NPM_CONFIG_',
+]
 
 /**
  * The bootstrap names the Harness-home `.env` alone may set. A proxy chooses the route every

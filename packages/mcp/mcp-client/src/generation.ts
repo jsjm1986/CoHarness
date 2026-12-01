@@ -54,8 +54,8 @@ export class McpGeneration {
       this.closed.resolve()
     }
     return this.run(async (signal) => {
-      if (this.processes?.owns(transport)) {
-        await this.processes.connect(this.client, transport)
+      if (config.transport === 'stdio' && this.processes?.owns(transport)) {
+        await this.processes.connect(this.client, transport, config)
       } else {
         await this.client.connect(transport, { signal,
           ...timeoutMs === undefined ? {} : { timeout: Math.max(1, timeoutMs) },

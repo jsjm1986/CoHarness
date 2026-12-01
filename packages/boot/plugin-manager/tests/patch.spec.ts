@@ -150,3 +150,11 @@ it('reports config read failures without replacing a directory', async () => {
   await mkdir(file)
   await expect(writePluginConfig(file, 'tool', 'package', {})).rejects.toThrow()
 })
+
+it('keeps the Loader expression field reserved in nested JSON configuration', async () => {
+  const initial = '- id: tool\n  name: package\n  config:\n    initial: true\n'
+  const file = await fixture(initial)
+  await expect(writePluginConfig(file, 'tool', 'package', { items: [{ __jsExpr: 'reserved-input' }] }))
+    .rejects.toMatchObject({ code: 'invalid-config' })
+  expect(await readFile(file, 'utf8')).toBe(initial)
+})

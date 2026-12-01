@@ -15,8 +15,13 @@ import { loadNodeChannelConfig } from './node-channel-protocol.ts'
 import { loadNodeServiceConfig } from './node-service.ts'
 import { defaultPgConnectionCommand } from './pg-client-protocol.ts'
 import { validTrustedProxy } from './login-source.ts'
+import { DEFAULT_SYSTEMD_PROJECT_SUPERVISOR } from './systemd-project-supervisor.ts'
 
 export interface GatewayConfig {
+  /** Exact operator-approved index URLs for project profiles. */
+  projectPluginMarketIndexes: readonly string[]
+  /** Operator-approved proxy origins that apply an equivalent public-target policy. */
+  trustedProjectWebProxyOrigins: readonly string[]
   /** Primary-only organization project-name key ring file. */
   projectNameKeyFile?: string
 
@@ -58,6 +63,8 @@ export interface GatewayConfig {
   streamPrincipalRenewal: { enabled: boolean; intervalMs: number; requestTimeoutMs: number; maxBatchSize: number }
   /** Maximum time an HTTP/WebSocket proxy waits on one runtime upstream operation. */
   upstreamTimeoutMs: number
+  /** Deadline for browser model discovery, including preparation and provider HTTP. */
+  modelDiscoveryTimeoutMs: number
   /** Loopback resource-accounting request deadline for managed Runtime plugins. */
   runtimeRequestTimeoutMs: number
   /** Foreground wait shared by all node sources in one document overview. */
@@ -226,6 +233,8 @@ export interface GatewayConfig {
   sessionAbsoluteTtlMs: number
   /** Target interval between sliding session renewals, capped at half the idle lifetime. A zero interval renews every validation. */
   sessionRenewIntervalMs: number
+  /** Limits for authentication work admitted by one Gateway process. */
+  loginAdmission: { maxActive: number; maxQueued: number }
   secureCookies: boolean
   /** Instance launch backend: `local` child process (dev) or `systemd` (Linux prod). */
   launcher: 'local' | 'systemd'
@@ -241,6 +250,8 @@ export interface GatewayConfig {
   systemdUnitDir: string
   /** Maximum lifetime of each native systemctl control client. */
   systemdCommandTimeoutMs: number
+  /** Root-owned executable that isolates projects sharing a systemd Runtime account. */
+  systemdProjectSupervisor: string
   /**
    * Absolute path of the dsh-directory-guard bundle patch mounted into every
    * instance's home patch layer, or '' to disable (HGW_GUARD_PATCH=off). The
@@ -271,6 +282,8 @@ export interface GatewayConfig {
   upEndpointAllowlist?: readonly string[]
   /** Total budget for credential preparation and one outbound completion notification. */
   pushDeliveryTimeoutMs: number
+  /** Maximum active push devices per account and candidates per completion. */
+  pushMaxDevices: number
   /** Lifetime of a pending delivery claim before retry; exceeds the send budget. */
   pushDeliveryLeaseMs: number
   /** Interactive-desktop grant/queue TTLs and capacity (HGW_DESKTOP_*). */
@@ -300,6 +313,8 @@ export interface GatewayConfig {
 export interface StewardSpaceConfig {
   /** Reserved steward space toggle; postgres deployments only (HGW_STEWARD). */
   enabled: boolean
+  /** Private file containing the organization's restricted PostgreSQL login URL (HGW_STEWARD_READ_DATABASE_URL_FILE). */
+  readerDatabaseUrlFile?: string
   /** Reserved project display name (HGW_STEWARD_PROJECT_NAME). */
   projectName: string
   /**
@@ -334,6 +349,28 @@ export interface StewardSpaceConfig {
 }
 
 const gatewayRoot = resolve(import.meta.dirname, '..')
+
+function approvedProjectUrls(raw: string | undefined, kind: 'index' | 'proxy'): readonly string[] {
+  if (raw === undefined || raw === '') return []
+  const invalid = () => new Error(kind === 'index'
+    ? 'HGW_PLUGIN_MARKET_INDEXES must be a JSON array of unique HTTP(S) URLs without credentials or fragments'
+    : 'HGW_TRUSTED_PROJECT_WEB_PROXY_ORIGINS must be a JSON array of unique HTTP(S) origins without credentials')
+  if (Buffer.byteLength(raw) > 16 * 1024) throw invalid()
+  let values: unknown
+  try { values = JSON.parse(raw) } catch { throw invalid() }
+  if (!Array.isArray(values)) throw invalid()
+  const addresses = new Set<string>()
+  for (const value of values as unknown[]) {
+    if (typeof value !== 'string' || !URL.canParse(value)) throw invalid()
+    const url = new URL(value)
+    if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.username !== '' || url.password !== ''
+      || url.href.includes('#') || kind === 'proxy' && url.href !== `${url.origin}/`) throw invalid()
+    const address = kind === 'index' ? url.href : url.origin
+    if (addresses.has(address)) throw invalid()
+    addresses.add(address)
+  }
+  return [...addresses]
+}
 const SYSTEMD_ACCOUNT_RE = /^[a-z][a-z0-9-]{1,30}$/
 export const DEFAULT_RUNTIME_API_BODY_LIMIT_BYTES = 64 * 1024 * 1024
 export const DEFAULT_DATABASE_STARTUP_RETRY_INITIAL_MS = 1_000
@@ -730,6 +767,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
   }
   const upEndpointAllowlist = env.HGW_UP_ENDPOINT_ALLOWLIST
     ?.split(',').map(host => host.trim().toLowerCase()).filter(host => host !== '')
+  const pushMaxDevices = positiveSafeInteger(env.HGW_PUSH_MAX_DEVICES, 16, 'HGW_PUSH_MAX_DEVICES')
   const pushDeliveryTimeoutMs = timerDelay(env.HGW_PUSH_DELIVERY_TIMEOUT_MS, 30_000, 'HGW_PUSH_DELIVERY_TIMEOUT_MS')
   const pushDeliveryLeaseMs = timerDelay(env.HGW_PUSH_DELIVERY_LEASE_MS, 120_000, 'HGW_PUSH_DELIVERY_LEASE_MS')
   if (pushDeliveryLeaseMs <= pushDeliveryTimeoutMs) {
@@ -918,6 +956,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
   const stewardRoot = normalizedAbsolutePath(env.HGW_STEWARD_ROOT ?? join(homedir(), 'harness-steward'))
   const stewardWorkspacePath = normalizedAbsolutePath(env.HGW_STEWARD_WORKSPACE ?? join(stewardRoot, 'workspace'))
   const stewardSourcePath = env.HGW_STEWARD_SOURCE === undefined ? '' : normalizedAbsolutePath(env.HGW_STEWARD_SOURCE)
+  const stewardReadRoots = env.HGW_STEWARD_READ_ROOTS === undefined ? [] : parseStewardReadRoots(env.HGW_STEWARD_READ_ROOTS)
+  const stewardReaderFile = env.HGW_STEWARD_READ_DATABASE_URL_FILE?.trim()
+  if (stewardReaderFile !== undefined && (!hostPath.isAbsolute(stewardReaderFile)
+    || [...workspaceRoots, ...stewardReadRoots, stewardRoot, releaseRoot === undefined ? dshRepoRoot : hostPath.dirname(releaseRoot)]
+      .some(root => pathsOverlap(root, stewardReaderFile)))) {
+    throw new Error('HGW_STEWARD_READ_DATABASE_URL_FILE must be absolute and outside Runtime workspace and read roots')
+  }
   const releaseStewardToolsPackage = releaseRoot === undefined
     ? undefined
     : join(releaseRoot, 'plugins/dsh-steward-tools')
@@ -955,6 +1000,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
   if (launcher === 'systemd' && (!systemdUnitDir.startsWith('/') || /[\u0000-\u001f\u007f:]/u.test(systemdUnitDir))) {
     throw new Error('HGW_SYSTEMD_UNIT_DIR must be an absolute path without control or colon characters')
   }
+  const systemdProjectSupervisor = env.HGW_SYSTEMD_PROJECT_SUPERVISOR ?? DEFAULT_SYSTEMD_PROJECT_SUPERVISOR
+  if (launcher === 'systemd' && (systemdProjectSupervisor === '/' || !posix.isAbsolute(systemdProjectSupervisor)
+    || posix.normalize(systemdProjectSupervisor) !== systemdProjectSupervisor || systemdProjectSupervisor.endsWith('/')
+    || /[\u0000-\u001f\u007f:%]/u.test(systemdProjectSupervisor))) {
+    throw new Error('HGW_SYSTEMD_PROJECT_SUPERVISOR must be a canonical absolute executable path')
+  }
   const progressModel = env.HGW_PROGRESS_MODEL
   if (progressModel !== undefined && !/^\S+\/\S+$/u.test(progressModel)) {
     throw new Error('HGW_PROGRESS_MODEL must be a route id in provider/model form')
@@ -989,6 +1040,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
     sweepMs: timerDelay(env.HGW_PROGRESS_SWEEP_MS, DEFAULT_PROGRESS_CONFIG.sweepMs, 'HGW_PROGRESS_SWEEP_MS'),
   }
   return {
+    projectPluginMarketIndexes: approvedProjectUrls(env.HGW_PLUGIN_MARKET_INDEXES, 'index'),
+    trustedProjectWebProxyOrigins: approvedProjectUrls(env.HGW_TRUSTED_PROJECT_WEB_PROXY_ORIGINS, 'proxy'),
     releaseRoot,
     releaseId: releaseRoot === undefined ? undefined : basename(releaseRoot),
     port,
@@ -1014,6 +1067,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
     streamPrincipalRenewal,
     upstreamTimeoutMs,
     runtimeRequestTimeoutMs,
+    modelDiscoveryTimeoutMs: timerDelay(env.HGW_MODEL_DISCOVERY_TIMEOUT_MS, 30_000, 'HGW_MODEL_DISCOVERY_TIMEOUT_MS'),
     documentOverviewDeadlineMs,
     runtimeCleanupTimeoutMs,
     runtimeBrowserReadyTimeoutMs,
@@ -1118,6 +1172,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
     sessionTtlMs,
     sessionAbsoluteTtlMs,
     sessionRenewIntervalMs,
+    loginAdmission: {
+      maxActive: positiveSafeInteger(env.HGW_LOGIN_MAX_ACTIVE, 4, 'HGW_LOGIN_MAX_ACTIVE'),
+      maxQueued: positiveSafeInteger(env.HGW_LOGIN_MAX_QUEUED, 32, 'HGW_LOGIN_MAX_QUEUED'),
+    },
     secureCookies: publicOrigins.some(o => o.startsWith('https://')),
     launcher,
     ...(officeFontMetadataCacheDirectory === undefined ? {} : {
@@ -1128,6 +1186,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
     gatewayDir,
     systemdUnitDir,
     systemdCommandTimeoutMs,
+    systemdProjectSupervisor,
     guardPatch,
     modelGovernancePackage: releaseModelGovernancePackage
       ?? env.HGW_MODEL_GOVERNANCE_PACKAGE
@@ -1139,6 +1198,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
     jpushMasterSecret,
     upEndpointAllowlist: upEndpointAllowlist !== undefined && upEndpointAllowlist.length > 0
       ? upEndpointAllowlist : undefined,
+    pushMaxDevices,
     pushDeliveryTimeoutMs,
     pushDeliveryLeaseMs,
     desktop,
@@ -1148,6 +1208,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
     desktopDriverArgs,
     steward: {
       enabled: stewardEnabled,
+      ...stewardReaderFile === undefined ? {} : { readerDatabaseUrlFile: stewardReaderFile },
       projectName: env.HGW_STEWARD_PROJECT_NAME ?? '维护中枢',
       root: stewardRoot,
       workspacePath: stewardWorkspacePath,
@@ -1157,7 +1218,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
       toolsPackage: releaseStewardToolsPackage
         ?? env.HGW_STEWARD_TOOLS_PACKAGE
         ?? join(dshRepoRoot, 'plugins/dsh-steward-tools'),
-      readRoots: env.HGW_STEWARD_READ_ROOTS === undefined ? [] : parseStewardReadRoots(env.HGW_STEWARD_READ_ROOTS),
+      readRoots: stewardReadRoots,
       runtimeUser: stewardRuntimeUser,
     },
     progress,

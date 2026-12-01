@@ -1213,17 +1213,17 @@ describe('Node errno classification', () => {
     await expect(readWholeText(localTarget(loop))).rejects.toMatchObject(ioError)
   })
 
-  it('classifies a regular file replaced by a directory after the raw-read stat', async () => {
+  it('keeps the bounded read on the checked descriptor when its pathname changes', async () => {
     const file = join(dir, 'swap.bin')
     await writeFile(file, 'bytes')
-    const failure = await readWholeBytes(localTarget(file), undefined, 1024, {
+    const original = await readWholeBytes(localTarget(file), undefined, 1024, {
       inspectReadBytesAfterStat: async () => {
-        await unlink(file)
+        await rename(file, join(dir, 'previous.bin'))
         await mkdir(file)
       },
-    }).then(() => undefined, (caught: unknown) => caught)
-    expect(failure).toBeInstanceOf(FsError)
-    expect(failure).toMatchObject({ name: 'FsError', code: 'FS_NOT_REGULAR_FILE', cause: expect.objectContaining({ code: 'EISDIR' }) as Error })
+    })
+    expect(Buffer.from(original).toString('utf8')).toBe('bytes')
+    await expect(readWholeBytes(localTarget(file), undefined, 1024)).rejects.toMatchObject({ name: 'FsError', code: 'FS_NOT_REGULAR_FILE' })
   })
 
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('maps unreadable file content to FS_PERMISSION_DENIED', async () => {

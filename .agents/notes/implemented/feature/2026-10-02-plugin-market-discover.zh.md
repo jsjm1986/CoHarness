@@ -26,6 +26,8 @@ Web 的[发现标签页](../../../../packages/client/ui-plugin-market/README.zh.
 
 只读的 `plugin_market` 工具列出索引并分页列出条目，返回 `plugin_manager` 的 `install_bundle` 接受的 `target` 和 `registry`。它不需要批准；安装仍保留 `plugin_manager` 的批准。该工具不能修改索引源，因为添加索引源会引入新的代码来源。
 
+市场服务持有自己的 Settings 注册和 Loader 监听。首次读取的作用域释放后，配置变更仍会更新市场。
+
 ## 考虑过的替代方案
 
 **把市场字段放在 `plugin-manager` 上。** 非 volatile 字段在 Web 编辑它时会重新挂载 `plugin-manager`，中断它拥有的包操作。即使使用 volatile 字段，独立服务也能保证市场配置永远不会到达 `plugin-manager`，代价是多一个包和服务。

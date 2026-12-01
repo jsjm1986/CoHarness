@@ -62,6 +62,7 @@ export class UsageOutbox {
   }
 
   enqueue(record: GovernanceRecord): void {
+    if (this.closed) throw new Error('Model usage outbox is closed')
     mkdirSync(this.dir, { recursive: true, mode: 0o700 })
     const target = join(this.dir, `${record.eventId}.json`)
     const temp = `${target}.${randomBytes(5).toString('hex')}.tmp`

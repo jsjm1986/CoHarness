@@ -4,13 +4,14 @@ import { join } from 'node:path'
 import type { UserRow } from '../auth.ts'
 import type { GatewayConfig } from '../config.ts'
 import { hashPassword } from '../password.ts'
-import type { GatewayUserListRow } from '../services.ts'
+import type { BrowserPasswordAuthorization, GatewayUserListRow } from '../services.ts'
+import { BOOTSTRAP_ADMIN_USERNAME, retireBootstrapAdminPassword } from '../bootstrap-admin.ts'
 import { prepareUserData } from '../user-data.ts'
-import { transaction } from './database.ts'
+import { transaction, type Queryable } from './database.ts'
 import { allocateInstancePorts } from './port-allocation.ts'
 import { publicNumber, type PostgresRuntimeContext } from './runtime-context.ts'
 import { lockAdministrator } from './administrator-authority.ts'
-import { USERNAME_RE } from '../user-name.ts'
+import { personalRuntimeSystemUser, USERNAME_RE } from '../user-name.ts'
 import { RuntimeManagementError } from '../runtime-management.ts'
 
 interface PostgresUserRow {
@@ -110,6 +111,7 @@ export class PostgresUserService {
     displayName?: string
   }, actorUserId?: number): Promise<UserRow> {
     if (!USERNAME_RE.test(input.username)) throw new Error(`invalid username: ${input.username}`)
+    personalRuntimeSystemUser(this.cfg, input.username)
     const homePath = join(this.cfg.usersRoot, input.username, 'home')
     const passwordHash = await hashPassword(input.password)
     let publicId: number
@@ -396,7 +398,7 @@ export class PostgresUserService {
     })
   }
 
-  async changeOwnPassword(id: number, newPassword: string, keepToken?: string): Promise<void> {
+  async changeOwnPassword(id: number, newPassword: string): Promise<void> {
     const passwordHash = await hashPassword(newPassword)
     await transaction(this.context.pool, async (client) => {
       const user = await client.query<{ id: string }>(
@@ -405,19 +407,54 @@ export class PostgresUserService {
       )
       const userId = user.rows[0]?.id
       if (userId === undefined) return
-      await client.query(`UPDATE harness.password_credentials SET password_hash=$2,
-        password_version=password_version+1,must_change_password=false,changed_at=now() WHERE user_id=$1`,
-      [userId, passwordHash])
-      // A stolen parallel session survives a password change unless the other
-      // tokens are revoked — the caller keeps only the session it proved it owns.
-      if (keepToken === undefined) {
-        await client.query(`UPDATE harness.auth_sessions SET revoked_at=now(),revoked_reason='password-change'
-          WHERE organization_id=$1 AND user_id=$2 AND revoked_at IS NULL`, [this.context.organizationId, userId])
-      } else {
-        await client.query(`UPDATE harness.auth_sessions SET revoked_at=now(),revoked_reason='password-change'
-          WHERE organization_id=$1 AND user_id=$2 AND revoked_at IS NULL AND token_hash!=$3`,
-        [this.context.organizationId, userId, createHash('sha256').update(keepToken).digest()])
-      }
+      await this.replacePassword(client, userId, passwordHash)
     })
+  }
+
+  async changeBrowserPassword(id: number, newPassword: string, authorization: BrowserPasswordAuthorization): Promise<boolean> {
+    const passwordHash = await hashPassword(newPassword)
+    const tokenHash = createHash('sha256').update(authorization.token).digest()
+    const organizationId = this.context.organizationId
+    const committed = await transaction(this.context.pool, async client => {
+      const current = await client.query<{
+        id: string; username: string; role: string; password_hash: string; must_change_password: boolean
+      }>(`SELECT u.id::text,u.username::text,m.role,c.password_hash,c.must_change_password
+        FROM harness.users u JOIN harness.memberships m ON m.organization_id=u.organization_id AND m.user_id=u.id
+        JOIN harness.password_credentials c ON c.user_id=u.id
+        WHERE u.organization_id=$1 AND u.public_id=$2 AND u.status='active' AND u.deleted_at IS NULL AND m.status='active'
+        FOR SHARE OF u,m FOR NO KEY UPDATE OF c`, [organizationId, id])
+      const row = current.rows[0]
+      if (row === undefined) return
+      const proof = authorization.verified
+      if (proof === undefined ? !row.must_change_password : proof.userId !== id || proof.hash !== row.password_hash) return
+      // Session and credential revocations update the organization's access revision from their
+      // triggers. Finish waiting on those rows before retaining the organization for this write.
+      const sessions = await client.query<{ id: string; retained: boolean }>(`SELECT id::text,token_hash=$3 retained
+        FROM harness.auth_sessions WHERE organization_id=$1 AND user_id=$2 AND revoked_at IS NULL
+        ORDER BY id FOR NO KEY UPDATE`, [organizationId, row.id, tokenHash])
+      const sessionId = sessions.rows.find(session => session.retained)?.id
+      if (sessionId === undefined) return
+      const live = await client.query(`SELECT 1 FROM harness.auth_sessions WHERE id=$1
+        AND expires_at>clock_timestamp() AND absolute_expires_at>clock_timestamp()`, [sessionId])
+      if (live.rowCount !== 1) return
+      // An administrator may already hold organization authority while waiting to update this account.
+      const organization = await client.query(`SELECT 1 FROM harness.organizations WHERE id=$1 AND status='active'
+        FOR NO KEY UPDATE SKIP LOCKED`, [organizationId])
+      if (organization.rowCount !== 1) return
+      await this.replacePassword(client, row.id, passwordHash, tokenHash)
+      return row
+    })
+    if (committed?.username === BOOTSTRAP_ADMIN_USERNAME && committed.role === 'admin' && committed.must_change_password) {
+      await retireBootstrapAdminPassword(this.cfg.bootstrapAdminPasswordFile, committed.password_hash)
+    }
+    return committed !== undefined
+  }
+
+  private async replacePassword(client: Queryable, userId: string, hash: string, keepTokenHash?: Buffer): Promise<void> {
+    await client.query(`UPDATE harness.password_credentials SET password_hash=$2,
+      password_version=password_version+1,must_change_password=false,changed_at=now() WHERE user_id=$1`, [userId, hash])
+    await client.query(`UPDATE harness.auth_sessions SET revoked_at=now(),revoked_reason='password-change'
+      WHERE organization_id=$1 AND user_id=$2 AND revoked_at IS NULL AND ($3::bytea IS NULL OR token_hash!=$3)`,
+    [this.context.organizationId, userId, keepTokenHash ?? null])
   }
 }

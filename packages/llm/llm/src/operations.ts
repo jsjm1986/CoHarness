@@ -34,9 +34,10 @@ export type LlmOperationInput = {
 /**
  * One provider I/O operation invoked after the retained model policy is rechecked.
  * @param request - starts provider I/O using already-resolved authentication.
+ * @param credentialSource - source of the credential the request will use, when known.
  * @returns the result of the authorized request.
  */
-export type LlmOperationDispatch = <T>(request: () => Promise<T>) => Promise<T>
+export type LlmOperationDispatch = <T>(request: () => Promise<T>, credentialSource?: string) => Promise<T>
 
 /** Usage emitted by a completed or failed operation before its terminal outcome. */
 export interface LlmOperationObserver {

@@ -23,6 +23,7 @@ async function fixture() {
   onTestFinished(() => ctx.fiber.dispose())
   class Manager extends Service {
     constructor(inner: Context) { super(inner, 'pluginManager') }
+    approvedMarketIndexes() { return undefined }
     listBundles() { return Promise.resolve([]) }
     listVersionExemptions() { return { exemptions: {}, warnings: [] } }
   }
@@ -160,6 +161,7 @@ it('registers the tool only while the pluginMarket service is mounted', async ()
   onTestFinished(() => ctx.fiber.dispose())
   class Manager extends Service {
     constructor(inner: Context) { super(inner, 'pluginManager') }
+    approvedMarketIndexes() { return undefined }
     listBundles() { return Promise.resolve([]) }
     listVersionExemptions() { return { exemptions: {}, warnings: [] } }
   }

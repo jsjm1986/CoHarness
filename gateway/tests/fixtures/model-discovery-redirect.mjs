@@ -59,6 +59,7 @@ try {
         const key = credential === 'draft' ? 'fixture-draft-key' : 'fixture-stored-key'
         const authenticated = request => api === 'anthropic-messages' ? request.headers['x-api-key'] === key : request.headers.authorization === `Bearer ${key}`
         const models = { data: [{ id: 'fixture-redirect-model' }], has_more: false }
+        let stalled
         destination = createServer((request, response) => {
           destinationRequests += 1
           forwardedCredential ||= authenticated(request)
@@ -66,6 +67,12 @@ try {
         })
         await listen(destination)
         source = createServer((request, response) => {
+          if (request.url === '/stalled/models') {
+            response.once('close', () => stalled.closed.resolve())
+            response.writeHead(200, { 'content-type': 'application/json' }).write('{"data":[')
+            stalled.started.resolve()
+            return
+          }
           sourceRequests += 1
           assert.equal(authenticated(request), true)
           if (request.url.startsWith('/final-models')) response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(models))
@@ -104,6 +111,27 @@ try {
         assert.equal(body.includes(key), false)
         assert.equal(body.includes('fixture-redirect-model'), redirect === 'same-origin')
         process.stdout.write(JSON.stringify({ scope, api, credential, redirect, status: response.status, sourceRequests, destinationRequests, forwardedCredential, decryptions }) + '\n')
+        if (api === 'openai-completions' && credential === 'draft' && redirect === 'cross-origin') {
+          const discover = signal => fetch(base + path, { method: 'POST', signal, headers: { cookie, origin: base, 'content-type': 'application/json' },
+            body: JSON.stringify({ api, baseURL: `${endpoint}/stalled`, apiKey: key }) })
+          cfg.modelDiscoveryTimeoutMs = 2_000
+          stalled = { started: Promise.withResolvers(), closed: Promise.withResolvers() }
+          const result = await discover()
+          await stalled.started.promise
+          assert.equal(result.status, 504)
+          assert.deepEqual(await result.json(), { error: 'model-discovery-timeout' })
+          await stalled.closed.promise
+
+          cfg.modelDiscoveryTimeoutMs = 10_000
+          stalled = { started: Promise.withResolvers(), closed: Promise.withResolvers() }
+          const client = new AbortController()
+          const pending = assert.rejects(discover(client.signal), { name: 'AbortError' })
+          await stalled.started.promise
+          client.abort()
+          await pending
+          await stalled.closed.promise
+          process.stdout.write(JSON.stringify({ scope, timeoutStatus: result.status, providerClosedAfterTimeout: true, providerClosedAfterBrowserDisconnect: true }) + '\n')
+        }
       } finally {
         if (gateway) await close(gateway)
         if (source) await close(source)

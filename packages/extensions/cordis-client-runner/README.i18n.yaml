@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/extensions/cordis-client-runner/README.md
 document:
-  en: 4b3201d3715824800cb5e53fc70c05a40c410a56
-  zh: fb3907ce6928b8a7a5a2b857787175323ccb443e
+  en: d4ba85a9d003fe3788cca18a0e59df9a41b62270
+  zh: 29cb5934446cac27faced7e6ef444221963aa2a9
 /:
   en: 0d1382466301a0cb
   zh: 64ee27ce126adad2
@@ -33,14 +33,14 @@ document:
   en: 64f24636f966aa86
   zh: a4d3bb2e541b222a
 /deepseek-ai-dsh-cordis-client-runner/understand-the-implementation/design-philosophy:
-  en: df635b29eaef982c
-  zh: ddaa4bd98359bd30
+  en: 2b215b1b2b9aa0fa
+  zh: 99e936c171504bad
 /deepseek-ai-dsh-cordis-client-runner/understand-the-implementation/source-map:
   en: cbd46fb5821cfcc7
   zh: 392e5cace2db6194
 /deepseek-ai-dsh-cordis-client-runner/understand-the-implementation/inspecting-slot-inputs:
-  en: 33f14a7fff7835e6
-  zh: 53838ac8d4a79600
+  en: f58046950512f760
+  zh: af7b33005e2a8bf5
 /deepseek-ai-dsh-cordis-client-runner/understand-the-implementation/how-a-run-is-carried-out:
   en: e64ffad27ecf4bbd
   zh: 7949755b8a782b08

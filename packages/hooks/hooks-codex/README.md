@@ -56,11 +56,13 @@ In a `cordis.yml`:
     model: deepseek-v4
 ```
 
-The config is parsed **once** at load. `configPath` is **process-level** — a relative path resolves against the process launch cwd at load time, not per-session (`TODO(per-session-hook-config)`). A read/parse failure is contained (logs + registers nothing); an invalid regex matcher on an event that consumes matchers is one such failure and reports its pattern and event. Only sync `type: 'command'` hooks run — a non-command or `async: true` hook is parsed-and-skipped with a warning. A hook accepts `timeout` or the `timeoutSec` alias; one that sets neither runs under the protocol's reference default (`DEFAULT_HOOK_TIMEOUT_MS` from `dsh-hook-protocol`, 10 minutes). Events outside the five bridge-supported points are dropped at parse.
+The config is parsed **once** at load. `configPath` is **process-level** — a relative path resolves against the process launch cwd at load time, not per-session (`TODO(per-session-hook-config)`). A read/parse failure is contained (logs + registers nothing); an invalid regex matcher on an event that consumes matchers is one such failure and reports its pattern and event. Only sync `type: 'command'` hooks run — a non-command or `async: true` hook is parsed-and-skipped with a warning. A hook accepts `timeout` or the `timeoutSec` alias; one that sets neither runs under the protocol's reference default (`DEFAULT_HOOK_TIMEOUT_MS` from `dsh-hook-protocol`, 10 minutes). Events outside the five bridge-supported points are dropped at parse. Numeric per-hook timeouts must represent at least one millisecond.
 
-The hooks themselves run in the agent's current Session directory: for the agent-scoped points the bridge resolves `ctx.workingDirectory.ensure(agent)` and passes it as the hook process's working directory and payload `cwd`, so `pwd`, `cwd`, and relative paths agree. A hook point with no matching commands skips the directory resolution entirely.
+The hooks themselves run in the agent's current Session directory: for the agent-scoped points the bridge resolves `ctx.workingDirectory.ensure(agent)` and passes it as the hook process's working directory and payload `cwd`, so `pwd`, `cwd`, and relative paths agree. A hook point with no matching commands skips the directory resolution entirely. When the shell runs in a sandbox, it applies the owning Session’s effective sandbox policy.
 
 In a disaster-recovered runtime, commands remain paused until individually approved in the [sealed execution review](../../boot/app-boot/README.md#previewing-the-effective-configuration). Before each execution, the bridge verifies the event, parsed command and complete source configuration file. An unapproved or changed file produces no hook invocation and does not block a new conversation. Ordinary runtimes retain their configured hook behavior.
+
+The bridge allows up to `maxStopContinuations` extra model steps per turn (default 3). Allowed sources are checked before matching, and one hook point shares `maxMatcherTimeMs` for regex evaluation (default 50 ms).
 
 <a id="hook-points--typed-decisions"></a>
 ## Hook points → typed Decisions
@@ -78,6 +80,8 @@ A tool call's payload carries the real `tool_name` (the same value the matcher t
 Every agent-scoped stdin payload carries `session_id` and `transcript_path`. The bridge resolves the latter through `ctx.sessionPersistence.locate(session.header)` when available and otherwise sends `null`, preserving the Codex `string | null` shape. Lookup does not create or flush the artifact, so a path can be absent before the first turn-end checkpoint or omit the current open turn.
 
 `SessionStart` is awaited during serial `agent/created` initialization, so successful context injection precedes the first request. Creation cancellation or bridge disposal aborts the hook; aborted runs do not inject context. Disposing the bridge drains tracked continuations before returning (`createDetachedRuns` in `dsh-hook-protocol`). Hook and injection failures are logged rather than vetoing creation.
+
+Bridge disposal also aborts and joins active turn hook commands. Cancelled commands supply no permission decision or model context.
 
 <a id="context-source"></a>
 ## Context source
@@ -121,7 +125,7 @@ A blocked prompt sends no request and invalidates nothing. Denial, feedback, and
 - **`UserPromptSubmit` is partial:** blocking plus plain-stdout or JSON context work, but the common `systemMessage` and `{"continue": false}` controls are not enforced.
 - **`PreToolUse` is partial:** blocking works, but `additionalContext`, `permissionDecision: "allow"`, and `updatedInput` are ignored. Every tool is represented as `tool_input: { command }`, so non-shell tool arguments are not faithfully exposed to the hook.
 - **`PostToolUse` is partial:** blocking feedback and JSON `additionalContext` work, but `{"continue": false}` is not enforced, non-shell tool arguments are reduced to `{ command }`, and structured tool output is flattened to text in `tool_response`.
-- **`Stop` is partial:** blocking forces another model turn, but `stop_hook_active` is always `false`, `last_assistant_message` is always `null`, and `{"continue": false}` is not enforced. An unconditionally blocking hook therefore force-continues every step unless it self-limits (`TODO(stop-loop-guard)`).
+- **Stop payload** — `stop_hook_active` records whether this bridge already continued the current turn. `last_assistant_message` is null.
 - **Common payload and output fields are partial:** every mapped event reports the statically configured `model` and `permission_mode: "default"` instead of current Codex runtime values. `systemMessage` is logged + warned but not surfaced, and `{"continue": false}` is recorded but does not apply Codex's event-specific stop behavior (`TODO(hook-continue-false)`).
 - **Config loading and execution are partial:** one process-level `configPath` is parsed at load; Codex's active user, project, session, system/managed, and plugin layers, trust controls, and inline `config.toml` hook form are not implemented (`TODO(per-session-hook-config)`). Only synchronous `command` handlers run, current metadata such as `statusMessage` and `commandWindows` is ignored, and matching handlers run serially rather than with Codex's concurrent launch semantics.
 

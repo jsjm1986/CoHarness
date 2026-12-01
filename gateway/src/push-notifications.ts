@@ -50,6 +50,15 @@ export interface PushDeviceRegistration {
   provider?: PushProvider
   deviceId?: string
   appVersion?: string
+  /** The prior registration retained by this installation when switching accounts. */
+  previousRegistrationId?: string
+}
+
+/** A device registration conflict the caller can resolve. */
+export class PushRegistrationError extends Error {
+  constructor(readonly code: 'push-device-limit' | 'push-device-rebind-required') {
+    super(code)
+  }
 }
 
 /** Device-reported outcome for one accepted delivery; the device authenticates with its provider token. */
@@ -481,6 +490,7 @@ export class PostgresPushService implements GatewayPushService {
   private readonly senders: PushSenderMap
   private readonly timeoutMs: number
   private readonly leaseMs: number
+  private readonly maxDevices: number
 
   constructor(
     private readonly context: Pick<PostgresRuntimeContext, 'pool' | 'organizationId'>,
@@ -488,6 +498,7 @@ export class PostgresPushService implements GatewayPushService {
     request: typeof fetch = fetch,
     sender?: PushSender | Partial<Record<PushProvider, PushSender>>,
   ) {
+    this.maxDevices = cfg.pushMaxDevices
     this.timeoutMs = cfg.pushDeliveryTimeoutMs
     this.leaseMs = cfg.pushDeliveryLeaseMs
     if (sender === undefined) {
@@ -508,6 +519,18 @@ export class PostgresPushService implements GatewayPushService {
     const provider = input.provider ?? 'fcm'
     return transaction(this.context.pool, async client => {
       const account = await lockActiveAccount(client, this.context, userId)
+      const org = this.context.organizationId
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`push-device-account:${org}:${account.id}`])
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`push-device-token:${org}:${provider}:${input.token}`])
+      const current = (await client.query<{ id: string; user_id: string }>(`SELECT id::text,user_id FROM harness.push_devices
+        WHERE organization_id=$1 AND provider=$2 AND token=$3 FOR UPDATE`, [org, provider, input.token])).rows[0]
+      if (current !== undefined && current.user_id !== account.id && current.id !== input.previousRegistrationId) {
+        throw new PushRegistrationError('push-device-rebind-required')
+      }
+      if (current?.user_id !== account.id && (await client.query(`SELECT 1 FROM harness.push_devices
+        WHERE organization_id=$1 AND user_id=$2 OFFSET $3 LIMIT 1`, [org, account.id, this.maxDevices - 1])).rowCount) {
+        throw new PushRegistrationError('push-device-limit')
+      }
       const result = await client.query<{ id: string }>(`INSERT INTO harness.push_devices(
         organization_id,user_id,token,platform,provider,device_id,app_version,updated_at,last_seen_at
       ) VALUES($1,$2,$3,$4,$5,$6,$7,clock_timestamp(),clock_timestamp())
@@ -722,7 +745,7 @@ export class PostgresPushService implements GatewayPushService {
     const owner = recipient.rows[0]
     if (owner === undefined) return
     const candidates = await this.context.pool.query<Pick<DeviceRow, 'id'>>(`SELECT id::text FROM harness.push_devices
-      WHERE organization_id=$1 AND user_id=$2 ORDER BY updated_at DESC`, [this.context.organizationId, owner.user_id])
+      WHERE organization_id=$1 AND user_id=$2 ORDER BY updated_at DESC,id LIMIT $3`, [this.context.organizationId, owner.user_id, this.maxDevices])
     for (const candidate of candidates.rows) {
       const claim = await this.claimDelivery(runtimeId, sessionId, eventSeq, publicNumber(owner.public_id, 'user'), candidate.id)
       if (claim === null) continue

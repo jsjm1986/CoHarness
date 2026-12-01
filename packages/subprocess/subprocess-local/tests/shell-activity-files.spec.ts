@@ -1,5 +1,5 @@
 /** Private activity records reject stale input evidence and incomplete observations. */
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -34,6 +34,21 @@ it('accepts only fresh complete records from the original shell and advances rev
   expect(activity.inspect(123).state).toBe('unknown')
   activity.dispose()
   expect(activity.inspect(123).state).toBe('unknown')
+})
+
+it('ignores state entries beyond the record budget and non-regular entries', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'dsh-activity-record-'))
+  const activity = new ShellActivity(directory, [], {})
+  cleanups.push(() => { activity.dispose() })
+  const state = join(directory, 'state')
+  writeFileSync(state, `123:${'1'.repeat(256)}:idle`)
+  expect(activity.inspect(123).state).toBe('unknown')
+  rmSync(state)
+  mkdirSync(state)
+  expect(activity.inspect(123).state).toBe('unknown')
+  rmSync(state, { recursive: true })
+  writeFileSync(state, '123:1:idle')
+  expect(activity.inspect(123).state).toBe('idle')
 })
 
 it('leaves unsupported executables, platforms, and custom launch arguments untouched', () => {

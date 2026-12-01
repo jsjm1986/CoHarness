@@ -11,8 +11,8 @@
 
 import type { API_REMOTE_FORWARDED_EVENTS } from './remote-events.ts'
 
-/** Type projection of the allowlist; the consumer and the Host read this one. */
-export type ApiRemoteForwardedEvent = typeof API_REMOTE_FORWARDED_EVENTS[number]['event']
+/** Application events delivered through the Remote event bridge. The inspect connection is scoped to one authenticated Host stream. */
+export type ApiRemoteForwardedEvent = typeof API_REMOTE_FORWARDED_EVENTS[number]['event'] | '@deepseek-ai/cordis/inspect-connection'
 
 declare module '@deepseek-ai/dsh-typert-protocol' {
   interface TypertRemoteEventSelection extends Record<ApiRemoteForwardedEvent, true> {}

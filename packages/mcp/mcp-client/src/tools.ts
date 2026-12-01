@@ -435,14 +435,46 @@ async function prepareImageProjection(
   content: JsonValue[],
   toolName: string,
 ): Promise<ContentBlock[]> {
+  const imageIndexes = content.flatMap((value, index) => isRecord(value) && value.type === 'image' ? [index] : [])
+  let attachments: AttachmentStore
+  try {
+    attachments = await resolveImageAdmission(ctx, exec)
+  } catch (error: unknown) {
+    // resolveImageAdmission contains provider failures and throws Error only.
+    const reason = (error as Error).message
+    return projectContent(content, toolName, block => ({ type: 'text', text: imageDiagnostic(block, reason) }))
+  }
+
+  const limits = attachments.imageLimits
+  let totalBytes = 0
+  let limitFailure: string | undefined
+  if (imageIndexes.length > limits.maxImagesPerMessage) {
+    limitFailure = `the result exceeds the ${limits.maxImagesPerMessage}-image limit`
+  } else {
+    for (const index of imageIndexes) {
+      const image = content[index] as unknown as ImageContent
+      const bytes = Buffer.byteLength(image.data, 'base64')
+      if (bytes > limits.maxImageBytes) {
+        limitFailure = `an image exceeds the ${limits.maxImageBytes}-byte limit`
+        break
+      }
+      totalBytes += bytes
+      if (totalBytes > limits.maxMessageImageBytes) {
+        limitFailure = `images exceed the ${limits.maxMessageImageBytes}-byte batch limit`
+        break
+      }
+    }
+  }
+  if (limitFailure !== undefined) {
+    const reason = limitFailure
+    return projectContent(content, toolName, block => ({ type: 'text', text: imageDiagnostic(block, reason) }))
+  }
+
   const decoded: SaveImageAttachment[] = []
   const validationErrors = new Map<number, string>()
-  const imageIndexes: number[] = []
-  for (const [index, value] of content.entries()) {
-    if (!isRecord(value) || value.type !== 'image') continue
-    imageIndexes.push(index)
+  for (const index of imageIndexes) {
     try {
-      decoded.push(decodeImage(value as unknown as ImageContent))
+      decoded.push(decodeImage(content[index] as unknown as ImageContent))
     } catch (error: unknown) {
       // decodeImage owns every throw above and always produces Error.
       validationErrors.set(index, (error as Error).message)
@@ -456,15 +488,6 @@ async function prepareImageProjection(
         validationErrors.get(index) ?? 'another image in the same result was invalid',
       ),
     }))
-  }
-
-  let attachments: AttachmentStore
-  try {
-    attachments = await resolveImageAdmission(ctx, exec)
-  } catch (error: unknown) {
-    // resolveImageAdmission contains provider failures and throws Error only.
-    const reason = (error as Error).message
-    return projectContent(content, toolName, block => ({ type: 'text', text: imageDiagnostic(block, reason) }))
   }
 
   try {

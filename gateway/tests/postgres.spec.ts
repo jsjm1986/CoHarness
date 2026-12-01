@@ -777,12 +777,15 @@ describePg('PostgreSQL baseline', () => {
     await instances.markReady(target, generation)
     const subject = await instances.authenticateRuntimeToken(bearer, true)
     expect(subject).not.toBeNull()
-    const fetchCredential = () => firstGovernance.resolvePersonalRuntimeCredential(subject!, credentialRef, fence)
+    const use = { provider: provider.provider, baseURL: provider.baseURL }
+    const fetchCredential = () => firstGovernance.resolvePersonalRuntimeCredential(subject!, credentialRef, fence, use)
     const fencedQueries = vi.spyOn(pool, 'query')
     try {
       expect(await fetchCredential()).toEqual({ status: 'ok', value: 'sk-replaced' })
       expect(fencedQueries).toHaveBeenCalledTimes(1)
     } finally { fencedQueries.mockRestore() }
+    expect(await firstGovernance.resolvePersonalRuntimeCredential(subject!, credentialRef, fence,
+      { ...use, baseURL: 'https://replacement.example/v1' })).toEqual({ status: 'ok', value: null })
     expect(await firstGovernance.resolvePersonalRuntimeCredential({ ...subject!, generation: generation + 1 }, credentialRef, fence))
       .toEqual({ status: 'invalid-runtime-token' })
     expect(await secondGovernance.resolvePersonalRuntimeCredential(subject!, credentialRef, fence)).toEqual({ status: 'invalid-runtime-token' })
@@ -2265,8 +2268,8 @@ describePg('PostgreSQL baseline', () => {
       expect(authorized.status).toBe(200)
       await authorized.arrayBuffer()
       if (kind === 'during-login') {
-        const verify = Password.verifyPassword
-        const paused = vi.spyOn(Password, 'verifyPassword').mockImplementation(async (...args) => {
+        const verify = Password.verifyLoginPassword
+        const paused = vi.spyOn(Password, 'verifyLoginPassword').mockImplementation(async (...args) => {
           const accepted = await verify(...args)
           verified()
           await verificationResumed
@@ -2364,7 +2367,7 @@ describePg('PostgreSQL baseline', () => {
       const loggedIn = await auth.login('runtime-user', 'pw-12345678', '127.0.0.1', 'vitest')
       expect(loggedIn).not.toBe('invalid')
       expect(loggedIn).not.toBe('locked')
-      if (loggedIn === 'invalid' || loggedIn === 'locked') throw new Error('runtime login failed')
+      if (typeof loggedIn === 'string') throw new Error('runtime login failed')
       expect((await auth.validate(loggedIn.token))?.id).toBe(member.id)
       await auth.revoke(loggedIn.token)
       expect(await auth.validate(loggedIn.token)).toBeNull()
@@ -2669,6 +2672,14 @@ describePg('PostgreSQL baseline', () => {
           profile: expect.objectContaining({ headers: { 'x-project-token': 'project-header-secret' } }),
         }),
       ]))
+      const configured = projectPolicyWithProvider.providers.find(provider => provider.credentialRef === projectCredentialRef)!
+      const projectUse = { provider: configured.provider, baseURL: configured.baseURL }
+      const projectSubject = { kind: 'project' as const, id: project.id }
+      await expect(governance.resolveManagedCredential(projectSubject, projectCredentialRef, projectUse)).resolves.toBe('project-secret')
+      await expect(governance.resolveManagedCredential(projectSubject, projectCredentialRef,
+        { ...projectUse, provider: 'org-relay' })).resolves.toBeNull()
+      await expect(governance.resolveManagedCredential(projectSubject, projectCredentialRef,
+        { ...projectUse, baseURL: 'https://replacement.example/v1' })).resolves.toBeNull()
       expect(projectPolicyWithProvider.models).toEqual(expect.arrayContaining([
         { provider: `project-${String(project.id)}-relay`, model: 'claude-sonnet', allowed: true },
       ]))
@@ -3120,6 +3131,15 @@ describePg('PostgreSQL baseline', () => {
       return resolvePostgresRuntimeContext(pool, slug, 'desktop-node')
     }
 
+    async function desktopAdministrator(organizationId: string): Promise<number> {
+      const administrator = (await pool.query<{ id: string; public_id: string }>(`INSERT INTO harness.users
+        (organization_id,username,display_name,home_path) VALUES($1,'desktop-admin','Desktop Admin','/unused') RETURNING id,public_id`,
+      [organizationId])).rows[0]!
+      await pool.query("INSERT INTO harness.memberships(organization_id,user_id,role) VALUES($1,$2,'admin')", [organizationId, administrator.id])
+      await pool.query("INSERT INTO harness.password_credentials(user_id,password_hash,must_change_password) VALUES($1,'fixture',false)", [administrator.id])
+      return Number(administrator.public_id)
+    }
+
     it('serializes concurrent acquisition and promotes the FIFO head across gateway processes', async () => {
       const context = await desktopContext('race')
       const repository = new PostgresDesktopCoordinatorRepository(context)
@@ -3176,7 +3196,7 @@ describePg('PostgreSQL baseline', () => {
       await expect(coordinator.acquire(claims({ runtimeId: 9, userId: 9 }), { ...resource, requestId: 'r-3' }))
         .rejects.toMatchObject({ code: 'unavailable' })
 
-      await coordinator.clearUnavailable(resource, { userId: 1 })
+      await coordinator.clearUnavailable(resource, { userId: await desktopAdministrator(context.organizationId) })
       expect((await coordinator.status(waiter, { ...resource, requestId: 'r-2' })).status).toBe('granted')
 
       const reloaded = make()
@@ -3199,6 +3219,32 @@ describePg('PostgreSQL baseline', () => {
       await other.initialize()
       expect(await other.listResources()).toEqual([])
       expect((await other.acquire(claims({ runtimeId: 7 }), { ...resource, requestId: 'r' })).status).toBe('granted')
+    })
+
+    it('uses organization-scoped IDs for grant revocation and queue updates', async () => {
+      const a = new PostgresDesktopCoordinatorRepository(await desktopContext('lookup-a'))
+      const otherContext = await desktopContext('lookup-b')
+      const b = new PostgresDesktopCoordinatorRepository(otherContext)
+      const local = new DesktopCoordinator(a, generations, DESKTOP_CONFIG)
+      const other = new DesktopCoordinator(b, generations, DESKTOP_CONFIG)
+      await local.initialize()
+      await other.initialize()
+      const resource = { node: 'node-d', desktop: 'seat-4' }
+      const holder = claims()
+      const grant = await other.acquire(holder, { ...resource, requestId: 'hold' })
+      if (grant.status !== 'granted') throw new Error('expected a held grant')
+      await other.acquire(claims({ userId: 8, runtimeId: 8 }), { ...resource, requestId: 'wait' })
+      const before = await other.snapshot(resource)
+      const queued = before.queue[0]!
+      expect(queued.requestId).toBe('wait')
+      await expect(local.revoke(grant.grantId, { userId: 1 })).rejects.toMatchObject({ code: 'not-found' })
+      await a.transactAll(async (tx) => {
+        await tx.updateGrant(grant.grantId, { state: 'stopping' })
+        await tx.updateQueueEntry(queued.queueId, { state: 'cancelled' })
+      })
+      expect(await other.snapshot(resource)).toEqual(before)
+      await other.revoke(grant.grantId, { userId: await desktopAdministrator(otherContext.organizationId) })
+      expect((await other.snapshot(resource)).grants[0]?.state).toBe('stopping')
     })
   })
   it('keeps an archive tree intact until its owning runtime acknowledges successful purge', async () => {

@@ -27,6 +27,8 @@ English | [中文](README.zh.md)
 
 A new shell starts in the Session's current working directory. Once created, its directory and environment remain independent of later Session directory changes.
 
+Command text travels on one ASCII terminal line and is decoded in the persistent PowerShell scope. Unicode quotation marks and multiline script text reach the parser unchanged.
+
 Load this plugin in any composition where the agent should keep PowerShell state between commands — the persistent counterpart of `dsh-tool-pwsh` for work that needs cross-call state. It registers the `pwsh` tool and requires the `ctx.tools`, `ctx.terminals`, and `ctx.workingDirectory` services plus an owning agent session at execution time.
 
 ### When to choose it
@@ -73,6 +75,8 @@ A call without an owning agent session fails with `pwsh requires an owning agent
 This section explains the design decisions behind the tool and points at the code that realizes them; the observable behavior is fully covered in [Use this package](#use-this-package).
 
 ### Design philosophy
+
+The tool releases the cache cleanup effect from its Agent after a reset or plugin removal closes the owned shell.
 
 - **A deliberate twin of `dsh-tool-bash-persistent`.** The session registry, polling loop, and reset contract mirror the persistent bash tool by design ([pwsh persistent PTY Agent Note](../../../.agents/notes/archived/architecture/2026-08-11-pwsh-persistent-pty.md)).
 - **Backend-owned prompt readiness.** The shell's `prompt` function belongs to the backend: it prints a BEL-terminated OSC marker plus the controlled printable prompt, and that exact prompt text settles every command through the backend's fast path. The tool neither installs nor matches a prompt of its own, so only a model redefinition of `prompt` degrades readiness to the silence tier.

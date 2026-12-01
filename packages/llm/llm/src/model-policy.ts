@@ -41,10 +41,12 @@ export function assertModelPolicy(ctx: Context, captured: CapturedModelPolicy): 
  * @param ctx - context performing the model call.
  * @param captured - policy provider retained before middleware.
  * @param target - exact prepared provider and model.
+ * @returns whether the decision requires a personal credential at dispatch.
  * @throws LlmError when the provider changed, is missing or refuses this route.
  */
-export function authorizeModelPolicy(ctx: Context, captured: CapturedModelPolicy, target: ModelAccessTarget): void {
+export function authorizeModelPolicy(ctx: Context, captured: CapturedModelPolicy, target: ModelAccessTarget): boolean {
   assertModelPolicy(ctx, captured)
   const decision = captured.owner?.decide(target)
   if (decision?.allowed === false) throw new LlmError(decision.reason, 'MODEL_FORBIDDEN')
+  return decision?.requiresPersonalCredential === true
 }

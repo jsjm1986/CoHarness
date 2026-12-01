@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/fs/tool-fs-search/README.md
 document:
-  en: 3be77fe6d7390ab6703c1fcb3c55131b9de7ac43
-  zh: 61c16c31087b305d93cb8fc972e16c4ccf75630c
+  en: 20260d23805edd994f53feef5178fe9ff036b9a9
+  zh: f91f8e3dfdbbf90a3998a0ccefed3451fbf381c7
 /:
   en: e7dc8e2a51b03faa
   zh: 61495d48365178df
@@ -18,8 +18,8 @@ document:
   en: 6e6ccc696d484fce
   zh: 478b654247b7465e
 /deepseek-ai-dsh-tool-fs-search/deployment-requirement-no-host-rg-co-located-workdir-filesystem:
-  en: 886917d74cd443ae
-  zh: 0d00fdaa2f7a3e9e
+  en: 4a8723de4e48dedb
+  zh: 51a58283c1b86418
 /deepseek-ai-dsh-tool-fs-search/config:
   en: 5e5b58a2d598b7dd
   zh: 09a5ac415d4cbdce

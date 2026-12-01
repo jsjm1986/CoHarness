@@ -230,6 +230,8 @@ export function isPersonalExecutionWriteRequest(pathname: string, method: string
  * @returns a node-addressable path; existing explicit selectors retain their encoding.
  */
 export function pinRuntimeRequestPath(path: string, runtimeId: RuntimeId): string {
-  if (new URL(path, 'http://gateway').searchParams.has('dshRuntime')) return path
-  return `${path}${path.includes('?') ? '&' : '?'}dshRuntime=${encodeURIComponent(runtimeId)}`
+  const parsed = new URL(path, 'http://gateway')
+  const local = /^\/(?![/\\])/u.test(path) ? path : `${parsed.pathname.replace(/^\/+/u, '/')}${parsed.search}`
+  if (parsed.searchParams.has('dshRuntime')) return local
+  return `${local}${local.includes('?') ? '&' : '?'}dshRuntime=${encodeURIComponent(runtimeId)}`
 }

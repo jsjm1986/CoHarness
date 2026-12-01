@@ -13,7 +13,7 @@ import { watch } from 'chokidar'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import z from '@deepseek-ai/schemastery'
-import { FileSystem, FsError, FsVersion } from '@deepseek-ai/dsh-fs'
+import { DEFAULT_EDIT_MAX_BYTES, FileSystem, FsError, FsVersion } from '@deepseek-ai/dsh-fs'
 import type {
   FsDeleteOutcome,
   FsMoveOutcome,
@@ -56,6 +56,8 @@ export interface Config {
    * runtime's safe allocation/decode maximum. Defaults to 10 MiB.
    */
   diffBasisMaxBytes?: number
+  /** Inclusive UTF-8 byte budget for one edit or the retained text of a patch. Defaults to 16 MiB. */
+  editMaxBytes?: number
 }
 
 type ResolvedConfig = Required<Config>
@@ -75,10 +77,12 @@ export class LocalFileSystem extends FileSystem {
   static Config: z<Config> = z.object({
     cwd: z.string().default(process.cwd()),
     diffBasisMaxBytes: z.number().default(DEFAULT_DIFF_BASIS_MAX_BYTES),
+    editMaxBytes: z.number().step(1).min(1).max(MAX_DIFF_BASIS_BYTES).default(DEFAULT_EDIT_MAX_BYTES),
   })
 
   /** Validated config (schemastery applied the defaults before construction). */
   readonly config: ResolvedConfig
+  override get editMaxBytes(): number { return this.config.editMaxBytes }
   /** Test hook forwarded to fsio for atomic-publication boundaries. */
   internals: FsIoInternals = {}
   /** Per-targetKey tail promise: serializes mutating ops so the read→guard→write
@@ -271,7 +275,7 @@ export class LocalFileSystem extends FileSystem {
         throw new FsError(`cannot edit "${target.displayPath}": file changed since it was read`, 'FS_STALE_VERSION')
       }
 
-      const original = await readForEdit(target.targetKey, target.displayPath, signal)
+      const original = await readForEdit(target.targetKey, target.displayPath, signal, this.editMaxBytes)
       const edited = applyLiteralEdit(original.content, edit.oldString, edit.newString, edit.replaceAll, target.displayPath)
       const content = restoreLineEndings(edited.content, original.lineEndings)
       await writeFileAtomic(target.targetKey, content, existing.mode, signal, this.internals, { displayPath: target.displayPath })
@@ -292,7 +296,7 @@ export class LocalFileSystem extends FileSystem {
   ): Promise<FsEditOutcome> {
     return this.withLock(target.targetKey, async () => {
       const existing = await this.requireFile(target, expected, 'patch')
-      const original = await readForEdit(target.targetKey, target.displayPath, signal)
+      const original = await readForEdit(target.targetKey, target.displayPath, signal, this.editMaxBytes)
       const after = this.patchContent(target, original.content, hunks)
       await writeFileAtomic(target.targetKey, restoreLineEndings(after, original.lineEndings), existing.mode, signal, this.internals,
         { displayPath: target.displayPath })
@@ -320,7 +324,7 @@ export class LocalFileSystem extends FileSystem {
     return this.withLocks([source.targetKey, destination.targetKey], async () => {
       const sourceInfo = await this.requireFile(source, options.expectedSource, 'move')
       const existing = await this.writeTarget(destination, options.expectedDestination)
-      const original = await readForEdit(source.targetKey, source.displayPath, signal)
+      const original = await readForEdit(source.targetKey, source.displayPath, signal, this.editMaxBytes)
       const after = options.hunks === undefined ? original.content : this.patchContent(source, original.content, options.hunks)
       const content = restoreLineEndings(after, original.lineEndings)
       const before = existing && Buffer.byteLength(content, 'utf8') < this.config.diffBasisMaxBytes

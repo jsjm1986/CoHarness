@@ -7,6 +7,7 @@ import { LocalRuntimeOwnerStore, type LocalRuntimeOwnerLease, type LocalRuntimeO
 import { localKernelBootId } from './local-runtime-protocol.ts'
 import { localLinuxRuntimeEmpty, stopLocalLinuxRuntime } from './local-runtime-linux.ts'
 import { isDeadlineKilledCommand } from './child-command.ts'
+import { windowsSystemExecutable } from './windows-system-executable.ts'
 import { win32ProcessCreationMatches, win32ProcessCreationMs } from './local-runtime-win32-job.ts'
 import { readRuntimeShutdownReceipt, type RuntimeShutdownOutcome } from './runtime-shutdown.ts'
 
@@ -95,7 +96,7 @@ export class LocalRuntimeControl implements InstanceProc {
       }
       if (process.platform === 'win32' && record.bootId === bootId && record.groupPid !== undefined
         && this.recordedGroupAlive(record) && performance.now() >= forceAfter) {
-        await runGatewayChildCommand('taskkill.exe', ['/PID', String(record.groupPid), '/T', '/F'], this.timeoutMs).catch(() => {})
+        await runGatewayChildCommand(windowsSystemExecutable('taskkill.exe'), ['/PID', String(record.groupPid), '/T', '/F'], this.timeoutMs).catch(() => {})
       }
       await new Promise(resolve => setTimeout(resolve, Math.min(POLL_MS, Math.max(1, deadline - performance.now()))))
     }
@@ -197,7 +198,7 @@ export class LocalRuntimeControl implements InstanceProc {
       `& { $ids = @(); foreach ($p in [Management.ManagementObjectSearcher]::new('SELECT ProcessId FROM Win32_Process WHERE ParentProcessId=${String(parentPid)}').Get()) { $ids += [int]$p['ProcessId'] }; $ids -join "," }`,
     ], this.timeoutMs, undefined, 4096)
     for (const pid of stdout.trim().split(',').map(Number).filter(pid => Number.isSafeInteger(pid) && pid > 0)) {
-      await runGatewayChildCommand('taskkill.exe', ['/PID', String(pid), '/T', '/F'], this.timeoutMs).catch(() => {})
+      await runGatewayChildCommand(windowsSystemExecutable('taskkill.exe'), ['/PID', String(pid), '/T', '/F'], this.timeoutMs).catch(() => {})
     }
   }
 

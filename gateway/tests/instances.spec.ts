@@ -768,6 +768,31 @@ describe('InstanceManager', () => {
     expect(stop).not.toHaveBeenCalled()
   })
 
+  it.skipIf(process.platform !== 'linux')('prepares a systemd personal profile and privately rotates the seeded environment', async () => {
+    const { db, cfg, root, alice } = await setup()
+    cfg.launcher = 'systemd'
+    cfg.defaultEnvFile = join(root, 'default.env')
+    const dshHome = join(cfg.usersRoot, alice.username, 'dsh')
+    const legacy = join(dshHome, 'profiles', 'node_modules', '@deepseek-ai', 'dsh-model-governance')
+    mkdirSync(legacy, { recursive: true })
+    writeFileSync(join(legacy, 'previous.js'), 'retained older release')
+    const start = vi.fn(async () => { throw new Error('offline profile must not allocate a process') })
+    const local = new InstanceManager(db, cfg, { instancesOutliveGateway: false, start })
+    manager = local
+    const target = { kind: 'user' as const, id: alice.id }
+    writeFileSync(cfg.defaultEnvFile, 'EXAMPLE=first\n')
+    await local.prepareRecoveryProfile(target)
+    const policy = join(dshHome, 'profiles', 'web', 'node_modules', '@deepseek-ai', 'dsh-model-governance', 'lib', 'index.js')
+    expect(readFileSync(policy, 'utf8')).toContain('governance:')
+    expect(existsSync(legacy)).toBe(false)
+    writeFileSync(cfg.defaultEnvFile, 'EXAMPLE=replaced\n')
+    await local.prepareRecoveryProfile(target)
+    const seeded = join(dshHome, '.env')
+    expect(readFileSync(seeded, 'utf8')).toBe('EXAMPLE=replaced\n')
+    expect(lstatSync(seeded).mode & 0o777).toBe(0o600)
+    expect(start).not.toHaveBeenCalled()
+  })
+
   it('passes the recovery policy to the launcher after normal policy projection and refuses an unapproved start', async () => {
     const { root, cfg } = await setup()
     const path = join(root, 'recovered-project'); mkdirSync(path)

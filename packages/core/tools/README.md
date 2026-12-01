@@ -136,6 +136,8 @@ The [PTC executor](../tool-executor-ptc/README.md) owns program transport, SDK g
 
 Tool plugins call `ctx.tools.register()` and their schemas flow into prompt assembly automatically. `tools/pre-execute` is the reorderable allow/deny/ask gate; `ctx.tools.guard()` adds monotonic owner policy after it; `tools/execute` wraps normalized canonical dispatch for timeout, retry, or metrics; `tools/post-execute` may replace content or value, block with feedback, or attach ordered contexts; `tools/result` observes the immutable final outcome. MCP servers discover tools and register them with the server's schemas.
 
+Guards may await authority checks before returning a denial. The shared pipeline waits for them after approval.
+
 </details>
 
 -----

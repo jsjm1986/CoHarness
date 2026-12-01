@@ -676,7 +676,7 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 ```ts persistence-catalog
 /**
  * Log-only outcome paired to `hook/invoked` by `handlerId`. Decision is the
- * parsed permission result, `stop` for `continue:false`, or `pass`; exit code
+ * parsed permission result, `stop` for `continue:false`, `pass`, or an execution failure; exit code
  * may be absent, stderr is bounded, and duration is wall-clock runtime.
  */
 'hook/result': {

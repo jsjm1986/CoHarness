@@ -335,7 +335,8 @@ A `ToolGuard` is scope-aware final pre-dispatch policy. Its return type delibera
  * @param execution - the identity-protected call after extensible pre-execute policy completed.
  * @returns a final denial reason, a denial with structured error identity, or `undefined` to leave the call allowed.
  */
-type ToolGuard = (execution: Readonly<ToolExecution>) => string | ToolGuardDenial | undefined
+type ToolGuard = (execution: Readonly<ToolExecution>) =>
+  string | ToolGuardDenial | undefined | Promise<string | ToolGuardDenial | undefined>
 ```
 
 ```ts type-equiv
@@ -614,7 +615,7 @@ guard(guard: ToolGuard): () => void
  * @param exec - invocation whose guards are checked before dispatch.
  * @returns the first denial with its optional structured identity, or undefined when no guard denies.
  */
-checkGuards(exec: ToolExecution): ToolGuardDenial | undefined
+async checkGuards(exec: ToolExecution): Promise<ToolGuardDenial | undefined>
 ```
 
 Types: [ScopeKey](scope.md)

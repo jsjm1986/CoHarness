@@ -21,6 +21,7 @@ const TARBALL_SPEC = /\.(?:tgz|tar\.gz)(?:#.*)?$/i
 /** An npm package name: lowercase URL-safe segments, an optional scope, no leading dot or underscore. */
 const PACKAGE_NAME = /^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/
 const PACKAGE_NAME_MAX_LENGTH = 214
+const REGISTRY_RANGE = /^[a-z0-9.*~^<>=|+\t -]+$/i
 
 /**
  * A recorded dependency value that is not a registry range: an explicit protocol pnpm does not fetch from the
@@ -65,7 +66,10 @@ function gitHost(spec: string): string {
  * registry would refuse, or a URL that is neither a git host nor a tarball.
  */
 export function parseInstallSpec(raw: string): ParsedInstallSpec {
-  const spec = raw.trim()
+  return parseSource(raw.trim(), true)
+}
+
+function parseSource(spec: string, allowAlias: boolean): ParsedInstallSpec {
   if (spec === '') throw invalid(spec, 'the package spec must not be empty')
   const path = spec.replace(/^(?:file|link):/, '')
   if (path !== spec || isAbsolute(path)) {
@@ -86,6 +90,13 @@ export function parseInstallSpec(raw: string): ParsedInstallSpec {
     throw invalid(spec, 'not a package name the registry accepts')
   }
   if (range === '') throw invalid(spec, 'a version after @ must not be empty')
+  if (range !== undefined && !REGISTRY_RANGE.test(range)) {
+    if (!allowAlias) throw invalid(spec, 'a named source must specify one package source')
+    const registryAlias = range.startsWith('npm:')
+    const source = parseSource(registryAlias ? range.slice(4) : range, false)
+    if (source.kind === 'registry' && !registryAlias) throw invalid(spec, 'a registry alias must prefix its package name with npm:')
+    return { ...source, alias: name, spec }
+  }
   return range === undefined ? { kind: 'registry', spec, name } : { kind: 'registry', spec, name, range }
 }
 

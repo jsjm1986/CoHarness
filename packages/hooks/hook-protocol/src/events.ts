@@ -103,7 +103,7 @@ export function appendHookInvoked(session: Session, invocation: HookInvocation):
 
 /**
  * Append the durable result paired with `hook/invoked`. The recorded decision
- * is the parsed decision, then `stop` for `continue:false`, else `pass`; stderr
+ * is the execution failure, the parsed decision, `stop` for `continue:false`, or `pass`; stderr
  * is trimmed and capped, and an absent process exit stays omitted.
  * @param session - the session whose open turn records the event.
  * @param record - the outcome to record: the decoded output plus the summary cap and duration.
@@ -115,7 +115,7 @@ export function appendHookResult(session: Session, record: HookResultRecord): vo
     turn: record.turn,
     point: record.point,
     handlerId: record.handlerId,
-    decision: output.decision ?? (output.continue === false ? 'stop' : 'pass'),
+    decision: output.failure ?? output.decision ?? (output.continue === false ? 'stop' : 'pass'),
     ...output.exitCode !== undefined ? { exitCode: output.exitCode } : {},
     ...stderrSummary !== undefined ? { stderrSummary } : {},
     durationMs: record.durationMs,

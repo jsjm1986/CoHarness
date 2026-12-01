@@ -614,10 +614,10 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: '`ctx.authorization`: a registry of credential-obtaining flows, one attempt at a time per key. Disposal closes admission and joins original flows and credential writes.',
     methods: [
       {
-        signature: 'registerFlow(flow: AuthorizationFlow): () => void',
+        signature: 'registerFlow(flow: AuthorizationFlow): () => Promise<void>',
         description: 'Offer a way to obtain one credential. One flow per key: two plugins claiming the same key would each write a record in their own format, and whichever ran last would leave the other reading a payload it cannot parse.',
         parameters: [{ name: 'flow', description: 'the key it writes, its label, its methods, and its runner.' }],
-        returns: 'Disposer that withdraws this flow.',
+        returns: 'Disposer that withdraws this flow and joins its active attempt, including accepted writes.',
         throws: ['{AuthorizationError} code `DUPLICATE_FLOW` when the key is already claimed.', '{AuthorizationError} code `WITHDRAWN` after service disposal.'],
       },
       {
@@ -974,9 +974,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'an exact-registration disposer.',
       },
       {
-        signature: 'async resolve(ref: CredentialRef): Promise<ResolvedCredential | undefined>',
+        signature: 'async resolve(ref: CredentialRef, model?: ModelCredentialUse): Promise<ResolvedCredential | undefined>',
         description: 'Resolve one reference to its current value. Resolution is per call: consumers re-resolve at each operation and must not cache across operations — that per-operation read is what makes a changed credential reach the next operation without a restart.',
-        parameters: [{ name: 'ref', description: 'the reference to resolve.' }],
+        parameters: [{ name: 'ref', description: 'the reference to resolve.' }, { name: 'model', description: 'exact route and endpoint when the caller is a managed model adapter.' }],
         returns: 'the value and its source, or `undefined` while unconfigured.',
       },
       {
@@ -1680,6 +1680,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the full decoded UTF-8 content.',
       },
       {
+        signature: 'async readEditText(target: FsTarget, signal?: AbortSignal, maxBytes: number = this.editMaxBytes): Promise<string>',
+        description: 'Read bounded text for mutation preflight, without recording a model observation.',
+        parameters: [{ name: 'target', description: 'the selected regular file.' }, { name: 'signal', description: 'cancels the provider\'s read.' }, { name: 'maxBytes', description: 'additional caller budget for a multi-file patch, when applicable.' }],
+        returns: 'the text before line-ending normalization.',
+      },
+      {
         signature: 'abstract streamText(target: FsTarget, signal?: AbortSignal, expectedVersion?: FsVersion): Promise<AsyncIterable<string>>',
         description: 'Stream the whole regular text file as decoded text chunks (same text semantics as readText, for large files). The backend owns cross-chunk UTF-8 decoding and binary rejection so the policy layer never touches raw bytes.',
         parameters: [{ name: 'target', description: 'the resolved target to read.' }, { name: 'signal', description: 'aborts the stream, including between chunks.' }, { name: 'expectedVersion', description: 'reject when the opened file differs from this observed version.' }],
@@ -1753,6 +1759,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       {
         signature: 'readonly organization: string',
         description: 'Gateway organization bound to this runtime.',
+        parameters: [],
+      },
+      {
+        signature: 'readonly approvedPluginMarketIndexes: readonly string[] | undefined',
+        description: 'Launch-time approval for project index destinations. Personal Runtimes have no project policy.',
         parameters: [],
       },
       {
@@ -2372,6 +2383,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Runtime face published as `ctx.modelAccess`. Implementations may be plain objects.',
     methods: [
       {
+        signature: 'readonly lifetimeSignal?: AbortSignal',
+        description: 'Cancels model requests retained by this provider when its owning plugin is withdrawn.',
+        parameters: [],
+      },
+      {
         signature: 'decide(target: ModelAccessTarget): ModelAccessDecision',
         description: 'Decide whether one exact route is authorized.',
         parameters: [{ name: 'target', description: 'provider and provider-owned model id.' }],
@@ -2541,6 +2557,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [],
       },
       {
+        signature: 'readonly approvedMarketIndexes?: readonly string[]',
+        description: 'Exact operator-approved market URLs when the deployment restricts its project index destinations.',
+        parameters: [],
+      },
+      {
         signature: 'authorize(capability?: PluginManagementCapability): Promise<void>',
         description: 'Recheck the current caller before profile reads or writes.',
         parameters: [{ name: 'capability', description: 'the deployment\'s policy gates both \'read\' and \'manage\'; an unqualified account sees nothing.' }],
@@ -2582,6 +2603,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Check deployment authority independently of tool approval or sandbox mode.',
         parameters: [{ name: 'capability', description: 'the deployment\'s authorization provider gates both \'read\' and \'manage\'; without a provider, reads stay open unless the profile requires authorization.' }],
         returns: 'After the current caller is permitted the operation.',
+      },
+      {
+        signature: 'approvedMarketIndexes(): readonly string[] | undefined',
+        description: 'Read the market index policy retained by this profile.',
+        parameters: [],
+        returns: 'the deployment\'s market index choices, or undefined for an unrestricted profile.',
       },
       {
         signature: '@Remote async access(): Promise<PluginManagementAccess>',
@@ -2704,6 +2731,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'List the configured index sources without fetching them.',
         parameters: [],
         returns: 'every source in order, with the title of its last successful read and, when the last read failed, its error.',
+      },
+      {
+        signature: '@Remote async indexOptions(): Promise<readonly string[] | null>',
+        description: 'Load the sources the caller may select in the index editor.',
+        parameters: [],
+        returns: 'operator-approved choices, or null when this profile accepts user-supplied market URLs.',
       },
       {
         signature: '@Remote async setIndexes(urls: string[]): Promise<void>',
@@ -4670,7 +4703,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the effect disposer that removes this guard.',
       },
       {
-        signature: 'checkGuards(exec: ToolExecution): ToolGuardDenial | undefined',
+        signature: 'async checkGuards(exec: ToolExecution): Promise<ToolGuardDenial | undefined>',
         description: 'Check global and inherited guards after pre-execute policy and approval resolve.',
         parameters: [{ name: 'exec', description: 'invocation whose guards are checked before dispatch.' }],
         returns: 'the first denial with its optional structured identity, or undefined when no guard denies.',
@@ -5041,16 +5074,16 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'The web access service. Registered as `ctx.web` (one instance per context).\n\nSelection semantics (resolved at execution time, never order-dependent):\n\n- A configured id that is registered and `available()` → that provider.\n- A configured id not registered → `WEB_PROVIDER_CONFIGURED_MISSING`.\n- A configured id registered but unavailable → `WEB_PROVIDER_CONFIGURED_UNAVAILABLE`.\n- No id configured, exactly one registered usable provider → that provider.\n- No id configured, multiple usable providers → `WEB_PROVIDER_AMBIGUOUS`.\n- No id configured, no usable provider → `WEB_PROVIDER_UNAVAILABLE`.',
     methods: [
       {
-        signature: 'registerSearchProvider(provider: WebSearchProvider): () => void',
+        signature: 'registerSearchProvider(provider: WebSearchProvider): () => Promise<void>',
         description: 'Register a search provider. Throws WebError `WEB_DUPLICATE_PROVIDER` if its id is already registered for search. Returns a disposer; disposed with the calling fiber.',
         parameters: [{ name: 'provider', description: 'the provider; its `id` is the registry key.' }],
-        returns: 'the disposer that unregisters the provider.',
+        returns: 'unregisters the provider and waits for its requests to settle.',
       },
       {
-        signature: 'registerFetchProvider(provider: WebFetchProvider): () => void',
+        signature: 'registerFetchProvider(provider: WebFetchProvider): () => Promise<void>',
         description: 'Register a fetch provider. Throws WebError `WEB_DUPLICATE_PROVIDER` if its id is already registered for fetch. Returns a disposer; disposed with the calling fiber.',
         parameters: [{ name: 'provider', description: 'the provider; its `id` is the registry key.' }],
-        returns: 'the disposer that unregisters the provider.',
+        returns: 'unregisters the provider and waits for its requests to settle.',
       },
       {
         signature: 'async search(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearchResult>',
@@ -5379,6 +5412,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     summary: 'One exact activation was withdrawn.',
     description: 'One exact activation was withdrawn.',
     parameters: [{ name: 'retracted', description: 'plugin, package, and run identity.' }],
+  },
+  {
+    name: '@deepseek-ai/cordis/inspect-connection',
+    mode: 'emit',
+    signature: '\'@deepseek-ai/cordis/inspect-connection\'(ready: CordisInspectConnectionReady): void',
+    summary: 'Announce the host-generated inspection identity to its owning stream.',
+    description: 'Announce the host-generated inspection identity to its owning stream.',
+    parameters: [{ name: 'ready', description: 'the stream\'s private inspection identity.' }],
   },
   {
     name: '@deepseek-ai/cordis/inspect-query',
@@ -6913,6 +6954,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type CordisDynamicRunMode = \'run\' | \'update\';',
   },
   {
+    name: 'CordisInspectConnectionId',
+    declaration: 'export type CordisInspectConnectionId = Branded<\'CordisInspectConnectionId\'>;',
+  },
+  {
+    name: 'CordisInspectConnectionReady',
+    declaration: 'export interface CordisInspectConnectionReady {\n    connectionId: CordisInspectConnectionId;\n}',
+  },
+  {
     name: 'CordisInspectQueryRequest',
     declaration: 'export interface CordisInspectQueryRequest {\n    requestId: CordisInspectRequestId;\n    agentId: SessionId;\n    provider: string;\n    method: string;\n    input?: JsonValue;\n}',
   },
@@ -7582,7 +7631,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'GatewayRuntimeCredential',
-    declaration: 'export interface GatewayRuntimeCredential {\n    version: 1;\n    gatewayUrl: string;\n    organization: string;\n    runtime: GatewayRuntimeIdentity;\n    nodeId?: Branded<\'RuntimeNodeId\'>;\n    token: string;\n    principalPublicKey: string;\n    streamPrincipalRenewal?: StreamPrincipalRenewalConfig;\n}',
+    declaration: 'export interface GatewayRuntimeCredential {\n    version: 1;\n    gatewayUrl: string;\n    organization: string;\n    runtime: GatewayRuntimeIdentity;\n    nodeId?: Branded<\'RuntimeNodeId\'>;\n    token: string;\n    principalPublicKey: string;\n    streamPrincipalRenewal?: StreamPrincipalRenewalConfig;\n    approvedPluginMarketIndexes?: readonly string[];\n    trustedWebProxyOrigins?: readonly string[];\n}',
   },
   {
     name: 'GatewayRuntimeIdentity',
@@ -7894,7 +7943,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'LlmAdapter',
-    declaration: 'export abstract class LlmAdapter {\n    readonly callKind: LlmCallKind;\n    providerInfo(provider: string): LlmProviderInfo;\n    providerRetryPolicy(_provider: string): ResolvedRetryPolicy | undefined;\n    imageRequestPricing(_provider: string, _model: string): import(\'./types.ts\').LlmImageRequestPricing | undefined;\n    listModels(_provider: string): Promise<readonly LlmModelInfo[]>;\n    resolveModel(provider: string, model: string, _signal?: AbortSignal): Promise<LlmResolvedModelInfo>;\n    async prepareCall(provider: string, model: string, signal?: AbortSignal): Promise<PreparedAdapterCall>;\n    abstract stream(options: GenerateOptions, dispatchRequest?: LlmOperationDispatch): AsyncIterable<StreamChunk>;\n}',
+    declaration: 'export abstract class LlmAdapter {\n    readonly callKind: LlmCallKind;\n    readonly reportsDispatchCredential: boolean;\n    providerInfo(provider: string): LlmProviderInfo;\n    providerRetryPolicy(_provider: string): ResolvedRetryPolicy | undefined;\n    imageRequestPricing(_provider: string, _model: string): import(\'./types.ts\').LlmImageRequestPricing | undefined;\n    listModels(_provider: string): Promise<readonly LlmModelInfo[]>;\n    resolveModel(provider: string, model: string, _signal?: AbortSignal): Promise<LlmResolvedModelInfo>;\n    async prepareCall(provider: string, model: string, signal?: AbortSignal): Promise<PreparedAdapterCall>;\n    abstract stream(options: GenerateOptions, dispatchRequest?: LlmOperationDispatch): AsyncIterable<StreamChunk>;\n}',
   },
   {
     name: 'LlmAttemptId',
@@ -7958,7 +8007,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'LlmOperationDispatch',
-    declaration: 'export type LlmOperationDispatch = <T>(request: () => Promise<T>) => Promise<T>;',
+    declaration: 'export type LlmOperationDispatch = <T>(request: () => Promise<T>, credentialSource?: string) => Promise<T>;',
   },
   {
     name: 'LlmOperationFactories',
@@ -8330,7 +8379,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ModelAccessDecision',
-    declaration: 'export type ModelAccessDecision = {\n    allowed: true;\n} | {\n    allowed: false;\n    reason: string;\n};',
+    declaration: 'export type ModelAccessDecision = {\n    allowed: true;\n    requiresPersonalCredential?: true;\n} | {\n    allowed: false;\n    reason: string;\n};',
   },
   {
     name: 'ModelAccessTarget',
@@ -8339,6 +8388,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ModelAttemptTiming',
     declaration: 'export interface ModelAttemptTiming {\n    startedAt: number;\n    outcome: \'first-text\' | \'closed\';\n    elapsedMs: number;\n    adapterPreparationMs: number;\n    resourceWaitMs: number;\n    resourceOperationId?: string;\n    initialAuthorizationMs: number;\n    adapterDispatchPreparationMs: number;\n    dispatchAuthorizationMs: number;\n    adapterCallbacks: number;\n    afterLastAuthorizationMs: number;\n}',
+  },
+  {
+    name: 'ModelCredentialUse',
+    declaration: 'export interface ModelCredentialUse {\n    provider: string;\n    baseURL: string;\n}',
   },
   {
     name: 'ModelMessageSource',
@@ -8506,7 +8559,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ParsedInstallSpec',
-    declaration: 'export type ParsedInstallSpec = {\n    readonly kind: \'registry\';\n    readonly spec: string;\n    readonly name: string;\n    readonly range?: string;\n} | {\n    readonly kind: \'path\';\n    readonly spec: string;\n    readonly path: string;\n} | {\n    readonly kind: \'tarball\';\n    readonly spec: string;\n    readonly path?: string;\n    readonly host?: string;\n} | {\n    readonly kind: \'git\';\n    readonly spec: string;\n    readonly host: string;\n};',
+    declaration: 'export type ParsedInstallSpec = {\n    readonly alias?: string;\n} & ({\n    readonly kind: \'registry\';\n    readonly spec: string;\n    readonly name: string;\n    readonly range?: string;\n} | {\n    readonly kind: \'path\';\n    readonly spec: string;\n    readonly path: string;\n} | {\n    readonly kind: \'tarball\';\n    readonly spec: string;\n    readonly path?: string;\n    readonly host?: string;\n} | {\n    readonly kind: \'git\';\n    readonly spec: string;\n    readonly host: string;\n});',
   },
   {
     name: 'PatchHunk',
@@ -8870,7 +8923,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ReadOnlyCredentialLayer',
-    declaration: 'export interface ReadOnlyCredentialLayer {\n    readonly id: string;\n    owns(ref: CredentialRef): boolean;\n    resolve(ref: CredentialRef): Promise<ResolvedCredential | undefined>;\n    describe(ref: CredentialRef): Promise<CredentialInfo>;\n}',
+    declaration: 'export interface ReadOnlyCredentialLayer {\n    readonly id: string;\n    owns(ref: CredentialRef): boolean;\n    resolve(ref: CredentialRef, model?: ModelCredentialUse): Promise<ResolvedCredential | undefined>;\n    describe(ref: CredentialRef): Promise<CredentialInfo>;\n}',
   },
   {
     name: 'ReadOnlyReason',
@@ -10158,7 +10211,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SubprocessTerminalHandle',
-    declaration: 'export interface SubprocessTerminalHandle {\n    readonly pid: number;\n    readonly output: Readable;\n    readonly done: Promise<SubprocessOutcome>;\n    write(data: string): Promise<void>;\n    resize(cols: number, rows: number): Promise<void>;\n    inspectForeground(): Promise<SubprocessTerminalForeground | undefined>;\n    inspectActivity(): Promise<SubprocessTerminalActivity>;\n    signalForeground(signal: SubprocessTerminalSignal): Promise<number>;\n    terminate(): Promise<void>;\n}',
+    declaration: 'export interface SubprocessTerminalHandle {\n    readonly pid: number;\n    readonly windowsConsole?: true | undefined;\n    readonly output: Readable;\n    readonly done: Promise<SubprocessOutcome>;\n    write(data: string): Promise<void>;\n    resize(cols: number, rows: number): Promise<void>;\n    inspectForeground(): Promise<SubprocessTerminalForeground | undefined>;\n    inspectActivity(): Promise<SubprocessTerminalActivity>;\n    signalForeground(signal: SubprocessTerminalSignal): Promise<number>;\n    terminate(): Promise<void>;\n}',
   },
   {
     name: 'SubprocessTerminalSignal',
@@ -10458,7 +10511,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ToolGuard',
-    declaration: 'export type ToolGuard = (execution: Readonly<ToolExecution>) => string | ToolGuardDenial | undefined;',
+    declaration: 'export type ToolGuard = (execution: Readonly<ToolExecution>) => string | ToolGuardDenial | undefined | Promise<string | ToolGuardDenial | undefined>;',
   },
   {
     name: 'ToolGuardDenial',
@@ -10530,7 +10583,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ToolsService',
-    declaration: 'export class ToolsService extends Service {\n    static inject;\n    static Config;\n    constructor(ctx: Context);\n    register(definition: ToolDefinition, options: ToolRegistrationOptions = {}): () => void;\n    restrict(filter: ToolRestriction): () => void;\n    get(name: string, scope?: ScopeKey, toolSet?: ResolvedToolSet): ToolDefinition | undefined;\n    executable(name: string, scope?: ScopeKey, toolSet?: ResolvedToolSet): ToolDefinition | undefined;\n    async resolve(context: ToolActivationContext): Promise<ResolvedToolSet>;\n    definitions(scope?: ScopeKey, toolSet?: ResolvedToolSet): readonly ToolDefinition[];\n    schemas(scope?: ScopeKey, toolSet?: ResolvedToolSet): ToolSchema[];\n    describe(scope?: ScopeKey, toolSet?: ResolvedToolSet): ToolModelInput;\n    setExecutor(executor: ToolExecutor): Disposable<Promise<void>>;\n    async execute(input: ToolBatchInput): Promise<ToolBatchResult>;\n    guard(guard: ToolGuard): () => void;\n    checkGuards(exec: ToolExecution): ToolGuardDenial | undefined;\n}',
+    declaration: 'export class ToolsService extends Service {\n    static inject;\n    static Config;\n    constructor(ctx: Context);\n    register(definition: ToolDefinition, options: ToolRegistrationOptions = {}): () => void;\n    restrict(filter: ToolRestriction): () => void;\n    get(name: string, scope?: ScopeKey, toolSet?: ResolvedToolSet): ToolDefinition | undefined;\n    executable(name: string, scope?: ScopeKey, toolSet?: ResolvedToolSet): ToolDefinition | undefined;\n    async resolve(context: ToolActivationContext): Promise<ResolvedToolSet>;\n    definitions(scope?: ScopeKey, toolSet?: ResolvedToolSet): readonly ToolDefinition[];\n    schemas(scope?: ScopeKey, toolSet?: ResolvedToolSet): ToolSchema[];\n    describe(scope?: ScopeKey, toolSet?: ResolvedToolSet): ToolModelInput;\n    setExecutor(executor: ToolExecutor): Disposable<Promise<void>>;\n    async execute(input: ToolBatchInput): Promise<ToolBatchResult>;\n    guard(guard: ToolGuard): () => void;\n    async checkGuards(exec: ToolExecution): Promise<ToolGuardDenial | undefined>;\n}',
   },
   {
     name: 'ToolUpdate',

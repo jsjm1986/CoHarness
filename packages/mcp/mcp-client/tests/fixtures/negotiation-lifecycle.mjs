@@ -3,7 +3,7 @@ import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { setTimeout } from 'node:timers/promises'
 
-const [eventsPath, releasePath, discoveryMode] = process.argv.slice(2)
+const [eventsPath, releasePath, discoveryMode, fixtureToken] = process.argv.slice(2)
 const record = (event, extra = {}) => appendFileSync(eventsPath, `${JSON.stringify({ event, pid: process.pid, ...extra })}\n`)
 const previous = readFileSync(eventsPath, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line))
 const previousPid = previous.findLast(item => item.event === 'start')?.pid
@@ -16,7 +16,10 @@ if (previousPid !== undefined) {
     if (error.code !== 'ESRCH') throw error
   }
 }
-record('start', { previousAlive })
+record('start', { previousAlive, ...(discoveryMode === 'credential-bound' ? {
+  bound: fixtureToken === 'first-token' && process.env.MCP_FIXTURE_TOKEN === fixtureToken && existsSync('./fixture-workspace'),
+} : {}) })
+if (discoveryMode === 'credential-bound') process.stderr.write('mcp-fixture-private-stderr\n')
 process.once('exit', () => record('exit'))
 process.stdin.once('end', () => process.exit(0))
 

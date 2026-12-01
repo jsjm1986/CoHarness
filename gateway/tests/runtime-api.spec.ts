@@ -1423,7 +1423,19 @@ describe('runtime organization credentials', () => {
     })
     expect(runtime.resolveOrganizationCredential).toHaveBeenCalledWith(
       { kind: 'project', id: PROJECT_ID, runtimeId: RUNTIME_ID },
-      'DSH_ORG_PRIMARY_API_KEY',
+      'DSH_ORG_PRIMARY_API_KEY', undefined,
+    )
+  })
+
+  it('returns only credential availability when the adapter requests a description', async () => {
+    const runtime = fixture()
+    const use = { provider: 'org-primary', baseURL: 'https://models.example.test/v1' }
+    const response = await request(runtime.handler, '/internal/runtime/model-credential', {
+      body: { ref: 'DSH_ORG_PRIMARY_API_KEY', ...use, describe: true },
+    })
+    expect(response.body).toEqual({ configured: true })
+    expect(runtime.resolveOrganizationCredential).toHaveBeenCalledWith(
+      { kind: 'project', id: PROJECT_ID, runtimeId: RUNTIME_ID }, 'DSH_ORG_PRIMARY_API_KEY', use,
     )
   })
 

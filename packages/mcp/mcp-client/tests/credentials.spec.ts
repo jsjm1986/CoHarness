@@ -10,6 +10,10 @@ import { startHttpMcpFixture } from './http-fixture.ts'
 import { installRecoveryPolicy, recoveryMcpConnection } from '@deepseek-ai/dsh-app-boot'
 import { startConnection, resolveReconnectPolicy } from '../src/connection.ts'
 import { McpStatusCell } from '../src/status.ts'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 const ref = credentialRef('MCP_TOKEN')
 const url = 'https://mcp.invalid/fixture'
@@ -97,6 +101,33 @@ describe('McpTemplateBinding', () => {
       expect(server.calls).toEqual([])
     } finally {
       await server.close()
+    }
+  })
+
+  it('starts both managed stdio processes with the bound command, arguments, environment and working directory', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-mcp-template-'))
+    const eventsPath = join(root, 'events.jsonl')
+    const releasePath = join(root, 'release')
+    const stderr = vi.spyOn(process.stderr, 'write')
+    try {
+      await Promise.all([writeFile(eventsPath, ''), writeFile(releasePath, ''), writeFile(join(root, 'fixture-workspace'), '')])
+      provider.values.set(credentialRef('MCP_PROCESS_NODE'), process.execPath)
+      provider.values.set(credentialRef('MCP_PROCESS_CWD'), root)
+      const config = Config({
+        transport: 'stdio', serverName: 'binding', expandTemplates: true, command: '${credential:MCP_PROCESS_NODE}',
+        args: [fileURLToPath(new URL('./fixtures/negotiation-lifecycle.mjs', import.meta.url)), eventsPath, releasePath,
+          'credential-bound', '${credential:MCP_TOKEN}'],
+        env: { MCP_FIXTURE_TOKEN: '${credential:MCP_TOKEN}' }, cwd: '${credential:MCP_PROCESS_CWD}',
+      })
+      const initialEffects = ctx.fiber.getEffects()
+      expect(await probeServer(ctx, config)).toMatchObject({ ok: true, toolNames: [], closeConfirmed: true })
+      expect(ctx.fiber.getEffects()).toEqual(initialEffects)
+      const events = (await readFile(eventsPath, 'utf8')).trim().split('\n').map(line => JSON.parse(line) as { event: string; bound?: boolean })
+      expect(events.filter(event => event.event === 'start')).toMatchObject([{ bound: true }, { bound: true }])
+      expect(stderr.mock.calls.some(([chunk]) => String(chunk).includes('mcp-fixture-private-stderr'))).toBe(false)
+    } finally {
+      stderr.mockRestore()
+      await rm(root, { recursive: true, force: true })
     }
   })
 

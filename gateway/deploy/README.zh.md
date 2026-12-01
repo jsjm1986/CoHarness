@@ -12,11 +12,14 @@
 - 运行文件监听器的宿主（HMR profile 或 `watch` 会话）需要覆盖被监听树的文件描述符上限：chokidar 监听器已在 macOS 26（arm64）`1048575` 软上限下验证无 `EMFILE`（errno -24）；启动时报 `EMFILE` 表示需要调大 `ulimit -n`，而非监听器缺陷。
 - 仅当 profile 挂载实验性 `@deepseek-ai/dsh-experimental-ptc-runtime-python` 时，需要 `PATH` 上的 CPython 3.10+ 或绝对路径 `pythonBin`；运行时在加载时探测解释器并拒绝非 CPython 或低于 3.10 的二进制，老版本系统 `python3` 不会被静默选中（已验证：宿主 `python3` 3.9.6 被拒，3.12.13 通过运行时套件）。
 
+<a id="install"></a>
 ## 安装
 
 在精确的发布 checkout 中执行 `pnpm install --frozen-lockfile && DSH_BUILD_CLIENT_PROFILE=coharness pnpm run build:production`。发布构建会在打包 Harness 和 Web 前重新生成所引用的 TypeScript 项目产物。它构建树外插件和 Admin SPA，对 Gateway 做类型检查，并按发布清单验证 CLI、Web、Gateway、Admin、插件和迁移文件。
 
-执行数据库备份或恢复的节点还需要匹配 PostgreSQL 安装的[私密连接适配器](postgres/README.zh.md#private-maintenance-connections)；启用维护命令前，应在实际执行主机上构建。普通 Gateway 和节点代理构建不要求 C 工具链。
+执行数据库备份或恢复的节点还需要匹配 PostgreSQL 安装的[私密连接适配器](postgres/README.zh.md#private-maintenance-connections)。启用维护命令前在实际执行主机上构建。Linux 生产构建需要 C 编译器和静态 libc 开发文件，以生成项目监督程序。
+
+用 `install -D -o root -g root -m 0755 gateway/libexec/hgw-runtime-supervisor /usr/local/libexec/hgw-runtime-supervisor` 安装 Linux 发布包中的监督程序。可执行文件及其父目录只由 root 修改。配置的路径必须在每个项目单元的挂载策略下可见。切换已有节点前先排空仍使用共享账号且没有 PID 隔离的全部项目和 Steward 单元。核对运行时停止回执后再允许新分配。`pnpm --dir gateway run test:linux-project-supervision` 仅在可丢弃的 Linux systemd 主机上以 root 执行，并使用已构建的 Gateway 和监督程序。
 
 Windows 节点先把发布包放入最终目录，再从该目录运行 `pnpm exec tsx scripts/gateway-runtime-packages.ts`，为发布包内已构建的工作区包创建目录联接。在 Windows 上按锁文件安装依赖，由 pnpm 为目标平台创建原生依赖链接。记录该平台的 Runtime 指纹后，在切换前从同一目录运行 `pnpm run build:production --verify-only`。
 

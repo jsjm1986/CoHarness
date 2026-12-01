@@ -26,6 +26,7 @@ import { StreamPrincipalLeasePool, type StreamPrincipalRenewalConfig } from './s
 export type { StreamPrincipalRenewalConfig } from './stream-principal-leases.ts'
 import type {} from '@deepseek-ai/dsh-resource-budget'
 import type {} from '@deepseek-ai/dsh-model-access'
+import type {} from '@deepseek-ai/dsh-web'
 import type {} from '@deepseek-ai/dsh-host-apiproxy'
 import { RpcId } from '@deepseek-ai/dsh-host-apiproxy/api'
 import { agentCarrier } from '@deepseek-ai/dsh-agent'
@@ -109,6 +110,10 @@ export interface GatewayRuntimeCredential {
   principalPublicKey: string
   /** Present only when this managed release enables private event-connection renewal. */
   streamPrincipalRenewal?: StreamPrincipalRenewalConfig
+  /** Canonical operator-approved market URLs for a project Runtime. */
+  approvedPluginMarketIndexes?: readonly string[]
+  /** Exact proxy origins authorized to enforce public-target validation for a project Runtime. */
+  trustedWebProxyOrigins?: readonly string[]
 }
 
 /** Request-local assertion and its verified claims. */
@@ -369,6 +374,21 @@ export function parseGatewayRuntimeCredential(value: unknown): GatewayRuntimeCre
     throw new Error('Gateway runtime credential must name a loopback HTTP origin')
   }
   createPublicKey(credential.principalPublicKey)
+  const indexes = credential.approvedPluginMarketIndexes
+  if (indexes !== undefined && (runtime.kind !== 'project' || !Array.isArray(indexes)
+    || indexes.length !== new Set(indexes).size || !indexes.every((value: unknown) => {
+    if (typeof value !== 'string' || !URL.canParse(value)) return false
+    const url = new URL(value)
+    return url.href === value && (url.protocol === 'http:' || url.protocol === 'https:')
+        && url.username === '' && url.password === '' && !url.href.includes('#')
+  }))) throw new Error('invalid Gateway project plugin market index policy')
+  const proxies = credential.trustedWebProxyOrigins
+  if (proxies !== undefined && (runtime.kind !== 'project' || !Array.isArray(proxies)
+    || proxies.length !== new Set(proxies).size || !proxies.every((value: unknown) => {
+    if (typeof value !== 'string' || !URL.canParse(value)) return false
+    const url = new URL(value)
+    return url.origin === value && (url.protocol === 'http:' || url.protocol === 'https:')
+  }))) throw new Error('invalid Gateway project Web proxy policy')
   if (credential.streamPrincipalRenewal !== undefined) {
     const renewal = record(credential.streamPrincipalRenewal)
     if (renewal?.enabled !== true || !positiveInteger(renewal.intervalMs) || renewal.intervalMs > 2_147_483_647
@@ -589,6 +609,8 @@ export class GatewayRuntime extends Service {
   readonly nodeId: GatewayRuntimeCredential['nodeId']
   /** Gateway organization bound to this runtime. */
   readonly organization: string
+  /** Launch-time approval for project index destinations. Personal Runtimes have no project policy. */
+  readonly approvedPluginMarketIndexes: readonly string[] | undefined
   /** Whether managed model phases may emit metadata-only timing samples. */
   readonly modelTimings: boolean
 
@@ -652,6 +674,8 @@ export class GatewayRuntime extends Service {
     this.identity = { ...this.credential.runtime }
     this.nodeId = this.credential.nodeId
     this.organization = this.credential.organization
+    this.approvedPluginMarketIndexes = this.identity.kind === 'project'
+      ? Object.freeze([...(this.credential.approvedPluginMarketIndexes ?? [])]) : undefined
     this.gatewayUrl = new URL(this.credential.gatewayUrl)
     this.publicKey = authority.publicKey
     this.streamPrincipals = this.credential.streamPrincipalRenewal === undefined ? undefined : new StreamPrincipalLeasePool({
@@ -703,6 +727,11 @@ export class GatewayRuntime extends Service {
     if (this.identity.kind === 'project' && ctx.root.get('collaborationRequired') !== true) {
       ctx.root.effect(() => ctx.root.provide('collaborationRequired', true),
         'gateway-runtime: shared project authorization policy')
+    }
+    if (this.identity.kind === 'project' && ctx.root.get('webFetchTrustedProxyOrigins') === undefined) {
+      const approved = Object.freeze([...(this.credential.trustedWebProxyOrigins ?? [])])
+      ctx.root.effect(() => ctx.root.provide('webFetchTrustedProxyOrigins', approved),
+        'gateway-runtime: project Web proxy policy')
     }
     // Connection consults this provider before its token exchange and cookie;
     // a gateway-launched runtime admits only verified principal assertions, so

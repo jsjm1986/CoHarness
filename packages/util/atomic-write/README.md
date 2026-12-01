@@ -60,6 +60,8 @@ Only writers contend — readers never take the lock — and a contender backs o
 
 `withFileLock` accepts the same optional `owner` for its lock and recovery claims. Account assignment completes before the operation begins; a failed write, assignment or close removes the acquired lock and retains independent failures.
 
+An optional `signal` cancels acquisition. An operation that already holds the lock runs to settlement before the lock is removed.
+
 ### Failures to plan for
 
 Windows retries one `EPERM` when the lock cannot be observed, because its holder can release between exclusive creation and the existence check. A repeated unconfirmed `EPERM` is rethrown without running the operation.

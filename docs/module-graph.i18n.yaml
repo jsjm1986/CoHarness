@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/module-graph.md
 document:
-  en: c2c9b16effd2ed0782125e808bba858a07007d8a
-  zh: 978c23d85541e9e229eb9fe3e0e5412fa345ee40
+  en: fa827df847ac3c0df15c9933854762269122f9e0
+  zh: adfb96dc3f9be7ef8ff19d76248a541972e25c27
 /:
   en: 6b06a1af5ffbdefb
   zh: 3718d990c23682de

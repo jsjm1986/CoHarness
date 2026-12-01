@@ -330,9 +330,15 @@ describe('web-app runtime glue', () => {
     onTestFinished(() => ctx.fiber.dispose())
     ctx.provide('webServer', fakeHttpServer().server)
     provideConnection(ctx)
-    const settlement = Promise.withResolvers<undefined>()
+    const oldSettlement = Promise.withResolvers<undefined>(), newSettlement = Promise.withResolvers<undefined>()
     const waiting = Promise.withResolvers<undefined>()
-    provideLoader(ctx, () => { waiting.resolve(undefined); return settlement.promise })
+    let originalWait = true
+    provideLoader(ctx, () => {
+      if (!originalWait) return newSettlement.promise
+      originalWait = false
+      waiting.resolve(undefined)
+      return oldSettlement.promise
+    })
     const opened = Promise.withResolvers<string>()
     internals.openBrowser = async (url) => { opened.resolve(url) }
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
@@ -346,7 +352,10 @@ describe('web-app runtime glue', () => {
     await old.dispose()
     const replacement = mount('http://127.0.0.1:4567/current/')
     await replacement.await()
-    settlement.resolve(undefined)
+    oldSettlement.resolve(undefined)
+    await new Promise<void>((resolve) => { setImmediate(resolve) })
+    expect(log).not.toHaveBeenCalled()
+    newSettlement.resolve(undefined)
     await expect(opened.promise).resolves.toBe('http://127.0.0.1:4567/current/?token=test-token')
     expect(log).toHaveBeenCalledWith('dsh web: http://127.0.0.1:4567/current/?token=test-token')
     expect(log.mock.calls.flat().join('\n')).not.toContain('/withdrawn/')

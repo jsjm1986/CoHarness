@@ -142,6 +142,35 @@ describe('public-network policy', () => {
     expect(resolver).toHaveBeenCalledWith('ipv4only.arpa', { all: true, order: 'verbatim' })
   })
 
+  it.each(['unavailable', 'timeout'] as const)('uses only pinned IPv4 when the DNS64 probe is %s', async (failure) => {
+    const resolver = async (name: string) => {
+      if (name !== 'ipv4only.arpa') return [{ address: '8.8.8.8', family: 4 }, { address: '2001:4860::8888', family: 6 }]
+      if (failure === 'unavailable') throw new Error('DNS64 probe unavailable')
+      return new Promise<never>(() => { /* The probe has its own deadline. */ })
+    }
+    await expect(resolvePublicAddresses('dual-stack.test', new AbortController().signal, resolver,
+      { ipv4Fallback: true, timeoutMs: 5 })).resolves.toEqual([{ address: '8.8.8.8', family: 4 }])
+    await expect(resolvePublicAddresses('dual-stack.test', new AbortController().signal, resolver,
+      { ipv4Fallback: false, timeoutMs: 5 })).rejects.toThrow()
+  })
+
+  it('retains IPv6-only verification and caller cancellation', async () => {
+    const unavailable = async () => { throw new Error('DNS64 probe unavailable') }
+    await expect(resolvePublicAddresses('[2001:4860::8888]', new AbortController().signal, unavailable))
+      .rejects.toThrow('DNS64 probe unavailable')
+    const controller = new AbortController()
+    const requesting = Promise.withResolvers<undefined>()
+    const direct = resolvePublicAddresses('dual-stack.test', controller.signal, async (name) => {
+      if (name !== 'ipv4only.arpa') return [{ address: '8.8.8.8', family: 4 }, { address: '2001:4860::8888', family: 6 }]
+      requesting.resolve(undefined)
+      return new Promise<never>(() => { /* The caller owns cancellation. */ })
+    })
+    await requesting.promise
+    const reason = new Error('request ended')
+    controller.abort(reason)
+    await expect(direct).rejects.toBe(reason)
+  })
+
   it('rejects a network-specific NAT64 address that translates to private IPv4', async () => {
     const resolver = vi.fn(async (hostname: string) => hostname === 'ipv4only.arpa'
       ? [{ address: '2001:4860:64:64::c000:aa', family: 6 }]

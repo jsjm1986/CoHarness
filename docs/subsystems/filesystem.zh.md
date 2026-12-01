@@ -366,6 +366,15 @@ abstract lstat(path: string, opts?: { cwd?: string }, signal?: AbortSignal): Pro
 abstract readText(target: FsTarget, signal?: AbortSignal): Promise<string>
 
 /**
+ * Read bounded text for mutation preflight, without recording a model observation.
+ * @param target - the selected regular file.
+ * @param signal - cancels the provider's read.
+ * @param maxBytes - additional caller budget for a multi-file patch, when applicable.
+ * @returns the text before line-ending normalization.
+ */
+async readEditText(target: FsTarget, signal?: AbortSignal, maxBytes: number = this.editMaxBytes): Promise<string>
+
+/**
  * Stream the whole regular text file as decoded text chunks (same text
  * semantics as {@link readText}, for large files). The backend owns
  * cross-chunk UTF-8 decoding and binary rejection so the policy layer never

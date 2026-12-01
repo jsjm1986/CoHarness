@@ -62,6 +62,8 @@ The optional `personalDraft` claim binds an ordinary personal principal to one p
 
 Project credentials retain the [collaboration requirement](../collaboration/README.md#application-authorization) on the application root while runtime or authorization providers are replaced.
 
+Project launch credentials carry the operator's exact approved market URLs. The Runtime validates and exposes a read-only copy to Gateway Execution. A project credential without this field admits zero sources.
+
 The standalone `./steward-statement` entry classifies SQL for the steward approval tool and Gateway executor. The executor applies the matching transaction and approval rules.
 
 <a id="resource-admission"></a>

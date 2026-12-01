@@ -408,6 +408,32 @@
   min-width: 0;
 }
 
+.sourceSelect {
+  min-height: 32px;
+  padding-inline: var(--dsw-space-2);
+  border: 0.5px solid var(--dsw-alias-border-l4);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+}
+
+@media (pointer: coarse), (max-width: 767px) {
+  .sourceSelect {
+    min-height: var(--dsw-touch-target);
+    font-size: 1rem;
+  }
+}
+
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .confirmHead {
   display: flex;
   align-items: center;

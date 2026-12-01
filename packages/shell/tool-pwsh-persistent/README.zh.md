@@ -27,6 +27,8 @@ kind: "package-reference"
 
 新 shell 从 Session 的当前工作目录启动。创建后，shell 的目录与环境独立保留，不受后续 Session 目录切换影响。
 
+命令文本通过一行 ASCII 终端输入传输，并在持久 PowerShell 作用域中解码。Unicode 引号与多行脚本内容完整交给解析器。
+
 在 agent 需要在命令之间保持 PowerShell 状态的任何组合中加载本插件——它是 `dsh-tool-pwsh` 的持久对应物，用于依赖跨调用状态的工作。它注册 `pwsh` 工具，需要 `ctx.tools`、`ctx.terminals` 与 `ctx.workingDirectory` 服务，并在执行时需要拥有者 agent 会话。
 
 ### 何时选择
@@ -73,6 +75,8 @@ kind: "package-reference"
 本节解释工具背后的设计决策，并指出实现它们的代码位置；可观察行为已在[使用本包](#use-this-package)中完整说明。
 
 ### 设计理念
+
+重置或卸载关闭持久 Shell 后，工具释放登记在其 Agent 上的缓存清理 effect。
 
 - **`dsh-tool-bash-persistent` 的刻意孪生。** 会话注册表、轮询循环与重置约定按设计镜像持久 bash 工具（[pwsh 持久 PTY Agent Note](../../../.agents/notes/archived/architecture/2026-08-11-pwsh-persistent-pty.md)）。
 - **后端拥有提示符就绪。** shell 的 `prompt` 函数属于后端：它打印 BEL 结尾的 OSC 标记加受控的可打印提示符，该确切提示符文本让每条命令都经由后端快路径结算。工具既不安装也不匹配自己的提示符，因此只有模型重定义 `prompt` 才会把就绪降级到静默层级。

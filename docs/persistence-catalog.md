@@ -674,7 +674,7 @@ Source: [`packages/hooks/hook-protocol/src/types.ts:19`](../packages/hooks/hook-
 ```ts persistence-catalog
 /**
  * Log-only outcome paired to `hook/invoked` by `handlerId`. Decision is the
- * parsed permission result, `stop` for `continue:false`, or `pass`; exit code
+ * parsed permission result, `stop` for `continue:false`, `pass`, or an execution failure; exit code
  * may be absent, stderr is bounded, and duration is wall-clock runtime.
  */
 'hook/result': {

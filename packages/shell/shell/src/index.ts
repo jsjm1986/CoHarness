@@ -76,8 +76,53 @@ declare module '@deepseek-ai/cordis' {
  *   `ctx.subprocess` disposal, so a process survives an executor-only reload.
  */
 export abstract class ShellExecutor extends Service {
+  private readonly preparations = new Map<Promise<readonly string[]>, AbortController>()
+  private readonly preparationLifetime = new AbortController()
+
   constructor(ctx: Context) {
     super(ctx, 'shell')
+    ctx.effect(() => async () => {
+      this.preparationLifetime.abort(new Error('Shell preparation provider disposed'))
+      const pending = [...this.preparations.entries()]
+      for (const [, controller] of pending) controller.abort(this.preparationLifetime.signal.reason)
+      await Promise.allSettled(pending.map(([work]) => work))
+    })
+  }
+
+  /**
+   * Begin argv preparation owned by this executor. Deadline and caller cancellation can settle
+   * the returned result before a provider finishes. Disposal still joins the provider's work.
+   * @param upstream - the execution deadline and caller signal, when present.
+   * @param prepare - sandbox-aware preparation for the resolved execution policy.
+   * @returns the preparation result, the signal to pass onward, and its listener disposer.
+   */
+  protected prepareArgv(upstream: AbortSignal | undefined, prepare: (signal: AbortSignal) => Promise<readonly string[]>): {
+    signal: AbortSignal
+    result: Promise<readonly string[]>
+    detach(): void
+  } {
+    this.assertPreparationActive()
+    upstream?.throwIfAborted()
+    const owner = new AbortController()
+    // Forward the resolved deadline cause before preparation observers can abort its caller.
+    const forward = (): void => { owner.abort(upstream?.reason) }
+    upstream?.addEventListener('abort', forward, { once: true })
+    const signal = owner.signal
+    const work = Promise.resolve().then(() => { signal.throwIfAborted(); return prepare(signal) })
+    this.preparations.set(work, owner)
+    const untrack = (): void => { this.preparations.delete(work) }
+    void work.then(untrack, untrack)
+
+    const cancelled = Promise.withResolvers<never>()
+    const abort = (): void => { cancelled.reject(signal.reason) }
+    signal.addEventListener('abort', abort, { once: true })
+    const result = Promise.race([work, cancelled.promise]).finally(() => { signal.removeEventListener('abort', abort) })
+    return { signal, result, detach: () => { upstream?.removeEventListener('abort', forward) } }
+  }
+
+  /** Reject a prepared allocation that lost its executor before reaching subprocess admission. */
+  protected assertPreparationActive(): void {
+    this.preparationLifetime.signal.throwIfAborted()
   }
 
   /**

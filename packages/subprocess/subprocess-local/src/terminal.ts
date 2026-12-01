@@ -136,6 +136,10 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
     return !this.exited
   }
 
+  get windowsConsole(): true | undefined {
+    return this.platform === 'win32' ? true : undefined
+  }
+
   // node-pty writes synchronously; the seam returns a promise for remote transports.
   // oxlint-disable-next-line typescript/require-await -- Preserve promise rejection semantics at the async provider contract.
   async write(data: string): Promise<void> {
@@ -154,6 +158,7 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
   // oxlint-disable-next-line typescript/require-await -- Preserve promise rejection semantics at the async provider contract.
   async inspectForeground(): Promise<SubprocessTerminalForeground | undefined> {
     this.descendants(this.inspector.snapshot())
+    if (this.windowsConsole) return undefined
     const processGroupId = this.inspector.foregroundPgid(this.pid)
     if (processGroupId === undefined) return undefined
     return {
@@ -195,25 +200,28 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
 
   async signalForeground(signal: SubprocessTerminalSignal): Promise<number> {
     this.shellActivity?.invalidate()
+    if (this.platform === 'win32') {
+      if (this.exited) throw new Error(`terminal console ${this.pid} has exited`)
+      if (signal === 'SIGINT') {
+        this.terminal.write('\x03')
+        return this.pid
+      }
+      if (signal === 'SIGTERM') {
+        if (this.rootIdentity === undefined || !this.inspector.isAlive(this.rootIdentity)) {
+          throw new Error(`cannot verify the Windows console root ${this.pid}`)
+        }
+        this.inspector.signalProcess(this.rootIdentity, signal)
+        return this.rootIdentity.pid
+      }
+      if (signal === 'SIGKILL') throw new Error('refusing to SIGKILL the terminal shell; terminate the terminal session instead')
+      throw new Error(`signal ${signal} is unsupported on Windows`)
+    }
     const foreground = await this.inspectForeground()
     if (foreground === undefined) {
       throw new Error(`cannot resolve foreground process group for terminal ${this.pid}`)
     }
     if (signal === 'SIGKILL' && foreground.processGroupId === this.pid) {
       throw new Error('refusing to SIGKILL the terminal shell; terminate the terminal session instead')
-    }
-    if (this.platform === 'win32') {
-      if (signal === 'SIGINT') {
-        // Windows has no process-group signalling: a `\x03` input write is the
-        // Ctrl-C delivery path the console host turns into a console-wide
-        // CTRL_C event for attached processes. node-pty's signal kills throw on Windows, so
-        // no signal ever reaches the inspector.
-        this.terminal.write('\x03')
-        return foreground.processGroupId
-      }
-      if (signal === 'SIGTSTP' || signal === 'SIGHUP') {
-        throw new Error(`signal ${signal} is unsupported on Windows; only SIGINT, SIGTERM, and SIGKILL are available`)
-      }
     }
     this.inspector.signalGroup(foreground.processGroupId, signal)
     return foreground.processGroupId
@@ -360,7 +368,7 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
       } catch (_topLevelAlreadyExitedDuringTerm) {
         // The exit callback is authoritative.
       }
-      await Promise.race([this.done.then(() => undefined), delay(this.graceMs)])
+      await this.waitForShellExit()
     }
     if (!this.exited) {
       try {
@@ -368,7 +376,7 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
       } catch (_topLevelAlreadyExitedDuringKill) {
         // The exit callback is authoritative.
       }
-      await Promise.race([this.done.then(() => undefined), delay(this.graceMs)])
+      await this.waitForShellExit()
     }
     if (!this.exited) throw new Error(`terminal cleanup failed; surviving pid: ${this.pid}`)
   }
@@ -395,7 +403,7 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
       } catch (_topLevelAlreadyExitedDuringKill) {
         // The exit callback is authoritative.
       }
-      await Promise.race([this.done.then(() => undefined), delay(this.graceMs)])
+      await this.waitForShellExit()
     }
     if (!shellGone() && this.rootIdentity !== undefined) {
       this.inspector.signalProcess(this.rootIdentity, 'SIGKILL')
@@ -410,6 +418,11 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
       if (this.rootIdentity !== undefined && !this.inspector.isAlive(this.rootIdentity)) return
       await delay(Math.min(25, Math.max(1, until - performance.now())))
     }
+  }
+
+  private async waitForShellExit(): Promise<void> {
+    // A rejected outcome still comes from the native exit notification.
+    await raceWithDelay(this.done.then(() => undefined, () => undefined), this.graceMs, undefined)
   }
 
   private async closeOnce(): Promise<void> {
@@ -465,7 +478,7 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
       await observation
     }
     if (!this.exited) {
-      await raceWithDelay(this.done.then(() => undefined), this.graceMs, undefined)
+      await this.waitForShellExit()
     }
     if (!this.exited) throw new Error(`terminal cleanup failed; surviving pid: ${this.pid}`)
   }

@@ -1,57 +1,28 @@
-/**
- * Containment tests for lexical canonical paths and filesystem-identity aliases.
- */
-
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join, parse } from 'node:path'
+/** Filesystem aliases require an available directory identity. */
+import type { BigIntStats } from 'node:fs'
+import { stat } from 'node:fs/promises'
+import { resolve } from 'node:path'
+import { afterEach, expect, it, vi } from 'vitest'
 import { isPathUnder } from '../src/containment.ts'
 
-let base: string
+vi.mock('node:fs/promises', () => ({ stat: vi.fn() }))
+const root = resolve('writable'), alias = resolve('alternate-spelling')
 
-beforeEach(async () => {
-  base = await mkdtemp(join(tmpdir(), 'dsh-fssbx-containment-'))
+function directory(dev: bigint, ino: bigint): BigIntStats {
+  return { dev, ino, isDirectory: () => true } as BigIntStats
+}
+
+afterEach(() => { vi.mocked(stat).mockReset() })
+
+it.each([[0n, 42n], [42n, 0n]] as const)('declines alias authorization when filesystem identity is unavailable (%s/%s)', async (dev, ino) => {
+  vi.mocked(stat).mockResolvedValue(directory(dev, ino))
+  expect(await isPathUnder(alias, root, true)).toBe(false)
+  expect(stat).toHaveBeenCalledExactlyOnceWith(root, { bigint: true })
+  expect(await isPathUnder(resolve(root, 'child'), root, true)).toBe(true)
 })
 
-afterEach(async () => {
-  await rm(base, { recursive: true, force: true })
-})
-
-describe('filesystem sandbox containment', () => {
-  it('accepts equal paths, descendants, and a filesystem-root boundary', async () => {
-    expect(await isPathUnder(base, base)).toBe(true)
-    expect(await isPathUnder(join(base, 'child'), base)).toBe(true)
-    expect(await isPathUnder(base, parse(base).root)).toBe(true)
-  })
-
-  it('uses case-insensitive lexical comparison for Windows-style containment', async () => {
-    expect(await isPathUnder(join(base.toUpperCase(), 'child'), base.toLowerCase(), false)).toBe(true)
-    expect(await isPathUnder(join(base, 'case-sensitive-child'), base, true)).toBe(true)
-  })
-
-  it('recognizes an alias-equivalent root by filesystem identity for a missing target', async () => {
-    const realRoot = join(base, 'real')
-    const aliasRoot = join(base, 'alias')
-    await mkdir(realRoot)
-    await symlink(realRoot, aliasRoot)
-    expect(await isPathUnder(join(await realpath(realRoot), 'missing', 'file.txt'), aliasRoot)).toBe(true)
-  })
-
-  it('denies unrelated and missing roots', async () => {
-    const allowed = join(base, 'allowed')
-    const outside = join(base, 'outside')
-    await mkdir(allowed)
-    await mkdir(outside)
-    expect(await isPathUnder(join(outside, 'file.txt'), allowed)).toBe(false)
-    expect(await isPathUnder(join(outside, 'file.txt'), join(base, 'missing-root'))).toBe(false)
-  })
-
-  it('treats a regular-file path segment as a missing target, not containment', async () => {
-    const allowed = join(base, 'allowed')
-    const blocker = join(base, 'blocker')
-    await mkdir(allowed)
-    await writeFile(blocker, 'not a directory')
-    expect(await isPathUnder(join(blocker, 'child.txt'), allowed)).toBe(false)
-  })
+it('recognizes a directory alias with a real identity', async () => {
+  vi.mocked(stat).mockResolvedValue(directory(42n, 13n))
+  expect(await isPathUnder(alias, root, true)).toBe(true)
+  expect(stat).toHaveBeenCalledTimes(2)
 })

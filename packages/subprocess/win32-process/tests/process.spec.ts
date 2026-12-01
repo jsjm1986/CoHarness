@@ -226,6 +226,8 @@ describe('wait and pipe cleanup', () => {
     const terminateProcess = vi.fn(() => 1)
     const closeHandle = vi.fn(() => 1)
     const api = {
+      createJobObjectW: vi.fn(() => 50n),
+      setInformationJobObject: vi.fn(() => 1),
       createPipe: vi.fn((readSlot, writeSlot) => {
         koffi.encode(readSlot, PVOID, nextPipe++)
         koffi.encode(writeSlot, PVOID, nextPipe++)

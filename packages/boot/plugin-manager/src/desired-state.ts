@@ -3,9 +3,8 @@
  * profile keeps the managed rows and bundle selection the store saved, and
  * publishes the same fields back after a committed change.
  */
-import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
-import { parse, stringify } from 'yaml'
+import { type Document, isMap, isScalar, isSeq, parseDocument, type YAMLSeq } from 'yaml'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { readProfileManifest } from '@deepseek-ai/dsh-app-boot'
 import { saveManifest } from './operations.ts'
@@ -20,20 +19,33 @@ const MANAGED_KEYS = new Set(['id', 'name', 'disabled'])
  * wider or differently-keyed row is a hand edit the projection never touches.
  * @param row - one parsed patch row.
  */
-function isManagedRow(row: unknown): row is PluginDesiredEntry {
-  if (typeof row !== 'object' || row === null || Array.isArray(row)) return false
-  const record = row as Record<string, unknown>
-  return typeof record.id === 'string'
-    && typeof record.disabled === 'boolean'
-    && (record.name === undefined || typeof record.name === 'string')
-    && Object.keys(record).every(key => MANAGED_KEYS.has(key))
+function managedRow(row: unknown): PluginDesiredEntry | undefined {
+  if (!isMap(row) || row.tag !== undefined || row.anchor !== undefined) return undefined
+  const values = new Map<string, unknown>()
+  for (const { key, value } of row.items) {
+    if (!isScalar(key) || typeof key.value !== 'string' || !MANAGED_KEYS.has(key.value) || key.tag !== undefined || key.anchor !== undefined
+      || !isScalar(value) || value.tag !== undefined || value.anchor !== undefined) return undefined
+    values.set(key.value, value.value)
+  }
+  const id = values.get('id'), name = values.get('name'), disabled = values.get('disabled')
+  if (typeof id !== 'string' || typeof disabled !== 'boolean' || (name !== undefined && typeof name !== 'string')) return undefined
+  return { id, ...name === undefined ? {} : { name }, disabled }
 }
 
-/** Parse one patch file's row list; an absent or empty file reads as no rows. */
-async function readPatchRows(patchPath: string): Promise<unknown[]> {
-  if (!existsSync(patchPath)) return []
-  const parsed: unknown = parse(await readFile(patchPath, 'utf8'))
-  return Array.isArray(parsed) ? parsed as unknown[] : []
+/** Retain YAML tags and aliases on rows owned by the profile author. */
+async function readPatch(patchPath: string): Promise<{ document: Document; rows: YAMLSeq }> {
+  const source = await readFile(patchPath, 'utf8').catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return ''
+    throw error
+  })
+  const document: Document = parseDocument(source)
+  const parseError = document.errors[0]
+  if (parseError !== undefined) throw parseError
+  if (document.contents === null || isScalar(document.contents) && document.contents.value === null) {
+    document.contents = document.createNode([])
+  }
+  if (!isSeq(document.contents)) throw new Error('Profile patch must contain a YAML sequence')
+  return { document, rows: document.contents }
 }
 
 /**
@@ -44,12 +56,11 @@ async function readPatchRows(patchPath: string): Promise<unknown[]> {
  * @returns the composition the files currently express.
  */
 export async function readDesiredState(profileDir: string, patchPath: string): Promise<PluginDesiredState> {
-  const rows = await readPatchRows(patchPath)
-  const entries: PluginDesiredEntry[] = []
-  for (const row of rows) {
-    if (!isManagedRow(row)) continue
-    entries.push({ id: row.id, ...row.name === undefined ? {} : { name: row.name }, disabled: row.disabled })
-  }
+  const { rows } = await readPatch(patchPath)
+  const entries = rows.items.flatMap((row) => {
+    const entry = managedRow(row)
+    return entry === undefined ? [] : [entry]
+  })
   const manifest = readProfileManifest('dsh', profileDir)
   return { entries, bundles: [...manifest.dsh?.profile?.bundles ?? []] }
 }
@@ -62,8 +73,10 @@ export async function readDesiredState(profileDir: string, patchPath: string): P
  * @param state - the composition to materialize.
  */
 export async function applyDesiredState(profileDir: string, patchPath: string, state: PluginDesiredState): Promise<void> {
-  const preserved = (await readPatchRows(patchPath)).filter(row => !isManagedRow(row))
-  await writeFileAtomic(patchPath, stringify([...preserved, ...state.entries]), { mode: 0o600 })
+  const { document, rows } = await readPatch(patchPath)
+  rows.items = rows.items.filter(row => managedRow(row) === undefined)
+  for (const entry of state.entries) rows.add(document.createNode(entry))
+  await writeFileAtomic(patchPath, document.toString(), { mode: 0o600 })
   const manifest = readProfileManifest('dsh', profileDir)
   manifest.dsh = { ...manifest.dsh, profile: { ...manifest.dsh?.profile, bundles: [...state.bundles] } }
   await saveManifest(profileDir, manifest)

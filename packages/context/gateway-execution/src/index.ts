@@ -163,6 +163,8 @@ export class GatewayExecution extends ExecutionAuthority {
     }, this.lifetime.signal, parseInstallSourcePolicy(process.env.HGW_PLUGIN_INSTALL_SOURCES))
     ctx.provide('pluginManagementAuthorization', {
       protectedModules: policy.protectedModules,
+      ...ctx.gatewayRuntime.identity.kind === 'project'
+        ? { approvedMarketIndexes: ctx.gatewayRuntime.approvedPluginMarketIndexes ?? [] } : {},
       // The deployment policy gates reads and writes alike: an unqualified
       // account must not even enumerate the managed profile.
       authorize: async () => {

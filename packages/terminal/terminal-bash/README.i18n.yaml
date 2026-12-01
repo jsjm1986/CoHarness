@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/terminal/terminal-bash/README.md
 document:
-  en: 6453e1589cd5f28ef8d485a937c2b7b89ad3cef1
-  zh: a880ead0f5638ff8d7a179bec56c80fc02cbbe9c
+  en: 04ab1e9619b870e839b489d40d687a1b25b4e22c
+  zh: e21018768ab49485e5a2978d1f9905d787fc827b
 /:
   en: 7451cb97579aa088
   zh: 836bff293fae7bd3
@@ -36,14 +36,14 @@ document:
   en: 39e0f0b429b024a7
   zh: 440171193664d13b
 /deepseek-ai-dsh-terminal-bash/use-this-package/observable-outcomes-and-failures:
-  en: 71726aa75e303acd
-  zh: 4dc311eeed75fa09
+  en: 74405155608e0c9b
+  zh: 8e478712b3ac42ac
 /deepseek-ai-dsh-terminal-bash/understand-the-implementation:
   en: 97f4f07114f5a995
   zh: d30b07058a3103c7
 /deepseek-ai-dsh-terminal-bash/understand-the-implementation/design-concept:
-  en: 5808eba7c8ff1993
-  zh: c85f1ab0a869c177
+  en: f0bad9558a83a1fb
+  zh: 8e0426745fb8e25e
 /deepseek-ai-dsh-terminal-bash/understand-the-implementation/source-map:
   en: 9a525f7a7228a09b
   zh: d57537edfacc9f8b
@@ -87,8 +87,8 @@ document:
   en: 5e4dc482b93e2b06
   zh: 168d715a79dd86ab
 /deepseek-ai-dsh-terminal-bash/known-limitations-and-deferred-work:
-  en: 2dc221de0d3a76a7
-  zh: 822cef044e765459
+  en: 151e8b747a3b2dd9
+  zh: 534c23734648ca52
 /deepseek-ai-dsh-terminal-bash/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

@@ -66,6 +66,8 @@ export type PluginDesiredStatePublish =
 export interface PluginManagementAuthorization {
   /** Modules a managed profile cannot disable or replace through a bundle. */
   readonly protectedModules: ReadonlySet<string>
+  /** Exact operator-approved market URLs when the deployment restricts its project index destinations. */
+  readonly approvedMarketIndexes?: readonly string[]
   /** Recheck the current caller before profile reads or writes.
    * @param capability - the deployment's policy gates both 'read' and 'manage'; an unqualified account sees nothing.
    * @returns After the deployment permits the operation; rejects without permission.
@@ -306,11 +308,12 @@ export type InstallSpecKind = 'registry' | 'path' | 'git' | 'tarball'
  * and a tarball URL carry the `host` pnpm fetches them from, which no registry
  * stands in for; only their dependencies come from the registry.
  */
-export type ParsedInstallSpec =
+export type ParsedInstallSpec = { readonly alias?: string } & (
   | { readonly kind: 'registry'; readonly spec: string; readonly name: string; readonly range?: string }
   | { readonly kind: 'path'; readonly spec: string; readonly path: string }
   | { readonly kind: 'tarball'; readonly spec: string; readonly path?: string; readonly host?: string }
   | { readonly kind: 'git'; readonly spec: string; readonly host: string }
+)
 
 /** Why a spec was refused before anything installed. */
 export type PluginInspectProblem =

@@ -40,7 +40,7 @@ export function perplexitySearchOperations(
             ...options.sessionId === undefined ? {} : { 'x-deepseek-harness-session-id': options.sessionId },
           }
           return observer.dispatch(() => prepared.run(options.signal,
-            (usage) => { observer.usage(usage, source) }, () => Promise.resolve(headers)))
+            (usage) => { observer.usage(usage, source) }, () => Promise.resolve(headers)), source)
         },
       }
     },

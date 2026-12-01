@@ -15,6 +15,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { rmSync } from 'node:fs'
 import { lstat, mkdir, open, readFile, rename, rm } from 'node:fs/promises'
 import { dirname } from 'node:path'
+import { setTimeout as pause } from 'node:timers/promises'
 
 const WINDOWS_TRANSIENT_RENAME_ERRORS: ReadonlySet<string> = new Set(['EACCES', 'EBUSY', 'EPERM'])
 const WINDOWS_RENAME_RETRY_INITIAL_MS = 20
@@ -253,6 +254,8 @@ export interface FileLockOptions {
    * contender that acquires the lock afterwards re-reads the committed state.
    */
   waitMs?: number
+  /** Cancels lock acquisition without interrupting an operation that already holds it. */
+  signal?: AbortSignal
 }
 
 /**
@@ -289,6 +292,7 @@ export async function withFileLock<T>(
   let delay = LOCK_RETRY_INITIAL_MS
   let retriedUnconfirmedPermissionError = false
   for (;;) {
+    options?.signal?.throwIfAborted()
     try {
       await createOwnedFile(lockPath, `${process.pid}\n`, 0o600, options?.owner)
       break
@@ -304,7 +308,7 @@ export async function withFileLock<T>(
     if (Date.now() >= deadline) {
       throw new Error(`atomic-write: timed out waiting for the writer lock at ${lockPath}`)
     }
-    await new Promise(resolve => setTimeout(resolve, delay))
+    await pause(delay, undefined, { ...options?.signal === undefined ? {} : { signal: options.signal } })
     delay = Math.min(delay * 2, LOCK_RETRY_MAX_MS)
   }
   // `process.exit` abandons the `finally` release; the exit event still runs
@@ -320,6 +324,7 @@ export async function withFileLock<T>(
   }
   process.once('exit', releaseOnExit)
   try {
+    options?.signal?.throwIfAborted()
     return await operation()
   } finally {
     process.removeListener('exit', releaseOnExit)

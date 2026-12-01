@@ -39,10 +39,6 @@ async function statIfPresent(path: string): Promise<BigIntStats | undefined> {
   }
 }
 
-function sameIdentity(left: BigIntStats, right: BigIntStats): boolean {
-  return left.dev === right.dev && left.ino === right.ino
-}
-
 /**
  * Determine whether a canonical target is a writable root or lies beneath it.
  * The lexical fast path handles normal canonical spellings. When spellings
@@ -63,12 +59,12 @@ export async function isPathUnder(
   if (isLexicallyUnder(path, root, caseSensitive)) return true
 
   const rootInfo = await statIfPresent(root)
-  if (!rootInfo) return false
+  if (rootInfo === undefined || !rootInfo.isDirectory() || rootInfo.dev === 0n || rootInfo.ino === 0n) return false
 
   let ancestor = path
   while (true) {
     const ancestorInfo = await statIfPresent(ancestor)
-    if (ancestorInfo && sameIdentity(ancestorInfo, rootInfo)) return true
+    if (ancestorInfo?.isDirectory() && ancestorInfo.dev === rootInfo.dev && ancestorInfo.ino === rootInfo.ino) return true
     const parent = dirname(ancestor)
     if (parent === ancestor) return false
     ancestor = parent

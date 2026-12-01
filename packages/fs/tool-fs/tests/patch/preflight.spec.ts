@@ -140,7 +140,7 @@ it('rejects a NUL byte beyond the read sampling window before any write', async 
   const binary = `${'text\n'.repeat(2048)}\0tail\n`
   await t.file('a', binary)
   expect(await t.run(patch(add('created'), '*** Update File: a\n@@\n-text\n+new'))).toEqual({ phase: 'preflight', refusals: [
-    { operation: t.record('update', 'a', 1, 4), failure: { code: 'FS_NOT_TEXT', message: `cannot patch "${resolve(t.workspace, 'a')}": binary file` } },
+    { operation: t.record('update', 'a', 1, 4), failure: { code: 'FS_NOT_TEXT', message: `cannot edit "${resolve(t.workspace, 'a')}": binary file` } },
   ] })
   await expect(t.bytes('created')).rejects.toMatchObject({ code: 'ENOENT' })
   expect(await t.bytes('a')).toBe(binary)
@@ -150,7 +150,7 @@ it('rejects a NUL byte beyond the read sampling window before any write', async 
 it.each(['FS_NOT_TEXT', 'FS_TOO_LARGE'] satisfies FsErrorCode[])('preserves a preflight read failure %s', async (code) => {
   const t = await setup()
   await t.file('a', 'old\n')
-  vi.spyOn(t.fs, 'readText').mockRejectedValue(new FsError('cannot read fixture', code))
+  vi.spyOn(t.fs, 'readEditText').mockRejectedValue(new FsError('cannot read fixture', code))
   expect(await t.run(patch(update('a')))).toEqual({ phase: 'preflight', refusals: [
     { operation: t.record('update', 'a'), failure: { code, message: 'cannot read fixture' } },
   ] })
@@ -175,11 +175,26 @@ it('propagates programming defects from preflight without writes', async () => {
   const t = await setup()
   await t.file('a', 'old\n')
   const defect = new Error('provider defect')
-  vi.spyOn(t.fs, 'readText').mockRejectedValue(defect)
+  vi.spyOn(t.fs, 'readEditText').mockRejectedValue(defect)
   await expect(t.run(patch(update('a')))).rejects.toBe(defect)
   expect(await t.bytes('a')).toBe('old\n')
   expect(t.observations).toEqual([])
   expect(await t.editIntent('a')).toEqual({ version: await t.version('a') })
+})
+
+it('bounds retained patch contents across files before publishing any mutation', async () => {
+  const t = await setup({ editMaxBytes: 12 })
+  await t.file('a', 'old\n')
+  await t.file('b', 'old\n')
+  expect(await t.run(patch(update('a', 'old', '123456789'), update('b')))).toMatchObject({
+    phase: 'preflight',
+    refusals: [{ operation: t.record('update', 'b', 1, 6), failure: { code: 'FS_TOO_LARGE' } }],
+  })
+  expect(await t.bytes('a')).toBe('old\n')
+  expect(await t.bytes('b')).toBe('old\n')
+
+  expect(await t.run(patch(move('a', 'c', 'old', '123456789')))).toMatchObject({ phase: 'commit' })
+  expect(await t.bytes('c')).toBe('123456789\n')
 })
 
 it('rethrows a resolution defect instead of labelling it a patch syntax failure', async () => {

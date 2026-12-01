@@ -7,6 +7,14 @@ import { classifyInstallFailure, InvalidInstallSpecError, parseInstallSpec } fro
 import { dependencySpec } from '../src/install-spec.ts'
 
 describe('parseInstallSpec', () => {
+  it('classifies named dependencies by the requested package source', () => {
+    const registry = 'project-tools@npm:@acme/utilities@^1.2'
+    expect(parseInstallSpec(registry)).toEqual({
+      kind: 'registry', spec: registry, alias: 'project-tools', name: '@acme/utilities', range: '^1.2',
+    })
+    const archive = 'company-tools@https://packages.example.test/company-tools.tgz'
+    expect(parseInstallSpec(archive)).toEqual({ kind: 'tarball', spec: archive, alias: 'company-tools', host: 'packages.example.test' })
+  })
   it('reads registry names with an optional range, scoped or not', () => {
     expect(parseInstallSpec(' dsh-better-sidebar ')).toEqual({ kind: 'registry', spec: 'dsh-better-sidebar', name: 'dsh-better-sidebar' })
     expect(parseInstallSpec('@acme/dsh-tool@^1.2')).toEqual({ kind: 'registry', spec: '@acme/dsh-tool@^1.2', name: '@acme/dsh-tool', range: '^1.2' })

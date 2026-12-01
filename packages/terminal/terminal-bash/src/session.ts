@@ -323,6 +323,10 @@ export class LocalPtySession implements TerminalBackendSession {
   private promptTextSeen = false
   private promptTail = ''
   private shellPgid: number | undefined
+  private consoleRead = 0
+  private consoleAccepted = 0
+  private consoleBeforeInput = 0
+  private consoleHasBasicPrompt = false
   private initializing = false
   private lastOutputAt = Date.now()
   private closing = false
@@ -331,30 +335,42 @@ export class LocalPtySession implements TerminalBackendSession {
   private emulatorWrites = Promise.resolve()
   private emulatorWriteDone: (() => void) | undefined
   private emulatorBuffer = ''
+  private emulatorBufferBytes = 0
+  private emulatorBytes = 0
   private emulatorWriting = false
   private responseWrites = Promise.resolve()
   private pendingResponseWrites = 0
+  private responseBytes = 0
+  private protocolOutputPaused = false
   private emulatorClosed = false
 
   constructor(
     private readonly terminal: SubprocessTerminalHandle,
     private readonly config: ResolvedConfig,
+    consoleNonce?: string,
   ) {
     this.pid = terminal.pid
     const { Terminal: HeadlessTerminal } = requireHeadless()
     this.emulator = new HeadlessTerminal({ cols: config.cols, rows: config.rows, scrollback: 0 })
     this.emulatorData = this.emulator.onData((data) => {
+      if (this.emulatorClosed || this.closing || data.length === 0) return
+      const bytes = Buffer.byteLength(data)
+      if (!this.reserveProtocolBytes('response', this.responseBytes, bytes)) return
+      this.responseBytes += bytes
+      this.updateProtocolBackpressure()
       this.pendingResponseWrites += 1
-      const response = this.responseWrites.then(async () => { await this.terminal.write(data) })
+      const response = this.responseWrites.then(async () => {
+        if (!this.emulatorClosed && !this.closing) await this.terminal.write(data)
+      })
       this.responseWrites = response.then(
-        () => { this.finishResponseWrite() },
+        () => { this.finishResponseWrite(bytes) },
         (error: unknown) => {
-          this.finishResponseWrite()
+          this.finishResponseWrite(bytes)
           if (!this.emulatorClosed && !this.closing) this.onTransportFailure(error)
         },
       )
     })
-    this.sanitizer = new TerminalSanitizer(config.maxReadBytes)
+    this.sanitizer = new TerminalSanitizer(config.maxReadBytes, consoleNonce)
     this.scrollback = new BoundedTextBuffer(config.scrollbackMaxBytes, config.scrollbackLines)
     terminal.output.on('data', this.onTerminalData)
     terminal.output.once('end', this.onTerminalEnd)
@@ -364,6 +380,9 @@ export class LocalPtySession implements TerminalBackendSession {
       (error: unknown) => { this.onTransportFailure(error) },
     )
   }
+
+  /** The Windows PowerShell bootstrap installed a prompt without PSReadLine integration. */
+  get consolePromptWithoutEditor(): boolean { return this.consoleHasBasicPrompt }
 
   /**
    * Capture startup output through the same readiness contract as later sends.
@@ -456,6 +475,7 @@ export class LocalPtySession implements TerminalBackendSession {
       operation.setInitialForeground(foreground)
       const input = `${request.text}${request.submit ? '\r' : ''}`
       if (input.length > 0 && !operation.cancelRequested) {
+        this.consoleBeforeInput = this.consoleRead
         this.resetReadinessEvidence()
         operation.noteInput(input)
         const write = this.terminal.write(input)
@@ -563,6 +583,12 @@ export class LocalPtySession implements TerminalBackendSession {
   private onData(data: string): void {
     const sanitized = this.sanitizer.push(data)
     this.appendOutput(sanitized.text)
+    if (sanitized.consoleRead === 0) this.consoleHasBasicPrompt = true
+    if (sanitized.consoleRead !== undefined && sanitized.consoleRead > this.consoleRead) {
+      this.consoleRead = sanitized.consoleRead
+      this.lastOutputAt = Date.now()
+    }
+    if (sanitized.consoleAccepted !== undefined) this.consoleAccepted = Math.max(this.consoleAccepted, sanitized.consoleAccepted)
     // Text beyond the prompt's own tail is consumption evidence a stale prompt
     // redraw cannot supply: a trailing repaint from the previous command can
     // land inside this send and must not arm its prompt settlement alone. A
@@ -642,11 +668,16 @@ export class LocalPtySession implements TerminalBackendSession {
       }
       if (this.active !== operation || this.closing || this.interrupting === operation) return
       const idleFor = Date.now() - this.lastOutputAt
+      if (idleFor >= this.config.pollIntervalMs && this.consoleRead > this.consoleBeforeInput && this.consoleRead > this.consoleAccepted
+        && (this.consoleBeforeInput === 0 || this.consoleAccepted >= this.consoleBeforeInput)) {
+        this.settleActive('stdin_read')
+        return
+      }
       if (this.promptSeen && foreground !== undefined && this.shellPgid === undefined) {
         this.shellPgid = foreground.processGroupId
       }
       if (this.promptSeen && this.promptTextSeen && idleFor >= this.config.pollIntervalMs
-        && foreground?.processGroupId === this.shellPgid && operation.promptEvidenceArmed) {
+        && foreground !== undefined && foreground.processGroupId === this.shellPgid && operation.promptEvidenceArmed) {
         this.settleActive('stdin_read')
         return
       }
@@ -726,8 +757,13 @@ export class LocalPtySession implements TerminalBackendSession {
   }
 
   private queueEmulatorData(data: string): void {
-    if (this.emulatorClosed) return
+    if (this.emulatorClosed || data.length === 0) return
+    const bytes = Buffer.byteLength(data)
+    if (!this.reserveProtocolBytes('input', this.emulatorBytes, bytes)) return
+    this.emulatorBytes += bytes
+    this.emulatorBufferBytes += bytes
     this.emulatorBuffer += data
+    this.updateProtocolBackpressure()
     if (this.emulatorWriteDone === undefined) {
       const idle = Promise.withResolvers<undefined>()
       this.emulatorWrites = idle.promise
@@ -746,16 +782,24 @@ export class LocalPtySession implements TerminalBackendSession {
       return
     }
     const data = this.emulatorBuffer
+    const bytes = this.emulatorBufferBytes
     this.emulatorBuffer = ''
+    this.emulatorBufferBytes = 0
     this.emulatorWriting = true
     try {
       this.emulator.write(data, () => {
+        if (this.emulatorClosed) return
+        this.emulatorBytes -= bytes
+        this.updateProtocolBackpressure()
         this.emulatorWriting = false
         this.pumpEmulator()
       })
     } catch (error: unknown) {
       this.emulatorWriting = false
       this.emulatorBuffer = ''
+      this.emulatorBufferBytes = 0
+      this.emulatorBytes = 0
+      this.updateProtocolBackpressure()
       const done = this.emulatorWriteDone
       this.emulatorWriteDone = undefined
       done?.()
@@ -764,8 +808,27 @@ export class LocalPtySession implements TerminalBackendSession {
     }
   }
 
-  private finishResponseWrite(): void {
+  private reserveProtocolBytes(direction: 'input' | 'response', pending: number, bytes: number): boolean {
+    if (pending + bytes <= this.config.maxProtocolBufferBytes) return true
+    this.onTransportFailure(new TerminalError(
+      `PTY protocol ${direction} exceeded its ${this.config.maxProtocolBufferBytes}-byte buffer`, 'PROTOCOL_BUFFER_LIMIT',
+    ))
+    return false
+  }
+
+  private updateProtocolBackpressure(): void {
+    const watermark = this.config.maxProtocolBufferBytes / 2
+    const pause = !this.emulatorClosed && !this.closing && (this.emulatorBytes >= watermark || this.responseBytes >= watermark)
+    if (pause === this.protocolOutputPaused) return
+    this.protocolOutputPaused = pause
+    if (pause) this.terminal.output.pause()
+    else this.terminal.output.resume()
+  }
+
+  private finishResponseWrite(bytes: number): void {
+    this.responseBytes -= bytes
     this.pendingResponseWrites -= 1
+    this.updateProtocolBackpressure()
     this.releaseSettledActive()
   }
 
@@ -780,7 +843,10 @@ export class LocalPtySession implements TerminalBackendSession {
     if (this.emulatorClosed) return
     this.emulatorClosed = true
     this.emulatorBuffer = ''
+    this.emulatorBufferBytes = 0
+    this.emulatorBytes = 0
     this.emulatorWriting = false
+    this.updateProtocolBackpressure()
     const done = this.emulatorWriteDone
     this.emulatorWriteDone = undefined
     done?.()
@@ -870,10 +936,13 @@ export class LocalPtySession implements TerminalBackendSession {
     }
     // Quiescence is the active send's terminal outcome.
     this.settleActive('session_exit')
-    await this.completion
+    await Promise.all([this.completion, this.responseWrites])
     this.terminal.output.off('data', this.onTerminalData)
     this.terminal.output.off('end', this.onTerminalEnd)
     this.terminal.output.off('error', this.onTerminalError)
-    if (this.transportFailure !== undefined) throw this.transportFailure
+    if (this.transportFailure !== undefined
+      && !(this.transportFailure instanceof TerminalError && this.transportFailure.code === 'PROTOCOL_BUFFER_LIMIT')) {
+      throw this.transportFailure
+    }
   }
 }

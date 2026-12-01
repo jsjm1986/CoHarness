@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { matcherDiagnostic, matchesMatcher, selectHookGroups, type MatcherGroup } from '@deepseek-ai/dsh-hook-protocol'
+import { describe, expect, it, vi } from 'vitest'
+import { createHookGroupSelector, matcherDiagnostic, matchesMatcher, selectHookGroups, type MatcherGroup } from '@deepseek-ai/dsh-hook-protocol'
 
 describe('matchesMatcher — match-all sentinels (both dialects)', () => {
   for (const mode of ['claude-code', 'codex'] as const) {
@@ -99,5 +99,36 @@ describe('selectHookGroups', () => {
     const group: MatcherGroup = { matcher: 'Bash', hooks: [{ command: 'matched' }] }
     expect(selectHookGroups([group], 'BashOutput', 'claude-code')).toEqual([])
     expect(selectHookGroups([group], 'BashOutput', 'codex')).toEqual([group])
+  })
+})
+
+describe('permission-aware bounded matching', () => {
+  it('selects permitted commands in order while keeping regular expression semantics', () => {
+    const select = createHookGroupSelector('codex', 50)
+    const source = [
+      { matcher: '^Edit(?!Read)', hooks: [{ command: 'omitted' }, { command: 'retained' }] },
+      { matcher: '*', hooks: [{ command: 'last' }] },
+    ]
+    const permits = (hook: { command: string }): boolean => hook.command !== 'omitted'
+    expect(select(source, 'EditFile', permits)).toEqual([
+      { matcher: '^Edit(?!Read)', hooks: [{ command: 'retained' }] },
+      source[1],
+    ])
+    expect(select(source, 'EditRead', permits)).toEqual([source[1]])
+  })
+
+  it('skips unauthorized groups and shares the regex budget across the remaining groups', () => {
+    const clock = vi.spyOn(performance, 'now').mockReturnValueOnce(0).mockReturnValueOnce(51)
+    const select = createHookGroupSelector('codex', 50)
+    const groups = [
+      { matcher: '^read', hooks: [{ command: 'unapproved' }] },
+      { matcher: '^read', hooks: [{ command: 'first' }] },
+      { matcher: '^read', hooks: [{ command: 'second' }] },
+    ]
+    try {
+      expect(() => select(groups, 'read', () => false)).not.toThrow()
+      expect(clock).not.toHaveBeenCalled()
+      expect(() => select(groups, 'read', hook => hook.command !== 'unapproved')).toThrow('hook matching exceeded 50 ms')
+    } finally { clock.mockRestore() }
   })
 })

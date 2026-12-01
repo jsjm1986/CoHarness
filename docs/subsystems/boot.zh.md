@@ -214,6 +214,12 @@ Manage profile files and apply their declared reload lifecycle.
  */
 async authorize(capability: PluginManagementCapability = 'manage'): Promise<void>
 
+/**
+ * Read the market index policy retained by this profile.
+ * @returns the deployment's market index choices, or undefined for an unrestricted profile.
+ */
+approvedMarketIndexes(): readonly string[] | undefined
+
 /** Report whether the caller may change the profile, for interfaces gating controls on it.
  * @returns `manage` after probing the deployment policy.
  */
@@ -370,6 +376,12 @@ Fetches, validates, and caches configured market indexes; annotates entries with
  * @returns every source in order, with the title of its last successful read and, when the last read failed, its error.
  */
 @Remote listIndexes(): MarketIndexSummary[]
+
+/**
+ * Load the sources the caller may select in the index editor.
+ * @returns operator-approved choices, or null when this profile accepts user-supplied market URLs.
+ */
+@Remote async indexOptions(): Promise<readonly string[] | null>
 
 /**
  * Replace the configured index sources through Settings, without remounting this service.

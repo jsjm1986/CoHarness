@@ -31,6 +31,10 @@ export function encodeMessage(message: unknown): Buffer {
  */
 export class MessageDecoder {
   private buffer: Buffer = Buffer.alloc(0)
+  private start = 0
+  private end = 0
+  private headerScan = 0
+  private body: { start: number; end: number } | undefined
   private readonly maxMessageBytes: number
 
   /**
@@ -48,7 +52,7 @@ export class MessageDecoder {
    *   `LSP_MESSAGE_TOO_LARGE` when a body exceeds `maxMessageBytes`.
    */
   push(chunk: Buffer): unknown[] {
-    this.buffer = this.buffer.length === 0 ? chunk : Buffer.concat([this.buffer, chunk])
+    this.append(chunk)
     const messages: unknown[] = []
     for (;;) {
       const step = this.next()
@@ -58,19 +62,45 @@ export class MessageDecoder {
     return messages
   }
 
-  /** Parse and consume the next complete message, or report that more bytes are needed. */
-  private next(): { ready: false } | { ready: true; message: unknown } {
-    const separator = this.buffer.indexOf(HEADER_SEPARATOR)
+  private append(chunk: Buffer): void {
+    if (this.start === this.end) {
+      this.buffer = chunk
+      this.start = this.headerScan = 0
+      this.end = chunk.length
+      return
+    }
+    if (this.end + chunk.length > this.buffer.length) {
+      const remaining = this.end - this.start
+      const destination = remaining + chunk.length <= this.buffer.length && this.start >= remaining
+        ? this.buffer
+        : Buffer.allocUnsafe(Math.max(remaining + chunk.length, 2 * remaining))
+      this.buffer.copy(destination, 0, this.start, this.end)
+      this.buffer = destination
+      this.end = remaining
+      this.headerScan -= this.start
+      if (this.body !== undefined) {
+        this.body.start -= this.start
+        this.body.end -= this.start
+      }
+      this.start = 0
+    }
+    chunk.copy(this.buffer, this.end)
+    this.end += chunk.length
+  }
+
+  private readHeader(): { start: number; end: number } | undefined {
+    const separator = this.buffer.subarray(0, this.end).indexOf(HEADER_SEPARATOR, this.headerScan)
     if (separator < 0) {
-      if (this.buffer.length > MAX_HEADER_BYTES) {
+      if (this.end - this.start > MAX_HEADER_BYTES) {
         throw protocolError(`LSP header exceeded ${MAX_HEADER_BYTES} bytes without a terminator`)
       }
-      return { ready: false }
+      this.headerScan = Math.max(this.start, this.end - HEADER_SEPARATOR.length + 1)
+      return undefined
     }
-    if (separator > MAX_HEADER_BYTES) {
+    if (separator - this.start > MAX_HEADER_BYTES) {
       throw protocolError(`LSP header exceeded ${MAX_HEADER_BYTES} bytes`)
     }
-    const headerText = this.buffer.toString('ascii', 0, separator)
+    const headerText = this.buffer.toString('ascii', this.start, separator)
     const contentLength = parseContentLength(headerText)
     if (contentLength > this.maxMessageBytes) {
       throw new LspError(
@@ -78,11 +108,17 @@ export class MessageDecoder {
         'LSP_MESSAGE_TOO_LARGE',
       )
     }
-    const bodyStart = separator + HEADER_SEPARATOR.length
-    const bodyEnd = bodyStart + contentLength
-    if (this.buffer.length < bodyEnd) return { ready: false }
-    const body = this.buffer.toString('utf8', bodyStart, bodyEnd)
-    this.buffer = this.buffer.subarray(bodyEnd)
+    const start = separator + HEADER_SEPARATOR.length
+    return { start, end: start + contentLength }
+  }
+
+  /** Parse and consume the next complete message, or report that more bytes are needed. */
+  private next(): { ready: false } | { ready: true; message: unknown } {
+    this.body ??= this.readHeader()
+    if (this.body === undefined || this.end < this.body.end) return { ready: false }
+    const body = this.buffer.toString('utf8', this.body.start, this.body.end)
+    this.start = this.headerScan = this.body.end
+    this.body = undefined
     try {
       return { ready: true, message: JSON.parse(body) }
     } catch (error) {

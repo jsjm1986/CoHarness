@@ -50,6 +50,7 @@ import { join } from 'node:path'
 
 import { win32 } from './ffi.ts'
 import { AclSandbox, assertTempRootOutsideWorkspace } from './index.ts'
+import { admitAclJob } from './grant-jobs.ts'
 import { tempWriteSid, workspaceWriteSid } from './workspace-sid.ts'
 
 const RUNNER_SIGNATURE = 'windows-acl-run'
@@ -69,6 +70,7 @@ interface ParsedArgs {
   mode: 'read-only' | 'workspace-write'
   writeSid: string | undefined
   tempWriteSid: string | undefined
+  jobControl: string | undefined
   command: string
   args: string[]
 }
@@ -79,6 +81,7 @@ function parseArgs(raw: string[]): ParsedArgs {
   let mode: string | undefined
   let writeSid: string | undefined
   let parsedTempWriteSid: string | undefined
+  let jobControl: string | undefined
   let index = 0
   for (; index < raw.length; index++) {
     const token = raw[index]
@@ -95,6 +98,7 @@ function parseArgs(raw: string[]): ParsedArgs {
       case '--mode': mode = value; break
       case '--write-sid': writeSid = value; break
       case '--temp-write-sid': parsedTempWriteSid = value; break
+      case '--job-control': jobControl = value; break
       default: fail(`unknown argument: ${token}`)
     }
   }
@@ -104,7 +108,7 @@ function parseArgs(raw: string[]): ParsedArgs {
   const argv = raw.slice(index)
   const command = argv[0]
   if (command === undefined) fail('missing command after --')
-  return { workspace, temp, mode, writeSid, tempWriteSid: parsedTempWriteSid, command, args: argv.slice(1) }
+  return { workspace, temp, mode, writeSid, tempWriteSid: parsedTempWriteSid, jobControl, command, args: argv.slice(1) }
 }
 
 function requireDirectory(label: string, path: string): void {
@@ -126,6 +130,9 @@ async function main(): Promise<number> {
   }
   if (parsed.mode === 'workspace-write' && (parsed.writeSid === undefined) !== (parsed.tempWriteSid === undefined)) {
     fail('workspace-write requires --write-sid and --temp-write-sid together')
+  }
+  if (seamManaged ? parsed.jobControl !== `${parsed.temp}.jobs` : parsed.jobControl !== undefined) {
+    fail('managed workspace writes require their matching Job control directory')
   }
   if (parsed.mode === 'workspace-write') {
     assertTempRootOutsideWorkspace(parsed.workspace, parsed.temp)
@@ -179,14 +186,18 @@ async function main(): Promise<number> {
       }
     }
 
-    const child = sandbox.spawn({
+    const spawner = sandbox
+    const spawn = (jobName?: string) => spawner.spawn({
       command: parsed.command,
       args: parsed.args,
       stdio: 'inherit',
+      ...jobName === undefined ? {} : { jobName },
       ...process.env[SUBPROCESS_CONTROL_ENV] === 'pipe' ? { controlFileDescriptor: SUBPROCESS_CONTROL_FD } : {},
     })
+    const admitted = parsed.jobControl === undefined ? { child: spawn() } : await admitAclJob(parsed.jobControl, spawn)
     if (process.env[SUBPROCESS_CONTROL_ENV] === 'pipe') closeSync(SUBPROCESS_CONTROL_FD)
-    const result = await child.wait()
+    const result = await admitted.child.wait()
+    if ('acknowledge' in admitted) await admitted.acknowledge()
     return result.exitCode
   } finally {
     // Cleanup failures must not mask the child's exit code: report and keep going.

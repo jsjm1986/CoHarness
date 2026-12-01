@@ -50,6 +50,7 @@ A backend subclasses `FileSystem` and implements sixteen primitives.
 | `stat(target, signal?)` | Return `FsInfo` metadata (`version`, `type`, optional `size`), or `undefined` when the target is absent. Never content. |
 | `lstat(path, opts?, signal?)` | Return `FsPathInfo` metadata without following the final path component when it is a symlink. This is path-shaped so consumers can reject repository-owned symlinks before `resolve` follows them into a target. |
 | `readText(target, signal?)` | Read the whole regular text file as one decoded string. Owns regular-file checks, UTF-8 decoding, binary/NUL rejection (`FS_NOT_TEXT`). |
+| `readEditText(target, signal?, maxBytes?)` | Read complete UTF-8 text for mutation preflight within the provider budget `editMaxBytes` (16 MiB by default) and any smaller caller limit. Oversize files fail with `FS_TOO_LARGE`. |
 | `streamText(target, signal?)` | Stream the same text as decoded chunks for large files (cross-chunk UTF-8 decoding stays here); consumers that need a byte ceiling enforce it while consuming the stream. |
 | `readBytes(target, signal, maxBytes)` | Read a complete regular file as raw bytes with no decoding or binary rejection. `maxBytes` is required and bounds the complete content at this seam: a known or discovered overflow fails with `FS_TOO_LARGE` instead of truncating or buffering without a bound. |
 | `readByteRange(target, range, signal?)` | Read a zero-based bounded raw-byte window without buffering bytes outside the requested range; an offset at or beyond EOF returns an empty array. |

@@ -330,11 +330,13 @@ export function apply(ctx: Context, config: Config): void {
     // deployment meant to authenticate differently.
     if (ref === undefined) return undefined
     const credentials = ctx.get('credentials')
+    const managed = provider.startsWith(ORGANIZATION_PROVIDER_PREFIX) || provider.startsWith(PROJECT_PROVIDER_PREFIX)
     const resolved = credentials !== undefined
-      ? await credentials.resolve(ref)
+      ? await credentials.resolve(ref, managed && profile.baseURL !== undefined ? { provider, baseURL: profile.baseURL } : undefined)
       // Without the seam the environment is the whole credential plane.
       : launchEnvironmentOf(ctx).get(ref)
-    if (resolved !== undefined && resolved.value.length > 0) return {
+    if (resolved !== undefined && resolved.value.length > 0
+      && (!managed || resolved.source === 'organization' || resolved.source === 'project')) return {
       value: assertUsableApiKey(resolved.value, 'llm-pi-ai', ref),
       source: resolved.source,
     }

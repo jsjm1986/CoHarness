@@ -105,6 +105,7 @@ export type {
   CordisDynamicPluginId,
   CordisDynamicPluginRunId,
   CordisDynamicRunMode,
+  CordisInspectConnectionId,
   CordisInspectMethodManifest,
   CordisInspectPlatform,
   CordisInspectProviderManifest,

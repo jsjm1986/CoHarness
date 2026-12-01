@@ -5,7 +5,9 @@ import type { GatewayModelBudget } from './gateway-model-budget.ts'
 import type { RuntimeId, RuntimeNodeId } from './runtime-catalog.ts'
 import { personalRuntimeLayout, type PersonalRuntimeStorage } from './runtime-layout.ts'
 import { prepareRuntimeProfileDirectory } from './user-data.ts'
+import { personalRuntimeSystemUser } from './user-name.ts'
 import { prepareProjectRuntimeData } from './project-runtime-data.ts'
+import { LinuxRuntimeDirectory, removeLinuxRuntimeEntry, replaceLinuxRuntimeFile } from './linux-runtime-directory.ts'
 import type { Branded } from '@deepseek-ai/dsh-brand'
 import { CollaborationDeniedError } from './collaboration.ts'
 import { requireSqliteAdministrator } from './administrator-authority.ts'
@@ -36,7 +38,7 @@ import { RuntimeLaunchTiming } from './runtime-launch-timing.ts'
 import type { RuntimeStartIntent, RuntimeTarget } from './runtime-instance-types.ts'
 import type { UserRow } from './auth.ts'
 import type { GatewayConfig } from './config.ts'
-import type { ProjectOrigin } from './projects.ts'
+import type { ProjectKind, ProjectOrigin } from './projects.ts'
 import {
   LocalLauncher,
   RuntimeLaunchCleanupError,
@@ -101,9 +103,10 @@ interface InstanceOwner extends PersonalRuntimeStorage {
  * @param cfg - local deployment directory and launcher policy.
  * @param path - stored project directory.
  * @param origin - stored creation source; omitted legacy callers use administrator policy.
+ * @param kind - persisted project category, used for the reserved Steward workspace.
  * @returns the validated canonical directory.
  */
-export function validateProjectRuntimePath(cfg: GatewayConfig, path: string, origin: ProjectOrigin = 'admin'): string {
+export function validateProjectRuntimePath(cfg: GatewayConfig, path: string, origin: ProjectOrigin = 'admin', kind?: ProjectKind): string {
   let canonical: string
   try {
     canonical = realpathSync(path)
@@ -125,7 +128,9 @@ export function validateProjectRuntimePath(cfg: GatewayConfig, path: string, ori
   // Local development projects may intentionally live inside the checkout
   // (the local launcher has no mount namespace). Systemd launches must repeat
   // the full reserved/root policy immediately before constructing BindPaths.
-  if (cfg.launcher === 'systemd') assertProjectImportPathAllowed(cfg, canonical, { allowUserProjectsRoot: origin === 'user' })
+  if (cfg.launcher === 'systemd') {
+    assertProjectImportPathAllowed(cfg, canonical, { allowUserProjectsRoot: origin === 'user', assignedSteward: kind === 'steward' })
+  }
   return canonical
 }
 
@@ -811,8 +816,7 @@ export class InstanceManager {
       if (runtime.kind === 'project' && this.cfg.launcher === 'systemd') {
         await prepareProjectRuntimeData(this.cfg, runtime.ownerId, runtime.systemUser, INSTANCE_PROFILE, AbortSignal.timeout(this.cfg.readinessTimeoutMs),runtime.dshHome)
       }
-      this.mountPolicyBundles(runtime)
-      this.seedDefaultEnv(runtime)
+      this.prepareRuntimeProfile(runtime)
       await this.beforeStart?.(runtime, 'recovery-inspection')
     })
   }
@@ -1291,7 +1295,7 @@ export class InstanceManager {
         user,
         username: user.username,
         runtimeKey: personalRuntimeLayout(this.cfg, user).runtimeKey,
-        systemUser: `harness-${user.username}`,
+        systemUser: personalRuntimeSystemUser(this.cfg, user.username),
         privileged: user.role === 'admin',
         port: selectedPort ?? await this.portOf(target),
         homePath: user.homePath,
@@ -1313,7 +1317,7 @@ export class InstanceManager {
     // database kind, not the caller's flag, authorizes the privileged unit so
     // a forged subject cannot elevate a standard project.
     const steward = subject.steward === true && owner.projectKind === 'steward' && this.cfg.steward.enabled
-    const projectPath = validateProjectRuntimePath(this.cfg, subject.path, owner.projectOrigin)
+    const projectPath = validateProjectRuntimePath(this.cfg, subject.path, owner.projectOrigin, owner.projectKind)
     return {
       kind: 'project',
       ownerId: subject.id,
@@ -1596,18 +1600,22 @@ export class InstanceManager {
     })
   }
 
-  private removeInstalledPolicyPackage(packagePath: string): void {
+  private removeInstalledPolicyPackage(packagePath: string, linuxParent?: LinuxRuntimeDirectory): void {
     const entry = lstatSync(packagePath, { throwIfNoEntry: false })
     if (entry === undefined) return
+    if (!entry.isDirectory() && !entry.isSymbolicLink()) throw new Error(`policy package target is not a directory: ${packagePath}`)
+    if (linuxParent !== undefined) {
+      removeLinuxRuntimeEntry(linuxParent, basename(packagePath))
+      return
+    }
     if (entry.isSymbolicLink()) {
       unlinkSync(packagePath)
       return
     }
-    if (!entry.isDirectory()) throw new Error(`policy package target is not a directory: ${packagePath}`)
     rmSync(packagePath, { recursive: true })
   }
 
-  private materializePolicyPackage(sourceDir: string, targetDir: string, patchFiles: string[]): void {
+  private materializePolicyPackage(sourceDir: string, targetDir: string, patchFiles: string[], linuxParent?: LinuxRuntimeDirectory): void {
     const manifest = join(sourceDir, 'package.json')
     const lib = join(sourceDir, 'lib')
     if (!existsSync(manifest) || !existsSync(lib)) {
@@ -1622,27 +1630,39 @@ export class InstanceManager {
       `.${basename(targetDir)}-${process.pid}-${randomBytes(6).toString('hex')}.tmp`,
     )
     mkdirSync(stagingDir, { mode: 0o700 })
+    let staged: LinuxRuntimeDirectory | undefined
     try {
-      copyFileSync(manifest, join(stagingDir, 'package.json'))
-      cpSync(lib, join(stagingDir, 'lib'), { recursive: true, dereference: true })
+      staged = linuxParent?.child(basename(stagingDir))
+      if (staged !== undefined) {
+        const info = staged.stat()
+        if (info.uid !== process.getuid!() || (info.mode & 0o777) !== 0o700) {
+          throw new Error('Policy staging directory must belong to the Gateway account')
+        }
+      }
+      const destination = staged?.path ?? stagingDir
+      copyFileSync(manifest, join(destination, 'package.json'))
+      cpSync(lib, join(destination, 'lib'), { recursive: true, dereference: true })
       // Display metadata resolves through the materialized copy, so the locale
       // dictionaries ship beside lib; without them the plugin list falls back
       // to the raw manifest name and description.
       const localeDir = join(sourceDir, 'locale')
-      if (existsSync(localeDir)) cpSync(localeDir, join(stagingDir, 'locale'), { recursive: true, dereference: true })
+      if (existsSync(localeDir)) cpSync(localeDir, join(destination, 'locale'), { recursive: true, dereference: true })
       const bundlePatch = join(sourceDir, 'cordis.patch.yml')
       const copiedPatches = new Set(existsSync(bundlePatch) ? [bundlePatch, ...patchFiles] : patchFiles)
       const adminPatch = join(sourceDir, ADMIN_GUARD_PATCH_FILENAME)
       if (existsSync(adminPatch)) copiedPatches.add(adminPatch)
       for (const patchFile of copiedPatches) {
-        copyFileSync(patchFile, join(stagingDir, basename(patchFile)))
+        copyFileSync(patchFile, join(destination, basename(patchFile)))
       }
-      this.preparePolicyArtifactAccess(stagingDir)
-      this.removeInstalledPolicyPackage(targetDir)
+      this.preparePolicyArtifactAccess(destination)
+      this.removeInstalledPolicyPackage(targetDir, linuxParent)
+      staged?.assertCurrent(stagingDir)
       renameSync(stagingDir, targetDir)
     } catch (error) {
-      this.removeInstalledPolicyPackage(stagingDir)
+      this.removeInstalledPolicyPackage(stagingDir, linuxParent)
       throw error
+    } finally {
+      staged?.close()
     }
   }
 
@@ -1664,7 +1684,31 @@ export class InstanceManager {
    * into the one home-level patch file dsh loads. Turning the directory guard
    * off must never turn model authorization or usage accounting off.
    */
-  private mountPolicyBundles(runtime: RuntimeLaunchContext): void {
+  private prepareRuntimeProfile(runtime: RuntimeLaunchContext): void {
+    const { dshHome } = runtime
+    if (this.cfg.launcher !== 'systemd') {
+      this.mountPolicyBundles(runtime, prepareRuntimeProfileDirectory(dshHome, INSTANCE_PROFILE, runtime.retainedData))
+      this.seedDefaultEnv(runtime)
+      return
+    }
+    const home = LinuxRuntimeDirectory.open(dshHome, !runtime.retainedData)
+    try {
+      const profile = home.descendant(['profiles', INSTANCE_PROFILE, 'node_modules', '@deepseek-ai'], home.stat())
+      try {
+        this.mountPolicyBundles(runtime, profile.path, home, profile)
+      } finally {
+        profile.close()
+      }
+      this.seedDefaultEnv(runtime, home)
+      home.assertCurrent(dshHome)
+    } finally {
+      home.close()
+    }
+  }
+
+  private mountPolicyBundles(
+    runtime: RuntimeLaunchContext, packageParent: string, linuxHome?: LinuxRuntimeDirectory, linuxProfile?: LinuxRuntimeDirectory,
+  ): void {
     const governanceDir = this.cfg.modelGovernancePackage
     const governancePatch = join(governanceDir, 'cordis.patch.yml')
     if (!existsSync(join(governanceDir, 'package.json')) || !existsSync(governancePatch)) {
@@ -1672,28 +1716,19 @@ export class InstanceManager {
     }
 
     const dshHome = runtime.dshHome
-    const packageParent = prepareRuntimeProfileDirectory(dshHome, INSTANCE_PROFILE, runtime.retainedData)
     // Policy copies placed in the shared `profiles/node_modules` fallback by
     // earlier releases are unreachable under runtime resolution; drop them.
-    const legacyParent = join(dshHome, 'profiles', 'node_modules', '@deepseek-ai')
-    for (const name of [
-      'dsh-model-governance',
-      'dsh-directory-guard',
-      'dsh-steward-tools',
-      'dsh-experimental-computer-use-cua-driver-mcp',
-    ]) {
-      this.removeInstalledPolicyPackage(join(legacyParent, name))
-    }
+    this.removeLegacyPolicyPackages(dshHome, linuxHome)
     try {
       // Policy copies live in the instance profile's own node_modules. Peer
       // imports inside them resolve through the runtime resolver's package
       // generation (the dsh installation closure), so only the policy packages
       // themselves — which no manifest declares — need a physical copy here.
       const governancePackage = join(packageParent, 'dsh-model-governance')
-      this.materializePolicyPackage(governanceDir, governancePackage, [governancePatch])
+      this.materializePolicyPackage(governanceDir, governancePackage, [governancePatch], linuxProfile)
       const guardPatch = this.cfg.guardPatch
       const guardPackage = join(packageParent, 'dsh-directory-guard')
-      this.removeInstalledPolicyPackage(guardPackage)
+      this.removeInstalledPolicyPackage(guardPackage, linuxProfile)
       if (guardPatch !== '') {
         if (!existsSync(guardPatch)) {
           throw new Error(`directory-guard patch not found: ${guardPatch} (set HGW_GUARD_PATCH=off to disable)`)
@@ -1707,7 +1742,7 @@ export class InstanceManager {
           }
           guardPatchFiles.push(adminPatch)
         }
-        this.materializePolicyPackage(guardDir, guardPackage, guardPatchFiles)
+        this.materializePolicyPackage(guardDir, guardPackage, guardPatchFiles, linuxProfile)
       }
       if (runtime.project?.steward === true) {
         // The resident steward mounts its operator tools from a deployment
@@ -1722,6 +1757,7 @@ export class InstanceManager {
           stewardPackage,
           join(packageParent, 'dsh-steward-tools'),
           [stewardPatch],
+          linuxProfile,
         )
       }
       if (this.cfg.desktopId !== undefined) {
@@ -1733,11 +1769,32 @@ export class InstanceManager {
           this.cfg.desktopDriverPackage,
           join(packageParent, 'dsh-experimental-computer-use-cua-driver-mcp'),
           [],
+          linuxProfile,
         )
       }
-      writeFileSync(join(dshHome, 'cordis.patch.yml'), policyPatchText(this.cfg, launchVariantOf(runtime)))
+      const patch = policyPatchText(this.cfg, launchVariantOf(runtime))
+      if (linuxHome === undefined) writeFileSync(join(dshHome, 'cordis.patch.yml'), patch)
+      else replaceLinuxRuntimeFile(linuxHome, 'cordis.patch.yml', patch, 0o600, linuxHome.stat())
     } catch (error) {
       throw new Error(`policy bundle mount failed for ${runtime.runtimeKey ?? runtime.username}: ${String(error)}`)
+    }
+  }
+
+  private removeLegacyPolicyPackages(dshHome: string, linuxHome?: LinuxRuntimeDirectory): void {
+    let legacy: LinuxRuntimeDirectory | undefined
+    try {
+      legacy = linuxHome?.descendant(['profiles', 'node_modules', '@deepseek-ai'])
+    } catch (error) {
+      if (error instanceof Error && (error as NodeJS.ErrnoException).code === 'ENOENT') return
+      throw error
+    }
+    try {
+      const path = legacy?.path ?? join(dshHome, 'profiles', 'node_modules', '@deepseek-ai')
+      for (const name of ['dsh-model-governance', 'dsh-directory-guard', 'dsh-steward-tools', 'dsh-experimental-computer-use-cua-driver-mcp']) {
+        this.removeInstalledPolicyPackage(join(path, name), legacy)
+      }
+    } finally {
+      legacy?.close()
     }
   }
 
@@ -1747,14 +1804,18 @@ export class InstanceManager {
    * rotated company key propagates. Personal runtimes retain their managed
    * override; project runtimes remove it and expose credential writes as read-only.
    */
-  private seedDefaultEnv(runtime: RuntimeLaunchContext): void {
+  private seedDefaultEnv(runtime: RuntimeLaunchContext, linuxHome?: LinuxRuntimeDirectory): void {
     if (runtime.kind === 'project') {
-      rmSync(join(runtime.dshHome, MANAGED_CREDENTIALS_FILENAME), { force: true })
+      rmSync(join(linuxHome?.path ?? runtime.dshHome, MANAGED_CREDENTIALS_FILENAME), { force: true })
     }
     const source = this.cfg.defaultEnvFile
     if (source === '') return
     if (!existsSync(source)) throw new Error(`default env file not found: ${source} (unset HGW_DEFAULT_ENV_FILE to disable)`)
     const dshHome = runtime.dshHome
+    if (linuxHome !== undefined) {
+      replaceLinuxRuntimeFile(linuxHome, '.env', readFileSync(source), 0o600, linuxHome.stat())
+      return
+    }
     if(!runtime.retainedData)mkdirSync(dshHome, { recursive: true })
     copyFileSync(source, join(dshHome, '.env'))
     if (process.platform !== 'win32') {
@@ -1815,8 +1876,7 @@ export class InstanceManager {
         await prepareProjectRuntimeData(this.cfg, runtime.ownerId, runtime.systemUser, INSTANCE_PROFILE, signal,runtime.dshHome)
         timing?.mark('projectDataReady')
       }
-      this.mountPolicyBundles(runtime)
-      this.seedDefaultEnv(runtime)
+      this.prepareRuntimeProfile(runtime)
       timing?.mark('profileReady')
       await this.beforeStart?.(runtime, 'launch')
       if (this.beforeStart !== undefined) timing?.mark('policiesReady')
@@ -1830,6 +1890,10 @@ export class InstanceManager {
         gatewayUrl: `http://127.0.0.1:${String(this.cfg.port)}`,
         organization: this.cfg.organizationSlug,
         runtime: { ...runtime.target, generation },
+        ...(runtime.kind === 'project' ? {
+          approvedPluginMarketIndexes: this.cfg.projectPluginMarketIndexes,
+          trustedWebProxyOrigins: this.cfg.trustedProjectWebProxyOrigins,
+        } : {}),
         ...(this.security.nodeId === undefined ? {} : { nodeId: this.security.nodeId }),
         token: runtimeToken,
         principalPublicKey: this.security.principalPublicKey,

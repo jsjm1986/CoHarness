@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/web/web-fetch-http/README.md
 document:
-  en: 67e902286c2faa85c3b52dba32f3a3a2c062590d
-  zh: 2d73bf12cb47854fa889613f6bb7b4fbad9788bb
+  en: 743dc2c5885ec5284d7d745f48dde1df144962c7
+  zh: 2d22917bc5ef7a30813fd4d5b46744c823bb860b
 /:
   en: c0727a21226aef6a
   zh: 61495d48365178df
@@ -12,8 +12,8 @@ document:
   en: 407a8b24ca0bd3ef
   zh: 4d5515d87911ca3d
 /deepseek-ai-dsh-web-fetch-http/summary:
-  en: 88157c32f36635d5
-  zh: a149d576df0349bc
+  en: c0f55f91efe2607c
+  zh: 8fc7ad6a35687096
 /deepseek-ai-dsh-web-fetch-http/table-of-contents:
   en: 5c991629aea94a97
   zh: 8e3a6e65b52b63bd
@@ -21,11 +21,11 @@ document:
   en: 6afcc75af147586a
   zh: 561d355bce906d00
 /deepseek-ai-dsh-web-fetch-http/transport-hygiene:
-  en: 4afe93dd6197d41a
-  zh: 763c1f06e4fd0d23
+  en: d81a49eeda5d61b4
+  zh: d2d65bf6d1eae858
 /deepseek-ai-dsh-web-fetch-http/config:
-  en: 48fe3f624af70a95
-  zh: 0effe6dd20b6d9ec
+  en: 96ef2b674267a819
+  zh: eb8ad9385e296562
 /deepseek-ai-dsh-web-fetch-http/model-experience:
   en: 5c488f8d23ce3e90
   zh: 3cc8f8dc3ab60b65
@@ -33,8 +33,8 @@ document:
   en: 40294c1c31b74824
   zh: e7633834bd22a05d
 /deepseek-ai-dsh-web-fetch-http/known-limitations-and-deferred-work:
-  en: 0bacfff72631f3fe
-  zh: 8fb55befb8cd56be
+  en: e72cff906ac1192b
+  zh: ebd67547b282cc91
 /deepseek-ai-dsh-web-fetch-http/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

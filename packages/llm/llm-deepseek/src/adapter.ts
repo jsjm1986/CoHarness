@@ -20,6 +20,7 @@ import { deepSeekSearchOperations } from './search-operation.ts'
 
 /** DeepSeek provider using Messages content and native thinking replay. */
 export class DeepSeekAdapter<C extends Connection = Connection> extends LlmAdapter {
+  override readonly reportsDispatchCredential = true
   private readonly files: DeepSeekFileStore
   private readonly imageAccess: ImageAttachmentAccessResolver = (ref) => {
     const attachments = this.dependencies.resolveAttachments?.()
@@ -98,10 +99,12 @@ export class DeepSeekAdapter<C extends Connection = Connection> extends LlmAdapt
       options.messages, connection, options.model, this.dependencies.resolveAttachments?.(), this.imageAccess, signal,
     )
     const auth = await this.dependencies.resolveAuth(connection)
+    const dispatch = dispatchRequest === undefined ? undefined
+      : (<T>(request: () => Promise<T>) => dispatchRequest(request, auth.credentialSource))
     try {
       const files = new RequestFiles(this.files, {
         baseURL: connection.baseURL, headers: auth.headers,
-        ...dispatchRequest === undefined ? {} : { dispatchRequest },
+        ...dispatch === undefined ? {} : { dispatchRequest: dispatch },
       },
       connection.filePolicy, connection.filesApiTimeoutMs, signal, activity)
       let inline = false
@@ -151,7 +154,7 @@ export class DeepSeekAdapter<C extends Connection = Connection> extends LlmAdapt
             ...options.purpose === 'compaction' ? { 'x-deepseek-harness-compact': '1' } : {},
           },
         })
-        const response = await (dispatchRequest === undefined ? send() : dispatchRequest(send))
+        const response = await (dispatch === undefined ? send() : dispatch(send))
         if (!response.ok) {
           const text = await response.text()
           let raw: unknown

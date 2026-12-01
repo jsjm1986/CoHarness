@@ -13,9 +13,9 @@
  */
 
 import { grantWrite, revokeWrite } from './acl.ts'
-import { allocPtrSlot, decodePtr, isNullPtr, throwLastError, win32Sync } from './ffi.ts'
+import { freeAllocatedMemory, isNullPtr, throwLastError, win32Sync } from './ffi.ts'
 import type { NativePtr, Win32Bindings } from './ffi.ts'
-import { makeWellKnownSid } from './token.ts'
+import { makeWellKnownSid, parseStringSid } from './token.ts'
 import * as abi from './win32-abi.ts'
 
 /**
@@ -38,6 +38,7 @@ export class AclWriteGrant {
   private readonly worldSidPtr: NativePtr
   private readonly revocablePaths: string[] = []
   private readonly standingPaths: string[] = []
+  private disposed = false
 
   private constructor(
     api: Win32Bindings,
@@ -64,21 +65,14 @@ export class AclWriteGrant {
    */
   static create(writeSid: string, api?: Win32Bindings): AclWriteGrant {
     const bindings = api ?? win32Sync()
-    const sidSlot = allocPtrSlot()
-    if (bindings.convertStringSidToSidW(writeSid, sidSlot) === 0) {
-      throwLastError(bindings, 'ConvertStringSidToSidW', writeSid)
-    }
-    const sidPtr = decodePtr(sidSlot)
-    if (sidPtr === null) throwLastError(bindings, 'ConvertStringSidToSidW', `null SID for ${writeSid}`)
+    const sidPtr = parseStringSid(bindings, writeSid)
     try {
       const lowLabelSidPtr = makeWellKnownSid(bindings, abi.WinLowLabelSid)
       try {
         const worldSidPtr = makeWellKnownSid(bindings, abi.WinWorldSid)
         return new AclWriteGrant(bindings, sidPtr, lowLabelSidPtr, worldSidPtr, writeSid)
       } catch (error) {
-        // The Low label SID is LocalAlloc'd: release it before the world-SID
-        // failure propagates to the sidPtr release below.
-        bindings.localFree(lowLabelSidPtr)
+        freeAllocatedMemory(lowLabelSidPtr)
         throw error
       }
     } catch (error) {
@@ -103,6 +97,7 @@ export class AclWriteGrant {
    *   dispose — the temp-directory lifecycle).
    */
   add(path: string, standing = false): void {
+    if (this.disposed) throw new Error('AclWriteGrant is disposed')
     ;(standing ? this.standingPaths : this.revocablePaths).push(path)
     grantWrite(this.api, path, this.sidPtr, this.lowLabelSidPtr, this.worldSidPtr)
   }
@@ -114,6 +109,8 @@ export class AclWriteGrant {
 
   /** Revoke every revocable grant (standing security descriptor edits stay) and free the SIDs; reports every cleanup failure. */
   dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
     const failures: unknown[] = []
     for (const path of this.revocablePaths) {
       try {
@@ -122,14 +119,14 @@ export class AclWriteGrant {
         failures.push(error)
       }
     }
-    for (const [label, sidPtr] of [
-      ['write SID', this.sidPtr],
-      ['Low label SID', this.lowLabelSidPtr],
-      ['world SID', this.worldSidPtr],
-    ] as const) {
+    try {
+      if (!isNullPtr(this.api.localFree(this.sidPtr))) throwLastError(this.api, 'LocalFree', 'write SID')
+    } catch (error) {
+      failures.push(error)
+    }
+    for (const sid of [this.lowLabelSidPtr, this.worldSidPtr]) {
       try {
-        const freed = this.api.localFree(sidPtr)
-        if (!isNullPtr(freed)) throwLastError(this.api, 'LocalFree', label)
+        freeAllocatedMemory(sid)
       } catch (error) {
         failures.push(error)
       }

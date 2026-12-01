@@ -7,6 +7,7 @@ import type { UserRow } from '../auth.ts'
 import { CollaborationDeniedError } from '../collaboration.ts'
 import type {
   CredentialClass,
+  ManagedCredentialUse,
   ModelProviderInput,
   ModelProviderProtocol,
   ModelProviderRow,
@@ -173,6 +174,12 @@ function providerCredentialRef(provider: string): string {
 /** Runtime route id for a project-local Provider; the project id prevents cross-project collisions. */
 export function projectRuntimeProviderKey(projectId: number, provider: string): string {
   return `project-${String(projectId)}-${provider}`
+}
+
+function projectCredentialProvider(projectId: number, use: ManagedCredentialUse | undefined): string | null {
+  if (use === undefined) return null
+  const prefix = projectRuntimeProviderKey(projectId, '')
+  return use.provider.startsWith(prefix) ? use.provider.slice(prefix.length) : ''
 }
 
 /** Stable encrypted-credential reference for one project-local Provider. */
@@ -849,6 +856,7 @@ export class PostgresModelGovernanceService {
     baseURL?: string
     api?: string
     apiKey?: string
+    signal?: AbortSignal
   }): Promise<Array<{ id: string; name?: string; contextWindow?: number; maxTokens?: number }>> {
     const { actorUserId, ...draft } = request
     const prepared = await transaction(this.context.pool, async client => {
@@ -857,7 +865,7 @@ export class PostgresModelGovernanceService {
         ? await this.organizationCredentialForProvider(client, draft.provider, draft.baseURL, draft.api)
         : undefined
       return { ...draft, ...draft.apiKey !== undefined || stored === undefined ? {} : { apiKey: stored } }
-    })
+    }, request.signal)
     return discoverOrganizationModels({ ...prepared, allowPrivateNetwork: true })
   }
 
@@ -1062,6 +1070,7 @@ export class PostgresModelGovernanceService {
     baseURL?: string
     api?: string
     apiKey?: string
+    signal?: AbortSignal
     allowPrivateNetwork: boolean
   }): Promise<Array<{ id: string; name?: string; contextWindow?: number; maxTokens?: number }>> {
     const prepared = await transaction(this.context.pool, async (client) => {
@@ -1071,7 +1080,7 @@ export class PostgresModelGovernanceService {
         : undefined
       const { projectId: _projectId, actorUserId: _actorUserId, ...draft } = request
       return { ...draft, ...request.apiKey !== undefined || stored === undefined ? {} : { apiKey: stored } }
-    })
+    }, request.signal)
     return discoverOrganizationModels(prepared)
   }
 
@@ -1318,11 +1327,11 @@ export class PostgresModelGovernanceService {
   }
 
   /** Resolve a credential owned by either the organization or the active project. */
-  async resolveManagedCredential(subject: ModelUsageSubject, ref: string): Promise<string | null> {
+  async resolveManagedCredential(subject: ModelUsageSubject, ref: string, use?: ManagedCredentialUse): Promise<string | null> {
     if (subject.kind === 'project' && ref.startsWith('DSH_PROJECT_')) {
-      return this.resolveProjectCredential(subject.id, ref)
+      return this.resolveProjectCredential(subject.id, ref, use)
     }
-    const row = await this.readOrganizationCredential(subject, ref)
+    const row = await this.readOrganizationCredential(subject, ref, undefined, use)
     return row === undefined ? null : this.decryptOrganizationCredential(row)
   }
 
@@ -1332,11 +1341,12 @@ export class PostgresModelGovernanceService {
    * @param subject - recognized personal or project Runtime coordinates.
    * @param ref - managed Provider's credential reference.
    * @param fence - exact Runtime bearer and the Gateway's write epoch.
+   * @param use - retained route and endpoint; legacy Runtime requests omit these fields.
    * @returns The credential result, an invalid Runtime, or a closed maintenance gate.
    */
-  async resolveRuntimeCredential(subject: RuntimeCredentialSubject, ref: string, fence: PersonalExecutionWriteFence):
+  async resolveRuntimeCredential(subject: RuntimeCredentialSubject, ref: string, fence: PersonalExecutionWriteFence, use?: ManagedCredentialUse):
     Promise<{ status: 'ok'; value: string | null } | { status: 'invalid-runtime-token' | 'stale-epoch' | 'maintenance' }> {
-    if (subject.target.kind === 'user') return this.resolvePersonalRuntimeCredential(subject, ref, fence)
+    if (subject.target.kind === 'user') return this.resolvePersonalRuntimeCredential(subject, ref, fence, use)
     if (subject.organizationId !== this.context.organizationId || subject.target.runtimeId === undefined) {
       return { status: 'invalid-runtime-token' }
     }
@@ -1344,17 +1354,17 @@ export class PostgresModelGovernanceService {
     const row = ref.startsWith('DSH_PROJECT_')
       ? await this.readProjectRuntimeCredential(subject.target.id, ref, {
         runtimeId: subject.target.runtimeId, generation: subject.generation, bearerHash, epoch: fence.epoch,
-      })
+      }, use)
       : await this.readOrganizationCredential(subject.target, ref, {
         runtimeId: subject.target.runtimeId, generation: subject.generation, bearerHash, epoch: fence.epoch,
-      })
+      }, use)
     if (row === undefined) return { status: 'invalid-runtime-token' }
     if (row.verdict !== 'open') return { status: row.verdict }
     return { status: 'ok', value: this.decryptOrganizationCredential(row) }
   }
 
   private async readProjectRuntimeCredential(projectId: number, ref: string,
-    runtime: { runtimeId: RuntimeId; generation: number; bearerHash: Buffer; epoch: bigint }): Promise<OrganizationCredentialLookup | undefined> {
+    runtime: { runtimeId: RuntimeId; generation: number; bearerHash: Buffer; epoch: bigint }, use?: ManagedCredentialUse): Promise<OrganizationCredentialLookup | undefined> {
     const result = await this.context.pool.query<OrganizationCredentialLookup>(`WITH authority AS MATERIALIZED (
         SELECT owner.id AS project_id,
           CASE WHEN COALESCE(control.write_epoch,1)<>$8 THEN 'stale-epoch'
@@ -1379,10 +1389,11 @@ export class PostgresModelGovernanceService {
           JOIN harness.project_model_catalog model ON model.organization_id=provider.organization_id
             AND model.project_id=provider.project_id AND model.provider_id=provider.id AND model.enabled
           WHERE provider.organization_id=$1 AND provider.project_id=authority.project_id AND provider.credential_ref=$2
+            AND ($9::text IS NULL OR (provider.provider_key=$9 AND provider.base_url=$10))
             AND provider.status='enabled' LIMIT 1
         ) credential ON authority.verdict='open'`,
     [this.context.organizationId, ref, projectId, this.context.nodeId,
-      runtime.runtimeId, runtime.generation, runtime.bearerHash, String(runtime.epoch)])
+      runtime.runtimeId, runtime.generation, runtime.bearerHash, String(runtime.epoch), projectCredentialProvider(projectId, use), use?.baseURL ?? null])
     return result.rows[0]
   }
 
@@ -1391,23 +1402,24 @@ export class PostgresModelGovernanceService {
    * @param subject - recognized personal Runtime coordinates.
    * @param ref - managed Provider's credential reference.
    * @param fence - exact Runtime bearer and the Gateway's write epoch.
+   * @param use - retained route and endpoint; legacy Runtime requests omit these fields.
    * @returns The credential result, an invalid Runtime, or a closed maintenance gate.
    */
-  async resolvePersonalRuntimeCredential(subject: RuntimeCredentialSubject, ref: string, fence: PersonalExecutionWriteFence):
+  async resolvePersonalRuntimeCredential(subject: RuntimeCredentialSubject, ref: string, fence: PersonalExecutionWriteFence, use?: ManagedCredentialUse):
     Promise<{ status: 'ok'; value: string | null } | { status: 'invalid-runtime-token' | 'stale-epoch' | 'maintenance' }> {
     if (subject.organizationId !== this.context.organizationId || subject.target.kind !== 'user'
       || subject.target.runtimeId === undefined || subject.contentBinding !== undefined) return { status: 'invalid-runtime-token' }
     const row = await this.readOrganizationCredential(subject.target, ref, {
       runtimeId: subject.target.runtimeId, generation: subject.generation,
       bearerHash: createHash('sha256').update(fence.bearer).digest(), epoch: fence.epoch,
-    })
+    }, use)
     if (row === undefined) return { status: 'invalid-runtime-token' }
     if (row.verdict !== 'open') return { status: row.verdict }
     return { status: 'ok', value: this.decryptOrganizationCredential(row) }
   }
 
   private async readOrganizationCredential(subject: ModelUsageSubject, ref: string,
-    runtime?: { runtimeId: RuntimeId; generation: number; bearerHash: Buffer; epoch: bigint }): Promise<OrganizationCredentialLookup | undefined> {
+    runtime?: { runtimeId: RuntimeId; generation: number; bearerHash: Buffer; epoch: bigint }, use?: ManagedCredentialUse): Promise<OrganizationCredentialLookup | undefined> {
     const authorization = subject.kind === 'user'
       ? `EXISTS(SELECT 1 FROM harness.model_catalog model
           JOIN harness.users target ON target.organization_id=model.organization_id AND target.public_id=$3 AND target.deleted_at IS NULL
@@ -1433,9 +1445,10 @@ export class PostgresModelGovernanceService {
       JOIN harness.organization_model_credentials credential ON credential.organization_id=provider.organization_id
         AND credential.provider_id=provider.id
       WHERE provider.organization_id=$1 AND provider.credential_ref=$2
+        AND ($4::text IS NULL OR (provider.provider_key=$4 AND provider.base_url=$5))
         AND provider.source='managed' AND provider.status='enabled' AND ${authorization}
       LIMIT 1`
-    const coordinates = [this.context.organizationId, ref, subject.id]
+    const coordinates = [this.context.organizationId, ref, subject.id, use?.provider ?? null, use?.baseURL ?? null]
     const ownerCheck = subject.kind === 'user'
       ? `JOIN harness.users owner ON (owner.organization_id,owner.id)=(i.organization_id,i.user_id)
           AND owner.public_id=$3 AND owner.status='active' AND owner.deleted_at IS NULL
@@ -1450,13 +1463,13 @@ export class PostgresModelGovernanceService {
     const result = runtime === undefined
       ? await this.context.pool.query<OrganizationCredentialLookup>(`SELECT 'open' verdict,credential.* FROM (${credential}) credential`, coordinates)
       : await this.context.pool.query<OrganizationCredentialLookup>(`WITH authority AS MATERIALIZED (
-          SELECT CASE WHEN COALESCE(control.write_epoch,1)<>$8 THEN 'stale-epoch'
+          SELECT CASE WHEN COALESCE(control.write_epoch,1)<>$10 THEN 'stale-epoch'
             WHEN COALESCE(control.mode,'serving')<>'serving' THEN 'maintenance' ELSE 'open' END AS verdict
           FROM harness.instances i
           JOIN harness.organizations o ON o.id=i.organization_id AND o.status='active'
           ${ownerCheck}
           LEFT JOIN harness.cluster_control control ON control.organization_id=i.organization_id
-          WHERE i.organization_id=$1 AND i.assigned_node_id=$4 AND i.runtime_id=$5 AND i.generation=$6 AND i.runtime_token_hash=$7
+          WHERE i.organization_id=$1 AND i.assigned_node_id=$6 AND i.runtime_id=$7 AND i.generation=$8 AND i.runtime_token_hash=$9
             AND i.provisioning_state='ready' AND i.desired_state='running' AND i.observed_state IN ('starting','ready')
             AND harness.runtime_node_execution_allowed(i.organization_id,i.assigned_node_id,i.node_connection_id,i.node_connection_epoch)
             ${placementCheck}
@@ -1477,8 +1490,8 @@ export class PostgresModelGovernanceService {
   }
 
   /** Backward-compatible name used by older runtime compositions. */
-  async resolveOrganizationCredential(subject: ModelUsageSubject, ref: string): Promise<string | null> {
-    return this.resolveManagedCredential(subject, ref)
+  async resolveOrganizationCredential(subject: ModelUsageSubject, ref: string, use?: ManagedCredentialUse): Promise<string | null> {
+    return this.resolveManagedCredential(subject, ref, use)
   }
 
   /**
@@ -2688,7 +2701,7 @@ export class PostgresModelGovernanceService {
   }
 
   /** Resolve one project-owned encrypted credential after policy authorization. */
-  private async resolveProjectCredential(projectId: number, ref: string): Promise<string | null> {
+  private async resolveProjectCredential(projectId: number, ref: string, use?: ManagedCredentialUse): Promise<string | null> {
     const result = await this.context.pool.query<{
       provider_id: string
       key_version: number
@@ -2704,7 +2717,8 @@ export class PostgresModelGovernanceService {
       JOIN harness.project_model_catalog model ON model.organization_id=provider.organization_id
         AND model.project_id=provider.project_id AND model.provider_id=provider.id AND model.enabled
       WHERE project.organization_id=$1 AND project.public_id=$2 AND provider.credential_ref=$3
-        AND provider.status='enabled' LIMIT 1`, [this.context.organizationId, projectId, ref])
+        AND ($4::text IS NULL OR (provider.provider_key=$4 AND provider.base_url=$5))
+        AND provider.status='enabled' LIMIT 1`, [this.context.organizationId, projectId, ref, projectCredentialProvider(projectId, use), use?.baseURL ?? null])
     const row = result.rows[0]
     if (row === undefined) return null
     return this.credentialCipher.decrypt(this.context.organizationId, row.provider_id, {

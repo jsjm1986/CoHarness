@@ -277,54 +277,7 @@ interface RenderedFetch {
   truncated: boolean
 }
 
-/**
- * Render a fetch result to its bounded model-facing text and effective
- * truncation. The single source of both the `render` text and the fetch card's
- * `truncated`, so the card never disagrees with the text the model saw. The cap
- * limits the source prefix processed synchronously, then applies again where the
- * complete output — header, rendered body, and footer — is known.
- *
- * Package-internal: the only callers are {@link formatFetchOutput} and
- * {@link fetchMetaFromValue}, both reached through the tool registry, which
- * deep-freezes the result value before calling `output.render` and
- * `output.presentationMeta`. The conversion is memoized per
- * `(result, maxOutputChars)` so the synchronous DOM parse and turndown walk run
- * once, not twice, on that same frozen value. Keeping it unexported means no
- * caller can mutate a cached input or the returned {@link RenderedFetch}, so the
- * memo needs no defensive copy.
- *
- * @param result - the seam's fetch outcome.
- * @param maxOutputChars - cap on the complete returned string; a cut body gets
- *   the same fetch-something-narrower notice as provider-side truncation.
- * @returns the complete `Fetched <url> (HTTP <status>)`-headed text and whether
- *   the provider, a source cut, or the cap trimmed the content.
- */
-function renderFetchOutput(result: WebFetchResult, maxOutputChars: number): RenderedFetch {
-  const byCap = renderCache.get(result) ?? new Map<number, RenderedFetch>()
-  const cached = byCap.get(maxOutputChars)
-  if (cached !== undefined) return cached
-  const computed = computeFetchOutput(result, maxOutputChars)
-  byCap.set(maxOutputChars, computed)
-  renderCache.set(result, byCap)
-  return computed
-}
-
-/**
- * Per-result memo for {@link renderFetchOutput}, keyed first on the frozen
- * result value so a garbage-collected result drops its entry, then on the output
- * cap (a deployment constant per registration). Collapses the registry's twin
- * `render`/`presentationMeta` calls into one HTML→markdown conversion.
- */
-const renderCache = new WeakMap<WebFetchResult, Map<number, RenderedFetch>>()
-
-/**
- * The uncached conversion behind {@link renderFetchOutput}. Separated so the
- * memo wraps exactly one call site and the conversion logic stays pure.
- *
- * @param result - the seam's fetch outcome.
- * @param maxOutputChars - cap on the complete returned string.
- * @returns the bounded text and effective truncation.
- */
+/** Convert the body and apply the complete rendered-text cap. */
 function computeFetchOutput(result: WebFetchResult, maxOutputChars: number): RenderedFetch {
   const header = `Fetched ${result.url} (HTTP ${result.statusCode})\n\n${EXTERNAL_WEB_CONTENT_NOTICE}\n\n`
   const rendered = renderBody(result.body, maxOutputChars)
@@ -341,10 +294,10 @@ function computeFetchOutput(result: WebFetchResult, maxOutputChars: number): Ren
  *
  * @param result - the seam's fetch outcome.
  * @param maxOutputChars - cap on the complete returned string.
- * @returns the complete text from {@link renderFetchOutput}.
+ * @returns the complete text including its truncation notice.
  */
 export function formatFetchOutput(result: WebFetchResult, maxOutputChars: number): string {
-  return renderFetchOutput(result, maxOutputChars).text
+  return computeFetchOutput(result, maxOutputChars).text
 }
 
 /**
@@ -380,7 +333,7 @@ export interface WebFetchMeta {
 /**
  * Project a validated `web_fetch` output value into its replayable presentation
  * meta ({@link WebFetchMeta} as opaque JSON). `truncated` is the effective
- * truncation the model-facing text reflects (via {@link renderFetchOutput}), not
+ * truncation the model-facing text reflects (via {@link formatFetchOutput}), not
  * the provider-only `WebFetchResult.truncated`, so the fetch card never disagrees
  * with the returned text.
  *
@@ -390,7 +343,11 @@ export interface WebFetchMeta {
  * @returns the URL, status code, and effective truncation flag.
  */
 export function fetchMetaFromValue(value: WebFetchResult, maxOutputChars: number): JsonValue {
-  return { url: value.url, statusCode: value.statusCode, truncated: renderFetchOutput(value, maxOutputChars).truncated }
+  return fetchMeta(value, computeFetchOutput(value, maxOutputChars).truncated)
+}
+
+function fetchMeta(value: WebFetchResult, truncated: boolean): JsonValue {
+  return { url: value.url, statusCode: value.statusCode, truncated }
 }
 
 /**
@@ -445,6 +402,14 @@ export function presentFetchResult(args: { url: string }, result: ToolResult): W
  *   {@link formatFetchOutput}) and on source characters converted synchronously.
  */
 export function applyWebFetchTool(ctx: Context, timeoutMs: number, maxOutputChars: number): void {
+  const renders = new WeakMap<WebFetchResult, RenderedFetch>()
+  const render = (result: WebFetchResult): RenderedFetch => {
+    const cached = renders.get(result)
+    if (cached !== undefined) return cached
+    const value = computeFetchOutput(result, maxOutputChars)
+    renders.set(result, value)
+    return value
+  }
   ctx.systemPrompt.section({
     name: 'tool:web_fetch',
     order: ctx.systemPrompt.getSectionOrder('TOOL_WEB_FETCH'),
@@ -490,8 +455,8 @@ export function applyWebFetchTool(ctx: Context, timeoutMs: number, maxOutputChar
           truncated: { type: 'boolean', required: true },
         },
       },
-      render: (_args, value) => [{ type: 'text', text: formatFetchOutput(value, maxOutputChars) }],
-      presentationMeta: (_args, value) => fetchMetaFromValue(value, maxOutputChars),
+      render: (_args, value) => [{ type: 'text', text: render(value).text }],
+      presentationMeta: (_args, value) => fetchMeta(value, render(value).truncated),
     },
     timeoutMs,
     // Provider reads do not mutate parent-agent state.

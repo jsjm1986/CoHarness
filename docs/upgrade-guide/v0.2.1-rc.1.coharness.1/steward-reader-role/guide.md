@@ -1,0 +1,18 @@
+---
+kind: upgrade-guide
+description: Steward SQL reads and previews require a dedicated PostgreSQL login for their organization.
+---
+# Steward SQL reader login
+
+English | [中文](guide.zh.md)
+
+## Change
+
+Steward reads and `dry_run` plans authenticate to PostgreSQL with an organization-specific login. Its grants cover operational metadata. PostgreSQL filters those relations by organization. Approved writes continue through the existing audited transaction. With Steward enabled and the reader absent or invalid, reads and previews return `steward-reader-unavailable`.
+
+## Migration
+
+1. Apply Gateway PostgreSQL migration `152_steward_read_role.sql`.
+2. As the database operator, call `SELECT harness.provision_steward_reader('your-organization-slug');`. Set a password on the returned login using the database's credential provisioning procedure. Keep the login dedicated to this organization.
+3. Store the login's connection URL in a private file that the Gateway account can read. Place it outside the Runtime workspaces and Steward read roots. Set `HGW_STEWARD_READ_DATABASE_URL_FILE` to the absolute path on each enabled Steward Gateway.
+4. After restarting the Gateway, use `steward_query` to run `SELECT name FROM harness.projects` and confirm the result contains the organization's projects. `dry_run` plans require the reader to hold the corresponding PostgreSQL privileges.

@@ -407,7 +407,8 @@ export interface ToolRestriction {
  * @param execution - the identity-protected call after extensible pre-execute policy completed.
  * @returns a final denial reason, a denial with structured error identity, or `undefined` to leave the call allowed.
  */
-export type ToolGuard = (execution: Readonly<ToolExecution>) => string | ToolGuardDenial | undefined
+export type ToolGuard = (execution: Readonly<ToolExecution>) =>
+  string | ToolGuardDenial | undefined | Promise<string | ToolGuardDenial | undefined>
 
 /** A guard denial: the model-facing reason and optional structured error identity recorded on the result. */
 export interface ToolGuardDenial {

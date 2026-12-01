@@ -180,6 +180,7 @@ function bundleSelection(manifest: ProfileManifest): readonly string[] {
  */
 function specPackageName(spec: string, dependencies: Readonly<Record<string, string>>, profileDir: string): string | undefined {
   const parsed = parsedForRegistry(spec)
+  if (parsed.alias !== undefined) return parsed.alias
   if (parsed.kind === 'registry') return parsed.name
   if (parsed.kind === 'path') return packageName(parsed.path)
   const specs = parsed.kind === 'tarball' && parsed.path !== undefined ? [spec, `file:${parsed.path}`] : [spec]
@@ -274,9 +275,9 @@ export class PluginManager extends TypertRemoteService {
       fallbackRegistries: (config as Required<Config>).fallbackRegistries.map(normalizeRegistry),
     }
     ctx.effect(() => async () => {
-      this.abort.abort()
+      this.abort.abort(new Error('Plugin Manager is shutting down'))
       if (this.inventoryTimer !== undefined) clearTimeout(this.inventoryTimer)
-      await Promise.allSettled([...this.packageOperations])
+      await Promise.allSettled([...this.packageOperations, this.syncTail])
     }, 'plugin-manager: package cancellation')
     // Startup and every burst of loader-entry transitions report one settled
     // inventory, so spaces that never open the manager still become visible.
@@ -299,6 +300,15 @@ export class PluginManager extends TypertRemoteService {
     else if (this.authorizationRequired && capability !== 'read') {
       throw new RemoteError('plugin-management/forbidden', 'Profile management authorization is unavailable.', {})
     }
+  }
+
+  /**
+   * Read the market index policy retained by this profile.
+   * @returns the deployment's market index choices, or undefined for an unrestricted profile.
+   */
+  approvedMarketIndexes(): readonly string[] | undefined {
+    const policy = this.ownerContext.get('pluginManagementAuthorization')
+    return policy === undefined && this.authorizationRequired ? [] : policy?.approvedMarketIndexes
   }
 
   /** Report whether the caller may change the profile, for interfaces gating controls on it.
@@ -444,11 +454,18 @@ export class PluginManager extends TypertRemoteService {
    */
   @Remote
   async registries(): Promise<PluginRegistries> {
-    await this.authorize('read')
+    return this.ownPackageOperation(async () => {
+      await this.authorize('read')
+      return this.readRegistries(this.abort.signal)
+    })
+  }
+
+  private async readRegistries(signal: AbortSignal): Promise<PluginRegistries> {
+    signal.throwIfAborted()
     return {
       ...this.configuredRegistries, fallbackRegistries: [...this.configuredRegistries.fallbackRegistries],
       resolved: await readProfileRegistry(this.profile.dir, {
-        ...this.profile.packageManager ?? { command: this.pnpmCommand }, timeoutMs: this.inspectTimeoutMs,
+        ...this.profile.packageManager ?? { command: this.pnpmCommand }, timeoutMs: this.inspectTimeoutMs, signal,
       }),
     }
   }
@@ -461,7 +478,14 @@ export class PluginManager extends TypertRemoteService {
    */
   @Remote
   async inspect(spec: string, options?: InspectOptions, signal?: AbortSignal): Promise<PluginSpecInspection> {
+    const operation = signal === undefined ? this.abort.signal : AbortSignal.any([this.abort.signal, signal])
+    return this.ownPackageOperation(() => this.inspectOwned(spec, options, operation))
+  }
+
+  private async inspectOwned(spec: string, options: InspectOptions | undefined, signal: AbortSignal): Promise<PluginSpecInspection> {
+    this.abort.signal.throwIfAborted()
     await this.authorize()
+    this.abort.signal.throwIfAborted()
     let parsed
     try {
       parsed = parseInstallSpec(spec)
@@ -475,7 +499,7 @@ export class PluginManager extends TypertRemoteService {
     const known = new Set([
       ...bundleSelection(manifest), ...Object.keys(manifest.dependencies ?? {}), ...Object.keys(installation.dependencies ?? {}),
     ])
-    const plan = registryPlan(options?.registry, await this.registries())
+    const plan = registryPlan(options?.registry, await this.readRegistries(this.abort.signal))
     const registry = plan[0] as Registry
     switch (parsed.kind) {
       case 'git': return { status: 'accepted', kind: 'git', bundle: null, registry, host: parsed.host }
@@ -486,8 +510,9 @@ export class PluginManager extends TypertRemoteService {
         if (!existsSync(parsed.path)) return refused('not-a-package', 'the path does not exist')
         let read: object
         try {
-          read = JSON.parse(await readFile(join(parsed.path, 'package.json'), 'utf8')) as object
+          read = JSON.parse(await readFile(join(parsed.path, 'package.json'), { encoding: 'utf8', signal: this.abort.signal })) as object
         } catch (error) {
+          this.abort.signal.throwIfAborted()
           return refused('not-a-package', `no readable package.json at the path: ${messageOf(error)}`)
         }
         const inspection = inspectionOf('path', read, registry)
@@ -505,15 +530,16 @@ export class PluginManager extends TypertRemoteService {
           registries.push(current)
           const view = await viewProfilePackage(this.profile.dir, spec.trim(), {
             ...this.profile.packageManager ?? { command: this.pnpmCommand },
-            timeoutMs: this.inspectTimeoutMs, ...signal === undefined ? {} : { signal }, registry: current,
+            timeoutMs: this.inspectTimeoutMs, signal, registry: current,
           })
+          this.abort.signal.throwIfAborted()
           const printed = view.stdout.replace(ANSI_SEQUENCE, '').trim()
           if (view.exitCode !== 0 || view.cause !== undefined || view.timedOut) {
             // pnpm prints a refusal as `{ error: { code, message } }` on stdout, with nothing on stderr.
             const log = [view.stderr.trim(), printedError(printed), view.cause === undefined ? '' : messageOf(view.cause)].filter(Boolean).join('\n')
             const kind = classifyInstallFailure({ log, timedOut: view.timedOut, ...view.cause === undefined ? {} : { cause: view.cause } })
             // A lookup the caller dropped is not carried to the next registry.
-            if (registries.length < plan.length && signal?.aborted !== true && attributeFailure(kind, log, parsed) === 'registry') continue
+            if (registries.length < plan.length && !signal.aborted && attributeFailure(kind, log, parsed) === 'registry') continue
             const reason = view.timedOut ? `pnpm view timed out after ${String(this.inspectTimeoutMs)}ms` : log || printed || `pnpm view exited with ${String(view.exitCode)}`
             if (kind === 'not-found' || kind === 'no-matching-version') return refusedBy('not-found', reason)
             if (kind === 'network' || kind === 'timeout') return refusedBy('network', reason)
@@ -647,6 +673,7 @@ export class PluginManager extends TypertRemoteService {
   }
 
   private startInstallation(spec: string, options?: InstallBundleOptions, signal?: AbortSignal): Promise<ChangeResult> {
+    this.abort.signal.throwIfAborted()
     const requestId = options?.requestId
     if (requestId !== undefined && this.installs.has(requestId)) {
       throw new Error('Plugin installation request is already running.')
@@ -928,7 +955,6 @@ export class PluginManager extends TypertRemoteService {
         this.ownerContext.emit('plugin-manager/install-log', { ...identity, jobId, argv, cwd, stream, text })
       },
     })
-    this.packageOperations.add(task)
     try {
       const result = await task
       this.ownerContext.emit('plugin-manager/install-log', {
@@ -943,8 +969,6 @@ export class PluginManager extends TypertRemoteService {
     } catch (error) {
       this.ownerContext.emit('plugin-manager/install-log', { ...identity, jobId, argv, cwd, stream: 'stderr', text: messageOf(error), exitCode: null })
       throw error
-    } finally {
-      this.packageOperations.delete(task)
     }
   }
 
@@ -1125,7 +1149,24 @@ export class PluginManager extends TypertRemoteService {
     }
   }
 
-  private async change(
+  private ownPackageOperation<T>(run: () => Promise<T>): Promise<T> {
+    this.abort.signal.throwIfAborted()
+    const task = run()
+    this.packageOperations.add(task)
+    const release = (): void => { this.packageOperations.delete(task) }
+    void task.then(release, release)
+    return task
+  }
+
+  private change(
+    operation: (result: ChangeResult) => Promise<ChangeResult['application'] | void>,
+    request: Pick<ChangeResult, 'stage' | 'target' | 'enabled'>,
+    reason: PluginChange['reason'],
+  ): Promise<ChangeResult> {
+    return this.ownPackageOperation(() => this.changeOwned(operation, request, reason))
+  }
+
+  private async changeOwned(
     operation: (result: ChangeResult) => Promise<ChangeResult['application'] | void>,
     request: Pick<ChangeResult, 'stage' | 'target' | 'enabled'>,
     reason: PluginChange['reason'],
@@ -1133,6 +1174,7 @@ export class PluginManager extends TypertRemoteService {
     const result = await withFileLock(join(this.profile.dir, 'package.json'), async () => {
       this.abort.signal.throwIfAborted()
       await this.authorize()
+      this.abort.signal.throwIfAborted()
       const before = this.diskState()
       const result: ChangeResult = { ...request, changed: false,
         ...this.ownerContext.get('hmr') !== undefined ? { application: 'applied' } : { application: 'restart-required', restartReason: 'no-hmr' } }
@@ -1153,7 +1195,7 @@ export class PluginManager extends TypertRemoteService {
       result.changed = before !== this.diskState()
       this.ownerContext.emit('plugin-manager/changed', { reason })
       return result
-    }, { waitMs: this.lockWaitMs })
+    }, { waitMs: this.lockWaitMs, signal: this.abort.signal })
     if (result.changed && result.application !== 'failed' && result.application !== 'cancelled') {
       const sync = this.syncTail.then(() => this.syncDesiredState(result))
       this.syncTail = sync.then(() => this.reportInventory())

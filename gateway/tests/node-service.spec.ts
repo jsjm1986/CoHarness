@@ -233,6 +233,11 @@ async function fixture(overrides: NodeJS.ProcessEnv = {}, resolveOwners = false,
         req.socket.once('close', () => { remoteHttpSockets.delete(req.socket) })
       }
       if (remoteCombo !== undefined && req.url?.startsWith('/plugins/combo.js??')) return remoteCombo(req, res, context)
+      if (req.url?.startsWith('/api/browser-state')) {
+        res.writeHead(200, { 'clear-site-data': '"cookies"',
+          'set-cookie': ['runtime_ui=open; Path=/', 'hgw_scope=project:19; Path=/'] }).end('ok')
+        return
+      }
       if (req.url?.startsWith('/api/final-buffer')) {
         res.writeHead(200, { 'content-type': 'text/plain', connection: 'close' })
         res.end('buffered-response'.repeat(128))
@@ -742,6 +747,12 @@ it('resolves existing personal, root and asset requests to the owning computer a
   const repaired = await fetch(`${f.base}/api/echo`, { headers: { cookie: `${f.cookie}; hgw_scope=project:999` } })
   expect(repaired.status).toBe(200); await repaired.arrayBuffer()
   expect(repaired.headers.get('set-cookie')).toContain('hgw_scope=personal')
+  const state = await fetch(`${f.base}/api/browser-state`, { headers: { cookie: `${f.cookie}; hgw_scope=project:999` } })
+  expect(await state.text()).toBe('ok')
+  expect(state.headers.get('clear-site-data')).toBeNull()
+  expect(state.headers.getSetCookie()).toHaveLength(2)
+  expect(state.headers.getSetCookie()[0]).toBe('runtime_ui=open; Path=/')
+  expect(state.headers.getSetCookie()[1]).toMatch(/^hgw_scope=personal;/)
   f.expire()
   const unavailable = await fetch(`${f.base}/api/echo?dshTarget=personal`, { headers: { cookie: f.cookie } })
   expect(unavailable.status).toBe(503); await unavailable.arrayBuffer()

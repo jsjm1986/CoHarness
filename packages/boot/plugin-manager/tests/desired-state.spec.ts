@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import { parse } from 'yaml'
-import { initProfile, readProfileManifest } from '@deepseek-ai/dsh-app-boot'
+import { initProfile, loadOptionalPatches, readProfileManifest } from '@deepseek-ai/dsh-app-boot'
 import { applyDesiredState, readDesiredState } from '../src/desired-state.ts'
 
 const homes: string[] = []
@@ -65,6 +65,28 @@ it('round-trips a saved composition through the files', async () => {
   }
   await applyDesiredState(dir, patchPath, state)
   expect(await readDesiredState(dir, patchPath)).toEqual(state)
+})
+
+it('preserves the Loader meaning of handwritten expressions and aliases when materializing desired state', async () => {
+  const { dir, patchPath } = profile()
+  writeFileSync(patchPath, [
+    '# Profile author notes',
+    '- id: conditional',
+    '  disabled: !!js false',
+    '- id: handwritten',
+    '  config:',
+    '    label: &label local',
+    '    secondary: *label',
+    '    count: !!js Math.min(2, 3)',
+    '- id: managed',
+    '  disabled: false',
+    '',
+  ].join('\n'))
+  const before = loadOptionalPatches('test', patchPath)!
+  expect((await readDesiredState(dir, patchPath)).entries).toEqual([{ id: 'managed', disabled: false }])
+  await applyDesiredState(dir, patchPath, { entries: [{ id: 'managed', disabled: true }], bundles: [] })
+  expect(loadOptionalPatches('test', patchPath)).toEqual([...before.slice(0, 2), { id: 'managed', disabled: true }])
+  expect(readFileSync(patchPath, 'utf8')).toContain('# Profile author notes')
 })
 
 it('reads an absent patch file as empty rows', async () => {

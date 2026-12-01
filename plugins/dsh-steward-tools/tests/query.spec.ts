@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isReadOnly, statementPreview } from '../src/query.ts'
+import { isReadOnly } from '../src/query.ts'
 
 describe('isReadOnly', () => {
   it('accepts SELECT-family heads', () => {
@@ -56,14 +56,5 @@ describe('isReadOnly', () => {
   it('rejects empty statements as non-read', () => {
     expect(isReadOnly('')).toBe(false)
     expect(isReadOnly('   -- only a comment')).toBe(false)
-  })
-})
-
-describe('statementPreview', () => {
-  it('keeps the whole statement and truncates only very long bodies', () => {
-    expect(statementPreview('  -- c\nUPDATE t SET a=1\nRETURNING *')).toBe('UPDATE t SET a=1\nRETURNING *')
-    const long = `UPDATE t SET ${'x'.repeat(2200)}=1`
-    expect(statementPreview(long).length).toBe(2000)
-    expect(statementPreview(long).endsWith('...')).toBe(true)
   })
 })

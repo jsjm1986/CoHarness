@@ -68,6 +68,7 @@ import {
 } from './document-transfer.ts'
 import { validateProjectRuntimePath } from './instances.ts'
 import type { GatewayConfig } from './config.ts'
+import { personalRuntimeSystemUser } from './user-name.ts'
 import { documentIdentityLocations, documentRuntimeAccess } from './document-storage.ts'
 import type { AccessInvalidationSubject, GatewayAccessMonitor } from './access-invalidation.ts'
 
@@ -688,7 +689,7 @@ export class LocalDocumentBroker {
       return owner !== null && this.hasLocalHome(owner) && resolve(owner.homePath, 'documents') === root
     }
     const project = await this.deps.projects.getById(target.id)
-    return project !== null && resolve(validateProjectRuntimePath(this.deps.cfg, project.path, project.origin), 'documents') === root
+    return project !== null && resolve(validateProjectRuntimePath(this.deps.cfg, project.path, project.origin, project.kind), 'documents') === root
   }
 
   private async retireRemovedScopes(subject: AccessInvalidationSubject): Promise<void> {
@@ -728,7 +729,7 @@ export class LocalDocumentBroker {
         throw new UserDocError('Document scope is unavailable.', DOCUMENT_STORE_UNAVAILABLE_CODE)
       }
       if (user === null || !this.hasLocalHome(user)) throw new UserDocError('Document scope is unavailable.', DOCUMENT_PERMISSION_DENIED_CODE)
-      return this.entries.forRoot(join(user.homePath, 'documents'), user.homePath, `harness-${user.username}`, false, subject.target)
+      return this.entries.forRoot(join(user.homePath, 'documents'), user.homePath, personalRuntimeSystemUser(this.deps.cfg, user.username), false, subject.target)
     }
     let project: Awaited<ReturnType<GatewayProjectService['getById']>>
     try { project = await this.deps.projects.getById(subject.target.id) } catch {
@@ -736,7 +737,7 @@ export class LocalDocumentBroker {
     }
     if (project === null) throw new UserDocError('Document scope is unavailable.', DOCUMENT_PERMISSION_DENIED_CODE)
     let projectPath: string
-    try { projectPath = validateProjectRuntimePath(this.deps.cfg, project.path, project.origin) } catch {
+    try { projectPath = validateProjectRuntimePath(this.deps.cfg, project.path, project.origin, project.kind) } catch {
       throw new UserDocError('Document scope is unavailable.', DOCUMENT_STORE_UNAVAILABLE_CODE)
     }
     return this.entries.forRoot(join(projectPath, 'documents'), projectPath, this.deps.cfg.projectRuntimeUser, true, subject.target)
@@ -1047,7 +1048,7 @@ export class LocalDocumentBroker {
       const target = { kind: 'user' as const, id: actor.id }
       const participant = participantFor(actor, requested, null, undefined)
       const entry = await this.entries.forRoot(join(user.homePath, 'documents'), user.homePath,
-        `harness-${user.username}`, false, target)
+        personalRuntimeSystemUser(this.deps.cfg, user.username), false, target)
       const authority = this.issueAuthority(actor, requested, target, participant)
       return { entry, authority, target, identity: { kind: 'personal', label: 'Personal documents' } }
     }
@@ -1074,7 +1075,7 @@ export class LocalDocumentBroker {
     }
     let projectPath: string
     try {
-      projectPath = validateProjectRuntimePath(this.deps.cfg, project.path, project.origin)
+      projectPath = validateProjectRuntimePath(this.deps.cfg, project.path, project.origin, project.kind)
     } catch {
       throw new DocumentTransferError('COLLABORATION_UNAVAILABLE', 503, 'Project document scope is unavailable.')
     }
@@ -1253,7 +1254,7 @@ export class LocalDocumentBroker {
     const target = { kind: 'user' as const, id: owner.id }
     const participant = participantFor(user, requested, null, undefined)
     const entry = await this.entries.forRoot(join(owner.homePath, 'documents'), owner.homePath,
-      `harness-${owner.username}`, false, target)
+      personalRuntimeSystemUser(this.deps.cfg, owner.username), false, target)
     const authority = this.issueAuthority(user, requested, target, participant, 'document-admin')
     return { entry, authority, target, identity: { kind: 'personal', label: 'Personal documents' } }
   }

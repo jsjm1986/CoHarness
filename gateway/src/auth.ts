@@ -2,8 +2,9 @@ import type { RuntimeNodeId } from './runtime-catalog.ts'
 import { createHash, randomBytes } from 'node:crypto'
 import type Database from 'better-sqlite3'
 import type { GatewayConfig } from './config.ts'
-import { verifyPassword } from './password.ts'
-import { LOGIN_LOCK_WINDOW_MS, LOGIN_SOURCE_THRESHOLD, LOGIN_SOURCE_USERNAME_THRESHOLD, loginSource } from './login-source.ts'
+import { verifyLoginPassword } from './password.ts'
+import { LOGIN_LOCK_WINDOW_MS, LOGIN_SOURCE_THRESHOLD, LOGIN_SOURCE_USERNAME_THRESHOLD, loginSource, type LoginSource } from './login-source.ts'
+import { LoginAdmission } from './login-admission.ts'
 
 export interface UserRow {
   id: number
@@ -23,6 +24,18 @@ export interface UserRow {
 export interface StreamSessionQualification {
   user: UserRow
   expiresAt: number
+}
+
+/** Result of a browser login attempt, including temporary process capacity exhaustion. */
+export type LoginResult = { token: string; user: UserRow } | LoginDenied
+
+/** Failure outcomes shared by sign-in and password confirmation. */
+export type LoginDenied = 'invalid' | 'locked' | 'busy'
+
+/** In-process proof of the exact credential accepted by password confirmation. */
+export interface VerifiedPassword {
+  userId: number
+  hash: string
 }
 
 interface DbUser {
@@ -62,8 +75,11 @@ function loginKey(username: string): string {
 
 export class AuthService {
   private readonly loginTails = new Map<string, Promise<unknown>>()
+  private readonly loginAdmission: LoginAdmission
 
-  constructor(private readonly db: Database.Database, private readonly cfg: GatewayConfig) {}
+  constructor(private readonly db: Database.Database, private readonly cfg: GatewayConfig) {
+    this.loginAdmission = new LoginAdmission(cfg.loginAdmission)
+  }
 
   private serializeLogin<T>(username: string, operation: () => Promise<T>): Promise<T> {
     const key = loginKey(username)
@@ -77,29 +93,52 @@ export class AuthService {
     return current
   }
 
-  async login(username: string, password: string, ip: string, userAgent: string):
-  Promise<{ token: string; user: UserRow } | 'invalid' | 'locked'> {
-    return this.serializeLogin(username, async () => {
-      const row = this.db.prepare(`SELECT * FROM users WHERE username = ?`).get(username) as DbUser | undefined
-      const passwordOk = row !== undefined && row.status === 'active' && row.deleted_at === null
-        && await verifyPassword(row.password_hash, password)
-      // Failures lock one username only for the source that produced them, so
-      // an anonymous client cannot lock the account for its real owner.
+  private loginLocked(username: string, source: LoginSource, now: number): boolean {
+    const bucket = source.bucket ?? ''
+    const threshold = now - LOGIN_LOCK_WINDOW_MS
+    const failures = this.db.prepare(
+      `SELECT COUNT(*) AS n FROM login_attempts WHERE username = ? AND ip = ? AND ts > ?`,
+    ).get(username, bucket, threshold) as { n: number }
+    if (failures.n >= LOGIN_SOURCE_USERNAME_THRESHOLD) return true
+    if (!source.distinguishable) return false
+    const sourceFailures = this.db.prepare(
+      `SELECT COUNT(*) AS n FROM login_attempts WHERE ip = ? AND ts > ?`,
+    ).get(bucket, threshold) as { n: number }
+    return sourceFailures.n >= LOGIN_SOURCE_THRESHOLD
+  }
+
+  async login(username: string, password: string, ip: string, userAgent: string): Promise<LoginResult> {
+    return this.authenticate(username, password, ip, (current, now) => {
+      const token = randomBytes(32).toString('base64url')
+      this.db.prepare(
+        `INSERT INTO auth_sessions(user_id, token_hash, created_at, expires_at, absolute_expires_at, last_seen_at, ip, user_agent)
+         VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(current.id, tokenHash(token), now, now + this.cfg.sessionTtlMs, now + this.cfg.sessionAbsoluteTtlMs, now, ip, userAgent)
+      return { token, user: toUserRow(current) }
+    })
+  }
+
+  /** @param username - signed-in account. @param password - current password. @param ip - trusted login source.
+   * @returns accepted credential or the ordinary login rejection, without opening a session.
+   */
+  async confirmPassword(username: string, password: string, ip: string): Promise<VerifiedPassword | LoginDenied> {
+    return this.authenticate(username, password, ip, current => ({ userId: current.id, hash: current.password_hash }))
+  }
+
+  private async authenticate<T>(username: string, password: string, ip: string, accept: (current: DbUser, now: number) => T): Promise<T | LoginDenied> {
+    return this.loginAdmission.run(() => this.serializeLogin(username, async () => {
       const source = loginSource(ip)
       const bucket = source.bucket ?? ''
+      if (this.loginLocked(username, source, Date.now())) return 'locked' as const
+      const row = this.db.prepare(`SELECT * FROM users WHERE username = ?`).get(username) as DbUser | undefined
+      const hash = row?.status === 'active' && row.deleted_at === null ? row.password_hash : undefined
+      const passwordOk = await verifyLoginPassword(hash, password)
+      // Failures lock one username only for the source that produced them, so
+      // an anonymous client cannot lock the account for its real owner.
       return this.db.transaction(() => {
         const now = Date.now()
         this.db.prepare(`DELETE FROM login_attempts WHERE ts <= ?`).run(now - LOGIN_LOCK_WINDOW_MS)
-        const failures = this.db.prepare(
-          `SELECT COUNT(*) AS n FROM login_attempts WHERE username = ? AND ip = ? AND ts > ?`,
-        ).get(username, bucket, now - LOGIN_LOCK_WINDOW_MS) as { n: number }
-        if (failures.n >= LOGIN_SOURCE_USERNAME_THRESHOLD) return 'locked' as const
-        if (source.distinguishable) {
-          const sourceFailures = this.db.prepare(
-            `SELECT COUNT(*) AS n FROM login_attempts WHERE ip = ? AND ts > ?`,
-          ).get(bucket, now - LOGIN_LOCK_WINDOW_MS) as { n: number }
-          if (sourceFailures.n >= LOGIN_SOURCE_THRESHOLD) return 'locked' as const
-        }
+        if (this.loginLocked(username, source, now)) return 'locked' as const
 
         // Password hashing is asynchronous, so the row checked before the
         // await may have been disabled or replaced in the meantime. Re-read
@@ -114,14 +153,9 @@ export class AuthService {
         }
 
         this.db.prepare(`DELETE FROM login_attempts WHERE username = ? AND ip = ?`).run(username, bucket)
-        const token = randomBytes(32).toString('base64url')
-        this.db.prepare(
-          `INSERT INTO auth_sessions(user_id, token_hash, created_at, expires_at, absolute_expires_at, last_seen_at, ip, user_agent)
-           VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
-        ).run(current.id, tokenHash(token), now, now + this.cfg.sessionTtlMs, now + this.cfg.sessionAbsoluteTtlMs, now, ip, userAgent)
-        return { token, user: toUserRow(current) }
+        return accept(current, now)
       })()
-    })
+    }))
   }
 
   validate(token: string): UserRow | null {

@@ -62,6 +62,8 @@ kind: "package-reference"
 
 项目凭据会在应用根上下文中保留[协作要求](../collaboration/README.zh.md#application-authorization)，覆盖运行时或授权提供方的替换过程。
 
+项目启动凭据携带运维批准的索引完整 URL。Runtime 校验后向 Gateway Execution 提供只读副本。缺少字段的项目凭据允许零个来源。
+
 独立入口 `./steward-statement` 为 steward 审批工具和 Gateway 执行器归类 SQL。执行器应用对应的事务与审批规则。
 
 <a id="resource-admission"></a>

@@ -39,7 +39,7 @@ export function deepSeekSearchOperations<Connection extends DeepSeekConnectionOp
               ...options.sessionId === undefined ? {} : { 'x-deepseek-harness-session-id': String(options.sessionId) },
             }
             return await guardDispatch(observer.dispatch)(() => prepared.run(options.signal,
-              (usage) => { observer.usage(usage, source) }, () => Promise.resolve(headers)))
+              (usage) => { observer.usage(usage, source) }, () => Promise.resolve(headers)), source)
           } catch (error) {
             if (error instanceof DispatchRefusal) throw error.cause
             if (auth?.onRequestError === undefined) throw error

@@ -592,11 +592,20 @@ export interface PackageViewOptions {
  * @returns The registry URL as pnpm printed it, or null when pnpm did not answer with one.
  */
 export async function readProfileRegistry(
-  dir: string, options: { command?: string; args?: readonly string[]; env?: Readonly<Record<string, string>>; timeoutMs: number },
+  dir: string,
+  options: {
+    command?: string
+    args?: readonly string[]
+    env?: Readonly<Record<string, string>>
+    timeoutMs: number
+    signal?: AbortSignal
+  },
 ): Promise<string | null> {
   const result = await execa(options.command ?? 'pnpm', [...options.args ?? [], 'config', 'get', 'registry'], {
     cwd: dir, env: { ...scrubbedParentEnv(), ...options.env }, extendEnv: false, reject: false, stdin: 'ignore', timeout: options.timeoutMs,
+    ...options.signal === undefined ? {} : { cancelSignal: options.signal },
   })
+  options.signal?.throwIfAborted()
   // The registry is the last line: pnpm may print a notice before it.
   const answer = result.exitCode === 0 ? result.stdout.trim().replace(/^[\s\S]*\n/, '').trim() : ''
   return /^https?:\/\/\S+$/.test(answer) ? answer : null

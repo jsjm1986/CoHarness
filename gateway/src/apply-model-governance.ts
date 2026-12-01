@@ -12,6 +12,7 @@ import { personalRuntimeLayout } from './runtime-layout.ts'
 import { ORGANIZATION_PROVIDER_PATTERN, type ModelIntakeSubject } from './model-governance.ts'
 import type { GatewayModelGovernanceService } from './services.ts'
 import type { GatewayDeps } from './server.ts'
+import { LinuxRuntimeDirectory, readLinuxRuntimeFile, replaceLinuxRuntimeFile } from './linux-runtime-directory.ts'
 
 interface PreviousPolicy {
   intakeToken?: unknown
@@ -151,10 +152,13 @@ async function updateManagedDefaultPatch(
   dshHome: string,
   policy: ModelPolicyProjection,
   verifyHome?:()=>void,
+  linuxDirectory?: LinuxRuntimeDirectory,
 ): Promise<void> {
   const path = join(dshHome, 'cordis.patch.yml')
-  if (!existsSync(path)) return
-  const current = readFileSync(path, 'utf8')
+  const current = linuxDirectory === undefined
+    ? (existsSync(path) ? readFileSync(path, 'utf8') : undefined)
+    : readLinuxRuntimeFile(linuxDirectory, 'cordis.patch.yml')
+  if (current === undefined) return
   const { base, start } = withoutManagedDefault(current)
   const options = {
     customTags: [{ tag: 'tag:yaml.org,2002:js', resolve: (value: string) => value }],
@@ -193,8 +197,11 @@ async function updateManagedDefaultPatch(
   const next = String(document)
   if (next === current) return
   verifyHome?.()
-  const owner = lstatSync(dshHome)
-  await writeFileAtomic(path, next, { mode: 0o600, owner,createParent:verifyHome===undefined })
+  if (linuxDirectory === undefined) {
+    await writeFileAtomic(path, next, { mode: 0o600, owner: lstatSync(dshHome), createParent: verifyHome === undefined })
+  } else {
+    replaceLinuxRuntimeFile(linuxDirectory, 'cordis.patch.yml', next, 0o600, linuxDirectory.stat())
+  }
   verifyHome?.()
 }
 
@@ -208,52 +215,55 @@ async function writeProjection(
 ): Promise<string> {
   if (governance.resolveIntakeSubject !== undefined) subject = await governance.resolveIntakeSubject(subject)
   const path = join(dshHome, 'model-governance.json')
-  if(verifyHome)verifyHome()
-  else mkdirSync(dshHome, { recursive: true, mode: 0o700 })
+  verifyHome?.()
+  const linuxDirectory = cfg.launcher === 'systemd' ? LinuxRuntimeDirectory.open(dshHome, verifyHome === undefined) : undefined
+  if (linuxDirectory === undefined && verifyHome === undefined) mkdirSync(dshHome, { recursive: true, mode: 0o700 })
   const intakeUrl = `http://127.0.0.1:${cfg.intakePort}/usage`
-  let token: string | undefined, current = false
-  if (existsSync(path)) {
-    const source = readFileSync(path, 'utf8')
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(source)
-    } catch (error) {
-      if (!(error instanceof SyntaxError)) throw error
-      // Invalid JSON has no reusable credential; replace it from current policy.
-    }
-    if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
-      const previous = parsed as PreviousPolicy
-      if (typeof previous.intakeToken === 'string'
-        && sameSubject(await governance.subjectForIntakeToken(previous.intakeToken), subject)) {
-        token = previous.intakeToken
-        current = policyFingerprint(previous) === policyFingerprint(policy) && previous.intakeUrl === intakeUrl
-          && previous.userDeclaredAllowed === (subject.kind === 'user')
+  try {
+    let token: string | undefined, current = false
+    const source = linuxDirectory === undefined
+      ? (existsSync(path) ? readFileSync(path, 'utf8') : undefined)
+      : readLinuxRuntimeFile(linuxDirectory, 'model-governance.json')
+    if (source !== undefined) {
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(source)
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error
+        // Invalid JSON has no reusable credential.
+      }
+      if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+        const previous = parsed as PreviousPolicy
+        if (typeof previous.intakeToken === 'string'
+          && sameSubject(await governance.subjectForIntakeToken(previous.intakeToken), subject)) {
+          token = previous.intakeToken
+          current = policyFingerprint(previous) === policyFingerprint(policy) && previous.intakeUrl === intakeUrl
+            && previous.userDeclaredAllowed === (subject.kind === 'user')
+        }
       }
     }
+    verifyHome?.()
+    linuxDirectory?.assertCurrent(dshHome)
+    // The managed default provides an authorized starting route below user settings.
+    await updateManagedDefaultPatch(dshHome, policy, verifyHome, linuxDirectory)
+    // Matching effective policy and a live credential keep reconciliation byte-stable.
+    if (!current) {
+      token ??= await governance.issueIntakeToken(subject)
+      verifyHome?.()
+      linuxDirectory?.assertCurrent(dshHome)
+      const body = JSON.stringify({ ...policy, intakeUrl, intakeToken: token, userDeclaredAllowed: subject.kind === 'user' }, null, 2)
+      if (linuxDirectory === undefined) {
+        await writeFileAtomic(path, body, { mode: 0o600, owner: lstatSync(dshHome), createParent: verifyHome === undefined })
+      } else {
+        replaceLinuxRuntimeFile(linuxDirectory, 'model-governance.json', body, 0o600, linuxDirectory.stat())
+      }
+    }
+    verifyHome?.()
+    linuxDirectory?.assertCurrent(dshHome)
+    return path
+  } finally {
+    linuxDirectory?.close()
   }
-  verifyHome?.()
-  // The base bundle's legacy default is intentionally not authorized by the
-  // organization policy. Projecting an authorized organization route here
-  // gives accounts without a personal selection a usable starting point;
-  // settings.yaml remains the higher-precedence user choice.
-  await updateManagedDefaultPatch(dshHome, policy,verifyHome)
-  // Matching effective policy and a live credential keep reconciliation byte-stable.
-  if (current) return path
-  token ??= await governance.issueIntakeToken(subject)
-  verifyHome?.()
-  const body = {
-    ...policy,
-    intakeUrl,
-    intakeToken: token,
-    // A personal runtime honors user-declared (BYOK) routes; a shared project
-    // runtime receives only the organization catalog and project-owned routes
-    // selected by the Gateway policy.
-    userDeclaredAllowed: subject.kind === 'user',
-  }
-  const owner = lstatSync(dshHome)
-  await writeFileAtomic(path, JSON.stringify(body, null, 2), { mode: 0o600, owner,createParent:verifyHome===undefined })
-  verifyHome?.()
-  return path
 }
 
 /** Apply a policy when its effective contents, revision or file changed. */

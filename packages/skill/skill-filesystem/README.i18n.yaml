@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/skill/skill-filesystem/README.md
 document:
-  en: 2baf20854c762a2fa3d0f86c8c90d09c7f851355
-  zh: c2f95f725506a5ddddc826e9d880eb5d0003ca15
+  en: 8f8d47c5b51231b8ff9131ce9a873882c64a6f49
+  zh: 934b4fb4423203ed4b4950654f6ab248d46e411c
 /:
   en: 88f372ab5e279e8d
   zh: 61495d48365178df
@@ -21,11 +21,11 @@ document:
   en: 08de86bb75a5340c
   zh: 79ab8ae84101b26f
 /deepseek-ai-dsh-skill-filesystem/plugin/config:
-  en: 2ef062c58b0878c7
-  zh: 44720f7433a45031
+  en: bbfa1184888a1d0f
+  zh: 13ff3faa7ad07791
 /deepseek-ai-dsh-skill-filesystem/discovery:
-  en: 8110455d246fb8bd
-  zh: 0dca8cc2dba10f3a
+  en: 705428a0a877a419
+  zh: ec93090b530e63b4
 /deepseek-ai-dsh-skill-filesystem/catalog-change-detection:
   en: 4837f3d492fe8684
   zh: 40b892c923341287

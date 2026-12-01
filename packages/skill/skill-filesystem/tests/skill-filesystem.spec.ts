@@ -96,8 +96,10 @@ class TestFileSystem extends FileSystem {
     throw new Error('not needed in skill tests')
   }
 
-  override async readBytes(_target: FsTarget, _signal: AbortSignal | undefined, _maxBytes: number): Promise<Uint8Array> {
-    throw new Error('not needed in skill tests')
+  override async readBytes(target: FsTarget, signal: AbortSignal | undefined, maxBytes: number): Promise<Uint8Array> {
+    const bytes = Buffer.from(await this.readText(target, signal))
+    if (bytes.length > maxBytes) throw new FsError('skill exceeds the requested byte limit', 'FS_TOO_LARGE')
+    return bytes
   }
 
   override async readByteRange(target: FsTarget, range: { offset: number; length: number }): Promise<Uint8Array> {
@@ -249,6 +251,54 @@ describe('FileSystemSkillProvider', () => {
     const noGit = await tempDir('skill-no-git')
     await writeSkill(join(noGit, '.dsh/skills'), 'fallback-root', 'Fallback root')
     expect((await ctx.skills.list({ cwd: noGit })).map(skill => skill.name)).toContain('fallback-root')
+  })
+
+  it.each([false, true])('skips an oversized skill while keeping valid siblings (filesystem service %s)', async (useProvider) => {
+    const home = await tempDir('skill-byte-limit')
+    const root = join(home, '.dsh/skills')
+    const ctx = new Context()
+    onTestFinished(async () => {
+      await ctx.fiber.dispose()
+      await rm(home, { recursive: true, force: true })
+    })
+    await writeFlatSkill(root, 'short-skill', 'Short skill')
+    await writeFlatSkill(root, 'large-skill', 'Large skill', '字'.repeat(200))
+    if (useProvider) {
+      await ctx.plugin(TestFileSystem)
+      const fs = ctx.fs as TestFileSystem
+      fs.statOverrides.set(join(root, 'large-skill.md'), { type: 'file', version: FsVersion('fixture'), size: 64 })
+    }
+    await ctx.plugin(SkillRegistry)
+    await ctx.plugin(SkillFileSystem, { dshHome: join(home, '.dsh'), agentsHome: join(home, '.agents'), watch: false, maxSkillBytes: 256 })
+    expect(await ctx.skills.snapshot()).toMatchObject({ skills: [{ name: 'short-skill' }], complete: true })
+    expect((await ctx.skills.get('short-skill'))?.content).toBe('Flat body.')
+  })
+
+  it('requires the runtime filesystem for project skills in a collaborative Host', async () => {
+    const home = await tempDir('skill-collaboration-home'), project = await tempDir('skill-collaboration-project')
+    const ctx = new Context()
+    onTestFinished(async () => {
+      await ctx.fiber.dispose()
+      await Promise.all([home, project].map(path => rm(path, { recursive: true, force: true })))
+    })
+    ctx.provide('collaborationRequired', true)
+    await writeFlatSkill(join(home, '.dsh/skills'), 'same', 'User skill')
+    await writeFlatSkill(join(project, '.dsh/skills'), 'same', 'Project skill')
+    const control = { signal: new AbortController().signal, invalidate: () => {} }
+    const provider = new SkillFileSystem.FileSystemSkillProvider(ctx, control, {
+      dshHome: join(home, '.dsh'), agentsHome: join(home, '.agents'), watch: false,
+    })
+    onTestFinished(() => provider.dispose())
+    const definitions = async () => {
+      const result = await provider.list({ cwd: project })
+      return Array.isArray(result) ? result : result.candidates
+    }
+    expect(await definitions()).toMatchObject([{ source: 'user-dsh', description: 'User skill' }])
+    const fs = await ctx.plugin(TestFileSystem)
+    const projectSkill = (await definitions()).find(skill => skill.source === 'project-dsh')!
+    expect(projectSkill.description).toBe('Project skill')
+    await fs.dispose()
+    expect(await provider.get(projectSkill, { cwd: project })).toBeUndefined()
   })
 
   it('lets project skills override runtime while runtime overrides custom and user skills', async () => {

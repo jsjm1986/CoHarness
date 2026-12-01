@@ -86,7 +86,7 @@ export function nativeStreamOperations(
               value: await observer.dispatch(() => fetch(endpoint, {
                 method: 'POST', redirect: 'error', signal: watchdog.signal,
                 headers, body: JSON.stringify(body),
-              })),
+              }), source),
             }) })
             // This single-value iterator yields only the completed fetch result.
             response = header.value as Response

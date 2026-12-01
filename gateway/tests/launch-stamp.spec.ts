@@ -43,6 +43,16 @@ afterEach(() => {
 })
 
 describe('computeLaunchStamps', () => {
+  it('keeps personal stamps and refuses project adoption without an installed systemd supervisor', () => {
+    const { cfg } = fixture()
+    cfg.launcher = 'systemd'
+    cfg.systemdProjectSupervisor = '/nonexistent-dsh-project-supervisor'
+    const current = computeLaunchStamps(cfg, '', INSTANCE_PROFILE)
+    expect(current.stampFor({ admin: false, kind: 'user', steward: false })).toMatch(/^[a-f0-9]{64}$/u)
+    expect(() => current.stampFor({ admin: false, kind: 'project', steward: false })).toThrow(/ENOENT/u)
+    expect(() => current.stampFor({ admin: true, kind: 'project', steward: true })).toThrow(/ENOENT/u)
+  })
+
   it('mints a deterministic set for the same build and different sets for different roles', () => {
     const { cfg } = fixture()
     const first = computeLaunchStamps(cfg, '', INSTANCE_PROFILE)

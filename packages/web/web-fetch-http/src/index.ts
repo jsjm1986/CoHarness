@@ -19,6 +19,7 @@ export {
   LOCAL_FETCH_PROVIDER_ID,
   HttpFetchProvider,
 } from './provider.ts'
+import { DEFAULT_DNS64_DISCOVERY_TIMEOUT_MS, publicHttpNetwork } from './network.ts'
 export type { HttpFetchLimits, HttpFetchResolver } from './provider.ts'
 
 /** Default `User-Agent`: an explicit product agent, never a browser disguise. */
@@ -40,6 +41,8 @@ export interface Config {
   maxBodyChars?: number
   /** Default fetch timeout in milliseconds, within Node's timer range. */
   timeoutMs?: number
+  /** Additional DNS64 discovery deadline in milliseconds. */
+  dns64DiscoveryTimeoutMs?: number
   /** Maximum number of same-origin redirect hops to follow. */
   maxRedirects?: number
   /** `User-Agent` header sent on every request. */
@@ -51,6 +54,7 @@ export const Config: z<Config> = z.object({
   maxResponseBytes: z.number().default(5_000_000),
   maxBodyChars: z.number().default(100_000),
   timeoutMs: z.number().default(30_000),
+  dns64DiscoveryTimeoutMs: z.number().step(1).min(1).max(MAX_NODE_TIMER_DELAY_MS).default(DEFAULT_DNS64_DISCOVERY_TIMEOUT_MS),
   maxRedirects: z.number().default(5),
   userAgent: z.string().default(DEFAULT_USER_AGENT),
 })
@@ -94,8 +98,10 @@ export function apply(ctx: Context, config: Config): void {
     maxResponseBytes: resolved.maxResponseBytes,
     maxBodyChars: resolved.maxBodyChars,
     timeoutMs: resolved.timeoutMs,
+    dns64DiscoveryTimeoutMs: resolved.dns64DiscoveryTimeoutMs,
     maxRedirects: resolved.maxRedirects,
     userAgent: resolved.userAgent,
   }
-  ctx.web.registerFetchProvider(new HttpFetchProvider(limits))
+  ctx.web.registerFetchProvider(new HttpFetchProvider(limits, publicHttpNetwork.resolve,
+    () => ctx.root.get('webFetchTrustedProxyOrigins')))
 }

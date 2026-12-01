@@ -7,7 +7,8 @@
  * @module @deepseek-ai/dsh-hook-protocol/matcher
  */
 
-import type { MatcherGroup, MatcherMode } from './types.ts'
+import { createContext, Script } from 'node:vm'
+import type { CommandHook, MatcherGroup, MatcherMode } from './types.ts'
 
 /** True for an absent / empty / `'*'` pattern — the match-all sentinels. */
 function isMatchAll(matcher: string | undefined): boolean {
@@ -77,4 +78,54 @@ export function selectHookGroups(
   mode: MatcherMode,
 ): MatcherGroup[] {
   return (groups ?? []).filter(group => group.hooks.length > 0 && matchesMatcher(group.matcher, query, mode))
+}
+
+/** Time allowed for regex matching at one configured hook point. */
+export const DEFAULT_MAX_MATCHER_TIME_MS = 50
+
+/**
+ * Keep compiled matchers with one bridge and bound regex work on each event.
+ * @param mode - the bridge's matching dialect.
+ * @param maxTimeMs - the wall-clock budget shared by regex evaluations at a hook point.
+ * @returns a selector that applies the hook permission before running its matcher.
+ */
+export function createHookGroupSelector(mode: MatcherMode, maxTimeMs: number): (
+  groups: readonly MatcherGroup[] | undefined, query: string, permits: (hook: CommandHook) => boolean,
+) => MatcherGroup[] {
+  const patterns = new Map<string, RegExp | undefined>()
+  const state: { pattern?: RegExp; query?: string } = {}
+  const context = createContext(state)
+  const evaluate = new Script('pattern.test(query)')
+  return (groups, query, permits) => {
+    const selected: MatcherGroup[] = []
+    let timeLeft = maxTimeMs
+    for (const group of groups ?? []) {
+      const hooks = group.hooks.filter(permits)
+      if (hooks.length === 0) continue
+      const matcher = group.matcher
+      let matches = isMatchAll(matcher)
+      if (!matches && matcher !== undefined) {
+        if (mode === 'claude-code' && CLAUDE_LITERAL.test(matcher)) {
+          matches = matcher.split('|').includes(query)
+        } else {
+          if (!patterns.has(matcher)) patterns.set(matcher, compileRegex(matcher))
+          const pattern = patterns.get(matcher)
+          if (pattern === undefined) continue
+          if (timeLeft <= 0) throw new Error(`${mode} hook matching exceeded ${maxTimeMs} ms`)
+          const before = performance.now()
+          try {
+            state.query = query
+            state.pattern = pattern
+            matches = evaluate.runInContext(context, { timeout: Math.max(1, Math.ceil(timeLeft)) }) === true
+          } finally {
+            delete state.query
+            delete state.pattern
+            timeLeft -= performance.now() - before
+          }
+        }
+      }
+      if (matches) selected.push(hooks.length === group.hooks.length ? group : { ...group, hooks })
+    }
+    return selected
+  }
 }

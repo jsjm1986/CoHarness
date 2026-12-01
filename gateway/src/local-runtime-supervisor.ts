@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import type { Writable } from 'node:stream'
 import { runGatewayChildCommand } from './child-command.ts'
+import { windowsSystemExecutable } from './windows-system-executable.ts'
 import { LocalRuntimeOwnerLease, LocalRuntimeOwnerStore } from './local-runtime-owner.ts'
 import {
   LOCAL_BOOTSTRAP_BYTES, localBootstrapByteLength, localBootstrapSchema, localKernelBootId, type LocalSupervisorStages,
@@ -98,7 +99,7 @@ async function supervise(input: unknown): Promise<void> {
         // remains only for a child spawned before Job assignment finished.
         if (killJob !== undefined) killJob.terminate(1)
         else if (child?.pid !== undefined) {
-          await runGatewayChildCommand('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], spec.controlTimeoutMs).catch(() => {})
+          await runGatewayChildCommand(windowsSystemExecutable('taskkill.exe'), ['/PID', String(child.pid), '/T', '/F'], spec.controlTimeoutMs).catch(() => {})
         }
         process.exit(0)
       }

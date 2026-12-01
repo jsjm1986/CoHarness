@@ -43,7 +43,7 @@ class RecordingSandbox extends SandboxProvider {
 function config(): ResolvedConfig {
   return {
     backendType: 'shell', shellDialect: 'bash', shellPath: '/bin/bash', shellArgs: [], rows: 24, cols: 80,
-    scrollbackLines: 10, scrollbackMaxBytes: 100, maxReadBytes: 50,
+    scrollbackLines: 10, scrollbackMaxBytes: 100, maxReadBytes: 50, maxProtocolBufferBytes: 1024 * 1024,
     pollIntervalMs: 10, exactProbeAfterMs: 20, idleSilenceMs: 50, handoffGraceMs: 10, promptTailGraceMs: 0, timeoutMs: 100,
     disposeGraceMs: 10,
   }
@@ -197,32 +197,34 @@ describe('BashTerminalBackend startup rollback', () => {
     await expect(spawning).rejects.toBe(failure)
   })
 
-  it('starts startup rollback when cancellation wins a stalled initialization', async () => {
+  it('awaits a cancelled readiness task after closing its unpublished terminal', async () => {
     const ctx = new Context()
     provideWorkingDirectoryFixture(ctx)
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SandboxPolicyService, { mode: 'danger-full-access', workspaceRoot: '/tmp' })
-    const initialization = Promise.withResolvers<undefined>()
-    const initializationStarted = Promise.withResolvers<undefined>()
-    const close = vi.fn<() => Promise<void>>().mockResolvedValue(undefined)
+    const entered = Promise.withResolvers<undefined>()
+    const finish = Promise.withResolvers<undefined>()
+    const closed = Promise.withResolvers<undefined>()
     const session = {
-      initialize: () => {
-        initializationStarted.resolve(undefined)
-        return initialization.promise
-      },
-      close,
+      initialize: async () => { entered.resolve(undefined); await finish.promise },
+      close: async () => { closed.resolve(undefined) },
     } as unknown as LocalPtySession
     const backend = new BashTerminalBackend(ctx, config(), async () => terminalHandle(), () => session)
     const controller = new AbortController()
-    const reason = new Error('cancel stalled startup')
-
-    const spawning = backend.spawn(spec(agent(ctx), controller.signal))
-    await initializationStarted.promise
-    controller.abort(reason)
-
-    await expect(spawning).rejects.toBe(reason)
-    expect(close).toHaveBeenCalledWith('PTY startup failed')
-    initialization.resolve(undefined)
+    const reason = new Error('stop before readiness')
+    let settled = false
+    const pending = backend.spawn(spec(agent(ctx), controller.signal))
+      .then(() => { settled = true }, (error: unknown) => { settled = true; return error })
+    try {
+      await entered.promise
+      controller.abort(reason)
+      await closed.promise
+      expect(settled).toBe(false)
+    } finally {
+      finish.resolve(undefined)
+      await ctx.fiber.dispose()
+    }
+    expect(await pending).toBe(reason)
   })
 
   it('does not allocate a terminal when confinement resolves after cancellation', async () => {
@@ -536,7 +538,7 @@ describe('BashTerminalBackend startup rollback', () => {
       await ctx.plugin(SandboxPolicyService, { mode: 'danger-full-access', workspaceRoot: '/workspace' })
       const pending = Promise.withResolvers<{
         viewport: string
-        waitReason: 'inferred_idle'
+        waitReason: 'session_exit'
         sessionStatus: { kind: 'running' }
         truncated: boolean
       }>()
@@ -559,7 +561,11 @@ describe('BashTerminalBackend startup rollback', () => {
           }
         },
         read: () => ({ text: '', totalLines: 0, lineBegin: 0, lineEnd: 0, truncated: false }),
-        close: () => { closes += 1; return Promise.resolve() },
+        close: () => {
+          closes += 1
+          pending.resolve({ viewport: '', waitReason: 'session_exit', sessionStatus: { kind: 'running' }, truncated: false })
+          return Promise.resolve()
+        },
       } as unknown as LocalPtySession
       const backend = new BashTerminalBackend(
         ctx,

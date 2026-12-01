@@ -11,7 +11,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent'
 import { credentialRef, type CredentialRef } from '@deepseek-ai/dsh-credentials'
 import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
-import { WebError } from '@deepseek-ai/dsh-web'
+import { readWebResponseJson, WebError } from '@deepseek-ai/dsh-web'
 
 const ACCOUNT_PROVIDER = 'deepseek-account'
 
@@ -78,7 +78,10 @@ interface DeepSeekWebRequest<T> {
  * @param config - Literal key and credential reference from the settings snapshot.
  * @returns Authentication sources for one operation.
  */
-export function deepSeekWebAuth(ctx: Context, config: { apiKey: string | undefined; apiKeyEnv: string }): DeepSeekWebAuth {
+export function deepSeekWebAuth(
+  ctx: Context,
+  config: { apiKey: string | undefined; apiKeyEnv: string; projectKeyOnly: boolean },
+): DeepSeekWebAuth {
   const apiKeyEnv = credentialRef(config.apiKeyEnv)
   const literalApiKey = config.apiKey !== undefined && config.apiKey.length > 0
     ? config.apiKey
@@ -94,10 +97,9 @@ export function deepSeekWebAuth(ctx: Context, config: { apiKey: string | undefin
     },
     resolveApiKey: async () => {
       const credentials = ctx.get('credentials')
-      if (credentials !== undefined) return (await credentials.resolve(apiKeyEnv))?.value
-      // Without the seam the environment is the whole credential plane.
-      const ambient = launchEnvironmentOf(ctx).get(apiKeyEnv)
-      return ambient !== undefined && ambient.value.length > 0 ? ambient.value : undefined
+      const credential = credentials === undefined ? launchEnvironmentOf(ctx).get(apiKeyEnv) : await credentials.resolve(apiKeyEnv)
+      if (config.projectKeyOnly && credential?.source !== 'project-env' && credential?.source !== 'file') return undefined
+      return credential !== undefined && credential.value.length > 0 ? credential.value : undefined
     },
     apiKeyEnv,
   }
@@ -181,7 +183,7 @@ export async function dispatchDeepSeekWeb<T>(
     const status = response.status
     let message = `DeepSeek API error (HTTP ${status})`
     try {
-      const parsed: unknown = await response.json()
+      const parsed = await readWebResponseJson(response)
       if (isRecord(parsed)) {
         const detail = typeof parsed.error === 'string' ? parsed.error
           : isRecord(parsed.error) ? parsed.error.message : parsed.message
@@ -203,7 +205,7 @@ export async function dispatchDeepSeekWeb<T>(
   }
 
   try {
-    const payload: unknown = await response.json()
+    const payload = await readWebResponseJson(response)
     throwIfSearchAborted(signal)
     return decode(payload)
   } catch (error: unknown) {

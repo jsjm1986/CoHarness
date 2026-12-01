@@ -25,6 +25,7 @@ import { registerServerContext } from './server-context.ts'
 import { connectionStatusIn, registerStatusCell } from './status.ts'
 import type { McpConnectionStatusHandle } from './status.ts'
 import { resolveMcpProcessLimits } from './managed-stdio.ts'
+import { DEFAULT_MAX_RESPONSE_BYTES } from './limits.ts'
 // Side-effect type import: declaration-merges `ctx.tools` onto Context.
 import type {} from '@deepseek-ai/dsh-tools'
 
@@ -118,6 +119,8 @@ export interface StreamableHttpConfig {
   serverName: string
   /** MCP endpoint URL. */
   url: string
+  /** Maximum decoded HTTP response bytes or bytes per event on the open event stream (default 16 MiB). */
+  maxResponseBytes?: number
   /** Additional headers attached to MCP requests. */
   headers: Record<string, string>
   /** Timeout per tool call or resource request in milliseconds. */
@@ -181,6 +184,7 @@ export const Config: z<ConfigInput, Config> = z.union([
     transport: z.const('streamable-http'),
     serverName: z.string().required().pattern(SERVER_NAME_PATTERN),
     url: z.string().required(),
+    maxResponseBytes: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(DEFAULT_MAX_RESPONSE_BYTES),
     headers: z.dict(String).default({}),
     toolCallTimeoutMs: z.number().default(DEFAULT_TOOL_CALL_TIMEOUT_MS),
     startupTimeoutMs: z.number().min(1).max(MAX_TIMER_DELAY_MS),

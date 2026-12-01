@@ -46,12 +46,14 @@ interface DeferredChunk {
   readonly bytes: number
 }
 
-/** Optional non-secret route facts used in the fail-closed diagnostic. */
+/** Route diagnostics and the optional owner of the model stream. */
 export interface TextThinkingGuardOptions {
   /** Registered provider route, when the caller has one. */
   provider?: string
   /** Requested model id, when the caller has one. */
   model?: string
+  /** The stream may close without a finish chunk after this owner is withdrawn. */
+  ownerSignal?: AbortSignal
 }
 
 function firstNonWhitespace(value: string): number {
@@ -245,7 +247,7 @@ function shouldDefer(chunk: StreamChunk, states: ReadonlyMap<number, PendingText
  * Protect one adapter stream from an unnormalized tagged thinking prefix.
  *
  * @param source - adapter or middleware stream to protect.
- * @param options - optional route facts for the stable failure diagnostic.
+ * @param options - optional route facts and the model stream owner's lifetime.
  * @returns the source chunks, or a terminal failure from {@link LlmRuntime} if
  * the source starts a tagged or incomplete thinking prefix.
  */
@@ -387,6 +389,13 @@ export async function* guardTextThinkingStream(
       yield* drain()
     }
 
+    if (!streamState.finished && options.ownerSignal?.aborted && !deferredValues().some(chunk => chunk.type === 'finish')) {
+      for (const chunk of deferredValues()) {
+        if (chunk.type === 'usage') yield chunk
+      }
+      yield { type: 'finish', reason: { kind: 'aborted', failure: { message: 'The model stream owner closed the request.', code: 'ABORTED' } } }
+      return
+    }
     if (deferredCount() > 0 || states.size > 0 || !streamState.finished) {
       for (const state of [...states.values()].sort((left, right) => left.index - right.index)) {
         assertSafe(sourceText(state), options)

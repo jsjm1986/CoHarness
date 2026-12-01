@@ -76,8 +76,7 @@ function quoteForBash(value: string): string {
   return `$'${value
     .replaceAll('\\', '\\\\')
     .replaceAll("'", "\\'")
-    .replaceAll('\r', '\\r')
-    .replaceAll('\n', '\\n')}'`
+    .replace(/[\u0001-\u001f\u007f]/gu, control => `\\x${control.charCodeAt(0).toString(16).padStart(2, '0')}`)}'`
 }
 
 function wrapCommand(command: string, marker: CommandMarkers): string {
@@ -226,7 +225,7 @@ function persistentShells(ctx: Context, config: ResolvedConfig): PersistentShell
   const pending = new WeakMap<Agent, Promise<TerminalSessionId>>()
   const live = new Map<Agent, TerminalSessionId>()
   const creating = new Set<Promise<TerminalSessionId>>()
-  const ownerCleanupInstalled = new WeakSet<Agent>()
+  const ownerCleanups = new Map<Agent, () => Promise<void>>()
   const lifecycle = new AbortController()
 
   const close = async (owner: Agent, id: TerminalSessionId, reason: string): Promise<void> => {
@@ -237,19 +236,21 @@ function persistentShells(ctx: Context, config: ResolvedConfig): PersistentShell
   ctx.effect(() => async () => {
     lifecycle.abort(new Error('tool-bash-persistent disposed during shell creation'))
     await Promise.allSettled([...creating])
-    const closing = [...live].map(async ([owner, id]) => { await close(owner, id, 'tool-bash-persistent disposed') })
-    await Promise.all(closing)
-    live.clear()
+    const outcomes = await Promise.allSettled([...live.keys()].map(owner => reset(owner, 'tool-bash-persistent disposed')))
+    const failures = outcomes.flatMap(outcome => outcome.status === 'rejected' ? [outcome.reason as unknown] : [])
+    if (failures.length > 0) throw new AggregateError(failures, 'persistent bash shell cleanup failed')
   }, 'tool-bash-persistent shell cleanup')
 
   const reset = async (owner: Agent, reason: string): Promise<void> => {
     pending.delete(owner)
     const id = live.get(owner)
-    live.delete(owner)
     if (id !== undefined) await close(owner, id, reason)
+    live.delete(owner)
+    await ownerCleanups.get(owner)?.()
   }
 
   const get = (owner: Agent, signal: AbortSignal): Promise<TerminalSessionId> => {
+    lifecycle.signal.throwIfAborted()
     const existing = pending.get(owner)
     if (existing !== undefined) return existing
     const combinedSignal = AbortSignal.any([signal, lifecycle.signal])
@@ -261,12 +262,13 @@ function persistentShells(ctx: Context, config: ResolvedConfig): PersistentShell
           cwd,
         }, combinedSignal)
         live.set(owner, spawned.sessionId)
-        if (!ownerCleanupInstalled.has(owner)) {
-          ownerCleanupInstalled.add(owner)
-          owner.ctx.effect(() => () => {
+        if (!ownerCleanups.has(owner)) {
+          const release = owner.ctx.effect(() => () => {
             pending.delete(owner)
             live.delete(owner)
+            ownerCleanups.delete(owner)
           }, 'tool-bash-persistent owner cache cleanup')
+          ownerCleanups.set(owner, release)
         }
         // Suppress input echo and history expansion, which would otherwise
         // rewrite `!` sequences or discard the whole wrapper line before bash
@@ -430,6 +432,7 @@ function registerPersistentBash(ctx: Context, config: ResolvedConfig): void {
     },
     async execute(args, exec) {
       if (args.command.trim().length === 0) throw new ToolArgsError(['command must be a non-empty string'])
+      if (args.command.includes('\0')) throw new ToolArgsError(['command must not contain NUL'])
       const owner = exec.agent
       if (owner === undefined) throw new ToolContextUnavailableError('bash requires an owning agent session')
       return serialized(owner, async () => {

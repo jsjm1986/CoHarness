@@ -65,9 +65,11 @@ it('refuses an unsupported host without accepting a kernel identity', async () =
 
 it('recognizes the persisted Windows boot UUID from the CIM timestamp at microsecond precision', async () => {
   Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })
+  vi.stubEnv('SystemRoot', 'D:\\Windows Test')
   const probe = vi.spyOn(childCommand, 'runGatewayChildCommand').mockResolvedValue({ stdout: '2026-11-29T00:01:02.3456780Z\r\n', stderr: '' })
   try {
     await expect(localKernelBootId()).resolves.toBe('9c26eb1b-27c7-5684-bf62-c4913e4f265d')
+    expect(probe.mock.calls[0]?.[0]).toBe('D:\\Windows Test\\System32\\WindowsPowerShell\\v1.0\\powershell.exe')
     expect(probe.mock.calls[0]?.[1].at(-1)).toContain('Win32_OperatingSystem')
-  } finally { probe.mockRestore() }
+  } finally { probe.mockRestore(); vi.unstubAllEnvs() }
 })

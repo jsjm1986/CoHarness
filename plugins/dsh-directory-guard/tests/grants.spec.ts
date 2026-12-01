@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -38,6 +38,21 @@ describe('loadGrants', () => {
     const grants = loadGrants(file)
     expect(grants).toEqual([{ path: realpathSync(proj), mode: 'rw' }])
     expect(classify(grants, join(root, 'outside.ts'))).toBe('none')
+  })
+
+  it('applies the most specific grant using the filesystem case rules', () => {
+    const root = scratch()
+    try {
+      const upper = join(root, 'Docs'), lower = join(root, 'docs')
+      mkdirSync(upper)
+      const caseSensitive = !existsSync(lower)
+      if (caseSensitive) mkdirSync(lower)
+      const file = join(root, 'grants.json')
+      writeFileSync(file, JSON.stringify([{ path: root, mode: 'rw' }, { path: lower, mode: 'ro' }]))
+      const grants = loadGrants(file)
+      expect(classify(grants, join(realpathSync.native(lower), 'agenda.txt'))).toBe('ro')
+      expect(classify(grants, join(realpathSync.native(upper), 'agenda.txt'))).toBe(caseSensitive ? 'rw' : 'ro')
+    } finally { rmSync(root, { recursive: true, force: true }) }
   })
 })
 

@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/shell/tool-pwsh-persistent/README.md
 document:
-  en: 4b761e23df93579f28467b3b0e73812bc976a70c
-  zh: 7a351c4fac4063400271be9267c5d47ae86951ac
+  en: 95108475993f62937b5301f9795712fba2ee687b
+  zh: f7fc8675b85635275429bb6cfbdd37f0103d0412
 /:
   en: 07c1a52a0f913391
   zh: a0c8579b535a1782
@@ -18,8 +18,8 @@ document:
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
 /deepseek-ai-dsh-tool-pwsh-persistent/use-this-package:
-  en: 905a1a8c1026a142
-  zh: 0322551c064798dc
+  en: 2a5973c623320946
+  zh: b5aef6a4fcd2f3c1
 /deepseek-ai-dsh-tool-pwsh-persistent/use-this-package/when-to-choose-it:
   en: bf8a28b21acb1dbd
   zh: 452afa796b0ae38e
@@ -36,8 +36,8 @@ document:
   en: 8d94a7381bca3fa9
   zh: f4bd2866fff6fa8d
 /deepseek-ai-dsh-tool-pwsh-persistent/understand-the-implementation/design-philosophy:
-  en: b8544c7025ef7f9e
-  zh: 573b0ec492dde975
+  en: a24bb700fb73cadb
+  zh: 63bd889097ca0316
 /deepseek-ai-dsh-tool-pwsh-persistent/understand-the-implementation/source-map:
   en: 857e036f41c913ac
   zh: e9f383f7ee384c59

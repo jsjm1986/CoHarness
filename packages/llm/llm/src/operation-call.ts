@@ -48,10 +48,10 @@ export function createPreparedOperation<Name extends keyof LlmOperationMap>(
     let dispatched = false
     try {
       const result = await operation.run(options, {
-        dispatch: (request) => {
+        dispatch: (request, credentialSource) => {
           if (dispatched) throw new LlmError('A prepared model operation can dispatch only once.', 'INVALID_PREPARED_CALL')
           dispatched = true
-          return dispatchRequest(request)
+          return dispatchRequest(request, credentialSource)
         },
         usage: (counts, credentialSource) => {
           usage = { type: 'usage', usage: structuredClone(counts), ...credentialSource === undefined ? {} : { credentialSource } }

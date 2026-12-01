@@ -24,7 +24,7 @@ import { RuntimeStartBlockedError, type ProjectRuntime, type RuntimeSubject } fr
 import type { RuntimeCredentialSubject } from './runtime-api.ts'
 import type { PrincipalScope } from './principal.ts'
 import { forwardRequestMatches, type GatewayForwardClaims, type GatewayForwardSessionCandidate } from './forwarded-principal.ts'
-import type { GatewayPushService, PushProvider } from './push-notifications.ts'
+import { PushRegistrationError, type GatewayPushService, type PushProvider } from './push-notifications.ts'
 import { gateCopy, gateLanguage, loginPage, passwordPage, environmentsPage, handoffAccountChangedPage, waitingPage, runtimeStartFailurePage, type RuntimeStartFailureReason, type RuntimeStartRetry } from './html.ts'
 import { RuntimeStartObservations } from './runtime-start-observation.ts'
 import { NodeServiceResponseUnknownError } from './node-service-proxy.ts'
@@ -56,9 +56,9 @@ import type {
 import type { ConversationArchiveService } from './postgres/conversation-archive-service.ts'
 import { SshTargetError } from './postgres/ssh-target-service.ts'
 import { NonPublicNetworkTargetError } from './public-network-fetch.ts'
+import { ModelDiscoveryTimeout, withModelDiscoveryRequest } from './model-discovery-request.ts'
 import { isAdminPath, serveAdmin } from './static.ts'
 import { ResponseBodyTooLargeError } from './response-budget.ts'
-import { removeBootstrapAdminPassword } from './bootstrap-admin.ts'
 import type { ProjectConfigurationView } from './project-configuration.ts'
 import type { ProjectInvitation, ProjectKind, ProjectThemePolicy } from './projects.ts'
 import { applyModelGovernanceToProject, modelPolicyProjectionDiagnostics, scheduleModelGovernanceRefresh } from './apply-model-governance.ts'
@@ -83,7 +83,7 @@ import { NODE_CHANNEL_PATH, NodeChannelError } from './node-channel-protocol.ts'
 import { NODE_SERVICE_IDENTITY_PATH, NODE_SERVICE_LOCAL_PORT_HEADER, NODE_SERVICE_PROTOCOL_VERSION, NODE_SERVICE_STREAM_PATH, NODE_SERVICE_TARGET_HEADER, NodeServiceError, RELEASE_COMBO_DIGEST_HEADER } from './node-service-stream.ts'
 import { WebhookEndpointError } from './postgres/webhook-endpoint-service.ts'
 import { PostgresCheckoutQueueFullError, type PostgresPoolAdmissionSnapshot } from './postgres/database.ts'
-import { forwardedClientAddress, trustedProxyList } from './login-source.ts'
+import { gatewayClientAddress } from './login-source.ts'
 
 const BROWSER_PERFORMANCE_PATH = '/account/api/performance/browser'
 const BROWSER_PERFORMANCE_WINDOW_MS = 60_000
@@ -897,9 +897,7 @@ export interface GatewayHandlers {
 
 export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers = {}): Server {
   const { cfg, auth, users, audit } = deps
-  const trustedProxies = trustedProxyList(cfg.trustedProxies)
-  const clientIp = (req: IncomingMessage): string =>
-    forwardedClientAddress(req.socket.remoteAddress ?? '', req.headers['x-forwarded-for'], trustedProxies)
+  const clientIp = gatewayClientAddress(cfg.trustedProxies)
   const runtimeRouter = deps.runtimeRouter ?? new GatewayRuntimeRouter(new LocalRuntimeAdapter(deps))
   const runtimeStartForms = new WeakMap<IncomingMessage, RuntimeStartRetry | null>()
   const runtimeStartObservations = new RuntimeStartObservations(cfg.readinessTimeoutMs + cfg.runtimeCapacity.maxQueueWaitMs)
@@ -969,10 +967,8 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
 
   const currentUser = async (req: IncomingMessage): Promise<{ token: string; user: UserRow;
       forward?: import('./forwarded-principal.ts').GatewayForwardClaims } | null> => {
-    // A peer-signed assertion proves the forwarding Gateway already validated
-    // this session. The target header is only a routing marker — clients can
-    // set it — so assertion acceptance rests on signature verification and the
-    // nonce ledger in deps.forwardedPrincipal, not on the header itself.
+    // The peer assertion authenticates the forwarding node and its routing
+    // facts. The receiving Gateway owns the browser session decision.
     const forward = req.headers['x-dsh-gateway-forward']
     const arrivedForThisNode = req.headers[NODE_SERVICE_TARGET_HEADER] !== undefined
       && req.headers[NODE_SERVICE_TARGET_HEADER] === deps.nodeServiceIdentity?.nodeId
@@ -983,9 +979,11 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
       // without a cookie, or with a rewritten method/path, the claims are not
       // a stand-in for session validation and the ordinary path runs instead.
       const path = new URL(req.url ?? '/', 'http://gateway').pathname
-      if (claims !== null && forwardRequestMatches(claims, { method: req.method, path, sessionToken: token })) {
+      if (claims !== null && token !== undefined && forwardRequestMatches(claims, { method: req.method, path, sessionToken: token })) {
+        const user = await timeOperation('authorize', async () => auth.validate(token))
+        if (user === null || user.id !== claims.user.id) return null
         auditForwardedAccount(req, path, claims)
-        return { token: token ?? '', user: claims.user, forward: claims }
+        return { token, user, forward: claims }
       }
     }
     if (token === undefined) return null
@@ -1520,6 +1518,11 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
         const username = form.get('username') ?? ''
         const returnTo = recoveryRestricted ? '/admin/governance-recovery' : browserReturnPath(form.get('returnTo') ?? returnQuery.get('returnTo'))
         const result = await auth.login(username, form.get('password') ?? '', clientIp(req), req.headers['user-agent'] ?? '')
+        if (result === 'busy') {
+          res.setHeader('Retry-After', '1')
+          send(res, 503, loginPage(gateT('loginBusy'), gateLanguage(req.headers.cookie), returnTo))
+          return
+        }
         if (result === 'locked') { await audit.write({ action: 'login.locked', ip: clientIp(req), detail: JSON.stringify({ username }) }); send(res, 429, loginPage(gateT('loginLocked'), gateLanguage(req.headers.cookie), returnTo)); return }
         if (result === 'invalid') { await audit.write({ action: 'login.failed', ip: clientIp(req), detail: JSON.stringify({ username }) }); send(res, 401, loginPage(gateT('loginInvalid'), gateLanguage(req.headers.cookie), returnTo)); return }
         if (recoveryRestricted && (result.user.id !== recovery.bootstrapUserId || result.user.role !== 'admin')) {
@@ -1857,9 +1860,9 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
       }
     }
     if ((pathname.startsWith('/assets/') || pathname.startsWith('/plugins/') || pathname === '/favicon.svg') && deps.runtimeCatalog !== undefined && !selection.has('dshRuntime') && req.headers.referer !== undefined) {
-      const referer = new URL(req.headers.referer, 'http://gateway')
-      const id = referer.searchParams.get('dshRuntime')
-      if (id !== null && (cfg.publicOrigins.includes(referer.origin) || referer.host === req.headers.host)) {
+      const referer = URL.parse(req.headers.referer, 'http://gateway')
+      const id = referer?.searchParams.get('dshRuntime') ?? null
+      if (referer !== null && id !== null && (cfg.publicOrigins.includes(referer.origin) || referer.host === req.headers.host)) {
         await deps.runtimeCatalog?.resolveForAccount(user, id)
         if (isImmutableRuntimeAssetRequest(req.method, req.url ?? '/')) {
           // The URL names the same bytes on every Runtime: forward under the
@@ -2070,20 +2073,36 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
     if (pathname === '/account/password') {
       const returnQuery = new URL(req.url ?? '/account/password', 'http://gateway.invalid').searchParams
       const gateLang = gateLanguage(req.headers.cookie)
-      if (req.method === 'GET') { send(res, 200, passwordPage('', gateLang, recoveryRestricted ? '/admin/governance-recovery' : browserReturnPath(returnQuery.get('returnTo')))); return }
+      const requireCurrent = !user.mustChangePassword
+      if (req.method === 'GET') {
+        send(res, 200, passwordPage('', gateLang, recoveryRestricted ? '/admin/governance-recovery' : browserReturnPath(returnQuery.get('returnTo')), { requireCurrent }))
+        return
+      }
       if (req.method === 'POST') {
         const form = new URLSearchParams(await readBody(req))
         const password = form.get('password') ?? ''
         const returnTo = recoveryRestricted ? '/admin/governance-recovery' : browserReturnPath(form.get('returnTo') ?? returnQuery.get('returnTo'))
-        if (password.length < MIN_PASSWORD_LENGTH) { send(res, 400, passwordPage(gateCopy(gateLang)('passwordTooShort', { min: String(MIN_PASSWORD_LENGTH) }), gateLang, returnTo)); return }
-        if (password.length > MAX_PASSWORD_LENGTH) { send(res, 400, passwordPage(gateCopy(gateLang)('passwordTooLong', { max: String(MAX_PASSWORD_LENGTH) }), gateLang, returnTo)); return }
-        await users.changeOwnPassword(user.id, password, token)
+        const t = gateCopy(gateLang)
+        if (password.length < MIN_PASSWORD_LENGTH) { send(res, 400, passwordPage(t('passwordTooShort', { min: String(MIN_PASSWORD_LENGTH) }), gateLang, returnTo, { requireCurrent, invalid: 'password' })); return }
+        if (password.length > MAX_PASSWORD_LENGTH) { send(res, 400, passwordPage(t('passwordTooLong', { max: String(MAX_PASSWORD_LENGTH) }), gateLang, returnTo, { requireCurrent, invalid: 'password' })); return }
+        const verified = requireCurrent
+          ? await auth.confirmPassword(user.username, form.get('currentPassword') ?? '', clientIp(req))
+          : undefined
+        if (verified === 'busy') {
+          res.setHeader('Retry-After', '1')
+          send(res, 503, passwordPage(t('loginBusy'), gateLang, returnTo, { requireCurrent }))
+          return
+        }
+        if (verified === 'invalid' || verified === 'locked') {
+          send(res, verified === 'locked' ? 429 : 403, passwordPage(t(verified === 'locked' ? 'loginLocked' : 'passwordIncorrect'), gateLang,
+            returnTo, { requireCurrent, invalid: 'currentPassword' }))
+          return
+        }
+        if (!await users.changeBrowserPassword(user.id, password, { token, ...(verified === undefined ? {} : { verified }) })) {
+          send(res, 409, passwordPage(t('passwordStateChanged'), gateLang, returnTo, { requireCurrent }))
+          return
+        }
         handlers.invalidateAccess?.({ userId: user.id })
-        await removeBootstrapAdminPassword(cfg.bootstrapAdminPasswordFile).catch((error: unknown) => {
-          // Password change remains successful; operators can remove a stale
-          // one-time file after the warning if the filesystem rejected it.
-          console.error('[gateway] bootstrap password file cleanup failed:', error)
-        })
         await audit.write({ userId: user.id, action: 'password.changed', ip: clientIp(req) })
         redirect(res, returnTo)
         return
@@ -2099,23 +2118,32 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
       const token = stringField(input?.token)
       const platform = input?.platform
       const provider = input?.provider === undefined ? 'fcm' : input.provider
+      const previousRegistrationId = input?.previousRegistrationId === undefined ? undefined : stringField(input.previousRegistrationId)
       const deviceId = input?.deviceId === undefined ? undefined : stringField(input.deviceId)
       const appVersion = input?.appVersion === undefined ? undefined : stringField(input.appVersion)
       if (token === undefined || token.length > 4096 || platform !== 'android'
         || (provider !== 'fcm' && provider !== 'jpush' && provider !== 'unifiedpush')
+        || (input?.previousRegistrationId !== undefined && (previousRegistrationId === undefined
+          || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu.test(previousRegistrationId)))
         || (input?.deviceId !== undefined && deviceId === undefined)
         || (input?.appVersion !== undefined && appVersion === undefined)) {
         send(res, 400, '{"error":"invalid-push-device"}', 'application/json')
         return
       }
-      const device = await deps.push.registerDevice(user.id, {
-        token,
-        platform,
-        provider: provider as PushProvider,
-        ...(deviceId === undefined ? {} : { deviceId }),
-        ...(appVersion === undefined ? {} : { appVersion }),
-      })
-      send(res, 201, JSON.stringify(device), 'application/json')
+      try {
+        const device = await deps.push.registerDevice(user.id, {
+          token,
+          platform,
+          provider: provider as PushProvider,
+          ...(deviceId === undefined ? {} : { deviceId }),
+          ...(appVersion === undefined ? {} : { appVersion }),
+          ...(previousRegistrationId === undefined ? {} : { previousRegistrationId: previousRegistrationId.toLowerCase() }),
+        })
+        send(res, 201, JSON.stringify(device), 'application/json')
+      } catch (error) {
+        if (!(error instanceof PushRegistrationError)) throw error
+        send(res, 409, JSON.stringify({ error: error.code }), 'application/json')
+      }
       return
     }
 
@@ -2987,9 +3015,10 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
             return
           }
           const input = jsonObject(await readBody(req))
+          const governance = deps.governance
           let models: Awaited<ReturnType<typeof deps.governance.discoverProjectModels>>
           try {
-            models = await deps.governance.discoverProjectModels({
+            models = await withModelDiscoveryRequest(req, res, cfg.modelDiscoveryTimeoutMs, signal => governance.discoverProjectModels!({
               projectId,
               actorUserId: user.id,
               ...stringField(input?.provider) === undefined ? {} : { provider: stringField(input?.provider) },
@@ -2997,8 +3026,14 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
               ...stringField(input?.api) === undefined ? {} : { api: stringField(input?.api) },
               ...stringField(input?.apiKey) === undefined ? {} : { apiKey: stringField(input?.apiKey) },
               allowPrivateNetwork: user.role === 'admin',
-            })
+              signal,
+            }))
           } catch (error: unknown) {
+            if (res.destroyed) return
+            if (error instanceof ModelDiscoveryTimeout) {
+              send(res, 504, JSON.stringify({ error: error.message }), 'application/json')
+              return
+            }
             const withheld = user.role === 'admin' ? undefined : withheldDiscoveryError(error)
             if (withheld === undefined) throw error
             send(res, 400, JSON.stringify({ error: withheld }), 'application/json')

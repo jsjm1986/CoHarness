@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { Context } from '@deepseek-ai/cordis'
+import { Context, type Fiber } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
 import { defineContentToolFixture } from '@deepseek-ai/dsh-tools'
@@ -47,6 +47,12 @@ function writeHooks(dir: string, hooks: unknown): void {
 }
 
 async function harness(dir: string, adapter: MockAdapter, beforeHooks?: (ctx: Context) => void): Promise<Context> {
+  return (await harnessWithFiber(dir, adapter, beforeHooks)).ctx
+}
+
+async function harnessWithFiber(
+  dir: string, adapter: MockAdapter, beforeHooks?: (ctx: Context) => void,
+): Promise<{ ctx: Context; hooks: Fiber }> {
   const ctx = new Context()
   contexts.push(ctx)
   provideWorkingDirectoryFixture(ctx)
@@ -55,9 +61,9 @@ async function harness(dir: string, adapter: MockAdapter, beforeHooks?: (ctx: Co
   await ctx.plugin(LocalSubprocessRuntime)
   await ctx.plugin(LocalBashExecutor, { timeoutMs: 10_000 })
   beforeHooks?.(ctx)
-  await ctx.plugin(HooksCodex, { configPath: join(dir, 'hooks.json'), model: 'test-model' })
+  const hooks = await ctx.plugin(HooksCodex, { configPath: join(dir, 'hooks.json'), model: 'test-model' })
   ctx.llm.registerAdapter(['mock'], adapter)
-  return ctx
+  return { ctx, hooks }
 }
 
 function waitForIdle(_ctx: Context, agent: Agent): Promise<void> {
@@ -106,6 +112,23 @@ describe('unmatched hooks and directory recovery', () => {
 })
 
 describe('hooks-codex bridge', () => {
+  it('joins an active prompt hook when its bridge unloads and lets the turn continue', async () => {
+    const dir = configDir(), marker = join(dir, 'ready'), pidFile = join(dir, 'hook-pid')
+    const hook = script(dir, 'prompt.sh', `#!/usr/bin/env bash\necho $$ > "${pidFile}"\ntouch "${marker}"\nsleep 30\n`)
+    writeHooks(dir, { UserPromptSubmit: [{ hooks: [{ type: 'command', command: hook }] }] })
+    const adapter = new MockAdapter([textResponse('ok')])
+    const { ctx, hooks } = await harnessWithFiber(dir, adapter)
+    const agent = await ctx.agentLoop.create(SessionId('codex-hook-unload'), { provider: 'mock', model: 'mock' })
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
+    await waitFor(() => existsSync(marker))
+    const pid = Number(readFileSync(pidFile, 'utf8').trim())
+    await hooks.dispose()
+    expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }))
+    await agent.whenIdle()
+    expect(adapter.requests).toHaveLength(1)
+    expect(events(agent).find(event => event.type === 'hook/result')).toMatchObject({ data: { decision: 'cancelled' } })
+  })
+
   it('awaits a registry-announced resume hook without a creation signal', async () => {
     const dir = configDir()
     const capture = script(dir, 'resume.sh', '#!/usr/bin/env bash\necho "resumed context"\n')
@@ -144,23 +167,24 @@ describe('hooks-codex bridge', () => {
     expect(events(agent).some(e => e.type === 'hook/invoked' && e.data.dialect === 'codex' && e.data.point === 'PreToolUse')).toBe(true)
   })
 
-  it('a Stop hook (exit 2) forces the turn to continue with the reason as steering', async () => {
+  it('runs the bounded Stop continuation and reports the active flag to the hook', async () => {
     const dir = configDir()
-    // Stop ignores its malformed matcher field. Block once with a marker;
-    // until the loop guard lands, an always-blocking hook would never finish.
-    const marker = join(dir, 'fired')
-    const cont = script(dir, 'cont.sh', `#!/usr/bin/env bash\nif [ -e "${marker}" ]; then exit 0; fi\ntouch "${marker}"\necho "keep going: address the goal" >&2\nexit 2\n`)
+    const captured = join(dir, 'stop-inputs')
+    const cont = script(dir, 'cont.sh', `#!/usr/bin/env bash\ncat >> "${captured}"\nprintf '\n' >> "${captured}"\necho "keep going: address the goal" >&2\nexit 2\n`)
     writeHooks(dir, { Stop: [{ matcher: '[', hooks: [{ type: 'command', command: cont }] }] })
 
-    const adapter = new MockAdapter([textResponse('first answer'), textResponse('second answer after goal')])
+    const adapter = new MockAdapter([textResponse('first'), textResponse('second'), textResponse('third'), textResponse('final')])
     const ctx = await harness(dir, adapter)
     const agent = await ctx.agentLoop.create(SessionId('a1'), { provider: 'mock', model: 'mock' })
     agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
     await waitForIdle(ctx, agent)
 
-    expect(adapter.requests).toHaveLength(2)
+    expect(adapter.requests).toHaveLength(4)
     expect(JSON.stringify(adapter.requests[1]!.messages)).toContain('keep going: address the goal')
-  }, 15_000) // Two real hook subprocesses and agent steps need startup and teardown headroom under load.
+    const flags = readFileSync(captured, 'utf8').trim().split('\n')
+      .map(line => (JSON.parse(line) as { stop_hook_active: unknown }).stop_hook_active)
+    expect(flags).toEqual([false, true, true, true])
+  }, 15_000)
 
   it('turn cancellation aborts and reaps a running UserPromptSubmit hook before idle', async () => {
     const dir = configDir()

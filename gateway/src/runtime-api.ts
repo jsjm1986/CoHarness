@@ -487,15 +487,21 @@ function assertionFor(
   return claims
 }
 
-function managedCredentialRef(value: unknown): string {
-  const ref = record(value)?.ref
+function managedCredentialRequest(value: unknown): { ref: string; use?: import('./model-governance.ts').ManagedCredentialUse; describe: boolean } {
+  const payload = record(value)
+  const ref = payload?.ref
   if (typeof ref !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(ref)) throw new Error('invalid managed credential reference')
-  return ref
+  const provider = payload?.provider, baseURL = payload?.baseURL
+  if (provider === undefined && baseURL === undefined && payload?.describe === undefined) return { ref, describe: false }
+  if (typeof provider !== 'string' || provider.length === 0 || provider.length > 200
+    || typeof baseURL !== 'string' || baseURL.length === 0 || baseURL.length > 4096
+    || payload?.describe !== undefined && typeof payload.describe !== 'boolean') throw new Error('invalid managed credential use')
+  return { ref, use: { provider, baseURL }, describe: payload?.describe === true }
 }
 
-function sendManagedCredential(res: ServerResponse, value: string | null): void {
+function sendManagedCredential(res: ServerResponse, value: string | null, describe: boolean): void {
   res.setHeader('cache-control', 'no-store')
-  send(res, 200, value === null ? { configured: false } : { configured: true, value })
+  send(res, 200, describe || value === null ? { configured: value !== null } : { configured: true, value })
 }
 
 function belongsToRuntime(header: ConversationHeader, subject: RuntimeCredentialSubject): boolean {
@@ -843,8 +849,9 @@ export function createRuntimeApiHandler(
           const resolveCredential = deps.governance.resolveRuntimeCredential !== undefined
             ? deps.governance.resolveRuntimeCredential.bind(deps.governance)
             : deps.governance.resolvePersonalRuntimeCredential!.bind(deps.governance)
-          const result = await resolveCredential(executionWrite.subject, managedCredentialRef(executionBody), writeFence)
-          if (result.status === 'ok') sendManagedCredential(res, result.value)
+          const { ref, use, describe } = managedCredentialRequest(executionBody)
+          const result = await resolveCredential(executionWrite.subject, ref, writeFence, use)
+          if (result.status === 'ok') sendManagedCredential(res, result.value, describe)
           else send(res, result.status === 'invalid-runtime-token' ? 401 : 503, { error: result.status })
           return true
         }
@@ -1166,13 +1173,12 @@ export function createRuntimeApiHandler(
         res.writeHead(204, { 'cache-control': 'no-store' }); res.end(); return true
       }
       if (pathname === '/internal/runtime/ssh/resolve' && req.method === 'POST') {
-        const claims = (await currentAssertion(req, subject, true))!
+        const claims = assertionFor(req, deps.principals, subject, true)!
         if (deps.sshTargets === undefined) { send(res, 503, { error: 'ssh-unavailable' }); return true }
-        if (claims.purpose !== undefined) throw new CollaborationDeniedError('forbidden')
         const payload = record(JSON.parse(body))
         const resolved = await deps.sshTargets.resolveForRuntime({
           targetId: payload?.targetId, actorPublicId: claims.user.id,
-          runtimeKind: subject.target.kind, runtimeId: subject.target.id,
+          runtime: subject.target,
           projectInternalId: subject.projectInternalId,
         })
         res.setHeader('cache-control', 'no-store')
@@ -1180,11 +1186,11 @@ export function createRuntimeApiHandler(
         return true
       }
       if (pathname === RUNTIME_MODEL_CREDENTIAL_PATH && req.method === 'POST') {
-        const ref = managedCredentialRef(JSON.parse(body))
+        const { ref, use, describe } = managedCredentialRequest(JSON.parse(body))
         const value = deps.governance.resolveManagedCredential !== undefined
-          ? await deps.governance.resolveManagedCredential(subject.target, ref)
-          : await deps.governance.resolveOrganizationCredential(subject.target, ref)
-        sendManagedCredential(res, value)
+          ? await deps.governance.resolveManagedCredential(subject.target, ref, use)
+          : await deps.governance.resolveOrganizationCredential(subject.target, ref, use)
+        sendManagedCredential(res, value, describe)
         return true
       }
 

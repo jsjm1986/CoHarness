@@ -67,6 +67,16 @@ describe('hook/* session events', () => {
     expect(decisions).toEqual([['halt', 'stop'], ['noop', 'pass'], ['both', 'block']])
   })
 
+  it('records incomplete execution separately from a pass', () => {
+    const session = Session.create(SessionId('s'))
+    appendHookResult(session, {
+      turn: 1, point: 'PreToolUse', handlerId: 'truncated', stderrSummaryMaxChars: 500, durationMs: 5,
+      output: output({ exitCode: 0, failure: 'truncated' }),
+    })
+    const result = session.snapshotEvents().find(event => event.type === 'hook/result')
+    expect(result).toMatchObject({ data: { decision: 'truncated', exitCode: 0 } })
+  })
+
   it('stderrSummary is trimmed and truncated to 500 characters with an ellipsis', () => {
     const session = Session.create(SessionId('s'))
     appendHookResult(session, {

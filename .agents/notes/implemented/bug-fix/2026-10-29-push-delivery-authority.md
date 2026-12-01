@@ -10,6 +10,8 @@ Parallel notification callbacks can both claim a pending delivery. Captured devi
 
 ## Decision
 
+PostgreSQL serializes registration by recipient account and provider token. Cross-account transfer requires the existing registration ID, and both admission and per-event delivery use the account device budget. Existing rows retain their identities and historical receipt ACLs.
+
 [Device registration and delivery admission](../../../../gateway/src/push-notifications.ts) retain the [active account](../../../../gateway/src/postgres/account-authority.ts) through their transaction. Claims recheck inherited conversation visibility, active project read access, assigned computer permission and the device's current account, token and provider. Personal roots and children require their owner's identity even for administrators, the exact root Runtime assignment, and that computer's current use grant. Another allowed computer cannot authorize the Session; missing or retired assignments are ineligible. Admission retains the assignment and grant through claim commit, before a conflicting withdrawal commits; network work starts after database release. Device registration and account preferences remain account-wide.
 
 The existing delivery key admits a failed claim or an expired pending claim; a sent or fresh pending claim is skipped. The incremented attempt number fences settlement and invalid-registration cleanup. Cleanup additionally matches the captured account, token and provider, preserving transferred registrations. Provider preparation and HTTP share one configured deadline. The pending lease exceeds that deadline and permits recovery when a process disappears. An uncertain remote acceptance can still cause duplicate delivery after retry.

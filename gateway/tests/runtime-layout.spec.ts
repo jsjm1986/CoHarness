@@ -21,6 +21,19 @@ async function fixture() {
 }
 
 describe('personal Runtime storage', () => {
+  it('refuses project and Steward service accounts before creating personal directories', async () => {
+    const { cfg, root } = await fixture()
+    cfg.launcher = 'systemd'
+    cfg.projectRuntimeUser = 'harness-project'
+    cfg.steward = { ...cfg.steward, enabled: true, runtimeUser: 'harness-maintainer' }
+    for (const username of ['project', 'maintainer']) {
+      expect(() => prepareUserData(cfg, username)).toThrow('reserved by the local systemd configuration')
+    }
+    expect(await readdir(root)).toEqual([])
+    prepareUserData(cfg, 'member')
+    expect(await readdir(cfg.usersRoot)).toEqual(['member'])
+  })
+
   it('refuses an unbound relative home before creating any user data', async () => {
     const { cfg, root } = await fixture()
     expect(() => prepareUserData(cfg, 'member', {}, 'governance-recovery-unbound:' + randomUUID()))

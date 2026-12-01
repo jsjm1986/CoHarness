@@ -3,26 +3,26 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/hooks/hooks-claude-code/README.md
 document:
-  en: 5cf99d9c5714fdae19d05bef46b69e9513e500ef
-  zh: 3c75454c5d62189494ec229e61b4695ff0f5b2f6
+  en: 22e15d862f6df59d3b2ec4be47cc8b6b04f255c4
+  zh: 702869f0ca07142ef44e35d8793903a2aad13d52
 /:
   en: ccc724007b5c1ec9
   zh: 61495d48365178df
 /deepseek-ai-dsh-hooks-claude-code:
-  en: 204ad56eff0200f8
-  zh: 5ebcd9d4c1ae0ba1
+  en: 20870bfa17a2e0f4
+  zh: 5662174f52565397
 /deepseek-ai-dsh-hooks-claude-code/summary:
   en: fd56bd2d9107d126
   zh: de7e8358840e23b1
 /deepseek-ai-dsh-hooks-claude-code/table-of-contents:
   en: 93e4646f288f7b04
-  zh: 2ccbbcb65e14d93a
+  zh: 568e9d4d0be5a53e
 /deepseek-ai-dsh-hooks-claude-code/config:
-  en: b06491e1237e8977
-  zh: ebcdecd73502d188
+  en: 91428bc3b0db25e3
+  zh: b56f0d757d44a07d
 /deepseek-ai-dsh-hooks-claude-code/hook-points-typed-decisions:
-  en: 343c23ee3799e587
-  zh: 91df37c437f5ad92
+  en: 605d111a7831cb64
+  zh: 791ea4972f0749f0
 /deepseek-ai-dsh-hooks-claude-code/context-source:
   en: ae05e9048e6993ba
   zh: 7e4610f77a0be844
@@ -54,8 +54,8 @@ document:
   en: f84fa6c0511cd113
   zh: 95234e2cda228032
 /deepseek-ai-dsh-hooks-claude-code/known-limitations-and-deferred-work:
-  en: c30f76ec48197954
-  zh: 4f52230490ca0e0d
+  en: cb6ab758e2cf8ffb
+  zh: 2eaf14b84d864119
 /deepseek-ai-dsh-hooks-claude-code/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

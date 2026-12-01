@@ -23,6 +23,7 @@ const mockState = vi.hoisted(() => ({
   createTempFailure: undefined as Error | undefined,
   createWorkspaceFailure: undefined as Error | undefined,
   disposeFailure: undefined as Error | undefined,
+  retire: vi.fn<(path: string) => Promise<void>>(),
 }))
 
 vi.mock('@deepseek-ai/dsh-sandbox-windows-acl', () => {
@@ -53,6 +54,7 @@ vi.mock('@deepseek-ai/dsh-sandbox-windows-acl', () => {
   }
   return {
     registerAclDiagnosisSkill: vi.fn(),
+    retireAclJobs: mockState.retire,
     AclWriteGrant: MockAclWriteGrant,
     isTempRootInsideWorkspace: (workspaceRoot: string, tempRoot: string) => {
       const workspace = realpathSync.native(workspaceRoot)
@@ -88,6 +90,7 @@ describe('windows-acl write grants (LocalSandboxProvider)', () => {
 
   beforeEach(() => {
     mockState.grants = []
+    mockState.retire.mockReset().mockResolvedValue(undefined)
     mockState.addFailure = undefined
     mockState.addFailureStanding = undefined
     mockState.createTempFailure = undefined
@@ -138,6 +141,7 @@ describe('windows-acl write grants (LocalSandboxProvider)', () => {
         '--mode', 'workspace-write',
         '--write-sid', WORKSPACE_SID,
         '--temp-write-sid', tempSid,
+        '--job-control', `${tempDir}.jobs`,
         '--',
         'pwsh', '/Command', 'x',
       ])
@@ -161,6 +165,27 @@ describe('windows-acl write grants (LocalSandboxProvider)', () => {
     } finally {
       cleanup()
     }
+  })
+
+  it('keeps the temporary grant until the native Job owner confirms it is empty', async () => {
+    const { sandbox, fiber } = await setup()
+    const ws = workspaceRoot()
+    scratch.push(ws)
+    const policy = { mode: 'workspace-write', workspaceRoot: ws, sessionId: SessionId('drain') } as const
+    const prepared = await sandbox.confine(['true'], policy)
+    const dir = flag(prepared.argv, '--temp')!
+    const admissionClosed = Promise.withResolvers<undefined>(), jobEmpty = Promise.withResolvers<undefined>()
+    mockState.retire.mockImplementationOnce(async () => { admissionClosed.resolve(undefined); await jobEmpty.promise })
+    const disposing = fiber.dispose()
+    try {
+      await admissionClosed.promise
+      expect(mockState.retire).toHaveBeenCalledWith(`${dir}.jobs`)
+      expect(mockState.grants.at(-1)?.disposed).toBe(false)
+      expect(existsSync(dir)).toBe(true)
+      await expect(sandbox.confine(['true'], policy)).rejects.toMatchObject({ code: 'SANDBOX_UNAVAILABLE' })
+    } finally { jobEmpty.resolve(undefined); await disposing; cleanup() }
+    expect(mockState.grants.at(-1)?.disposed).toBe(true)
+    expect(existsSync(dir)).toBe(false)
   })
 
   it('read-only materializes no capability; upgrade creates them and downgrade leaves them reusable', async () => {

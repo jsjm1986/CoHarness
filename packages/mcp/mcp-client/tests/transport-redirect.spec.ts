@@ -1,4 +1,4 @@
-import { createServer, type Server } from 'node:http'
+import { createServer, type Server, type ServerResponse } from 'node:http'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createTransport } from '../src/transport.ts'
 
@@ -27,7 +27,7 @@ async function listen(server: Server): Promise<string> {
   return `http://127.0.0.1:${String(address.port)}/mcp`
 }
 
-function transport(url: string): ReturnType<typeof createTransport> {
+function transport(url: string, maxResponseBytes?: number): ReturnType<typeof createTransport> {
   const result = createTransport({
     transport: 'streamable-http',
     serverName: 'redirect-test',
@@ -36,12 +36,16 @@ function transport(url: string): ReturnType<typeof createTransport> {
     toolCallTimeoutMs: 60_000,
     failOnStartupError: false,
     closeTimeoutMs: 5_000, expandTemplates: false,
+    ...(maxResponseBytes === undefined ? {} : { maxResponseBytes }),
   })
   transports.push(result)
   return result
 }
 
 describe('HTTP MCP request destinations', () => {
+  it.each(['data:application/json,{}', 'http://fixture:fixture@127.0.0.1/mcp'])('refuses an unsupported MCP endpoint form', (url) => {
+    expect(() => transport(url)).toThrow('HTTP(S) URL without embedded credentials')
+  })
   it.each([307, 308])('rejects a cross-origin %s before forwarding headers or the body', async (status) => {
     let redirectedRequests = 0
     const destination = await listen(createServer((request, response) => {
@@ -74,5 +78,64 @@ describe('HTTP MCP request destinations', () => {
 
     await client.send({ jsonrpc: '2.0', id: 1, method: 'ping' })
     expect(keys).toEqual(['synthetic-test-key'])
+  })
+
+  it('follows a same-origin redirect with the existing request method and headers', async () => {
+    let received: { method: string | undefined; key: string | string[] | undefined } | undefined
+    const url = await listen(createServer((request, response) => {
+      request.resume()
+      if (request.url === '/mcp') { response.writeHead(307, { Location: '/endpoint' }).end(); return }
+      received = { method: request.method, key: request.headers['x-api-key'] }
+      response.writeHead(200, { 'Content-Type': 'application/json' }).end('{"jsonrpc":"2.0","id":1,"result":{}}')
+    }))
+    const client = transport(url)
+    await client.start()
+    await client.send({ jsonrpc: '2.0', id: 1, method: 'ping' })
+    expect(received).toEqual({ method: 'POST', key: 'synthetic-test-key' })
+  })
+
+  it('closes a streamed JSON response before buffering more than its configured budget', async () => {
+    const closed = Promise.withResolvers<undefined>()
+    const url = await listen(createServer((request, response) => {
+      request.resume()
+      response.once('close', () => { closed.resolve(undefined) })
+      response.writeHead(200, { 'Content-Type': 'application/json' })
+      response.write('{"jsonrpc":"2.0","id":1,"result":{"text":"')
+      response.write('é'.repeat(48))
+    }))
+    const client = transport(url, 96)
+    await client.start()
+    await expect(client.send({ jsonrpc: '2.0', id: 1, method: 'ping' })).rejects.toThrow('MCP HTTP response exceeds 96 bytes')
+    await closed.promise
+  })
+
+  it('counts open event-stream blocks independently and closes an oversized pending block', async () => {
+    const seen = Promise.withResolvers<undefined>(), closed = Promise.withResolvers<undefined>(), failed = Promise.withResolvers<Error>()
+    let serverResponse: ServerResponse | undefined
+    let requests = 0
+    const event = 'data: {"jsonrpc":"2.0","method":"notifications/tools/list_changed"}'
+    const url = await listen(createServer((request, response) => {
+      request.resume()
+      if (request.method === 'POST') { response.writeHead(202).end(); return }
+      requests++
+      if (requests !== 1) { response.writeHead(405).end(); return }
+      response.once('close', () => { closed.resolve(undefined) })
+      response.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      response.write(event + '\r')
+      response.write('\n\r\n' + event + '\n\n')
+      serverResponse = response
+    }))
+    const client = transport(url, 96)
+    let notifications = 0
+    client.onmessage = () => { if (++notifications === 2) seen.resolve(undefined) }
+    client.onerror = (error) => { if (error.message.includes('MCP HTTP event exceeds')) failed.resolve(error) }
+    await client.start()
+    await client.send({ jsonrpc: '2.0', method: 'notifications/initialized' })
+    await seen.promise
+    expect(serverResponse).toBeDefined()
+    serverResponse!.write(': fixture comment ' + 'z'.repeat(92))
+    expect((await failed.promise).message).toContain('MCP HTTP event exceeds 96 bytes')
+    await closed.promise
+    expect(notifications).toBe(2)
   })
 })

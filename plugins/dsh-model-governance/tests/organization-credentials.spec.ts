@@ -19,6 +19,7 @@ import * as Governance from '../src/index.ts'
 
 const PRIMARY_REF = credentialRef('DSH_ORG_PRIMARY_API_KEY')
 const SECONDARY_REF = credentialRef('DSH_ORG_SECONDARY_API_KEY')
+const MANAGED_USE = { provider: 'org-primary', baseURL: 'https://models.example.test/v1' }
 const oldHome = process.env.DSH_HOME
 
 afterEach(() => {
@@ -99,7 +100,7 @@ function policy(credentialRef: CredentialRef, version = 1): Record<string, unkno
       displayName: 'Organization Primary',
       driver: 'pi-ai',
       protocol: 'openai-responses',
-      baseURL: 'https://models.example.test/v1',
+      baseURL: MANAGED_USE.baseURL,
       credentialRef,
       models: [{ id: 'chat', name: 'Chat' }],
     }],
@@ -146,7 +147,7 @@ describe('organization Provider credential layer', () => {
     await expect(bench.ctx.credentials.unset(PRIMARY_REF)).rejects.toThrow(/read-only/)
     expect(bench.request).toHaveBeenCalledWith('/internal/runtime/model-credential', expect.objectContaining({
       method: 'POST',
-      body: JSON.stringify({ ref: PRIMARY_REF }),
+      body: JSON.stringify({ ref: PRIMARY_REF, ...MANAGED_USE, describe: true }),
     }))
 
     await bench.governance.dispose()
@@ -160,7 +161,11 @@ describe('organization Provider credential layer', () => {
   it('returns organization credentials and follows the active Provider snapshot after reload', async () => {
     const bench = await boot(ref => Response.json({ configured: true, value: `sk-org-${ref}` }))
 
-    expect(await bench.ctx.credentials.resolve(PRIMARY_REF)).toEqual({
+    expect(await bench.ctx.credentials.resolve(PRIMARY_REF)).toBeUndefined()
+    expect(await bench.ctx.credentials.resolve(PRIMARY_REF, { ...MANAGED_USE, provider: 'personal-route' })).toBeUndefined()
+    expect(await bench.ctx.credentials.resolve(PRIMARY_REF, { ...MANAGED_USE, baseURL: 'https://new-models.example.test/v1' })).toBeUndefined()
+    expect(bench.request).not.toHaveBeenCalled()
+    expect(await bench.ctx.credentials.resolve(PRIMARY_REF, MANAGED_USE)).toEqual({
       value: `sk-org-${PRIMARY_REF}`,
       source: 'organization',
     })
@@ -177,7 +182,7 @@ describe('organization Provider credential layer', () => {
       value: 'sk-personal-primary',
       source: 'memory',
     })
-    expect(await bench.ctx.credentials.resolve(SECONDARY_REF)).toEqual({
+    expect(await bench.ctx.credentials.resolve(SECONDARY_REF, MANAGED_USE)).toEqual({
       value: `sk-org-${SECONDARY_REF}`,
       source: 'organization',
     })
@@ -187,7 +192,7 @@ describe('organization Provider credential layer', () => {
   it('propagates Gateway failures without using a personal value for the claimed reference', async () => {
     const bench = await boot(() => new Response('{}', { status: 503 }))
 
-    await expect(bench.ctx.credentials.resolve(PRIMARY_REF)).rejects.toThrow(/HTTP 503/)
+    await expect(bench.ctx.credentials.resolve(PRIMARY_REF, MANAGED_USE)).rejects.toThrow(/HTTP 503/)
     await bench.ctx.fiber.dispose()
   })
 })

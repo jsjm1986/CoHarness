@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { encodeMessage, MessageDecoder } from '@deepseek-ai/dsh-lsp-stdio'
 
 /** Frame a message the way a server would, for decoder round-trips. */
@@ -39,6 +39,25 @@ describe('MessageDecoder', () => {
     const body = '{"x":1}'
     expect(decoder.push(Buffer.from(`Content-Length: ${body.length}\r\n\r\n`, 'ascii'))).toEqual([])
     expect(decoder.push(Buffer.from(body, 'utf8'))).toEqual([{ x: 1 }])
+  })
+
+  it('decodes long fragmented UTF-8 and carries a partial next header without joining every chunk', () => {
+    const decoder = new MessageDecoder(40_000)
+    const message = { value: '界'.repeat(8_000) }
+    const next = frame('{"last":true}')
+    const wire = Buffer.concat([frame(JSON.stringify(message)), next.subarray(0, 12)])
+    const concat = vi.spyOn(Buffer, 'concat')
+    const values: unknown[] = []
+    try {
+      for (let offset = 0; offset < wire.length; offset += 3) {
+        values.push(...decoder.push(wire.subarray(offset, offset + 3)))
+      }
+      expect(concat).not.toHaveBeenCalled()
+    } finally {
+      concat.mockRestore()
+    }
+    expect(values).toEqual([message])
+    expect(decoder.push(next.subarray(12))).toEqual([{ last: true }])
   })
 
   it('reads a case-insensitive header and ignores other headers', () => {

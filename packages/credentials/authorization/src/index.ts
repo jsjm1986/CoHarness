@@ -249,11 +249,11 @@ export class AuthorizationService extends Service {
    * whichever ran last would leave the other reading a payload it cannot parse.
    *
    * @param flow - the key it writes, its label, its methods, and its runner.
-   * @returns Disposer that withdraws this flow.
+   * @returns Disposer that withdraws this flow and joins its active attempt, including accepted writes.
    * @throws {AuthorizationError} code `DUPLICATE_FLOW` when the key is already claimed.
    * @throws {AuthorizationError} code `WITHDRAWN` after service disposal.
    */
-  registerFlow(flow: AuthorizationFlow): () => void {
+  registerFlow(flow: AuthorizationFlow): () => Promise<void> {
     if (this.closed) throw new AuthorizationError('authorization service was withdrawn', 'WITHDRAWN')
     const dispose = this.ctx.effect(function* (this: AuthorizationService) {
       if (this.flows.has(flow.key)) {
@@ -261,7 +261,7 @@ export class AuthorizationService extends Service {
           `an authorization flow for "${flow.key}" is already registered`, 'DUPLICATE_FLOW')
       }
       this.flows.set(flow.key, flow)
-      yield () => {
+      yield async () => {
         this.flows.delete(flow.key)
         // A flow leaving mid-attempt takes its attempt with it: the runner
         // belongs to a plugin that is going away, so letting it keep prompting
@@ -270,9 +270,10 @@ export class AuthorizationService extends Service {
         // finishes on its own terms.
         const owner = this.running.get(flow.key)
         if (owner?.phase.status === 'active') owner.controller.abort()
+        await owner?.finished.promise
       }
     }.bind(this), 'authorization.registerFlow()')
-    return () => void dispose()
+    return async () => { await dispose() }
   }
 
   /**
@@ -586,12 +587,14 @@ export class AuthorizationService extends Service {
         return { status: 'cancelled' }
       }
     } catch (error) {
-      if (signal.aborted || (observed.declined && owner.phase.status === 'active')) {
+      if (signal.aborted) return { status: 'cancelled' }
+      if (observed.declined && owner.phase.status === 'active') {
         // A withdrawn attempt and a declined prompt are outcomes, not
         // failures: the human said no, or closed the page — and only before a
         // commit was admitted. Anything else is the flow failing and belongs
         // to the caller, cause chain intact — a rejected admitted write
         // included.
+        owner.controller.abort(error)
         return { status: 'cancelled' }
       }
       // A failed flow's owned commits drain before its error propagates: the

@@ -22,7 +22,7 @@
  */
 
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -37,7 +37,7 @@ import z from '@deepseek-ai/schemastery'
 import { SandboxPreparationError, SandboxProvider, SandboxUnavailableError, canonicalPath } from '@deepseek-ai/dsh-sandbox'
 import type { ConfinedArgv, ConfinedSandboxMode, RunnerFailureRule, SandboxEnforcement, SandboxPolicy } from '@deepseek-ai/dsh-sandbox'
 import type { SessionId } from '@deepseek-ai/dsh-session'
-import { AclWriteGrant, isTempRootInsideWorkspace, registerAclDiagnosisSkill, tempWriteSid, workspaceWriteSid } from '@deepseek-ai/dsh-sandbox-windows-acl'
+import { AclWriteGrant, isTempRootInsideWorkspace, registerAclDiagnosisSkill, retireAclJobs, tempWriteSid, workspaceWriteSid } from '@deepseek-ai/dsh-sandbox-windows-acl'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import { bwrapProfileArgs, landlockProfileArgs, seatbeltProfileArgs } from './profiles.ts'
 
@@ -165,6 +165,7 @@ type SelectedRunner = { runner: 'bwrap' | 'landlock' | 'seatbelt' | 'windows-acl
 /** One live session/workspace pair's private temp directory and capability. */
 interface AclTempCapability {
   dir: string
+  jobs: string
   writeSid: string
   grant: AclWriteGrant
 }
@@ -295,6 +296,7 @@ export class LocalSandboxProvider extends SandboxProvider {
    */
   private readonly workspaceGrants = new Map<string, AclWriteGrant>()
   private readonly tempCapabilities = new Map<string, AclTempCapability>()
+  private retired = false
 
   constructor(ctx: Context, config: Config) {
     super(ctx)
@@ -326,9 +328,7 @@ export class LocalSandboxProvider extends SandboxProvider {
     // shutdown leaves no temp ACEs behind (workspace ACEs stand by design —
     // the reuse cache; an unclean shutdown leaves them for the next
     // provision's exact-ACE skip).
-    ctx.effect(() => () => {
-      this.revokeAclGrants()
-    })
+    ctx.effect(() => () => this.revokeAclGrants())
   }
 
   /**
@@ -345,6 +345,7 @@ export class LocalSandboxProvider extends SandboxProvider {
    */
   async confine(argv: readonly string[], policy: SandboxPolicy, signal?: AbortSignal): Promise<ConfinedArgv> {
     signal?.throwIfAborted()
+    if (this.retired) throw new SandboxUnavailableError(policy.mode, 'The local sandbox provider is retiring.')
     policy = { ...policy, workspaceRoot: canonicalPath(policy.workspaceRoot) }
     if (this.runnerCommand !== undefined) {
       return Promise.resolve<ConfinedArgv>({
@@ -407,6 +408,7 @@ export class LocalSandboxProvider extends SandboxProvider {
       '--mode', policy.mode,
       '--write-sid', workspaceWriteSid(policy.workspaceRoot),
       '--temp-write-sid', temp.writeSid,
+      '--job-control', temp.jobs,
     ]
   }
 
@@ -474,8 +476,12 @@ export class LocalSandboxProvider extends SandboxProvider {
       throw aclPreparationFailure('private temp directory creation', error)
     }
     const tempSid = tempWriteSid(tempDir)
+    const jobs = `${tempDir}.jobs`
+    let preparedJobs = false
     let grant: AclWriteGrant | undefined
     try {
+      mkdirSync(jobs, { mode: 0o700 })
+      preparedJobs = true
       grant = AclWriteGrant.create(tempSid)
       grant.add(tempDir)
     } catch (error) {
@@ -487,6 +493,10 @@ export class LocalSandboxProvider extends SandboxProvider {
           cleanupFailures.push(cleanupError)
         }
       }
+      if (preparedJobs) {
+        try { rmSync(jobs, { recursive: true, force: true }) }
+        catch (cleanupError) { cleanupFailures.push(cleanupError) }
+      }
       try {
         this.removeTempDir(tempDir)
       } catch (cleanupError) {
@@ -494,7 +504,7 @@ export class LocalSandboxProvider extends SandboxProvider {
       }
       throw aclPreparationFailure('temp grant materialization', error, cleanupFailures)
     }
-    const capability = { dir: tempDir, writeSid: tempSid, grant }
+    const capability = { dir: tempDir, jobs, writeSid: tempSid, grant }
     this.tempCapabilities.set(key, capability)
     return capability
   }
@@ -508,23 +518,32 @@ export class LocalSandboxProvider extends SandboxProvider {
    * of it, but a new provider never reuses the residue's random path or SID;
    * OS temp hygiene (or manual removal) eventually reclaims it.
    */
-  private revokeAclGrants(): void {
+  private async revokeAclGrants(): Promise<void> {
+    this.retired = true
     if (this.workspaceGrants.size === 0 && this.tempCapabilities.size === 0) return
     const failures: unknown[] = []
-    for (const grant of [...this.workspaceGrants.values(), ...[...this.tempCapabilities.values()].map(capability => capability.grant)]) {
+    for (const grant of this.workspaceGrants.values()) {
       try {
         grant.dispose()
       } catch (error) {
         failures.push(error)
       }
     }
-    for (const { dir } of this.tempCapabilities.values()) {
+    await Promise.all([...this.tempCapabilities.values()].map(async ({ dir, jobs, grant }) => {
+      try {
+        await retireAclJobs(jobs)
+      } catch (error) {
+        failures.push(error)
+        return
+      }
+      try { grant.dispose() } catch (error) { failures.push(error) }
       try {
         this.removeTempDir(dir)
       } catch (error) {
         failures.push(error)
       }
-    }
+      try { rmSync(jobs, { recursive: true, force: true }) } catch (error) { failures.push(error) }
+    }))
     this.workspaceGrants.clear()
     this.tempCapabilities.clear()
     if (failures.length > 0) {

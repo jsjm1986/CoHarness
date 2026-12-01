@@ -381,6 +381,7 @@ async function* observeEndpointEvents(
  * restart; model descriptors come from the collection those profiles built.
  */
 export class PiAiAdapter extends LlmAdapter {
+  override readonly reportsDispatchCredential = true
   private snapshot: PiAiSnapshot | undefined
   private readonly endpointCache: LlmEndpointResolutionCache
 
@@ -626,7 +627,7 @@ export class PiAiAdapter extends LlmAdapter {
             ...options.sessionId === undefined ? {} : { sessionId: String(options.sessionId) },
             signal: attemptSignal,
             onPayload: async () => {
-              try { await dispatchRequest(() => Promise.resolve()) } catch (error) {
+              try { await dispatchRequest(() => Promise.resolve(), credentialSource) } catch (error) {
                 authorizationFailure = { error }
                 throw error
               }
@@ -642,7 +643,7 @@ export class PiAiAdapter extends LlmAdapter {
               }
             },
           }))
-          const events = await (payloadOwnsDispatch ? startStream() : dispatchRequest(startStream))
+          const events = await (payloadOwnsDispatch ? startStream() : dispatchRequest(startStream, credentialSource))
           const observedEvents = observeEndpointEvents(events, (error) => {
             // The OpenAI SDK rejects non-2xx responses before pi-ai's
             // onResponse hook runs. Its terminal message retains the status,

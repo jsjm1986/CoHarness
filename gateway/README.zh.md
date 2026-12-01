@@ -63,6 +63,8 @@ API 请求可通过 `dshRuntime=<环境 UUID>` 选择获授权的环境。显式
 | `HGW_SESSION_TTL_MS` | 7 天 | 服务端滑动空闲期限 |
 | `HGW_SESSION_RENEW_INTERVAL_MS` | 30000 | PostgreSQL 登录会话续期间隔，最多为滑动空闲期限的一半。设为 0 表示每次校验续期。每次校验都读取当前权限。 |
 | `HGW_SESSION_ABS_TTL_MS` | 30 天 | 服务端绝对期限及浏览器 Cookie 保留期限；不短于空闲期限 |
+| `HGW_LOGIN_MAX_ACTIVE` | 4 | 每个 Gateway 进程同时处理的登录和当前密码验证数量 |
+| `HGW_LOGIN_MAX_QUEUED` | 32 | 每个进程等待登录和验证的请求上限，超出后返回可重试的 503 |
 | `HGW_USERS_ROOT` | `~/harness-users` | 用户目录根（生产 `/srv/harness/users`） |
 | `HGW_PROJECT_RUNTIMES_ROOT` | `~/harness-project-runtimes` | 共享项目运行时由宿主拥有的 `$DSH_HOME` 根目录 |
 | `HGW_PROJECT_QUESTIONS` | `on` | 为标准共享项目新提出的业务问题登记持久交接。设为 `off` 后仍可答复和恢复已登记问题。 |
@@ -116,6 +118,7 @@ API 请求可通过 `dshRuntime=<环境 UUID>` 选择获授权的环境。显式
 | `HGW_PERFORMANCE_OPERATION_SAMPLES` | 256 | 每个 Gateway 在内存中保留的对话和资源准入计时数量，最多 4096 条。管理员可用响应中的操作 ID 查询 `GET /admin/api/performance/operations?id=<uuid>`。 |
 | `HGW_PERFORMANCE_EVENT_LOOP_RESOLUTION_MS` | 20 毫秒 | 原生事件循环延迟采样间隔 |
 | `HGW_UPSTREAM_TIMEOUT_MS` | 30 秒 | 单次 HTTP/WebSocket 代理操作或已转发的指定作用域文档元数据请求等待运行时上游的最长时间，最大 2,147,483,647 毫秒 |
+| `HGW_MODEL_DISCOVERY_TIMEOUT_MS` | 30000 | 浏览器发现模型的毫秒截止时间，涵盖凭据准备和提供方响应。超时返回 HTTP 504 和 `model-discovery-timeout`。 |
 | `HGW_RUNTIME_REQUEST_TIMEOUT_MS` | 5 秒 | 受管 Runtime 资源记账请求、空闲证明及节点本地存储／插件证明的期限，也作为原生快照命令的默认期限。按当前电脑的数据库往返延迟配置；授权与租约有效期单独控制 |
 | `HGW_RUNTIME_CLEANUP_TIMEOUT_MS` | 30 秒 | 受管 Runtime 资源结算期限，必须长于请求期限；无法确认结算时保留占用 |
 | `HGW_DRAIN_RUNTIMES_ON_SHUTDOWN` | `false` | Gateway 关闭时停止本节点已追踪或恢复的 Runtime 代次，涵盖本地和 systemd 进程 |
@@ -130,20 +133,25 @@ API 请求可通过 `dshRuntime=<环境 UUID>` 选择获授权的环境。显式
 | `HGW_OFFICE_FONT_METADATA_CACHE_DIR` | `local` 为 `<state-root>/cache/office-font-metadata`；`systemd` 未设置 | 本机运行时共享 Office 字体元数据的绝对目录；`off` 保留各运行时的 kit 缓存。`systemd` 拒绝显式共享目录。 |
 | `HGW_SYSTEMD_UNIT_DIR` | `/etc/systemd/system` | systemd 驱动写每用户单元文件的目录 |
 | `HGW_SYSTEMD_COMMAND_TIMEOUT_MS` | 120 秒 | 每个原生 systemctl 客户端的期限，须为正数且不超过 2,147,483,647 毫秒 |
+| `HGW_SYSTEMD_PROJECT_SUPERVISOR` | `/usr/local/libexec/hgw-runtime-supervisor` | systemd 项目单元使用的 root 所有的 PID 命名空间监督程序。 |
+| `HGW_PLUGIN_MARKET_INDEXES` | `[]` | 项目配置可选择的运维批准 HTTP(S) 索引完整 URL，使用 JSON 数组。 |
+| `HGW_TRUSTED_PROJECT_WEB_PROXY_ORIGINS` | `[]` | 能独立约束公网 Web 目标的 HTTP(S) 代理 origin，使用 JSON 数组。 |
 | `HGW_GUARD_PATCH` | `<仓库>/plugins/dsh-directory-guard/cordis.patch.yml` | 实体安装进每个实例的 directory-guard bundle 补丁；release 模式把它固定在 `HGW_RELEASE_ROOT` 内，`off` 可关闭 |
 | `HGW_REMOTE_DESKTOP` | `on` | 启用受管 VNC 提供方；`off` 使新 Runtime 配置不包含其私有文件。见[桌面部署](deploy/README.zh.md)。 |
 | `HGW_MODEL_GOVERNANCE_PACKAGE` | `<仓库>/plugins/dsh-model-governance` | 树外实例授权与用量插件；release 模式把它固定在 `HGW_RELEASE_ROOT` 内 |
 | `HGW_DEFAULT_ENV_FILE` | （空） | 每次启动复制到实例 `$DSH_HOME/.env` 的公司默认凭据 |
-| `HGW_BOOTSTRAP_ADMIN_PASSWORD_FILE` | `~/.harness-gateway/bootstrap-admin-password` | 接收首次启动生成的管理员密码的仅所有者可读一次性文件；修改密码后删除 |
+| `HGW_BOOTSTRAP_ADMIN_PASSWORD_FILE` | `~/.harness-gateway/bootstrap-admin-password` | 接收首次启动生成的管理员密码的仅所有者可读一次性文件 |
 | `HGW_FCM_PROJECT_ID` | （未设置） | 用于 Android 完成通知的 Firebase Cloud Messaging 企业 id |
 | `HGW_FCM_SERVICE_ACCOUNT_FILE` | （未设置） | 仅所有者可读的 Firebase service-account JSON 文件；未设置时仍保存 Token，但不发送 FCM |
 | `HGW_JPUSH_APP_KEY` | （未设置） | JPush 应用 AppKey；必须与 `HGW_JPUSH_MASTER_SECRET` 成对设置 |
 | `HGW_JPUSH_MASTER_SECRET` | （未设置） | 仅所有者可读的 JPush Master Secret；两项同时设置后才启用 JPush |
 | `HGW_PUSH_DELIVERY_TIMEOUT_MS` | `30000` | 单次提供方尝试的正数毫秒期限，包含凭据准备；取消支持信号的 HTTP 传输 |
+| `HGW_PUSH_MAX_DEVICES` | `16` | 每账号 Android 登记上限，也是每次完成事件的派送候选上限。 |
 | `HGW_PUSH_DELIVERY_LEASE_MS` | `120000` | pending 投递允许重新领取前的正数毫秒年龄；必须大于投递超时 |
 | `HGW_MEMORY_MAX` / `HGW_CPU_QUOTA` | `1G` / `100%` | 每实例 systemd 资源限额 |
 | `HGW_GATEWAY_DIR` | 网关根目录 | 对实例遮蔽的目录（`InaccessiblePaths`）；release 模式固定为 `<HGW_RELEASE_ROOT>/gateway` |
 | `HGW_STEWARD` | `off` | `on` 时为每个组织保留一个维护中枢空间（仅 PostgreSQL 部署） |
+| `HGW_STEWARD_READ_DATABASE_URL_FILE` | 未设置 | 绝对路径，指向存放维护中枢读取和预览专用组织登录 URL 的私有文件 |
 | `HGW_STEWARD_ROOT` | `~/harness-steward` | 拥有维护工作区的绝对非根目录；启用时并入 systemd 项目路径根，且不得与 Gateway 保留目录重叠 |
 | `HGW_STEWARD_WORKSPACE` | `<HGW_STEWARD_ROOT>/workspace` | 常驻维护运行时的工作目录；必须是 steward 根的严格子目录 |
 | `HGW_STEWARD_SOURCE` | （空） | 以其 `HEAD` 在维护工作区供给 `git worktree` 的仓库检出；为空时保留普通目录 |
@@ -296,7 +304,13 @@ Gateway 在 `/internal/runtime/resources/` 下协调持久化的节点准入。[
 
 Linux Runtime 单元使用 `Type=exec`，并保留其所有者私有的凭据源文件，直到精确的已屏蔽代次确认停止。这保证启动、自动重启及 Gateway 替换时 systemd 仍可加载凭据。停止未能确认时，凭据源文件继续保留。
 
+每个项目 Runtime 通过[已安装的 Linux 项目监督进程](deploy/README.zh.md#install)保留配置的 Unix 账号并挂载私有 `/proc`。业务进程在 capabilities 清空后开始执行。监督进程转发停止信号并等待 PID 命名空间退出。项目启动指纹包含已安装的程序。已屏蔽代次以保留的检查点退出码结束时，进程 PID 和 cgroup 均为空即可证明进程已停止。Session 的持久性仍由签名回执验证。
+
+生成的 systemd 单元保留目录路径内部的空格和字面百分号。含引号、反斜杠、尾随空格或控制字符的挂载路径会被拒绝。凭据源路径须避开空格和反斜杠，以便 systemd 255 将其完整传给执行器。
+
 计划停机关闭新工作准入并等待 Host 验证最后的 Session 检查点。本地监督进程按确切的 Runtime 分配记录结果。systemd 确认整个进程范围退出后，Gateway 用该代次的启动凭据验证签名回执。项目停机期间，存储允许追加和回读现有 Session 的后缀，仍检查当前写入者权限、数据放置和部署写入代次。 Windows 本地的所有权记录和检查点回执通过原子改名发布时，已设置受保护的 DACL，仅允许文件所有者、LocalSystem 和 Administrators 访问。
+
+Windows Gateway 的控制操作从操作系统的 `SystemRoot` 选择 PowerShell 和 taskkill。工作区命令沿用子进程提供方对请求的可执行文件选择规则。
 
 排空节点继续为管理员的精确 Runtime 停止请求同步撤权。停止仍检查所属电脑和指定代次。普通准入和执行就绪保持关闭，监听器观察到排空后关闭已有代理流。正在停止的项目可在排空期间为当前存储中的已有 Session 写入检查点。受管节点需要该代次的当前连接和租约。离线或隔离节点拒绝此类检查点。
 
@@ -315,6 +329,8 @@ Gateway 子进程继承过滤后的宿主工具设置。调用方通过环境注
 发现、版本探测和解压共用子进程环境过滤。停止会取消命名配置的准备请求和连接器注册，Gateway 关闭还会取消安装。下载失败会关闭响应与文件流；安装先在目标文件系统中验证可执行候选文件，再替换已有二进制。
 
 ## 管理端与项目授权
+
+普通改密在 `/account/password` 验证当前密码，并沿用登录限制。存储要求的首次改密使用当前有效登录。成功后保留该登录、撤销其他会话，且仅清理匹配已替换的初始管理员密码的引导文件。[浏览器改密升级说明](../docs/upgrade-guide/v0.2.1-rc.1.coharness.1/browser-password-confirmation/guide.zh.md)
 
 退出登录旁的语言按钮以 **中** 或 **EN** 显示当前界面语言。紧凑屏幕把两个控件放在顶栏。组织模式下，点开标题右侧的当前电脑即可切换电脑或刷新目录。
 
@@ -341,6 +357,8 @@ Linux Runtime 启动与项目文档访问会重新检查保存的项目来源。
 发布的策略包只包含代码、补丁和语言元数据。Gateway 在发布复制包前把目录设为0755、普通文件设为0644、可执行文件设为0755，使分配的 Unix 账号可以加载它们。外围 Runtime 主目录及私有策略、凭据文件保留现有权限与归属。
 
 Linux 项目启动前，配置的执行账号必须已存在。Gateway 通过保留的目录描述符，将该项目固定的私有 Profile 目录、受管清单和 Gateway 生成的策略文件准备为对应 UID/GID，目录和文件分别保持 0700／0600。其他项目文件保留原有所有权和内容。账号查询、外部所有权、清单链接或目录替换失败时，不启动 Runtime 进程。
+
+Linux 上的高权限配置准备通过目录描述符固定受管 home、策略包安装和清理使用的目录。生成的补丁、默认环境和策略投影均以私有文件权限原子发布。项目导入会排除独立配置的 Gateway 状态、备份、维护和凭据位置。已登记的 Steward 项目可以使用其确切配置的工作区。
 
 项目删除要求在停止意图和目录移除前具备当前管理员权限。删除 Steward 返回409，不停止其 Runtime。停止意图前的撤权返回403且不改变 Runtime；之后的撤权可以保留已停止的项目。持久的 Gateway 所有操作在存储工作期间阻止替代进程启动及节点重分配，停机失败返回503。按[升级指南](../docs/upgrade-guide/v0.2.1-rc.1.coharness.1/project-deletion-lifecycle/guide.zh.md)应用迁移 078 并更新自定义组装；记账及部分失败恢复由[删除生命周期](../.agents/notes/implemented/bug-fix/2026-10-28-project-deletion-lifecycle.zh.md)说明。
 
@@ -412,7 +430,11 @@ Admin 的**归档**频道从 Gateway 归档索引列出组织级根对话，包�
 
 SSH 目标元数据在 `/admin/ssh` 管理。可选的 `passwordRef` 是连接运行时解析的凭据名称，不是密码值。编辑器保留并显示该引用；明确清空字段表示不使用此引用，改用 OpenSSH 配置。API 更新省略 `passwordRef` 时保留已有值，明确传入 `null` 才移除它。两种操作都受目标 revision 保护。目标管理在数据库事务内重新核验认证管理员，包括读取和共享；被撤权管理员不能通过项目所有权保留管理端访问。项目所有者仍可在组织和账号活跃时自助读取 SSH 目录并管理共享，当前所有权在锁定的活跃项目上校验。
 
+解析目标时，配置事务会锁定当前账号、电脑使用许可、路由对应的项目 Runtime 分配、SSH 资格和目标共享。Steward Runtime 还要求当前管理员角色和该电脑的 Steward 许可。
+
 远程桌面端点、授权及审计查看在每次文件操作中使用已认证的当前组织管理员。并发 Gateway 与运行时授权写入保留已提交的撤销及其他主体记录。意外状态文件读取失败返回503，不重置配置；保存失败后应先读取当前状态再重试。[管理决策](../.agents/notes/implemented/architecture/2026-10-20-remote-desktop-admin-surface-boundary.zh.md)定义权限保留与发布规则。
+
+隧道变更在排队工作开始时核对当前管理员。停止或清除隧道会在取消先前的启动前核对管理员。桌面协调器在持有资源锁时核对管理员。
 
 <a id="project-progress"></a>
 
@@ -470,7 +492,7 @@ Git 工作区准备异步执行，并使用 Gateway 工具环境过滤。`HGW_ST
 
 以维护中枢调用者身份申请资源，需要当前管理员角色及 Runtime 所在电脑的有效授权。队列轮询在返回许可前复核同一组条件。会话执行会检查每个已捕获参与者的资格。被拒绝的任务仍可由原归属方报告尚未启动。
 
-Agent 的 `steward_query` 工具到达 `POST /internal/runtime/steward/query`：校验运行时令牌、确认目标项目是活跃的 steward 行、在服务端重新分类 SQL，并把每次尝试连同运行时 generation 写入 `steward_query_log`。PostgreSQL extended protocol 强制每次只执行一条语句；判为只读的语句在 `READ ONLY` 事务内执行——关键字测试只选择通道，由 PostgreSQL 强制只读，因此 `EXPLAIN ANALYZE` 和可写 CTE 会失败并被审计，而不是被夹带放行——外加语句（64 KiB）、行数（至多 5000）、结果（256 KiB）与超时（15 秒）限额；`dry_run` 改为返回 `EXPLAIN` 计划。写语句需要同一 steward 项目会话内、仍具资格的应答者在 15 分钟内授予的 `allowed-once` 交互批准；审批上的 advisory 锁把并发写串行化，使一次批准恰好只能放行一次写入，写入随后在同时写入审计行的事务内执行。v1 刻意不提供通用运行时调用代理和发版激活自动化：代码改动仍走 worktree → PR → 发版流水线，审计 SQL 之外的管理操作仍在 `/admin` 完成。
+工具 `steward_query` 会校验活跃的维护中枢 Runtime，每次调用执行一条带审计的 PostgreSQL 语句。读取与 `dry_run` 预览使用独立的数据库登录，仅可读取本组织的运维数据。查询保留 64 KiB 语句、5,000 行、256 KiB 响应和 15 秒执行上限。写入需要仍具资格的管理员在同一维护中枢会话中给予 `allowed-once` 批准。批准在 15 分钟内对应已记录的工具、执行模式与 SQL 原文。写入和审计共同提交。按[维护中枢 SQL 升级指南](../docs/upgrade-guide/v0.2.1-rc.1.coharness.1/steward-reader-role/guide.zh.md)配置读取角色。
 
 查询行和 dry-run 计划行按顺序保留前缀，同时满足请求行数上限与完整响应的 256 KiB UTF-8 字节预算。前缀之外的行会继续读取，但不会再积存第二份结果数组，写语句的 `RETURNING` 输出也遵循此规则；`rowCount` 报告完整命令计数，`truncated` 标明读取行或计划行是否有省略。驱动仍会先解码每个单独的行，再应用保留上限。
 
@@ -489,6 +511,8 @@ Agent 的 `steward_query` 工具到达 `POST /internal/runtime/steward/query`：
 Gateway 使用认证账户当前有效的企业和成员资格注册、删除 Android Token。持久化 completed turn 后，投递会检查创建者的当前账户资格、继承的会话可见性和设备归属。共享项目还要求当前电脑权限和项目读取权限。个人根会话和子会话只对所有者开放，并在领取提交前保留其精确 Runtime 分配与所属电脑使用授权；另一台获准电脑不能授权此次投递。缺失或已移除的运行时分配跳过。设备注册与账户偏好仍属于整个账户。通知只携带会话 id，并打开现有 Web UI，不暴露回复文本。PostgreSQL migration 010 增加按 provider 区分的 Token 唯一性；正常启动 Gateway 会自动应用它。
 
 每台设备对每个完成事件只有一个投递领取记录。尚未过期的 pending 和 sent 记录跳过；failed 记录与超过 `HGW_PUSH_DELIVERY_LEASE_MS` 的 pending 记录可以重试。提供方准备和 HTTP 共用 `HGW_PUSH_DELIVERY_TIMEOUT_MS`，期间不占用数据库连接。只有当前尝试能结算或删除精确匹配的无效注册；设备转属后保留新账户的设备。远端提供方可能在网络超时前已经接受请求，因此重试可能产生远端重复通知。凭据初始化失败可在修复后重试。追加后的投递仍为异步方式，不增加后台 outbox worker（[决策](../.agents/notes/implemented/bug-fix/2026-10-29-push-delivery-authority.zh.md)）。
+
+Android 使用已有令牌切换账号时，必须用 `previousRegistrationId` 带上原登记 ID。设备数超过上限或缺少换绑凭据会返回 409。超额账号仍可续期或移除已有登记。
 
 `HGW_UP_ENDPOINT_ALLOWLIST` 接受以逗号分隔的 UnifiedPush 主机名。发送使用允许主机的 HTTPS 地址。账号的投递历史按原收件人显示。回执匹配 Runtime、Session、事件和设备。旧客户端可在仅匹配一条投递时省略 Runtime。
 
@@ -609,6 +633,8 @@ PostgreSQL 会话存储通过 `PostgresConversationStore.forRuntime()` 绑定已
 
 消息文本、字面搜索和有界预览通过[无损文本迁移](../docs/upgrade-guide/v0.2.1-rc.1.coharness.1/conversation-nul-text/guide.zh.md)保留 NUL。共享活动与进展使用版本化事件查询字段；原始事件 JSON 和 Runtime 归属保持完整。
 
+归档彻底删除后，Gateway 将经核对的附件移入 `HGW_STATE_ROOT` 下的 `archive-file-staging`。该目录必须归 Gateway 私有，且与附件位于可原子改名的同一文件系统。重新发现的引用只有在原文件名空闲时才会恢复暂存内容。原名已被占用时保留暂存附件，并让清理项等待处理。彻底删除前继续按历史路径读取附件。见[归档暂存决策](../.agents/notes/implemented/architecture/2026-12-01-archive-attachment-staging.zh.md)。
+
 每次调用都会先以 UUID 写入运行时本地的崩溃安全 outbox。仅回环的 intake 在 PostgreSQL 中按 UUID 去重，按调用时间选择生效价格版本，并根据非秘密凭据来源标签归属公司成本（`file`/`project-env`/`request` 为个人，启动环境来源为公司，未知来源按公司成本保守计入）。账本不写 API Key、提示词或回复内容。自然月使用 `HGW_USAGE_TIME_ZONE`；Token 与公司成本额度支持角色默认、按用户继承/不限/自定义，以及项目继承或显式额度。额度只在 80% 和 100% 提醒，不阻断调用。`GET /admin/api/quotas` 回读已存的额度行：`subjectType=role`（`admin`/`user`，`null` 表示不限）或 `subjectType=user`（继承/不限/自定义三种模式）；用量页的额度弹窗在该读取落地前保持禁用。账务归属始终只属于一个用户或项目；共享项目记录在可确认时额外保存已验证的参与者 ID，用于非计费活动分析；无法还原的历史项目记录保持未归属。用户在 Web shell 看到持久阈值提醒；管理员看到分开的个人、项目和贡献者汇总、缺失计量次数以及明确的价格覆盖状态。
 Admin 用量 API 保留原有主体汇总，并新增 `/admin/api/usage/overview`、`/admin/api/usage/contributors` 与 `/admin/api/usage/health`；贡献者行只是活动投影，绝不会加到项目账务总量中。归档身份仍会保留在 overview 中，使历史个人用量与已确认的项目活动能够继续和主体总量对账。
 个人 settings 变化会使用同一套已鉴权 outbox，并以 `model-registration` 类型记录。Gateway 将 Provider/model 的新增、修改和删除与用量分开保存，并在管理员 Models 页面提供查询；记录只包含路由身份和时间戳。
@@ -676,3 +702,7 @@ PostgreSQL 监听连接丢失时会关闭已准入的代理流量。重连等待
 ## 目录强制的分层
 
 网关只做认证与编排；普通用户目录访问由 Linux 生产的 systemd 挂载命名空间和每个实例内加载的 [dsh-directory-guard](../plugins/dsh-directory-guard/README.zh.md) 插件共同强制。普通用户单元会先遮蔽用户根、项目运行时根、已配置项目根和 Gateway 私有凭据路径，再仅回绑运行时 home、`$DSH_HOME` 与获准项目目录；`ProtectSystem=strict`、`ProtectHome=tmpfs` 和移除 `CAP_SYS_ADMIN` 覆盖整个进程树。home 补丁还会用应用内目录浏览器替代宿主操作系统选择器，由浏览器列出授权根并拒绝根外路径。管理员保留同一插件组合，但得到文件系统根目录授权和 Full access 预设；其 systemd 单元取消普通用户的目录遮蔽与系统/home 只读设置，同时继续使用非 root 运行时账户，并保留 `NoNewPrivileges`、能力限制和 Gateway 目录排除。共享项目单元以 `HGW_PROJECT_RUNTIME_USER` 运行，只绑定项目路径与其私有 `$DSH_HOME`，并把凭据设置暴露为只读。受控用户项目根必须为 `HGW_PROJECT_RUNTIME_USER` 继承组访问（例如由 root 拥有、`harness-project` 作为组且权限为 setgid `2770`，或使用等效默认 ACL），否则新分配的目录无法被项目单元打开。macOS 的 local 启动器没有 systemd 挂载命名空间：终端和不透明命令使用宿主机账户的文件系统权限。因此 macOS 部署仅适用于具有同等主机权限的可信人员，不能承诺用户或项目之间的进程级隔离。Gateway 身份、项目 ACL 和管理员校验仍然生效。
+
+systemd 节点分配个人 Runtime 时，保留该节点的项目和已启用的 Steward 服务账号名称。
+
+Windows 私有状态文件的 ACL 探测和更新按路径值调用 PowerShell。目录、文件和所有者参照路径采用 UTF-16 数据编码。

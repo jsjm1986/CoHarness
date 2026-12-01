@@ -181,7 +181,7 @@ it('reports the locked move source after an external edit following preflight', 
     await writeFile(resolve(t.workspace, 'a'), 'old\nexternal\n')
     return originalMove(...args)
   })
-  const reads = vi.spyOn(t.fs, 'readText')
+  const reads = vi.spyOn(t.fs, 'readEditText')
   expect(await t.run(patch(move('a', 'b')))).toMatchObject({ phase: 'commit', outcomes: [{ status: 'completed', operation: t.record('move', 'a', 0, 2, 'b'), changes: [
     { path: resolve(t.workspace, 'b'), before: null, after: 'new\nexternal\n' },
     { path: resolve(t.workspace, 'a'), before: 'old\nexternal\n', after: null },

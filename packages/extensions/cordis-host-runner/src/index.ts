@@ -8,7 +8,7 @@ import { Context } from '@deepseek-ai/cordis'
 import type { Fiber } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { collaborationOf, collaborationRefusal } from '@deepseek-ai/dsh-collaboration'
+import { CollaborationError, collaborationOf, collaborationRefusal } from '@deepseek-ai/dsh-collaboration'
 import type { CollaborationAction, CollaborationAuthority } from '@deepseek-ai/dsh-collaboration'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -34,7 +34,7 @@ import type { DynamicCordisRegistryConfig } from './registry.ts'
 import { createSandbox, evaluateHostCode, precheckCode } from './sandbox.ts'
 import type {
   ApprovalRequestId, CordisDynamicPackageId, CordisDynamicPluginId, CordisDynamicPluginRunId, CordisErrorDetails,
-  CordisDynamicRunMode, CordisInspectProviderManifest, CordisInspectQueryResolution,
+  CordisDynamicRunMode, CordisInspectConnectionId, CordisInspectProviderManifest, CordisInspectQueryResolution,
   CordisInspectRequestId, CordisInspectResolveAck, DynamicCordisClientSource, DynamicCordisHostHalfResult,
   DynamicCordisInventoryRow, DynamicCordisInvokeResult, DynamicCordisRenderFailure, DynamicCordisResolveAck,
   DynamicCordisRunAttempt, DynamicCordisRunResolution, DynamicCordisRunResponse, DynamicCordisStopResponse,
@@ -209,6 +209,7 @@ export class DynamicCordisRunnerService extends TypertRemoteService {
   private readonly inspectRegistry: CordisInspectRegistryService
   private readonly starting = new Map<CordisDynamicPluginId, Promise<DynamicCordisHostHalfResult>>()
   /** Serializes competing browser answers for one approval request. */
+  private readonly replies = new Set<Promise<unknown>>()
   private readonly resolvingRequests = new Map<ApprovalRequestId, Promise<DynamicCordisResolveAck>>()
   private readonly resolved: ResolvedConfig
   private group: Fiber | undefined
@@ -258,6 +259,7 @@ export class DynamicCordisRunnerService extends TypertRemoteService {
     })
     ctx.effect(() => async () => {
       this.disposed = true
+      await Promise.allSettled([...this.replies])
       const plugins = this.registry.all()
       for (const plugin of plugins) {
         this.cancelPending(plugin.pluginId, 'dynamic plugin owner was disposed with the runner')
@@ -595,12 +597,27 @@ export class DynamicCordisRunnerService extends TypertRemoteService {
    * @returns Whether the still-pending request accepted this resolution.
    */
   @Remote('resolveRequestRun')
-  async resolveRequestRun(
+  resolveRequestRun(
     requestId: ApprovalRequestId,
     resolution: DynamicCordisRunResolution,
   ): Promise<DynamicCordisResolveAck> {
-    if (this.disposed) return { accepted: false }
+    if (this.disposed) return Promise.resolve({ accepted: false })
+    return this.trackReply(this.acceptRunResolution(requestId, resolution))
+  }
+
+  private trackReply<T>(reply: Promise<T>): Promise<T> {
+    this.replies.add(reply)
+    const release = (): void => { this.replies.delete(reply) }
+    void reply.then(release, release)
+    return reply
+  }
+
+  private async acceptRunResolution(
+    requestId: ApprovalRequestId,
+    resolution: DynamicCordisRunResolution,
+  ): Promise<DynamicCordisResolveAck> {
     if (resolution.ok) await this.authorizeExecution()
+    if (this.disposed) return { accepted: false }
     const existing = this.resolvingRequests.get(requestId)
     if (existing !== undefined) return existing
     const operation = this.resolveRequestRunOnce(requestId, resolution)
@@ -622,6 +639,7 @@ export class DynamicCordisRunnerService extends TypertRemoteService {
     const plugin = this.registry.get(pending.pluginId)
     if (plugin !== undefined) await this.authorizeRegistrySession(plugin.sessionId, 'approve')
     if (resolution.ok) await this.authorizeExecution()
+    if (this.disposed) return { accepted: false }
     if (resolution.ok && plugin?.run?.pluginRunId !== resolution.pluginRunId) return { accepted: false }
     if (!resolution.ok && resolution.pluginRunId !== undefined
       && plugin?.run?.pluginRunId !== resolution.pluginRunId) return { accepted: false }
@@ -640,14 +658,26 @@ export class DynamicCordisRunnerService extends TypertRemoteService {
    * @returns The committed activation or its failure.
    */
   @Remote('settleUserRun')
-  async settleUserRun(
+  settleUserRun(
     agent: Agent,
     pluginId: CordisDynamicPluginId,
     resolution: DynamicCordisRunResolution,
   ): Promise<DynamicCordisRunResponse> {
+    return this.trackReply(this.settleUserRunOwned(agent, pluginId, resolution))
+  }
+
+  private async settleUserRunOwned(
+    agent: Agent,
+    pluginId: CordisDynamicPluginId,
+    resolution: DynamicCordisRunResolution,
+  ): Promise<DynamicCordisRunResponse> {
+    const closing = { ok: false, reason: 'client-half-failed', message: 'The Host runner is closing' } as const
+    const isDisposed = (): boolean => this.disposed
+    if (isDisposed()) return closing
     const plugin = this.owned(agent, pluginId)
     if (plugin === undefined) return { ok: false, reason: 'plugin-missing', message: missingPluginMessage(pluginId) }
     if (resolution.ok) await this.authorizeExecution()
+    if (isDisposed()) return closing
     const settled = await this.settleActivation(plugin, resolution)
     this.injectUserRunOutcome(agent, pluginId, settled)
     return settled
@@ -708,11 +738,14 @@ export class DynamicCordisRunnerService extends TypertRemoteService {
   /**
    * Replace the Host mirror of the Client inspect provider directory.
    * @param providers - complete Client provider manifest.
+   * @param connectionId - Host-issued stream identity for a project Client.
    * @returns null after accepting the manifest.
    */
   @Remote('syncInspectManifest')
-  syncInspectManifest(providers: readonly CordisInspectProviderManifest[]): null {
-    this.inspectRegistry.syncClientManifest(providers)
+  syncInspectManifest(providers: readonly CordisInspectProviderManifest[], connectionId?: CordisInspectConnectionId): null {
+    if (!this.inspectRegistry.syncClientManifest(providers, this.inspectUserId(), connectionId)) {
+      throw new TypertLookupFailure(collaborationRefusal(new CollaborationError('forbidden'), 'read'))
+    }
     return null
   }
 
@@ -721,6 +754,7 @@ export class DynamicCordisRunnerService extends TypertRemoteService {
    * @param agent - Session that owns the query.
    * @param requestId - exact pending query identity.
    * @param resolution - provider result or structured refusal.
+   * @param connectionId - Host-issued stream identity for a project Client.
    * @returns whether this answer won the query.
    */
   @Remote('resolveInspectQuery')
@@ -728,8 +762,18 @@ export class DynamicCordisRunnerService extends TypertRemoteService {
     agent: Agent,
     requestId: CordisInspectRequestId,
     resolution: CordisInspectQueryResolution,
+    connectionId?: CordisInspectConnectionId,
   ): CordisInspectResolveAck {
-    return this.inspectRegistry.resolveClientQuery(agent, requestId, resolution)
+    return this.inspectRegistry.resolveClientQuery(agent, requestId, resolution, this.inspectUserId(), connectionId)
+  }
+
+  private inspectUserId(): number | undefined {
+    try {
+      const participant = collaborationOf(this.rootCtx)?.capture().participant
+      return participant?.scope.kind === 'project' ? participant.userId : undefined
+    } catch (error: unknown) {
+      throw new TypertLookupFailure(collaborationRefusal(error, 'read'))
+    }
   }
 
   /**

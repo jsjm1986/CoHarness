@@ -26,6 +26,8 @@ The Web [Discover tab](../../../../packages/client/ui-plugin-market/README.md) i
 
 A read-only `plugin_market` tool lists indexes and pages entries, returning the `target` and `registry` that `plugin_manager`'s `install_bundle` accepts. It requires no approval; installation keeps `plugin_manager`'s approval. The tool cannot change index sources, because adding a source introduces a new code origin.
 
+The market service owns its Settings registration and Loader watch. Settings changes continue to update the market when the first reader’s scope is disposed.
+
 ## Alternatives considered
 
 **Market fields on `plugin-manager`.** A non-volatile field would remount `plugin-manager` when the Web edits it and interrupt package operations it owns. Even with a volatile field, a separate service guarantees that market configuration never reaches `plugin-manager`, at the cost of one more package and service.

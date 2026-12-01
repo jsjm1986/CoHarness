@@ -65,6 +65,7 @@ kind: "package-reference"
 | `closeTimeoutMs` | `5,000` | 传输关闭与待处理本地工作停稳的预算 |
 | `expandTemplates` | `false` | 在运行时解析传输字符串中的 `${credential:REF}`，并在诊断中脱敏解析出的值 |
 | `url` / `headers` | — | streamable-http：端点 URL 与额外请求标头 |
+| `maxResponseBytes` | `16,777,216` | streamable-http 单次 HTTP 响应或持久 GET 流中单个事件的解码字节上限 |
 | `toolCallTimeoutMs` | `60,000` | 每次 `tools/call` 或资源请求的超时 |
 | `maxInstructionBytes` | `32,768` | 包括服务器归属信息在内的服务器指令 UTF-8 字节上限；超出时连接失败 |
 | `failOnStartupError` | `false` | 初始连接或工具同步失败时拒绝插件激活 |
@@ -74,6 +75,8 @@ kind: "package-reference"
 | `reconnect.maxAttempts` | `10` | 每次中断内连续失败尝试次数上限，超出后放弃 |
 
 生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-mcp-client)是每个受支持字段的穷尽式真源。
+
+Streamable HTTP 接受不含内嵌凭据的 HTTP 和 HTTPS URL。重定向必须保持同源和 HTTP 方法。可以显式配置私有端点。
 
 启动后，服务器的工具会以 `mcp__<serverName>__<tool>` 形式出现——试着用一条提示词调用其中一个。如果初始连接失败，harness 仍会启动，但该服务器的工具不会出现，并会记录一条错误。设置 `failOnStartupError: true` 会拒绝插件激活；[app-boot 的启动策略](../../boot/app-boot/README.zh.md)仍允许可选 MCP 配置项失败，而不中止 harness。
 
@@ -162,7 +165,9 @@ SDK 通过旧版通知或现代协议订阅接收工具列表变化。监督器�
 
 工具调用向 SDK 提供原始名称、完整工具定义、JSON 参数、取消信号及配置的超时。SDK 负责协议校验、已声明输出 schema 的校验和现代协议请求 header。成功结果规范值为 `{ content: JsonValue[], structuredContent? }`，为编程调用方及 PTC 模式保留有效的 MCP JSON 块。MCP `isError` 结果会在图片持久化前抛出。桥接器在保存前校验整批图片；拒绝时将每张图片投影为诊断文本。
 
-stdio 发现与服务分别使用经过准入的进程。发现进程不能执行 `initialize`；SDK 判断现代或旧版兼容性后，才由新的服务进程采用该结果。重连会等待旧受管范围停止。活跃 Agent 注册作用域提供捕获的 Session；全局服务器使用 Runtime 基础设施归属。关闭失败会记录到该 Fiber 的状态单元中——释放仍会停稳并释放命名空间，但同一 Fiber 在 Host 重启前不能挂载替代连接。
+stdio 发现与服务分别使用经过准入的进程。 两个进程均使用该次连接解析出的命令、参数、环境和工作目录。启用模板展开时，原始 stderr 不写入 Host 日志。受管进程范围退出后才确认 stdio 关闭。发现进程不能执行 `initialize`；SDK 判断现代或旧版兼容性后，才由新的服务进程采用该结果。重连会等待旧受管范围停止。活跃 Agent 注册作用域提供捕获的 Session；全局服务器使用 Runtime 基础设施归属。关闭失败会记录到该 Fiber 的状态单元中——释放仍会停稳并释放命名空间，但同一 Fiber 在 Host 重启前不能挂载替代连接。
+
+一次性探测完成后释放私有子进程提供方及其 Cordis effect。
 
 `mountMcpClient(ctx, config)` 为编程所有者提供 `ready` 与 `dispose()`。`dispose()` 在 `closeTimeoutMs` 内完成，未完成的清理记录在状态单元中而不抛出；该记录未完成期间，再次调用会重试 stdio 所有者仍保留的进程清理，并记录新的结果。释放依赖或独占浏览器预留前，必须等待此释放器并读取 `connectionStatusOf(fiber).closure()`；Cordis 作用域释放通过日志报告子项错误。Loader 的 `apply` 使用同一句柄完成激活。
 

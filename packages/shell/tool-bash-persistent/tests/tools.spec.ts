@@ -569,6 +569,23 @@ describe('tool-bash-persistent', () => {
     expect(stub.sessions).toHaveLength(2)
   })
 
+  it('releases the owner cache effect when a persistent shell tool is reloaded', async () => {
+    const { ctx, owner, stub, fiber } = await setup()
+    const toolEffects = () => owner.ctx.fiber.getEffects().filter(effect => effect.label === 'tool-bash-persistent owner cache cleanup')
+    expect((await call(ctx, owner, 'pwd')).isError).not.toBe(true)
+    expect(toolEffects()).toHaveLength(1)
+    await fiber.dispose()
+    expect(toolEffects()).toEqual([])
+    expect(stub.sessions[0]?.closed).toEqual(['tool-bash-persistent disposed'])
+    expect(ctx.terminals.list(owner)).toEqual([])
+
+    const replacement = await ctx.plugin(ToolBashPersistent, { backendType: 'stub' })
+    expect((await call(ctx, owner, 'pwd')).isError).not.toBe(true)
+    expect(stub.sessions).toHaveLength(2)
+    await replacement.dispose()
+    expect(toolEffects()).toEqual([])
+  })
+
   it('cancels and awaits a pending shell spawn when the plugin is disposed', async () => {
     const ctx = new Context()
     provideWorkingDirectoryFixture(ctx)
@@ -607,6 +624,7 @@ describe('tool-bash-persistent', () => {
     const { ctx, owner, stub } = await setup()
     expect((await call(ctx, undefined, 'pwd')).isError).toBe(true)
     expect(text(await call(ctx, owner, ' '))).toContain('command must be a non-empty string')
+    expect(text(await call(ctx, owner, 'value=\0'))).toContain('command must not contain NUL')
 
     const controller = new AbortController()
     controller.abort(new Error('caller stopped'))

@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-08-08-windows-acl-restricted-token-sandbox.md
 document:
-  en: e8f391c55eb38f0c732207dd0c56aa6a7ea0e882
-  zh: 2d9eb4d0fca604c01dbd371630bc61677fa33d31
+  en: a69406a253d76285d26a2ab80598f3b1019a632f
+  zh: 8e00f0901b07fe7f258d64d0c3f96ea7bf22e8ed
 /agent-note-windows-sandbox-rung-raw-acl-restricted-tokens-over-mxc-and-appcontainer:
   en: cfc871213b6d8360
   zh: 18ff96c2272fee09
@@ -12,8 +12,8 @@ document:
   en: 1262d6cef1b646be
   zh: 8bd105fca6c8ad6e
 /agent-note-windows-sandbox-rung-raw-acl-restricted-tokens-over-mxc-and-appcontainer/decision:
-  en: 125dea7427047966
-  zh: 920847efae9e6bee
+  en: c4e0b276c1bc5c09
+  zh: 09a519a211188fe9
 /agent-note-windows-sandbox-rung-raw-acl-restricted-tokens-over-mxc-and-appcontainer/acl-diagnosis-and-recovery:
   en: 3383a9931a46fe4c
   zh: dad5d3c0aa5b1a61

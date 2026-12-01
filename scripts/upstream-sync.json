@@ -911,7 +911,8 @@
       "sovereignty": "adapted"
     },
     "sandbox/sandbox-windows-acl": {
-      "sovereignty": "tracked"
+      "sovereignty": "adapted",
+      "note": ".agents/notes/implemented/architecture/2026-12-01-windows-temp-grant-jobs.md"
     },
     "schedule/schedule": {
       "sovereignty": "adapted"

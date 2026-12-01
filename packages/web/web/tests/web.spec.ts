@@ -51,7 +51,7 @@ describe('WebRuntime registration', () => {
     const dispose = web.registerSearchProvider(makeSearchProvider('exa', available, () => Promise.resolve(searchResult('exa'))))
     await expect(web.search({ query: 'q' })).resolves.toMatchObject({ content: 'exa' })
 
-    dispose()
+    await dispose()
     await expect(web.search({ query: 'q' })).rejects.toThrow(expect.objectContaining({ code: 'WEB_PROVIDER_UNAVAILABLE' }))
   })
 
@@ -76,6 +76,46 @@ describe('WebRuntime registration', () => {
     await expect(web.search({ query: 'q' })).resolves.toMatchObject({ content: 'exa' })
     await fiber.dispose()
     await expect(web.search({ query: 'q' })).rejects.toThrow(expect.objectContaining({ code: 'WEB_PROVIDER_UNAVAILABLE' }))
+  })
+
+  it.each(['fetch', 'search'] as const)('cancels and joins %s before disposing its registration', async (kind) => {
+    const { ctx, web } = await mountWeb()
+    const entered = Promise.withResolvers<AbortSignal>()
+    const released = Promise.withResolvers<undefined>()
+    const cancelled = Promise.withResolvers<undefined>()
+    async function settle<R>(result: R, signal?: AbortSignal): Promise<R> {
+      if (signal === undefined) throw new Error('Web provider lifetime signal missing')
+      signal.addEventListener('abort', () => { cancelled.resolve(undefined) }, { once: true })
+      entered.resolve(signal)
+      await released.promise
+      return result
+    }
+    const provider = await ctx.plugin(Object.assign((scope: Context) => {
+      if (kind === 'search') scope.web.registerSearchProvider({
+        id: 'fixture', available: () => true, search: (_request, signal) => settle(searchResult('old'), signal),
+      })
+      else scope.web.registerFetchProvider({
+        id: 'fixture', available: () => true, fetch: (_request, signal) => settle(fetchResult('old'), signal),
+      })
+    }, { inject: ['web'] }))
+    const run = () => kind === 'search' ? web.search({ query: 'q' }) : web.fetch({ url: 'https://example.test' })
+    const pending = run()
+    const withdrawn = expect(pending).rejects.toMatchObject({ code: 'WEB_PROVIDER_UNAVAILABLE' })
+    let disposed = false
+    try {
+      const signal = await entered.promise
+      const stopping = provider.dispose().then(() => { disposed = true })
+      await cancelled.promise
+      expect(signal.aborted).toBe(true)
+      expect(disposed).toBe(false)
+      await expect(run()).rejects.toMatchObject({ code: 'WEB_PROVIDER_UNAVAILABLE' })
+      released.resolve(undefined)
+      await withdrawn
+      await stopping
+    } finally {
+      released.resolve(undefined)
+      await ctx.fiber.dispose()
+    }
   })
 })
 
@@ -156,7 +196,10 @@ describe('WebRuntime execution resolution', () => {
     })
     const controller = new AbortController()
     await web.search({ query: 'q' }, controller.signal)
-    expect(seen[0]).toBe(controller.signal)
+    expect(seen[0]).toEqual(expect.any(AbortSignal))
+    const reason = new Error('caller cancelled')
+    controller.abort(reason)
+    expect(seen[0]?.reason).toBe(reason)
   })
 })
 

@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/hooks/hook-protocol/README.md
 document:
-  en: 133f86fbce9a5fde3a66c3ca7d873585a008badf
-  zh: 08e498200ee5c9a88f593153c303288c1c4226c7
+  en: b625348662d25e37b187f01a02c93b814ff82523
+  zh: 31245fec472141e3ce5810038607fb73d51ecb48
 /:
   en: 3e8a2282afaf885d
   zh: 0a51af1cad6486b4
@@ -12,20 +12,20 @@ document:
   en: 7b85bb86f79f9f64
   zh: 357dafc0ef29c179
 /deepseek-ai-dsh-hook-protocol/summary:
-  en: e8ab847d0db16043
-  zh: 5c1e72f4b4a54fe1
+  en: 0bb390c63c51b2b5
+  zh: 8e147ea0b395a23f
 /deepseek-ai-dsh-hook-protocol/table-of-contents:
   en: 77f5ddd63573e0ae
   zh: 05805c6bd2d3d7b9
 /deepseek-ai-dsh-hook-protocol/what-s-shared-here-vs-per-dialect-the-bridges:
-  en: 6768cd89854c253e
-  zh: c9731ee2f96e607f
+  en: aca1a6ffd36e0ab0
+  zh: 839d5659a728a4fe
 /deepseek-ai-dsh-hook-protocol/primitives:
-  en: a86f538d00e8d0dc
-  zh: 6dd27ec021da4634
+  en: 790e9cad0d54ffe5
+  zh: fc457885690ff011
 /deepseek-ai-dsh-hook-protocol/hook-session-events:
-  en: 48f770482ad1e4aa
-  zh: 2e4332931c6b6172
+  en: 03f4f4f62e2c39b3
+  zh: c71758680abd986f
 /deepseek-ai-dsh-hook-protocol/model-experience:
   en: 53d2f59435a4a88f
   zh: 79c8fc2849b20718

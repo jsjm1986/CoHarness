@@ -113,17 +113,23 @@ export function apply(ctx: Context, config: Config): void {
     setSource: (source) => { sectionSource = source },
     onChange: () => {},
   })
-  const auth = () => deepSeekWebAuth(ctx, { apiKey: config.apiKey.get(), apiKeyEnv: sectionSource().apiKeyEnv ?? config.apiKeyEnv.get() })
-  ctx.web.registerSearchProvider(new DeepSeekSearchApiProvider(() => ({
-    ...auth(),
-    baseURL: sectionSource().baseURL ?? config.baseURL.get(),
-    count: sectionSource().count ?? config.count.get(),
-    ...(sectionSource().sendOriginalQuestion ?? config.sendOriginalQuestion.get()) ? {
-      originalQuestion: () => latestUserQuestion(ctx.get('agents')?.currentInitiator()?.session),
-    } : {},
-  })))
-  ctx.web.registerFetchProvider(new DeepSeekFetchApiProvider(() => ({
-    ...auth(),
-    baseURL: sectionSource().baseURL ?? config.baseURL.get(),
-  })))
+  const settings = () => {
+    const section = sectionSource()
+    const configuredURL = config.baseURL.get()
+    const configuredRef = config.apiKeyEnv.get()
+    const baseURL = section.baseURL ?? configuredURL
+    const apiKeyEnv = section.apiKeyEnv ?? configuredRef
+    const projectKeyOnly = ctx.get('collaborationRequired') === true
+      && (baseURL.replace(/\/+$/u, '') !== configuredURL.replace(/\/+$/u, '') || apiKeyEnv !== configuredRef)
+    return {
+      ...deepSeekWebAuth(ctx, { apiKey: projectKeyOnly ? undefined : config.apiKey.get(), apiKeyEnv, projectKeyOnly }),
+      baseURL,
+      count: section.count ?? config.count.get(),
+      ...(section.sendOriginalQuestion ?? config.sendOriginalQuestion.get()) ? {
+        originalQuestion: () => latestUserQuestion(ctx.get('agents')?.currentInitiator()?.session),
+      } : {},
+    }
+  }
+  ctx.web.registerSearchProvider(new DeepSeekSearchApiProvider(settings))
+  ctx.web.registerFetchProvider(new DeepSeekFetchApiProvider(settings))
 }

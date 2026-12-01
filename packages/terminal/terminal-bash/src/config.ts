@@ -26,6 +26,8 @@ export interface Config {
   scrollbackMaxBytes?: number
   /** Maximum bytes returned by one read or settled viewport. */
   maxReadBytes?: number
+  /** Maximum pending UTF-8 bytes in each terminal protocol direction. */
+  maxProtocolBufferBytes?: number
   /** Readiness polling interval. */
   pollIntervalMs?: number
   /** Delay before Linux exact syscall probes. */
@@ -100,6 +102,7 @@ export const Config: z<Config> = z.object({
   scrollbackLines: z.number().default(10_000),
   scrollbackMaxBytes: z.number().default(4 * 1024 * 1024),
   maxReadBytes: z.number().default(256 * 1024),
+  maxProtocolBufferBytes: z.number().default(1024 * 1024),
   pollIntervalMs: z.number().default(50),
   exactProbeAfterMs: z.number().default(150),
   idleSilenceMs: z.number().default(3_000),

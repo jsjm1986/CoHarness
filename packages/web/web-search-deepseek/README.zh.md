@@ -77,7 +77,7 @@ kind: "package-reference"
 
 ### 失败与恢复
 
-失败抛出 `WebError`：独立搜索缺少凭据使用 `WEB_PROVIDER_CREDENTIAL_MISSING`，取消使用 `WEB_ABORTED`，模型策略、提供方或传输失败使用 `WEB_PROVIDER_ERROR`。原始模型失败保留为 cause，供程序检查。重定向会在联系目标前拒绝。派发后失败指出精确端点；受管搜索引导用户检查拥有该端点的模型路由设置，独立搜索引导用户检查 Web search 设置。模型不得选择或更改端点。错误包装由 `web_search` Consumer 拥有。
+失败抛出 `WebError`：独立搜索缺少凭据使用 `WEB_PROVIDER_CREDENTIAL_MISSING`，取消使用 `WEB_ABORTED`，模型策略、提供方或传输失败使用 `WEB_PROVIDER_ERROR`。原始模型失败保留为 cause，供程序检查。重定向会在联系目标前拒绝。派发后失败指出精确端点；受管搜索引导用户检查拥有该端点的模型路由设置，独立搜索引导用户检查 Web search 设置。模型不得选择或更改端点。错误包装由 `web_search` Consumer 拥有。 传输层对成功和错误响应体均应用 16 MiB 的大小上限。
 
 -----
 

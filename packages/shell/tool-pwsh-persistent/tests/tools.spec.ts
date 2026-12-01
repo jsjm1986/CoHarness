@@ -789,6 +789,23 @@ describe('tool-pwsh-persistent', () => {
     expect(stub.sessions).toHaveLength(2)
   })
 
+  it('releases the owner cache effect when a persistent shell tool is reloaded', async () => {
+    const { ctx, owner, stub, fiber } = await setup()
+    const toolEffects = () => owner.ctx.fiber.getEffects().filter(effect => effect.label === 'tool-pwsh-persistent owner cache cleanup')
+    expect((await call(ctx, owner, 'pwd')).isError).not.toBe(true)
+    expect(toolEffects()).toHaveLength(1)
+    await fiber.dispose()
+    expect(toolEffects()).toEqual([])
+    expect(stub.sessions[0]?.closed).toEqual(['tool-pwsh-persistent disposed'])
+    expect(ctx.terminals.list(owner)).toEqual([])
+
+    const replacement = await ctx.plugin(ToolPwshPersistent, { backendType: 'stub' })
+    expect((await call(ctx, owner, 'pwd')).isError).not.toBe(true)
+    expect(stub.sessions).toHaveLength(2)
+    await replacement.dispose()
+    expect(toolEffects()).toEqual([])
+  })
+
   it('cancels and awaits a pending shell spawn when the plugin is disposed', async () => {
     const ctx = new Context()
     provideWorkingDirectoryFixture(ctx)

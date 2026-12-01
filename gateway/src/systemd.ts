@@ -15,6 +15,7 @@
 
 import { posix } from 'node:path'
 import type { RuntimeRecoveryPolicy } from './launcher.ts'
+import { DEFAULT_SYSTEMD_PROJECT_SUPERVISOR } from './systemd-project-supervisor.ts'
 
 export interface SystemdOptions {
   /** Parent of all per-user directories, masked for non-privileged units then selectively re-bound. */
@@ -25,6 +26,8 @@ export interface SystemdOptions {
   projectPathRoots: readonly string[]
   /** ExecStart argv; `{port}` is replaced with the instance port. */
   execStart: readonly string[] | string
+  /** Host-installed project PID namespace supervisor. */
+  projectSupervisor?: string
   /** Gateway code/data directory made inaccessible to instances. */
   gatewayDir: string
   /** Additional Gateway-owned files or directories hidden from every instance. */
@@ -68,9 +71,15 @@ const RUNTIME_KEY_RE = /^[a-z][a-z0-9_-]{1,30}$/
 
 /** Reject values that would break a systemd unit line or the `src:dst` bind grammar. */
 function assertSafePath(path: string): void {
-  if (path.includes('\n') || path.includes('\r') || path.includes('\u0000')) throw new Error(`unsafe path (control): ${JSON.stringify(path)}`)
+  if (/[\u0000-\u001f\u007f]/u.test(path)) throw new Error(`unsafe path (control): ${JSON.stringify(path)}`)
   if (path.includes(':')) throw new Error(`unsafe path (colon breaks bind grammar): ${path}`)
   if (path.trim() === '' || !path.startsWith('/')) throw new Error(`path must be absolute: ${path}`)
+}
+
+/** The systemd 255 executor re-parses mount paths after the unit file is read. */
+function assertSafeMountPath(path: string): void {
+  assertSafePath(path)
+  if (/['"\\]| $/u.test(path)) throw new Error(`systemd cannot preserve this mount path: ${JSON.stringify(path)}`)
 }
 
 function commandWords(value: string): string[] {
@@ -131,7 +140,28 @@ function execStartArgs(value: SystemdOptions['execStart']): string[] {
 
 /** Quote one argv field using systemd's C-style unit-file escaping. */
 function quoteExecArg(value: string): string {
-  return `"${value.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('$', () => '$$')}"`
+  return quoteUnitWord(value.replaceAll('$', () => '$$'))
+}
+
+function quoteUnitWord(value: string): string {
+  return `"${value.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`
+}
+
+function escapeSpecifiers(value: string): string {
+  return value.replaceAll('%', '%%')
+}
+
+/** Bind, namespace, and environment lists each parse one quoted word. */
+function literalUnitWord(value: string): string {
+  const escaped = escapeSpecifiers(value)
+  return /[\s'"\\]/u.test(escaped) ? quoteUnitWord(escaped) : escaped
+}
+
+/** The systemd 255 executor splits the serialized LoadCredential source on spaces. */
+function literalCredentialPath(path: string): string {
+  assertSafePath(path)
+  if (/[ \\]/u.test(path)) throw new Error(`systemd cannot preserve this credential path: ${JSON.stringify(path)}`)
+  return escapeSpecifiers(path)
 }
 
 function assertResourceValue(value: string, name: string): void {
@@ -192,15 +222,13 @@ export function renderUserUnit(
     ...opts.projectPathRoots,
     opts.gatewayDir,
     ...(opts.inaccessiblePaths ?? []),
-  ]) assertSafePath(path)
+  ]) assertSafeMountPath(path)
   const execArgs = execStartArgs(opts.execStart)
   assertResourceValue(opts.memoryMax, 'MemoryMax')
   assertResourceValue(opts.cpuQuota, 'CPUQuota')
-  if (gatewayCredentialPath !== undefined) assertSafePath(gatewayCredentialPath)
   if (shutdownReceiptPath !== undefined) assertSafePath(shutdownReceiptPath)
   if (user.recoveryPolicy !== undefined) {
-    assertSafePath(user.recoveryPolicy.policyFile)
-    if (user.recoveryPolicy.policyFile.includes('%') || !/^[a-f0-9]{64}$/u.test(user.recoveryPolicy.policySha256)) {
+    if (!/^[a-f0-9]{64}$/u.test(user.recoveryPolicy.policySha256)) {
       throw new Error('invalid recovery policy handoff')
     }
   }
@@ -222,7 +250,7 @@ export function renderUserUnit(
   const binds: string[] = []
   const seen = new Set<string>()
   for (const grant of grants) {
-    assertSafePath(grant.path)
+    assertSafeMountPath(grant.path)
     const runtimeOwned = containsPath(user.homePath, grant.path) || containsPath(user.dshHome, grant.path)
     const projectPath = opts.projectPathRoots.some(root => strictlyContainsPath(root, grant.path))
     if (!privileged && !runtimeOwned && !projectPath) {
@@ -230,18 +258,27 @@ export function renderUserUnit(
     }
     if (seen.has(grant.path)) continue
     seen.add(grant.path)
-    binds.push(grant.mode === 'rw' ? `BindPaths=${grant.path}` : `BindReadOnlyPaths=${grant.path}`)
+    binds.push(`${grant.mode === 'rw' ? 'BindPaths' : 'BindReadOnlyPaths'}=${literalUnitWord(grant.path)}`)
   }
   // The user home is always writable even if the caller omitted it from grants.
-  if (!seen.has(user.homePath)) binds.unshift(`BindPaths=${user.homePath}`)
+  if (!seen.has(user.homePath)) binds.unshift(`BindPaths=${literalUnitWord(user.homePath)}`)
   const masks = privileged
     ? []
     : [...new Set([opts.usersRoot, opts.projectRuntimesRoot, ...opts.projectPathRoots])]
-      .map(path => `TemporaryFileSystem=${path}:ro`)
+      .map(path => `TemporaryFileSystem=${literalUnitWord(path + ':ro')}`)
 
-  const renderedExecStart = execArgs
-    .map(arg => quoteExecArg(arg.replaceAll('{port}', String(user.port))))
-    .join(' ')
+  const command = execArgs.map(arg => arg.replaceAll('{port}', String(user.port)))
+  if (user.kind === 'project') {
+    const supervisor = opts.projectSupervisor ?? DEFAULT_SYSTEMD_PROJECT_SUPERVISOR
+    assertSafePath(supervisor)
+    if (supervisor.includes('%')) throw new Error('Project supervisor path cannot contain systemd specifiers')
+    if ([opts.gatewayDir, opts.usersRoot, opts.projectRuntimesRoot, ...opts.projectPathRoots,
+      ...opts.inaccessiblePaths ?? []].some(root => containsPath(root, supervisor))) {
+      throw new Error('Project supervisor path must be outside masked Runtime and Gateway roots')
+    }
+    command.unshift(supervisor)
+  }
+  const renderedExecStart = command.map(quoteExecArg).join(' ')
   const v8HeapLimitMb = deriveV8OldSpaceLimitMb(opts.memoryMax)
 
   return `[Unit]
@@ -252,20 +289,20 @@ Wants=network-online.target
 [Service]
 Type=exec
 User=${systemUser}
-WorkingDirectory=${user.homePath}
-Environment=HOME=${user.homePath}
-Environment=DSH_HOME=${user.dshHome}
+WorkingDirectory=${escapeSpecifiers(user.homePath)}
+Environment=${literalUnitWord(`HOME=${user.homePath}`)}
+Environment=${literalUnitWord(`DSH_HOME=${user.dshHome}`)}
 Environment=MALLOC_ARENA_MAX=2
 ${v8HeapLimitMb === undefined ? '' : `Environment=NODE_OPTIONS=--max-old-space-size=${String(v8HeapLimitMb)}
-`}Environment=NODE_COMPILE_CACHE=${posix.join(user.dshHome, 'compile-cache')}
-Environment=DSH_MANAGED_DATA_MANIFEST=${posix.join(user.dshHome, 'managed-data.jsonl')}
-Environment=DSH_DIRECTORY_GRANTS=${user.dshHome}/directory-grants.json
+`}Environment=${literalUnitWord(`NODE_COMPILE_CACHE=${posix.join(user.dshHome, 'compile-cache')}`)}
+Environment=${literalUnitWord(`DSH_MANAGED_DATA_MANIFEST=${posix.join(user.dshHome, 'managed-data.jsonl')}`)}
+Environment=${literalUnitWord(`DSH_DIRECTORY_GRANTS=${posix.join(user.dshHome, 'directory-grants.json')}`)}
 ${user.recoveryPolicy === undefined ? '' : `Environment=HGW_RECOVERY_POLICY_FILE=%d/dsh-recovery
 Environment=HGW_RECOVERY_POLICY_SHA256=${user.recoveryPolicy.policySha256}
-LoadCredential=${JSON.stringify(`dsh-recovery:${user.recoveryPolicy.policyFile}`)}
+LoadCredential=dsh-recovery:${literalCredentialPath(user.recoveryPolicy.policyFile)}
 `}${gatewayCredentialPath === undefined ? '' : `Environment=DSH_GATEWAY_CREDENTIAL_FILE=%d/dsh-gateway
-LoadCredential=dsh-gateway:${gatewayCredentialPath}
-`}${shutdownReceiptPath === undefined ? '' : `Environment=${JSON.stringify(`DSH_GATEWAY_SHUTDOWN_RECEIPT=${shutdownReceiptPath.replaceAll('%', '%%')}`)}
+LoadCredential=dsh-gateway:${literalCredentialPath(gatewayCredentialPath)}
+`}${shutdownReceiptPath === undefined ? '' : `Environment=${literalUnitWord(`DSH_GATEWAY_SHUTDOWN_RECEIPT=${shutdownReceiptPath}`)}
 KillMode=mixed
 RestartPreventExitStatus=80 81 82 83
 `}ExecStart=${renderedExecStart}
@@ -277,12 +314,13 @@ NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=${privileged ? 'off' : 'strict'}
 ProtectHome=${privileged ? 'no' : 'tmpfs'}
-CapabilityBoundingSet=~CAP_SYS_ADMIN
+${user.kind === 'project' ? `CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SETPCAP
+AmbientCapabilities=CAP_SYS_ADMIN CAP_SETPCAP` : 'CapabilityBoundingSet=~CAP_SYS_ADMIN'}
 # Hide managed user, project-runtime, and project-data roots, then re-bind only this runtime's paths.
 ${masks.join('\n')}
 ${binds.join('\n')}
 # Never expose the gateway's own code/state or private credential material to an instance.
-${[opts.gatewayDir, ...(opts.inaccessiblePaths ?? [])].filter((path, index, all) => all.indexOf(path) === index).map(path => `InaccessiblePaths=-${path}`).join('\n')}
+${[...new Set([opts.gatewayDir, ...(opts.inaccessiblePaths ?? [])])].map(path => `InaccessiblePaths=${literalUnitWord(`-${path}`)}`).join('\n')}
 
 # ── resource limits ──
 MemoryMax=${opts.memoryMax}

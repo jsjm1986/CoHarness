@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/lsp/lsp-stdio/README.md
 document:
-  en: cc8a4d5ae06c22a21af1afc41dc3d346246e0aed
-  zh: 1fa8473f2020bdfc986fd159bfc397c8b98d50ac
+  en: ee4f75d3bb358e1466c69faf83e57b4d8a5b831f
+  zh: db5b680de61b39ea84333bad4bce723e7549a3f9
 /:
   en: 16eed1ff63af77b7
   zh: 61495d48365178df
@@ -21,8 +21,8 @@ document:
   en: 66b4575f5b0a6840
   zh: 041f2a086bdb8776
 /deepseek-ai-dsh-lsp-stdio/configuration:
-  en: 30e25133ecf55488
-  zh: cdadf7c48c59d769
+  en: e2d0639dc39ae03a
+  zh: 3200032f258edf73
 /deepseek-ai-dsh-lsp-stdio/protocol-behavior:
   en: 18429a1bfe61f11e
   zh: 244b9a24c53ce815

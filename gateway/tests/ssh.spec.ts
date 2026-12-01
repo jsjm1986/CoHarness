@@ -1,12 +1,13 @@
 /** Registered SSH targets: revisioned CRUD, project sharing, and qualified runtime resolution. @module */
 import { postgresTestDatabaseUrl } from './postgres-test-database.mjs'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import type { Pool } from 'pg'
 import { createPostgresPool, runMigrations } from '../src/postgres/database.ts'
 import { PostgresSshTargetService } from '../src/postgres/ssh-target-service.ts'
 import { SshAccess, sshPolicyOwner } from '../src/ssh-access.ts'
+import { StewardAccess } from '../src/steward-access.ts'
 import { createExecutionFixture } from './execution-fixture.ts'
 
 const databaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
@@ -159,4 +160,62 @@ describePg('Gateway SSH targets', () => {
     const revoked = await f.call('/internal/runtime/ssh/resolve', { targetId: target.publicId }, f.admin, f.personal)
     expect(revoked.status).toBe(403)
   })
+
+  it('requires the local Steward grant in addition to SSH qualification', async () => {
+    const f = await fixture()
+    const service = new PostgresSshTargetService(f.context)
+    const ssh = new SshAccess(f.context), steward = new StewardAccess(f.context)
+    const target = await service.create(f.admin.id, targetInput)
+    const owner = { kind: 'user', id: f.admin.id } as const
+    await pool.query("UPDATE harness.projects SET kind='steward',steward_node_id=$1 WHERE id=$2", [f.context.nodeId, f.project.uuid])
+    await ssh.set(owner, true, '0')
+    await ssh.set({ kind: 'project', id: f.project.id }, true, '0')
+    await service.share(f.admin.id, { targetId: target.publicId, projectId: f.project.id, shared: true })
+    const connect = () => f.call('/internal/runtime/ssh/resolve', { targetId: target.publicId }, f.admin)
+    expect((await connect()).status).toBe(403)
+    const grant = await steward.set(owner, true, '0')
+    expect((await connect()).status).toBe(200)
+    await steward.set(owner, false, grant.revision)
+    expect((await connect()).status).toBe(403)
+  })
+
+  it.each(['computer permission', 'project status', 'target share'] as const)(
+    'observes a committed change in %s before releasing connection configuration', async authority => {
+      const f = await fixture()
+      const service = new PostgresSshTargetService(f.context), ssh = new SshAccess(f.context)
+      const target = await service.create(f.admin.id, targetInput)
+      await ssh.set({ kind: 'user', id: f.admin.id }, true, '0')
+      await ssh.set({ kind: 'project', id: f.project.id }, true, '0')
+      await service.share(f.admin.id, { targetId: target.publicId, projectId: f.project.id, shared: true })
+      const request = { targetId: target.publicId, actorPublicId: f.admin.id, runtime: f.project, projectInternalId: f.project.uuid }
+      expect(await service.resolveForRuntime(request)).toMatchObject({ userId: f.admin.id })
+      const applicationName = `ssh-resolution-${randomUUID()}`
+      const resolver = createPostgresPool(databaseUrl!, { max: 1, application_name: applicationName })
+      const held = await pool.connect()
+      let pending: Promise<unknown> | undefined
+      try {
+        await held.query('BEGIN')
+        if (authority === 'computer permission') {
+          await held.query(`UPDATE harness.computer_use_permissions SET enabled=false
+            WHERE organization_id=$1 AND node_id=$2 AND user_id=$3`, [f.context.organizationId, f.context.nodeId, f.admin.uuid])
+        } else if (authority === 'project status') {
+          await held.query("UPDATE harness.projects SET status='archived' WHERE id=$1", [f.project.uuid])
+        } else {
+          await held.query('DELETE FROM harness.ssh_target_shares WHERE organization_id=$1 AND project_id=$2',
+            [f.context.organizationId, f.project.uuid])
+        }
+        const scoped = new PostgresSshTargetService({ ...f.context, pool: resolver })
+        pending = scoped.resolveForRuntime(request).catch((error: unknown) => error)
+        await expect.poll(async () => (await pool.query(`SELECT 1 FROM pg_stat_activity
+          WHERE application_name=$1 AND wait_event_type='Lock'`, [applicationName])).rowCount).toBe(1)
+        await held.query('COMMIT')
+        expect(await pending).toMatchObject({ status: 403 })
+      } finally {
+        await held.query('ROLLBACK')
+        held.release()
+        await pending
+        await resolver.end()
+      }
+    },
+  )
 })

@@ -104,6 +104,10 @@ interface GatewayRuntimeCredential {
   principalPublicKey: string
   /** Present only when this managed release enables private event-connection renewal. */
   streamPrincipalRenewal?: StreamPrincipalRenewalConfig
+  /** Canonical operator-approved market URLs for a project Runtime. */
+  approvedPluginMarketIndexes?: readonly string[]
+  /** Exact proxy origins authorized to enforce public-target validation for a project Runtime. */
+  trustedWebProxyOrigins?: readonly string[]
 }
 ```
 

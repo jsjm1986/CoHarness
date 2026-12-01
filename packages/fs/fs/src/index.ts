@@ -28,6 +28,24 @@ import type {
 
 import { FsError } from './types.ts'
 
+/** Default UTF-8 read budget for one edit or one patch's retained text. */
+export const DEFAULT_EDIT_MAX_BYTES = 16 * 1024 * 1024
+
+/**
+ * Decode exactly the bytes eligible for a text mutation, with no line-ending conversion.
+ * @param bytes - bounded file content from the filesystem provider.
+ * @param displayPath - the path used in diagnostics.
+ * @returns the original UTF-8 text, excluding a UTF-8 BOM.
+ */
+export function decodeEditText(bytes: Uint8Array, displayPath: string): string {
+  if (bytes.includes(0)) throw new FsError(`cannot edit "${displayPath}": binary file`, 'FS_NOT_TEXT')
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  } catch (error) {
+    throw new FsError(`cannot edit "${displayPath}": invalid UTF-8 text`, 'FS_NOT_TEXT', { cause: error })
+  }
+}
+
 export { fsErrorFromErrno } from './errno.ts'
 export {
   FS_ERROR_CODES,
@@ -227,6 +245,23 @@ export abstract class FileSystem extends Service {
    * @returns the full decoded UTF-8 content.
    */
   abstract readText(target: FsTarget, signal?: AbortSignal): Promise<string>
+
+  /** Report the provider's limit for reading text before a mutation.
+   * @returns the input limit in UTF-8 bytes.
+   */
+  get editMaxBytes(): number { return DEFAULT_EDIT_MAX_BYTES }
+
+  /**
+   * Read bounded text for mutation preflight, without recording a model observation.
+   * @param target - the selected regular file.
+   * @param signal - cancels the provider's read.
+   * @param maxBytes - additional caller budget for a multi-file patch, when applicable.
+   * @returns the text before line-ending normalization.
+   */
+  async readEditText(target: FsTarget, signal?: AbortSignal, maxBytes: number = this.editMaxBytes): Promise<string> {
+    const bytes = await this.readBytes(target, signal, Math.min(maxBytes, this.editMaxBytes))
+    return decodeEditText(bytes, target.displayPath)
+  }
 
   /**
    * Stream the whole regular text file as decoded text chunks (same text

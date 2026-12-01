@@ -23,6 +23,11 @@ describe('parseCodexConfig', () => {
     expect(config.UserPromptSubmit).toEqual([{ hooks: [{ command: 'u.sh', timeoutSec: 20 }] }])
   })
 
+  it.each([{ timeout: 0 }, { timeoutSec: -1 }, { timeoutSec: Infinity }])('refuses an invalid per-hook timeout %j', (timeout) => {
+    expect(() => parseCodexConfig({ Stop: [{ hooks: [{ command: 'check.sh', ...timeout }] }] }))
+      .toThrow('Hook timeout')
+  })
+
   it('skips non-command and async:true hooks (recorded)', () => {
     const { config, skipped } = parseCodexConfig({
       PreToolUse: [{ hooks: [

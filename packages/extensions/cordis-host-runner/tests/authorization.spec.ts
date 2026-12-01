@@ -111,6 +111,33 @@ describe('registry-resolved collaboration authorization', () => {
     expect(granted).toEqual([[AGENT_A.id, 'approve']])
   })
 
+  it('waits for a reply authorization to settle without accepting it after shutdown', async () => {
+    const authority = projectAuthority()
+    const entered = Promise.withResolvers<undefined>(), finish = Promise.withResolvers<undefined>()
+    const base = authority.authorize.bind(authority)
+    authority.authorize = async (sessionId, action) => {
+      if (action === 'approve') {
+        entered.resolve(undefined)
+        await finish.promise
+      }
+      return base(sessionId, action)
+    }
+    const harness = await setupWithCollaboration(authority)
+    const pluginId = await defineClientPlugin(harness, AGENT_A)
+    const requestId = await pendingRequestId(harness, pluginId)
+    const replying = harness.runner.resolveRequestRun(requestId, { ok: false, reason: 'rejected' })
+    try {
+      await entered.promise
+      let disposed = false
+      const closing = harness.ctx.fiber.dispose().then(() => { disposed = true })
+      await Promise.resolve()
+      expect(disposed).toBe(false)
+      finish.resolve(undefined)
+      await expect(replying).resolves.toEqual({ accepted: false })
+      await closing
+    } finally { finish.resolve(undefined) }
+  })
+
   it('resolveRequestRun refuses a denied participant with the collaboration error branch', async () => {
     const harness = await setupWithCollaboration(refusingAuthority('ro'))
     const pluginId = await defineClientPlugin(harness, AGENT_A)

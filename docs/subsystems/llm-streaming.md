@@ -529,9 +529,9 @@ interface ModelAccessTarget {
 ```
 
 ```ts type-equiv
-/** Authorization decision for one exact model route. */
+/** Route authorization can require the adapter to prove personal credential ownership before dispatch. */
 type ModelAccessDecision =
-  | { allowed: true }
+  | { allowed: true; requiresPersonalCredential?: true }
   | { allowed: false; reason: string }
 ```
 
@@ -960,6 +960,8 @@ type LlmCallKind = 'model' | 'orchestration'
 declare abstract class LlmAdapter {
   /** Registration-owned execution role, model by default; orchestrations govern each nested model request separately. */
   readonly callKind: LlmCallKind;
+  /** Whether every provider dispatch supplies the source of its resolved credential. */
+  readonly reportsDispatchCredential: boolean;
   /**
      * Describe one provider route owned by this adapter.
      * @param provider - a route passed to `registerAdapter()` for this instance.

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
+import type { CredentialProvider, ModelCredentialUse } from '@deepseek-ai/dsh-credentials'
 import LlmRuntime from '@deepseek-ai/dsh-llm'
 import ModelProviderConfig from '@deepseek-ai/dsh-model-provider-config'
 import type { ModelProviderConfigSnapshot } from '@deepseek-ai/dsh-model-provider-config'
@@ -17,6 +18,15 @@ class StaticModelProviderConfig extends ModelProviderConfig {
   }
 }
 
+function managedResolver(ctx: Context, profile: ModelProviderConfigSnapshot['providers'][number], value: string) {
+  const resolve = vi.fn(async (ref: string, use?: ModelCredentialUse) => {
+    return ref === profile.credentialRef && use?.provider === profile.provider && use.baseURL === profile.baseURL
+      ? { source: 'organization', value } : undefined
+  })
+  ctx.provide('credentials', { resolve } as unknown as CredentialProvider)
+  return resolve
+}
+
 let context: Context | undefined
 
 afterEach(async () => {
@@ -28,7 +38,6 @@ afterEach(async () => {
 
 describe('organization-managed Provider composition', () => {
   it('materializes the complete managed profile into capabilities, defaults, and request options', async () => {
-    vi.stubEnv('DSH_ORG_PRIMARY_API_KEY', 'organization-key')
     const server = await mockServer([{ events: textEvents }])
     const snapshot: ModelProviderConfigSnapshot = {
       revision: 7,
@@ -62,6 +71,7 @@ describe('organization-managed Provider composition', () => {
 
     const ctx = new Context()
     context = ctx
+    const resolve = managedResolver(ctx, snapshot.providers[0]!, 'organization-key')
     await ctx.plugin(LlmRuntime)
     await ctx.plugin(StaticModelProviderConfig, snapshot)
     await ctx.plugin(LlmPiAi, {})
@@ -84,6 +94,7 @@ describe('organization-managed Provider composition', () => {
     expect(result.finish).toEqual({ kind: 'stop' })
     expect(server.paths).toEqual(['/v1/chat/completions'])
     expect(server.headers[0]?.authorization).toBe('Bearer organization-key')
+    expect(resolve).toHaveBeenCalledWith('DSH_ORG_PRIMARY_API_KEY', { provider: 'org-primary', baseURL: `${server.url}/v1` })
     expect(server.headers[0]?.['x-tenant']).toBe('primary')
     expect(server.requests[0]).toMatchObject({
       model: 'acme-think',
@@ -95,7 +106,6 @@ describe('organization-managed Provider composition', () => {
   })
 
   it('normalizes tagged content on an organization-managed route before the shared guard', async () => {
-    vi.stubEnv('DSH_ORG_GLM_API_KEY', 'organization-glm-key')
     const server = await mockServer([{ events: taggedThinkingEvents }])
     const snapshot: ModelProviderConfigSnapshot = {
       revision: 8,
@@ -117,6 +127,7 @@ describe('organization-managed Provider composition', () => {
 
     const ctx = new Context()
     context = ctx
+    managedResolver(ctx, snapshot.providers[0]!, 'organization-glm-key')
     await ctx.plugin(LlmRuntime)
     await ctx.plugin(StaticModelProviderConfig, snapshot)
     await ctx.plugin(LlmPiAi, {})

@@ -69,6 +69,8 @@ Gateway-managed runtimes recheck administrator authority before every mutation; 
 
 A Gateway-managed runtime also publishes its observed composition — the managed patch rows and the bundle selection — to the deployment's plugin-state store after each committed change, carrying the revision it last projected. The store answers the new revision, or a conflict when an administrator saved a newer desired state meanwhile; the manager then materializes that saved state into the profile files and reconciles the running composition, so an offline edit converges on a live instance at the next change. A publish the store cannot accept leaves the committed files in place and reports the pending synchronization in the result's `warnings`; the next startup's projection applies the store's revision.
 
+Materializing the managed rows preserves handwritten YAML nodes, including expressions, aliases and comments. Managed rows carry plain scalar identity and enablement fields.
+
 The same runtime reports its full observed inventory — the `listBundles` and `listPlugins` projections, including localized titles, install sources, and fiber phases — to the deployment's inventory store once startup settles, after each committed change, and after a burst of loader-entry transitions (debounced to one report). Reports serialize behind desired-state publishes and degrade to a warning, so a store outage never blocks management; spaces that never open the manager still report. Standalone profiles without the provider report nothing.
 
 Administrative installation uses a request-scoped stream, with a bounded progress buffer and fresh authority checks. Duplicate active request ids are rejected. Disconnect cancels the installation and waits for its cleanup; clients must not automatically replay it. Ordinary Host event subscriptions never receive these logs.
@@ -85,6 +87,8 @@ A grant takes effect on the next composition. A live profile recomposes, so the 
 The CLI exposes `dsh plugin --profile <profile> version-exemptions`, `allow-version <package@version> --dsh-version <runtime> --accept-risk`, and `revoke-version <package@version> --dsh-version <runtime>`. A grant prints a risk warning before saving. A compatibility refusal carries the `incompatible-version` code with each refused package's `name`, `version`, `runtimeVersion`, and unsatisfied `peers`; each surface renders that record itself. The Web page words it through its locale dictionary, and a CLI refusal prints the exact `allow-version` command. Use the tool or CLI to grant an exemption and retry the original operation.
 
 ### Configuration
+
+The installation policy checks the actual package source named by a dependency alias. Plugin configuration updates accept JSON objects. The Loader expression field is reserved for handwritten composition files.
 
 | Field | Default | Meaning |
 |---|---|---|
@@ -168,6 +172,8 @@ Failures preserve completed steps and report the actual remaining state. Profile
 | Resolution publication after a successful package operation fails | Keep completed disk changes and the previous runtime table. Report `application: 'failed'` with the publication diagnostic; pnpm's zero exit code does not mean publication succeeded. |
 
 Installation finishes after pnpm and bundle validation succeed; subsequent publication or enablement failure does not undo installation. Removal proceeds in order: remove the bundle from `dsh.profile.bundles`, unload its runtime contributions, run `pnpm remove`, then publish runtime resolution unless a deselected startup bundle still runs without HMR. `pnpm remove` runs with the registry this manager last installed the package from in the running process, because pnpm verifies lockfile tarball URLs against its default registry; a package installed before the process started is removed with the registry an installation asks first. A failed step prevents subsequent steps; publication failure after removal does not restore deleted packages. A selected name that neither the profile's dependencies nor the installation holds, such as a retired bundle, is also removable; its removal stops after deselection and runs no pnpm.
+
+Removing the manager cancels pending registry inspection and writers still waiting for the profile lock. Its disposer waits for active package changes, including file restoration and publication of committed desired state.
 
 Restoration rewrites only the two snapshotted files; user-authored patch configuration, application data, diagnostic logs and files pnpm downloaded remain untouched, and the next package operation prunes packages no manifest references.
 

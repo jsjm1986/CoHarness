@@ -66,6 +66,7 @@ function makeDeps(overrides: Partial<TunnelAccessDeps> & { initialRow?: Partial<
     nodeId: 'node-1',
     target: 'http://127.0.0.1:8899',
     stateDir: '/state/tunnel', startupTimeoutMs: 30000, closeTimeoutMs: 5000, probeIntervalMs: 25,
+    authorizeAdministrator: overrides.authorizeAdministrator,
     resolveBinary: overrides.resolveBinary ?? (async () => binary),
     spawnQuick: overrides.spawnQuick,
     spawnNamed: overrides.spawnNamed,
@@ -80,6 +81,34 @@ function cfResponse(result: unknown): Promise<Response> {
 }
 
 describe('GatewayTunnelAccess', () => {
+  it('keeps a previously admitted start active when a stop is refused', async () => {
+    const entered = Promise.withResolvers<void>(), authorized = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+    const refused = new Error('administrator revoked')
+    const proc = fakeProc('https://fixture.trycloudflare.com')
+    const { deps, store } = makeDeps({
+      async authorizeAdministrator(actor) {
+        if (actor !== 1) { authorized.resolve(); throw refused }
+      },
+      async resolveBinary(signal) {
+        entered.resolve()
+        await release.promise
+        signal?.throwIfAborted()
+        return binary
+      },
+      spawnQuick: () => proc,
+    })
+    const access = new GatewayTunnelAccess(deps)
+    const starting = access.startQuick(1)
+    void starting.catch(() => { /* The final assertion reports any cancellation. */ })
+    await entered.promise
+    const stop = access.stop(2).catch((error: unknown) => error)
+    await authorized.promise
+    release.resolve()
+    expect(await stop).toBe(refused)
+    expect(await starting).toMatchObject({ state: 'running' })
+    expect(store.snapshot().desired).toBe('running')
+    expect(proc.terminated()).toBe(false)
+  })
   it('cancels binary preparation before allocating another connector', async () => {
     let entered!: () => void, release!: () => void, received: AbortSignal | undefined
     const prepared = new Promise<void>(resolve => { entered = resolve })

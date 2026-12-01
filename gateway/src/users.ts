@@ -4,11 +4,12 @@ import type Database from 'better-sqlite3'
 import { toUserRow, type UserRow } from './auth.ts'
 import type { GatewayConfig } from './config.ts'
 import { hashPassword } from './password.ts'
-import type { GatewayUserListRow } from './services.ts'
+import type { BrowserPasswordAuthorization, GatewayUserListRow } from './services.ts'
+import { BOOTSTRAP_ADMIN_USERNAME, retireBootstrapAdminPassword } from './bootstrap-admin.ts'
 import { prepareUserData } from './user-data.ts'
 import { requireSqliteAdministrator } from './administrator-authority.ts'
 import { clearSqliteUserQuotaAliases } from './sqlite-user-quota.ts'
-import { USERNAME_RE } from './user-name.ts'
+import { personalRuntimeSystemUser, USERNAME_RE } from './user-name.ts'
 
 export class UserService {
   constructor(private readonly db: Database.Database, private readonly cfg: GatewayConfig) {}
@@ -36,6 +37,7 @@ export class UserService {
 
   async create(input: { username: string; password: string; role?: 'admin' | 'user'; displayName?: string }, actorUserId?: number): Promise<UserRow> {
     if (!USERNAME_RE.test(input.username)) throw new Error(`invalid username: ${input.username}`)
+    personalRuntimeSystemUser(this.cfg, input.username)
     const homePath = join(this.cfg.usersRoot, input.username, 'home')
     const now = Date.now()
     const hash = await hashPassword(input.password)
@@ -188,15 +190,40 @@ export class UserService {
     }).immediate()
   }
 
-  async changeOwnPassword(id: number, newPassword: string, keepToken?: string): Promise<void> {
+  async changeOwnPassword(id: number, newPassword: string): Promise<void> {
+    const hash = await hashPassword(newPassword)
+    this.db.transaction(() => { this.replacePassword(id, hash, Date.now()) }).immediate()
+  }
+
+  async changeBrowserPassword(id: number, newPassword: string, authorization: BrowserPasswordAuthorization): Promise<boolean> {
+    const nextHash = await hashPassword(newPassword)
+    const tokenHash = createHash('sha256').update(authorization.token).digest('hex')
+    const committed = this.db.transaction(() => {
+      const now = Date.now()
+      const row = this.db.prepare(`SELECT username, role, password_hash, must_change_password FROM users u
+        WHERE u.id=? AND u.status='active' AND u.deleted_at IS NULL AND EXISTS (SELECT 1 FROM auth_sessions s
+          WHERE s.user_id=u.id AND s.token_hash=? AND s.expires_at>? AND s.absolute_expires_at>?)`)
+        .get(id, tokenHash, now, now) as { username: string; role: string; password_hash: string; must_change_password: number } | undefined
+      if (row === undefined) return
+      const proof = authorization.verified
+      if (proof === undefined ? row.must_change_password !== 1 : proof.userId !== id || proof.hash !== row.password_hash) return
+      this.replacePassword(id, nextHash, now, tokenHash)
+      return row
+    }).immediate()
+    if (committed?.username === BOOTSTRAP_ADMIN_USERNAME && committed.role === 'admin' && committed.must_change_password === 1) {
+      await retireBootstrapAdminPassword(this.cfg.bootstrapAdminPasswordFile, committed.password_hash)
+    }
+    return committed !== undefined
+  }
+
+  private replacePassword(id: number, hash: string, now: number, keepTokenHash?: string): void {
     this.db.prepare(`UPDATE users SET password_hash = ?, must_change_password = 0, updated_at = ? WHERE id = ? AND deleted_at IS NULL`)
-      .run(await hashPassword(newPassword), Date.now(), id)
-    // Revoke every other session so a stolen token cannot survive a password change.
-    if (keepToken === undefined) {
+      .run(hash, now, id)
+    if (keepTokenHash === undefined) {
       this.db.prepare(`DELETE FROM auth_sessions WHERE user_id = ?`).run(id)
     } else {
       this.db.prepare(`DELETE FROM auth_sessions WHERE user_id = ? AND token_hash != ?`)
-        .run(id, createHash('sha256').update(keepToken).digest('hex'))
+        .run(id, keepTokenHash)
     }
   }
 }

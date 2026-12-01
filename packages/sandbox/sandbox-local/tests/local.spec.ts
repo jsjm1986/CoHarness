@@ -8,7 +8,7 @@
  */
 
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -124,12 +124,15 @@ describe('profile dialects', () => {
 
   it('bwrap hides service-credential directories behind empty tmpfs mounts', () => {
     expect(bwrapProfileArgs(RO, ['/run/credentials'])).toEqual([
-      '--ro-bind', '/', '/', '--tmpfs', '/run/credentials', '--dev', '/dev', '--unshare-pid', '--proc', '/proc', '--die-with-parent',
+      '--ro-bind', '/', '/', '--dev', '/dev', '--unshare-pid', '--proc', '/proc', '--die-with-parent', '--tmpfs', '/run/credentials',
+    ])
+    expect(bwrapProfileArgs(WW, ['/ws/credentials/']).slice(-5)).toEqual([
+      '--bind', '/ws', '/ws', '--tmpfs', '/ws/credentials',
     ])
   })
 
   it('landlock omits service-credential directories from the read allow-list', () => {
-    const root = mkdtempSync(join(tmpdir(), 'dsh-landlock-hidden-'))
+    const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'dsh-landlock-hidden-')))
     onTestFinished(() => { rmSync(root, { recursive: true, force: true }) })
     mkdirSync(join(root, 'credentials', 'unit'), { recursive: true })
     mkdirSync(join(root, 'state'))
@@ -142,7 +145,7 @@ describe('profile dialects', () => {
   })
 
   it('hiddenCredentialRoots keeps existing absolute credential directories without nested duplicates', () => {
-    const root = mkdtempSync(join(tmpdir(), 'dsh-credentials-'))
+    const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'dsh-credentials-')))
     onTestFinished(() => { rmSync(root, { recursive: true, force: true }) })
     const unit = join(root, 'unit')
     mkdirSync(unit)
@@ -154,7 +157,7 @@ describe('profile dialects', () => {
   })
 
   it('landlock keeps unrelated roots while expanding every hidden sibling', () => {
-    const root = mkdtempSync(join(tmpdir(), 'dsh-landlock-multi-'))
+    const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'dsh-landlock-multi-')))
     onTestFinished(() => { rmSync(root, { recursive: true, force: true }) })
     for (const name of ['a', 'b', 'c']) mkdirSync(join(root, name))
     const hidden = [join(root, 'a'), join(root, 'b')]
@@ -166,8 +169,33 @@ describe('profile dialects', () => {
     }
   })
 
+  it('excludes credentials from both Landlock grant sets inside a writable root', () => {
+    const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'dsh-landlock-write-')))
+    onTestFinished(() => { rmSync(root, { recursive: true, force: true }) })
+    const credentials = join(root, '..credentials')
+    const sibling = join(root, 'documents')
+    mkdirSync(credentials)
+    mkdirSync(sibling)
+    const args = landlockProfileArgs({ mode: 'workspace-write', workspaceRoot: root }, [credentials + '/'])
+    expect(args.some(path => path === root || path === credentials)).toBe(false)
+    expect(args.some((entry, i) => entry === '--rw' && args[i + 1] === sibling)).toBe(true)
+  })
+
+  it.skipIf(process.platform === 'win32')('resolves credential directory aliases without granting the links as siblings', () => {
+    const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'dsh-landlock-alias-')))
+    onTestFinished(() => { rmSync(root, { recursive: true, force: true }) })
+    const credentials = join(root, 'credentials')
+    const alias = join(root, 'current')
+    mkdirSync(credentials)
+    symlinkSync(credentials, alias, 'dir')
+    const hidden = hiddenCredentialRoots({ CREDENTIALS_DIRECTORY: alias + '/' }, join(root, 'unused'))
+    expect(hidden).toEqual([credentials])
+    const args = landlockProfileArgs(RO, hidden)
+    expect(args).not.toContain(alias)
+  })
+
   it('landlock defaults to hiding the process credential directory when systemd provides one', () => {
-    const root = mkdtempSync(join(tmpdir(), 'dsh-landlock-env-'))
+    const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'dsh-landlock-env-')))
     onTestFinished(() => { rmSync(root, { recursive: true, force: true }) })
     const unit = join(root, 'unit')
     mkdirSync(unit)

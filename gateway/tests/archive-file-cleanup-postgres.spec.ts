@@ -1,12 +1,13 @@
 /** Archive cleanup completes its own leased tasks while retaining references and foreign-computer work. @module */
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, mkdir, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import type { Pool } from 'pg'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import type { Pool, PoolClient } from 'pg'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { RuntimeId } from '../src/runtime-catalog.ts'
 import { ConversationArchiveService } from '../src/postgres/conversation-archive-service.ts'
+import { ArchiveFileStaging } from '../src/archive-file-staging.ts'
 import { ConversationRepository } from '../src/postgres/conversation-repository.ts'
 import { createPostgresPool, runMigrations } from '../src/postgres/database.ts'
 import { resolvePostgresRuntimeContext } from '../src/postgres/runtime-context.ts'
@@ -48,7 +49,8 @@ describePg('archive file cleanup task ownership', () => {
       await db.query('INSERT INTO harness.computer_use_permissions(organization_id,node_id,user_id,enabled) VALUES($1,$2,$3,true)', [organizationId, context.nodeId, account.id])
       const runtimeId = (await db.query<{ runtime_id: RuntimeId }>(`INSERT INTO harness.instances(organization_id,user_id,assigned_node_id,port,storage_layout)
         VALUES($1,$2,$3,$4,'isolated') RETURNING runtime_id`, [organizationId, account.id, context.nodeId, 48000 + index])).rows[0]!.runtime_id
-      const service = new ConversationArchiveService(context), sessionId = `cleanup-${randomUUID()}`
+      const service = new ConversationArchiveService(context, 30, undefined, false, undefined, undefined, new ArchiveFileStaging(directory))
+      const sessionId = `cleanup-${randomUUID()}`
       const archiveId = await service.syncSnapshot({ rootSessionId: sessionId, runtime: { kind: 'user', id: Number(account.public_id), runtimeId }, creatorUserId: Number(account.public_id), syncRevision: 1 })
       computers.push({ context, service, archiveId, runtimeId, sessionId })
     }
@@ -62,7 +64,8 @@ describePg('archive file cleanup task ownership', () => {
       const owner = key === 'foreign' ? b! : a!
       await db.query('INSERT INTO harness.conversation_archive_file_cleanup(organization_id,archive_id,node_id,local_path) VALUES($1,$2,$3,$4)', [organizationId, owner.archiveId, owner.context.nodeId, path])
     }
-    expect(await a!.service.cleanupDue()).toBe(3)
+    const claims = await Promise.all([a!.service.cleanupDue(), a!.service.cleanupDue()])
+    expect(claims[0]! + claims[1]!).toBe(3)
     await expect(stat(paths.completed)).rejects.toMatchObject({ code: 'ENOENT' })
     await expect(stat(paths.missing)).rejects.toMatchObject({ code: 'ENOENT' })
     expect((await stat(paths.referenced)).isFile()).toBe(true)
@@ -78,5 +81,29 @@ describePg('archive file cleanup task ownership', () => {
     expect(await b!.service.cleanupDue()).toBe(1)
     await expect(stat(paths.foreign)).rejects.toMatchObject({ code: 'ENOENT' })
     expect((await db.query('SELECT local_path,lease_until FROM harness.conversation_archive_file_cleanup WHERE organization_id=$1', [organizationId])).rows).toEqual([{ local_path: paths.unsafe, lease_until: null }])
+
+    for (const committed of [false, true]) {
+      const path = join(directory, `interrupted-${String(committed)}.bin`)
+      await writeFile(path, 'retired')
+      await db.query('INSERT INTO harness.conversation_archive_file_cleanup(organization_id,archive_id,node_id,local_path) VALUES($1,$2,$3,$4)', [organizationId, a!.archiveId, a!.context.nodeId, path])
+      const lane = Object.create(db) as Pool
+      lane.connect = (async () => {
+        const client = await db.connect()
+        const original = client.query.bind(client) as PoolClient['query']
+        client.query = vi.fn(async (statement: string, values?: unknown[]) => {
+          if (statement !== 'COMMIT') return original(statement, values)
+          if (committed) await original('COMMIT')
+          throw new Error('cleanup commit acknowledgement interrupted')
+        }) as unknown as PoolClient['query']
+        return client
+      }) as Pool['connect']
+      const interrupted = new ConversationArchiveService({ ...a!.context, pool: lane }, 30, undefined, false, undefined, undefined, new ArchiveFileStaging(directory))
+      await expect(interrupted.cleanupDue()).rejects.toThrow('cleanup commit acknowledgement interrupted')
+      await expect(stat(path)).rejects.toMatchObject({ code: 'ENOENT' })
+      await writeFile(path, 'next attachment')
+      expect(await a!.service.cleanupDue()).toBe(committed ? 0 : 1)
+      await expect(readFile(path, 'utf8')).resolves.toBe('next attachment')
+    }
+    expect((await readdir(join(directory, 'archive-file-staging'))).filter(name => name.endsWith('.attachment'))).toEqual([])
   })
 })

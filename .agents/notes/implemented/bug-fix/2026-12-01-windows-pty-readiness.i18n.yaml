@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for 2026-12-01-windows-pty-readiness.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-01-windows-pty-readiness.md
+document:
+  en: b89b558cd7ab8a00ebad50ca2deda46cdaeb45e9
+  zh: b0661f7c82a0a756dd5b2a03560cb262ce252c15
+/agent-note-observe-the-windows-powershell-line-editor-for-input-readiness:
+  en: 8946d3294a2d825e
+  zh: b9891955678cc23c
+/agent-note-observe-the-windows-powershell-line-editor-for-input-readiness/problem:
+  en: 1936c79523420086
+  zh: 131f4f593334085f
+/agent-note-observe-the-windows-powershell-line-editor-for-input-readiness/decision:
+  en: 3a489525aa42be67
+  zh: 42a5bc429f05c8ed
+/agent-note-observe-the-windows-powershell-line-editor-for-input-readiness/alternatives-considered:
+  en: ae95ba34c568420f
+  zh: a8ca2d50a0b45f75
+/agent-note-observe-the-windows-powershell-line-editor-for-input-readiness/consequences:
+  en: 593682c3d9633495
+  zh: 8b7b119082824592
+/agent-note-observe-the-windows-powershell-line-editor-for-input-readiness/evidence:
+  en: 67c3824ca58827f8
+  zh: 3873f532ab4c45e4

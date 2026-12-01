@@ -1,4 +1,5 @@
 import { Buffer } from 'node:buffer'
+import { once } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { SubprocessOutcome, SubprocessTerminalHandle } from '@deepseek-ai/dsh-subprocess'
@@ -42,7 +43,7 @@ afterEach(async () => {
 function fixture(overrides: Partial<ResolvedConfig> = {}) {
   const config: ResolvedConfig = {
     backendType: 'shell', shellDialect: 'bash', shellPath: '/bin/bash', shellArgs: [], rows: 24, cols: 80,
-    scrollbackLines: 10_000, scrollbackMaxBytes: 4 * 1024 * 1024, maxReadBytes: 256 * 1024,
+    scrollbackLines: 10_000, scrollbackMaxBytes: 4 * 1024 * 1024, maxReadBytes: 256 * 1024, maxProtocolBufferBytes: 1024 * 1024,
     pollIntervalMs: 60_000, exactProbeAfterMs: 60_000, idleSilenceMs: 60_000,
     handoffGraceMs: 60_000, promptTailGraceMs: 0, timeoutMs: 60_000, disposeGraceMs: 60_000,
     ...overrides,
@@ -130,7 +131,10 @@ describe('LocalPtySession incremental output compatibility', () => {
     const { producer, session } = fixture({ maxReadBytes: limit })
     const operation = session.startSend({ text: '', submit: false })
     const chunk = 'a'.repeat(4096)
-    for (let index = 0; index < limit / chunk.length; index += 1) producer.emit(chunk)
+    for (let index = 0; index < limit / chunk.length; index += 1) {
+      producer.emit(chunk)
+      if (producer.output.isPaused()) await once(producer.output, 'resume')
+    }
     expect(session.read({})).toEqual({
       text: 'a'.repeat(limit), totalLines: 1, lineBegin: 0, lineEnd: 1, truncated: false,
     })

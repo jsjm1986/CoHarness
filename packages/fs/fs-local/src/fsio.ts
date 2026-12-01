@@ -13,7 +13,7 @@ import type { BigIntStats, Dirent, Stats } from 'node:fs'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { homedir } from 'node:os'
 import { TextDecoder, promisify } from 'node:util'
-import { FsError, FsTargetKey, FsVersion, fsErrorFromErrno } from '@deepseek-ai/dsh-fs'
+import { DEFAULT_EDIT_MAX_BYTES, FsError, FsTargetKey, FsVersion, decodeEditText, fsErrorFromErrno } from '@deepseek-ai/dsh-fs'
 import { copyFileDaclWin32, replaceFileWin32 } from './win32.ts'
 
 const BINARY_SAMPLE_BYTES = 8192
@@ -440,31 +440,47 @@ export async function readWholeBytes(
   maxBytes: number,
   internals: FsIoInternals = {},
 ): Promise<Uint8Array> {
-  const info = await statRegularFile(target, 'read', signal)
-  if (info.size > maxBytes) {
-    throw new FsError(`cannot read "${target.displayPath}": ${info.size} bytes exceeds the ${maxBytes}-byte limit`, 'FS_TOO_LARGE')
-  }
-  await internals.inspectReadBytesAfterStat?.(target)
-  const stream = createReadStream(target.targetKey, {
-    end: maxBytes,
-    ...signal ? { signal } : {},
-  })
-  const chunks: Buffer[] = []
-  let bytes = 0
+  return readBoundedFile(target, signal, maxBytes, 'read', internals)
+}
+
+async function readBoundedFile(target: LocalTarget, signal: AbortSignal | undefined, maxBytes: number,
+  verb: 'read' | 'edit', internals?: FsIoInternals,
+): Promise<Buffer> {
+  throwIfAborted(signal, verb)
   try {
-    for await (const chunk of stream.iterator({ destroyOnReturn: false }) as AsyncIterable<Buffer>) {
-      bytes += chunk.length
-      if (bytes > maxBytes) {
-        throw new FsError(`cannot read "${target.displayPath}": content exceeds the ${maxBytes}-byte limit`, 'FS_TOO_LARGE')
+    const handle = await open(target.targetKey, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK)
+    try {
+      const info = await handle.stat()
+      if (!info.isFile()) throw new FsError(`cannot ${verb} "${target.displayPath}": not a regular file`, 'FS_NOT_REGULAR_FILE')
+      if (info.size > maxBytes) throw new FsError(
+        `cannot ${verb} "${target.displayPath}": ${info.size} bytes exceeds the ${maxBytes}-byte limit`, 'FS_TOO_LARGE',
+      )
+      await internals?.inspectReadBytesAfterStat?.(target)
+      const chunks: Buffer[] = []
+      let bytes = 0
+      for (;;) {
+        throwIfAborted(signal, verb)
+        const length = Math.min(maxBytes - bytes + 1, DIFF_BASIS_READ_CHUNK_BYTES)
+        const chunk = Buffer.allocUnsafe(length)
+        const { bytesRead } = await handle.read(chunk, 0, length, null)
+        throwIfAborted(signal, verb)
+        if (bytesRead === 0) break
+        bytes += bytesRead
+        if (bytes > maxBytes) throw new FsError(
+          `cannot ${verb} "${target.displayPath}": content exceeds the ${maxBytes}-byte limit`, 'FS_TOO_LARGE',
+        )
+        chunks.push(bytesRead === length ? chunk : Buffer.from(chunk.subarray(0, bytesRead)))
       }
-      chunks.push(chunk)
+      return Buffer.concat(chunks, bytes)
+    } finally {
+      await handle.close()
     }
   } catch (error: unknown) {
     /* v8 ignore next -- a mid-stream abort needs cancellation racing an active read; pre-abort is deterministic. */
-    if (isAbortError(error)) throw new FsError('read aborted', 'FS_ABORTED')
-    throw fsErrorFromErrno('read', target.displayPath, error)
+    if (isAbortError(error)) throw new FsError(`${verb} aborted`, 'FS_ABORTED')
+    if (error instanceof FsError) throw error
+    throw fsErrorFromErrno(verb, target.displayPath, error)
   }
-  return Buffer.concat(chunks, bytes)
 }
 
 /**
@@ -551,17 +567,20 @@ async function checkOpenedDescriptor(
  * @returns decoded text chunks in file order; chunk boundaries carry no meaning.
  */
 export async function* streamWholeText(target: LocalTarget, signal?: AbortSignal, expectedVersion?: FsVersion): AsyncIterable<string> {
-  await statRegularFile(target, 'read', signal)
-  const handle = expectedVersion === undefined ? undefined : await open(target.targetKey, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW)
+  throwIfAborted(signal, 'read')
+  let handle: Awaited<ReturnType<typeof open>> | undefined
   let stream: ReturnType<typeof createReadStream>
   try {
+    if (expectedVersion === undefined) await statRegularFile(target, 'read', signal)
+    else handle = await open(target.targetKey, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK)
     await checkOpenedDescriptor(handle, expectedVersion)
     stream = handle === undefined
       ? createReadStream(target.targetKey, signal ? { signal } : {})
       : handle.createReadStream({ autoClose: false, ...(signal === undefined ? {} : { signal }) })
   } catch (error: unknown) {
     await handle?.close()
-    throw error
+    if (error instanceof FsError) throw error
+    throw fsErrorFromErrno('read', target.displayPath, error)
   }
   const decoder = new TextDecoder('utf-8', { fatal: true })
   let sampledBytes = 0
@@ -829,18 +848,18 @@ function countOccurrences(content: string, needle: string): number {
  * @param absolutePath - the file to read (typically a target key).
  * @param displayPath - the caller-facing path used in error messages.
  * @param signal - aborts the read (`FS_ABORTED`).
+ * @param maxBytes - inclusive byte budget before decoding the file.
  * @returns the LF-normalized content and the detected style to restore on write-back.
  */
 export async function readForEdit(
   absolutePath: string,
   displayPath: string,
   signal?: AbortSignal,
+  maxBytes = DEFAULT_EDIT_MAX_BYTES,
 ): Promise<{ content: string; lineEndings: LineEndings }> {
+  const buffer = await readBoundedFile({ targetKey: FsTargetKey(absolutePath), displayPath }, signal, maxBytes, 'edit')
   throwIfAborted(signal, 'edit')
-  const buffer = await readFileAbortable(absolutePath, displayPath, 'edit', signal)
-  throwIfAborted(signal, 'edit')
-  if (buffer.includes(0)) throw new FsError(`cannot edit "${displayPath}": binary file`, 'FS_NOT_TEXT')
-  const raw = decodeUtf8(buffer, 'edit', displayPath)
+  const raw = decodeEditText(buffer, displayPath)
   return { content: normalizeLineEndings(raw), lineEndings: detectLineEndings(raw) }
 }
 

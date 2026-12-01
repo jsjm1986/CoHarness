@@ -414,6 +414,15 @@ describe('guarded file reads', () => {
     }).rejects.toMatchObject({ code: 'FS_STALE_VERSION' })
   })
 
+  it('maps a failed guarded stream open to the typed read errors', async () => {
+    await writeFile(join(dir, 'guarded'), 'content')
+    const target = await fs.resolve('guarded')
+    const expectedVersion = await versionOf(target)
+    const content = await fs.streamText(target, undefined, expectedVersion)
+    await unlink(join(dir, 'guarded'))
+    await expect(content[Symbol.asyncIterator]().next()).rejects.toMatchObject({ code: 'FS_NOT_FOUND', name: 'FsError' })
+  })
+
   it('refuses a symlink swapped into a previously resolved target', async () => {
     await writeFile(join(dir, 'guarded'), 'public')
     await writeFile(join(dir, 'secret'), 'secret')

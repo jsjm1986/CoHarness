@@ -75,7 +75,8 @@ const LISTING: MarketSearchResult = {
 
 const READY: DiscoverState = {
   status: 'ready', indexes: [{ url: A, title: LISTING.title }, { url: B }], selected: A,
-  listing: { url: A, query: INITIAL_QUERY, status: 'ready', value: LISTING, answered: INITIAL_QUERY, failure: null }, editing: false, draft: '', saving: false, sourceFailure: null,
+  listing: { url: A, query: INITIAL_QUERY, status: 'ready', value: LISTING, answered: INITIAL_QUERY, failure: null },
+  editing: false, indexOptions: null, draft: '', saving: false, sourceFailure: null,
 }
 
 function renderTab(state: Partial<DiscoverState> = {}, dictionary: Record<PluginMarketLocaleKey, string> = en) {
@@ -416,6 +417,23 @@ describe('DiscoverSection', () => {
     expect(screen.getByRole('button', { name: en.refresh }).hasAttribute('disabled')).toBe(true)
     set({ listing: { url: B, query: INITIAL_QUERY, status: 'ready', value: { ...LISTING, url: B, entries: [], total: 0 }, answered: INITIAL_QUERY, failure: null } })
     expect(screen.getByRole('button', { name: 'Switch plugin market, currently b.example' })).toBeTruthy()
+  })
+
+  it('allows a project manager to choose only an unused operator-approved source', () => {
+    const additional = 'https://approved.example/index.json'
+    const { actions, set } = renderTab({ editing: true, indexOptions: [A, additional] })
+    const dialog = within(screen.getByRole('dialog', { name: en.sourcesTitle }))
+    const select = dialog.getByRole('combobox', { name: en.chooseApprovedSource })
+    expect(dialog.queryByRole('textbox', { name: en.sourceUrl })).toBeNull()
+    expect(dialog.getAllByRole('option').map(option => (option as HTMLOptionElement).value)).toEqual(['', additional])
+    expect(dialog.getByRole('button', { name: en.addSource }).hasAttribute('disabled')).toBe(true)
+    fireEvent.change(select, { target: { value: additional } })
+    expect(actions.editDraft).toHaveBeenCalledWith(additional)
+    set({ draft: additional })
+    fireEvent.click(dialog.getByRole('button', { name: en.addSource }))
+    expect(actions.addSource).toHaveBeenCalledOnce()
+    set({ indexOptions: [A] })
+    expect(dialog.getByText(en.noApprovedSource)).toBeTruthy()
   })
 
   it('manages sources in a dialog with the trust notice and each refusal', () => {

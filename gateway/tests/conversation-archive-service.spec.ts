@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { Pool } from 'pg'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ConversationArchiveService } from '../src/postgres/conversation-archive-service.ts'
+import { ArchiveFileStaging } from '../src/archive-file-staging.ts'
 
 const context = {
   organizationId: 'org-1', organizationSlug: 'org', nodeId: 'node-1', nodeName: 'node',
@@ -415,7 +416,7 @@ describe('ConversationArchiveService', () => {
       release: vi.fn(),
     }
     const pool = Object.assign(new Pool(), { connect: vi.fn(async () => client), query: client.query })
-    const service = new ConversationArchiveService({ ...context, pool })
+    const service = new ConversationArchiveService({ ...context, pool }, 30, undefined, false, undefined, undefined, new ArchiveFileStaging(root))
     await expect(service.purge(archiveId)).resolves.toBe(true)
     await expect(stat(file)).resolves.toBeDefined()
     await expect(service.acknowledgeCommand('command', 1)).resolves.toBe(true)
@@ -459,7 +460,7 @@ describe('ConversationArchiveService', () => {
       release: vi.fn(),
     }
     const pool = Object.assign(new Pool(), { connect: vi.fn(async () => client), query: client.query })
-    const service = new ConversationArchiveService({ ...context, pool })
+    const service = new ConversationArchiveService({ ...context, pool }, 30, undefined, false, undefined, undefined, new ArchiveFileStaging(root))
     await expect(service.cleanupDue()).resolves.toBe(0)
     expect(client.query.mock.calls.some(([text]) => String(text).includes('SET lease_until=NULL,last_error'))).toBe(true)
     await expect(stat(root)).resolves.toBeDefined()

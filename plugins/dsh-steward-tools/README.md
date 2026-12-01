@@ -18,12 +18,13 @@ Tool surface for the reserved **steward** maintenance runtime: one audited SQL c
 
 - The tool and Gateway use the same statement classifier. A data-changing CTE or an outer write command enters the approval lane. Read-only CTEs use the read lane. The Gateway classifies the submitted SQL itself and enforces the transaction mode, exact approval binding, and statement limits.
 - The tool cannot create approvals: without a granted in-session approval the write fails closed, and the approval id is bound to the calling session via its `callId`.
+- The approval request includes the complete submitted SQL, including comments and the final clause, so review surfaces can show the statement even before their tool details are available.
 - The steward runtime cannot change its own plugin composition; `steward_query` is mounted by the deployment patch, not through plugin management.
 - Administrative operations outside SQL (release activation, runtime restarts) are not exposed by this package; the operator applies them from the admin surface.
 
 ## Tests
 
-`tests/query.spec.ts` covers statement classification and the approval-prompt preview; `tests/composition.spec.ts` covers registration, disposal, and actual dry-run tool execution with and without truncation. The executor contract is covered by Gateway tests beside `steward-query.ts`.
+`tests/query.spec.ts` covers statement classification. `tests/composition.spec.ts` covers registration, disposal, the complete write approval and actual dry-run tool execution with and without result truncation. The executor contract is covered by Gateway tests beside `steward-query.ts`.
 
 The keyless [steward-query-truncation snapshot](../../snapshots/session/steward-query-truncation/snapshot.yml) loads the source plugin through the shipped headless profile and records the truncated plan as a model-visible tool result. Replay from the repository root with `DSH_EXAMPLE_MODE=src DSH_SNAPSHOT=replay pnpm exec vitest run --config vitest.snapshot.config.ts snapshots/session/headless.snapshot.ts -t steward-query-truncation`.
 

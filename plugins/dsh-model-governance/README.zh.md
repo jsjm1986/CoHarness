@@ -18,13 +18,13 @@ PostgreSQL intake 核验见证、Session、Runtime 与主要发起人的历史�
 
 受管 SDK 子请求通过 `llm/delegated-stream` 复用本地调用的实时授权、执行归属和用量 outbox。全局监听器覆盖按会话隔离的 LLM 服务。父级拥有计费身份，子级保留精确输入日志和传输。
 
-请求上下文在迭代器取值与关闭期间保持隔离。治理卸载会立即停止其策略；最后一个活动流结清后才释放异步上下文。迟到用量仍写入持久 outbox，已停止的发送器将其留给下一次激活处理。参见[执行归属决策](../../.agents/notes/implemented/bug-fix/2026-11-01-model-request-execution.zh.md)。
+请求上下文在迭代器取值与关闭期间保持隔离。治理卸载会取消其已接纳的模型请求，等待最终用量写入后关闭 outbox 并释放请求上下文。未收到接收回执的记录保留在磁盘待重试。参见[执行归属决策](../../.agents/notes/implemented/bug-fix/2026-11-01-model-request-execution.zh.md)。
 
 ## 组织 Provider 与凭据
 
 策略中的 `providers` 数组是供 LLM 适配器消费的不可变、已启用组织 Provider 快照。组织路由 id 使用保留的 `org-*` 命名空间，绝不进入可编辑的用户设置。Gateway 管理页面直接复用完整的 Models 设置插件，因此管理员会通过与个人 Provider 相同的编辑器配置协议、端点、API Key、模型列表与模型发现，再配置角色、用户和项目默认规则或单路由例外。每份 profile 经组织 facade 持久化后投影进快照；治理页面不维护第二套删减版 Provider 表单。Gateway facade 与运行时加载器会在持久化或发布前校验同一组受管 pi-ai 字段：`compat` 只包含 `thinkingFormat` 与 `supportsReasoningEffort`，非空 compat 只适用于 `openai-completions`，推理映射与 thinking budget 只能使用受支持档位，重试策略采用有界退避，流空闲定时器也必须落在 Node 定时器范围内。发布器会克隆并递归冻结完整 profile，因此适配器 Consumer 无法改写活动快照中的标头、推理映射、重试配置、输入模态或模型条目。
 
-`DSH_` 凭据引用命名空间只属于组织 Provider。可编辑的个人 `llm-pi-ai` settings 会拒绝 `DSH_` 引用和 `org-*` 路由。凭据层独占当前快照中的每个引用，并在每次模型请求时通过 `/internal/runtime/model-credential` 解析。Gateway 在返回值之前执行用户或项目模型授权。值不存在或请求失败时绝不回退到同名个人存储，个人配置界面看到的组织引用也是只读的。
+受管 Provider 的凭据引用为部署保留，个人 pi-ai 设置拒绝此类引用。凭据层只为匹配的受管 Provider 路由和服务地址解析当前引用。Gateway 在同一查询中复核运行时权限与当前记录的路由和地址。凭据描述返回可用状态。适配器在各次调度中解析密钥。
 
 组织路由必须显式列出模型。`modelOverrides` 只适用于 catalog 路由，因此不会出现在组织编辑器中；非空值会同时被 Gateway settings facade 和运行时策略加载器拒绝。
 
@@ -36,7 +36,7 @@ PostgreSQL intake 核验见证、Session、Runtime 与主要发起人的历史�
 
 1. **策略文件不可用**（运行中损坏）→ 拒绝 `POLICY_UNAVAILABLE`。
 2. **路由在治理目录中** → 按目录条目的 `allowed` 决定（目录 deny 不可被 user 层声明覆盖）。
-3. **路由不在目录且 `userDeclaredAllowed` 为 `true`** → 当实例的 settings user 层声明了该 provider 时放行（个人 BYOK），否则拒绝。
+3. **路由不在目录且 `userDeclaredAllowed` 为 `true`** → settings 用户层声明的 Provider 可以使用个人 BYOK。每次调度都需要实际使用来自个人凭据文件或个人工作区环境的密钥。
 4. **回退到 `defaultAllowed`**（网关现在对每个角色都写 `false`）。
 
 禁止的路由在 provider 派发前以 `MODEL_FORBIDDEN` 结束 stream。`userDeclaredAllowed` 由网关写入：个人运行时为 `true`，项目共享运行时为 `false`。

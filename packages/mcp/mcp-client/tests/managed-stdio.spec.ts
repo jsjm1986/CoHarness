@@ -48,7 +48,7 @@ function owned(options: Parameters<typeof processFixture>[0] = {}) {
       fixture.stdin.destroy(); fixture.stdout.destroy(); fixture.stderr.destroy(); logger.mockRestore()
     }
   })
-  return { ctx, owner, fixture, reported, transport: owner.transport() }
+  return { ctx, owner, fixture, reported, transport: owner.transport(config) }
 }
 
 it.each(['processGraceMs', 'processCloseTimeoutMs', 'startupTimeoutMs'] as const)('refuses invalid configured %s before allocating an owner', (name) => {
@@ -121,15 +121,19 @@ it('reports a process failure whose rejection does not contain an Error', async 
 
 it.each(['unconfirmed', 'observationError'] as const)('retains and retries a failed managed range observation: %s', async (failure) => {
   const test = owned()
+  const close = vi.fn()
+  test.transport.onclose = close
   await test.transport.start()
   if (failure === 'unconfirmed') test.fixture.state.unconfirmed = true
   else test.fixture.state.observationError = new Error('native range observation failed')
   await expect(test.owner.close()).rejects.toThrow('MCP managed process cleanup failed')
   expect(test.owner.owns(test.transport)).toBe(true)
+  expect(close).not.toHaveBeenCalled()
   test.fixture.state.unconfirmed = false
   test.fixture.state.observationError = undefined
   await test.owner.close()
   expect(test.owner.owns(test.transport)).toBe(false)
+  expect(close).toHaveBeenCalledOnce()
 })
 
 it('joins a process allocated concurrently with owner cancellation before publishing it', async () => {

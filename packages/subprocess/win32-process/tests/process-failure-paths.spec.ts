@@ -14,6 +14,7 @@ import {
   spawnInheritedJobProcess,
   spawnPipedProcess,
   waitForProcessExit,
+  waitForPipedProcess,
 } from '../src/index.ts'
 import type { NativePtr, Win32ProcessBindings } from '../src/index.ts'
 import * as abi from '../src/abi.ts'
@@ -30,6 +31,8 @@ function pipeFailureApi(): { api: Win32ProcessBindings; closed: bigint[]; closeH
     return 1
   })
   const api = {
+    createJobObjectW: vi.fn(() => 50n),
+    setInformationJobObject: vi.fn(() => 1),
     createPipe: vi.fn((readSlot: NativePtr, writeSlot: NativePtr) => {
       koffi.encode(readSlot, PVOID, next++)
       koffi.encode(writeSlot, PVOID, next++)
@@ -59,8 +62,8 @@ describe('spawn failure paths close their handles', () => {
     expect(caught).toBeInstanceOf(Win32Error)
     expect((caught as Win32Error).api).toBe('CreateProcessAsUserW')
     expect((caught as Win32Error).win32Code).toBe(5)
-    expect(closeHandle).toHaveBeenCalledTimes(6)
-    expect(closed).toEqual([1n, 2n, 3n, 4n, 5n, 6n])
+    expect(closeHandle).toHaveBeenCalledTimes(7)
+    expect(closed).toEqual([50n, 1n, 2n, 3n, 4n, 5n, 6n])
   })
 
 })
@@ -78,6 +81,8 @@ function pipeOkApi(overrides: Partial<Win32ProcessBindings> = {}): {
     return 1
   })
   const api = {
+    createJobObjectW: vi.fn(() => 50n),
+    setInformationJobObject: vi.fn(() => 1),
     createPipe: vi.fn((readSlot: NativePtr, writeSlot: NativePtr) => {
       koffi.encode(readSlot, PVOID, next++)
       koffi.encode(writeSlot, PVOID, next++)
@@ -391,6 +396,60 @@ describe('drainPipe', () => {
     return drainPipe(api, 30n as NativePtr).then((buffer) => {
       expect(buffer.toString('utf8')).toBe('ab')
     })
+  })
+})
+
+describe('piped Job capture settlement', () => {
+  const child = {
+    pid: 123, process: 60n as NativePtr, job: 50n as NativePtr,
+    stdoutRead: 31n as NativePtr, stderrRead: 32n as NativePtr,
+  }
+
+  function fixture(stdout: string, answerExit: boolean) {
+    const pending = new Map<NativePtr, string>([[child.stdoutRead, stdout], [child.stderrRead, 'ok']])
+    let terminated = false
+    const terminateJobObject = vi.fn(() => { terminated = true; return 1 })
+    const closeHandle = vi.fn((_handle: NativePtr) => 1)
+    const readFile = vi.fn((handle: NativePtr, buffer: Buffer, _length: number, slot: NativePtr) => {
+      const value = pending.get(handle)!
+      koffi.encode(slot, 'uint32', buffer.write(value))
+      pending.delete(handle)
+      return 1
+    })
+    const api = {
+      waitForSingleObject: vi.fn(() => answerExit ? 0 : abi.WAIT_TIMEOUT),
+      getExitCodeProcess: vi.fn((_process: NativePtr, slot: NativePtr) => { koffi.encode(slot, 'uint32', 5); return 1 }),
+      queryInformationJobObject: vi.fn((_job: NativePtr, _type: number, info: Buffer) => {
+        info.writeUInt32LE(Number(!terminated), abi.JOBOBJECT_BASIC_ACCOUNTING_ACTIVE_PROCESSES_OFFSET)
+        return 1
+      }),
+      terminateJobObject, closeHandle, readFile,
+      peekNamedPipe: vi.fn((handle: NativePtr, _buffer, _length, _read, available: NativePtr) => {
+        const value = pending.get(handle)
+        if (value === undefined) return 0
+        koffi.encode(available, 'uint32', Buffer.byteLength(value))
+        return 1
+      }),
+      getLastError: vi.fn(() => abi.ERROR_BROKEN_PIPE),
+    } as unknown as Win32ProcessBindings
+    return { api, terminateJobObject, closeHandle, readFile }
+  }
+
+  it('captures both streams and terminates descendants before releasing the Job', async () => {
+    const { api, terminateJobObject, closeHandle } = fixture('done', true)
+    await expect(waitForPipedProcess(api, child, 4)).resolves.toEqual({
+      stdout: Buffer.from('done'), stderr: Buffer.from('ok'), exitCode: 5,
+    })
+    expect(terminateJobObject).toHaveBeenCalledExactlyOnceWith(child.job, 1)
+    expect(closeHandle.mock.calls.flat()).toEqual([child.stdoutRead, child.stderrRead, child.process, child.job])
+  })
+
+  it('rejects an oversized stream before reading it and closes its sibling and running Job', async () => {
+    const { api, terminateJobObject, closeHandle, readFile } = fixture('oversize', false)
+    await expect(waitForPipedProcess(api, child, 4)).rejects.toThrow('output exceeds 4 bytes per stream')
+    expect(readFile.mock.calls.map(([handle]) => handle)).toEqual([child.stderrRead])
+    expect(terminateJobObject).toHaveBeenCalledExactlyOnceWith(child.job, 1)
+    expect(closeHandle.mock.calls.flat()).toEqual([child.stdoutRead, child.stderrRead, child.process, child.job])
   })
 })
 

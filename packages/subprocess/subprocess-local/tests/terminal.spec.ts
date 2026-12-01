@@ -403,6 +403,7 @@ describe('LocalTerminalHandle', () => {
   })
 
   it('rejects managed outcome conversion and cleans through its owner exactly once', async () => {
+    vi.useFakeTimers()
     const pty = new FakePty()
     const failure = new Error('invalid bootstrap outcome')
     const cleanup = vi.fn()
@@ -421,11 +422,30 @@ describe('LocalTerminalHandle', () => {
       () => { throw failure },
     )
 
+    const nativeOutcome = expect(handle.done).rejects.toBe(failure)
+    const closing = expect(handle.terminate()).resolves.toBeUndefined()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(vi.getTimerCount()).toBe(1)
     pty.emitExit()
-    await expect(handle.done).rejects.toBe(failure)
+    await nativeOutcome
+    await closing
+    expect(vi.getTimerCount()).toBe(0)
     await expect(handle.terminate()).resolves.toBeUndefined()
-    await expect(handle.terminate()).resolves.toBeUndefined()
-    await vi.waitFor(() => { expect(cleanup).toHaveBeenCalledOnce() })
+    expect(cleanup).toHaveBeenCalledOnce()
+  })
+
+  it('releases the fallback exit deadline when a shell exits during TERM', async () => {
+    vi.useFakeTimers()
+    const pty = new FakePty()
+    pty.autoExitOnKill = false
+    const handle = new LocalTerminalHandle(pty.asPty(), new FakeInspector(), 5_000, 'darwin')
+    const closing = handle.terminate()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(pty.kills).toEqual(['SIGTERM'])
+    expect(vi.getTimerCount()).toBe(1)
+    pty.emitExit()
+    await closing
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it('runs owner cleanup once after repeated failed managed termination attempts', async () => {
@@ -823,7 +843,8 @@ describe('LocalTerminalHandle on Windows', () => {
     const pty = new FakePty()
     const inspector = new FakeInspector()
     const handle = new LocalTerminalHandle(pty.asPty(), inspector, 10, win32)
-    await expect(handle.signalForeground('SIGINT')).resolves.toBe(456)
+    await expect(handle.inspectForeground()).resolves.toBeUndefined()
+    await expect(handle.signalForeground('SIGINT')).resolves.toBe(123)
     expect(pty.writes).toEqual(['\x03'])
     expect(inspector.groups).toEqual([])
   })
@@ -834,12 +855,14 @@ describe('LocalTerminalHandle on Windows', () => {
     await expect(handle.signalForeground('SIGHUP')).rejects.toThrow('unsupported on Windows')
   })
 
-  it('routes SIGTERM through the inspector tree with the pseudo foreground group', async () => {
+  it('routes SIGTERM to the console root tree', async () => {
     const pty = new FakePty()
     const inspector = new FakeInspector()
+    inspector.members = [{ pid: pty.pid, started: 'root' }]
+    inspector.alive.add(pty.pid)
     const handle = new LocalTerminalHandle(pty.asPty(), inspector, 10, win32)
-    await expect(handle.signalForeground('SIGTERM')).resolves.toBe(456)
-    expect(inspector.groups).toEqual([[456, 'SIGTERM']])
+    await expect(handle.signalForeground('SIGTERM')).resolves.toBe(123)
+    expect(inspector.processes).toEqual([[123, 'SIGTERM']])
     expect(pty.writes).toEqual([])
   })
 

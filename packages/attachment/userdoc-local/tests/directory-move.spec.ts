@@ -100,6 +100,16 @@ it('refuses a different managed private root without moving the selected directo
   expect(await readFile(join(f.source, 'file.txt'), 'utf8')).toBe('selected bytes')
 })
 
+it('stages a file over a regular private placeholder and leaves directories in place', async () => {
+  const { root, source, target } = await fixture()
+  await writeFile(target, '')
+  await expect(withDocumentDirectoryMove(root, source, target, move => move.replaceFile())).rejects.toThrow()
+  expect(await readFile(join(source, 'file.txt'), 'utf8')).toBe('selected bytes')
+  expect(await readFile(target, 'utf8')).toBe('')
+  await withDocumentDirectoryMove(root, join(source, 'file.txt'), target, move => move.replaceFile())
+  expect(await readFile(target, 'utf8')).toBe('selected bytes')
+})
+
 it.each(['../outside', '.', '/outside'])('rejects a target outside the root or the root itself: %s', async (path) => {
   const f = await fixture()
   await expect(withDocumentDirectoryMove(f.root, f.source, resolve(f.root, path), move => move.rename())).rejects.toThrow('below its root')

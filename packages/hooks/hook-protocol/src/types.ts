@@ -25,7 +25,7 @@ declare module '@deepseek-ai/dsh-session/types' {
     }
     /**
      * Log-only outcome paired to `hook/invoked` by `handlerId`. Decision is the
-     * parsed permission result, `stop` for `continue:false`, or `pass`; exit code
+     * parsed permission result, `stop` for `continue:false`, `pass`, or an execution failure; exit code
      * may be absent, stderr is bounded, and duration is wall-clock runtime.
      */
     'hook/result': {
@@ -87,6 +87,8 @@ export type MatcherMode = 'claude-code' | 'codex'
  * degraded — e.g. Codex ignores `allow`/`ask`).
  */
 export interface HookOutput {
+  /** Incomplete execution, which supplies no decision or model context. */
+  failure?: 'timed-out' | 'cancelled' | 'truncated' | 'execution-error'
   /** The raw process exit code (`undefined` if the hook could not be run). */
   exitCode: number | undefined
   /** Trimmed stderr — the block-reason source on a blocking (exit 2) hook. */

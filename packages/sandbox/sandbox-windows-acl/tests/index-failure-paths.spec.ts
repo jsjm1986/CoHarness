@@ -14,11 +14,12 @@ import { join, resolve } from 'node:path'
 import { Win32Error } from '@deepseek-ai/dsh-win32-process'
 import { ERROR_BROKEN_PIPE } from '@deepseek-ai/dsh-win32-process/src/abi.ts'
 import { processInformationType } from '@deepseek-ai/dsh-win32-process/src/ffi.ts'
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import koffi from 'koffi'
 
 import type { NativePtr, Win32Bindings } from '../src/ffi.ts'
 import { AclSandbox } from '../src/index.ts'
+import { buildExplicitAccess } from '../src/acl.ts'
 import * as abi from '../src/win32-abi.ts'
 
 const PVOID = koffi.pointer('void')
@@ -37,6 +38,8 @@ interface HappyStubs {
   getNamedSecurityInfoW: MockFn
   setTokenInformation: MockFn
   addMandatoryAce: MockFn
+  copySid: Mock<Win32Bindings['copySid']>
+  setEntriesInAclW: Mock<Win32Bindings['setEntriesInAclW']>
 }
 
 const state = vi.hoisted(() => ({ stubs: undefined as HappyStubs | undefined }))
@@ -100,7 +103,7 @@ function happyStubs(): HappyStubs {
     koffi.encode(descriptor, PVOID, 0n)
     return 0
   })
-  const setEntriesInAclW = vi.fn((_count: unknown, _entries: unknown, _old: unknown, newAcl: NativePtr) => {
+  const setEntriesInAclW = vi.fn<Win32Bindings['setEntriesInAclW']>((_count, _entries, _old, newAcl) => {
     koffi.encode(newAcl, PVOID, fresh())
     return 0
   })
@@ -123,7 +126,7 @@ function happyStubs(): HappyStubs {
     return 1
   })
   const getLengthSid = vi.fn(() => 12)
-  const copySid = vi.fn(() => 1)
+  const copySid = vi.fn<Win32Bindings['copySid']>(() => 1)
   const createWellKnownSid = vi.fn(() => 1)
   const isValidSid = vi.fn(() => 1)
   const createRestrictedToken = vi.fn((
@@ -174,12 +177,13 @@ function happyStubs(): HappyStubs {
     setTokenInformation, createPipe, setHandleInformation, createProcessAsUserW,
     peekNamedPipe, readFile, waitForSingleObject, getExitCodeProcess, createJobObjectW,
     setInformationJobObject, assignProcessToJobObject, resumeThread, terminateProcess,
+    queryInformationJobObject: vi.fn(() => 1),
     getStdHandle,
     localFree, closeHandle, getLastError, formatMessageW,
   })
   return {
     api, setNamedSecurityInfoW, convertStringSidToSidW, closeHandle, localFree,
-    createRestrictedToken, createJobObjectW, getNamedSecurityInfoW, setTokenInformation, addMandatoryAce,
+    createRestrictedToken, createJobObjectW, getNamedSecurityInfoW, setTokenInformation, addMandatoryAce, copySid, setEntriesInAclW,
   }
 }
 
@@ -268,14 +272,19 @@ describe('AclSandbox init', () => {
     await expect(sandbox.init()).rejects.toThrow(/temp dir does not exist/u)
   })
 
-  it('builds a read-only token without parsing a write SID or applying grants', async () => {
-    const { convertStringSidToSidW, setNamedSecurityInfoW } = state.stubs as HappyStubs
+  it('uses the logon SID for new read-only objects and applies no filesystem write grants', async () => {
+    const { copySid, setEntriesInAclW, localFree, convertStringSidToSidW, setNamedSecurityInfoW } = state.stubs as HappyStubs
     const workspace = scratch()
     const sandbox = new AclSandbox({ writableDirs: [workspace], tempDir: null, mode: 'read-only' })
     await sandbox.init()
     expect(convertStringSidToSidW).not.toHaveBeenCalled()
     expect(setNamedSecurityInfoW).not.toHaveBeenCalled()
-    expect(() => { sandbox.dispose() }).not.toThrow() // no write SID: nothing to revoke or free
+    const sid = copySid.mock.calls[0]![1]
+    const entries = setEntriesInAclW.mock.calls[0]![1]
+    expect(entries).toEqual(buildExplicitAccess(sid, abi.GRANT_ACCESS, abi.FILE_ALL_ACCESS))
+    sandbox.dispose()
+    sandbox.dispose()
+    expect(localFree).toHaveBeenCalledTimes(1)
   })
 
   it('applies no grants when the caller owns the DACLs (manageDacls: false)', async () => {
@@ -365,8 +374,7 @@ describe('AclSandbox init', () => {
       tempWriteSid: 'S-1-4-9000-10-1',
       mode: 'workspace-write',
     })
-    // Five SID frees/mutations fail plus the Low label SID the init allocated.
-    await expect(sandbox.init()).rejects.toThrow(/6 cleanup operation\(s\) also failed/u)
+    await expect(sandbox.init()).rejects.toThrow(/3 cleanup operation\(s\) also failed/u)
     expect(sandbox.tempDir).toBeUndefined()
   })
 })
@@ -403,7 +411,7 @@ describe('AclSandbox spawn', () => {
     expect(child.pid).toBe(1234)
     const expected = { stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), exitCode: 42 }
     await expect(child.wait()).resolves.toEqual(expected)
-    // The second wait reuses the settled exit-code promise instead of re-waiting.
+    // Waiting again joins the same capture and native cleanup.
     await expect(child.wait()).resolves.toEqual(expected)
   })
 

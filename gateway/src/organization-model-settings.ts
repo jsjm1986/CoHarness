@@ -347,6 +347,7 @@ export async function discoverOrganizationModels(request: {
   baseURL?: string
   api?: string
   apiKey?: string
+  signal?: AbortSignal
   /** `false` restricts every connection, including redirects, to public unicast addresses. */
   allowPrivateNetwork: boolean
 }): Promise<Array<{ id: string; name?: string; contextWindow?: number; maxTokens?: number }>> {
@@ -357,6 +358,7 @@ export async function discoverOrganizationModels(request: {
     baseURL: request.baseURL,
     ...(request.api === undefined ? {} : { api: request.api }),
     ...(request.apiKey === undefined ? {} : { apiKey: request.apiKey }),
+    ...(request.signal === undefined ? {} : { signal: request.signal }),
     ...(request.allowPrivateNetwork ? {} : { fetch: publicNetworkFetch }),
   })]
 }

@@ -1,6 +1,8 @@
 /** Managed Node process shared by temporary and owner-retained evaluations. */
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { StringDecoder } from 'node:string_decoder'
 import { Context } from '@deepseek-ai/cordis'
+import { TextRetainer } from '@deepseek-ai/dsh-output-retention'
 import type { PtcRunSpec, PtcRunResult, PtcRunSandbox, PtcRunFailure, PtcBindingNamespace, PtcJsonValue } from '@deepseek-ai/dsh-ptc-runtime'
 import { SandboxUnavailableError, classifyRunnerFailure, isRunnerSpawnFailure } from '@deepseek-ai/dsh-sandbox'
 import type { ConfinedArgv, SandboxExecutionPolicy } from '@deepseek-ai/dsh-sandbox'
@@ -40,11 +42,12 @@ export class ProgramWorker {
   private handle?: SubprocessHandle
   private channel?: BirpcReturn<ProgramMethods, HostMethods>
   private active: Evaluation | undefined
+  private outputEpoch = 0
   /** Admission remains reserved until the result includes completed process cleanup. */
   private running = false
   private cleanupPending = false
   private ready = false
-  private stderr = ''
+  private stderr: TextRetainer
   private controlFailure: string | undefined
   private termination: Promise<boolean> | undefined
   private starting?: Promise<void>
@@ -69,6 +72,7 @@ export class ProgramWorker {
     readonly policy: SandboxExecutionPolicy, processes: PolicyProcesses, private readonly mode: ExecutionMode,
     private readonly retainsState: boolean,
   ) {
+    this.stderr = new TextRetainer({ kind: 'tail', maxBytes: config.maxOutputBytes })
     this.unregister = processes.register(policy, () => this.dispose())
   }
 
@@ -118,7 +122,7 @@ export class ProgramWorker {
       }
       return output.failure([], failure)
     }
-    this.stderr = ''
+    this.stderr = new TextRetainer({ kind: 'tail', maxBytes: this.config.maxOutputBytes })
     const output = this.output()
     const logs: string[] = []
     let overflowed = false
@@ -182,6 +186,7 @@ export class ProgramWorker {
       },
     }
     this.active = evaluation
+    this.outputEpoch += 1
     spec.signal?.addEventListener('abort', onAbort, { once: true })
     if (spec.signal?.aborted) onAbort()
     else {
@@ -272,8 +277,8 @@ export class ProgramWorker {
     return this.controlFailure === undefined ? message : `${message}; control channel failed: ${this.controlFailure}`
   }
 
-  private exitMessage(outcome: SubprocessOutcome): string {
-    return this.withControlFailure(`Node process exited (${String(outcome.exitCode)}, signal ${String(outcome.signal)})${this.stderr ? `: ${this.stderr}` : ''}`)
+  private exitMessage(outcome: SubprocessOutcome, stderr = this.stderr.finish().text): string {
+    return this.withControlFailure(`Node process exited (${String(outcome.exitCode)}, signal ${String(outcome.signal)})${stderr ? `: ${stderr}` : ''}`)
   }
 
   private async start(cwd: string): Promise<void> {
@@ -298,12 +303,31 @@ export class ProgramWorker {
       stdio: { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', control: 'pipe' },
       graceMs: this.config.graceMs, signal: this.controller.signal })
     this.handle = handle
+    if (this.controller.signal.aborted) {
+      handle.control?.destroy()
+      return
+    }
     if (!handle.control || !handle.stdout || !handle.stderr) throw new Error('subprocess provider did not supply the requested control and output pipes')
     for (const stream of [handle.stdout, handle.stderr]) {
-      stream.setEncoding('utf8')
-      stream.on('data', (text: string) => {
-        if (stream === handle.stderr) this.stderr = (this.stderr + text).slice(-this.config.maxOutputBytes)
-        this.active?.admit(text)
+      let decodingEpoch = -1
+      let decoder = new StringDecoder('utf8')
+      stream.on('data', (chunk: Buffer) => {
+        if (stream === handle.stderr) this.stderr.push(chunk)
+        const current = this.active
+        if (current === undefined || current.settled) return
+        if (decodingEpoch !== this.outputEpoch) {
+          decoder = new StringDecoder('utf8')
+          decodingEpoch = this.outputEpoch
+        }
+        const text = decoder.write(chunk)
+        if (text.length > 0) current.admit(text)
+      })
+      stream.on('end', () => {
+        const current = this.active
+        if (current !== undefined && !current.settled && decodingEpoch === this.outputEpoch) {
+          const text = decoder.end()
+          if (text.length > 0) current.admit(text)
+        }
       })
       stream.on('error', (error: Error) => { this.fail('worker-exit', error.message) })
     }
@@ -372,7 +396,11 @@ export class ProgramWorker {
       await Promise.all([drainOutput(handle.stdout, this.config.graceMs), drainOutput(handle.stderr, this.config.graceMs)])
       // The RPC result can already be queued when process exit arrives.
       setImmediate(() => {
-        if (!this.closed) this.fail(this.confined !== undefined && classifyRunnerFailure(outcome.exitCode, this.stderr, this.confined.runnerFailureRules) !== undefined ? 'sandbox-unavailable' : 'worker-exit', this.exitMessage(outcome))
+        if (this.closed) return
+        const stderr = this.stderr.finish().text
+        const confinedFailure = this.confined !== undefined
+          && classifyRunnerFailure(outcome.exitCode, stderr, this.confined.runnerFailureRules) !== undefined
+        this.fail(confinedFailure ? 'sandbox-unavailable' : 'worker-exit', this.exitMessage(outcome, stderr))
       })
     }, (error: unknown) => {
       this.fail(this.confined !== undefined && isRunnerSpawnFailure(error, this.confined.argv[0], cwd)

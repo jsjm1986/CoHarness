@@ -329,6 +329,7 @@ export const PROJECT_TYPERT_MANAGER_CONFIGURATION: ReadonlySet<string> = new Set
   // Index sources are shared mutable state persisted through Settings;
   // participants without manage rights must not reconfigure them.
   'pluginMarket/setIndexes',
+  'pluginMarket/indexOptions',
   // Speech provider selection is shared mutable state; participants without
   // manage rights must not reconfigure the voice path for other members.
   'speech/configure',
@@ -6979,6 +6980,8 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             type: 'stream/error',
             error: { code: 'internal', message: 'event stream queue limit exceeded', details: {} },
           }))
+          const inspectUser = interactions !== 'none' && authority?.participant.scope.kind === 'project'
+            ? authority.participant.userId : undefined
           const initialSessionIds = ctx.sessions.list().map(session => session.id)
           const committedWorkspaces = ctx.workspaceRegistry.list()
           const committedWorkspaceIds = new Set<string>()
@@ -7147,6 +7150,8 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             ...interactions === 'none' ? [] : API_REMOTE_FORWARDED_EVENTS.flatMap((entry) => {
               if (entry.mode !== 'emit') return []
               const name = entry.event
+              if (inspectUser !== undefined && (name === '@deepseek-ai/cordis/inspect-query'
+                || name === '@deepseek-ai/cordis/inspect-query-resolved')) return []
               return [ctx.on(
                 name,
                 ((...args: unknown[]) => {
@@ -7165,7 +7170,11 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
               )]
             }),
           ]
-          const cleanup = (): void => { for (const dispose of disposers) dispose() }
+          let closeInspectStream: (() => Promise<void>) | undefined
+          const cleanup = (): void => {
+            for (const dispose of disposers) dispose()
+            void closeInspectStream?.().catch(fail)
+          }
           try {
             if (authority === undefined) {
               for (const sessionId of initialSessionIds) readable.add(sessionId)
@@ -7180,6 +7189,30 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             streamSignal.throwIfAborted()
             for (const operation of initializationPublications.splice(0)) operation()
             initializing = false
+            if (inspectUser !== undefined) {
+              const binding = ctx.inject(['cordisInspectStreams'], (scope) => {
+                if (streamSignal.aborted) return
+                const forward = (event: string, payload: unknown): void => {
+                  if (!streamSignal.aborted) queue.push(frame({ type: 'host/remote-event', event, args: assertJsonArgs(event, [payload]) }))
+                }
+                const stream = scope.cordisInspectStreams.openClient(inspectUser, (delivery) => {
+                  if (delivery.type === 'resolved') {
+                    forward('@deepseek-ai/cordis/inspect-query-resolved', delivery.result)
+                    return
+                  }
+                  void authorizeSession(delivery.request.agentId, 'read', authority).then((authorized) => {
+                    if (!delivery.signal.aborted && !('error' in authorized)) forward('@deepseek-ai/cordis/inspect-query', delivery.request)
+                  }).catch(fail)
+                })
+                streamSignal.addEventListener('abort', stream.close, { once: true })
+                scope.effect(() => () => {
+                  streamSignal.removeEventListener('abort', stream.close)
+                  stream.close()
+                }, 'Cordis inspect stream lease')
+                forward('@deepseek-ai/cordis/inspect-connection', { connectionId: stream.id })
+              })
+              closeInspectStream = () => binding.dispose()
+            }
           } catch (error: unknown) {
             cleanup()
             if (streamSignal.aborted) return

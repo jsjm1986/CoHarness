@@ -74,7 +74,7 @@ kind: "package-reference"
 
 ### 平台 profile
 
-bwrap profile 组合只读宿主根目录、全新 `/dev` 与私有 PID 命名空间中的 `/proc`——命令可管理其后代，但看不到宿主进程，因此 procfs 魔法链接无法绕过挂载；`workspace-write` 另加临时的 `/tmp` 与可写工作区绑定挂载。服务凭据目录——`/run/credentials` 与进程的 `$CREDENTIALS_DIRECTORY`——在两种 Linux 运行器下均被隐藏：bwrap 始终在每个目录上挂载空 tmpfs；当进程持有 `$CREDENTIALS_DIRECTORY` 时，Landlock 只读允许列表授予除这些目录之外的所有同级路径，此时 Landlock 受限命令无法列出 `/` 或 `/run`。网关启动的 Runtime 在该处接收其网关 API 令牌，而受限命令以同一账户运行。私有 PID 笔记记录该边界。
+bwrap profile 组合只读宿主根目录、全新 `/dev` 与私有 PID 命名空间中的 `/proc`——命令可管理其后代，但看不到宿主进程，因此 procfs 魔法链接无法绕过挂载；`workspace-write` 另加临时的 `/tmp` 与可写工作区绑定挂载。服务凭据目录——`/run/credentials` 与进程的 `$CREDENTIALS_DIRECTORY`——在两种 Linux 运行器下均被隐藏：bwrap 在可写绑定完成后为每个凭据目录挂载空 tmpfs；持有 `$CREDENTIALS_DIRECTORY` 的进程使用 Landlock 时，解析后的凭据目录在读写授权中都会排除，此时 Landlock 受限命令无法列出 `/` 或 `/run`。网关启动的 Runtime 在该处接收其网关 API 令牌，而受限命令以同一账户运行。私有 PID 笔记记录该边界。
 
 
 `@deepseek-ai/node-addon-system/landlock-run` API 提供平台 launcher、功能探测与授权词汇；此提供方只做模式到授权的映射，把路径解析与探测解析保留在带版本的 binary 中。
@@ -82,6 +82,8 @@ bwrap profile 组合只读宿主根目录、全新 `/dev` 与私有 PID 命名�
 Seatbelt profile 默认允许，带 `(deny file-write*)` 与来自共享 `writableRoots` 辅助函数的写入 allow-list，因此恰好管辖模式承诺的文件操作；每个根目录都经过规范化，因为 Seatbelt 匹配解析后的路径（`/tmp` 就是 `/private/tmp`）。
 
 Windows 档为每个工作区保留一个确定性写入 SID 和常驻 ACE，同时为每个活跃的会话/工作区对分配一个随机私有临时目录，以及不同的 SID 和可撤销 ACE——共享工作区的会话共享其预期写权限，却不会继承彼此的临时目录权限。新的提供方总会选择新的临时路径和 SID，因此崩溃残留既无法阻止恢复的会话，也无法向其授权。该档报告 `partial` 强制执行，因为 NTFS 硬链接会把同一文件对象别名为多个路径、读取仍不受限，且被其他 AppContainer 工具以包 SID 标记过的目录树对 Low 完整性子进程不可读。
+
+Windows 提供方卸载时先关闭临时授权的准入。已登记的 Job 清空后，才撤销 ACE 并移除私有临时目录。无法确认 Job 已清空时保留该授权的磁盘状态。见 [Windows 授权生命周期](../../../.agents/notes/implemented/architecture/2026-12-01-windows-temp-grant-jobs.zh.md)。
 
 当内置 Windows runner 与技能注册表同时可用时，此提供方会注册 [ACL 诊断技能](../sandbox-windows-acl/README.zh.md#failures-and-recovery)。自定义 `runnerCommand` 不注册该技能；提供方释放时移除技能及其提取的资源。
 

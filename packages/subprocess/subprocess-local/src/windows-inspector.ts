@@ -87,11 +87,8 @@ export function windowsProcessTree(
 }
 
 /**
- * Windows {@link ProcessInspector}. The shell pid stands in for a foreground
- * process group: it is a stable pseudo-group that lets the prompt-marker
- * readiness path compare foreground identities, while every actual signal
- * targets the console-wide tree through taskkill (SIGINT is delivered by the
- * terminal handle as a `\x03` input write and never reaches this layer).
+ * Windows {@link ProcessInspector}. Process-tree ownership supports teardown.
+ * A Windows console does not expose a POSIX foreground group or its input wait.
  */
 export class WindowsProcessInspector implements ProcessInspector {
   constructor(
@@ -99,8 +96,8 @@ export class WindowsProcessInspector implements ProcessInspector {
     private readonly internals: WindowsProcessInspectorInternals = defaultWindowsProcessInternals(commandTimeoutMs),
   ) {}
 
-  foregroundPgid(shellPid: number): number {
-    return shellPid
+  foregroundPgid(_shellPid: number): undefined {
+    return undefined
   }
 
   isStdinWaiting(_pgid: number, _shellPid: number): boolean {

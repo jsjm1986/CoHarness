@@ -2,6 +2,7 @@
 
 import { createLazyRequire } from '@deepseek-ai/dsh-lazy-require'
 import {
+  allocPtrSlot,
   ERROR_INSUFFICIENT_BUFFER,
   Win32Error,
   extendWin32ProcessBindings,
@@ -145,6 +146,30 @@ export function ptrAddress(ptr: NativePtr): bigint {
  */
 export function allocBytes(length: number): NativePtr {
   return requireKoffi().alloc('uint8', length) as NativePtr
+}
+
+/** Release a block owned by Koffi.
+ * @param pointer - pointer returned by a Koffi allocator.
+ */
+export function freeAllocatedMemory(pointer: NativePtr): void {
+  requireKoffi().free(pointer)
+}
+
+/** Own pointer out-parameters until a synchronous Win32 operation finishes.
+ * @param operation - callback that allocates and borrows each required slot.
+ * @returns the operation result.
+ */
+export function withPointerSlots<T>(operation: (allocate: () => NativePtr) => T): T {
+  const slots: NativePtr[] = []
+  try {
+    return operation(() => {
+      const slot = allocPtrSlot()
+      slots.push(slot)
+      return slot
+    })
+  } finally {
+    for (const slot of slots) freeAllocatedMemory(slot)
+  }
 }
 
 /**

@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.1-rc.1.coharness.1/disaster-recovery-isolation/guide.md
 document:
-  en: 339d72845f539778cd64f0c585d06788f839fcc1
-  zh: 4578052d5551e6ade166217ac3720eb1f3f3cc40
+  en: 43701a5d80c41206d55c685bbaa7b6f7c8bb6820
+  zh: bfbcac1368b1cbb5750a3327a4c4832640786540
 /:
   en: 2e45d2742cd3780e
   zh: daad63e2c36758c5
@@ -12,8 +12,8 @@ document:
   en: bd9d5b27afdaf139
   zh: 04ccb7704619198c
 /recovery-after-source-loss/change:
-  en: 8b33af267556c3e0
-  zh: 4cda787a521211b8
+  en: ccfabd7ba45b4e73
+  zh: 5688f4802c562854
 /recovery-after-source-loss/migration:
   en: db5c629e54a9c5f4
   zh: 70e13617a1a953f2

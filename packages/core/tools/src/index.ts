@@ -399,10 +399,10 @@ export class ToolsService extends Service {
    * @param exec - invocation whose guards are checked before dispatch.
    * @returns the first denial with its optional structured identity, or undefined when no guard denies.
    */
-  checkGuards(exec: ToolExecution): ToolGuardDenial | undefined {
+  async checkGuards(exec: ToolExecution): Promise<ToolGuardDenial | undefined> {
     for (const layer of [this.guards.global, ...this.guards.chainLayers(exec.agent)]) {
       for (const guard of layer.guards.values()) {
-        const denial = guard(exec)
+        const denial = await guard(exec)
         if (denial !== undefined) return typeof denial === 'string' ? { reason: denial } : denial
       }
     }

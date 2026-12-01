@@ -1042,11 +1042,12 @@ it('reads what a spec names before installing it', async () => {
   expect(await manager.inspect('dsh-x')).toEqual({
     status: 'accepted', kind: 'registry', name: 'dsh-x', version: '1.4.2', description: 'A sidebar.', bundle: true, registry: null,
   })
-  expect(view).toHaveBeenCalledWith(dir, 'dsh-x', { command: 'pnpm-test', timeoutMs: 1000, registry: null })
+  const expectedSignal = expect.any(AbortSignal) as AbortSignal
+  expect(view).toHaveBeenCalledWith(dir, 'dsh-x', { command: 'pnpm-test', timeoutMs: 1000, registry: null, signal: expectedSignal })
   const signal = AbortSignal.abort()
   answers(JSON.stringify([{ name: 'dsh-lib', version: '1.0.0', dsh: { bundle: {} } }, { name: 'dsh-lib', version: '1.1.0', dsh: null }]))
   expect(await manager.inspect('dsh-lib@^1', undefined, signal)).toEqual({ status: 'refused', problem: 'not-a-bundle', reason: 'dsh-lib declares no dsh.bundle', registries: [null] })
-  expect(view).toHaveBeenLastCalledWith(dir, 'dsh-lib@^1', { command: 'pnpm-test', timeoutMs: 1000, signal, registry: null })
+  expect(view).toHaveBeenLastCalledWith(dir, 'dsh-lib@^1', { command: 'pnpm-test', timeoutMs: 1000, signal: expectedSignal, registry: null })
   // An answer that names no package keeps the name the spec gave; colour escapes around the JSON are dropped.
   answers('\x1b[36m' + JSON.stringify({ version: '0.0.1', description: '', dsh: { bundle: { patch: './p.yml' } } }) + '\x1b[39m\n')
   expect(await manager.inspect('dsh-bare')).toEqual({ status: 'accepted', kind: 'registry', name: 'dsh-bare', version: '0.0.1', bundle: true, registry: null })
@@ -1265,8 +1266,11 @@ it('asks the registries in turn while one is unreachable or stale, and names the
   answers(manifest)
   expect(await manager.inspect('dsh-x')).toEqual({ status: 'accepted', kind: 'registry', name: 'dsh-x', version: '1.0.0', bundle: true, registry: MIRROR })
   expect(asked(0)).toEqual([null, MIRROR])
-  expect(read).toHaveBeenCalledWith(dir, { command: 'pnpm', timeoutMs: 1000 })
-  expect(view).toHaveBeenLastCalledWith(expect.any(String), 'dsh-x', { command: 'pnpm', timeoutMs: 1000, registry: MIRROR })
+  const expectedSignal = expect.any(AbortSignal) as AbortSignal
+  expect(read).toHaveBeenCalledWith(dir, { command: 'pnpm', timeoutMs: 1000, signal: expectedSignal })
+  expect(view).toHaveBeenLastCalledWith(expect.any(String), 'dsh-x', {
+    command: 'pnpm', timeoutMs: 1000, registry: MIRROR, signal: expectedSignal,
+  })
   // pnpm prints a refusal as JSON on stdout with nothing on stderr: it is read the same way, and the reason is its message.
   view.mockResolvedValueOnce({ exitCode: 1, stdout: '{\n  "error": {\n    "code": "ERR_PNPM_META_FETCH_FAIL",\n    "message": "GET https://registry.npmjs.org/dsh-x: fetch failed"\n  }\n}\n', stderr: '', timedOut: false })
   answers(manifest)
@@ -1856,4 +1860,64 @@ it('keeps committed changes working while the inventory store is unreachable', a
   const result = await manager.setBundleEnabled('extra', false)
   expect(result.application).toBe('applied')
   expect(result.changed).toBe(true)
+})
+
+it('cancels an in-flight registry inspection and waits for its process cleanup', async () => {
+  const { ctx, manager } = await fixture('startup')
+  const active = Promise.withResolvers<AbortSignal>()
+  const cancelling = Promise.withResolvers<undefined>()
+  const cleaned = Promise.withResolvers<undefined>()
+  const view = vi.spyOn(operations, 'viewProfilePackage').mockImplementation(async (_dir, _spec, options) => {
+    const signal = options.signal!
+    signal.addEventListener('abort', () => { cancelling.resolve(undefined) }, { once: true })
+    active.resolve(signal)
+    await cleaned.promise
+    signal.throwIfAborted()
+    throw new Error('Lookup should have been cancelled')
+  })
+  onTestFinished(() => { view.mockRestore() })
+  const owner = ctx.loader.resolve('include:manager').fiber!
+  const inspected = manager.inspect('owned-registry-fixture')
+  const refused = expect(inspected).rejects.toThrow('Plugin Manager is shutting down')
+  let disposed = false
+  try {
+    const signal = await active.promise
+    const stopping = owner.dispose().then(() => { disposed = true })
+    await cancelling.promise
+    expect(signal.aborted).toBe(true)
+    expect(disposed).toBe(false)
+    cleaned.resolve(undefined)
+    await refused
+    await stopping
+  } finally { cleaned.resolve(undefined) }
+})
+
+it('waits for publication of a saved configuration before releasing the manager', async () => {
+  const publishing = Promise.withResolvers<undefined>()
+  const published = Promise.withResolvers<undefined>()
+  const { ctx, dir, manager } = await fixture('startup', false, (ctx) => {
+    ctx.provide('pluginManagementAuthorization', {
+      protectedModules: new Set<string>(), authorize: async () => undefined,
+      readDesiredState: async () => ({ revision: '0', state: null }),
+      publishDesiredState: async () => {
+        publishing.resolve(undefined)
+        await published.promise
+        return { status: 'applied', revision: '1' }
+      },
+    })
+  })
+  const owner = ctx.loader.resolve('include:manager').fiber!
+  const row = (await manager.listPlugins()).find(item => item.patchId === 'managed')!
+  const change = manager.setPluginEnabled(row.entryId, false)
+  let disposed = false
+  try {
+    await publishing.promise
+    const stopping = owner.dispose().then(() => { disposed = true })
+    await Promise.resolve()
+    expect(disposed).toBe(false)
+    published.resolve(undefined)
+    await expect(change).resolves.toMatchObject({ changed: true })
+    await stopping
+    expect(parse(readFileSync(join(dir, 'cordis.patch.yml'), 'utf8'))).toContainEqual({ id: 'managed', disabled: true })
+  } finally { published.resolve(undefined) }
 })

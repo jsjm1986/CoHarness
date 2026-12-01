@@ -55,6 +55,8 @@ This section explains the design behind the browser half; the observable behavio
 
 The browser half is built on one principle: a dynamic package must ride the same activation gating, fiber-effect cleanup, and status projection as a static one. The evaluated plugin is seated in the module table and mounted through `loader.create`; unload removes the entry, waits for its fiber's cleanup, then invalidates its factory and removes its styles. The guard is a whitelist — lifecycle verbs plus declared services — that mirrors the host-side sandbox facade, so a package author meets one contract on both halves. One observer feeds two outlets: the slot registry's entry-error seam is watched only here, and a crash belonging to a package this runner seated goes upstream to the host for the model and onto this package's own `renderFailures` for the panel.
 
+Page disposal joins pending activation and answer calls. A Host half that finishes during disposal receives a failure for its run instead of mounting the Client half on the detached page.
+
 ### Source map
 
 | File | Role |
@@ -71,6 +73,8 @@ The browser half is built on one principle: a dynamic package must ride the same
 ### Inspecting slot inputs
 
 The Slots provider's exact `listSubTree` lookup includes documented owner fields and top-level alias, intersection, and union declarations. Nested field-value types remain named references, so inspecting a Tool view exposes its shared callbacks and stage union without expanding the full Session graph.
+
+For a project connection, the Client waits for its Host-issued inspect identity before publishing the manifest. A replacement stream retires outstanding queries and publishes the current providers under its own identity.
 
 ### How a run is carried out
 

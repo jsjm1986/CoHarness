@@ -32,8 +32,6 @@ kind: "package-reference"
 - [已知限制与暂缓事项](#known-limitations-and-deferred-work)
 - [开发备注](#dev-note)
 
------
-
 <a id="config"></a>
 ## 配置
 
@@ -56,11 +54,13 @@ const config: Config = {
     model: deepseek-v4
 ```
 
-配置只在加载时解析**一次**。`configPath` 是**进程级**配置：相对路径在加载时根据进程启动 cwd 解析，而非每会话解析（`TODO(per-session-hook-config)`）。读取／解析失败会被隔离处理（记录 + 不注册任何内容）；实际消费 matcher 的事件所带的无效 matcher 正则属于此类失败，并报告其 pattern 与事件。只运行同步 `type: 'command'` hook；非 command 或 `async: true` hook 会被解析并跳过，同时记录警告。hook 接受 `timeout` 或 `timeoutSec` alias；两者都未设置时，使用协议参考默认值 `DEFAULT_HOOK_TIMEOUT_MS`（来自 `dsh-hook-protocol`，10 分钟）。五个桥接支持点之外的事件会在解析时丢弃。
+配置只在加载时解析**一次**。`configPath` 是**进程级**配置：相对路径在加载时根据进程启动 cwd 解析，而非每会话解析（`TODO(per-session-hook-config)`）。读取／解析失败会被隔离处理（记录 + 不注册任何内容）；实际消费 matcher 的事件所带的无效 matcher 正则属于此类失败，并报告其 pattern 与事件。只运行同步 `type: 'command'` hook；非 command 或 `async: true` hook 会被解析并跳过，同时记录警告。hook 接受 `timeout` 或 `timeoutSec` alias；两者都未设置时，使用协议参考默认值 `DEFAULT_HOOK_TIMEOUT_MS`（来自 `dsh-hook-protocol`，10 分钟）。五个桥接支持点之外的事件会在解析时丢弃。 每个 hook 的数值超时至少为一毫秒。
 
-hook 本身会在 Agent 的 Session 当前目录中运行：对 agent scope 点，桥接解析 `ctx.workingDirectory.ensure(agent)` 并将结果同时作为 hook 进程工作目录和 payload `cwd`，因此 `pwd`、`cwd` 与相对路径保持一致。没有匹配 command 的 hook 点会完全跳过目录解析。
+hook 本身会在 Agent 的 Session 当前目录中运行：对 agent scope 点，桥接解析 `ctx.workingDirectory.ensure(agent)` 并将结果同时作为 hook 进程工作目录和 payload `cwd`，因此 `pwd`、`cwd` 与相对路径保持一致。没有匹配 command 的 hook 点会完全跳过目录解析。 Shell 启用沙箱时，按所属 Session 的当前沙箱策略执行。
 
 灾难恢复后的 Runtime 中，命令在[密封执行审核](../../boot/app-boot/README.zh.md#previewing-the-effective-configuration)逐项批准前保持暂停。每次执行前，桥接插件核验事件、解析后的命令和完整源配置文件。未获批准或发生变化的文件不会产生 Hook 调用，也不会阻止新对话。普通 Runtime 保持配置的 Hook 行为。
+
+每个轮次最多允许 `maxStopContinuations` 次额外模型步（默认 3）。先核对 Hook 的使用许可，再执行匹配。同一个 Hook 触发点的正则共用 `maxMatcherTimeMs`（默认 50 毫秒）。
 
 <a id="hook-points--typed-decisions"></a>
 ## Hook 点 → 类型化 Decision
@@ -78,6 +78,8 @@ hook 本身会在 Agent 的 Session 当前目录中运行：对 agent scope 点�
 每个 agent scope stdin payload 都携带 `session_id` 和 `transcript_path`。可用时，桥接通过 `ctx.sessionPersistence.locate(session.header)` 解析后者，否则发送 `null`，保留 Codex `string | null` 形状。查找不会创建或 flush 产物，因此在第一个轮次结束检查点之前，路径可能尚不存在，或其指向的 transcript（文本记录）可能尚未包含当前未结束的轮次。
 
 串行 `agent/created` 初始化会等待 `SessionStart`，因此成功注入的上下文先于首个请求。创建取消或桥接卸载会中止 hook；已中止的运行不再注入上下文。桥接卸载会在返回前排空已跟踪的 continuation（使用 `dsh-hook-protocol` 中的 `createDetachedRuns`）。Hook 和注入失败会被记录，而不会否决创建。
+
+桥接卸载也会取消并等待当前回合中的 Hook 命令。已取消的命令不提供审批决定或模型上下文。
 
 <a id="context-source"></a>
 ## 上下文源
@@ -122,7 +124,7 @@ hook 不返回上下文时没有成本。Hook 文本取决于数据，会被记�
 - **`UserPromptSubmit` 只支持部分功能：** 支持阻塞加纯 stdout 或 JSON 上下文，但不会强制执行通用 `systemMessage` 和 `{"continue": false}` 控制。
 - **`PreToolUse` 只支持部分功能：** 支持阻塞，但会忽略 `additionalContext`、`permissionDecision: "allow"` 和 `updatedInput`。每个工具都表示为 `tool_input: { command }`，因此非 shell 工具参数不会如实公开给 hook。
 - **`PostToolUse` 只支持部分功能：** 支持阻塞反馈与 JSON `additionalContext`，但不会强制执行 `{"continue": false}`，非 shell 工具参数会缩减为 `{ command }`，结构化工具输出会在 `tool_response` 中展平为文本。
-- **`Stop` 只支持部分功能：** 阻塞会强制另一个模型轮次，但 `stop_hook_active` 始终为 `false`，`last_assistant_message` 始终为 `null`，且不会强制执行 `{"continue": false}`。因此，无条件阻塞 hook 会在每个步骤中强制 continuation，除非它自我限制（`TODO(stop-loop-guard)`）。
+- **Stop 数据**：`stop_hook_active` 表示此桥接器是否已续跑当前轮次。`last_assistant_message` 为 null。
 - **通用 payload 与输出字段只支持部分功能：** 每个已映射事件都报告静态配置的 `model` 与 `permission_mode: "default"`，而非当前 Codex 运行时值。`systemMessage` 会被记录并触发警告，但不呈现，`{"continue": false}` 会被记录但不会应用 Codex 事件特定停止行为（`TODO(hook-continue-false)`）。
 - **配置加载与执行只支持部分功能：** 一个进程级 `configPath` 会在加载时解析；尚未实现 Codex 的活动用户层、项目层、会话层、系统／托管层和插件层、信任控制与内联 `config.toml` hook 形式（`TODO(per-session-hook-config)`）。只运行同步 `command` handler，忽略 `statusMessage` 与 `commandWindows` 等当前元数据，匹配 handler 串行运行，而非使用 Codex 的并发启动语义。
 

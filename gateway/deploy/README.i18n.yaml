@@ -3,17 +3,17 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write gateway/deploy/README.md
 document:
-  en: 4f9a125f7be889983f83685570b53373ab3203bc
-  zh: 89ef621787ee2c15ba4ee3de1c40521714eb6e09
+  en: e08ed1ff9da1c9eb2d4661c507e4ba2ec91358c1
+  zh: 13e6b04935068ec3045fe79a06d6953d2d2173c2
 /production-deployment-runbook:
   en: bab9204fe333e354
   zh: dda096b4b8c30c4b
 /production-deployment-runbook/prerequisites:
   en: 2d51a5fadb66766e
-  zh: 99955f92a7d497d9
+  zh: 1732396e9feb79dc
 /production-deployment-runbook/install:
-  en: bad139e96fcdb268
-  zh: 4dba1ffe51ad49f8
+  en: c8ae6f3cc3c953da
+  zh: 724a97947960e43f
 /production-deployment-runbook/per-user-provisioning:
   en: eac189a38d8c6d23
   zh: f8177e5741daaa1b

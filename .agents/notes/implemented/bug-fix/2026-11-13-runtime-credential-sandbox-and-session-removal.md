@@ -10,7 +10,7 @@ A systemd-launched Runtime reads its Gateway API bearer token from `LoadCredenti
 
 ## Decision
 
-[profiles.ts](../../../../packages/sandbox/sandbox-local/src/profiles.ts) computes `hiddenCredentialRoots()` (existing `/run/credentials` and `$CREDENTIALS_DIRECTORY`). bwrap mounts an empty tmpfs over each; Landlock replaces the `/` read grant with the sibling paths of every ancestor of a hidden directory, because Landlock grants cannot be subtracted. `scrubbedParentEnv()` drops `CREDENTIALS_DIRECTORY`. For project Runtimes, `/internal/runtime/session/remove` requires a current principal assertion and `collaboration.access(..., 'manage').canManage`; `GatewaySessionPersistence.remove` forwards the request principal.
+[profiles.ts](../../../../packages/sandbox/sandbox-local/src/profiles.ts) computes `hiddenCredentialRoots()` (existing `/run/credentials` and `$CREDENTIALS_DIRECTORY`). bwrap masks the resolved directories after the writable binds. Landlock grants sibling paths around each hidden directory in both allow-lists. The resolved paths keep directory aliases and conflicting writable grants from restoring credential access. `scrubbedParentEnv()` drops `CREDENTIALS_DIRECTORY`. For project Runtimes, `/internal/runtime/session/remove` requires a current principal assertion and `collaboration.access(..., 'manage').canManage`; `GatewaySessionPersistence.remove` forwards the request principal.
 
 ## Alternatives considered
 
@@ -20,7 +20,7 @@ A systemd-launched Runtime reads its Gateway API bearer token from `LoadCredenti
 
 ## Consequences
 
-Confined shell commands on systemd hosts see an empty credential directory under both Linux runners. Landlock grants cannot exclude a subtree, so when the Runtime holds a `$CREDENTIALS_DIRECTORY` its Landlock-confined commands cannot list `/` or `/run`; reads of other paths are unchanged, and processes without a credential directory keep the `/` grant. Removal of a project conversation through the Runtime API now fails with `forbidden` unless the forwarded member can manage it. Personal Runtime removal keeps the existing creator-scoped check. Bearer-only reads and appends remain scoped by `belongsToRuntime`; hiding the token from confined commands is the control for those routes.
+Confined shell commands on systemd hosts cannot read service credentials under either Linux runner. Landlock grants cannot exclude a subtree, so when the Runtime holds a `$CREDENTIALS_DIRECTORY` its Landlock-confined commands cannot list `/` or `/run`; reads of other paths are unchanged, and processes without a credential directory keep the `/` grant. Removal of a project conversation through the Runtime API now fails with `forbidden` unless the forwarded member can manage it. Personal Runtime removal keeps the existing creator-scoped check. Bearer-only reads and appends remain scoped by `belongsToRuntime`; hiding the token from confined commands is the control for those routes.
 
 ## Verification
 

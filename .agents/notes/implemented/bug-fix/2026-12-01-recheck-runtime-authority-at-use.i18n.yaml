@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-01-recheck-runtime-authority-at-use.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-01-recheck-runtime-authority-at-use.md
+document:
+  en: 36e29c5ec01463b162e764714306d8b1ed1f0870
+  zh: 951b23369949185bbdeda49fb6cbf6fa7215455f
+/agent-note-check-authority-where-runtime-work-is-performed:
+  en: b5a5059d61f99a17
+  zh: a259c6a5a7c53cf0
+/agent-note-check-authority-where-runtime-work-is-performed/problem:
+  en: b40beb7cb5d57b32
+  zh: 4b306abd6b415eb9
+/agent-note-check-authority-where-runtime-work-is-performed/decision:
+  en: 540c6cc6065e2a25
+  zh: 8970bc408c394369
+/agent-note-check-authority-where-runtime-work-is-performed/alternatives-considered:
+  en: 1a069defaff8f399
+  zh: d4d021ca929c7362
+/agent-note-check-authority-where-runtime-work-is-performed/consequences:
+  en: d006ba48ceedd3c6
+  zh: 68bb50584afb9d7c

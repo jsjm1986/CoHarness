@@ -211,19 +211,21 @@ describe('governed native Messages search', () => {
     } })
     const result = f.search()
     const rejected = expect(result).rejects.toMatchObject({ code: 'WEB_PROVIDER_ERROR' })
+    let disposal: Promise<void> | undefined
     try {
       await Promise.race([entered.promise, result.then(() => { throw new Error('Native search did not wait for admission.') })])
       if (change === 'model') await f.policy(false)
       else if (change === 'execution') f.authority.allowed = false
-      else await f.governanceFiber.dispose()
+      else disposal = f.governanceFiber.dispose()
       granted.resolve(undefined)
       await rejected
+      await disposal
       expect(f.requests).toHaveLength(0)
       expect(release).toHaveBeenCalledOnce()
       expect(uncertain).not.toHaveBeenCalled()
     } finally {
       granted.resolve(undefined)
-      await Promise.allSettled([result, rejected])
+      await Promise.allSettled([result, rejected, disposal])
     }
   })
 })
@@ -270,7 +272,7 @@ describe('governed Sonar search', () => {
       await Promise.race([entered.promise, result.then(() => { throw new Error('Sonar search did not wait for admission.') })])
       if (change === 'model') await f.policy(false)
       else if (change === 'execution') f.authority.allowed = false
-      else if (change === 'withdrawal') await f.governanceFiber.dispose()
+      else if (change === 'withdrawal') disposal = f.governanceFiber.dispose()
       else disposal = f.searchFiber.dispose()
       granted.resolve(undefined)
       await rejected
@@ -297,10 +299,11 @@ it('refuses queued model dispatch after policy-owner withdrawal', async () => {
   } })
   const result = f.ctx.agents.withInitiator(f.agent, () => f.drain(f.options()))
   await Promise.race([entered.promise, result.then(() => { throw new Error('Model dispatch did not wait for admission.') })])
-  await f.governanceFiber.dispose()
-  expect(f.ctx.get('modelAccess')).toBeUndefined()
+  const disposal = f.governanceFiber.dispose()
   granted.resolve(undefined)
   const chunks = await result
+  await disposal
+  expect(f.ctx.get('modelAccess')).toBeUndefined()
   expect(f.adapter.requests).toHaveLength(0)
   expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'error', failure: { code: 'MODEL_POLICY_UNAVAILABLE' } } })
   expect(release).toHaveBeenCalledOnce()
@@ -331,9 +334,10 @@ it('retains policy ownership before asynchronous model preparation', async () =>
   })
   const result = f.ctx.agents.withInitiator(f.agent, () => f.drain(f.options()))
   await Promise.race([entered.promise, result.then(() => { throw new Error('Model preparation did not pause.') })])
-  await f.governanceFiber.dispose()
+  const disposal = f.governanceFiber.dispose()
   proceed.resolve(undefined)
   const chunks = await result
+  await disposal
   expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'error', failure: { code: 'MODEL_POLICY_UNAVAILABLE' } } })
   expect(f.adapter.requests).toHaveLength(0)
 })
@@ -390,20 +394,24 @@ describe('verified execution billing', () => {
     } } as never)
     const first = f.ctx.agents.withInitiator(f.agent, () => f.drain(f.options({ sessionId: f.session.id })))
     const second = f.ctx.agents.withInitiator(other, () => f.drain(f.options({ sessionId: other.id })))
+    let disposal: Promise<void> | undefined
     try {
       await entered.promise
-      await f.governanceFiber.dispose()
+      const settled = vi.fn()
+      disposal = f.governanceFiber.dispose().then(settled)
       firstGrant.resolve(undefined)
       expect((await first).at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'error' } })
       expect(await f.records()).toMatchObject([{ actorUserId: 7, status: 'failed' }])
+      expect(settled).not.toHaveBeenCalled()
       secondGrant.resolve(undefined)
       expect((await second).at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'error' } })
+      await disposal
       expect(await f.records()).toEqual(expect.arrayContaining([
         expect.objectContaining({ actorUserId: 7, status: 'failed' }), expect.objectContaining({ actorUserId: 8, status: 'failed' }),
       ]))
       expect(released).toBe(2)
       expect(f.adapter.physical).toBe(0)
-    } finally { firstGrant.resolve(undefined); secondGrant.resolve(undefined); await Promise.allSettled([first, second]) }
+    } finally { firstGrant.resolve(undefined); secondGrant.resolve(undefined); await Promise.allSettled([first, second, disposal]) }
   })
 
   it('keeps infrastructure usage unattributed in an ambient captured scope', async () => {

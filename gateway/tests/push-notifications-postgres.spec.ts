@@ -152,7 +152,7 @@ describePg('PostgreSQL push ownership', () => {
       const service = new PostgresPushService({ ...f.context, pool: lane }, f.cfg, fetch, f.sender)
       pending = service.notifyCompleted(f.runtimeId, f.sessionId, 18)
       await observed
-      expect(await f.service.registerDevice(f.other.publicId, { token: f.token, platform: 'android' })).toEqual(f.device)
+      expect(await f.service.registerDevice(f.other.publicId, { token: f.token, platform: 'android', previousRegistrationId: f.device.id })).toEqual(f.device)
       release(); await pending
       expect(f.sender.send).not.toHaveBeenCalled()
       expect((await pool.query('SELECT user_id FROM harness.push_devices WHERE id=$1', [f.device.id])).rows[0]?.user_id).toBe(f.other.id)
@@ -227,7 +227,7 @@ describePg('PostgreSQL push ownership', () => {
     try {
       const service = new PostgresPushService(f.context, f.cfg, fetch, new JpushRestSender('fixture-app', 'fixture-secret', request))
       pending = service.notifyCompleted(f.runtimeId, f.sessionId, 23); await observed
-      await f.service.registerDevice(f.other.publicId, { token: f.token, platform: 'android', provider: 'jpush' })
+      await f.service.registerDevice(f.other.publicId, { token: f.token, platform: 'android', provider: 'jpush', previousRegistrationId: f.device.id })
       release(); await pending
       expect((await pool.query('SELECT user_id FROM harness.push_devices WHERE id=$1', [f.device.id])).rows[0]?.user_id).toBe(f.other.id)
       expect(log).toHaveBeenCalledOnce()
@@ -402,6 +402,47 @@ describePg('PostgreSQL push ownership', () => {
     } finally { await f.close() }
   })
 
+  it('serializes concurrent registrations at the account limit and leaves an existing device renewable', async () => {
+    const f = await fixture()
+    try {
+      const a = new PostgresPushService(f.context, { ...f.cfg, pushMaxDevices: 2 })
+      const b = new PostgresPushService(f.context, { ...f.cfg, pushMaxDevices: 2 })
+      const outcomes = await Promise.allSettled([
+        a.registerDevice(f.creator.publicId, { token: 'extra-device-a', platform: 'android' }),
+        b.registerDevice(f.creator.publicId, { token: 'extra-device-b', platform: 'android' }),
+      ])
+      expect(outcomes.filter(outcome => outcome.status === 'fulfilled')).toHaveLength(1)
+      expect(outcomes.find(outcome => outcome.status === 'rejected')).toMatchObject({ reason: { code: 'push-device-limit' } })
+      expect(await a.registerDevice(f.creator.publicId, { token: f.token, platform: 'android' })).toEqual(f.device)
+      expect((await a.listDevices(f.creator.publicId)).devices).toHaveLength(2)
+    } finally { await f.close() }
+  })
+
+  it('requires the retained registration id before changing an existing device owner', async () => {
+    const f = await fixture()
+    try {
+      const input = { token: f.token, platform: 'android' as const, provider: f.provider }
+      await expect(f.service.registerDevice(f.other.publicId, input)).rejects.toMatchObject({ code: 'push-device-rebind-required' })
+      await expect(f.service.registerDevice(f.other.publicId, { ...input, previousRegistrationId: randomUUID() }))
+        .rejects.toMatchObject({ code: 'push-device-rebind-required' })
+      expect((await f.service.listDevices(f.creator.publicId)).devices[0]?.id).toBe(f.device.id)
+      expect(await f.service.registerDevice(f.other.publicId, { ...input, previousRegistrationId: f.device.id })).toEqual(f.device)
+      expect((await f.service.listDevices(f.creator.publicId)).devices).toEqual([])
+    } finally { await f.close() }
+  })
+
+  it('caps the number of delivery candidates for a legacy account already over its device budget', async () => {
+    const f = await fixture()
+    try {
+      const newer = await f.service.registerDevice(f.creator.publicId, { token: 'newer-fixture-device', platform: 'android' })
+      const limited = new PostgresPushService(f.context, { ...f.cfg, pushMaxDevices: 1 }, fetch, f.sender)
+      await limited.notifyCompleted(f.runtimeId, f.sessionId, 36)
+      expect(f.sender.send).toHaveBeenCalledOnce()
+      expect((await pool.query('SELECT device_id FROM harness.push_deliveries WHERE organization_id=$1', [f.context.organizationId])).rows)
+        .toEqual([{ device_id: newer.id }])
+    } finally { await f.close() }
+  })
+
   it('keeps a transferred registration from exposing or acknowledging its former owner’s deliveries', async () => {
     const f = await fixture('unifiedpush')
     try {
@@ -409,7 +450,7 @@ describePg('PostgreSQL push ownership', () => {
       const receipt = { provider: f.provider, token: f.token, sessionId: f.sessionId, eventSeq: 35, kind: 'arrived' as const }
       expect(await f.service.recordReceipt(f.creator.publicId, receipt)).toBe('recorded')
       expect((await f.service.listDevices(f.creator.publicId)).devices[0]?.lastDelivery?.sessionId).toBe(f.sessionId)
-      expect(await f.service.registerDevice(f.other.publicId, { token: f.token, platform: 'android', provider: f.provider })).toEqual(f.device)
+      expect(await f.service.registerDevice(f.other.publicId, { token: f.token, platform: 'android', provider: f.provider, previousRegistrationId: f.device.id })).toEqual(f.device)
       expect((await f.service.listDevices(f.other.publicId)).devices[0]?.lastDelivery).toBeNull()
       expect(await f.service.recordReceipt(f.other.publicId, { ...receipt, runtimeId: f.runtimeId, kind: 'opened' })).toBe('missing')
       expect((await pool.query('SELECT opened_at FROM harness.push_deliveries WHERE organization_id=$1', [f.context.organizationId])).rows)

@@ -259,7 +259,7 @@ try {
             const result = await target.query(text, values)
             if (!captured && text.includes('FROM harness.push_devices')) {
               captured = true
-              await service.registerDevice(other.publicId, { token, platform: 'android', provider: 'jpush' })
+              await service.registerDevice(other.publicId, { token, platform: 'android', provider: 'jpush', previousRegistrationId: device.id })
             }
             return result
           }
@@ -271,7 +271,7 @@ try {
         if (scenario === 'concurrent' || scenario === 'invalid-after-reassign') {
           await observed
           if (scenario === 'concurrent') { second = service.notifyCompleted(runtimeId, sessionId, 17); await second; assert.equal(calls, 1) }
-          else await service.registerDevice(other.publicId, { token, platform: 'android', provider: 'jpush' })
+          else await service.registerDevice(other.publicId, { token, platform: 'android', provider: 'jpush', previousRegistrationId: device.id })
           release()
         }
         await pending

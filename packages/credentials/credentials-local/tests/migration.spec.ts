@@ -2,7 +2,7 @@
 // earlier build must survive the versioned-document change without a hand
 // edit, byte for byte, while everything the recognizer cannot prove flat
 // keeps the loud rejection local.spec exercises.
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -17,8 +17,24 @@ function writeCredentials(file: string, text: string): Promise<void> {
 }
 
 const cleanups: Array<() => Promise<void>> = []
+const migration = vi.hoisted(() => ({
+  beforeLockedRead: undefined as ((filename: string) => Promise<void>) | undefined,
+}))
+
+vi.mock('@deepseek-ai/dsh-atomic-write', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@deepseek-ai/dsh-atomic-write')>()
+  return {
+    ...actual,
+    withFileLock: (filename: string, task: () => Promise<unknown>, options?: Parameters<typeof actual.withFileLock>[2]) =>
+      actual.withFileLock(filename, async () => {
+        await migration.beforeLockedRead?.(filename)
+        return task()
+      }, options),
+  }
+})
 
 afterEach(async () => {
+  migration.beforeLockedRead = undefined
   while (cleanups.length > 0) await cleanups.pop()!()
 })
 
@@ -115,6 +131,19 @@ describe('flat-layout boot migration', () => {
     const ctx = await booting
     expect(await readFile(path, 'utf8')).toBe(winner)
     expect(await ctx.credentials.resolve(credentialRef('DSH_CRED_TEST'))).toEqual({ value: 'winner', source: 'file' })
+  })
+
+  it.skipIf(process.platform === 'win32')('checks the file mode again after entering the migration lock', async () => {
+    const path = join(await tempDir(), '.credentials.yaml')
+    await writeCredentials(path, FLAT)
+    const replacement = 'version: 1\nrefs:\n  DSH_CRED_TEST: external-document\n'
+    migration.beforeLockedRead = async (locked) => {
+      expect(locked).toBe(path)
+      await writeFileAtomic(path, replacement, { mode: 0o644, dirMode: 0o700 })
+    }
+    await expect(boot({ path, watch: false })).rejects.toThrow('readable beyond its owner')
+    expect(await readFile(path, 'utf8')).toBe(replacement)
+    expect((await stat(path)).mode & 0o777).toBe(0o644)
   })
 
   it('leaves an empty flow mapping alone', async () => {

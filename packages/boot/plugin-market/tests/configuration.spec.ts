@@ -6,13 +6,20 @@ import { Service, type Context } from '@deepseek-ai/cordis'
 import { expect, it } from 'vitest'
 import { boot, initProfile, readProfilePatches, type ProfileContext } from '@deepseek-ai/dsh-app-boot'
 import FileSettingsProvider from '@deepseek-ai/dsh-settings-file'
+import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import PluginMarket from '../src/index.ts'
 
 /** The `pluginManager` reads the market makes, with an empty profile. */
 class StubPluginManager extends Service {
+  canManage = true
+  approved: readonly string[] | undefined
   constructor(ctx: Context) { super(ctx, 'pluginManager') }
   listBundles() { return Promise.resolve([]) }
   listVersionExemptions() { return { exemptions: {}, warnings: [] } }
+  approvedMarketIndexes() { return this.approved }
+  async authorize() {
+    if (!this.canManage) throw new RemoteError('plugin-management/forbidden', 'Profile management is unavailable.', {})
+  }
 }
 
 it('saves index sources without remounting, announces them, and restores them at restart', async () => {
@@ -51,12 +58,17 @@ it('saves index sources without remounting, announces them, and restores them at
       Object.assign(root.loader.builtins, { settings: FileSettingsProvider, manager: StubPluginManager, market: PluginMarket })
     })
     ctx = await start()
+    const firstCaller = await ctx.plugin((caller) => {
+      expect(caller.get('pluginMarket')!.listIndexes()).toEqual([{ url: 'https://first.example/index.json' }])
+    })
+    await firstCaller.dispose()
     const market = ctx.get('pluginMarket')!
     expect(market.listIndexes()).toEqual([{ url: 'https://first.example/index.json' }])
     const fiberOf = (): unknown => [...ctx!.loader.entries()].find(entry => entry.options.id === 'plugin-market')?.fiber
     const fiber = fiberOf()
     let changes = 0
     ctx.on('plugin-market/changed', () => { changes++ })
+    expect(ctx.settings.describe().find(section => section.ns === 'plugin-market')).toMatchObject({ owner: 'project', projectWrite: 'never' })
     await market.setIndexes(['https://second.example/index.json ', 'http://127.0.0.1:8080/index.json'])
     expect(market.listIndexes().map(index => index.url)).toEqual(['https://second.example/index.json', 'http://127.0.0.1:8080/index.json'])
     expect(fiberOf() === fiber).toBe(true)
@@ -64,9 +76,30 @@ it('saves index sources without remounting, announces them, and restores them at
     const saved = readFileSync(join(home, 'settings.yaml'), 'utf8')
     expect(saved).toContain('plugin-market')
     expect(saved).toContain('https://second.example/index.json')
+    const manager = ctx.pluginManager as unknown as StubPluginManager
+    manager.approved = ['https://first.example/index.json']
+    manager.canManage = false
+    await expect(market.indexOptions()).rejects.toThrow('Profile management is unavailable.')
+    await expect(market.setIndexes(['https://first.example/index.json'])).rejects.toThrow('Profile management is unavailable.')
+    expect(readFileSync(join(home, 'settings.yaml'), 'utf8')).toBe(saved)
+    expect(changes).toBe(1)
     await ctx.fiber.dispose()
     ctx = await start()
-    expect(ctx.get('pluginMarket')!.listIndexes().map(index => index.url)).toEqual(['https://second.example/index.json', 'http://127.0.0.1:8080/index.json'])
+    const restored = ctx.pluginMarket
+    expect(restored.listIndexes().map(index => index.url)).toEqual(['https://second.example/index.json', 'http://127.0.0.1:8080/index.json'])
+    const approved = 'https://first.example/index.json'
+    const restoredManager = ctx.pluginManager as unknown as StubPluginManager
+    restoredManager.approved = [approved]
+    await expect(restored.indexOptions()).resolves.toEqual([approved])
+    expect(restored.listIndexes()[0]).toMatchObject({ error: 'The operator has not approved this index.' })
+    await expect(restored.search('https://second.example/index.json', { offset: 0, limit: 1, sort: { kind: 'index' } }))
+      .rejects.toThrow('The operator has not approved this index.')
+    await expect(restored.setIndexes(['https://new.example/index.json'])).rejects.toThrow('Choose an index approved by the operator.')
+    expect(readFileSync(join(home, 'settings.yaml'), 'utf8')).toBe(saved)
+    await restored.setIndexes([approved, 'https://second.example/index.json'])
+    expect(restored.listIndexes()).toEqual([{ url: approved }, {
+      url: 'https://second.example/index.json', error: 'The operator has not approved this index.',
+    }])
   } finally {
     try { await ctx?.fiber.dispose() } finally { rmSync(home, { recursive: true, force: true }) }
   }

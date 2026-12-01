@@ -140,7 +140,7 @@ function makeSession(
 function config(overrides: Partial<ResolvedConfig> = {}): ResolvedConfig {
   return {
     backendType: 'shell', shellDialect: 'bash', shellPath: '/bin/bash', shellArgs: [], rows: 24, cols: 80,
-    scrollbackLines: 10, scrollbackMaxBytes: 128, maxReadBytes: 64,
+    scrollbackLines: 10, scrollbackMaxBytes: 128, maxReadBytes: 64, maxProtocolBufferBytes: 1024 * 1024,
     pollIntervalMs: 10, exactProbeAfterMs: 20, idleSilenceMs: 50, handoffGraceMs: 10, promptTailGraceMs: 0, timeoutMs: 100,
     disposeGraceMs: 20,
     ...overrides,
@@ -482,6 +482,44 @@ describe('LocalPtySession readiness and output', () => {
     internal.closeEmulator()
   })
 
+  it('pauses the provider while the emulator has buffered input and resumes when drained', async () => {
+    const terminal = new FakeTerminal()
+    const session = new LocalPtySession(terminal, config({ maxProtocolBufferBytes: 16 }))
+    const first = Promise.withResolvers<() => void>(), second = Promise.withResolvers<() => void>()
+    const emulator = (session as unknown as { emulator: { write(data: string, callback: () => void): void } }).emulator
+    emulator.write = (data, complete) => {
+      if (data === '123456789') first.resolve(complete)
+      else second.resolve(complete)
+    }
+    terminal.emitData('123456789')
+    expect(terminal.output.isPaused()).toBe(true)
+    terminal.emitData('next')
+    expect(terminal.output.readableLength).toBe(4)
+    const done = await first.promise
+    done()
+    expect(terminal.output.isPaused()).toBe(false)
+    const finish = await second.promise
+    finish()
+    await session.close('fixture finished')
+  })
+
+  it.each([
+    { direction: 'input', value: 'discarded' },
+    { direction: 'response', value: '\x1b[6n\x1b[6n' },
+  ])('releases an owned terminal when its configured $direction queue limit is exceeded', async ({ direction, value }) => {
+    const terminal = new FakeTerminal()
+    const session = new LocalPtySession(terminal, config({ maxProtocolBufferBytes: 8 }))
+    const pending = session.startSend({ text: '', submit: false })
+    const result = expect(pending.done).rejects.toMatchObject({
+      code: 'PROTOCOL_BUFFER_LIMIT', message: expect.stringContaining(direction) as string,
+    })
+    terminal.emitData(value)
+    await result
+    await session.close('clear stopped fixture')
+    expect(session.status().kind).toBe('exited')
+    expect(terminal.writes).toEqual([])
+  })
+
   it('lets queued terminal output run before the first post-write readiness poll', async () => {
     vi.useFakeTimers()
     const terminal = new FakeTerminal()
@@ -528,6 +566,35 @@ describe('LocalPtySession readiness and output', () => {
     terminal.emitData('long-running-command\r\n\x1b]133;D;0\x07dsh> ')
     await vi.advanceTimersByTimeAsync(10)
     expect((await operation.done).waitReason).toBe('stdin_read')
+  })
+
+  it('waits for a new top-level Windows editor entry after command acceptance', async () => {
+    vi.useFakeTimers()
+    const terminal = new FakeTerminal()
+    terminal.inspector.pgid = undefined
+    const nonce = '0'.repeat(24)
+    const session = new LocalPtySession(terminal, config({ idleSilenceMs: 50, handoffGraceMs: 0 }), nonce)
+    const marker = (kind: 'B' | 'C', sequence: number, key = nonce) => `\x1b]133;${kind};${key};${sequence}\x07`
+    try {
+      const bootstrap = session.startSend({ text: 'init', submit: true })
+      await vi.advanceTimersByTimeAsync(0)
+      terminal.emitData(marker('B', 1))
+      await vi.advanceTimersByTimeAsync(20)
+      expect((await bootstrap.done).waitReason).toBe('stdin_read')
+
+      const waiting = session.startSend({ text: 'Read-Host', submit: true })
+      await vi.advanceTimersByTimeAsync(0)
+      terminal.emitData('dsh> Read-Host\r\n' + marker('C', 1) + 'Input: ')
+      terminal.emitData('\x1b]133;D;0\x07dsh> ' + marker('B', 1) + marker('B', 2, '1'.repeat(24)))
+      await vi.advanceTimersByTimeAsync(70)
+      expect((await waiting.done).waitReason).toBe('inferred_idle')
+
+      const resumed = session.startSend({ text: 'answer', submit: true })
+      await vi.advanceTimersByTimeAsync(0)
+      terminal.emitData('answer\r\n' + marker('B', 2))
+      await vi.advanceTimersByTimeAsync(20)
+      expect((await resumed.done).waitReason).toBe('stdin_read')
+    } finally { await session.close('test complete') }
   })
 
   it('keeps waiting for a seen prompt marker with a delayed tail up to promptTailGraceMs', async () => {

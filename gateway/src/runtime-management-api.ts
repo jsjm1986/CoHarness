@@ -46,10 +46,11 @@ function userId(value: string | undefined): number | undefined {
  * @param pathname - path without query fields.
  * @param input - bounded request body already read by the Gateway.
  * @param reply - request-owned JSON publisher that rechecks current administrator read eligibility.
+ * @param ip - client address verified against the configured trusted proxies.
  * @returns true after handling a management route; unrelated Admin APIs retain their existing handlers.
  */
 export async function runtimeManagementApi(deps: Pick<GatewayDeps, 'runtimeManagement' | 'runtimeCatalog' | 'nodeServiceIdentity'
-  | 'instances' | 'users' | 'projects' | 'audit'>, req: IncomingMessage, res: ServerResponse, actor: UserRow, pathname: string, input: string, reply: AdministratorResponse): Promise<boolean> {
+  | 'instances' | 'users' | 'projects' | 'audit'>, req: IncomingMessage, res: ServerResponse, actor: UserRow, pathname: string, input: string, reply: AdministratorResponse, ip: string): Promise<boolean> {
   const selectedPolicy = policy.exec(pathname), selectedReceipt = receipt.exec(pathname), selectedOwner = personal.exec(pathname)
   const selectedControl = controls.exec(pathname), selectedDetail = detail.exec(pathname)
   if (selectedPolicy === null && selectedReceipt === null && selectedOwner === null && selectedControl === null && selectedDetail === null) return false
@@ -98,7 +99,7 @@ export async function runtimeManagementApi(deps: Pick<GatewayDeps, 'runtimeManag
   const record = (generation: number, stopped?: RuntimeStopReceipt) => deps.audit.write({ userId: actor.id, action: `admin.instances.${action}`,
     detail: JSON.stringify({ target, runtimeId: environment.id, nodeId: environment.node.id, generation,
       stoppedGeneration: stopped?.generation, shutdownOutcome: stopped?.shutdownOutcome }),
-    methodPath: `${method} ${pathname}`, status: 200, ip: req.socket.remoteAddress ?? '' })
+    methodPath: `${method} ${pathname}`, status: 200, ip })
   let stopped: RuntimeStopReceipt | undefined
   if (action !== 'start') {
     const parsed = generation.safeParse(body(input))

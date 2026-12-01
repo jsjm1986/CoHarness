@@ -67,6 +67,30 @@ afterEach(() => {
 })
 
 describe('Gateway runtime credential', () => {
+  it('accepts canonical proxy origin approvals only on a project launch credential', () => {
+    const { credential } = fixture()
+    const trustedWebProxyOrigins = ['http://mirror.example:8080', 'https://market.example']
+    expect(parseGatewayRuntimeCredential({ ...credential, trustedWebProxyOrigins }).trustedWebProxyOrigins).toEqual(trustedWebProxyOrigins)
+    expect(() => parseGatewayRuntimeCredential({ ...credential, runtime: { ...credential.runtime, kind: 'user' }, trustedWebProxyOrigins }))
+      .toThrow('invalid Gateway project Web proxy policy')
+    expect(() => parseGatewayRuntimeCredential({ ...credential, trustedWebProxyOrigins: ['https://edge.example/path'] }))
+      .toThrow('invalid Gateway project Web proxy policy')
+  })
+
+  it('accepts canonical market approvals only on a project launch credential', () => {
+    const { credential } = fixture()
+    const approvedPluginMarketIndexes = ['http://mirror.example:8080/index.json', 'https://market.example/index.json']
+    expect(parseGatewayRuntimeCredential({ ...credential, approvedPluginMarketIndexes }).approvedPluginMarketIndexes)
+      .toEqual(approvedPluginMarketIndexes)
+    expect(() => parseGatewayRuntimeCredential({ ...credential, runtime: { ...credential.runtime, kind: 'user' }, approvedPluginMarketIndexes }))
+      .toThrow('invalid Gateway project plugin market index policy')
+    for (const value of [false, ['https://MARKET.example/index.json'], ['https://market.example/#'],
+      ['https://market.example/', 'https://market.example/'], ['file:///mirror']]) {
+      expect(() => parseGatewayRuntimeCredential({ ...credential, approvedPluginMarketIndexes: value }))
+        .toThrow('invalid Gateway project plugin market index policy')
+    }
+  })
+
   it.each(['http://127.0.0.1:8899', 'http://localhost:8899', 'http://[::1]:8899'])('accepts the loopback origin %s', (gatewayUrl) => {
     const { credential } = fixture()
     expect(parseGatewayRuntimeCredential({ ...credential, gatewayUrl }).gatewayUrl).toBe(gatewayUrl)

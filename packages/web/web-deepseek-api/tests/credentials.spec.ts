@@ -7,10 +7,18 @@ import { Context } from '@deepseek-ai/cordis'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import LocalCredentialProvider from '@deepseek-ai/dsh-credentials-local'
 import { DSH_LAUNCH_ENVIRONMENT_KEY, createLaunchEnvironmentSnapshot } from '@deepseek-ai/dsh-launch-environment'
+import { SettingsProvider } from '@deepseek-ai/dsh-settings'
 import WebRuntime from '@deepseek-ai/dsh-web'
 import * as webApiPlugin from '@deepseek-ai/dsh-web-deepseek-api'
 
 const BASE = 'https://api.deepseek.test/v1/tools'
+
+class ProjectWebSettings extends SettingsProvider {
+  constructor(ctx: Context, private readonly overrides: Record<string, string>) { super(ctx) }
+  get writable(): boolean { return true }
+  protected load(): Promise<Record<string, unknown>> { return Promise.resolve({ 'web-deepseek-api': this.overrides }) }
+  protected persist(): Promise<void> { return Promise.reject(new Error('Unexpected settings write')) }
+}
 
 /** Stub the Search API and read back the bearer credential of every dispatched request. */
 function captureAuthorization(): () => (string | null)[] {
@@ -90,6 +98,33 @@ describe('web-deepseek-api API-key resolution', () => {
       await mount(ctx, {}, {})
       await expect(ctx.web.search({ query: 'q' })).rejects.toMatchObject({ code: 'WEB_PROVIDER_CREDENTIAL_MISSING' })
       expect(authorization()).toEqual([])
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it.each([
+    ['retains an operator key at its configured endpoint', {}, { DEEPSEEK_API_KEY: 'service-key' }, {}, ['Bearer service-key']],
+    ['requires a project key for another endpoint', { baseURL: 'https://project-search.example.test/tools' },
+      { DEEPSEEK_API_KEY: 'service-key' }, {}, []],
+    ['requires a project key for a different reference', { apiKeyEnv: 'OTHER_API_KEY' },
+      { OTHER_API_KEY: 'another-service-key' }, {}, []],
+    ['allows a project key at a project-configured endpoint', { baseURL: 'https://project-search.example.test/tools', apiKeyEnv: 'PROJECT_WEB_KEY' },
+      { DEEPSEEK_API_KEY: 'service-key' }, { PROJECT_WEB_KEY: 'project-key' }, ['Bearer project-key']],
+  ] as const)('%s in shared projects', async (_name, settings, processEnv, projectEnv, expected) => {
+    const authorization = captureAuthorization()
+    const ctx = new Context()
+    try {
+      ctx.provide('collaborationRequired', true)
+      ctx.provide(DSH_LAUNCH_ENVIRONMENT_KEY, createLaunchEnvironmentSnapshot([
+        { source: 'process', values: processEnv }, { source: 'project-env', values: projectEnv },
+      ]))
+      await ctx.plugin(ProjectWebSettings, settings)
+      await ctx.plugin(WebRuntime, { searchProvider: 'deepseek-search-api' })
+      await ctx.plugin(webApiPlugin, { baseURL: BASE })
+      expect(ctx.settings.get(webApiPlugin.WEB_DEEPSEEK_API_SETTINGS_NAMESPACE)).toMatchObject({ baseURL: BASE, ...settings })
+      const request = ctx.web.search({ query: 'project search' })
+      if (expected.length === 0) await expect(request).rejects.toMatchObject({ code: 'WEB_PROVIDER_CREDENTIAL_MISSING' })
+      else await request
+      expect(authorization()).toEqual(expected)
     } finally { await ctx.fiber.dispose() }
   })
 })

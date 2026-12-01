@@ -40,11 +40,19 @@ function stringValue(value: unknown): string | undefined {
 }
 
 async function registerToken(token: string, provider: PushProvider): Promise<void> {
+  const storageKey = `${DEVICE_ID_KEY}.${provider}`
+  let previousRegistrationId: string | undefined
+  try {
+    const existing = localStorage.getItem(storageKey)
+    if (existing !== null && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu.test(existing)) previousRegistrationId = existing
+  } catch {
+    // Storage may be unavailable in this WebView. Initial registration can still proceed.
+  }
   const response = await fetch('/account/api/push-devices', {
     method: 'POST',
     credentials: 'include',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ token, platform: 'android', provider }),
+    body: JSON.stringify({ token, platform: 'android', provider, previousRegistrationId }),
   })
   if (!response.ok) throw new Error(`push device registration failed: HTTP ${String(response.status)}`)
   const body: unknown = await response.json()
@@ -53,7 +61,7 @@ async function registerToken(token: string, provider: PushProvider): Promise<voi
   }
   const id = stringValue((body as { id?: unknown }).id)
   if (id === undefined) throw new Error('push device registration returned no id')
-  localStorage.setItem(`${DEVICE_ID_KEY}.${provider}`, id)
+  localStorage.setItem(storageKey, id)
 }
 
 function openNotificationSession(data: unknown): void {

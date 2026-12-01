@@ -10,6 +10,26 @@ import {
 } from '../src/config.ts'
 
 describe('loadConfig', () => {
+  it('keeps domain resolution delegation scoped to exact operator-approved proxy origins', () => {
+    expect(loadConfig({}).trustedProjectWebProxyOrigins).toEqual([])
+    expect(loadConfig({ HGW_TRUSTED_PROJECT_WEB_PROXY_ORIGINS: '["https://EDGE.example:3128/", "http://proxy.example"]' })
+      .trustedProjectWebProxyOrigins).toEqual(['https://edge.example:3128', 'http://proxy.example'])
+    for (const value of ['{}', '["https://edge.example/path"]', '["https://edge.example/?"]',
+      '["https://fixture@edge.example"]', '["https://edge.example", "https://edge.example/"]']) {
+      expect(() => loadConfig({ HGW_TRUSTED_PROJECT_WEB_PROXY_ORIGINS: value })).toThrow('HGW_TRUSTED_PROJECT_WEB_PROXY_ORIGINS')
+    }
+  })
+
+  it('takes canonical market index approvals from the operator configuration', () => {
+    expect(loadConfig({}).projectPluginMarketIndexes).toEqual([])
+    expect(loadConfig({ HGW_PLUGIN_MARKET_INDEXES: '["https://MARKET.example/index.json", "http://mirror.example:8080/"]' })
+      .projectPluginMarketIndexes).toEqual(['https://market.example/index.json', 'http://mirror.example:8080/'])
+    for (const value of ['{}', '[false]', '["file:///mirror"]', '["https://market.example/#"]',
+      '["https://ACCOUNT@market.example/"]', '["https://market.example", "https://market.example/"]']) {
+      expect(() => loadConfig({ HGW_PLUGIN_MARKET_INDEXES: value })).toThrow('HGW_PLUGIN_MARKET_INDEXES')
+    }
+  })
+
   it('leaves prepared history uncapped by default and validates a node override', () => {
     expect(loadConfig({}).runtimePreparedHistoryMessages).toBeUndefined()
     expect(loadConfig({ HGW_RUNTIME_PREPARED_HISTORY_MESSAGES: '2' }).runtimePreparedHistoryMessages).toBe(2)
@@ -514,6 +534,15 @@ describe('loadConfig', () => {
   it.each(['0', '-1', 'invalid', '1.5', '2147483648'])('rejects an invalid steward preparation timer: %s', value => {
     expect(() => loadConfig({ HGW_STEWARD_PREPARE_TIMEOUT_MS: value })).toThrow(/HGW_STEWARD_PREPARE_TIMEOUT_MS/)
     expect(() => loadConfig({ HGW_STEWARD_PREPARE_KILL_GRACE_MS: value })).toThrow(/HGW_STEWARD_PREPARE_KILL_GRACE_MS/)
+  })
+
+  it('keeps the Steward reader credential file outside Runtime grants', () => {
+    const env = { HGW_STEWARD: 'on', HGW_STEWARD_ROOT: '/srv/steward', HGW_STEWARD_READ_ROOTS: '["/srv/steward-logs"]' }
+    expect(loadConfig({ ...env, HGW_STEWARD_READ_DATABASE_URL_FILE: '/etc/hgw/steward-reader' }).steward.readerDatabaseUrlFile)
+      .toBe('/etc/hgw/steward-reader')
+    for (const file of ['relative-url', '/srv/steward/workspace/reader', '/srv/steward-logs/reader']) {
+      expect(() => loadConfig({ ...env, HGW_STEWARD_READ_DATABASE_URL_FILE: file })).toThrow(/outside Runtime workspace and read roots/)
+    }
   })
 
   it('parses steward read-only roots and rejects malformed declarations', () => {

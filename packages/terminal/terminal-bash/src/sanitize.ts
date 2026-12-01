@@ -14,6 +14,10 @@ export interface SanitizedChunk {
   prompt: boolean
   /** Printable text after the latest owned marker in this chunk. */
   promptTail?: string
+  /** Latest Windows PowerShell editor entry. Zero confirms a native prompt without an editor hook. */
+  consoleRead?: number
+  /** Last Windows PowerShell editor entry that returned an accepted line. */
+  consoleAccepted?: number
 }
 
 /**
@@ -28,7 +32,7 @@ export class TerminalSanitizer {
   private trailingCarriageReturn = false
   private trackingPromptTail = false
 
-  constructor(private readonly maxPendingBytes: number) {}
+  constructor(private readonly maxPendingBytes: number, private readonly consoleNonce?: string) {}
 
   /**
    * Consume one decoded `node-pty` data chunk.
@@ -41,6 +45,8 @@ export class TerminalSanitizer {
     let prompt = false
     let includePromptTail = this.trackingPromptTail
     let promptTail = ''
+    let consoleRead: number | undefined
+    let consoleAccepted: number | undefined
     let index = 0
     const appendText = (value: string): void => {
       text += value
@@ -78,6 +84,14 @@ export class TerminalSanitizer {
           includePromptTail = true
           promptTail = ''
         }
+        if (this.consoleNonce !== undefined) {
+          const marker = /^133;([BC]);([a-f0-9]{24});([0-9]{1,12})$/u.exec(content)
+          if (marker?.[2] === this.consoleNonce) {
+            const sequence = Number(marker[3])
+            if (marker[1] === 'B') consoleRead = Math.max(sequence, consoleRead ?? 0)
+            else consoleAccepted = Math.max(sequence, consoleAccepted ?? 0)
+          }
+        }
         index = end
         continue
       }
@@ -104,6 +118,8 @@ export class TerminalSanitizer {
       text: this.normalizeText(text),
       prompt,
       ...includePromptTail ? { promptTail } : {},
+      ...consoleRead === undefined ? {} : { consoleRead },
+      ...consoleAccepted === undefined ? {} : { consoleAccepted },
     }
   }
 

@@ -211,7 +211,7 @@ export class ToolExecutionPipeline {
       if (decision.kind === 'cancel') {
         return { kind: 'post-result', exec, result: toolAbortedBeforeDispatchResult() }
       }
-      const denial = decision.kind === 'allow' ? this.tools.checkGuards(exec) : decision
+      const denial = decision.kind === 'allow' ? await this.tools.checkGuards(exec) : decision
       if (denial !== undefined) {
         const { reason: denialReason, info: denialInfo } = denial
         return {

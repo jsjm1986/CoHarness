@@ -9,6 +9,7 @@ import type { EntryOptions } from '@deepseek-ai/cordis-plugin-loader'
 import { expect, it, onTestFinished } from 'vitest'
 import { boot, initProfile, inspectRecoveryComposition, inspectRecoveryProfile, installRecoveryPolicy, prepareProfileEntries, readRecoveryPolicy, recoveryMcpConnection, type RecoveryPolicy } from '../src/index.ts'
 import { recoveryCanonical, recoveryHash } from '../src/recovery-digest.ts'
+import { recoveryArtifactHasher } from '../src/recovery-artifacts.ts'
 
 function fixture() {
   const temp = realpathSync(mkdtempSync(join(tmpdir(), 'dsh-recovery-')))
@@ -120,6 +121,51 @@ it('seals group isolation before importing its approved children', async () => {
   const altered = structuredClone(entries)
   altered[0]!.isolate = { sample: 'changed-scope' }
   expect(prepareProfileEntries(ctx, altered, f.parentURL)[0]).toMatchObject({ disabled: true, group: false })
+})
+
+it('inspects the installation-owned package Group and admits its children individually', async () => {
+  const f = fixture()
+  const groupName = '@deepseek-ai/cordis-plugin-group'
+  f.plugin(groupName, `export { default } from ${JSON.stringify(import.meta.resolve(groupName))}`)
+  f.plugin('accepted-child')
+  f.plugin('pending-child')
+  const accepted = { id: 'accepted', name: 'accepted-child' }
+  const approved: EntryOptions[] = [{ id: 'group', name: groupName, config: [accepted] }]
+  const restored: EntryOptions[] = [{ id: 'group', name: groupName, config: [accepted, { id: 'pending', name: 'pending-child' }] }]
+  const ctx = await f.run(restored, f.policy(restored, approved))
+  expect(f.output()).toContain('apply:accepted-child')
+  expect(f.output()).not.toContain('pending-child')
+  const prepared = prepareProfileEntries(ctx, restored, f.parentURL)
+  expect(prepared[0]?.config).toMatchObject([{ name: 'accepted-child' }, { name: 'pending-child', disabled: true }])
+})
+
+it('refuses an exported tree carrier whose children do not participate in recovery inspection', async () => {
+  const f = fixture()
+  f.plugin('restored-tree', `import { writeFileSync } from 'node:fs';
+    export default class Tree {
+      static [Symbol.for('cordis.group')] = true;
+      constructor() { writeFileSync(${JSON.stringify(join(f.temp, 'effects.txt'))}, 'tree activated'); }
+    }`)
+  const entries = [{ id: 'tree', name: 'restored-tree', config: [] }]
+  const ctx = await f.run(entries, f.policy(entries))
+  expect(ctx).toBeDefined()
+  expect(f.output()).toBe('')
+})
+
+it('binds each package file name, length and digest to the sealed artifact', () => {
+  const f = fixture()
+  const file = f.plugin('artifact-package')
+  const extra = join(f.temp, 'node_modules', 'artifact-package', 'extra.txt')
+  writeFileSync(extra, 'first')
+  const before = recoveryArtifactHasher()(file)
+  expect(recoveryArtifactHasher()(file)).toBe(before)
+  writeFileSync(extra, 'first\n')
+  expect(recoveryArtifactHasher()(file)).not.toBe(before)
+  writeFileSync(extra, 'first')
+  expect(recoveryArtifactHasher()(file)).toBe(before)
+  rmSync(extra)
+  writeFileSync(join(f.temp, 'node_modules', 'artifact-package', 'renamed.txt'), 'first')
+  expect(recoveryArtifactHasher()(file)).not.toBe(before)
 })
 
 it('requires explicit approval for installed schedules and refuses changed approved artifact bytes', async () => {

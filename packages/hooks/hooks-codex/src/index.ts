@@ -37,13 +37,16 @@ import {
   appendHookResult,
   capModelFeedback,
   createDetachedRuns,
+  trackHookPoints,
   DEFAULT_HOOK_TIMEOUT_MS,
   DEFAULT_MODEL_FEEDBACK_MAX_CHARS,
   DEFAULT_STDERR_SUMMARY_MAX_CHARS,
   mergeHookOutputs,
   runHook,
-  selectHookGroups,
+  createHookGroupSelector,
+  DEFAULT_MAX_MATCHER_TIME_MS,
   type HookOutput,
+  type CommandHook,
   type MergedHookOutcome,
 } from '@deepseek-ai/dsh-hook-protocol'
 import { parseCodexConfig, type CodexHookConfig } from './config.ts'
@@ -74,6 +77,10 @@ export interface Config {
    * flooding a request.
    */
   modelFeedbackMaxChars?: number
+  /** Maximum forced Stop continuations within one Agent turn. */
+  maxStopContinuations?: number
+  /** Shared time budget for regex matchers at one hook point. */
+  maxMatcherTimeMs?: number
 }
 
 export const Config: z<Config> = z.object({
@@ -82,6 +89,8 @@ export const Config: z<Config> = z.object({
   defaultTimeoutMs: z.number().default(DEFAULT_HOOK_TIMEOUT_MS),
   stderrSummaryMaxChars: z.number().default(DEFAULT_STDERR_SUMMARY_MAX_CHARS),
   modelFeedbackMaxChars: z.number().default(DEFAULT_MODEL_FEEDBACK_MAX_CHARS),
+  maxStopContinuations: z.number().step(1).min(0).default(3),
+  maxMatcherTimeMs: z.number().step(1).min(1).max(1_000).default(DEFAULT_MAX_MATCHER_TIME_MS),
 })
 
 let handlerCounter = 0
@@ -126,11 +135,13 @@ export function apply(ctx: Context, config: Config): void {
 
   const model = config.model ?? ''
 
-  // SessionStart is the one emit-shaped (detached) point Codex has: track its
-  // run chains so disposal aborts a still-running hook process and drains the
-  // continuation (docs/defensive-patterns/general.md: dispose must reach quiescence).
+  const selectGroups = createHookGroupSelector('codex', config.maxMatcherTimeMs ?? DEFAULT_MAX_MATCHER_TIME_MS)
+  const maxStopContinuations = config.maxStopContinuations ?? 3
+  const stopContinuations = new WeakMap<Agent, { turn: number; count: number }>()
   const detached = createDetachedRuns()
-  ctx.effect(() => () => detached.drain(), 'hooks-codex: drain detached hook runs')
+  ctx.effect(() => () => detached.drain(), 'hooks-codex: drain hook runs')
+
+  type HookPointOptions = { agent?: Agent; turn?: number; readonly signal: AbortSignal; plainStdoutAsContext?: boolean }
 
   /**
    * Run and fold one configured Codex hook point.
@@ -138,25 +149,17 @@ export function apply(ctx: Context, config: Config): void {
    * A supplied turn records the hook invocation/result pair inside that open turn.
    * Detached lifecycle points omit it.
    */
-  async function runPoint(
-    point: string,
-    matchQuery: string,
-    payload: Record<string, unknown>,
-    opts: {
-      agent?: Agent
-      turn?: number
-      readonly signal: AbortSignal
-      plainStdoutAsContext?: boolean
-    },
-  ): Promise<MergedHookOutcome> {
-    const groups = selectHookGroups(parsed[point], matchQuery, 'codex').map(group => ({ ...group, hooks: group.hooks.filter(hook =>
-      recoveryHookPermitted(ctx, { dialect: 'codex', configPath, point, command: hook.command, configSha256 })) })).filter(group => group.hooks.length > 0)
+  const runPoint = trackHookPoints<HookPointOptions>(detached, async (point, matchQuery, payload, opts) => {
+    const permits = (hook: CommandHook): boolean =>
+      recoveryHookPermitted(ctx, { dialect: 'codex', configPath, point, command: hook.command, configSha256 })
+    const groups = selectGroups(parsed[point], matchQuery, permits)
     if (groups.length === 0) return mergeHookOutputs([])
     const outputs: HookOutput[] = []
     const workdir = opts.agent === undefined ? undefined : await ctx.workingDirectory.ensure(opts.agent, opts.signal)
     for (const group of groups) {
       for (const hook of group.hooks) {
-        if (!recoveryHookPermitted(ctx, { dialect: 'codex', configPath, point, command: hook.command, configSha256 })) continue
+        if (detached.signal.aborted) return mergeHookOutputs([])
+        if (!permits(hook)) continue
         const handlerId = nextHandlerId(point)
         const session = opts.agent?.session
         if (session && opts.turn !== undefined) {
@@ -169,6 +172,7 @@ export function apply(ctx: Context, config: Config): void {
           payload: { ...payload, cwd: workdir ?? process.cwd() },
           defaultTimeoutMs,
           ...workdir !== undefined ? { cwd: workdir } : {},
+          ...session === undefined ? {} : { scope: { ctx, session } },
           signal: opts.signal,
           trailingNewline: false, // Codex writes stdin without a trailing newline.
           // Discard a `hookSpecificOutput` block naming a different event.
@@ -194,7 +198,7 @@ export function apply(ctx: Context, config: Config): void {
       }
     }
     return mergeHookOutputs(outputs)
-  }
+  })
 
   // TODO(hook-continue-false): `merged.stop` is logged but needs a run-level halt mechanism.
 
@@ -210,7 +214,7 @@ export function apply(ctx: Context, config: Config): void {
   }
 
   ctx.on('agent/created', async ({ agent, source, signal }) => {
-    const ownerSignal = signal === undefined ? detached.signal : AbortSignal.any([signal, detached.signal])
+    const ownerSignal = signal ?? detached.signal
     const run = runPoint('SessionStart', source, { ...base(ctx, agent, 'SessionStart', model), source }, { agent, plainStdoutAsContext: true, signal: ownerSignal })
       .then((merged) => {
         const context = contextFrom(merged)
@@ -279,15 +283,13 @@ export function apply(ctx: Context, config: Config): void {
     }
   })
 
-  // A blocking Stop hook steers at the stopping boundary, which makes the
-  // machine observe pending input and run another step.
-  // TODO(stop-loop-guard): Codex supplies `stop_hook_active` so a Stop hook can
-  // avoid continuing the same turn indefinitely. It is always false here, so an
-  // unconditionally blocking hook force-continues every step until it self-limits.
   ctx.on('agent/turn-stopping', async ({ agent, turn, signal }): Promise<void> => {
-    const merged = await runPoint('Stop', '', { ...turnBase(ctx, agent, 'Stop', model), stop_hook_active: false, last_assistant_message: null }, { agent, turn, signal })
+    const retained = stopContinuations.get(agent)
+    const count = retained?.turn === turn ? retained.count : 0
+    const merged = await runPoint('Stop', '', { ...turnBase(ctx, agent, 'Stop', model), stop_hook_active: count > 0, last_assistant_message: null }, { agent, turn, signal })
     /* jscpd:ignore-end */
-    if (merged.decision === 'deny') {
+    if (merged.decision === 'deny' && count < maxStopContinuations) {
+      stopContinuations.set(agent, { turn, count: count + 1 })
       // A blocking Stop hook forces continuation; a block with no reason (exit 2,
       // empty stderr) still forces it — fall back to a generic steering line
       // rather than letting the turn stop.

@@ -433,6 +433,11 @@
     },
     {
       "doc": "docs/subsystems/credentials.md",
+      "symbol": "ModelCredentialUse",
+      "source": "packages/credentials/credentials/src/index.ts"
+    },
+    {
+      "doc": "docs/subsystems/credentials.md",
       "symbol": "ReadOnlyCredentialLayer",
       "source": "packages/credentials/credentials/src/index.ts"
     },

@@ -12,6 +12,7 @@ import type {
   WindowsProcessInspectorInternals,
   WindowsProcessState,
 } from '@deepseek-ai/dsh-subprocess-local/src/windows-inspector.ts'
+import type { ProcessInspector } from '../src/process-inspector.ts'
 
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:child_process')>()
@@ -114,10 +115,10 @@ describe('WindowsProcessInspector (injected internals)', () => {
     )
   })
 
-  it('exposes the shell pid as the pseudo foreground group and never proves stdin waits', () => {
+  it('keeps unsupported Windows foreground and input reads unknown', () => {
     const fake = fakeInternals()
-    const inspector = new WindowsProcessInspector(1000, fake.internals)
-    expect(inspector.foregroundPgid(77)).toBe(77)
+    const inspector: ProcessInspector = new WindowsProcessInspector(1000, fake.internals)
+    expect(inspector.foregroundPgid(77)).toBeUndefined()
     expect(inspector.isStdinWaiting(77, 10)).toBe(false)
     expect(inspector.snapshot().session(77)).toEqual([])
   })
@@ -182,12 +183,12 @@ const win32 = process.platform === 'win32' ? describe : describe.skip
 
 win32('WindowsProcessInspector over the real koffi bindings', () => {
   it('walks the live process table from the test runner itself', () => {
-    const inspector = createWindowsProcessInspector(1000)
+    const inspector: ProcessInspector = createWindowsProcessInspector(1000)
     const tree = inspector.snapshot().tree(process.pid)
     const self = tree.find(member => member.pid === process.pid)
     expect(self).toBeDefined()
     expect(inspector.snapshot().alive(self!)).toBe(true)
-    expect(inspector.foregroundPgid(process.pid)).toBe(process.pid)
+    expect(inspector.foregroundPgid(process.pid)).toBeUndefined()
   })
 
   it('reports absent process identities and no-ops tree signalling', () => {

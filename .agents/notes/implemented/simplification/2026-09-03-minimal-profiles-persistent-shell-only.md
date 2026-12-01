@@ -16,6 +16,8 @@ The shipped Web `minimal` preset exposes exactly one platform-selected persisten
 
 The standalone editor package remains available for explicit custom compositions. A trusted user-authored preset or higher profile patch must insert the editor into the Cordis tree with a filesystem provider in the same service scope; the shipped `minimal` and `sdk-minimal` defaults never insert it. The [Python SDK guide](../../../../docs/user/guide/python-sdk.md#opt-in-to-str_replace_editor) provides an executable patch example.
 
+The SDK-minimal plugin package inventory is opt-in through a profile patch. The assembled default model request omits the inventory field.
+
 The shared [persistent Bash consumer](../../../../packages/shell/tool-bash-persistent/README.md#model-experience) uses the one-shot shell's command-status wording while retaining its persistent state. Settled commands append `[Command finished with exit code N]`, including success; timeout output includes `[Command timed out or OOM]` and the shell-reset notice. Trailing newlines are removed before the status trailer. Both minimal Bash descriptions state that network access depends on the task environment. Explicit compositions using this consumer share its output behavior; the persistent PowerShell description and output remain unchanged.
 
 Exact composition tests assert the single tool and the absence of a preset-local filesystem service for Web `minimal`. The `sdk-minimal` bundle test asserts its read-only row set, and Web and packaged-Python model-visible snapshots pin each profile's tool roster. SDK profile smoke tests execute the guide's editor patch and verify file creation and viewing.

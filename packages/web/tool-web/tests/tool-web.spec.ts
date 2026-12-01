@@ -103,7 +103,17 @@ describe('search formatting', () => {
 
   it('falls back to the raw URL as a source label when the URL is unparseable', () => {
     const out = formatSearchOutput({ truncated: false, sources: [{ url: 'not a url' }] })
-    expect(out).toContain('[not a url](not a url)')
+    expect(out).toContain('Sources:\n- not a url')
+  })
+
+  it('keeps source metadata inline and only links an HTTP(S) destination', () => {
+    const out = formatSearchOutput({ truncated: false, sources: [
+      { title: '[Dataset] records', url: 'https://example.test/path(2026)', snippet: 'Line one\nLine *two*' },
+      { title: 'Unavailable', url: 'file:///fixture/data' },
+    ] })
+    expect(out).toContain(String.raw`- [\[Dataset\] records](https://example.test/path%282026%29) — Line one Line \*two\*`)
+    expect(out).toContain('\n- Unavailable')
+    expect(out).not.toContain('file:///fixture/data')
   })
 
   it('presents a search call with a joined query title', () => {
@@ -400,23 +410,24 @@ describe('web_fetch presentation meta and result view', () => {
     expect(formatFetchOutput(value, NO_CAP)).not.toContain('Content truncated')
   })
 
-  it('converts one HTML body once across the render and meta projections of the same result', () => {
-    // The registry calls output.render and output.presentationMeta with the same
-    // frozen result value; the memo must collapse them into one turndown walk so
-    // a large or deeply nested page is not parsed and converted twice. A second
-    // cap on the same result is a distinct entry, so it converts again.
+  it('shares one HTML conversion within the registered tool and releases it on remount', async () => {
     const spy = vi.spyOn(TurndownService.prototype, 'turndown')
     const value = {
       url: 'https://a.test', statusCode: 200, truncated: false,
       body: { kind: 'html' as const, content: '<p>hello</p>' },
     }
+    const { ctx, fiber, call } = await mountTools({ fetchProvider: {
+      id: 'fixture', available: () => true, fetch: async () => value,
+    } })
     try {
-      formatFetchOutput(value, NO_CAP)
-      fetchMetaFromValue(value, NO_CAP)
-      expect(spy).toHaveBeenCalledTimes(1)
-      formatFetchOutput(value, NO_CAP - 1)
+      expect((await call('web_fetch', { url: value.url })).isError).toBe(false)
+      expect(spy).toHaveBeenCalledOnce()
+      await fiber.dispose()
+      await ctx.plugin(ToolWeb)
+      expect((await call('web_fetch', { url: value.url })).isError).toBe(false)
       expect(spy).toHaveBeenCalledTimes(2)
     } finally {
+      await ctx.fiber.dispose()
       spy.mockRestore()
     }
   })
@@ -740,7 +751,9 @@ describe('tool-web execution through the real registry', () => {
     // The model schema exposes no timeout: the tool forwards only the url; the
     // tool-call budget is owned by dsh-tool-call-timeout-policy over exec.signal.
     expect(seen.request).toEqual({ url: 'https://a.test' })
-    expect(seen.signal).toBe(controller.signal)
+    expect(seen.signal).toEqual(expect.any(AbortSignal))
+    controller.abort()
+    expect(seen.signal?.aborted).toBe(true)
     await fiber.dispose()
   })
 
@@ -765,7 +778,7 @@ describe('tool-web execution through the real registry', () => {
       truncated: false,
     })
     expect(seen.passedSignal).toBe(true)
-    expect(seen.signal).toBe(testToolSignal)
+    expect(seen.signal).toEqual(expect.any(AbortSignal))
     await fiber.dispose()
   })
 
@@ -779,7 +792,9 @@ describe('tool-web execution through the real registry', () => {
     const { ctx, fiber } = await mountTools({ webConfig: { searchProvider: 'stub-search' }, search: provider })
     const controller = new AbortController()
     await executeToolFixture(ctx, { callId: ToolCallId('search-1'), name: 'web_search', arguments: { queries: ['q'] }, signal: controller.signal })
-    expect(seen.signal).toBe(controller.signal)
+    expect(seen.signal).toEqual(expect.any(AbortSignal))
+    controller.abort()
+    expect(seen.signal?.aborted).toBe(true)
     await fiber.dispose()
   })
 
@@ -799,7 +814,6 @@ describe('tool-web execution through the real registry', () => {
     const controller = new AbortController()
     const pending = executeToolFixture(ctx, { callId: ToolCallId('search-multi-1'), name: 'web_search', arguments: { queries: ['one', 'two'] }, signal: controller.signal })
     await vi.waitFor(() => { expect(signals).toHaveLength(2) })
-    expect(signals[0]).toBe(signals[1])
     expect(signals[0]).not.toBe(controller.signal)
     controller.abort(new Error('caller cancelled'))
     await pending

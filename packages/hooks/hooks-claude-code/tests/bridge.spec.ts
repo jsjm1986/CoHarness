@@ -123,6 +123,27 @@ describe('unmatched hooks and directory recovery', () => {
 })
 
 describe('hooks-claude-code bridge — UserPromptSubmit', () => {
+  it('joins an active prompt hook when its bridge unloads and lets the turn continue', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-hooks-claude-'))
+    dirs.push(dir)
+    const marker = join(dir, 'ready'), pidFile = join(dir, 'hook-pid'), hook = join(dir, 'prompt.sh')
+    writeFileSync(hook, `#!/usr/bin/env bash\necho $$ > "${pidFile}"\ntouch "${marker}"\nsleep 30\n`, { mode: 0o755 })
+    writeFileSync(join(dir, 'hooks.json'), JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [{ type: 'command', command: hook }] }] } }))
+    const adapter = new MockAdapter([textResponse('ok')])
+    const { ctx, hooks } = await harnessWithFiber(dir, adapter)
+    try {
+      const agent = await ctx.agentLoop.create(SessionId('claude-hook-unload'), { provider: 'mock', model: 'mock' })
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
+      await waitFor(() => existsSync(marker))
+      const pid = Number(readFileSync(pidFile, 'utf8').trim())
+      await hooks.dispose()
+      expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }))
+      await agent.whenIdle()
+      expect(adapter.requests).toHaveLength(1)
+      expect(events(agent).find(event => event.type === 'hook/result')).toMatchObject({ data: { decision: 'cancelled' } })
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it('a UserPromptSubmit hook that exits 2 closes a blocked turn without a step', async () => {
     // UserPromptSubmit ignores its malformed matcher field, then exit 2 blocks
     // with the reason on stderr.

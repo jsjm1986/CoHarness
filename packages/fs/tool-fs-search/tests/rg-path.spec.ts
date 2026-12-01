@@ -6,7 +6,7 @@
  * surfaces as a per-call `SEARCH_FAILED` — not a composition-load failure.
  */
 
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
@@ -21,17 +21,23 @@ vi.mock('@vscode/ripgrep', () => new Proxy({}, {
 }))
 
 describe('lazy packaged-ripgrep resolution', () => {
+  beforeEach(() => { vi.stubEnv('npm_config_arch', 'fixture-missing-arch') })
+  afterEach(() => { vi.unstubAllEnvs() })
+
   it('fails the first search call with SEARCH_FAILED instead of failing module load', async () => {
     // The resolution rejects before any spawn, so no subprocess service is needed.
     const controller = new AbortController()
     const exec = { signal: controller.signal, name: 'glob', callId: ToolCallId('missing-platform-package') } as unknown as ToolExecution
 
-    await expect(runRipgrep(new Context(), exec, 'glob', ['--files'], 1_000_000, 3_000, 64 * 1024))
+    await expect(runRipgrep(new Context(), exec, 'glob', () => ['--files'], 1_000_000, 3_000, 64 * 1024))
       .rejects.toMatchObject({ name: 'SearchError', code: 'SEARCH_FAILED' })
   })
 
-  it('keeps failing every subsequent call (the resolution is memoized)', async () => {
+  it('retries resolution after the native artifact becomes resolvable', async () => {
     await expect(resolveRgPath()).rejects.toThrow(/platform package/)
-    await expect(resolveRgPath()).rejects.toThrow(/platform package/)
+    vi.stubEnv('npm_config_arch', process.arch)
+    const accepted = resolveRgPath()
+    await expect(accepted).resolves.toMatch(/[\\/]bin[\\/]rg(?:\.exe)?$/u)
+    expect(resolveRgPath()).toBe(accepted)
   })
 })

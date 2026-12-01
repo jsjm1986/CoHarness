@@ -20,6 +20,7 @@ export type {
 } from './ffi.ts'
 export {
   closeHandleChecked,
+  drainJob,
   drainPipe,
   isJobEmpty,
   pollProcessExit,
@@ -28,6 +29,7 @@ export {
   spawnCurrentTokenJobProcess,
   spawnPipedProcess,
   terminateJob,
+  waitForPipedProcess,
   waitForProcessExit,
 } from './process.ts'
 export type {

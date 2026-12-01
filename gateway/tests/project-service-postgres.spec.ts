@@ -112,6 +112,20 @@ describePg('PostgreSQL project creation and mutations', () => {
     [applicationName, prefix])).rows[0]!.waiting
   }
 
+  it('does not register a mount for an independently configured backup directory', async () => {
+    const f = await fixture()
+    f.cfg.backupDir = join(f.imports, 'backup')
+    await mkdir(f.cfg.backupDir)
+    await expect(f.service.create({ name: 'Reserved storage', path: f.cfg.backupDir, createdBy: f.creator, actorUserId: f.creator }))
+      .rejects.toThrow('project-path-reserved')
+    const rows = await pool.query('SELECT 1 FROM harness.project_mounts WHERE organization_id=$1', [f.context.organizationId])
+    expect(rows.rowCount).toBe(0)
+    const regular = join(f.imports, 'workspace')
+    await mkdir(regular)
+    await expect(f.service.create({ name: 'Shared workspace', path: regular, createdBy: f.creator, actorUserId: f.creator }))
+      .resolves.toMatchObject({ name: 'Shared workspace' })
+  })
+
   it.each(['administrator', 'owner', 'disabled-account', 'deleted-account', 'disabled-membership', 'missing-membership', 'disabled-organization'] as const)(
     'requires current administrator authority for removal (%s)', async state => {
       const f = await fixture(), users = new PostgresUserService(f.context, f.cfg)

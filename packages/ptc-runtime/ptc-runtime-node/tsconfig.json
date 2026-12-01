@@ -33,6 +33,9 @@
       "path": "../../subprocess/subprocess"
     },
     {
+      "path": "../../util/output-retention"
+    },
+    {
       "path": "../../util/timeout"
     },
     {

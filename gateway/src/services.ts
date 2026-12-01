@@ -1,7 +1,7 @@
 import type { RuntimeId } from './runtime-catalog.ts'
 import type { AuditQueryFilter, AuditRow } from './audit.ts'
 import type { GatewayAccountPreferencesService } from './account-preferences.ts'
-import type { UserRow } from './auth.ts'
+import type { LoginDenied, LoginResult, UserRow, VerifiedPassword } from './auth.ts'
 import type {
   CollaborationAction,
   AccountConversationView,
@@ -62,7 +62,11 @@ export interface GatewayAuthService {
     password: string,
     ip: string,
     userAgent: string,
-  ): Promise<{ token: string; user: UserRow } | 'invalid' | 'locked'>
+  ): Promise<LoginResult>
+  /** @param username - signed-in account. @param password - current password. @param ip - trusted login source.
+   * @returns accepted credential or the ordinary login rejection, without opening a session.
+   */
+  confirmPassword(username: string, password: string, ip: string): Promise<VerifiedPassword | LoginDenied>
   /**
    * Validate current account authority and renew a still-live browser session.
    * @param token - opaque browser session token.
@@ -80,6 +84,14 @@ export interface GatewayAuthService {
 
 /** Account-scoped browser preferences shared by personal and project pages. */
 export type GatewayUserPreferencesService = GatewayAccountPreferencesService
+
+/** Authorization for a browser password change. A forced change uses the initial login on its own. */
+export interface BrowserPasswordAuthorization {
+  /** The current browser session retained on successful commit. */
+  token: string
+  /** The exact accepted credential on ordinary changes. */
+  verified?: VerifiedPassword
+}
 
 /** User administration; supplied actors require current organization administrator authority in the mutation transaction. Actor omission permits trusted bootstrap or maintenance. */
 export interface GatewayUserService {
@@ -124,8 +136,15 @@ export interface GatewayUserService {
   setDisplayName(id: number, name: string, actorUserId?: number): Awaitable<void>
   remove(id: number, actorUserId?: number): Awaitable<boolean>
   resetPassword(id: number, newPassword: string, actorUserId?: number): Promise<void>
-  /** Revokes every other session for the user; `keepToken` keeps the caller's own session alive. */
-  changeOwnPassword(id: number, newPassword: string, keepToken?: string): Promise<void>
+  /** @param id - account selected by trusted maintenance. @param newPassword - replacement password. */
+  changeOwnPassword(id: number, newPassword: string): Promise<void>
+  /**
+   * @param id - account signed into the browser.
+   * @param newPassword - replacement password.
+   * @param authorization - live browser session and credential proof for an ordinary change.
+   * @returns whether the change committed, retaining only the current session.
+   */
+  changeBrowserPassword(id: number, newPassword: string, authorization: BrowserPasswordAuthorization): Promise<boolean>
 }
 
 /** Project and effective-directory-grant operations consumed by the Gateway. */
@@ -382,7 +401,7 @@ export interface GatewayModelGovernanceService {
    */
   policyFor(user: UserRow): Awaitable<RuntimeModelPolicy>
   policyForProject(projectId: number): Awaitable<RuntimeModelPolicy>
-  resolveOrganizationCredential(subject: ModelUsageSubject, ref: string): Awaitable<string | null>
+  resolveOrganizationCredential(subject: ModelUsageSubject, ref: string, use?: import('./model-governance.ts').ManagedCredentialUse): Awaitable<string | null>
   describeOrganizationModelSettings(): Awaitable<OrganizationModelSettingsView>
   /**
    * Apply organization Provider edits with an optional revision fence.
@@ -418,6 +437,7 @@ export interface GatewayModelGovernanceService {
     baseURL?: string
     api?: string
     apiKey?: string
+    signal?: AbortSignal
   }): Awaitable<Array<{ id: string; name?: string; contextWindow?: number; maxTokens?: number }>>
   /**
    * Qualify a prepared project model read against current account, project and computer permissions.
@@ -450,6 +470,7 @@ export interface GatewayModelGovernanceService {
     baseURL?: string
     api?: string
     apiKey?: string
+    signal?: AbortSignal
     /**
      * `false` refuses every connection, including redirects, whose dialed
      * address is loopback, private, link-local, or reserved; only Gateway
@@ -458,7 +479,7 @@ export interface GatewayModelGovernanceService {
     allowPrivateNetwork: boolean
   }): Awaitable<Array<{ id: string; name?: string; contextWindow?: number; maxTokens?: number }>>
   /** Resolve either an organization or project-owned reference for a runtime. */
-  resolveManagedCredential?(subject: ModelUsageSubject, ref: string): Awaitable<string | null>
+  resolveManagedCredential?(subject: ModelUsageSubject, ref: string, use?: import('./model-governance.ts').ManagedCredentialUse): Awaitable<string | null>
   /** Resolve a file projection's exact local assignment before issuing or reusing its reporting credential. */
   resolveIntakeSubject?(subject: ModelIntakeSubject): Awaitable<ModelIntakeSubject>
   issueIntakeToken(subject: ModelIntakeSubject): Awaitable<string>

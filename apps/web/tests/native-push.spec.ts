@@ -98,7 +98,10 @@ describe('Android Web notification protocol', () => {
     const tabStorage = new Map<string, string>()
     const assign = vi.fn()
     vi.stubGlobal('fetch', fetcher)
-    vi.stubGlobal('localStorage', { setItem: (key: string, value: string) => storage.set(key, value) })
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+    })
     vi.stubGlobal('sessionStorage', { setItem: (key: string, value: string) => tabStorage.set(key, value) })
     vi.stubGlobal('window', { location: { assign } })
     await setupNativePush()
@@ -128,7 +131,10 @@ describe('Android Web notification protocol', () => {
     bridge.statusSupported = false
     const storage = new Map<string, string>()
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ id: 'test-device' }))))
-    vi.stubGlobal('localStorage', { setItem: (key: string, value: string) => storage.set(key, value) })
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+    })
     await setupNativePush()
     await vi.waitFor(() => { expect(storage.get('hgw.push.device-id.jpush')).toBe('test-device') })
   })
@@ -155,7 +161,10 @@ describe('Android Web notification protocol', () => {
     const originalFetch = globalThis.fetch
     vi.stubGlobal('fetch', (url: string, options: RequestInit) => originalFetch(new URL(url, endpoint), options))
     const storage = new Map<string, string>()
-    vi.stubGlobal('localStorage', { setItem: (key: string, value: string) => storage.set(key, value) })
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+    })
     await setupNativePush()
     await vi.waitFor(() => { expect(storage.get('hgw.push.device-id.unifiedpush')).toBe('test-device') })
     expect(requests).toContainEqual({ url: '/account/api/push-devices', body: {
@@ -164,10 +173,12 @@ describe('Android Web notification protocol', () => {
     const endpointListener = bridge.listeners.get('unifiedPushEndpoint')
     expect(endpointListener).toBeTypeOf('function')
     requests.length = 0
+    const previousRegistrationId = '018f8c3e-9d74-7f2e-b4a1-2c3d4e5f6a7b'
+    storage.set('hgw.push.device-id.unifiedpush', previousRegistrationId)
     endpointListener!({ endpoint: 'https://ntfy.example.com/upNEW' })
     await vi.waitFor(() => {
       expect(requests).toEqual([{ url: '/account/api/push-devices', body: {
-        token: 'https://ntfy.example.com/upNEW', platform: 'android', provider: 'unifiedpush',
+        token: 'https://ntfy.example.com/upNEW', platform: 'android', provider: 'unifiedpush', previousRegistrationId,
       } }])
     })
   })

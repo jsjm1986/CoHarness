@@ -74,6 +74,8 @@ The shell runs under the effective sandbox boundary for its whole life. Changing
 
 An open returns the session id and a bounded startup message. Sends settle with one of the four wait reasons and a session status; `session_exit` means the top-level shell exited. Setup failures reject the open: a missing sandbox provider in a confined mode, a shell that exits during startup, a shell that fails to reach readiness before the startup timeout, or caller cancellation. Cleanup failures reject the close instead of claiming success.
 
+Cancelled startup waits for terminal close and the readiness task before returning. `maxProtocolBufferBytes` bounds pending bytes in each terminal protocol direction. Reading pauses under backpressure. Exceeding the buffer limit ends the affected terminal and reports `PROTOCOL_BUFFER_LIMIT`.
+
 -----
 
 <a id="understand-the-implementation"></a>
@@ -86,7 +88,7 @@ This section explains the design behind the backend and points at the code that 
 
 ### Design concept
 
-One backend serves both dialects: bash and pwsh share the same session machinery — sanitizer, bounded buffers, readiness polling, cancellation, and teardown — and differ only in argv, environment, and prompt installation. Bash receives a private marker through `PS1` plus `PROMPT_COMMAND`. Pwsh writes a prompt function, pins UTF-8 console encoding, and publishes startup only after the backend reports `stdin_read`; echoed setup text cannot publish the shell. A zero-scrollback `@xterm/headless` instance consumes raw PTY data and returns terminal-protocol replies through the same handle, while the line sanitizer remains the only output projection.
+Both dialects share the sanitizer, bounded buffers, readiness polling, cancellation, and teardown. Bash receives its controlled marker through `PS1` and `PROMPT_COMMAND`. PowerShell installs a controlled prompt and pins UTF-8 console encoding. On Windows the top-level PSReadLine entry and command acceptance report a per-shell sequence. A console without that editor can confirm its startup prompt and report subsequent waits as `inferred_idle`. A zero-scrollback `@xterm/headless` instance handles protocol replies through the subprocess handle. The line sanitizer owns the output projection.
 
 Scrollback and unread send output retain independently owned strings with incremental byte and newline counts, so sanitized slices cannot retain discarded control sequences. Appending and evicting text takes amortized time proportional to incoming text; reads assemble the retained chunks. Retention preserves code-point boundaries and counts the empty line after a trailing newline. The [retention decision](../../../.agents/notes/implemented/bug-fix/2026-09-11-incremental-terminal-retention.md) owns the complexity and measurement rationale.
 
@@ -167,7 +169,7 @@ A standing-policy change appends a superseding runtime-context snapshot after re
 These limits define where the backend is a poor fit or needs special operational care. They are current package constraints, not a general shell comparison or a task backlog.
 
 - **Line-oriented output only** — a headless xterm maintains control-sequence state only for terminal-protocol replies. Returned output remains normalized to lines, and full-screen alternate-buffer interaction is unsupported.
-- **Readiness is heuristic without an exact tier** — exact stdin-wait detection depends on the mounted subprocess provider; providers that cannot prove it (macOS, Windows) settle on prompt-marker and silence/timeout readiness.
+- **Input readiness requires a supported observation.** Linux can verify foreground stdin waits. Windows PowerShell reports return to its installed top-level line editor. A running `Read-Host` uses the silence tier until control returns to that editor.
 - **pwsh bootstrap in a constrained sandbox** — the prompt function and UTF-8 pin write through `[Console]::`, which the Windows ACL sandbox's read-only mode may deny. When that prevents marker readiness, startup rejects at `timeoutMs` instead of publishing an incomplete shell.
 - **Cleanup guarantees belong to the provider** — process-tree teardown is the `SubprocessTerminalHandle` contract, not this backend's.
 - **Sessions do not survive process exit** — a harness restart destroys every session.
