@@ -18,7 +18,7 @@ Personal settings commits also produce `model-registration` records for Provider
 
 Managed SDK child requests use `llm/delegated-stream` for the same live authorization, execution attribution and usage outbox as local calls. Global listeners cover isolated Session LLM services. The parent owns billing identity; the child retains its exact input log and transport.
 
-Request contexts are isolated across iterator demand and closure. Governance unload cancels its admitted model requests. It waits for their final usage writes before closing the outbox and releasing request contexts. Records awaiting an intake receipt remain on disk for retry. See the [execution ownership decision](../../.agents/notes/implemented/bug-fix/2026-11-01-model-request-execution.md).
+Request contexts are isolated across iterator demand and closure. Governance tracks each admitted request from its first pull until its iterator settles. On unload, it cancels and closes the active iterators. It waits for their final usage writes before releasing request contexts and closing the outbox. Records awaiting an intake receipt remain on disk for retry. See the [execution ownership decision](../../.agents/notes/implemented/bug-fix/2026-11-01-model-request-execution.md).
 
 ## Organization Providers and credentials
 
@@ -61,7 +61,7 @@ The policy owner becomes unavailable before shutdown awaits its watcher and outb
 
 ## Development
 
-Build workspace declarations before this plugin’s `typecheck` or `build`; both compiler programs read declaration entries consistently.
+Build workspace declarations before this plugin’s `typecheck` or `build`. Gateway copies the tracked `lib` files into Runtime profiles. Run `npm run build --prefix plugins/dsh-model-governance` from the repository root to refresh those files after editing the plugin.
 
 ## Known Limitations and Deferred Work
 

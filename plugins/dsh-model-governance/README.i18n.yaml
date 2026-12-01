@@ -3,11 +3,11 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write plugins/dsh-model-governance/README.md
 document:
-  en: b3b6a6283482418df84f12eb713ae06296291d00
-  zh: ef72fff791d3b81c6e65069b25fa05c47d90b64d
+  en: 5dbd0ddc998dd4f142c9d3b2bb74b22cc0ded4e8
+  zh: bcc4a87b29fcefd0a45adcb52128e72dcc29eaa1
 /dsh-model-governance:
-  en: e2dab90dd2389cbd
-  zh: a50213e6e8831d68
+  en: 18a124e2e743193e
+  zh: 0ee5a47c9713edb0
 /dsh-model-governance/organization-providers-and-credentials:
   en: 5fef6deccc0239f5
   zh: ae8fc78da96c3919
@@ -27,8 +27,8 @@ document:
   en: bbc882dcf08e9ec4
   zh: befcfe01cc65a411
 /dsh-model-governance/development:
-  en: b17a58035a6e44b7
-  zh: a9b2d4298f744eaa
+  en: 021b11dfdff45256
+  zh: 68f8c798552910c8
 /dsh-model-governance/known-limitations-and-deferred-work:
   en: 191422522a1a102f
   zh: 5195988ccb0a3c8c

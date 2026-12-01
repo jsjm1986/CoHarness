@@ -26,41 +26,43 @@ export class OrganizationCredentialLayer {
         return this.providers.snapshot().providers.some(provider => provider.credentialRef === ref);
     }
     /** @inheritdoc */
-    async resolve(ref) {
-        const credential = await this.fetch(ref);
+    async resolve(ref, model) {
+        if (model === undefined)
+            return undefined;
+        const provider = this.providers.snapshot().providers.find(candidate => candidate.credentialRef === ref
+            && candidate.provider === model.provider && candidate.baseURL === model.baseURL);
+        if (provider === undefined)
+            return undefined;
+        const credential = organizationCredentialResponse(await this.fetch(ref, provider));
         return credential.configured
             ? { value: credential.value, source: this.sourceOf(ref) }
             : undefined;
     }
     /** @inheritdoc */
     async describe(ref) {
-        const credential = await this.fetch(ref);
+        const provider = this.providers.snapshot().providers.find(candidate => candidate.credentialRef === ref);
+        const configured = provider !== undefined && record(await this.fetch(ref, provider, true))?.configured === true;
         return {
-            configured: credential.configured,
-            ...credential.configured ? { source: this.sourceOf(ref) } : {},
+            configured,
+            ...configured ? { source: this.sourceOf(ref) } : {},
             writable: false,
         };
     }
-    async fetch(ref) {
-        if (!this.owns(ref)) {
-            throw new Error(`model-governance: credential reference "${ref}" is not owned by a managed Provider`);
-        }
+    async fetch(ref, model, describe = false) {
         const response = await this.gateway.request('/internal/runtime/model-credential', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ ref }),
+            body: JSON.stringify({ ref, provider: model.provider, baseURL: model.baseURL, ...describe ? { describe: true } : {} }),
         });
         if (!response.ok) {
             throw new Error(`model-governance: managed credential request failed with HTTP ${String(response.status)}`);
         }
-        let value;
         try {
-            value = await response.json();
+            return await response.json();
         }
         catch {
             throw new Error('model-governance: managed credential response is not valid JSON');
         }
-        return organizationCredentialResponse(value);
     }
     /** Return the source label used for usage attribution and UI diagnostics. */
     sourceOf(ref) {

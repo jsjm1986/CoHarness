@@ -103,7 +103,10 @@ async function billingExecution(
   return { managed: true, identity: { inputs: state.inputs, ...state.primaryActorUserId === undefined ? {} : { primaryActorUserId: state.primaryActorUserId } } }
 }
 
-/** Mount policy provider plus final llm/stream enforcement and metering. */
+/**
+ * Mount the policy provider and meter local and delegated model streams.
+ * @param ctx - Runtime context that owns the request iterators and usage outbox.
+ */
 export function apply(ctx: Context): void {
   const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
   const policyPath = process.env.DSH_MODEL_GOVERNANCE ?? join(home, 'model-governance.json')
@@ -335,7 +338,7 @@ export function apply(ctx: Context): void {
       eventId: randomUUID(), occurredAt: Date.now(), provider: options.provider, model: options.model,
       purpose: options.purpose ?? 'assistant', ...attributedId === undefined ? {} : { sessionId: String(attributedId) },
     }
-    const request = (async function* (): AsyncGenerator<StreamChunk, void> {
+    async function* streamRequest(): AsyncGenerator<StreamChunk, void> {
       if (stopped) {
         yield { type: 'finish', reason: { kind: 'error', failure: {
           message: POLICY_UNAVAILABLE_REASON, code: 'MODEL_POLICY_UNAVAILABLE',
@@ -419,7 +422,8 @@ export function apply(ctx: Context): void {
       } finally {
         activeRequests.delete(request)
       }
-    })()
+    }
+    const request = streamRequest()
     return request
   }
   ctx.on('llm/stream', meter, { global: true })

@@ -18,7 +18,7 @@ PostgreSQL intake 核验见证、Session、Runtime 与主要发起人的历史�
 
 受管 SDK 子请求通过 `llm/delegated-stream` 复用本地调用的实时授权、执行归属和用量 outbox。全局监听器覆盖按会话隔离的 LLM 服务。父级拥有计费身份，子级保留精确输入日志和传输。
 
-请求上下文在迭代器取值与关闭期间保持隔离。治理卸载会取消其已接纳的模型请求，等待最终用量写入后关闭 outbox 并释放请求上下文。未收到接收回执的记录保留在磁盘待重试。参见[执行归属决策](../../.agents/notes/implemented/bug-fix/2026-11-01-model-request-execution.zh.md)。
+请求上下文在迭代器取值与关闭期间保持隔离。治理从首次读取开始跟踪已接纳的请求，直到迭代器结束。卸载时会取消请求并关闭仍活跃的迭代器。治理等待最终用量写入后，再释放请求上下文并关闭 outbox。未收到接收回执的记录保留在磁盘待重试。参见[执行归属决策](../../.agents/notes/implemented/bug-fix/2026-11-01-model-request-execution.zh.md)。
 
 ## 组织 Provider 与凭据
 
@@ -61,7 +61,7 @@ Gateway 将完整策略写入临时文件后重命名到目标位置。插件监
 
 ## 开发
 
-运行该插件的 `typecheck` 或 `build` 前应先构建工作区声明；两个编译程序一致读取声明入口。
+运行该插件的 `typecheck` 或 `build` 前先构建工作区声明。Gateway 将 Git 跟踪的 `lib` 文件复制到 Runtime 配置档案。编辑插件后，从仓库根目录运行 `npm run build --prefix plugins/dsh-model-governance` 更新这些文件。
 
 ## 已知局限与延后工作
 
