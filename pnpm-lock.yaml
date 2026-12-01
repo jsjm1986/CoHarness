@@ -211,8 +211,8 @@ importers:
         specifier: 5.7.0
         version: 5.7.0
       pnpm:
-        specifier: 11.28.9
-        version: 11.28.9
+        specifier: 11.28.10
+        version: 11.28.10
       publint:
         specifier: ^0.3.24
         version: 0.3.24
@@ -2214,8 +2214,8 @@ importers:
         specifier: ^5.0.0
         version: 5.0.0
       pnpm:
-        specifier: 11.28.9
-        version: 11.28.9
+        specifier: 11.28.10
+        version: 11.28.10
 
   packages/boot/plugin-market:
     dependencies:
@@ -23877,8 +23877,8 @@ packages:
     resolution: {integrity: sha512-ZIfcLJC+7E7FBFnDxm9MPmt7D+DidyQ26lewieO75AdhA2ayMtsJSES0iWzqJQbcVRSrTufQoy0DR94xHue0oA==}
     engines: {node: '>=10.4.0'}
 
-  pnpm@11.28.9:
-    resolution: {integrity: sha512-NUIc6icg7KP1rXIrZ+jvGPTTzUdF7S/P6w3CiNTpQ3+tOHDZHuboPyaPD29+D2JyMxexlhe7Re5DMxcu9RFZ+A==}
+  pnpm@11.28.10:
+    resolution: {integrity: sha512-ZyIW8G4VwQm4VHHUnT++0X5vA+rSWN8Iwr9bSlwzMh6/v1lHa86BMl762has4Kx4VI/Qv816UTaek5GCo91Q5A==}
     engines: {node: '>=22.13'}
     hasBin: true
 
@@ -31122,7 +31122,7 @@ snapshots:
       base64-js: 1.5.1
       xmlbuilder: 15.1.1
 
-  pnpm@11.28.9: {}
+  pnpm@11.28.10: {}
 
   points-on-curve@0.2.0: {}
 
