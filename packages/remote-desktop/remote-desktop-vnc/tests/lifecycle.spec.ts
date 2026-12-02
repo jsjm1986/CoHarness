@@ -1,5 +1,5 @@
 /** Real Cordis consumers retain in-flight VNC transports and audit writes through provider withdrawal. */
-import { mkdtemp, readFile, rm, appendFile, open, type FileHandle } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, appendFile, open } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { Duplex, Writable } from 'node:stream'
@@ -92,12 +92,11 @@ describe('VNC provider shutdown', () => {
       const session = await service.attach(request)
       const failure = new Error('recording flush failed')
       if (outcome === 'flush failed') {
-        vi.mocked(open).mockResolvedValueOnce({
-          createWriteStream: () => new Writable({
-            write(_bytes, _encoding, done) { done() },
-            final(done) { done(failure) },
-          }),
-        } as unknown as FileHandle)
+        const file = await open(join(root, `${session.id}.rfb`), 'wx', 0o600)
+        const recorder = file.createWriteStream()
+        recorder._final = done => done(failure)
+        vi.spyOn(file, 'createWriteStream').mockReturnValueOnce(recorder)
+        vi.mocked(open).mockResolvedValueOnce(file)
       }
       serving = service.serveStream(session.stream.token, browser)
       void serving.catch(() => {})

@@ -61,6 +61,15 @@ export interface RemoteDesktopAuditRow {
   at: number
 }
 
+function isAuditRow(row: Record<string, unknown>): row is Record<string, unknown> & RemoteDesktopAuditRow {
+  const target = row.target
+  return typeof row.kind === 'string' && typeof row.at === 'number' && Number.isFinite(row.at)
+    && (row.principal === undefined || typeof row.principal === 'string')
+    && (target === undefined || (target !== null && typeof target === 'object'
+      && 'nodeId' in target && typeof target.nodeId === 'string'
+      && (!('desktop' in target) || typeof target.desktop === 'string')))
+}
+
 /** Current administrator eligibility retained through a file-backed operation. */
 export interface RemoteDesktopAdministration {
   /**
@@ -295,7 +304,7 @@ export class RemoteDesktopService {
     return this.administration.run(actorUserId, async (_username, signal) => {
       await this.verifyOrganizationFile(signal)
       const rows = await this.auditLog.read(Math.min(limit, AUDIT_TAIL), signal, { organizationId: this.organizationId })
-      return rows.reverse() as unknown as RemoteDesktopAuditRow[]
+      return rows.filter(isAuditRow).reverse()
     })
   }
 

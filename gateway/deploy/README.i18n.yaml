@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write gateway/deploy/README.md
 document:
-  en: 0faa5579601a3397b6d113b7ac4d7591209e8098
-  zh: b42e2cb76f22d1f7e7e202c09c80b4403d448ffb
+  en: 511179ad8eb5a8bc22f4d730cce2823f6c5b270b
+  zh: 331d0c4c3bdcae528bc8de059e39161543ce34da
 /production-deployment-runbook:
   en: bab9204fe333e354
   zh: dda096b4b8c30c4b
@@ -12,8 +12,8 @@ document:
   en: 23560aa669166ce3
   zh: 8e1b1ff5ea433271
 /production-deployment-runbook/install:
-  en: 484b0b45834a2c01
-  zh: 03b87c40586fbfba
+  en: 61a4f6714feb05c6
+  zh: 379d6215e5299524
 /production-deployment-runbook/per-user-provisioning:
   en: eac189a38d8c6d23
   zh: f8177e5741daaa1b

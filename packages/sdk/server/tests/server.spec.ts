@@ -317,7 +317,7 @@ describe('HarnessSdkJsonRpcServer', () => {
     { store: true, message: 'attachment write failed' },
   ])('preserves the Session slot after failed inline image admission ($message)', async ({ store, message }) => {
     const followup = vi.fn<Agent['followup']>()
-    const agent = ({ id: SessionId('text'), followup } satisfies Pick<Agent, 'id' | 'followup'>) as unknown as Agent
+    const agent = { id: SessionId('text'), followup } satisfies Pick<Agent, 'id' | 'followup'>
     const handle = { agent, dispose: vi.fn(async () => {}), tryDisposeIdle: async () => false }
     const create = vi.fn(async () => handle)
     const ctx = testContext()
@@ -347,7 +347,7 @@ describe('HarnessSdkJsonRpcServer', () => {
 
   it('rechecks agent liveness after asynchronous image admission', async () => {
     const followup = vi.fn<Agent['followup']>()
-    const agent = ({ id: SessionId('image-race'), followup } satisfies Pick<Agent, 'id' | 'followup'>) as unknown as Agent
+    const agent = { id: SessionId('image-race'), followup } satisfies Pick<Agent, 'id' | 'followup'>
     const handle = { agent, dispose: vi.fn(() => Promise.resolve()) , tryDisposeIdle: async () => false }
     const writing = Promise.withResolvers<undefined>()
     const admitted = Promise.withResolvers<Array<{
@@ -1151,7 +1151,7 @@ describe('HarnessSdkJsonRpcServer', () => {
         sessionId: 'invalid-route',
         contentBlocks: [{ type: 'text', text: 'must not run' }],
       })).rejects.toThrow('SDK server must be initialized before session/prompt')
-      expect((server as unknown as { sessions: Map<string, unknown> }).sessions.size).toBe(0)
+      expect(ctx.agents.list()).toHaveLength(0)
       await server.shutdown()
     } finally {
       disposeAdapter()

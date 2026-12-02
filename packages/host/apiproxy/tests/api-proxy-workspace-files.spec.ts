@@ -1185,7 +1185,8 @@ describe('SSH-bound session file reads', () => {
   }
 
   /** Realm filesystem stand-in: real targets in realm coordinates, `inside` controls the containment verdict. */
-  function realmFs(inside = true): FileSystem {
+  function realmFs(inside = true): Pick<FileSystem,
+    'resolve' | 'contains' | 'processPath' | 'lstat' | 'stat' | 'inspectPath' | 'readByteRange' | 'streamText' | 'listDir'> {
     const target = (path: string): FsTarget => ({ targetKey: path, displayPath: path }) as FsTarget
     return {
       resolve: async (path: string) => target(posix.normalize(path)),
@@ -1197,7 +1198,7 @@ describe('SSH-bound session file reads', () => {
       readByteRange: async () => new Uint8Array([1, 2, 3, 4]),
       streamText: async () => (async function* () { yield 'realm content\n' })(),
       listDir: async () => [],
-    } as unknown as FileSystem
+    }
   }
 
   /** Minimal runtime for the SSH-bound workspace-changes branch, mirroring `sshHarness`. */

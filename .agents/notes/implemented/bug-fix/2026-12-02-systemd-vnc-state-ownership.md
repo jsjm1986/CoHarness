@@ -18,7 +18,7 @@ An OS group could make the files available to each service account. That would s
 
 ## Consequences
 
-The Gateway keeps the existing audit file and makes it owner-only before serving managed desktop state. Members see their own account's events even if a display name changes. Legacy rows carry a mutable username alone, so the bound organization's administrators retain access to those rows. Each Systemd Runtime writes required new recordings to its private home with owner-only file permissions. Other launchers keep their existing file configuration.
+The Gateway keeps the existing audit file and makes it owner-only before serving managed desktop state. Members see their own account's events even if a display name changes. Legacy rows carry a mutable username alone, so the bound organization's administrators retain access to those rows. The Admin list validates the common event fields and preserves event-specific historical fields. Each Systemd Runtime writes required new recordings to its private home with owner-only file permissions. Other launchers keep their existing file configuration.
 
 ## Verification
 

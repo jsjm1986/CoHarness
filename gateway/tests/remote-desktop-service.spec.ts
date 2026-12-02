@@ -86,10 +86,12 @@ describe('RemoteDesktopService', () => {
 
   it('tails the provider audit file', async () => {
     const svc = await service()
-    await writeFile(join(svc.dir, 'audit.jsonl'),
-      `${JSON.stringify({ kind: 'attach', principal: 'alice', at: 1 })}\n${JSON.stringify({ kind: 'detach', at: 2 })}\n`)
-    const events = await svc.audit(10, 7)
-    expect(events.map(e => e.kind)).toEqual(['attach', 'detach'])
+    const attach = { kind: 'attach', principal: 'alice', at: 1, legacyDetail: 'retained' }
+    const detach = { kind: 'detach', at: 2, target: { nodeId: 'computer', desktop: 'main' } }
+    const rows = [attach, { at: 3 }, { kind: 'event', at: 'yesterday' }, { ...detach, target: null },
+      { ...detach, target: { nodeId: 'computer', desktop: 7 } }, { ...attach, principal: false }, detach]
+    await writeFile(join(svc.dir, 'audit.jsonl'), rows.map(row => JSON.stringify(row)).join('\n') + '\n')
+    expect(await svc.audit(10, 7)).toEqual([attach, detach])
   })
 
   it.skipIf(process.platform === 'win32')('retains historical rows when the Gateway makes the canonical file private', async () => {

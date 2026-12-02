@@ -73,6 +73,7 @@ const PEER_REQUIRED_HOST_EXPORTS = {
   '@deepseek-ai/dsh-scope': ['carrierKeyOf', 'scopeOf', 'scopeTarget'],
   '@deepseek-ai/dsh-session': ['SessionId'],
   '@deepseek-ai/dsh-session-format/surface': ['SESSION_SURFACE_EVENT_TYPES'],
+  '@deepseek-ai/dsh-session-persistence': ['SessionFormatUnsupportedError', 'SessionPersistenceCorruptionError', 'SessionPersistenceReadError'],
   '@deepseek-ai/dsh-settings': ['settingsNamespace'],
 } as const satisfies HostDependencyExports
 

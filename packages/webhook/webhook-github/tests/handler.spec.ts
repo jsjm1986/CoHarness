@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto'
-import { createServer, IncomingMessage, request as httpRequest, type Server, type ServerResponse } from 'node:http'
+import { createServer, IncomingMessage, request as httpRequest, type Server, ServerResponse } from 'node:http'
 import { Socket, type AddressInfo } from 'node:net'
 import type { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -124,8 +124,8 @@ describe('GitHub webhook HTTP handler', () => {
     const request = new IncomingMessage(new Socket())
     request.method = 'POST'
     request.headers = { 'content-type': 'application/json' }
-    const writeHead = vi.fn()
-    const response = { destroyed: false, writeHead, end: vi.fn() } as unknown as ServerResponse
+    const response = new ServerResponse(request)
+    const writeHead = vi.spyOn(response, 'writeHead')
     const pending = handler(request, response)
     lifetime.abort()
     await pending
@@ -146,8 +146,9 @@ describe('GitHub webhook HTTP handler', () => {
     const request = new IncomingMessage(new Socket())
     request.method = 'POST'
     request.headers = { 'content-type': 'application/json' }
-    const writeHead = vi.fn()
-    const response = { destroyed, writeHead, end: vi.fn() } as unknown as ServerResponse
+    const response = new ServerResponse(request)
+    if (destroyed) response.destroy()
+    const writeHead = vi.spyOn(response, 'writeHead')
     try {
       await handler(request, response)
       if (destroyed) expect(writeHead).not.toHaveBeenCalled()

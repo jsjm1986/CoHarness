@@ -36,7 +36,7 @@ Admin 归档频道由 PostgreSQL migration 015 启用。可通过 `HGW_ARCHIVE_R
 
 面向用户的 VNC 访问通过 `HGW_REMOTE_DESKTOP=on|off` 单独配置，默认为 `on`。不提供已配置 VNC 端点的节点设为 `off`：新启动的受管 Runtime 禁用 VNC 提供方与流，不引用 Gateway 的私有桌面文件。控制器保留通过鉴权的空目标列表和结构化不可用响应，桌面环境元数据继续启用。即使宿主机没有 GUI，明确配置外部 VNC 服务器时仍应保持 `on`。此设置可在节点部署配置中管理；保存不会直接应用，应用要求已完成停写的维护状态。不要通过放宽文件权限或停止活动任务绕过缺失的桌面配置。
 
-使用 Systemd 启动器时，本机 Gateway 持有 `endpoints.json`、`grants.jsonl` 和 `audit.jsonl`。Gateway 在提供 VNC 存储前将目录绑定到配置中的组织，并将既有审计文件收紧为仅所有者可访问。该组织的管理员可查看保留的全部历史，成员可查看带有自身账号 ID 的记录。各 Runtime 经已鉴权的 Gateway 连接读取或变更桌面状态。新的必需录制保存到所属 Runtime 的 `$DSH_HOME/remote-desktop/recordings`，历史录制仍留在部署目录。
+使用 Systemd 启动器时，本机 Gateway 持有 `endpoints.json`、`grants.jsonl` 和 `audit.jsonl`。Gateway 在提供 VNC 存储前将目录绑定到配置中的组织，并将既有审计文件收紧为仅所有者可访问。该组织的管理员可查看保留的全部历史，成员可查看带有自身账号 ID 的记录。各 Runtime 经已鉴权的 Gateway 连接读取或变更桌面状态。新的必需录制保存到所属 Runtime 的 `$DSH_HOME/remote-desktop/recordings`，历史录制仍留在部署目录。管理端审计列表只展示具备事件类型和数值时间戳的有效记录，并保留历史记录中的附加字段。
 
 ## 每用户开号
 

@@ -4,7 +4,7 @@
  * accepted prompt.
  */
 import { describe, expect, it, vi } from 'vitest'
-import type { ClientContext, ObservableSnapshot } from '@deepseek-ai/dsh-client-runtime/client'
+import type { ClientContext, ObservableSnapshot, SessionId } from '@deepseek-ai/dsh-client-runtime/client'
 import { InputTriggerController } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import type { SubmitOutcome } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import { SessionInputShell, type SessionInputDeps } from '../src/client/input/facade.ts'
@@ -16,6 +16,13 @@ const commandImages = {
   serialize: () => Promise.resolve([]),
   release: () => {},
   unsupportedNotice: (token: string) => `${token.trim()} images-unsupported`,
+}
+
+function emptyTriggerController(): InputTriggerController {
+  return new InputTriggerController({
+    actx: {} as ClientContext, sessionId: 'draft' as SessionId,
+    roster: { all: () => [], sources: () => [] },
+  })
 }
 
 function chip(shell: SessionInputShell): void {
@@ -346,8 +353,8 @@ describe('submit transaction hardening', () => {
     const original = 'original' as DraftAttachmentId
     const pending = Promise.withResolvers<SubmitOutcome>()
     const decision = Promise.withResolvers<Awaited<ReturnType<InputTriggerController['adjudicate']>>>()
-    const adjudicate = vi.fn<InputTriggerController['adjudicate']>(() => decision.promise)
-    const controller = { track: vi.fn(), adjudicate } as unknown as InputTriggerController
+    const controller = emptyTriggerController()
+    const adjudicate = vi.spyOn(controller, 'adjudicate').mockImplementation(() => decision.promise)
     const deps = { actx: {} as ClientContext, defaultSink: () => pending.promise, commandImages }
     const shell = new SessionInputShell({ ...deps, inputTriggers: () => controller })
     const other = new SessionInputShell(deps)
@@ -368,8 +375,8 @@ describe('submit transaction hardening', () => {
 
   it('drops a reference serialized after its submit attempt is cancelled', async () => {
     const encoded = Promise.withResolvers<string>()
-    const serializeReference = vi.fn(() => encoded.promise)
-    const controller = { serializeReference, track: vi.fn() } as unknown as InputTriggerController
+    const controller = emptyTriggerController()
+    const serializeReference = vi.spyOn(controller, 'serializeReference').mockImplementation(() => encoded.promise)
     const defaultSink = vi.fn()
     const shell = new SessionInputShell({
       actx: {} as ClientContext, commandImages, defaultSink, inputTriggers: () => controller,

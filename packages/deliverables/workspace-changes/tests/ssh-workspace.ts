@@ -28,24 +28,20 @@ export async function verifySshWorkspace(config: SshConfig): Promise<void> {
   let retireRecorder: (() => Promise<unknown>) | undefined
   let removeWorkspace: (() => Promise<unknown>) | undefined
   try {
-    const modules = new Map<string, unknown>([
-      ['@deepseek-ai/dsh-session', SessionStore],
-      ['@deepseek-ai/dsh-session-projection', SessionProjectionRegistry],
-      ['@deepseek-ai/dsh-sandbox-policy', SandboxPolicyService],
-      ['@deepseek-ai/dsh-ssh', SshConnection],
-      ['@deepseek-ai/dsh-fs-ssh', SshFileSystem],
-      ['@deepseek-ai/dsh-subprocess-ssh', SshSubprocessRuntime],
-      ['@deepseek-ai/dsh-workspace-changes', WorkspaceChanges],
-    ])
-    const recorderName = '@deepseek-ai/dsh-workspace-changes'
+    const modules = {
+      session: SessionStore, projections: SessionProjectionRegistry, sandbox: SandboxPolicyService,
+      ssh: SshConnection, filesystem: SshFileSystem, subprocess: SshSubprocessRuntime,
+      changes: WorkspaceChanges,
+    }
+    const recorderName = 'cordis:changes'
     const configPath = join(storage, 'cordis.yml')
     const plugins = [
-      { name: '@deepseek-ai/dsh-session' },
-      { name: '@deepseek-ai/dsh-session-projection' },
-      { name: '@deepseek-ai/dsh-sandbox-policy', config: { mode: 'workspace-write', workspaceRoot: config.workspace } },
-      { name: '@deepseek-ai/dsh-ssh', config },
-      { name: '@deepseek-ai/dsh-fs-ssh' },
-      { name: '@deepseek-ai/dsh-subprocess-ssh' },
+      { name: 'cordis:session' },
+      { name: 'cordis:projections' },
+      { name: 'cordis:sandbox', config: { mode: 'workspace-write', workspaceRoot: config.workspace } },
+      { name: 'cordis:ssh', config },
+      { name: 'cordis:filesystem' },
+      { name: 'cordis:subprocess' },
       { name: recorderName, config: {
         storageRoot: join(storage, 'reviews'), maxReviewBytes: 64 * 1024 * 1024,
         timeoutMs: 30_000, outputMaxBytes: 65536, maxFiles: 10, maxFileBytes: 65536, diffTimeoutMs: 100,
@@ -54,14 +50,7 @@ export async function verifySshWorkspace(config: SshConfig): Promise<void> {
     await writeFile(configPath, JSON.stringify(plugins))
     ctx.baseUrl = pathToFileURL(storage).href + '/'
     await ctx.plugin(Loader)
-    ctx.loader.builtins.include = Include
-    ctx.loader.internal = {
-      version: 'v2',
-      async import(specifier: string) {
-        assert(modules.has(specifier), `Unexpected Loader import ${specifier}`)
-        return modules.get(specifier)
-      },
-    } as unknown as NonNullable<typeof ctx.loader.internal>
+    Object.assign(ctx.loader.builtins, modules, { include: Include })
     await ctx.loader.create({ name: 'cordis:include', config: { path: pathToFileURL(configPath).href } })
     await ctx.loader.await()
     const entries = [...ctx.loader.entries()]
