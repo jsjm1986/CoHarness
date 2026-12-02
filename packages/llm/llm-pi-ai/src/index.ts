@@ -385,6 +385,7 @@ export function apply(ctx: Context, config: Config): void {
   /** Host-owned request inputs for discovery of one configured route. */
   const storedDiscoveryProfile = (
     provider: string | undefined,
+    signal?: AbortSignal,
   ): StoredModelDiscoveryProfile | undefined => {
     if (provider === undefined) return undefined
     const profile = profiles().get(provider)
@@ -395,7 +396,7 @@ export function apply(ctx: Context, config: Config): void {
       managed: provider.startsWith(ORGANIZATION_PROVIDER_PREFIX) || provider.startsWith(PROJECT_PROVIDER_PREFIX),
       headers: profile.headers,
       resolveApiKey: async () => {
-        const resolved = await resolveApiKey(provider, profile)
+        const resolved = await resolveApiKey(provider, profile, signal)
         return typeof resolved === 'object' ? resolved.value : resolved
       },
     }
@@ -408,7 +409,7 @@ export function apply(ctx: Context, config: Config): void {
   // Host rather than widening the discovery request.
   ctx.llm.registerModelDiscovery(NS, (request, signal) => discoverModels(
     { ...request, ...signal === undefined ? {} : { signal } },
-    () => storedDiscoveryProfile(request.provider),
+    () => storedDiscoveryProfile(request.provider, signal),
     endpointCache,
   ))
   // Route effects bind to this apply fiber via the stable `ctx` reference,

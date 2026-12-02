@@ -4,8 +4,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Duplex } from 'node:stream'
 import { Context, type Fiber } from '@deepseek-ai/cordis'
+import { RemoteDesktopSessionId } from '@deepseek-ai/dsh-remote-desktop'
 import { describe, expect, it, vi } from 'vitest'
 import { VncRemoteDesktop } from '../src/index.ts'
+import { GatewayVncStore } from '../src/gateway-store.ts'
 
 class Socket extends Duplex {
   override _read(): void {}
@@ -13,6 +15,73 @@ class Socket extends Duplex {
 }
 
 describe('VNC storage under Systemd', () => {
+  it.each([null, 'unavailable', [], {}, { endpoints: '{}' }])(
+    'rejects invalid desktop configuration %j before accepting it',
+    async (value) => {
+      const gateway = { interactive: () => undefined, request: async () => Response.json(value) }
+      const store = new GatewayVncStore(gateway, 10_000)
+      await expect(store.configuration(new AbortController().signal)).rejects.toMatchObject({ code: 'REMOTE_DESKTOP_TRANSPORT' })
+    },
+  )
+
+  it('preserves the selected desktop, caller and cancellation when reading audit history', async () => {
+    const signal = new AbortController()
+    const principal = { assertion: 'fixture administrator' }
+    const event = {
+      kind: 'consent', principal: 'alice', target: { nodeId: 'node', desktop: 'office' }, level: 'view', grants: [], at: 1,
+    }
+    const request = vi.fn<ConstructorParameters<typeof GatewayVncStore>[0]['request']>()
+      .mockResolvedValueOnce(Response.json([event]))
+      .mockResolvedValueOnce(Response.json({ events: [] }))
+    const store = new GatewayVncStore({ interactive: () => principal, request }, 10_000)
+    await expect(store.audit({ target: event.target, principal: 'alice' }, signal.signal)).resolves.toEqual([event])
+    const [path, options] = request.mock.calls[0]!
+    const url = new URL(path, 'http://localhost')
+    expect(Object.fromEntries(url.searchParams)).toEqual({ nodeId: 'node', desktop: 'office', principal: 'alice' })
+    expect(options.principal).toBe(principal)
+    signal.abort()
+    expect(options.signal?.aborted).toBe(true)
+    await expect(store.audit({ target: { nodeId: 'node' } })).rejects.toMatchObject({ code: 'REMOTE_DESKTOP_TRANSPORT' })
+  })
+
+  it('requires interactive authority for a query and records only the provider-owned lifecycle events', async () => {
+    const request = vi.fn<ConstructorParameters<typeof GatewayVncStore>[0]['request']>()
+    const store = new GatewayVncStore({ interactive: () => undefined, request }, 10_000)
+    await expect(store.audit(undefined)).rejects.toMatchObject({ code: 'REMOTE_DESKTOP_FORBIDDEN' })
+    await expect(store.append({
+      kind: 'level-escalate', principal: 'alice', session: RemoteDesktopSessionId('attachment'),
+      at: 1, from: 'view', to: 'control',
+    })()).rejects.toMatchObject({ code: 'REMOTE_DESKTOP_TRANSPORT' })
+    expect(request).not.toHaveBeenCalled()
+  })
+
+  it('returns granted state and distinguishes missing grants from a transport failure', async () => {
+    const principal = { assertion: 'fixture administrator' }
+    const input = {
+      id: 'grant', target: { nodeId: 'node' }, principal: 'alice', level: 'view',
+      scope: { kind: 'machine' }, recording: false, grantedBy: 'administrator', createdAt: 1,
+    }
+    const request = vi.fn<ConstructorParameters<typeof GatewayVncStore>[0]['request']>()
+      .mockResolvedValueOnce(Response.json(input))
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    const store = new GatewayVncStore({ interactive: () => principal, request }, 10_000)
+    await expect(store.mutate({ kind: 'set-level', id: 'grant', level: 'view' })()).resolves.toEqual(input)
+    await expect(store.mutate({ kind: 'revoke', id: 'grant' })()).rejects.toMatchObject({ code: 'REMOTE_DESKTOP_GRANT_NOT_FOUND' })
+    await expect(store.mutate({ kind: 'revoke', id: 'grant' })()).rejects.toMatchObject({ code: 'REMOTE_DESKTOP_TRANSPORT' })
+    expect(request.mock.calls.every(([, options]) => options.principal === principal)).toBe(true)
+  })
+
+  it.each([401, 403, 404])('cancels an unsuccessful configuration response with status %i', async (status) => {
+    const cancel = vi.fn()
+    const body = new ReadableStream({ cancel })
+    const gateway = { interactive: () => undefined, request: async () => new Response(body, { status }) }
+    const store = new GatewayVncStore(gateway, 10_000)
+    const code = status === 404 ? 'REMOTE_DESKTOP_TRANSPORT' : 'REMOTE_DESKTOP_FORBIDDEN'
+    await expect(store.configuration(new AbortController().signal)).rejects.toMatchObject({ code })
+    expect(cancel).toHaveBeenCalledOnce()
+  })
+
   it('uses refreshed Gateway configuration and records privately, including detach after request authority ends', async () => {
     const home = await mkdtemp(join(tmpdir(), 'dsh-vnc-private-'))
     const ctx = new Context()

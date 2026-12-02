@@ -96,9 +96,10 @@ describe('organization-managed Provider composition', () => {
     expect(resolve).not.toHaveBeenCalled()
     expect(fetch).not.toHaveBeenCalled()
 
-    await expect(ctx.llm.discoverModels('llm-pi-ai', { ...probe, baseURL: `${provider.baseURL}/` }))
+    const signal = new AbortController().signal
+    await expect(ctx.llm.discoverModels('llm-pi-ai', { ...probe, baseURL: `${provider.baseURL}/` }, signal))
       .resolves.toEqual([{ id: 'example', name: 'example' }])
-    expect(resolve).toHaveBeenCalledWith(provider.credentialRef, { provider: provider.provider, baseURL: provider.baseURL })
+    expect(resolve).toHaveBeenCalledWith(provider.credentialRef, { provider: provider.provider, baseURL: provider.baseURL }, signal)
     expect(fetch).toHaveBeenCalledOnce()
     const [url, options] = fetch.mock.calls[0] ?? []
     expect(url).toEqual(new URL(`${provider.baseURL}/models`))
@@ -162,7 +163,7 @@ describe('organization-managed Provider composition', () => {
     expect(result.finish).toEqual({ kind: 'stop' })
     expect(server.paths).toEqual(['/v1/chat/completions'])
     expect(server.headers[0]?.authorization).toBe('Bearer organization-key')
-    expect(resolve).toHaveBeenCalledWith('DSH_ORG_PRIMARY_API_KEY', { provider: 'org-primary', baseURL: `${server.url}/v1` })
+    expect(resolve).toHaveBeenCalledWith('DSH_ORG_PRIMARY_API_KEY', { provider: 'org-primary', baseURL: `${server.url}/v1` }, undefined)
     expect(server.headers[0]?.['x-tenant']).toBe('primary')
     expect(server.requests[0]).toMatchObject({
       model: 'acme-think',

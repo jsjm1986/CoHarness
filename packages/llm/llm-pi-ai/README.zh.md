@@ -160,6 +160,8 @@ entry config 与可编辑的 `llm-pi-ai` settings namespace 属于个人 Provide
 <a id="endpoint-interrogation"></a>
 ## 端点询问
 
+探测请求的取消信号同时用于凭据查询和端点请求。
+
 插件提供 `ctx.llm.registerModelDiscovery('llm-pi-ai', …)`，用来回答「这个提供方能服务哪些模型？」——针对配置界面正在编辑或起草的路由。已安装 catalog 收录的路由直接由 catalog 回答、不发网络请求；只有 catalog 未描述的路由才会走线上询问。具名的已配置路由在 Host 内部提供其存储凭据与 profile `headers`，因此通过 `settings.yaml` 或 Cordis 配置设定的部署标头能到达 `GET /models`，而不必成为发现请求或 Models 页面的字段；表单里输入的密钥优先于存储凭据。保存的凭据和标头仅用于 profile 保存的端点前缀和协议。受管提供方拒绝以改动后的端点或协议执行发现。独立运行的配置草稿可使用自备密钥探测新端点。它刻意**不是** catalog 刷新：什么都不存储，回复是界面供用户采纳的候选。`settings.yaml` 始终是唯一决定路由服务什么的东西。
 
 点名了**已安装 catalog 所提供路由**的请求，直接由该 catalog 作答，完全不联网：pi-ai 的注册表才是它自家提供方的权威列表，且携带列表端点不会公布的上下文窗口与输出上限。这类路由根本不需要 `baseURL`。只有 catalog 未描述的路由——网关、自建服务——才会经协议层询问；若它也没给端点，则会被告知去设置一个或手工填写模型。
