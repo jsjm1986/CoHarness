@@ -5,6 +5,8 @@ import { update as formatNumber, type Cell, type Sheet, type SheetConfig } from 
 export interface ExcelLimits {
   /** Maximum source file bytes. */
   maxBytes: number
+  /** Maximum combined bytes of the unpacked XLSX parts. */
+  maxExpandedBytes: number
   /** Maximum combined rectangular cell area across worksheets. */
   maxCells: number
   /** Maximum time allowed for one parser Worker. */

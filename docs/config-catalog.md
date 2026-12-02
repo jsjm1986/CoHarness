@@ -686,6 +686,8 @@ export interface Config {
   excel: {
     /** Maximum source file bytes. */
     maxBytes: number
+    /** Maximum combined bytes of the unpacked XLSX parts. */
+    maxExpandedBytes: number
     /** Maximum combined rectangular cell area across worksheets. */
     maxCells: number
     /** Maximum parser Worker lifetime in milliseconds. */

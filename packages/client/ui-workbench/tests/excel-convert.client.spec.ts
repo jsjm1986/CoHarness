@@ -9,6 +9,15 @@ import { excelFixture, meetingMinutesFixture } from './excel-fixture.ts'
 const limits = Config({}).excel
 
 describe('Excel conversion', () => {
+  it('admits the combined expanded workbook at its byte limit and refuses one byte beyond it', async () => {
+    const input = await excelFixture()
+    const expanded = Object.values(unzipSync(input)).reduce((sum, part) => sum + part.byteLength, 0)
+    expect(input.byteLength).toBeLessThan(expanded)
+    await expect(convertExcel(input, 'xlsx', { ...limits, maxExpandedBytes: expanded })).resolves.toMatchObject({ missingResults: 1 })
+    await expect(convertExcel(input, 'xlsx', { ...limits, maxExpandedBytes: expanded - 1 })).rejects.toMatchObject({ code: 'tooLarge' })
+    await expect(convertExcel(input, 'xls', limits)).rejects.toMatchObject({ code: 'invalid' })
+  })
+
   it('keeps values, dates, cached formulas, styles, merges, dimensions, visibility, and frozen headings', async () => {
     const input = await excelFixture()
     const { sheets, missingResults } = await convertExcel(input, 'xlsx', limits)

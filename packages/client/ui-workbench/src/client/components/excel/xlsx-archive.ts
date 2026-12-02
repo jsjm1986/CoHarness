@@ -1,23 +1,67 @@
 /** XLSX preview copies without DrawingML parts; worksheet XML and source bytes remain untouched. */
-import { unzipSync, zipSync, type Unzipped } from 'fflate'
+import { Unzip, UnzipInflate, unzipSync, zipSync } from 'fflate'
 import { XMLParser } from 'fast-xml-parser'
 import type { ExcelUnsupportedFeature } from './model.ts'
+import { ExcelPreviewError } from './error.ts'
+
+/** Verify the directory and count actual output before passing any XML to a workbook reader. */
+function readParts(source: Uint8Array, maxExpandedBytes: number): Map<string, Uint8Array> {
+  const sizes = new Map<string, number>()
+  let total = 0
+  unzipSync(source, { filter({ name, originalSize }) {
+    total += originalSize
+    if (total > maxExpandedBytes) throw new ExcelPreviewError('tooLarge')
+    if (sizes.has(name)) throw new ExcelPreviewError('invalid')
+    sizes.set(name, originalSize)
+    return false
+  } })
+  const fileCount = sizes.size
+  const files = new Map<string, Uint8Array>()
+  const unzip = new Unzip((file) => {
+    const size = sizes.get(file.name)
+    if (size === undefined) throw new ExcelPreviewError('invalid')
+    sizes.delete(file.name)
+    const output = new Uint8Array(size)
+    let written = 0
+    file.ondata = (error, chunk, final) => {
+      if (error) throw error
+      if (chunk.byteLength > size - written) throw new ExcelPreviewError('invalid')
+      output.set(chunk, written)
+      written += chunk.byteLength
+      if (final) {
+        if (written !== size) throw new ExcelPreviewError('invalid')
+        files.set(file.name, output)
+      }
+    }
+    file.start()
+  })
+  unzip.register(UnzipInflate)
+  // Limit the inflater's transient output between byte-count checks.
+  const chunkSize = 2048
+  for (let offset = 0; offset < source.byteLength; offset += chunkSize) {
+    const end = Math.min(source.byteLength, offset + chunkSize)
+    unzip.push(source.subarray(offset, end), end === source.byteLength)
+  }
+  if (files.size !== fileCount) throw new ExcelPreviewError('invalid')
+  return files
+}
 
 /** Owns the unpacked preview copy and its detected unsupported content. */
 export class XlsxPreviewArchive {
   /** Detected workbook content that the preview does not display. */
   readonly unsupportedFeatures = new Set<ExcelUnsupportedFeature>()
-  private readonly files: Unzipped
+  private readonly files: Map<string, Uint8Array>
   private readonly parts = new Map<string, Uint8Array>()
 
   /**
    * Read an archive without modifying the borrowed source buffer.
    * @param bytes - Complete XLSX source bytes.
-   * @throws When ZIP entries have ASCII case-equivalent names.
+   * @param maxExpandedBytes - Combined byte limit across all unpacked entries.
+   * @throws When the archive exceeds the limit or its members are ambiguous or incomplete.
    */
-  constructor(private readonly bytes: Uint8Array<ArrayBuffer>) {
-    this.files = unzipSync(bytes)
-    for (const [path, bytes] of Object.entries(this.files)) {
+  constructor(bytes: Uint8Array<ArrayBuffer>, maxExpandedBytes: number) {
+    this.files = readParts(bytes, maxExpandedBytes)
+    for (const [path, bytes] of this.files) {
       if (path.endsWith('/')) continue
       const key = partKey(path)
       if (this.parts.has(key)) throw new Error(`Ambiguous XLSX part: ${path}`)
@@ -27,12 +71,11 @@ export class XlsxPreviewArchive {
 
   /**
    * Omit DrawingML parts before ExcelJS parses them; callers must also ignore worksheet drawing references.
-   * @returns Source bytes when no parts were omitted, otherwise an uncompressed temporary ZIP.
+   * @returns A stored ZIP containing only the verified retained parts.
    */
   withoutDrawings(): Uint8Array<ArrayBuffer> {
-    const entries = Object.entries(this.files)
     const omitted = new Set<string>()
-    for (const [path, bytes] of entries) {
+    for (const [path, bytes] of this.files) {
       // ExcelJS also discovers unreferenced drawings in its conventional directory.
       if (/^xl\/drawings\/(?:[^/]+\.xml|_rels\/[^/]+\.xml\.rels)$/i.test(path)) omitted.add(partKey(path))
       const match = /^(.*\/)?_rels\/([^/]+)\.rels$/i.exec(path)
@@ -60,8 +103,8 @@ export class XlsxPreviewArchive {
         },
       }).parse(decodeXml(bytes))
     }
-    const retained = entries.filter(([path]) => !omitted.has(partKey(path)))
-    return retained.length === entries.length ? this.bytes : new Uint8Array(zipSync(Object.fromEntries(retained), { level: 0 }))
+    const retained = [...this.files].filter(([path]) => !omitted.has(partKey(path)))
+    return new Uint8Array(zipSync(Object.fromEntries(retained), { level: 0 }))
   }
 
   private inspectContent(bytes: Uint8Array): void {

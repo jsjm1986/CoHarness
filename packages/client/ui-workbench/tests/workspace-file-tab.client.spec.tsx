@@ -65,7 +65,7 @@ function harness(path = 'a.txt') {
     openNativePath: vi.fn(async () => {}),
     renderHtml: vi.fn(async () => '<html></html>'),
     markdownT: (key: string) => key, htmlT: (key: string) => key, pdfT: (key: string) => key, officeT: (key: string) => key,
-    excelT: (key: string) => key, excelLimits: { maxBytes: 1024, maxCells: 1000, timeoutMs: 5000 },
+    excelT: (key: string) => key, excelLimits: { maxBytes: 1024, maxExpandedBytes: 4096, maxCells: 1000, timeoutMs: 5000 },
     t: (key: string) => key,
     useSession: () => { throw new Error('unused') },
     useSessions: () => { throw new Error('unused') },

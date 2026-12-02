@@ -20,7 +20,7 @@ Status: implemented
 
 ## Consequences
 
-首次打开表格会下载解析/查看 chunk，并在 Worker 内以硬性超时解析；完整文件超过 `excel.maxBytes` 的读取在分配 Worker 之前失败，单元格面积上限由解析器在物化稠密网格前执行。预览只读：单元格焦点层的浏览器 DOM 编辑、工作簿编辑、重算与工具栏均被禁用，不支持的工作簿特性以提示加本地打开建议呈现。公式展示依赖缓存结果，未保存计算值的文件会显示结果缺失警告。license-bundle 测试要求表格载荷不进入主 client chunk，仅经各自的懒加载桥到达。元数据订阅由框架持有：标签通过 `keyedHooks.workspaceResource` 绑定 registry 的 `getSnapshot`/`subscribe` 源，预览消费普通的 `WorkspacePreviewResource` face（JSON 元数据加绑定的 `reload`/`revoke` 回调），因此超过 `excel.maxBytes` 的完整文件读取呈现配置的 `tooLarge` 文案。
+首次打开表格会下载解析/查看 chunk，并在 Worker 内以硬性超时解析；完整文件超过 `excel.maxBytes` 的读取在分配 Worker 之前失败，单元格面积上限由解析器在物化稠密网格前执行。预览只读：单元格焦点层的浏览器 DOM 编辑、工作簿编辑、重算与工具栏均被禁用，不支持的工作簿特性以提示加本地打开建议呈现。公式展示依赖缓存结果，未保存计算值的文件会显示结果缺失警告。license-bundle 测试要求表格载荷不进入主 client chunk，仅经各自的懒加载桥到达。元数据订阅由框架持有：标签通过 `keyedHooks.workspaceResource` 绑定 registry 的 `getSnapshot`/`subscribe` 源，预览消费普通的 `WorkspacePreviewResource` face（JSON 元数据加绑定的 `reload`/`revoke` 回调），因此超过 `excel.maxBytes` 的完整文件读取呈现配置的 `tooLarge` 文案。 XLSX 读取器先按 `excel.maxExpandedBytes` 检查目录，再在解压时校验每个部件的实际长度。ExcelJS 只读取由已核验部件组成的不压缩 ZIP。源文件和保留的 XML 字节均保持原样。
 
 ## Testing
 

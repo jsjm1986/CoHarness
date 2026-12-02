@@ -34,11 +34,16 @@ describe('web e2e: authorized Office preview', () => {
     await mkdir(metadata, { mode: 0o700 })
     await writeFile(join(metadata, 'font-metadata.json'), '{invalid', { flag: 'wx', mode: 0o600 })
     const overlay = join(metadataRoot, 'cordis.patch.yml')
-    await writeFile(overlay, `- id: office-kit\n  config:\n    fontMetadataCacheDirectory: ${JSON.stringify(metadata)}\n- id: connection\n  config:\n    serverTiming: true\n`,
+    const workbookParts = unzipSync(realOfficeBytes('xlsx'))
+    const expandedLimit = Object.values(workbookParts).reduce((sum, bytes) => sum + bytes.byteLength, 0)
+    await writeFile(overlay, `- id: office-kit\n  config:\n    fontMetadataCacheDirectory: ${JSON.stringify(metadata)}\n- id: connection\n  config:\n    serverTiming: true\n- id: ui-workbench\n  config:\n    excel:\n      maxExpandedBytes: ${expandedLimit}\n`,
       { flag: 'wx', mode: 0o600 })
     scaffold = await launchWebScaffold({ workbench: true, extraOverlayPath: overlay })
     expect(scaffold.ctx.get('officeKit')).toBeDefined()
     for (const extension of FORMATS) await writeFile(join(scaffold.workspaceCwd, `preview.${extension}`), realOfficeBytes(extension))
+    const sheetPath = 'xl/worksheets/sheet1.xml'
+    workbookParts[sheetPath] = strToU8(strFromU8(workbookParts[sheetPath]!) + '\n')
+    await writeFile(join(scaffold.workspaceCwd, 'over-limit.xlsx'), zipSync(workbookParts))
     for (const kind of PDF_RESOURCES) await writeFile(join(scaffold.workspaceCwd, `resource-${kind}.pdf`), pdfResourceFixture(kind))
     await writeFile(join(scaffold.workspaceCwd, 'readonly.csv'), 'key,value\nAlpha,1\nBeta,2\n')
     await writeFile(join(scaffold.workspaceCwd, 'readonly.tsv'), 'key\tvalue\nAlpha\t1\nBeta\t2\n')
@@ -47,6 +52,7 @@ describe('web e2e: authorized Office preview', () => {
       ...FORMATS.map(extension => `[Preview ${extension}](preview.${extension})`),
       ...PDF_RESOURCES.map(kind => `[Resource ${kind}](resource-${kind}.pdf)`),
       '[Read-only spreadsheet](readonly.csv)', '[Tab-separated spreadsheet](readonly.tsv)', '[Broken document](broken.docx)',
+      '[Workbook above the limit](over-limit.xlsx)',
     ].join('\n\n')
     const source = (await readFile(SEED, 'utf8')).replace('"text":"DONE"', `"text":${JSON.stringify(links)}`)
     const history = await seedSession(scaffold, source, 'workspace-office-history')
@@ -303,6 +309,18 @@ describe('web e2e: authorized Office preview', () => {
     await expect.poll(() => preview.count()).toBe(0)
     expect(tripwire.pageErrors).toEqual([])
   }, 90_000)
+
+  it('shows the configured expanded-byte refusal for an otherwise readable workbook', async () => {
+    const localPage = await newEnglishPage(browser!)
+    try {
+      await localPage.goto(scaffold!.authenticatedUrl)
+      await localPage.getByRole('button', { name: 'Workbook above the limit', exact: true }).click()
+      const alert = localPage.getByRole('region', { name: 'over-limit.xlsx', exact: true }).getByRole('alert')
+      await alert.getByText('This workbook exceeds the preview size limit.', { exact: true }).waitFor()
+      const expected = fileURLToPath(new URL('./expected/workspace-office/expanded-limit.expected.md', import.meta.url))
+      await compareOrRefreshGolden(expected, await alert.ariaSnapshot(), webSnapshotMode())
+    } finally { await localPage.close() }
+  })
 
   it('blocks cell typing in read-only spreadsheet preview', async () => {
     if (scaffold === undefined) throw new Error('Web scaffold is unavailable')
