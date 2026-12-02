@@ -63,7 +63,7 @@ pnpm exec tsx scripts/build-exe-for-ssh-helper.ts
 <summary>实现细节 — 点击展开</summary>
 
 
-载体通过仓库带补丁的 `pkg --sea` 流程内嵌完整依赖集合。入口分派 SSH helper、托管子进程启动器或 PTC worker。[共享部署代码](../../../scripts/executable-packaging.ts) 在独立目录中按工作区锁文件安装载体的生产依赖。
+载体通过仓库带补丁的 `pkg --sea` 流程内嵌完整依赖集合。入口分派 SSH helper、托管子进程启动器或 PTC worker。[共享部署代码](../../../scripts/executable-packaging.ts) 在独立目录中按工作区锁文件安装载体的生产依赖。helper 省略 Cordis Loader 用于读取 ESM 内部状态的可选原生扩展，确认所有必需依赖均可解析后再检查随包二进制文件。打包器从工作树以外的临时目录读取已验证的安装内容。
 
 操作系统必须从真实文件执行 Landlock 和 PTY 启动器。进程内的解析钩子将 system 包指向随包分发的原生目录；node-pty 使用其既有的相对可执行文件定位 spawn-helper 的约定。二进制检查在打包前覆盖内嵌原生模块，并在发布前覆盖外部资源。
 

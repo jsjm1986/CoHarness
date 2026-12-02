@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-09-11-posix-ssh-runtime.md
 document:
-  en: ae487c56ec8abcb04dc8f9ba4cebe3c74cde09b0
-  zh: b75a8bb28d23db15f471004073bdc87ad7021802
+  en: a6e5e42d726a4b3876c1bdeefc68fcec565f34d0
+  zh: efc95c7d07b7fe8b5ba4a6217e4ea8787ff5427d
 /agent-note-posix-ssh-execution-providers:
   en: 416e4093259a80aa
   zh: a04797294e6af446
@@ -12,8 +12,8 @@ document:
   en: f67f6add03a36e85
   zh: 656be288f8b2e1d2
 /agent-note-posix-ssh-execution-providers/decision:
-  en: 2c04d3b44ceb7d65
-  zh: 1c1d4209a6d75d85
+  en: 13a88c8c2fa12329
+  zh: bfd986270efec1ae
 /agent-note-posix-ssh-execution-providers/decision/helper-deployment:
   en: c479fdb58ed617f1
   zh: 17cfefa778e3fd71

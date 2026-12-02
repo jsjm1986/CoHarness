@@ -26,18 +26,18 @@ async function makeReadonly(directory: string, manifest: ArtifactManifest): Prom
 }
 
 /**
- * Reject links and escaping paths before extracting a helper's release archive.
+ * Extract regular files with their archived access modes in a private verification directory.
  * @param archive - gzip tar file supplied by the build.
  * @param directory - empty extraction directory owned by the caller.
  * @returns the extracted payload root.
  */
 export async function extractHelper(archive: string, directory: string): Promise<string> {
-  const entries: { path: string; type: string }[] = []
-  await list({ file: archive, onReadEntry: (entry) => { entries.push({ path: entry.path, type: entry.type }) } })
+  const entries: { path: string; type: string; mode: number }[] = []
+  await list({ file: archive, onReadEntry: (entry) => { entries.push({ path: entry.path, type: entry.type, mode: entry.mode ?? -1 }) } })
   const seen = new Set<string>()
   for (const entry of entries) {
     const path = entry.path.replace(/\/$/, '')
-    if (!['File', 'Directory'].includes(entry.type) || path.split('/').some(part => part === '..' || part === '.' || part === '')
+    if (!['File', 'Directory'].includes(entry.type) || entry.mode < 0 || entry.mode > 0o777 || path.split('/').some(part => part === '..' || part === '.' || part === '')
       || path.includes('\\') || !path.startsWith('dsh-ssh-helper') || (path !== 'dsh-ssh-helper' && !path.startsWith('dsh-ssh-helper/')) || seen.has(path)) {
       throw new Error(`Invalid SSH helper archive entry: ${entry.path} (${entry.type})`)
     }
@@ -45,6 +45,9 @@ export async function extractHelper(archive: string, directory: string): Promise
   }
   if (!seen.has('dsh-ssh-helper/manifest.json')) throw new Error('SSH helper archive has no manifest.json')
   await extract({ file: archive, cwd: directory, strict: true })
+  for (const entry of entries) {
+    if (entry.type === 'File') await chmod(join(directory, entry.path), entry.mode)
+  }
   return join(directory, 'dsh-ssh-helper')
 }
 
