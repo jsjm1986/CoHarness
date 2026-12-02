@@ -91,3 +91,20 @@ it('resolves registered Session policies beside built-ins and rejects duplicate 
     await Promise.all([ctx.fiber.dispose(), other.fiber.dispose()])
   }
 })
+
+it('a disposed Session policy registration leaves a replacement held by the composition', async () => {
+  const { registerRemoteSessionPolicy } = await import('../src/api/remote-session-routing.ts')
+  const ctx = new Context()
+  const policies = new Map<string, import('../src/api/remote-session-routing.ts').RemoteSessionPolicy>()
+  ctx.provide('remoteSessionPolicies', policies)
+  const endpoint = 'extWidgets/refresh'
+  try {
+    const withdraw = registerRemoteSessionPolicy(ctx, endpoint, { action: 'read', path: ['sessionId'] })
+    const replacement = { action: 'read', path: ['activeSessionId'] } as const
+    policies.set(endpoint, replacement)
+    await withdraw()
+    expect(lookupRemoteSessionPolicy(endpoint, ctx)).toBe(replacement)
+  } finally {
+    await ctx.fiber.dispose()
+  }
+})

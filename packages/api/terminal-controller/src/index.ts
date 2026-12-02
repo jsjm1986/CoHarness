@@ -502,8 +502,7 @@ export class TerminalController extends TypertRemoteService {
 
   private disposeOwner(id: string, owner: OwnedSession): Promise<void> {
     if (owner.cleanup !== undefined) return owner.cleanup
-    owner.lifetime.abort(new Error('Terminal Session owner disposed'))
-    owner.cleanup = (async () => {
+    owner.cleanup = Promise.resolve().then(async () => {
       await Promise.allSettled(owner.pending.values())
       const results = await Promise.allSettled([
         ...[...owner.terminals.values()].map(terminal => terminal.dispose()),
@@ -514,8 +513,9 @@ export class TerminalController extends TypertRemoteService {
       owner.terminals.clear()
       owner.allocations.clear()
       owner.revoked()
-      if (this.owners.get(id) === owner) this.owners.delete(id)
-    })().catch((error: unknown) => { delete owner.cleanup; throw error })
+      this.owners.delete(id)
+    }).catch((error: unknown) => { delete owner.cleanup; throw error })
+    owner.lifetime.abort(new Error('Terminal Session owner disposed'))
     return owner.cleanup
   }
 

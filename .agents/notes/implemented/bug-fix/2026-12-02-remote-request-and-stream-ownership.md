@@ -12,7 +12,7 @@ Managed browser file previews and Typert Remote calls can stay reachable while t
 
 A managed file preview names its Session and uses the workspace file reader. Session access, directory policy, and file version are checked before bytes leave the Host. Managed Typert calls require the active Host policy before lookups and again at publication. Each view-only desktop handshake follows both peers through ServerInit before the display filter begins.
 
-A stream owner retains its listeners, timers, and admitted work. Closing stops new requests and cancels or drains the existing work before releasing dependencies. A published GUI process remains independent of the request that launched it.
+A stream owner retains its listeners, timers, and admitted work. Closing stops new requests and cancels or drains the existing work before releasing dependencies. Terminal owners reserve one cleanup operation before signalling revocation, since provider abort listeners can synchronously request the same cleanup. A published GUI process remains independent of the request that launched it.
 
 ## Alternatives considered
 

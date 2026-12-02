@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto'
-import { createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { createServer, IncomingMessage, request as httpRequest, type Server, type ServerResponse } from 'node:http'
+import { Socket, type AddressInfo } from 'node:net'
 import type { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
@@ -113,6 +113,49 @@ async function postChunked(
 }
 
 describe('GitHub webhook HTTP handler', () => {
+  it('interrupts body intake when the adapter unloads without dispatch or a late write', async () => {
+    const fake = fakeContext()
+    const lifetime = new AbortController()
+    const handler = createGitHubWebhookHandler(fake.ctx, {
+      source: 'primary',
+      secretEnv: credentialRef('DSH_GITHUB_WEBHOOK_SECRET'),
+      maxBodyBytes: 1024,
+    }, lifetime.signal)
+    const request = new IncomingMessage(new Socket())
+    request.method = 'POST'
+    request.headers = { 'content-type': 'application/json' }
+    const writeHead = vi.fn()
+    const response = { destroyed: false, writeHead, end: vi.fn() } as unknown as ServerResponse
+    const pending = handler(request, response)
+    lifetime.abort()
+    await pending
+    expect(request.destroyed).toBe(true)
+    expect(writeHead).not.toHaveBeenCalled()
+    expect(fake.dispatch).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])('only answers 503 after cancellation if the response is still open (destroyed=%s)', async (destroyed) => {
+    const fake = fakeContext()
+    const lifetime = new AbortController()
+    lifetime.abort()
+    const handler = createGitHubWebhookHandler(fake.ctx, {
+      source: 'primary',
+      secretEnv: credentialRef('DSH_GITHUB_WEBHOOK_SECRET'),
+      maxBodyBytes: 1024,
+    }, lifetime.signal)
+    const request = new IncomingMessage(new Socket())
+    request.method = 'POST'
+    request.headers = { 'content-type': 'application/json' }
+    const writeHead = vi.fn()
+    const response = { destroyed, writeHead, end: vi.fn() } as unknown as ServerResponse
+    try {
+      await handler(request, response)
+      if (destroyed) expect(writeHead).not.toHaveBeenCalled()
+      else expect(writeHead).toHaveBeenCalledWith(503, expect.any(Object))
+      expect(fake.dispatch).not.toHaveBeenCalled()
+    } finally { request.destroy() }
+  })
+
   it('verifies, projects, dispatches, and answers 202', async () => {
     const fake = fakeContext()
     const base = await serve(fake.ctx)

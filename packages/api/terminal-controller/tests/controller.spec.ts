@@ -42,7 +42,7 @@ function fixture(overrides: Partial<Config> = {}) {
     inspectForeground: async () => undefined, signalForeground: async () => 123,
     terminate: vi.fn(async () => { output.end(); done.resolve({ exitCode: 0, signal: null }) }) }
   const checked: SubprocessTerminalHandle = handle
-  const subprocess = { terminalEnvironment: vi.fn(async (): Promise<SubprocessTerminalEnvironment> => ({ platform: 'posix', defaultShell: '/bin/bash' })), resolveExecutable: vi.fn(async (path: string) => path), spawnTerminal: vi.fn(async () => checked) }
+  const subprocess = { terminalEnvironment: vi.fn(async (): Promise<SubprocessTerminalEnvironment> => ({ platform: 'posix', defaultShell: '/bin/bash' })), resolveExecutable: vi.fn(async (path: string) => path), spawnTerminal: vi.fn<SubprocessRuntime['spawnTerminal']>(async () => checked) }
   ctx.provide('subprocess', subprocess as never)
   const controller = new TerminalController(ctx, { ...config, ...overrides })
   const disposeEffect = (label: string): Promise<void> => {
@@ -76,6 +76,50 @@ describe('TerminalController', () => {
     } finally { unavailable.mockRestore() }
     await expect(h.controller.create(h.agent, request, signal())).resolves.toMatchObject({ id })
     await h.controller.close(h.agent, id)
+  })
+
+  it('releases the owner reservation if authority ends during retention', async () => {
+    const h = fixture()
+    const revoked = new AbortController()
+    const release = vi.fn()
+    const retain = vi.fn(() => {
+      revoked.abort()
+      return { [Symbol.dispose]: release }
+    })
+    const creator = 'reviewer' as import('../src/authorization.ts').TerminalCreatorId
+    const renewed = new AbortController()
+    const replacement = { creator, signal: renewed.signal, retain: vi.fn(() => ({ [Symbol.dispose]: vi.fn() })), [Symbol.dispose]() {} }
+    const authorize = vi.fn(async () => replacement)
+      .mockResolvedValueOnce({ creator, signal: revoked.signal, retain, [Symbol.dispose]() {} })
+    h.ctx.provide('userTerminalAuthorization', { authorize })
+    await expect(h.controller.create(h.agent, request, signal())).rejects.toThrow('Terminal Session owner disposed')
+    await h.controller.drainRevoked()
+    expect(h.subprocess.spawnTerminal).not.toHaveBeenCalled()
+    expect(release).toHaveBeenCalledOnce()
+
+    await expect(h.controller.create(h.agent, request, signal())).resolves.toMatchObject({ id })
+    await h.controller.close(h.agent, id)
+  })
+
+  it('joins terminal cleanup started by an immediate provider abort notification', async () => {
+    const h = fixture()
+    const revoked = new AbortController()
+    const release = vi.fn()
+    h.ctx.provide('userTerminalAuthorization', { authorize: async () => ({
+      creator: 'reviewer' as import('../src/authorization.ts').TerminalCreatorId,
+      signal: revoked.signal, retain: () => ({ [Symbol.dispose]: release }), [Symbol.dispose]() {},
+    }) })
+    const reentered = Promise.withResolvers<Promise<void>>()
+    h.subprocess.spawnTerminal.mockImplementationOnce(async ({ signal: ownerSignal }) => {
+      ownerSignal?.addEventListener('abort', () => { reentered.resolve(h.controller.drainRevoked()) }, { once: true })
+      return h.handle
+    })
+    await h.controller.create(h.agent, request, signal())
+    revoked.abort()
+    await Promise.all([reentered.promise, h.controller.drainRevoked()])
+    expect(h.handle.terminate).toHaveBeenCalledOnce()
+    expect(release).toHaveBeenCalledOnce()
+    expect(await h.controller.adminList(signal())).toEqual([])
   })
 
   it('refuses a remote Session without its execution realm instead of allocating on the Host', async () => {

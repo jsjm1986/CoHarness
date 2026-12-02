@@ -6,7 +6,7 @@
  */
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { isAbsolute, win32 } from 'node:path'
+import { isAbsolute, posix, win32 } from 'node:path'
 import type { Context, Fiber } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-attachment'
 import type {} from '@deepseek-ai/dsh-client-connection'
@@ -61,7 +61,8 @@ async function serveFile(
     fail(400, 'missing path')
     return
   }
-  if (path.includes('\0') || !(isAbsolute(path) || managed && win32.isAbsolute(path))) {
+  const absolute = managed ? posix.isAbsolute(path) || win32.isAbsolute(path) : isAbsolute(path)
+  if (path.includes('\0') || !absolute) {
     fail(400, 'absolute path required')
     return
   }

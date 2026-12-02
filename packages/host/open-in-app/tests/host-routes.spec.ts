@@ -10,8 +10,8 @@
  */
 
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
-import { connect } from 'node:net'
-import { request } from 'node:http'
+import { Socket, connect } from 'node:net'
+import { IncomingMessage, ServerResponse, request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -34,12 +34,24 @@ const statGate = vi.hoisted(() => ({
   entered: undefined as (() => void) | undefined,
   resume: undefined as Promise<void> | undefined,
 }))
+const iconScratch = vi.hoisted(() => ({ create: undefined as (() => Promise<string>) | undefined }))
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
-  return { ...actual, stat: async (...args: Parameters<typeof actual.stat>) => {
-    if (args[0] === statGate.path) { statGate.entered?.(); await statGate.resume }
-    return actual.stat(...args)
-  } }
+  return {
+    ...actual,
+    stat: async (...args: Parameters<typeof actual.stat>) => {
+      if (args[0] === statGate.path) { statGate.entered?.(); await statGate.resume }
+      return actual.stat(...args)
+    },
+    mkdtemp: async (prefix: string) => {
+      if (prefix === join(tmpdir(), 'dsh-open-in-app-') && iconScratch.create !== undefined) {
+        const create = iconScratch.create
+        iconScratch.create = undefined
+        return await create()
+      }
+      return await actual.mkdtemp(prefix)
+    },
+  }
 })
 const catalog: { options: OpenInAppInternals } = { options: {} }
 /** Answer the connection stub gives every route until a test changes it. */
@@ -53,6 +65,7 @@ afterEach(async () => {
   statGate.path = undefined
   statGate.entered = undefined
   statGate.resume = undefined
+  iconScratch.create = undefined
   if (root !== undefined) await rm(root, { recursive: true, force: true })
   root = undefined
   catalog.options = {}
@@ -305,6 +318,82 @@ describe('open-in-app host routes (real Loader composition)', () => {
     } finally {
       incoming.destroy()
       await Promise.allSettled([received])
+    }
+  })
+
+  it('interrupts body intake at unload and refuses a dispatched handler retained by the server', async () => {
+    const register = vi.spyOn(WebServer.prototype, 'register')
+    const base = await boot()
+    const route = register.mock.calls.find(([candidate]) => candidate.path === '/open-in-app/open')?.[0]
+    if (route === undefined) throw new Error('Open in App route did not register')
+    const observed = Promise.withResolvers<undefined>()
+    observeAuthentication = () => { observed.resolve(undefined) }
+    const incoming = request(`${base}/open-in-app/open`, { method: 'POST',
+      headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(5_000),
+    })
+    const closed = Promise.withResolvers<Error>()
+    incoming.once('error', closed.resolve)
+    try {
+      incoming.write('{')
+      await observed.promise
+      const desktop = [...context!.loader.entries()].find(entry => entry.options.name === '@deepseek-ai/dsh-host-open-in-app')
+      await desktop!.fiber!.dispose()
+      expect(await closed.promise).toMatchObject({ code: 'ECONNRESET' })
+
+      const retained = new IncomingMessage(new Socket())
+      const response = new ServerResponse(retained)
+      try {
+        await route.handler(retained, response)
+        expect(response.statusCode).toBe(503)
+        expect(response.writableEnded).toBe(true)
+      } finally { retained.destroy() }
+    } finally {
+      incoming.destroy()
+      register.mockRestore()
+    }
+  })
+
+  it.each(['current', 'replaced'] as const)('retains a usable icon cache after a %s extraction fails', async (entry) => {
+    const home = await mkdtemp(join(tmpdir(), 'dsh-open-in-app-icon-failure-'))
+    const temporary = Promise.withResolvers<string>()
+    const entered = Promise.withResolvers<undefined>()
+    const failure = new Error('Temporary icon storage is unavailable')
+    let pending: Promise<Response> | undefined
+    try {
+      await cursorBundle(home)
+      darwinFixture(home, [])
+      const commands = vi.fn(catalog.options.run)
+      catalog.options.run = commands
+      catalog.options.launch = vi.fn<OpenInAppLauncher>(async () => {})
+        .mockRejectedValueOnce(Object.assign(new Error('launcher is gone'), { code: 'ENOENT' }))
+      const base = await boot()
+      const icon = () => fetch(`${base}/open-in-app/icon/cursor`, { signal: AbortSignal.timeout(5_000) })
+      iconScratch.create = () => { entered.resolve(undefined); return temporary.promise }
+      pending = icon()
+      void pending.catch(() => {})
+      await entered.promise
+      if (entry === 'replaced') {
+        const opened = await fetch(`${base}/open-in-app/open`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ app: 'cursor', path: home }),
+        })
+        expect(opened.status).toBe(200)
+        await opened.arrayBuffer()
+        expect(await (await icon()).text()).toBe('png-bytes')
+      }
+      temporary.reject(failure)
+      const failed = await pending
+      await failed.arrayBuffer()
+      expect(failed.status).toBe(400)
+      expect(await (await icon()).text()).toBe('png-bytes')
+      expect(commands.mock.calls.filter(([command]) => command === 'sips')).toHaveLength(1)
+    } finally {
+      if (pending !== undefined) {
+        temporary.reject(failure)
+        await Promise.allSettled([pending])
+      }
+      await rm(home, { recursive: true, force: true })
     }
   })
 

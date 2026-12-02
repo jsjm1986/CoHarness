@@ -110,6 +110,30 @@ describe.skipIf(process.platform === 'win32')('SSH helper wire and lifecycle bou
     } finally { await test.close() }
   })
 
+  it('releases an unclaimed stream after its claim deadline even if provider cleanup fails', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const returned = vi.fn(async () => { throw new Error('provider stream closure failed') })
+    const spy = vi.spyOn(LocalFileSystem.prototype, 'streamText').mockResolvedValueOnce({
+      [Symbol.asyncIterator]: () => ({ next: async () => ({ done: true, value: undefined }), return: returned }),
+    })
+    let test: Awaited<ReturnType<typeof createHelperHarness>> | undefined
+    try {
+      test = await createHelperHarness(true, 3000)
+      const target = await test.client.request('fs.resolve', { path: 'unclaimed' }, targetSchema)
+      const id = await test.client.request('fs.stream', { target }, z.string())
+      await vi.advanceTimersByTimeAsync(1000)
+      await test.client.request('heartbeat', {}, z.null())
+      expect(returned).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(returned).toHaveBeenCalledOnce()
+      await expect(test.client.request('fs.next', { id }, nextSchema)).rejects.toThrow('Unknown SSH text stream')
+      await expect(test.client.request('heartbeat', {}, z.null())).resolves.toBeNull()
+    } finally {
+      spy.mockRestore()
+      try { await test?.close() } finally { vi.useRealTimers() }
+    }
+  })
+
   it('enforces stream capacity before and after overlapping allocation', async () => {
     const test = await createHelperHarness()
     const bothEntered = Promise.withResolvers<undefined>()
@@ -179,7 +203,7 @@ describe.skipIf(process.platform === 'win32')('SSH helper wire and lifecycle bou
     } finally { await test.close() }
   })
 
-  it('cancels a pending iterator read and closes it before accepting another read', async () => {
+  it.each(['caller cancellation', 'explicit close'] as const)('closes a pending iterator read after %s', async (action) => {
     const test = await createHelperHarness()
     const entered = Promise.withResolvers<undefined>()
     const pending = Promise.withResolvers<IteratorResult<string>>()
@@ -201,9 +225,10 @@ describe.skipIf(process.platform === 'win32')('SSH helper wire and lifecycle bou
       const id = await test.client.request('fs.stream', { target }, z.string())
       expect(await test.client.request('fs.next', { id }, nextSchema)).toEqual({ done: false, value: 'before wait' })
       const request = test.client.request('fs.next', { id }, nextSchema, controller.signal)
-      const rejected = expect(request).rejects.toThrow('cancelled')
+      const rejected = expect(request).rejects.toThrow(action === 'caller cancellation' ? 'cancelled' : 'SSH text stream closed')
       await entered.promise
-      controller.abort()
+      if (action === 'caller cancellation') controller.abort()
+      else await expect(test.client.request('fs.streamClose', { id }, z.null())).resolves.toBeNull()
       await rejected
       await expect.poll(() => returned.mock.calls.length).toBe(1)
       await expect(test.client.request('fs.next', { id }, nextSchema)).rejects.toThrow('Unknown SSH text stream')

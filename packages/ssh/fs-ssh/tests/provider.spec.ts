@@ -26,9 +26,12 @@ async function setup() {
     resolve(): SandboxExecutionPolicy { return { mode: 'read-only', workspaceRoot: '/remote/work' } }
   }
   const ctx = new Context()
-  const fibers = [await ctx.plugin(WireConnection), await ctx.plugin(Policy), await ctx.plugin(SshFileSystem)]
+  const connection = await ctx.plugin(WireConnection)
+  const policy = await ctx.plugin(Policy)
+  const provider = await ctx.plugin(SshFileSystem)
+  const fibers = [connection, policy, provider]
   onTestFinished(async () => { for (const fiber of fibers.reverse()) await fiber.dispose() })
-  return { fs: ctx.fs, dispatch }
+  return { fs: ctx.fs, dispatch, provider }
 }
 
 describe('SSH filesystem provider', () => {
@@ -147,6 +150,28 @@ describe('SSH filesystem provider', () => {
     for await (const chunk of await fs.streamText(target)) chunks.push(chunk)
     expect(chunks).toEqual(['first', 'last'])
     expect(dispatch.mock.calls.map(([method]) => method)).toEqual(['fs.stream', 'fs.next', 'fs.next', 'fs.next'])
+  })
+
+  it('awaits active text stream closure before unloading the provider', async () => {
+    const { fs, dispatch, provider } = await setup()
+    const closing = Promise.withResolvers<unknown>()
+    const closeEntered = Promise.withResolvers<undefined>()
+    dispatch.mockResolvedValueOnce(streamId).mockResolvedValueOnce({ done: false, value: 'first' })
+      .mockImplementationOnce(async () => { closeEntered.resolve(undefined); return await closing.promise })
+    const iterator = (await fs.streamText(target))[Symbol.asyncIterator]()
+    expect(await iterator.next()).toEqual({ done: false, value: 'first' })
+    const disposed = vi.fn()
+    const unload = provider.dispose().then(disposed)
+    try {
+      await closeEntered.promise
+      expect(disposed).not.toHaveBeenCalled()
+      expect(dispatch).toHaveBeenLastCalledWith('fs.streamClose', { id: streamId }, undefined)
+    } finally {
+      closing.resolve(null)
+      await unload
+      await iterator.return?.()
+    }
+    expect(dispatch.mock.calls.map(([method]) => method)).toEqual(['fs.stream', 'fs.next', 'fs.streamClose'])
   })
 
   it.each(['return', 'throw'] as const)('leaves remote stream capacity unused after %s before the first pull', async (method) => {

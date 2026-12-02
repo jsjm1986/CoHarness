@@ -15,6 +15,23 @@ afterEach(() => {
 })
 
 describe('launchDetachedApp watch window', () => {
+  it('ends observation on cancellation and leaves the detached app running', async () => {
+    vi.useFakeTimers()
+    const child = new ChildProcess()
+    const unref = vi.spyOn(child, 'unref')
+    const kill = vi.spyOn(child, 'kill')
+    vi.mocked(spawn).mockReturnValueOnce(child)
+    const controller = new AbortController()
+    const reason = new Error('Host is closing')
+    const launched = launchDetachedApp('fixture-app', [], { watchMs: 100, signal: controller.signal })
+    const observed = expect(launched).rejects.toMatchObject({ cause: reason })
+    controller.abort(reason)
+    await observed
+    expect(unref).toHaveBeenCalledOnce()
+    expect(kill).not.toHaveBeenCalled()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it.each(['exit 0', 'exit 3', 'error'] as const)('ignores late %s after unref without killing the child', async (event) => {
     vi.useFakeTimers()
     const child = new ChildProcess()

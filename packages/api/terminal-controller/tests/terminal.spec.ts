@@ -35,6 +35,27 @@ async function attach(terminal: BrowserTerminal, id = 'first') {
 }
 
 describe('BrowserTerminal', () => {
+  it('refuses an attachment queued behind a write when close begins', async () => {
+    const { terminal, handle } = fixture()
+    await attach(terminal)
+    const entered = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    handle.write.mockImplementationOnce(async () => { entered.resolve(undefined); await release.promise })
+    const writing = terminal.write(attachment('first'), 'input')
+    try {
+      await entered.promise
+      const following = terminal.follow(attachment('late'), new AbortController().signal)[Symbol.asyncIterator]()
+      const refused = expect(following.next()).rejects.toMatchObject({ code: 'terminal/unavailable' })
+      const closing = terminal.close()
+      release.resolve(undefined)
+      await Promise.all([writing, refused, closing])
+      expect(handle.terminate).toHaveBeenCalledOnce()
+    } finally {
+      release.resolve(undefined)
+      await writing
+    }
+  })
+
   it('restores the screen after detach without re-executing the shell or replaying duplicate output', async () => {
     const { terminal, output, handle } = fixture()
     const first = await attach(terminal)
@@ -125,7 +146,7 @@ describe('BrowserTerminal', () => {
     first.controller.abort()
     await first.iterator.return?.()
     expect(terminal.info.controllerId).toBe(attachment('second'))
-    terminal.rename('build output')
+    await terminal.rename('build output')
     expect(await readFrame(second.iterator)).toMatchObject({ type: 'state', info: { title: 'build output', controllerId: 'second' } })
     await terminal.write(attachment('second'), 'pwd\r')
     expect(handle.write).toHaveBeenCalledWith('pwd\r')
