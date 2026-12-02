@@ -189,6 +189,7 @@ it('serves stopped project decisions to the exact signed-in account and never st
   const page = await get('/account/project-handoff' + query, cookie)
   expect(page.status).toBe(200)
   expect(page.headers.get('cache-control')).toContain('no-store')
+  expect(page.headers.get('content-security-policy')).toBe("frame-ancestors 'self'")
   expect(await page.text()).toContain('/account/api/project-decisions')
   const response = await get(path + query + '&sessionId=s', cookie)
   expect(await response.json()).toEqual({ decisions: [decision] })

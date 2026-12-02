@@ -73,6 +73,7 @@ describe('admin static hosting', () => {
     const nested = await fetch(`${base}/admin/projects/1`, { headers: { cookie, accept: 'text/html' } })
     expect(nested.status).toBe(200)
     expect(nested.headers.get('cache-control')).toBe('no-store')
+    expect(nested.headers.get('content-security-policy')).toBe("frame-ancestors 'none'")
     expect(await nested.text()).toContain('data-testid="admin-app"')
   })
 

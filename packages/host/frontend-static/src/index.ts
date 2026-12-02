@@ -163,7 +163,7 @@ export async function serveStatic(
   }
   res.writeHead(200, {
     'content-type': type,
-    ...(index ? { 'cache-control': 'no-store' } : isImmutable
+    ...(index ? { 'cache-control': 'no-store', 'content-security-policy': "frame-ancestors 'none'" } : isImmutable
       ? {
         'cache-control': 'public, max-age=31536000, immutable',
         ...(precompressed ? {} : { vary: 'accept-encoding' }),

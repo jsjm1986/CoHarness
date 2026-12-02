@@ -14,7 +14,7 @@ import {
 import type { UserRow, StreamSessionQualification } from './auth.ts'
 import type { GatewayConfig } from './config.ts'
 import type { EffectiveGrant } from './projects.ts'
-import { gateCopy, gateLanguage, stoppedPage, waitingPage, type GatePageLanguage } from './html.ts'
+import { gateCopy, gateLanguage, stoppedPage, TOP_LEVEL_FRAME_POLICY, waitingPage, type GatePageLanguage } from './html.ts'
 import { RuntimeLeaseUnavailableError, RuntimeStartBlockedError, runtimeTargetOf, type ProjectRuntime, type RuntimeTarget, type RuntimePreparationId } from './instances.ts'
 import { PRINCIPAL_HEADER, type GatewayPrincipalClaims, type GatewayPrincipalSigner, type PrincipalScope } from './principal.ts'
 import { isExplicitSessionRequest, isPreparedSessionRequest, isReadyRuntimeRead, isRuntimeAssetRequest, runtimeRequestPath } from './runtime-request-path.ts'
@@ -317,7 +317,7 @@ export function createProxyHandlers(
   function refuseStopped(req: IncomingMessage, res: ServerResponse, context: GatewayRequestContext, lang: GatePageLanguage): void {
     res.setHeader('cache-control', 'no-store')
     if (wantsHtml(req)) {
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': TOP_LEVEL_FRAME_POLICY })
       const handoff = deps.projectDecisions !== undefined && context.scope.kind === 'project' && !context.scope.steward && context.environment !== undefined
         ? { projectId: context.scope.projectId, runtimeId: context.environment.id, nodeId: context.environment.nodeId, principalId: context.user.id } : undefined
       res.end(stoppedPage(targetFor(context), lang, handoff))
@@ -423,7 +423,7 @@ export function createProxyHandlers(
         await request.admission
         const retryHeaders = { 'cache-control': 'no-store', 'retry-after': '2' }
         if (wantsHtml(req)) {
-          res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', ...retryHeaders })
+          res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': TOP_LEVEL_FRAME_POLICY, ...retryHeaders })
           res.end(waitingPage(lang))
         } else {
           res.writeHead(503, { 'content-type': 'application/json', ...retryHeaders })
@@ -515,7 +515,7 @@ export function createProxyHandlers(
         }
         const retryHeaders = { 'cache-control': 'no-store', 'retry-after': '2' }
         if (wantsHtml(req)) {
-          res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', ...retryHeaders })
+          res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': TOP_LEVEL_FRAME_POLICY, ...retryHeaders })
           res.end(waitingPage(lang))
         } else {
           res.writeHead(503, { 'content-type': 'application/json', ...retryHeaders })

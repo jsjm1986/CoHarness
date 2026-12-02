@@ -25,7 +25,7 @@ import type { RuntimeCredentialSubject } from './runtime-api.ts'
 import type { PrincipalScope } from './principal.ts'
 import { forwardRequestMatches, type GatewayForwardClaims, type GatewayForwardSessionCandidate } from './forwarded-principal.ts'
 import { PushRegistrationError, type GatewayPushService, type PushProvider } from './push-notifications.ts'
-import { gateCopy, gateLanguage, loginPage, passwordPage, environmentsPage, handoffAccountChangedPage, waitingPage, runtimeStartFailurePage, type RuntimeStartFailureReason, type RuntimeStartRetry } from './html.ts'
+import { gateCopy, gateLanguage, loginPage, passwordPage, environmentsPage, handoffAccountChangedPage, waitingPage, runtimeStartFailurePage, TOP_LEVEL_FRAME_POLICY, type RuntimeStartFailureReason, type RuntimeStartRetry } from './html.ts'
 import { RuntimeStartObservations } from './runtime-start-observation.ts'
 import { NodeServiceResponseUnknownError } from './node-service-proxy.ts'
 import { browserReturnPath } from './browser-return.ts'
@@ -362,8 +362,8 @@ async function readBody(req: IncomingMessage, limit = 1024 * 1024): Promise<stri
   return Buffer.concat(chunks).toString()
 }
 
-function send(res: ServerResponse, status: number, body: string, type = 'text/html; charset=utf-8'): void {
-  res.writeHead(status, { 'content-type': type })
+function send(res: ServerResponse, status: number, body: string, type = 'text/html; charset=utf-8', framePolicy = TOP_LEVEL_FRAME_POLICY): void {
+  res.writeHead(status, { 'content-type': type, ...(type.startsWith('text/html') ? { 'content-security-policy': framePolicy } : {}) })
   res.end(body)
 }
 
@@ -1590,7 +1590,7 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
         req.resume()
         if (pathname === '/account/project-handoff' && wantsHtml(req)) {
           res.setHeader('cache-control', 'no-store')
-          send(res, 409, handoffAccountChangedPage(gateLanguage(req.headers.cookie)), 'text/html; charset=utf-8')
+          send(res, 409, handoffAccountChangedPage(gateLanguage(req.headers.cookie)), 'text/html; charset=utf-8', "frame-ancestors 'self'")
         } else if (runtimeStart && wantsHtml(req)) {
           res.setHeader('cache-control', 'no-store')
           send(res, 409, runtimeStartFailurePage('changed', null, gateLanguage(req.headers.cookie)), 'text/html; charset=utf-8')
@@ -2345,7 +2345,7 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
           const visible = await deps.projectDecisions.listProjectDecisions(user.id, runtimeId, projectId, sessionId)
           initial = visible.find(row => row.sessionId === sessionId && row.decisionId === decisionId && row.callId === callId) ?? null
         }
-        send(res, 200, projectHandoffPage(gateLanguage(req.headers.cookie), user.id, initial), 'text/html; charset=utf-8'); return
+        send(res, 200, projectHandoffPage(gateLanguage(req.headers.cookie), user.id, initial), 'text/html; charset=utf-8', "frame-ancestors 'self'"); return
       }
       if (decisionList) {
         const sessions = selection.getAll('sessionId')

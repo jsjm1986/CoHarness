@@ -1,5 +1,8 @@
 import { MIN_PASSWORD_LENGTH, MAX_PASSWORD_LENGTH } from './password.ts'
 
+/** Enforced on executable application pages that only open as top-level documents. */
+export const TOP_LEVEL_FRAME_POLICY = "frame-ancestors 'none'"
+
 /** Escape one value before inserting it into Gateway-owned HTML. */
 export function escapeHtml(value: string): string {
   return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')

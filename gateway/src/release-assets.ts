@@ -18,6 +18,7 @@ import Negotiator from 'negotiator'
 import { BROWSER_RELEASE_ASSET_CACHE_CONTROL, isImmutableRuntimeAssetRequest } from './runtime-request-path.ts'
 import { brotliCompress, constants, gzip } from 'node:zlib'
 import { sendCompressed } from './http-compression.ts'
+import { TOP_LEVEL_FRAME_POLICY } from './html.ts'
 import type { RuntimeId, RuntimeNodeId } from './runtime-catalog.ts'
 import type { AccountThemePreferences } from './account-preferences.ts'
 
@@ -233,11 +234,12 @@ export class ReleaseAssets {
     let html = template.replace(DEFERRED_INDEX_MARKER, () =>
       `<script type="application/json" id="dsh-runtime-bootstrap">${encoded}</script>`)
     if (theme !== undefined) html = inlineDeferredTheme(html, theme)
+    const headers = { 'cache-control': 'no-store', 'content-security-policy': TOP_LEVEL_FRAME_POLICY }
     if (req !== undefined) {
-      await sendCompressed(req, res, 200, html, 'text/html; charset=utf-8', { 'cache-control': 'no-store' })
+      await sendCompressed(req, res, 200, html, 'text/html; charset=utf-8', headers)
       return true
     }
-    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', ...headers })
     res.end(html)
     return true
   }
