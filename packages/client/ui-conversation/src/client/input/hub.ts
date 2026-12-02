@@ -163,6 +163,20 @@ export class InputHub implements SessionInputResolver {
         actx.on('slash/input-insert-text', req =>
           shell.insertText(req.text, req.span, req.continue === true) ? true : undefined),
       ]
+      if (pending !== undefined && shell.snapshot.draft !== '') {
+        const sessions = this.sessions()
+        if (sessions.scope(id) === actx) {
+          reconcileOwner()
+        } else {
+          // The first owner's publication makes this generation available to retain.
+          const stop = sessions.retainInfo(id).subscribe(() => {
+            if (sessions.scope(id) !== actx) return
+            stop()
+            reconcileOwner()
+          })
+          offs.push(stop)
+        }
+      }
       return () => {
         this.disposeShells.delete(dispose)
         for (const off of offs) off()

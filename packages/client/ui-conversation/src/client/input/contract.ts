@@ -127,7 +127,8 @@ export interface SessionInputResolver {
   /**
    * Apply draft initialization to one Session — immediately when its shell
    * exists, or at shell creation otherwise. A live submission owns the draft
-   * and refuses the change; the latest request supersedes an unconsumed one.
+   * and refuses the change. The latest request supersedes an unconsumed one.
+   * A nonempty prefill retains its Session as soon as that generation exists.
    * @param sessionId - target Session.
    * @param options - prompt text and/or the clear flag.
    */
