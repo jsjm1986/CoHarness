@@ -1,3 +1,5 @@
+import { formatCompactTokens } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { TokenUsageProjection } from '@deepseek-ai/dsh-token-meter/client'
 import type { ComposerBarProps } from '../contract/slots.ts'
 
 /**
@@ -7,11 +9,8 @@ import type { ComposerBarProps } from '../contract/slots.ts'
  * @returns a compact localized token string.
  */
 export function formatTokens(value: number, t: ComposerBarProps['t']): string {
-  const scaled = (candidate: number): string =>
-    candidate >= 100 ? String(Math.round(candidate)) : String(Math.round(candidate * 10) / 10)
-  if (value < 1_000) return String(value)
-  if (value < 1_000_000) return t('number.thousand', { value: scaled(value / 1_000) })
-  return t('number.million', { value: scaled(value / 1_000_000) })
+  return formatCompactTokens(value, (unit, amount) =>
+    t(unit === 'thousand' ? 'number.thousand' : 'number.million', { value: amount }))
 }
 
 /**
@@ -59,15 +58,16 @@ function displayPercentUnits(units: number, decimalPlaces: 0 | 1): string {
  * @param cacheReadTokens - number of prompt tokens served from cache.
  * @param promptTokens - total prompt tokens used as the denominator.
  * @param decimalPlaces - requested precision, either zero or one decimal place.
+ * @param missedInputTokens - independently recorded misses when rounding a cumulative total can hide a missed token.
  * @returns the formatted percentage, or `null` when the denominator is zero.
  */
 export function formatCacheHitPercent(
   cacheReadTokens: number,
   promptTokens: number,
   decimalPlaces: 0 | 1 = 0,
+  missedInputTokens = promptTokens - cacheReadTokens,
 ): string | null {
   if (promptTokens === 0) return null
-  const missedInputTokens = promptTokens - cacheReadTokens
   if (missedInputTokens === 0) return '100'
   const rounded = roundedPercentUnits(cacheReadTokens, promptTokens, decimalPlaces)
   const full = decimalPlaces === 0 ? 100 : 1_000
@@ -90,4 +90,25 @@ export function formatCacheHitPercent(
     }
   }
   return `99.${'9'.repeat(places - 1)}${10 - loss}`
+}
+
+/**
+ * Display-ready cache-hit share of prompt-side input over the whole durable log.
+ * @param usage - the session's token-usage projection value.
+ * @returns integer text when integer rounding stays below 100, otherwise the
+ * minimum decimal precision that still rounds below 100; a full hit returns
+ * 100, and no billed input returns null.
+ */
+export function cacheHitPercent(usage: TokenUsageProjection): string | null {
+  const missed = usage.uncachedInputTokens + usage.cacheWriteTokens
+  return formatCacheHitPercent(usage.cacheReadTokens, billedInputTokens(usage), 0, missed)
+}
+
+/**
+ * Sum the three disjoint prompt-side billing buckets.
+ * @param usage - the session's token-usage projection value.
+ * @returns billed input tokens.
+ */
+export function billedInputTokens(usage: TokenUsageProjection): number {
+  return usage.uncachedInputTokens + usage.cacheReadTokens + usage.cacheWriteTokens
 }

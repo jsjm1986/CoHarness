@@ -30,6 +30,10 @@ const LOAD_MORE_EXPECTED = fileURLToPath(new URL(
   './snapshots/trajectory-virtualization/load-more.expected.md',
   import.meta.url,
 ))
+const FILTERED_EXPECTED = fileURLToPath(new URL(
+  './snapshots/trajectory-virtualization/filtered-row.expected.md',
+  import.meta.url,
+))
 const SESSION_ID = 'trajectory-virtualization-e2e'
 const FIXTURE = createChatScrollFixture({
   markerPrefix: 'TRAJECTORY_VIRTUAL',
@@ -346,6 +350,15 @@ describe('web e2e: Trajectory virtualization over tail-paged history', () => {
       warnings: tripwire.warnings,
     }).toEqual({ pageErrors: [], warnings: [] })
     expect(await logicalRows(page)).toBeGreaterThanOrEqual(residentRows)
+    const search = page.getByRole('searchbox', { name: 'Search trajectory' })
+    await search.fill(FIXTURE.markers.user(1))
+    await expect.poll(() => logicalRows(page)).toBe(1)
+    const filteredRow = '[data-trajectory-scroll] tr[data-trajectory-row-key]'
+    await page.locator(filteredRow).filter({ hasText: FIXTURE.markers.user(1) }).waitFor()
+    await compareOrRefreshGolden(
+      FILTERED_EXPECTED, await captureStableAria(page, filteredRow, scaffold.workspaceCwd), MODE,
+    )
+    await search.fill('')
   }, 180_000)
 
   it.skipIf(MODE === 'record').each(responsiveViewports)('$name keeps the ledger and selected record reachable', async ({ name, width, height }) => {

@@ -1023,6 +1023,7 @@ export const InputBar = memo(function InputBar({
         {accessory !== undefined && <div className={css.accessory}>{accessory}</div>}
         {renderSlot('conversation.input.attachments', {
           attachments,
+          lockedImageIds: input?.lockedImageIds,
           canAcceptDrop,
           active,
           onAddImages: intakeFiles,

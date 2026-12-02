@@ -309,6 +309,8 @@ export interface InputState {
   readonly imageIds: readonly DraftAttachmentId[]
   /** Ordered runtime-only document ids; metadata stays in ConversationController. */
   readonly documentIds: readonly DraftDocumentId[]
+  /** Draft image ids reserved by the active submission. */
+  readonly lockedImageIds?: readonly DraftAttachmentId[]
   /** Draft document ids reserved by a pending submission; omitted when none are reserved. */
   readonly lockedDocumentIds?: readonly DraftDocumentId[]
   /** Monotonic draft revision (span CAS compares against this). */

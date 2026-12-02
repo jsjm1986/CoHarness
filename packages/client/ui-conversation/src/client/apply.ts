@@ -692,13 +692,12 @@ export function apply(ctx: Context): void {
                 const from = inputHub.shell(sessionId)
                 const to = inputHub.shell(nextId)
                 const draft = from.draftSnapshot()
-                const { imageIds, documentIds } = from.snapshot
-                if (imageIds.length === 0 || to.addImages(imageIds)) {
+                const { documentIds } = from.snapshot
+                if (from.transferImagesTo(to)) {
                   if (draft.text !== '' || draft.references.length > 0) {
                     to.setDraft(draft)
                     from.setDraft('')
                   }
-                  for (const id of imageIds) from.removeImage(id)
                   const conversation = concreteConversation(ctx)
                   const moved: DraftDocumentId[] = []
                   for (const doc of conversation.documentStore(sessionId).getSnapshot()) {
@@ -837,8 +836,7 @@ export function apply(ctx: Context): void {
           return null
         },
         removeImage: (id) => {
-          conversation.releaseDraftImage(id)
-          shell.removeImage(id)
+          if (shell.removeImage(id)) conversation.releaseDraftImage(id)
         },
         removeDocument: (id) => {
           if (shell.removeDocument(id)) conversation.removeDraftDocument(sessionId, id)

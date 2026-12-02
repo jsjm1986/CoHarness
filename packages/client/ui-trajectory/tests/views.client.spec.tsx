@@ -40,6 +40,7 @@ import {
   TrajectoryView, type TrajectoryViewInjected,
 } from '../src/client/TrajectoryView.tsx'
 import { createTrajectoryDurationStore } from '../src/client/duration-store.ts'
+import { TrajectorySearchIndex } from '../src/client/trajectory-search-index.ts'
 import type { TrajectorySnapshot } from '../src/client/trajectory-contract.ts'
 import { deriveTrajectoryTimeline } from '../src/client/timeline.ts'
 import { t as tTrajectory, tZh } from './locale.client.ts'
@@ -1232,6 +1233,42 @@ describe('TrajectoryView state', () => {
     expect(within(screen.getByRole('tabpanel')).getByText(status)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '助手消息' }))
     expect(within(screen.getByRole('tabpanel')).getByText(status)).toBeTruthy()
+  })
+
+  it('filters new stream text immediately while indexing settled history only on demand', () => {
+    const index = vi.spyOn(TrajectorySearchIndex.prototype, 'search')
+    const initial = historySnapshot(NODES)
+    const trajectory = initial.views.get('trajectory')!
+    const read = (text: string) => historySnapshot(NODES, {
+      ...trajectory, partial: { turn: 3, step: 1, blocks: [{ kind: 'text', text }] },
+    })
+    const store = createSnapshotStore(read('waiting'))
+    try {
+      render(<TrajectoryView
+        {...standaloneProps([])} {...standalonePreferences()}
+        useSession={bindSnapshotSelector(store)}
+        loadOlder={() => Promise.resolve(false)} ensureHistoryDetail={() => Promise.resolve()}
+      />)
+      act(() => { store.set(read('partial')) })
+      expect(index).not.toHaveBeenCalled()
+      const search = screen.getByRole('searchbox')
+      fireEvent.change(search, { target: { value: 'NEEDLE' } })
+      expect(index).toHaveBeenCalledTimes(2)
+      expect(screen.queryByRole('row', { name: /needle/i })).toBeNull()
+      index.mockClear()
+      act(() => { store.set(read('partial needle')) })
+      expect(screen.getByRole('row', { name: /partial needle/i })).toBeTruthy()
+      expect(index).toHaveBeenCalledTimes(1)
+      expect(index.mock.calls[0]?.[0].map(turn => turn.turn)).toEqual([3])
+      act(() => { store.set(read('stream replaced')) })
+      expect(screen.queryByRole('row', { name: /needle/i })).toBeNull()
+      fireEvent.change(search, { target: { value: '' } })
+      index.mockClear()
+      act(() => { store.set(read('unfiltered')) })
+      expect(index).not.toHaveBeenCalled()
+    } finally {
+      index.mockRestore()
+    }
   })
 
   it('persists the duration preference through the runtime snapshot-store seam', () => {

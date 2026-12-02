@@ -150,6 +150,22 @@ describe('ComposerAttachments', () => {
     expect(view.queryByRole('dialog', { name: '原图预览' })).toBeNull()
   })
 
+  it('keeps a reserved image available for preview and only enables removing unreserved images', () => {
+    const reserved = attachment('reserved')
+    const available = attachment('available')
+    const onRemoveImage = vi.fn()
+    const view = render(<ComposerAttachments {...props({
+      attachments: [reserved, available], lockedImageIds: [reserved.id], onRemoveImage,
+    })} />)
+    const button = view.getByRole('button', { name: '移除图片 reserved.png' })
+    expect(button.hasAttribute('disabled')).toBe(true)
+    fireEvent.click(button)
+    fireEvent.click(view.getByRole('button', { name: '移除图片 available.png' }))
+    expect(onRemoveImage.mock.calls).toEqual([[available.id]])
+    fireEvent.click(view.getAllByTitle('查看原图')[0]!)
+    expect(view.getByRole('dialog', { name: '原图预览' })).toBeTruthy()
+  })
+
   it('labels an unnamed attachment and its original-image preview', () => {
     const image = attachment('unnamed', '')
     const view = render(<ComposerAttachments {...props({ attachments: [image] })} />)

@@ -45,6 +45,8 @@ export interface ComposerDocument extends DraftDocument {
 export interface ComposerAttachmentsOwnerProps {
   /** Browser-owned draft images in input order. */
   attachments: readonly ComposerAttachment[]
+  /** Draft images reserved for admission remain available to preview. */
+  lockedImageIds?: readonly DraftAttachmentId[] | undefined
   /** Whether a document-level file drop may add images now. */
   canAcceptDrop: boolean
   /** Whether this composer owns page-level drop gestures. */

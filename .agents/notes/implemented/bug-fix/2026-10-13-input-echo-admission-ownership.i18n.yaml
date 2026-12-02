@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-10-13-input-echo-admission-ownership.md
 document:
-  en: 076eeb2cc5c818c62d152ede44ea3b1d2d068183
-  zh: 16491691171ad989200336127e19e8f49b5f262f
+  en: 9d4d62581a0873d2a6f33e6d6c0c2c3e1d591f7a
+  zh: 14f3aefaeaca27f6637fc40035cb8a225e3fd83d
 /agent-note-input-echo-admission-ownership-queue-durable-dedup-deferred-failure-assistant-retention:
   en: db6167dd0f232022
   zh: 8e0dbf5a591dd9fe
@@ -18,8 +18,8 @@ document:
   en: 38bb30f0def72d70
   zh: 0b1f43cba888af4e
 /agent-note-input-echo-admission-ownership-queue-durable-dedup-deferred-failure-assistant-retention/consequences:
-  en: 951169f11966e0de
-  zh: 82958f1b9e3cea00
+  en: 993b9744934a0158
+  zh: 3738dc79a4c67275
 /agent-note-input-echo-admission-ownership-queue-durable-dedup-deferred-failure-assistant-retention/verification:
   en: c5aeed530f617769
   zh: 83352cac34df50a2

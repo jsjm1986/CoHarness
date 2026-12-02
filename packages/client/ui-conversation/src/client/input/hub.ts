@@ -233,14 +233,15 @@ export class InputHub implements SessionInputResolver {
    */
   discardDraft(id: SessionId): void {
     const shell = this.shells.get(id)?.shell
-    if (shell === undefined) return
+    if (shell === undefined || !shell.attachmentsEditable) return
     const snapshot = shell.snapshot
     const conversation = this.conversation()
-    for (const imageId of snapshot.imageIds) conversation.releaseDraftImage(imageId)
-    conversation.releaseDraftDocuments(id, snapshot.documentIds)
+    for (const imageId of snapshot.imageIds) {
+      if (shell.removeImage(imageId)) conversation.releaseDraftImage(imageId)
+    }
+    const removed = snapshot.documentIds.filter(documentId => shell.removeDocument(documentId))
+    conversation.releaseDraftDocuments(id, removed)
     shell.setDraft('')
-    shell.pruneImages([])
-    shell.pruneDocuments([])
   }
 
   /**
