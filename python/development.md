@@ -6,7 +6,7 @@ Follow the workflow for the contributor outcome you need: build runtime artifact
 
 ## Build runtime artifacts
 
-The executable builder installs the runtime’s production dependencies from the repository lockfile in its staging directory. Build the platform executable from the repository root.
+The executable builder installs the runtime’s production dependencies from the repository lockfile in its staging directory. When reusing a checkout for a release, run `pnpm run clean` before compiling the selected commit. Incremental builds can leave obsolete JavaScript under `lib/` that the executable would include. Build the platform executable from the repository root.
 
 ```sh
 pnpm install

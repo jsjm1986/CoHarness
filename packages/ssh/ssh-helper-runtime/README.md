@@ -33,7 +33,7 @@ This private workspace produces release archives; it is not a profile plugin or 
 pnpm exec tsx scripts/build-exe-for-ssh-helper.ts
 ```
 
-The builder requires Node 24, a C/C++ compiler and the development headers from that Node installation. Linux additionally needs `musl-gcc`; its node-pty addon must meet the glibc baseline. The [native workflow](../../../.github/workflows/build-exe-for-ssh-helper.yml) prepares the compatible addon before packaging. `--target` selects one native target, `--skip-build` reuses prepared JS/native outputs, and `--dry-run` validates the target and dependency declarations without building.
+The builder requires Node 24, a C/C++ compiler and the development headers from that Node installation. Linux additionally needs `musl-gcc`; its node-pty addon must meet the glibc baseline. The [native workflow](../../../.github/workflows/build-exe-for-ssh-helper.yml) prepares the compatible addon before packaging. When reusing a checkout for a release, run `pnpm run clean` before compilation so obsolete `lib/` files stay out of the executable. `--target` selects one native target, `--skip-build` reuses JS and native outputs from the selected commit, and `--dry-run` validates the target and dependency declarations without building.
 
 | Target | Native archive | Checked deployment baseline |
 |---|---|---|

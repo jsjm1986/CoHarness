@@ -33,7 +33,7 @@ kind: "package-library"
 pnpm exec tsx scripts/build-exe-for-ssh-helper.ts
 ```
 
-构建器需要 Node 24、C/C++ 编译器和该 Node 安装附带的开发头文件。Linux 还需要 `musl-gcc`，其 node-pty 扩展必须满足 glibc 基线。[原生构建工作流](../../../.github/workflows/build-exe-for-ssh-helper.yml) 在打包前准备兼容扩展。`--target` 选择一个原生目标，`--skip-build` 复用已准备的 JS／原生输出，`--dry-run` 校验目标与依赖声明而不构建。
+构建器需要 Node 24、C/C++ 编译器和该 Node 安装附带的开发头文件。Linux 还需要 `musl-gcc`，其 node-pty 扩展必须满足 glibc 基线。[原生构建工作流](../../../.github/workflows/build-exe-for-ssh-helper.yml) 在打包前准备兼容扩展。复用已有工作区制作发行包时，请在编译前运行 `pnpm run clean`，避免将 `lib/` 里的过期文件打进可执行文件。`--target` 选择一个原生目标，`--skip-build` 复用所选提交的 JS 和原生构建产物，`--dry-run` 校验目标与依赖声明而不构建。
 
 | 目标 | 原生发行包 | 检查的部署基线 |
 |---|---|---|
