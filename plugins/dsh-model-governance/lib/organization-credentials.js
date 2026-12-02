@@ -26,14 +26,14 @@ export class OrganizationCredentialLayer {
         return this.providers.snapshot().providers.some(provider => provider.credentialRef === ref);
     }
     /** @inheritdoc */
-    async resolve(ref, model) {
+    async resolve(ref, model, signal) {
         if (model === undefined)
             return undefined;
         const provider = this.providers.snapshot().providers.find(candidate => candidate.credentialRef === ref
             && candidate.provider === model.provider && candidate.baseURL === model.baseURL);
         if (provider === undefined)
             return undefined;
-        const credential = organizationCredentialResponse(await this.fetch(ref, provider));
+        const credential = organizationCredentialResponse(await this.fetch(ref, provider, false, signal));
         return credential.configured
             ? { value: credential.value, source: this.sourceOf(ref) }
             : undefined;
@@ -48,11 +48,12 @@ export class OrganizationCredentialLayer {
             writable: false,
         };
     }
-    async fetch(ref, model, describe = false) {
+    async fetch(ref, model, describe = false, signal) {
         const response = await this.gateway.request('/internal/runtime/model-credential', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ ref, provider: model.provider, baseURL: model.baseURL, ...describe ? { describe: true } : {} }),
+            ...signal === undefined ? {} : { signal },
         });
         if (!response.ok) {
             throw new Error(`model-governance: managed credential request failed with HTTP ${String(response.status)}`);
@@ -61,6 +62,7 @@ export class OrganizationCredentialLayer {
             return await response.json();
         }
         catch {
+            signal?.throwIfAborted();
             throw new Error('model-governance: managed credential response is not valid JSON');
         }
     }
