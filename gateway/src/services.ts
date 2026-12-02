@@ -1,4 +1,4 @@
-import type { RuntimeId } from './runtime-catalog.ts'
+import type { ReviewedRuntime, RuntimeId } from './runtime-catalog.ts'
 import type { AuditQueryFilter, AuditRow } from './audit.ts'
 import type { GatewayAccountPreferencesService } from './account-preferences.ts'
 import type { LoginDenied, LoginResult, UserRow, VerifiedPassword } from './auth.ts'
@@ -53,7 +53,7 @@ import type { PostgresDocumentCatalogService } from './postgres/document-catalog
 export type Awaitable<T> = T | Promise<T>
 
 /** One account with a local assignment summary; multiple or absent Runtimes have no single port. */
-export type GatewayUserListRow = UserRow & { port: number | null; instanceState: string; runtimeCount?: number }
+export type GatewayUserListRow = UserRow & { port: number | null; instanceState: string; runtimeCount?: number; instanceRuntime?: ReviewedRuntime }
 
 /** Authentication operations consumed by the Gateway HTTP server. */
 export interface GatewayAuthService {

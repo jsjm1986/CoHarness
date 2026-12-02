@@ -2,10 +2,12 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '../api.ts'
+import { runtimeFixture } from '../components/runtime-fixture.ts'
 import { MemoryRouter } from 'react-router-dom'
 import { UsersPage } from './UsersPage.tsx'
 
-vi.mock('../api.ts', () => ({
+vi.mock('../api.ts', async importOriginal => ({
+  ...await importOriginal<typeof api>(),
   listUsers: vi.fn(),
   createUser: vi.fn(),
   deleteUser: vi.fn(),
@@ -112,6 +114,34 @@ describe('UsersPage', () => {
 
     expect(await screen.findAllByText('运行中')).toHaveLength(2)
     expect(screen.queryAllByText('ready')).toHaveLength(0)
+  })
+
+  it.each([['stop', '停止实例'], ['restart', '重启实例']] as const)('submits %s for the single assignment displayed on this computer', async (action, label) => {
+    const runtime = runtimeFixture('user', alice.id)
+    const instanceRuntime = { id: runtime.id, node: { id: runtime.node.id }, generation: runtime.generation }
+    vi.mocked(api.listUsers).mockResolvedValue([{ ...alice, instanceState: 'ready', runtimeCount: 1, instanceRuntime }])
+    render(<MemoryRouter><UsersPage /></MemoryRouter>)
+    await userEvent.click((await screen.findAllByRole('button', { name: label }))[0]!)
+    expect(api.controlInstance).toHaveBeenCalledWith(alice.id, action, instanceRuntime)
+  })
+
+  it('refreshes the personal assignment after a stale click without resending it', async () => {
+    const runtime = runtimeFixture('user', alice.id)
+    const user = { ...alice, instanceState: 'ready', runtimeCount: 1, instanceRuntime: runtime }
+    vi.mocked(api.listUsers).mockResolvedValueOnce([user]).mockResolvedValue([{ ...user, instanceState: 'stopped' }])
+    vi.mocked(api.controlInstance).mockRejectedValueOnce(new api.AdminRequestError(409, 'changed', 'INSTANCE_GENERATION_CHANGED'))
+    render(<MemoryRouter><UsersPage /></MemoryRouter>)
+    await userEvent.click((await screen.findAllByRole('button', { name: '重启实例' }))[0]!)
+    expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'Runtime 的归属或代次已变化，本次操作已取消。请核对列表后再操作。')
+    expect(screen.getAllByRole('button', { name: '重启实例' })[0]).toHaveProperty('disabled', true)
+    expect(api.controlInstance).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([0, 1])('holds destructive controls without a concrete assignment when the computer reports %s', async count => {
+    vi.mocked(api.listUsers).mockResolvedValue([{ ...alice, runtimeCount: count, instanceState: 'ready' }])
+    render(<MemoryRouter><UsersPage /></MemoryRouter>)
+    expect((await screen.findAllByRole('button', { name: '停止实例' }))[0]).toHaveProperty('disabled', true)
+    expect(screen.getAllByRole('button', { name: '重启实例' })[0]).toHaveProperty('disabled', true)
   })
 
   it('enables restart only while the instance is ready', async () => {

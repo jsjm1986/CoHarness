@@ -266,6 +266,8 @@ macOS 压力命令具有采样期限，并等待进程实际关闭，包括客�
 
 显式 Admin 启动、停止、重启在生命周期和准入等待期间保留服务端认证的发起管理员。撤权会在后续影响之前返回403；已经获准的停止或取消可能保持完成。停止之后撤权会使重启保持 Runtime 停止。数据库取连接容量不足返回 `503 DB_CHECKOUT_QUEUE_FULL`；决定是否重试之前先重新加载当前状态。项目设置链接也在被动启动和热复用期间保留同一发起管理员；手动停止的 Runtime 仍需显式启动。自定义适配器遵循[管理员控制指南](../docs/upgrade-guide/v0.2.1-rc.1.coharness.1/administrator-runtime-control/guide.zh.md)。
 
+在提供 Runtime 目录的电脑上，项目页和账号页按管理员所见的 Runtime ID、电脑和代次提交停止或重启。代次变化时，服务端在停止进程前返回 HTTP 409。再次操作前需刷新实例信息。
+
 终端和插件管理采用相同的[当前管理员响应规则](../.agents/notes/implemented/bug-fix/2026-10-29-administrator-runtime-control.zh.md)：撤权会阻止普通响应返回，并中断后续流式片段。重试已获准的修改前，先检查当前状态。
 
 Gateway 初始化保留活跃分配及其容量预留。macOS/Linux 本地 Runtime 由独立监督进程持有，使用经过认证的回环控制，以及 `HGW_STATE_ROOT/local-runtime-supervisors` 下的私有记录。恢复绑定节点、所有者、代次、凭据指纹、内核启动标识与未被替换的锁 inode。明确确认不同的内核启动身份后，只有取得当前独占锁才允许重新挂载后的设备号变化，并提交终态停止证据；同次启动中的设备变化与 inode 变化仍被拒绝。停止意图阻止延迟分配。只有内核租约空闲且该分配的进程范围有退出证据后，才释放容量。恢复不会向从磁盘读取的 PID 发送信号。证据缺失或损坏时保留占用。监督不可达时返回 `503 INSTANCE_UNAVAILABLE`；确认本地退出后才允许新代次。Systemd 使用捕获的代次与凭据指纹重新挂接，查询失败时保留占用，除非 systemctl 报告单元未活跃或不存在。参见[本地监督决策](../.agents/notes/implemented/architecture/2026-10-25-local-runtime-supervisor.zh.md)。

@@ -10,7 +10,7 @@ import { parseConversationArchiveId, type ConversationArchiveId } from './archiv
 import { auditSummary } from './audit-summary.ts'
 import { RuntimeStartBlockedError, RuntimeStopError, RuntimeGenerationConflictError, type RuntimeTarget } from './instances.ts'
 import { RuntimeManagementError } from './runtime-management.ts'
-import { runtimeManagementApi } from './runtime-management-api.ts'
+import { reviewedRuntimeGeneration, runtimeManagementApi } from './runtime-management-api.ts'
 import { RUNTIME_SHUTDOWN_OUTCOME_HEADER } from './runtime-shutdown.ts'
 import { RuntimeCatalogError, type RuntimeId, type RuntimeNodeId } from './runtime-catalog.ts'
 import { RuntimeCapacityError } from './runtime-capacity.ts'
@@ -127,6 +127,16 @@ function parseObject(body: string): Record<string, unknown> {
   try { value = JSON.parse(body) } catch { throw new Error('invalid json') }
   if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error('invalid json')
   return value as Record<string, unknown>
+}
+
+function stopAdminRuntime(deps: GatewayDeps, actor: UserRow, target: RuntimeTarget, body: string) {
+  const input = body.trim() === '' ? {} : parseObject(body)
+  if (Object.keys(input).length === 0) {
+    return deps.instances.stop(target.kind === 'user' && target.runtimeId === undefined ? target.id : target, 'manual', actor.id)
+  }
+  const generation = reviewedRuntimeGeneration(input)
+  if (target.runtimeId === undefined) throw new RuntimeManagementError(400, 'runtime-management/invalid-request')
+  return deps.instances.withStopped(target, async (_lease, receipt) => receipt, actor.id, generation, 'control')
 }
 
 function str(obj: Record<string, unknown>, key: string): string | undefined {
@@ -1480,7 +1490,7 @@ async function dispatch(
     if (target === null) { await reply.error(404, 'user not found'); return true }
     const address = await selectedAdminRuntime(deps, admin, req, { kind: 'user', id: userId })
     const subject = { ...target, ...(address.runtimeId === undefined ? {} : { runtimeId: address.runtimeId }) }
-    const stopped = op === 'start' ? undefined : await deps.instances.stop(address.runtimeId === undefined ? userId : address, 'manual', admin.id)
+    const stopped = op === 'start' ? undefined : await stopAdminRuntime(deps, admin, address, body)
     if (op !== 'stop') await deps.instances.ensureRunning(subject, 'explicit', admin.id)
     await write(`admin.instances.${op}`, { id: userId, runtimeId: address.runtimeId, ...stopped })
     if (stopped !== undefined) res.setHeader(RUNTIME_SHUTDOWN_OUTCOME_HEADER, stopped.shutdownOutcome)
@@ -2054,7 +2064,7 @@ async function dispatch(
     if (project === null) { await reply.error(404, 'project not found'); return true }
     const target = { kind: 'project' as const, id: projectId }
     const selected = await selectedAdminRuntime(deps, admin, req, target)
-    const stopped = op === 'start' ? undefined : await deps.instances.stop(selected, 'manual', admin.id)
+    const stopped = op === 'start' ? undefined : await stopAdminRuntime(deps, admin, selected, body)
     if (op !== 'stop') {
       await deps.instances.ensureRunning({ ...selected, kind: 'project', name: project.name, path: project.path, steward: project.kind === 'steward' }, 'explicit', admin.id)
     }
@@ -2121,6 +2131,7 @@ async function dispatch(
           runtimeState,
           runtimeGeneration,
           ...assignment,
+          ...(assignment === undefined && deps.runtimeCatalog?.resolveForAdministrator !== undefined ? { runtimeSelectionUnavailable: true } : {}),
           filesystemManagedIn: '/admin',
           ...(projectModelSummary === undefined ? {} : { projectModels: projectModelSummary }),
         },

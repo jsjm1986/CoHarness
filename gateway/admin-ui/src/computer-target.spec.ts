@@ -2,7 +2,8 @@ import { parseConversationArchiveId } from '../../src/archive-identity.ts'
 /** Existing Admin operations retain their document's computer without changing center enrollment. */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { adminComputerBase, adminComputerRequestUrl, adminComputerTarget } from './computer-target.ts'
-import { controlInstance, exportArchive, getAdminComputerContext, getProjectModelAccess, getProjectUsage, getUserComputerProfile, listAudit, listModelProviders, listNodeAccess, listUsageContributors, listUsageOverview, listUsers, patchUser, resetPassword, setAllProjectModelAccess, setProjectModelAccess, setQuota } from './api.ts'
+import { runtimeFixture } from './components/runtime-fixture.ts'
+import { controlInstance, controlProjectInstance, exportArchive, getAdminComputerContext, getProjectModelAccess, getProjectUsage, getUserComputerProfile, listAudit, listModelProviders, listNodeAccess, listUsageContributors, listUsageOverview, listUsers, patchUser, resetPassword, setAllProjectModelAccess, setProjectModelAccess, setQuota } from './api.ts'
 
 const node = '61f22202-1c02-4a3c-8d34-f11222333444'
 const base = `/admin/computers/${node}`
@@ -54,6 +55,20 @@ it('keeps account administration at the center while instance and audit reads fo
     `/admin/api/audit?actionPrefix=admin.&limit=20&dshNode=${node}`,
   ])
   expect(fetch.mock.calls[1]![1]).toMatchObject({ method: 'PATCH', body: '{"status":"disabled"}', credentials: 'same-origin' })
+})
+
+it('sends the reviewed allocation and generation even when the document is on a different computer', async () => {
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 204 }))
+  const project = runtimeFixture('project', 7)
+  const user = runtimeFixture('user', 8)
+  await controlProjectInstance(7, 'stop', project)
+  await controlInstance(8, 'restart', user)
+  expect(fetch.mock.calls).toEqual([
+    [`/admin/api/projects/7/instance/stop?dshNode=${project.node.id}&dshRuntime=${project.id}`,
+      expect.objectContaining({ method: 'POST', body: JSON.stringify({ generation: project.generation }) })],
+    [`/admin/api/users/8/instance/restart?dshNode=${user.node.id}&dshRuntime=${user.id}`,
+      expect.objectContaining({ method: 'POST', body: JSON.stringify({ generation: user.generation }) })],
+  ])
 })
 
 it('keeps shared model, usage and quota operations available independently of the selected computer', async () => {

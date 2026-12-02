@@ -11,6 +11,7 @@ import {
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { AdminLink } from '../admin-navigation.tsx'
 import {
+  AdminRequestError,
   createUser,
   deleteUser,
   listUsers,
@@ -46,6 +47,7 @@ import {
 } from '../components/users.tsx'
 import { adminLanguage, translateCopy } from '../language.ts'
 import { zh as usersZh, en as usersEn } from './users.copy.ts'
+import * as runtimeCopy from '../runtime.copy.ts'
 
 /**
  * Show the computer-scoped user list and its administration actions.
@@ -90,8 +92,11 @@ export function UsersPage({ prepareNextPage }: { prepareNextPage?: () => (() => 
       await reload()
       return true
     } catch (cause) {
-      setError(messageFrom(cause))
-      setActionError(messageFrom(cause))
+      const changed = cause instanceof AdminRequestError && cause.code === 'INSTANCE_GENERATION_CHANGED'
+      if (changed) await reload()
+      const message = changed ? translateCopy(adminLanguage(), runtimeCopy)('controlSelectionChanged') : messageFrom(cause)
+      setError(message)
+      setActionError(message)
       return false
     } finally {
       setPending('')

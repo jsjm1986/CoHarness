@@ -134,6 +134,11 @@ try {
   await show('exact central stop without data qualification', exact('stop'), { generation: 1 }, 200)
   await show('stale exact stop', exact('stop'), { generation: 2 }, 409)
   await show('exact central start', exact('start'), {}, 200)
+  const reviewedProject = action => `/admin/api/projects/${project.id}/instance/${action}?dshNode=${context.nodeId}&dshRuntime=${target.runtimeId}`
+  assert.equal((await call(reviewedProject('stop'), { generation: 0 })).status, 400)
+  assert.equal((await call(`/admin/api/projects/${project.id}/instance/stop`, { generation: 2 })).status, 400)
+  await show('project confirmation cannot stop a newer generation', reviewedProject('stop'), { generation: 1 }, 409)
+  await show('project confirmation cannot restart a newer generation', reviewedProject('restart'), { generation: 1 }, 409)
   await show('stale restart', exact('restart'), { generation: 1 }, 409)
   await show('exact central restart', exact('restart'), { generation: 2 }, 200)
   await show('project cannot retire', exact('retire'), { generation: 3 }, 400)
@@ -152,7 +157,15 @@ try {
   revokeOnStop = true
   await show('restart withdrawal after approved stop', exact('restart'), { generation: 4 }, 403)
   await users.setRole(admin.id, 'admin')
+  const personal = (await users.list()).find(row => row.id === keeper.id)
+  const keeperRuntime = (await repository.resolveTarget({ kind: 'user', id: keeper.id })).runtimeId
+  assert.deepEqual(personal.instanceRuntime, { id: keeperRuntime, node: { id: context.nodeId }, generation: 1 })
+  const reviewedUser = action => `/admin/api/users/${keeper.id}/instance/${action}?dshNode=${context.nodeId}&dshRuntime=${keeperRuntime}`
+  const stalePersonal = await call(reviewedUser('restart'), { generation: 2 })
+  assert.equal(stalePersonal.status, 409)
+  assert.equal((await call(reviewedUser('stop'), { generation: 1 })).status, 204)
   const allocated = await deps.runtimeManagement.allocate(admin, keeper.id, { requestId: randomUUID() })
+  assert.equal((await users.getListedById(keeper.id)).instanceRuntime, undefined)
   const personalMarker = join(cfg.usersRoot, keeper.username, 'runtimes', allocated.runtimeId, 'dsh', 'retained.txt')
   await writeFile(personalMarker, 'personal data retained')
   const retired = await call(`/admin/api/runtimes/${allocated.runtimeId}/retire`, { generation: 1 })

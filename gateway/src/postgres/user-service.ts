@@ -1,4 +1,4 @@
-import type { RuntimeNodeId } from '../runtime-catalog.ts'
+import type { RuntimeId, RuntimeNodeId } from '../runtime-catalog.ts'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import type { UserRow } from '../auth.ts'
@@ -27,16 +27,21 @@ interface PostgresUserRow {
   home_node_id?: RuntimeNodeId | null
   must_change_password: boolean
   auto_review_eligible: boolean
+}
+
+interface ListedUserRow extends PostgresUserRow {
   port: number | null
   instance_state: string
   runtime_count: number
+  instance_runtime_id: RuntimeId | null
+  instance_generation: string | null
 }
 
 function isPostgresError(error: unknown): error is Error & { code: string; constraint?: string } {
   return error instanceof Error && 'code' in error && typeof (error as { code: unknown }).code === 'string'
 }
 
-function toUser(row: Omit<PostgresUserRow, 'port' | 'instance_state' | 'runtime_count'>): UserRow {
+function toUser(row: PostgresUserRow): UserRow {
   return {
     id: publicNumber(row.public_id, 'user'),
     username: row.username,
@@ -47,6 +52,15 @@ function toUser(row: Omit<PostgresUserRow, 'port' | 'instance_state' | 'runtime_
     ...(row.home_node_id == null ? {} : { homeNodeId: row.home_node_id }),
     mustChangePassword: row.must_change_password,
     autoReviewEligible: row.auto_review_eligible,
+  }
+}
+
+function toListedUser(row: ListedUserRow, nodeId: RuntimeNodeId): GatewayUserListRow {
+  return {
+    ...toUser(row), port: row.port, instanceState: row.instance_state, runtimeCount: row.runtime_count,
+    ...(row.instance_runtime_id === null || row.instance_generation === null ? {} : {
+      instanceRuntime: { id: row.instance_runtime_id, node: { id: nodeId }, generation: publicNumber(row.instance_generation, 'Runtime generation') },
+    }),
   }
 }
 
@@ -81,8 +95,8 @@ export class PostgresUserService {
   private selectUsers(where = '', assignment = true): string {
     return `SELECT u.id internal_id,u.public_id::text,u.username::text,u.display_name,
       CASE WHEN organization.status='active' THEN u.status ELSE 'disabled' END user_status,
-      u.deleted_at,COALESCE(a.home_path,u.home_path) home_path,a.node_id home_node_id,u.auto_review_eligible,m.role,m.status membership_status,c.must_change_password,
-      ${assignment ? 'i.port,i.instance_state,i.runtime_count' : 'NULL::integer port,NULL::text instance_state,0 runtime_count'}
+      u.deleted_at,COALESCE(a.home_path,u.home_path) home_path,a.node_id home_node_id,u.auto_review_eligible,m.role,m.status membership_status,c.must_change_password
+      ${assignment ? ',i.port,i.instance_state,i.runtime_count,i.instance_runtime_id,i.instance_generation' : ''}
       FROM harness.users u
       JOIN harness.organizations organization ON organization.id=u.organization_id
       JOIN harness.memberships m ON m.organization_id=u.organization_id AND m.user_id=u.id
@@ -90,6 +104,8 @@ export class PostgresUserService {
       LEFT JOIN harness.node_user_accounts a ON a.organization_id=u.organization_id AND a.user_id=u.id AND a.node_id=${assignment ? '$2' : '$3'}
       ${assignment ? `LEFT JOIN LATERAL (SELECT count(*)::integer runtime_count,
         CASE WHEN count(*)=1 THEN min(instance.port) ELSE NULL END port,
+        CASE WHEN count(*)=1 THEN min(instance.runtime_id::text) END instance_runtime_id,
+        CASE WHEN count(*)=1 THEN min(instance.generation)::text END instance_generation,
         CASE WHEN count(*)=0 THEN 'unassigned' WHEN count(*)=1 THEN min(instance.observed_state) ELSE 'multiple' END instance_state
         FROM harness.instances instance WHERE instance.organization_id=u.organization_id AND instance.user_id=u.id
           AND instance.assigned_node_id=$2) i ON true` : ''}
@@ -154,14 +170,14 @@ export class PostgresUserService {
   }
 
   async list(): Promise<GatewayUserListRow[]> {
-    const result = await this.context.pool.query<PostgresUserRow>(
+    const result = await this.context.pool.query<ListedUserRow>(
       `${this.selectUsers()} ORDER BY u.public_id`, [this.context.organizationId, this.context.nodeId],
     )
-    return this.localHomes(result.rows.map(row => ({ ...toUser(row), port: row.port, instanceState: row.instance_state, runtimeCount: row.runtime_count })))
+    return this.localHomes(result.rows.map(row => toListedUser(row, this.context.nodeId as RuntimeNodeId)))
   }
 
   async getById(id: number): Promise<UserRow | null> {
-    const result = await this.context.pool.query<Omit<PostgresUserRow, 'port' | 'instance_state' | 'runtime_count'>>(
+    const result = await this.context.pool.query<PostgresUserRow>(
       `${this.selectUsers('AND u.public_id=$2', false)} LIMIT 1`,
       [this.context.organizationId, id, this.context.nodeId],
     )
@@ -181,16 +197,16 @@ export class PostgresUserService {
 
   /** Read one organization account and its local assignment count; a port is present only for one local Runtime. */
   async getListedById(id: number): Promise<GatewayUserListRow | null> {
-    const result = await this.context.pool.query<PostgresUserRow>(
+    const result = await this.context.pool.query<ListedUserRow>(
       `${this.selectUsers('AND u.public_id=$3')} LIMIT 1`,
       [this.context.organizationId, this.context.nodeId, id],
     )
     const row = result.rows[0]
-    return row === undefined ? null : (await this.localHomes([{ ...toUser(row), port: row.port, instanceState: row.instance_state, runtimeCount: row.runtime_count }]))[0]!
+    return row === undefined ? null : (await this.localHomes([toListedUser(row, this.context.nodeId as RuntimeNodeId)]))[0]!
   }
 
   async getByUsername(username: string): Promise<UserRow | null> {
-    const result = await this.context.pool.query<Omit<PostgresUserRow, 'port' | 'instance_state' | 'runtime_count'>>(
+    const result = await this.context.pool.query<PostgresUserRow>(
       `${this.selectUsers('AND u.username=$2', false)} LIMIT 1`,
       [this.context.organizationId, username, this.context.nodeId],
     )

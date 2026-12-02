@@ -1,5 +1,6 @@
 /** Computer and exact Runtime controls shared by existing Admin pages. */
 export const zh = {
+  controlSelectionChanged: 'Runtime 的归属或代次已变化，本次操作已取消。请核对列表后再操作。',
   selectionUnavailable: '所选 Runtime 已不可用，目标和未保存内容仍保留，请刷新后核对', localReadFailed: '无法读取使用权限，请刷新重试', localSaveUnconfirmed: '授权变更未确认，请刷新后再操作',
   localPermissions: '当前环境使用权限', localPermissionHint: '加入项目仍需当前环境的使用权限；具体能力资格在下方配置。', localLoading: '正在读取使用权限', localEmpty: '当前环境没有可管理的权限', localRefresh: '刷新使用权限', localTitle: 'Runtime', localDescription: '会话和插件配置属于具体 Runtime，个人文档沿用现有共享方式。', localAllocate: '分配 Runtime', localNoAllocations: '可为此用户分配 Runtime', localPerNode: '当前环境配额', localInvalid: '配额必须为正整数，当前环境配额不能超过总配额。', localConfirm: '{runtime} · 代次 {generation}', localRetired: '退役会停止此 Runtime 并释放配额，保留个人文档和已有文件。', localMatching: '此页没有符合当前空间的 Runtime', localUnavailable: '当前环境暂不可执行，已保留最后上报的状态',
   allocated: '已分配 Runtime：{runtime}',
@@ -32,6 +33,7 @@ export const zh = {
 } satisfies Record<string, string>
 export type RuntimeCopyKey = keyof typeof zh
 export const en = {
+  controlSelectionChanged: 'The Runtime assignment or generation changed. Review the list before submitting another action.',
   selectionUnavailable: 'The selected Runtime is unavailable. Its target and unsaved input are retained; refresh and review.', localReadFailed: 'Could not read access. Refresh and try again.', localSaveUnconfirmed: 'Access change is unconfirmed. Refresh before trying again.',
   localPermissions: 'Environment access', localPermissionHint: 'Project membership also requires access to this environment. Configure capability qualifications below.', localLoading: 'Loading environment access', localEmpty: 'No manageable permissions for this environment', localRefresh: 'Refresh access', localTitle: 'Runtimes', localDescription: 'Sessions and plugin settings belong to a specific Runtime. Personal documents retain their existing sharing behavior.', localAllocate: 'Allocate a Runtime', localNoAllocations: 'Allocate a Runtime for this user.', localPerNode: 'Environment limit', localInvalid: 'Limits must be positive integers. The environment limit cannot exceed the total.', localConfirm: '{runtime} · generation {generation}', localRetired: 'Retirement stops this Runtime and releases its quota. Personal documents and existing files are retained.', localMatching: 'This page has no Runtime matching the current space.', localUnavailable: 'This environment cannot execute operations. Its last reported state is retained.',
   allocated: 'Runtime allocated: {runtime}',

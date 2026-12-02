@@ -205,6 +205,53 @@ describe('ProjectDetailPage', () => {
     vi.mocked(api.setQuota).mockResolvedValue(undefined)
   })
 
+  it.each([['stop', '停止实例'], ['restart', '重启实例']] as const)('submits %s for the project generation shown at confirmation', async (action, label) => {
+    const runtime = runtimeFixture('project', 7)
+    vi.mocked(api.getProject).mockResolvedValue({ ...project, configurationSummary: {
+      themePolicy: 'follow-user', managementSurface: 'user-frontend', filesystemManagedIn: '/admin',
+      runtimeId: runtime.id, nodeId: runtime.node.id, runtimeState: 'ready', runtimeGeneration: runtime.generation,
+    } })
+    renderPage()
+    await userEvent.click(await screen.findByRole('button', { name: label }))
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '确认执行' }))
+    expect(api.controlProjectInstance).toHaveBeenCalledWith(7, action, expect.objectContaining({
+      id: runtime.id, node: { id: runtime.node.id }, generation: runtime.generation,
+    }))
+  })
+
+  it('requires a fresh review after a generation conflict and never repeats the control during refresh', async () => {
+    const runtime = runtimeFixture('project', 7)
+    const current = { ...project, configurationSummary: {
+      themePolicy: 'follow-user', managementSurface: 'user-frontend', filesystemManagedIn: '/admin',
+      runtimeId: runtime.id, nodeId: runtime.node.id, runtimeState: 'ready', runtimeGeneration: 2,
+    } } satisfies api.ProjectDetail
+    vi.mocked(api.getProject).mockResolvedValueOnce(current).mockResolvedValue({ ...current,
+      configurationSummary: { ...current.configurationSummary, runtimeGeneration: 3 } })
+    vi.mocked(api.controlProjectInstance).mockRejectedValueOnce(new api.AdminRequestError(409, 'changed', 'INSTANCE_GENERATION_CHANGED'))
+    renderPage()
+    await userEvent.click(await screen.findByRole('button', { name: '停止实例' }))
+    const dialog = within(screen.getByRole('dialog'))
+    await userEvent.click(dialog.getByRole('button', { name: '确认执行' }))
+    expect(await dialog.findByRole('alert')).toHaveProperty('textContent', 'Runtime 的归属或代次已变化，请刷新状态')
+    expect(dialog.queryByRole('button', { name: '确认执行' })).toBeNull()
+    await userEvent.click(dialog.getByRole('button', { name: '刷新 Runtime' }))
+    await screen.findByText('ready · generation 3')
+    expect(api.controlProjectInstance).toHaveBeenCalledTimes(1)
+    await userEvent.click(screen.getByRole('button', { name: '停止实例' }))
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '确认执行' }))
+    expect(api.controlProjectInstance).toHaveBeenLastCalledWith(7, 'stop', expect.objectContaining({ generation: 3 }))
+  })
+
+  it('holds stop and restart when the catalog cannot identify the project assignment', async () => {
+    vi.mocked(api.getProject).mockResolvedValue({ ...project, configurationSummary: {
+      themePolicy: 'follow-user', managementSurface: 'user-frontend', filesystemManagedIn: '/admin',
+      runtimeState: 'unavailable', runtimeGeneration: 0, runtimeSelectionUnavailable: true,
+    } })
+    renderPage()
+    expect(await screen.findByRole('button', { name: '停止实例' })).toHaveProperty('disabled', true)
+    expect(screen.getByRole('button', { name: '重启实例' })).toHaveProperty('disabled', true)
+  })
+
   it('observes the selected project after a lost start reply and prevents another submission', async () => {
     const runtime = runtimeFixture('project', 7)
     const statusRead = Promise.withResolvers<typeof runtime>()

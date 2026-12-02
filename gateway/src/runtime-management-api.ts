@@ -16,6 +16,17 @@ const detail = /^\/admin\/api\/runtimes\/([^/]+)$/u
 const generation = z.object({ generation: z.number().int().positive().max(Number.MAX_SAFE_INTEGER) }).strict()
 
 /**
+ * Read the generation an administrator reviewed before a Runtime control.
+ * @param input - decoded JSON body of a generation-bound operation.
+ * @returns the positive, exactly representable generation recorded in the confirmation.
+ */
+export function reviewedRuntimeGeneration(input: unknown): number {
+  const parsed = generation.safeParse(input)
+  if (!parsed.success) throw new RuntimeManagementError(400, 'runtime-management/invalid-request')
+  return parsed.data.generation
+}
+
+/**
  * Identify center-owned metadata requests before selecting a remote Gateway.
  * @param pathname - decoded HTTP path without query fields.
  * @param method - HTTP request method.
@@ -102,15 +113,15 @@ export async function runtimeManagementApi(deps: Pick<GatewayDeps, 'runtimeManag
     methodPath: `${method} ${pathname}`, status: 200, ip })
   let stopped: RuntimeStopReceipt | undefined
   if (action !== 'start') {
-    const parsed = generation.safeParse(body(input))
-    if (!parsed.success || action === 'retire' && target.kind !== 'user') throw new RuntimeManagementError(400, 'runtime-management/invalid-request')
+    const expectedGeneration = reviewedRuntimeGeneration(body(input))
+    if (action === 'retire' && target.kind !== 'user') throw new RuntimeManagementError(400, 'runtime-management/invalid-request')
     stopped = await deps.instances.withStopped(target, async (lease, receipt) => {
       if (action === 'retire') {
         if (lease === undefined) throw new RuntimeManagementError(503, 'runtime-management/unavailable')
         await service.retire(actor, target.id, lease)
       }
       return receipt
-    }, actor.id, parsed.data.generation, action === 'retire' ? 'destructive' : 'control')
+    }, actor.id, expectedGeneration, action === 'retire' ? 'destructive' : 'control')
     if (action === 'retire') { await reply.json(200, { runtimeId: target.runtimeId, nodeId: environment.node.id, retired: true, dataRetained: true }); return true }
     if (action === 'stop') {
       await record(stopped.generation, stopped)
