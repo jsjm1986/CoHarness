@@ -117,7 +117,7 @@ function browserDraftAttachment(file: File): ComposerAttachment {
 
 interface ImageUrlEntry {
   readonly sessionId: SessionId
-  readonly generation: number
+  readonly generation: symbol
   readonly pending: Promise<string>
   readonly current?: string
 }
@@ -161,7 +161,6 @@ export class ConversationController extends Service implements IConversation {
   private readonly draftDocuments = new Map<DraftDocumentId, DraftDocumentEntry>()
   private readonly documentStores = new Map<SessionId, SnapshotStore<readonly ComposerDocument[]>>()
   private readonly imageUrls = new Map<string, ImageUrlEntry>()
-  private readonly imageGenerations = new Map<SessionId, number>()
   private readonly createdImageUrls = new Set<string>()
   private disposed = false
 
@@ -190,7 +189,6 @@ export class ConversationController extends Service implements IConversation {
       this.draftDocuments.clear()
       this.documentStores.clear()
       this.imageUrls.clear()
-      this.imageGenerations.clear()
     }, 'conversation attachment URL cache')
   }
 
@@ -375,6 +373,13 @@ export class ConversationController extends Service implements IConversation {
     const store = createSnapshotStore<readonly ComposerDocument[]>(this.documentsFor(sessionId))
     this.documentStores.set(sessionId, store)
     return store
+  }
+
+  /** Release the document projection when its composer scope retires.
+   * @param sessionId - retired Session.
+   */
+  forgetDocumentStore(sessionId: SessionId): void {
+    this.documentStores.delete(sessionId)
   }
 
   /**
@@ -574,12 +579,12 @@ export class ConversationController extends Service implements IConversation {
     const key = `${sessionId}:${attachment.attachmentId}`
     const cached = this.imageUrls.get(key)
     if (cached !== undefined) return cached.pending
-    const generation = this.imageGenerations.get(sessionId) ?? 0
+    const generation = Symbol()
     const session = this.requireSessions().binding(sessionId)?.session
     if (session === undefined) {
       return Promise.reject(new Error(`conversation.resolveImage: unknown session "${sessionId}"`))
     }
-    const pending = this.loadCanonicalImage(session, sessionId, attachment, generation, key)
+    const pending = this.loadCanonicalImage(session, attachment, generation, key)
     this.imageUrls.set(key, { sessionId, generation, pending })
     return pending
   }
@@ -607,10 +612,10 @@ export class ConversationController extends Service implements IConversation {
     if (this.disposed) return false
     const key = `${sessionId}:${attachment.attachmentId}`
     if (this.imageUrls.has(key)) return false
-    const generation = this.imageGenerations.get(sessionId) ?? 0
+    const generation = Symbol()
     const session = this.requireSessions().binding(sessionId)?.session
     if (session === undefined) return false
-    const pending = this.loadCanonicalImage(session, sessionId, attachment, generation, key)
+    const pending = this.loadCanonicalImage(session, attachment, generation, key)
       .then((url) => {
         if (this.createdImageUrls.delete(previewUrl)) revokePreview(previewUrl)
         return url
@@ -626,16 +631,15 @@ export class ConversationController extends Service implements IConversation {
   /** Load one canonical URL and enforce session-generation ownership. */
   private loadCanonicalImage(
     session: SessionFace,
-    sessionId: SessionId,
     attachment: ImageAttachmentRef,
-    generation: number,
+    generation: symbol,
     key: string,
   ): Promise<string> {
     return session.readAttachment(attachment.attachmentId)
       .then((result) => {
         if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`)
         if (this.disposed) throw new Error('conversation.resolveImage: service was disposed before loading completed')
-        if ((this.imageGenerations.get(sessionId) ?? 0) !== generation) {
+        if (this.imageUrls.get(key)?.generation !== generation) {
           throw new Error('historical image scope was released before loading completed')
         }
         if (typeof URL.createObjectURL !== 'function') {
@@ -664,7 +668,6 @@ export class ConversationController extends Service implements IConversation {
    * @param sessionId - rendered session scope.
    */
   releaseSessionImages(sessionId: SessionId): void {
-    this.imageGenerations.set(sessionId, (this.imageGenerations.get(sessionId) ?? 0) + 1)
     for (const [key, entry] of this.imageUrls) {
       if (entry.sessionId !== sessionId) continue
       this.imageUrls.delete(key)

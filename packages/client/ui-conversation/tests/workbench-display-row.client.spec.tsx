@@ -47,6 +47,15 @@ function publishReady(scope: ReturnType<typeof stubSettingsScope<ConversationSet
 }
 
 describe('WorkbenchDisplayRow', () => {
+  it('keeps the width controls available without ResizeObserver', () => {
+    vi.stubGlobal('ResizeObserver', undefined)
+    try {
+      mount()
+      fireEvent(window, new Event('resize'))
+      expect(screen.getByRole('button', { name: 'Fill' })).toBeDefined()
+    } finally { vi.unstubAllGlobals() }
+  })
+
   it('stacks width and fill controls bound to the shared settings face', () => {
     const b = mount()
     publishReady(b.scope)

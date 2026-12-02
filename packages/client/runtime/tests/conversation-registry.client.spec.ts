@@ -119,6 +119,29 @@ describe('Conversation registries', () => {
     expect(views.entries()).toEqual([])
   })
 
+  it('keeps yielded definitions until an earlier consumer finishes disposing', async () => {
+    const { ctx, events, views } = await bootRegistries()
+    const gate = Promise.withResolvers<undefined>()
+    const draining = Promise.withResolvers<undefined>()
+    const feature = ctx.inject(['conversationEvents', 'conversationViews'], (owner) => {
+      owner.effect(function* () {
+        yield owner.conversationEvents.register(eventDefinition('message'))
+        yield owner.conversationEvents.registerFallback(eventDefinition('unknown'))
+        yield owner.conversationViews.register(viewDefinition('chat'))
+        yield async () => { draining.resolve(undefined); await gate.promise }
+      })
+    })
+    try {
+      await feature.await()
+      const disposal = feature.dispose()
+      await draining.promise
+      expect([events.entries().length, events.fallbackEntry()?.kind, views.entries().length]).toEqual([1, 'unknown', 1])
+      gate.resolve(undefined)
+      await disposal
+      expect([events.entries().length, events.fallbackEntry(), views.entries().length]).toEqual([0, undefined, 0])
+    } finally { gate.resolve(undefined); await ctx.fiber.dispose() }
+  })
+
   it('removes Event, fallback, and view contributions with their caller fiber', async () => {
     const { ctx, events, views } = await bootRegistries()
     const feature = ctx.inject(['conversationEvents', 'conversationViews'], (featureCtx) => {

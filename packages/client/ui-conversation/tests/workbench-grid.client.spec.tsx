@@ -77,6 +77,16 @@ function grid(paneIds: SessionId[] = [A, B], collapsed: SessionId[] = []) {
 }
 
 describe('workbench grid', () => {
+  it('keeps both pane headers addressable without element size observation', () => {
+    vi.stubGlobal('ResizeObserver', undefined)
+    try {
+      const b = grid([A, B])
+      fireEvent(window, new Event('resize'))
+      expect(b.headers()).toHaveLength(2)
+      b.view.unmount()
+    } finally { vi.unstubAllGlobals() }
+  })
+
   it('keeps the visible maximized pane tools available when another pane receives selection', () => {
     const b = grid([A, B])
     act(() => { (b.headers()[0]?.onMaximize as () => void)() })

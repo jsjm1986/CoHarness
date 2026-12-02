@@ -12,7 +12,7 @@
 import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { CSSProperties } from 'react'
 import clsx from 'clsx'
-import { writeClipboard } from './clipboard.ts'
+import { useCopyFeedback } from './use-copy-feedback.ts'
 import { CodeToolbar, type CodeToolbarLabels } from './CodeToolbar.tsx'
 import { ExpandButton } from './ExpandButton.tsx'
 import {
@@ -120,19 +120,9 @@ export function ReadBlock({
     [raw, lang, loaded],
   )
   const [expanded, setExpanded] = useState(false)
-  const [copied, setCopied] = useState(false)
   const [wrapped, setWrapped] = useState(false)
 
-  const onCopy = useCallback(() => {
-    if (copied) return
-    // The window's raw text, never the rendered tree: the gutter numbers and the
-    // banner are chrome the file does not contain.
-    void writeClipboard(raw ?? lines.map(line => line.text).join('\n')).then((ok) => {
-      if (!ok) return
-      setCopied(true)
-      window.setTimeout(() => { setCopied(false) }, 1000)
-    })
-  }, [copied, raw, lines])
+  const { copied, onCopy } = useCopyFeedback(() => raw ?? lines.map(line => line.text).join('\n'))
 
   const onToggle = useCallback(() => { setExpanded(value => !value) }, [])
 

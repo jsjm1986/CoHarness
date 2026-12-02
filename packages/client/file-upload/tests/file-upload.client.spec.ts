@@ -1,3 +1,4 @@
+import { runInNewContext } from 'node:vm'
 import { Context } from '@deepseek-ai/cordis'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -226,13 +227,13 @@ describe('file upload service', () => {
       path: 'api/upload', body: blob, headers: { 'x-test': 'yes' }, signal,
     })).resolves.toEqual({ status: 202, body: 'accepted' })
     expect(fetch).toHaveBeenLastCalledWith('api/upload', {
-      method: 'POST', headers: { 'x-test': 'yes' }, body: blob, signal,
+      method: 'POST', headers: { 'x-test': 'yes' }, body: blob, signal: expect.any(AbortSignal) as AbortSignal,
     })
 
     const stream = new ReadableStream<Uint8Array>({ start(controller) { controller.close() } })
     await (ctx.fileUpload as FileUploadRuntime).post({ path: 'stream', body: stream })
     expect(fetch).toHaveBeenLastCalledWith('stream', {
-      method: 'POST', body: stream, duplex: 'half',
+      method: 'POST', body: stream, duplex: 'half', signal: expect.any(AbortSignal) as AbortSignal,
     })
     await fiber.dispose()
   })
@@ -246,7 +247,7 @@ describe('file upload service', () => {
     const body = new Blob()
     await (ctx.fileUpload as FileUploadRuntime).post({ path: 'api/session/uploadFileBinary', body })
     expect(fetch).toHaveBeenCalledWith('api/session/uploadFileBinary', {
-      method: 'POST', body,
+      method: 'POST', body, signal: expect.any(AbortSignal) as AbortSignal,
     })
     await fiber.dispose()
   })
@@ -289,8 +290,9 @@ describe('file upload service', () => {
     })
     worker.onmessage?.({ data: { kind: 'progress', loaded: 4, total: 5 } } as MessageEvent)
     worker.onmessage?.({ data: { kind: 'progress', loaded: 6 } } as MessageEvent)
+    const queuedFailure = worker.onerror
     worker.onmessage?.({ data: { kind: 'complete', status: 200, body: 'done' } } as MessageEvent)
-    worker.onmessage?.({ data: { kind: 'complete', status: 500, body: 'late' } } as MessageEvent)
+    queuedFailure?.({ message: 'late failure' } as ErrorEvent)
     await expect(pending).resolves.toEqual({ status: 200, body: 'done' })
     expect(progress.mock.calls).toEqual([
       [{ loaded: 4, total: 5 }],
@@ -365,7 +367,7 @@ describe('file upload service', () => {
     already.abort()
     await expect((ctx.fileUpload as FileUploadRuntime).post({ path: 'upload', body: new Blob(), signal: already.signal }))
       .rejects.toMatchObject({ name: 'AbortError' })
-    expect(FakeWorker.all[4]?.postMessage).not.toHaveBeenCalled()
+    expect(FakeWorker.all).toHaveLength(4)
     await fiber.dispose()
   })
 })
@@ -421,7 +423,7 @@ describe('Session-addressed file upload', () => {
         method: 'POST',
         headers: { 'content-type': 'application/octet-stream' },
         body: file,
-        signal,
+        signal: expect.any(AbortSignal) as AbortSignal,
       }),
     )
     await fiber.dispose()
@@ -441,8 +443,8 @@ describe('Session-addressed file upload', () => {
     await expect(service.upload(SESSION_ID, Uint8Array.of(1)))
       .resolves.toMatchObject({ ok: true })
     expect(remote.mock.calls).toEqual([
-      [SESSION_ID, { data: 'AAAA', name: 'bytes.bin' }, undefined],
-      [SESSION_ID, { data: 'AQ==' }, undefined],
+      [SESSION_ID, { data: 'AAAA', name: 'bytes.bin' }, expect.any(AbortSignal)],
+      [SESSION_ID, { data: 'AQ==' }, expect.any(AbortSignal)],
     ])
     await fiber.dispose()
   })
@@ -527,4 +529,49 @@ describe('Session-addressed file upload', () => {
     })
     await failed.fiber.dispose()
   })
+})
+
+it('releases the Worker, object URL and pending upload on setup failure or plugin removal', async () => {
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:upload')
+  const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  vi.stubGlobal('document', { baseURI: 'https://example.test/' })
+  const terminate = vi.fn()
+  const caller = new AbortController()
+  const cloneFailure = runInNewContext("new Error('transfer failed')") as Error
+  let fail: 'construct' | 'post' | 'foreign' | 'cancel' | undefined = 'construct'
+  vi.stubGlobal('Worker', class {
+    constructor() {
+      if (fail === 'construct') throw new Error('worker unavailable')
+      if (fail === 'cancel') caller.abort()
+    }
+    postMessage(): void {
+      if (fail === 'post') throw new Error('transfer unavailable')
+      if (fail === 'foreign') throw cloneFailure
+      if (fail === 'cancel') throw new Error('cancelled upload reached the Worker')
+    }
+    terminate = terminate
+  })
+  const ctx = new Context()
+  const fiber = ctx.plugin(FileUploadRuntime)
+  await fiber
+  try {
+    const post = (signal?: AbortSignal) => (ctx.fileUpload as FileUploadRuntime).post({
+      path: 'upload', body: new Blob(), ...(signal && { signal }),
+    })
+    await expect(post()).rejects.toThrow('worker unavailable')
+    expect(revoke).toHaveBeenCalledOnce()
+    fail = 'post'
+    await expect(post()).rejects.toThrow('transfer unavailable')
+    expect(terminate).toHaveBeenCalledTimes(1)
+    fail = 'foreign'
+    await expect(post()).rejects.toMatchObject({ message: 'Worker transfer failed', cause: cloneFailure })
+    fail = 'cancel'
+    await expect(post(caller.signal)).rejects.toMatchObject({ name: 'AbortError' })
+    fail = undefined
+    const stopped = expect(post()).rejects.toMatchObject({ name: 'AbortError' })
+    await fiber.dispose()
+    await stopped
+    expect(terminate).toHaveBeenCalledTimes(4)
+    expect(revoke).toHaveBeenCalledTimes(5)
+  } finally { await fiber.dispose() }
 })

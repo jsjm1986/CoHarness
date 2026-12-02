@@ -25,6 +25,66 @@ function summary(sessionId: SessionId, over: SummaryOver = {}) {
 }
 
 describe('instances', () => {
+  it.each([true, false])('withdraws pending list and child catalog reads on disposal (success=%s)', async (success) => {
+    const api = new FakeApiClient()
+    const list = deferred<Awaited<ReturnType<FakeApiClient['onList']>>>()
+    const children = deferred<Awaited<ReturnType<FakeApiClient['onSubagentList']>>>()
+    api.onList = () => list.promise
+    api.onSubagentList = () => children.promise
+    const calls = vi.spyOn(api.sessions, 'list')
+    const remote = fakeRemote(api)
+    const catalogCalls = vi.spyOn(remote.subagents, 'list')
+    const manager = new SessionManager(api, remote)
+    const pending = Promise.all([manager.refreshList(), manager.refreshSubagents(S1)])
+    const signal = calls.mock.calls[0]?.[1]
+    expect(catalogCalls.mock.calls[0]?.[1]).toBe(signal)
+    expect(signal?.aborted).toBe(false)
+    const before = manager.getListSnapshot()
+    const published = vi.fn()
+    manager.subscribe(published)
+    manager.dispose()
+    expect(signal?.aborted).toBe(true)
+    if (success) {
+      list.resolve(ok({ items: [summary(S1)] }))
+      children.resolve(ok({ entries: [], parentAvailable: true }))
+    } else {
+      list.reject(new Error('list disconnected'))
+      children.reject(new Error('catalog disconnected'))
+    }
+    await pending
+    expect(published).not.toHaveBeenCalled()
+    expect(manager.getListSnapshot()).toBe(before)
+    await Promise.all([manager.refreshList(), manager.refreshSubagents(S1)])
+    expect(calls).toHaveBeenCalledTimes(1)
+    expect(api.callsOf('subagent.list')).toHaveLength(1)
+  })
+
+  it('finishes every resident Session when one submission observer fails during shutdown', () => {
+    const api = new FakeApiClient()
+    const manager = new SessionManager(api, fakeRemote(api))
+    const retired = vi.fn()
+    manager.get(S1).beginSubmission({ mode: 'queue', text: 'first', images: [], onRetire: () => { throw new Error('observer') } })
+    manager.get(S2).beginSubmission({ mode: 'queue', text: 'second', images: [], onRetire: retired })
+    expect(() => { manager.dispose() }).toThrow(AggregateError)
+    expect(retired.mock.calls).toEqual([[{ reason: 'failed' }]])
+    expect(() => { manager.dispose() }).not.toThrow()
+  })
+
+  it('keeps visibility and project membership from the latest Host list through local mutations', async () => {
+    const api = new FakeApiClient()
+    const manager = new SessionManager(api, fakeRemote(api))
+    let visibility: 'project' | 'private' = 'project'
+    api.onList = async () => ok({ items: [{ ...summary(S1), visibility, projectId: 7 }] })
+    await manager.refreshList()
+    const first = manager.getListSnapshot().items[0]
+    expect(first).toMatchObject({ visibility: 'project', projectId: 7 })
+    visibility = 'private'
+    await manager.refreshList()
+    manager.noteAgentPreset(S1, 'default')
+    expect(manager.getListSnapshot().items[0]).toMatchObject({ visibility: 'private', projectId: 7 })
+    manager.dispose()
+  })
+
   it('lazily builds one resident instance per id and syncs the running bit from the list', async () => {
     const api = new FakeApiClient()
     api.onList = () => Promise.resolve(ok({ items: [summary(S1, { running: true })] as never[] }))

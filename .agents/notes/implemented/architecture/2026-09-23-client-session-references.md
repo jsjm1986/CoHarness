@@ -26,6 +26,8 @@ Each generation has its own scope tag and cancellation signal. Root disposal rej
 
 This is the CoHarness adaptation of the [upstream reference decision](2026-09-15-client-session-references.md), which retains the broader UI ownership and invocation-lifetime rationale. The pooled current-selection adapter remains local; this increment does not establish Host-event invocation ownership or completion of the auxiliary UI migration.
 
+The client keeps both the Workspace and Session services usable while consumers finish shutdown. Cordis removes a disposing fiber from its registry before cleanup finishes, so the runtime also joins consumers already leaving its service scopes before it stops the shared connection. An unclaimed startup history read can be cancelled immediately.
+
 ## Alternatives considered
 
 **Keep catalog membership as an implicit owner.** Every listed Session could accumulate plugin state without a live reader, and auxiliary consumers could not express independent ownership.

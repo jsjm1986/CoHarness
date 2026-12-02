@@ -103,6 +103,8 @@ The callback returns one synchronous disposer or an iterable of disposers. A gen
 
 `binding()`, `scope()`, and `provideInfoFor()` borrow only live retained generations. `retainInfo(id)` observes immutable source counts without creating a scope or reading history; its source identity survives same-id recreation. The selection and Workbench adapters use the same allocator. Composer drafts and active submission attempts own separate references so view switches preserve input. Catalog removal does not release those owners; explicit authorization loss still requires disposing the owning runtime.
 
+Gateway invocations retain the target Runtime until the last invocation releases it, including Sessions outside the current list. Account withdrawal immediately ends access to those scopes and job operations. Each presented Session reads durable submission capability from its owning Runtime.
+
 `provideInfoRevision` announces installed, retired or rebuilt provide bundles, including non-current Sessions in pooled runtimes. Its numeric snapshots contain no history or binding objects. Explicit renderer selectors resolve their own bundle on that source; `currentProvideInfo` keeps its selection-owned identity.
 
 Private browser presentation owners use `sessionPersistenceKey` to distinguish the verified principal, runtime, and original Session id. Reads require a currently visible Session. A document-confirmed Gateway account keeps its private key while generation-scoped Host metadata reconnects; account invalidation withdraws that ownership. The explicit `forget` intent permits erasing a retired record under the current principal after catalog withdrawal; it does not restore read access or permit an unverified account to erase data.
@@ -119,6 +121,8 @@ Each verified connection emits `connection/will-reset` before connected state an
 
 <a id="workspace-and-session-lists"></a>
 ## Workspace and Session lists
+
+Changes to a remote Workspace first prepare its owning Runtime and send its original Workspace ID. Only a non-blank Session summary from that Runtime can clear its draft.
 
 Authenticated Web clients keep a 24-hour sidebar preview for each account, runtime and scope. A live Host list confirms membership before a saved conversation body can open. Only Host-confirmed workspace edits and archive state enter the saved sidebar. The browser removes both storage tiers on logout or account change.
 

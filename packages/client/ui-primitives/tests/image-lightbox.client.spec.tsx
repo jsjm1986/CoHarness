@@ -9,6 +9,11 @@ afterEach(cleanup)
 const labels = { dialog: '原图预览', close: '关闭原图预览' }
 
 describe('ImageLightbox', () => {
+  it('uses the same referrer policy for expanded remote images as the inline thumbnail', () => {
+    const view = render(<ImageLightbox src="https://images.example/photo.png" alt="Photo" labels={labels} onClose={vi.fn()} />)
+    expect(view.getByRole('img', { name: 'Photo' }).getAttribute('referrerpolicy')).toBe('no-referrer')
+  })
+
   it('focuses its close control, closes by button and Escape, and restores focus', () => {
     const opener = document.createElement('button')
     document.body.appendChild(opener)

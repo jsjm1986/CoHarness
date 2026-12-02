@@ -7,7 +7,7 @@ import type {
 } from '@deepseek-ai/dsh-api-remotes/client'
 // Value import from the inline-safe wire layer (not the connection plugin):
 // plugin-to-plugin value imports are a bundle purity error.
-import { runtimeTargetKey, SESSION_SEARCH_RESULT_LIMIT } from '@deepseek-ai/dsh-host-apiproxy/api'
+import { parseClientSessionKey, runtimeTargetKey, SESSION_SEARCH_RESULT_LIMIT } from '@deepseek-ai/dsh-host-apiproxy/api'
 import type {
   HostObservable, SessionMaybeProvideInfo, SessionProvideInfo,
 } from '@deepseek-ai/dsh-client-ui-slots'
@@ -132,6 +132,22 @@ export interface SessionListState {
 interface SessionSelection {
   sessionId?: SessionId
   subagentAddress?: SubagentAddress
+}
+
+/**
+ * Consume a notification selection only in its authenticated destination document.
+ * @param runtimeId - Runtime identified by the authenticated index.
+ * @returns raw Host Session ID for normal selection recovery and access checks.
+ */
+export function takeNotificationSession(runtimeId: string | undefined): SessionId | undefined {
+  if (runtimeId === undefined || typeof location === 'undefined' || !location.hash || !location.hash.startsWith('#dshPushSession=')) return
+  const url = new URL(location.href)
+  const selection = new URLSearchParams(url.hash.slice(1)).get('dshPushSession')
+  url.hash = ''
+  history.replaceState(history.state, '', url)
+  if (url.searchParams.get('dshRuntime')?.toLowerCase() !== runtimeId.toLowerCase()
+    || !selection || parseClientSessionKey(selection) !== undefined) return
+  return selection as SessionId
 }
 
 /** Structured session-fork failure. */
@@ -335,6 +351,8 @@ export interface SessionProvideDescriptor {
 
 /** Root sessions service: list store, current selection, object-layer manager, scope tree, bindings, and breadcrumb routes. */
 export class SessionRuntime implements ISessions {
+  /** Ordered cleanup of service consumers, retained scopes, and the Session manager. */
+  readonly lifetime: () => Promise<void>
   /**
    * The wire schema's own result bound, re-exposed for presentation plugins as
    * injected data. Not per-connection state: the `session.search` response
@@ -402,13 +420,15 @@ export class SessionRuntime implements ISessions {
       persistSelection?: boolean
       /** Tab-local storage name for a verified account and exact Runtime; omission retains standalone selection. */
       selectionPersistenceKey?: string
+      /** Explicit Session candidate from the authenticated destination document. */
+      initialSelection?: SessionId | undefined
       provideService?: boolean
       hostDescription?: HostDescriptionSource
       runtimeTarget?: import('../contract/sessions.ts').SessionRuntimeTarget
     } = {},
   ) {
     this.hostDescription = options.hostDescription
-    rootCtx.effect(() => () => { this.navigation.dispose() }, 'sessions: navigation lifetime')
+    const stopNavigation = rootCtx.effect(() => () => { this.navigation.dispose() }, 'sessions: navigation lifetime')
     const tabRuntime = new URLSearchParams(typeof location === 'undefined' ? '' : location.search).get('dshRuntime')
     this.selection = createSnapshotStore<SessionSelection>(
       {},
@@ -416,6 +436,7 @@ export class SessionRuntime implements ISessions {
         : { persist: options.selectionPersistenceKey !== undefined
           ? { name: options.selectionPersistenceKey, storage: 'session' }
           : tabRuntime === null ? { name: 'dsh.sessions.current' } : { name: `dsh.sessions.current.v2.${tabRuntime}`, storage: 'session' } })
+    if (options.initialSelection !== undefined) this.selection.set({ sessionId: options.initialSelection })
     const restored = this.selection.getSnapshot()
     if (restored.subagentAddress === undefined) this.restoredHistoryId = restored.sessionId
     const conversationEvents = rootCtx.get('conversationEvents')
@@ -475,10 +496,9 @@ export class SessionRuntime implements ISessions {
       this.followCurrent()
       this.provideChannel.publishCurrent()
     })
-    rootCtx.effect(() => () => {
+    const stopSubscriptions = rootCtx.effect(() => () => {
       disposeManagerSubscription()
       disposeListSubscription()
-      this.manager.dispose()
     }, 'sessions: manager and list subscriptions')
     this.provideChannel = new SessionProvideChannel({
       rebuildBundles: () => {
@@ -496,21 +516,21 @@ export class SessionRuntime implements ISessions {
       registryRebuildQueued = true
       queueMicrotask(() => {
         registryRebuildQueued = false
-        this.manager.rebuildConversationRegistry()
+        if (!this.closed) this.manager.rebuildConversationRegistry()
       })
     }
-    if (conversation !== undefined) {
-      rootCtx.effect(() => {
-        const disposeEvents = conversation.events.subscribe(scheduleRegistryRebuild)
-        const disposeViews = conversation.views.subscribe(scheduleRegistryRebuild)
-        return () => {
-          disposeEvents()
-          disposeViews()
-        }
-      }, 'sessions: conversation registry rebuild')
-    }
+    const stopRegistry = conversation === undefined ? undefined : rootCtx.effect(() => {
+      const disposeEvents = conversation.events.subscribe(scheduleRegistryRebuild)
+      const disposeViews = conversation.views.subscribe(scheduleRegistryRebuild)
+      return () => {
+        disposeEvents()
+        disposeViews()
+      }
+    }, 'sessions: conversation registry rebuild')
     // Root shutdown invalidates references before draining generation teardown.
-    rootCtx.effect(() => async () => {
+    // Unclaimed startup history has no consumer to drain and can be cancelled as soon as the root closes.
+    rootCtx.effect(() => () => { this.cancelRestoredHistory() }, 'sessions: cancel unclaimed startup history')
+    const stopScopes = rootCtx.effect(() => async () => {
       this.closed = true
       this.cancelRestoredHistory()
       this.additionalStaged.clear()
@@ -535,7 +555,16 @@ export class SessionRuntime implements ISessions {
       }
       for (const observer of this.retainObservers.values()) observer.listeners.clear()
     }, 'sessions: scope disposal')
-    if (options.provideService !== false) rootCtx.reflect.provide('sessions', this, undefined)
+    const manager = this.manager
+    const withdraw = options.provideService === false ? undefined : rootCtx.reflect.provide('sessions', this, undefined)
+    this.lifetime = rootCtx.effect(function* () {
+      yield () => { manager.dispose() }
+      yield stopNavigation
+      yield stopScopes
+      yield stopSubscriptions
+      if (stopRegistry !== undefined) yield stopRegistry
+      if (withdraw !== undefined) yield withdraw
+    }, 'sessions: lifetime')
   }
 
   private runtimeTarget: import('@deepseek-ai/dsh-client-connection/client').ConnectionRuntimeTarget | undefined

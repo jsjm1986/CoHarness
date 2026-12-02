@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-10-01-browser-auth-web-transport.md
 document:
-  en: d037c03260622272a30d3f8c5f4819d0ed92cf46
-  zh: cdec18cf88e424e1d390376251e0eae80adbac81
+  en: ca9239c02050de137d25f22dd669962d2f223591
+  zh: 3b8c11b3e498285e6fd21c8593a85cb7f62bed72
 /agent-note-browser-session-authentication-for-the-web-connection-carrier:
   en: 71e2120d9c548187
   zh: 0cc8a02f8a043da9
@@ -12,14 +12,14 @@ document:
   en: 37f56edc2676b0b8
   zh: 9be82f71b9f2d499
 /agent-note-browser-session-authentication-for-the-web-connection-carrier/decision:
-  en: 041247454bd56ef6
-  zh: 872ee5748886c384
+  en: 93795705e81e6121
+  zh: 97549fd07f83216d
 /agent-note-browser-session-authentication-for-the-web-connection-carrier/alternatives-considered:
-  en: 3e1dfcb47dccbf04
-  zh: 2c9ba9c0cc6292df
+  en: 8371817c6af3e04e
+  zh: 632ce43c0b73b7ee
 /agent-note-browser-session-authentication-for-the-web-connection-carrier/consequences:
-  en: 0d848443442866e8
-  zh: 250b1015f96923e7
+  en: 823d817c87533429
+  zh: 20d86d6695fc8f27
 /agent-note-browser-session-authentication-for-the-web-connection-carrier/testing:
   en: 250c11707f9ebd1a
   zh: 84dde9053b3c2093

@@ -44,7 +44,7 @@ export function ImageLightbox({ src, alt, labels, onClose }: {
       aria-label={labels.dialog}
     >
       <div className={css.mask} aria-hidden="true" onMouseDown={onClose} />
-      <img className={css.image} src={src} alt={alt} />
+      <img className={css.image} src={src} alt={alt} referrerPolicy="no-referrer" />
       <button type="button" className={css.close} aria-label={labels.close} onClick={onClose}>
         <IconCloseOutline16 size={16} />
       </button>

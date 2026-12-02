@@ -28,7 +28,7 @@ const permissionGlyphs = {
 
 /** Glyph for a permission option value; host-configured names outside the design set get none. */
 function permissionGlyph(value: string): ReactNode | undefined {
-  return permissionGlyphs[value]
+  return Object.hasOwn(permissionGlyphs, value) ? permissionGlyphs[value] : undefined
 }
 
 /**

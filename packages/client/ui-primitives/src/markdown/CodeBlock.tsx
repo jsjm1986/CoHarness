@@ -7,7 +7,7 @@
 import { Fragment, useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { CSSProperties, ReactNode, Ref } from 'react'
 import clsx from 'clsx'
-import { writeClipboard } from '../clipboard.ts'
+import { useCopyFeedback } from '../use-copy-feedback.ts'
 import { CodeToolbar, type CodeToolbarLabels } from '../CodeToolbar.tsx'
 import {
   StreamingHighlightSession, highlightToHtml, isGrammarReady, subscribeGrammarForLang,
@@ -142,21 +142,10 @@ export function CodeBlock({
     () => (highlighting && !streaming && streamedBody === undefined ? highlightToHtml(trimmed, lang) : undefined),
     [highlighting, streaming, streamedBody, trimmed, lang, loaded],
   )
-  const [copied, setCopied] = useState(false)
   const [localWrapped, setWrapped] = useState(true)
   const wrapped = wrap ?? localWrapped
 
-  const onCopy = useCallback(() => {
-    if (copied) return
-    /* v8 ignore next -- both arms always mount a <pre>; trimmed is the
-       typed fallback if the DOM shape ever diverges. */
-    const text = rootRef.current?.querySelector('pre')?.textContent ?? trimmed
-    void writeClipboard(text).then((ok) => {
-      if (!ok) return
-      setCopied(true)
-      window.setTimeout(() => { setCopied(false) }, 1000)
-    })
-  }, [copied, trimmed])
+  const { copied, onCopy } = useCopyFeedback(() => rootRef.current?.querySelector('pre')?.textContent ?? trimmed)
 
   const body = streamedBody !== undefined
     ? streamedBody

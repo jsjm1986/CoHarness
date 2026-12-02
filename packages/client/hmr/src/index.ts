@@ -199,18 +199,19 @@ export function apply(ctx: Context, config: Config): void {
     keepAliveTimer.unref()
   }
 
-  const publishGraph = (): void => {
-    const line = sseData({ type: 'graph', graph: ctx.clientModules.graph() })
-    for (const res of connections) if (!res.destroyed && !res.writableEnded) res.write(line)
+  const broadcast = (line: string): void => {
+    for (const res of connections) {
+      if (res.destroyed || res.writableEnded) continue
+      if (res.writableNeedDrain) { res.destroy(); removeConnection(res); continue }
+      try { res.write(line) } catch (error) { failConnection(res, error) }
+    }
   }
+  const publishGraph = (): void => { broadcast(sseData({ type: 'graph', graph: ctx.clientModules.graph() })) }
+  const headers = { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' }
 
   const connect = (res: ServerResponse): void => {
     if (stopping || res.destroyed || res.writableEnded) { res.destroy(); return }
-    res.writeHead(200, {
-      'content-type': 'text/event-stream',
-      'cache-control': 'no-cache',
-      'connection': 'keep-alive',
-    })
+    res.writeHead(200, headers)
     connections.add(res)
     const onError = (error: Error): void => { failConnection(res, error) }
     res.on('error', onError)
@@ -235,13 +236,13 @@ export function apply(ctx: Context, config: Config): void {
           res.end()
           return
         }
+        if (req.method === 'HEAD') { res.writeHead(200, headers); res.end(); return }
         connect(res)
       },
     })
     const unsubscribeGraph = ctx.clientModules.onGraphChanged(publishGraph)
     const unsubscribe = ctx.clientModules.onRebuilt((id, rev) => {
-      const line = sseData({ type: 'rebuilt', id, rev })
-      for (const res of connections) if (!res.destroyed && !res.writableEnded) res.write(line)
+      broadcast(sseData({ type: 'rebuilt', id, rev }))
     })
     return async () => {
       stopping = true

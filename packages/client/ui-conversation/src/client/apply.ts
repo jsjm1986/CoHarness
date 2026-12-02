@@ -392,7 +392,7 @@ export function apply(ctx: Context): void {
   // Chat semantic reader positions by session, surviving view switches and
   // width reflow when the tab ring remounts the view. Deliberately not
   // persisted: a fresh page load keeps the open-jump-to-bottom default.
-  const chatScrollPositions = new Map<SessionId, ChatScrollPosition>()
+  const chatScrollPositions = new Map<SessionId, { current: ChatScrollPosition | null }>()
 
   const developerTools = ctx.settingsScope.developerTools.enabled
   const viewTabs = (): ViewTab[] => {
@@ -416,9 +416,22 @@ export function apply(ctx: Context): void {
     version: () => slots.getVersion('conversation.view') + (developerTools.getSnapshot() ? 0 : 1),
   }
 
+  // The composer-block registry: a plugin that knows a session cannot send —
+  // ui-model-selection, when no adapter serves the session's route — raises a block
+  // here, and the bar reads its own session's store. It cannot flow the other
+  // way: this package must not import the plugins that would know.
+  const composerBlocks = new ComposerBlockRegistry()
+
   // The per-session input machine registry (SessionInputResolver face; published as
   // ctx.conversation.input by the service below sharing this one instance).
-  const inputHub = new InputHub(ctx, t, id => chatStore.canRestoreDraft(id), () => chatStore.hasUnsavedNodeDrafts())
+  const inputHub = new InputHub(ctx, t, id => chatStore.canRestoreDraft(id), () => chatStore.hasUnsavedNodeDrafts(), (id) => {
+    composerBlocks.forget(id)
+    chatScrollPositions.delete(id)
+    const viewport = ctx.get('conversationViewport') as ConversationViewportController | undefined
+    viewport?.forgetReveal(id)
+    const conversation = ctx.get('conversation') as ConversationController | undefined
+    conversation?.forgetDocumentStore(id)
+  })
   ctx.effect(() => {
     const guard = (event: BeforeUnloadEvent): void => { if (inputHub.hasUnsavedDrafts()) event.preventDefault() }
     const windowEvents = globalThis as {
@@ -429,11 +442,7 @@ export function apply(ctx: Context): void {
     return () => { windowEvents.removeEventListener?.('beforeunload', guard) }
   }, 'ui-conversation: guard unsynchronized input')
 
-  // The composer-block registry: a plugin that knows a session cannot send —
-  // ui-model-selection, when no adapter serves the session's route — raises a block
-  // here, and the bar reads its own session's store. It cannot flow the other
-  // way: this package must not import the plugins that would know.
-  const composerBlocks = new ComposerBlockRegistry()
+
 
   // Fixed input commands: the shortcuts catalog's non-editable rows plus the
   // double-Escape cancellation. When no composition carries the shortcuts
@@ -610,29 +619,27 @@ export function apply(ctx: Context): void {
   }, ConversationRoot)
 
   const viewport = new ConversationViewportController(sessions, slots.bindStore(viewportStore), workspaces)
-  ctx.effect(() => {
-    const sync = (): void => { viewport.setEnabled(viewportAvailable.getSnapshot()) }
-    const stop = viewportAvailable.subscribe(sync)
-    sync()
-    return () => { stop(); viewport.setEnabled(false) }
-  }, 'ui-conversation: workbench contribution availability')
-  ctx.inject(['projectUiPolicy'], inner => inner.effect(() => {
-    const sync = (): void => {
-      const required = connection.hostDescription.getSnapshot()?.executionAuthorityRequired
-      const account = inner.projectUiPolicy.getSnapshot().verifiedAccountId
-      viewport.setPersistenceScope(required === false ? 'local' : account !== undefined ? `account:${account}` : undefined)
-    }
-    const stopHost = connection.hostDescription.subscribe(sync)
-    const stopIdentity = inner.projectUiPolicy.subscribe(sync)
-    sync()
-    return () => { stopHost(); stopIdentity(); viewport.setPersistenceScope(undefined) }
-  }, 'ui-conversation: verified workbench persistence'))
-  ctx.effect(() => {
-    const dispose = ctx.reflect.provide('conversationViewport', viewport)
-    return () => {
-      viewport.dispose()
-      void dispose()
-    }
+  ctx.effect(function* () {
+    yield () => { viewport.dispose() }
+    yield ctx.effect(() => {
+      const sync = (): void => { viewport.setEnabled(viewportAvailable.getSnapshot()) }
+      const stop = viewportAvailable.subscribe(sync)
+      sync()
+      return () => { stop(); viewport.setEnabled(false) }
+    }, 'ui-conversation: workbench contribution availability')
+    const policy = ctx.inject(['projectUiPolicy'], inner => inner.effect(() => {
+      const sync = (): void => {
+        const required = connection.hostDescription.getSnapshot()?.executionAuthorityRequired
+        const account = inner.projectUiPolicy.getSnapshot().verifiedAccountId
+        viewport.setPersistenceScope(required === false ? 'local' : account !== undefined ? `account:${account}` : undefined)
+      }
+      const stopHost = connection.hostDescription.subscribe(sync)
+      const stopIdentity = inner.projectUiPolicy.subscribe(sync)
+      sync()
+      return () => { stopHost(); stopIdentity(); viewport.setPersistenceScope(undefined) }
+    }, 'ui-conversation: verified workbench persistence'))
+    yield policy.dispose
+    yield ctx.reflect.provide('conversationViewport', viewport)
   }, 'ui-conversation: conversation viewport capability')
 
   slots.registerFactory({
@@ -918,6 +925,8 @@ export function apply(ctx: Context): void {
     inject: (sessionId: SessionId, actions: BoundActions<typeof chatStore>): ChatViewInjected => {
       const conversation = concreteConversation(ctx)
       const scoped = scopedConversation(sessions, sessionId)
+      const position = chatScrollPositions.get(sessionId) ?? { current: null }
+      chatScrollPositions.set(sessionId, position)
       const loadImage: MessageImageLoader = Object.assign(
         (attachment: import('@deepseek-ai/dsh-attachment').ImageAttachmentRef) =>
           conversation.resolveImage(sessionId, attachment),
@@ -977,11 +986,8 @@ export function apply(ctx: Context): void {
           actions.setView(TRAJECTORY_VIEW_ID)
         },
         chatScroll: {
-          save: (position) => {
-            if (position === null) chatScrollPositions.delete(sessionId)
-            else chatScrollPositions.set(sessionId, position)
-          },
-          read: () => chatScrollPositions.get(sessionId) ?? null,
+          save: (next) => { position.current = next },
+          read: () => position.current,
         },
         hooks: { revealTarget: viewport.revealTarget(sessionId) },
         ackReveal: () => { viewport.ackReveal(sessionId) },

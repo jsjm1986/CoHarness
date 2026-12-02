@@ -14,6 +14,7 @@ import type {} from '@deepseek-ai/dsh-commands/types'
 import type { SessionAssistantStreamFrame, SessionId } from '@deepseek-ai/dsh-api-remotes/client'
 import { LlmAttemptId, ToolCallId } from '@deepseek-ai/dsh-llm/brand'
 import { Session } from '../src/client/sessions/session.ts'
+import { sessionPresentation } from '../src/client/sessions/presentation.ts'
 import { PendingWait } from '../src/client/sessions/pending.ts'
 import type {
   ChatConversationViewNode, ChatLocationNodeIndex, ChatNodeStore, ChatSnapshot,
@@ -234,6 +235,17 @@ function feedStream(session: Session, frame: SessionAssistantStreamFrame): void 
 }
 
 describe('open', () => {
+  it('reads durable admission from the owning Session on every presentation call', () => {
+    const { session } = makeSession()
+    const policy = vi.spyOn(session, 'hasDurableAdmission')
+      .mockReturnValueOnce(true).mockReturnValueOnce(false)
+    const face = sessionPresentation(session, 'browser-key' as SessionId, id => id)
+    expect(face.hasDurableAdmission?.()).toBe(true)
+    expect(face.hasDurableAdmission?.()).toBe(false)
+    expect(policy.mock.contexts).toEqual([session, session])
+    session.dispose()
+  })
+
   it('keeps a bare Session blank until visible content arrives', () => {
     const { session } = makeSession()
     expect(session.getSnapshot()).toMatchObject({ blank: true, composerPhase: 'blank' })
@@ -1190,6 +1202,17 @@ describe('pending submission echoes', () => {
     }
   })
 
+  it('releases later submissions when an earlier retirement listener fails', () => {
+    const { session } = makeSession()
+    const observer = vi.fn()
+    session.beginSubmission({ mode: 'queue', text: 'one', images: [], onRetire: () => { throw new Error('observer failed') } })
+    session.beginSubmission({ mode: 'queue', text: 'two', images: [], onRetire: observer })
+    expect(() => { session.dispose() }).toThrow(AggregateError)
+    expect(observer.mock.calls).toEqual([[{ reason: 'failed' }]])
+    expect(session.getSnapshot().pendingSubmissions).toEqual([])
+    expect(() => { session.dispose() }).not.toThrow()
+  })
+
   it('disposes an unresolved echo once and leaves no pending submission', () => {
     const { session } = makeSession()
     const retired = vi.fn()
@@ -1210,6 +1233,31 @@ describe('pending submission echoes', () => {
       placement: 'queued' as const,
       message: createUserMessage({ content: [{ type: 'text', text: '队' }] as never, source: { kind: 'user' } as never }),
     })),
+  })
+
+  it('settles a queue-observed echo during disposal even if its scheduled frame never runs', () => {
+    const { session } = makeSession()
+    const callbacks = new Map<number, FrameRequestCallback>()
+    const cancel = vi.fn((id: number) => { callbacks.delete(id) })
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      callbacks.set(1, cb)
+      return 1
+    })
+    vi.stubGlobal('cancelAnimationFrame', cancel)
+    try {
+      const retired = vi.fn()
+      session.handleRunning(true)
+      const handle = session.beginSubmission({ mode: 'steer', text: 'pending', images: [], onRetire: retired })
+      session.handleMuxEnvelope('queue' as never, queueFrame([{ rpcId: handle.requestId }]))
+      expect(retired).not.toHaveBeenCalled()
+      expect(callbacks.size).toBe(1)
+      session.dispose()
+      session.dispose()
+      expect(cancel).toHaveBeenCalledWith(1)
+      expect(callbacks.size).toBe(0)
+      expect(retired.mock.calls).toEqual([[{ reason: 'observed', attachments: [] }]])
+      expect(session.getSnapshot().pendingSubmissions).toEqual([])
+    } finally { session.dispose(); vi.unstubAllGlobals() }
   })
 
   const durableUser = (seq: number, rpcId: string): SessionEvent => ({
@@ -2056,6 +2104,23 @@ describe('remaining branches', () => {
 })
 
 describe('resync', () => {
+  it.each([true, false])('preserves the Host execution restriction when replacing a disjoint tail (restricted=%s)', async (restricted) => {
+    const { api, session } = makeSession()
+    const history = (seq: number) => ok({
+      events: entries(plainTurn(seq, 1, 'question', 'answer')) as never[],
+      hasMore: true,
+      ...(restricted ? { executionRestriction: 'recovery-read-only' as const } : {}),
+    })
+    api.onHistory = () => Promise.resolve(history(0))
+    await session.open()
+    api.onHistory = () => Promise.resolve(history(20))
+    await session.resync()
+    const tail = session.captureWarmTail()
+    expect(tail?.entries[0]?.event.seq).toBe(20)
+    expect(tail?.executionRestriction).toBe(restricted ? 'recovery-read-only' : undefined)
+    session.dispose()
+  })
+
   it('uses the pending history read when it covers the new mux watermark', async () => {
     const original = plainTurn(0, 0, 'first question', 'first answer')
     const nextTurn = plainTurn(6, 1, 'missed question', 'missed answer')

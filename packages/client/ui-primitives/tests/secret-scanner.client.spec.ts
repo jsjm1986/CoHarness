@@ -210,3 +210,15 @@ describe('secretRule scheduling', () => {
   })
 
 })
+
+it('releases the message after each scan, including when the visitor stops with an error', () => {
+  const scanner = new CredentialScanner(formatTables())
+  const message = 'https://example:sample@local.test'
+  // The lifetime of the scanner is longer than the lifetime of a rendered message.
+  expect(() => { scanner.scan(message, () => { throw new Error('visitor stopped') }) }).toThrow('visitor stopped')
+  expect(Reflect.get(scanner, 'text')).toBe('')
+  const ranges: { start: number; end: number }[] = []
+  scanner.scan(message, (range) => { ranges.push(range) })
+  expect(ranges).toHaveLength(1)
+  expect(Reflect.get(scanner, 'text')).toBe('')
+})

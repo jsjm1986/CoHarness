@@ -27,12 +27,20 @@ async function bench(draftIsSaved?: (id: SessionId) => boolean) {
     sessionId, updatedAt: 1, running: false, blank: true,
   })) }))
   const sessions = new SessionRuntime(ctx, api, fakeRemote(api), undefined, { persistSelection: false })
-  const hub = new InputHub(ctx, makeTranslate(zh, {}), draftIsSaved)
-  await ctx.plugin(ConversationController, { input: hub, blocks: new ComposerBlockRegistry() }).await()
-  ctx.effect(() => sessions.provide({ hooks: ['input'], resolve: binding => ({ hooks: { input: hub.shellFor(binding).state } }) }))
+  let hub!: InputHub
+  const install = async () => {
+    const feature = ctx.plugin((owner) => {
+      hub = new InputHub(owner, makeTranslate(zh, {}), draftIsSaved)
+      owner.plugin(ConversationController, { input: hub, blocks: new ComposerBlockRegistry() })
+      owner.effect(() => sessions.provide({ hooks: ['input'], resolve: binding => ({ hooks: { input: hub.shellFor(binding).state } }) }))
+    })
+    await feature.await()
+    return feature
+  }
+  const feature = await install()
   await sessions.refresh()
   sessions.open(first)
-  return { ctx, sessions, hub }
+  return { ctx, sessions, hub, install, feature }
 }
 
 describe('composer Session ownership', () => {
@@ -57,6 +65,25 @@ describe('composer Session ownership', () => {
     shell.removeDocument('document' as never)
     detach()
     expect(hub.hasUnsavedDrafts()).toBe(true)
+  })
+
+  it('withdraws the plugin alone while a live Session stays open and accepts one new input owner', async () => {
+    const { sessions, hub, feature, install } = await bench()
+    const binding = sessions.binding(first)!
+    const shell = hub.shell(first)
+    shell.setDraft('local note')
+    expect(sessions.retainInfo(first).getSnapshot().retainedBy.composer).toBe(1)
+    await feature.dispose()
+    expect(sessions.binding(first)).toBe(binding)
+    expect(sessions.retainInfo(first).getSnapshot().retainedBy.composer).toBeUndefined()
+    expect(hub.peek(first)).toBeUndefined()
+    expect(() => hub.shellFor(binding)).toThrow('owner was disposed')
+    hub.requestDraftInitialization(first, { prompt: 'retired' })
+    expect(hub.hasUnsavedDrafts()).toBe(false)
+    expect(binding.ctx.bail(binding.ctx, 'slash/input-insert-text', { text: '+', span: { start: 0, end: 0, draftRev: 0 } })).toBeUndefined()
+    await install()
+    expect(binding.ctx.bail(binding.ctx, 'slash/input-insert-text', { text: '+', span: { start: 0, end: 0, draftRev: 0 } })).toBe(true)
+    expect(shell.snapshot.draft).not.toContain('+')
   })
 
   it('keeps a draft and its input machine when the visible Session changes', async () => {

@@ -13,6 +13,8 @@ export class Notifier {
   private notifyPending = false
   private scheduled: 'none' | 'microtask' | 'frame' = 'none'
   private scheduleGeneration = 0
+  private frame: number | undefined
+  private disposed = false
 
   /** @param rebuild - snapshot rebuild function injected by the owner. */
   constructor(private readonly rebuild: () => void) {}
@@ -22,12 +24,14 @@ export class Notifier {
    * @returns disposer that removes the listener.
    */
   subscribe(listener: () => void): () => void {
+    if (this.disposed) return () => {}
     this.listeners.add(listener)
     return () => { this.listeners.delete(listener) }
   }
 
   /** State-change entry: mark dirty and schedule the batched flush. */
   markDirty(): void {
+    if (this.disposed) return
     this.dirty = true
     this.notifyPending = true
     if (this.scheduled === 'microtask') return
@@ -36,6 +40,7 @@ export class Notifier {
 
   /** Stream-change entry: mark dirty and publish at most once per frame. */
   markFrameDirty(): void {
+    if (this.disposed) return
     this.dirty = true
     this.notifyPending = true
     if (this.scheduled !== 'none') return
@@ -52,6 +57,7 @@ export class Notifier {
     if (!Number.isSafeInteger(intervalFrames) || intervalFrames < 1) {
       throw new RangeError('intervalFrames must be a positive safe integer')
     }
+    if (this.disposed) return
     this.dirty = true
     this.notifyPending = true
     if (this.scheduled !== 'none') return
@@ -66,17 +72,19 @@ export class Notifier {
       if (generation !== this.scheduleGeneration) return
       remaining -= 1
       if (remaining > 0) {
-        globalThis.requestAnimationFrame(advance)
+        this.frame = globalThis.requestAnimationFrame(advance)
         return
       }
+      this.frame = undefined
       this.scheduled = 'none'
       this.flush()
     }
-    globalThis.requestAnimationFrame(advance)
+    this.frame = globalThis.requestAnimationFrame(advance)
   }
 
   /** Synchronous flush for controlled-input writes. */
   notifyNow(): void {
+    if (this.disposed) return
     this.dirty = true
     this.notifyPending = true
     this.invalidateSchedule()
@@ -91,18 +99,30 @@ export class Notifier {
   }
 
   private schedule(kind: 'microtask' | 'frame'): void {
-    const generation = ++this.scheduleGeneration
+    this.invalidateSchedule()
+    const generation = this.scheduleGeneration
     this.scheduled = kind
     const publish = () => {
       if (generation !== this.scheduleGeneration) return
+      this.frame = undefined
       this.scheduled = 'none'
       this.flush()
     }
-    if (kind === 'frame') globalThis.requestAnimationFrame(publish)
+    if (kind === 'frame') this.frame = globalThis.requestAnimationFrame(publish)
     else queueMicrotask(publish)
   }
 
+  /** Cancel pending publications and release subscribers. A final snapshot can still be read. */
+  dispose(): void {
+    this.disposed = true
+    this.invalidateSchedule()
+    this.notifyPending = false
+    this.listeners.clear()
+  }
+
   private invalidateSchedule(): void {
+    if (this.frame !== undefined && typeof globalThis.cancelAnimationFrame === 'function') globalThis.cancelAnimationFrame(this.frame)
+    this.frame = undefined
     this.scheduleGeneration++
     this.scheduled = 'none'
   }

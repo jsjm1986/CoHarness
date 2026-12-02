@@ -45,3 +45,50 @@ describe('mountClient', () => {
     expect(second.unmount).toHaveBeenCalledOnce()
   })
 })
+
+it('cancels the browser idle callback on its owning Window before a replacement starts', async () => {
+  let dispatch: (() => void) | undefined
+  vi.stubGlobal('requestIdleCallback', (callback: () => void) => { dispatch = callback; return 17 })
+  const cancel = vi.fn(function (this: unknown, id: number) { expect(this).toBe(globalThis); expect(id).toBe(17) })
+  vi.stubGlobal('cancelIdleCallback', cancel)
+  const ctx = new Context()
+  const startOptional = vi.fn(async () => {})
+  try {
+    ctx.reflect.provide('modules', { entries: { startOptional } })
+    const renderer = provideRenderer(ctx, () => () => {})
+    await mountClient(ctx, document.createElement('div'))
+    await renderer.dispose()
+    expect(cancel).toHaveBeenCalledOnce()
+    dispatch?.()
+    expect(startOptional).not.toHaveBeenCalled()
+  } finally {
+    await ctx.fiber.dispose()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('ignores optional startup completion after the renderer that scheduled it unloads', async () => {
+  let dispatch: (() => void) | undefined
+  vi.stubGlobal('requestIdleCallback', (callback: () => void) => { dispatch = callback; return 1 })
+  vi.stubGlobal('cancelIdleCallback', () => {})
+  const pending = Promise.withResolvers<undefined>()
+  const ctx = new Context()
+  const attribute = 'data-dsh-optional-settled'
+  const previous = document.documentElement.getAttribute(attribute)
+  document.documentElement.removeAttribute(attribute)
+  try {
+    ctx.reflect.provide('modules', { entries: { startOptional: () => pending.promise } })
+    const renderer = provideRenderer(ctx, () => () => {})
+    await mountClient(ctx, document.createElement('div'))
+    dispatch?.()
+    await renderer.dispose()
+    pending.resolve(undefined)
+    await new Promise<void>((resolve) => { setTimeout(resolve, 0) })
+    expect(document.documentElement.hasAttribute(attribute)).toBe(false)
+  } finally {
+    pending.resolve(undefined)
+    await ctx.fiber.dispose()
+    if (previous !== null) document.documentElement.setAttribute(attribute, previous)
+    vi.unstubAllGlobals()
+  }
+})

@@ -259,6 +259,58 @@ function mountChainRoot(h: Fake, children: Record<string, DeclaredSpec>, body: (
 }
 
 describe('root outlet', () => {
+  it.each(['host', 'renderer'] as const)('rebinds a retained registration when the %s changes', (owner) => {
+    const h = makeHost()
+    h.declare('panel', SINGLE_ROOT)
+    h.add('panel', { component: () => 'child' })
+    const inject = vi.fn(() => ({}))
+    h.add('root', {
+      children: { panel: SINGLE_ROOT }, inject,
+      component: ({ renderSlot }: { renderSlot: RenderSlotFn }) => <>{renderSlot('panel', {})}</>,
+    })
+    const isLive = h.host.isLive.bind(h.host)
+    const other = { ...h.host, isLive: vi.fn((entry: StoredEntry) => isLive(entry)) }
+    const renderer = createSlotRenderer()
+    const view = render(<>{renderer.renderRoot(h.host, {})}</>)
+    try {
+      view.rerender(<>{renderer.renderRoot(h.host, {})}</>)
+      expect(inject).toHaveBeenCalledOnce()
+    } finally { view.unmount() }
+    const nextHost = owner === 'host' ? other : h.host
+    const nextRenderer = owner === 'renderer' ? createSlotRenderer() : renderer
+    const again = render(<>{nextRenderer.renderRoot(nextHost, {})}</>)
+    try {
+      expect(again.container.textContent).toBe('child')
+      if (owner === 'host') expect(other.isLive).toHaveBeenCalled()
+      expect(inject).toHaveBeenCalledTimes(2)
+    } finally { again.unmount() }
+  })
+
+  it('keeps named slot, factory, and root roster subscriptions across eight owner updates', () => {
+    const h = makeHost()
+    h.declare('panel', SINGLE_ROOT)
+    const slot = vi.spyOn(h.host, 'subscribe')
+    const factory = vi.spyOn(h.host, 'subscribeFactory')
+    const roster = vi.spyOn(h.host, 'subscribeRootRevision')
+    h.add('root', {
+      children: { panel: SINGLE_ROOT },
+      component: ({ renderSlot, renderFactorySlot }: {
+        renderSlot: RenderSlotFn
+        renderFactorySlot: (name: string, props: object) => ReactNode
+      }) => (
+        <>{renderSlot('panel', {})}{renderFactorySlot('optional', {})}</>
+      ),
+    })
+    const renderer = createSlotRenderer()
+    const view = render(<>{renderer.renderRoot(h.host, {})}</>)
+    try {
+      for (let update = 1; update <= 8; ++update) {
+        view.rerender(<>{renderer.renderRoot(h.host, { update })}</>)
+      }
+      expect([slot.mock.calls.length, factory.mock.calls.length, roster.mock.calls.length]).toEqual([2, 1, 1])
+    } finally { view.unmount() }
+  })
+
   it('renders the root registration and fails loud when root is unregistered (boot order)', () => {
     const h = makeHost()
     h.add('root', { component: () => <b>shell</b> })

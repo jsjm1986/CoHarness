@@ -1308,3 +1308,34 @@ describe('FixtureApiClient (protocol-level fake carrier)', () => {
     if (raced === 'idle') await hostIterator.return?.(undefined)
   })
 })
+
+it('stops fixture timers and withdraws instrumentation with its client', async () => {
+  vi.useFakeTimers()
+  const previous = { marker: 'previous page instrumentation' }
+  vi.stubGlobal('__fxTiming', previous)
+  const client = new FixtureApiClient()
+  try {
+    const hooks = timing()
+    hooks.startReasoningChunkStorm('fx-alpha', 5, 1, 10)
+    expect(vi.getTimerCount()).toBe(1)
+    client.dispose()
+    client.dispose()
+    expect(vi.getTimerCount()).toBe(0)
+    expect(hooks.reasoningChunkStormState()).toMatchObject({ emitted: 0, emitting: false })
+    expect(Reflect.get(globalThis, '__fxTiming')).toBe(previous)
+  } finally { client.dispose(); vi.unstubAllGlobals(); vi.useRealTimers() }
+})
+
+it('keeps an overlapping fixture active when the previous owner unloads first', () => {
+  const before = { marker: 'page hooks' }
+  vi.stubGlobal('__fxTiming', before)
+  const a = new FixtureApiClient()
+  const b = new FixtureApiClient()
+  const hooks = timing()
+  try {
+    a.dispose()
+    expect(timing()).toBe(hooks)
+    b.dispose()
+    expect(Reflect.get(globalThis, '__fxTiming')).toBe(before)
+  } finally { b.dispose(); a.dispose(); vi.unstubAllGlobals() }
+})

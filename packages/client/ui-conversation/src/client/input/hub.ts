@@ -3,7 +3,7 @@
  * SessionInputShell per session, created inside the sessions provide
  * materialization (the 'input' standard-kit entry IS the
  * creation trigger) and torn down by the scope disposer (instance-and-scope
- * share one lifecycle). The hub registers the three scoped input-mutation
+ * share one lifecycle). The hub registers the scoped input-mutation
  * listeners on each session's actx (the sole consumer side of the ui-input-trigger
  * bail events) and owns the default-sink choreography: every session is a
  * real host entity, so the sink is one unconditional prompt path.
@@ -41,6 +41,8 @@ interface ConversationAttachmentFace {
 /** Session-addressed input facade registry (SessionInputResolver face + composer-layer extras). */
 export class InputHub implements SessionInputResolver {
   private readonly shells = new Map<SessionId, { binding: SessionBinding; shell: SessionInputShell }>()
+  private disposed = false
+  private readonly disposeShells = new Set<() => Promise<void>>()
   /** Initialization awaiting its Session's first shell; consumed once at shellFor. */
   private readonly pendingInits = new Map<SessionId, DraftInitializationOptions>()
 
@@ -48,13 +50,22 @@ export class InputHub implements SessionInputResolver {
    * @param ctx - client root context (services resolved lazily per call — boot order stays free).
    * @param t - conversation-namespace translate thunk (reads the active locale at call time).
    * @param draftIsSaved - verifies that this tab can recover the current mirrored Session record.
+   * @param pendingNodeWrites - checks for unsynchronized durable drafts.
+   * @param scopeRetired - releases view stores after the last shell for a Session retires.
    */
   constructor(
     private readonly rootCtx: ClientContext,
     private readonly t: TranslateNS<'conversation'>,
     private readonly draftIsSaved?: (sessionId: SessionId) => boolean,
     private readonly pendingNodeWrites?: () => boolean,
-  ) {}
+    private readonly scopeRetired?: (sessionId: SessionId) => void,
+  ) {
+    rootCtx.effect(() => async () => {
+      this.disposed = true
+      this.pendingInits.clear()
+      await Promise.all([...this.disposeShells].map(dispose => dispose()))
+    }, 'conversation.input: release session shells')
+  }
 
   hasUnsavedDrafts(): boolean {
     if (this.pendingNodeWrites?.()) return true
@@ -91,6 +102,7 @@ export class InputHub implements SessionInputResolver {
    * @returns the shell.
    */
   shellFor(binding: SessionBinding): SessionInputShell {
+    if (this.disposed) throw new Error('conversation.input: owner was disposed')
     const existing = this.shells.get(binding.sessionId)
     if (existing?.binding === binding) return existing.shell
     const { sessionId: id, session, ctx: actx } = binding
@@ -126,9 +138,7 @@ export class InputHub implements SessionInputResolver {
     // input-model read holds the complete draft, with no React effect
     // restoring text afterwards.
     if (pending !== undefined) this.applyDraftInitialization(shell, pending)
-    // The one teardown axis: listeners, shell, and map entries all ride the
-    // scope fiber (nothing here outlives the scope).
-    actx.effect(() => {
+    const dispose = actx.effect(() => {
       let reference: SessionReference | undefined
       const reconcileOwner = (): void => {
         const state = shell.snapshot
@@ -154,18 +164,22 @@ export class InputHub implements SessionInputResolver {
           shell.insertText(req.text, req.span, req.continue === true) ? true : undefined),
       ]
       return () => {
+        this.disposeShells.delete(dispose)
         for (const off of offs) off()
         const drafts = shell.snapshot.imageIds
         const documentDrafts = shell.snapshot.documentIds
         shell.dispose()
-        if (this.shells.get(id)?.shell === shell) this.shells.delete(id)
+        const current = this.shells.get(id)?.shell === shell
+        if (current) this.shells.delete(id)
         reference?.release()
         reference = undefined
         const conversation = this.rootCtx.get('conversation') as ConversationAttachmentFace | undefined
         for (const imageId of drafts) conversation?.releaseDraftImage(imageId)
         conversation?.releaseDraftDocuments(id, documentDrafts)
+        if (current && !this.shells.has(id)) this.scopeRetired?.(id)
       }
     }, 'conversation.input: session shell')
+    this.disposeShells.add(dispose)
     return shell
   }
 
@@ -201,6 +215,7 @@ export class InputHub implements SessionInputResolver {
    * @param options - prompt text and/or the clear flag.
    */
   requestDraftInitialization(id: SessionId, options: DraftInitializationOptions): void {
+    if (this.disposed) return
     const existing = this.shells.get(id)?.shell
     if (existing === undefined) {
       this.pendingInits.set(id, options)

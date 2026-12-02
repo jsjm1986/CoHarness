@@ -9,7 +9,7 @@ kind: "package-reference"
 
 负责 React 渲染层的浏览器 Cordis 插件。[`dsh-client-web`](../web/README.zh.md) 渲染不依赖框架的启动页并加载完整的客户端插件名册；所有 entry 激活后，它调用 `ctx.uiRenderer.mount(container)`。本包提供该服务、安装 slot 渲染器、hydrate 现有启动 DOM、在下一次绘制前切换到组装完成的应用，并返回 React 根的卸载 disposer。
 
-client entry 还持有 slot outlet、会话 provider 以及 observable 到 uSES 绑定的 React 实现。业务插件通过带类型的 slot `hooks` 传递裸 observable source；渲染器在 outlet 处完成绑定。`SessionProvider` 未传 id 时跟随当前选择，也可以为多 pane surface 绑定一个明确的已列出 Session。插件在 `slots`、`sessions` 和 `connection` 就绪后激活，投影当前会话标题，并执行全程序唯一一次上下文级 `renderSlot('root')` 调用。React、React DOM、Cordis、ui-slots 和 ui-primitives 通过 web 外壳的静态模块表保持同一浏览器身份；本包则以动态客户端 bundle 到达。
+client entry 还持有 slot outlet、会话 provider 以及 observable 到 uSES 绑定的 React 实现。业务插件通过带类型的 slot `hooks` 传递裸 observable source。每个渲染器将 source 和注册项绑定到自己的 Slot host。根作用域的贡献发生变化时，已挂载的槽位和 Factory 实例会更新，包括位于记忆化组件下的实例。`SessionProvider` 未传 id 时跟随当前选择，也可以为多 pane surface 绑定一个明确的已列出 Session。插件在 `slots`、`sessions` 和 `connection` 就绪后激活，投影当前会话标题，并执行全程序唯一一次上下文级 `renderSlot('root')` 调用。React、React DOM、Cordis、ui-slots 和 ui-primitives 通过 web 外壳的静态模块表保持同一浏览器身份；本包则以动态客户端 bundle 到达。
 
 显式 Session 绑定在所持代次或提供方 roster 变化时更新，即使当前选择未变也如此。迟到的绑定无需聚焦即可替换空分支；退役后撤下正文。未变 bundle 保持身份，因此另一个窗格的生命周期不会替换当前 bundle。
 

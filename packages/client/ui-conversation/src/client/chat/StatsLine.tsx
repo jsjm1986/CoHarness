@@ -12,7 +12,7 @@ import type { ComposerBarProps } from '../contract/slots.ts'
 import { formatTokensPerSecond, formatTurnStepCounts } from './message-chrome.ts'
 import { deriveStats } from './window-stats.ts'
 import { formatTokens } from '../stats.ts'
-import { billedInputTokens, cacheHitPercent } from './token-format.ts'
+import { billedInputTokens, cacheHitPercent } from '../contract/token-format.ts'
 import css from './StatsLine.module.css'
 
 export { billedInputTokens, cacheHitPercent, deriveStats }

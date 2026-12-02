@@ -24,6 +24,38 @@ function workspace(id: string, sessionIds: SessionId[] = [], createdAt = '2026-0
   }
 }
 
+it('keeps Workspace projection sources during dependent disposal and detaches them when it finishes', async () => {
+  const ctx = new Context()
+  const api = new FakeApiClient()
+  const sessions = new SessionRuntime(ctx, api, fakeRemote(api), undefined, { persistSelection: false })
+  const owner = ctx.plugin((scope) => { new WorkspaceRuntime(scope, api, sessions) })
+  await owner.await()
+  const workspaces = ctx.get('workspaces') as WorkspaceRuntime
+  const projected = vi.fn()
+  const stop = workspaces.list.subscribe(projected)
+  const gate = deferred<undefined>()
+  const draining = deferred<undefined>()
+  const consumer = ctx.inject(['workspaces'], (scope) => {
+    scope.effect(() => async () => { draining.resolve(undefined); await gate.promise })
+  })
+  try {
+    await consumer.await()
+    const disposal = owner.dispose()
+    await draining.promise
+    await workspaces.handleConnected()
+    expect(projected).toHaveBeenCalled()
+    projected.mockClear()
+    await sessions.refresh()
+    expect(projected).toHaveBeenCalled()
+    gate.resolve(undefined)
+    await disposal
+    projected.mockClear()
+    workspaces.handleDisconnected()
+    await sessions.refresh()
+    expect(projected).not.toHaveBeenCalled()
+  } finally { gate.resolve(undefined); stop(); await ctx.fiber.dispose() }
+})
+
 it.each(['plain', 'encoded-looking'] as const)('keeps %s draft reservations in wire identity through repeated pooled creates', async (kind) => {
   const raw = kind === 'plain' ? sid('private-draft') : clientSessionKey({ kind: 'project', projectId: 8 }, sid('private-draft'))
   const target = { kind: 'project' as const, projectId: 7 }

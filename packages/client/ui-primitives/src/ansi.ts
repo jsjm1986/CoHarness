@@ -196,7 +196,7 @@ function foldSgr(state: SgrState, params: string): SgrState {
     if (code === '49') { next = { ...next, bg: '' }; continue }
     if ((numeric >= 30 && numeric <= 37) || (numeric >= 90 && numeric <= 97)) { next = { ...next, fg: code }; continue }
     if ((numeric >= 40 && numeric <= 47) || (numeric >= 100 && numeric <= 107)) { next = { ...next, bg: code }; continue }
-    if (!next.attrs.includes(code)) next = { ...next, attrs: [...next.attrs, code] }
+    if (code.length === 1 && numeric >= 1 && numeric <= 9 && !next.attrs.includes(code)) next = { ...next, attrs: [...next.attrs, code] }
   }
   return next
 }
@@ -244,8 +244,34 @@ function sameSgr(a: SgrState, b: SgrState): boolean {
 function replayLine(line: string, entrySgr: SgrState): { text: string; sgr: SgrState } {
   // Same shape anser splits on, so a sequence is one unit here as well.
   const csi = /\u001b\[([\u0030-\u003f]*)[\u0020-\u002f]*([\u0040-\u007e])/g
-  /** Per column: the state in force when it was written, and its character. */
   const columns: (Cell | undefined)[] = []
+  // Newer erases cover shorter prefixes. Each write and erase has a revision
+  // so writing back into a blank prefix affects just the written columns.
+  type PrefixErase = { end: number; blank: Cell }
+  const erases: PrefixErase[] = []
+  let firstErase = 0
+  let revision = 0
+  const read = (index: number): Cell | undefined => {
+    const cell = columns[index]
+    if (firstErase === erases.length || cell?.revision === revision) return cell
+    let low = firstErase
+    let high = erases.length
+    while (low < high) {
+      const mid = (low + high) >>> 1
+      if ((erases[mid] as PrefixErase).end >= index) low = mid + 1
+      else high = mid
+    }
+    const blank = low === firstErase ? undefined : erases[low - 1]?.blank
+    return blank !== undefined && (cell === undefined || blank.revision > cell.revision) ? blank : cell
+  }
+  const truncate = (length: number): void => {
+    columns.length = length
+    if (length === 0) { erases.length = 0; firstErase = 0; return }
+    // Only the newest erase reaching the new edge remains visible there.
+    while ((erases[firstErase + 1]?.end ?? -1) >= length) firstErase++
+    const edge = erases[firstErase]
+    if (edge !== undefined && edge.end >= length) edge.end = length - 1
+  }
   let cursor = 0
   // State is tracked exactly as a terminal tracks it: each cell is stamped with
   // whatever was in force at the moment of the write, so a later redraw cannot
@@ -256,12 +282,12 @@ function replayLine(line: string, entrySgr: SgrState): { text: string; sgr: SgrS
 
   /** Clear a cell and, for a wide pair, its partner: a terminal erases both. */
   const clear = (index: number, fill: string): void => {
-    const cell = columns[index]
-    if (cell?.spacer === true && index > 0) columns[index - 1] = { sgr, char: fill }
-    else if (cell !== undefined && isWide(cell.char) && columns[index + 1]?.spacer === true) {
-      columns[index + 1] = { sgr, char: fill }
+    const cell = read(index)
+    if (cell?.spacer === true && index > 0) columns[index - 1] = { sgr, char: fill, revision }
+    else if (cell !== undefined && isWide(cell.char) && read(index + 1)?.spacer === true) {
+      columns[index + 1] = { sgr, char: fill, revision }
     }
-    columns[index] = { sgr, char: fill }
+    columns[index] = { sgr, char: fill, revision }
   }
 
   const consume = (chunk: string): void => {
@@ -273,7 +299,7 @@ function replayLine(line: string, entrySgr: SgrState): { text: string; sgr: SgrS
         // as they were — which is how a redraw can leave a tabbed column
         // standing. Column alignment is the whole point of this card.
         const stop = cursor + TAB_WIDTH - (cursor % TAB_WIDTH)
-        for (; cursor < stop; cursor++) columns[cursor] ??= { sgr, char: ' ' }
+        for (; cursor < stop; cursor++) if (read(cursor) === undefined) columns[cursor] = { sgr, char: ' ', revision }
         continue
       }
       if (ZERO_WIDTH.test(char)) {
@@ -281,19 +307,19 @@ function replayLine(line: string, entrySgr: SgrState): { text: string; sgr: SgrS
         // redraw that covers that cell covers the mark with it. With no cell to
         // attach to (line start, or straight after a redraw to column 0) a
         // terminal shows nothing rather than a lone accent.
-        const base = cursor > 0 ? columns[cursor - 1] : undefined
-        if (base !== undefined) columns[cursor - 1] = { sgr: base.sgr, char: base.char + char }
+        const base = cursor > 0 ? read(cursor - 1) : undefined
+        if (base !== undefined) columns[cursor - 1] = { sgr: base.sgr, char: base.char + char, revision }
         continue
       }
       // Writing over either half of a wide pair blanks the other half, since a
       // terminal cannot leave one cell of a two-cell glyph standing.
       clear(cursor, ' ')
-      columns[cursor] = { sgr, char }
+      columns[cursor] = { sgr, char, revision }
       cursor++
       // A wide character occupies two columns; the trailing one is a spacer,
       // marked so that overwriting the lead cell leaves a blank behind instead
       // of closing the gap and shifting everything after it left.
-      if (isWide(char)) { columns[cursor] = { sgr, char: '', spacer: true }; cursor++ }
+      if (isWide(char)) { columns[cursor] = { sgr, char: '', spacer: true, revision }; cursor++ }
     }
   }
 
@@ -313,8 +339,13 @@ function replayLine(line: string, entrySgr: SgrState): { text: string; sgr: SgrS
       // later write can still land past them. Only the FIRST parameter selects
       // the mode; a terminal ignores the rest (`1;2K` erases exactly as `1K`).
       const mode = String(params.split(';')[0])
-      if (mode === '1') for (let index = 0; index <= cursor; index++) clear(index, ' ')
-      else columns.length = mode === '2' ? 0 : cursor
+      if (mode === '1') {
+        const end = isWide(read(cursor)?.char ?? '') && read(cursor + 1)?.spacer === true ? cursor + 1 : cursor
+        while (erases.length > firstErase && (erases[erases.length - 1] as PrefixErase).end <= end) erases.pop()
+        if (erases.length === firstErase) { erases.length = 0; firstErase = 0 }
+        erases.push({ end, blank: { sgr, char: ' ', revision: ++revision } })
+        if (columns.length <= end) columns.length = end + 1
+      } else truncate(mode === '2' ? 0 : cursor)
       continue
     }
     // Only SGR carries graphic state; every other final byte is a cursor or
@@ -331,7 +362,7 @@ function replayLine(line: string, entrySgr: SgrState): { text: string; sgr: SgrS
   let out = ''
   let active = entrySgr
   for (let index = 0; index < columns.length; index++) {
-    const column = columns[index] ?? { sgr: SGR_NONE, char: ' ' }
+    const column = read(index) ?? { sgr: SGR_NONE, char: ' ', revision: 0 }
     if (!sameSgr(column.sgr, active)) {
       if (!sameSgr(active, SGR_NONE)) out += '\u001b[0m'
       out += openSgr(column.sgr)
@@ -341,7 +372,7 @@ function replayLine(line: string, entrySgr: SgrState): { text: string; sgr: SgrS
     // glyph spans both and the spacer emits nothing; once a later write replaced
     // that lead, the terminal blanks the spacer instead of closing the gap, so
     // emitting nothing would shift everything after it one column left.
-    const leadIntact = index > 0 && isWide(columns[index - 1]?.char ?? '')
+    const leadIntact = index > 0 && isWide(read(index - 1)?.char ?? '')
     out += column.spacer === true && !leadIntact ? ' ' : column.char
   }
   // Converge to the state the SCAN ended in, not the last written cell's: a
@@ -357,6 +388,7 @@ function replayLine(line: string, entrySgr: SgrState): { text: string; sgr: SgrS
 
 /** One replayed column: the state it was written with, and its character. */
 interface Cell {
+  revision: number
   sgr: SgrState
   char: string
   /** The trailing half of a wide character's two-column pair. */

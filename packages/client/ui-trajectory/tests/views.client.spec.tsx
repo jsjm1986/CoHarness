@@ -232,11 +232,12 @@ async function bench(snapshot = historySnapshot(NODES)) {
     resolveImage: () => Promise.resolve('blob:stub'),
     peekImage: () => undefined,
   } as never)
-  ctx.provide('settingsScope', { bind: () => stubSettingsScope().scope, developerTools: stubDeveloperTools().preference } as never)
+  const settings = stubSettingsScope()
+  ctx.provide('settingsScope', { bind: () => settings.scope, developerTools: stubDeveloperTools().preference } as never)
   ctx.plugin({ inject: [...localeInject], apply: localeApply })
   const fiber = ctx.plugin({ inject: [...inject], apply })
   await fiber.await()
-  return { ctx, slots, fiber, loadOlder, sessionStore }
+  return { ctx, slots, fiber, loadOlder, sessionStore, settings }
 }
 
 /** Tab projection twin of apply's viewTabs (the render-side consumption path). */
@@ -463,6 +464,10 @@ describe('tab switching in ConversationRoot', () => {
     const labelOf = () => tabsOf(b.slots).find(tab => tab.id === 'trajectory')?.label
     expect(labelOf()).toBe('Trajectory')
     const locale = b.ctx.get('locale') as { setLocale(id: string): void }
+    locale.setLocale('zh')
+    expect(b.settings.set).not.toHaveBeenCalled()
+    expect(labelOf()).toBe('Trajectory')
+    b.settings.publish({ status: 'ready', writable: true })
     locale.setLocale('zh')
     expect(labelOf()).toBe('轨迹')
     locale.setLocale('en')

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { DisclosureRow, IconDataOutline16 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { TurnTokenUsage } from '@deepseek-ai/dsh-token-meter/client'
 import type { ComposerBarProps } from '../contract/slots.ts'
-import { formatCacheHitPercent, formatExactTokens, formatTokens } from './token-format.ts'
+import { formatCacheHitPercent, formatExactTokens, formatTokens } from '../contract/token-format.ts'
 import css from './TurnUsageDisclosure.module.css'
 
 export interface TurnUsageDisclosureProps {

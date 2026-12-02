@@ -36,6 +36,12 @@ interface ActiveDraft {
 }
 
 const ACTIVE_DRAFTS_KEY = 'dsh.workspace.drafts.v1'
+const FOREIGN_WORKSPACE_PREFIX = 'dsh-workspace:'
+
+interface WorkspaceOwner {
+  runtime: SessionRuntimeTarget
+  workspaceId: WorkspaceId
+}
 
 function loadActiveDrafts(storage: Storage | undefined, name: string): Map<WorkspaceId, ActiveDraft> {
   if (storage === undefined) return new Map()
@@ -148,7 +154,7 @@ export class WorkspaceArchiveError extends Error {
 /** Real Workspace object layer and Host actions. */
 export class WorkspaceRuntime implements IWorkspaces {
   private externalItems: WorkspaceView[] = []
-  private readonly externalOwners = new Map<WorkspaceId, { runtime: SessionRuntimeTarget; workspaceId: WorkspaceId }>()
+  private readonly externalOwners = new Map<WorkspaceId, WorkspaceOwner>()
   private computerGroups: readonly PersonalRuntimeDirectory[] | undefined
   private groupComputers = true
   private moreComputers = false
@@ -204,7 +210,7 @@ export class WorkspaceRuntime implements IWorkspaces {
     for (const group of groups) {
       if (group.runtime.runtimeId === baseRuntimeId) continue
       for (const item of group.items) {
-        const workspaceId = `dsh-workspace:${group.runtime.runtimeId}:${encodeURIComponent(item.workspaceId)}` as WorkspaceId
+        const workspaceId = `${FOREIGN_WORKSPACE_PREFIX}${group.runtime.runtimeId}:${encodeURIComponent(item.workspaceId)}` as WorkspaceId
         this.externalOwners.set(workspaceId, { runtime: group.runtime, workspaceId: item.workspaceId })
         this.externalItems.push({ ...item, workspaceId, sessionIds: item.sessionIds.map(id => clientSessionKey(group.runtime, id)) })
       }
@@ -230,13 +236,30 @@ export class WorkspaceRuntime implements IWorkspaces {
     return this.externalOwners.get(workspaceId)?.runtime
   }
 
-  private foreignApi(workspaceId: WorkspaceId): IApiClient | undefined {
-    const owner = this.externalOwners.get(workspaceId)
-    if (owner === undefined) return undefined
-    const connection = this.rootCtx.get('connection') as ConnectionHandle
-    const api = connection.forTarget?.(owner.runtime).api
-    if (api === undefined) throw new Error('Workspace Runtime connection is unavailable')
+  private unlistedForeignWorkspace(id: WorkspaceId): boolean {
+    return id.startsWith(FOREIGN_WORKSPACE_PREFIX) && !this.manager.getSnapshot().items.some(item => item.workspaceId === id)
+  }
+
+  private mutationOwner(id: WorkspaceId): WorkspaceOwner | undefined {
+    const owner = this.externalOwners.get(id)
+    if (owner === undefined && this.unlistedForeignWorkspace(id)) throw new Error('Foreign Workspace target was withdrawn')
+    return owner
+  }
+
+  private async preparedWorkspaceApi(id: WorkspaceId, owner: WorkspaceOwner): Promise<IApiClient> {
+    const api = await this.preparedApi(owner.runtime)
+    const current = this.externalOwners.get(id)
+    if (current?.workspaceId !== owner.workspaceId || runtimeTargetKey(current.runtime) !== runtimeTargetKey(owner.runtime)) {
+      throw new Error('Foreign Workspace target was withdrawn')
+    }
     return api
+  }
+
+  private draftSessionKey(id: WorkspaceId, sessionId: SessionId): SessionId | undefined {
+    const target = this.runtimeForWorkspace(id)
+    if (target !== undefined) return clientSessionKey(target, sessionId)
+    if (this.unlistedForeignWorkspace(id)) return undefined
+    return this.sessions.keyFor?.(sessionId) ?? sessionId
   }
 
   private selectedTarget(): SessionRuntimeTarget | undefined {
@@ -315,7 +338,7 @@ export class WorkspaceRuntime implements IWorkspaces {
   }
 
   private presentRuntimeWorkspace(runtime: SessionRuntimeTarget, view: WorkspaceView, location = false): WorkspaceView {
-    const workspaceId = `dsh-workspace:${runtime.runtimeId}:${encodeURIComponent(view.workspaceId)}` as WorkspaceId
+    const workspaceId = `${FOREIGN_WORKSPACE_PREFIX}${runtime.runtimeId}:${encodeURIComponent(view.workspaceId)}` as WorkspaceId
     this.externalOwners.set(workspaceId, { runtime, workspaceId: view.workspaceId })
     const row = { ...view, workspaceId, sessionIds: view.sessionIds.map(id => clientSessionKey(runtime, id)) }
     const previous = this.externalItems.find(item => item.workspaceId === workspaceId)
@@ -332,6 +355,8 @@ export class WorkspaceRuntime implements IWorkspaces {
     this.externalItems = this.externalItems.map(item => item.workspaceId === workspaceId ? projected : item)
     this.project(); return projected
   }
+  /** Releases the provided service after its consumers drain, then detaches its projection sources. */
+  readonly lifetime: () => Promise<void>
   /** UI-facing immutable projection; the manager remains wire truth. */
   readonly list: SnapshotStore<WorkspaceListState>
   /** Workspace baseline and frame owner. */
@@ -357,8 +382,10 @@ export class WorkspaceRuntime implements IWorkspaces {
    * @param ctx - client root context.
    * @param api - shared wire client.
    * @param sessions - cross-domain sessions face used for recency and blank-session reuse.
+   * @param provideService - publish immediately when the caller does not coordinate multiple services.
    */
-  constructor(private readonly rootCtx: Context, private readonly api: IApiClient, private readonly sessions: SessionsPort) {
+  constructor(private readonly rootCtx: Context, private readonly api: IApiClient, private readonly sessions: SessionsPort,
+    provideService = true) {
     // Whole-set echoes install only for sessions owned by the runtime this
     // mirror tracks; a session-addressed call routed elsewhere returns a
     // foreign registry's set, which its own runtime frames own.
@@ -369,28 +396,34 @@ export class WorkspaceRuntime implements IWorkspaces {
       archiveRevision: 0,
       baselinesReady: false, recentWorkspaceId: undefined,
     })
-    this.manager.subscribe(() => { this.project() })
-    this.sessions.list.subscribe(() => { this.project() })
-    const stopForeign = this.sessions.workspaceSnapshots?.subscribe(() => {
-      for (const { target, state } of this.sessions.workspaceSnapshots?.getSnapshot() ?? []) {
-        if (target.kind !== 'personal' || !this.computerGroups?.some(group => runtimeTargetKey(group.runtime) === runtimeTargetKey(target))) continue
-        const previous = new Set([...this.externalOwners]
-          .filter(([, owner]) => runtimeTargetKey(owner.runtime) === runtimeTargetKey(target)).map(([id]) => id))
-        this.externalItems = this.externalItems.filter(item => !previous.has(item.workspaceId))
-        for (const id of previous) this.externalOwners.delete(id)
-        for (const item of state.items) {
-          const workspaceId = `dsh-workspace:${target.runtimeId}:${encodeURIComponent(item.workspaceId)}` as WorkspaceId
-          this.externalOwners.set(workspaceId, { runtime: target, workspaceId: item.workspaceId })
-          this.externalItems.push({ ...item, workspaceId, sessionIds: item.sessionIds.map(id => clientSessionKey(target, id)) })
-        }
-        const key = runtimeTargetKey(target)
-        this.foreignPins.set(key, state.pinnedSessionIds.map(id => clientSessionKey(target, id)))
-        this.foreignPinRequests.set(key, (this.foreignPinRequests.get(key) ?? 0) + 1)
+    const project = () => { this.project() }
+    this.lifetime = rootCtx.effect(function* (this: WorkspaceRuntime) {
+      yield this.manager.subscribe(project)
+      yield sessions.list.subscribe(project)
+      if (sessions.workspaceSnapshots !== undefined) {
+        yield sessions.workspaceSnapshots.subscribe(() => { this.projectForeign() })
       }
-      this.project()
-    })
-    rootCtx.effect(() => () => { stopForeign?.() }, 'workspaces: foreign Workspace projections')
-    rootCtx.reflect.provide('workspaces', this, undefined)
+      if (provideService) yield rootCtx.reflect.provide('workspaces', this, undefined)
+    }.bind(this), 'workspaces: projections and service')
+  }
+
+  private projectForeign(): void {
+    for (const { target, state } of this.sessions.workspaceSnapshots?.getSnapshot() ?? []) {
+      if (target.kind !== 'personal' || !this.computerGroups?.some(group => runtimeTargetKey(group.runtime) === runtimeTargetKey(target))) continue
+      const previous = new Set([...this.externalOwners]
+        .filter(([, owner]) => runtimeTargetKey(owner.runtime) === runtimeTargetKey(target)).map(([id]) => id))
+      this.externalItems = this.externalItems.filter(item => !previous.has(item.workspaceId))
+      for (const id of previous) this.externalOwners.delete(id)
+      for (const item of state.items) {
+        const workspaceId = `${FOREIGN_WORKSPACE_PREFIX}${target.runtimeId}:${encodeURIComponent(item.workspaceId)}` as WorkspaceId
+        this.externalOwners.set(workspaceId, { runtime: target, workspaceId: item.workspaceId })
+        this.externalItems.push({ ...item, workspaceId, sessionIds: item.sessionIds.map(id => clientSessionKey(target, id)) })
+      }
+      const key = runtimeTargetKey(target)
+      this.foreignPins.set(key, state.pinnedSessionIds.map(id => clientSessionKey(target, id)))
+      this.foreignPinRequests.set(key, (this.foreignPinRequests.get(key) ?? 0) + 1)
+    }
+    this.project()
   }
 
   private draftStorage(): { storage: Storage | undefined; name: string } | undefined {
@@ -464,10 +497,7 @@ export class WorkspaceRuntime implements IWorkspaces {
         && !archived.includes(summary.id)) reusableSessionIds.push(summary.id)
     }
     const active = this.activeDrafts.get(workspaceId)
-    const target = this.runtimeForWorkspace(workspaceId)
-    const activeKey = active === undefined ? undefined : target === undefined
-      ? this.sessions.keyFor?.(active.sessionId) ?? active.sessionId
-      : clientSessionKey(target, active.sessionId)
+    const activeKey = active === undefined ? undefined : this.draftSessionKey(workspaceId, active.sessionId)
     const draft = active !== undefined && (activeKey === undefined || sessions.byId[activeKey]?.executionRestriction !== 'recovery-read-only')
       && (active.workspacePath === undefined || active.workspacePath === workspace.path)
       ? active
@@ -872,9 +902,10 @@ export class WorkspaceRuntime implements IWorkspaces {
    * @returns the renamed Workspace view.
    */
   async rename(workspaceId: WorkspaceId, title: string): Promise<WorkspaceView> {
-    const api = this.foreignApi(workspaceId)
-    if (api !== undefined) {
-      const { result } = await api.workspace.rename({ workspaceId: this.workspaceRequest(workspaceId).workspaceId, title })
+    const owner = this.mutationOwner(workspaceId)
+    if (owner !== undefined) {
+      const api = await this.preparedWorkspaceApi(workspaceId, owner)
+      const { result } = await api.workspace.rename({ workspaceId: owner.workspaceId, title })
       if (!result.ok) throw new Error(result.error.message)
       return this.adoptForeign(workspaceId, result.value.workspace)
     }
@@ -889,9 +920,10 @@ export class WorkspaceRuntime implements IWorkspaces {
    * @param workspaceId - target workspace.
    */
   async delete(workspaceId: WorkspaceId): Promise<void> {
-    const api = this.foreignApi(workspaceId)
-    if (api !== undefined) {
-      const { result } = await api.workspace.delete({ workspaceId: this.workspaceRequest(workspaceId).workspaceId })
+    const owner = this.mutationOwner(workspaceId)
+    if (owner !== undefined) {
+      const api = await this.preparedWorkspaceApi(workspaceId, owner)
+      const { result } = await api.workspace.delete({ workspaceId: owner.workspaceId })
       if (!result.ok) throw new Error(result.error.message)
       this.externalItems = this.externalItems.filter(item => item.workspaceId !== workspaceId)
       this.externalOwners.delete(workspaceId); this.project(); return
@@ -906,15 +938,14 @@ export class WorkspaceRuntime implements IWorkspaces {
    * @param beforeWorkspaceId - Anchor workspace; omitted appends.
    */
   async insertBefore(workspaceId: WorkspaceId, beforeWorkspaceId?: WorkspaceId): Promise<void> {
-    const api = this.foreignApi(workspaceId)
-    if (api !== undefined) {
-      const owner = this.externalOwners.get(workspaceId)
-      if (owner === undefined) throw new Error('Workspace Runtime was withdrawn')
+    const owner = this.mutationOwner(workspaceId)
+    if (owner !== undefined) {
       const anchor = beforeWorkspaceId === undefined ? undefined : this.externalOwners.get(beforeWorkspaceId)
       if (beforeWorkspaceId !== undefined
         && (anchor === undefined || runtimeTargetKey(owner.runtime) !== runtimeTargetKey(anchor.runtime))) {
         throw new Error('Workspaces cannot move between Runtimes')
       }
+      const api = await this.preparedWorkspaceApi(workspaceId, owner)
       const { result } = await api.workspace.insertBefore({ workspaceId: owner.workspaceId,
         ...(anchor === undefined ? {} : { beforeWorkspaceId: anchor.workspaceId }) })
       if (!result.ok) throw new Error(result.error.message)
@@ -1015,10 +1046,8 @@ export class WorkspaceRuntime implements IWorkspaces {
     sessionId: SessionId,
     beforeSessionId?: SessionId,
   ): Promise<WorkspaceView> {
-    const api = this.foreignApi(workspaceId)
-    if (api !== undefined) {
-      const owner = this.externalOwners.get(workspaceId)
-      if (owner === undefined) throw new Error('Workspace Runtime was withdrawn')
+    const owner = this.mutationOwner(workspaceId)
+    if (owner !== undefined) {
       const raw = (id: SessionId): SessionId => {
         const address = parseClientSessionKey(id)
         if (address === undefined || runtimeTargetKey(address.runtime) !== runtimeTargetKey(owner.runtime)) {
@@ -1026,8 +1055,10 @@ export class WorkspaceRuntime implements IWorkspaces {
         }
         return address.sessionId
       }
-      const { result } = await api.workspace.insertSessionBefore({ workspaceId: owner.workspaceId, sessionId: raw(sessionId),
-        ...(beforeSessionId === undefined ? {} : { beforeSessionId: raw(beforeSessionId) }) })
+      const request = { workspaceId: owner.workspaceId, sessionId: raw(sessionId),
+        ...(beforeSessionId === undefined ? {} : { beforeSessionId: raw(beforeSessionId) }) }
+      const api = await this.preparedWorkspaceApi(workspaceId, owner)
+      const { result } = await api.workspace.insertSessionBefore(request)
       if (!result.ok) throw new Error(result.error.message)
       return this.adoptForeign(workspaceId, result.value.workspace)
     }
@@ -1082,7 +1113,8 @@ export class WorkspaceRuntime implements IWorkspaces {
     const sessions = this.sessions.list.getSnapshot()
     const draftCount = this.activeDrafts.size
     for (const [workspaceId, draft] of this.activeDrafts) {
-      const summary = sessions.byId[key(draft.sessionId)]
+      const draftKey = this.draftSessionKey(workspaceId, draft.sessionId)
+      const summary = draftKey === undefined ? undefined : sessions.byId[draftKey]
       if (summary !== undefined && !summary.blank) this.activeDrafts.delete(workspaceId)
     }
     if (draftCount !== this.activeDrafts.size || this.retryDraftStorage) this.persistDrafts()

@@ -43,6 +43,7 @@
     "tests/account-preferences-startup.e2e.ts",
     "tests/account-init-reconnect.e2e.ts",
     "tests/conversation-preparation-error.e2e.ts",
+    "tests/conversation-rendering-ownership.e2e.ts",
     "tests/frontend-responsiveness.e2e.ts",
     "tests/minimal-preset.snapshot.ts",
     "tests/cold-inbox.snapshot.ts",

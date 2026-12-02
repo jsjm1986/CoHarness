@@ -41,10 +41,15 @@ export function sessionAddressApi(
       rename: method(a => a.sessions.rename.bind(a.sessions), ['sessionId']),
       fork: method(a => a.sessions.fork.bind(a.sessions), ['sessionId']),
       prompt: method(a => a.sessions.prompt.bind(a.sessions), ['sessionId']),
+      promptStatus: method(a => a.sessions.promptStatus.bind(a.sessions), ['sessionId']),
       attachment: method(a => a.sessions.attachment.bind(a.sessions), ['sessionId']),
       updateQueue: method(a => a.sessions.updateQueue.bind(a.sessions), ['sessionId']),
       cancel: method(a => a.sessions.cancel.bind(a.sessions), ['sessionId']),
       activate: method(a => a.sessions.activate.bind(a.sessions), ['sessionId']),
+    },
+    jobs: {
+      output: method(a => a.jobs.output.bind(a.jobs), ['sessionId']),
+      kill: method(a => a.jobs.kill.bind(a.jobs), ['sessionId']),
     },
     subagents: { history: method(a => a.subagents.history.bind(a.subagents), ['parentSessionId', 'childSessionId']) },
     desktop: {

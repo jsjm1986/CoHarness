@@ -1,6 +1,7 @@
 /** Browser-session authentication for the Host Connection carrier. */
 
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import type { Context } from '@deepseek-ai/cordis'
 import { credentialKey } from '@deepseek-ai/dsh-credentials'
 import type { CredentialProvider, CredentialRecord } from '@deepseek-ai/dsh-credentials'
 import {
@@ -24,7 +25,25 @@ const COOKIE_PREFIX = 'dsh-auth-'
 const COOKIE_PAYLOAD_VERSION = 1
 const STORED_SECRET_VERSION = 1
 const BASE64URL_PATTERN = /^[A-Za-z0-9_-]*$/
-const PROCESS_LAUNCH_TOKENS = new WeakMap<object, string>()
+interface BrowserLaunchAuthority {
+  /**
+   * @param baseUrl - clean URL of the trusted Host application.
+   * @returns the launch URL printed by the Host for direct-browser access.
+   */
+  authenticatedUrl(baseUrl: string): string
+  /**
+   * @param candidate - token presented to the direct-browser exchange or operator carrier.
+   * @returns whether this root issued the token.
+   */
+  accepts(candidate: string): boolean
+}
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    /** In-memory direct-browser launch authority owned by this Host application root. */
+    clientConnectionLaunchAuthority: BrowserLaunchAuthority
+  }
+}
 
 interface StoredSecretPayload {
   readonly version: typeof STORED_SECRET_VERSION
@@ -56,12 +75,26 @@ function decodeBase64Url(value: string): Buffer | undefined {
   return encodeBase64Url(decoded) === value ? decoded : undefined
 }
 
-function processLaunchToken(owner: object): string {
-  const existing = PROCESS_LAUNCH_TOKENS.get(owner)
+/**
+ * Obtain the direct-browser launch authority that survives Connection reactivation.
+ * @param ctx - trusted Host plugin context.
+ * @returns the in-memory authority of this Host root, independent of its cookie signing key.
+ */
+export function hostLaunchAuthority(ctx: Context): BrowserLaunchAuthority {
+  const root = ctx.root
+  const existing = root.get('clientConnectionLaunchAuthority')
   if (existing !== undefined) return existing
-  const created = encodeBase64Url(randomBytes(SECRET_BYTES))
-  PROCESS_LAUNCH_TOKENS.set(owner, created)
-  return created
+  const token = encodeBase64Url(randomBytes(SECRET_BYTES))
+  const authority: BrowserLaunchAuthority = Object.freeze({
+    authenticatedUrl(baseUrl: string) {
+      const url = new URL(baseUrl)
+      url.searchParams.set(TOKEN_QUERY, token)
+      return url.href
+    },
+    accepts(candidate: string) { return tokenMatches(candidate, token) },
+  })
+  root.effect(() => root.provide('clientConnectionLaunchAuthority', authority), 'Connection launch authority')
+  return authority
 }
 
 function header(
@@ -206,15 +239,13 @@ async function initializeSecret(credentials: CredentialProvider): Promise<Buffer
  * and retains it for synchronous request authentication.
  */
 export class BrowserAuth {
-  private readonly launchToken: string
   private readonly maxAgeMilliseconds: number
 
   private constructor(
-    processOwner: object,
+    private readonly launch: BrowserLaunchAuthority,
     private readonly secret: Buffer,
     maxAgeDays: number,
   ) {
-    this.launchToken = processLaunchToken(processOwner)
     this.maxAgeMilliseconds = maxAgeDays * DAY_MILLISECONDS
     if (!Number.isSafeInteger(this.maxAgeMilliseconds)
       || !Number.isSafeInteger(Date.now() + this.maxAgeMilliseconds)) {
@@ -225,17 +256,17 @@ export class BrowserAuth {
   /**
    * Initialize browser authentication and create its durable signing secret
    * when this Harness home has none.
-   * @param processOwner - root application context retaining one token across Connection reloads.
+   * @param launch - in-memory launch authority owned by the Host application root.
    * @param credentials - persistent credential provider for the Web profile.
    * @param maxAgeDays - positive absolute browser-cookie lifetime in days.
    * @returns initialized authentication owner with the process owner's launch token.
    */
   static async create(
-    processOwner: object,
+    launch: BrowserLaunchAuthority,
     credentials: CredentialProvider,
     maxAgeDays: number,
   ): Promise<BrowserAuth> {
-    return new BrowserAuth(processOwner, await initializeSecret(credentials), maxAgeDays)
+    return new BrowserAuth(launch, await initializeSecret(credentials), maxAgeDays)
   }
 
   /**
@@ -244,9 +275,7 @@ export class BrowserAuth {
    * @returns the same URL carrying the process token as its sole authentication input.
    */
   authenticatedUrl(baseUrl: string): string {
-    const url = new URL(baseUrl)
-    url.searchParams.set(TOKEN_QUERY, this.launchToken)
-    return url.href
+    return this.launch.authenticatedUrl(baseUrl)
   }
 
   /**
@@ -277,7 +306,7 @@ export class BrowserAuth {
     if (tokens.length > 0) {
       const authority = requestAudience(req.headers, secure)
       if (req.method === 'GET' && url.pathname === '/' && tokens.length === 1
-        && authority !== undefined && tokenMatches(tokens.join(''), this.launchToken)) {
+        && authority !== undefined && this.launch.accepts(tokens.join(''))) {
         const issuedAt = Date.now()
         const expiresAt = issuedAt + this.maxAgeMilliseconds
         const value = encodeCookie({
@@ -330,7 +359,7 @@ export class BrowserAuth {
     const url = new URL(request.url ?? '/', 'http://dsh.invalid')
     const token = bearer ?? url.searchParams.get(TOKEN_QUERY) ?? undefined
     if (token === undefined || token === '') return bearer === '' ? 'invalid' : undefined
-    if (!tokenMatches(token, this.launchToken)) return 'invalid'
+    if (!this.launch.accepts(token)) return 'invalid'
     const declared = parseInteractions(
       header(request.headers, INTERACTIONS_HEADER) ?? url.searchParams.get(INTERACTIONS_QUERY) ?? undefined,
     )

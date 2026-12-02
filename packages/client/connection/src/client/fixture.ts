@@ -1666,6 +1666,8 @@ export interface FixtureWorld {
   readonly api: ApiProxy
   /** Generic Remote caller for the endpoints business services own. */
   readonly rpc: ClientConnectionRpc
+  /** Withdraw browser timing hooks and cancel simulation work. */
+  dispose(this: void): void
 }
 
 /**
@@ -2302,6 +2304,8 @@ function createFixtureWorld(options: FixtureOptions): FixtureWorld {
     })
   }
   /** The single opt-in browser stress producer; normal fixture journeys never start it. */
+  const lifetime = new AbortController()
+  let stormTimer: ReturnType<typeof setTimeout> | undefined
   let activeReasoningChunkStorm: ReasoningChunkStormState | null = null
 
   // Timing-acceptance hooks (browser test backdoor): the in-memory fixture is
@@ -2397,12 +2401,12 @@ function createFixtureWorld(options: FixtureOptions): FixtureWorld {
         }
         state.emitted = end
         if (end < chunkCount) {
-          setTimeout(pump, intervalMs)
+          stormTimer = setTimeout(pump, intervalMs)
         } else {
           state.emitting = false
         }
       }
-      setTimeout(pump, 0)
+      stormTimer = setTimeout(pump, 0)
       return marker
     },
     /** Return a copy so browser probes cannot mutate the active producer. */
@@ -2499,7 +2503,17 @@ function createFixtureWorld(options: FixtureOptions): FixtureWorld {
       for (const breakNow of [...streamBreakers]) breakNow()
     },
   }
-  ;(globalThis as Record<string, unknown>).__fxTiming = timingHooks
+  const globals = globalThis as Record<string, unknown>
+  const previous = Object.getOwnPropertyDescriptor(globals, '__fxTiming')
+  const activeTiming = Symbol.for('@deepseek-ai/dsh-client-connection/fixture-timing')
+  type TimingOwner = { previous: PropertyDescriptor | undefined; next: TimingOwner | undefined }
+  const layer: TimingOwner = { previous, next: undefined }
+  const timingOwner = (descriptor: PropertyDescriptor | undefined): TimingOwner | undefined =>
+    (descriptor?.value as { [activeTiming]?: TimingOwner } | null | undefined)?.[activeTiming]
+  const predecessor = timingOwner(previous)
+  if (predecessor !== undefined) predecessor.next = layer
+  Object.defineProperty(timingHooks, activeTiming, { value: layer })
+  globals.__fxTiming = timingHooks
 
   /** Prompt replay: chunk typewriter (80ms/frame) -> assistant/message finalize -> turn/end + running flip. */
   const startReply = (id: SessionId, turn: number, replyText: string): void => {
@@ -2753,7 +2767,7 @@ function createFixtureWorld(options: FixtureOptions): FixtureWorld {
         const doomed = failNextHistory
         failNextHistory = false
         const delay = historyDelayMs
-        if (delay > 0) await delayWithSignal(delay, signal)
+        if (delay > 0) await delayWithSignal(delay, signal === undefined ? lifetime.signal : AbortSignal.any([lifetime.signal, signal]))
         signal?.throwIfAborted()
         if (doomed) throw new Error('fixture: simulated history transport failure')
         return ok(request, { ...page, ...projections === undefined ? {} : { projections } })
@@ -3289,10 +3303,13 @@ function createFixtureWorld(options: FixtureOptions): FixtureWorld {
           /* v8 ignore next -- the undefined arm needs fx-gamma deleted, but the fixture never removes sessions. */
           if (gamma !== undefined) setRunning(gamma.sessionId, !gamma.running)
         }, 5000)
+        const stopTimer = (): void => { clearInterval(timer) }
+        lifetime.signal.addEventListener('abort', stopTimer, { once: true })
         try {
           yield* conn.drain(signal)
         } finally {
-          clearInterval(timer)
+          lifetime.signal.removeEventListener('abort', stopTimer)
+          stopTimer()
           streamBreakers.delete(breakNow)
           hostConns.delete(conn)
         }
@@ -3542,7 +3559,27 @@ function createFixtureWorld(options: FixtureOptions): FixtureWorld {
       }
     },
   }
-  return { api, rpc }
+  return { api, rpc, dispose() {
+    if (lifetime.signal.aborted) return
+    lifetime.abort()
+    clearTimeout(stormTimer)
+    if (activeReasoningChunkStorm !== null) activeReasoningChunkStorm.emitting = false
+    for (const replay of replays.values()) clearTimeout(replay.timer)
+    replays.clear()
+    timingHooks.breakStreams()
+    streamBreakers.clear()
+    muxConns.clear()
+    hostConns.clear()
+    const priorTiming = layer.previous
+    const prior = timingOwner(priorTiming)
+    if (prior !== undefined) prior.next = layer.next
+    if (layer.next !== undefined) layer.next.previous = priorTiming
+    layer.previous = undefined
+    layer.next = undefined
+    if (globals.__fxTiming !== timingHooks) return
+    if (priorTiming === undefined) delete globals.__fxTiming
+    else Object.defineProperty(globals, '__fxTiming', priorTiming)
+  } }
 }
 
 /**
@@ -3554,6 +3591,8 @@ function createFixtureWorld(options: FixtureOptions): FixtureWorld {
  */
 export class FixtureApiClient extends AbstractApiClient {
   private readonly api: ApiProxy
+  /** Stop the fixture simulation and release the page instrumentation. */
+  readonly dispose: () => void
   /** Generic Remote caller backed by the same in-memory state as the legacy fixture API. */
   readonly rpc: ClientConnectionRpc
 
@@ -3567,6 +3606,7 @@ export class FixtureApiClient extends AbstractApiClient {
       ...fixtureOptionsFromLocation(),
       ...(interactions === undefined ? {} : { interactions }),
     })
+    this.dispose = world.dispose
     this.api = world.api
     this.rpc = world.rpc
   }

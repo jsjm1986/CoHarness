@@ -201,6 +201,7 @@ export class Fiber {
 
   public readonly _hooks: Dict<DisposableList<Function>> = Object.create(null)
   public readonly _disposables = new DisposableList<Disposable>()
+  private _afterEffects?: Set<Disposable>
 
   // Same as `this.ctx`, but with a more specific type.
   protected context: Context
@@ -410,12 +411,15 @@ export class Fiber {
    *
    * @param execute — the effect body; see {@link Effect} for accepted shapes.
    * @param label — effect label shown in `getEffects()` diagnostics.
+   * @param options — `unload: 'after-effects'` keeps a final cleanup on the owner.
+   * Explicit disposal and a yielding parent can release it earlier. At owner unload
+   * any such cleanup still pending runs after the ordinary effects settle.
    * @returns a disposer that tears the effect down and settles once done.
    */
-  effect(execute: () => SyncEffect, label?: string): Disposable<Promise<void>>
+  effect(execute: () => SyncEffect, label?: string, options?: { unload: 'after-effects' }): Disposable<Promise<void>>
   /** Same as above for async effects; the disposer is also awaitable. */
-  effect(execute: () => Effect, label?: string): AsyncDisposable<Promise<void>>
-  effect(execute: () => Effect, label = 'anonymous'): any {
+  effect(execute: () => Effect, label?: string, options?: { unload: 'after-effects' }): AsyncDisposable<Promise<void>>
+  effect(execute: () => Effect, label = 'anonymous', options?: { unload: 'after-effects' }): any {
     this.assertActive()
     if (this.state === FiberState.UNLOADING) {
       throw new CordisError('INACTIVE_EFFECT')
@@ -518,6 +522,15 @@ export class Fiber {
     // runs any plugin code. Async teardown stays owner-visible until it
     // settles, allowing an outer effect to join cleanup another caller began.
     removeWrapper = this._disposables.push(wrapper)
+    if (options?.unload === 'after-effects') {
+      const removeOrdinary = removeWrapper
+      const pending = this._afterEffects ??= new Set()
+      pending.add(wrapper)
+      removeWrapper = () => {
+        pending.delete(wrapper)
+        return removeOrdinary()
+      }
+    }
     try {
       task = this._execute(runner)
     } catch (reason) {
@@ -673,7 +686,7 @@ export class Fiber {
   }
 
   private async _unload() {
-    await Promise.all(this._disposables.clear().map(async (dispose) => {
+    const release = async (dispose: Disposable) => {
       try {
         await composeError(async (info) => {
           await Promise.resolve()
@@ -683,7 +696,11 @@ export class Fiber {
       } catch (reason) {
         this.ctx.logger.error(reason)
       }
-    }))
+    }
+    const effects = this._disposables.clear()
+    const after = this._afterEffects
+    await Promise.all((after?.size ? effects.filter(dispose => !after.has(dispose)) : effects).map(release))
+    if (after?.size) await Promise.all(Array.from(after, release))
     this.store = undefined
     this._updateState(() => {
       if (this._runner.epoch === INACTIVE) {

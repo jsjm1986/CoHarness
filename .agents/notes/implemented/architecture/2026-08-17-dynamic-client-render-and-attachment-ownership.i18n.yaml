@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-08-17-dynamic-client-render-and-attachment-ownership.md
 document:
-  en: 568e43fe585f07b561aa96ab2d863cf24f2eba31
-  zh: f85c431dd6df35696a919b5eef7e8b1bc875c5c6
+  en: f091bc6b20c84c1750d623714c59cfb6d3f751a3
+  zh: c5ad2637cc0499b5034ef2eee13220274c08e193
 /agent-note-dynamic-client-render-and-attachment-ownership:
   en: 56485c82338cbe4f
   zh: a294eb69abc0f88a
@@ -21,5 +21,5 @@ document:
   en: e81bf43126cf9afd
   zh: 4e482bd335ad3993
 /agent-note-dynamic-client-render-and-attachment-ownership/consequences:
-  en: 4b7ff291a3b9a27f
-  zh: ba90407cca3a89cd
+  en: 53f38c3dd5d1f3d0
+  zh: 29fd968182f46b8e

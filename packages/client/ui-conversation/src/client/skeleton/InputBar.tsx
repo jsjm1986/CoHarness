@@ -339,11 +339,20 @@ export const InputBar = memo(function InputBar({
   // IME guard: composition Enter picks a candidate, it must not send. The ref outlives renders;
   // clearing is deferred one tick because Safari delivers the closing keydown AFTER compositionend.
   const composingRef = useRef(false)
+  const compositionTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const caretFrame = useRef<number>(undefined)
+  useLayoutEffect(() => () => {
+    clearTimeout(compositionTimer.current)
+    composingRef.current = false
+    if (caretFrame.current !== undefined) cancelAnimationFrame(caretFrame.current)
+  }, [sessionId])
   const onCompositionStart = (): void => {
+    clearTimeout(compositionTimer.current)
     composingRef.current = true
   }
   const onCompositionEnd = (): void => {
-    setTimeout(() => {
+    clearTimeout(compositionTimer.current)
+    compositionTimer.current = setTimeout(() => {
       composingRef.current = false
     }, 10)
   }
@@ -497,7 +506,9 @@ export const InputBar = memo(function InputBar({
   // sits at the end of the draft. Native typing gets its reveal from the
   // browser; these two have to ask for it, so they share one restore.
   const restoreCaret = (el: HTMLTextAreaElement, caret: number): void => {
-    requestAnimationFrame(() => {
+    if (caretFrame.current !== undefined) cancelAnimationFrame(caretFrame.current)
+    caretFrame.current = requestAnimationFrame(() => {
+      caretFrame.current = undefined
       el.setSelectionRange(caret, caret)
       revealCaret(caret)
     })
@@ -1111,7 +1122,7 @@ export const InputBar = memo(function InputBar({
                 type="button"
                 className={css.add}
                 aria-label={t('document.browse')}
-                disabled={locked || machineBusy || subagent !== null}
+                disabled={locked || machineBusy || addDocuments === undefined || subagent !== null}
                 onMouseDown={keepFocus}
                 onClick={() => {
                   if (typeof window !== 'undefined') {

@@ -4,7 +4,7 @@
 // second. A refused write leaves the flag untouched, so the control never claims
 // a copy the host declined.
 
-import { useCallback, useState } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { writeClipboard } from './clipboard.ts'
 
 /** How long the `copied` flag stays true after a successful write, in ms. */
@@ -20,17 +20,25 @@ export interface CopyFeedback {
 
 /**
  * Copy `text` to the clipboard with one-second success feedback.
- * @param text - the text to write on copy.
+ * @param text - text to write, or a reader evaluated when copying starts.
  * @returns the `copied` flag and the `onCopy` handler.
  */
-export function useCopyFeedback(text: string): CopyFeedback {
+export function useCopyFeedback(text: string | (() => string)): CopyFeedback {
   const [copied, setCopied] = useState(false)
+  const lifetime = useRef(0)
+  const timer = useRef<number | undefined>(undefined)
+  useLayoutEffect(() => () => {
+    lifetime.current++
+    window.clearTimeout(timer.current)
+  }, [])
   const onCopy = useCallback(() => {
     if (copied) return
-    void writeClipboard(text).then((ok) => {
-      if (!ok) return
+    const owner = lifetime.current
+    void writeClipboard(typeof text === 'string' ? text : text()).then((ok) => {
+      if (!ok || owner !== lifetime.current) return
       setCopied(true)
-      window.setTimeout(() => { setCopied(false) }, COPIED_FEEDBACK_MS)
+      window.clearTimeout(timer.current)
+      timer.current = window.setTimeout(() => { setCopied(false) }, COPIED_FEEDBACK_MS)
     })
   }, [copied, text])
   return { copied, onCopy }

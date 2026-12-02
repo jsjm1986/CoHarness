@@ -184,6 +184,7 @@ export class ConversationViewportController implements ConversationViewport {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.reveals.clear()
     this.stopList()
     this.stopView()
     this.stopWorkspaces()
@@ -351,7 +352,14 @@ export class ConversationViewportController implements ConversationViewport {
   }
 
   ackReveal(sessionId: SessionId): void {
-    this.revealSource(sessionId).publish(undefined)
+    this.reveals.get(sessionId)?.publish(undefined)
+  }
+
+  /** Drop the reveal subscription with its Session scope.
+   * @param sessionId - retired Session.
+   */
+  forgetReveal(sessionId: SessionId): void {
+    this.reveals.delete(sessionId)
   }
 
   private revealSource(sessionId: SessionId): RevealRequestSource {

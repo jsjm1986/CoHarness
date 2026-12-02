@@ -1,6 +1,7 @@
+/** Localized token counts and prompt-cache percentages shared by conversation readers. */
 import { formatCompactTokens } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { TokenUsageProjection } from '@deepseek-ai/dsh-token-meter/client'
-import type { ComposerBarProps } from '../contract/slots.ts'
+import type { ComposerBarProps } from './slots.ts'
 
 /**
  * Format a token count using compact locale-owned units.

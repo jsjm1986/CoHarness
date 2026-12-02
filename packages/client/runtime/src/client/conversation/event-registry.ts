@@ -37,7 +37,8 @@ export class ConversationEventRegistry extends ConversationDefinitionRegistry<Co
     if (target === undefined) throw new Error('conversation fallback Definition must declare a target')
     if (this.fallback !== undefined) throw new Error('conversation fallback Definition is already registered')
     const owner = this.ctx
-    const dispose = owner.effect(() => {
+    // oxlint-disable-next-line typescript/no-misused-promises -- synchronous registration cleanup retains its Cordis effect identity
+    return owner.effect(() => {
       this.fallback = definition
       this.refresh()
       return () => {
@@ -46,7 +47,6 @@ export class ConversationEventRegistry extends ConversationDefinitionRegistry<Co
         this.refresh()
       }
     }, `conversationEvents.registerFallback(${JSON.stringify(definition.kind)})`)
-    return () => { void dispose() }
   }
 
   /**

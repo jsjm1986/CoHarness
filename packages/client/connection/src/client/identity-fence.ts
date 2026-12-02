@@ -135,6 +135,7 @@ export interface BrowserIdentityFence {
 export function createBrowserIdentityFence(fetcher: typeof fetch, origin: string, reload: () => void, search = ''): BrowserIdentityFence {
   const base = (globalThis as { document?: { baseURI?: string } }).document?.baseURI
   const documentUrl = base === undefined ? undefined : new URL(base)
+  const documentBase = documentUrl?.protocol === 'http:' || documentUrl?.protocol === 'https:' ? documentUrl : origin
   const mount = documentUrl?.origin === origin && origin !== 'null' ? new URL('.', documentUrl).pathname : '/'
   const routePath = (url: URL): string => url.origin === origin && mount !== '/' && url.pathname.startsWith(mount)
     ? `/${url.pathname.slice(mount.length)}` : url.pathname
@@ -193,7 +194,7 @@ export function createBrowserIdentityFence(fetcher: typeof fetch, origin: string
   const fencedFetch: typeof fetch = async (input, init) => {
     const request = typeof input !== 'string' && 'url' in input ? input : undefined
     const address = typeof input === 'string' ? input : 'href' in input ? input.href : input.url
-    const url = new URL(address, origin)
+    const url = new URL(address, documentBase)
     const path = routePath(url)
     const owned = url.origin === origin && privatePath(path)
     if (!owned) return fetcher(input, init)
@@ -274,7 +275,7 @@ export function createBrowserIdentityFence(fetcher: typeof fetch, origin: string
     },
     privateUrl: (value, target) => {
       lifetime.signal.throwIfAborted()
-      const url = new URL(value, origin)
+      const url = new URL(value, documentBase)
       if (url.origin !== origin || !privatePath(routePath(url)) || principal === undefined) return value
       pinRuntime(url, target)
       url.searchParams.set('dshPrincipal', String(principal))

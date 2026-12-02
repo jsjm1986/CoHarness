@@ -273,6 +273,13 @@ describe('Tooltip', () => {
   })
 
   // Anchor geometry and observed bubble sizes are independent browser inputs.
+  it('places an opened tooltip when the browser has no resize observer', () => {
+    vi.stubGlobal('ResizeObserver', undefined)
+    render(<Tooltip label="Details"><button>note</button></Tooltip>)
+    fireEvent.mouseEnter(screen.getByText('note'))
+    expect(screen.getByRole('tooltip').style.visibility).toBe('visible')
+  })
+
   const rect = (left: number, right: number): DOMRect =>
     ({ left, right, top: 0, bottom: 20, width: right - left, height: 20, x: left, y: 0, toJSON: () => ({}) })
 

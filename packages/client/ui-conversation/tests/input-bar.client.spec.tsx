@@ -514,6 +514,13 @@ describe('image draft rail', () => {
 })
 
 describe('document draft rail', () => {
+  it('disables the document browser when the composer cannot receive a selected document', () => {
+    const { view, props } = bench()
+    view.rerender(<InputBar {...props} addDocuments={undefined} />)
+    const choose = view.getByRole('button', { name: '从文档库选择' })
+    expect(choose.hasAttribute('disabled')).toBe(true)
+  })
+
   it('shows upload progress and blocks submission until the upload settles', () => {
     const document = documentDraft({ status: 'uploading', progress: 0.42 })
     const { view, textarea, sink, removeDocument } = bench({ documents: [document], draft: '带文档' })
@@ -777,6 +784,39 @@ describe('Enter semantics', () => {
     expect(shell.snapshot.draft).not.toBe('first second')
     fireEvent.keyDown(textarea, { key: 'z', ctrlKey: true, shiftKey: true })
     expect(shell.snapshot.draft).toBe('first second')
+  })
+
+  it('cancels a closing IME cycle on composition restart and on composer unmount', () => {
+    vi.useFakeTimers()
+    try {
+      const timer = vi.spyOn(globalThis, 'setTimeout')
+      const cancel = vi.spyOn(globalThis, 'clearTimeout')
+      const { view, textarea, sink } = bench({ draft: 'typing' })
+      fireEvent.compositionStart(textarea)
+      fireEvent.compositionEnd(textarea)
+      fireEvent.compositionStart(textarea)
+      act(() => { vi.advanceTimersByTime(15) })
+      fireEvent.keyDown(textarea, { key: 'Enter' })
+      expect(sink).not.toHaveBeenCalled()
+      fireEvent.compositionEnd(textarea)
+      const pending: unknown = timer.mock.results.at(-1)?.value
+      expect(pending).toBeDefined()
+      view.unmount()
+      expect(cancel).toHaveBeenCalledWith(pending)
+    } finally { vi.restoreAllMocks(); vi.useRealTimers() }
+  })
+
+  it('cancels a pasted selection restore when its composer unmounts', () => {
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] })
+    try {
+      const { view, textarea } = bench()
+      const selection = vi.spyOn(textarea, 'setSelectionRange')
+      fireEvent.paste(textarea, { clipboardData: { items: [], getData: () => 'normal paste' } })
+      view.unmount()
+      selection.mockClear()
+      act(() => { vi.advanceTimersByTime(35) })
+      expect(selection).not.toHaveBeenCalled()
+    } finally { vi.restoreAllMocks(); vi.useRealTimers() }
   })
 
   it('composition Enter never sends: ref guard, isComposing, and keyCode 229 paths', () => {

@@ -391,3 +391,22 @@ it('completes boot when performance.mark throws and keeps retainAtMount idempote
     await entry.dispose()
   }
 })
+
+it('withdraws a boot waiting on Host injections and joins concurrent disposal', async () => {
+  const gate = Promise.withResolvers<undefined>()
+  vi.stubGlobal('__DSH_BOOT_READY__', gate)
+  const failure = vi.fn()
+  const create = vi.fn(() => { throw new Error('late boot') })
+  installFacade(create)
+  const entry = new AppWebEntry(document.createElement('div'))
+  const boot = entry.run(failure)
+  expect(entry.run(failure)).toBe(boot)
+  const stop = entry.dispose()
+  expect(entry.dispose()).toBe(stop)
+  await stop
+  await boot
+  gate.resolve(undefined)
+  await entry.run(failure)
+  expect(create).not.toHaveBeenCalled()
+  expect(failure).not.toHaveBeenCalled()
+})

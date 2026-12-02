@@ -61,7 +61,8 @@ const claimStyles = (id: string, before: ReadonlySet<Element>): string[] => {
     if (!before.has(el)) el.setAttribute('data-plugin', id)
   }
   const owned: string[] = []
-  for (const el of document.querySelectorAll(`style[data-plugin=${JSON.stringify(id)}]`)) {
+  for (const el of document.querySelectorAll('style[data-plugin]')) {
+    if (el.getAttribute('data-plugin') !== id) continue
     owned.push(el.getAttribute('data-plugin-css') ?? id)
   }
   return owned
@@ -80,11 +81,12 @@ export class ClientModuleSystem implements ClientModuleLoader {
   entries: ClientEntries
   readonly loadCache = new Map<string, ClientModuleRecord>()
 
+  private readonly lifetime = new AbortController()
   private readonly seed: Map<string, unknown>
   private readonly factories = new Map<string, { factory: ClientBundleRegistration['factory']; rev: string | undefined }>()
   private readonly bootstrapIds = new Set<string>()
   /** In-flight script transport per URL; every row in one batch shares it. */
-  private readonly pendingArrival = new Map<string, { promise: Promise<void>; signal: AbortSignal | undefined }>()
+  private readonly pendingArrival = new Map<string, { promise: Promise<void>; controller: AbortController; waiters: number }>()
   private readonly scriptLifetimes = new WeakMap<Element, AbortSignal>()
   /** One settlement per chunk prevents old-generation waiters from deleting a replacement factory. */
   private readonly pendingChunks = new Map<string, Promise<void>>()
@@ -153,6 +155,7 @@ export class ClientModuleSystem implements ClientModuleLoader {
 
   /** Register one bundle factory, rejecting a script that executes twice without invalidation. */
   private register(registration: ClientBundleRegistration): void {
+    if (this.lifetime.signal.aborted) return
     const script = typeof document === 'undefined' ? null : document.currentScript
     if (script !== null && this.scriptLifetimes.get(script)?.aborted) return
     const ownerId = stripClientSuffix(registration.id)
@@ -201,24 +204,46 @@ export class ClientModuleSystem implements ClientModuleLoader {
   }
 
   /** Run one bundle transport per URL; every row waiting on the same URL shares the in-flight request. */
-  private loadShared(url: string, optional: boolean, signal?: AbortSignal): Promise<void> {
-    signal?.throwIfAborted()
-    const existing = this.pendingArrival.get(url)
-    if (existing !== undefined && !existing.signal?.aborted) return existing.promise
-    let cancel: (() => void) | undefined
-    const promise = new Promise<void>((resolve, reject) => {
-      cancel = () => { reject(this.loadAbortReason(signal)) }
-      signal?.addEventListener('abort', cancel, { once: true })
-      void this.loadBundle(url, optional, signal).then(resolve, reject)
-    }).then(() => {
-      signal?.throwIfAborted()
-      this.executedBundleUrls.add(url)
-    }).finally(() => {
-      if (cancel !== undefined) signal?.removeEventListener('abort', cancel)
-      if (this.pendingArrival.get(url)?.promise === promise) this.pendingArrival.delete(url)
+  private loadShared(url: string, optional: boolean, caller?: AbortSignal): Promise<void> {
+    const signal = caller === undefined ? this.lifetime.signal : AbortSignal.any([caller, this.lifetime.signal])
+    signal.throwIfAborted()
+    let arrival = this.pendingArrival.get(url)
+    if (arrival === undefined) {
+      const controller = new AbortController()
+      const promise = this.loadBundle(url, optional, controller.signal).then(() => {
+        controller.signal.throwIfAborted()
+        this.executedBundleUrls.add(url)
+      }).finally(() => {
+        if (this.pendingArrival.get(url)?.controller === controller) this.pendingArrival.delete(url)
+      })
+      arrival = { promise, controller, waiters: 0 }
+      this.pendingArrival.set(url, arrival)
+    }
+    const shared = arrival
+    shared.waiters++
+    return new Promise<void>((resolve, reject) => {
+      let waiting = true
+      const leave = (): boolean => {
+        if (!waiting) return false
+        waiting = false
+        signal.removeEventListener('abort', abort)
+        shared.waiters--
+        return true
+      }
+      const abort = (): void => {
+        if (!leave()) return
+        reject(this.loadAbortReason(signal))
+        if (shared.waiters === 0 && this.pendingArrival.get(url) === shared) {
+          this.pendingArrival.delete(url)
+          shared.controller.abort(signal.reason)
+        }
+      }
+      signal.addEventListener('abort', abort, { once: true })
+      void shared.promise.then(() => { if (leave()) resolve() }, (error: unknown) => {
+        if (leave()) reject(error instanceof Error ? error : new Error(describeError(error), { cause: error }))
+      })
+      if (signal.aborted) abort()
     })
-    this.pendingArrival.set(url, { promise, signal })
-    return promise
   }
 
   /**
@@ -242,6 +267,7 @@ export class ClientModuleSystem implements ClientModuleLoader {
       try {
         await this.loadShared(url, row.optional === true, signal)
       } catch (error) {
+        this.lifetime.signal.throwIfAborted()
         signal?.throwIfAborted()
         failures.push(`${url}: ${describeError(error)}`)
         return 'transport-failed'
@@ -571,6 +597,9 @@ export class ClientModuleSystem implements ClientModuleLoader {
     this.manifest = manifest
     this.entries = this.createEntries()
   }
+
+  /** Cancel this document's bundle waiters and ignore later script registration. */
+  dispose(): void { this.lifetime.abort() }
 
   invalidate(id: string, rev?: string): void {
     const normalized = stripClientSuffix(id)

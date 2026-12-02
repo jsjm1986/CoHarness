@@ -12,7 +12,7 @@ import type {} from '@deepseek-ai/dsh-token-meter/client'
 import { MobileSheetBackdrop, Tooltip, useAnchoredPosition, useDismissOnOutsidePointer, useMediaQuery } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ComposerBarProps } from '../contract/slots.ts'
 import { contextOccupancy } from '../stats.ts'
-import { formatTokens } from '../chat/token-format.ts'
+import { formatTokens } from '../contract/token-format.ts'
 import css from './ContextMeter.module.css'
 
 /** Ring geometry: 14px viewBox, 2px stroke. */

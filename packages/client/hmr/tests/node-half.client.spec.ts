@@ -515,3 +515,23 @@ it('broadcasts the desired graph without waiting for Host activation or cleanup'
     await ctx.fiber.dispose()
   }
 })
+
+it('closes a backpressured stream before queuing another graph update', async () => {
+  const routes: WebRoute[] = []
+  const host = fakeClientModuleHost(new Map())
+  const fiber = await mount(host, fakeHttpServer(routes), false)
+  const slow = fakeResponse([])
+  const healthy = fakeResponse([])
+  try {
+    for (const response of [slow, healthy]) {
+      await routes[0]!.handler({ method: 'GET' } as IncomingMessage, response as unknown as ServerResponse)
+    }
+    slow.writableNeedDrain = true
+    host.fireGraphChanged()
+    expect(slow.destroy).toHaveBeenCalledOnce()
+    expect(slow.write).toHaveBeenCalledTimes(2)
+    expect(healthy.write).toHaveBeenCalledTimes(3)
+    host.fireGraphChanged()
+    expect(healthy.write).toHaveBeenCalledTimes(4)
+  } finally { await fiber.dispose() }
+})

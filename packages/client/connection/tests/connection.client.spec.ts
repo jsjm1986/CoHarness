@@ -706,3 +706,24 @@ it('does not publish buffered Session frames when a managed Host omits its runti
   } finally { controller.stop(); warning.mockRestore() }
   await vi.waitFor(() => { expect(api.openMuxCount).toBe(0) })
 })
+
+it('consumes a manual reconnect during backoff once and delays the following failed generation', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const api = new FakeApiClient()
+  const generations = vi.fn(async () => { throw new Error('unavailable') })
+  api.onDescribe = generations
+  const controller = new ConnectionController(api, {}, { backoffBaseMs: 10_000, backoffMaxMs: 10_000 })
+  try {
+    controller.start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(generations).toHaveBeenCalledTimes(1)
+    controller.reconnect()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(generations).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(4_999)
+    expect(generations).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(5_001)
+    expect(generations).toHaveBeenCalledTimes(3)
+  } finally { controller.stop(); warning.mockRestore(); vi.useRealTimers() }
+})

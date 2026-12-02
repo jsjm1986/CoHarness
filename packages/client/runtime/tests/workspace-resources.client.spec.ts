@@ -22,6 +22,16 @@ function deferred<T>() {
 }
 
 describe('Workspace resource addresses', () => {
+  it('applies the same segment rules to relative and absolute paths including volume roots', () => {
+    expect(workspacePathForResource('/', '/')).toBe('.')
+    expect(workspacePathForResource('/', '/manual//./intro.txt')).toBe('manual/intro.txt')
+    expect(workspacePathForResource('C:/', 'C:/manual/./intro.txt')).toBe('manual/intro.txt')
+    expect(workspacePathForResource('//server/share', '//server/share/sub/a')).toBe('sub/a')
+    for (const [root, path] of [['/project', '/project/sub/../file'], ['C:/', 'C:/../file'], ['', '/a']] as const) {
+      expect(() => workspacePathForResource(root, path)).toThrow()
+    }
+  })
+
   it('encodes Unicode, percent signs, Windows separators, and the root', () => {
     const address = workspaceResourceAddress(sessionId, 'src\\中文 100%.ts')
     expect(parseWorkspaceResourceAddress(address)).toEqual({ sessionId, path: 'src/中文 100%.ts' })

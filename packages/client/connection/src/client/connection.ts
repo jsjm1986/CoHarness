@@ -234,7 +234,7 @@ export class ConnectionController {
   reconnect(): void {
     if (!this.running) return
     this.attempt = 0
-    this.immediateRetry = true
+    this.immediateRetry = this.backoff === null
     this.emitState('reconnecting')
     this.current?.abort()
     this.backoff?.abort()

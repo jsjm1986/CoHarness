@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { StrictMode, useEffect, useState, type ReactNode } from 'react'
+import { memo, StrictMode, useEffect, useState, type ReactNode } from 'react'
 import { act, fireEvent } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { SlotTestRuntime } from '@deepseek-ai/dsh-client-test-runtime'
@@ -196,6 +196,48 @@ function registerFactory(
 }
 
 describe('Factory rendering', () => {
+  it('refreshes a mounted Factory under a memoized caller as root contributions arrive and leave', async () => {
+    const runtime = await SlotTestRuntime.create()
+    try {
+      runtime.slots.registerFactory({ name: 'renderer.healthy-factory', scope: 'root' },
+        props => <span>{String(Reflect.get(props, 'revisionLabel') ?? 'absent')}</span>)
+      const Caller = memo(({ renderFactorySlot }: PropsRenderFactories) => <>{renderFactorySlot('renderer.healthy-factory', {})}</>)
+      await runtime.root.declare({}, ({ renderFactorySlot }: PropsRenderFactories) => <Caller renderFactorySlot={renderFactorySlot} />)
+      const view = runtime.renderRoot()
+      expect(view.getByText('absent')).toBeTruthy()
+      let remove = (): void => {}
+      act(() => { remove = runtime.slots.provideRoot({ props: { revisionLabel: 'ready' } }) })
+      expect(view.getByText('ready')).toBeTruthy()
+      act(() => { remove() })
+      expect(view.getByText('absent')).toBeTruthy()
+    } finally { await runtime.dispose() }
+  })
+
+  it('retains keyed and projection hooks for an unchanged Session when another root contribution arrives', async () => {
+    const runtime = await SlotTestRuntime.create()
+    try {
+      const value = observable('ready')
+      runtime.slots.provideRoot({ keyedHooks: { label: () => value } })
+      await runtime.sessions.add({ id: 'bound' })
+      await runtime.root.declare(SESSION_AREA, ({ renderSlot, SessionProvider }) => (
+        <SessionProvider sessionId={sid('bound')}>{() => renderSlot('renderer.factory.session-area', {})}</SessionProvider>
+      ))
+      const seen: unknown[][] = []
+      runtime.slots.register({ name: 'renderer.factory.session-area' }, (props) => {
+        const useLabel = Reflect.get(props, 'useLabel') as (key: string) => string
+        seen.push([useLabel, props.useProjection])
+        return <span>{useLabel('name')}</span>
+      })
+      const view = runtime.renderRoot()
+      expect(view.container.textContent).toBe('ready')
+      act(() => { runtime.slots.provideRoot({ props: { newRootContribution: true } }) })
+      expect(seen.length).toBeGreaterThan(1)
+      expect(seen.at(-1)).toEqual(seen[0])
+      act(() => { value.set('updated') })
+      expect(view.container.textContent).toBe('updated')
+    } finally { await runtime.dispose() }
+  })
+
   it('reports direct test-runtime lookups before rendering and without a definition', async () => {
     const runtime = await SlotTestRuntime.create()
     expect(() => runtime.factoryOf('renderer.factory')).toThrow('before renderRoot')

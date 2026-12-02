@@ -324,7 +324,7 @@ export function classifyCodeFileType(
   extension: string,
   context?: FileTypeProjectContext,
 ): CodeFileType | null {
-  const exact = FILE_NAME_TYPES[name]
+  const exact = Object.hasOwn(FILE_NAME_TYPES, name) ? FILE_NAME_TYPES[name] : undefined
   if (exact !== undefined) return exact
   for (const [prefix, type] of FILE_NAME_PREFIX_TYPES) {
     if (name.startsWith(prefix)) return type
@@ -336,5 +336,5 @@ export function classifyCodeFileType(
     const pubspec = Object.entries(context.files).find(([path]) => basename(path).toLowerCase() === 'pubspec.yaml')?.[1]
     if (pubspec?.includes('flutter:') === true) return 'flutter'
   }
-  return EXTENSION_TYPES[extension] ?? null
+  return Object.hasOwn(EXTENSION_TYPES, extension) ? EXTENSION_TYPES[extension] as CodeFileType : null
 }

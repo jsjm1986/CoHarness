@@ -13,13 +13,13 @@ it('pins both same-origin mounted private fetches and native download URLs', asy
   try {
     fence.setRuntimeTarget({ kind: 'personal', runtimeId: ADVISORY_RUNTIME })
     fence.confirm(7)
-    const mount = `${ORIGIN}/harness/api/session.export`
-    const pinned = new URL(fence.privateUrl(mount))
+    const pinned = new URL(fence.privateUrl('api/session.export'))
     expect(pinned.pathname).toBe('/harness/api/session.export')
     expect(pinned.searchParams.get('dshPrincipal')).toBe('7')
     expect(pinned.searchParams.get('dshRuntime')).toBe(ADVISORY_RUNTIME)
-    await fence.fetch(mount, { method: 'HEAD' })
+    await fence.fetch('api/session.export', { method: 'HEAD' })
     const [input, init] = fetcher.mock.calls[0]!
+    expect(requestedUrl(input).pathname).toBe('/harness/api/session.export')
     expect(requestedUrl(input).searchParams.get('dshRuntime')).toBe(ADVISORY_RUNTIME)
     expect(new Headers(init?.headers).get('x-dsh-expected-principal-id')).toBe('7')
 

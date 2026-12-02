@@ -640,6 +640,8 @@ export class ClientModuleRegistry extends Service {
     // Subscribe before seeding so a fiber arriving mid-activation lands in the
     // same dirty set (Set idempotence makes the overlap harmless). An entry-less
     // fiber is a child plugin or a manual mount — never a loader row; O(1) drop.
+    let active = true
+    ctx.effect(() => () => { active = false; this.dirty.clear() }, 'client-modules: queued graph updates')
     ctx.on('internal/plugin', (fiber) => {
       const entryName = fiber.entry?.options.name
       if (entryName === undefined) return
@@ -648,7 +650,7 @@ export class ClientModuleRegistry extends Service {
       this.flushQueued = true
       queueMicrotask(() => {
         this.flushQueued = false
-        this.flush((err) => { ctx.logger.warn(err) })
+        if (active && ctx.fiber.uid !== null) this.flush((err) => { ctx.logger.warn(err) })
       })
     })
 

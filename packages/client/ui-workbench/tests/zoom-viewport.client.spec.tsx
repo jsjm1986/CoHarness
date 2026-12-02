@@ -7,7 +7,7 @@ import { fitWidthZoom, ZoomViewport, zoomSurfaceClass } from '../src/client/cont
 import { FIT_WIDTH, type ZoomPreference } from '../src/client/contract/zoom/types.ts'
 
 let width = 500
-let resize: ResizeObserverCallback | undefined
+const resizeNotifications = new Set<() => void>()
 let elementFromPointDescriptor: PropertyDescriptor | undefined
 
 beforeEach(() => {
@@ -15,15 +15,24 @@ beforeEach(() => {
   elementFromPointDescriptor = Object.getOwnPropertyDescriptor(document, 'elementFromPoint')
   Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => null })
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => width)
-  vi.stubGlobal('ResizeObserver', class {
-    constructor(callback: ResizeObserverCallback) { resize = callback }
-    observe(): void {}
-    disconnect(): void {}
+  vi.stubGlobal('ResizeObserver', class implements ResizeObserver {
+    private readonly targets = new Set<Element>()
+    private readonly publish: () => void
+    constructor(callback: ResizeObserverCallback) {
+      this.publish = () => { callback([], this) }
+    }
+    observe(target: Element): void { this.targets.add(target); resizeNotifications.add(this.publish) }
+    unobserve(target: Element): void {
+      this.targets.delete(target)
+      if (this.targets.size === 0) resizeNotifications.delete(this.publish)
+    }
+    disconnect(): void { this.targets.clear(); resizeNotifications.delete(this.publish) }
   })
 })
 
 afterEach(() => {
   cleanup()
+  resizeNotifications.clear()
   if (elementFromPointDescriptor === undefined) Reflect.deleteProperty(document, 'elementFromPoint')
   else Object.defineProperty(document, 'elementFromPoint', elementFromPointDescriptor)
   vi.unstubAllGlobals()
@@ -47,13 +56,13 @@ it('fits without upscaling, follows resize, and leaves fixed zoom unchanged', ()
   expect(onRenderZoom).toHaveBeenLastCalledWith(0.48)
   expect(view.container.querySelector('[data-document-zoom-mode]')?.getAttribute('data-document-zoom-mode')).toBe('fit-width')
   width = 320
-  act(() => { resize?.([], {} as ResizeObserver) })
+  act(() => { for (const notify of [...resizeNotifications]) notify() })
   expect(screen.getByRole('button', { name: 'Choose zoom' }).textContent).toContain('30%')
   expect(onRenderZoom).toHaveBeenLastCalledWith(0.3)
   fireEvent.click(screen.getByRole('button', { name: 'Choose zoom' }))
   fireEvent.click(screen.getByRole('menuitem', { name: '100%' }))
   width = 220
-  act(() => { resize?.([], {} as ResizeObserver) })
+  act(() => { for (const notify of [...resizeNotifications]) notify() })
   expect(screen.getByRole('button', { name: 'Choose zoom' }).textContent).toContain('100%')
   expect(onRenderZoom).toHaveBeenLastCalledWith(1)
   fireEvent.click(screen.getByRole('button', { name: 'Choose zoom' }))

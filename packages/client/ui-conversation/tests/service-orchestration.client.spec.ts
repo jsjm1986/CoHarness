@@ -667,6 +667,29 @@ describe('ConversationController', () => {
     await b.runtime.dispose()
   })
 
+  it('keeps the replacement image load when its previous scope finishes late', async () => {
+    type Read = Awaited<ReturnType<SessionFace['readAttachment']>>
+    const old = Promise.withResolvers<Read>(), current = Promise.withResolvers<Read>()
+    let reads = 0
+    const b = await bench(() => ++reads === 1 ? old.promise : current.promise)
+    const created = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:replacement')
+    const revoked = vi.spyOn(URL, 'revokeObjectURL').mockReturnValue(undefined)
+    try {
+      const sessionId = 's1' as never
+      const attachment = { attachmentId: AttachmentId('portrait'), mediaType: 'image/png' as const, bytes: 1, width: 1, height: 1 }
+      const oldImage = b.root.resolveImage(sessionId, attachment)
+      b.root.releaseSessionImages(sessionId)
+      const replacement = b.root.resolveImage(sessionId, attachment)
+      const result = { ok: true as const, value: { attachment, data: Uint8Array.of(1) } }
+      old.resolve(result)
+      await expect(oldImage).rejects.toThrow('historical image scope was released')
+      expect(b.root.resolveImage(sessionId, attachment)).toBe(replacement)
+      current.resolve(result)
+      await expect(replacement).resolves.toBe('blob:replacement')
+      expect(reads).toBe(2)
+    } finally { await b.runtime.dispose(); created.mockRestore(); revoked.mockRestore() }
+  })
+
   it('revokes a seeded preview immediately when the session image scope is released', async () => {
     const read = Promise.withResolvers<Awaited<ReturnType<SessionFace['readAttachment']>>>()
     const b = await bench(() => read.promise)

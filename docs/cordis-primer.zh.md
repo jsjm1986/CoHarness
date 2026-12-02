@@ -47,4 +47,4 @@ Cordis 是 DeepSeek Harness 底层以 vendor 方式引入的插件框架。本�
 
 将行为封装为插件：工具流水线事件属于 `ctx.tools`，模型流式输出属于 `ctx.llm`，实时 agent（智能体）协调属于 `ctx.agents`。拦截和策略优先使用事件；直接能力调用优先使用服务方法。
 
-每个注册都应有对应的 disposer（资源释放函数）：要么从 `ctx.effect()` 返回一个，要么使用 Cordis 提供的辅助方法自动处理。如果 teardown 顺序有要求，请将相关工作放在同一个 effect 中，以确保资源按预期顺序释放。
+每项注册都应有对应的 disposer（资源释放函数）。在同一个 `ctx.effect` 生成器中 yield 互有依赖的 disposer，资源按逆序释放。清理失败时，这条链停止，剩余依赖得以保留。带有 `{ unload: 'after-effects' }` 的 effect 可以显式释放，也可以由父 effect 释放。普通清理结束后，Fiber 会回收仍然保留的注册。

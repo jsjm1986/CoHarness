@@ -175,8 +175,8 @@ export const SERVICE_PAGE: Record<string, string> = {
  * or names itself here. Client-face keys (the projection analyzes the host
  * face only) name the package README that owns their surface.
  *
- * Two categories remain, and neither is a projection gap a scanning rule could
- * close. An OPTIONAL key (`key?: X`) is a value the launcher or boot code
+ * Private registration state names its owning package. An OPTIONAL key
+ * (`key?: X`) is a value the launcher or boot code
  * installs before the tree mounts, which the analyzer skips by rule because no
  * plugin provides it and `inject` cannot reach it. A client-face key belongs to
  * the browser Context, which this host-face program never sees; the browser
@@ -185,6 +185,7 @@ export const SERVICE_PAGE: Record<string, string> = {
  */
 export const SERVICE_WALK_EXEMPTIONS: Record<string, string> = {
   remoteSessionPolicies: 'composition-local registration storage owned by host/apiproxy remote-session-routing',
+  clientConnectionLaunchAuthority: 'private Host-root launch authorization documented in packages/client/connection/README.md',
   openInAppCatalog: 'optional platform probe fixture owned by host/open-in-app',
   gatewayLaunchPreload: 'optional one-shot launcher handoff documented in packages/context/gateway-runtime/README.md',
   switchWebRuntime: 'document-owned browser navigation callback documented in packages/client/web/README.md',

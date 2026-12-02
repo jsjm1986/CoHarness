@@ -32,7 +32,7 @@ interface Bench {
   dispatchForwarded: (event: string, args?: readonly unknown[]) => void
 }
 
-async function mount(overrides: Partial<ConnectionHandle> = {}): Promise<Bench> {
+async function mount(overrides: Partial<ConnectionHandle> = {}): Promise<Bench & { provider: Context['fiber'] }> {
   const ctx = new Context()
   await ctx.plugin(TypertRegistry)
   const api = new FakeApiClient()
@@ -91,8 +91,8 @@ async function mount(overrides: Partial<ConnectionHandle> = {}): Promise<Bench> 
   ctx.reflect.provide('remote', remote)
   ctx.reflect.provide('remote.commands', fakeRemote().commands)
   ctx.reflect.provide('remote.subagents', fakeRemote().subagents)
-  await ctx.plugin(RuntimeClient).await()
-  return bench
+  const provider = await ctx.plugin(RuntimeClient).await()
+  return Object.assign(bench, { provider })
 }
 
 async function flushMicrotasks(): Promise<void> {
@@ -508,6 +508,28 @@ describe('runtime client apply', () => {
     expect(seen).toHaveLength(3)
     await flushMicrotasks()
     expect(face.getSnapshot()).toBe(catalog)
+  })
+
+  it.each(['provider', 'root', 'consumer first'] as const)('keeps the connection until Session and Workspace consumers finish %s disposal', async (order) => {
+    const bench = await mount()
+    const entered = deferred<undefined>(), release = deferred<undefined>()
+    try {
+      const consumer = await bench.ctx.plugin({
+        inject: ['sessions', 'workspaces'],
+        apply(ctx: Context) {
+          ctx.effect(() => async () => { entered.resolve(undefined); await release.promise })
+        },
+      }).await()
+      const retiring = order === 'consumer first' ? consumer.dispose() : undefined
+      if (order === 'consumer first') await entered.promise
+      const closing = order === 'root' ? bench.ctx.fiber.dispose() : bench.provider.dispose()
+      await entered.promise
+      await flushMicrotasks()
+      expect(bench.stopped).toBe(0)
+      release.resolve(undefined)
+      await Promise.all([closing, retiring])
+      expect(bench.stopped).toBe(1)
+    } finally { release.resolve(undefined); await bench.ctx.fiber.dispose() }
   })
 
   it('stops the stream loop when the plugin fiber unloads', async () => {

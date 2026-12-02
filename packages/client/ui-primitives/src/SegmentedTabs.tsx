@@ -33,6 +33,9 @@ export function SegmentedTabs<Value extends string>({ items, value, onChange, la
   const selectedIndex = items.findIndex(item => item.value === value)
 
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    // oxlint-disable-next-line typescript/no-deprecated -- IME 229 covers engines without isComposing.
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229
+      || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
     let next: number
     switch (event.key) {
       case 'ArrowLeft': next = (index + items.length - 1) % items.length; break

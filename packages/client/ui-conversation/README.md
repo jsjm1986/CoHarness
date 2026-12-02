@@ -7,7 +7,7 @@ kind: "package-reference"
 
 English | [中文](README.zh.md)
 
-Conversation domain: skeleton (header/tabs/composer/empty state), chat view (grouped step-summary flow, streaming tail isolation, and turn status), composer dock (session stats sticky with the input), input dock (queue rows plus the todo plan strip), details shell, and scope-addressed ConversationController. Tool presentation belongs to [`ui-tool`](../ui-tool/README.md).
+Conversation domain: skeleton (header/tabs/composer/empty state), chat view (grouped step-summary flow, streaming tail isolation, and turn status), composer dock (session stats sticky with the input), input dock (queue rows plus the todo plan strip), details shell, and scope-addressed ConversationController. Tool presentation belongs to [`ui-tool`](../ui-tool/README.md). Each composer belongs to its Session scope and the conversation plugin. Releasing either owner withdraws its input listeners and draft lease. The viewport waits for dependent plugins to finish before releasing staged panes.
 
 Chat opens on the recent history window. Scrolling up to its loaded beginning requests an older page and keeps the reading position when it arrives. **Load earlier** also works when the recent messages fit within the viewport.
 
