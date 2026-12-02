@@ -30,6 +30,7 @@ const config: Config = {
   shellCandidates: ['bash'],
   shell: { path: '/bin/bash', name: 'bash', args: ['-i'] },
   maxTerminals: 2,
+  maxTerminalIds: 8192,
   maxCols: 200,
   maxRows: 100,
   scrollback: 100,

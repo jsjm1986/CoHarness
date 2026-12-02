@@ -253,7 +253,7 @@ export class SshConnection extends Service {
    * @returns the validated remote result.
    */
   async request<T>(method: string, params: unknown, result: z.ZodType<T>, signal?: AbortSignal, wait: boolean = false): Promise<T> {
-    const cleanup = method === 'process.terminate' || method === 'process.wait'
+    const cleanup = method === 'process.terminate' || method === 'process.wait' || method === 'fs.streamClose'
     this.assertOpen(cleanup)
     await this.ready
     this.assertOpen(cleanup)
@@ -529,84 +529,80 @@ export class SshConnection extends Service {
     this.processLifetime.signal.throwIfAborted()
     this.directory = await mkdtemp('/tmp/dsh-ssh-')
     const releaseAskpass = await this.prepareAskpass()
-    if (this.closed) throw new Error('SSH connection closed before startup')
-    const quote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`
-    const launch = this.config.launch
-    let command: string
-    let bootstrapPath: string | undefined
-    let bootstrapHash: string | undefined
-    switch (launch.kind) {
-      case 'node-script':
-        command = [launch.node, '--disable-sigusr1', this.config.helper].map(quote).join(' ')
-        bootstrapPath = launch.bootstrapPath
-        bootstrapHash = launch.bootstrapHash
-        break
-      case 'executable':
-        command = `NODE_OPTIONS='--disable-sigusr1' ${quote(this.config.helper)}`
-        break
-      /* v8 ignore next -- Config parsing admits only these two launch kinds. */
-      default: return assertNever(launch)
-    }
-    const child = await local.spawn({ argv: ['ssh',
-      '-T', '-M', '-S', this.controlPath(), '-o', 'ControlPersist=no',
-      '-o', `BatchMode=${releaseAskpass === undefined ? 'yes' : 'no'}`,
-      ...(releaseAskpass === undefined ? [] : ['-o', 'NumberOfPasswordPrompts=1']),
-      '-o', 'StrictHostKeyChecking=yes', '-o', 'ForwardAgent=no', '-o', 'ClearAllForwardings=yes',
-      '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=3', this.config.host, command,
-    ], cwd: this.directory, resourceOrigin: 'infrastructure', signal: this.processLifetime.signal,
-    graceMs: this.config.requestTimeoutMs,
-    stdio: { stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' },
-    ...(releaseAskpass === undefined ? {} : {
-      env: {
-        SSH_ASKPASS: join(this.directory, 'askpass'),
-        SSH_ASKPASS_REQUIRE: 'force',
-        // OpenSSH releases predating SSH_ASKPASS_REQUIRE still consult
-        // askpass only when DISPLAY is set without a controlling tty.
-        DISPLAY: 'dsh-ssh:0',
-      },
-    }),
-    })
-    this.child = child
-    this.childClosed = child.waitForExit().then((exited) => {
-      if (!exited) throw new Error('SSH transport cleanup could not be confirmed')
-    })
-    void this.childClosed.catch(() => {})
-    const disconnected = (cause?: unknown): void => {
-      this.fail(new Error('SSH helper disconnected; remote outcomes and cleanup are unknown', { cause }))
-    }
-    void child.done.then(() => { disconnected() }, (error: unknown) => {
-      this.fail(error instanceof Error ? error : new Error('SSH transport failed', { cause: error }))
-    })
-    const { stdout, stdin, stderr } = child
-    if (stdout === undefined || stdin === undefined || stderr === undefined) throw new Error('SSH transport requires piped standard streams')
-    stderr.resume() // SSH diagnostics can contain configured paths; operation errors remain structured.
-    const rpc = new SshRpcPeer(stdout, stdin, this.config.maxFrameBytes, this.config.maxPending)
-    this.rpc = rpc
-    rpc.once('closed', (error) => { this.fail(error as Error) })
-    let hello: Hello
     try {
-      hello = await rpc.request('hello', {
+      if (this.closed) throw new Error('SSH connection closed before startup')
+      const quote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`
+      const launch = this.config.launch
+      let command: string
+      let bootstrapPath: string | undefined
+      let bootstrapHash: string | undefined
+      switch (launch.kind) {
+        case 'node-script':
+          command = [launch.node, '--disable-sigusr1', this.config.helper].map(quote).join(' ')
+          bootstrapPath = launch.bootstrapPath
+          bootstrapHash = launch.bootstrapHash
+          break
+        case 'executable':
+          command = `NODE_OPTIONS='--disable-sigusr1' ${quote(this.config.helper)}`
+          break
+        /* v8 ignore next -- Config parsing admits only these two launch kinds. */
+        default: return assertNever(launch)
+      }
+      const child = await local.spawn({ argv: ['ssh',
+        '-T', '-M', '-S', this.controlPath(), '-o', 'ControlPersist=no',
+        '-o', `BatchMode=${releaseAskpass === undefined ? 'yes' : 'no'}`,
+        ...(releaseAskpass === undefined ? [] : ['-o', 'NumberOfPasswordPrompts=1']),
+        '-o', 'StrictHostKeyChecking=yes', '-o', 'ForwardAgent=no', '-o', 'ClearAllForwardings=yes',
+        '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=3', this.config.host, command,
+      ], cwd: this.directory, resourceOrigin: 'infrastructure', signal: this.processLifetime.signal,
+      graceMs: this.config.requestTimeoutMs,
+      stdio: { stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' },
+      ...(releaseAskpass === undefined ? {} : {
+        env: {
+          SSH_ASKPASS: join(this.directory, 'askpass'),
+          SSH_ASKPASS_REQUIRE: 'force',
+          // OpenSSH releases predating SSH_ASKPASS_REQUIRE still consult
+          // askpass only when DISPLAY is set without a controlling tty.
+          DISPLAY: 'dsh-ssh:0',
+        },
+      }),
+      })
+      this.child = child
+      this.childClosed = child.waitForExit().then((exited) => {
+        if (!exited) throw new Error('SSH transport cleanup could not be confirmed')
+      })
+      void this.childClosed.catch(() => {})
+      const disconnected = (cause?: unknown): void => {
+        this.fail(new Error('SSH helper disconnected; remote outcomes and cleanup are unknown', { cause }))
+      }
+      void child.done.then(() => { disconnected() }, (error: unknown) => {
+        this.fail(error instanceof Error ? error : new Error('SSH transport failed', { cause: error }))
+      })
+      const { stdout, stdin, stderr } = child
+      if (stdout === undefined || stdin === undefined || stderr === undefined) throw new Error('SSH transport requires piped standard streams')
+      stderr.resume() // SSH diagnostics can contain configured paths; operation errors remain structured.
+      const rpc = new SshRpcPeer(stdout, stdin, this.config.maxFrameBytes, this.config.maxPending)
+      this.rpc = rpc
+      rpc.once('closed', (error) => { this.fail(error as Error) })
+      const hello = await rpc.request('hello', {
         protocol: SSH_PROTOCOL_VERSION, workspace: this.config.workspace, leaseMs: this.config.leaseMs,
         ...(bootstrapPath === undefined ? {} : { bootstrapPath }),
       }, helloSchema, AbortSignal.timeout(this.config.requestTimeoutMs))
+      if (hello.hash !== this.config.helperHash) throw new Error('SSH helper digest differs from the configured artifact')
+      if (hello.kind !== launch.kind) throw new Error('SSH helper runtime differs from the configured launch kind')
+      if (hello.bootstrapHash !== bootstrapHash) throw new Error('SSH PTC bootstrap digest differs from the configured artifact')
+      this.remote = hello
+      let heartbeatPending: Promise<unknown> | undefined
+      this.heartbeat = setInterval(() => {
+        heartbeatPending ??= rpc.request('heartbeat', {}, z.null(), AbortSignal.timeout(this.config.leaseMs / 2))
+          .catch((error: unknown) => { this.fail(error as Error) })
+          .finally(() => { heartbeatPending = undefined })
+      }, Math.floor(this.config.leaseMs / 3))
+      this.heartbeat.unref()
+      return hello
     } finally {
-      // Authentication has concluded one way or the other: the master refuses
-      // re-authentication under ControlPersist=no, so the password material
-      // leaves the filesystem here rather than at connection disposal.
       await releaseAskpass?.()
     }
-    if (hello.hash !== this.config.helperHash) throw new Error('SSH helper digest differs from the configured artifact')
-    if (hello.kind !== launch.kind) throw new Error('SSH helper runtime differs from the configured launch kind')
-    if (hello.bootstrapHash !== bootstrapHash) throw new Error('SSH PTC bootstrap digest differs from the configured artifact')
-    this.remote = hello
-    let heartbeatPending: Promise<unknown> | undefined
-    this.heartbeat = setInterval(() => {
-      heartbeatPending ??= rpc.request('heartbeat', {}, z.null(), AbortSignal.timeout(this.config.leaseMs / 2))
-        .catch((error: unknown) => { this.fail(error as Error) })
-        .finally(() => { heartbeatPending = undefined })
-    }, Math.floor(this.config.leaseMs / 3))
-    this.heartbeat.unref()
-    return hello
   }
 }
 

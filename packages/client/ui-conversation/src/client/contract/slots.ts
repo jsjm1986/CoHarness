@@ -1149,6 +1149,8 @@ export interface ChatScrollPosition {
  * outside the view (layout orchestration; the session object layer).
  */
 export interface ChatViewInjected {
+  /** Address a local file preview to the Runtime and Session that own the transcript. */
+  fileMediaAddress?: (url: string) => string | undefined
   /** Open an HTTP(S) link beside this Session; absent delegates preserve native navigation. */
   openExternalLink?: ((url: string) => void) | undefined
   /** Selection write + details panel opening in one gesture (store action + layout orchestration). */

@@ -9,10 +9,12 @@
 
 ```mermaid
 flowchart LR
+  pkg_typert_protocol["typert-protocol"]
+  svc_typertHostRequestPolicy["ctx.typertHostRequestPolicy<br/>Authorization for managed Typert requests"]
+  pkg_host_apiproxy["host-apiproxy"]
+  pkg_api_gateway["api-gateway"]
   pkg_client_connection["client-connection"]
   svc_connection["ctx.connection<br/>Host RPC transport and request authentication"]
-  pkg_api_gateway["api-gateway"]
-  pkg_host_apiproxy["host-apiproxy"]
   pkg_resource_budget["resource-budget"]
   svc_resourceBudget["ctx.resourceBudget<br/>Node resource permit definition"]
   pkg_experimental_client_ui_cot_translation["experimental-client-ui-cot-translation"]
@@ -415,6 +417,7 @@ flowchart LR
   pkg_headless --> svc_headlessStartup
   pkg_hmr --> svc_hmr
   pkg_host_apiproxy --> svc_hostSessionLifecycle
+  pkg_host_apiproxy --> svc_typertHostRequestPolicy
   pkg_jobs --> svc_jobs
   pkg_jobs_local --> svc_jobs
   pkg_llm --> svc_llm
@@ -498,6 +501,7 @@ flowchart LR
   pkg_token_meter --> svc_tokenMeter
   pkg_tool_subagent --> svc_subagentModelSelection
   pkg_tools --> svc_tools
+  pkg_typert_protocol --> svc_typertHostRequestPolicy
   pkg_typert_registry --> svc_typert
   pkg_ui_plugin_manager --> svc_pluginRegistryProbe
   pkg_user_questions --> svc_projectQuestionsGateway
@@ -680,6 +684,7 @@ flowchart LR
   svc_translator --> pkg_experimental_client_ui_cot_translation
   svc_typert --> pkg_api_gateway
   svc_typert --> pkg_typert_loader
+  svc_typertHostRequestPolicy --> pkg_api_gateway
   svc_userDocs --> pkg_tool_userdoc
   svc_userQuestions --> pkg_tool_ask_user
   svc_userTerminalAdministration --> pkg_api_terminal_controller
@@ -723,6 +728,7 @@ flowchart LR
 
 | ctx 键 | 角色 | 所属包 | 实现 | 直接消费方 | 配套插件 | 说明 |
 | --- | --- | --- | --- | --- | --- | --- |
+| `ctx.typertHostRequestPolicy` | `seam` | [`typert-protocol`](../packages/typert/protocol) | [`host-apiproxy`](../packages/host/apiproxy) | [`api-gateway`](../packages/api/gateway) | - | 在查找对象和交付各流式结果前检查当前的 Host 授权。 |
 | `ctx.connection` | `core` | [`client-connection`](../packages/client/connection) | - | [`api-gateway`](../packages/api/gateway), [`host-apiproxy`](../packages/host/apiproxy) | - | 在 Web 监听器上注册类型化 RPC 处理器与请求上下文中间件，在业务分发前执行部署鉴权。 |
 | `ctx.resourceBudget` | `seam` | [`resource-budget`](../packages/context/resource-budget) | - | - | - | 声明许可请求和执行静止状态报告。提供方组合与执行支持见[包限制](../packages/context/resource-budget/README.zh.md#known-limitations-and-deferred-work)。 |
 | `ctx.cotTranslation` | `service` | [`experimental-client-ui-cot-translation`](../packages/experimental/client-ui-cot-translation) | - | - | - | 提供推理内容翻译，复用已保存的结果，并对未缓存的非活跃 Session 走常规 Session 激活。 |

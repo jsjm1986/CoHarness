@@ -23,13 +23,17 @@ const SECURITY_NONE_LIST = Buffer.from([1, 1])
 /** RFB SecurityResult success word. */
 const SECURITY_OK = Buffer.alloc(4)
 
-const RFB_BANNER = Buffer.from('RFB ', 'latin1')
+const MAX_HANDSHAKE_BUFFER = 256 * 1024
+const MAX_DESKTOP_NAME = 64 * 1024
+const MAX_SECURITY_REASON = 4 * 1024
+const MIN_ARD_KEY_BYTES = 64
+const MAX_ARD_KEY_BYTES = 256
 
 /** Hard ceiling on the whole managed handshake; a stalled peer cannot hold the socket forever. */
 const HANDSHAKE_TIMEOUT_MS = 15_000
 
 function fail(detail: string, code: 'REMOTE_DESKTOP_TRANSPORT' | 'REMOTE_DESKTOP_FORBIDDEN' = 'REMOTE_DESKTOP_TRANSPORT'): never {
-  throw new RemoteDesktopError(`managed RFB handshake: ${detail}`, code)
+  throw new RemoteDesktopError(`RFB handshake: ${detail}`, code)
 }
 
 /**
@@ -40,12 +44,13 @@ function fail(detail: string, code: 'REMOTE_DESKTOP_TRANSPORT' | 'REMOTE_DESKTOP
  * consumer — and {@link close} detaches before the pump attaches.
  */
 class ByteReader {
-  private chunks: Buffer[] = []
-  private buffered = 0
+  private buffer = Buffer.alloc(0)
+  private start = 0
+  private end = 0
   private waiting: { n: number; resolve: (chunk: Buffer) => void; reject: (error: Error) => void } | undefined
   private failure?: Error
 
-  constructor(private readonly socket: Duplex) {
+  constructor(private readonly socket: Duplex, private readonly stop: (error: Error) => void) {
     socket.on('data', this.onData)
     socket.once('close', this.onEnd)
     socket.once('end', this.onEnd)
@@ -55,7 +60,7 @@ class ByteReader {
   /** Resolve with the next n bytes; rejects on close, error, or {@link failWith}. */
   take(n: number): Promise<Buffer> {
     if (this.failure !== undefined) return Promise.reject(this.failure)
-    if (this.buffered >= n) return Promise.resolve(this.consume(n))
+    if (this.end - this.start >= n) return Promise.resolve(this.consume(n))
     return new Promise<Buffer>((resolve, reject) => {
       this.waiting = { n, resolve, reject }
     })
@@ -63,15 +68,13 @@ class ByteReader {
 
   /** Everything received but not yet consumed. */
   residual(): Buffer {
-    const rest = Buffer.concat(this.chunks)
-    this.chunks = []
-    this.buffered = 0
-    return rest
+    if (this.failure !== undefined) throw this.failure
+    return this.consume(this.end - this.start)
   }
 
   /** Reject the pending and every later {@link take}. */
   failWith(error: Error): void {
-    this.failure = error
+    this.failure ??= error
     this.waiting?.reject(error)
     this.waiting = undefined
   }
@@ -85,29 +88,44 @@ class ByteReader {
   }
 
   private consume(n: number): Buffer {
-    const head = Buffer.concat(this.chunks)
-    const taken = head.subarray(0, n)
-    this.chunks = head.length === n ? [] : [head.subarray(n)]
-    this.buffered -= n
-    return Buffer.from(taken)
+    const taken = Buffer.from(this.buffer.subarray(this.start, this.start + n))
+    this.start += n
+    if (this.start === this.end) this.start = this.end = 0
+    return taken
   }
 
   private readonly onData = (chunk: Buffer): void => {
-    this.chunks.push(chunk)
-    this.buffered += chunk.length
+    if (this.failure !== undefined) return
+    const held = this.end - this.start
+    const needed = held + chunk.length
+    if (needed > MAX_HANDSHAKE_BUFFER) {
+      this.stop(new RemoteDesktopError('RFB handshake buffer limit exceeded', 'REMOTE_DESKTOP_TRANSPORT'))
+      this.socket.pause()
+      return
+    }
+    if (this.end + chunk.length > this.buffer.length) {
+      const next = needed <= this.buffer.length ? this.buffer
+        : Buffer.allocUnsafe(Math.min(MAX_HANDSHAKE_BUFFER, Math.max(1024, this.buffer.length * 2, needed)))
+      this.buffer.copy(next, 0, this.start, this.end)
+      this.buffer = next
+      this.start = 0
+      this.end = held
+    }
+    chunk.copy(this.buffer, this.end)
+    this.end += chunk.length
     const waiting = this.waiting
-    if (waiting !== undefined && this.buffered >= waiting.n) {
+    if (waiting !== undefined && this.end - this.start >= waiting.n) {
       this.waiting = undefined
       waiting.resolve(this.consume(waiting.n))
     }
   }
 
   private readonly onEnd = (): void => {
-    this.failWith(new RemoteDesktopError('managed RFB handshake: peer closed mid-handshake', 'REMOTE_DESKTOP_TRANSPORT'))
+    this.stop(new RemoteDesktopError('RFB peer closed mid-handshake', 'REMOTE_DESKTOP_TRANSPORT'))
   }
 
   private readonly onError = (error: Error): void => {
-    this.failWith(error)
+    this.stop(error)
   }
 }
 
@@ -145,7 +163,7 @@ function ardResponse(options: {
   blob[64 + password.length] = 0
   const cipher = createCipheriv('aes-128-ecb', key, null)
   cipher.setAutoPadding(false)
-  return Buffer.concat([cipher.update(blob), cipher.final(), publicKey])
+  return Buffer.concat([cipher.update(blob), cipher.final(), Buffer.alloc(options.keyLength - publicKey.length), publicKey])
 }
 
 /**
@@ -173,6 +191,119 @@ export interface ManagedHandshake {
   upstreamResidual: Buffer
 }
 
+async function withHandshake(
+  client: Duplex, upstream: Duplex, timeoutMs: number, signal: AbortSignal | undefined,
+  exchange: (inClient: ByteReader, inUpstream: ByteReader) => Promise<void>,
+): Promise<ManagedHandshake> {
+  signal?.throwIfAborted()
+  const stop = (error: Error): void => {
+    inClient.failWith(error)
+    inUpstream.failWith(error)
+  }
+  const inClient = new ByteReader(client, stop)
+  const inUpstream = new ByteReader(upstream, stop)
+  const timeout = setTimeout(() => {
+    stop(new RemoteDesktopError('RFB handshake timed out', 'REMOTE_DESKTOP_TRANSPORT'))
+  }, timeoutMs)
+  const abort = (): void => { stop(new RemoteDesktopError('RFB handshake cancelled', 'REMOTE_DESKTOP_TRANSPORT')) }
+  signal?.addEventListener('abort', abort, { once: true })
+  timeout.unref()
+  try {
+    if (signal?.aborted === true) abort()
+    client.resume()
+    upstream.resume()
+    await exchange(inClient, inUpstream)
+    return { clientResidual: inClient.residual(), upstreamResidual: inUpstream.residual() }
+  } finally {
+    clearTimeout(timeout)
+    signal?.removeEventListener('abort', abort)
+    client.pause()
+    upstream.pause()
+    inClient.close()
+    inUpstream.close()
+  }
+}
+
+function versionOf(banner: Buffer, fromServer: boolean): number {
+  switch (banner.toString('latin1')) {
+    case 'RFB 003.003\n': return 3
+    case 'RFB 003.007\n': return 7
+    case 'RFB 003.008\n': return 8
+    case 'RFB 003.889\n': if (fromServer) return 8
+  }
+  return fail('unsupported RFB version')
+}
+
+function ardKeyLength(head: Buffer): number {
+  const length = head.readUInt16BE(2)
+  if (length < MIN_ARD_KEY_BYTES || length > MAX_ARD_KEY_BYTES) fail('unsupported ARD key length')
+  return length
+}
+
+async function relayServerInit(client: Duplex, input: ByteReader): Promise<void> {
+  const header = await input.take(24)
+  const length = header.readUInt32BE(20)
+  if (length > MAX_DESKTOP_NAME) fail('desktop name exceeds its byte limit')
+  const name = await input.take(length)
+  client.write(Buffer.concat([header, name]))
+}
+
+/**
+ * Relay only the fields allowed by the negotiated RFB version and server security offer.
+ * @param client - browser-side socket.
+ * @param upstream - VNC server socket.
+ * @param timeoutMs - total handshake budget.
+ * @param signal - attachment cancellation.
+ * @returns the residual bytes from both paused sockets after ServerInit.
+ */
+export function viewHandshake(client: Duplex, upstream: Duplex, timeoutMs?: number, signal?: AbortSignal): Promise<ManagedHandshake> {
+  return withHandshake(client, upstream, timeoutMs ?? HANDSHAKE_TIMEOUT_MS, signal, async (inClient, inUpstream) => {
+    const banner = await inUpstream.take(12)
+    const offered = versionOf(banner, true)
+    client.write(banner)
+    const selected = await inClient.take(12)
+    const version = versionOf(selected, false)
+    if (version > offered) fail('client selected a higher RFB version than offered')
+    upstream.write(selected)
+
+    let type: number
+    if (version === 3) {
+      const security = await inUpstream.take(4)
+      type = security.readUInt32BE(0)
+      if (type !== 1 && type !== 2) fail('unsupported RFB 3.3 security type')
+      client.write(security)
+    } else {
+      const count = (await inUpstream.take(1)).readUInt8()
+      const types = (await inUpstream.take(count)).filter(value => value === 1 || value === 2 || value === 30)
+      if (types.length === 0) fail('no supported view-only RFB security type')
+      client.write(Buffer.concat([Buffer.from([types.length]), types]))
+      const choice = await inClient.take(1)
+      type = choice.readUInt8()
+      if (!types.includes(type)) fail('client selected a security type outside the offer')
+      upstream.write(choice)
+    }
+
+    if (type === 2) {
+      client.write(await inUpstream.take(16))
+      upstream.write(await inClient.take(16))
+    } else if (type === 30) {
+      const header = await inUpstream.take(4)
+      const width = ardKeyLength(header)
+      const values = await inUpstream.take(2 * width)
+      client.write(Buffer.concat([header, values]))
+      upstream.write(await inClient.take(128 + width))
+    }
+    if (type !== 1 || version === 8) {
+      const result = await inUpstream.take(4)
+      if (result.readUInt32BE() !== 0) fail('VNC server refused authentication', 'REMOTE_DESKTOP_FORBIDDEN')
+      client.write(result)
+    }
+
+    upstream.write(await inClient.take(1))
+    await relayServerInit(client, inUpstream)
+  })
+}
+
 /**
  * Splice a credential-managed attachment: authenticate to the VNC server as
  * the endpoint's configured credential, complete a `None`-security handshake
@@ -185,6 +316,7 @@ export interface ManagedHandshake {
  *   absent for None-capable servers.
  * @param timeoutMs - handshake budget in milliseconds; defaults to
  *   {@link HANDSHAKE_TIMEOUT_MS}.
+ * @param signal - attachment cancellation.
  * @returns both directions' already-consumed residual bytes for the pump.
  *   Both sockets resolve paused: the readers' `data` taps put them in
  *   flowing mode, so bytes arriving between reader detach and the caller's
@@ -196,32 +328,27 @@ export async function managedHandshake(
   upstream: Duplex,
   credential: { username?: string; password: string },
   timeoutMs = HANDSHAKE_TIMEOUT_MS,
+  signal?: AbortSignal,
 ): Promise<ManagedHandshake> {
-  const inClient = new ByteReader(client)
-  const inUpstream = new ByteReader(upstream)
-  const timeout = setTimeout(() => {
-    const error = new RemoteDesktopError('managed RFB handshake: timed out', 'REMOTE_DESKTOP_TRANSPORT')
-    inClient.failWith(error)
-    inUpstream.failWith(error)
-  }, timeoutMs)
-  timeout.unref()
-  try {
+  return withHandshake(client, upstream, timeoutMs, signal, async (inClient, inUpstream) => {
     client.write(RFB_38)
 
     const banner = await inUpstream.take(12)
-    if (!banner.subarray(0, 4).equals(RFB_BANNER)) fail('upstream sent a bad RFB banner')
+    if (versionOf(banner, true) !== 8) fail('managed credentials require RFB 3.8')
     upstream.write(RFB_38)
     const count = (await inUpstream.take(1)).readUInt8(0)
     if (count === 0) {
-      const length = (await inUpstream.take(4)).readUInt32BE(0)
+      const length = (await inUpstream.take(4)).readUInt32BE()
+      if (length > MAX_SECURITY_REASON) fail('upstream security refusal exceeds its byte limit')
       const reason = (await inUpstream.take(length)).toString('utf8')
       fail(`upstream refused security negotiation: ${reason}`)
     }
     const type = pickSecurityType(await inUpstream.take(count), credential)
     upstream.write(Buffer.from([type]))
     if (type === 30) {
-      const generator = await inUpstream.take(2)
-      const keyLength = (await inUpstream.take(2)).readUInt16BE(0)
+      const header = await inUpstream.take(4)
+      const generator = header.subarray(0, 2)
+      const keyLength = ardKeyLength(header)
       const prime = await inUpstream.take(keyLength)
       const serverPublicKey = await inUpstream.take(keyLength)
       upstream.write(ardResponse({
@@ -235,7 +362,7 @@ export async function managedHandshake(
     }
 
     const version = await inClient.take(12)
-    if (!version.subarray(0, 4).equals(RFB_BANNER)) fail('browser sent a bad RFB preamble')
+    if (versionOf(version, false) !== 8) fail('browser must select RFB 3.8')
     client.write(SECURITY_NONE_LIST)
     if ((await inClient.take(1)).readUInt8(0) !== 1) {
       fail('browser rejected the offered None security type')
@@ -243,16 +370,6 @@ export async function managedHandshake(
     client.write(SECURITY_OK)
     upstream.write(await inClient.take(1))
 
-    const serverInitHead = await inUpstream.take(24)
-    const name = await inUpstream.take(serverInitHead.readUInt32BE(20))
-    client.write(Buffer.concat([serverInitHead, name]))
-
-    return { clientResidual: inClient.residual(), upstreamResidual: inUpstream.residual() }
-  } finally {
-    clearTimeout(timeout)
-    client.pause()
-    upstream.pause()
-    inClient.close()
-    inUpstream.close()
-  }
+    await relayServerInit(client, inUpstream)
+  })
 }

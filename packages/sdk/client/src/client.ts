@@ -32,11 +32,21 @@ import type { HarnessClientOptions, HarnessNotification, NotificationFilter } fr
 
 /** Retained stderr lines used to diagnose an unexpected runtime death. */
 const STDERR_TAIL_LIMIT = 400
+const STDERR_TAIL_BYTES = 64 * 1024
+const STDERR_LINE_BYTES = 4096
 
 /** Grace for the runtime's stdio streams to settle after its exit edge. */
 const STREAM_SETTLE_MS = 100
 const MAX_TIMER_DELAY_MS = 2_147_483_647
 const DEFAULT_SESSION_RELATIONSHIP_LIMIT = 10_000
+
+function boundedStderrLine(line: string): string {
+  const suffix = line.slice(-STDERR_LINE_BYTES)
+  const bytes = Buffer.from(suffix, 'utf8')
+  let start = Math.max(0, bytes.length - STDERR_LINE_BYTES)
+  while (start > 0 && (bytes.readUInt8(start) & 0xc0) === 0x80) start += 1
+  return bytes.toString('utf8', start)
+}
 
 function validateTimerDelay(value: number | undefined, name: string): void {
   if (value === undefined) return
@@ -261,6 +271,7 @@ export class HarnessClient {
   private child: ChildProcess | undefined
   private transport: JsonRpcLineTransport | undefined
   private readonly stderrTail: string[] = []
+  private stderrTailBytes = 0
   private readonly subscriptions = new Map<string, NotificationSubscriptionImpl>()
   private readonly sessionParents = new Map<string, string>()
   private subscriptionSerial = 0
@@ -326,10 +337,8 @@ export class HarnessClient {
     child.stderr.on('data', (chunk: string) => {
       stderrBuffer += chunk
       const newline = stderrBuffer.lastIndexOf('\n')
-      if (newline >= 0) {
-        this.appendStderr(stderrBuffer.slice(0, newline).split('\n'))
-        stderrBuffer = stderrBuffer.slice(newline + 1)
-      }
+      if (newline >= 0) this.appendStderr(stderrBuffer.slice(0, newline).split('\n'))
+      stderrBuffer = boundedStderrLine(stderrBuffer.slice(newline + 1))
     })
     child.once('exit', (code) => {
       this.exitCode = code
@@ -679,10 +688,16 @@ export class HarnessClient {
   }
 
   private appendStderr(lines: string[]): void {
-    const kept = lines.filter(line => line.length > 0)
-    this.stderrTail.push(...kept)
-    if (this.stderrTail.length > STDERR_TAIL_LIMIT) {
-      this.stderrTail.splice(0, this.stderrTail.length - STDERR_TAIL_LIMIT)
+    for (const line of lines) {
+      if (line === '') continue
+      const retained = boundedStderrLine(line)
+      this.stderrTail.push(retained)
+      this.stderrTailBytes += Buffer.byteLength(retained) + 1
+    }
+    while (this.stderrTail.length > STDERR_TAIL_LIMIT || this.stderrTailBytes > STDERR_TAIL_BYTES) {
+      const removed = this.stderrTail.shift()
+      if (removed === undefined) break
+      this.stderrTailBytes -= Buffer.byteLength(removed) + 1
     }
   }
 

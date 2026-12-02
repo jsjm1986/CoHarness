@@ -34,9 +34,9 @@ function renderRow(row: IndexInjection): { placement: IndexInjectionPlacement; m
   switch (row.kind) {
     case 'global': {
       const name = JSON.stringify(row.name).replaceAll('<', '\\u003c')
-      const value = row.value === undefined
-        ? 'undefined'
-        : JSON.stringify(row.value).replaceAll('<', '\\u003c')
+      const encoded = row.value === undefined ? 'undefined' : JSON.stringify(row.value) as string | undefined
+      if (encoded === undefined) throw new TypeError(`Web index global ${row.name} must be serializable as JSON.`)
+      const value = encoded.replaceAll('<', '\\u003c')
       return { placement: 'head', markup: `<script>globalThis[${name}] = ${value}</script>` }
     }
     case 'script': {

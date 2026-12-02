@@ -227,6 +227,7 @@ async function harness(options?: {
   /** Skip the provider-directory registration while keeping its settings namespace available. */
   configurableProviders?: false
   projectScope?: 'ro' | 'rw'
+  readableSessions?: readonly SessionId[]
   projectManager?: boolean
 }): Promise<Context> {
   const ctx = new Context()
@@ -266,7 +267,7 @@ async function harness(options?: {
       signal: new AbortController().signal,
       capabilities() { return collaborationCapabilities(this.participant) },
       authorize: () => Promise.reject(new Error('session authorization is not exercised')),
-      readableSessionIds: ids => Promise.resolve(new Set(ids)),
+      readableSessionIds: ids => Promise.resolve(new Set(ids.filter(id => options.readableSessions?.includes(id) ?? true))),
       claimInteraction: () => Promise.resolve(true),
     }
     ctx.provide('collaboration', {
@@ -656,6 +657,22 @@ describe('settings domain', () => {
     }])
   })
 
+  it('delivers a Session notification only to subscribers who can read that Session', async () => {
+    const visible = SessionId('visible')
+    const ctx = await harness({ projectScope: 'ro', readableSessions: [visible] })
+    try {
+      const api = createApiProxy(ctx, DEFAULTS)
+      const goal = { id: GoalId('goal'), revision: 1, activation: 'disarmed' as const }
+      const frames = await collectHost(api, ['host/remote-event'], 1, async () => {
+        ctx.emit('goal/activation-changed', { sessionId: SessionId('another-session'), goal })
+        ctx.emit('goal/activation-changed', { sessionId: visible, goal })
+      })
+      expect(frames).toEqual([{ type: 'host/remote-event', event: 'goal/activation-changed', args: [{ sessionId: visible, goal }] }])
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('broadcasts a permission change without invalidating the model catalog', async () => {
     const ctx = await harness()
     const permission = ctx.settings.register(settingsNamespace('permission'), z.object({
@@ -992,9 +1009,11 @@ describe('credentials domain', () => {
   })
 
   it.each(['ro', 'rw'] as const)('keeps project credentials read-only for %s participants', async (mode) => {
-    const ctx = await harness({ projectScope: mode })
+    const ctx = await harness({ projectScope: mode, credentials: { shadowed: ['DEEPSEEK_API_KEY'] } })
     const api = createApiProxy(ctx, DEFAULTS)
+    const provider = vi.spyOn(ctx.credentials, 'describe')
     const described = expectOk(await api.credentials.describe(request({ refs: ['DEEPSEEK_API_KEY'] })))
+    expect(provider).not.toHaveBeenCalled()
     expect(described.credentials.DEEPSEEK_API_KEY).toEqual({ configured: false, writable: false })
     expect(expectErr(await api.credentials.set(request({ ref: 'DEEPSEEK_API_KEY', value: 'personal' })))).toMatchObject({
       code: 'collaboration-forbidden',

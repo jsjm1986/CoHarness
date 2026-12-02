@@ -91,6 +91,11 @@ export class ComputerUseRegistry extends Service {
 
   constructor(ctx: Context) {
     super(ctx, 'computerUse')
+    const observeAuthority = (): void => {
+      this.managed ||= ctx.get('executionAuthorityRequired') === true || ctx.get('executionAuthority') !== undefined
+    }
+    observeAuthority()
+    ctx.on('internal/service', observeAuthority)
   }
 
   /**

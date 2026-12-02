@@ -83,6 +83,8 @@ for line in sys.stdin:
             send({"id": frame["id"], "result": {"kind": "command", "execution": {
                 "commandId": identity, "result": {"kind": "success", "text": "Plan enabled"}}}})
             pending_plans.append((frame, identity))
+        elif text == "missing-completion":
+            send({"id": frame["id"], "result": {"kind": "prompt", "messageId": "input-1"}})
         elif text == "hold-command":
             pending_commands.append((frame, serial))
         elif text in ("/compact", "/plan Describe this image."):
@@ -167,6 +169,19 @@ def sdk(peer: Path, tmp_path: Path):
         env={"REQUEST_LOG": str(tmp_path / "requests.jsonl")},
     ) as harness:
         yield harness
+
+
+def test_deadline_releases_a_run_that_received_no_completion(peer: Path, tmp_path: Path):
+    with DeepSeekHarness(
+        cwd=str(tmp_path), dsh_home=str(tmp_path / "home"), request_timeout_seconds=0.3,
+        _launch_args=(sys.executable, str(peer)),
+        env={"REQUEST_LOG": str(tmp_path / "requests.jsonl")},
+    ) as harness:
+        harness.start()
+        with pytest.raises(TimeoutError):
+            harness.run("missing-completion", session_id="main")
+        assert_released(harness)
+        assert harness.run("/compact", session_id="main").finish_reason == "completed"
 
 
 def release(sdk: DeepSeekHarness) -> None:

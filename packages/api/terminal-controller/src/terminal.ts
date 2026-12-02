@@ -79,10 +79,12 @@ export class BrowserTerminal {
     const follower = new TerminalFollower(this.maxBufferedBytes)
     const baseline = await this.enqueue(() => {
       signal.throwIfAborted()
+      if (this.closing !== undefined) throw new RemoteError('terminal/unavailable', 'Terminal is closing', {})
+      const screen = this.serializer.serialize()
       this.controller = { id, follower }
       this.info = { ...this.info, controllerId: id }
       this.broadcast({ type: 'state', info: this.info })
-      const snapshot: TerminalFrame = { type: 'snapshot', sequence: this.sequence, screen: this.serializer.serialize(), info: this.info }
+      const snapshot: TerminalFrame = { type: 'snapshot', sequence: this.sequence, screen, info: this.info }
       this.followers.add(follower)
       return snapshot
     })
@@ -132,10 +134,13 @@ export class BrowserTerminal {
   /**
    * Publish a display name to every attached view.
    * @param title - validated user title.
+   * @returns after earlier terminal operations and the title update have settled.
    */
-  rename(title: string): void {
-    this.info = { ...this.info, title }
-    this.broadcast({ type: 'state', info: this.info })
+  rename(title: string): Promise<void> {
+    return this.enqueue(() => {
+      this.info = { ...this.info, title }
+      this.broadcast({ type: 'state', info: this.info })
+    })
   }
 
   /**
@@ -157,9 +162,11 @@ export class BrowserTerminal {
     this.closing = (async () => {
       await this.handle.terminate()
       await this.drained
-      for (const follower of this.followers) follower.finish()
-      this.followers.clear()
-      this.screen.dispose()
+      await this.enqueue(() => {
+        for (const follower of this.followers) follower.finish()
+        this.followers.clear()
+        this.screen.dispose()
+      })
     })().catch((error: unknown) => { this.closing = undefined; throw error })
     return this.closing
   }

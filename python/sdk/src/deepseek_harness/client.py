@@ -795,6 +795,9 @@ class HarnessClient:
             if request.request_id in self._question_tasks:
                 self.respond_error(incoming.id, code=-32602, message="duplicate user-question requestId")
                 return
+            if len(self._question_tasks) >= self.config.max_incoming_requests:
+                self.respond_error(incoming.id, code=-32603, message="user-question task limit reached")
+                return
             self._question_tasks[request.request_id] = (cancelled, thread)
             try:
                 thread.start()
@@ -920,17 +923,18 @@ class HarnessClient:
         return belongs
 
     def _session_is_descendant_of(self, session_id: str, root_session_id: str) -> bool:
-        current = session_id
-        visited: set[str] = set()
-        while current not in visited:
-            if current == root_session_id:
-                return True
-            visited.add(current)
-            parent = self._session_parents.get(current)
-            if parent is None:
-                return False
-            current = parent
-        return False
+        with self._lock:
+            current = session_id
+            visited: set[str] = set()
+            while current not in visited:
+                if current == root_session_id:
+                    return True
+                visited.add(current)
+                parent = self._session_parents.get(current)
+                if parent is None:
+                    return False
+                current = parent
+            return False
 
 
 class NotificationSubscription:

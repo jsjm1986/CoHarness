@@ -267,6 +267,7 @@ describe('RemoteAccessService.decide', () => {
     expect(access.decide(ask(GUEST, 'notes/write', GLOBAL))).toEqual({ kind: 'allow' })
     policy.hold(GUEST, { role: SHELF_WRITER, resource: ROOM })
     expect(access.decide(ask(GUEST, 'notes/write', GLOBAL))).toEqual({ kind: 'deny', reason: 'no-allow' })
+    expect(access.decide(ask(GUEST, 'notes/write'))).toEqual({ kind: 'deny', reason: 'no-allow' })
   })
 
   it('requires the action on every resource of the target', async () => {

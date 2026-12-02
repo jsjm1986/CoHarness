@@ -120,6 +120,8 @@ export class HarnessSdkJsonRpcServer {
     model: string
     reasoningEffort?: ReturnType<typeof ReasoningEffortId>
     maxTokens?: number
+    approvalRequests: boolean
+    userQuestions: boolean
   } | undefined
   private readonly maxSessions: number
   private readonly maxPromptBytes: number
@@ -185,7 +187,7 @@ export class HarnessSdkJsonRpcServer {
         parentSessionId: String(parentSession),
         childSessionId: String(session.id),
       }
-      this.transport.notify('subagent.started', payload)
+      notify('subagent.started', payload)
     }))
     this.disposers.push(ctx.on('subagent/end', (info: SubagentRunEndInfo) => {
       // This protocol reports only in-process child sessions. The service
@@ -231,6 +233,8 @@ export class HarnessSdkJsonRpcServer {
       cwd,
       provider: params.provider,
       model: params.model,
+      approvalRequests: params.approvalRequests === true,
+      userQuestions: params.capabilities?.userQuestions === true,
       ...params.reasoningEffort === undefined ? {} : { reasoningEffort: ReasoningEffortId(params.reasoningEffort) },
       ...params.maxTokens === undefined ? {} : { maxTokens: params.maxTokens },
     }
@@ -244,6 +248,8 @@ export class HarnessSdkJsonRpcServer {
       && this.initialization.model === requested.model
       && this.initialization.reasoningEffort === requested.reasoningEffort
       && this.initialization.maxTokens === requested.maxTokens
+      && this.initialization.approvalRequests === requested.approvalRequests
+      && this.initialization.userQuestions === requested.userQuestions
     if (this.initialized) {
       if (sameInitialization) return { serverInfo: { name: 'deepseek-harness-sdk-runtime', version: '0.0.1' } }
       throw new Error('SDK server is already initialized with a different configuration')
@@ -256,7 +262,9 @@ export class HarnessSdkJsonRpcServer {
     const task = (async (): Promise<InitializeResult> => {
       if (!this.hasAdapterFor(requested.provider)) {
         if (requested.provider !== 'deepseek-official') throw new Error(`no adapter registered for provider "${requested.provider}"`)
-        this.llmFiber = await this.ctx.plugin(LlmDeepSeek, {})
+        const fiber = this.ctx.plugin(LlmDeepSeek, {})
+        this.llmFiber = fiber
+        await fiber.await()
       }
       const llm = this.ctx.get('llm')
       if (llm === undefined) throw new Error('SDK server cannot resolve the configured LLM route')
@@ -273,11 +281,18 @@ export class HarnessSdkJsonRpcServer {
       this.model = requested.model
       this.reasoningEffort = requested.reasoningEffort
       this.maxTokens = requested.maxTokens
-      this.approvalRequests = params.approvalRequests === true
-      this.userQuestions.enabled = params.capabilities?.userQuestions === true
+      this.approvalRequests = requested.approvalRequests
+      this.userQuestions.enabled = requested.userQuestions
       this.initialized = true
       return { serverInfo: { name: 'deepseek-harness-sdk-runtime', version: '0.0.1' } }
-    })()
+    })().catch(async (error: unknown) => {
+      const fiber = this.llmFiber
+      this.llmFiber = undefined
+      try { await fiber?.dispose() } catch (cleanup: unknown) {
+        throw new AggregateError([error, cleanup], 'SDK initialization and adapter cleanup failed')
+      }
+      throw error
+    })
     this.initializeTask = task
     void task.then(() => {
       if (this.initializeTask === task) this.initializeTask = undefined
@@ -297,19 +312,7 @@ export class HarnessSdkJsonRpcServer {
    */
   async prompt(params: SessionPromptParams): Promise<SessionPromptResult> {
     if (!this.initialized) throw new Error('SDK server must be initialized before session/prompt')
-    if (typeof params.sessionId !== 'string' || params.sessionId.length === 0 || params.sessionId.length > 512
-      || !Array.isArray(params.contentBlocks) || params.contentBlocks.length > this.maxPromptBlocks) {
-      throw new TypeError('session/prompt sessionId and contentBlocks are invalid or too large')
-    }
-    let promptBytes: number
-    try {
-      promptBytes = Buffer.byteLength(JSON.stringify(params.contentBlocks), 'utf8')
-    } catch (error) {
-      throw new TypeError('session/prompt contentBlocks must be JSON-serializable', { cause: error })
-    }
-    if (promptBytes > this.maxPromptBytes) {
-      throw new TypeError(`session/prompt content exceeds ${String(this.maxPromptBytes)} bytes`)
-    }
+    this.validatePromptLimits(params, 'session/prompt')
     const rec = await this.getOrCreateSession(params.sessionId)
     this.lifetime.signal.throwIfAborted()
     if (this.shuttingDown) throw new Error('SDK server is shutting down')
@@ -340,6 +343,7 @@ export class HarnessSdkJsonRpcServer {
     if (text?.text.trim().startsWith('/')) {
       const commands = this.ctx.get('commands')
       if (commands !== undefined) {
+        this.validatePromptLimits(params, 'session/query')
         const rec = await this.getOrCreateSession(params.sessionId)
         this.lifetime.signal.throwIfAborted()
         this.assertLiveAgent(rec, params.sessionId)
@@ -553,6 +557,9 @@ export class HarnessSdkJsonRpcServer {
           || Object.keys(params).some(key => key !== 'sessionId' && key !== 'contentBlocks')) {
           throw new TypeError('session/query requires only a non-empty sessionId and contentBlocks')
         }
+        if (params.sessionId.length > 512 || Array.isArray(params.contentBlocks) && params.contentBlocks.length > this.maxPromptBlocks) {
+          throw new TypeError('session/query sessionId and contentBlocks are too large')
+        }
         return this.query({
           sessionId: SessionId(params.sessionId), contentBlocks: queryContent(params.contentBlocks),
         })
@@ -584,6 +591,26 @@ export class HarnessSdkJsonRpcServer {
         return this.shutdown()
       default:
         throw new Error(`unknown DeepSeek Harness SDK runtime method: ${method}`)
+    }
+  }
+
+  private validatePromptLimits(params: SessionPromptParams, method: string): void {
+    if (typeof params.sessionId !== 'string' || params.sessionId.length === 0 || params.sessionId.length > 512
+      || !Array.isArray(params.contentBlocks) || params.contentBlocks.length > this.maxPromptBlocks) {
+      throw new TypeError(`${method} sessionId and contentBlocks are invalid or too large`)
+    }
+    if (params.contentBlocks.some((block: unknown) => block === null || typeof block !== 'object'
+      || !('type' in block) || typeof block.type !== 'string')) {
+      throw new TypeError(`${method} content blocks require a string type`)
+    }
+    let promptBytes: number
+    try {
+      promptBytes = Buffer.byteLength(JSON.stringify(params.contentBlocks), 'utf8')
+    } catch (error) {
+      throw new TypeError(`${method} contentBlocks must be JSON-serializable`, { cause: error })
+    }
+    if (promptBytes > this.maxPromptBytes) {
+      throw new TypeError(`${method} content exceeds ${String(this.maxPromptBytes)} bytes`)
     }
   }
 

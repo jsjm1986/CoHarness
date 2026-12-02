@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/acp/acp/README.md
 document:
-  en: ae99e9071a804f794e3f229f9d49af516a698d51
-  zh: 615a3443d3b726af55f35a22ad806d04d2b1b9b1
+  en: eb768823177c1313e546f8361ed120b8b266bbbf
+  zh: 450c70fdac5b3306266a7731c7637c7d38e17cba
 /:
   en: d5a44c19ba7e490b
   zh: 61495d48365178df
 /deepseek-ai-dsh-acp:
-  en: dd6058a34e7a8689
-  zh: 446ee2b96bf849bf
+  en: 64b3a9d3ec15187e
+  zh: 06c5cbc197caa42b
 /deepseek-ai-dsh-acp/summary:
   en: 59aff9dea7a075b1
   zh: c0f5734c5fd09126
@@ -21,11 +21,11 @@ document:
   en: cba12b7a95665bfa
   zh: 1258f7e07a210b72
 /deepseek-ai-dsh-acp/protocol-contract:
-  en: 60a091b78c432e40
-  zh: 10fe00fddcb0b347
+  en: d98a4138017a7051
+  zh: 61fa0210e5d07f97
 /deepseek-ai-dsh-acp/lifecycle:
-  en: 1a8c422d40c7b677
-  zh: 6856049fded20a51
+  en: cd337f444a95e88f
+  zh: 0fde724c2fe65d53
 /deepseek-ai-dsh-acp/running:
   en: 6d1b243ed05a1a41
   zh: 2a7a85060f61f397

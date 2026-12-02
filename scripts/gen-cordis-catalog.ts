@@ -149,6 +149,7 @@ export const SERVICE_PAGE: Record<string, string> = {
   toolResultPruner: 'compaction.md',
   tools: 'tools.md',
   typert: 'typert.md',
+  typertHostRequestPolicy: 'typert.md',
   typertGateway: 'typert.md',
   userQuestions: 'user-questions.md',
   projectQuestionsGateway: 'user-questions.md',
@@ -183,6 +184,8 @@ export const SERVICE_PAGE: Record<string, string> = {
  * to a model as `cordis_runtime_inspect what:"client"`).
  */
 export const SERVICE_WALK_EXEMPTIONS: Record<string, string> = {
+  remoteSessionPolicies: 'composition-local registration storage owned by host/apiproxy remote-session-routing',
+  openInAppCatalog: 'optional platform probe fixture owned by host/open-in-app',
   gatewayLaunchPreload: 'optional one-shot launcher handoff documented in packages/context/gateway-runtime/README.md',
   switchWebRuntime: 'document-owned browser navigation callback documented in packages/client/web/README.md',
   recoveryPolicy: 'not a service: optional immutable recovery permission installed before plugin composition — packages/boot/app-boot/README.md owns the boot contract',

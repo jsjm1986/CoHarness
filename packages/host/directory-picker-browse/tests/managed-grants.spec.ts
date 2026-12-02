@@ -64,6 +64,25 @@ it.each([
   }
 })
 
+it('uses the same nested grant for native spellings of one directory', async () => {
+  const inner = join(root, 'ReviewFiles')
+  const anotherSpelling = join(root, 'reviewfiles')
+  await mkdir(inner)
+  await writeFile(grants, JSON.stringify([{ path: root, mode: 'rw' }, { path: inner, mode: 'ro' }]))
+  const capability = await load()
+  const metadata = await stat(anotherSpelling, { bigint: true }).catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+    throw error
+  })
+  if (metadata === undefined) {
+    await expect(capability.list(anotherSpelling)).rejects.toMatchObject({ code: 'directory-unreadable' })
+    return
+  }
+  expect(metadata.ino).toBe((await stat(inner, { bigint: true })).ino)
+  expect((await capability.list(anotherSpelling)).crumbs[0]?.name).toBe('ReviewFiles')
+  await expect(capability.createDirectory(inner, 'readonly-child')).rejects.toThrow('read-only')
+})
+
 it('keeps an empty managed grant set denied instead of opening host directories', async () => {
   vi.stubEnv('DSH_GATEWAY_CREDENTIAL_FILE', join(root, 'credential.json'))
   await writeFile(grants, '[]')

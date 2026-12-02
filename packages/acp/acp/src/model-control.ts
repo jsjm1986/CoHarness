@@ -148,8 +148,10 @@ export class AcpModelControl {
     let routeAvailable = true
     try {
       resolved = await this.resolveSelection(selected, signal)
+      signal?.throwIfAborted()
       this.hasResolvedState = true
     } catch (error: unknown) {
+      signal?.throwIfAborted()
       if (!this.hasResolvedState) throw error
       resolved = selected
       routeAvailable = false
@@ -175,6 +177,7 @@ export class AcpModelControl {
         return { group: provider.id, name: provider.name, options: [] }
       }
     }))
+    signal?.throwIfAborted()
     const currentValue = modelValue(resolved.provider, resolved.model)
     if (!choices.has(currentValue)) {
       choices.set(currentValue, { provider: resolved.provider, model: resolved.model })

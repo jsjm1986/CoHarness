@@ -45,7 +45,11 @@ describe('API Remote Agent resolver races', () => {
     const meta = header(sessionId), entered = Promise.withResolvers<undefined>(), proceed = Promise.withResolvers<undefined>()
     provideSession(ctx, meta, async () => { entered.resolve(undefined); await proceed.promise; return { meta, events: [] } })
     const handle = { agent: stubAgent(ctx, ctx.sessions.prepare(sessionId, { meta: { cwd: '/proj' } })), dispose: async () => {}, tryDisposeIdle: async () => false }
-    const resume = vi.spyOn(ctx.agents, 'resume').mockResolvedValue(handle), onResumed = vi.fn()
+    const resume = vi.spyOn(ctx.agents, 'resume').mockImplementation(async () => {
+      await ctx.agents.register(handle.agent)
+      return handle
+    })
+    const onResumed = vi.fn()
     const resolver = createApiRemoteAgentResolver(ctx, { onResumed })
     try {
       const first = resolver.agentFor(sessionId), second = resolver.agentFor(sessionId)
@@ -89,7 +93,9 @@ describe('API Remote Agent resolver races', () => {
     })
     const resume = vi.spyOn(ctx.agents, 'resume').mockImplementation(async () => {
       if (published === undefined) throw new Error('Session was not published')
-      return { agent: stubAgent(ctx, published), dispose: () => Promise.resolve() , tryDisposeIdle: async () => false }
+      const agent = stubAgent(ctx, published)
+      await ctx.agents.register(agent)
+      return { agent, dispose: () => Promise.resolve(), tryDisposeIdle: async () => false }
     })
 
     const result = await createApiRemoteAgentResolver(ctx, {}).agentFor(sessionId)
@@ -165,7 +171,9 @@ describe('API Remote Agent resolver races', () => {
     const agentCtx = ctx.extend()
     vi.spyOn(ctx.agents, 'resume').mockImplementation(async () => {
       if (published === undefined) throw new Error('Session was not published')
-      return { agent: stubAgent(agentCtx, published), dispose: () => Promise.resolve() , tryDisposeIdle: async () => false }
+      const agent = stubAgent(agentCtx, published)
+      await ctx.agents.register(agent)
+      return { agent, dispose: () => Promise.resolve(), tryDisposeIdle: async () => false }
     })
     const defaultProvider = ctx.typert.contexts.getHost('agent')
     createApiRemoteAgentResolver(ctx, {})

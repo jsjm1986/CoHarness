@@ -107,7 +107,7 @@ export async function serveStatic(
   options?: StaticServeOptions,
 ): Promise<void> {
   const target = resolve(normalize(join(distRoot, pathname)))
-  const index = target === distRoot || target === distIndex
+  let index = target === distRoot || target === distIndex
   // Traversal rejection: the target must be distRoot itself (`/`) or stay under
   // it. `sep`, not '/': resolve() emits backslash paths on Windows, where a '/'
   // suffix would reject every legitimate subpath as traversal.
@@ -116,13 +116,17 @@ export async function serveStatic(
     res.end()
     return
   }
-  const isImmutable = !index && IMMUTABLE_ASSET_PATH.test(pathname)
+  const isImmutable = IMMUTABLE_ASSET_PATH.test(pathname)
   const ext = extname(target)
   const precompressed = PRECOMPRESSED_EXTENSIONS.has(ext)
   let body: string | Buffer | undefined
   let type: string
   let variant: { coding: 'br' | 'gzip'; body: Promise<Buffer> } | undefined
   try {
+    if (!index && target.normalize('NFC').toLowerCase() === distIndex.normalize('NFC').toLowerCase()) {
+      const [requested, entry] = await Promise.all([stat(target, { bigint: true }), stat(distIndex, { bigint: true })])
+      index = requested.dev === entry.dev && requested.ino !== 0n && requested.ino === entry.ino
+    }
     if (index) {
       if (!authorizeIndex()) return
       body = await renderIndex()
@@ -210,7 +214,7 @@ export function apply(ctx: Context, config: Config): void {
     return body.replace(/<head(?:\s[^>]*)?>/i, open => `${open}<base href="./">`)
   }
   const bodies = new Map<string, StaticBodyEntry>()
-  ctx.effect(() => ctx.webServer.registerFallback(async (req, res) => {
+  const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     // Non-GET/HEAD without a matching named route is 405 (fallback-only
     // semantics: named routes own their method handling).
     if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -231,8 +235,20 @@ export function apply(ctx: Context, config: Config): void {
         : { version: 1, kind: 'injections', rows }))
       return
     }
+    let path: string
+    try { path = decodeURIComponent(rawPath) }
+    catch {
+      res.writeHead(400)
+      res.end()
+      return
+    }
+    if (path.includes('\0')) {
+      res.writeHead(400)
+      res.end()
+      return
+    }
     await serveStatic(
-      decodeURIComponent(rawPath),
+      path,
       res,
       distRoot,
       distIndex,
@@ -246,5 +262,14 @@ export function apply(ctx: Context, config: Config): void {
         },
       },
     )
-  }), 'frontend-static: fallback seat')
+  }
+  ctx.effect(function* () {
+    const active = new Set<Promise<void>>()
+    yield async () => { await Promise.allSettled(active) }
+    yield ctx.webServer.registerFallback(async (req, res) => {
+      const request = handle(req, res)
+      active.add(request)
+      try { await request } finally { active.delete(request) }
+    })
+  }, 'frontend-static: fallback seat')
 }

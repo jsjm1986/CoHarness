@@ -31,7 +31,11 @@ if (process.send === undefined) throw new Error('win32-dialog-worker must run as
 const send = process.send.bind(process)
 
 const post = (message: Win32DialogWorkerMessage): void => {
-  // Flush before closing the channel; the process exits when the loop drains.
+  if (message.kind === 'showing') {
+    send(message)
+    return
+  }
+  // Only the final outcome closes the IPC channel after delivery.
   /* v8 ignore next 3 -- disconnect needs a live IPC channel the unit lane must not sever (built-worker.e2e.ts owns the real close path). */
   send(message, () => { if (process.connected) process.disconnect() })
 }

@@ -52,6 +52,35 @@ it('rejects an oversized complete file before reading a byte window and admits t
   expect(read).toHaveBeenCalledOnce()
 })
 
+it('bounds Session media reads and checks participant access again before returning bytes', async () => {
+  const access = authority('ro')
+  const allow = access.authorize.bind(access)
+  let readable = true
+  const authorize = vi.fn((...args: Parameters<CollaborationAuthority['authorize']>) => {
+    if (!readable) return Promise.reject(new CollaborationError('forbidden'))
+    return allow(...args)
+  })
+  const { api, ctx, root, session } = await harness({ authority: { ...access, authorize } })
+  const media = api.downloads.workspaceMedia?.bind(api.downloads)
+  if (media === undefined) throw new Error('workspace media reader unavailable')
+  const file = join(root, 'preview.png')
+  writeFileSync(file, 'media')
+  const input = { sessionId: session.id, path: file, maxBytes: 5, head: false }
+  const signal = new AbortController().signal
+  const read = vi.spyOn(ctx.fs, 'readByteRange')
+  await expect(media({ ...input, maxBytes: 4 }, signal)).resolves.toMatchObject({ ok: false, error: { code: 'workspace-file/too-large' } })
+  await expect(media({ ...input, head: true }, signal)).resolves.toEqual({ ok: true, value: { path: 'preview.png', size: 5 } })
+  expect(read).not.toHaveBeenCalled()
+  await expect(media(input, signal)).resolves.toEqual({ ok: true, value: { path: 'preview.png', size: 5, bytes: Buffer.from('media') } })
+  const readFile = ctx.fs.readByteRange.bind(ctx.fs)
+  read.mockImplementationOnce(async (...args) => {
+    const bytes = await readFile(...args)
+    readable = false
+    return bytes
+  })
+  await expect(media(input, signal)).resolves.toMatchObject({ ok: false, error: { code: 'collaboration-forbidden' } })
+})
+
 it('validates the optional complete-file byte cap at the wire parser', () => {
   const payload = { sessionId: 'workspace-files-session', path: 'bounded.bin' }
   for (const maxFileBytes of [-1, 0.5, Number.MAX_SAFE_INTEGER + 1, '8']) {
@@ -358,6 +387,24 @@ describe('workspaceFiles RPC', () => {
     expect(JSON.stringify(denied)).not.toContain('private deployment path')
     await plugin.dispose()
     expect((await api.workspaceFiles.stat(request({ sessionId: session.id, path: 'file' }))).result.ok).toBe(true)
+  })
+
+  it('omits a child with a more restrictive Workspace rule from the listing', async () => {
+    const { api, ctx, root, session } = await harness()
+    const hidden = join(root, 'restricted.txt')
+    writeFileSync(hidden, 'fixture')
+    writeFileSync(join(root, 'shared.txt'), 'fixture')
+    const guard = await ctx.plugin((scope) => {
+      scope.on('workspace-files/authorize', (_session, path) => {
+        if (path === hidden) throw new FsError('Restricted file', 'FS_PERMISSION_DENIED')
+      })
+    })
+    try {
+      const listing = expectOk(await api.workspaceFiles.list(request({ sessionId: session.id })))
+      expect(listing.entries.map(entry => entry.name)).toEqual(['shared.txt'])
+    } finally {
+      await guard.dispose()
+    }
   })
 
   it('rejects oversize pages and windows while returning an exact byte boundary', async () => {

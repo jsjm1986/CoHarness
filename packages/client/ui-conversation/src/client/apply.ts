@@ -6,7 +6,7 @@ import { resolveSlotLabel, type BoundActions } from '@deepseek-ai/dsh-client-ui-
 import {
   createSnapshotStore, resolveWorkspacePath, workspacePathForResource, workspaceResourceAddress, type ISessions, type SessionId,
   permissionAvailabilitySource, permissionUnavailableReason, commitSessionNavigation,
-  sessionPersistenceKey, parseClientSessionKey, runtimeTargetKey,
+  addressRuntimeUrl, sessionPersistenceKey, parseClientSessionKey, runtimeTargetKey,
   type NodeDraftOwner, type ObservableSnapshot, type ProjectUiPolicySnapshot,
 } from '@deepseek-ai/dsh-client-runtime/client'
 import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
@@ -936,6 +936,17 @@ export function apply(ctx: Context): void {
           window.open(url, '_blank', 'noopener,noreferrer')
         },
         presentation,
+        fileMediaAddress: (address) => {
+          const session = parseClientSessionKey(sessionId)
+          const target = sessions.runtimeIdentityFor?.(sessionId)
+          const url = new URL(address)
+          url.searchParams.set('sessionId', session?.sessionId ?? sessionId)
+          const runtime = target ?? session?.runtime
+          if (runtime !== undefined) addressRuntimeUrl(url, runtime)
+          const carrier = connection.forSession?.(sessionId) ?? connection
+          try { return carrier.privateResourceUrl?.(url.href) ?? url.href }
+          catch { return undefined } // The browser identity fence can close before the view unmounts.
+        },
         fileMentions: owner => ctx.get('chatFileMentions')?.forClosing(owner),
         openFile: async (path, options) => {
           const cwd = sessions.list.getSnapshot().byId[sessionId]?.cwd

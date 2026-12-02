@@ -15,6 +15,7 @@ async function setup() {
   const dispatch = vi.fn<Dispatch>()
   class WireConnection extends Service {
     constructor(ctx: Context) { super(ctx, 'ssh') }
+    retainConsumer(cleanup: () => Promise<void>): () => Promise<void> { return cleanup }
     async request<T>(method: string, params: unknown, result: z.ZodType<T>, signal?: AbortSignal): Promise<T> {
       return result.parse(await dispatch(method, params, signal))
     }
@@ -110,7 +111,7 @@ describe('SSH filesystem provider', () => {
     expect(dispatch.mock.calls.slice(0, 3)).toEqual([
       ['fs.readRange', { target, offset: 0, length: 1, expectedVersion: version }, undefined],
       ['fs.list', { target, maxEntries: 1 }, undefined],
-      ['fs.stream', { target, expectedVersion: version }, undefined],
+      ['fs.stream', { target, expectedVersion: version }, expect.any(AbortSignal)],
     ])
   })
 

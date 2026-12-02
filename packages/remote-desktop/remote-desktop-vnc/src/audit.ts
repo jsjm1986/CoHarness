@@ -111,7 +111,7 @@ export class VncAuditLog {
     const file = this.file
     this.writeChain = this.writeChain.then(async () => {
       await mkdir(dirname(file), { recursive: true })
-      await appendFile(file, line, 'utf8')
+      await appendFile(file, line, { encoding: 'utf8', mode: 0o600 })
     }).catch((error: unknown) => {
       if (this.warned) return
       this.warned = true

@@ -477,7 +477,7 @@ describe('skills over the layered host registry', () => {
     expect(releasedStandingKeys).toHaveLength(releasedBefore)
     abort.abort(new Error('preview closed'))
     expect((await response).result).toMatchObject({
-      ok: false, error: { code: 'internal', message: `skill ${method === 'list' ? 'listing' : 'preview'} failed: Error: preview closed` },
+      ok: false, error: { code: 'cancelled' },
     })
     expect(releasedStandingKeys.slice(releasedBefore)).toEqual([standingKeys.get('standard')])
   })

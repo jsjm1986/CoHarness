@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/api/gateway/README.md
 document:
-  en: 2bf2d14b2d2d7447c656fe07bad2cc74e5a0c356
-  zh: afd303aa09a308dd0c1da861dacfa2e643c5a7a4
+  en: 15d000d7dd25ff2a6f3c25161d6299f27433c229
+  zh: 6a4ec0c57840689792ad120adc9cf2e435fa6f66
 /:
   en: d4c7e810df6f3279
   zh: 61495d48365178df
@@ -18,14 +18,14 @@ document:
   en: a6b9c2bd113afd42
   zh: d5c3af36ba816706
 /deepseek-ai-dsh-api-gateway/host-service-typertgatewayservice-ctx-key-typertgateway:
-  en: a48671d0dd5592e1
-  zh: 0e33cc094ea638ee
+  en: ae8f74fa2525bef3
+  zh: 459509a4183f681e
 /deepseek-ai-dsh-api-gateway/media-references:
-  en: c87cc1705879acc0
-  zh: bc58ea567329f0d7
+  en: fb2c5610e967e409
+  zh: c4ec49bb3f7f2898
 /deepseek-ai-dsh-api-gateway/client-service-clientremote-ctx-key-remote:
-  en: 7c8c5e46269becd9
-  zh: fcbd4b5ffe227ea2
+  en: 5011b412748c37bf
+  zh: 3a6fc90b2e486639
 /deepseek-ai-dsh-api-gateway/model-experience:
   en: 6cb309d3378f035d
   zh: 998042a02ee32850

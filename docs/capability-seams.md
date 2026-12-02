@@ -7,10 +7,12 @@ A service can be a core spine service, a swappable capability seam, a bundle/com
 
 ```mermaid
 flowchart LR
+  pkg_typert_protocol["typert-protocol"]
+  svc_typertHostRequestPolicy["ctx.typertHostRequestPolicy<br/>Authorization for managed Typert requests"]
+  pkg_host_apiproxy["host-apiproxy"]
+  pkg_api_gateway["api-gateway"]
   pkg_client_connection["client-connection"]
   svc_connection["ctx.connection<br/>Host RPC transport and request authentication"]
-  pkg_api_gateway["api-gateway"]
-  pkg_host_apiproxy["host-apiproxy"]
   pkg_resource_budget["resource-budget"]
   svc_resourceBudget["ctx.resourceBudget<br/>Node resource permit definition"]
   pkg_experimental_client_ui_cot_translation["experimental-client-ui-cot-translation"]
@@ -413,6 +415,7 @@ flowchart LR
   pkg_headless --> svc_headlessStartup
   pkg_hmr --> svc_hmr
   pkg_host_apiproxy --> svc_hostSessionLifecycle
+  pkg_host_apiproxy --> svc_typertHostRequestPolicy
   pkg_jobs --> svc_jobs
   pkg_jobs_local --> svc_jobs
   pkg_llm --> svc_llm
@@ -496,6 +499,7 @@ flowchart LR
   pkg_token_meter --> svc_tokenMeter
   pkg_tool_subagent --> svc_subagentModelSelection
   pkg_tools --> svc_tools
+  pkg_typert_protocol --> svc_typertHostRequestPolicy
   pkg_typert_registry --> svc_typert
   pkg_ui_plugin_manager --> svc_pluginRegistryProbe
   pkg_user_questions --> svc_projectQuestionsGateway
@@ -678,6 +682,7 @@ flowchart LR
   svc_translator --> pkg_experimental_client_ui_cot_translation
   svc_typert --> pkg_api_gateway
   svc_typert --> pkg_typert_loader
+  svc_typertHostRequestPolicy --> pkg_api_gateway
   svc_userDocs --> pkg_tool_userdoc
   svc_userQuestions --> pkg_tool_ask_user
   svc_userTerminalAdministration --> pkg_api_terminal_controller
@@ -721,6 +726,7 @@ flowchart LR
 
 | ctx key | Role | Owner | Implementations | Direct consumers | Companion plugins | Note |
 | --- | --- | --- | --- | --- | --- | --- |
+| `ctx.typertHostRequestPolicy` | `seam` | [`typert-protocol`](../packages/typert/protocol) | [`host-apiproxy`](../packages/host/apiproxy) | [`api-gateway`](../packages/api/gateway) | - | Checks current Host authorization before lookups and before each stream item is delivered. |
 | `ctx.connection` | `core` | [`client-connection`](../packages/client/connection) | - | [`api-gateway`](../packages/api/gateway), [`host-apiproxy`](../packages/host/apiproxy) | - | Registers typed RPC handlers and request-context middleware on the Web listener, with deployment authentication before business dispatch. |
 | `ctx.resourceBudget` | `seam` | [`resource-budget`](../packages/context/resource-budget) | - | - | - | Declares permit requests and quiescence reporting. Provider composition and execution support are listed in the [package limitations](../packages/context/resource-budget/README.md#known-limitations-and-deferred-work). |
 | `ctx.cotTranslation` | `service` | [`experimental-client-ui-cot-translation`](../packages/experimental/client-ui-cot-translation) | - | - | - | Serves reasoning translations, reuses saved results, and joins ordinary Session activation for uncached inactive Sessions. |

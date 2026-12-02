@@ -124,20 +124,27 @@ export async function mountAccess(
   initial?: Baseline,
 ): Promise<() => Promise<void>> {
   const state = new ClientAccessState(initial)
-  new ClientRemoteAccessService(ctx, state)
-  ctx.slots.provideRoot({
-    keyedHooks: { remoteAccess: action => state.global(action) },
-  } satisfies RootStandardSourceContribution)
-  const unmount = await ctx.remote.$mount(contribution)
-  const follow = ctx.inject(['remote.remoteAccess'], (remoteCtx) => {
-    const control = createAccessStream(remoteCtx.remote, state, remoteCtx.logger)
-    control.start()
-    remoteCtx.effect(() => async () => { await control.dispose() }, 'remote-access.client.follow')
-  })
-  return async () => {
-    await follow.dispose()
-    await unmount()
-  }
+  const ready = Promise.withResolvers<void>()
+  const owned = ctx.effect(function* () {
+    const namespace = ctx.inject(['remote'], async scope => await scope.remote.$mount(contribution))
+    yield namespace.dispose
+    const capability = ctx.inject(['slots'], (scope) => {
+      new ClientRemoteAccessService(scope, state)
+      return scope.slots.provideRoot({
+        keyedHooks: { remoteAccess: action => state.global(action) },
+      } satisfies RootStandardSourceContribution)
+    })
+    yield capability.dispose
+    const follow = ctx.inject(['remote.remoteAccess'], (remoteCtx) => {
+      const control = createAccessStream(remoteCtx.remote, state, remoteCtx.logger)
+      control.start()
+      return () => control.dispose()
+    })
+    yield follow.dispose
+    ready.resolve(namespace.await().then(() => undefined))
+  }, 'remote-access.client')
+  await ready.promise
+  return async () => { await owned() }
 }
 
 /**

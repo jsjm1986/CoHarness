@@ -3,6 +3,7 @@
  * narrow RpcRequest<P> and echoes request.rpcId on the RpcResponse<T>.
  */
 
+import packageManifest from '@deepseek-ai/dsh-host-apiproxy/package.json' with { type: 'json' }
 import { lookupRemoteSessionPolicy, remoteSessionId } from './api/remote-session-routing.ts'
 import { hostSessionLifecycle } from './session-lifecycle.ts'
 import type {} from '@deepseek-ai/dsh-plugin-manager'
@@ -408,9 +409,9 @@ export async function invokeTypertRemote(ctx: Context, payload: TypertGatewayAut
       return rows.filter(entry => readable.has((entry as { sessionId: SessionId }).sessionId))
     })
   }
-  const rule = lookupRemoteSessionPolicy(payload.endpoint)
+  const rule = lookupRemoteSessionPolicy(payload.endpoint, ctx)
   if (rule === undefined || rule.action === 'read' || rule.execution !== 'request') return invoke()
-  const id = remoteSessionId(payload.endpoint, payload.args)
+  const id = remoteSessionId(payload.endpoint, payload.args, ctx)
   const agent = id === undefined ? undefined : ctx.agents.get(brandSessionId(id))
   const authority = executionAuthorityOf(ctx)
   return agent === undefined || authority === undefined ? invoke()
@@ -447,7 +448,10 @@ export async function authorizeTypertRemote(
     await controller.authorizeSession(sessionId, payload.signal ?? TERMINAL_REQUEST_SIGNAL)
     return
   }
-  const policy = lookupRemoteSessionPolicy(payload.endpoint)
+  const policy = lookupRemoteSessionPolicy(payload.endpoint, ctx)
+  if (payload.mode === 'stream' && policy !== undefined && policy.action !== 'read' && policy.execution === 'request') {
+    throw new Error('Stream endpoints must own execution authorization throughout iteration')
+  }
   const action = policy?.action ?? 'manage'
   let authority: CollaborationAuthority | undefined
   try {
@@ -470,7 +474,7 @@ export async function authorizeTypertRemote(
   if (policy === undefined) {
     rejectTypertCollaboration(new CollaborationError('forbidden'), action)
   }
-  const sessionId = remoteSessionId(payload.endpoint, payload.args)
+  const sessionId = remoteSessionId(payload.endpoint, payload.args, ctx)
   if (sessionId === undefined) {
     rejectTypertCollaboration(new Error('Remote authorization did not receive a Session identity'), action)
   }
@@ -934,25 +938,53 @@ function frameBytes(frame: RpcRequest<{ type: string }>): number {
   }
 }
 
-/** Start a single-consumer async generator while preserving its first result. */
-function openStream<F>(stream: AsyncGenerator<F, void, unknown>): AsyncGenerator<F, void, unknown> {
-  const first = stream.next()
+/** Start a single-consumer stream and return it even when no consumer pulls its first value. */
+function openStream<F>(
+  stream: AsyncGenerator<F, void, unknown>, signal: AbortSignal,
+  stop: () => void, close: () => void,
+): AsyncGenerator<F, void, unknown> {
+  let finished = false
   let firstPending = true
+  const finish = (): void => {
+    if (finished) return
+    finished = true
+    signal.removeEventListener('abort', abort)
+    stop()
+    close()
+  }
+  const observe = (step: Promise<IteratorResult<F, void>>) => step.then((result) => {
+    if (result.done) finish()
+    return result
+  }, (error: unknown) => {
+    finish()
+    throw error
+  })
+  const abort = (): void => {
+    firstPending = false
+    void stream.return().then(finish, finish)
+  }
+  const first = observe(stream.next())
+  void first.catch(() => { /* The first reader receives its own stream failure. */ })
+  signal.addEventListener('abort', abort, { once: true })
+  if (signal.aborted) abort()
   return {
     next(value?: unknown) {
+      if (finished && signal.aborted) return Promise.resolve({ done: true, value: undefined })
       if (firstPending) {
         firstPending = false
         return first
       }
-      return stream.next(value)
+      return observe(stream.next(value))
     },
     return(value?: void) {
       firstPending = false
-      return stream.return(value)
+      stop()
+      return observe(stream.return(value))
     },
     throw(error?: unknown) {
       firstPending = false
-      return stream.throw(error)
+      stop()
+      return observe(stream.throw(error))
     },
     [Symbol.asyncIterator]() {
       return this
@@ -978,7 +1010,7 @@ function createReadStreamFailure<F extends { type: string }>(
 
 interface SessionReadTracker {
   readonly readable: Set<SessionId>
-  readonly ensureReadable: (sessionId: SessionId) => Promise<boolean>
+  readonly ensureReadable: (sessionId: SessionId, transient?: boolean) => Promise<boolean>
 }
 
 function createSessionReadTracker(
@@ -987,7 +1019,9 @@ function createSessionReadTracker(
 ): SessionReadTracker {
   const readable = new Set<SessionId>()
   const pending = new Map<SessionId, Promise<boolean>>()
-  const ensureReadable = (sessionId: SessionId): Promise<boolean> => {
+  const denied = new Map<SessionId, number>()
+  const ensureReadable = (sessionId: SessionId, transient = false): Promise<boolean> => {
+    if (transient && !readable.has(sessionId) && (denied.get(sessionId) ?? 0) > performance.now()) return Promise.resolve(false)
     if (authority === undefined) {
       readable.add(sessionId)
       return Promise.resolve(true)
@@ -996,8 +1030,17 @@ function createSessionReadTracker(
     if (existing !== undefined) return existing
     const check = authority.readableSessionIds([sessionId]).then((ids) => {
       const allowed = ids.has(sessionId)
-      if (allowed) readable.add(sessionId)
-      else readable.delete(sessionId)
+      if (allowed) {
+        readable.add(sessionId)
+        denied.delete(sessionId)
+      } else {
+        readable.delete(sessionId)
+        if (denied.size >= FrameQueue.MAX_ITEMS) {
+          const oldest = denied.keys().next().value
+          if (oldest !== undefined) denied.delete(oldest)
+        }
+        denied.set(sessionId, performance.now() + 500)
+      }
       return allowed
     }, (error: unknown) => {
       fail(error)
@@ -1009,6 +1052,19 @@ function createSessionReadTracker(
     return check
   }
   return { readable, ensureReadable }
+}
+
+function remoteNotificationSession(event: string, args: readonly unknown[]): SessionId | 'invalid' | undefined {
+  const entry = API_REMOTE_FORWARDED_EVENTS.find(item => item.event === event)
+  if (entry === undefined || !('resources' in entry)) return undefined
+  const session = entry.resources.session as (...values: readonly unknown[]) => unknown
+  try {
+    const value = session(...args)
+    return typeof value === 'string' && value !== '' ? brandSessionId(value) : 'invalid'
+  } catch {
+    // A malformed notification can fail its declared resource reader.
+    return 'invalid'
+  }
 }
 
 /** Recheck the bounded publication batch, including frames queued before a revocation. */
@@ -1030,14 +1086,14 @@ function authorizeReadBatch<F extends MuxFrame | HostFrame>(
       if (payload.type === 'host/pinned-sessions-changed') {
         for (const id of payload.pinnedSessionIds) sessionIds.add(id)
       }
-      if (payload.type === 'host/remote-event' && payload.event === 'agent-preset/selected') {
-        sessionIds.add(payload.args[0] as SessionId)
+      if (payload.type === 'host/remote-event') {
+        const id = remoteNotificationSession(payload.event, payload.args)
+        if (id !== undefined && id !== 'invalid') sessionIds.add(id)
       }
     }
-    if (sessionIds.size === 0) return items
     let allowed: ReadonlySet<SessionId>
     try {
-      allowed = await authority.readableSessionIds([...sessionIds])
+      allowed = sessionIds.size === 0 ? new Set() : await authority.readableSessionIds([...sessionIds])
     } catch (error: unknown) {
       fail(error)
       return []
@@ -1045,8 +1101,10 @@ function authorizeReadBatch<F extends MuxFrame | HostFrame>(
     return items.flatMap((item): RpcRequest<F>[] => {
       const payload = item.payload
       if ('sessionId' in payload && !allowed.has(payload.sessionId)) return []
-      if (payload.type === 'host/remote-event' && payload.event === 'agent-preset/selected'
-        && !allowed.has(payload.args[0] as SessionId)) return []
+      if (payload.type === 'host/remote-event') {
+        const id = remoteNotificationSession(payload.event, payload.args)
+        if (id !== undefined && (id === 'invalid' || !allowed.has(id))) return []
+      }
       if (payload.type === 'host/workspace-changed') {
         return [{ ...item, payload: { ...payload, workspace: {
           ...payload.workspace, sessionIds: payload.workspace.sessionIds.filter(id => allowed.has(id)),
@@ -1317,6 +1375,9 @@ function directoryError(error: unknown): RpcError {
   return { code: 'internal', message: error instanceof Error ? error.message : String(error), details: {} }
 }
 
+/** Default maximum Host time to scan archived input receipts. */
+export const DEFAULT_PROMPT_RECEIPT_LOOKUP_TIMEOUT_MS = 30_000
+
 /** Resolved Agent model and project-directory defaults consumed by the API implementation. */
 export interface ApiProxyDefaults {
   /**
@@ -1346,6 +1407,8 @@ export interface ApiProxyDefaults {
   fileApplications?: (path: string, signal: AbortSignal) => Promise<readonly NativeFileApplication[]>
   /** Native text-editor handoff; injectable for settings-document tests. */
   openTextFile?: (path: string, signal: AbortSignal) => Promise<void>
+  /** Maximum Host time to check an archived input receipt. */
+  promptReceiptLookupTimeoutMs?: number
   /** Validated DEFLATE level for session-log ZIP entries; defaults to 6. */
   sessionExportCompressionLevel?: SessionLogCompressionLevel
   /** Maximum artifact size eligible for one cold blankness read. */
@@ -1881,6 +1944,8 @@ class SessionCwdConflict extends Error {
 }
 
 /** Requested identity already belongs to a session bound to another SSH target. */
+class SshExecutionUnavailable extends Error {}
+
 class SessionSshTargetConflict extends Error {
   constructor(
     readonly sessionId: SessionId,
@@ -1951,16 +2016,25 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
   const coldSummaryCacheMaxBytes = defaults.coldSummaryCacheMaxBytes ?? DEFAULT_COLD_SUMMARY_CACHE_MAX_BYTES
   const coldSummaries = new ColdSummaryCache(coldSummaryCacheMaxEntries, coldSummaryCacheMaxBytes)
   const catalogLifetime = new AbortController()
+  const activeEventStreams = new Set<Promise<void>>()
+  const backgroundWork = new Set<Promise<unknown>>()
+  function trackBackground<T>(task: Promise<T>): Promise<T> {
+    backgroundWork.add(task)
+    const complete = (): void => { backgroundWork.delete(task) }
+    void task.then(complete, complete)
+    return task
+  }
   let snapshotListing: {
     provider: SessionPersistence
     read: ReturnType<SessionPersistence['openSnapshotListing']>
     busy: boolean
   } | undefined
-  ctx.effect(() => () => {
+  ctx.effect(() => async () => {
     catalogLifetime.abort()
+    await Promise.allSettled([...activeEventStreams, ...backgroundWork])
     snapshotListing = undefined
     coldSummaries.close()
-  }, 'api-proxy: Session listings')
+  }, 'api-proxy: Session listings and publications')
 
   /** Reuse storage-qualified metadata while keeping overlapping requests independent. */
   async function readSessionSnapshots(persistence: SessionPersistence, signal?: AbortSignal) {
@@ -2114,10 +2188,11 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
     draft: { workspace: Workspace; draftId: string; materialized: boolean; attachPromise?: Promise<void> },
   ): Promise<void> => {
     if (draft.attachPromise !== undefined) return draft.attachPromise
-    const operation = (async () => {
+    catalogLifetime.signal.throwIfAborted()
+    const operation = trackBackground((async () => {
       await draft.workspace.attachSession(sessionId)
       if (draftSessions.get(sessionId) === draft) draftSessions.delete(sessionId)
-    })()
+    })())
     draft.attachPromise = operation
     try {
       await operation
@@ -2334,7 +2409,10 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
       if (!fs.contains(root, target)) throw new CollaborationError('forbidden')
       return fs.processPath(target)
     }
-    canonicalProjectRoot ??= realpath(resolve(defaults.cwd))
+    canonicalProjectRoot ??= realpath(resolve(defaults.cwd)).catch((error: unknown) => {
+      canonicalProjectRoot = undefined
+      throw error
+    })
     const [root, target] = await Promise.all([canonicalProjectRoot, canonicalPath(path)])
     if (!containedPath(root, target)) throw new CollaborationError('forbidden')
     return target
@@ -2652,13 +2730,19 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
     if (sshTarget === undefined) return
     const authorization = ctx.get('sshAuthorization')
     if (authorization === undefined) {
-      throw new Error('session sshTarget requires a managed runtime providing sshAuthorization')
+      throw new SshExecutionUnavailable('session sshTarget requires a managed runtime providing sshAuthorization')
     }
     // Check-only resolution: the join keeps riding the mount's own grant, so
     // the admission grant is released rather than accumulated per call.
     const admission = await authorization.resolve(sshTarget)
     admission.release?.()
   }
+
+  const sshRealms = new Map<string, { dispose: () => void; users: number }>()
+  ctx.effect(() => () => {
+    for (const entry of sshRealms.values()) entry.dispose()
+    sshRealms.clear()
+  }, 'apiproxy: SSH realm registrations')
 
   /**
    * Resolve the preset an agent will be composed from, and the setup that
@@ -2686,7 +2770,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
       // cannot shadow the execution providers — SSH binding is only
       // meaningful through a realm'd standing mount.
       if (sshTarget !== undefined) {
-        throw new Error('session sshTarget requires an agent-preset roster to mount the remote execution realm')
+        throw new SshExecutionUnavailable('session sshTarget requires an agent-preset roster to mount the remote execution realm')
       }
       return {
         setup: (agentCtx: Context, agent: Agent) => {
@@ -2709,16 +2793,38 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         // keys the realm, confining one caller's revocation to its own mounts.
         const joined = await agentCtx.get('sshAuthorization')?.resolve(sshTarget)
         if (joined === undefined) {
-          throw new Error('session sshTarget requires a managed runtime providing sshAuthorization')
+          throw new SshExecutionUnavailable('session sshTarget requires a managed runtime providing sshAuthorization')
         }
-        const runtime = agentCtx.get('gatewayRuntime') as GatewayRuntimeIdentityReader | undefined
-        const projectId = runtime?.identity.kind === 'project' ? runtime.identity.id : undefined
-        const realm = sshRealmKey(sshTarget, joined.userId, projectId)
-        ensureSshRealm(presets, realm, sshTarget)
-        await presets.mount(agentCtx, resolvedId, realm)
-        // Publication gate: a revocation racing the mount aborts this join's
-        // own grant, which commit re-checks after every setup await settles.
-        return { commit: () => { joined.signal.throwIfAborted() } }
+        let released = false
+        const release = (): void => {
+          if (released) return
+          released = true
+          joined.release?.()
+        }
+        try {
+          joined.signal.throwIfAborted()
+          agentCtx.effect(() => release, 'SSH join admission')
+          const runtime = agentCtx.get('gatewayRuntime') as GatewayRuntimeIdentityReader | undefined
+          const projectId = runtime?.identity.kind === 'project' ? runtime.identity.id : undefined
+          const realm = sshRealmKey(sshTarget, joined.userId, projectId)
+          catalogLifetime.signal.throwIfAborted()
+          const entry = sshRealms.get(realm) ?? { dispose: ensureSshRealm(presets, realm, sshTarget), users: 0 }
+          sshRealms.set(realm, entry)
+          entry.users += 1
+          const leave = (): void => {
+            entry.users -= 1
+            if (entry.users !== 0 || sshRealms.get(realm) !== entry) return
+            sshRealms.delete(realm)
+            entry.dispose()
+          }
+          try { agentCtx.effect(() => leave, 'SSH realm registration') }
+          catch (error: unknown) { leave(); throw error }
+          await presets.mount(agentCtx, resolvedId, realm)
+          return { commit: () => { try { joined.signal.throwIfAborted() } finally { release() } } }
+        } catch (error: unknown) {
+          release()
+          throw error
+        }
       },
     }
   }
@@ -2980,15 +3086,15 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
   // client disconnects — mux-open replays still-pending requested frames with
   // the same rpcId (the refresh-recovery baseline) — and withdraws on the
   // ask's own abort signal (turn cancel), pushing `cancelled` to subscribers.
-  if (ctx.get('approval') !== undefined) {
+  ctx.inject(['approval'], (scope) => {
     // Teardown parity with the question provider above: a gateway disposed
     // while approvals are pending settles every entry as 'cancelled' (the
     // service's fail-closed vocabulary), so no ask promise dangles past the
     // proxy's lifetime and subscribers see the withdrawal.
-    ctx.effect(() => () => {
+    scope.effect(() => () => {
       for (const pending of [...pendingApprovals.values()]) pending.resolve('cancelled')
     }, 'api-proxy: approval registry teardown')
-    ctx.on('approval/request', (req, next) => {
+    scope.on('approval/request', (req, next) => {
       // Dispatch rides a microtask behind the service's own signal check: an
       // abort landing in that window would register the abort listener AFTER
       // the signal fired — never invoked, entry pending forever, zombie frame
@@ -3060,7 +3166,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         broadcastEnvelope(requestedFrame(pending))
       })
     })
-  }
+  })
 
   type SessionReadState = {
     id: SessionId
@@ -4186,25 +4292,20 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
     return visible
   }
 
-  /** Read an explicitly submitted permission default without resolving secrets. */
-  function submittedPermissionPreset(
-    ns: string,
-    mode: 'update' | 'replace' | 'mutate',
-    section: object,
-  ): unknown {
-    if (ns !== 'permission') return undefined
-    if (mode === 'mutate') {
-      if (!Array.isArray(section)) return undefined
-      const operations = section as unknown[]
-      const operation = operations.find((candidate: unknown) => {
-        if (candidate === null || typeof candidate !== 'object' || Array.isArray(candidate)) return false
-        const row = candidate as Record<string, unknown>
-        return row.op === 'set' && Array.isArray(row.path)
-          && row.path.length === 1 && row.path[0] === 'defaultPreset'
-      })
-      return operation === undefined ? undefined : (operation as { value?: unknown }).value
-    }
-    return (section as Record<string, unknown>).defaultPreset
+  /** Whether a settings payload explicitly selects the unconfined permission preset. */
+  function submitsUnconfinedPreset(ns: string, mode: 'update' | 'replace' | 'mutate', section: object): boolean {
+    if (ns !== 'permission') return false
+    const unconfinedDefault = (value: unknown): boolean =>
+      value !== null && typeof value === 'object' && !Array.isArray(value)
+      && (value as Record<string, unknown>).defaultPreset === 'danger-full-access'
+    if (mode !== 'mutate') return unconfinedDefault(section)
+    return Array.isArray(section) && section.some((candidate: unknown) => {
+      if (candidate === null || typeof candidate !== 'object' || Array.isArray(candidate)) return false
+      const row = candidate as Record<string, unknown>
+      if (row.op !== 'set' || !Array.isArray(row.path)) return false
+      if (row.path.length === 0) return unconfinedDefault(row.value)
+      return row.path.length === 1 && row.path[0] === 'defaultPreset' && row.value === 'danger-full-access'
+    })
   }
 
   /** Return whether a project-scope write would carry or delete a secret field. */
@@ -4229,12 +4330,11 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           overlaps(secret.path, operation.path as string[]) || overlaps(operation.path as string[], secret.path))
       })
     }
-    let current: unknown = section
     for (const secret of secrets) {
-      current = section
+      let current: unknown = section
       for (const segment of secret.path) {
-        if (current === null || typeof current !== 'object' || Array.isArray(current)
-          || !Object.hasOwn(current, segment)) {
+        if (current === null || typeof current !== 'object' || Array.isArray(current)) return true
+        if (!Object.hasOwn(current, segment)) {
           current = undefined
           break
         }
@@ -4331,7 +4431,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
     if ('error' in captured) return err(request, captured.error)
     if (captured.authority?.participant.scope.kind === 'project'
       && captured.authority.participant.role !== 'admin'
-      && submittedPermissionPreset(ns, mode, section) === 'danger-full-access') {
+      && submitsUnconfinedPreset(ns, mode, section)) {
       return err(request, {
         code: 'settings-rejected',
         message: 'permission preset "danger-full-access" is administrator-only',
@@ -4407,7 +4507,23 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
     && (!Number.isSafeInteger(defaults.workspaceFileMaxResources) || defaults.workspaceFileMaxResources < 1)) {
     throw new RangeError('workspaceFileMaxResources must be a positive safe integer')
   }
-  const workspaceFiles = createWorkspaceFilesApi(ctx, {
+  function startEventStream<F>(
+    signal: AbortSignal, authority: CollaborationAuthority | undefined,
+    subscribe: (signal: AbortSignal) => AsyncGenerator<F, void, unknown>, mux = false,
+  ): AsyncGenerator<F, void, unknown> {
+    const lifetime = new AbortController()
+    const streamSignal = principalSignal(AbortSignal.any([signal, catalogLifetime.signal, lifetime.signal]), authority)
+    const done = Promise.withResolvers<void>()
+    activeEventStreams.add(done.promise)
+    if (mux) liveEventClients += 1
+    return openStream(subscribe(streamSignal), streamSignal, () => { lifetime.abort() }, () => {
+      if (mux) liveEventClients -= 1
+      activeEventStreams.delete(done.promise)
+      done.resolve()
+    })
+  }
+
+  const { readMedia, ...workspaceFiles } = createWorkspaceFilesApi(ctx, {
     maxBytes: defaults.workspaceFileMaxBytes,
     maxLines: defaults.workspaceFileMaxLines,
     maxEntries: defaults.workspaceFileMaxEntries,
@@ -4646,9 +4762,10 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             }
           } catch (error: unknown) {
             if (error instanceof CollaborationError) return err(request, collaborationRefusal(error, 'write', sessionId))
+            ctx.logger.warn('Could not reserve the Session draft.', error)
             return err(request, {
               code: 'internal',
-              message: `failed to reserve draft "${request.payload.draftId}": ${String(error)}`,
+              message: 'Could not reserve the Session draft.',
               details: { sessionId },
             })
           }
@@ -4759,9 +4876,11 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           if (error instanceof Error && error.name === 'SessionAlreadyOwnedError') {
             return err(request, { code: 'session-writer-held', message: error.message, details: { sessionId } })
           }
+          if (error instanceof SshExecutionUnavailable) return err(request, { code: 'internal', message: error.message, details: {} })
+          ctx.logger.warn('Could not create the Session.', error)
           return err(request, {
             code: 'internal',
-            message: `failed to create session "${sessionId}": ${String(error)}`,
+            message: 'Could not create the Session.',
             details: {},
           })
         }
@@ -5181,11 +5300,12 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             }
             selectForNextRequest(found.agent, selected)
             if (authorized.authority?.participant.scope.kind !== 'project') {
-              void defaults.saveDefaultModelSelection?.(selected).catch((error: unknown) => {
-                ctx.logger.warn(
-                  `api-proxy: the model switch applies to this session but was not saved as the default: ${String(error)}`,
-                )
-              })
+              const save = defaults.saveDefaultModelSelection
+              if (save !== undefined && !catalogLifetime.signal.aborted) {
+                void trackBackground(save(selected)).catch((error: unknown) => {
+                  ctx.logger.warn(`api-proxy: the model switch applies to this session but was not saved as the default: ${String(error)}`)
+                })
+              }
             }
             return ok(request, { selected: { ...selected } })
           } catch (error: unknown) {
@@ -5222,9 +5342,10 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
               details: { sessionId },
             })
           }
+          ctx.logger.warn('Could not rename the Session.', error)
           return err(request, {
             code: 'internal',
-            message: `failed to rename session "${sessionId}": ${String(error)}`,
+            message: 'Could not rename the Session.',
             details: {},
           })
         }
@@ -5251,14 +5372,20 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           if (error instanceof SessionNotFound) {
             return err(request, { code: 'session-not-found', message: error.message, details: { sessionId } })
           }
+          ctx.logger.warn('The source Session is unavailable for forking.', error)
           return err(request, {
             code: 'internal',
-            message: `fork source unavailable for session "${sessionId}": ${String(error)}`,
+            message: 'The source Session is unavailable for forking.',
             details: {},
           })
         }
         const authority = executionAuthorityOf(ctx)
-        const executionScope = await authority?.captureSession(sessionId)
+        let executionScope: ExecutionInheritance | undefined
+        try {
+          executionScope = await authority?.captureSession(sessionId)
+        } catch (error: unknown) {
+          return err(request, collaborationRefusal(error, 'write', sessionId))
+        }
         const events = source.events
         // An in-log anchor belongs to the turn containing it and must never
         // clip backward to an earlier completed turn. Omitted and past-end
@@ -5290,9 +5417,10 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         try {
           workspace = await forkWorkspace(source)
         } catch (error: unknown) {
+          ctx.logger.warn('Could not locate the source Workspace.', error)
           return err(request, {
             code: 'internal',
-            message: `failed to resolve fork workspace for session "${sessionId}": ${String(error)}`,
+            message: 'Could not locate the source Workspace.',
             details: {},
           })
         }
@@ -5324,9 +5452,10 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             },
           }))
         } catch (error: unknown) {
+          ctx.logger.warn('Could not fork the Session.', error)
           return err(request, {
             code: 'internal',
-            message: `failed to fork session "${sessionId}": ${String(error)}`,
+            message: 'Could not fork the Session.',
             details: {},
           })
         }
@@ -5535,10 +5664,15 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           }
           const persistence = ctx.get('sessionPersistence')
           if (persistence === undefined) return unavailable()
+          const timeout = defaults.promptReceiptLookupTimeoutMs ?? DEFAULT_PROMPT_RECEIPT_LOOKUP_TIMEOUT_MS
+          const deadline = performance.now() + timeout
+          const scanSignal = AbortSignal.any([catalogLifetime.signal, signal ?? catalogLifetime.signal, AbortSignal.timeout(timeout)])
           let cursor: import('@deepseek-ai/dsh-session-persistence').SessionPersistenceReadCursor | undefined
           do {
-            signal?.throwIfAborted()
-            const page = await persistence.readPage(sessionId, { direction: 'older', ...(cursor === undefined ? {} : { cursor }) }, signal)
+            scanSignal.throwIfAborted()
+            if (performance.now() >= deadline) return unavailable()
+            const page = await persistence.readPage(sessionId, { direction: 'older', ...(cursor === undefined ? {} : { cursor }) }, scanSignal)
+            scanSignal.throwIfAborted()
             for (const event of page.events) {
               const marker = admittedPrompts(event).find(item => item.key === key)
               if (marker) return await accepted(marker.digest)
@@ -5568,9 +5702,10 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
               details: { sessionId },
             })
           }
+          ctx.logger.warn('Could not check access to the attachment.', error)
           return err(request, {
             code: 'internal',
-            message: `attachment authorization unavailable for session "${sessionId}": ${String(error)}`,
+            message: 'Could not check access to the attachment.',
             details: {},
           })
         }
@@ -5689,6 +5824,13 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             message: 'current turn no longer accepts steering',
             details: { itemId },
           })
+        }
+        if (action.kind !== 'remove') {
+          try { await assertLiveSshAdmission(agent) } catch (error: unknown) {
+            const remote = remoteErrorOf(error)
+            if (remote?.code === 'ssh/forbidden') return err(request, { code: 'ssh/forbidden', message: remote.message, details: {} })
+            throw error
+          }
         }
         let replacement = action.kind === 'edit'
           ? freezeMessage({ ...message, content: action.content }) : message
@@ -6247,13 +6389,12 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         } catch (error: unknown) {
           return err(request, collaborationRefusal(error, 'read'))
         }
-        // TODO: version should read apps/cli's package.json; placeholder for now.
         const selection = defaults.defaultModelSelection()
         const gatewayRuntime = ctx.get('gatewayRuntime', false) as GatewayRuntimeIdentityReader | undefined
         const runtimeIdentity = gatewayRuntime?.identity
         const desktopUnavailable = computerUseUnavailableReason(ctx)
         return ok(request, {
-          version: '0.0.1',
+          version: packageManifest.version,
           // Same source as session.create's fallback: the UI's default project
           // must match where an unspecified-cwd session actually lands.
           cwd: defaults.cwd,
@@ -6307,9 +6448,10 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
               details: {},
             })
           }
+          ctx.logger.warn('Could not open the directory picker.', error)
           return err(request, {
             code: 'internal',
-            message: `directory picker failed: ${error instanceof Error ? error.message : String(error)}`,
+            message: 'Could not open the directory picker.',
             details: {},
           })
         }
@@ -6397,9 +6539,10 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
               details: {},
             })
           }
+          ctx.logger.warn('Could not list file applications.', error)
           return err(request, {
             code: 'internal',
-            message: `file application query failed: ${error instanceof Error ? error.message : String(error)}`,
+            message: 'Could not list file applications.',
             details: {},
           })
         }
@@ -6456,7 +6599,9 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             })),
           })
         } catch (error: unknown) {
-          return err(request, { code: 'internal', message: `skill listing failed: ${String(error)}`, details: {} })
+          if (signal?.aborted === true) return err(request, { code: 'cancelled', message: 'Skill listing was cancelled.', details: {} })
+          ctx.logger.warn('Could not list skills.', error)
+          return err(request, { code: 'internal', message: 'Could not list skills.', details: {} })
         }
       },
       async get(request, signal) {
@@ -6475,7 +6620,9 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             contentMarkdown: skill.content,
           } })
         } catch (error: unknown) {
-          return err(request, { code: 'internal', message: `skill preview failed: ${String(error)}`, details: {} })
+          if (signal?.aborted === true) return err(request, { code: 'cancelled', message: 'Skill preview was cancelled.', details: {} })
+          ctx.logger.warn('Could not read the skill preview.', error)
+          return err(request, { code: 'internal', message: 'Could not read the skill preview.', details: {} })
         }
       },
     },
@@ -6535,9 +6682,10 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
               details: {},
             })
           }
+          ctx.logger.warn('Could not prepare the Settings document.', error)
           return err(request, {
             code: 'internal',
-            message: `settings document preparation failed: ${error instanceof Error ? error.message : String(error)}`,
+            message: 'Could not prepare the Settings document.',
             details: {},
           })
         }
@@ -6569,7 +6717,13 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         const projectScope = captured.authority?.participant.scope.kind === 'project'
         const credentials = ctx.get('credentials')
         if (credentials === undefined) return err(request, credentialsAbsent())
+        const configuredRefs = projectScope ? new Set(
+          ctx.get('modelProviderConfig')?.snapshot().providers.map(provider => provider.credentialRef),
+        ) : undefined
         const entries = await Promise.all(request.payload.refs.map(async (ref) => {
+          if (configuredRefs !== undefined && !configuredRefs.has(ref)) {
+            return [ref, { configured: false, writable: false }] as const
+          }
           const info = await credentials.describe(credentialRef(ref))
           const view: CredentialView = {
             configured: info.configured,
@@ -6578,7 +6732,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           }
           return [ref, view] as const
         }))
-        return ok(request, { credentials: Object.fromEntries(entries) })
+        return ok(request, { credentials: Object.fromEntries<CredentialView>(entries) })
       },
 
       async set(request) {
@@ -6620,6 +6774,8 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
 
     llm: {
       providers(request) {
+        const captured = captureCollaboration('read')
+        if ('error' in captured) return Promise.resolve(err(request, captured.error))
         const registered = ctx.llm.listProviders()
         const active = new Set(registered.map(provider => provider.id))
         const directory = ctx.llm.listConfigurableProviders()
@@ -6673,6 +6829,8 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
       },
 
       async models(request) {
+        const captured = captureCollaboration('read')
+        if ('error' in captured) return err(request, captured.error)
         return ok(request, await buildModelCatalog(ctx))
       },
 
@@ -6716,14 +6874,13 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         // a 'none' connection keeps ordinary mux traffic but never receives
         // answerable or settlement interaction frames.
         const interactions = captureInteractions()
-        liveEventClients += 1
-        const inner = openStream((async function*(): AsyncGenerator<RpcRequest<MuxFrame>, void, unknown> {
+        const authority = 'error' in captured ? undefined : captured.authority
+        return startEventStream(signal, authority, async function*(streamSignal): AsyncGenerator<RpcRequest<MuxFrame>, void, unknown> {
+          if (streamSignal.aborted) return
           if ('error' in captured) {
             yield frame({ type: 'stream/error', error: captured.error })
             return
           }
-          const authority = captured.authority
-          const streamSignal = principalSignal(signal, authority)
           const queue = new FrameQueue<RpcRequest<MuxFrame>>(() => frame({
             type: 'stream/error',
             error: { code: 'internal', message: 'event stream queue limit exceeded', details: {} },
@@ -6733,8 +6890,13 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           const initialQuestions = [...pendingQuestions.values()]
           const initialApprovals = [...pendingApprovals.values()]
           const subscribed = new Set<SessionId>()
-          const pendingDeliveries = new Map<SessionId, Array<() => void>>()
-          const initializationDeliveries: Array<{ sessionId: SessionId; deliver: () => void }> = []
+          interface Publication { deliver(): void; release(): void }
+          const pendingDeliveries = new Map<SessionId, Publication[]>()
+          const initializationDeliveries: Array<Publication & { sessionId: SessionId }> = []
+          let stagedItems = 0
+          let stagedBytes = 0
+          let stagingFailed = false
+          const isStagingClosed = (): boolean => stagingFailed || streamSignal.aborted
           const jobs = ctx.get('jobs')
           const openCalls = new Map<SessionId, Map<string, { name: string; args: unknown }>>()
           /** Per-session count of stream frames covered by the pushed baseline. */
@@ -6743,29 +6905,41 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           const fail = createReadStreamFailure(queue, streamErrorFrame)
           const { readable, ensureReadable } = createSessionReadTracker(authority, fail)
 
-          const publishFor = (sessionId: SessionId, deliver: () => void): void => {
-            // Materialize observed events before mutable producer state advances.
-            // The publication batch owns the current Session access check.
-            if (readable.has(sessionId)) {
+          const publishFor = (sessionId: SessionId, deliver: () => void, estimate?: () => number, transient = false): void => {
+            if (isStagingClosed()) return
+            if (readable.has(sessionId) || authority === undefined) {
               deliver()
               return
             }
+            const bytes = estimate?.() ?? 0
+            if (stagedItems >= FrameQueue.MAX_ITEMS || stagedBytes + bytes > FrameQueue.MAX_BYTES) {
+              stagingFailed = true
+              initializationDeliveries.length = 0
+              pendingDeliveries.clear()
+              queue.fail(frame({ type: 'stream/error', error: { code: 'internal', message: 'event stream admission queue limit exceeded', details: {} } }))
+              return
+            }
+            stagedItems += 1
+            stagedBytes += bytes
+            const publication = { deliver, release: () => { stagedItems -= 1; stagedBytes -= bytes } }
             if (initializing) {
-              initializationDeliveries.push({ sessionId, deliver })
+              initializationDeliveries.push({ sessionId, ...publication })
               return
             }
-            let deliveries = pendingDeliveries.get(sessionId)
+            const deliveries = pendingDeliveries.get(sessionId)
             if (deliveries !== undefined) {
-              deliveries.push(deliver)
+              deliveries.push(publication)
               return
             }
-            deliveries = [deliver]
-            pendingDeliveries.set(sessionId, deliveries)
-            void ensureReadable(sessionId).then((allowed) => {
-              const pending = pendingDeliveries.get(sessionId)
+            const batch = [publication]
+            pendingDeliveries.set(sessionId, batch)
+            void ensureReadable(sessionId, transient).then((allowed) => {
+              if (pendingDeliveries.get(sessionId) !== batch) return
               pendingDeliveries.delete(sessionId)
-              if (!allowed || pending === undefined) return
-              for (const publish of pending) publish()
+              for (const item of batch) {
+                item.release()
+                if (allowed && !streamSignal.aborted) item.deliver()
+              }
             })
           }
 
@@ -6779,14 +6953,14 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
                 queue.push(envelope)
                 return
               }
-              publishFor(sessionId, () => { queue.push(envelope) })
+              publishFor(sessionId, () => { queue.push(envelope) }, () => frameBytes(envelope))
             },
             publishAssistant(session, packet, ordinal) {
               publishFor(session.id, () => {
                 subscribe(session)
                 // The subscription baseline covers earlier frames, including output while the transport was closed.
                 if (ordinal > (streamBaseOrdinals.get(session.id) ?? 0)) queue.push(packet)
-              })
+              }, () => frameBytes(packet), true)
             },
           }
 
@@ -6855,7 +7029,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
               publishFor(session.id, () => {
                 subscribe(session, event.seq - 1)
                 publishEvent(session, event)
-              })
+              }, () => Buffer.byteLength(JSON.stringify(event)))
             }),
             ctx.on('session/created', (session: Session) => {
               publishFor(session.id, () => {
@@ -6869,6 +7043,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
               openCalls.delete(session.id)
               subscribed.delete(session.id)
               readable.delete(session.id)
+              for (const item of pendingDeliveries.get(session.id) ?? []) item.release()
               pendingDeliveries.delete(session.id)
               streamBaseOrdinals.delete(session.id)
             }),
@@ -6944,28 +7119,22 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
                 for (const sessionId of await readableSessionList(unknown, authority)) readable.add(sessionId)
               }
               streamSignal.throwIfAborted()
-              for (const { sessionId, deliver } of batch) {
-                if (readable.has(sessionId)) deliver()
+              for (const item of batch) {
+                item.release()
+                if (!isStagingClosed() && readable.has(item.sessionId)) item.deliver()
               }
             }
             initializing = false
           } catch (error: unknown) {
             cleanup()
-            if (streamSignal.aborted) return
+            if (isAborted(streamSignal)) return
             yield frame({ type: 'stream/error', error: collaborationRefusal(error, 'read') })
             return
           }
           yield* queue.iterate(streamSignal, () => {
             cleanup()
           }, authorizeReadBatch<MuxFrame>(authority, fail))
-        })())
-        return (async function*(): AsyncGenerator<RpcRequest<MuxFrame>, void, unknown> {
-          try {
-            yield* inner
-          } finally {
-            liveEventClients -= 1
-          }
-        })()
+        }, true)
       },
 
       host(_request, signal) {
@@ -6973,13 +7142,13 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         // A 'none' connection keeps host state frames but no forwarded events:
         // the remote-event listeners below are never registered for it.
         const interactions = captureInteractions()
-        return openStream((async function*(): AsyncGenerator<RpcRequest<HostFrame>, void, unknown> {
+        const authority = 'error' in captured ? undefined : captured.authority
+        return startEventStream(signal, authority, async function*(streamSignal): AsyncGenerator<RpcRequest<HostFrame>, void, unknown> {
+          if (streamSignal.aborted) return
           if ('error' in captured) {
             yield frame({ type: 'stream/error', error: captured.error })
             return
           }
-          const authority = captured.authority
-          const streamSignal = principalSignal(signal, authority)
           const queue = new FrameQueue<RpcRequest<HostFrame>>(() => frame({
             type: 'stream/error',
             error: { code: 'internal', message: 'event stream queue limit exceeded', details: {} },
@@ -7161,11 +7330,12 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
                 ((...args: unknown[]) => {
                   const jsonArgs = assertJsonArgs(name, args)
                   publish(() => {
-                    if (name !== 'agent-preset/selected') {
+                    const sessionId = remoteNotificationSession(name, jsonArgs)
+                    if (sessionId === 'invalid') return
+                    if (sessionId === undefined) {
                       queue.push(frame({ type: 'host/remote-event', event: name, args: jsonArgs }))
                       return
                     }
-                    const sessionId = args[0] as SessionId
                     void ensureReadable(sessionId).then((allowed) => {
                       if (allowed) queue.push(frame({ type: 'host/remote-event', event: name, args: jsonArgs }))
                     })
@@ -7219,22 +7389,23 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             }
           } catch (error: unknown) {
             cleanup()
-            if (streamSignal.aborted) return
+            if (isAborted(streamSignal)) return
             yield frame({ type: 'stream/error', error: collaborationRefusal(error, 'read') })
             return
           }
           yield* queue.iterate(streamSignal, cleanup, authorizeReadBatch<HostFrame>(authority, fail))
-        })())
+        })
       },
     },
 
     downloads: {
+      workspaceMedia: readMedia,
       async sessionLog(request, signal) {
         const captured = captureCollaboration('read')
         if ('error' in captured) return new Response(captured.error.message, { status: 403 })
         const authorized = await authorizeSession(request.sessionId, 'read', captured.authority)
         if ('error' in authorized) return new Response(authorized.error.message, { status: 403 })
-        const operationSignal = principalSignal(signal, authorized.authority)
+        const operationSignal = principalSignal(AbortSignal.any([signal, catalogLifetime.signal]), authorized.authority)
         // Clean error path first: missing services answer 500 and a missing
         // root artifact 404 before any zip byte is produced. The root content
         // read here is reused as the first zip entry, so nothing is read twice.
@@ -7279,6 +7450,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             request.includeDescendants === true,
             sessionExportCompressionLevel,
             operationSignal,
+            (task) => { void trackBackground(task) },
           ),
           {
             headers: {
@@ -7315,6 +7487,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             'approval',
             String(approval.approvalId),
             parsed.data.outcome,
+            approval.callId,
           )) return { accepted: false, reason: 'not-pending' }
         } catch {
           return { accepted: false, reason: 'bad-response' }

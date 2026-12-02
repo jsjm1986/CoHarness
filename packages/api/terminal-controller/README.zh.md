@@ -95,6 +95,8 @@ Client 在分配前，将每个 Session/content 到终端的关联写入自己�
 <a id="known-limitations-and-deferred-work"></a>
 
 - 浏览器刷新保留进程和屏幕；Host 或 Session owner 卸载不保留。不提供持久终端恢复或自动重启 shell。 已退出的终端仍计入 `maxTerminals`；关闭不用的标签页可释放其屏幕和名额。
+
+终端控制器在会话所有者的生命周期内保留已关闭的 ID。`maxTerminalIds` 限制每个所有者可使用的不同 ID 数，默认 8,192。达到上限后仍可关闭已有终端。
 - 原生 PTY 可用性和进程树清理保证由 subprocess provider 决定。找到可执行文件并不保证 PTY 分配成功。
 - 自动回收依赖 provider [支持的 shell 活动观察](../../subprocess/subprocess-local/README.zh.md#running-terminal-sessions)。不支持的 shell、自定义启动参数和不确定的进程观察可能让资源一直保留到明确关闭或 owner 卸载。运行中的命令没有强制最长执行时间。
 - 屏幕恢复只保留有界历史，不保留完整记录。同一时刻只有一个连接可输入或调整尺寸。

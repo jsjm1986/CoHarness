@@ -153,6 +153,7 @@ describe('session export compression config', () => {
   it('defaults to level 6 and rejects values outside the integer 0-9 range', () => {
     expect(ApiProxyService.Config({})).toEqual({
       sessionExportCompressionLevel: 6,
+      promptReceiptLookupTimeoutMs: 30_000,
       coldBlankProbeMaxBytes: 1024,
       coldSummaryCacheMaxEntries: 512,
       coldSummaryCacheMaxBytes: 1024 * 1024,
@@ -164,6 +165,7 @@ describe('session export compression config', () => {
     })
     expect(ApiProxyService.Config({ sessionExportCompressionLevel: 0 }))
       .toEqual({
+        promptReceiptLookupTimeoutMs: 30_000,
         sessionExportCompressionLevel: 0, coldBlankProbeMaxBytes: 1024,
         coldSummaryCacheMaxEntries: 512, coldSummaryCacheMaxBytes: 1024 * 1024,
         workspaceFileMaxBytes: 2 * 1024 * 1024, workspaceFileMaxLines: 5000,
@@ -171,6 +173,7 @@ describe('session export compression config', () => {
       })
     expect(ApiProxyService.Config({ sessionExportCompressionLevel: 9 }))
       .toEqual({
+        promptReceiptLookupTimeoutMs: 30_000,
         sessionExportCompressionLevel: 9, coldBlankProbeMaxBytes: 1024,
         coldSummaryCacheMaxEntries: 512, coldSummaryCacheMaxBytes: 1024 * 1024,
         workspaceFileMaxBytes: 2 * 1024 * 1024, workspaceFileMaxLines: 5000,
@@ -186,6 +189,7 @@ describe('cold blank probe config', () => {
   it('accepts a per-Session byte bound including zero and rejects invalid bounds', () => {
     expect(ApiProxyService.Config({ coldBlankProbeMaxBytes: 0 }))
       .toEqual({
+        promptReceiptLookupTimeoutMs: 30_000,
         sessionExportCompressionLevel: 6, coldBlankProbeMaxBytes: 0,
         coldSummaryCacheMaxEntries: 512, coldSummaryCacheMaxBytes: 1024 * 1024,
         workspaceFileMaxBytes: 2 * 1024 * 1024, workspaceFileMaxLines: 5000,
@@ -193,6 +197,7 @@ describe('cold blank probe config', () => {
       })
     expect(ApiProxyService.Config({ coldBlankProbeMaxBytes: 2048 }))
       .toEqual({
+        promptReceiptLookupTimeoutMs: 30_000,
         sessionExportCompressionLevel: 6, coldBlankProbeMaxBytes: 2048,
         coldSummaryCacheMaxEntries: 512, coldSummaryCacheMaxBytes: 1024 * 1024,
         workspaceFileMaxBytes: 2 * 1024 * 1024, workspaceFileMaxLines: 5000,
@@ -542,10 +547,13 @@ describe('session.export download endpoint', () => {
     await response.arrayBuffer()
     const producerSignal = traces[0]
     if (producerSignal === undefined) throw new Error('missing lineage signal')
-    expect(reads[0]).toEqual({ id: sid('session-root'), signal: controller.signal })
+    expect(reads[0]?.id).toBe(sid('session-root'))
+    const rootSignal = reads[0]?.signal
+    expect(rootSignal).toBeInstanceOf(AbortSignal)
     expect(reads[1]).toEqual({ id: sid('child-a'), signal: producerSignal })
     const cancellation = new Error('request cancelled after response')
     controller.abort(cancellation)
+    expect(rootSignal?.reason).toBe(cancellation)
     expect(producerSignal.aborted).toBe(true)
     expect(producerSignal.reason).toBe(cancellation)
   })

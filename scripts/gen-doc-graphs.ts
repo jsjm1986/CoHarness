@@ -105,6 +105,15 @@ const GROUP_ORDER = [
 
 const SERVICE_ROLES: ServiceRole[] = [
   {
+    key: 'typertHostRequestPolicy',
+    pkg: 'typert-protocol',
+    title: 'Authorization for managed Typert requests',
+    mode: 'seam',
+    implementations: ['host-apiproxy'],
+    consumers: ['api-gateway'],
+    note: 'Checks current Host authorization before lookups and before each stream item is delivered.',
+  },
+  {
     key: 'connection',
     pkg: 'client-connection',
     title: 'Host RPC transport and request authentication',

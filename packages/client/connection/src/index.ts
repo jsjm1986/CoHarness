@@ -251,6 +251,7 @@ const PRIVILEGED_METHODS = new Set([
   'agentPreset.openDocument',
   'host.pickDirectory',
   'host.openPath',
+  'host.fileApplications',
   'settings.describe',
   'settings.openDocument',
   'settings.update',

@@ -47,6 +47,8 @@ export interface Config {
   readonly shellCandidates: string[]
   /** Maximum retained terminals and pending allocations per Session. */
   readonly maxTerminals: number
+  /** Maximum distinct terminal identities retained for one Session owner. */
+  readonly maxTerminalIds: number
   /** Maximum terminal width in columns. */
   readonly maxCols: number
   /** Maximum terminal height in rows. */
@@ -79,7 +81,7 @@ interface OwnedSession {
   readonly creator: TerminalCreatorId
   readonly revoked: () => void
   readonly lifetime: AbortController
-  readonly closedIds: Set<WebTerminalId>
+  readonly identities: Map<WebTerminalId, 'open' | 'closed'>
   cleanup?: Promise<void>
   readonly terminals: Map<WebTerminalId, BrowserTerminal>
   readonly pending: Map<WebTerminalId, Promise<BrowserTerminal>>
@@ -95,6 +97,7 @@ export class TerminalController extends TypertRemoteService {
     }), z.const(undefined)]),
     shellCandidates: z.array(z.string().min(1)).default(['zsh', 'bash', 'fish', 'pwsh', 'powershell', 'cmd']),
     maxTerminals: z.number().step(1).min(1).default(8),
+    maxTerminalIds: z.number().step(1).min(1).default(8192),
     maxCols: z.number().step(1).min(2).default(500),
     maxRows: z.number().step(1).min(1).default(200),
     scrollback: z.number().step(1).min(0).default(1000),
@@ -126,49 +129,53 @@ export class TerminalController extends TypertRemoteService {
         && (owner.terminals.size > 0 || owner.pending.size > 0 || owner.allocations.size > 0)) ? 'busy' : undefined, { global: true })
     const lookupAttachments = (key: string): ActiveTerminalAttachment[] =>
       [...this.activeAttachments.values()].filter(attachment => attachment.key === key)
-    const wsScope = ctx.inject(['connection'], (connCtx) => {
-      const connection = connCtx.get('connection') as TerminalInputConnectionService | undefined
-      connection?.ws?.handle(TERMINAL_INPUT_PATH, (socket, request) => {
-        const attachment = resolveAuthorizedTerminalAttachment(
-          request,
-          lookupAttachments,
-          creator => this.access.verifyUpgrade(creator),
-        )
-        if (attachment === undefined) {
-          socket.close(1008, 'terminal unavailable')
-          return
-        }
-        const work = bindTerminalInputSocket(socket, attachment, {
-          maxInputBytes: this.config.maxInputBytes,
-          validateDimensions: (cols, rows) => { this.dimensions(cols, rows) },
-        }, this.lifetime.signal)
-        this.inputWork.add(work)
-        const untrack = (): void => { this.inputWork.delete(work) }
-        void work.then(untrack, untrack)
-        return work
-      }, {
-        authority: 'trusted-host',
-        maxMessageBytes: Math.max(64 * 1024, this.config.maxInputBytes * 2 + 4096),
-        authorize: request => resolveAuthorizedTerminalAttachment(
-          request,
-          lookupAttachments,
-          creator => this.access.verifyUpgrade(creator),
-        ) !== undefined,
-      })
-    })
-    ctx.effect(() => async () => {
-      for (const attachment of this.activeAttachments.values()) {
-        attachment.inputSocket?.close(1001, 'terminal controller disposed')
+    ctx.effect((function* (this: TerminalController) {
+      yield async () => {
+        await Promise.allSettled([...this.inputWork])
+        const results = await Promise.allSettled([...this.owners].map(([id, owner]) => this.disposeOwner(id, owner)))
+        await Promise.allSettled(this.cleanupTasks)
+        const errors = results.filter(result => result.status === 'rejected').map(result => result.reason as unknown)
+        if (errors.length > 0) throw new AggregateError(errors, 'Browser terminal cleanup failed')
       }
-      this.activeAttachments.clear()
-      this.lifetime.abort(new Error('Terminal controller disposed'))
-      await wsScope.dispose()
-      await Promise.allSettled([...this.inputWork])
-      const results = await Promise.allSettled([...this.owners].map(([id, owner]) => this.disposeOwner(id, owner)))
-      await Promise.allSettled(this.cleanupTasks)
-      const errors = results.filter(result => result.status === 'rejected').map(result => result.reason as unknown)
-      if (errors.length > 0) throw new AggregateError(errors, 'Browser terminal cleanup failed')
-    }, 'terminal-controller.processes')
+      const wsScope = ctx.inject(['connection'], (connCtx) => {
+        const connection = connCtx.get('connection') as TerminalInputConnectionService | undefined
+        connection?.ws?.handle(TERMINAL_INPUT_PATH, (socket, request) => {
+          const attachment = resolveAuthorizedTerminalAttachment(
+            request,
+            lookupAttachments,
+            creator => this.access.verifyUpgrade(creator),
+          )
+          if (attachment === undefined) {
+            socket.close(1008, 'terminal unavailable')
+            return
+          }
+          const work = bindTerminalInputSocket(socket, attachment, {
+            maxInputBytes: this.config.maxInputBytes,
+            validateDimensions: (cols, rows) => { this.dimensions(cols, rows) },
+          }, this.lifetime.signal)
+          this.inputWork.add(work)
+          const untrack = (): void => { this.inputWork.delete(work) }
+          void work.then(untrack, untrack)
+          return work
+        }, {
+          authority: 'trusted-host',
+          maxMessageBytes: Math.max(64 * 1024, this.config.maxInputBytes * 2 + 4096),
+          authorize: request => resolveAuthorizedTerminalAttachment(
+            request,
+            lookupAttachments,
+            creator => this.access.verifyUpgrade(creator),
+          ) !== undefined,
+        })
+      })
+      yield wsScope.dispose
+      yield () => {
+        for (const attachment of this.activeAttachments.values()) {
+          attachment.inputSocket?.close(1001, 'terminal controller disposed')
+        }
+        this.activeAttachments.clear()
+        this.lifetime.abort(new Error('Terminal controller disposed'))
+      }
+    }).bind(this), 'terminal-controller.processes')
   }
 
   /**
@@ -243,7 +250,7 @@ export class TerminalController extends TypertRemoteService {
     this.pendingCreations.set(agent.id, (this.pendingCreations.get(agent.id) ?? 0) + 1)
     try {
       this.lifetime.signal.throwIfAborted()
-      if (!/^[\w-]{1,128}$/u.test(request.id)) throw new Error('Invalid terminal identity')
+      this.validateIdentity(request.id)
       this.dimensions(request.cols, request.rows)
       using authority = await this.access.authorize(agent.id, signal)
       this.assertSessionAdmitted(agent.id)
@@ -259,13 +266,14 @@ export class TerminalController extends TypertRemoteService {
         return terminal.info
       }
       if (new Set([...owner.terminals.keys(), ...owner.pending.keys(), ...owner.allocations.keys()]).size >= this.config.maxTerminals) throw new RemoteError('terminal/limit-reached', 'Session terminal limit reached', { limit: this.config.maxTerminals })
+      this.reserveIdentity(owner, request.id, 'open')
       const allocation = this.spawn(agent, owner, request, AbortSignal.any([signal, this.lifetime.signal, owner.lifetime.signal]))
       owner.pending.set(request.id, allocation)
       try {
         const terminal = await allocation
         owner.terminals.set(request.id, terminal)
         owner.allocations.delete(request.id)
-        terminal.monitor(this.config, () => { owner.closedIds.add(request.id) }, () => {
+        terminal.monitor(this.config, () => { owner.identities.set(request.id, 'closed') }, () => {
           owner.terminals.delete(request.id)
         }, (error) => { this.ctx.logger.error('Browser terminal cleanup failed', error) })
         this.requireOpen(owner, request.id)
@@ -296,7 +304,7 @@ export class TerminalController extends TypertRemoteService {
     using authority = await this.access.authorize(sessionId, signal)
     const owner = this.owners.get(this.ownerKey(sessionId, authority.creator))
     const terminal = owner?.terminals.get(id)
-    if (owner === undefined || terminal === undefined || owner.closedIds.has(id) || owner.lifetime.signal.aborted) {
+    if (owner === undefined || terminal === undefined || owner.identities.get(id) === 'closed' || owner.lifetime.signal.aborted) {
       throw new RemoteError('terminal/unavailable', 'Terminal is closing or unavailable', {})
     }
     yield* terminal.retain(AbortSignal.any([signal, authority.signal, owner.lifetime.signal]))
@@ -325,7 +333,7 @@ export class TerminalController extends TypertRemoteService {
       creator: authority.creator,
       terminal,
       signal: combined,
-      isClosed: () => owner.lifetime.signal.aborted || owner.closedIds.has(id),
+      isClosed: () => owner.lifetime.signal.aborted || owner.identities.get(id) === 'closed',
     }
     const ownerAttachmentKey = `${key}:${authority.creator}`
     const previous = this.activeAttachments.get(ownerAttachmentKey)
@@ -386,7 +394,7 @@ export class TerminalController extends TypertRemoteService {
   async rename(agent: Agent, id: WebTerminalId, title: string): Promise<void> {
     if (title.trim().length === 0 || title.length > 120) throw new Error('Terminal title must contain 1–120 characters')
     using authority = await this.access.authorize(agent.id, this.lifetime.signal)
-    this.ownedTerminal(agent, id, authority.creator).terminal.rename(title.trim())
+    await this.ownedTerminal(agent, id, authority.creator).terminal.rename(title.trim())
   }
 
   /**
@@ -397,13 +405,14 @@ export class TerminalController extends TypertRemoteService {
    */
   @Remote
   async close(agent: Agent, id: WebTerminalId): Promise<void> {
+    this.validateIdentity(id)
     using authority = await this.access.authorize(agent.id, this.lifetime.signal)
     const owner = this.owner(agent, authority)
     await this.closeOwned(owner, id)
   }
 
   private async closeOwned(owner: OwnedSession, id: WebTerminalId): Promise<void> {
-    owner.closedIds.add(id)
+    this.reserveIdentity(owner, id, 'closed')
     // create publishes the allocation before this wait settles; close owns it even if create then rejects.
     await owner.pending.get(id)?.catch(() => { /* Creation reports its failure; close still owns any allocated process. */ })
     const terminal = owner.terminals.get(id)
@@ -430,7 +439,7 @@ export class TerminalController extends TypertRemoteService {
       [...new Set([...owner.pending.keys(), ...owner.terminals.keys(), ...owner.allocations.keys()])].map(id => ({
         ownerId: owner.managementId, sessionId: owner.sessionId, id,
         ...(owner.creatorUserId === undefined ? {} : { creatorUserId: owner.creatorUserId }),
-        state: owner.lifetime.signal.aborted || owner.closedIds.has(id) ? 'stopping' as const
+        state: owner.lifetime.signal.aborted || owner.identities.get(id) === 'closed' ? 'stopping' as const
           : owner.terminals.get(id)?.info.state ?? 'starting' as const,
       })))
   }
@@ -444,6 +453,7 @@ export class TerminalController extends TypertRemoteService {
    */
   @Remote
   async adminClose(ownerId: TerminalOwnerId, id: WebTerminalId, signal: AbortSignal): Promise<void> {
+    this.validateIdentity(id)
     await this.access.administrator(AbortSignal.any([signal, this.lifetime.signal]))
     const owner = [...this.owners.values()].find(owner => owner.managementId === ownerId)
     if (owner !== undefined) await this.closeOwned(owner, id)
@@ -475,11 +485,17 @@ export class TerminalController extends TypertRemoteService {
         void task.catch((error: unknown) => { this.ctx.logger.error('Revoked user terminal cleanup failed', error) })
           .finally(() => { this.cleanupTasks.delete(task) })
       }
-      owner = { managementId: randomUUID() as TerminalOwnerId, sessionId: agent.id, ...(authority.creatorUserId === undefined ? {} : { creatorUserId: authority.creatorUserId }), creator: authority.creator, revoked: () => { authority.signal.removeEventListener('abort', revoked); retained[Symbol.dispose]() }, terminals: new Map(), pending: new Map(), allocations: new Map(), closedIds: new Set(), lifetime: new AbortController() }
-      this.owners.set(key, owner)
+      owner = { managementId: randomUUID() as TerminalOwnerId, sessionId: agent.id, ...(authority.creatorUserId === undefined ? {} : { creatorUserId: authority.creatorUserId }), creator: authority.creator, revoked: () => { authority.signal.removeEventListener('abort', revoked); retained[Symbol.dispose]() }, terminals: new Map(), pending: new Map(), allocations: new Map(), identities: new Map(), lifetime: new AbortController() }
       const owned = owner
+      try {
+        agent.ctx.effect(() => async () => { await this.disposeOwner(key, owned) }, 'terminal-controller.owner')
+      } catch (error: unknown) {
+        owned.revoked()
+        throw error
+      }
+      this.owners.set(key, owned)
       authority.signal.addEventListener('abort', revoked, { once: true })
-      agent.ctx.effect(() => async () => { await this.disposeOwner(key, owned) }, 'terminal-controller.owner')
+      if (authority.signal.aborted) revoked()
     }
     return owner
   }
@@ -498,7 +514,7 @@ export class TerminalController extends TypertRemoteService {
       owner.terminals.clear()
       owner.allocations.clear()
       owner.revoked()
-      this.owners.delete(id)
+      if (this.owners.get(id) === owner) this.owners.delete(id)
     })().catch((error: unknown) => { delete owner.cleanup; throw error })
     return owner.cleanup
   }
@@ -512,7 +528,18 @@ export class TerminalController extends TypertRemoteService {
   }
 
   private requireOpen(owner: OwnedSession, id: WebTerminalId): void {
-    if (owner.lifetime.signal.aborted || owner.closedIds.has(id)) throw new RemoteError('terminal/unavailable', 'Terminal was closed in this Session', {})
+    if (owner.lifetime.signal.aborted || owner.identities.get(id) === 'closed') throw new RemoteError('terminal/unavailable', 'Terminal was closed in this Session', {})
+  }
+
+  private validateIdentity(id: WebTerminalId): void {
+    if (!/^[\w-]{1,128}$/u.test(id)) throw new Error('Invalid terminal identity')
+  }
+
+  private reserveIdentity(owner: OwnedSession, id: WebTerminalId, state: 'open' | 'closed'): void {
+    if (!owner.identities.has(id) && owner.identities.size >= this.config.maxTerminalIds) {
+      throw new RemoteError('terminal/limit-reached', 'Session terminal identity limit reached', { limit: this.config.maxTerminalIds })
+    }
+    owner.identities.set(id, state)
   }
 
   private dimensions(cols: number, rows: number): void {
@@ -554,7 +581,7 @@ export class TerminalController extends TypertRemoteService {
       return new BrowserTerminal(handle, info, this.config.scrollback, this.config.maxBufferedBytes)
     } catch (error) {
       const cleanup = new TerminalRetention(this.config, handle.inspectActivity.bind(handle), async () => {
-        owner.closedIds.add(request.id)
+        owner.identities.set(request.id, 'closed')
         await handle.terminate()
         owner.allocations.delete(request.id)
       }, (cleanupError) => { this.ctx.logger.error('Browser terminal allocation cleanup failed', cleanupError) })

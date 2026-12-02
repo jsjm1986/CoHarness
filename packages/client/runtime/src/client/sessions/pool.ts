@@ -169,7 +169,7 @@ export class SessionRuntimePool implements ISessions {
     this.rebuild()
     rootCtx.reflect.provide('sessions', this, undefined)
     const stopTargets = baseConnection.registerSessionTargetResolver?.(
-      id => this.runtimeTargetFor(id), remoteSessionId,
+      id => this.runtimeTargetFor(id), (endpoint, args) => remoteSessionId(endpoint, args, rootCtx),
       id => this.wireSessionId(id),
       (endpoint, args, scopeWire) => {
         let runtime: string | undefined
@@ -180,7 +180,7 @@ export class SessionRuntimePool implements ISessions {
           if (runtime !== undefined && runtime !== key) throw new Error('Remote request spans different runtimes')
           runtime = key
           return this.wireSessionId(id)
-        }, scopeWire)
+        }, scopeWire, rootCtx)
       },
     )
     const stopRuntime = baseConnection.onRuntimeTarget?.((target) => { this.setBaseRuntimeTarget(target) })

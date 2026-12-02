@@ -203,11 +203,9 @@ export function createApiRemoteAgentResolver(
       resumes.set(sessionId, resume)
     }
     try {
-      const agent = await resume
-      // A shared resume can publish an identity that subagent routing adopts
-      // before every waiter observes it; apply the live ownership policy again.
+      await resume
       const published = await fencedLiveAgent(sessionId)
-      return published ?? { agent }
+      return published ?? { error: { code: 'session-not-found', message: 'Session is no longer active.', details: { sessionId } } }
     } catch (error: unknown) {
       if (error instanceof ApiRemoteSessionNotFound) {
         return { error: { code: 'session-not-found', message: error.message, details: { sessionId } } }

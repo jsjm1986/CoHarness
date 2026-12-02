@@ -15,10 +15,11 @@
 import type { Win32DialogBindings, Win32FolderDialog } from './win32-dialog-logic.ts'
 
 interface KoffiFunction { (...args: unknown[]): unknown }
-interface KoffiLibrary { func(convention: string, name: string, result: string, args: string[]): KoffiFunction }
+interface KoffiLibrary { func(convention: string, name: string, result: string, args: string[]): KoffiFunction; unload(): void }
 interface Koffi {
   load(path: string): KoffiLibrary
   proto(declaration: string): unknown
+  proto(convention: string, name: null, result: string, args: string[]): unknown
   pointer(type: unknown): unknown
   call(pointer: unknown, proto: unknown, ...args: unknown[]): unknown
   decode(value: unknown, offsetOrType: unknown, type?: unknown): unknown
@@ -193,16 +194,17 @@ export async function closeThreadWindows(threadId: number, lifetime: AbortSignal
   const koffi = (await import('koffi')).default as unknown as Koffi
   lifetime.throwIfAborted()
   const user32 = koffi.load('user32.dll')
-  const enumThreadWindows = user32.func('__stdcall', 'EnumThreadWindows', 'int', ['uint32', 'void *', 'intptr'])
-  const postMessageW = user32.func('__stdcall', 'PostMessageW', 'int', ['void *', 'uint32', 'uintptr', 'intptr'])
-  const protoEnumProc = koffi.proto('int __stdcall DshEnumThreadWndProc(void *hwnd, intptr lparam)')
-  const callback = koffi.register((hwnd: unknown) => {
-    postMessageW(hwnd, WM_CLOSE, 0, 0)
-    return 1
-  }, koffi.pointer(protoEnumProc))
   try {
-    enumThreadWindows(threadId, callback, 0)
+    const enumThreadWindows = user32.func('__stdcall', 'EnumThreadWindows', 'int', ['uint32', 'void *', 'intptr'])
+    const postMessageW = user32.func('__stdcall', 'PostMessageW', 'int', ['void *', 'uint32', 'uintptr', 'intptr'])
+    const protoEnumProc = koffi.proto('__stdcall', null, 'int', ['void *', 'intptr'])
+    const callback = koffi.register((hwnd: unknown) => {
+      postMessageW(hwnd, WM_CLOSE, 0, 0)
+      return 1
+    }, koffi.pointer(protoEnumProc))
+    try { enumThreadWindows(threadId, callback, 0) }
+    finally { koffi.unregister(callback) }
   } finally {
-    koffi.unregister(callback)
+    user32.unload()
   }
 }

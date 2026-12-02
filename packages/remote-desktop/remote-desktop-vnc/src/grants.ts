@@ -66,6 +66,22 @@ interface StoredGrant {
   revokedAt?: number
 }
 
+function grantRow(value: unknown): value is StoredGrant {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
+  const { id, target, principal, level, scope, recording, grantedBy, createdAt, revokedAt } = value as Record<string, unknown>
+  if (target === null || typeof target !== 'object' || scope === null || typeof scope !== 'object') return false
+  const { nodeId, desktop } = target as Record<string, unknown>
+  const { kind, sessionId, expiresAt } = scope as Record<string, unknown>
+  return typeof id === 'string' && id !== ''
+    && typeof nodeId === 'string' && nodeId !== ''
+    && (desktop === undefined || typeof desktop === 'string')
+    && typeof principal === 'string' && principal !== ''
+    && (level === 'view' || level === 'control')
+    && (kind === 'machine' || kind === 'session' && typeof sessionId === 'string' && sessionId !== '' && Number.isFinite(expiresAt))
+    && typeof recording === 'boolean' && typeof grantedBy === 'string'
+    && Number.isFinite(createdAt) && (revokedAt === undefined || Number.isFinite(revokedAt))
+}
+
 /** Durable grant store: JSONL file, rewritten atomically on each mutation and
  * reloaded when an external writer (the deployment's grant administration
  * surface) changes the file. */
@@ -122,11 +138,10 @@ export class VncGrantStore {
       } catch {
         throw new RemoteDesktopError(`invalid JSON in remote-desktop grants file "${this.file}" line ${index + 1}`, 'REMOTE_DESKTOP_TRANSPORT')
       }
-      const row = parsed as { id?: unknown; target?: unknown }
-      if (typeof row.id !== 'string' || typeof row.target !== 'object' || row.target === null) {
+      if (!grantRow(parsed)) {
         throw new RemoteDesktopError(`invalid grant row in remote-desktop grants file "${this.file}" line ${index + 1}`, 'REMOTE_DESKTOP_TRANSPORT')
       }
-      next.set(row.id, { ...row, id: RemoteDesktopGrantId(row.id) } as RemoteDesktopGrant)
+      next.set(parsed.id, { ...parsed, id: RemoteDesktopGrantId(parsed.id) })
     }
     return next
   }

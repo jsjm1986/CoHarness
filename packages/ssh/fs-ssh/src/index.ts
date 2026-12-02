@@ -1,5 +1,6 @@
 /** Filesystem provider preserving remote identities and helper-owned atomic mutations. */
 import { posix } from 'node:path'
+import type { Context } from '@deepseek-ai/cordis'
 import { FS_ERROR_CODES, FileSystem, FsError } from '@deepseek-ai/dsh-fs'
 import type { FsDeleteOutcome, FsMoveOutcome, FsDirEntry, FsEditOutcome, FsEditRequest, FsErrorCode, FsInfo, FsPathInfo, FsTarget, FsVersion, FsWriteIntent, FsWriteOutcome } from '@deepseek-ai/dsh-fs'
 import type { SandboxExecutionPolicy, SandboxMode } from '@deepseek-ai/dsh-sandbox'
@@ -7,6 +8,7 @@ import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import type {} from '@deepseek-ai/dsh-ssh'
 import { RemoteOperationError } from '@deepseek-ai/dsh-ssh/protocol'
 import { deleteResultSchema, moveResultSchema, editResultSchema, entriesSchema, infoSchema, pathInfoSchema, targetSchema, textStreamIdSchema, writeResultSchema } from '@deepseek-ai/dsh-ssh/schemas'
+import type { SshTextStreamId } from '@deepseek-ai/dsh-ssh/schemas'
 import { z } from 'zod'
 
 const errorCodes = new Set<string>(FS_ERROR_CODES)
@@ -35,6 +37,17 @@ function posixFileUrl(path: string): string {
 /** Remote filesystem paired with the SSH subprocess and sandbox providers. */
 export class SshFileSystem extends FileSystem {
   static inject = ['ssh', 'sandboxPolicy']
+  private readonly lifetime = new AbortController()
+  private readonly active = new Map<SshTextStreamId, () => Promise<void>>()
+
+  constructor(ctx: Context) {
+    super(ctx)
+    const release = ctx.ssh.retainConsumer(async () => {
+      this.lifetime.abort(new Error('SSH filesystem provider is closing'))
+      await Promise.allSettled([...this.active.values()].map(close => close()))
+    })
+    ctx.effect(() => release, 'SSH filesystem streams')
+  }
 
   override get sandboxMode(): SandboxMode { return this.ctx.sandboxPolicy.defaultMode }
 
@@ -68,19 +81,27 @@ export class SshFileSystem extends FileSystem {
   /** Reserve the remote iterator on first pull; unread iterables retain no helper handle. */
   override streamText(target: FsTarget, signal?: AbortSignal, expectedVersion?: FsVersion): Promise<AsyncIterable<string>> {
     const call = this.call.bind(this)
+    const active = this.active
+    const lifetime = signal === undefined ? this.lifetime.signal : AbortSignal.any([signal, this.lifetime.signal])
     return Promise.resolve((async function* () {
-      signal?.throwIfAborted()
-      const id = await call('fs.stream', { target, ...(expectedVersion === undefined ? {} : { expectedVersion }) }, textStreamIdSchema, signal)
+      lifetime.throwIfAborted()
+      const id = await call('fs.stream', { target, ...(expectedVersion === undefined ? {} : { expectedVersion }) }, textStreamIdSchema, lifetime)
+      let closing: Promise<void> | undefined
+      const close = (): Promise<void> => closing ??= call('fs.streamClose', { id }, z.null()).then(() => undefined, () => {
+        // The helper may already have closed the iterator on a cancelled read.
+      }).finally(() => { active.delete(id) })
+      active.set(id, close)
       let ended = false
       try {
         while (!ended) {
-          signal?.throwIfAborted()
-          const next = await call('fs.next', { id }, z.object({ done: z.boolean(), value: z.string() }).strict(), signal)
+          lifetime.throwIfAborted()
+          const next = await call('fs.next', { id }, z.object({ done: z.boolean(), value: z.string() }).strict(), lifetime)
           ended = next.done
+          if (ended) active.delete(id)
           if (next.value.length > 0) yield next.value
         }
       } finally {
-        if (!ended) await call('fs.streamClose', { id }, z.null()).catch(() => {})
+        if (!ended) await close()
       }
     })())
   }

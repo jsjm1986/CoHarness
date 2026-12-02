@@ -22,7 +22,7 @@ import Include from '@deepseek-ai/cordis-plugin-include'
 import WebServer from '@deepseek-ai/dsh-host-webserver'
 import type { NativeCommandRunner } from '@deepseek-ai/dsh-native-command'
 import * as OpenInApp from '../src/index.ts'
-import { internals } from '../src/internals.ts'
+import type { OpenInAppInternals } from '../src/resolver.ts'
 import type { OpenInAppLauncher } from '../src/resolver.ts'
 
 let root: string | undefined
@@ -41,6 +41,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     return actual.stat(...args)
   } }
 })
+const catalog: { options: OpenInAppInternals } = { options: {} }
 /** Answer the connection stub gives every route until a test changes it. */
 const trust: { rejection: 401 | 403 | undefined } = { rejection: undefined }
 
@@ -54,7 +55,7 @@ afterEach(async () => {
   statGate.resume = undefined
   if (root !== undefined) await rm(root, { recursive: true, force: true })
   root = undefined
-  internals.catalog = {}
+  catalog.options = {}
   trust.rejection = undefined
 })
 
@@ -81,6 +82,7 @@ async function boot(): Promise<string> {
   ].join('\n'))
 
   context = new Context()
+  context.provide('openInAppCatalog', catalog)
   context.baseUrl = pathToFileURL(root).href + '/'
   withdrawConnection = context.provide('connection', { requestRejection: () => {
     observeAuthentication?.()
@@ -132,7 +134,7 @@ function darwinFixture(home: string, launches: string[][]): void {
     launches.push([command, ...args])
     return Promise.resolve()
   }
-  internals.catalog = {
+  catalog.options = {
     platform: 'darwin',
     applicationRoots: [join(home, 'Applications')],
     run,
@@ -160,8 +162,8 @@ describe('open-in-app host routes (real Loader composition)', () => {
     try {
       await cursorBundle(home)
       darwinFixture(home, launches)
-      const run = internals.catalog.run!
-      internals.catalog.run = async (...args) => { entered(); await held; return run(...args) }
+      const run = catalog.options.run!
+      catalog.options.run = async (...args) => { entered(); await held; return run(...args) }
       const base = await boot()
       const path = route === 'apps' ? 'apps' : route === 'icon' ? 'icon/cursor' : 'open'
       pending = fetch(`${base}/open-in-app/${path}`, { signal: AbortSignal.timeout(5_000),
@@ -170,11 +172,17 @@ describe('open-in-app host routes (real Loader composition)', () => {
       })
       void pending.catch(() => {})
       await observed
-      if (withdrawal === 'authentication') await withdrawConnection?.()
+      if (withdrawal === 'authentication') {
+        const closing = withdrawConnection?.()
+        resume()
+        await closing
+      }
       else if (withdrawal === 'qualification') trust.rejection = 403
       else {
         const desktop = [...context!.loader.entries()].find(entry => entry.options.name === '@deepseek-ai/dsh-host-open-in-app')
-        await desktop!.fiber!.dispose()
+        const closing = desktop!.fiber!.dispose()
+        resume()
+        await closing
       }
       resume()
       const response = await pending
@@ -200,7 +208,7 @@ describe('open-in-app host routes (real Loader composition)', () => {
     let pending: Promise<Response> | undefined
     try {
       await mkdir(developer, { recursive: true })
-      internals.catalog = { platform: 'darwin', applicationRoots: [], resolveExecutable: pathTable(),
+      catalog.options = { platform: 'darwin', applicationRoots: [], resolveExecutable: pathTable(),
         run: async () => ({ stdout: developer, stderr: '' }),
         launch: async (command) => {
           launches.push(command)
@@ -214,11 +222,17 @@ describe('open-in-app host routes (real Loader composition)', () => {
       })
       void pending.catch(() => {})
       await observed
-      if (withdrawal === 'authentication') await withdrawConnection?.()
+      if (withdrawal === 'authentication') {
+        const closing = withdrawConnection?.()
+        resume()
+        await closing
+      }
       else if (withdrawal === 'qualification') trust.rejection = 403
       else {
         const desktop = [...context!.loader.entries()].find(entry => entry.options.name === '@deepseek-ai/dsh-host-open-in-app')
-        await desktop!.fiber!.dispose()
+        const closing = desktop!.fiber!.dispose()
+        resume()
+        await closing
       }
       resume()
       const response = await pending
@@ -245,7 +259,7 @@ describe('open-in-app host routes (real Loader composition)', () => {
       darwinFixture(home, launches)
       statGate.entered = entered; statGate.resume = held
       if (phase === 'path') statGate.path = home
-      else internals.catalog.launch = async (command, args) => {
+      else catalog.options.launch = async (command, args) => {
         launches.push([command, ...args]); statGate.path = join(home, 'Applications', 'Cursor.app')
         throw Object.assign(new Error('launcher removed'), { code: 'ENOENT' })
       }
@@ -303,8 +317,8 @@ describe('open-in-app host routes (real Loader composition)', () => {
     try {
       await cursorBundle(home)
       darwinFixture(home, [])
-      const run = internals.catalog.run!
-      internals.catalog.run = async (...args) => {
+      const run = catalog.options.run!
+      catalog.options.run = async (...args) => {
         if (args[0] === 'plutil') { entered(); await held }
         return run(...args)
       }
@@ -313,11 +327,17 @@ describe('open-in-app host routes (real Loader composition)', () => {
       pending = fetch(`${base}/open-in-app/icon/cursor`, { signal: AbortSignal.timeout(5_000) })
       void pending.catch(() => {})
       await observed
-      if (withdrawal === 'authentication') await withdrawConnection?.()
+      if (withdrawal === 'authentication') {
+        const closing = withdrawConnection?.()
+        resume()
+        await closing
+      }
       else if (withdrawal === 'qualification') trust.rejection = 403
       else {
         const desktop = [...context!.loader.entries()].find(entry => entry.options.name === '@deepseek-ai/dsh-host-open-in-app')
-        await desktop!.fiber!.dispose()
+        const closing = desktop!.fiber!.dispose()
+        resume()
+        await closing
       }
       resume()
       const response = await pending, text = await response.text()
@@ -336,7 +356,7 @@ describe('open-in-app host routes (real Loader composition)', () => {
 
   it('answers the connection rejection on every route, before any resolution runs', async () => {
     const run = vi.fn<NativeCommandRunner>()
-    internals.catalog = { platform: 'darwin', run, resolveExecutable: pathTable() }
+    catalog.options = { platform: 'darwin', run, resolveExecutable: pathTable() }
     const base = await boot()
     trust.rejection = 403
     expect((await fetch(`${base}/open-in-app/apps`)).status).toBe(403)
@@ -395,7 +415,7 @@ describe('open-in-app host routes (real Loader composition)', () => {
     await mkdir(workspace, { recursive: true })
     darwinFixture(home, launches)
     const resolveExecutable = vi.fn(pathTable())
-    internals.catalog = { ...internals.catalog, resolveExecutable }
+    catalog.options = { ...catalog.options, resolveExecutable }
     const base = await boot()
     try {
       // Two list reads and a launch: detection ran once (macOS resolution
@@ -433,7 +453,7 @@ describe('open-in-app host routes (real Loader composition)', () => {
       if (next === undefined) throw new Error('unexpected launch attempt')
       return next()
     }
-    internals.catalog = {
+    catalog.options = {
       platform: 'darwin',
       applicationRoots: [join(home, 'Applications')],
       run: () => Promise.reject(new Error('fixture rejects')),
@@ -523,7 +543,7 @@ describe('open-in-app host routes (real Loader composition)', () => {
     const home = await mkdtemp(join(tmpdir(), 'dsh-open-in-app-home-'))
     const workspace = join(home, 'workspace')
     await mkdir(workspace, { recursive: true })
-    internals.catalog = {
+    catalog.options = {
       platform: 'darwin',
       applicationRoots: [join(home, 'Applications')],
       run: () => Promise.reject(new Error('down')),
@@ -547,7 +567,7 @@ describe('open-in-app host routes (real Loader composition)', () => {
 
     await context?.fiber.dispose()
     context = undefined
-    internals.catalog = { platform: 'aix', resolveExecutable: pathTable() }
+    catalog.options = { platform: 'aix', resolveExecutable: pathTable() }
     const emptyBase = await boot()
     expect(await (await fetch(`${emptyBase}/open-in-app/apps`)).json()).toEqual({ apps: [] })
   })
@@ -566,7 +586,7 @@ describe('open-in-app host routes (real Loader composition)', () => {
       launches.push([command, ...args])
       return Promise.resolve()
     }
-    internals.catalog = {
+    catalog.options = {
       platform: 'linux',
       home,
       env: { XDG_DATA_DIRS: join(home, 'xdg-empty'), DISPLAY: ':0' },
@@ -598,7 +618,7 @@ describe('open-in-app host routes (real Loader composition)', () => {
   })
 
   it('answers 400 when the connection dies mid-body', async () => {
-    internals.catalog = { platform: 'aix', resolveExecutable: pathTable() }
+    catalog.options = { platform: 'aix', resolveExecutable: pathTable() }
     const base = await boot()
     const port = Number(new URL(base).port)
     // A declared body the client never finishes: destroying the socket makes
@@ -627,7 +647,7 @@ describe('open-in-app host routes (real Loader composition)', () => {
   })
 
   it('resolves PATH names through the composition subprocess capability when the seam does not override it', async () => {
-    internals.catalog = {
+    catalog.options = {
       platform: 'linux',
       env: { XDG_DATA_DIRS: '/nonexistent-xdg' },
       home: '/nonexistent-home',
@@ -640,7 +660,7 @@ describe('open-in-app host routes (real Loader composition)', () => {
   })
 
   it('removes all three routes when the plugin row is disposed (HMR safety)', async () => {
-    internals.catalog = { platform: 'aix', resolveExecutable: pathTable() }
+    catalog.options = { platform: 'aix', resolveExecutable: pathTable() }
     const base = await boot()
     expect((await fetch(`${base}/open-in-app/apps`)).status).toBe(200)
     const entry = [...(context as Context).loader.entries()]
@@ -654,7 +674,7 @@ describe('open-in-app host routes (real Loader composition)', () => {
 })
 
 it('rejects remote or absent Host headers and permits loopback IPv6 spelling', async () => {
-  internals.catalog = { platform: 'aix', resolveExecutable: pathTable() }
+  catalog.options = { platform: 'aix', resolveExecutable: pathTable() }
   const base = await boot()
   const port = Number(new URL(base).port)
   for (const [host, status] of [['remote.example', '403'], ['[::1]', '200'], [undefined, '403']] as const) {

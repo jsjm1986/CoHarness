@@ -6,6 +6,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHmac, createPublicKey, randomUUID, timingSafeEqual, verify as verifySignature, type KeyObject } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { posix } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Context, FiberState, Service } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
@@ -769,7 +770,15 @@ export class GatewayRuntime extends Service {
     })
     ctx.inject(['webServer'], (scope) => {
       scope.effect(() => scope.webServer.registerRequestGuard((request, response) => {
-        const pathname = new URL(request.url ?? '/', 'http://dsh.invalid').pathname
+        let pathname: string
+        try {
+          pathname = posix.normalize(decodeURIComponent(new URL(request.url ?? '/', 'http://dsh.invalid').pathname).replaceAll('\\', '/')).toLowerCase()
+        } catch {
+          request.resume()
+          response.writeHead(400, { 'cache-control': 'no-store' })
+          response.end()
+          return false
+        }
         if (!pathname.startsWith('/assets/') && !pathname.startsWith('/plugins/') && pathname !== '/favicon.svg') return true
         const rejection = ctx.connection.requestRejection(request, 'http')
         if (rejection === undefined) return true

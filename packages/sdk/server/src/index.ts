@@ -103,26 +103,36 @@ export function apply(ctx: Context, config: JsonRpcConfig): void {
     return exitTask
   }
 
-  transport.onRequest(async (method, params) => {
-    // `initialize` is the SDK's readiness boundary. This plugin can activate
-    // before async sibling Loader entries (for example an MCP client's initial
-    // tool discovery), so do not advertise a ready runtime until the complete
-    // current tree has settled. A hand-built context without Loader remains
-    // immediately usable.
-    if (method === 'initialize') await ctx.get('loader')?.await()
-    const result = await server.handleRequest(method, params)
-    if (method === 'shutdown') {
-      // Run after the handler result is written; the task then flushes, disposes, and exits.
-      setImmediate(() => { void disposeAndExit() })
-    }
-    return result
+  const lifetime = new AbortController()
+  const stopped = Promise.withResolvers<void>()
+  const requests = new Set<Promise<unknown>>()
+  transport.onRequest((method, params) => {
+    if (lifetime.signal.aborted) return Promise.reject(new Error('SDK runtime is shutting down'))
+    const work = (async () => {
+      if (method === 'initialize') {
+        await Promise.race([ctx.get('loader')?.await(), stopped.promise])
+        lifetime.signal.throwIfAborted()
+      }
+      const result = await server.handleRequest(method, params)
+      if (method === 'shutdown') {
+        setImmediate(() => { if (!lifetime.signal.aborted) void disposeAndExit() })
+      }
+      return result
+    })()
+    requests.add(work)
+    return work.finally(() => { requests.delete(work) })
   })
 
   ctx.effect(() => {
     transport.start()
     return async () => {
-      await server.shutdown()
-      transport.close()
+      lifetime.abort(new Error('SDK runtime is shutting down'))
+      stopped.resolve()
+      try { await server.shutdown() }
+      finally {
+        await Promise.allSettled(requests)
+        transport.close()
+      }
     }
   }, 'jsonrpc.serve')
 }

@@ -24,7 +24,7 @@ import { isAbsolute } from 'node:path'
 import { stat } from 'node:fs/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import { launchedThroughSsh, launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
-import type {} from '@deepseek-ai/dsh-host-webserver'
+import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import type {} from '@deepseek-ai/dsh-subprocess'
 import z from '@deepseek-ai/schemastery'
 import { OPEN_IN_APP_CATALOG, type OpenInAppApp } from './catalog.ts'
@@ -33,7 +33,6 @@ import {
   type OpenInAppInternals, type OpenInAppResolvedLaunch,
 } from './resolver.ts'
 import { extractAppIcon, type OpenInAppIcon } from './icons.ts'
-import { internals } from './internals.ts'
 import {
   OPEN_IN_APP_APPS_PATH, OPEN_IN_APP_ICON_PREFIX_PATH, OPEN_IN_APP_OPEN_PATH,
 } from './shared.ts'
@@ -103,7 +102,16 @@ function sendMethodNotAllowed(res: ServerResponse, allow: 'GET' | 'POST'): void 
 }
 
 /** Collect a bounded request body as UTF-8 text; null past the ceiling (stream drained). */
-async function readBoundedBody(req: IncomingMessage): Promise<string | null> {
+async function readBoundedBody(req: IncomingMessage, signal: AbortSignal): Promise<string | null> {
+  signal.throwIfAborted()
+  const abort = (): void => { req.destroy() }
+  signal.addEventListener('abort', abort, { once: true })
+  try {
+    return await readBody(req)
+  } finally { signal.removeEventListener('abort', abort) }
+}
+
+async function readBody(req: IncomingMessage): Promise<string | null> {
   const chunks: Buffer[] = []
   let size = 0
   // http server streams without setEncoding always yield Buffer chunks.
@@ -133,10 +141,17 @@ function parseOpenBody(text: string): { app: string; path: string } | null {
   return typeof app === 'string' && typeof path === 'string' ? { app, path } : null
 }
 
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    /** Explicit catalog inputs supplied by a composing test or provider. */
+    openInAppCatalog: { options: OpenInAppInternals }
+  }
+}
+
 /** Register the apps, icon, and open routes behind the connection trust fence. */
 export function apply(ctx: Context, config: Config): void {
   const lifetime = new AbortController()
-  ctx.effect(() => () => { lifetime.abort() }, 'open-in-app: request admission')
+  const requests = new Set<Promise<void>>()
   const ssh = launchedThroughSsh(launchEnvironmentOf(ctx))
   /** Test-seam facts completed with the composition's PATH resolver. */
   const catalogInternals = (): OpenInAppInternals => ({
@@ -150,7 +165,8 @@ export function apply(ctx: Context, config: Config): void {
         return null
       }
     },
-    ...internals.catalog,
+    ...ctx.get('openInAppCatalog')?.options,
+    signal: lifetime.signal,
   })
   /** Lazy once-per-plugin-life resolution; the map is the mutable authority. */
   let resolutions: Promise<Map<string, OpenInAppResolvedLaunch>> | undefined
@@ -161,7 +177,10 @@ export function apply(ctx: Context, config: Config): void {
   const iconOf = (app: OpenInAppApp, resolved: OpenInAppResolvedLaunch): Promise<OpenInAppIcon | null> => {
     let cached = icons.get(app.id)
     if (cached === undefined) {
-      cached = extractAppIcon(app, resolved, config.iconTimeoutMs, catalogInternals())
+      cached = extractAppIcon(app, resolved, config.iconTimeoutMs, catalogInternals()).catch((error: unknown) => {
+        if (icons.get(app.id) === cached) icons.delete(app.id)
+        throw error
+      })
       icons.set(app.id, cached)
     }
     return cached
@@ -205,132 +224,147 @@ export function apply(ctx: Context, config: Config): void {
   const launchForRequest = (resolved: OpenInAppResolvedLaunch, path: string, req: IncomingMessage, res: ServerResponse) =>
     launchResolved(resolved, path, config.launchWatchMs, catalogInternals(), () => !rejected(req, res))
 
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'exact',
-    path: OPEN_IN_APP_APPS_PATH,
+  const register = (route: WebRoute): (() => void) => ctx.webServer.register({
+    ...route,
     handler: async (req, res) => {
-      if (rejected(req, res)) return
-      if (req.method !== 'GET') {
-        sendMethodNotAllowed(res, 'GET')
-        return
-      }
-      const apps = await availability()
-      if (rejected(req, res)) return
-      sendJson(res, 200, { apps: [...apps.keys()] })
+      if (lifetime.signal.aborted) { res.writeHead(503); res.end(); return }
+      const request = Promise.resolve(route.handler(req, res))
+      requests.add(request)
+      try { await request } finally { requests.delete(request) }
     },
-  }), `open-in-app: GET ${OPEN_IN_APP_APPS_PATH}`)
-
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'prefix',
-    path: OPEN_IN_APP_ICON_PREFIX_PATH,
-    handler: async (req, res) => {
-      if (rejected(req, res)) return
-      if (req.method !== 'GET') {
-        sendMethodNotAllowed(res, 'GET')
-        return
-      }
-      // Node always sets url on server requests; String keeps that fact local.
-      const pathname = new URL(String(req.url), 'http://localhost').pathname
-      const id = pathname.slice(OPEN_IN_APP_ICON_PREFIX_PATH.length).replace(/^\//, '')
-      const noIcon = (): void => { sendJson(res, 404, { code: 'not-found', message: `no icon for ${id}` }) }
-      const app = OPEN_IN_APP_CATALOG.find(entry => entry.id === id)
-      if (app === undefined) {
-        noIcon()
-        return
-      }
-      const resolved = (await availability()).get(app.id)
-      if (rejected(req, res)) return
-      if (resolved === undefined) {
-        noIcon()
-        return
-      }
-      const icon = await iconOf(app, resolved)
-      if (rejected(req, res)) return
-      if (icon === null) {
-        noIcon()
-        return
-      }
-      res.statusCode = 200
-      res.setHeader('content-type', icon.contentType)
-      res.setHeader('cache-control', 'public, max-age=3600')
-      res.end(icon.bytes)
-    },
-  }), `open-in-app: GET ${OPEN_IN_APP_ICON_PREFIX_PATH}/<id>`)
-
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'exact',
-    path: OPEN_IN_APP_OPEN_PATH,
-    handler: async (req, res) => {
-      if (rejected(req, res)) return
-      if (req.method !== 'POST') {
-        sendMethodNotAllowed(res, 'POST')
-        return
-      }
-      // Body-format validation: the essence must be exactly application/json.
-      // String(undefined) is 'undefined', which never matches.
-      const essence = String(req.headers['content-type']).split(';', 1)[0]?.trim().toLowerCase()
-      if (essence !== 'application/json') {
-        sendJson(res, 415, { code: 'unsupported-media-type', message: 'content-type must be application/json' })
-        return
-      }
-      let text: string | null
-      try {
-        text = await readBoundedBody(req)
-      } catch {
-        // Swallows connection errors mid-body: there is nothing left to answer precisely.
-        sendJson(res, 400, { code: 'bad-request', message: 'request body unreadable' })
-        return
-      }
-      if (rejected(req, res)) return
-      if (text === null) {
-        sendJson(res, 413, { code: 'payload-too-large', message: 'request body is too large' })
-        return
-      }
-      const parsed = parseOpenBody(text)
-      if (parsed === null) {
-        sendJson(res, 400, { code: 'bad-request', message: 'request body must be JSON with string "app" and "path"' })
-        return
-      }
-      const app = OPEN_IN_APP_CATALOG.find(entry => entry.id === parsed.app)
-      const resolved = app === undefined ? undefined : (await availability()).get(app.id)
-      if (rejected(req, res)) return
-      if (app === undefined || resolved === undefined) {
-        sendJson(res, 400, { code: 'bad-request', message: `unknown or unavailable app: ${parsed.app}` })
-        return
-      }
-      if (parsed.path === '' || !isAbsolute(parsed.path)) {
-        sendJson(res, 400, { code: 'bad-request', message: 'path must be an absolute directory path' })
-        return
-      }
-      let directory: boolean
-      try {
-        directory = (await stat(parsed.path)).isDirectory()
-      } catch {
-        // Swallows ENOENT/EACCES: both mean there is no directory to open.
-        directory = false
-      }
-      if (rejected(req, res)) return
-      if (!directory) {
-        sendJson(res, 404, { code: 'not-found', message: `directory does not exist: ${parsed.path}` })
-        return
-      }
-      let outcome = await launchForRequest(resolved, parsed.path, req, res)
-      if (outcome === 'refused') return
-      if (outcome === 'missing') {
-        // The verified launcher is gone (uninstalled since resolution):
-        // refresh this one entry and retry once with the fresh launcher.
-        const fresh = await refreshResolution(app)
+  })
+  ctx.effect(function* () {
+    yield async () => { await Promise.allSettled(requests) }
+    yield () => { lifetime.abort() }
+    yield register({
+      kind: 'exact',
+      path: OPEN_IN_APP_APPS_PATH,
+      handler: async (req, res) => {
         if (rejected(req, res)) return
-        outcome = fresh === undefined
-          ? 'failed'
-          : await launchForRequest(fresh, parsed.path, req, res)
+        if (req.method !== 'GET') {
+          sendMethodNotAllowed(res, 'GET')
+          return
+        }
+        const apps = await availability()
+        if (rejected(req, res)) return
+        sendJson(res, 200, { apps: [...apps.keys()] })
+      },
+    })
+
+    yield register({
+      kind: 'prefix',
+      path: OPEN_IN_APP_ICON_PREFIX_PATH,
+      handler: async (req, res) => {
+        if (rejected(req, res)) return
+        if (req.method !== 'GET') {
+          sendMethodNotAllowed(res, 'GET')
+          return
+        }
+        // Node always sets url on server requests; String keeps that fact local.
+        const pathname = new URL(String(req.url), 'http://localhost').pathname
+        const id = pathname.slice(OPEN_IN_APP_ICON_PREFIX_PATH.length).replace(/^\//, '')
+        const noIcon = (): void => { sendJson(res, 404, { code: 'not-found', message: `no icon for ${id}` }) }
+        const app = OPEN_IN_APP_CATALOG.find(entry => entry.id === id)
+        if (app === undefined) {
+          noIcon()
+          return
+        }
+        const resolved = (await availability()).get(app.id)
+        if (rejected(req, res)) return
+        if (resolved === undefined) {
+          noIcon()
+          return
+        }
+        const icon = await iconOf(app, resolved)
+        if (rejected(req, res)) return
+        if (icon === null) {
+          noIcon()
+          return
+        }
+        res.statusCode = 200
+        res.setHeader('content-type', icon.contentType)
+        res.setHeader('x-content-type-options', 'nosniff')
+        res.setHeader('content-security-policy', "sandbox; default-src 'none'")
+        res.setHeader('cache-control', 'public, max-age=3600')
+        res.end(icon.bytes)
+      },
+    })
+
+    yield register({
+      kind: 'exact',
+      path: OPEN_IN_APP_OPEN_PATH,
+      handler: async (req, res) => {
+        if (rejected(req, res)) return
+        if (req.method !== 'POST') {
+          sendMethodNotAllowed(res, 'POST')
+          return
+        }
+        // Body-format validation: the essence must be exactly application/json.
+        // String(undefined) is 'undefined', which never matches.
+        const essence = String(req.headers['content-type']).split(';', 1)[0]?.trim().toLowerCase()
+        if (essence !== 'application/json') {
+          sendJson(res, 415, { code: 'unsupported-media-type', message: 'content-type must be application/json' })
+          return
+        }
+        let text: string | null
+        try {
+          text = await readBoundedBody(req, lifetime.signal)
+        } catch {
+          // Swallows connection errors mid-body: there is nothing left to answer precisely.
+          sendJson(res, 400, { code: 'bad-request', message: 'request body unreadable' })
+          return
+        }
+        if (rejected(req, res)) return
+        if (text === null) {
+          sendJson(res, 413, { code: 'payload-too-large', message: 'request body is too large' })
+          return
+        }
+        const parsed = parseOpenBody(text)
+        if (parsed === null) {
+          sendJson(res, 400, { code: 'bad-request', message: 'request body must be JSON with string "app" and "path"' })
+          return
+        }
+        const app = OPEN_IN_APP_CATALOG.find(entry => entry.id === parsed.app)
+        const resolved = app === undefined ? undefined : (await availability()).get(app.id)
+        if (rejected(req, res)) return
+        if (app === undefined || resolved === undefined) {
+          sendJson(res, 400, { code: 'bad-request', message: `unknown or unavailable app: ${parsed.app}` })
+          return
+        }
+        if (parsed.path === '' || !isAbsolute(parsed.path)) {
+          sendJson(res, 400, { code: 'bad-request', message: 'path must be an absolute directory path' })
+          return
+        }
+        let directory: boolean
+        try {
+          directory = (await stat(parsed.path)).isDirectory()
+        } catch {
+          // Swallows ENOENT/EACCES: both mean there is no directory to open.
+          directory = false
+        }
+        if (rejected(req, res)) return
+        if (!directory) {
+          sendJson(res, 404, { code: 'not-found', message: `directory does not exist: ${parsed.path}` })
+          return
+        }
+        let outcome = await launchForRequest(resolved, parsed.path, req, res)
         if (outcome === 'refused') return
-      }
-      if (outcome === 'launched') {
-        sendJson(res, 200, { ok: true })
-      } else {
-        sendJson(res, 502, { code: 'launch-failed', message: `failed to launch ${app.id}` })
-      }
-    },
-  }), `open-in-app: POST ${OPEN_IN_APP_OPEN_PATH}`)
+        if (outcome === 'missing') {
+          // The verified launcher is gone (uninstalled since resolution):
+          // refresh this one entry and retry once with the fresh launcher.
+          const fresh = await refreshResolution(app)
+          if (rejected(req, res)) return
+          outcome = fresh === undefined
+            ? 'failed'
+            : await launchForRequest(fresh, parsed.path, req, res)
+          if (outcome === 'refused') return
+        }
+        if (outcome === 'launched') {
+          sendJson(res, 200, { ok: true })
+        } else {
+          sendJson(res, 502, { code: 'launch-failed', message: `failed to launch ${app.id}` })
+        }
+      },
+    })
+  }, 'open-in-app: HTTP routes')
 }

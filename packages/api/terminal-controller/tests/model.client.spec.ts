@@ -574,11 +574,15 @@ it('retains state when disposal overtakes successful allocation or a failed disc
     else vi.mocked(remote.environment).mockReturnValueOnce(discovery.promise)
     const loading = model.refresh()
     if (operation === 'creation') await expect.poll(() => remote.create).toHaveBeenCalledOnce()
-    await model.dispose()
+    const finished = vi.fn()
+    const disposing = model.dispose().then(finished)
     const before = model.state.getSnapshot()
+    await Promise.resolve()
+    expect(finished).not.toHaveBeenCalled()
     if (operation === 'creation') creation.resolve(success(info))
     else discovery.reject(new Error('late discovery failure'))
     await loading
+    await disposing
     expect(model.state.getSnapshot()).toBe(before)
     expect(remote.follow).not.toHaveBeenCalled()
   }
@@ -620,10 +624,10 @@ it('does not publish a close result or reconnect after disposal', async () => {
   const closing = Promise.withResolvers<RemoteResult<void>>()
   vi.mocked(remote.close).mockReturnValueOnce(closing.promise)
   const pending = model.close()
-  await model.dispose()
+  const disposing = model.dispose()
   const before = model.state.getSnapshot()
   closing.resolve(success(undefined))
-  await pending
+  await Promise.all([pending, disposing])
   model.mount()
   model.connect()
   expect(model.state.getSnapshot()).toBe(before)

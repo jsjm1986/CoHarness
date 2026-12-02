@@ -52,6 +52,7 @@ interface ResolvedGrant {
   config: { host: string }
   signal: AbortSignal
   userId: number
+  release?: () => void
 }
 
 /** Minimal AgentPresetRegistry surface ssh-execution consumes. */
@@ -212,8 +213,9 @@ describe('ensureSshRealm', () => {
 
   it('treats a grant revoked before readiness settled as a mount failure', async () => {
     const controller = new AbortController()
+    const release = vi.fn()
     const grants = new Map<number, ResolvedGrant>([
-      [7, { config: { host: 'h' }, signal: controller.signal, userId: 9 }],
+      [7, { config: { host: 'h' }, signal: controller.signal, userId: 9, release }],
     ])
     const { scopeCtx } = await realmHost(grants)
     const { hooks, invalidated, presets } = roster()
@@ -221,7 +223,8 @@ describe('ensureSshRealm', () => {
 
     ensureSshRealm(presets as never, 'ssh-target/7/u9', 7)
     await expect(hooks.get('ssh-target/7/u9')!(scopeCtx)).rejects.toThrow()
-    expect(shared.dispose).toHaveBeenCalledTimes(1)
+    expect(shared.connections).toHaveLength(0)
+    expect(release).toHaveBeenCalledOnce()
     // The dead generation unwinds through ensureStanding's own rollback; the
     // revoke listener never fired, so no explicit realm retirement ran.
     expect(invalidated).toEqual([])

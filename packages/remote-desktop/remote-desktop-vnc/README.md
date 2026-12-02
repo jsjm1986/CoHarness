@@ -47,6 +47,8 @@ Provider disposal rejects new operations, cancels pending attachments, in-flight
 <a id="attachment-flow"></a>
 ## Attachment flow
 
+The provider detaches open streams when their grants expire or lose the required level. `grantRefreshIntervalMs` bounds checks for external grant-file edits while attachments are active and defaults to 1,000 ms. New audit and recording files are private to the service account on POSIX.
+
 `confirm` resolves the caller's grants, records consent covering the resolved grant set at the requested level (a `consent` audit event), and returns the spec so the caller learns its recording flag. `attach` then resolves again, requires a covering consent (`REMOTE_DESKTOP_CONSENT_REQUIRED` otherwise — a new grant in the set, a level raise, or a restart all demand a fresh `confirm`), mints a one-time branded token, and returns `{ path, token }`. The transport mount upgrades the client socket at `path` and calls `serveStream(token, socket)`; the provider consumes the token exactly once, dials the configured endpoint, and pumps until either side closes. `detach` and pump teardown share one commit path that records the `detach` audit event and emits `remote-desktop/attached`. A consumed token's session also detaches on any pre-pump failure — a missing endpoint, an unreachable dial, a recorder that cannot open — and an unconsumed token expires into the same detach path after `attachTokenTtlMs`. `revoke` and `setLevel` re-evaluate every live session against the remaining grants: a session whose resolved level is no longer authorized is detached and audited.
 
 Grant mutations publish to the in-memory authorization set only after the complete candidate file is atomically replaced. Failed writes leave the last committed grants in effect and are not included in later writes. Mutations and reloads serialize within one store instance. Durable mutations also acquire the shared local writer lock, reread current rows and preserve independent writers' revocations and grants. Cached file revisions include device, inode, size and nanosecond modification/change timestamps, so replacement remains visible when mtime is preserved. Cooperating Gateway writers use the same `grants.jsonl` lock; different hosts or PID namespaces sharing the path are unsupported.
@@ -59,7 +61,9 @@ An endpoint that carries `passwordRef` switches the stream into credential-manag
 <a id="view-only-enforcement"></a>
 ## View-only enforcement
 
-`RfbClientFilter` parses the client→server direction: the version preamble, security selection, authentication response, and `ClientInit` pass through, then framed messages are forwarded only for `SetPixelFormat`, `SetEncodings`, and `FramebufferUpdateRequest`. `KeyEvent`, `PointerEvent`, and `ClientCutText` are consumed and counted; unknown message types and unframeable security types fail closed by tearing the connection down.
+The provider follows the version and security offer from both peers before filtering client frames. View attachments accept RFB 3.3, 3.7, and 3.8 handshakes with supported security methods. The filter forwards display requests after ServerInit and discards input incrementally under fixed protocol bounds.
+
+The stream closes on unsupported security methods, malformed frame boundaries, or over-limit fields.
 
 Message numbers follow [RFC 6143 §7.5](https://www.rfc-editor.org/rfc/rfc6143.html#section-7.5): `SetPixelFormat` (0), `SetEncodings` (2), and `FramebufferUpdateRequest` (3) pass; `KeyEvent` (4), `PointerEvent` (5), and `ClientCutText` (6) are dropped. Frames retain their classification across arbitrary socket chunk boundaries.
 

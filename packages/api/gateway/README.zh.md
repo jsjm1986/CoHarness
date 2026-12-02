@@ -39,10 +39,12 @@ Connection 可用时，Host 入口会在 Connection 共享的 `/api` FetchHandle
 
 支持取消的 Remote 方法会把 `signal: AbortSignal` 声明为最后一个 Host 参数。signal 是 descriptor 元数据，而不是 wire 参数：Connection 将它提供给 Gateway，Gateway 则在已解码的业务参数之后注入它。SRC 识别这个保留的末位参数名，严格生成还要求它具有全局 `AbortSignal` 类型。
 
+受管 Runtime 在解析 Remote 接收方或查找参数前需要 Host 请求策略。替换策略提供方后，以前的策略已准入的调用失效。流在发布各项结果前再次核验策略。
+
 <a id="media-references"></a>
 ## 媒体引用
 
-当组合了 `connection`、`fs` 与 `attachments` 时，Host 入口还通过 `connection.http.handlePrefix`（trusted-host 权威）挂载 `GET|HEAD /api/file?path=<绝对路径>`。它经 `ctx.fs` 读取普通文件，包括已注册工作区之外的临时路径与远程 provider 中的文件。目录归属与 MIME 类别均不限制访问；`mime-types` 按解析出的显示路径提供响应类型，未知扩展回退 `application/octet-stream`。GET 复用 `readBytes` 承担预检与读取中的字节上限；HEAD 只读元数据。所有文件使用 `ctx.attachments.imageLimits.maxImageBytes`；超限返回 413。响应包含完整文件、忽略 Range，并携带 `private, no-store`、`nosniff` 与 `sandbox; default-src 'none'` CSP，使被直接打开的 HTML/SVG 无法在 API 源下执行。客户端 socket 关闭会中止进行中的读取；每次读取在结束时释放本次取消监听器，失败时也一样。非 `FsError` 的 provider 失败向 Connection 层传播。Markdown 改写位于 `ui-conversation`（`AssistantMarkdown`）；音视频响应可用，Markdown 音视频播放节点属于另行排期的工作。
+Connection 在 Host 已组装文件系统和附件服务时挂载 `GET|HEAD /api/file?path=<绝对路径>`。受管预览携带所属 `sessionId`，由会话工作区读取器检查会话访问权、工作区范围和目录策略，再返回常规文件。独立 Host 经鉴权后可读取文件系统提供方允许的普通文件，包括临时路径。GET 返回完整的有界文件，HEAD 仅返回元数据。两者均使用附件的图片大小上限，超限返回 413。响应忽略 Range，通过查表确定 MIME，并携带 `private, no-store`、`nosniff` 和沙箱化的内容安全策略。关闭套接字会取消请求。
 
 <a id="client-service-clientremote-ctx-key-remote"></a>
 ## Client 服务：`ClientRemote`（ctx key：`remote`）
@@ -51,7 +53,7 @@ Connection 可用时，Host 入口会在 Connection 共享的 `/api` FetchHandle
 
 `ctx.remote.$forTarget(target)` 为不含会话地址的调用、流和转发事件固定 Runtime；省略目标时保留已捕获连接，未绑定服务则固定启动连接。捕获不发送请求，也不启动 Runtime。带会话地址的调用必须归属于该连接。每个代理保留创建者的查找上下文与 fiber 生命周期；未绑定的订阅仍接收全局转发事件。
 
-每次调用都会校验位置参数，构造与描述符完全匹配的具名 `args`，再通过 `ctx.connection.rpc.call('/api', endpoint, ...)` 发送。生成的支持取消的方法接受最后一个可选 `AbortSignal`；Client 会在调用 Connection 前将它与贡献项的挂载生命周期合并。返回值经过校验后才会交给应用代码。撤回贡献项会同时移除其描述符和方法、中止正在进行的调用，并使外部仍持有的方法句柄在调用时返回拒绝。
+Client 按已挂载的方法签名检查位置参数，并构造具名 `args` 交给 `ctx.connection.rpc.call('/api', endpoint, ...)`。Host 验证线上参数和结果。支持取消的 Client 方法接受最后一个可选 `AbortSignal`，并在调用 Connection 前与自身挂载生命周期合并。撤回贡献项会移除描述符和方法，取消在途调用，外部仍持有的方法在调用时会返回拒绝。
 
 `ctx.remote.$on()` 订阅一条被转发的 Host 事件。它的合法键恰好等于 Host 装配声明的转发选择，listener 类型就是事件所属包自己的 Cordis `Events` 声明，因此不存在会与之漂移的第二份签名。每个订阅归属发起调用的 fiber，并随该 fiber 一起消失。投递是单向的，并按注册顺序进行；抛错的 listener 会被记录并与其余 listener 隔离，绝不影响帧泵。对于动态 Cordis 事件，官方 `cordis/*` 名称与对应的 `@deepseek-ai/cordis/*` 名称属于同一投递组：`$dispatch()` 按全局注册顺序合并两种名称；同一个 listener 同时以两个别名注册时只调用一次；同一精确名称的重复注册仍然独立。`ctx.remote.$dispatch()` 属于载体：持有 Host 帧 sink 的 Client 半把每个解码后的帧交进来，收到无人订阅的事件组即丢弃。消费方只订阅，绝不调用它。
 

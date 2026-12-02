@@ -62,6 +62,16 @@ async function setup(registry = true, peer?: JsonRpcTransportPeer) {
   return { ctx, server, loop, initialize, register, command }
 }
 
+it('checks native command input limits before creating a Session', async () => {
+  const h = await setup()
+  await h.initialize()
+  const sessionId = SessionId('a'.repeat(513))
+  const create = vi.spyOn(h.ctx.agents, 'create')
+  await expect(h.server.query({ sessionId, contentBlocks: [{ type: 'text', text: '/compact' }] })).rejects.toThrow('too large')
+  expect(create).not.toHaveBeenCalled()
+})
+
+
 describe('SDK command dispatch', () => {
   it('keeps a model response with its command while a second command is pending', async () => {
     const notify = vi.fn()

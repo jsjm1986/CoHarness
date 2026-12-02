@@ -4,6 +4,7 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 import threading
+import time
 from typing import Callable, Literal
 
 from .client import HarnessClient, HarnessConfig, UserQuestionHandler
@@ -282,12 +283,23 @@ class Session:
         on_notification: Callable[[Notification], None] | None = None,
     ) -> RunResult:
         self.harness.start()
+        timeout = self.harness.config.request_timeout_seconds
+        deadline = None if timeout is None else time.monotonic() + timeout
+
+        def remaining() -> float | None:
+            if deadline is None:
+                return None
+            seconds = deadline - time.monotonic()
+            if seconds <= 0:
+                raise TimeoutError("timed out waiting for SDK session activity")
+            return seconds
+
         with self.harness.client.subscribe_session_notifications(self.id) as subscription:
             response = self.harness.client._query(self.id, input)
             if isinstance(response, CommandExecution):
                 activity = _RunActivity(self.id, "command", response.command_id)
                 while True:
-                    notification = subscription.next()
+                    notification = subscription.next(timeout_seconds=remaining())
                     payload = notification.payload
                     if notification.method == "session.query.completed" and payload.get("sessionId") == self.id:
                         if not isinstance(payload.get("commandId"), str) or not payload["commandId"]:
@@ -308,7 +320,7 @@ class Session:
                     activity.record(notification, on_notification)
             activity = _RunActivity(self.id, "prompt", response)
             while True:
-                notification = subscription.next()
+                notification = subscription.next(timeout_seconds=remaining())
                 if not activity.record(notification, on_notification):
                     continue
                 if (

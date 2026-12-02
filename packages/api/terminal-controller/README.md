@@ -95,6 +95,8 @@ None; terminal output travels only between the browser and Host.
 <a id="known-limitations-and-deferred-work"></a>
 
 - Processes and screens survive browser reloads, but not Host or Session owner disposal. There is no durable terminal restoration or automatic shell respawn. Exited terminals count toward `maxTerminals`; close unused tabs to release their screens and quota.
+
+The terminal controller retains closed identities for the Session owner's lifetime. `maxTerminalIds` bounds distinct identities for that owner and defaults to 8,192. Existing terminals can close after the limit is reached.
 - The subprocess provider determines native PTY availability and process-tree cleanup guarantees. Finding an executable does not prove PTY allocation will succeed.
 - Automatic reclamation depends on the provider's [supported shell activity observation](../../subprocess/subprocess-local/README.md#running-terminal-sessions). Unsupported shells, custom launch arguments and uncertain process observations may retain resources until explicit close or owner disposal. No maximum runtime kills busy commands.
 - Screen recovery retains bounded history, not a complete transcript. Only one attachment at a time can write or resize.

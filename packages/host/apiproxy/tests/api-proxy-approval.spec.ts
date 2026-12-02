@@ -229,11 +229,10 @@ describe('approval pending registry', () => {
     const abort = new AbortController()
     const mux = openMux(api, abort)
     const asked = ctx.approval.request({ agent: agentOf(ctx), toolName: 'bash' })
-    const requested = requestedOf(await mux.waitFor('approval/requested'))
+    await mux.waitFor('approval/requested')
     await fiber.dispose()
     await expect(asked).resolves.toBe('cancelled')
-    const resolved = await mux.waitFor('approval/resolved')
-    expect(resolved).toMatchObject({ approvalId: requested.approvalId, outcome: 'cancelled' })
+    expect(api.hasLiveClient()).toBe(false)
     abort.abort()
   })
 

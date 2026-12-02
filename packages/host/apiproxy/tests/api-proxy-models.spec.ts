@@ -787,10 +787,11 @@ it('recovers a durable receipt from a fresh Host only after the inbox insertion 
   const requestId = RpcId('reopened-operation')
   const payload = { sessionId, requestId, mode: 'queue' as const, durable: true as const,
     content: [{ type: 'text' as const, text: 'one input after retry' }] }
-  const apiOn = (owner: Context) => createApiProxy(owner, {
+  const apiOn = (owner: Context, promptReceiptLookupTimeoutMs?: number) => createApiProxy(owner, {
     defaultModelSelection: () => ({ provider: 'deepseek-official', model: 'deepseek-chat' }), cwd: root,
+    ...(promptReceiptLookupTimeoutMs === undefined ? {} : { promptReceiptLookupTimeoutMs }),
   })
-  const recovered = async () => {
+  const recovered = async (slow = false) => {
     const replacement = new Context()
     try {
       await replacement.plugin(SessionStore)
@@ -798,7 +799,20 @@ it('recovers a durable receipt from a fresh Host only after the inbox insertion 
       await replacement.plugin(UserQuestionService)
       await replacement.plugin(JsonlSessionPersistence, { root, compression: 'none' })
       expect(replacement.sessions.get(sessionId)).toBeUndefined()
-      return (await apiOn(replacement).sessions.promptStatus(request({ sessionId, requestId, confirmInput: true }))).result
+      if (slow) {
+        vi.spyOn(replacement.sessionPersistence, 'readPage').mockImplementation(async (_id, _request, signal) => {
+          if (signal === undefined) throw new Error('missing receipt read signal')
+          await new Promise<void>((resolve) => {
+            if (signal.aborted) resolve()
+            else signal.addEventListener('abort', () => { resolve() }, { once: true })
+          })
+          throw signal.reason
+        })
+      }
+      const receipt = await apiOn(replacement, slow ? 20 : undefined).sessions.promptStatus(
+        request({ sessionId, requestId, confirmInput: true }),
+      )
+      return receipt.result
     } finally { await replacement.fiber.dispose() }
   }
   try {
@@ -816,6 +830,7 @@ it('recovers a durable receipt from a fresh Host only after the inbox insertion 
     expect((await api.sessions.prompt(request(payload))).result).toMatchObject({ ok: false, error: { code: 'agent-busy' } })
     expect(stamp).toHaveBeenCalledOnce()
     expect(await recovered()).toEqual({ ok: true, value: { state: 'unknown' } })
+    expect(await recovered(true)).toMatchObject({ ok: false, error: { code: 'prompt-durability-unavailable' } })
 
     await api.sessions.prompt(request(payload))
     expect(stamp).toHaveBeenCalledTimes(2)

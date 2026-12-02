@@ -951,6 +951,17 @@ describe('wire payload validation', () => {
 })
 
 describe('stderr tail bound', () => {
+  it('keeps a byte-bounded suffix of a long unterminated diagnostic', async () => {
+    const client = createProcessHarnessClient(fakeLaunch({
+      FAKE_STDERR_NO_NEWLINE: '界'.repeat(10_000) + ' last diagnostic',
+      FAKE_EXIT_BEFORE_INIT: '1',
+    }))
+    cleanups.push(() => client.close())
+    const failure = await client.initialize({ cwd: process.cwd(), provider: 'p', model: 'm' }).catch((error: unknown) => error)
+    expect(String(failure)).toContain('last diagnostic')
+    expect(Buffer.byteLength(String(failure))).toBeLessThan(5000)
+  })
+
   it('keeps only the newest lines up to the limit', async () => {
     const manyLines = Array.from({ length: 450 }, (_, i) => `line-${i}`).join('\n')
     const client = createProcessHarnessClient(fakeLaunch({ FAKE_STDERR: manyLines, FAKE_EXIT_BEFORE_INIT: '1' }))

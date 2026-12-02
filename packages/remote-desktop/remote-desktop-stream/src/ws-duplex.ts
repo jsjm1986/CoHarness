@@ -37,6 +37,7 @@ export class WebSocketDuplex extends Duplex {
   }
 
   override _final(callback: (error?: Error | null) => void): void {
+    if (this.socket.readyState === this.socket.CLOSED) { callback(); return }
     this.socket.once('close', () => { callback() })
     this.socket.close()
   }

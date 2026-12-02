@@ -4848,6 +4848,25 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'typertHostRequestPolicy',
+    summary: 'Authorization supplied by the Host for managed Remote dispatch.',
+    description: 'Authorization supplied by the Host for managed Remote dispatch. The gateway verifies that the same provider still owns an in-flight request.',
+    methods: [
+      {
+        signature: 'authorize(request: TypertGatewayAuthorizationRequest): void | Promise<void>',
+        description: 'Check a request before lookups or before emitting a stream item.',
+        parameters: [{ name: 'request', description: 'decoded Remote request.' }],
+        returns: 'completion after the authorization check.',
+      },
+      {
+        signature: 'invoke(request: TypertGatewayAuthorizationRequest, next: () => Promise<unknown>): Promise<unknown>',
+        description: 'Invoke the resolved method with the selected request authority.',
+        parameters: [{ name: 'request', description: 'authorized Remote request after lookups.' }, { name: 'next', description: 'continuation for the resolved invocation.' }],
+        returns: 'the result under the selected authority.',
+      },
+    ],
+  },
+  {
     key: 'userDocs',
     summary: 'Storage for documents a user uploads into their own workspace.',
     description: 'Storage for documents a user uploads into their own workspace.\n\nThe stored form is an ordinary named file, not an opaque object: a document lands at a real path the agent\'s filesystem and shell tools can read, which is what lets one uploaded file serve every format without this seam knowing any of them. Nothing here inspects, parses, or whitelists content — `mediaType` is recorded and never acted upon, so an unrecognized format is stored exactly like a recognized one and the agent decides how to read it.\n\nWrites are two explicit steps. `resolveTarget` sanitizes the untrusted client name and computes the path; `save` streams bytes to that path. Naming policy therefore has one auditable home, and `save` never defaults a target of its own.',
@@ -7241,7 +7260,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'DownloadsApi',
-    declaration: 'export interface DownloadsApi {\n    sessionLog(request: {\n        sessionId: SessionId;\n        includeDescendants?: boolean;\n    }, signal: AbortSignal): Promise<Response>;\n}',
+    declaration: 'export interface DownloadsApi {\n    workspaceMedia?(request: {\n        sessionId: SessionId;\n        path: string;\n        head: boolean;\n        maxBytes: number;\n    }, signal: AbortSignal): Promise<RpcResult<WorkspaceMedia>>;\n    sessionLog(request: {\n        sessionId: SessionId;\n        includeDescendants?: boolean;\n    }, signal: AbortSignal): Promise<Response>;\n}',
   },
   {
     name: 'DshEnvironment',
@@ -9268,12 +9287,28 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ReviewVerdict = \'approved\' | \'changes-requested\' | \'commented\' | \'dismissed\';',
   },
   {
+    name: 'RpcError',
+    declaration: 'export type RpcError = {\n    [C in RpcErrorCode]: {\n        code: C;\n        message: string;\n        details: RpcErrorDetailsMap[C];\n    };\n}[RpcErrorCode];',
+  },
+  {
+    name: 'RpcErrorCode',
+    declaration: 'export type RpcErrorCode = keyof RpcErrorDetailsMap;',
+  },
+  {
+    name: 'RpcErrorDetailsMap',
+    declaration: 'export interface RpcErrorDetailsMap {\n    \'bad-request\': {\n        issues: ZodIssue[];\n    };\n    \'cancelled\': {};\n    \'desktop-unavailable\': {\n        reason: \'headless\' | \'disabled\';\n    };\n    \'collaboration-forbidden\': {\n        sessionId?: SessionId;\n        action: \'read\' | \'write\' | \'manage\' | \'approve\';\n        reason: \'not-member\' | \'conversation-not-found\' | \'forbidden\' | \'visibility-locked\' | \'gateway-unavailable\';\n    };\n    \'session-not-found\': {\n        sessionId: SessionId;\n    };\n    \'prompt-durability-unavailable\': {\n        sessionId: SessionId;\n    };\n    \'session-active\': {\n        sessionId: SessionId;\n        activity: readonly SessionActivity[];\n    };\n    \'session-archived\': {\n        sessionId: SessionId;\n    };\n    \'session-writer-held\': {\n        sessionId: SessionId;\n    };\n    \'recovery-read-only\': {\n        sessionId: SessionId;\n    };\n    \'model-unavailable\': {\n        provider: string;\n        model: string;\n    };\n    \'model-forbidden\': {\n        provider: string;\n        model: string;\n    };\n    \'session-conflict\': {\n        sessionId: SessionId;\n        requestedCwd: string;\n        existingCwd?: string;\n    };\n    \'ssh-target-conflict\': {\n        sessionId: SessionId;\n        requestedSshTarget: number;\n        existingSshTarget?: number;\n    };\n    \'ssh/forbidden\': {};\n    \'invalid-time-zone\': {\n        value: string;\n    };\n    \'workspace-attach-failed\': {\n        sessionId: SessionId;\n        workspaceId: string;\n    };\n    \'workspace-n /* …truncated — full shape in source */',
+  },
+  {
     name: 'RpcId',
     declaration: 'export type RpcId = Branded<\'rpc-id\'>;',
   },
   {
     name: 'RpcReceipt',
     declaration: 'export type RpcReceipt = {\n    accepted: true;\n} | {\n    accepted: false;\n    reason: \'not-pending\' | \'bad-response\';\n};',
+  },
+  {
+    name: 'RpcResult',
+    declaration: 'export type RpcResult<T> = {\n    ok: true;\n    value: T;\n} | {\n    ok: false;\n    error: RpcError;\n};',
   },
   {
     name: 'RpcWireFailure',
@@ -10713,7 +10748,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'TypertGatewayAuthorizationRequest',
-    declaration: 'export interface TypertGatewayAuthorizationRequest {\n    readonly phase?: \'stream-item\';\n    readonly endpoint: string;\n    readonly service: string;\n    readonly namespace: string;\n    readonly method: string;\n    readonly args: Readonly<Record<string, unknown>>;\n    readonly signal?: AbortSignal;\n}',
+    declaration: 'export interface TypertGatewayAuthorizationRequest {\n    readonly phase?: \'stream-item\';\n    readonly mode?: \'stream\';\n    readonly endpoint: string;\n    readonly service: string;\n    readonly namespace: string;\n    readonly method: string;\n    readonly args: Readonly<Record<string, unknown>>;\n    readonly signal?: AbortSignal;\n}',
   },
   {
     name: 'TypertGatewayBinding',
@@ -11118,6 +11153,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'WorkspaceFileDiff',
     declaration: 'export type WorkspaceFileDiff = {\n    kind: \'text\';\n    path: string;\n    display: string;\n    before: boolean;\n    after: boolean;\n    hunks: WorkspaceDiffHunk[];\n    coarse: boolean;\n} | {\n    kind: \'binary\';\n    path: string;\n    display: string;\n} | {\n    kind: \'oversized\';\n    path: string;\n    display: string;\n};',
+  },
+  {
+    name: 'WorkspaceMedia',
+    declaration: 'export interface WorkspaceMedia {\n    readonly path: string;\n    readonly size?: number;\n    readonly bytes?: Uint8Array;\n}',
   },
   {
     name: 'WorktreeCleanup',

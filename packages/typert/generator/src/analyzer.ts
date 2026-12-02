@@ -6,7 +6,7 @@
  */
 
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
-import { dirname, extname, join, relative, resolve, sep } from 'node:path'
+import { dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import ts from 'typescript'
 import { findBuildOutputLoads, findUnresolvedWorkspaceImports } from './build-output-guard.ts'
 import type { BuildOutputLoad, UnresolvedWorkspaceImport } from './build-output-guard.ts'
@@ -3386,10 +3386,11 @@ const realPathCache = new Map<string, string>()
 const absolutePathCache = new Map<string, string>()
 
 function realPath(path: string): string {
-  let absolute = absolutePathCache.get(path)
+  const key = isAbsolute(path) ? path : resolve(path)
+  let absolute = absolutePathCache.get(key)
   if (absolute === undefined) {
-    absolute = resolve(path)
-    absolutePathCache.set(path, absolute)
+    absolute = resolve(key)
+    absolutePathCache.set(key, absolute)
   }
   const cached = realPathCache.get(absolute)
   if (cached !== undefined) return cached

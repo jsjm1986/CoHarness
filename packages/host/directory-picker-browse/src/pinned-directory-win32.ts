@@ -1,7 +1,7 @@
 /** Windows directory operations use retained handles and refuse reparse traversal. */
 import { win32 } from 'node:path'
 import { lstat } from 'node:fs/promises'
-import type { DirectoryRoot, PinnedDirectory, PinnedDirectoryEntry } from './pinned-directory.ts'
+import type { DirectoryObjectIdentity, DirectoryRoot, PinnedDirectory, PinnedDirectoryEntry } from './pinned-directory.ts'
 import { loadWindowsDirectoryCalls } from './windows-directory-calls.ts'
 import { retainDirectory } from './directory-lifetime.ts'
 
@@ -10,9 +10,12 @@ import { retainDirectory } from './directory-lifetime.ts'
  * @param root - Grant root and its recorded volume/file identity.
  * @param target - Canonical path at or below root.
  * @param signal - Caller lifetime; no new operation starts after an observed abort.
+ * @param inspectGrant - optional policy check on the pinned ancestor identities.
  * @returns An owned level; close waits for pending operations before releasing its parents.
  */
-export async function openWindowsDirectory(root: DirectoryRoot, target: string, signal?: AbortSignal): Promise<PinnedDirectory> {
+export async function openWindowsDirectory(
+  root: DirectoryRoot, target: string, signal?: AbortSignal, inspectGrant?: (identity: DirectoryObjectIdentity) => void,
+): Promise<PinnedDirectory> {
   const native = await loadWindowsDirectoryCalls()
   const handles: (number | bigint)[] = []
   const paths: { path: string; device: string; inode: string }[] = []
@@ -31,6 +34,7 @@ export async function openWindowsDirectory(root: DirectoryRoot, target: string, 
     const inspect = async (path: string, selectedHandle: number | bigint): Promise<boolean> => {
       const identity = await native.identity(selectedHandle)
       paths.push({ path, ...identity })
+      inspectGrant?.(identity)
       const selected = path === win32.resolve(root.path)
       if (selected) {
         if (identity.device !== root.identity.device || identity.inode !== root.identity.inode) {
