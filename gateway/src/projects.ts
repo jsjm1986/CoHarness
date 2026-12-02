@@ -1,4 +1,5 @@
-import { chmodSync, mkdirSync, realpathSync, rmSync, statSync } from 'node:fs'
+import { mkdirSharedProjectSync } from './shared-project-directory.ts'
+import { realpathSync, rmSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type Database from 'better-sqlite3'
 import type { GatewayConfig } from './config.ts'
@@ -179,7 +180,7 @@ export function ensureManagedProjectDirectory(cfg: GatewayConfig, name: string):
   const normalized = normalizeProjectName(name)
   const root = resolve(cfg.projectsRoot)
   try {
-    if (mkdirSync(root, { recursive: true, mode: 0o770 }) !== undefined) chmodSync(root, 0o770)
+    mkdirSharedProjectSync(root, true)
   } catch (error) {
     if (isCodedError(error) && (error.code === 'EACCES' || error.code === 'EPERM')) {
       throw new Error('project-path-inaccessible', { cause: error })
@@ -192,7 +193,7 @@ export function ensureManagedProjectDirectory(cfg: GatewayConfig, name: string):
   const canonicalRoot = resolveProjectDirectory(root)
   const candidate = join(canonicalRoot, normalized)
   try {
-    if (mkdirSync(candidate, { recursive: true, mode: 0o770 }) !== undefined) chmodSync(candidate, 0o770)
+    mkdirSharedProjectSync(candidate, true)
   } catch (error) {
     // An existing file is resolved below so callers receive the stable
     // project-path-not-directory diagnostic; existing directories are reusable.
@@ -544,10 +545,10 @@ export class ProjectService {
     if (trimmed === '' || trimmed.length > 120) throw new Error('invalid project name')
     const slug = trimmed.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64) || 'project'
     const root = this.cfg.userProjectsRoot
-    mkdirSync(root, { recursive: true, mode: 0o770 })
+    mkdirSharedProjectSync(root, true)
     for (let attempt = 0; attempt < 5; attempt += 1) {
       const candidate = join(root, `${slug}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`)
-      try { mkdirSync(candidate, { mode: 0o770 }); return realpathSync(candidate) } catch (error) {
+      try { mkdirSharedProjectSync(candidate, false); return realpathSync(candidate) } catch (error) {
         if (isCodedError(error) && error.code === 'EEXIST') continue
         throw error
       }

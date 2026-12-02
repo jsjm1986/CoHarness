@@ -6,7 +6,7 @@
 
 ## 前置条件
 
-- 带 systemd 的 Linux、root 权限、Docker Compose、供一次性导入/回滚使用的 `sqlite3`，以及 Node 25（`/usr/local/bin/node`；nvm 布局需调整单元内路径）。创建共享项目单元使用的不可登录 `harness-project` 账户，创建各个 `HGW_PROJECT_PATH_ROOTS` 目录，并授予该账户这些根目录下每个项目目录所需的 Unix 读写权限。每个配置根都会成为管理员宿主机浏览器的一项顶层入口；根本身只能导航，导入项目必须是其严格后代。两个受控根都必须让后续创建的目录继承运行时访问权，例如执行 `install -d -o root -g harness-project -m 2770 /srv/harness/projects/admin /srv/harness/projects/user-projects`（无法使用组继承时改用等效默认 ACL）。setgid 父目录会让 Gateway 以 `0770` 创建的项目目录带上共享运行时组。
+- 带 systemd 的 Linux、root 权限、Docker Compose、供一次性导入/回滚使用的 `sqlite3`，以及 Node 25（`/usr/local/bin/node`；nvm 布局需调整单元内路径）。创建共享项目单元使用的不可登录 `harness-project` 账户，创建各个 `HGW_PROJECT_PATH_ROOTS` 目录，并授予该账户这些根目录下每个项目目录所需的 Unix 读写权限。每个配置根都会成为管理员宿主机浏览器的一项顶层入口；根本身只能导航，导入项目必须是其严格后代。两个受控根都必须让后续创建的目录继承运行时访问权，例如执行 `install -d -o root -g harness-project -m 2770 /srv/harness/projects/admin /srv/harness/projects/user-projects`（无法使用组继承时改用等效默认 ACL）。Gateway 单元以 `UMask=0077` 创建普通文件。新建受管项目目录时即授予属主和属组访问权限，并继承父目录的属组和默认 ACL。已有项目目录保留部署方配置的权限。
 - 钉死版本的 dsh：`npm install -g @deepseek-ai/dsh@0.1.0-rc.8`（升级 = 改版本号 + 滚动重启，绝不检出源码）。注意：开发 clone 里未提交的本地工作（例如 UI 改动）在合入上游前不在 npm 发行版内。
 - 公网域名的 DNS/入口控制权（Nginx 或 Cloudflare Tunnel）。
 - 运行文件监听器的宿主（HMR profile 或 `watch` 会话）需要覆盖被监听树的文件描述符上限：chokidar 监听器已在 macOS 26（arm64）`1048575` 软上限下验证无 `EMFILE`（errno -24）；启动时报 `EMFILE` 表示需要调大 `ulimit -n`，而非监听器缺陷。
@@ -198,7 +198,7 @@ RELEASE_NAME=coharness-REVISION
 
 复制 Windows 发布目录后，重新创建指向待发布目录的安装包目录链接。以待发布的 CLI 包清单为安装基准，通过 `createRuntimeResolution` 解析受管 Web profile。启用前根据待发布根目录核对安装包的真实路径。Gateway 报告就绪时，继承自旧发布目录的链接仍可能加载旧版 Host 或浏览器包。
 
-Windows 手动 `node-agent-task.ps1 -Restart` 和 `-Uninstall` 要求任务仅包含该脚本持有的一个动作。先暂停同安装目录内其他已启用任务，并确认 Gateway/Runtime 进程全部停止；无法读取进程清单时拒绝操作。正常 watchdog 故障恢复保持原样。不要使用调用 `taskkill /T /F`、停止 Runtime supervisor 或清扫 Gateway 进程树的旧部署脚本。工作无法安全停止时，使用独立数据库、身份、目录和端口验证候选，不替换生产。
+Windows 的 `-TaskName` 与 `-AlsoWatch` 指定计划程序根目录中的任务，名称支持空格。多个同伴任务以逗号或分号分隔，名称不得包含百分号、控制字符或 Windows 文件名保留字符。Windows 手动 `node-agent-task.ps1 -Restart` 和 `-Uninstall` 要求任务仅包含该脚本持有的一个动作。先暂停同安装目录内其他已启用任务，并确认 Gateway/Runtime 进程全部停止；无法读取进程清单时拒绝操作。正常 watchdog 故障恢复保持原样。不要使用调用 `taskkill /T /F`、停止 Runtime supervisor 或清扫 Gateway 进程树的旧部署脚本。工作无法安全停止时，使用独立数据库、身份、目录和端口验证候选，不替换生产。
 
 激活、自动回退与清理共用发布锁。激活期间会拒绝清理请求。当前版本、进程引用和打开的文件均会阻止清理。
 

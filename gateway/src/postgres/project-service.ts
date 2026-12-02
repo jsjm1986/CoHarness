@@ -1,9 +1,10 @@
+import { mkdirSharedProject } from '../shared-project-directory.ts'
 import { randomUUID } from 'node:crypto'
 import { localProjectDisplays,type NodeProjectCreation,type ProjectContentRef } from '../node-content-projects.ts'
 import { projectNamePolicy, reserveProjectName,withProjectNameProof,type ProjectNameMacAuthority, type ProjectNameRequest } from '../node-content-project-names.ts'
 import { NodeContentUnavailable,type NodeContentBinding,type NodeContentStore } from '../node-content-store.ts'
 import { realpathSync } from 'node:fs'
-import { mkdir, realpath, rm } from 'node:fs/promises'
+import { realpath, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { PoolClient } from 'pg'
 import { CollaborationDeniedError } from '../collaboration.ts'
@@ -171,12 +172,12 @@ export class PostgresProjectService {
     if (input.actorUserId !== undefined && (input.actorUserId !== input.ownerUserId
       || input.createdBy !== undefined && input.createdBy !== input.actorUserId)) throw new CollaborationDeniedError('forbidden')
     const name = normalizeProjectName(input.name)
-    await mkdir(this.cfg.userProjectsRoot, { recursive: true, mode: 0o770 })
+    await mkdirSharedProject(this.cfg.userProjectsRoot, true)
     let canonical: string | undefined
     for (let attempt = 0; attempt < 8; attempt += 1) {
       const candidate = join(this.cfg.userProjectsRoot, `${managedSlug(name)}-${randomUUID().slice(0, 12)}`)
       try {
-        await mkdir(candidate, { mode: 0o770 })
+        await mkdirSharedProject(candidate, false)
         canonical = await realpath(candidate)
         break
       } catch (error) {

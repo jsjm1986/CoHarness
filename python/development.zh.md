@@ -27,7 +27,7 @@ uv run --project python/sdk pytest
 
 `python/sdk/tests/test_bundled_runtime.py` 会运行可用的内置载体；某个载体的产物尚未构建时，会跳过该载体。仓库级测试政策见 [测试](../docs/testing.zh.md)。
 
-LibreOffice Kit 的 CI 负责可见 Office 内容检查：在 macOS、Windows 与 Linux 上，只要发布了匹配的引擎包，就通过其已安装的 Node API 与 CLI 进行检查。Harness 通过 installed-wheel smoke 验证重定位后的 Office sidecar；Python 测试会拒绝纯白、全透明、镜像翻转与无文字的输出。
+有匹配的引擎包可用时，LibreOffice Kit 的 CI 会在 macOS、Windows 与 Linux 上通过已安装的 Node API 与 CLI 检查 Office 的可见内容。Harness 通过 installed-wheel smoke 验证重定位后的 Office sidecar。每轮验收都将共用的用户技能目录（`DSH_AGENTS_HOME`）设为独立的空目录。在 macOS 上，如果卷支持写时复制，重定位会创建独立的写时复制文件。Python 测试会拒绝纯白、全透明、镜像翻转与无文字的输出。
 
 将 `DSH_OFFICE_TEST_ARTIFACTS` 设为一个新目录，即可保留 installed-wheel smoke 的 Office 输入、PNG、manifest 与失败诊断。CI 在成功与失败时都会上传这些文件；临时运行时文件除外。
 

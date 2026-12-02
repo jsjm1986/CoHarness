@@ -53,9 +53,31 @@ try {Assert-AgentControlSafe $task $env:CONTROL;Write-Output 'allowed'}catch{Wri
     },
   )
 
+  it.each([
+    ['-Watchdog', '-TaskName', '   '], ['-Watchdog', '-TaskName', 'name%'],
+    ['-Watchdog', '-AlsoWatch', 'Peer one;folder/peer'],
+    ['-Restart', '-TaskName', 'prefix*'], ['-Uninstall', '-TaskName', 'folder\\\\name'],
+    ['-Install', '-GatewayDir', '.', '-StateRoot', '.', '-AlsoWatch', 'First,Second?'],
+  ])('rejects a nonliteral task before accessing Task Scheduler (%j)', (...args) => {
+    const result = spawnSync(executable, ['-NoProfile', '-NonInteractive', '-File', control, ...args], { encoding: 'utf8', timeout: 30_000 })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('literal task names')
+  })
+
+  it.runIf(process.platform === 'win32' && process.env.HGW_TEST_WINDOWS_SCHEDULED_TASKS === '1')(
+    'round-trips task arguments through Task Scheduler and removes its private tasks', () => {
+      const fixture = resolve(import.meta.dirname, 'fixtures/windows-agent-task-arguments.ps1')
+      const vss = resolve(import.meta.dirname, '../deploy/node-content/vss-files.cs')
+      const result = spawnSync(executable, ['-NoProfile', '-NonInteractive', '-File', fixture, '-Template', control, '-VssSource', vss],
+        { encoding: 'utf8', timeout: 100_000 })
+      expect(result.status, result.stderr).toBe(0)
+      expect(result.stdout).toContain('PASS guarded uninstall')
+    }, 110_000,
+  )
+
   it('runs admission before restart and uninstall mutate scheduled tasks', () => {
     const source = readFileSync(control, 'utf8')
     expect(source.indexOf('Assert-AgentControlSafe $controlled')).toBeLessThan(source.indexOf('Unregister-ScheduledTask'))
-    expect(source.indexOf('Assert-AgentControlSafe $controlled')).toBeLessThan(source.indexOf('schtasks /end'))
+    expect(source.indexOf('Assert-AgentControlSafe $controlled')).toBeLessThan(source.indexOf('Stop-ScheduledTask -InputObject'))
   })
 })

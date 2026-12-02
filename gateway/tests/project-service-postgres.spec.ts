@@ -3,7 +3,7 @@ import type { RuntimeId } from '../src/runtime-catalog.ts'
 import { createHash, generateKeyPairSync, randomUUID } from 'node:crypto'
 import type { AddressInfo } from 'node:net'
 import { createServer } from 'node:http'
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import type { Pool, QueryResultRow } from 'pg'
@@ -1206,6 +1206,7 @@ describePg('PostgreSQL project creation and mutations', () => {
   it('removes only the new managed directory when an insert rolls back', async () => {
     const { cfg, context, creator, service } = await fixture()
     const retained = await service.createManaged({ name: 'Retained', ownerUserId: creator })
+    if (process.platform !== 'win32') expect((await stat(retained.path)).mode & 0o777).toBe(0o770)
     await writeFile(join(retained.path, 'retained.txt'), 'retained')
     await expect(service.createManaged({ name: 'Retained', ownerUserId: creator })).rejects.toThrow('duplicate project name')
     expect(await readdir(cfg.userProjectsRoot)).toEqual([basename(retained.path)])

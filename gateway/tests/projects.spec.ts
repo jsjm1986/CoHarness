@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -13,6 +14,15 @@ it('distinguishes sibling project and account directories on the host filesystem
   expect(projectPathsOverlap(projects,join(projects,'workspace'))).toBe(true)
   expect(isProjectPathIsolated(account,[projects])).toBe(false)
   expect(isProjectPathIsolated(join(projects,'..important'),[projects])).toBe(true)
+})
+
+it.skipIf(process.platform === 'win32')('preserves shared project permissions and the Gateway process umask', () => {
+  const root = mkdtempSync(join(tmpdir(), 'hgw-project-modes-'))
+  try {
+    const result = spawnSync(process.execPath, ['--import', 'tsx/esm', join(import.meta.dirname, 'fixtures/shared-project-permissions.mjs'), root],
+      { encoding: 'utf8', timeout: 20_000 })
+    expect(result.status, result.stderr).toBe(0)
+  } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
 async function setup() {
@@ -337,6 +347,7 @@ describe('ProjectService', () => {
       memberCount: 1,
     })
     expect(project.path.startsWith(realpathSync(cfg.userProjectsRoot))).toBe(true)
+    if (process.platform !== 'win32') expect(statSync(project.path).mode & 0o777).toBe(0o770)
     expect(projects.getById(project.id)?.members).toEqual([
       { userId: alice.id, username: 'alice', mode: 'rw' },
     ])
