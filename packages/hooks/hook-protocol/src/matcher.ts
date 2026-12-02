@@ -83,11 +83,26 @@ export function selectHookGroups(
 /** Time allowed for regex matching at one configured hook point. */
 export const DEFAULT_MAX_MATCHER_TIME_MS = 50
 
+/** Regex selection at a hook point exhausted its shared budget. */
+export class HookMatcherTimeoutError extends Error {
+  /**
+   * @param mode - the bridge's matching dialect.
+   * @param matcher - the regex being evaluated when the budget elapsed.
+   * @param budgetMs - the configured limit for the full hook point.
+   * @param durationMs - time spent evaluating regexes at the hook point.
+   */
+  constructor(mode: MatcherMode, readonly matcher: string, budgetMs: number, readonly durationMs: number) {
+    super(`${mode} hook matching exceeded ${budgetMs} ms`)
+    this.name = 'HookMatcherTimeoutError'
+  }
+}
+
 /**
  * Keep compiled matchers with one bridge and bound regex work on each event.
  * @param mode - the bridge's matching dialect.
  * @param maxTimeMs - the wall-clock budget shared by regex evaluations at a hook point.
  * @returns a selector that applies the hook permission before running its matcher.
+ * @throws {HookMatcherTimeoutError} when regex evaluation consumes the matching budget.
  */
 export function createHookGroupSelector(mode: MatcherMode, maxTimeMs: number): (
   groups: readonly MatcherGroup[] | undefined, query: string, permits: (hook: CommandHook) => boolean,
@@ -111,17 +126,21 @@ export function createHookGroupSelector(mode: MatcherMode, maxTimeMs: number): (
           if (!patterns.has(matcher)) patterns.set(matcher, compileRegex(matcher))
           const pattern = patterns.get(matcher)
           if (pattern === undefined) continue
-          if (timeLeft <= 0) throw new Error(`${mode} hook matching exceeded ${maxTimeMs} ms`)
           const before = performance.now()
+          let interrupted = false
           try {
             state.query = query
             state.pattern = pattern
             matches = evaluate.runInContext(context, { timeout: Math.max(1, Math.ceil(timeLeft)) }) === true
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException | undefined)?.code !== 'ERR_SCRIPT_EXECUTION_TIMEOUT') throw error
+            interrupted = true
           } finally {
             delete state.query
             delete state.pattern
             timeLeft -= performance.now() - before
           }
+          if (interrupted || timeLeft <= 0) throw new HookMatcherTimeoutError(mode, matcher, maxTimeMs, maxTimeMs - timeLeft)
         }
       }
       if (matches) selected.push(hooks.length === group.hooks.length ? group : { ...group, hooks })

@@ -1129,6 +1129,13 @@ def assert_installed_wheel_environment() -> Path:
         raise AssertionError(
             f"installed SDK does not require {expected_runtime_requirement}: {requirements}"
         )
+    layout = runpy.run_path(str(repo_root / "python" / "sdk-runtime" / "wheel_layout.py"))
+    dependencies = importlib.metadata.requires("deepseek-harness-runtime-bin") or []
+    for package, distribution in layout["RUNTIME_DISTRIBUTIONS"].items():
+        if package == "runtime":
+            continue
+        if f"{distribution}=={runtime_version}" not in dependencies or importlib.metadata.version(distribution) != runtime_version:
+            raise AssertionError(f"installed runtime companion {distribution} is not pinned and installed at {runtime_version}")
 
     prefix = Path(sys.prefix).resolve()
     imported: dict[str, Path] = {}

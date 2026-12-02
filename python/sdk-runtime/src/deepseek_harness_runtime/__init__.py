@@ -25,8 +25,8 @@ _ARCH_TAGS = {"x86_64": "x64", "amd64": "x64", "arm64": "arm64", "aarch64": "arm
 
 _EXE_ACQUISITION_HINT = (
     "Two ways to get the executable: run `scripts/build-exe-for-python-sdk.ts` (via tsx) in a "
-    "deepseek-harness checkout, or install the matching `deepseek-harness-runtime-bin` platform "
-    "wheel retained by the `build-exe-for-python-sdk` CI workflow. For local development "
+    "deepseek-harness checkout, or install `deepseek-harness-runtime-bin` with its matching platform "
+    "dependencies from the `build-exe-for-python-sdk` CI workflow. For local development "
     "against a repo source build, explicitly select the dev-only node carrier with "
     f"{RUNTIME_MODE_ENV_VAR}=node (or resolve_bundled_launch_args('node'))."
 )
@@ -53,7 +53,9 @@ def bundled_runtime_path() -> Path:
     it without touching callers).
     """
     tag = _current_platform_tag()
-    runtime_dir = bundled_package_dir() / "runtime"
+    root = bundled_package_dir()
+    payload = root / "payload"
+    runtime_dir = payload if payload.is_dir() else root / "runtime"
     extension = ".exe" if tag.startswith("win-") else ""
     path = runtime_dir / f"deepseek-harness-sdk-runtime-{tag}{extension}"
     if not path.is_file():

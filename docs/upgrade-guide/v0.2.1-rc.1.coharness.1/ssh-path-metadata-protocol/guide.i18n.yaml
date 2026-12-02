@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.1-rc.1.coharness.1/ssh-path-metadata-protocol/guide.md
 document:
-  en: 6faa738b5c1b43bd05ca79ee49b39c12c0790503
-  zh: 7739315f8eaa34a7eb2448c7f113e60461777fdb
+  en: da9306d4d9f7d405fa00852f82000546f9ce3f9a
+  zh: 53556972224387f8aa6113f0c94208905b347114
 /:
   en: 52809722ae6d9940
   zh: dd070c8e8fec9205
@@ -15,5 +15,5 @@ document:
   en: f6d7b10ee5e6afbb
   zh: daf9c07dc3a26ba9
 /upgrade-the-installed-helper-to-ssh-protocol-4/migration:
-  en: f09a31b55a366ab6
-  zh: bdb09b63f272935a
+  en: fdb325274272e9a5
+  zh: 6e64528dd6099f62

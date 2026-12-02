@@ -18,7 +18,7 @@
 
 - `inject`: `agents` · `llm` · `sessionPersistence` · `sessions`
 - `refs`: `Stream` (`@agentclientprotocol/sdk`)
-- `source`: [`packages/acp/acp/src/index.ts:73`](../packages/acp/acp/src/index.ts)
+- `source`: [`packages/acp/acp/src/index.ts:77`](../packages/acp/acp/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config: the provider/model selection used for each ACP-created agent. */
@@ -1704,7 +1704,7 @@ export interface HmrConfig extends ChokidarOptions {
 ## `@deepseek-ai/dsh-hooks-claude-code`
 
 - `inject`: `shell` · `sessionProjections` · `workingDirectory`
-- `source`: [`packages/hooks/hooks-claude-code/src/index.ts:60`](../packages/hooks/hooks-claude-code/src/index.ts)
+- `source`: [`packages/hooks/hooks-claude-code/src/index.ts:61`](../packages/hooks/hooks-claude-code/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config: where the CC hook config lives and its process environment. */
@@ -1753,7 +1753,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-hooks-codex`
 
 - `inject`: `shell` · `sessionProjections` · `workingDirectory`
-- `source`: [`packages/hooks/hooks-codex/src/index.ts:59`](../packages/hooks/hooks-codex/src/index.ts)
+- `source`: [`packages/hooks/hooks-codex/src/index.ts:60`](../packages/hooks/hooks-codex/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config: where the Codex hooks.json lives + the model name for payloads. */
@@ -1995,7 +1995,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-llm`
 
-- `source`: [`packages/llm/llm/src/index.ts:409`](../packages/llm/llm/src/index.ts)
+- `source`: [`packages/llm/llm/src/index.ts:411`](../packages/llm/llm/src/index.ts)
 
 ```ts config-catalog
 /** Runtime controls for bounded adapter-stream teardown. */
@@ -2839,7 +2839,7 @@ export interface PlanModeConfig {
 ## `@deepseek-ai/dsh-plugin-manager`
 
 - `inject`: `loader` · `profileContext`
-- `source`: [`packages/boot/plugin-manager/src/index.ts:44`](../packages/boot/plugin-manager/src/index.ts)
+- `source`: [`packages/boot/plugin-manager/src/index.ts:47`](../packages/boot/plugin-manager/src/index.ts)
 
 ```ts config-catalog
 /** The pnpm executable, registries, and limits for diagnostics, lookups and connection checks. */
@@ -3051,16 +3051,18 @@ export type Config = LocalConfig
 
 ## `@deepseek-ai/dsh-remote-desktop-stream`
 
-- `source`: [`packages/remote-desktop/remote-desktop-stream/src/index.ts:32`](../packages/remote-desktop/remote-desktop-stream/src/index.ts)
+- `source`: [`packages/remote-desktop/remote-desktop-stream/src/index.ts:35`](../packages/remote-desktop/remote-desktop-stream/src/index.ts)
 
 ```ts config-catalog
 /** Complete config after schemastery applies every field default. */
 type ResolvedConfig = Required<Config>
 
-/** Plugin config: the mounted pathname. */
+/** Upgrade pathname and inbound WebSocket message limit. */
 export interface Config {
   /** Exact pathname the stream upgrade route serves; clients append `?token=`. */
   streamPath?: string
+  /** Maximum bytes in one binary message sent by the browser. */
+  maxMessageBytes?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-remote-desktop-stream -->
@@ -3070,7 +3072,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-remote-desktop-vnc`
 
-- `source`: [`packages/remote-desktop/remote-desktop-vnc/src/index.ts:104`](../packages/remote-desktop/remote-desktop-vnc/src/index.ts)
+- `source`: [`packages/remote-desktop/remote-desktop-vnc/src/index.ts:109`](../packages/remote-desktop/remote-desktop-vnc/src/index.ts)
 
 ```ts config-catalog
 type ResolvedConfig = Required<Config>
@@ -3128,6 +3130,10 @@ export interface Config {
   probeTimeoutMs?: number
   /** Milliseconds a negotiated RFB handshake may take before failing. */
   handshakeTimeoutMs?: number
+  /** Store Systemd Runtime configuration and audit through the authenticated Gateway. */
+  gatewayStore?: boolean
+  /** Milliseconds allowed for one Gateway storage request. */
+  gatewayStoreTimeoutMs?: number
   /** Maximum interval between checks for grant edits from another process while attached. */
   grantRefreshIntervalMs?: number
 }
@@ -3782,13 +3788,17 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-ssh`
 
-- `source`: [`packages/ssh/ssh/src/index.ts:35`](../packages/ssh/ssh/src/index.ts)
+- `source`: [`packages/ssh/ssh/src/index.ts:39`](../packages/ssh/ssh/src/index.ts)
 
 ```ts config-catalog
 /** Deployment-owned SSH identity and installed helper; no model argument selects these values. */
 export interface Config {
   /** OpenSSH host alias, including its existing user, key and known-host configuration. */
   host: string
+  /** Absolute local OpenSSH configuration file. Omit to use OpenSSH's default files. */
+  sshConfigFile?: string
+  /** Absolute local OpenSSH executable. Windows defaults to the client shipped with Git for Windows. */
+  sshExecutable?: string
   /** Explicit script or self-contained executable invocation. */
   launch: HelperLaunch
   /** Absolute path to the installed, bundled helper entry. */

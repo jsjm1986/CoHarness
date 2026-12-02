@@ -620,13 +620,9 @@ Source: [`packages/goal/goal/src/domain.ts:67`](../packages/goal/goal/src/domain
 
 ```ts persistence-catalog
 /**
- * A hook command was invoked at a hook point — a log-only record (like
- * `compaction/*`; NOT a {@link SurfaceEventType}, carries no `surfaceOp`).
- * `dialect` is the bridge that ran it (`claude`/`codex`), `point`
- * the hook point (`PreToolUse`, `Stop`, …), `matcher` the matcher-group
- * pattern that selected it (absent for match-all), `handlerId` a stable id
- * for the command (so an invoked/result pair correlates). `turn` is the open
- * turn the invocation lives inside.
+ * A hook command or a failed matcher attempt at a hook point. Log-only.
+ * The bridge records its dialect, the matcher when present, and an
+ * invocation identifier shared with the result inside the open turn.
  */
 'hook/invoked': {
   turn: number
@@ -637,7 +633,7 @@ Source: [`packages/goal/goal/src/domain.ts:67`](../packages/goal/goal/src/domain
 }
 ```
 
-Source: [`packages/hooks/hook-protocol/src/types.ts:19`](../packages/hooks/hook-protocol/src/types.ts)
+Source: [`packages/hooks/hook-protocol/src/types.ts:15`](../packages/hooks/hook-protocol/src/types.ts)
 
 <a id="hookresult--log-only"></a>
 
@@ -660,7 +656,7 @@ Source: [`packages/hooks/hook-protocol/src/types.ts:19`](../packages/hooks/hook-
 }
 ```
 
-Source: [`packages/hooks/hook-protocol/src/types.ts:31`](../packages/hooks/hook-protocol/src/types.ts)
+Source: [`packages/hooks/hook-protocol/src/types.ts:27`](../packages/hooks/hook-protocol/src/types.ts)
 
 ### `image/*`
 
@@ -4958,7 +4954,7 @@ SHA-256: `8a6e1ec9e8db346b0e02f027db73c07a94f067a26d40c1aef1abd09c47ce7ba0`
 
 SHA-256: `119abe2b9c0b2f46ecb31d82b9acba4d4b30e049f655e2475e8b4ae12d5a9e25`
 
-Sources: [`packages/hooks/hook-protocol/src/types.ts:19`](../packages/hooks/hook-protocol/src/types.ts)
+Sources: [`packages/hooks/hook-protocol/src/types.ts:15`](../packages/hooks/hook-protocol/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -4988,7 +4984,7 @@ SHA-256: `e75916628f3f10c2d50658bd143052a46285fbf1a9a700ba54947614603d26b4`
 
 SHA-256: `8ad45ad053b4d89f8865c17cc9ff3b8748e86045f3f0fb816269a34af2619141`
 
-Sources: [`packages/hooks/hook-protocol/src/types.ts:31`](../packages/hooks/hook-protocol/src/types.ts)
+Sources: [`packages/hooks/hook-protocol/src/types.ts:27`](../packages/hooks/hook-protocol/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -8082,7 +8078,7 @@ Sources: [`packages/goal/goal/src/types.ts:63`](../packages/goal/goal/src/types.
 
 SHA-256: `a6b41f5bede8094d7bf635be5d69b1bd7a25e006ca9cf9415bceb9322f1a7feb`
 
-Sources: [`packages/hooks/hook-protocol/src/types.ts:48`](../packages/hooks/hook-protocol/src/types.ts)
+Sources: [`packages/hooks/hook-protocol/src/types.ts:44`](../packages/hooks/hook-protocol/src/types.ts)
 
 One of:
 

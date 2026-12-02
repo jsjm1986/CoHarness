@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-06-30-hook-bridges.md
 document:
-  en: 806e6851f0d71856698755f7dc7a502d0f86480e
-  zh: 1648cbb16a9d091782dbdc50e9b010bf1f4d4ed8
+  en: 6236db55b9331973da5f99356e354b1f0afdc1c2
+  zh: f74651ee350593aa7e602c8ffc3b78fa6b8fba41
 /agent-note-dsh-hooks-claude-code-dsh-hooks-codex-the-claude-code-codex-hook-bridges:
   en: cda23626c478d1bb
   zh: b06fae512c8a89e6
@@ -18,8 +18,8 @@ document:
   en: 47fddb515c0ab741
   zh: 2c9133c2f5ca6846
 /agent-note-dsh-hooks-claude-code-dsh-hooks-codex-the-claude-code-codex-hook-bridges/decision/context-source-is-always-the-plugin-the-mislabel-guard:
-  en: 31aa2afaa60c7b82
-  zh: 7c9483474d3c4650
+  en: e91b3ea893410752
+  zh: be99fa06b69ab7d0
 /agent-note-dsh-hooks-claude-code-dsh-hooks-codex-the-claude-code-codex-hook-bridges/decision/adding-context-is-not-a-veto-delegate-then-prepend:
   en: 83b569408c717ea0
   zh: 5a5b9ebfd248d3ad

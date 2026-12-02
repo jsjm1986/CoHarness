@@ -68,9 +68,9 @@ Repository contributors can select either development route; both execute the no
 
 ## Build distributions
 
-The root `package.json` version is authoritative for both Python distributions. The staging script injects that version into both wheels and pins the SDK to the same `deepseek-harness-runtime-bin` version.
+The root `package.json` supplies the version for the SDK and all four Runtime distributions. The SDK pins `deepseek-harness-runtime-bin`, which pins each companion distribution to the same version.
 
-Build the pure SDK wheel once and one runtime wheel on each native platform:
+Build the SDK wheel once and the complete Runtime set on each native platform:
 
 ```sh
 version="$(python - <<'PY'
@@ -84,21 +84,21 @@ python scripts/build-python-release.py --package sdk --output-dir dist-python
 python scripts/build-python-release.py --package runtime --platform macos-arm64 --runtime-exe dist-exe/deepseek-harness-sdk-runtime-macos-arm64 --output-dir dist-python
 pip install \
   "dist-python/deepseek_harness_sdk-$version-py3-none-any.whl" \
-  "dist-python/deepseek_harness_runtime_bin-$version-py3-none-macosx_14_0_arm64.whl"
+  dist-python/deepseek_harness_runtime_*-"$version"-py3-none-macosx_14_0_arm64.whl
 ```
 
-The runtime distribution is wheel-only. The release pipeline publishes five platform wheels with the pure SDK wheel: Linux x64, Linux arm64, macOS 14 or newer on arm64 and x64, and Windows x64 (`win_amd64`). A `python-v<repository-version>` tag is accepted only when it matches the repository version; prerelease repository versions such as `0.0.1-rc.1` use their normalized PEP 440 spelling, such as `0.0.1rc1`, inside wheel filenames and metadata. The CoHarness version `0.1.2-alpha.3.coharness.1` uses the public spelling `0.1.2a3.post1` in Python wheel filenames and metadata, because a PEP 440 local version is not suitable for a public index.
+The Runtime distributions publish wheels only. The public release carries the SDK wheel and four wheels per native target across five targets: Linux x64, Linux arm64, macOS 14 or newer on arm64 and x64, and Windows x64 (`win_amd64`). A `python-v<repository-version>` tag is accepted only when it matches the repository version; prerelease repository versions such as `0.0.1-rc.1` use their normalized PEP 440 spelling, such as `0.0.1rc1`, inside wheel filenames and metadata. The CoHarness version `0.1.2-alpha.3.coharness.1` uses the public spelling `0.1.2a3.post1` in Python wheel filenames and metadata, because a PEP 440 local version is not suitable for a public index.
 
 ## Validate a release candidate
 
-Label a pull request `python-release-dry-run`, or manually run the GitHub `Release (Python)` workflow with `publish=false`, to build all five platform wheels plus the SDK wheel, install the Linux release set on Python 3.10 and 3.14, check exact filenames and metadata, enforce PyPI's default per-file size limit, and retain one aggregate artifact with SHA-256 hashes. Both paths have no registry credentials; a pull request run cannot enter either publication job.
+Label a pull request `python-release-dry-run`, or manually run the GitHub `Release (Python)` workflow with `publish=false`, to build the four Runtime wheels for all five platforms plus the SDK wheel, install the Linux release set on Python 3.10 and 3.14, check exact filenames and metadata, enforce PyPI's default per-file size limit, and retain one aggregate artifact with SHA-256 hashes. Both paths have no registry credentials; a pull request run cannot enter the publication jobs.
 
 Public publication runs from the private automation repository. Package metadata points to the separate read-only public source mirror, which does not run release Actions. The private repository defines the repository variable `PYPI_PUBLISHER_REPOSITORY` as its own `owner/name` and keeps `PUBLIC_PYPI_RELEASE_ENABLED=false` except during an intentional release.
 
-Separate runtime and SDK jobs let an SDK upload failure resume without resending immutable runtime files. They accept `publish=true` only when the workflow runs from the configured publisher repository at the matching `python-v*` tag and the protected `pypi-runtime` and `pypi` environments approve the runtime and SDK jobs, respectively. PyPI Trusted Publishing still supplies short-lived OIDC credentials, but public attestations are disabled because they would disclose the private publisher identity.
+The companion jobs publish each distribution before the executable wheel, which precedes the SDK upload. Retry a failed downstream job without resending successful upstream releases. Publication requires the configured repository, matching `python-v*` tag and protected `pypi-runtime` and `pypi` environments. Before the first release, register `deepseek-harness-runtime-office`, `deepseek-harness-runtime-tools` and `deepseek-harness-runtime-python` with the same workflow and `pypi-runtime` environment as `deepseek-harness-runtime-bin`. PyPI Trusted Publishing still supplies short-lived OIDC credentials, but public attestations are disabled because they would disclose the private publisher identity.
 
 ## Static validation and typing
 
 Run `pnpm run check:python:static` from the repository root. The locked quality group pins Ruff and checks syntax, undefined names and selected definite errors without formatting the SDK. Python CI executes this check alongside pytest. Strict mypy remains outside the required lane; the SDK owner reassesses its recorded typing debt when public API types change or the next upstream SDK update arrives.
 
-Python publication also requires the exact-commit run IDs described in [release evidence](../scripts/release/README.md); both protected publishers revalidate the tested wheels before upload.
+Python publication also requires the exact-commit run IDs described in [release evidence](../scripts/release/README.md); the protected publication jobs revalidate the tested wheels before upload.

@@ -67,7 +67,7 @@ interface ReadOnlyCredentialLayer {
   /** Return whether this layer exclusively owns one reference. */
   owns(ref: CredentialRef): boolean
   /** Resolve an owned reference without falling through to the writable provider source. */
-  resolve(ref: CredentialRef, model?: ModelCredentialUse): Promise<ResolvedCredential | undefined>
+  resolve(ref: CredentialRef, model?: ModelCredentialUse, signal?: AbortSignal): Promise<ResolvedCredential | undefined>
   /** Describe an owned reference without exposing its value. */
   describe(ref: CredentialRef): Promise<CredentialInfo>
 }

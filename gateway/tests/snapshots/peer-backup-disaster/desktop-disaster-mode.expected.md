@@ -8,7 +8,7 @@
   - paragraph: Scope Project space · [project] · 15 min
   - paragraph: Protected through 1/1/2026, 12:00:00 AM · Covered 3 · Gaps 0
   - paragraph: The latest recovery point is older than its recovery point objective
-  - paragraph: Pending — · Latest rehearsal — Queued
+  - paragraph: Pending — · Latest rehearsal 1/1/2026, 12:01:00 AM Verified 0.0 s
   - paragraph: Waiting for a capacity measurement from the receiver
   - group: Deployment identity
   - button "Back up now"

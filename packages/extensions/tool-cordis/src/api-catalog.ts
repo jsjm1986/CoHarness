@@ -4120,6 +4120,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Expose one local service exclusively through a remote loopback listener.',
         parameters: [{ name: 'localPort', description: 'TCP port of the caller-owned service on local 127.0.0.1.' }, { name: 'beforeClose', description: 'abort and join that service before its SSH transport is released.' }, { name: 'signal', description: 'optional cancellation; omission keeps the forward until explicit or connection cleanup. An allocation already sent to OpenSSH settles before cancellation rolls it back.' }],
         returns: 'the requested remote loopback port and its idempotent, retained cleanup owner.',
+        throws: ['On Windows, before allocating a remote listener.'],
       },
       {
         signature: 'dispose(): Promise<void>',

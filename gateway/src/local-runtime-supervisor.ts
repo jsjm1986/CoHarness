@@ -97,6 +97,11 @@ async function supervise(input: unknown): Promise<void> {
         killJob?.terminate(1)
         process.exit(0)
       }
+      if (record.nativeRange === undefined && record.groupPid !== undefined) {
+        try { record = await lease.recordPosixGroupStop() } catch (error) {
+          console.error('[gateway] local Runtime POSIX group stop evidence unavailable', { generation: record.identity.generation, error })
+        }
+      }
       // This process is the live group leader, so this PID cannot refer to a reused group.
       process.kill(-process.pid, 'SIGKILL')
       throw new Error('Local runtime group kill returned')

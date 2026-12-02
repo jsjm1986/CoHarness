@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-09-22-gateway-profile-management-authority.md
 document:
-  en: 805d14be0eb29a0a7de4aecfb97691971797a824
-  zh: cb81e38368823b2fd021a1a7a0bd1e9fb3ab8197
+  en: 852b1634ce475c4b5cb445423bd72b67c1e49290
+  zh: 77163063307bedc3460323693d98157ec5a0c0c6
 /agent-note-gateway-authority-for-profile-management:
   en: e4f8e4cc3efbbb72
   zh: 22a552c21b4e65f7
@@ -12,8 +12,8 @@ document:
   en: df6383897edfbb58
   zh: 258f4c9d9108234a
 /agent-note-gateway-authority-for-profile-management/decision:
-  en: 6a6d317aa66c124b
-  zh: 7d74702fa8e7dc43
+  en: 38440e0d20dae872
+  zh: 6eb22c14eb0061d9
 /agent-note-gateway-authority-for-profile-management/administrative-workflow:
   en: d5640dedf0705424
   zh: 3778b600414d044e

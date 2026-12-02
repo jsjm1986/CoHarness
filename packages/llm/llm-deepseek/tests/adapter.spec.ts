@@ -260,6 +260,33 @@ describe('direct Messages HTTP', () => {
     }
   })
 
+  it.each([false, true])('settles a caller cancellation after the first text delta (managed=%s)', async (managed) => {
+    const stopped = Promise.withResolvers<undefined>()
+    const http = await endpoint((response) => {
+      response.once('close', () => { stopped.resolve(undefined) })
+      response.write(sse(textEvents.slice(0, 3)))
+    })
+    const { ctx } = await context()
+    await ctx.plugin(LlmRuntime)
+    ctx.llm.registerAdapter(['deepseek-official'], adapter({ baseURL: http.url }))
+    const release = vi.fn(async () => {})
+    const uncertain = vi.fn(async () => {})
+    if (managed) ctx.provide('resourceBudget', {
+      acquire: async () => ({ signal: new AbortController().signal, release, uncertain }),
+    })
+    const controller = new AbortController()
+    const finishes: string[] = []
+    for await (const chunk of ctx.llm.stream(options({ signal: controller.signal }))) {
+      if (chunk.type === 'text-delta') controller.abort()
+      if (chunk.type === 'finish') finishes.push(chunk.reason.kind)
+    }
+    await stopped.promise
+    expect(http.requests).toHaveLength(1)
+    expect(finishes).toEqual(['aborted'])
+    expect(uncertain).not.toHaveBeenCalled()
+    expect(release).toHaveBeenCalledTimes(managed ? 1 : 0)
+  })
+
   it('retains its model permit until the stalled Messages body ends', async () => {
     const { ctx } = await context()
     await ctx.plugin(LlmRuntime)

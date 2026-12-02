@@ -178,12 +178,17 @@ it.skipIf(process.env.DSH_STAGEHAND_E2E !== '1')('admits the built attachment Wo
 })
 
 it.skipIf(process.env.DSH_STAGEHAND_E2E !== '1' || !process.env.DSH_STAGEHAND_PROVIDER || !process.env.DSH_STAGEHAND_MODEL || !process.env.DSH_STAGEHAND_MODEL_API_KEY)('extracts a controlled heading using an independently configured host model', { timeout: 120_000, retry: 0 }, async ({ signal }) => {
+  const credentialRef = 'STAGEHAND_TEST_API_KEY'
+  const previous = process.env.STAGEHAND_TEST_API_KEY
+  const key = process.env.DSH_STAGEHAND_MODEL_API_KEY
+  if (!key) throw new Error('DSH_STAGEHAND_MODEL_API_KEY is required for this test')
   const server = createServer((_request, response) => {
     response.setHeader('content-type', 'text/html')
     response.end('<!doctype html><h1>Stagehand structured result</h1>')
   })
   const ctx = new Context()
   try {
+    process.env.STAGEHAND_TEST_API_KEY = key
     await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve) })
     const address = server.address()
     if (address === null || typeof address === 'string') throw new Error('Missing fixture address')
@@ -192,7 +197,7 @@ it.skipIf(process.env.DSH_STAGEHAND_E2E !== '1' || !process.env.DSH_STAGEHAND_PR
     await ctx.plugin(BrowserUseRegistry)
     const model = stagehandModelSchema.parse({ provider: process.env.DSH_STAGEHAND_PROVIDER, model: process.env.DSH_STAGEHAND_MODEL })
     const provider = await import('@deepseek-ai/dsh-llm-pi-ai')
-    await ctx.plugin(provider, { providers: { [model.provider]: { apiKeyEnv: 'DSH_STAGEHAND_MODEL_API_KEY' } } })
+    await ctx.plugin(provider, { providers: { [model.provider]: { apiKeyEnv: credentialRef } } })
     await ctx.plugin(Provider, { model, mode: 'launch', ...process.env.DSH_BROWSER_EXECUTABLE === undefined ? {} : { executablePath: process.env.DSH_BROWSER_EXECUTABLE } })
     const harness = await mountAgentLoopTestHarness(ctx)
     const agent = await harness.create(SessionId('stagehand-real-model'), {})
@@ -207,8 +212,13 @@ it.skipIf(process.env.DSH_STAGEHAND_E2E !== '1' || !process.env.DSH_STAGEHAND_PR
     expect(JSON.stringify(result.content)).toContain('Stagehand structured result')
     expect(agent.session.snapshotEvents().some(event => event.type === 'browser-use/stagehand-llm-request')).toBe(true)
   } finally {
-    await ctx.fiber.dispose()
-    await new Promise<void>((resolve, reject) => { server.close((error) => { if (error) reject(error); else resolve() }) })
+    try { await ctx.fiber.dispose() } finally {
+      if (previous === undefined) delete process.env.STAGEHAND_TEST_API_KEY
+      else process.env.STAGEHAND_TEST_API_KEY = previous
+      if (server.listening) {
+        await new Promise<void>((resolve, reject) => { server.close((error) => { if (error) reject(error); else resolve() }) })
+      }
+    }
   }
 })
 

@@ -42,6 +42,7 @@ import {
   runHook,
   createHookGroupSelector,
   DEFAULT_MAX_MATCHER_TIME_MS,
+  selectHookPoint,
   type HookOutput,
   type CommandHook,
   type MergedHookOutcome,
@@ -177,7 +178,11 @@ export function apply(ctx: Context, config: Config): void {
   const runPoint = trackHookPoints<HookPointOptions>(detached, async (point, matchQuery, payload, opts) => {
     const permits = (hook: CommandHook): boolean =>
       recoveryHookPermitted(ctx, { dialect: 'claude-code', configPath, point, command: hook.command, configSha256 })
-    const groups = selectGroups(parsed[point], matchQuery, permits)
+    const selection = selectHookPoint(() => selectGroups(parsed[point], matchQuery, permits), {
+      dialect: 'claude-code', point, session: opts.agent?.session, turn: opts.turn, signal: opts.signal, nextHandlerId, stderrSummaryMaxChars,
+    })
+    if ('denied' in selection) return selection.denied
+    const { groups } = selection
     if (groups.length === 0) return mergeHookOutputs([])
     const outputs: HookOutput[] = []
     const workdir = opts.agent === undefined ? undefined

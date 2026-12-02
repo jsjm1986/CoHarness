@@ -15,6 +15,7 @@ import { RUNTIME_SHUTDOWN_OUTCOME_HEADER } from './runtime-shutdown.ts'
 import { RuntimeCatalogError, type RuntimeId, type RuntimeNodeId } from './runtime-catalog.ts'
 import { RuntimeCapacityError } from './runtime-capacity.ts'
 import { RuntimeAccountError } from './launcher.ts'
+import { LocalRuntimeRebootRequiredError } from './local-runtime-control.ts'
 import { NodeResourceBudgetError } from './node-resource-budget.ts'
 import { PostgresCheckoutQueueFullError } from './postgres/database.ts'
 import type { AuditFamily } from './audit.ts'
@@ -175,6 +176,7 @@ async function mapInBatches<T, R>(
 function mapError(error: unknown): { status: number; error: string; code?: string } {
   if (error instanceof AdministratorReadUnavailableError) return { status: 503, error: error.message, code: 'admin-authorization-unavailable' }
   if (error instanceof RuntimeAccountError) return { status: error.status, error: error.message, code: error.code }
+  if (error instanceof LocalRuntimeRebootRequiredError) return { status: 503, error: error.message, code: error.code }
   if (error instanceof RuntimeCatalogError) return { status: error.status, error: error.code, code: error.code }
   if (error instanceof RuntimeGenerationConflictError) return { status: 409, error: error.message, code: error.code }
   if (error instanceof RuntimeManagementError) return { status: error.status, error: error.code, code: error.code }

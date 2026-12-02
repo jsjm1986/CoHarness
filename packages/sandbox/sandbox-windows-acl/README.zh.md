@@ -113,6 +113,8 @@ Authenticated Users 在两种列表中都不存在——WMI 命名空间安全�
 
 面向 seam 的形态是 runner 入口（`./runner`）：`dsh-sandbox-local` 在调用者命令的位置 spawn 的 argv 前缀包装——与 bwrap/landlock-run/sandbox-exec 同一架构。runner 创建受限令牌，在它之下 spawn 包装后的 argv，调用者的 stdio 直接透传，把子进程包进 `KILL_ON_JOB_CLOSE` job，镜像子进程的退出码，并在退出时撤销其自行管理的临时授权。提供方将 `--failure-report` 作为首个选项时，runner 仅在命令启动前失败时独占创建该文件。启动消费方在结算后读取文件。提供方缓存结果以供重复观察，消费方在启动结算或放弃时释放私有报告。
 
+ACL 修改使用宿主机上按路径划分的文件锁。提供方打开锁文件本身，通过原生句柄核对重解析点和目录属性后才加锁。无法核对属性时不修改 ACL。
+
 ```sh
 node runner.js --workspace <dir> --temp <dir> --mode <read-only|workspace-write> [--write-sid <S-1-4-…> --temp-write-sid <S-1-4-…>] -- <argv...>
 ```

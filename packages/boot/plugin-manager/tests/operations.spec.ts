@@ -6,7 +6,9 @@ import { tmpdir } from 'node:os'
 import { PassThrough } from 'node:stream'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { getDshRuntimeVersion, initProfile, readProfileManifest } from '@deepseek-ai/dsh-app-boot'
+import { ResourceAdmissionError } from '@deepseek-ai/dsh-resource-budget'
 import { anchorPathSpec, readProfileRegistry, runPluginCommand, runProfilePnpm, viewProfilePackage } from '../src/operations.ts'
+import { PackageProcessCleanupError, type PackageProcessSpawn } from '../src/package-process.ts'
 
 /** What execa resolves for a run that settled, including the buffered output the pre-install lookup is read for. */
 interface FakeOutcome {
@@ -16,6 +18,7 @@ interface FakeOutcome {
   stderr?: string
   code?: string
   shortMessage?: string
+  timedOut?: boolean
 }
 
 /** The child execa hands back, including the descriptors an inherited CLI run reports as null. */
@@ -91,7 +94,7 @@ function fixture() {
 
 function result(
   exitCode: number | undefined, output: string, mutate: () => void = () => {},
-  details: { code?: string; shortMessage?: string } = {},
+  details: Pick<FakeOutcome, 'code' | 'shortMessage' | 'timedOut'> = {},
 ) {
   const stdout = new PassThrough()
   const stderr = new PassThrough()
@@ -386,6 +389,118 @@ it('repairs a profile that had no lockfile without creating one', async () => {
   expect(existsSync(join(dir, 'pnpm-lock.yaml'))).toBe(false)
   expect(command.run).toHaveBeenLastCalledWith(expect.anything(), ['install', '--config.lockfile=false'], expect.anything())
   expect(outcome.output).toContain('and node_modules')
+})
+
+it.each([undefined, 5000])('admits the compatibility read, writer and restorative install separately (%s)', async (idleTimeoutMs) => {
+  const { dir, context } = fixture()
+  const manifest = readFileSync(join(dir, 'package.json'), 'utf8')
+  const observed: string[] = []
+  const repairDeadline = new AbortController()
+  const timeout = AbortSignal.timeout.bind(AbortSignal)
+  const timers = vi.spyOn(AbortSignal, 'timeout').mockImplementation(ms => ms === idleTimeoutMs ? repairDeadline.signal : timeout(ms))
+  onTestFinished(() => { timers.mockRestore() })
+  const spawn = vi.fn<PackageProcessSpawn>(async (spec) => {
+    const [, action] = spec.argv
+    if (action === 'add') installGuarded(dir, 'incompatible')
+    if (action === 'install' && idleTimeoutMs !== undefined) repairDeadline.abort()
+    const stdout = new PassThrough()
+    const stderr = new PassThrough()
+    stdout.end('install progress\n')
+    stderr.end()
+    return {
+      stdin: undefined, control: undefined,
+      stdout: spec.stdio.stdout === 'pipe' ? stdout : undefined,
+      stderr: spec.stdio.stderr === 'pipe' ? stderr : undefined,
+      collected: { stdout: { readFrom: () => ({ text: '{}', nextOffset: 2, lossy: false }) } },
+      done: Promise.resolve({ exitCode: 0, signal: null }),
+      terminate() {},
+      async waitForExit() { observed.push(action ?? ''); return true },
+    }
+  })
+  const result = await runProfilePnpm(context, ['add', 'incompatible'], {
+    execution: 'service', outputBytes: 8192, spawn, ...idleTimeoutMs === undefined ? {} : { idleTimeoutMs },
+  })
+  expect(result.exitCode).toBe(1)
+  expect(result.output).toContain(idleTimeoutMs === undefined ? 'and node_modules' : 'node_modules could not be reinstalled')
+  expect(result.output).toContain('install progress')
+  expect(observed).toEqual(['view', 'add', 'install'])
+  expect(spawn.mock.calls.map(([request]) => request.resourceOrigin)).toEqual(Array(3).fill('infrastructure'))
+  expect(readFileSync(join(dir, 'package.json'), 'utf8')).toBe(manifest)
+  expect(existsSync(join(dir, '.plugin-manager', 'run.json'))).toBe(false)
+  expect(command.run).not.toHaveBeenCalled()
+})
+
+it('discards a timed-out compatibility response even when it contains a package manifest', async () => {
+  const { context } = fixture()
+  const compatibility = JSON.stringify({ name: 'fixture', version: '1.0.0', peerDependencies: { '@deepseek-ai/dsh-app-boot': '>=999.0.0' } })
+  command.run.mockImplementationOnce(() => result(0, compatibility, undefined, { timedOut: true }))
+  await expect(runProfilePnpm(context, ['add', 'fixture'], { execution: 'service', outputBytes: 8192 }))
+    .resolves.toMatchObject({ exitCode: 0 })
+  expect(command.run).toHaveBeenCalledTimes(2)
+})
+
+it('refuses the install when its compatibility lookup cannot acquire a process permit', async () => {
+  const { context, dir } = fixture()
+  const denied = new ResourceAdmissionError('refused', 'fixture has zero capacity')
+  const spawn = vi.fn<PackageProcessSpawn>(async () => { throw denied })
+  await expect(runProfilePnpm(context, ['add', 'fixture'], { execution: 'service', outputBytes: 8192, spawn })).rejects.toBe(denied)
+  expect(spawn).toHaveBeenCalledOnce()
+  expect(existsSync(join(dir, '.plugin-manager', 'run.json'))).toBe(false)
+})
+
+it.each([true, false])('keeps the writer record only if launch failure leaves process ownership uncertain (%s)', async (unconfirmed) => {
+  const { context, dir } = fixture()
+  const failure = unconfirmed ? new Error('lost launch observation') : new ResourceAdmissionError('refused', 'fixture has zero capacity')
+  const spawn = vi.fn<PackageProcessSpawn>(async () => { throw failure })
+  const run = runProfilePnpm(context, ['install'], { execution: 'service', outputBytes: 8192, spawn })
+  if (unconfirmed) {
+    await expect(run).rejects.toBeInstanceOf(PackageProcessCleanupError)
+    await expect(run).rejects.toHaveProperty('cause', failure)
+  }
+  else await expect(run).rejects.toBe(failure)
+  expect(existsSync(join(dir, '.plugin-manager', 'run.json'))).toBe(unconfirmed)
+})
+
+it('reports a managed executable startup failure after confirming its cleanup', async () => {
+  const { context, dir } = fixture()
+  const spawn: PackageProcessSpawn = async () => ({
+    stdin: undefined, stdout: undefined, stderr: undefined, control: undefined, collected: {},
+    done: Promise.resolve().then(() => { throw Object.assign(new Error('missing pnpm'), { code: 'ENOENT' }) }),
+    terminate() {}, async waitForExit() { return true },
+  })
+  const result = await runProfilePnpm(context, ['install'], { execution: 'service', outputBytes: 8192, spawn })
+  expect(result.exitCode).toBe(127)
+  expect(result.output).toContain('missing pnpm')
+  expect(existsSync(join(dir, '.plugin-manager', 'run.json'))).toBe(false)
+})
+
+it('terminates the managed range when an installation produces no progress', async () => {
+  const { context } = fixture()
+  const stdout = new PassThrough()
+  const done = Promise.withResolvers<{ exitCode: null; signal: 'SIGTERM' }>()
+  const terminate = vi.fn(() => { stdout.end(); done.resolve({ exitCode: null, signal: 'SIGTERM' }) })
+  const spawn: PackageProcessSpawn = async () => ({
+    stdin: undefined, stdout, stderr: undefined, control: undefined, collected: {},
+    done: done.promise, terminate, async waitForExit() { return true },
+  })
+  const result = await runProfilePnpm(context, ['install'], {
+    execution: 'service', outputBytes: 8192, spawn, idleTimeoutMs: 10,
+  })
+  expect(result.timedOut).toBe(true)
+  expect(terminate).toHaveBeenCalled()
+})
+
+it('returns a managed inspection startup error and propagates unconfirmed registry cleanup', async () => {
+  const { dir } = fixture()
+  const failure = new Error('missing pnpm')
+  await expect(viewProfilePackage(dir, 'fixture', {
+    timeoutMs: 3000, spawn: async () => { throw failure },
+  })).resolves.toMatchObject({ exitCode: null, cause: failure })
+  const spawn: PackageProcessSpawn = async () => ({
+    stdin: undefined, stdout: undefined, stderr: undefined, control: undefined, collected: {},
+    done: Promise.resolve({ exitCode: 0, signal: null }), terminate() {}, async waitForExit() { return false },
+  })
+  await expect(readProfileRegistry(dir, { timeoutMs: 3000, spawn })).rejects.toBeInstanceOf(PackageProcessCleanupError)
 })
 
 it('reports an unrepaired node_modules when the restoring install fails', async () => {

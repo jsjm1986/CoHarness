@@ -7,6 +7,7 @@ A different credential cannot stop the active generation.
 Confirmed stop joins the owned process range and retained runtime output.
 A transient denied group observation waits for confirmed absence.
 Persistent denied group observations retain uncertain occupancy.
+The empty group of a lost legacy supervisor retains capacity while a detached descendant survives.
 A stopped credential generation cannot allocate again.
 A fresh credential survives a repeated stop from the older handle.
 A different kernel boot retires a remounted-device generation without contacting or signalling its saved process.

@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/hooks/hooks-codex/README.md
 document:
-  en: ed0a79aa42029021eebd850d9cb6055c93eaf89e
-  zh: 39a7e3db38374b73d0684cd6bcf0b3fa5a6aef23
+  en: e8fd97b7a4b79a4840dc99b7dcf4a3473ffca629
+  zh: 6f5158442356cf895b48b581dff4301244c1b198
 /:
   en: a5a29a7f0f69ed5a
   zh: 61495d48365178df
@@ -21,8 +21,8 @@ document:
   en: 0bff28cc66a95861
   zh: 1d3b5b1a4daf3144
 /deepseek-ai-dsh-hooks-codex/hook-points-typed-decisions:
-  en: 8f2c84e688b8582a
-  zh: df41ce87ac687600
+  en: 9465c90a86f62d98
+  zh: 7735b34e8ea60be5
 /deepseek-ai-dsh-hooks-codex/context-source:
   en: bf30692a2ebe3bfb
   zh: 04189a2e15f81ccd

@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-09-11-posix-ssh-runtime.md
 document:
-  en: c3743b3f643a04fc1f9d9dc8a5a48b6180455d69
-  zh: 6c7151fefe895d06085b2e6e727bbabbc9b951b8
+  en: ae487c56ec8abcb04dc8f9ba4cebe3c74cde09b0
+  zh: b75a8bb28d23db15f471004073bdc87ad7021802
 /agent-note-posix-ssh-execution-providers:
   en: 416e4093259a80aa
   zh: a04797294e6af446
@@ -12,17 +12,17 @@ document:
   en: f67f6add03a36e85
   zh: 656be288f8b2e1d2
 /agent-note-posix-ssh-execution-providers/decision:
-  en: 7e4a9b93852f7ba1
-  zh: 52df6f0807bc2ab3
+  en: 2c04d3b44ceb7d65
+  zh: 1c1d4209a6d75d85
 /agent-note-posix-ssh-execution-providers/decision/helper-deployment:
   en: c479fdb58ed617f1
   zh: 17cfefa778e3fd71
 /agent-note-posix-ssh-execution-providers/alternatives-considered:
-  en: 45817173a0dc7f91
-  zh: a3fbc47e50204fb2
+  en: 5ae809ecfde4905a
+  zh: 65eacc8820d2e146
 /agent-note-posix-ssh-execution-providers/consequences:
-  en: f29359ab89feb084
-  zh: db7505b8d4a5351a
+  en: dfb667cc2a254794
+  zh: d7ab8ec5f65e46ec
 /agent-note-posix-ssh-execution-providers/verification:
   en: ee72e88fd40d6769
   zh: 56f0e0c8f3365973

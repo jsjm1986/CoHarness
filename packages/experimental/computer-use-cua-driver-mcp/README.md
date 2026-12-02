@@ -53,7 +53,7 @@ With `desktopMode: auto`, no detected graphical session produces an explicit una
 
 ### Activation and ownership
 
-The provider registers as `cua-driver-mcp` before connecting. A second computer-use provider fails activation, including another instance of this package. Failed initialization or initial tool discovery rejects this entry and releases its registration after cleanup. Later disconnects retain the registration while the MCP client reconnects or exhausts its attempt budget; unload the entry to release it.
+The provider registers as `cua-driver-mcp` before connecting. A second computer-use provider fails activation, including another instance of this package. Failed initialization or initial tool discovery rejects this entry and releases its registration after confirmed cleanup. Later disconnects retain the registration while the MCP client reconnects or exhausts its attempt budget. If unload reports incomplete cleanup, confirm that the driver and its descendants have exited before restarting the Host.
 
 The model sees tools under the fixed `mcp__cua-driver-mcp__` namespace. Tool names, descriptions, input schemas, canonical results, and image admission follow the existing [MCP bridge](../../mcp/mcp-client/README.md). There is no additional DSH action catalog or provider-selection tool.
 
@@ -67,7 +67,7 @@ The fixed desktop namespace passes through the [computer-use execution policy](.
 <details>
 <summary>Implementation internals — click to expand</summary>
 
-[`src/index.ts`](src/index.ts) groups the computer-use reservation and owned MCP child into one ordered effect. Child teardown finishes before the reservation disposer runs, including during failed activation. The MCP client owns credential scrubbing, subprocess termination, tool synchronization, cancellation, and durable image projection.
+[`src/index.ts`](src/index.ts) groups the computer-use reservation and owned MCP child into one ordered effect. The reservation disposer runs after the MCP client reports confirmed closure with no cleanup error, including during failed activation. The MCP client owns credential scrubbing, subprocess termination, tool synchronization, cancellation, and durable image projection.
 
 ### Verify an installed driver
 

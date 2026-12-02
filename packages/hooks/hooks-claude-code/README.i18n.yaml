@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/hooks/hooks-claude-code/README.md
 document:
-  en: 22e15d862f6df59d3b2ec4be47cc8b6b04f255c4
-  zh: 702869f0ca07142ef44e35d8793903a2aad13d52
+  en: 92381bb1dbaca6f2f383f47e87bd1e841bc63b68
+  zh: 938350c3005bef1701515193162c9a488bea14c6
 /:
   en: ccc724007b5c1ec9
   zh: 61495d48365178df
@@ -21,8 +21,8 @@ document:
   en: 91428bc3b0db25e3
   zh: b56f0d757d44a07d
 /deepseek-ai-dsh-hooks-claude-code/hook-points-typed-decisions:
-  en: 605d111a7831cb64
-  zh: 791ea4972f0749f0
+  en: 394842dea26d757d
+  zh: 17e4578bfb56ffc6
 /deepseek-ai-dsh-hooks-claude-code/context-source:
   en: ae05e9048e6993ba
   zh: 7e4610f77a0be844

@@ -86,7 +86,10 @@ export class DeepSeekAdapter<C extends Connection = Connection> extends LlmAdapt
       throw new LlmError('DeepSeek Messages transport failed', 'TRANSPORT', { cause: error })
     } finally {
       consumer.abort()
-      const closing = iterator.return(undefined)
+      const closing = iterator.return(undefined).catch((error: unknown) => {
+        // Fetch can reject body disposal with the exact reason that already stopped the request.
+        if (!watchdog.signal.aborted || error !== watchdog.signal.reason) throw error
+      })
       if (!abandonedRead) await closing
       else if (deferCleanup !== undefined) deferCleanup(closing.then(() => {}))
       else void closing.catch(() => { /* direct adapter calls have no permit to settle */ })

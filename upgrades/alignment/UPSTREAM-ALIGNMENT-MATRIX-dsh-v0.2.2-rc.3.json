@@ -15430,7 +15430,7 @@
         "packages/mcp/mcp-resources/src/tools.ts",
         "packages/mcp/mcp-resources/tests/resources.spec.ts"
       ],
-      "localSovereignty": "adapted",
+      "localSovereignty": "tracked",
       "alpha2History": {
         "record": "upgrades/alignment/UPSTREAM-ALIGNMENT-MATRIX-dsh-v0.2.1-rc.2.json",
         "area": "packages/mcp/mcp-resources",
@@ -19432,7 +19432,7 @@
         "packages/util/plugin-market-index/src/types.ts",
         "packages/util/plugin-market-index/tests/plugin-market-index.spec.ts"
       ],
-      "localSovereignty": "adapted",
+      "localSovereignty": "tracked",
       "alpha2History": {
         "record": "upgrades/alignment/UPSTREAM-ALIGNMENT-MATRIX-dsh-v0.2.1-rc.2.json",
         "area": "packages/util/plugin-market-index",

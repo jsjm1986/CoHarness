@@ -994,9 +994,11 @@ declare abstract class LlmAdapter {
      * as the GUI may require membership. Adapters used there must advertise
      * their available models; the base empty catalog offers no GUI selection.
      * @param _provider - one provider route owned by this adapter.
+     * @param _signal - optional cancellation; asynchronous adapters observe it
+     * and settle only after their cleanup finishes.
      * @returns discoverable models in adapter-preferred order.
      */
-  listModels(_provider: string): Promise<readonly LlmModelInfo[]>;
+  listModels(_provider: string, _signal?: AbortSignal): Promise<readonly LlmModelInfo[]>;
   /**
      * Resolve all metadata available for one exact model. This query is
      * independent of the advisory catalog and does not validate request routing.

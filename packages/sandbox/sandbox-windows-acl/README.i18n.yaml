@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/sandbox/sandbox-windows-acl/README.md
 document:
-  en: 1622d45ee537a0e9e0277731aaa90b76c0307b09
-  zh: 066d3f13998025049f85e3894c574cd54ea75dc7
+  en: db948b879364020f4cbe3cd1e089927b3415c891
+  zh: 43b2a8f407c28859f71c34c22c225eb4d6e38dfc
 /:
   en: 14d3fdd57b94c86f
   zh: abcd3b4f9dd908fa
@@ -42,8 +42,8 @@ document:
   en: d0fe886f098b2f43
   zh: af169ef9c8102030
 /deepseek-ai-dsh-sandbox-windows-acl/understand-the-implementation/the-confinement-runner:
-  en: 921394be01b68bfb
-  zh: c5c5b087e5656d06
+  en: f34eab40f969d365
+  zh: c48373d0db1621cc
 /deepseek-ai-dsh-sandbox-windows-acl/understand-the-implementation/verified-boundaries:
   en: ad02570eae90037f
   zh: fd78c2318de18dda

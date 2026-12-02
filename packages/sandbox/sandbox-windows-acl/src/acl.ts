@@ -79,7 +79,8 @@ export function lockFilePath(api: Win32Bindings, path: string): string {
  * Run `action` holding the per-path exclusive lock: CreateFileW
  * (OPEN_ALWAYS, shared read/write but NOT delete — a deletable lock file
  * could be removed and recreated under the holder, letting two processes
- * hold "the same" lock), then a one-byte LockFileEx
+ * hold "the same" lock). Open the file itself and reject a reparse point
+ * from its handle before taking the one-byte LockFileEx
  * (LOCKFILE_EXCLUSIVE_LOCK, zeroed OVERLAPPED = lock from offset 0 on the
  * synchronous handle — see allocOverlapped for why not NULL), then
  * UnlockFileEx + CloseHandle. Fail-closed: open/lock/unlock/close failures
@@ -99,9 +100,20 @@ export function withPathLock<T>(api: Win32Bindings, path: string, action: () => 
       lockPath,
       abi.GENERIC_READ | abi.GENERIC_WRITE,
       abi.FILE_SHARE_READ | abi.FILE_SHARE_WRITE,
-      null, abi.OPEN_ALWAYS, 0, null,
+      null, abi.OPEN_ALWAYS, abi.FILE_FLAG_OPEN_REPARSE_POINT, null,
     )
     if (isInvalidHandle(handle)) throwLastError(api, 'CreateFileW', lockPath)
+    const information = Buffer.alloc(abi.FILE_ATTRIBUTE_TAG_INFO_SIZE)
+    if (api.getFileInformationByHandleEx(handle, abi.FileAttributeTagInfo, information, information.length) === 0) {
+      const win32Code = api.getLastError()
+      api.closeHandle(handle)
+      throwWin32(api, 'GetFileInformationByHandleEx', win32Code, lockPath)
+    }
+    const attributes = information.readUInt32LE(0)
+    if ((attributes & (abi.FILE_ATTRIBUTE_REPARSE_POINT | abi.FILE_ATTRIBUTE_DIRECTORY)) !== 0) {
+      api.closeHandle(handle)
+      throw new Error(`ACL lock requires a regular file without a reparse point: ${lockPath}`)
+    }
     if (api.lockFileEx(handle, abi.LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, overlapped) === 0) {
       const win32Code = api.getLastError()
       api.closeHandle(handle) // best-effort on the lock-failure path

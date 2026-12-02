@@ -45,7 +45,6 @@ const TOOLS_PER_TOOL_TURN = 10
 const EXPECTED_TOOL_CALLS = LONG_HISTORY_TURNS / TOOL_TURN_INTERVAL * TOOLS_PER_TOOL_TURN
 const EXPECTED_TRAJECTORY_ROWS = 2_100
 // The table's aria-rowcount includes its header row as well as these records.
-const EXPECTED_TRAJECTORY_ARIA_ROWS = EXPECTED_TRAJECTORY_ROWS + 1
 const DEFAULT_HISTORY_TURNS = 24
 const PERF_REPLAY_CONTEXT_WINDOW = 10_000_000
 const STREAM_PACE_MS = 8
@@ -1280,18 +1279,15 @@ describe('manual web performance: complex workspace and history', () => {
 
       const sidebar = await measure(cdp, async () => {
         await group.click()
-        // The grouped browser keeps only five session rows in the first
-        // expansion. Open its explicit overflow control before measuring the
-        // full high-cardinality DOM path.
+        const rows = page.getByRole('treeitem')
+        const startingRows = await stableCount(rows, count => count === 6)
         const more = page.getByRole('button', { name: /Show \d+ more sessions|展开其余 \d+ 个会话/ })
         await more.waitFor({ timeout: 30_000 })
         await more.click()
-        return stableCount(
-          page.getByRole('treeitem'),
-          count => count === SIDEBAR_SESSION_COUNT + 2,
-        )
+        const mountedRows = await stableCount(rows, count => count === startingRows + 5)
+        return { startingRows, mountedRows }
       })
-      expect(sidebar.value).toBe(SIDEBAR_SESSION_COUNT + 2)
+      expect(sidebar.value).toEqual({ startingRows: 6, mountedRows: 11 })
       await group.click()
       await expect.poll(() => page.getByRole('treeitem').count()).toBe(1)
 
@@ -1336,6 +1332,7 @@ describe('manual web performance: complex workspace and history', () => {
         return stableCount(trajectoryRows, count => count > 0 && count < 20)
       })
       expect(trajectorySearch.value).toBeLessThan(20)
+      await page.getByRole('searchbox', { name: 'Search trajectory', exact: true }).fill('')
 
       await page.getByRole('tab', { name: 'Chat', exact: true }).click()
       const historyPages: { turns: number; measurement: Measurement }[] = []
@@ -1355,15 +1352,28 @@ describe('manual web performance: complex workspace and history', () => {
       let warmTrajectoryMountedRows = 0
       const warmTrajectory = await measure(cdp, async () => {
         await page.getByRole('tab', { name: 'Trajectory', exact: true }).click()
-        const logicalRows = await trajectoryLogicalRows(page)
+        const pane = page.locator('[data-trajectory-scroll]')
+        await pane.locator('table[data-scroll-ready="true"]').waitFor({ timeout: 30_000 })
+        const earlier = pane.locator('[data-history-load]')
+        if (await earlier.count() > 0) {
+          await pane.evaluate(async (node) => {
+            if (node.scrollTop === 0) {
+              node.scrollTop = 10
+              await new Promise<void>((resolve) => { requestAnimationFrame(() => { resolve() }) })
+            }
+            node.scrollTop = 0
+          })
+        }
+        await expect.poll(() => earlier.count(), { timeout: 30_000 }).toBe(0)
+        await expect.poll(() => trajectoryLogicalRows(page), { timeout: 30_000 }).toBe(EXPECTED_TRAJECTORY_ROWS)
         warmTrajectoryMountedRows = await stableCount(
           trajectoryRows,
           count => count > 0 && count <= EXPECTED_TRAJECTORY_ROWS,
         )
-        return logicalRows
+        return trajectoryLogicalRows(page)
       })
-      expect(warmTrajectory.value).toBe(EXPECTED_TRAJECTORY_ARIA_ROWS)
-      expect(warmTrajectoryMountedRows).toBeLessThan(EXPECTED_TRAJECTORY_ARIA_ROWS)
+      expect(warmTrajectory.value).toBe(EXPECTED_TRAJECTORY_ROWS)
+      expect(warmTrajectoryMountedRows).toBeLessThan(EXPECTED_TRAJECTORY_ROWS)
       const warmConversation = await measure(cdp, async () => {
         await page.getByRole('tab', { name: 'Chat', exact: true }).click()
         return conversationTurns(page)
@@ -1386,7 +1396,7 @@ describe('manual web performance: complex workspace and history', () => {
             ? null
             : rounded(firstContentfulPaintMs),
         },
-        sidebarExpand: sidebar.measurement,
+        sidebarExpand: { ...sidebar.value, ...sidebar.measurement },
         contentSearch: contentSearch.measurement,
         openLongHistory: { initialTurns: opened.value, ...opened.measurement },
         coldTrajectory: {

@@ -1,5 +1,6 @@
+import { Script } from 'node:vm'
 import { describe, expect, it, vi } from 'vitest'
-import { createHookGroupSelector, matcherDiagnostic, matchesMatcher, selectHookGroups, type MatcherGroup } from '@deepseek-ai/dsh-hook-protocol'
+import { createHookGroupSelector, HookMatcherTimeoutError, matcherDiagnostic, matchesMatcher, selectHookGroups, type MatcherGroup } from '@deepseek-ai/dsh-hook-protocol'
 
 describe('matchesMatcher — match-all sentinels (both dialects)', () => {
   for (const mode of ['claude-code', 'codex'] as const) {
@@ -103,6 +104,20 @@ describe('selectHookGroups', () => {
 })
 
 describe('permission-aware bounded matching', () => {
+  it('classifies a VM deadline and preserves an unrelated VM failure', () => {
+    const select = createHookGroupSelector('codex', 50)
+    const hook = { matcher: '^read$', hooks: [{ command: 'read' }] }
+    const unrelated = new Error('fixture VM failure')
+    const evaluate = vi.spyOn(Script.prototype, 'runInContext')
+      .mockImplementationOnce(() => { throw Object.assign(new Error('fixture VM deadline'), { code: 'ERR_SCRIPT_EXECUTION_TIMEOUT' }) })
+      .mockImplementationOnce(() => { throw unrelated })
+    try {
+      expect(() => select([hook], 'read', () => true)).toThrow(HookMatcherTimeoutError)
+      expect(() => select([hook], 'read', () => true)).toThrow(unrelated)
+      expect(select([hook], 'read', () => true)).toEqual([hook])
+    } finally { evaluate.mockRestore() }
+  })
+
   it('skips a malformed matcher and still selects permitted later groups', () => {
     const select = createHookGroupSelector('codex', 50)
     const invalid = { matcher: '[', hooks: [{ command: 'invalid' }] }

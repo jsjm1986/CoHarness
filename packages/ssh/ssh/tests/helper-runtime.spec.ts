@@ -6,12 +6,30 @@ import { SubprocessExecutableNotFoundError } from '@deepseek-ai/dsh-subprocess'
 import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
 import { z } from 'zod'
 import { createHelperHarness as helper } from './fixtures/helper.ts'
-import { hunkSchema, moveOptionsSchema, moveResultSchema, deleteResultSchema, targetSchema, writeResultSchema, editResultSchema, infoSchema, entriesSchema, pathInspectionSchema } from '../src/schemas.ts'
+import { helloSchema, preparedSchema, hunkSchema, moveOptionsSchema, moveResultSchema, deleteResultSchema, targetSchema, writeResultSchema, editResultSchema, infoSchema, entriesSchema, pathInspectionSchema } from '../src/schemas.ts'
+import { SSH_PROTOCOL_VERSION } from '../src/protocol.ts'
 
 
 const policy = (workspaceRoot: string) => ({ mode: 'workspace-write', workspaceRoot })
 
 describe.skipIf(process.platform === 'win32')('SSH helper runtime', () => {
+  it('negotiates and releases TCP stream reservations through administrative RPC', async () => {
+    const test = await helper(false)
+    try {
+      const options = { workspace: test.root, leaseMs: 30_000, streamTransport: 'tcp' }
+      await expect(test.client.request('hello', { ...options, protocol: 3 }, helloSchema)).rejects.toThrow()
+      await expect(test.client.request('heartbeat', {}, z.null())).rejects.toThrow('not accepting')
+      const hello = await test.client.request('hello', { ...options, protocol: SSH_PROTOCOL_VERSION }, helloSchema)
+      expect(hello).toMatchObject({ protocol: SSH_PROTOCOL_VERSION, streamTransport: 'tcp' })
+      const prepared = await test.client.request('process.prepare', {
+        argv: ['unused'], cwd: test.root, graceMs: 100, stdio: { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' },
+      }, preparedSchema)
+      expect(prepared.streams.stdout?.port).toBeGreaterThan(0)
+      expect(prepared.streams.stderr?.port).toBeGreaterThan(0)
+      await test.client.request('process.terminate', { id: prepared.id }, z.null())
+    } finally { await test.close() }
+  })
+
   it('binds relative filesystem operations to the negotiated workspace without chdir', async () => {
     const before = process.cwd()
     const test = await helper(false)

@@ -11,6 +11,16 @@ import { readRuntimeShutdownReceipt, type RuntimeShutdownOutcome } from './runti
 
 const POLL_MS = 25
 
+/** A same-boot POSIX allocation without evidence of an owner-directed group stop. */
+export class LocalRuntimeRebootRequiredError extends Error {
+  readonly code = 'LOCAL_RUNTIME_REBOOT_REQUIRED'
+
+  constructor() {
+    super('The previous Runtime can still have running processes. Restart this computer to retire its allocation. Runtime capacity remains occupied.')
+    this.name = 'LocalRuntimeRebootRequiredError'
+  }
+}
+
 /** Authenticated controller; unconfirmed cleanup remains a failed operation for capacity accounting. */
 export class LocalRuntimeControl implements InstanceProc {
   private confirmedStopped = false
@@ -30,10 +40,11 @@ export class LocalRuntimeControl implements InstanceProc {
     try{
       const record=await this.requiredRecord(bootId)
       if(record.bootId!==bootId)return
+      this.requirePosixGroupStop(record)
       if(record.phase!=='stopped')throw new Error('Local runtime has no confirmed stopped receipt')
       if (this.observeWindowsJob !== undefined) {
         if (!this.windowsRangeEmpty(record)) throw new Error('Local runtime process range is still occupied')
-      } else if (record.groupPid !== undefined && this.groupExists(record.groupPid)) {
+      } else if (record.nativeRange === undefined && record.groupPid !== undefined && this.groupExists(record.groupPid)) {
         throw new Error('Local runtime process range is still occupied')
       }
       if(record.nativeRange==='linux-slice'&&!await localLinuxRuntimeEmpty(record,this.timeoutMs))throw new Error('Local runtime native scope is still occupied')
@@ -51,8 +62,9 @@ export class LocalRuntimeControl implements InstanceProc {
     try {
       const status = await this.call(record, 'status', 0, this.timeoutMs)
       const alive = status.runtimeAlive && status.phase === 'running'
-      if (alive || this.observeWindowsJob === undefined) return alive
-      throw new Error('Windows Runtime stop has not been confirmed')
+      if (alive || this.observeWindowsJob === undefined && record.nativeRange === 'linux-slice') return alive
+      throw new Error(this.observeWindowsJob === undefined
+        ? 'Local Runtime stop has not been confirmed' : 'Windows Runtime stop has not been confirmed')
     } catch (error) {
       if (await this.confirmStopped(bootId)) return false
       throw error
@@ -115,10 +127,6 @@ export class LocalRuntimeControl implements InstanceProc {
     let lease: LocalRuntimeOwnerLease
     try { lease = await this.store.acquireExisting(bootId) } catch (error) {
       if (['EAGAIN', 'EWOULDBLOCK', 'EADDRINUSE'].includes((error as NodeJS.ErrnoException).code ?? '')) {
-        // The lease may be held by an orphan that inherited the supervisor's
-        // descriptor: reap the record's dead-leader group so the next poll
-        // acquires the lease instead of reporting 'occupied' forever.
-        if (this.observeWindowsJob === undefined) await this.reapOrphanedGroup(bootId)
         return false
       }
       throw error
@@ -131,19 +139,13 @@ export class LocalRuntimeControl implements InstanceProc {
         this.confirmedStopped = true
         return true
       }
+      this.requirePosixGroupStop(current)
       if (this.observeWindowsJob !== undefined) {
         if (!this.windowsRangeEmpty(current)) return false
-      } else if (current.groupPid !== undefined && this.groupExists(current.groupPid)) {
-        // POSIX only: a dead supervisor leaves orphaned group members (e.g. a
-        // SIGKILLed supervisor's dsh child still holding the instance port).
-        // A live process group cannot host foreign members and its pgid is the
-        // record-bound spawn allocation, so leader death proves the survivors
-        // belong to this generation — reap them instead of reporting
-        // 'occupied' forever.
-        if (this.leaderDead(current.groupPid) && this.signalGroup(current.groupPid)) {
-          await new Promise(resolve => setTimeout(resolve, POLL_MS))
-        }
-        if (this.groupExists(current.groupPid)) return false
+      } else if (current.nativeRange === undefined && current.groupPid !== undefined && this.groupExists(current.groupPid)) {
+        // A recovered numeric process group can only rule out quiescence.
+        // The live supervisor signals its own group after authenticating the stop request.
+        return false
       }
       if (current.nativeRange === 'linux-slice') {
         try {
@@ -166,6 +168,11 @@ export class LocalRuntimeControl implements InstanceProc {
     } finally { await lease.close() }
   }
 
+  private requirePosixGroupStop(record: LocalRuntimeOwnerRecord): void {
+    if (this.observeWindowsJob === undefined && record.nativeRange === undefined
+      && record.groupPid !== undefined && record.posixGroupStop !== true) throw new LocalRuntimeRebootRequiredError()
+  }
+
   private windowsRangeEmpty(record: LocalRuntimeOwnerRecord): boolean {
     // A supervisor must publish its endpoint before spawning the Runtime.
     return record.groupPid === undefined || this.observeWindowsJob!(record.nonce, 'observe')
@@ -176,44 +183,6 @@ export class LocalRuntimeControl implements InstanceProc {
       const code = (error as NodeJS.ErrnoException).code
       if (code === 'ESRCH') return false
       if (code === 'EPERM') return true
-      throw error
-    }
-  }
-
-  /**
-   * POSIX orphan reap: when the record-bound `groupPid` group is alive but its
-   * leader (the supervisor itself) is dead, surviving members — including one
-   * holding the inherited lease descriptor — are this generation's own
-   * orphans. A live process group cannot host foreign members and the pgid is
-   * the record's spawn allocation, so the group is SIGKILLed and re-probed
-   * instead of reporting 'occupied' forever.
-   * @param bootId - kernel boot identity fencing earlier-boot records.
-   * @returns whether a reap ran; the caller re-polls for the freed lease.
-   */
-  private async reapOrphanedGroup(bootId: string): Promise<boolean> {
-    const record = await this.store.read(bootId)
-    // Fence the kill to this kernel boot: an earlier-boot record can outlive a
-    // machine restart, and its stored pgid may name an unrelated group after
-    // PID reuse.
-    if (record === undefined || record.bootId !== bootId || record.groupPid === undefined
-      || !this.leaderDead(record.groupPid) || !this.groupExists(record.groupPid)) return false
-    return this.signalGroup(record.groupPid)
-  }
-
-  private signalGroup(pid: number): boolean {
-    try { process.kill(-pid, 'SIGKILL'); return true } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code
-      if (code === 'ESRCH' || code === 'EPERM') return false
-      throw error
-    }
-  }
-
-  /** Whether the process-group leader itself is gone while members may remain. */
-  private leaderDead(pid: number): boolean {
-    try { process.kill(pid, 0); return false } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code
-      if (code === 'ESRCH') return true
-      if (code === 'EPERM') return false
       throw error
     }
   }

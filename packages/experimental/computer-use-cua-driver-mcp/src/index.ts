@@ -50,7 +50,8 @@ export const Config: z<Partial<Config>, Config> = z.object({
 /**
  * Reserve computer use and activate the installed Cua Driver's MCP tools.
  * Initial connection or discovery failure rejects activation and rolls back.
- * Disposal retains the reservation until the MCP child has finished teardown.
+ * Disposal releases the reservation after confirmed MCP cleanup. An incomplete
+ * cleanup retains the reservation for the lifetime of the Host.
  * @param ctx - context providing computer use and the tool registry.
  * @param config - validated executable options and optional connection overrides.
  * @returns initial MCP tool-discovery completion.
@@ -91,12 +92,18 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     serverName: 'cua-driver-mcp',
     failOnStartupError: true,
   })
-  // One effect orders child shutdown before release; separate fiber effects
-  // unload concurrently and could otherwise admit another live driver.
   let child!: Fiber
   ctx.effect(function* () {
     yield ctx.computerUse.register(ComputerUseProviderName('cua-driver-mcp'))
     child = ctx.plugin(McpClient, connection)
+    yield () => {
+      // Cordis disposal settles even when the MCP client retains a process range.
+      const closure = McpClient.connectionStatusOf(child)?.closure()
+      if (closure !== undefined && (!closure.closeConfirmed || closure.cleanupError !== undefined)) {
+        throw new Error('Cua Driver MCP cleanup is incomplete. Confirm the driver has exited before restarting the Host.',
+          { cause: closure.cleanupError })
+      }
+    }
     yield child.dispose
   }, 'computer-use-cua-driver-mcp.connection')
   await child.await()

@@ -35,7 +35,7 @@ env:
 
 jobs:
   build:
-    name: Build five wheels
+    name: Build the Python wheel sets
     if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'python-release-dry-run'
     uses: ./.github/workflows/build-exe-for-python-sdk.yml
     with:
@@ -82,11 +82,16 @@ jobs:
         env:
           VERSION: ${{ steps.compatibility-version.outputs.version }}
         run: |
-          python -m pip install \
+          python scripts/build-python-release.py --check-wheelhouse dist
+          python -m venv "$RUNNER_TEMP/dsh-python-compat"
+          python="$RUNNER_TEMP/dsh-python-compat/bin/python"
+          "$python" -m pip install \
             "dist/deepseek_harness_sdk-$VERSION-py3-none-any.whl" \
-            "dist/deepseek_harness_runtime_bin-$VERSION-py3-none-manylinux_2_28_x86_64.whl"
-          python scripts/smoke-python-runtime.py --scenario sdk-default
-          python scripts/smoke-python-runtime.py --scenario sdk-mcp
+            dist/deepseek_harness_runtime_*-"$VERSION"-py3-none-manylinux_2_28_x86_64.whl
+          smoke="$PWD/scripts/smoke-python-runtime.py"
+          cd "$RUNNER_TEMP"
+          "$python" "$smoke" --installed-wheel --scenario sdk-default
+          "$python" "$smoke" --installed-wheel --scenario sdk-mcp
 
   validate:
     name: Validate release candidate
@@ -168,28 +173,7 @@ jobs:
           merge-multiple: true
 
       - name: Check release contents
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          set -euo pipefail
-          expected="$(mktemp)"
-          actual="$(mktemp)"
-          printf '%s\n' \
-            "deepseek_harness_runtime_bin-$VERSION-py3-none-macosx_14_0_arm64.whl" \
-            "deepseek_harness_runtime_bin-$VERSION-py3-none-macosx_14_0_x86_64.whl" \
-            "deepseek_harness_runtime_bin-$VERSION-py3-none-manylinux_2_28_aarch64.whl" \
-            "deepseek_harness_runtime_bin-$VERSION-py3-none-manylinux_2_28_x86_64.whl" \
-            "deepseek_harness_runtime_bin-$VERSION-py3-none-win_amd64.whl" \
-            "deepseek_harness_sdk-$VERSION-py3-none-any.whl" > "$expected"
-          find dist -maxdepth 1 -type f -name '*.whl' -exec basename {} \; | sort > "$actual"
-          diff -u "$expected" "$actual"
-          while IFS= read -r wheel; do
-            size="$(stat -c '%s' "dist/$wheel")"
-            [ "$size" -lt 100000000 ] || {
-              echo "::error::$wheel is $size bytes; public PyPI accepts at most 100000000 bytes by default."
-              exit 1
-            }
-          done < "$actual"
+        run: python scripts/build-python-release.py --check-wheelhouse dist
 
       - name: Validate package metadata
         run: |
@@ -222,18 +206,24 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  publish-runtime:
-    name: Publish runtime wheels to public PyPI
+  publish-runtime-companions:
+    name: Publish runtime ${{ matrix.component }} wheels to public PyPI
     if: github.event_name == 'workflow_dispatch' && inputs.publish
     needs: validate
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        component: [office, tools, python]
     environment: pypi-runtime
-    permissions:
+    permissions: &runtime-publish-permissions
       contents: read
       actions: read
       id-token: write
-    steps:
+    env:
+      RUNTIME_COMPONENT: ${{ matrix.component }}
+    steps: &runtime-publish-steps
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
@@ -259,8 +249,9 @@ jobs:
 
       - name: Select runtime wheels
         run: |
+          set -euo pipefail
           mkdir -p dist/runtime
-          mv dist/deepseek_harness_runtime_bin-*.whl dist/runtime/
+          mv dist/deepseek_harness_runtime_"$RUNTIME_COMPONENT"-*.whl dist/runtime/
 
       - name: Publish runtime wheels
         uses: pypa/gh-action-pypi-publish@release/v1
@@ -269,6 +260,18 @@ jobs:
           # Public attestations reveal the private publisher repository. OIDC
           # authentication remains enabled without uploading that attestation.
           attestations: false
+
+  publish-runtime:
+    name: Publish runtime executable wheels to public PyPI
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    needs: [validate, publish-runtime-companions]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: pypi-runtime
+    permissions: *runtime-publish-permissions
+    env:
+      RUNTIME_COMPONENT: bin
+    steps: *runtime-publish-steps
 
   # Keep the SDK in a dependent job. If its upload fails after the immutable
   # runtime files arrive, "re-run failed jobs" resumes here without attempting

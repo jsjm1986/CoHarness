@@ -111,6 +111,8 @@ Authenticated Users is absent from both lists — the WMI namespace security che
 
 The seam-facing shape is the runner entry (`./runner`): an argv-prefix wrapper `dsh-sandbox-local` spawns in place of the caller's command, with the same architecture as bwrap/landlock-run/sandbox-exec. The runner creates the restricted token, spawns the wrapped argv under it with the caller's stdio passed straight through, wraps the child in a `KILL_ON_JOB_CLOSE` job, mirrors the child's exit code, and revokes its self-managed temp grant on exit. When the provider supplies `--failure-report` as the first option, the runner creates that file exclusively on a failure before command launch. The launch consumer reads the file after settlement. The provider caches the result for repeated observations, and the consumer releases the private report when its launch settles or is abandoned.
 
+ACL edits serialize on a host-side per-path lock. The provider opens the lock file itself and checks its native handle for reparse-point and directory attributes before locking. An attribute check failure leaves the ACL untouched.
+
 ```sh
 node runner.js --workspace <dir> --temp <dir> --mode <read-only|workspace-write> [--write-sid <S-1-4-…> --temp-write-sid <S-1-4-…>] -- <argv...>
 ```

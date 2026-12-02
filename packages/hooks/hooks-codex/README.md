@@ -77,6 +77,8 @@ The bridge allows up to `maxStopContinuations` extra model steps per turn (defau
 
 A tool call's payload carries the real `tool_name` (the same value the matcher tests) and Codex's `tool_input: { command }` shape (the `command` arg when present, else `''`). The matcher subject is the tool name (`PreToolUse`/`PostToolUse`) or the session source (`SessionStart`); `UserPromptSubmit`/`Stop` ignore matchers.
 
+If regex matching exhausts the point’s shared budget, `PreToolUse` denies the tool and records `matcher-timed-out` in the Session hook result. The bridge dispatches no commands from the incomplete selection.
+
 Every agent-scoped stdin payload carries `session_id` and `transcript_path`. The bridge resolves the latter through `ctx.sessionPersistence.locate(session.header)` when available and otherwise sends `null`, preserving the Codex `string | null` shape. Lookup does not create or flush the artifact, so a path can be absent before the first turn-end checkpoint or omit the current open turn.
 
 `SessionStart` is awaited during serial `agent/created` initialization, so successful context injection precedes the first request. Creation cancellation or bridge disposal aborts the hook; aborted runs do not inject context. Disposing the bridge drains tracked continuations before returning (`createDetachedRuns` in `dsh-hook-protocol`). Hook and injection failures are logged rather than vetoing creation.

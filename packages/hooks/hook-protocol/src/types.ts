@@ -8,13 +8,9 @@
 declare module '@deepseek-ai/dsh-session/types' {
   interface SessionEventMap {
     /**
-     * A hook command was invoked at a hook point — a log-only record (like
-     * `compaction/*`; NOT a {@link SurfaceEventType}, carries no `surfaceOp`).
-     * `dialect` is the bridge that ran it (`claude`/`codex`), `point`
-     * the hook point (`PreToolUse`, `Stop`, …), `matcher` the matcher-group
-     * pattern that selected it (absent for match-all), `handlerId` a stable id
-     * for the command (so an invoked/result pair correlates). `turn` is the open
-     * turn the invocation lives inside.
+     * A hook command or a failed matcher attempt at a hook point. Log-only.
+     * The bridge records its dialect, the matcher when present, and an
+     * invocation identifier shared with the result inside the open turn.
      */
     'hook/invoked': {
       turn: number
@@ -88,7 +84,7 @@ export type MatcherMode = 'claude-code' | 'codex'
  */
 export interface HookOutput {
   /** Incomplete execution, which supplies no decision or model context. */
-  failure?: 'timed-out' | 'cancelled' | 'truncated' | 'execution-error'
+  failure?: 'matcher-timed-out' | 'timed-out' | 'cancelled' | 'truncated' | 'execution-error'
   /** The raw process exit code (`undefined` if the hook could not be run). */
   exitCode: number | undefined
   /** Trimmed stderr — the block-reason source on a blocking (exit 2) hook. */

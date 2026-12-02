@@ -170,6 +170,7 @@ function happyStubs(): HappyStubs {
 
   const api = stubBindings({
     openProcess, openProcessToken, convertStringSidToSidW, getTempPathW, createFileW,
+    getFileInformationByHandleEx: vi.fn(() => 1),
     lockFileEx: vi.fn(() => 1), unlockFileEx: vi.fn(() => 1),
     getNamedSecurityInfoW, setEntriesInAclW, setNamedSecurityInfoW, getTokenInformation,
     localAlloc, initializeAcl, addMandatoryAce,

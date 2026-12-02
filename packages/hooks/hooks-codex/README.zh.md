@@ -75,6 +75,8 @@ hook 本身会在 Agent 的 Session 当前目录中运行：对 agent scope 点�
 
 工具调用的 payload 携带真实 `tool_name`（matcher 测试的相同值）与 Codex `tool_input: { command }` 形状（存在 `command` arg 时使用该值，否则使用 `''`）。matcher subject 是工具名称（`PreToolUse`／`PostToolUse`）或会话源（`SessionStart`）；`UserPromptSubmit`／`Stop` 忽略 matcher。
 
+正则匹配耗尽该事件的共享预算时，`PreToolUse` 拒绝工具执行，并在 Session 的 hook 结果中记录 `matcher-timed-out`。桥接不会调度这次未完成匹配选中的命令。
+
 每个 agent scope stdin payload 都携带 `session_id` 和 `transcript_path`。可用时，桥接通过 `ctx.sessionPersistence.locate(session.header)` 解析后者，否则发送 `null`，保留 Codex `string | null` 形状。查找不会创建或 flush 产物，因此在第一个轮次结束检查点之前，路径可能尚不存在，或其指向的 transcript（文本记录）可能尚未包含当前未结束的轮次。
 
 串行 `agent/created` 初始化会等待 `SessionStart`，因此成功注入的上下文先于首个请求。创建取消或桥接卸载会中止 hook；已中止的运行不再注入上下文。桥接卸载会在返回前排空已跟踪的 continuation（使用 `dsh-hook-protocol` 中的 `createDetachedRuns`）。Hook 和注入失败会被记录，而不会否决创建。

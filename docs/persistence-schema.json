@@ -45824,7 +45824,7 @@
       "digest": "119abe2b9c0b2f46ecb31d82b9acba4d4b30e049f655e2475e8b4ae12d5a9e25",
       "names": [],
       "sources": [
-        "packages/hooks/hook-protocol/src/types.ts:19"
+        "packages/hooks/hook-protocol/src/types.ts:15"
       ]
     },
     {
@@ -48156,7 +48156,7 @@
       "digest": "8ad45ad053b4d89f8865c17cc9ff3b8748e86045f3f0fb816269a34af2619141",
       "names": [],
       "sources": [
-        "packages/hooks/hook-protocol/src/types.ts:31"
+        "packages/hooks/hook-protocol/src/types.ts:27"
       ]
     },
     {
@@ -48682,7 +48682,7 @@
         "packages/hooks/hook-protocol/src/types.ts#HookDialect"
       ],
       "sources": [
-        "packages/hooks/hook-protocol/src/types.ts:48"
+        "packages/hooks/hook-protocol/src/types.ts:44"
       ]
     },
     {

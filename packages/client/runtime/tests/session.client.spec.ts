@@ -1851,6 +1851,115 @@ describe('remaining branches', () => {
     expect(session.getSnapshot().hasMore).toBe(true)
   })
 
+  async function stagedExpandedHistory() {
+    const { api, session } = makeSession()
+    const older = plainTurn(0, 0, 'older question', 'older answer')
+    const initial = plainTurn(6, 1, 'recent question', 'recent answer')
+    api.onHistory = ({ beforeSeq }) => beforeSeq === undefined ? histResponse(initial, true) : histResponse(older)
+    onTestFinished(() => { session.dispose() })
+    session.enterStage()
+    await session.open()
+    await session.loadOlder()
+    expect(session.getSnapshot().hasMore).toBe(false)
+    return { api, session, loaded: [...older, ...initial] }
+  }
+
+  it('preserves manually loaded history over a disjoint Mux tail with a contiguous backward bridge', async () => {
+    const { api, session, loaded } = await stagedExpandedHistory()
+    const mid = plainTurn(13, 2, 'missed question', 'missed answer')
+    const tail = plainTurn(19, 3, 'new question', 'new answer')
+    const bridgeStarted = deferred<undefined>()
+    const lastPage = deferred<Awaited<ReturnType<typeof histResponse>>>()
+    const read = vi.fn<Parameters<Session['beginMuxRecovery']>[2]>(({ beforeSeq }) => {
+      if (beforeSeq === undefined) return histResponse(tail, true)
+      if (beforeSeq === 19) return histResponse(mid, true)
+      expect(beforeSeq).toBe(13)
+      bridgeStarted.resolve(undefined)
+      return lastPage.promise
+    })
+    const carrier = new AbortController()
+    expect(session.beginMuxRecovery(24, carrier.signal, read)).toBe(true)
+    session.handleMuxEnvelope('baseline' as never, { type: 'session/subscribed', sessionId: SID, lastSeq: 24 })
+    const repaired = session.resync()
+    try {
+      await Promise.race([
+        bridgeStarted.promise,
+        repaired.then(() => { throw new Error('Repair settled before reading the older bridge page') }),
+      ])
+      expect(chatSeqs(session.getSnapshot())).toEqual(loaded.map(event => event.seq))
+    } finally {
+      lastPage.resolve(await histResponse([], true, [{ startSeq: 12, endSeq: 12 }]))
+      await repaired
+    }
+    expect(read.mock.calls.map(([request]) => request.beforeSeq)).toEqual([undefined, 19, 13])
+    expect(api.callsOf('session.history')).toHaveLength(2)
+    expect(chatSeqs(session.getSnapshot())).toEqual([...loaded, ...mid, ...tail].map(event => event.seq))
+    expect(session.getSnapshot().hasMore).toBe(false)
+  })
+
+  it('uses the recovered tail when a predecessor leaves a gap before the tail', async () => {
+    const { api, session } = await stagedExpandedHistory()
+    const tail = plainTurn(19, 3, 'new question', 'new answer')
+    api.onHistory = ({ beforeSeq }) => beforeSeq === undefined ? histResponse(tail, true)
+      : histResponse(plainTurn(12, 2, 'incomplete page', 'missing tail'), true)
+
+    await session.resync()
+
+    expect(api.callsOf('session.history').slice(2)).toMatchObject([{ sessionId: SID }, { beforeSeq: 19 }])
+    expect(chatSeqs(session.getSnapshot())).toEqual(tail.map(event => event.seq))
+    expect(session.getSnapshot().hasMore).toBe(true)
+  })
+
+  it('uses the recovered tail when the bridge cannot reach the loaded window within three pages', async () => {
+    const { api, session } = await stagedExpandedHistory()
+    const tail = plainTurn(36, 6, 'new question', 'new answer')
+    api.onHistory = ({ beforeSeq }) => {
+      if (beforeSeq === undefined) return histResponse(tail, true)
+      return histResponse(plainTurn(beforeSeq - 6, beforeSeq / 6 - 1, 'missed question', 'missed answer'), true)
+    }
+
+    await session.resync()
+
+    expect(api.callsOf('session.history').slice(2)).toMatchObject([
+      { sessionId: SID }, { beforeSeq: 36 }, { beforeSeq: 30 }, { beforeSeq: 24 },
+    ])
+    expect(chatSeqs(session.getSnapshot())).toEqual(tail.map(event => event.seq))
+    expect(session.getSnapshot().hasMore).toBe(true)
+  })
+
+  it.each(['responds', 'rejects'] as const)('keeps the loaded window when a superseded Mux bridge %s', async (outcome) => {
+    const { session, loaded } = await stagedExpandedHistory()
+    const tail = plainTurn(18, 3, 'new question', 'new answer')
+    const bridgeStarted = deferred<AbortSignal | undefined>()
+    const bridge = deferred<Awaited<ReturnType<typeof histResponse>>>()
+    void bridge.promise.catch(() => undefined)
+    const read: Parameters<Session['beginMuxRecovery']>[2] = ({ beforeSeq }, signal) => {
+      if (beforeSeq === undefined) return histResponse(tail, true)
+      bridgeStarted.resolve(signal)
+      return bridge.promise
+    }
+    const carrier = new AbortController()
+    const withdrawn = new DOMException('Mux generation ended', 'AbortError')
+    expect(session.beginMuxRecovery(23, carrier.signal, read)).toBe(true)
+    session.handleMuxEnvelope('baseline' as never, { type: 'session/subscribed', sessionId: SID, lastSeq: 23 })
+    const repaired = session.resync()
+    try {
+      const signal = await Promise.race([
+        bridgeStarted.promise,
+        repaired.then(() => { throw new Error('Repair settled before reading the bridge page') }),
+      ])
+      carrier.abort(withdrawn)
+      expect(signal?.aborted).toBe(true)
+    } finally {
+      carrier.abort(withdrawn)
+      if (outcome === 'responds') bridge.resolve(await histResponse(plainTurn(12, 2, 'missed question', 'missed answer'), true))
+      else bridge.reject(withdrawn)
+      await repaired
+    }
+    expect(chatSeqs(session.getSnapshot())).toEqual(loaded.map(event => event.seq))
+    expect(session.getSnapshot().hasMore).toBe(false)
+  })
+
   it('a tail read that also covers an older prefix merges the whole page and keeps node identity for the rest', async () => {
     const { api, session } = makeSession()
     api.onHistory = () => histResponse(plainTurn(6, 1, '中', '间'), true)

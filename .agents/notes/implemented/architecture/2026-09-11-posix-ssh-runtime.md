@@ -18,6 +18,8 @@ Confinement is asynchronous and cancellable: the running helper resolves each po
 
 Private administrative RPC and each program stream use independent SSH channels. A remote reservation creates the requested stream endpoints before the payload starts. Stdout and stderr cannot carry administrative replies, and pausing one output channel does not consume fd 7’s flow-control window. This trades a larger remote helper for explicit binary transport and bounded stream retention.
 
+Windows clients negotiate ephemeral listeners on the helper’s IPv4 loopback interface and carry each stream over a separately managed OpenSSH stdio forward. This preserves independent EOF and process ownership on Windows, where ControlMaster is unavailable. Git for Windows supplies a client with binary stdio support, and deployments can select another compatible client by absolute path. The readiness exchange confirms the chosen transport before any process reservation.
+
 Each stream receives a fresh 256-bit TLS pre-shared key through private administrative RPC. TLS 1.2 with `PSK-AES256-GCM-SHA384` authenticates both endpoints and protects subsequent bytes before the stream can publish. The key never travels as a stream preface. Socket permissions alone are insufficient: file-effect confinement can permit same-user connections or pathname replacement in writable temporary directories. No administrative Unix listener or stream secret is exposed to the payload. Cancellation transfers to the TLS wrapper after wrapping; cleanup closes that wrapper before the underlying socket so native TLS reads cannot outlive their transport.
 
 Collected stdout and stderr carry bounded tail snapshots through handlers that only update output observations. Capture continues while a snapshot is waiting for transport. Final snapshots preserve raw-byte offsets, and completed spill files use the local provider’s retained-output storage after connection disposal.
@@ -42,6 +44,8 @@ The four release targets cover Linux and macOS on x64 and arm64, matching the PO
 
 ## Alternatives considered
 
+**Run an SSH exec relay for every Windows stream.** Closing a Unix socket's output in a relay does not reliably expose EOF across the exec channel while its stdin is open. Retaining one remote relay process per stream exhausted the test target during sequential Git sampling. Native OpenSSH TCP forwarding preserves directional EOF and leaves listener ownership with the existing helper.
+
 **Frame every stream over SSH exec stdout/stdin.** This avoids Unix-socket forwarding, but requires per-stream credits, queue bounds and independent EOF semantics inside the application protocol. Independent SSH channels use the transport’s existing flow control and keep program output away from administrative framing.
 
 **Replace remote file operations with SFTP alone.** SFTP supplies file transport but does not directly preserve the existing guarded atomic-write, edit, policy and error semantics. Reusing the remote local filesystem providers keeps those mechanisms with their current owners.
@@ -58,7 +62,7 @@ The four release targets cover Linux and macOS on x64 and arm64, matching the PO
 
 Remote providers add transport, reservation and disconnection responsibilities even though they reuse local file and process mechanisms. Raw streams, collected tails and remote spill files retain distinct lifetimes. Consumers must release their streams and handles; a helper’s cleanup result cannot be reconstructed after transport loss.
 
-The initial composition scope is POSIX headless and custom profiles. Web workspace consumers with host-filesystem assumptions require their own integration. Network restrictions, process-visibility isolation, hostile-host attestation, persistent remote handles and automatic artifact provisioning are outside this provider family.
+Headless and custom profiles connect to POSIX execution targets. Web workspace consumers with host-filesystem assumptions require their own integration. Network restrictions, process-visibility isolation, hostile-host attestation, persistent remote handles and automatic artifact provisioning are outside this provider family.
 
 The portable-consumer decision remains active; this note supplies its SSH realization. The E2B retirement remains active for the removed integration and its maintenance tradeoff. Neither note is fully superseded.
 

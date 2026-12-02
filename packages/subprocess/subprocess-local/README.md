@@ -65,6 +65,8 @@ An ordinary spawn can request the [subprocess control pipe](../subprocess/README
 
 Terminal teardown measures descendant and Windows shell grace periods with process-monotonic time. Wall-clock adjustments cannot prevent or prematurely trigger escalation. Grace expiry permits another termination tier; only verified process exit permits successful cleanup. A partial or unverified POSIX process-table observation retains known descendants and refuses successful cleanup, including after root exit. Retry after observation recovers; the provider retains its host-exit callback until verified cleanup. Windows retains its direct per-identity liveness checks.
 
+On macOS, the provider records the spawned root's kernel start identity independently of the process-table helper. If the first table read times out, a later read can register descendants while it verifies the same live root. Without that proof the terminal keeps its cleanup ownership. During teardown, a timed-out table read permits one fresh observation before the cleanup operation fails.
+
 Native macOS process queries and Windows `taskkill` helpers each use the owning spawn’s `graceMs` as their execution deadline, rounded up to a whole millisecond. Deadline expiry sends `SIGKILL` to the helper and waits for its closure; it does not prove that the workload exited. Failed process observation remains unknown, and failed signalling retains the workload’s cleanup and resource ownership. This bounds each helper independently, not the complete teardown or uninterruptible kernel operations. Both Windows paths invoke `SystemRoot\System32\taskkill.exe` directly.
 
 

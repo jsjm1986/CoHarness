@@ -12,7 +12,7 @@
 
 ## 传输与信任
 
-管理 RPC 使用辅助进程的 SSH exec 流。普通 stdin、stdout、stderr、终端输出及可选 fd 7 控制流使用分别认证的转发 Unix 套接字。每条转发流拥有独立 SSH 通道窗口；暂停的程序输出不与控制或管理消息共用窗口。所有通道仍共享连接带宽及传输失败。
+管理 RPC 使用辅助进程的 SSH exec 流。普通 stdin、stdout、stderr、终端输出及可选 fd 7 控制流使用分别认证的通道。Linux 和 macOS 复用 Unix 套接字转发，Windows 与 helper 协商专用的回环 TCP 转发。每条流拥有独立的 SSH 通道窗口。
 
 部署认证、已安装产物验证及逐流 TLS 认证属于 [`dsh-ssh`](../../packages/ssh/ssh/README.zh.md)。辅助进程使用远端机器上的可信本地提供方执行文件系统与进程请求。SSH 是传输方式；文件效果限制由所选远端沙箱提供方执行。
 
@@ -54,6 +54,10 @@ type HelperLaunch = {
 interface Config {
   /** OpenSSH host alias, including its existing user, key and known-host configuration. */
   host: string
+  /** Absolute local OpenSSH configuration file. Omit to use OpenSSH's default files. */
+  sshConfigFile?: string
+  /** Absolute local OpenSSH executable. Windows defaults to the client shipped with Git for Windows. */
+  sshExecutable?: string
   /** Explicit script or self-contained executable invocation. */
   launch: HelperLaunch
   /** Absolute path to the installed, bundled helper entry. */
@@ -136,6 +140,7 @@ declare class SshConnection extends Service {
      * @param signal - optional cancellation; omission keeps the forward until explicit or connection cleanup.
      * An allocation already sent to OpenSSH settles before cancellation rolls it back.
      * @returns the requested remote loopback port and its idempotent, retained cleanup owner.
+     * @throws On Windows, before allocating a remote listener.
      */
     forwardLoopback(localPort: number, beforeClose: () => Promise<void>, signal?: AbortSignal): Promise<SshLoopbackForward>;
   /** Drain retained consumers and the reachable helper before awaiting the local SSH process range. */
@@ -193,6 +198,7 @@ async connectStream(endpoint: SshStreamEndpoint, signal?: AbortSignal): Promise<
  * @param signal - optional cancellation; omission keeps the forward until explicit or connection cleanup.
  * An allocation already sent to OpenSSH settles before cancellation rolls it back.
  * @returns the requested remote loopback port and its idempotent, retained cleanup owner.
+ * @throws On Windows, before allocating a remote listener.
  */
 forwardLoopback(localPort: number, beforeClose: () => Promise<void>, signal?: AbortSignal): Promise<SshLoopbackForward>
 

@@ -152,6 +152,7 @@ createRoot(document.getElementById('root')).render(React.createElement(PendingEd
     const pageErrors: string[] = []
     page.on('pageerror', (error) => pageErrors.push(error.message))
     const pointTime = '2026-01-01T00:00:00.000Z'
+    const drillTime = '2026-01-01T00:01:00.000Z'
     await pool.query('UPDATE harness.peer_backup_points SET protected_through=$2 WHERE id=$1', [f.point, pointTime])
     const project = (await pool.query<{ scope_id: string }>('SELECT scope_id FROM harness.peer_backup_policies WHERE id=$1', [f.policy])).rows[0]!.scope_id
     const normalize = (text: string) => text.replaceAll(f.policy, '[policy]').replaceAll(project, '[project]')
@@ -194,7 +195,13 @@ createRoot(document.getElementById('root')).render(React.createElement(PendingEd
       expect((await requestedDrill).status()).toBe(202)
       const replacementContext=await resolvePostgresRuntimeContext(pool,f.primary.organizationSlug,'replacement')
       const worker=new PeerBackupGovernance(replacementContext),job=await worker.claim()
-      expect(job?.kind).toBe('drill');await worker.finish(job!,{recoveryMs:1})
+      expect(job?.kind).toBe('drill')
+      await worker.finish(job!, { recoveryMs: 1 })
+      const finished = await pool.query(`UPDATE harness.peer_backup_work SET finished_at=$2
+        WHERE id=$1 AND organization_id=$3 AND status='confirmed'`, [job!.id, drillTime, f.org])
+      expect(finished.rowCount).toBe(1)
+      await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+      await page.getByText(/Latest rehearsal .* Verified/u).waitFor()
       await page.getByRole('combobox', { name: 'Recovery method', exact: true }).selectOption('disaster')
       await page.getByText('This restores data and quarantines the entire source computer', { exact: false }).waitFor()
       await capture('disaster-mode')

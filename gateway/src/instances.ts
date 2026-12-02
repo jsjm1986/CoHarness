@@ -35,6 +35,7 @@ import { connect } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
 import type Database from 'better-sqlite3'
 import { RuntimeLaunchTiming } from './runtime-launch-timing.ts'
+import { LocalRuntimeRebootRequiredError } from './local-runtime-control.ts'
 import type { RuntimeStartIntent, RuntimeTarget } from './runtime-instance-types.ts'
 import type { UserRow } from './auth.ts'
 import type { GatewayConfig } from './config.ts'
@@ -1050,7 +1051,8 @@ export class InstanceManager {
     if (proc.isAlive !== undefined) {
       try { alive = await proc.isAlive() } catch (error) {
         console.error(`[gateway] Runtime supervisor liveness unavailable for ${key}:`, error)
-        throw new RuntimeStartBlockedError('unavailable', 'Runtime supervision is unavailable. Retry after its state is confirmed.')
+        throw new RuntimeStartBlockedError('unavailable', error instanceof LocalRuntimeRebootRequiredError
+          ? error.message : 'Runtime supervision is unavailable. Retry after its state is confirmed.')
       }
     } else alive = !proc.hasExited()
     return alive ? { port: snapshot.port, generation, target: resolved,
@@ -1502,7 +1504,8 @@ export class InstanceManager {
             alive = live.isAlive !== undefined ? await live.isAlive() : !live.hasExited()
           } catch (error: unknown) {
             console.error(`[gateway] survivor liveness probe failed for ${targetKey(target)}:`, error)
-            throw new RuntimeStartBlockedError('unavailable', 'Runtime supervision is unavailable. Retry after its state is confirmed.')
+            throw new RuntimeStartBlockedError('unavailable', error instanceof LocalRuntimeRebootRequiredError
+              ? error.message : 'Runtime supervision is unavailable. Retry after its state is confirmed.')
           }
         }
         if (alive) {

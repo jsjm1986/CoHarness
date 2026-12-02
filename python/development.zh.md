@@ -68,9 +68,9 @@ with DeepSeekHarness(dsh_home="/absolute/path/to/test-dsh-home") as harness:
 
 ## 构建分发包
 
-根目录 `package.json` 的版本是两个 Python 分发包的权威版本。暂存脚本会将该版本注入两个 wheel 包，并将 SDK 固定到同版本的 `deepseek-harness-runtime-bin`。
+根目录 `package.json` 提供 SDK 和四个 Runtime 分发包的版本。SDK 锁定 `deepseek-harness-runtime-bin`，后者再把其余三个包锁定到同一版本。
 
-纯 SDK wheel 包只需构建一次；每个原生平台分别构建一个运行时 wheel 包：
+SDK wheel 只需构建一次，每个原生平台各构建一套 Runtime wheel：
 
 ```sh
 version="$(python - <<'PY'
@@ -84,21 +84,21 @@ python scripts/build-python-release.py --package sdk --output-dir dist-python
 python scripts/build-python-release.py --package runtime --platform macos-arm64 --runtime-exe dist-exe/deepseek-harness-sdk-runtime-macos-arm64 --output-dir dist-python
 pip install \
   "dist-python/deepseek_harness_sdk-$version-py3-none-any.whl" \
-  "dist-python/deepseek_harness_runtime_bin-$version-py3-none-macosx_14_0_arm64.whl"
+  dist-python/deepseek_harness_runtime_*-"$version"-py3-none-macosx_14_0_arm64.whl
 ```
 
-运行时分发包仅提供 wheel 包。发布流水线会连同纯 SDK wheel 包一起发布五个平台 wheel 包：Linux x64、Linux arm64、macOS 14 或更高版本的 arm64、x64，以及 Windows x64（`win_amd64`）。只有与仓库版本匹配时，才接受 `python-v<repository-version>` 标签；`0.0.1-rc.1` 之类的仓库预发布版本在 wheel 包文件名和元数据中使用规范化的 PEP 440 写法，例如 `0.0.1rc1`。CoHarness 版本 `0.1.2-alpha.3.coharness.1` 在 Python wheel 文件名和元数据中使用公开版本写法 `0.1.2a3.post1`，因为 PEP 440 local version 不适合发布到公共索引。
+Runtime 分发包只提供 wheel。公开发行包含 SDK wheel，以及以下五个原生目标各四个 wheel：Linux x64、Linux arm64、macOS 14 或更高版本的 arm64、x64，以及 Windows x64（`win_amd64`）。只有与仓库版本匹配时，才接受 `python-v<repository-version>` 标签；`0.0.1-rc.1` 之类的仓库预发布版本在 wheel 包文件名和元数据中使用规范化的 PEP 440 写法，例如 `0.0.1rc1`。CoHarness 版本 `0.1.2-alpha.3.coharness.1` 在 Python wheel 文件名和元数据中使用公开版本写法 `0.1.2a3.post1`，因为 PEP 440 local version 不适合发布到公共索引。
 
 ## 验证候选发行版
 
-为拉取请求添加 `python-release-dry-run` 标签，或手动运行 GitHub 的 `Release (Python)` 工作流并设置 `publish=false`，即可构建全部五个平台 wheel 包及 SDK wheel 包，在 Python 3.10 和 3.14 上安装 Linux 发行集合，检查精确文件名和元数据，执行 PyPI 默认单文件大小限制，并保留一份带 SHA-256 哈希的汇总产物。两条路径都没有注册表凭据，拉取请求运行无法进入任何发布作业。
+为拉取请求添加 `python-release-dry-run` 标签，或手动运行 GitHub 的 `Release (Python)` 工作流并设置 `publish=false`，即可构建全部五个平台的四个 Runtime wheel，另加 SDK wheel，在 Python 3.10 和 3.14 上安装 Linux 发行集合，检查精确文件名和元数据，执行 PyPI 默认单文件大小限制，并保留一份带 SHA-256 哈希的汇总产物。两条路径都没有注册表凭据，拉取请求运行无法进入发布作业。
 
 公开发布从私有自动化仓库运行。包元数据指向独立的只读公开源码镜像，该镜像不运行发布 Actions。私有仓库把仓库变量 `PYPI_PUBLISHER_REPOSITORY` 定义为自身的 `owner/name`，并且只在有意发布期间把 `PUBLIC_PYPI_RELEASE_ENABLED` 从 `false` 改为 `true`。
 
-独立的运行时与 SDK 作业使 SDK 上传失败后可以继续执行，而无需重新发送不可变的运行时文件。只有工作流从配置的发布仓库、匹配的 `python-v*` 标签运行，且受保护的 `pypi-runtime` 和 `pypi` 环境分别批准运行时与 SDK 作业时，才接受 `publish=true`。PyPI Trusted Publishing 仍会提供短期 OIDC 凭据，但公开 attestation 会披露私有发布仓库身份，因此将其禁用。
+发布作业先上传三个配套分发包，再上传可执行程序和 SDK。可单独重试失败的下游作业，已成功的上游发行无需重传。发布需要配置好的仓库、匹配的 `python-v*` 标签及受保护的 `pypi-runtime` 和 `pypi` 环境。首次发布前，为 `deepseek-harness-runtime-office`、`deepseek-harness-runtime-tools` 和 `deepseek-harness-runtime-python` 注册与 `deepseek-harness-runtime-bin` 相同的工作流及 `pypi-runtime` 环境。PyPI Trusted Publishing 仍会提供短期 OIDC 凭据，但公开 attestation 会披露私有发布仓库身份，因此将其禁用。
 
 ## 静态验证与类型检查
 
 在仓库根目录运行 `pnpm run check:python:static`。锁定的 quality 依赖组固定 Ruff 版本，检查语法、未定义名称和选定的确定错误，不格式化 SDK。Python CI 在 pytest 之外执行此检查。严格 mypy 不属于必需车道；公共 API 类型变化或下一次上游 SDK 更新时，由 SDK 负责人复评已记录的类型欠账。
 
-Python 发布还需要[发布证据](../scripts/release/README.zh.md)所述的同提交 run ID；两个受保护的发布器在上传前重新核对已测试的 wheel 包。
+Python 发布还需要[发布证据](../scripts/release/README.zh.md)所述的同提交 run ID；受保护的发布作业在上传前重新核对已测试的 wheel 包。

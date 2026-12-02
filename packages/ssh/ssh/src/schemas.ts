@@ -99,9 +99,13 @@ export const helloSchema = z.object({
   kind: z.enum(['node-script', 'executable']), platform: z.enum(['linux', 'darwin']),
   nodeVersion: z.string(), executable: remotePath, root: remotePath, workspace: remotePath,
   bootstrapHash: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+  streamTransport: z.literal('tcp').optional(),
 }).strict()
-/** A prepared process publishes its sockets before target code may execute. */
-export const streamEndpointSchema = z.object({ path: remotePath, capability: z.string().regex(/^[0-9a-f]{64}$/) }).strict()
+/** A prepared stream has a helper-owned path and, for TCP transport, a loopback port. */
+export const streamEndpointSchema = z.object({
+  path: remotePath, capability: z.string().regex(/^[0-9a-f]{64}$/),
+  port: z.number().int().min(1).max(65535).optional(),
+}).strict()
 /** A stream capability reaches only the authenticated SSH client and its helper. */
 export type SshStreamEndpoint = z.infer<typeof streamEndpointSchema>
 /** Prepared process and its independently authenticated stream endpoints. */

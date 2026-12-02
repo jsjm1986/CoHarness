@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { Session, SessionId } from '@deepseek-ai/dsh-session'
-import { appendHookInvoked, appendHookResult, summarizeStderr, type HookOutput } from '@deepseek-ai/dsh-hook-protocol'
+import {
+  appendHookInvoked, appendHookResult, HookMatcherTimeoutError, selectHookPoint, summarizeStderr, type HookOutput,
+} from '@deepseek-ai/dsh-hook-protocol'
 
 /** A {@link HookOutput} with the required stream fields defaulted. */
 function output(over: Partial<HookOutput> = {}): HookOutput {
@@ -110,6 +112,36 @@ describe('hook/* session events', () => {
     const result = session.snapshotEvents().find(e => e.type === 'hook/result')
     expect(invoked?.type === 'hook/invoked' && invoked.data.handlerId).toBe('pair-1')
     expect(result?.type === 'hook/result' && result.data.handlerId).toBe('pair-1')
+  })
+})
+
+describe('hook point selection failures', () => {
+  const deadline = new HookMatcherTimeoutError('codex', '^tool$', 50, 50)
+  const attempt = {
+    point: 'PreToolUse', dialect: 'codex' as const,
+    session: undefined, turn: undefined, signal: new AbortController().signal,
+    nextHandlerId: () => 'fixture-handler', stderrSummaryMaxChars: 200,
+  }
+
+  it('denies a timed-out pre-tool matcher when no Session is in scope', () => {
+    expect(selectHookPoint(() => { throw deadline }, attempt)).toMatchObject({
+      denied: { decision: 'deny', reason: deadline.message },
+    })
+  })
+
+  it('omits hook events for a detached SessionStart matcher timeout', () => {
+    const session = Session.create(SessionId('detached'))
+    expect(() => selectHookPoint(() => { throw deadline }, { ...attempt, session, point: 'SessionStart' }))
+      .toThrow(deadline)
+    expect(session.snapshotEvents()).toEqual([])
+  })
+
+  it('preserves unrelated selection failure and the caller cancellation', () => {
+    const defect = new Error('matcher defect')
+    expect(() => selectHookPoint(() => { throw defect }, attempt)).toThrow(defect)
+    const cancelled = new Error('caller cancelled')
+    expect(() => selectHookPoint(() => { throw deadline }, { ...attempt, signal: AbortSignal.abort(cancelled) }))
+      .toThrow(cancelled)
   })
 })
 

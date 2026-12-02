@@ -7,9 +7,9 @@
  */
 
 import { describe, expect, it, vi } from 'vitest'
-import type { HostDescription, SessionId } from '../src/client/api.ts'
+import type { HostDescription, HostFrame, MuxFrame, RpcRequest, SessionId } from '../src/client/api.ts'
 import type { ConnectionFailure, ConnectionState } from '../src/client/connection.ts'
-import { ApiTransportError } from '../src/client/api.ts'
+import { ApiTransportError, RpcId } from '../src/client/api.ts'
 import { ConnectionController } from '../src/client/connection.ts'
 import { FakeApiClient, deferred, ok } from './fake-api.client.ts'
 
@@ -325,6 +325,68 @@ describe('connection lifecycle', () => {
       await vi.waitFor(() => { expect(connected).toBe(2) }, { timeout: 100 })
     } finally {
       controller.stop()
+    }
+  })
+
+  it('replaces Host and Mux while the old carrier keeps both reads and cleanup pending', async () => {
+    const api = new FakeApiClient()
+    const host = api.events.host.bind(api.events)
+    const mux = api.events.mux.bind(api.events)
+    const ready = vi.fn()
+    const onHostEnvelope = vi.fn()
+    const onMuxEnvelope = vi.fn()
+    const failure = vi.fn()
+    const old = <F>() => {
+      const read = deferred<IteratorResult<RpcRequest<F>>>()
+      const closed = deferred<IteratorResult<RpcRequest<F>>>()
+      const next = vi.fn(() => read.promise)
+      const close = vi.fn(() => closed.promise)
+      return { read, closed, next, close, stream: { [Symbol.asyncIterator]: () => ({ next, return: close }) } }
+    }
+    const oldHost = old<HostFrame>()
+    const oldMux = old<MuxFrame>()
+    const signals: AbortSignal[] = []
+    api.events.host = (payload, signal, onOpen) => {
+      if (signals.length > 1) return host(payload, signal, onOpen)
+      signals.push(signal)
+      onOpen?.()
+      return oldHost.stream
+    }
+    api.events.mux = (payload, signal, onOpen) => {
+      if (signals.length > 0) return mux(payload, signal, onOpen)
+      signals.push(signal)
+      onOpen?.()
+      return oldMux.stream
+    }
+    const controller = new ConnectionController(api, { onConnected: ready, onHostEnvelope, onMuxEnvelope, onFailure: failure }, FAST)
+    controller.start()
+    try {
+      await vi.waitFor(() => { expect(ready).toHaveBeenCalledOnce() })
+      controller.reconnect()
+      await vi.waitFor(() => { expect(ready).toHaveBeenCalledTimes(2) })
+      expect(signals).toHaveLength(2)
+      expect(signals.every(signal => signal.aborted)).toBe(true)
+      expect(oldMux.close).toHaveBeenCalledOnce()
+      expect(oldHost.close).toHaveBeenCalledOnce()
+
+      oldMux.read.resolve({ done: false, value: { rpcId: RpcId('old'), payload: subscribedFrame(7) } })
+      oldHost.read.reject(new Error('late failure from the withdrawn transport'))
+      oldHost.closed.reject(new Error('late cleanup from the withdrawn transport'))
+      api.pushMux(subscribedFrame(8), 'fresh')
+      api.pushHost({ type: 'host/session-removed', sessionId: SID }, 'fresh')
+      await vi.waitFor(() => {
+        expect(onHostEnvelope).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ rpcId: 'fresh' }))
+        expect(onMuxEnvelope).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ rpcId: 'fresh' }))
+      })
+      expect(failure).not.toHaveBeenCalled()
+      expect(oldMux.next).toHaveBeenCalledOnce()
+      expect(oldHost.next).toHaveBeenCalledOnce()
+    } finally {
+      controller.stop()
+      oldMux.read.resolve({ done: true, value: undefined })
+      oldHost.read.resolve({ done: true, value: undefined })
+      oldMux.closed.resolve({ done: true, value: undefined })
+      oldHost.closed.resolve({ done: true, value: undefined })
     }
   })
 

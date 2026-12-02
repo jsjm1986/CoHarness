@@ -41,6 +41,7 @@ function grantThenFailApi(): { api: Win32Bindings; localFree: Mock<Win32Bindings
       return temp.length
     }),
     createFileW: vi.fn(() => 7n as NativePtr),
+    getFileInformationByHandleEx: vi.fn(() => 1),
     lockFileEx: vi.fn(() => 1),
     unlockFileEx: vi.fn(() => 1),
     closeHandle: vi.fn(() => 1),

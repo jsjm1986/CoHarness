@@ -36,7 +36,7 @@ MCP client 可连接配置的外部服务器；运行时不捆绑这些服务器
 
 Python 自动解析选择可执行 carrier。`DSH_RUNTIME_MODE=node` 显式用系统 Node.js 运行开发闭包中的 `runtime-bootstrap.mjs`，并要求 Node.js 位于[仓库支持的 engine 范围](../../../../package.json)；wheel 不包含这个 carrier。
 
-[平台清单](../../../../python/sdk-runtime/platforms.json)声明 Linux x64/arm64、macOS arm64/x64 与 Windows x64；可执行文件名以 `deepseek-harness-sdk-runtime-` 开头，Windows 带 `.exe` 后缀。[发布构建器](../../../../scripts/build-python-release.py)从根仓库版本派生两个 Python 包版本，将预发布版本转换为 PEP 440，并让 SDK 精确依赖同版本运行时。提供的 `python-v` tag 必须一致；开发哨兵版本不能决定发布版本。构建器携带许可与运行时 notices，构建平台无关的 SDK wheel 和带平台 tag 的运行时 wheel，并校验可执行文件、sidecar 与资源。运行时包拒绝 sdist、universal tag、不支持的平台，以及混合或不完整载荷。
+[平台清单](../../../../python/sdk-runtime/platforms.json)声明 Linux x64/arm64、macOS arm64/x64 与 Windows x64；可执行文件名以 `deepseek-harness-sdk-runtime-` 开头，Windows 带 `.exe` 后缀。[发布构建器](../../../../scripts/build-python-release.py)从根仓库版本派生 SDK 与 Runtime 各分发包的版本，将预发布版本转换为 PEP 440，并让 SDK 精确依赖同版本运行时。四个带平台标签的 wheel 共用安装目录 `payload/`。可执行程序 wheel 精确锁定 Office、工具、Python 三个配套包的版本。每个文件只归一个 wheel 所有，路径区别于旧单一 wheel 的 `runtime/` 文件，因此升级时 pip 可以先安装配套包，再卸载旧 wheel。提供的 `python-v` tag 必须一致；开发哨兵版本不能决定发布版本。构建器携带许可与运行时 notices，构建平台无关的 SDK wheel 和带平台 tag 的运行时 wheel，并校验可执行文件、sidecar 与资源。运行时包拒绝 sdist、universal tag、不支持的平台，以及混合或不完整载荷。
 
 [GitHub 工作流](../../../../.github/workflows/build-exe-for-python-sdk.yml)负责所选目标的原生构建与 wheel 安装验证，包括 Linux ABI 检查与 macOS deployment target 检查。必需 PR 验证与发布各自由所属工作流选择矩阵。[GitLab 发布](../../../../.gitlab-ci.yml)负责其配置的构建子集与串行 registry 发布。配置了 job 不代表该 job 已通过。
 

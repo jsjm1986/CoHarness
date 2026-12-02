@@ -92,6 +92,7 @@ export async function runSshHelper(transport: HelperTransport): Promise<void> {
   let leaseMs = 30_000
   let initialized = false
   let workspace = process.cwd()
+  let streamTransport: 'tcp' | undefined
   let cleanup: Promise<void> | undefined
   const close = (): Promise<void> => {
     if (cleanup !== undefined) return cleanup
@@ -129,14 +130,17 @@ export async function runSshHelper(transport: HelperTransport): Promise<void> {
       const input = z.object({
         protocol: z.literal(SSH_PROTOCOL_VERSION), workspace: remotePath, leaseMs: z.number().int().min(3000).max(600_000),
         bootstrapPath: remotePath.optional(),
+        streamTransport: z.literal('tcp').optional(),
       }).strict().parse(raw)
       if (transport.kind === 'executable' && input.bootstrapPath !== undefined) throw new Error('Executable SSH helper uses its embedded PTC bootstrap')
       workspace = ctx.fs.processPath(await ctx.fs.resolve(input.workspace, { signal }))
       leaseMs = input.leaseMs
+      streamTransport = input.streamTransport
       initialized = true
       touchLease()
       return {
         protocol: SSH_PROTOCOL_VERSION, hash: createHash('sha256').update(readFileSync(transport.entryPath)).digest('hex'),
+        ...streamTransport === undefined ? {} : { streamTransport },
         kind: transport.kind, platform: process.platform, nodeVersion: process.version, executable: process.execPath, root, workspace,
         ...(input.bootstrapPath === undefined ? {} : { bootstrapHash: createHash('sha256').update(readFileSync(input.bootstrapPath)).digest('hex') }),
       }
@@ -145,7 +149,7 @@ export async function runSshHelper(transport: HelperTransport): Promise<void> {
     if (method === 'close') { object.parse(raw); await close(); return null }
     if (lifetime.signal.aborted) throw new Error('SSH helper is not accepting operations')
     if (method === 'heartbeat') { object.parse(raw); touchLease(); return null }
-    if (method === 'process.prepare') return processes.prepare(raw)
+    if (method === 'process.prepare') return processes.prepare(raw, streamTransport)
     if (method === 'process.start') return processes.start(processIdRequest.parse(raw).id, signal)
     if (method === 'process.done') return processes.done(processIdRequest.parse(raw).id)
     if (method === 'process.wait') return processes.wait(processIdRequest.parse(raw).id, signal)

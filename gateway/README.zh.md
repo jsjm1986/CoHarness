@@ -268,7 +268,7 @@ macOS 压力命令具有采样期限，并等待进程实际关闭，包括客�
 
 终端和插件管理采用相同的[当前管理员响应规则](../.agents/notes/implemented/bug-fix/2026-10-29-administrator-runtime-control.zh.md)：撤权会阻止普通响应返回，并中断后续流式片段。重试已获准的修改前，先检查当前状态。
 
-Gateway 初始化保留活跃分配及其容量预留。macOS/Linux 本地 Runtime 由独立监督进程持有，使用经过认证的回环控制，以及 `HGW_STATE_ROOT/local-runtime-supervisors` 下的私有记录。恢复绑定节点、所有者、代次、凭据指纹、内核启动标识与未被替换的锁 inode。明确确认不同的内核启动身份后，只有取得当前独占锁才允许重新挂载后的设备号变化，并提交终态停止证据；同次启动中的设备变化与 inode 变化仍被拒绝。停止意图阻止延迟分配；只有内核租约、所属 POSIX 进程组和存在的原生后代 slice 均确认退出后才释放容量。恢复不会向从磁盘读取的 PID 发送信号。证据缺失或损坏时保留占用。监督不可达时返回 `503 INSTANCE_UNAVAILABLE`；确认本地退出后才允许新代次。Systemd 使用捕获的代次与凭据指纹重新挂接，查询失败时保留占用，除非 systemctl 报告单元未活跃或不存在。参见[本地监督决策](../.agents/notes/implemented/architecture/2026-10-25-local-runtime-supervisor.zh.md)。
+Gateway 初始化保留活跃分配及其容量预留。macOS/Linux 本地 Runtime 由独立监督进程持有，使用经过认证的回环控制，以及 `HGW_STATE_ROOT/local-runtime-supervisors` 下的私有记录。恢复绑定节点、所有者、代次、凭据指纹、内核启动标识与未被替换的锁 inode。明确确认不同的内核启动身份后，只有取得当前独占锁才允许重新挂载后的设备号变化，并提交终态停止证据；同次启动中的设备变化与 inode 变化仍被拒绝。停止意图阻止延迟分配。只有内核租约空闲且该分配的进程范围有退出证据后，才释放容量。恢复不会向从磁盘读取的 PID 发送信号。证据缺失或损坏时保留占用。监督不可达时返回 `503 INSTANCE_UNAVAILABLE`；确认本地退出后才允许新代次。Systemd 使用捕获的代次与凭据指纹重新挂接，查询失败时保留占用，除非 systemctl 报告单元未活跃或不存在。参见[本地监督决策](../.agents/notes/implemented/architecture/2026-10-25-local-runtime-supervisor.zh.md)。
 
 生产构建记录 CLI 与 Web 实际解析到的运行依赖，以及随包分发的代码和资源摘要。macOS 激活会检查[必需产物清单](deploy/required-release-files.txt)，其中包含本地 Runtime 监督程序，并重新核对待激活版本的依赖摘要。Runtime 启动把已验证摘要与命令、监督器、凭据及各角色策略输入一起纳入启动指纹。源码启动直接计算已安装依赖及源码输入的指纹。
 
@@ -284,7 +284,7 @@ Gateway 初始化保留活跃分配及其容量预留。macOS/Linux 本地 Runti
 
 原生 systemctl 客户端排除 Gateway 凭据，禁用密码提示与分页器。启动取消传入 daemon reload 和 restart；每个客户端使用 `HGW_SYSTEMD_COMMAND_TIMEOUT_MS`，命令完成会等待原生子进程关闭。取消会强制终止忽略 SIGTERM 的客户端，不会向未分配的进程句柄发送信号。备份和恢复命令采用相同的创建失败保护，并等待原生关闭。restart 失败保留代次清理句柄，停止与存活检查失败保留不确定的服务所有权。CLI 终止不证明服务终止。详见[控制命令所有权](../.agents/notes/implemented/bug-fix/2026-10-25-systemd-control-command-ownership.zh.md)。
 
-替换 Gateway 和恢复应用数据时保留此节点本地控制目录，应用数据收集、清单接纳与迁移会拒绝与它或 `gateway-model-locks` 重叠的根目录，包括已获批准的自定义根目录。每个本地 Runtime 增加一个 Node 监督进程。本地模式要求 macOS/Linux 内核锁。Linux 用户级 systemd 管理器可用时，新分配会把 pipe、PTY 和 SDK 后代保留在一个私有 slice 中，并在监督进程失效后恢复清理。macOS、用户级管理器不可用的 Linux，以及已有进程组分配，均无法约束逃离 POSIX 进程组的后代；需要时使用生产 systemd 约束。替换已部署的本地启动器时，遵循[原生所有权升级指南](../docs/upgrade-guide/v0.2.1-rc.1.coharness.1/local-runtime-native-ownership/guide.zh.md)。Runtime stdout 与 stderr 独立于 Gateway stdio，保留在有容量上限的 `DSH_HOME/logs/runtime.log` 轮换文件中；强制终止可能中断缓冲中的诊断写入。
+替换 Gateway 和恢复应用数据时保留此节点本地控制目录，应用数据收集、清单接纳与迁移会拒绝与它或 `gateway-model-locks` 重叠的根目录，包括已获批准的自定义根目录。每个本地 Runtime 增加一个 Node 监督进程。本地模式要求 macOS/Linux 内核锁。Linux 用户级 systemd 管理器可用时，新分配会把 pipe、PTY 和 SDK 后代保留在一个私有 slice 中，并在监督进程失效后恢复清理。控制器在可写时使用该分配的 cgroup v2 kill 接口，请求管理器停止 slice，然后检查整个 slice 再归还容量。macOS 和 Linux 仅按进程组管理的分配，在原监督进程终止本组前会记录停机意图。同一次内核启动内，恢复需要该记录和进程组已消失的证据。租约空闲但缺少停机记录时，管理端停止操作返回 `503 LOCAL_RUNTIME_REBOOT_REQUIRED`。确认内核已重启后才释放占用。进程组监督的范围为原 POSIX 进程组成员。替换已部署的本地启动器时，遵循[原生所有权升级指南](../docs/upgrade-guide/v0.2.1-rc.1.coharness.1/local-runtime-native-ownership/guide.zh.md)。Runtime stdout 与 stderr 独立于 Gateway stdio，保留在有容量上限的 `DSH_HOME/logs/runtime.log` 轮换文件中；强制终止可能中断缓冲中的诊断写入。
 
 本地 Runtime 与受管隧道的环境继承排除 `HGW_*` 部署设置、旧 `DSH_*` 状态、`PGPASSFILE`，以及名称包含 `KEY`、`PASSWORD`、`SECRET`、`TOKEN`、`CREDENTIAL` 或 `DATABASE_URL` 的变量，匹配不区分大小写。PATH、代理配置等主机工具设置继续可用。运维选择的默认 env 文件与运行时自有文件仍为显式配置输入。参见[环境决策](../.agents/notes/implemented/bug-fix/2026-10-25-gateway-runtime-environment.zh.md)。
 

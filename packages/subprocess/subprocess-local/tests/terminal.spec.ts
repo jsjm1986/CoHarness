@@ -57,6 +57,7 @@ class FakePty {
 }
 
 class FakeInspector implements ProcessInspector {
+  captureTerminalRoot?: NonNullable<ProcessInspector['captureTerminalRoot']>
   pgid: number | undefined = 456
   waiting = false
   /** The shell's own row, present like the real /proc- and ps-backed scans; tests recycle or drop it. */
@@ -1080,6 +1081,66 @@ it('keeps unverified root identities unknown without leaking a failed PTY alloca
   inspector.readTree = read
   try { expect((await handle.inspectActivity()).state).toBe('unknown') }
   finally { await handle.terminate() }
+})
+
+it('keeps ownership of a macOS child discovered after the initial process table times out', async () => {
+  const pty = new FakePty(), inspector = new FakeInspector(), released = vi.fn()
+  inspector.captureTerminalRoot = () => () => true
+  vi.spyOn(inspector, 'snapshot').mockImplementationOnce(() => {
+    throw Object.assign(new Error('initial process observation timed out'), { code: 'ETIMEDOUT' })
+  })
+  const handle = new LocalTerminalHandle(pty.asPty(), inspector, 10, 'darwin', undefined, undefined, undefined, released)
+  const child = { pid: 124, started: 'descendant' }
+  inspector.members = [child]
+  inspector.alive.add(child.pid)
+  await handle.inspectForeground()
+  pty.emitExit()
+  inspector.root = undefined
+  inspector.members = []
+
+  await handle.terminate()
+
+  expect(inspector.processes).toEqual([[child.pid, 'SIGTERM']])
+  expect(inspector.alive.has(child.pid)).toBe(false)
+  expect(released).toHaveBeenCalledOnce()
+})
+
+it('does not adopt a reused macOS PID after the initial process table times out', async () => {
+  const pty = new FakePty(), inspector = new FakeInspector(), released = vi.fn()
+  const timeout = Object.assign(new Error('initial process observation timed out'), { code: 'ETIMEDOUT' })
+  inspector.captureTerminalRoot = () => () => false
+  vi.spyOn(inspector, 'snapshot').mockImplementationOnce(() => { throw timeout })
+  const handle = new LocalTerminalHandle(pty.asPty(), inspector, 10, 'darwin', undefined, undefined, undefined, released)
+  inspector.root = { pid: pty.pid, started: 'replacement' }
+  inspector.members = [{ pid: 124, started: 'unrelated' }]
+  inspector.alive.add(124)
+
+  await expect(handle.terminate()).rejects.toMatchObject({ cause: timeout })
+  handle.terminateForHostExit()
+
+  expect(pty.kills).toEqual([])
+  expect(inspector.processes).toEqual([])
+  expect(released).not.toHaveBeenCalled()
+  pty.emitExit()
+  await handle.done
+})
+
+it('retries only one macOS process observation before leaving cleanup to its owner', async () => {
+  const pty = new FakePty(), inspector = new FakeInspector(), released = vi.fn()
+  const capture = vi.spyOn(inspector, 'snapshot')
+  inspector.captureTerminalRoot = () => { throw new Error('native child identity unavailable') }
+  const handle = new LocalTerminalHandle(pty.asPty(), inspector, 10, 'darwin', undefined, undefined, undefined, released)
+  const timeout = Object.assign(new Error('process observation timed out'), { code: 'ETIMEDOUT' })
+  const unavailable = (): never => { throw timeout }
+  capture.mockClear().mockImplementationOnce(unavailable).mockImplementationOnce(unavailable)
+
+  await expect(handle.terminate()).rejects.toBe(timeout)
+  expect(capture).toHaveBeenCalledTimes(2)
+  expect(pty.kills).toEqual([])
+  expect(released).not.toHaveBeenCalled()
+
+  await handle.terminate()
+  expect(released).toHaveBeenCalledOnce()
 })
 
 it.each(['darwin', 'linux'] as const)('retains root-exited work and respects %s session observability', async (platform) => {

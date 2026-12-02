@@ -68,7 +68,7 @@ const RECENT_ATTACHMENTS = 1024
 
 const auditOwner = z.strictObject({ organizationId: identity, actorId: identity, runtime: z.string().min(1) })
 
-/** Server-generated provenance for one interactive record. */
+/** Gateway-assigned organization, actor, and Runtime for one interactive record. */
 export type VncAuditOwner = z.infer<typeof auditOwner>
 
 interface AuditReadScope { readonly organizationId?: string; readonly actorId?: string }

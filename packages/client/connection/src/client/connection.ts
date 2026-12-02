@@ -114,6 +114,7 @@ function waitForReadiness<T>(
     }, timeoutMs)
     const aborted = (): void => { finish(new Error('connection generation aborted', { cause: signal.reason })) }
     signal.addEventListener('abort', aborted, { once: true })
+    if (signal.aborted) aborted()
     void ready.then((value) => { finish(undefined, value) }, (error: unknown) => {
       finish(error instanceof Error ? error : new Error(String(error)))
     })
@@ -271,8 +272,7 @@ export class ConnectionController {
       // callback can synchronously re-enter a fake carrier, so the release
       // flag also keeps those frames ordered behind the already-buffered replay.
       let releasing = false
-      let generationLive = true
-      const isLive = () => generationLive && this.isGenerationActive(ac, token)
+      const isLive = () => this.isGenerationActive(ac, token)
       let muxResume: HostDescription | undefined
       const buffered: Array<
         | { kind: 'mux'; envelope: RpcRequest<MuxFrame> }
@@ -340,18 +340,17 @@ export class ConnectionController {
         firstFailure = diagnostic
         this.callSink(() => { this.sinks.onFailure?.({ ...failure, diagnostic }) })
       }
-      const failed = new Promise<void>((resolve) => {
-        const settle = (): void => {
-          if (gen === this.generation && token === this.runToken && !ac.signal.aborted) ac.abort()
-          generationLive = false
+      const ended = new Promise<void>((resolve) => {
+        ac.signal.addEventListener('abort', () => {
           buffered.length = 0
           resolve()
-        }
-        void this.pumpStream(this.api.events.mux({}, ac.signal, muxOpened), ac.signal, dispatchMux, settle,
-          (failure) => { reportFailure(failure, 'mux') })
-        void this.pumpStream(this.api.events.host({}, ac.signal, hostOpened), ac.signal, dispatchHost, settle,
-          (failure) => { reportFailure(failure, 'host') })
+        }, { once: true })
       })
+      const settle = (): void => { ac.abort() }
+      void this.pumpStream(() => this.api.events.mux({}, ac.signal, muxOpened), ac.signal, dispatchMux, settle,
+        (failure) => { reportFailure(failure, 'mux') })
+      void this.pumpStream(() => this.api.events.host({}, ac.signal, hostOpened), ac.signal, dispatchHost, settle,
+        (failure) => { reportFailure(failure, 'host') })
 
       let readinessFailureSource: 'describe' | 'readiness' = 'describe'
       try {
@@ -391,14 +390,8 @@ export class ConnectionController {
           return description
         })
         const handshake = Promise.all([muxReady, hostOpen])
-        // A third-party unary carrier may ignore AbortSignal. Race the
-        // handshake against the generation's failure edge so stop/reconnect
-        // cannot leave the controller suspended behind that promise.
-        const [description] = await Promise.race([
-          waitForReadiness(handshake, this.config.generationReadyWarnMs,
-            Math.max(this.config.streamOpenTimeoutMs, this.config.generationReadyTimeoutMs), ac.signal),
-          failed.then(() => { throw new Error('connection generation ended during readiness') }),
-        ])
+        const [description] = await waitForReadiness(handshake, this.config.generationReadyWarnMs,
+          Math.max(this.config.streamOpenTimeoutMs, this.config.generationReadyTimeoutMs), ac.signal)
         if (ac.signal.aborted) throw new Error('generation aborted during readiness handshake')
         this.callSink(() => { this.sinks.onBeforeConnected?.(description) })
         if (this.isGenerationActive(ac, token)) {
@@ -433,11 +426,9 @@ export class ConnectionController {
           error instanceof HandshakeRpcError ? 'describe' : readinessFailureSource)
         // Every failure converges on the same generation cancellation and backoff.
         ac.abort()
-        generationLive = false
-        buffered.length = 0
       }
 
-      await failed
+      await ended
       if (!this.isRunning(token)) return
       if (this.immediateRetry) {
         this.immediateRetry = false
@@ -462,25 +453,52 @@ export class ConnectionController {
   }
 
   private async pumpStream<F extends MuxFrame | HostFrame>(
-    stream: AsyncIterable<RpcRequest<F>>,
+    openStream: () => AsyncIterable<RpcRequest<F>>,
     signal: AbortSignal,
     sink: ((envelope: RpcRequest<F>) => void) | undefined,
     onEnd: () => void,
     reportFailure: (failure: ConnectionFailure) => void,
   ): Promise<void> {
+    let iterator: AsyncIterator<RpcRequest<F>> | undefined
+    let finished = false
+    let cancelRead: (() => void) | undefined
+    const isAborted = (): boolean => signal.aborted
+    const cancel = (): void => { cancelRead?.() }
+    signal.addEventListener('abort', cancel, { once: true })
     try {
-      for await (const envelope of stream) {
+      if (isAborted()) return
+      const source = iterator = openStream()[Symbol.asyncIterator]()
+      while (!isAborted()) {
+        const frame = await new Promise<IteratorResult<RpcRequest<F>> | undefined>((resolve, reject) => {
+          cancelRead = () => { resolve(undefined) }
+          void Promise.resolve(source.next()).then(resolve, reject)
+        })
+        cancelRead = undefined
+        if (frame === undefined || isAborted()) break
+        if (frame.done === true) {
+          finished = true
+          break
+        }
+        const envelope = frame.value
         if (envelope.payload.type === 'stream/error') {
           reportFailure({ kind: 'rpc', error: envelope.payload.error })
           break
         }
         if (sink !== undefined) this.callSink(() => { sink(envelope) })
       }
-      if (!signal.aborted) reportFailure({ kind: 'transport', error: new StreamTermination('stream-eof') })
+      if (!isAborted()) reportFailure({ kind: 'transport', error: new StreamTermination('stream-eof') })
     } catch (error: unknown) {
-      if (!signal.aborted) reportFailure({ kind: 'transport', error })
+      if (!isAborted()) reportFailure({ kind: 'transport', error })
+    } finally {
+      signal.removeEventListener('abort', cancel)
+      onEnd()
+      // A custom transport may leave next() and return() pending after abort.
+      // Request cleanup without making the next generation await it.
+      if (!finished && iterator !== undefined) {
+        const source = iterator
+        void Promise.resolve().then(() => source.return?.()).catch(() => { /* this generation already ended */ })
+      }
     }
-    onEnd()
   }
 
   /** Sink exception isolation: a business-layer throw is logged only, never affecting pump or reconnect semantics. */

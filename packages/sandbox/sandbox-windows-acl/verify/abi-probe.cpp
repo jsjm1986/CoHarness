@@ -84,6 +84,10 @@ int wmain()
   static_assert(((FILE_GENERIC_WRITE | DELETE | FILE_DELETE_CHILD) & ~STANDARD_RIGHTS_WRITE) == 0x110156, "sandbox grant mask");
   static_assert(FILE_SHARE_READ == 0x1 && FILE_SHARE_WRITE == 0x2 && FILE_SHARE_DELETE == 0x4, "share modes");
   static_assert(OPEN_ALWAYS == 4, "open always");
+  static_assert(FILE_FLAG_OPEN_REPARSE_POINT == 0x00200000, "open reparse point");
+  static_assert(FILE_ATTRIBUTE_DIRECTORY == 0x10 && FILE_ATTRIBUTE_REPARSE_POINT == 0x400, "lock file attributes");
+  static_assert(FileAttributeTagInfo == 9 && sizeof(FILE_ATTRIBUTE_TAG_INFO) == 8
+    && offsetof(FILE_ATTRIBUTE_TAG_INFO, FileAttributes) == 0, "file attribute tag info");
   static_assert(LOCKFILE_EXCLUSIVE_LOCK == 0x2 && LOCKFILE_FAIL_IMMEDIATELY == 0x1, "lockfile flags");
   static_assert(ERROR_LOCK_VIOLATION == 33, "lock violation");
   static_assert(INHERITED_ACE == 0x10, "inherited ace flag");

@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`dsh-ssh` connects a POSIX Harness host to an installed helper on a POSIX SSH host. One deployment-owned OpenSSH alias supplies authentication and host identity; the paired filesystem, subprocess and sandbox providers use that connection. The connection verifies installed artifact digests before readiness; the helper owns remote cleanup when the connection closes or its lease expires.
+`dsh-ssh` connects a Linux, macOS, or Windows Harness host to an installed helper on a POSIX SSH host. A deployment-owned OpenSSH alias supplies authentication and host identity. The connection verifies installed artifact digests before readiness, and the helper owns remote cleanup when the connection closes or its lease expires.
 
 ## Table of Contents
 
@@ -29,16 +29,22 @@ Compose this service with [`fs-ssh`](../fs-ssh/README.md), [`subprocess-ssh`](..
 
 ### Deployment prerequisites
 
-Both endpoints require Linux or macOS. The local `ssh` command must support connection multiplexing and Unix-socket forwarding; the server must permit that forwarding. Consumers forwarding a host service to a remote loopback port also require TCP remote forwarding on the server with the requested loopback binding (`GatewayPorts no` or `clientspecified`). Configure the alias, credentials and known-host entry before startup: the service enables `BatchMode`, requires strict host-key checking, disables agent forwarding and adds no interactive authentication flow.
+The execution target runs Linux or macOS. A Linux or macOS Harness host needs OpenSSH multiplexing and server-side Unix-socket forwarding. A Windows host discovers OpenSSH in the Git for Windows installation on `PATH`. Set `sshExecutable` to use a compatible OpenSSH executable with binary stdin/stdout. Windows uses key authentication and needs local TCP forwarding on the server for destinations on `127.0.0.1`. A TCP-only `PermitOpen` list also blocks Unix-socket forwarding for Linux and macOS clients using the same SSH account.
+
+Configure the alias, authentication and pinned host key before startup. The service requires strict host-key checking and disables agent forwarding. Interactive authentication is unavailable. Consumers forwarding a Host service to remote loopback on Linux or macOS also need server-side TCP remote forwarding with the requested loopback bind (`GatewayPorts no` or `clientspecified`).
 
 Install an [SSH helper executable archive](../ssh-helper-runtime/README.md), or the built helper script with its matching Node dependencies. Keep the runtime outside the workspace and writable temporary roots. They must also remain outside a backend’s replaced temporary tree, such as bwrap’s private `/tmp`; the workspace may still be under `/tmp`. Digest verification detects an unexpected installed artifact after helper startup; it does not make writable deployment files safe to execute or authenticate a malicious SSH host.
+
+Windows readiness requires a helper that negotiates loopback TCP streams. Deploy the matching helper and configure its digest when enabling Windows clients.
 
 | Field | Default | Meaning |
 |---|---|---|
 | `host` | required | Existing OpenSSH host alias |
+| `sshConfigFile` | OpenSSH's default files | Absolute local configuration path passed to OpenSSH via `-F` |
+| `sshExecutable` | `ssh` on POSIX, Git for Windows OpenSSH on Windows | Absolute local OpenSSH executable |
 | `launch` | required | `{ kind: "executable" }`, or `{ kind: "node-script", node: "/absolute/node" }` |
 | `helper`, `workspace` | required | Absolute remote helper entry and default workspace |
-| `passwordRef` | omitted | Credential reference read through `SSH_ASKPASS`; never enters argv, process environment, session data, or logs |
+| `passwordRef` | omitted | Linux and macOS only. Credential reference read through `SSH_ASKPASS`. Its value stays out of argv, environment, session data, and logs |
 | `helperHash` | required | Lowercase SHA-256 of the installed helper entry |
 | `launch.bootstrapPath`, `launch.bootstrapHash` | omitted | Paired remote PTC script and digest; only for `node-script` |
 | `requestTimeoutMs` | `30000` | Connection and administrative-request deadline, from 1 through 2,147,483,647 ms |
@@ -56,13 +62,13 @@ Pass the verified `ctx.ssh.ptcLaunch` as the `launch` configuration of [`NodePtc
 <details>
 <summary>Implementation internals — click to expand</summary>
 
-The master and forwarding-control commands run through a privately isolated local subprocess provider, retaining host execution even when the public subprocess service uses SSH. Managed transports request infrastructure process admission before allocation and keep accounting through managed-range quiescence. Their environment uses the subprocess credential scrubber; configured askpass paths remain explicit.
+Administrative SSH and data transports use a privately isolated local subprocess provider. They request infrastructure admission before allocation and retain it until the native Host process range exits. The subprocess provider scrubs credentials from the environment.
 
 The connection retains each subprocess provider through `retainConsumer()`. Its returned disposer joins cleanup already in progress and removes the consumer only after success. Shutdown rejects ordinary new requests while admitted process termination and wait remain available; it drains these consumers before closing the helper and local transport. Host carrier provider disposal still runs after failed remote cleanup.
 
-`forwardLoopback()` allocates a remote `127.0.0.1` TCP listener for one local loopback service. Its retained disposer drains the local consumer, cancels the original forwarding request and confirms remote cancellation through a later helper round trip. Caller cancellation waits for an allocation already sent to OpenSSH before rolling it back; the administrative deadline still applies. Malformed allocation results or unconfirmed cleanup invalidate the connection and join its local process. A failed owner remains retained for shutdown reporting. Concurrent owners cannot share the same local service port.
+`forwardLoopback()` on Linux and macOS allocates a remote `127.0.0.1` TCP listener for one local loopback service. Its retained disposer drains the local consumer, cancels the original forwarding request and confirms remote cancellation through a later helper round trip. Caller cancellation waits for an allocation already sent to OpenSSH before rolling it back. Malformed results or unconfirmed cleanup invalidate the connection and join its local process. Concurrent owners cannot share the same local service port.
 
-The OpenSSH master carries private administrative RPC. Each program stream uses a separate forwarded Unix socket and an independent SSH channel. Cancellation after successful forwarding still removes that reservation. Failed forwarding cancellation or local socket-path removal invalidates the connection and waits for native transport observation before reporting cleanup. Program stdout cannot forge administrative replies or occupy the control stream’s channel window. SSH transport congestion still affects the shared connection.
+Administrative RPC has a dedicated SSH exec channel. Linux and macOS multiplex Unix-socket forwards. Windows uses one managed OpenSSH stdio forward per stream to an ephemeral loopback port on the helper. Program output and administrative replies have independent SSH channel windows.
 
 Each stream reservation has a random 256-bit TLS pre-shared key carried only by administrative RPC. TLS authenticates both endpoints and protects every stream byte; the key is never sent as a stream preface. Socket directories are private (`0700`) and sockets use `0600`. Replacing a writable socket path cannot impersonate an endpoint or reveal the stream key; an attacker can still interrupt service or relay opaque TLS records.
 
@@ -99,7 +105,8 @@ This provider contributes no request-prefix content. Its consumers own model-vis
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- No Windows endpoint, automatic provisioning, reconnect or replay is supplied.
+- The helper supports Linux and macOS execution targets. Deployment provisioning, reconnect, and replay are caller responsibilities.
+- Windows clients support key authentication and program streams. Reverse loopback forwarding is available on Linux and macOS.
 - Web workspace UI paths still assume host filesystem access; use headless or a custom composition whose consumers honor provider paths.
 - TLS stream keys do not protect against remote OS process-memory inspection or debugging. File-effect policy retains the selected sandbox backend’s limits.
 

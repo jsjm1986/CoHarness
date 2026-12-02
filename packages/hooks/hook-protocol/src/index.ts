@@ -13,13 +13,16 @@ export type {
   MatcherGroup,
   MatcherMode,
 } from './types.ts'
-export { createHookGroupSelector, DEFAULT_MAX_MATCHER_TIME_MS, matcherDiagnostic, matchesMatcher, selectHookGroups } from './matcher.ts'
+export { createHookGroupSelector, DEFAULT_MAX_MATCHER_TIME_MS, HookMatcherTimeoutError, matcherDiagnostic, matchesMatcher, selectHookGroups } from './matcher.ts'
 export { parseHookOutput } from './codec.ts'
 export { DEFAULT_HOOK_TIMEOUT_MS, parseHookTimeoutSeconds, runHook } from './runner.ts'
 export type { RunHookOptions, RunHookResult } from './runner.ts'
 export { mergeHookOutputs } from './merge.ts'
 export type { MergedDecision, MergedHookOutcome } from './merge.ts'
-export { appendHookInvoked, appendHookResult, capModelFeedback, DEFAULT_MODEL_FEEDBACK_MAX_CHARS, DEFAULT_STDERR_SUMMARY_MAX_CHARS, summarizeStderr } from './events.ts'
-export type { HookInvocation, HookResultRecord } from './events.ts'
+export {
+  appendHookInvoked, appendHookResult, capModelFeedback, DEFAULT_MODEL_FEEDBACK_MAX_CHARS, DEFAULT_STDERR_SUMMARY_MAX_CHARS,
+  selectHookPoint, summarizeStderr,
+} from './events.ts'
+export type { HookInvocation, HookPointSelection, HookResultRecord } from './events.ts'
 export { createDetachedRuns, trackHookPoints } from './detached.ts'
 export type { DetachedRuns } from './detached.ts'

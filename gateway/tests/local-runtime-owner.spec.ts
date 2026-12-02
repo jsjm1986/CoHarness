@@ -138,6 +138,8 @@ it('closes allocation permanently after a committed stop and cannot mutate its c
   const running = await lease.publish({ ...starting, phase: 'running' })
   await expect(lease.publish({ ...running, phase: 'reserved' })).rejects.toThrow('transition is fenced')
   const stopping = await lease.publish({ ...running, phase: 'stopping' })
+  await expect(lease.publish({ ...stopping, posixGroupStop: true })).rejects.toThrow('capability changed')
+  await expect(lease.recordPosixGroupStop()).rejects.toThrow('original supervising process')
   const stopped = await lease.publish({ ...stopping, phase: 'stopped' })
   await expect(lease.publish({ ...stopped, phase: 'starting' })).rejects.toThrow('transition is fenced')
   await expect(lease.create(bootId)).rejects.toThrow('already fenced')

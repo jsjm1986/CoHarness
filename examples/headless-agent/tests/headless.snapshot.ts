@@ -465,6 +465,43 @@ describe('headless stream-json snapshots', () => {
     await expect(result.stdout).toMatchFileSnapshot(join(snapshotsDir, 'headless-profile', 'startup-hook.expected.txt'))
   }, LOADER_SMOKE_TEST_TIMEOUT_MS)
 
+  it.each(['claude-code', 'codex'])('records a %s PreToolUse matcher deadline in the product headless profile', async (dialect) => {
+    const overlay = fileURLToPath(new URL('./fixtures/headless-tool-matcher.cordis.yml', import.meta.url))
+    const injectDeadline = new URL('./fixtures/force-hook-matcher-timeout.mjs', import.meta.url).href
+    const result = await runLoaderSmoke({
+      label: `headless ${dialect} matcher deadline snapshot`,
+      tempDirPrefix: 'headless-snapshot-matcher-',
+      binScript: dshBinScript,
+      configPath: overlay,
+      binArgs: ['--profile', 'headless', '--patch', overlay, 'Run the configured tool.'],
+      tsconfigPath,
+      env: {
+        DSH_FIXTURE_HOOK_DIALECT: dialect,
+        DSH_PERMISSION_MODE: 'danger-full-access',
+        DSH_TELEMETRY_DISABLED: '1',
+        NODE_OPTIONS: [process.env.NODE_OPTIONS, `--import=${injectDeadline}`].filter(Boolean).join(' '),
+      },
+      prepare: async (cwd) => {
+        await prepareCliMockFixture(cwd)
+        await writeFile(join(cwd, 'matcher-hooks.json'), JSON.stringify({ hooks: {
+          PreToolUse: [{ matcher: '^bash$', hooks: [{ type: 'command', command: 'printf HOOK_SHOULD_NOT_RUN' }] }],
+        } }))
+      },
+      inspect: async (cwd) => {
+        const [log] = await persistedLogs(cwd, join(cwd, '.dsh', 'sessions'))
+        if (log === undefined) throw new Error('the headless profile did not persist its Session')
+        const audit = parseJsonl(log.content).filter(event => event.type === 'hook/invoked' || event.type === 'hook/result')
+        expect(audit.map(event => event.type)).toEqual(['hook/invoked', 'hook/result'])
+        const [invoked, ended] = audit.map(event => event.data as JsonObject)
+        expect(invoked).toMatchObject({ dialect, point: 'PreToolUse', matcher: '^bash$' })
+        expect(ended).toMatchObject({ point: 'PreToolUse', decision: 'matcher-timed-out' })
+        expect(ended?.handlerId).toBe(invoked?.handlerId)
+        expect(ended).not.toHaveProperty('exitCode')
+      },
+    })
+    await expect(result.stdout).toMatchFileSnapshot(join(snapshotsDir, 'headless-profile', `matcher-timeout-${dialect}.expected.txt`))
+  }, LOADER_SMOKE_TEST_TIMEOUT_MS)
+
   it('rejects publication without starting queued input through the product headless profile', async () => {
     const result = await runLoaderSmoke({
       label: 'product headless publication input snapshot',

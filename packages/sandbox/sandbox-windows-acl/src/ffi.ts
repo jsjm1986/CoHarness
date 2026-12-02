@@ -94,6 +94,7 @@ export interface Win32Bindings extends Win32ProcessBindings {
     flagsAndAttributes: number,
     templateFile: null,
   ): NativePtr
+  getFileInformationByHandleEx(file: NativePtr, informationClass: number, buffer: Buffer, size: number): number
   lockFileEx(
     file: NativePtr,
     flags: number,
@@ -293,6 +294,7 @@ function bindings(): Win32Bindings {
     createFileW: bind(kernel32, 'CreateFileW', PVOID, [
       'str16', 'uint32', 'uint32', PVOID, 'uint32', 'uint32', PVOID,
     ]),
+    getFileInformationByHandleEx: bind(kernel32, 'GetFileInformationByHandleEx', 'int', [PVOID, 'int', PVOID, 'uint32']),
     lockFileEx: bind(kernel32, 'LockFileEx', 'int', [
       PVOID, 'uint32', 'uint32', 'uint32', 'uint32', PVOID,
     ]),

@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/persistence-catalog.md
 document:
-  en: 702f49cfa6ae4b60f469949230747c25a884aab3
-  zh: 49ca55ef08b778c2d039d064806e9f141eafa81a
+  en: 81c800d7543684f08e7834a973257ea726d05137
+  zh: 80c10c920535bcc914fb04d6def7490f0df0c960
 /:
   en: a11f106978c9dce7
   zh: a11f106978c9dce7
@@ -135,11 +135,11 @@ document:
   en: 8d6fa78d450a0e56
   zh: 8d6fa78d450a0e56
 /session-persistence-event-catalog/events/hook/hook-invoked-log-only:
-  en: 7e87780c1e9328b7
-  zh: 79b535ed8a26bc4f
+  en: 779e634d849f0c84
+  zh: ac42ef508d03d0ec
 /session-persistence-event-catalog/events/hook/hook-result-log-only:
-  en: 5479d86486adbc40
-  zh: b9df61258535c7da
+  en: 285da23d2a89dd4f
+  zh: c5b61c930b48c0f4
 /session-persistence-event-catalog/events/image:
   en: 4378f94cd30a2ba8
   zh: 4378f94cd30a2ba8
@@ -1284,14 +1284,14 @@ document:
   en: 69e705ab6eaee80a
   zh: 74bb292c3412f546
 /session-persistence-event-catalog/resolved-persistence-types/event-hook-invoked-data:
-  en: 758313deb73b3eac
-  zh: 95853aeb4d2b6c7a
+  en: 8a7c700d91535065
+  zh: e905a851e7d2598f
 /session-persistence-event-catalog/resolved-persistence-types/event-hook-result:
   en: 261face67841fe9f
   zh: db60a51eac031f8f
 /session-persistence-event-catalog/resolved-persistence-types/event-hook-result-data:
-  en: 55d7d9ae80a9a4eb
-  zh: 2981783a934c534c
+  en: 58a76bf15bb4ff6e
+  zh: 5785bcf0458dd636
 /session-persistence-event-catalog/resolved-persistence-types/event-image-offload:
   en: dd1083f7ad090104
   zh: e0d238b77da49a17
@@ -2043,8 +2043,8 @@ document:
   en: 01a75d9b490961d3
   zh: 2a3c4b16d77cea57
 /session-persistence-event-catalog/resolved-persistence-types/packages-hooks-hook-protocol-src-types-ts-hookdialect:
-  en: bde1bd9486faecde
-  zh: fd113f2436cacd79
+  en: d39feff017331167
+  zh: 778633a96bda7d8c
 /session-persistence-event-catalog/resolved-persistence-types/packages-host-apiproxy-src-api-sessions-ts-authenticatedparticipant:
   en: 1c496c103422e79c
   zh: a6c0f51fb99d123e

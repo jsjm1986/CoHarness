@@ -7,10 +7,9 @@ import { sourcePlaneAliases, standardDecoratorPlugin, vitestExecArgv } from './v
 // secrets they require. Values may come from the environment or gitignored root
 // `.env`, with provider-specific endpoint overrides where supported.
 try {
-  // Node >= 21.7 native; throws when the file does not exist.
-  process.loadEnvFile(new URL('.env', import.meta.url).pathname)
-} catch {
-  // No .env — fine, the environment may already carry the variables.
+  process.loadEnvFile(new URL('.env', import.meta.url))
+} catch (error) {
+  if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
 }
 
 const DEFAULT_E2E_MAX_WORKERS = 4

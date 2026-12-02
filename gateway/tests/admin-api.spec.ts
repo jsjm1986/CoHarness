@@ -19,6 +19,7 @@ import { openDb } from '../src/db.ts'
 import { InstanceManager, RuntimeStartBlockedError, type RuntimeStopLease, type RuntimeStopReceipt, type RuntimeTargetInput } from '../src/instances.ts'
 import { RuntimeCapacityError } from '../src/runtime-capacity.ts'
 import { RuntimeAccountError } from '../src/launcher.ts'
+import { LocalRuntimeRebootRequiredError } from '../src/local-runtime-control.ts'
 import { NodeResourceBudgetError } from '../src/node-resource-budget.ts'
 import { PostgresCheckoutQueueFullError } from '../src/postgres/database.ts'
 import { ModelGovernanceService } from '../src/model-governance.ts'
@@ -309,6 +310,17 @@ describe('admin JSON API', () => {
       : failure instanceof PostgresCheckoutQueueFullError ? 'The database is at capacity. Reload the current state before trying again.' : failure.message, code })
     expect((await deps.audit.query({ action: 'admin.request' })).some(event => event.status === status)).toBe(true)
     expect(await deps.audit.query({ action: 'admin.instances.start' })).toEqual([])
+  })
+
+  it('reports the host restart required to retire a lost POSIX Runtime', async () => {
+    const { deps, base, cookie, member } = await setup()
+    const failure = new LocalRuntimeRebootRequiredError()
+    deps.instances.stop = async () => { throw failure }
+    const response = await fetch(`${base}/admin/api/users/${member.id}/instance/stop`, {
+      method: 'POST', headers: { cookie, origin: base },
+    })
+    expect(response.status).toBe(503)
+    expect(await response.json()).toEqual({ error: failure.message, code: failure.code })
   })
 
   it('rejects an invalid organization provider id before invoking the storage service', async () => {

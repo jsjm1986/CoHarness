@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { Script } from 'node:vm'
 import { installRecoveryPolicy, recoveryHookConnection } from '@deepseek-ai/dsh-app-boot'
 import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { provideWorkingDirectoryFixture, mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
@@ -210,6 +211,31 @@ describe('hooks-claude-code bridge — PreToolUse', () => {
     const result = events(agent).find(e => e.type === 'tool/result')
     expect(result?.type === 'tool/result' && result.data.message.isError).toBe(true)
     expect(result?.type === 'tool/result' && result.data.message.content.some(b => b.type === 'text' && b.text.includes('danger tool blocked'))).toBe(true)
+  })
+
+  it.each(['PreToolUse', 'PostToolUse'])('records a %s regex deadline before running its hook command', async (point) => {
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-hooks-claude-'))
+    dirs.push(dir)
+    const hooks = { [point]: [{ matcher: '^fixture_tool$', hooks: [{ type: 'command', command: 'exit 2' }] }] }
+    writeFileSync(join(dir, 'hooks.json'), JSON.stringify({ hooks }))
+    const adapter = new MockAdapter([toolCallResponse('c1', 'fixture_tool', {}), textResponse('done')])
+    const ctx = await harness(dir, adapter)
+    const run = vi.fn(async () => [{ type: 'text' as const, text: 'tool ran' }])
+    ctx.tools.register(defineContentToolFixture({ name: 'fixture_tool', description: 'fixture', parameters: {}, execute: run }))
+    const agent = await ctx.agentLoop.create(SessionId('matcher-fixture'), { provider: 'mock', model: 'mock' })
+    const evaluate = vi.spyOn(Script.prototype, 'runInContext').mockImplementationOnce(() => {
+      throw Object.assign(new Error('fixture VM deadline'), { code: 'ERR_SCRIPT_EXECUTION_TIMEOUT' })
+    })
+    try {
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: 'run fixture' }], source: { kind: 'user' } }))
+      await waitForIdle(ctx, agent)
+    } finally { evaluate.mockRestore() }
+    expect(run).toHaveBeenCalledTimes(point === 'PreToolUse' ? 0 : 1)
+    const invocation = events(agent).find(event => event.type === 'hook/invoked')
+    expect(invocation).toMatchObject({ data: { dialect: 'claude-code', point, matcher: '^fixture_tool$' } })
+    expect(events(agent).find(event => event.type === 'hook/result')).toMatchObject({
+      data: { point, decision: 'matcher-timed-out', handlerId: invocation?.data.handlerId },
+    })
   })
 
   it('a PreToolUse hook whose matcher does NOT match leaves the tool alone', async () => {

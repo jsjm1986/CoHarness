@@ -7,7 +7,9 @@
  */
 
 import type { Session } from '@deepseek-ai/dsh-session'
-import type { HookDialect, HookOutput } from './types.ts'
+import { HookMatcherTimeoutError } from './matcher.ts'
+import { mergeHookOutputs, type MergedHookOutcome } from './merge.ts'
+import type { HookDialect, HookOutput, MatcherGroup } from './types.ts'
 
 /** What identifies a hook invocation across its invoked/result pair. */
 export interface HookInvocation {
@@ -120,4 +122,55 @@ export function appendHookResult(session: Session, record: HookResultRecord): vo
     ...stderrSummary !== undefined ? { stderrSummary } : {},
     durationMs: record.durationMs,
   })
+}
+
+/**
+ * Record a matcher deadline before any command is dispatched.
+ * @param session - the Session that owns the open turn.
+ * @param invocation - the hook point and attempt identity.
+ * @param error - the shared regex timeout.
+ * @param stderrSummaryMaxChars - the bridge's cap for the failure diagnostic.
+ */
+function appendHookMatcherTimeout(
+  session: Session, invocation: HookInvocation, error: HookMatcherTimeoutError, stderrSummaryMaxChars: number,
+): void {
+  appendHookInvoked(session, { ...invocation, matcher: error.matcher })
+  appendHookResult(session, {
+    ...invocation, durationMs: error.durationMs, stderrSummaryMaxChars,
+    output: { exitCode: undefined, stdout: '', stderr: error.message, failure: 'matcher-timed-out' },
+  })
+}
+
+/** The open-turn owner and dialect of one matcher selection. */
+export interface HookPointSelection {
+  point: string
+  dialect: HookDialect
+  session: Session | undefined
+  turn: number | undefined
+  signal: AbortSignal
+  nextHandlerId: (point: string) => string
+  stderrSummaryMaxChars: number
+}
+
+/**
+ * Select commands or attribute matcher timeouts to the responsible hook point.
+ * @param select - selection with the dialect's matcher and permission rules.
+ * @param attempt - owner, cancellation and durable invocation identity.
+ * @returns selected groups or a pre-tool denial when matching times out.
+ * @throws when selection fails outside pre-tool admission.
+ */
+export function selectHookPoint(
+  select: () => MatcherGroup[], attempt: HookPointSelection,
+): { groups: MatcherGroup[] } | { denied: MergedHookOutcome } {
+  try { return { groups: select() } } catch (error) {
+    if (!(error instanceof HookMatcherTimeoutError)) throw error
+    attempt.signal.throwIfAborted()
+    const { session, turn, point } = attempt
+    if (session !== undefined && turn !== undefined) {
+      appendHookMatcherTimeout(session, { turn, point, dialect: attempt.dialect, handlerId: attempt.nextHandlerId(point) },
+        error, attempt.stderrSummaryMaxChars)
+    }
+    if (point !== 'PreToolUse') throw error
+    return { denied: { ...mergeHookOutputs([]), decision: 'deny', reason: error.message } }
+  }
 }

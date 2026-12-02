@@ -856,7 +856,7 @@
       "sovereignty": "adapted"
     },
     "mcp/mcp-resources": {
-      "sovereignty": "adapted"
+      "sovereignty": "tracked"
     },
     "memory/memory": {
       "sovereignty": "owned"
@@ -1262,7 +1262,7 @@
     },
     "util/plugin-market-index": {
       "note": ".agents/notes/implemented/feature/2026-10-02-plugin-market-index-format.md",
-      "sovereignty": "adapted"
+      "sovereignty": "tracked"
     },
     "util/time": {
       "sovereignty": "adapted"

@@ -18,6 +18,8 @@ import {
   setProfileVersionExemption, PROFILE_COMPATIBILITY_FILENAME, ResolutionRestartRequired,
 } from '@deepseek-ai/dsh-app-boot'
 import type {} from '@deepseek-ai/dsh-hmr'
+import { ResourceAdmissionError } from '@deepseek-ai/dsh-resource-budget'
+import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
 import type { ProfileContext, ProfileManifest } from '@deepseek-ai/dsh-app-boot'
 import { bundleManifest, readProfileRegistry, registryArguments, runProfilePnpm, saveManifest, viewProfilePackage } from './operations.ts'
 import { installationStream } from './install-stream.ts'
@@ -29,6 +31,7 @@ import { applyDesiredState, readDesiredState } from './desired-state.ts'
 import { incompatiblePlugin, ManagementFailure } from './failure.ts'
 import { approveBuilds, capturePendingBuilds } from './build-approval.ts'
 import { checkGithubConnection } from './github-connection.ts'
+import { packageProcessArgv, PackageProcessCleanupError, type PackageProcessSpawn } from './package-process.ts'
 import type {
   BundleInfo, BundleRowInfo, ChangeResult, InspectOptions, InstallBundleOptions, ManagementError, PackageResult, PluginChange,
   PluginEntryId, PluginInfo, PluginInspectProblem, PluginInstallCancellation, PluginInstallProgress,
@@ -253,6 +256,7 @@ export class PluginManager extends TypertRemoteService {
   private readonly ownerContext: Context
   private readonly authorizationRequired: boolean
   private readonly abort = new AbortController()
+  private localPackageRuntime: Fiber | undefined
   /** Installations by request id, from their call until it settles. */
   private readonly installs = new Map<PluginInstallRequestId, InstallControl>()
 
@@ -466,7 +470,28 @@ export class PluginManager extends TypertRemoteService {
       ...this.configuredRegistries, fallbackRegistries: [...this.configuredRegistries.fallbackRegistries],
       resolved: await readProfileRegistry(this.profile.dir, {
         ...this.profile.packageManager ?? { command: this.pnpmCommand }, timeoutMs: this.inspectTimeoutMs, signal,
+        ...this.packageProcessOptions(),
       }),
+    }
+  }
+
+  private packageProcessOptions(): { spawn?: PackageProcessSpawn } {
+    const ctx = this.ownerContext
+    if (ctx.get('resourceBudgetRequired') !== true && ctx.get('resourceBudget') === undefined) return {}
+    return {
+      spawn: async (spec) => {
+        let local: Fiber
+        try {
+          spec.signal?.throwIfAborted()
+          local = this.localPackageRuntime ??= ctx.isolate('subprocess').plugin(LocalSubprocessRuntime)
+          await local.await()
+          spec.signal?.throwIfAborted()
+        } catch (cause) {
+          throw new ResourceAdmissionError(spec.signal?.aborted === true ? 'cancelled' : 'unavailable',
+            'The local package process could not begin admission.', { cause })
+        }
+        return local.ctx.subprocess.spawn({ ...spec, argv: packageProcessArgv(spec.argv) })
+      },
     }
   }
 
@@ -556,6 +581,7 @@ export class PluginManager extends TypertRemoteService {
           const view = await viewProfilePackage(this.profile.dir, spec.trim(), {
             ...this.profile.packageManager ?? { command: this.pnpmCommand },
             timeoutMs: this.inspectTimeoutMs, signal, registry: current,
+            ...this.packageProcessOptions(),
           })
           this.abort.signal.throwIfAborted()
           const printed = view.stdout.replace(ANSI_SEQUENCE, '').trim()
@@ -747,6 +773,7 @@ export class PluginManager extends TypertRemoteService {
           timeoutMs: this.githubConnectionTimeoutMs, outputBytes: this.outputBytes,
           signal: AbortSignal.any([this.abort.signal, operationSignal]),
           ...this.profile.packageManager?.env === undefined ? {} : { env: this.profile.packageManager.env },
+          ...this.packageProcessOptions(),
         })
         this.packageOperations.add(connection)
         let connectionFailure: PackageResult | undefined
@@ -821,8 +848,7 @@ export class PluginManager extends TypertRemoteService {
         await this.authorize()
         if (stopped()) throw new InstallCancelledError()
       } catch (error) {
-        // pnpm has exited by now, so the files it rewrote go back as they were.
-        await this.restoreFiles(files)
+        if (!(error instanceof PackageProcessCleanupError)) await this.restoreFiles(files)
         throw error
       }
       control.phase = 'applying'
@@ -979,6 +1005,7 @@ export class PluginManager extends TypertRemoteService {
       signal: signal === undefined ? this.abort.signal : AbortSignal.any([this.abort.signal, signal]),
       outputBytes: this.outputBytes, activateNewBundles: false, idleTimeoutMs: this.idleTimeoutMs,
       lookupTimeoutMs: this.inspectTimeoutMs,
+      ...this.packageProcessOptions(),
       onOutput: (text, stream) => {
         this.ownerContext.emit('plugin-manager/install-log', { ...identity, jobId, argv, cwd, stream, text })
       },

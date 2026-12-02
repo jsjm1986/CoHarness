@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-09-07-deepseek-messages-adapter.md
 document:
-  en: c667ec3afdd9956282a532e748ad2e2488d26f5b
-  zh: 0e3425e41d8a9585a1638eedeefcf6ead76a5a78
+  en: a939dd7180f8af08df91d9500b94171b12d9e95d
+  zh: 0f72fa1704979fa67499295acd1d6638b2aca135
 /agent-note-deepseek-through-the-anthropic-messages-protocol:
   en: 4d1dc31d47e3e8b1
   zh: b80687f6506860d5
@@ -18,5 +18,5 @@ document:
   en: 56ad7c4e67dc40f9
   zh: 116442d30c7c4786
 /agent-note-deepseek-through-the-anthropic-messages-protocol/consequences:
-  en: 74f782349b21ed77
-  zh: e15cc1a81cf2f548
+  en: c4e8e623f631cd53
+  zh: 13ce4603c87860a8
