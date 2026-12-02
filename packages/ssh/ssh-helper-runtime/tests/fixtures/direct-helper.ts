@@ -92,7 +92,7 @@ export default class DirectHelper extends Service implements Pick<SshConnection,
       const consumers = await Promise.allSettled([...this.consumers].map(close => close()))
       await this.rpc.request('close', {}, z.null(), AbortSignal.timeout(10_000))
       this.child.stdin?.end()
-      const failures = consumers.flatMap(result => result.status === 'rejected' ? [result.reason as unknown] : [])
+      const failures = consumers.flatMap((result): unknown[] => result.status === 'rejected' ? [result.reason] : [])
       if (failures.length) throw new AggregateError(failures, 'Artifact helper consumer cleanup failed')
     } finally {
       this.rpc.close()
