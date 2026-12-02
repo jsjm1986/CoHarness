@@ -117,7 +117,7 @@ function replacePolicy(home: string, body: Record<string, unknown>): void {
 }
 
 async function boot(
-  responseFor: (ref: string) => Response | Promise<Response>,
+  responseFor: (ref: string, signal: AbortSignal | null | undefined) => Response | Promise<Response>,
 ): Promise<{ ctx: Context; governance: Awaited<ReturnType<Context['plugin']>>; request: ReturnType<typeof vi.fn> }> {
   const home = mkdtempSync(join(tmpdir(), 'dsh-organization-credentials-'))
   process.env.DSH_HOME = home
@@ -130,7 +130,7 @@ async function boot(
   })
   const request = vi.fn(async (_path: string, init?: RequestInit) => {
     const payload = JSON.parse(String(init?.body)) as { ref: string }
-    return responseFor(payload.ref)
+    return responseFor(payload.ref, init?.signal)
   })
   ctx.provide('gatewayRuntime', { request } as unknown as GatewayRuntime)
   const governance = await ctx.plugin(Governance)
@@ -194,5 +194,28 @@ describe('organization Provider credential layer', () => {
 
     await expect(bench.ctx.credentials.resolve(PRIMARY_REF, MANAGED_USE)).rejects.toThrow(/HTTP 503/)
     await bench.ctx.fiber.dispose()
+  })
+
+  it('cancels the current Gateway read when credential resolution is aborted', async () => {
+    const entered = Promise.withResolvers<AbortSignal | null | undefined>()
+    const response = Promise.withResolvers<Response>()
+    const abort = new AbortController()
+    const reason = new Error('catalog read ended')
+    const bench = await boot((_ref, signal) => {
+      signal?.addEventListener('abort', () => response.reject(signal.reason), { once: true })
+      entered.resolve(signal)
+      return response.promise
+    })
+    const read = bench.ctx.credentials.resolve(PRIMARY_REF, MANAGED_USE, abort.signal)
+    const settled = read.catch((error: unknown) => error)
+    try {
+      expect(await entered.promise).toBe(abort.signal)
+      abort.abort(reason)
+      expect(await settled).toBe(reason)
+    } finally {
+      response.resolve(Response.json({ configured: false }))
+      await settled
+      await bench.ctx.fiber.dispose()
+    }
   })
 })

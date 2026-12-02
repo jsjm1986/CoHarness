@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/fs/fs/README.md
 document:
-  en: 09bdab8d3628c03c8280a4acdef0f0699eb3b53c
-  zh: 0588b4439137f4182100bb9bffa13ecec52553e9
+  en: 475bac2baae2c8e5f7de384de929661879cfb050
+  zh: 3bbb3b30229226b880fe69a1a775ae76ce550717
 /:
   en: ead98d44e725922f
   zh: 61495d48365178df
@@ -18,8 +18,8 @@ document:
   en: d0fd0941f84d106c
   zh: 12d995558cce8a21
 /deepseek-ai-dsh-fs/service-api-ctx-fs:
-  en: 1363228e4d1e3a97
-  zh: 3bf8c05759cd3024
+  en: b3fb94a99766f8b1
+  zh: 4849d35946eeef53
 /deepseek-ai-dsh-fs/the-fs-policy-events:
   en: f44e917889878859
   zh: 475ad54a648d9c0f

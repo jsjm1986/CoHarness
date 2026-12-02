@@ -220,6 +220,8 @@ export class AcpSession {
     const ended = Promise.withResolvers<undefined>()
     const abort = (): void => { ended.resolve(undefined) }
     signal.addEventListener('abort', abort, { once: true })
+    // The adapter registration owns catalog reads. This session can stop
+    // waiting for an optional update while the provider finishes cleanup.
     const task = Promise.race([this.modelControl.options(signal), ended.promise])
       .then((configOptions) => {
         if (configOptions === undefined || this.closing !== undefined) return

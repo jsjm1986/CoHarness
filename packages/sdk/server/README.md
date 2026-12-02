@@ -46,6 +46,8 @@ Stdout carries only JSON-RPC frames. The deployment must not compose a stdout lo
 
 The plugin answers `shutdown`, flushes the response, disposes the root context so SDK-owned agents, subscriptions, and persistence reach quiescence, then exits with code 0. EOF and signal exits belong to the app bin, which also disposes the root context. Unloading only this plugin stops serving without exiting the process.
 
+Shutdown cancels any model lookup started by initialization and waits for that initialization to settle.
+
 <a id="wire-notes"></a>
 ## Wire notes
 
@@ -68,7 +70,7 @@ Two opt-in server-to-client flows bridge the runtime's interaction capabilities:
 
 #### What the model sees
 
-For each accepted `session/prompt`, text and durable content references enter one user message verbatim. Inline `SdkEncodedImageBlock` values are validated and committed through the composition's attachment store first, so the session log retains content-addressed image references rather than base64 bytes. This package adds no system-prompt prose or tool schema; those come from the other plugins in the composition.
+For each accepted `session/prompt`, text and durable content references enter one user message verbatim. The attachment store validates and commits the entire inline `SdkEncodedImageBlock` batch before the first prompt opens its Session. The session log keeps content-addressed references for these images. System prompts and tool schemas come from the composed plugins.
 
 #### Token effect
 

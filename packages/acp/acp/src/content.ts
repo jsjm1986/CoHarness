@@ -84,21 +84,27 @@ async function assertImageRoute(ctx: Context, route: ModelSelection | undefined,
  * @param ctx - bridge context carrying optional attachment and model services.
  * @param provider - configured provider route used for newly created sessions.
  * @param model - configured exact model id used for newly created sessions.
+ * @param signal - cancellation for the initialization capability lookup.
  * @returns whether this bridge can admit images at initialization time.
  */
 export async function supportsAcpImagePrompts(
   ctx: Context,
   provider: string | undefined,
   model: string | undefined,
+  signal?: AbortSignal,
 ): Promise<boolean> {
+  signal?.throwIfAborted()
   const attachments = ctx.get('attachments')
   const llm = ctx.get('llm')
   if (attachments === undefined || llm === undefined || provider === undefined || model === undefined) return false
   if (!attachments.imageLimits.mediaTypes.some(mediaType => IMAGE_MEDIA_TYPES.includes(mediaType))) return false
   try {
-    const info = await llm.resolveModelInfo(provider, model)
+    const info = await llm.resolveModelInfo(provider, model, signal)
+    signal?.throwIfAborted()
     return info.inputModalities?.includes('image') === true
   } catch {
+    // An unavailable route disables images. Cancellation abandons initialization.
+    signal?.throwIfAborted()
     return false
   }
 }

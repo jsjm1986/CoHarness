@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import type { SshConnection } from '@deepseek-ai/dsh-ssh'
+import { SSH_PROTOCOL_VERSION } from '@deepseek-ai/dsh-ssh/protocol'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import LlmRuntime, { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { provideWorkingDirectoryFixture } from '@deepseek-ai/dsh-agent-loop-testkit'
@@ -155,7 +156,7 @@ async function remoteFixture() {
   const execution = { cwd: f.request.cwd, target: 'ssh:17', remote: true, subprocess: f.ctx.subprocess }
   const forward = vi.fn<SshConnection['forwardLoopback']>()
   const ssh: Pick<SshConnection, 'ready' | 'forwardLoopback'> = {
-    ready: Promise.resolve({ protocol: 3 as const, hash: 'a'.repeat(64), kind: 'node-script' as const,
+    ready: Promise.resolve({ protocol: SSH_PROTOCOL_VERSION, hash: 'a'.repeat(64), kind: 'node-script' as const,
       platform: 'linux' as const, nodeVersion: process.version, executable: '/remote/node', root: '/remote/helper', workspace: f.request.cwd }),
     forwardLoopback: forward,
   }

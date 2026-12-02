@@ -1,19 +1,19 @@
 /** Administrator-owned remote-desktop configuration and grant storage.
  *
- * The gateway keeps three files under one state directory shared by every
- * runtime instance through the remote-desktop provider's file contract:
- * `endpoints.json` (the administrator's target list), `grants.jsonl` (grant
- * rows in the provider's line format), and `audit.jsonl` (append-only provider
- * audit, read here for inspection). Provider plugins reload endpoints and
- * grants on file mtime change, so writes take effect without restarts.
+ * The Gateway stores endpoints, grants and append-only audit history in the
+ * same state directory. Systemd runtimes access the private files through
+ * the authenticated Runtime API. Local launchers use the provider's files.
  * @module
  */
 
-import { mkdir, readFile } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { lstat, mkdir, open, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { hostname } from 'node:os'
 import { randomUUID } from 'node:crypto'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
+import { z } from 'zod'
+import { RemoteDesktopAuditFile, vncGrant, vncGrantMutation, type VncAuditFilter, type VncAuditOwner, type VncHumanAudit } from './remote-desktop-audit.ts'
 import { inspectDesktopEnvironment } from '@deepseek-ai/dsh-native-command'
 
 /** Failure of validation or file access in the remote-desktop service. */
@@ -108,13 +108,16 @@ function endpointKey(row: Pick<RemoteDesktopEndpointRow, 'nodeId' | 'desktop'>):
 export class RemoteDesktopService {
   private readonly endpointsFile: string
   private readonly grantsFile: string
-  private readonly auditFile: string
+  private readonly auditLog: RemoteDesktopAuditFile
+  private readonly organizationFile: string
+  private runtimeStorePrepared = false
 
   constructor(readonly dir: string, private readonly administration: RemoteDesktopAdministration,
-    private readonly desktopEnvironment = inspectDesktopEnvironment) {
+    private readonly desktopEnvironment = inspectDesktopEnvironment, private readonly organizationId?: string) {
     this.endpointsFile = join(dir, 'endpoints.json')
     this.grantsFile = join(dir, 'grants.jsonl')
-    this.auditFile = join(dir, 'audit.jsonl')
+    this.auditLog = new RemoteDesktopAuditFile(join(dir, 'audit.jsonl'))
+    this.organizationFile = join(dir, 'organization')
   }
 
   /**
@@ -182,7 +185,10 @@ export class RemoteDesktopService {
    * @returns committed grant rows; only an absent file yields an empty list.
    */
   async listGrants(actorUserId: number): Promise<RemoteDesktopGrantRow[]> {
-    return this.administration.run(actorUserId, (_username, signal) => this.readGrants(signal))
+    return this.administration.run(actorUserId, async (_username, signal) => {
+      await this.verifyOrganizationFile(signal)
+      return this.readGrants(signal)
+    })
   }
 
   private async readGrants(signal: AbortSignal): Promise<RemoteDesktopGrantRow[]> {
@@ -287,25 +293,163 @@ export class RemoteDesktopService {
    */
   async audit(limit: number, actorUserId: number): Promise<RemoteDesktopAuditRow[]> {
     return this.administration.run(actorUserId, async (_username, signal) => {
-      const text = await this.readOptional(this.auditFile, signal)
-      if (text === undefined) return []
-      const lines = text.split('\n').filter(l => l.trim() !== '').slice(-Math.min(limit, AUDIT_TAIL))
-      const rows: RemoteDesktopAuditRow[] = []
-      for (const line of lines) {
-        try {
-          rows.push(JSON.parse(line) as RemoteDesktopAuditRow)
-        } catch {
-          // Corrupt trailing row (interrupted append) — skip it.
-        }
+      await this.verifyOrganizationFile(signal)
+      const rows = await this.auditLog.read(Math.min(limit, AUDIT_TAIL), signal, { organizationId: this.organizationId })
+      return rows.reverse() as unknown as RemoteDesktopAuditRow[]
+    })
+  }
+
+  /**
+   * Retain the existing historical audit file under the Gateway's UID.
+   * @returns after the file is ready for managed Runtime requests.
+   */
+  async prepareRuntimeStore(): Promise<void> {
+    const organization = this.organizationId
+    if (organization === undefined) throw new Error('Managed VNC state requires a configured organization')
+    await mkdir(this.dir, { recursive: true, mode: 0o700 })
+    const folder = await lstat(this.dir)
+    if (!folder.isDirectory() || folder.uid !== process.geteuid?.() || (folder.mode & 0o022) !== 0) {
+      throw new Error('Managed VNC state requires a Gateway-owned directory without shared write permission')
+    }
+    await withFileLock(this.organizationFile, async () => {
+      const existing = await this.verifyOrganizationFile()
+      await this.auditLog.preparePrivate(existing === undefined ? organization : undefined)
+      if (existing === undefined) {
+        await writeFileAtomic(this.organizationFile, organization + '\n', { mode: 0o600 })
+        await using marker = await open(this.organizationFile, constants.O_RDONLY | constants.O_NOFOLLOW)
+        await marker.sync()
+        await using directory = await open(this.dir, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
+        await directory.sync()
       }
-      return rows
+      this.runtimeStorePrepared = true
+    })
+  }
+
+  private async verifyOrganizationFile(signal?: AbortSignal): Promise<string | undefined> {
+    if (this.runtimeStorePrepared) return this.organizationId
+    let owner
+    try {
+      owner = await open(this.organizationFile, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+      throw error
+    }
+    await using file = owner
+    const info = await file.stat()
+    if (!info.isFile() || info.nlink !== 1 || info.size > 256
+      || process.geteuid !== undefined && (info.uid !== process.geteuid() || (info.mode & 0o022) !== 0)) {
+      throw new RemoteDesktopServiceError(503, 'remote-desktop-organization-unavailable')
+    }
+    const organization = (await file.readFile({ encoding: 'utf8', signal })).trim()
+    if (organization === '' || organization !== this.organizationId) {
+      throw new RemoteDesktopServiceError(503, 'remote-desktop-organization-mismatch')
+    }
+    return organization
+  }
+
+  private requireRuntimeStore(organizationId: string): void {
+    if (!this.runtimeStorePrepared || organizationId !== this.organizationId) {
+      throw new RemoteDesktopServiceError(503, 'remote-desktop-organization-unavailable')
+    }
+  }
+
+  /**
+   * Read the node's committed provider configuration.
+   * @param organizationId - authenticated Runtime organization.
+   * @param signal - lifetime of the authenticated request.
+   * @returns the provider's endpoint and grant files in their stored formats.
+   */
+  async runtimeConfiguration(organizationId: string, signal: AbortSignal): Promise<{ endpoints: string; grants: string }> {
+    this.requireRuntimeStore(organizationId)
+    const [endpoints, grants] = await Promise.all([
+      this.readOptional(this.endpointsFile, signal),
+      this.readOptional(this.grantsFile, signal),
+    ])
+    return { endpoints: endpoints ?? '', grants: grants ?? '' }
+  }
+
+  /**
+   * Read the audit window using a current user identity.
+   * @param filter - optional actor or desktop from the UI.
+   * @param actor - Gateway-verified current member; administrators retain eligibility during reads.
+   * @param signal - lifetime of the authenticated request.
+   * @returns the permitted events, newest first.
+   */
+  async runtimeAudit(filter: VncAuditFilter,
+    actor: { organizationId: string; actorId: string; admin: boolean; publicId: number }, signal: AbortSignal) {
+    const { organizationId } = actor
+    this.requireRuntimeStore(organizationId)
+    if (!actor.admin) return this.auditLog.query({ target: filter.target }, { organizationId, actorId: actor.actorId }, signal)
+    return this.administration.run(actor.publicId, (_username, authority) =>
+      this.auditLog.query(filter, { organizationId }, AbortSignal.any([signal, authority])))
+  }
+
+  /**
+   * Append an admitted interactive audit event.
+   * @param event - validated consent or attach event.
+   * @param owner - authenticated Runtime generation associated with the event.
+   * @param principal - current Gateway account name.
+   * @returns after the record is committed.
+   */
+  async appendRuntimeAudit(event: VncHumanAudit, owner: VncAuditOwner, principal: string): Promise<void> {
+    this.requireRuntimeStore(owner.organizationId)
+    if (event.principal !== principal) throw new RemoteDesktopServiceError(403, 'forbidden')
+    await this.auditLog.append(event, owner)
+  }
+
+  /**
+   * Record detach from the persisted attachment of this Runtime generation.
+   * @param owner - authenticated Runtime generation completing an attachment.
+   * @param session - validated attachment identifier.
+   * @returns whether the attachment belongs to this Runtime.
+   */
+  detachRuntimeAudit(owner: Pick<VncAuditOwner, 'organizationId' | 'runtime'>, session: string): Promise<boolean> {
+    this.requireRuntimeStore(owner.organizationId)
+    return this.auditLog.detach(owner, session)
+  }
+
+  /**
+   * Apply a provider grant mutation under current administrator admission.
+   * @param mutation - validated machine or Session grant change.
+   * @param actorUserId - authenticated administrator retained through the write.
+   * @param owner - authenticated Runtime generation.
+   * @returns the committed grant row.
+   */
+  async mutateRuntimeGrant(mutation: z.infer<typeof vncGrantMutation>, actorUserId: number,
+    owner: VncAuditOwner): Promise<RemoteDesktopGrantRow> {
+    this.requireRuntimeStore(owner.organizationId)
+    return this.withStoreLock(actorUserId, async (username, signal) => {
+      const parsed = vncGrant.array().safeParse(await this.readGrants(signal))
+      if (!parsed.success) throw new RemoteDesktopServiceError(503, 'remote-desktop-grants-invalid')
+      const rows = parsed.data
+      let row: RemoteDesktopGrantRow
+      if (mutation.kind === 'grant') {
+        row = { ...mutation.input, id: randomUUID(), createdAt: Date.now(), grantedBy: username }
+        rows.push(row)
+      } else {
+        const current = rows.find(grant => grant.id === mutation.id)
+        if (current === undefined) throw new RemoteDesktopServiceError(404, 'remote-desktop-grant-not-found')
+        row = current
+        if (mutation.kind === 'set-level') row.level = mutation.level
+        else row.revokedAt = Date.now()
+      }
+      await this.persistGrants(rows, signal)
+      try {
+        await this.auditLog.append({ kind: mutation.kind, grant: row, actor: { principal: username, admin: true }, at: Date.now() }, owner)
+      } catch (error) {
+        console.warn('[gateway] Desktop grant committed; its audit record could not be written', error)
+      }
+      return row
     })
   }
 
   private async withStoreLock<T>(actorUserId: number, operation: (username: string, signal: AbortSignal) => Promise<T>): Promise<T> {
     try {
       await mkdir(this.dir, { recursive: true, mode: 0o700 })
-      return await withFileLock(this.grantsFile, () => this.administration.run(actorUserId, operation))
+      return await withFileLock(this.grantsFile, () => this.administration.run(actorUserId, async (username, signal) => {
+        await this.verifyOrganizationFile(signal)
+        return operation(username, signal)
+      }))
     } catch (error) {
       if (error instanceof RemoteDesktopServiceError) throw error
       throw new RemoteDesktopServiceError(503, 'remote-desktop-store-unavailable', { cause: error })

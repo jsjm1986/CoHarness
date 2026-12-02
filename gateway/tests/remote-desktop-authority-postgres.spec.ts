@@ -1,12 +1,14 @@
 /** Retained administrator authority and shared remote desktop file publication. @module */
-import { randomUUID } from 'node:crypto'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { generateKeyPairSync, randomUUID } from 'node:crypto'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import type { Pool } from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
 import { RemoteDesktopService, type RemoteDesktopAdministration } from '../src/remote-desktop-service.ts'
+import { GatewayPrincipalSigner } from '../src/principal.ts'
+import { runtimeRemoteDesktop } from '../src/runtime-remote-desktop-api.ts'
 import { remoteDesktopAdministration } from '../src/postgres/remote-desktop-administration.ts'
 import { createPostgresPool, runMigrations } from '../src/postgres/database.ts'
 import { resolvePostgresRuntimeContext } from '../src/postgres/runtime-context.ts'
@@ -65,6 +67,51 @@ describePg('PostgreSQL remote desktop administrator authority', () => {
       expect(await f.service.endpoints(f.actorId)).toEqual(endpoints)
       expect(await f.service.listGrants(f.actorId)).toEqual([])
     } finally { await f.close(); await other.close() }
+  })
+
+  it.skipIf(process.platform === 'win32')('binds VNC records to current PostgreSQL organization and immutable user identity', async () => {
+    const own = await fixture(), foreign = await fixture()
+    try {
+      const node = own.context
+      const store = new RemoteDesktopService(own.dir, own.administration, undefined, node.organizationId)
+      const legacy = { kind: 'consent', principal: 'administrator', target: input.target, at: 1,
+        level: 'view', grants: [] }
+      await writeFile(join(own.dir, 'audit.jsonl'), JSON.stringify(legacy) + '\n', { mode: 0o644 })
+      await store.prepareRuntimeStore()
+      const signer = new GatewayPrincipalSigner(generateKeyPairSync('ed25519').privateKey, node.organizationSlug, 60_000)
+      const issue = (id: number, role: 'admin' | 'user') => signer.issue({
+        user: { id, role, username: 'administrator', displayName: 'Administrator', status: 'active',
+          homePath: '/unused', mustChangePassword: false, autoReviewEligible: false },
+        scope: { kind: 'personal' },
+        runtime: { kind: 'user', id, generation: 1 },
+      })
+      const audit = (id: number, assertion: string, event?: unknown) => runtimeRemoteDesktop(store, {
+        req: { method: event === undefined ? 'GET' : 'POST' }, body: JSON.stringify(event ?? null),
+        url: new URL('http://local/internal/runtime/remote-desktop/audit'),
+        subject: { organizationId: node.organizationId, generation: 1, target: { kind: 'user', id } },
+        context: node, principal: () => signer.verify(assertion), signal: () => new AbortController().signal,
+      })
+      const assertion = issue(own.actorId, 'admin')
+      const current = { ...legacy, at: 2 }
+      await expect(audit(own.actorId, assertion, current)).resolves.toEqual({ recorded: true })
+      await expect(audit(own.actorId, assertion)).resolves.toEqual([current, legacy])
+      const foreignStore = new RemoteDesktopService(own.dir, foreign.administration, undefined, foreign.context.organizationId)
+      await expect(foreignStore.prepareRuntimeStore()).rejects.toMatchObject({ message: 'remote-desktop-organization-mismatch' })
+      await expect(foreignStore.audit(5, foreign.actorId)).rejects.toMatchObject({ message: 'remote-desktop-organization-mismatch' })
+      await pool.query("UPDATE harness.memberships SET role='member' WHERE user_id=$1", [own.actor.id])
+      await expect(audit(own.actorId, assertion)).resolves.toEqual([current])
+
+      await pool.query("UPDATE harness.users SET username='former-administrator' WHERE id=$1", [own.actor.id])
+      const userId = Number((await pool.query<{ id: string; public_id: string }>(`WITH account AS (
+        INSERT INTO harness.users(organization_id,username,display_name,home_path)
+        VALUES($1,'administrator','Administrator','/unused') RETURNING id,public_id
+      ), membership AS (
+        INSERT INTO harness.memberships(organization_id,user_id,role)
+        SELECT $1,id,'member' FROM account
+      )
+      SELECT id,public_id FROM account`, [node.organizationId])).rows[0]!.public_id)
+      await expect(audit(userId, issue(userId, 'user'))).resolves.toEqual([])
+    } finally { await own.close(); await foreign.close() }
   })
 
   it('attributes a grant to the retained current administrator username', async () => {

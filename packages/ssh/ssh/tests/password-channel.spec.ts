@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
-import { SshRpcPeer } from '../src/protocol.ts'
+import { SshRpcPeer, SSH_PROTOCOL_VERSION } from '../src/protocol.ts'
 import { SshConnection } from '../src/index.ts'
 
 const transport = vi.hoisted(() => ({ spawn: vi.fn(), execFile: vi.fn() }))
@@ -51,7 +51,7 @@ function harness(config: Record<string, unknown>) {
   const helper = new SshRpcPeer(child.stdin, child.stdout, 4096, 8, async (method) => {
     if (method !== 'hello') throw new Error(`unexpected helper operation: ${method}`)
     return {
-      protocol: 3, hash: 'a'.repeat(64), platform: 'linux', nodeVersion: 'v24.19.0',
+      protocol: SSH_PROTOCOL_VERSION, hash: 'a'.repeat(64), platform: 'linux', nodeVersion: 'v24.19.0',
       kind: 'node-script', executable: '/usr/bin/node', root: '/tmp/remote-helper', workspace: '/workspace',
     }
   })

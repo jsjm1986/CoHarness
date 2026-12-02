@@ -29,6 +29,8 @@ kind: "package-reference"
 
 卸载时拒绝并移除新的升级请求，取消已接收的 Provider 调用，销毁相应的 Duplex 适配器和 WebSocket 连接。销毁会等待这些调用、socket 和 WebSocket server 全部结束。每次调用接收的取消信号涵盖挂载关闭和客户端断开。Provider 失败会关闭对应连接，并在调用仍有效时报告错误。
 
+`maxMessageBytes` 配置限制每条入站二进制 WebSocket 消息，默认 100 MiB。读取缓冲区满时适配器暂停 WebSocket，消费者继续读取时恢复。
+
 **运行时不变量：** 未发布配套入口。本挂载只持有逐连接的 WebSocket 管线；token 与附件的真相留在 `ctx.remoteDesktop`。
 
 <a id="model-experience"></a>

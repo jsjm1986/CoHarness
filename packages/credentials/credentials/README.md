@@ -13,6 +13,8 @@ Credential Service Definition (`ctx.credentials`). One doctrine, three consequen
 
 **Consumers resolve per operation.** `resolve(ref)` is called at the start of each operation (the LLM adapters resolve once per model request) and never cached across operations — that read is what makes a changed credential reach the very next request without restarting any plugin.
 
+Clients can pass an `AbortSignal` as the third argument to `resolve`. Read-only layers performing asynchronous lookups receive that signal.
+
 **An empty stored value is absent.** Everywhere: `resolve` skips it, `describe` reports it unconfigured. A blank can never masquerade as a configured secret.
 
 ## Summary

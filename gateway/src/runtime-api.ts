@@ -19,10 +19,12 @@ import {
   isSessionSurfaceOp,
 } from '@deepseek-ai/dsh-session-format/surface'
 import { CollaborationDeniedError } from './collaboration.ts'
+import { runtimeRemoteDesktop } from './runtime-remote-desktop-api.ts'
+import { RemoteDesktopServiceError, type RemoteDesktopService } from './remote-desktop-service.ts'
 import { DesktopCoordinationError, type DesktopCoordinator } from './desktop-coordinator.ts'
 import type { RuntimeTarget } from './instances.ts'
 import { isRuntimeShutdownStorageRequest } from './runtime-shutdown.ts'
-import { isPersonalExecutionWriteRequest, isRuntimeResourceCompletionRequest, isRuntimeStreamControlRequest, RUNTIME_MODEL_CREDENTIAL_PATH } from './runtime-request-path.ts'
+import { isPersonalExecutionWriteRequest, isRuntimeDesktopDetachRequest, isRuntimeResourceCompletionRequest, isRuntimeStreamControlRequest, RUNTIME_MODEL_CREDENTIAL_PATH } from './runtime-request-path.ts'
 import { NodeContentUnavailable, type NodeContentBinding } from './node-content-store.ts'
 import {
   PRINCIPAL_HEADER,
@@ -114,6 +116,8 @@ const EVENT_ENVELOPE_KEYS = new Set([
 ])
 
 interface RuntimeApiDependencies {
+  /** Private VNC configuration, grants and audit for Systemd Runtime generations. */
+  remoteDesktop?: RemoteDesktopService
   /** Renew only socket registrations owned by this Gateway; absent disables private renewal. */
   renewStreamPrincipals?: (runtime: StreamLeaseRuntime, value: unknown, runtimeCurrent: () => Promise<boolean>) => Promise<StreamPrincipalRenewals>
   /** Fresh exact-bearer and write-epoch authorization reserved for registered stream liveness. */
@@ -942,7 +946,7 @@ export function createRuntimeApiHandler(
         ? performance.now() : undefined
       const draftModelWrite = pathname === '/internal/runtime/session/draft/model' && req.method === 'POST'
       const active = fencedSubject ?? resourceSubject ?? (draftModelWrite ? undefined : controlSubject) ?? await authenticate(req,
-        resourceCompletion, streamControl, draftModelWrite || executionWrite?.fromCandidate)
+        resourceCompletion || isRuntimeDesktopDetachRequest(pathname, req.method), streamControl, draftModelWrite || executionWrite?.fromCandidate)
       const bearerMs = resourceBearerMs ?? (bearerStarted === undefined ? undefined : performance.now() - bearerStarted)
       const shutdown = active === null && token !== undefined && isRuntimeShutdownStorageRequest(pathname, req.method)
         ? await deps.instances.authenticateRuntimeShutdownToken?.(token) : undefined
@@ -970,6 +974,16 @@ export function createRuntimeApiHandler(
           waitSignal: () => requestSignal(req, res) }, subject, req, res, pathname, body)
       }
       const url = new URL(req.url ?? '/', 'http://runtime')
+      if (pathname.startsWith('/internal/runtime/remote-desktop/') && deps.remoteDesktop !== undefined) {
+        const value = await runtimeRemoteDesktop(deps.remoteDesktop, {
+          req, url, body, subject, context: deps.context, signal: () => requestSignal(req, res),
+          principal: () => assertionFor(req, deps.principals, subject, true)!,
+        })
+        if (value === undefined) return false
+        res.setHeader('cache-control', 'no-store')
+        send(res, 200, value)
+        return true
+      }
       if (pathname === '/internal/runtime/project-questions/pending' && req.method === 'GET') {
         res.setHeader('cache-control', 'no-store')
         if (subject.target.kind !== 'project' || subject.projectInternalId === undefined || subject.target.runtimeId === undefined) {
@@ -2185,6 +2199,10 @@ export function createRuntimeApiHandler(
         const status = error.code === 'conversation-not-found' ? 404
           : error.code === 'visibility-locked' ? 409 : 403
         send(res, status, { error: error.code })
+        return true
+      }
+      if (error instanceof RemoteDesktopServiceError) {
+        send(res, error.status, { error: error.message })
         return true
       }
       if (error instanceof DesktopCoordinationError) {

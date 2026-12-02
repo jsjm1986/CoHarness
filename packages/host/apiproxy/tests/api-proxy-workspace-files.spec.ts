@@ -1,5 +1,5 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { join, posix, relative } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
@@ -92,6 +92,9 @@ it('handles media providers with no byte count and stops a read beyond the limit
   await expect(media({ ...input, path: 'preview' }, signal)).resolves.toMatchObject({
     ok: false, error: { code: 'workspace-file/outside-workspace' },
   })
+  await expect(media({ ...input, path: join(`${root}-sibling`, 'preview') }, signal)).resolves.toMatchObject({
+    ok: false, error: { code: 'workspace-file/outside-workspace' },
+  })
   await expect(media({ ...input, path: root }, signal)).resolves.toMatchObject({
     ok: false, error: { code: 'workspace-file/not-regular-file' },
   })
@@ -129,6 +132,37 @@ it('resolves media recorded in a Windows Session header', async () => {
   }, new AbortController().signal)
   expect(result).toEqual({ ok: true, value: { path: 'preview', size: 7 } })
   expect(validateRoot).toHaveBeenCalledWith(cwd, undefined)
+})
+
+it.skipIf(process.platform === 'win32')('reads native POSIX media names without applying the portable RPC path grammar', async () => {
+  const { api, root, session } = await harness()
+  const read = api.downloads.workspaceMedia?.bind(api.downloads)
+  if (read === undefined) throw new Error('Workspace media reader unavailable')
+  for (const name of ['weekly:report.png', 'visited\\place.png']) {
+    const path = join(root, name)
+    const bytes = Buffer.from(name)
+    writeFileSync(path, bytes)
+    await expect(read({ sessionId: session.id, path, head: false, maxBytes: 1024 }, new AbortController().signal))
+      .resolves.toEqual({ ok: true, value: { path: name, size: bytes.length, bytes } })
+  }
+})
+
+it.skipIf(process.platform === 'win32').each([
+  { segments: ['~'] },
+  { segments: ['~', 'preview.png'] },
+  { segments: ['  ', 'preview.png'] },
+])('preserves literal workspace path segments $segments in a media preview', async ({ segments }) => {
+  const { api, ctx, root, session } = await harness()
+  const read = api.downloads.workspaceMedia?.bind(api.downloads)
+  if (read === undefined) throw new Error('Workspace media reader unavailable')
+  const path = join(root, ...segments)
+  mkdirSync(join(root, ...segments.slice(0, -1)), { recursive: true })
+  writeFileSync(path, 'media')
+  const authorize = vi.fn()
+  ctx.on('workspace-files/authorize', authorize)
+  await expect(read({ sessionId: session.id, path, head: false, maxBytes: 1024 }, new AbortController().signal))
+    .resolves.toEqual({ ok: true, value: { path: segments.join('/'), size: 5, bytes: Buffer.from('media') } })
+  expect(authorize.mock.calls).toEqual([[session.id, path], [session.id, path]])
 })
 
 it('validates the optional complete-file byte cap at the wire parser', () => {
@@ -429,14 +463,17 @@ describe('workspaceFiles RPC', () => {
   it('enforces the composed directory grant listener and unwinds it on plugin disposal', async () => {
     const { api, ctx, root, session } = await harness()
     writeFileSync(join(root, 'file'), 'data')
+    const inspect = vi.spyOn(ctx.fs, 'inspectPath')
     const plugin = await ctx.plugin((scope) => {
       scope.on('workspace-files/authorize', () => { throw new FsError('private deployment path', 'FS_PERMISSION_DENIED') })
     })
     const denied = await api.workspaceFiles.stat(request({ sessionId: session.id, path: 'file' }))
     expect(denied.result).toMatchObject({ ok: false, error: { code: 'collaboration-forbidden' } })
     expect(JSON.stringify(denied)).not.toContain('private deployment path')
+    expect(inspect).not.toHaveBeenCalled()
     await plugin.dispose()
     expect((await api.workspaceFiles.stat(request({ sessionId: session.id, path: 'file' }))).result.ok).toBe(true)
+    expect(inspect).toHaveBeenCalledTimes(2)
   })
 
   it('fails a listing when authorization for a child cannot complete', async () => {
@@ -1151,11 +1188,12 @@ describe('SSH-bound session file reads', () => {
   function realmFs(inside = true): FileSystem {
     const target = (path: string): FsTarget => ({ targetKey: path, displayPath: path }) as FsTarget
     return {
-      resolve: async (path: string) => target(path),
+      resolve: async (path: string) => target(posix.normalize(path)),
       contains: () => inside,
       processPath: (file: FsTarget) => file.targetKey === '.' ? '/realm' : `/realm/${file.targetKey}`,
       lstat: async () => ({ type: 'file', version: FsVersion('realm-v1'), size: 4 }),
       stat: async () => ({ type: 'file', version: FsVersion('realm-v1'), size: 4 }),
+      inspectPath: async () => ({ kind: 'found', info: { type: 'file', version: FsVersion('realm-v1'), size: 4 } }),
       readByteRange: async () => new Uint8Array([1, 2, 3, 4]),
       streamText: async () => (async function* () { yield 'realm content\n' })(),
       listDir: async () => [],
@@ -1186,16 +1224,36 @@ describe('SSH-bound session file reads', () => {
   }
 
   it('reads remote workspace bytes only through the mounted realm filesystem', async () => {
-    realmFsFor.mockReturnValue(realmFs() as never)
+    const realm = realmFs()
+    realmFsFor.mockReturnValue(realm as never)
     const agentCtx = new Context()
     cleanups.push(() => agentCtx.fiber.dispose())
-    const { api, ctx, session } = await sshHarness(() => Promise.resolve({ agent: { ctx: agentCtx } as unknown as Agent }))
+    const { api, ctx, root, session } = await sshHarness(() => Promise.resolve({ agent: { ctx: agentCtx } as unknown as Agent }))
     const resolve = vi.spyOn(ctx.fs, 'resolve')
+    const steps: string[] = []
+    const inspectPath = realm.inspectPath.bind(realm)
+    const readByteRange = realm.readByteRange.bind(realm)
+    vi.spyOn(realm, 'inspectPath').mockImplementation((...args) => {
+      steps.push('inspect')
+      return inspectPath(...args)
+    })
+    const read = vi.spyOn(realm, 'readByteRange').mockImplementation((...args) => {
+      steps.push('read')
+      return readByteRange(...args)
+    })
+    const authorize = vi.fn(() => { steps.push('authorize') })
+    ctx.on('workspace-files/authorize', authorize)
 
-    const result = await api.stat(request({ sessionId: session.id, path: 'same-name.txt' }), new AbortController().signal)
+    const result = await api.readMedia({
+      sessionId: session.id, path: join(root, 'same-name.txt'), head: false, maxBytes: 8,
+    }, new AbortController().signal)
 
-    expect(result.result).toMatchObject({ ok: true, value: { path: 'same-name.txt', type: 'file', bytes: 4 } })
+    expect(result).toEqual({ ok: true, value: { path: 'same-name.txt', size: 4, bytes: new Uint8Array([1, 2, 3, 4]) } })
     expect(resolve).not.toHaveBeenCalled()
+    expect(authorize.mock.calls).toEqual([[session.id, '/realm/same-name.txt'], [session.id, '/realm/same-name.txt']])
+    expect(read).toHaveBeenCalledOnce()
+    expect(read).toHaveBeenCalledWith(expect.anything(), { offset: 0, length: 4, expectedVersion: FsVersion('realm-v1') }, expect.any(AbortSignal))
+    expect(steps).toEqual(['authorize', 'inspect', 'read', 'authorize', 'inspect'])
   })
 
   it('keeps the wire code when realm admission throws a remote refusal', async () => {

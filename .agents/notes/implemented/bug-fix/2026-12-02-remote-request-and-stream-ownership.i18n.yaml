@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-02-remote-request-and-stream-ownership.md
 document:
-  en: 69fef2ae85c551a861a1f8d66e71cdbe66c839dd
-  zh: 88798d140bee100868976b42b80123083ff5d359
+  en: 3d3fc013c6f28248ea2e6d31876b4d0c76e1f8be
+  zh: d9ab88b50c2dc72e514742900a3315d42dc41266
 /agent-note-remote-request-and-stream-ownership:
   en: d274a821b6903b6c
   zh: 34bbb8ec2ee842b5
@@ -12,8 +12,8 @@ document:
   en: 06513d7134b530ad
   zh: c45736d36bc6936c
 /agent-note-remote-request-and-stream-ownership/decision:
-  en: dd03156c06d37e09
-  zh: 2208482332474aaa
+  en: b94c893434bbb537
+  zh: 5e264d9d449fac36
 /agent-note-remote-request-and-stream-ownership/alternatives-considered:
   en: fc1df0c4496a2258
   zh: b61c0a8867f33e5d

@@ -41,13 +41,13 @@ export function apply(ctx: Context, config: Config): void {
     }
   }
   options()
-  const resolveApiKey = async (connection: ResolvedDeepSeekOptions): Promise<ResolvedCredential> => {
+  const resolveApiKey = async (connection: ResolvedDeepSeekOptions, signal?: AbortSignal): Promise<ResolvedCredential> => {
     // Every credential fact comes from the caller's snapshot, so a rejected
     // settings generation cannot leak its key onto the previous endpoint.
     const ref = connection.apiKeyEnv
     const credentials = ctx.get('credentials')
     if (credentials !== undefined) {
-      const hit = await credentials.resolve(ref)
+      const hit = await credentials.resolve(ref, undefined, signal)
       if (hit !== undefined && hit.source !== 'organization' && hit.source !== 'project') {
         return { value: assertUsableApiKey(hit.value, 'llm-deepseek', ref), source: hit.source }
       }
@@ -73,9 +73,9 @@ export function apply(ctx: Context, config: Config): void {
       const credential = await resolveApiKey(connection)
       return { headers: { 'x-api-key': credential.value }, credentialSource: credential.source }
     },
-    discoverModels: async (provider) => {
+    discoverModels: async (provider, signal) => {
       const connection = options()
-      try { await resolveApiKey(connection) }
+      try { await resolveApiKey(connection, signal) }
       catch (error) {
         if (error instanceof LlmError && error.code === 'MISSING_CREDENTIAL') return []
         throw error

@@ -833,47 +833,38 @@ function presetFailure(request: RpcRequest<unknown>, error: unknown): RpcRespons
   return undefined
 }
 
-/** Simple async queue: core callbacks push, the AsyncIterable pulls; abort/return cleans up.
- *  Byte accounting serializes each frame once through `serverRequestJson`, whose memo the
- *  carrier reuses when it writes the same frame object. */
+/** Bounded async queue with optional replacement of an unread whole-value snapshot.
+ *  A replacement takes its newest publication position. Byte accounting uses
+ *  the same `serverRequestJson` memo as the carrier. */
 class FrameQueue<F extends RpcRequest<{ type: string }>> {
   // A single session event may legitimately carry a tool result close to the
   // carrier's 8 MiB SSE frame budget. Keep enough room for that frame plus a
   // burst of control/event envelopes without allowing an unbounded backlog.
   static readonly MAX_BYTES = 8 * 1024 * 1024
   static readonly MAX_ITEMS = 1024
-  private buffer: Array<{ item: F; bytes: number }> = []
-  private head = 0
+  private readonly buffer = new Map<number | string, { item: F; bytes: number }>()
+  private nextBufferKey = 0
   private bufferedBytes = 0
   private waiter: (() => void) | undefined
   private done = false
 
   constructor(private readonly overflow: () => F) {}
 
-  push(item: F): void {
+  push(item: F, replaceKey?: string): void {
     if (this.done) return
-    if (this.head > 0 && (this.head === this.buffer.length
-      || (this.head >= FrameQueue.MAX_ITEMS / 2 && this.head * 2 >= this.buffer.length))) {
-      this.buffer = this.buffer.slice(this.head)
-      this.head = 0
-    }
+    const key = replaceKey ?? this.nextBufferKey++
+    const previous = replaceKey === undefined ? undefined : this.buffer.get(key)
     const bytes = frameBytes(item)
+    const nextBytes = this.bufferedBytes - (previous?.bytes ?? 0) + bytes
     if (bytes > FrameQueue.MAX_BYTES
-      || this.buffer.length - this.head >= FrameQueue.MAX_ITEMS
-      || this.bufferedBytes + bytes > FrameQueue.MAX_BYTES) {
-      this.buffer = []
-      this.head = 0
-      this.bufferedBytes = 0
-      const failure = this.overflow()
-      const failureBytes = frameBytes(failure)
-      this.buffer.push({ item: failure, bytes: failureBytes })
-      this.bufferedBytes = failureBytes
-      this.done = true
-      this.waiter?.()
+      || (previous === undefined && this.buffer.size >= FrameQueue.MAX_ITEMS)
+      || nextBytes > FrameQueue.MAX_BYTES) {
+      this.fail(this.overflow())
       return
     }
-    this.buffer.push({ item, bytes })
-    this.bufferedBytes += bytes
+    if (previous !== undefined) this.buffer.delete(key)
+    this.buffer.set(key, { item, bytes })
+    this.bufferedBytes = nextBytes
     this.waiter?.()
   }
 
@@ -881,8 +872,8 @@ class FrameQueue<F extends RpcRequest<{ type: string }>> {
   fail(item: F): void {
     if (this.done) return
     const bytes = frameBytes(item)
-    this.buffer = [{ item, bytes }]
-    this.head = 0
+    this.buffer.clear()
+    this.buffer.set(0, { item, bytes })
     this.bufferedBytes = bytes
     this.done = true
     this.waiter?.()
@@ -904,10 +895,10 @@ class FrameQueue<F extends RpcRequest<{ type: string }>> {
     try {
       while (true) {
         if (isAborted()) return
-        if (this.head < this.buffer.length) {
-          const batch = this.buffer.slice(this.head).map(entry => entry.item)
-          this.buffer = []
-          this.head = 0
+        if (this.buffer.size > 0) {
+          const batch = Array.from(this.buffer.values(), entry => entry.item)
+          this.buffer.clear()
+          this.nextBufferKey = 0
           this.bufferedBytes = 0
           const allowed = authorizeBatch === undefined ? batch : await authorizeBatch(batch)
           for (const item of allowed) {
@@ -916,8 +907,6 @@ class FrameQueue<F extends RpcRequest<{ type: string }>> {
           }
           continue
         }
-        this.buffer = []
-        this.head = 0
         if (this.done || isAborted()) return
         await new Promise<void>((resolve) => { this.waiter = resolve })
         this.waiter = undefined
@@ -6947,13 +6936,15 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             publish(envelope) {
               // Interaction frames stop at the publish boundary: a 'none'
               // subscription never observes the interaction it cannot answer.
-              if (interactions === 'none' && isInteractionFrame(envelope.payload)) return
-              const sessionId = 'sessionId' in envelope.payload ? envelope.payload.sessionId : undefined
+              const { payload } = envelope
+              if (interactions === 'none' && isInteractionFrame(payload)) return
+              const sessionId = 'sessionId' in payload ? payload.sessionId : undefined
               if (sessionId === undefined) {
                 queue.push(envelope)
                 return
               }
-              publishFor(sessionId, () => { queue.push(envelope) }, () => frameBytes(envelope))
+              const replaceKey = payload.type === 'session/projection' && payload.key === 'contextBreakdown' ? sessionId : undefined
+              publishFor(sessionId, () => { queue.push(envelope, replaceKey) }, () => frameBytes(envelope))
             },
             publishAssistant(session, packet, ordinal) {
               publishFor(session.id, () => {

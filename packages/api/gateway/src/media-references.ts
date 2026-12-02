@@ -74,7 +74,7 @@ async function serveFile(
   try {
     if (managed) {
       const sessionId = query.get('sessionId')
-      if (sessionId === null || !/^[a-zA-Z0-9_-]{1,160}$/u.test(sessionId)) {
+      if (sessionId === null || sessionId.length === 0) {
         fail(403, 'an authorized Session is required')
         return
       }

@@ -45,7 +45,11 @@ import {
 } from '@agentclientprotocol/sdk'
 import type { ModelSelection } from '@deepseek-ai/dsh-agent'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import type {} from '@deepseek-ai/dsh-session-persistence'
+import {
+  SessionFormatUnsupportedError,
+  SessionPersistenceCorruptionError,
+  SessionPersistenceReadError,
+} from '@deepseek-ai/dsh-session-persistence'
 // Side-effect type import: declaration-merges the approval waterfall answered below.
 import type {} from '@deepseek-ai/dsh-user-approval'
 import { supportsAcpImagePrompts } from './content.ts'
@@ -238,10 +242,12 @@ export function apply(ctx: Context, config: AcpConfig): void {
   })
 
   const implementation = {
-    async initialize(_params: InitializeRequest): Promise<InitializeResponse> {
+    async initialize(_params: InitializeRequest, signal: AbortSignal): Promise<InitializeResponse> {
       // Single-version agent: the spec's "same version if supported, else
       // the latest supported" both resolve to this server's one version.
-      imagePromptEnabled = await supportsAcpImagePrompts(ctx, config.provider, config.model)
+      const supportsImages = await supportsAcpImagePrompts(ctx, config.provider, config.model, signal)
+      signal.throwIfAborted()
+      imagePromptEnabled = supportsImages
       return {
         protocolVersion: PROTOCOL_VERSION,
         agentInfo: { name: 'deepseek-harness-acp', version: '0.0.1' },
@@ -310,7 +316,13 @@ export function apply(ctx: Context, config: AcpConfig): void {
       }
       activating.add(sessionId)
       return (async (): Promise<ResumeSessionResponse> => {
-        const persisted = (await persistence.listHeaders(signal)).find(header => header.id === sessionId)
+        const persisted = await persistence.readHeader(sessionId, signal).catch((error: unknown) => {
+          signal.throwIfAborted()
+          if (error instanceof SessionFormatUnsupportedError
+            || error instanceof SessionPersistenceCorruptionError
+            || error instanceof SessionPersistenceReadError && error.code === 'too-large') return undefined
+          throw error
+        })
         if (persisted === undefined || persisted.origin === 'subagent') {
           throw invalidParams(`session is not resumable: ${sessionId}`)
         }
@@ -366,6 +378,16 @@ export function apply(ctx: Context, config: AcpConfig): void {
         throw invalidParams((error as Error).message)
       }
       const listed = await persistence.listHeaders(signal)
+      const directory = params.cwd
+      const physicalPaths = new Map<string, Promise<string>>()
+      const resolveOnce = (path: string): Promise<string> => {
+        let result = physicalPaths.get(path)
+        if (result === undefined) {
+          result = realpath(path)
+          physicalPaths.set(path, result)
+        }
+        return result
+      }
       const filtered = await Promise.all(listed.map(async (header) => {
         if (
           sessions.has(header.id)
@@ -375,17 +397,17 @@ export function apply(ctx: Context, config: AcpConfig): void {
             || header.cwd === undefined
             || !isAbsolute(header.cwd)
         ) return undefined
-        if (params.cwd !== undefined && params.cwd !== null && !await sameDirectory(header.cwd, params.cwd)) {
+        const entry = { sessionId: header.id, cwd: header.cwd, createdAt: header.createdAt }
+        if (cursor !== undefined && !isAfterSessionListCursor(entry, cursor)) return undefined
+        if (directory !== undefined && directory !== null && !await sameDirectory(header.cwd, directory, resolveOnce)) {
           return undefined
         }
-        return { sessionId: header.id, cwd: header.cwd, createdAt: header.createdAt }
+        return entry
       }))
-      const entries = filtered
+      signal.throwIfAborted()
+      const remaining = filtered
         .filter((entry): entry is NonNullable<typeof entry> => entry !== undefined)
         .sort((left, right) => right.createdAt - left.createdAt || compareSessionIds(left.sessionId, right.sessionId))
-      const remaining = cursor === undefined
-        ? entries
-        : entries.filter(entry => isAfterSessionListCursor(entry, cursor))
       const page = remaining.slice(0, sessionListPageSize)
       const next = remaining.length > page.length ? page.at(-1) : undefined
       return {
@@ -441,7 +463,7 @@ export function apply(ctx: Context, config: AcpConfig): void {
     processStdinReadable(),
   )
   const app = createAcpAgentApp({ name: 'deepseek-harness-acp' })
-    .onRequest(methods.agent.initialize, ({ params, signal }) => run(signal, () => implementation.initialize(params)))
+    .onRequest(methods.agent.initialize, ({ params, signal }) => run(signal, initiator => implementation.initialize(params, initiator)))
     .onRequest(methods.agent.authenticate, ({ params, signal }) => run(signal, async () => {
       await implementation.authenticate(params)
       return {}
@@ -598,10 +620,14 @@ function validateWorkspaceParams(params: { cwd: string; additionalDirectories?: 
 }
 
 /** Compare existing directories by physical identity and missing paths lexically. */
-async function sameDirectory(left: string | undefined, right: string): Promise<boolean> {
+async function sameDirectory(
+  left: string | undefined,
+  right: string,
+  lookup: (path: string) => Promise<string> = realpath,
+): Promise<boolean> {
   if (left === undefined) return false
   try {
-    const [realLeft, realRight] = await Promise.all([realpath(left), realpath(right)])
+    const [realLeft, realRight] = await Promise.all([lookup(left), lookup(right)])
     return realLeft === realRight
   } catch (_unresolvablePath) {
     return resolve(left) === resolve(right)

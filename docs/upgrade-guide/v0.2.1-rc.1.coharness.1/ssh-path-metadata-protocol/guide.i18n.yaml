@@ -1,0 +1,19 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.1-rc.1.coharness.1/ssh-path-metadata-protocol/guide.md
+document:
+  en: 6faa738b5c1b43bd05ca79ee49b39c12c0790503
+  zh: 7739315f8eaa34a7eb2448c7f113e60461777fdb
+/:
+  en: 52809722ae6d9940
+  zh: dd070c8e8fec9205
+/upgrade-the-installed-helper-to-ssh-protocol-4:
+  en: a7f01eee07ba63fc
+  zh: 5576981aa71142db
+/upgrade-the-installed-helper-to-ssh-protocol-4/change:
+  en: f6d7b10ee5e6afbb
+  zh: daf9c07dc3a26ba9
+/upgrade-the-installed-helper-to-ssh-protocol-4/migration:
+  en: f09a31b55a366ab6
+  zh: bdb09b63f272935a

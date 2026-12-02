@@ -476,11 +476,7 @@ class HarnessClient:
                     if remaining <= 0:
                         with self._lock:
                             self._responses.pop(request_id, None)
-                        diagnostics = self._runtime_diagnostics()
-                        suffix = f"\n{diagnostics}" if diagnostics else ""
-                        raise TimeoutError(
-                            f"{method} timed out waiting for DeepSeek Harness runtime{suffix}"
-                        )
+                        raise self._timeout_error(f"{method} timed out waiting for DeepSeek Harness runtime")
                     wait_timeout = remaining if wait_timeout is None else min(wait_timeout, remaining)
                 try:
                     item = waiter.get(timeout=wait_timeout)
@@ -809,6 +805,10 @@ class HarnessClient:
     def _runtime_closed_error(self, reason: str) -> TransportClosedError:
         diagnostics = self._runtime_diagnostics()
         return TransportClosedError(f"{reason}\n{diagnostics}" if diagnostics else reason)
+
+    def _timeout_error(self, reason: str) -> TimeoutError:
+        diagnostics = self._runtime_diagnostics()
+        return TimeoutError(f"{reason}\n{diagnostics}" if diagnostics else reason)
 
     def _runtime_diagnostics(self) -> str:
         """Return available subprocess state for transport failures and timeouts."""

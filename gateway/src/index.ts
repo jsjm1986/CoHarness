@@ -96,7 +96,7 @@ import { NodePrincipalDirectory } from './postgres/node-principal-directory.ts'
 import { PostgresAccessMonitor, scopeAccessMonitor } from './access-invalidation.ts'
 import { createPostgresPushService } from './push-notifications.ts'
 import { createRuntimeApiHandler, runtimeBearerToken } from './runtime-api.ts'
-import { isRuntimeResourceCompletionRequest, isRuntimeStreamControlRequest } from './runtime-request-path.ts'
+import { isRuntimeDesktopDetachRequest, isRuntimeResourceCompletionRequest, isRuntimeStreamControlRequest } from './runtime-request-path.ts'
 import { isRuntimeShutdownStorageRequest, type RuntimeDrain, type RuntimeDrainReport } from './runtime-shutdown.ts'
 import { GovernanceRebuildAdmission } from './governance-rebuild-admission.ts'
 import { GovernanceRebuildGateway } from './governance-rebuild-gateway.ts'
@@ -589,6 +589,9 @@ const poolUsage = (source: typeof pool) => ({
   maximum: source.options.max ?? null, admission: poolAdmissionSnapshot(source),
 })
 const releaseAssets = ReleaseAssets.forConfig(cfg)
+const remoteDesktop = new RemoteDesktopService(cfg.remoteDesktopDir, remoteDesktopAdministration(context), undefined, context.organizationId)
+const managedRemoteDesktop = cfg.launcher === 'systemd' && cfg.remoteDesktopEnabled ? remoteDesktop : undefined
+await managedRemoteDesktop?.prepareRuntimeStore()
 const deps: GatewayDeps = {
   revalidateOnComputer:token=>auth.validateOnComputer(token),
   qualifyStreamOnComputer: token => auth.qualifyForStreamOnComputer(token, pool),
@@ -658,7 +661,7 @@ const deps: GatewayDeps = {
     return nodeAccess.maintainConnection(operation, token, input, baselineWriteEpoch)
   },
   backups,
-  remoteDesktop: new RemoteDesktopService(cfg.remoteDesktopDir, remoteDesktopAdministration(context)),
+  remoteDesktop,
   backupWork: new PostgresDeploymentBackups(context, cfg, databaseUrl, deploymentCommands, effectiveEnvironment),
   migrationPlan: () => migrationPlan(pool, cfg.deployMigrationsDir),
   maintenanceGate,
@@ -819,7 +822,7 @@ const server = createGatewayServer(deps, {
     if (isRuntimeStreamControlRequest(pathname, req.method)) {
       return await authenticateRuntimeControlToken(token) ?? false
     }
-    if (isRuntimeResourceCompletionRequest(pathname, req.method)) {
+    if (isRuntimeResourceCompletionRequest(pathname, req.method) || isRuntimeDesktopDetachRequest(pathname, req.method)) {
       return await instanceRepository.authenticateRuntimeCleanupToken(token) ?? false
     }
     try {
@@ -880,6 +883,7 @@ const server = createGatewayServer(deps, {
   }),
   admin: createAdminApiHandler(deps, documentAdmin, invalidateAccess),
   runtime: createRuntimeApiHandler({
+    remoteDesktop: managedRemoteDesktop,
     executionIdentity,
     executionWriteEpoch: baselineWriteEpoch,
     resourceStatusWaitMs: cfg.runtimeRequestTimeoutMs >= 2 * cfg.resourceBudget.sampleMs ? cfg.resourceBudget.sampleMs : 0,

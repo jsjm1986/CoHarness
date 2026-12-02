@@ -97,6 +97,11 @@ export interface FsPathInfo {
   size?: number
 }
 
+/** Result of inspecting a relative path chain and its resolved target without reading content. */
+export type FsPathInspection =
+  | { readonly kind: 'found'; readonly info: FsInfo }
+  | { readonly kind: 'missing' | 'symlink' | 'not-directory' }
+
 /**
  * One direct child returned by {@link FileSystem.listDir}. Listing returns
  * metadata and resolved targets only; it must not read file contents.

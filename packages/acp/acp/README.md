@@ -56,6 +56,8 @@ Both fields are optional so another agent/request listener may supply the target
 | `session/update` | Projects committed content blocks in order as `agent_message_chunk` and `agent_thought_chunk`. Committed tool calls and results produce `tool_call` and `tool_call_update`. Available context occupancy produces `usage_update`. Model catalog changes produce `config_option_update`. Images are re-read and verified for inline delivery. |
 | `session/request_permission` | Offers one-shot allow/reject choices for bridge-owned approval requests carrying a tool call id. Clients may answer automatically. |
 
+Resume looks up the requested Session header by ID. Each list request resolves repeated directory paths once for that page while observing the current saved headers.
+
 One connection may own several sessions. The bridge keys records by branded session id and checks exact agent identity before routing events or permission requests. Each session has an independent prompt slot, workspace, cancellation path, and disposer.
 
 Committed-message output intentionally trades token-by-token latency for a clean automation result. Uncommitted provider chunks and retry attempts cannot leak partial text or images; committed reasoning and tool activity come from the same Session log as assistant messages. Per-session delivery is serialized because attachment reads are asynchronous, and a missing or corrupt committed image fails the prompt response instead of emitting a placeholder.
@@ -64,6 +66,8 @@ Committed-message output intentionally trades token-by-token latency for a clean
 ## Lifecycle
 
 Client disconnect and Cordis disposal share one memoized teardown. The bridge first rejects new sessions and prompts, cancels and quiesces prompt admission, agent activity, and ordered output delivery, then drains continuable descendants only below this connection's exact owned Agents before disposing those handles in parallel and awaiting every result before reporting any failure. Other frontends sharing the Context retain their continuable forests and admission. An ACP-only plugin reload therefore leaves no orphan agent.
+
+Initialization passes connection cancellation into its model capability lookup. Closing a Session cancels its wait for model configuration options. The registered model adapter owns the catalog reads that have already started.
 
 ACP requires each prompt response to carry a `stopReason`, but the bridge does not claim a prompt-specific turn outcome. The operation interval starts when the prompt enters the Agent inbox and ends after admission, whole-Agent idle, and ordered output delivery all quiesce; failures from unrelated Agent work before that inbox receipt are not attributed to the prompt. Committed assistant messages stream across the owned interval, and steering or injected work may contribute before idle. Settlement precedence is explicit cancellation, output-delivery failure, interval-wide Agent failure, then the correlated turn ending. Token-limit endings settle as `max_tokens`. A correlated model error rejects at the same point.
 

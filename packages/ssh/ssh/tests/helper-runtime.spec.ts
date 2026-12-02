@@ -1,12 +1,12 @@
 /** Real helper dispatch over private in-memory transport, without changing the Harness process cwd. */
-import { readFile, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { describe, expect, it, vi } from 'vitest'
 import { LocalSandboxProvider } from '@deepseek-ai/dsh-sandbox-local'
 import { SubprocessExecutableNotFoundError } from '@deepseek-ai/dsh-subprocess'
 import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
 import { z } from 'zod'
 import { createHelperHarness as helper } from './fixtures/helper.ts'
-import { hunkSchema, moveOptionsSchema, moveResultSchema, deleteResultSchema, targetSchema, writeResultSchema, editResultSchema, infoSchema, entriesSchema } from '../src/schemas.ts'
+import { hunkSchema, moveOptionsSchema, moveResultSchema, deleteResultSchema, targetSchema, writeResultSchema, editResultSchema, infoSchema, entriesSchema, pathInspectionSchema } from '../src/schemas.ts'
 
 
 const policy = (workspaceRoot: string) => ({ mode: 'workspace-write', workspaceRoot })
@@ -62,6 +62,32 @@ describe.skipIf(process.platform === 'win32')('SSH helper runtime', () => {
       const directory = await test.client.request('fs.resolve', { path: '.' }, targetSchema)
       expect((await test.client.request('fs.list', { target: directory }, entriesSchema)).map(entry => entry.name)).toContain('bytes')
       await expect(test.client.request('fs.readRange', { target, offset: -1, length: 3 }, z.string())).rejects.toThrow()
+    } finally { await test.close() }
+  })
+
+  it('reobserves the path chain and version of an ordinary remote file', async () => {
+    const test = await helper()
+    try {
+      const folder = `${test.root}/~`
+      const name = 'asset:preview\\1.png'
+      const path = `./~/${name}`
+      await mkdir(folder)
+      await writeFile(`${folder}/${name}`, 'preview')
+      const cwd = test.root
+      const target = await test.client.request('fs.resolve', { path, cwd }, targetSchema)
+      const inspect = (path: string) => test.client.request('fs.inspectPath', { cwd, path, target }, pathInspectionSchema)
+      const info = await test.client.request('fs.stat', { target }, infoSchema)
+      expect(await inspect(path)).toEqual({ kind: 'found', info })
+      await writeFile(`${folder}/${name}`, 'updated preview')
+      const updated = await test.client.request('fs.stat', { target }, infoSchema)
+      expect(updated.version).not.toBe(info.version)
+      expect(await inspect(path)).toEqual({ kind: 'found', info: updated })
+      await symlink(folder, `${cwd}/alias`)
+      expect(await inspect(`alias/${name}`)).toEqual({ kind: 'symlink' })
+      await rm(folder, { recursive: true })
+      expect(await inspect(path)).toEqual({ kind: 'missing' })
+      await writeFile(folder, 'replaced directory')
+      expect(await inspect(path)).toEqual({ kind: 'not-directory' })
     } finally { await test.close() }
   })
 

@@ -307,6 +307,7 @@ export function apply(ctx: Context, config: Config): void {
   const resolveApiKey = async (
     provider: string,
     profile: ResolvedPiAiProviderProfile,
+    signal?: AbortSignal,
   ): Promise<{ value: string; source: string } | undefined> => {
     const ref = profile.apiKeyEnv
     // Only a profile that names no credential at all defers to pi-ai's
@@ -317,8 +318,9 @@ export function apply(ctx: Context, config: Config): void {
     if (ref === undefined) return undefined
     const credentials = ctx.get('credentials')
     const managed = provider.startsWith(ORGANIZATION_PROVIDER_PREFIX) || provider.startsWith(PROJECT_PROVIDER_PREFIX)
+    const model = managed && profile.baseURL !== undefined ? { provider, baseURL: profile.baseURL } : undefined
     const resolved = credentials !== undefined
-      ? await credentials.resolve(ref, managed && profile.baseURL !== undefined ? { provider, baseURL: profile.baseURL } : undefined)
+      ? await credentials.resolve(ref, model, signal)
       // Without the seam the environment is the whole credential plane.
       : launchEnvironmentOf(ctx).get(ref)
     if (resolved !== undefined && resolved.value.length > 0

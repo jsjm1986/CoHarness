@@ -247,9 +247,8 @@
     # Human remote desktop: the VNC provider enforces grants/consent inside the
     # RFB stream, the stream row mounts its WebSocket endpoint on webServer,
     # and the controller exposes the remoteDesktop/* Remote namespace.
-    # The gateway runtime patch points the provider at the deployment's
-    # remote-desktop directory: administrators own endpoints and grants in
-    # /admin and the files reload in place.
+    # The Gateway launch profile connects this provider to the node's
+    # administrator-owned endpoints, grants, and audit.
     - id: remote-desktop-vnc
       name: '@deepseek-ai/dsh-remote-desktop-vnc'
 

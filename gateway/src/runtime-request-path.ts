@@ -216,6 +216,16 @@ export function isRuntimeResourceCompletionRequest(pathname: string, method: str
 }
 
 /**
+ * Select completion of an already recorded attachment during Runtime teardown.
+ * @param pathname - parsed HTTP pathname.
+ * @param method - HTTP method.
+ * @returns whether this is the desktop detach audit request.
+ */
+export function isRuntimeDesktopDetachRequest(pathname: string, method: string | undefined): boolean {
+  return pathname === '/internal/runtime/remote-desktop/detach' && method === 'POST'
+}
+
+/**
  * Select requests that can qualify their Runtime as part of personal execution or a model credential lookup.
  * @param pathname - parsed internal request path.
  * @param method - HTTP method.

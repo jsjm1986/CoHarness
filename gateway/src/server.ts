@@ -69,7 +69,7 @@ import { BROWSER_PERFORMANCE_METRICS, GatewayPerformanceObserver, type BrowserPe
 import { RuntimeCapacityError } from './runtime-capacity.ts'
 import { RuntimeAccountError } from './launcher.ts'
 import { RuntimeCatalogError, type RuntimeId, type RuntimeNodeId } from './runtime-catalog.ts'
-import { isDelegatablePersonalRead, isExplicitScopeRequest, isExplicitSessionRequest, isImmutableRuntimeAssetRequest, isPersonalExecutionWriteRequest, isReadyRuntimeInteractive, isReadyRuntimeRead, isRuntimeResourceCompletionRequest, isRuntimeStreamControlRequest, isScopeSelectionPath, pinRuntimeRequestPath, RUNTIME_MODEL_CREDENTIAL_PATH } from './runtime-request-path.ts'
+import { isDelegatablePersonalRead, isExplicitScopeRequest, isExplicitSessionRequest, isImmutableRuntimeAssetRequest, isPersonalExecutionWriteRequest, isReadyRuntimeInteractive, isReadyRuntimeRead, isRuntimeDesktopDetachRequest, isRuntimeResourceCompletionRequest, isRuntimeStreamControlRequest, isScopeSelectionPath, pinRuntimeRequestPath, RUNTIME_MODEL_CREDENTIAL_PATH } from './runtime-request-path.ts'
 import { sendCompressed } from './http-compression.ts'
 import { DocumentCatalogError, parseDocumentOverviewOptions } from './document-catalog.ts'
 import { BROWSER_DOCUMENT_OVERVIEW_STREAM } from './browser-documents.ts'
@@ -1456,7 +1456,8 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
       const streamControl = isRuntimeStreamControlRequest(pathname, req.method)
       const authenticatedSubject = typeof authorized === 'object' && !fromCandidate ? authorized : undefined
       const gate = authorized === 'shutdown-storage' ? handlers.runtimeShutdownStorageWriteGate
-        : resourceCompletion && authenticatedSubject !== undefined ? handlers.runtimeResourceCompletionWriteGate
+        : (resourceCompletion || isRuntimeDesktopDetachRequest(pathname, req.method)) && authenticatedSubject !== undefined
+          ? handlers.runtimeResourceCompletionWriteGate
         : streamControl ? deps.leaseControlGate : undefined
       const admitWrite = async (selectedGate: (() => Awaitable<WriteGateVerdict>) | undefined): Promise<boolean> => {
         if (!measureIngress) return writesOpen(req, res, pathname, false, selectedGate)

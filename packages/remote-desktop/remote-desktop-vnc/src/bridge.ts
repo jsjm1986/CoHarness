@@ -5,7 +5,7 @@
  * @module @deepseek-ai/dsh-remote-desktop-vnc/bridge
  */
 
-import type { Duplex } from 'node:stream'
+import { Duplex, Transform, type Writable } from 'node:stream'
 import type { RemoteDesktopLevel } from '@deepseek-ai/dsh-remote-desktop'
 import { RfbClientFilter } from './rfb.ts'
 
@@ -103,4 +103,18 @@ export function pumpRfb(
   resumeUpstream()
 
   return { done, close: () => { teardown() } }
+}
+/**
+ * Forward upstream bytes only after the required recorder accepts the write.
+ * @param upstream - connected RFB transport.
+ * @param recorder - opened, independently owned recording destination.
+ * @returns a transport whose bounded readable buffer follows recording progress.
+ */
+export function recordRfb(upstream: Duplex, recorder: Writable): Duplex {
+  const recorded = new Transform({
+    transform(chunk: Buffer, encoding, done) {
+      recorder.write(chunk, encoding, (error) => { done(error, chunk) })
+    },
+  })
+  return Duplex.from({ readable: upstream.pipe(recorded), writable: upstream })
 }

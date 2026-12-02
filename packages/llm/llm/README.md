@@ -27,6 +27,8 @@ Use `@deepseek-ai/dsh-llm` to stream model calls through configured provider ada
 
 `listModels` describes models offered by catalog-driven interfaces. Core resolution and streaming can still accept unlisted ids. The GUI requires catalog membership for selection and submission; adapters intended for GUI use must implement `listModels` and advertise their available models. The base implementation returns an empty list and therefore offers no GUI models.
 
+Adapters doing asynchronous catalog work must observe the `listModels` signal and settle after their cleanup finishes. Unloading an adapter registration cancels its catalog reads and waits for their settlement.
+
 Any composition that calls a model provider — an agent loop, a session-title generator, a compaction summarizer — streams its requests through this service. Mount it together with at least one provider adapter. `streamCloseTimeoutMs` bounds adapter iterator cleanup and defaults to 1,000 ms; provider wire configuration belongs to adapter plugins.
 
 ### When to choose it

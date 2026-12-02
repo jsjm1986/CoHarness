@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/sdk/server/README.md
 document:
-  en: e0599f16547ff30157440170312b54c53f266ec1
-  zh: 409b7109e94ca24a1097eb263aa9435006eae8e3
+  en: 56af2f42bc20b5adee11b928cd15c4377039d0f4
+  zh: 27f26c3c4f68a946d6a4358e0beab543ee25ba2e
 /:
   en: 3d0239c38d00c1c8
   zh: 61495d48365178df
@@ -27,8 +27,8 @@ document:
   en: 3280487be06b58f2
   zh: ec7094a59e60be21
 /deepseek-ai-dsh-sdk-jsonrpc-server/shutdown-and-exit-semantics:
-  en: 29fca918b95265db
-  zh: 28d65a8a5b07ac8e
+  en: 3bf94708e7b5d9c1
+  zh: 1680e1f58b548f91
 /deepseek-ai-dsh-sdk-jsonrpc-server/wire-notes:
   en: 865076b51e9d9a1c
   zh: 12a4f9b7ec45a797
@@ -39,8 +39,8 @@ document:
   en: 04d1b73cd8e06dfe
   zh: cd67fbbfdf39f776
 /deepseek-ai-dsh-sdk-jsonrpc-server/model-experience/sdk-user-message/what-the-model-sees:
-  en: 2b5a80ec4b4df11e
-  zh: e459fe77cc14d9b8
+  en: bf31013023baf09e
+  zh: 81f02406474517a0
 /deepseek-ai-dsh-sdk-jsonrpc-server/model-experience/sdk-user-message/token-effect:
   en: 372ed851986b76d2
   zh: 075b94a565275368

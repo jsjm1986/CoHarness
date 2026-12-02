@@ -40,12 +40,12 @@ export class OrganizationCredentialLayer implements ReadOnlyCredentialLayer {
   }
 
   /** @inheritdoc */
-  async resolve(ref: CredentialRef, model?: ModelCredentialUse): Promise<ResolvedCredential | undefined> {
+  async resolve(ref: CredentialRef, model?: ModelCredentialUse, signal?: AbortSignal): Promise<ResolvedCredential | undefined> {
     if (model === undefined) return undefined
     const provider = this.providers.snapshot().providers.find(candidate => candidate.credentialRef === ref
       && candidate.provider === model.provider && candidate.baseURL === model.baseURL)
     if (provider === undefined) return undefined
-    const credential = organizationCredentialResponse(await this.fetch(ref, provider))
+    const credential = organizationCredentialResponse(await this.fetch(ref, provider, false, signal))
     return credential.configured
       ? { value: credential.value, source: this.sourceOf(ref) }
       : undefined
@@ -62,11 +62,12 @@ export class OrganizationCredentialLayer implements ReadOnlyCredentialLayer {
     }
   }
 
-  private async fetch(ref: CredentialRef, model: ModelCredentialUse, describe = false): Promise<unknown> {
+  private async fetch(ref: CredentialRef, model: ModelCredentialUse, describe = false, signal?: AbortSignal): Promise<unknown> {
     const response = await this.gateway.request('/internal/runtime/model-credential', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ ref, provider: model.provider, baseURL: model.baseURL, ...describe ? { describe: true } : {} }),
+      ...signal === undefined ? {} : { signal },
     })
     if (!response.ok) {
       throw new Error(`model-governance: managed credential request failed with HTTP ${String(response.status)}`)
@@ -74,6 +75,7 @@ export class OrganizationCredentialLayer implements ReadOnlyCredentialLayer {
     try {
       return await response.json()
     } catch {
+      signal?.throwIfAborted()
       throw new Error('model-governance: managed credential response is not valid JSON')
     }
   }

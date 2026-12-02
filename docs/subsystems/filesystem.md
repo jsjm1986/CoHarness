@@ -73,6 +73,8 @@ interface FsInfo {
 
 `lstat` is the path-level no-follow metadata primitive. It takes a path instead of an `FsTarget` because `resolve` intentionally follows symlinks to produce stable identity; consumers that need trust-boundary checks can call `lstat` first and reject `symlink` before resolving.
 
+`FsPathInspection` is the result of `inspectPath`. The `found` result carries current `FsInfo`. The `missing`, `symlink`, and `not-directory` results identify why the path or target could not be observed.
+
 ```ts type-equiv
 /**
  * Metadata about a path without following the final path component when it is a
@@ -356,6 +358,16 @@ abstract stat(target: FsTarget, signal?: AbortSignal): Promise<FsInfo | undefine
  * @returns metadata only, never content; undefined for an absent path.
  */
 abstract lstat(path: string, opts?: { cwd?: string }, signal?: AbortSignal): Promise<FsPathInfo | undefined>
+
+/**
+ * Inspect the components of an authorized relative path and stat its resolved target.
+ * @param target - the target resolved by this provider for the same path and base.
+ * @param path - the slash-separated relative spelling, including any leading `./`, or `'.'` for the base.
+ * @param cwd - the base for the relative path in this provider's execution world.
+ * @param signal - aborts the metadata inspection.
+ * @returns fresh target metadata or the reason inspection stopped.
+ */
+async inspectPath(target: FsTarget, path: string, cwd: string, signal?: AbortSignal): Promise<FsPathInspection>
 
 /**
  * Read the whole regular text file as a single decoded string.

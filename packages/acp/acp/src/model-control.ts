@@ -142,6 +142,7 @@ export class AcpModelControl {
 
   /** Build detached model choices and the dependent reasoning option. */
   private async state(signal?: AbortSignal): Promise<ConfigState> {
+    signal?.throwIfAborted()
     const selected = this.selected
     if (selected === undefined) return { choices: new Map(), options: [] }
     let resolved: ModelSelection
@@ -159,7 +160,7 @@ export class AcpModelControl {
     const choices = new Map<SessionConfigValueId, ModelSelection>()
     const groups = await Promise.all(this.llm.listProviders().map(async (provider) => {
       try {
-        const models = await this.llm.listModels(provider.id)
+        const models = await this.llm.listModels(provider.id, signal)
         const entries = models.map((model) => {
           const choice: ModelChoice = {
             value: modelValue(provider.id, model.id),
@@ -199,6 +200,7 @@ export class AcpModelControl {
     const info = routeAvailable
       ? await this.llm.resolveModelInfo(resolved.provider, resolved.model, signal)
       : undefined
+    signal?.throwIfAborted()
     if (info?.reasoning !== undefined) {
       options.push({
         id: REASONING_CONFIG_ID,

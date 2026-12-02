@@ -46,6 +46,8 @@ Stdout 只承载 JSON-RPC 帧。部署不得组合 stdout logger；诊断应写�
 
 插件响应 `shutdown`，刷新响应并 dispose（资源释放）根上下文，使 SDK 持有的 agent、订阅和持久化达到完全停稳，然后以代码 0 退出。EOF 和信号退出由 app bin 处理，后者也会 dispose 根上下文。仅卸载此插件会停止服务，但不会退出进程。
 
+关闭时会取消初始化发起的模型查询，并等待初始化结算。
+
 <a id="wire-notes"></a>
 ## 协议说明
 
@@ -68,7 +70,7 @@ Stdout 只承载 JSON-RPC 帧。部署不得组合 stdout logger；诊断应写�
 
 #### 模型看到什么
 
-对于每个已接受的 `session/prompt`，文本和持久内容引用会原样进入一条用户消息。内联 `SdkEncodedImageBlock` 会先通过组合中的附件存储完成校验与提交，因此会话日志保留内容寻址的图片引用而不是 base64 字节。此包不会添加系统提示词文本或工具 schema；这些内容来自组合中的其他插件。
+对于每个已接受的 `session/prompt`，文本和持久内容引用会原样进入一条用户消息。附件存储会校验并提交整批内联 `SdkEncodedImageBlock`，首条提示词随后才开启会话。会话日志保留这些图片的内容寻址引用。系统提示词和工具 schema 由组合中的插件提供。
 
 #### Token 影响
 

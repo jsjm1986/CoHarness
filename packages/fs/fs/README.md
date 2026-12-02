@@ -49,6 +49,7 @@ A backend subclasses `FileSystem` and implements sixteen primitives.
 | `contains(parent, child)` | Test canonical identity/descendant containment without exposing or parsing target keys. Both targets come from this provider. |
 | `stat(target, signal?)` | Return `FsInfo` metadata (`version`, `type`, optional `size`), or `undefined` when the target is absent. Never content. |
 | `lstat(path, opts?, signal?)` | Return `FsPathInfo` metadata without following the final path component when it is a symlink. This is path-shaped so consumers can reject repository-owned symlinks before `resolve` follows them into a target. |
+| `inspectPath(target, path, cwd, signal?)` | After the caller authorizes the resolved `target`, inspect the original relative path in the provider. Return fresh target metadata or report a missing component, symbolic link, or non-directory ancestor. |
 | `readText(target, signal?)` | Read the whole regular text file as one decoded string. Owns regular-file checks, UTF-8 decoding, binary/NUL rejection (`FS_NOT_TEXT`). |
 | `readEditText(target, signal?, maxBytes?)` | Read complete UTF-8 text for mutation preflight within the provider budget `editMaxBytes` (16 MiB by default) and any smaller caller limit. Oversize files fail with `FS_TOO_LARGE`. |
 | `streamText(target, signal?)` | Stream the same text as decoded chunks for large files (cross-chunk UTF-8 decoding stays here); consumers that need a byte ceiling enforce it while consuming the stream. |

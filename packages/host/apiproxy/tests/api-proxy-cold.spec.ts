@@ -354,6 +354,8 @@ describe('cold history recovery view', () => {
     ctx.provide('agentPresets', { acquireScope } as never)
     ctx.provide('sessionPersistence', {
       list: async () => [{ header: meta }], listHeaders: async () => [meta],
+      isPending: () => false,
+      readHeader: (id: SessionId) => Promise.resolve(id === meta.id ? meta : undefined),
       inspect, locate: () => undefined,
     } as never)
     const factory = { createAgent: vi.fn(), resume: vi.fn() }
@@ -469,6 +471,8 @@ describe('cold history recovery view', () => {
     ctx.provide('sessionPersistence', {
       list: () => Promise.resolve(([meta]).map(header => ({ header }))),
       listHeaders: () => Promise.resolve([meta]),
+      isPending: () => false,
+      readHeader: (id: SessionId) => Promise.resolve(id === meta.id ? meta : undefined),
       inspect,
       readPage,
       revision: revisionOf,
@@ -824,6 +828,8 @@ describe('cold history recovery view', () => {
     ctx.provide('sessionPersistence', {
       list: () => Promise.resolve(([meta]).map(header => ({ header }))),
       listHeaders: () => Promise.resolve([meta]),
+      isPending: () => false,
+      readHeader: (id: SessionId) => Promise.resolve(id === meta.id ? meta : undefined),
       inspect,
       revision: revisionOf,
       locate: () => undefined,
@@ -872,6 +878,8 @@ describe('cold history recovery view', () => {
     ctx.provide('sessionPersistence', {
       list: () => Promise.resolve(([meta]).map(header => ({ header }))),
       listHeaders: () => Promise.resolve([meta]),
+      isPending: () => false,
+      readHeader: (id: SessionId) => Promise.resolve(id === meta.id ? meta : undefined),
       inspect,
       locate: () => undefined,
     } as never)
@@ -917,6 +925,8 @@ describe('cold history recovery view', () => {
       listHeaders: (signal?: AbortSignal) => backend.listStored(signal),
       list: (options?: { signal?: AbortSignal }) => backend.listStored(options?.signal)
         .then(headers => headers.map(header => ({ header }))),
+      isPending: () => false,
+      readHeader: (id: SessionId) => Promise.resolve(id === meta.id ? meta : undefined),
       inspect: (id: SessionId, signal?: AbortSignal) => coordinator.inspect(id, signal),
       locate: () => undefined,
     } as never)
@@ -973,6 +983,8 @@ describe('Remote Agent and Session lookup policy', () => {
     ctx.provide('sessionPersistence', {
       list: () => Promise.resolve(([meta]).map(header => ({ header }))),
       listHeaders: () => Promise.resolve([meta]),
+      isPending: () => false,
+      readHeader: (id: SessionId) => Promise.resolve(id === meta.id ? meta : undefined),
       inspect: () => Promise.resolve({ meta, events }),
       locate: () => undefined,
     } as never)
@@ -1029,6 +1041,8 @@ describe('Remote Agent and Session lookup policy', () => {
     ctx.provide('sessionPersistence', {
       list: () => Promise.resolve(([meta]).map(header => ({ header }))),
       listHeaders: () => Promise.resolve([meta]),
+      isPending: () => false,
+      readHeader: (id: SessionId) => Promise.resolve(id === meta.id ? meta : undefined),
       inspect,
       locate: () => undefined,
     } as never)
@@ -1077,6 +1091,8 @@ describe('Remote Agent and Session lookup policy', () => {
     ctx.provide('sessionPersistence', {
       list: () => Promise.resolve(([coldMeta]).map(header => ({ header }))),
       listHeaders: () => Promise.resolve([coldMeta]),
+      isPending: () => false,
+      readHeader: (id: SessionId) => Promise.resolve(id === coldMeta.id ? coldMeta : undefined),
       inspect,
       locate: () => undefined,
     } as never)
@@ -1147,6 +1163,8 @@ describe('subagent ownership fence', () => {
     ctx.provide('sessionPersistence', {
       list: () => Promise.resolve(([meta]).map(header => ({ header }))),
       listHeaders: () => Promise.resolve([meta]),
+      isPending: () => false,
+      readHeader: (id: SessionId) => Promise.resolve(id === meta.id ? meta : undefined),
       inspect,
       locate: () => undefined,
     } as never)
@@ -1205,6 +1223,8 @@ describe('subagent ownership fence', () => {
     ctx.provide('sessionPersistence', {
       list: () => Promise.resolve(([meta]).map(header => ({ header }))),
       listHeaders: () => Promise.resolve([meta]),
+      isPending: () => false,
+      readHeader: (id: SessionId) => Promise.resolve(id === meta.id ? meta : undefined),
       inspect: () => Promise.resolve({ meta, events }),
       locate: () => undefined,
     } as never)
@@ -1418,6 +1438,8 @@ describe('degenerate composition (no persistence, no factory)', () => {
     ctx.provide('sessionPersistence', {
       list: () => Promise.resolve([]),
       listHeaders: () => Promise.resolve([]),
+      isPending: () => false,
+      readHeader: () => Promise.resolve(undefined),
       inspect,
     } as never)
     const api = createApiProxy(ctx, { defaultModelSelection: () => ({ provider: 'p', model: 'm' }), cwd: '/tmp' })
@@ -1546,6 +1568,8 @@ describe('sessions.prompt synchronous rejection', () => {
     ctx.provide('sessionPersistence', {
       list: () => Promise.resolve(([meta]).map(header => ({ header }))),
       listHeaders: () => Promise.resolve([meta]),
+      isPending: () => false,
+      readHeader: (id: SessionId) => Promise.resolve(id === meta.id ? meta : undefined),
       inspect: () => Promise.resolve({ meta, events: [] as SessionEvent[] }),
       locate: () => undefined,
     } as never)

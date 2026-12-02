@@ -1820,6 +1820,13 @@ describe('InstanceManager', () => {
     expect(lstatSync(dshHome).mode & 0o077).toBe(0)
   })
 
+  it('injects managed desktop storage without sharing Gateway paths with Systemd runtimes', async () => {
+    const { cfg } = await setup()
+    const patch = launchStamp.policyPatchText({ ...cfg, launcher: 'systemd' }, { kind: 'user', admin: false, steward: false })
+    expect(patch).toContain('- id: remote-desktop-vnc\n  inject: [gatewayRuntime]\n  config:\n    gatewayStore: true\n')
+    expect(patch).not.toContain(cfg.remoteDesktopDir)
+  })
+
   it('materializes policy packages so profile peers resolve from the compiled runtime', async () => {
     const { root, alice, manager } = await setup()
     const dshHome = join(root, 'users', 'alice', 'dsh')

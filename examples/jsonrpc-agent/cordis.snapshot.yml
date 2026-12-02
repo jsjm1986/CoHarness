@@ -12,6 +12,9 @@
   config:
     path: ./cordis.yml
     patches:
+      - id: sdk-jsonrpc-server
+        config:
+          maxSessions: 1
       # `name` asserts the target: a mismatch skips the patch and warns only
       # when a logger exists.
       - id: llm-deepseek

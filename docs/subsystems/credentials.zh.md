@@ -179,9 +179,10 @@ registerReadOnlyLayer(layer: ReadOnlyCredentialLayer): () => void
  * reach the next operation without a restart.
  * @param ref - the reference to resolve.
  * @param model - exact route and endpoint when the caller is a managed model adapter.
+ * @param signal - optional cancellation for provider-owned lookup work.
  * @returns the value and its source, or `undefined` while unconfigured.
  */
-async resolve(ref: CredentialRef, model?: ModelCredentialUse): Promise<ResolvedCredential | undefined>
+async resolve(ref: CredentialRef, model?: ModelCredentialUse, signal?: AbortSignal): Promise<ResolvedCredential | undefined>
 
 /**
  * Describe one reference for configuration surfaces without exposing the

@@ -44,7 +44,7 @@ Connection 可用时，Host 入口会在 Connection 共享的 `/api` FetchHandle
 <a id="media-references"></a>
 ## 媒体引用
 
-Connection 在 Host 已组装文件系统和附件服务时挂载 `GET|HEAD /api/file?path=<绝对路径>`。受管预览携带所属 `sessionId`，由会话工作区读取器检查会话访问权、工作区范围和目录策略，再返回常规文件。独立 Host 经鉴权后可读取文件系统提供方允许的普通文件，包括临时路径。GET 返回完整的有界文件，HEAD 仅返回元数据。两者均使用附件的图片大小上限，超限返回 413。响应忽略 Range，通过查表确定 MIME，并携带 `private, no-store`、`nosniff` 和沙箱化的内容安全策略。关闭套接字会取消请求。
+Connection 在 Host 已组装文件系统和附件服务时挂载 `GET|HEAD /api/file?path=<绝对路径>`。受管预览携带所属的准确 `sessionId`，会话工作区读取器按文件系统提供方的原生路径拼写检查会话访问权、工作区范围和目录策略，再返回常规文件。独立 Host 经鉴权后可读取文件系统提供方允许的普通文件，包括临时路径。GET 返回完整的有界文件，HEAD 仅返回元数据。两者均使用附件的图片大小上限，超限返回 413。响应忽略 Range，通过查表确定 MIME，并携带 `private, no-store`、`nosniff` 和沙箱化的内容安全策略。关闭套接字会取消请求。
 
 <a id="client-service-clientremote-ctx-key-remote"></a>
 ## Client 服务：`ClientRemote`（ctx key：`remote`）

@@ -19,6 +19,7 @@ import type {
   FsEditRequest,
   FsInfo,
   FsPathInfo,
+  FsPathInspection,
   FsObservation,
   FsTarget,
   FsVersion,
@@ -64,6 +65,7 @@ export type {
   FsInfo,
   FsObservation,
   FsPathInfo,
+  FsPathInspection,
   FsTarget,
   FsWriteIntent,
   FsWriteOutcome,
@@ -237,6 +239,29 @@ export abstract class FileSystem extends Service {
    * @returns metadata only, never content; undefined for an absent path.
    */
   abstract lstat(path: string, opts?: { cwd?: string }, signal?: AbortSignal): Promise<FsPathInfo | undefined>
+
+  /**
+   * Inspect the components of an authorized relative path and stat its resolved target.
+   * @param target - the target resolved by this provider for the same path and base.
+   * @param path - the slash-separated relative spelling, including any leading `./`, or `'.'` for the base.
+   * @param cwd - the base for the relative path in this provider's execution world.
+   * @param signal - aborts the metadata inspection.
+   * @returns fresh target metadata or the reason inspection stopped.
+   */
+  async inspectPath(target: FsTarget, path: string, cwd: string, signal?: AbortSignal): Promise<FsPathInspection> {
+    const anchor = path.startsWith('./') ? './' : ''
+    const relative = path.slice(anchor.length)
+    let prefix = ''
+    for (const segment of relative.split('/')) {
+      prefix = prefix === '' ? segment : `${prefix}/${segment}`
+      const info = await this.lstat(`${anchor}${prefix}`, { cwd }, signal)
+      if (info === undefined) return { kind: 'missing' }
+      if (info.type === 'symlink') return { kind: 'symlink' }
+      if (prefix !== relative && info.type !== 'directory') return { kind: 'not-directory' }
+    }
+    const info = await this.stat(target, signal)
+    return info === undefined ? { kind: 'missing' } : { kind: 'found', info }
+  }
 
   /**
    * Read the whole regular text file as a single decoded string.

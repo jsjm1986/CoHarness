@@ -266,6 +266,7 @@ export class HarnessSdkJsonRpcServer {
         this.llmFiber = fiber
         await fiber.await()
       }
+      this.lifetime.signal.throwIfAborted()
       const llm = this.ctx.get('llm')
       if (llm === undefined) throw new Error('SDK server cannot resolve the configured LLM route')
       if (typeof llm.resolveCallConfig === 'function') {
@@ -274,8 +275,9 @@ export class HarnessSdkJsonRpcServer {
           model: requested.model,
           ...requested.reasoningEffort === undefined ? {} : { reasoningEffort: requested.reasoningEffort },
           ...requested.maxTokens === undefined ? {} : { maxTokens: requested.maxTokens },
-        })
+        }, this.lifetime.signal)
       }
+      this.lifetime.signal.throwIfAborted()
       this.cwd = requested.cwd
       this.provider = requested.provider
       this.model = requested.model
@@ -313,17 +315,20 @@ export class HarnessSdkJsonRpcServer {
   async prompt(params: SessionPromptParams): Promise<SessionPromptResult> {
     if (!this.initialized) throw new Error('SDK server must be initialized before session/prompt')
     this.validatePromptLimits(params, 'session/prompt')
-    const rec = await this.getOrCreateSession(params.sessionId)
     this.lifetime.signal.throwIfAborted()
-    if (this.shuttingDown) throw new Error('SDK server is shutting down')
-    // An agent-loop-only reload disposes the loop's agents while this record
-    // survives; a retained agent accepts followup() silently, so validate the
-    // record against the live registry before delivery (as the ACP bridge does).
-    this.assertLiveAgent(rec, params.sessionId)
+    const existing = this.sessions.get(params.sessionId) ?? this.sessionCreations.get(params.sessionId)
+    let rec: SessionRecord | undefined
+    if (existing === undefined) {
+      this.assertSessionCapacity()
+    } else {
+      rec = await existing
+      this.lifetime.signal.throwIfAborted()
+      this.assertLiveAgent(rec, params.sessionId)
+    }
     const content = await durablePromptContent(this.ctx, params.contentBlocks)
     this.lifetime.signal.throwIfAborted()
-    // Attachment admission crosses an async boundary where shutdown or an
-    // agent-loop reload may detach the retained handle.
+    rec ??= await this.getOrCreateSession(params.sessionId)
+    this.lifetime.signal.throwIfAborted()
     this.assertLiveAgent(rec, params.sessionId)
     const message = createUserMessage({ content, source: { kind: 'user' } })
     rec.handle.agent.followup(message)
@@ -623,10 +628,14 @@ export class HarnessSdkJsonRpcServer {
     return this.openSession(sessionId, false)
   }
 
-  private openSession(sessionId: string, resume: boolean): Promise<SessionRecord> {
+  private assertSessionCapacity(): void {
     if (this.sessions.size + this.sessionCreations.size >= this.maxSessions) {
       throw new Error(`SDK session limit exceeded (maximum ${String(this.maxSessions)})`)
     }
+  }
+
+  private openSession(sessionId: string, resume: boolean): Promise<SessionRecord> {
+    this.assertSessionCapacity()
     const creation = this.createSession(sessionId, resume)
     this.sessionCreations.set(sessionId, creation)
     void creation.then(

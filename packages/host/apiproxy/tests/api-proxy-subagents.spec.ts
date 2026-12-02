@@ -90,6 +90,8 @@ function bench(options: {
   ctx.provide('sessionPersistence', {
     list: () => Promise.resolve((options.storedChild === false ? [] : [childHeader]).map(header => ({ header }))),
     listHeaders: () => Promise.resolve(options.storedChild === false ? [] : [childHeader]),
+    isPending: () => false,
+    readHeader: (id: SessionId) => Promise.resolve(options.storedChild !== false && id === CHILD ? childHeader : undefined),
     inspect,
     locate: () => undefined,
   })

@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for 2026-12-02-systemd-vnc-state-ownership.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-02-systemd-vnc-state-ownership.md
+document:
+  en: 5167991bc3991295642b01e1e68b09ad4ed9340f
+  zh: 7b9876bb89577a2e7445bb9f5425158f55b5c02e
+/agent-note-gateway-owns-systemd-vnc-state:
+  en: ecf897cd3fb75805
+  zh: 2557124560388476
+/agent-note-gateway-owns-systemd-vnc-state/problem:
+  en: 80b3caf132e1215e
+  zh: c85d896b05eee967
+/agent-note-gateway-owns-systemd-vnc-state/decision:
+  en: 9db83451087b76e6
+  zh: 44ec405cefd2ddc5
+/agent-note-gateway-owns-systemd-vnc-state/alternatives-considered:
+  en: dc406318fec9cfb0
+  zh: 8a87f1b9fee3c660
+/agent-note-gateway-owns-systemd-vnc-state/consequences:
+  en: 6b9f665643f29a60
+  zh: b98b1674c48aef17
+/agent-note-gateway-owns-systemd-vnc-state/verification:
+  en: 402afdb247ad1a51
+  zh: fc60418bd5949942

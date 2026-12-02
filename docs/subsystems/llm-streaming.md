@@ -1190,9 +1190,10 @@ fileRequestText(ref: FileAttachmentRef): string
  * does not constrain core routing. Catalog-driven entry points may restrict
  * selection and submission to the advertised models.
  * @param provider - registered provider route to inspect.
+ * @param signal - optional cancellation for this catalog read.
  * @returns detached model metadata in adapter-preferred order.
  */
-async listModels(provider: string): Promise<LlmModelInfo[]>
+async listModels(provider: string, signal?: AbortSignal): Promise<LlmModelInfo[]>
 
 /**
  * Resolve and validate all metadata from the adapter that owns one exact

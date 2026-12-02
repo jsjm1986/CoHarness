@@ -305,9 +305,11 @@ export abstract class LlmAdapter {
    * as the GUI may require membership. Adapters used there must advertise
    * their available models; the base empty catalog offers no GUI selection.
    * @param _provider - one provider route owned by this adapter.
+   * @param _signal - optional cancellation; asynchronous adapters observe it
+   * and settle only after their cleanup finishes.
    * @returns discoverable models in adapter-preferred order.
    */
-  listModels(_provider: string): Promise<readonly LlmModelInfo[]> {
+  listModels(_provider: string, _signal?: AbortSignal): Promise<readonly LlmModelInfo[]> {
     return Promise.resolve([])
   }
 
@@ -500,21 +502,24 @@ export class LlmRuntime extends TypertRemoteService {
     // The routes this registration currently holds; `replace` rewrites it, and
     // the disposer releases whatever it holds at disposal time.
     const owned = new Set<string>()
+    const catalog: AdapterCatalog = { lifetime: new AbortController(), reads: new Set() }
     // The disposer has run: `owned` being empty cannot say so on its own,
     // because `replace([])` legally leaves a live registration holding none.
     let released = false
     const dispose = this.ctx.effect(function* (this: LlmRuntime) {
       if (providers.length === 0) throw new LlmError('an adapter must register at least one provider', 'INVALID_ADAPTER')
-      this.commitRoutes(owned, this.prepareRoutes(providers, adapter, owned))
-      yield () => {
+      this.commitRoutes(owned, this.prepareRoutes(providers, adapter, owned, catalog))
+      yield async () => {
         released = true
         for (const provider of owned) this.adapters.delete(provider)
         owned.clear()
+        catalog.lifetime.abort(new LlmError('The model catalog registration was disposed.', 'REGISTRATION_DISPOSED'))
         this.emitAdaptersUpdated()
+        await Promise.allSettled(catalog.reads)
       }
     }.bind(this), 'llm.registerAdapter()')
-    // ctx.effect's disposer returns Promise<void>; our disposer API is
-    // synchronous fire-and-forget — discard the (always-resolved) promise.
+    // The public handle starts withdrawal. Cordis awaits the registration's
+    // effect when it unloads the owning plugin.
     const handle = (() => void dispose()) as AdapterRegistrationHandle
     handle.replace = (next: string[]): void => {
       // Registering here would leak: the effect's disposer already ran, so
@@ -522,7 +527,7 @@ export class LlmRuntime extends TypertRemoteService {
       if (released) {
         throw new LlmError('a disposed adapter registration cannot replace its routes', 'REGISTRATION_DISPOSED')
       }
-      this.commitRoutes(owned, this.prepareRoutes(next, adapter, owned))
+      this.commitRoutes(owned, this.prepareRoutes(next, adapter, owned, catalog))
     }
     return handle
   }
@@ -532,7 +537,9 @@ export class LlmRuntime extends TypertRemoteService {
    * registration already holds as available. Nothing is mutated: a rejected
    * candidate leaves the registry exactly as it was.
    */
-  private prepareRoutes(providers: string[], adapter: LlmAdapter, owned: ReadonlySet<string>): AdapterRegistration[] {
+  private prepareRoutes(
+    providers: string[], adapter: LlmAdapter, owned: ReadonlySet<string>, catalog: AdapterCatalog,
+  ): AdapterRegistration[] {
     const unique = new Set<string>()
     const registrations: AdapterRegistration[] = []
     for (const provider of providers) {
@@ -552,6 +559,7 @@ export class LlmRuntime extends TypertRemoteService {
         callKind: adapter.callKind,
         provider: { id: info.id, name: info.name },
         retryPolicy,
+        catalog,
       })
     }
     return registrations
@@ -799,11 +807,26 @@ export class LlmRuntime extends TypertRemoteService {
    * does not constrain core routing. Catalog-driven entry points may restrict
    * selection and submission to the advertised models.
    * @param provider - registered provider route to inspect.
+   * @param signal - optional cancellation for this catalog read.
    * @returns detached model metadata in adapter-preferred order.
    */
-  async listModels(provider: string): Promise<LlmModelInfo[]> {
-    const adapter = this.registration(provider).adapter
-    const models = await adapter.listModels(provider)
+  async listModels(provider: string, signal?: AbortSignal): Promise<LlmModelInfo[]> {
+    signal?.throwIfAborted()
+    const { adapter, catalog } = this.registration(provider)
+    const readSignal = signal === undefined
+      ? catalog.lifetime.signal : AbortSignal.any([signal, catalog.lifetime.signal])
+    const read = Promise.resolve().then(() => {
+      readSignal.throwIfAborted()
+      return adapter.listModels(provider, readSignal)
+    })
+    catalog.reads.add(read)
+    let models: readonly LlmModelInfo[]
+    try {
+      models = await read
+      readSignal.throwIfAborted()
+    } finally {
+      catalog.reads.delete(read)
+    }
     const seen = new Set<string>()
     return models.map((model) => {
       if (
@@ -1581,11 +1604,17 @@ async function closeWithDeadline(closing: Promise<boolean>, timeoutMs: number): 
   }
 }
 
+interface AdapterCatalog {
+  readonly lifetime: AbortController
+  readonly reads: Set<Promise<readonly LlmModelInfo[]>>
+}
+
 interface AdapterRegistration {
   readonly adapter: LlmAdapter
   readonly callKind: LlmCallKind
   readonly provider: LlmProviderInfo
   readonly retryPolicy: ResolvedRetryPolicy
+  readonly catalog: AdapterCatalog
 }
 
 interface PreparedDispatch {

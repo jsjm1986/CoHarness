@@ -520,8 +520,12 @@ export class TypertGatewayService extends Service implements TypertGateway {
       answers: peer.principal.kind === 'owner',
     }
     this.remoteEventClients.set(clientId, client)
-    if (client.answers) {
-      for (const pending of this.pendingRemoteEvents.values()) this.deliverRemoteEvent(pending, client)
+    if (client.answers && !lifetime.aborted) {
+      for (const pending of this.pendingRemoteEvents.values()) {
+        this.trackRemoteEventDelivery(pending, client)
+        client.queue.push(pending.frame)
+        if (!this.remoteEventClients.has(clientId)) break
+      }
     }
     try {
       yield { ...REMOTE_EVENT_STREAM_READY, clientId, host: registration.host }
@@ -629,22 +633,24 @@ export class TypertGatewayService extends Service implements TypertGateway {
       if ([...signals].some(signal => signal.aborted)) abort()
       else {
         for (const client of this.remoteEventClients.values()) {
-          if (client.answers) this.deliverRemoteEvent(pending, client)
+          if (client.answers && !client.signal.aborted) this.trackRemoteEventDelivery(pending, client)
         }
+        // Delivery can synchronously retire a full queue. Register the whole
+        // answerer set before any queue is allowed to settle the event.
+        for (const client of pending.deliveries) client.queue.push(pending.frame)
         // No answer-capable Client holds this generation: holding the
         // waterfall for a later generation would starve every local listener
         // on a Host with no attached Remote peers.
-        if (pending.deliveries.size === 0) this.settleRemoteEvent(pending, { kind: 'next' })
+        if (pending.deliveries.size === 0 && this.pendingRemoteEvents.has(id)) this.settleRemoteEvent(pending, { kind: 'next' })
       }
     } catch (error) {
       source.reject(error)
     }
   }
 
-  private deliverRemoteEvent(pending: PendingRemoteEvent, client: RemoteEventClient): void {
+  private trackRemoteEventDelivery(pending: PendingRemoteEvent, client: RemoteEventClient): void {
     pending.deliveries.add(client)
     client.deliveries.set(pending.id, pending)
-    client.queue.push(pending.frame)
   }
 
   private receiveRemoteEventResult(

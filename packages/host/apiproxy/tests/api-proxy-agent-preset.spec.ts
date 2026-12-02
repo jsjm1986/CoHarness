@@ -557,6 +557,8 @@ describe('session.history presenter scope', () => {
     const { api } = await harness(['standard', 'minimal'], {
       list: () => Promise.resolve([{ header: meta }]),
       listHeaders: () => Promise.resolve([meta]),
+      isPending: () => false,
+      readHeader: (id: SessionId) => Promise.resolve(id === meta.id ? meta : undefined),
       inspect: () => Promise.resolve({
         meta,
         events: [{ type: 'agent-preset/selected', seq: 1, time: 0, data: { agentPreset: 'minimal' } }],
@@ -628,6 +630,8 @@ describe('session.history presenter scope', () => {
     const { api } = await harness(['standard'], {
       list: () => Promise.resolve([{ header: meta }]),
       listHeaders: () => Promise.resolve([meta]),
+      isPending: () => false,
+      readHeader: (id: SessionId) => Promise.resolve(id === meta.id ? meta : undefined),
       inspect: () => Promise.resolve({ meta, events: [] }),
     })
     // The preset broke after the session ran: the roster rejects the mount.
@@ -692,7 +696,8 @@ describe('session.create reusing a workspace blank session', () => {
     ctx.provide('sessionPersistence', {
       list: () => Promise.resolve(meta === undefined ? [] : [{ header: meta }]),
       listHeaders: () => Promise.resolve(meta === undefined ? [] : [meta]),
-      readHeader: (id: unknown) => Promise.resolve(meta?.id === id ? meta : undefined),
+      isPending: () => false,
+      readHeader: (id: SessionId) => Promise.resolve(meta?.id === id ? meta : undefined),
       inspect: () => Promise.resolve({ meta, events: [...(options.stored?.events ?? [])] }),
       reserveDraft: () => Promise.resolve(undefined),
     } as never)

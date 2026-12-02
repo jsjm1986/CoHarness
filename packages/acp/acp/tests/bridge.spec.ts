@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { AttachmentError } from '@deepseek-ai/dsh-attachment'
 import { ToolCallId, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { SESSION_FORMAT_VERSION, SessionId } from '@deepseek-ai/dsh-session'
+import { SessionFormatUnsupportedError } from '@deepseek-ai/dsh-session-persistence'
 import { defineContentToolFixture } from '@deepseek-ai/dsh-tools'
 import { makeBridgeHarness, textResponse, type BridgeHarness } from './harness.ts'
 import { startHttpMcpFixture } from '../../../mcp/mcp-client/tests/http-fixture.ts'
@@ -60,6 +61,29 @@ describe('automation-only ACP bridge', () => {
     harness = await makeBridgeHarness({ imageCapable: true, attachments: false })
     const noStore = await harness.client.initialize({ protocolVersion: PROTOCOL_VERSION, clientCapabilities: {} })
     expect(noStore.agentCapabilities?.promptCapabilities?.image).toBe(false)
+  })
+
+  it('cancels an initialization capability read when the bridge closes', async () => {
+    harness = await makeBridgeHarness({ imageCapable: true })
+    const entered = Promise.withResolvers<AbortSignal | undefined>()
+    const resolution = Promise.withResolvers<Awaited<ReturnType<typeof harness.adapter.resolveModel>>>()
+    vi.spyOn(harness.adapter, 'resolveModel').mockImplementationOnce((_provider, _model, signal) => {
+      entered.resolve(signal)
+      signal?.addEventListener('abort', () => { resolution.reject(signal.reason) }, { once: true })
+      return resolution.promise
+    })
+    const initialized = Promise.resolve(harness.client.initialize({ protocolVersion: PROTOCOL_VERSION, clientCapabilities: {} }))
+    const result = initialized.then(() => undefined, (error: unknown) => error)
+    try {
+      const signal = await entered.promise
+      expect(signal).toBeDefined()
+      await harness.acpFiber.dispose()
+      expect(signal?.aborted).toBe(true)
+      expect(await result).toBeInstanceOf(Error)
+    } finally {
+      resolution.reject(new Error('fixture disposed'))
+      await result
+    }
   })
 
   it('negotiates an unsupported version and accepts the required no-op authentication call', async () => {
@@ -274,6 +298,12 @@ describe('automation-only ACP bridge', () => {
       sessionId: 'missing',
       cwd: process.cwd(),
     })).rejects.toThrow(/not resumable/)
+    vi.spyOn(harness.ctx.sessionPersistence, 'readHeader')
+      .mockRejectedValueOnce(new SessionFormatUnsupportedError('stored header needs a newer runtime'))
+    await expect(harness.client.resumeSession({
+      sessionId: 'unsupported',
+      cwd: process.cwd(),
+    })).rejects.toThrow(/not resumable/)
     const created = await harness.client.newSession({ cwd: process.cwd(), mcpServers: [] })
     await harness.client.prompt({ sessionId: created.sessionId, prompt: [{ type: 'text', text: 'persist' }] })
     await harness.client.closeSession({ sessionId: created.sessionId })
@@ -294,9 +324,13 @@ describe('automation-only ACP bridge', () => {
     const agent = harness.ctx.agents.get(SessionId(created.sessionId))!
     agent.session.append('session/title', { title: 'materialized', messageSeqs: [], source: { kind: 'user' } })
     await harness.client.closeSession({ sessionId: created.sessionId })
+    const list = vi.spyOn(harness.ctx.sessionPersistence, 'listHeaders')
+    const read = vi.spyOn(harness.ctx.sessionPersistence, 'readHeader')
 
     const resumed = await harness.client.resumeSession({ sessionId: created.sessionId, cwd: process.cwd() })
 
+    expect(list).not.toHaveBeenCalled()
+    expect(read).toHaveBeenCalledWith(created.sessionId, expect.any(AbortSignal))
     expect(resumed.configOptions?.find(option => option.id === 'model')).toMatchObject({
       currentValue: '["mock","mock"]',
     })
@@ -346,11 +380,11 @@ describe('automation-only ACP bridge', () => {
     await harness.client.prompt({ sessionId: second.sessionId, prompt: [{ type: 'text', text: 'second' }] })
     await harness.client.closeSession({ sessionId: second.sessionId })
 
-    const firstPage = await harness.client.listSessions({})
+    const firstPage = await harness.client.listSessions({ cwd: process.cwd() })
     expect(firstPage.sessions).toHaveLength(1)
     expect(firstPage.nextCursor).toEqual(expect.any(String))
     if (typeof firstPage.nextCursor !== 'string') throw new Error('expected a pagination cursor')
-    const secondPage = await harness.client.listSessions({ cursor: firstPage.nextCursor })
+    const secondPage = await harness.client.listSessions({ cwd: process.cwd(), cursor: firstPage.nextCursor })
     expect(secondPage.sessions).toHaveLength(1)
     expect(secondPage.nextCursor).toBeUndefined()
     expect(new Set([...firstPage.sessions, ...secondPage.sessions].map(item => item.sessionId)))
@@ -381,6 +415,9 @@ describe('automation-only ACP bridge', () => {
         { sessionId: 'valid-a', cwd: '/missing/filter' },
         { sessionId: 'valid-b', cwd: '/missing/filter' },
       ],
+    })
+    vi.spyOn(persistence, 'readHeader').mockResolvedValueOnce({
+      version: SESSION_FORMAT_VERSION, id: SessionId('no-cwd'), createdAt: 6, isSeeded: false,
     })
     await expect(harness.client.resumeSession({
       sessionId: 'no-cwd',
@@ -539,18 +576,23 @@ describe('automation-only ACP bridge', () => {
     const created = await harness.client.newSession({ cwd: process.cwd(), mcpServers: [] })
     const original = harness.ctx.llm.listModels.bind(harness.ctx.llm)
     const blocked = Promise.withResolvers<Awaited<ReturnType<typeof original>>>()
-    const listModels = vi.spyOn(harness.ctx.llm, 'listModels').mockImplementation((provider: string) => (
-      provider === 'hung' ? blocked.promise : original(provider)
-    ))
+    const entered = Promise.withResolvers<AbortSignal | undefined>()
+    const listModels = vi.spyOn(harness.ctx.llm, 'listModels').mockImplementation((provider, signal) => {
+      if (provider !== 'hung') return original(provider, signal)
+      entered.resolve(signal)
+      return blocked.promise
+    })
 
     try {
       harness.registerCatalogProvider('hung')
-      await vi.waitFor(() => { expect(listModels).toHaveBeenCalledWith('hung') })
+      const signal = await entered.promise
+      expect(signal).toBeDefined()
       await expect(harness.client.prompt({
         sessionId: created.sessionId,
         prompt: [{ type: 'text', text: 'continue while discovery is pending' }],
       })).resolves.toEqual({ stopReason: 'end_turn' })
       await expect(harness.client.closeSession({ sessionId: created.sessionId })).resolves.toEqual({})
+      expect(signal?.aborted).toBe(true)
     } finally {
       blocked.resolve([])
       listModels.mockRestore()

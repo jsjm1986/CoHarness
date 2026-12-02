@@ -11,6 +11,22 @@ const FRAME_FIXED: Readonly<Partial<Record<number, number>>> = {
 
 const VIEW_ALLOWED: ReadonlySet<number> = new Set([0, 2, 3])
 const MAX_CLIPBOARD_BYTES = 1024 * 1024
+const VIEW_UNSUPPORTED_ENCODINGS: ReadonlySet<number> = new Set([
+  -312, // Fence
+  -313, // ContinuousUpdates
+  0xc0a1e5ce | 0, // ExtendedClipboard
+])
+
+function viewEncodings(frame: Buffer): Buffer {
+  let end = 4
+  for (let offset = 4; offset < frame.byteLength; offset += 4) {
+    if (VIEW_UNSUPPORTED_ENCODINGS.has(frame.readInt32BE(offset))) continue
+    if (end !== offset) frame.copy(frame, end, offset, offset + 4)
+    end += 4
+  }
+  frame.writeUInt16BE((end - 4) / 4, 2)
+  return frame.subarray(0, end)
+}
 
 function frameHeaderLength(type: number): number {
   if (FRAME_FIXED[type] !== undefined) return 1
@@ -74,7 +90,7 @@ export class RfbClientFilter {
       this.remaining -= bytes
       if (this.remaining === 0) {
         if (this.output === undefined) this.dropped += 1
-        else frames.push(this.output)
+        else frames.push(this.output[0] === 2 ? viewEncodings(this.output) : this.output)
         this.output = undefined
       }
     }

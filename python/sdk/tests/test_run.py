@@ -178,7 +178,8 @@ def test_deadline_releases_a_run_that_received_no_completion(peer: Path, tmp_pat
         env={"REQUEST_LOG": str(tmp_path / "requests.jsonl")},
     ) as harness:
         harness.start()
-        with pytest.raises(TimeoutError):
+        harness.client._stderr_lines.append("runtime diagnostic marker")
+        with pytest.raises(TimeoutError, match=r"SDK (?:session activity|notification)\nstderr tail:\nruntime diagnostic marker"):
             harness.run("missing-completion", session_id="main")
         assert_released(harness)
         assert harness.run("/compact", session_id="main").finish_reason == "completed"

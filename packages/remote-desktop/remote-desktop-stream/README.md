@@ -29,6 +29,8 @@ Load alongside a `ctx.remoteDesktop` provider (`dsh-remote-desktop-vnc`) and `ct
 
 Withdrawal refuses and removes new upgrades, cancels accepted provider calls, and destroys both their Duplex adapters and WebSocket transports. Disposal waits for those calls, sockets and the WebSocket server to settle. Each call receives an abort signal covering mount shutdown and client disconnect. Provider failures close the affected connection and are reported while the call remains active.
 
+The `maxMessageBytes` config limits one incoming binary WebSocket message and defaults to 100 MiB. The adapter pauses the WebSocket once its readable buffer fills and resumes it when the consumer requests bytes.
+
 **Runtime invariant:** No companion is published. The mount owns only per-connection WebSocket plumbing; token and attachment truth stay in `ctx.remoteDesktop`.
 
 <a id="model-experience"></a>

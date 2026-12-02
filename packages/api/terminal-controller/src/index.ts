@@ -111,6 +111,7 @@ export class TerminalController extends TypertRemoteService {
 
   private readonly owners = new Map<string, OwnedSession>()
   private readonly pendingCreations = new Map<SessionId, number>()
+  private readonly creationWork = new Set<Promise<undefined>>()
   private readonly activeAttachments = new Map<string, ActiveTerminalAttachment>()
   private readonly lifetime = new AbortController()
   private readonly access: TerminalAccess
@@ -131,7 +132,7 @@ export class TerminalController extends TypertRemoteService {
       [...this.activeAttachments.values()].filter(attachment => attachment.key === key)
     ctx.effect((function* (this: TerminalController) {
       yield async () => {
-        await Promise.allSettled([...this.inputWork])
+        await Promise.allSettled([...this.inputWork, ...this.creationWork])
         const results = await Promise.allSettled([...this.owners].map(([id, owner]) => this.disposeOwner(id, owner)))
         await Promise.allSettled(this.cleanupTasks)
         const errors = results.filter(result => result.status === 'rejected').map(result => result.reason as unknown)
@@ -247,12 +248,16 @@ export class TerminalController extends TypertRemoteService {
   @Remote
   async create(agent: Agent, request: TerminalCreateRequest, signal: AbortSignal): Promise<WebTerminalInfo> {
     this.assertSessionAdmitted(agent.id)
+    const admission = AbortSignal.any([signal, this.lifetime.signal])
+    admission.throwIfAborted()
+    const settled = Promise.withResolvers<undefined>()
+    this.creationWork.add(settled.promise)
     this.pendingCreations.set(agent.id, (this.pendingCreations.get(agent.id) ?? 0) + 1)
     try {
-      this.lifetime.signal.throwIfAborted()
       this.validateIdentity(request.id)
       this.dimensions(request.cols, request.rows)
-      using authority = await this.access.authorize(agent.id, signal)
+      using authority = await this.access.authorize(agent.id, admission)
+      admission.throwIfAborted()
       this.assertSessionAdmitted(agent.id)
       const owner = this.owner(agent, authority)
       owner.lifetime.signal.throwIfAborted()
@@ -262,12 +267,13 @@ export class TerminalController extends TypertRemoteService {
       const pending = owner.pending.get(request.id)
       if (pending !== undefined) {
         const terminal = await pending
+        admission.throwIfAborted()
         this.requireOpen(owner, request.id)
         return terminal.info
       }
       if (new Set([...owner.terminals.keys(), ...owner.pending.keys(), ...owner.allocations.keys()]).size >= this.config.maxTerminals) throw new RemoteError('terminal/limit-reached', 'Session terminal limit reached', { limit: this.config.maxTerminals })
       this.reserveIdentity(owner, request.id, 'open')
-      const allocation = this.spawn(agent, owner, request, AbortSignal.any([signal, this.lifetime.signal, owner.lifetime.signal]))
+      const allocation = this.spawn(agent, owner, request, AbortSignal.any([admission, owner.lifetime.signal]))
       owner.pending.set(request.id, allocation)
       try {
         const terminal = await allocation
@@ -276,6 +282,7 @@ export class TerminalController extends TypertRemoteService {
         terminal.monitor(this.config, () => { owner.identities.set(request.id, 'closed') }, () => {
           owner.terminals.delete(request.id)
         }, (error) => { this.ctx.logger.error('Browser terminal cleanup failed', error) })
+        admission.throwIfAborted()
         this.requireOpen(owner, request.id)
         return terminal.info
       } finally {
@@ -285,6 +292,8 @@ export class TerminalController extends TypertRemoteService {
       const count = this.pendingCreations.get(agent.id) as number
       if (count === 1) this.pendingCreations.delete(agent.id)
       else this.pendingCreations.set(agent.id, count - 1)
+      this.creationWork.delete(settled.promise)
+      settled.resolve(undefined)
     }
   }
 

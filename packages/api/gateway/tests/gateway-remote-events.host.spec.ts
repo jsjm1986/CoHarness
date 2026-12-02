@@ -89,6 +89,8 @@ class RemoteEventSourceProbe {
   private wake: (() => void) | undefined
   private ended = false
 
+  get waitingForDispatch(): boolean { return this.wake !== undefined }
+
   push(dispatch: TypertRemoteEventDispatch): void {
     this.dispatches.push(dispatch)
     this.wake?.()
@@ -466,6 +468,28 @@ describe('TypertGateway Remote events', () => {
     })
     expect(pending.resolve).toHaveBeenCalledWith({ kind: 'next' })
     expect(ctx.typertGateway.getPendingRemoteEvents()).toEqual([])
+  })
+
+  it('keeps the healthy owner answer valid when an earlier owner queue closes', async () => {
+    const { ctx, connection } = await setup()
+    const source = new RemoteEventSourceProbe()
+    ctx.typertGateway.registerRemoteEvents(source.source, REMOTE_HOST)
+    const slow = await openEvents(ctx, ownerPeer(ctx))
+    for (let index = 0; index < 1024; index += 1) source.push({ event: 'fixture/notice', args: [index] })
+    await expect.poll(() => source.waitingForDispatch).toBe(true)
+    const healthy = await openEvents(ctx, peerFor(ctx, { kind: 'owner' }))
+
+    const pending = pendingInvocation(ctx)
+    source.push(pending.dispatch)
+    const delivery = await nextFrame(healthy.iterator)
+    if (delivery.type !== 'waterfall') throw new Error('healthy owner did not receive the question')
+    await expect(slow.iterator.next()).rejects.toThrow('Remote event queue limit exceeded')
+    expect(pending.resolve).not.toHaveBeenCalled()
+    await expect(postResult(connection, {
+      clientId: healthy.clientId, eventId: delivery.eventId,
+      outcome: { kind: 'result', value: { accepted: true } },
+    })).resolves.toEqual({ ok: true, value: undefined })
+    expect(pending.resolve).toHaveBeenCalledExactlyOnceWith({ kind: 'result', value: { accepted: true } })
   })
 
   it('restores a Client rejection for the Host continuation', async () => {

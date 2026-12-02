@@ -142,7 +142,7 @@ export interface ReadOnlyCredentialLayer {
   /** Return whether this layer exclusively owns one reference. */
   owns(ref: CredentialRef): boolean
   /** Resolve an owned reference without falling through to the writable provider source. */
-  resolve(ref: CredentialRef, model?: ModelCredentialUse): Promise<ResolvedCredential | undefined>
+  resolve(ref: CredentialRef, model?: ModelCredentialUse, signal?: AbortSignal): Promise<ResolvedCredential | undefined>
   /** Describe an owned reference without exposing its value. */
   describe(ref: CredentialRef): Promise<CredentialInfo>
 }
@@ -232,10 +232,14 @@ export abstract class CredentialProvider extends Service {
    * reach the next operation without a restart.
    * @param ref - the reference to resolve.
    * @param model - exact route and endpoint when the caller is a managed model adapter.
+   * @param signal - optional cancellation for provider-owned lookup work.
    * @returns the value and its source, or `undefined` while unconfigured.
    */
-  async resolve(ref: CredentialRef, model?: ModelCredentialUse): Promise<ResolvedCredential | undefined> {
-    return this.readOnlyLayer(ref)?.resolve(ref, model) ?? this.resolveOwned(ref)
+  async resolve(ref: CredentialRef, model?: ModelCredentialUse, signal?: AbortSignal): Promise<ResolvedCredential | undefined> {
+    signal?.throwIfAborted()
+    const resolved = await (this.readOnlyLayer(ref)?.resolve(ref, model, signal) ?? this.resolveOwned(ref))
+    signal?.throwIfAborted()
+    return resolved
   }
 
   /**

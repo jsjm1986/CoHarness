@@ -93,6 +93,8 @@ describe('sessions.fork', () => {
     const entered = Promise.withResolvers<undefined>(), finish = Promise.withResolvers<never>()
     ctx.provide('sessionPersistence', {
       list: async () => [{ header: { id: sessionId, cwd: '/proj' } }],
+      isPending: () => false,
+      readHeader: (id: SessionId) => Promise.resolve(id === sessionId ? { id: sessionId, cwd: '/proj' } : undefined),
       inspect: async () => { entered.resolve(undefined); return await finish.promise },
     } as never)
     try {
@@ -193,6 +195,8 @@ describe('sessions.fork', () => {
     ctx.provide('sessionPersistence', {
       list: () => Promise.resolve(([header]).map(header => ({ header }))),
       listHeaders: () => Promise.resolve([header]),
+      isPending: () => false,
+      readHeader: (id: SessionId) => Promise.resolve(id === header.id ? header : undefined),
       inspect: () => Promise.resolve({ meta: header, events }),
     } as never)
     ctx.provide('sessionQuery', {

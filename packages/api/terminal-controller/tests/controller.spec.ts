@@ -101,6 +101,45 @@ describe('TerminalController', () => {
     await h.controller.close(h.agent, id)
   })
 
+  it('cancels pending creation authorization and joins its cleanup on controller disposal', async () => {
+    const h = fixture()
+    const authorizing = Promise.withResolvers<AbortSignal>()
+    const release = Promise.withResolvers<undefined>()
+    const retained = vi.fn()
+    const disposed = vi.fn()
+    h.ctx.provide('userTerminalAuthorization', {
+      authorize: async (_sessionId, requestSignal) => {
+        authorizing.resolve(requestSignal)
+        await release.promise
+        return {
+          creator: 'reviewer' as import('../src/authorization.ts').TerminalCreatorId,
+          signal: new AbortController().signal,
+          retain: retained,
+          [Symbol.dispose]: disposed,
+        }
+      },
+    })
+    const creation = h.controller.create(h.agent, request, signal())
+    const rejected = expect(creation).rejects.toThrow('Terminal controller disposed')
+    const authoritySignal = await authorizing.promise
+    const cancelled = new Promise<void>((resolve) => { authoritySignal.addEventListener('abort', () => { resolve() }, { once: true }) })
+    let finished = false
+    const closing = h.disposeEffect('terminal-controller.processes').then(() => { finished = true })
+    try {
+      await cancelled
+      expect(finished).toBe(false)
+      release.resolve(undefined)
+      await Promise.all([closing, rejected])
+      expect(h.subprocess.spawnTerminal).not.toHaveBeenCalled()
+      expect(retained).not.toHaveBeenCalled()
+      expect(disposed).toHaveBeenCalledOnce()
+    } finally {
+      release.resolve(undefined)
+      await closing
+      await rejected
+    }
+  })
+
   it('joins terminal cleanup started by an immediate provider abort notification', async () => {
     const h = fixture()
     const revoked = new AbortController()
@@ -338,10 +377,12 @@ describe('TerminalController', () => {
   it('lets close reclaim an allocation whose request failed while close was waiting', async () => {
     const { controller, agent, subprocess, handle } = fixture()
     const allocation = Promise.withResolvers<SubprocessTerminalHandle>()
+    const spawning = Promise.withResolvers<undefined>()
     const abort = new AbortController()
-    subprocess.spawnTerminal.mockImplementationOnce(() => allocation.promise)
+    subprocess.spawnTerminal.mockImplementationOnce(() => { spawning.resolve(undefined); return allocation.promise })
     const creating = controller.create(agent, request, abort.signal)
     const rejected = expect(creating).rejects.toThrow('cancelled')
+    await spawning.promise
     const closing = controller.close(agent, id)
     abort.abort(new Error('cancelled'))
     allocation.resolve(handle)

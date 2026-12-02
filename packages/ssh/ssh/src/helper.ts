@@ -16,7 +16,7 @@ import type { SandboxExecutionPolicy, SandboxPolicy } from '@deepseek-ai/dsh-san
 import { z } from 'zod'
 import { SshRpcPeer, RemoteOperationError, SSH_MAX_PROCESS_HANDLES, SSH_MAX_TEXT_STREAMS, SSH_PROTOCOL_VERSION } from './protocol.ts'
 import { RemoteProcesses } from './helper-processes.ts'
-import { hunkSchema, moveOptionsSchema, versionGuardSchema, editSchema, environmentSchema, intentSchema, policySchema, processIdSchema, remotePath, targetSchema, textStreamIdSchema } from './schemas.ts'
+import { hunkSchema, moveOptionsSchema, versionGuardSchema, editSchema, environmentSchema, intentSchema, pathInspectionRequestSchema, policySchema, processIdSchema, remotePath, targetSchema, textStreamIdSchema } from './schemas.ts'
 import type { SshTextStreamId } from './schemas.ts'
 
 const MAX_FRAME_BYTES = 64 * 1024 * 1024
@@ -49,10 +49,17 @@ export interface HelperTransport {
   signal: AbortSignal
 }
 
+interface TextIterator {
+  iterator: AsyncIterator<string>
+  controller: AbortController
+  claim?: NodeJS.Timeout
+  closing?: Promise<void>
+}
+
 /**
  * Run a helper until its channel closes or its client lease expires.
  * @param transport - private process streams, entry identity, and cancellation.
- * @returns Completion after process cleanup, provider disposal and private-root removal.
+ * @returns Completion after text streams settle, processes stop, providers dispose and the private root is removed.
  * @throws On cleanup failure; unconfirmed process cleanup retains its providers and private evidence.
  */
 export async function runSshHelper(transport: HelperTransport): Promise<void> {
@@ -63,14 +70,23 @@ export async function runSshHelper(transport: HelperTransport): Promise<void> {
   const root = await mkdtemp('/tmp/dsh-ssh-')
   const processes = new RemoteProcesses(ctx, root, SSH_MAX_PROCESS_HANDLES, 30_000)
   const lifetime = new AbortController()
-  const iterators = new Map<SshTextStreamId, { iterator: AsyncIterator<string>; controller: AbortController; claim: NodeJS.Timeout }>()
-  async function closeIterator(id: SshTextStreamId, reason: unknown): Promise<void> {
-    const record = iterators.get(id)
-    if (record === undefined) return
-    iterators.delete(id)
-    clearTimeout(record.claim)
-    record.controller.abort(reason)
-    await record.iterator.return?.()
+  const iterators = new Map<SshTextStreamId, TextIterator>()
+  const textStreamWork = new Set<Promise<unknown>>()
+  function trackTextStreamWork<T>(operation: () => Promise<T>): Promise<T> {
+    const task = Promise.resolve().then(operation)
+    textStreamWork.add(task)
+    const settled = (): void => { textStreamWork.delete(task) }
+    void task.then(settled, settled)
+    return task
+  }
+  function closeIterator(id: SshTextStreamId, record: TextIterator, reason: unknown): Promise<void> {
+    record.closing ??= trackTextStreamWork(async () => {
+      clearTimeout(record.claim)
+      record.controller.abort(reason)
+      try { await record.iterator.return?.() }
+      finally { iterators.delete(id) }
+    })
+    return record.closing
   }
   let lease: NodeJS.Timeout | undefined
   let leaseMs = 30_000
@@ -78,14 +94,16 @@ export async function runSshHelper(transport: HelperTransport): Promise<void> {
   let workspace = process.cwd()
   let cleanup: Promise<void> | undefined
   const close = (): Promise<void> => {
-    cleanup ??= (async () => {
-      if (lease !== undefined) clearTimeout(lease)
-      lifetime.abort(new Error('SSH helper is closing'))
-      await Promise.allSettled([...iterators.keys()].map(id => closeIterator(id, lifetime.signal.reason)))
+    if (cleanup !== undefined) return cleanup
+    cleanup = Promise.resolve().then(async () => {
+      for (const [id, record] of iterators) void closeIterator(id, record, lifetime.signal.reason)
+      await Promise.allSettled(textStreamWork)
       await processes.close()
       await runtime.close()
       await rm(root, { recursive: true, force: true })
-    })().catch((error: unknown) => { cleanup = undefined; throw error })
+    }).catch((error: unknown) => { cleanup = undefined; throw error })
+    if (lease !== undefined) clearTimeout(lease)
+    lifetime.abort(new Error('SSH helper is closing'))
     return cleanup
   }
   const touchLease = (): void => {
@@ -174,11 +192,16 @@ export async function runSshHelper(transport: HelperTransport): Promise<void> {
       const input = z.object({ target: targetSchema, maxEntries: z.number().int().nonnegative().optional() }).strict().parse(raw)
       return ctx.fs.listDir(asTarget(input.target), signal, input.maxEntries)
     }
+    if (method === 'fs.inspectPath') {
+      const { target, path, cwd } = pathInspectionRequestSchema.parse(raw)
+      return ctx.fs.inspectPath(target as FsTarget, path, cwd, signal)
+    }
     if (method === 'fs.stat' || method === 'fs.readText' || method === 'fs.stream') {
       const input = z.object({ target: targetSchema, ...(method === 'fs.stream' ? { expectedVersion: z.string().optional() } : {}) }).strict().parse(raw)
       const target = asTarget(input.target)
       if (method === 'fs.stat') return await ctx.fs.stat(target, signal) ?? null
-      if (method === 'fs.stream') {
+      if (method === 'fs.stream') return trackTextStreamWork(async () => {
+        signal.throwIfAborted()
         if (iterators.size >= SSH_MAX_TEXT_STREAMS) throw new Error('SSH text stream limit reached')
         const controller = new AbortController()
         const stream = await ctx.fs.streamText(
@@ -189,50 +212,60 @@ export async function runSshHelper(transport: HelperTransport): Promise<void> {
           signal.throwIfAborted()
           if (iterators.size >= SSH_MAX_TEXT_STREAMS) throw new Error('SSH text stream limit reached')
           const id = randomUUID() as SshTextStreamId
-          const claim = setTimeout(() => {
-            void closeIterator(id, new Error('SSH text stream was not claimed')).catch(() => {
-              // The unclaimed iterator is removed before returning it to the provider.
+          const record: TextIterator = { iterator, controller }
+          record.claim = setTimeout(() => {
+            void closeIterator(id, record, new Error('SSH text stream was not claimed')).catch(() => {
+              // The claim expired without a caller to receive the provider's close error.
             })
-          }, leaseMs)
-          claim.unref()
-          iterators.set(id, { iterator, controller, claim })
+          }, leaseMs).unref()
+          iterators.set(id, record)
           return id
         } catch (error) {
           controller.abort(error)
           await iterator.return?.()
           throw error
         }
-      }
-      const stream = await ctx.fs.streamText(target, signal)
-      let text = ''
-      let bytes = 0
-      for await (const chunk of stream) {
-        bytes += Buffer.byteLength(chunk)
-        if (bytes > MAX_TEXT_BYTES) throw new FsError('SSH whole-text transfer exceeds its bounded frame budget; use streaming', 'FS_TOO_LARGE')
-        text += chunk
-      }
-      return text
+      })
+      return trackTextStreamWork(async () => {
+        signal.throwIfAborted()
+        const stream = await ctx.fs.streamText(target, signal)
+        let text = ''
+        let bytes = 0
+        for await (const chunk of stream) {
+          signal.throwIfAborted()
+          bytes += Buffer.byteLength(chunk)
+          if (bytes > MAX_TEXT_BYTES) throw new FsError('SSH whole-text transfer exceeds its bounded frame budget; use streaming', 'FS_TOO_LARGE')
+          text += chunk
+        }
+        return text
+      })
     }
     if (method === 'fs.next' || method === 'fs.streamClose') {
       const { id } = textStreamIdRequest.parse(raw)
       const record = iterators.get(id)
       if (record === undefined) throw new Error('Unknown SSH text stream')
       if (method === 'fs.streamClose') {
-        await closeIterator(id, new Error('SSH text stream closed'))
+        await closeIterator(id, record, new Error('SSH text stream closed'))
         return null
       }
-      clearTimeout(record.claim)
-      const abort = (): void => { record.controller.abort(signal.reason) }
-      signal.addEventListener('abort', abort, { once: true })
-      try {
-        signal.throwIfAborted()
-        const next = await record.iterator.next()
-        if (next.done) iterators.delete(id)
-        return { done: next.done ?? false, value: next.done ? '' : next.value }
-      } catch (error) {
-        await closeIterator(id, error)
-        throw error
-      } finally { signal.removeEventListener('abort', abort) }
+      return trackTextStreamWork(async () => {
+        if (record.closing !== undefined) throw new Error('Unknown SSH text stream')
+        clearTimeout(record.claim)
+        const abort = (): void => { record.controller.abort(signal.reason) }
+        signal.addEventListener('abort', abort, { once: true })
+        try {
+          signal.throwIfAborted()
+          const next = await record.iterator.next()
+          if (next.done && iterators.get(id)?.closing === undefined) {
+            record.closing = Promise.resolve()
+            iterators.delete(id)
+          }
+          return { done: next.done ?? false, value: next.done ? '' : next.value }
+        } catch (error) {
+          await closeIterator(id, record, error)
+          throw error
+        } finally { signal.removeEventListener('abort', abort) }
+      })
     }
     if (method === 'fs.readBytes' || method === 'fs.readRange') {
       const input = z.object({

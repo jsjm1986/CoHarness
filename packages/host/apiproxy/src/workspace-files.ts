@@ -6,7 +6,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { environmentForAgent } from '@deepseek-ai/dsh-agent-preset-registry'
 import { FsError } from '@deepseek-ai/dsh-fs'
-import type { FileSystem, FsInfo, FsObservation, FsTarget, FsVersion } from '@deepseek-ai/dsh-fs'
+import type { FileSystem, FsInfo, FsObservation, FsPathInspection, FsTarget, FsVersion } from '@deepseek-ai/dsh-fs'
 import { remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
 import { CollaborationError, collaborationRefusal } from '@deepseek-ai/dsh-collaboration'
 import type { CollaborationAuthority } from '@deepseek-ai/dsh-collaboration'
@@ -51,6 +51,12 @@ const FILE_FAILURE_MESSAGES: Record<FileFailureCode, string> = {
   'workspace-file/stale-version': 'The file changed while reading. Reload its metadata and retry.',
 }
 
+const PATH_INSPECTION_FAILURES: Record<Exclude<FsPathInspection['kind'], 'found'>, FileFailureCode> = {
+  missing: 'workspace-file/not-found',
+  symlink: 'workspace-file/outside-workspace',
+  'not-directory': 'workspace-file/not-directory',
+}
+
 class FileFailure extends Error {
   constructor(readonly error: RpcError) { super(error.message) }
 }
@@ -76,7 +82,10 @@ function workspaceMediaPath(cwd: string, path: string, sessionId: SessionId): st
     || path.split(grammar === win32 ? /[/\\]/u : '/').includes('..')) {
     refuse('workspace-file/outside-workspace', sessionId, '.')
   }
-  return relativePath(grammar.relative(cwd, path), sessionId)
+  const relative = grammar.relative(cwd, path)
+  if (grammar === win32) return relativePath(relative, sessionId)
+  if (relative.split('/').includes('..')) refuse('workspace-file/outside-workspace', sessionId, '.')
+  return relative || '.'
 }
 
 /**
@@ -134,23 +143,16 @@ async function headerOf(ctx: Context, sessionId: SessionId, signal: AbortSignal)
 }
 
 async function locate(
-  ctx: Context, fs: FileSystem, cwd: string, path: string, sessionId: SessionId, signal: AbortSignal,
+  ctx: Context, fs: FileSystem, cwd: string, path: string, sessionId: SessionId, signal: AbortSignal, literal: boolean,
 ): Promise<LocatedFile> {
+  const lookupPath = literal ? `./${path}` : path
   const root = await fs.resolve('.', { cwd, signal })
-  const target = await fs.resolve(path, { cwd, signal })
+  const target = await fs.resolve(lookupPath, { cwd, signal })
   if (!fs.contains(root, target)) refuse('workspace-file/outside-workspace', sessionId, path)
   await ctx.serial('workspace-files/authorize', sessionId, fs.processPath(target))
-  let prefix = ''
-  for (const segment of path.split('/')) {
-    prefix = prefix === '' ? segment : `${prefix}/${segment}`
-    const info = await fs.lstat(prefix, { cwd }, signal)
-    if (info === undefined) refuse('workspace-file/not-found', sessionId, path)
-    if (info.type === 'symlink') refuse('workspace-file/outside-workspace', sessionId, path)
-    if (prefix !== path && info.type !== 'directory') refuse('workspace-file/not-directory', sessionId, path)
-  }
-  const info = await fs.stat(target, signal)
-  if (info === undefined) refuse('workspace-file/not-found', sessionId, path)
-  return { fs, cwd, root, target, info, path, sessionId }
+  const inspection = await fs.inspectPath(target, lookupPath, cwd, signal)
+  if (inspection.kind !== 'found') refuse(PATH_INSPECTION_FAILURES[inspection.kind], sessionId, path)
+  return { fs, cwd, root, target, info: inspection.info, path, sessionId }
 }
 
 function metadata(file: LocatedFile): WorkspaceFileStat {
@@ -253,9 +255,10 @@ WorkspaceFilesApi & { readMedia: NonNullable<DownloadsApi['workspaceMedia']> } {
           fs = remote
           cwd = header.cwd
         }
-        const file = await locate(ctx, fs, cwd, path, sessionId, signal)
+        const literal = fromCwd !== undefined
+        const file = await locate(ctx, fs, cwd, path, sessionId, signal, literal)
         const value = await operation(file, signal)
-        const current = await locate(ctx, fs, cwd, path, sessionId, signal)
+        const current = await locate(ctx, fs, cwd, path, sessionId, signal, literal)
         if (current.target.targetKey !== file.target.targetKey || current.info.version !== file.info.version) refuse('workspace-file/stale-version', sessionId, path)
         // Access may be revoked while provider I/O is in flight. No bytes are returned until this recheck succeeds.
         if (authorized.authority !== undefined) {

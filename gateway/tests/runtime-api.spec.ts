@@ -3,6 +3,10 @@ import Database from 'better-sqlite3'
 import { sessionLogicalFormatCatalog as sessionFormatCatalog } from '@deepseek-ai/dsh-session-format-catalog'
 import { documentRequestSchema, GATEWAY_DOCUMENT_STORE_PATH, type DocumentStoreRequest } from '@deepseek-ai/dsh-userdoc-gateway/protocol'
 import { UserDocError, userDocErrorStatus } from '@deepseek-ai/dsh-userdoc'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { RemoteDesktopService } from '../src/remote-desktop-service.ts'
 import { generateKeyPairSync } from 'node:crypto'
 import { ServerResponse, type IncomingHttpHeaders, type IncomingMessage } from 'node:http'
 import type { Pool } from 'pg'
@@ -225,6 +229,63 @@ function fixture() {
     pluginState,
   }
 }
+
+describe('managed VNC state', () => {
+  it.skipIf(process.platform === 'win32')('uses current actor authority and admits only owned teardown while stopping', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'dsh-runtime-vnc-'))
+    onTestFinished(() => rm(dir, { recursive: true, force: true }))
+    const runtime = fixture()
+    const remoteDesktop = new RemoteDesktopService(dir, { run: (id, work) => work(user(id).username, new AbortController().signal) },
+      undefined, ORGANIZATION_ID)
+    await remoteDesktop.prepareRuntimeStore()
+    const activeRuntime = await runtime.deps.instances.authenticateRuntimeToken(RUNTIME_TOKEN)
+    const cleanup = vi.fn(async (token: string) => token === RUNTIME_TOKEN ? activeRuntime : null)
+    let currentAdmin = true
+    let usernameReassigned = false
+    runtime.query.mockImplementation(async (_text, values) => {
+      const id = values?.[1]
+      const rows = typeof id === 'number' ? [{
+        id: `internal-${id}`, username: usernameReassigned && id === MEMBER_ID ? user(CREATOR_ID).username : user(id).username,
+        role: id === ADMIN_ID && currentAdmin ? 'admin' : 'user',
+      }] : []
+      return { rows, rowCount: rows.length }
+    })
+    const handler = createRuntimeApiHandler({
+      ...runtime.deps, remoteDesktop, instances: { ...runtime.deps.instances, authenticateRuntimeCleanupToken: cleanup },
+    })
+    const prefix = '/internal/runtime/remote-desktop/'
+    const alice = runtime.issuePrincipal(CREATOR_ID)
+    const bob = runtime.issuePrincipal(MEMBER_ID)
+    const admin = runtime.issuePrincipal(ADMIN_ID)
+    const target = { nodeId: 'linux' }
+    const own = {
+      kind: 'attach', session: 'alice-vnc', principal: user(CREATOR_ID).username, at: 1,
+      spec: { target, level: 'view', grants: [], recording: false },
+    }
+    expect(await request(handler, prefix + 'configuration', { method: 'GET', body: {} })).toMatchObject({ status: 200 })
+    expect(await request(handler, prefix + 'audit', { body: own })).toMatchObject({ status: 403 })
+    expect(await request(handler, prefix + 'audit', { body: own, principal: bob })).toMatchObject({ status: 403 })
+    expect(await request(handler, prefix + 'audit', { body: own, principal: alice })).toMatchObject({ status: 200 })
+    const read = (principal: string) => request(handler, prefix + 'audit?principal=' + own.principal, { method: 'GET', principal, body: {} })
+    expect(await read(bob)).toMatchObject({ status: 200, body: [] })
+    const reassigned = runtime.principals.issue({
+      user: { ...user(MEMBER_ID), username: user(CREATOR_ID).username },
+      scope: { kind: 'project', projectId: PROJECT_ID, projectName: 'Shared', mode: 'rw' },
+      runtime: { runtimeId: RUNTIME_ID, kind: 'project', id: PROJECT_ID, generation: GENERATION },
+    })
+    usernameReassigned = true
+    expect(await read(reassigned)).toMatchObject({ status: 200, body: [] })
+    expect(await read(admin)).toMatchObject({ status: 200, body: [own] })
+    currentAdmin = false
+    expect(await read(admin)).toMatchObject({ status: 200, body: [] })
+    expect(await request(handler, prefix + 'grants', { body: {}, principal: admin })).toMatchObject({ status: 403 })
+
+    runtime.deps.instances.authenticateRuntimeToken.mockResolvedValue(null)
+    expect(await request(handler, prefix + 'configuration', { method: 'GET', body: {} })).toMatchObject({ status: 401 })
+    expect(await request(handler, prefix + 'detach', { body: { session: own.session } })).toMatchObject({ status: 200 })
+    expect(cleanup).toHaveBeenCalledExactlyOnceWith(RUNTIME_TOKEN)
+  })
+})
 
 describe('personal directory receiver acknowledgments', () => {
   it('publishes only the authenticated receiver head and requests a full snapshot for a missed base', async () => {

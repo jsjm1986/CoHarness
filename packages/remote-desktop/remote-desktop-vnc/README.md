@@ -41,8 +41,12 @@ Initialization runs in Cordis’s service lifecycle. The provider becomes availa
 | `auditFile` | Append-only JSONL audit path; `':memory:'` selects a volatile window. |
 | `auditCapacity` | Audit events retained for `audit()` queries and reloaded from the file tail; default `1024`. |
 | `probeTimeoutMs` | `status` endpoint-probe timeout; default `3000`. |
+| `gatewayStore` | Use the node Gateway for endpoint and grant state and for audit. The Systemd launch profile sets it and injects `gatewayRuntime`; it defaults to `false`. |
+| `gatewayStoreTimeoutMs` | Deadline per Gateway state request in milliseconds; default `10000`. |
 
-Provider disposal rejects new operations, cancels pending attachments, in-flight connections and handshakes, and awaits owned streams, recordings and queued audit appends. A transport returned after cancellation is closed before any RFB pump can start. Grant writes admitted before disposal finish under the existing commit and audit rules.
+Provider disposal rejects new operations, cancels pending attachments, in-flight connections and handshakes, and awaits owned streams, recordings and queued audit appends. A transport returned after cancellation is closed before any RFB pump can start. Grant writes admitted before disposal finish under the existing commit and audit rules. The RFB transport owns connection errors through recorder setup and handshake. A required recorder opens before forwarding and its write completion bounds delivery to the browser.
+
+Systemd profiles with `gatewayStore` read endpoint and grant state through the authenticated node Gateway. The Gateway owns the private audit file and binds it to the configured organization. New events belong to the current account ID. Administrators in that organization can also inspect earlier rows without account IDs. A detach records the prior attachment under the same Runtime generation, including during teardown. Required recordings use `$DSH_HOME/remote-desktop/recordings` under that Runtime.
 
 <a id="attachment-flow"></a>
 ## Attachment flow
@@ -61,7 +65,7 @@ An endpoint that carries `passwordRef` switches the stream into credential-manag
 <a id="view-only-enforcement"></a>
 ## View-only enforcement
 
-The provider follows the version and security offer from both peers before filtering client frames. View attachments accept RFB 3.3, 3.7, and 3.8 handshakes with supported security methods. The filter forwards display requests after ServerInit and discards input incrementally under fixed protocol bounds.
+The provider follows the version and security offer from both peers before filtering client frames. View attachments accept RFB 3.3, 3.7, and 3.8 handshakes with supported security methods. The filter forwards display requests after ServerInit and discards input incrementally under fixed protocol bounds. The view path omits Fence, Continuous Updates and Extended Clipboard offers from SetEncodings so the server does not negotiate extensions requiring client replies outside the display policy.
 
 The stream closes on unsupported security methods, malformed frame boundaries, or over-limit fields.
 
@@ -85,7 +89,7 @@ None; the provider contributes no model request prefix.
 - Consents are in-memory: a restart requires one fresh `confirm` per grant set; `auditFile` makes the audit trail itself durable.
 - Recordings capture the raw RFB stream; playback/transcoding is out of scope.
 - Endpoint reachability goes through the protected `dial` seam; routing it over the remote-session reverse tunnel is the integration follow-up.
-- `':memory:'` grants are correct for tests and development; production deployments must set `grantsFile`.
+- Use `gatewayStore` in managed Systemd profiles. Other production profiles keep durable grants in `grantsFile`.
 
 <a id="dev-note"></a>
 ### Dev Note

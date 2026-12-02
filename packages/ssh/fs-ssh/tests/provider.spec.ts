@@ -89,6 +89,17 @@ describe('SSH filesystem provider', () => {
     expect(dispatch.mock.calls[2]).toEqual(['fs.lstat', { path: 'link', cwd: '/remote/work' }, undefined])
   })
 
+  it('inspects a relative path and its target metadata in one request', async () => {
+    const { fs, dispatch } = await setup()
+    const signal = new AbortController().signal
+    const found = { kind: 'found', info: { version: 'v1', type: 'file', size: 7 } }
+    dispatch.mockResolvedValueOnce(found).mockResolvedValueOnce({ kind: 'symlink' })
+    expect(await fs.inspectPath(target, 'src/file.txt', '/remote/work', signal)).toEqual(found)
+    expect(dispatch.mock.calls).toEqual([['fs.inspectPath', { target, path: 'src/file.txt', cwd: '/remote/work' }, signal]])
+    expect(await fs.inspectPath(target, 'alias/file.txt', '/remote/work', signal)).toEqual({ kind: 'symlink' })
+    expect(dispatch).toHaveBeenCalledTimes(2)
+  })
+
   it('decodes binary responses and retains caller-owned read limits', async () => {
     const { fs, dispatch } = await setup()
     const bytes = Buffer.from([0, 255, 128, 10])

@@ -90,9 +90,9 @@ describe('registerMediaReferences /api/file', () => {
     })
     const resolve = vi.spyOn(route.fs, 'resolve')
     const path = join(root, 'preview.png')
-    const url = `/api/file?path=${encodeURIComponent(path)}&sessionId=fixture`
+    const url = `/api/file?path=${encodeURIComponent(path)}&sessionId=fixture.saved`
     expect(await responseBytes(await route.raw(url))).toEqual(PNG_BYTES)
-    expect(workspaceMedia).toHaveBeenCalledWith({ sessionId: 'fixture', path, head: false, maxBytes: DEFAULT_LIMIT }, expect.any(AbortSignal))
+    expect(workspaceMedia).toHaveBeenCalledWith({ sessionId: 'fixture.saved', path, head: false, maxBytes: DEFAULT_LIMIT }, expect.any(AbortSignal))
     const head = await route.raw(url, { method: 'HEAD' })
     expect(head.headers.get('content-length')).toBe(String(PNG_BYTES.byteLength))
     expect(head.body).toBeNull()

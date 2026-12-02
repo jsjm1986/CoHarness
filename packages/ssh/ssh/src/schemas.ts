@@ -21,6 +21,16 @@ export const targetSchema = z.object({ targetKey: remotePath, displayPath: z.str
 export const infoSchema = z.object({ version: z.string(), type: z.enum(['file', 'directory', 'other']), size: z.number().nonnegative().optional() }).strict()
 /** Metadata that preserves a final symlink. */
 export const pathInfoSchema = infoSchema.extend({ type: z.enum(['file', 'directory', 'symlink', 'other']) })
+/** Inspect one relative path spelling and its already-resolved target in the helper. */
+export const pathInspectionRequestSchema = z.object({
+  target: targetSchema, cwd: remotePath,
+  path: z.string().min(1).max(4096).refine(value => !value.startsWith('/') && !value.includes('\0') && !value.split('/').includes('..')),
+}).strict()
+/** Fresh target metadata or the refusal reached while inspecting its relative path. */
+export const pathInspectionSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('found'), info: infoSchema }).strict(),
+  z.object({ kind: z.enum(['missing', 'symlink', 'not-directory']) }).strict(),
+])
 /** A resolved file-effect policy; the remote helper owns path canonicalization. */
 export const policySchema = z.object({
   mode: z.enum(['read-only', 'workspace-write', 'danger-full-access']),

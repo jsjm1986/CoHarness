@@ -242,9 +242,9 @@ ${historyLimit}    recovery:
     patchText += `- id: office-kit\n  config:\n    fontMetadataCacheDirectory: ${JSON.stringify(cfg.officeFontMetadataCacheDirectory)}\n`
   }
   patchText += "- insert:\n    - id: desktop-availability\n      name: '@deepseek-ai/dsh-gateway-execution/desktop-availability'\n"
-  // Remote-desktop providers share the gateway's administration files so
-  // grants and endpoints managed in /admin take effect in every runtime.
-  if (cfg.remoteDesktopEnabled) patchText += `- id: remote-desktop-vnc
+  if (cfg.remoteDesktopEnabled && cfg.launcher === 'systemd') {
+    patchText += '- id: remote-desktop-vnc\n  inject: [gatewayRuntime]\n  config:\n    gatewayStore: true\n'
+  } else if (cfg.remoteDesktopEnabled) patchText += `- id: remote-desktop-vnc
   config:
     endpointsFile: ${JSON.stringify(join(cfg.remoteDesktopDir, 'endpoints.json'))}
     grantsFile: ${JSON.stringify(join(cfg.remoteDesktopDir, 'grants.jsonl'))}

@@ -31,6 +31,20 @@ describe('RfbClientFilter', () => {
     expect(filter.dropped).toBe(1)
   })
 
+  it('retains display encodings and omits extensions with unsupported client replies', () => {
+    const offered = Buffer.alloc(4 + 4 * 4)
+    offered.writeUInt8(2)
+    offered.writeUInt16BE(4, 2)
+    offered.writeInt32BE(-312, 4)
+    offered.writeInt32BE(0, 8)
+    offered.writeInt32BE(-313, 12)
+    offered.writeUInt32BE(0xc0a1e5ce, 16)
+    const filter = new RfbClientFilter()
+    expect(filter.push(offered.subarray(0, 9))).toHaveLength(0)
+    expect(filter.push(Buffer.concat([offered.subarray(9), FB_UPDATE_REQUEST])))
+      .toEqual(Buffer.concat([SET_ENCODINGS, FB_UPDATE_REQUEST]))
+  })
+
   it('rejects unknown client messages before sending bytes to the server', () => {
     const filter = new RfbClientFilter()
     expect(() => filter.push(Buffer.from([250]))).toThrow(RemoteDesktopError)

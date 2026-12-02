@@ -114,7 +114,7 @@ export interface PiAiAdapterOptions {
    * credential at all, because a named reference that misses throws `LlmError`
    * `MISSING_CREDENTIAL` rather than falling back.
    */
-  resolveApiKey: (provider: string, profile: ResolvedPiAiProviderProfile) => Promise<
+  resolveApiKey: (provider: string, profile: ResolvedPiAiProviderProfile, signal?: AbortSignal) => Promise<
     string | { value: string; source: string } | undefined
   >
   /**
@@ -453,16 +453,18 @@ export class PiAiAdapter extends LlmAdapter {
     return this.current().profiles.get(provider)?.retryPolicy
   }
 
-  override listModels(provider: string): Promise<readonly LlmModelInfo[]> {
+  override listModels(provider: string, signal?: AbortSignal): Promise<readonly LlmModelInfo[]> {
     return Promise.resolve().then(async () => {
+      signal?.throwIfAborted()
       const snapshot = this.current()
       const profile = this.profileOf(snapshot, provider)
-      try { await this.config.resolveApiKey(provider, profile) }
+      try { await this.config.resolveApiKey(provider, profile, signal) }
       catch (error) {
         // A route whose named key does not resolve cannot serve a request, so it offers no models until the key is stored.
         if (error instanceof LlmError && error.code === 'MISSING_CREDENTIAL') return []
         throw error
       }
+      signal?.throwIfAborted()
       return snapshot.models.getModels(provider).map(model => ({
         provider,
         id: model.id,

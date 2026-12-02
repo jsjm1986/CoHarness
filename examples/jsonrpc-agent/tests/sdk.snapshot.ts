@@ -325,11 +325,23 @@ async function runScenario(scenario: SdkScenario): Promise<{
     model: 'deepseek-v4-flash',
   })
   try {
+    const verifiesAdmission = scenario.name === 'text-turn' && !recording
+    if (verifiesAdmission) {
+      await harness.start()
+      await expect(harness.client.prompt('rejected-image', [
+        { type: 'image', data: 'AQ==', mimeType: 'image/png' },
+      ])).rejects.toThrow('SDK image prompt requires an attachment store')
+    }
     const notifications: HarnessNotification[] = []
     const result = await harness.run(scenario.prompt.replaceAll('{{cwd}}', cwd), {
       sessionId: scenario.sessionId,
       onNotification: (notification) => { notifications.push(notification) },
     })
+    if (verifiesAdmission) {
+      await expect(harness.client.prompt('second-session', [
+        { type: 'text', text: 'this session has no available slot' },
+      ])).rejects.toThrow('SDK session limit exceeded (maximum 1)')
+    }
     await harness.close()
     const logs = await persistedLogs(sessionsRoot)
     const observedFiles = Object.fromEntries(await Promise.all(

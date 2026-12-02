@@ -283,23 +283,25 @@ class Session:
         on_notification: Callable[[Notification], None] | None = None,
     ) -> RunResult:
         self.harness.start()
+        client = self.harness.client
         timeout = self.harness.config.request_timeout_seconds
         deadline = None if timeout is None else time.monotonic() + timeout
 
-        def remaining() -> float | None:
-            if deadline is None:
-                return None
-            seconds = deadline - time.monotonic()
-            if seconds <= 0:
-                raise TimeoutError("timed out waiting for SDK session activity")
-            return seconds
+        with client.subscribe_session_notifications(self.id) as subscription:
+            def next_activity() -> Notification:
+                seconds = None if deadline is None else deadline - time.monotonic()
+                if seconds is not None and seconds <= 0:
+                    raise client._timeout_error("timed out waiting for SDK session activity")
+                try:
+                    return subscription.next(timeout_seconds=seconds)
+                except TimeoutError as error:
+                    raise client._timeout_error(str(error)) from error
 
-        with self.harness.client.subscribe_session_notifications(self.id) as subscription:
-            response = self.harness.client._query(self.id, input)
+            response = client._query(self.id, input)
             if isinstance(response, CommandExecution):
                 activity = _RunActivity(self.id, "command", response.command_id)
                 while True:
-                    notification = subscription.next(timeout_seconds=remaining())
+                    notification = next_activity()
                     payload = notification.payload
                     if notification.method == "session.query.completed" and payload.get("sessionId") == self.id:
                         if not isinstance(payload.get("commandId"), str) or not payload["commandId"]:
@@ -320,7 +322,7 @@ class Session:
                     activity.record(notification, on_notification)
             activity = _RunActivity(self.id, "prompt", response)
             while True:
-                notification = subscription.next(timeout_seconds=remaining())
+                notification = next_activity()
                 if not activity.record(notification, on_notification):
                     continue
                 if (
