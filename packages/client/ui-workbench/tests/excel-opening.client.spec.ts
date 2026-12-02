@@ -18,7 +18,7 @@ describe.each([['Node', ExcelJS], ['browser bundle', browserExcel]] as const)('%
   it.each(excelOpeningCases)('opens %s with cells, styles, comments, Tables and hyperlinks', async (name) => {
     const source = await excelOpeningFixture(name)
     const original = source.slice()
-    const retained = new XlsxPreviewArchive(source).withoutDrawings()
+    const retained = new XlsxPreviewArchive(source, limits.maxExpandedBytes).withoutDrawings()
     const workbook = new parser.Workbook()
     await workbook.xlsx.load(retained.buffer, { ignoreNodes: ['drawing'] })
     const sheet = workbook.getWorksheet('数据')
@@ -56,7 +56,7 @@ it('omits orphan DrawingML and its relationships while retaining comment VML', a
   const original = unzipSync(source)
   expect(original['xl/drawings/drawing1.xml']).toBeDefined()
   expect(original['xl/drawings/_rels/drawing1.xml.rels']).toBeDefined()
-  const archive = new XlsxPreviewArchive(source)
+  const archive = new XlsxPreviewArchive(source, limits.maxExpandedBytes)
   const retained = unzipSync(archive.withoutDrawings())
   expect(retained['xl/drawings/drawing1.xml']).toBeUndefined()
   expect(retained['xl/drawings/_rels/drawing1.xml.rels']).toBeUndefined()
