@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promise
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { postgresTestDatabaseUrl } from '../postgres-test-database.mjs'
+import { postgresTestApplicationUrl, postgresTestDatabaseUrl } from '../postgres-test-database.mjs'
 
 const [mode, artifactRoot] = process.argv.slice(2)
 assert.ok(mode === 'src' || mode === 'lib'); assert.ok(artifactRoot === undefined || mode === 'lib')
@@ -18,7 +18,7 @@ const [{ createPostgresPool, runMigrations }, { resolvePostgresRuntimeContext },
 ].map(name => import(new URL(`${name}.${mode === 'src' ? 'ts' : 'js'}`, base))))
 const url = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL); assert.ok(url)
 const poolName = `remote-desktop-http-${randomUUID()}`
-const pool = createPostgresPool(url, { max: 1, application_name: poolName })
+const pool = createPostgresPool(postgresTestApplicationUrl(url, poolName), { max: 1 })
 async function removeOrganization(id) {
   const tables = (await pool.query("SELECT table_name FROM information_schema.columns WHERE table_schema='harness' AND column_name='organization_id' AND table_name<>'organizations'")).rows
   for (let pass = 0; pass < 12; pass += 1) {

@@ -20,3 +20,15 @@ export function postgresTestDatabaseUrl(value) {
   }
   return value
 }
+
+/**
+ * Give one connection a unique name for fixture assertions on pg_stat_activity.
+ * @param {string} databaseUrl - validated test database URI.
+ * @param {string} applicationName - name owned by the fixture.
+ * @returns {string} URI with the fixture name overriding any inherited name.
+ */
+export function postgresTestApplicationUrl(databaseUrl, applicationName) {
+  const url = new URL(databaseUrl)
+  url.searchParams.set('application_name', applicationName)
+  return url.href
+}

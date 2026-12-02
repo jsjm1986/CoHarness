@@ -3,10 +3,21 @@ import { describe, expect, it } from 'vitest'
 import { execFile } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { postgresTestDatabaseUrl } from './postgres-test-database.mjs'
+import { Client } from 'pg'
+import { postgresTestApplicationUrl, postgresTestDatabaseUrl } from './postgres-test-database.mjs'
 
 describe('PostgreSQL test selection', () => {
   it('permits a missing URI for keyless suites', () => { expect(postgresTestDatabaseUrl(undefined)).toBeUndefined() })
+
+  it('selects the fixture application name while keeping the socket and database', () => {
+    const url = 'postgresql://fixture@localhost/harness_test?host=%2Ftmp%2Ffixture&application_name=parent'
+    const connection = new Client({ connectionString: postgresTestApplicationUrl(url, 'lock observer') })
+    expect(connection).toMatchObject({
+      host: '/tmp/fixture',
+      database: 'harness_test',
+      connectionParameters: { application_name: 'lock observer' },
+    })
+  })
 
   it.each(['harness_test', 'harness_accept', 'harness_acceptance', 'harness_%74est'])(
     'accepts an explicit disposable database %s with ordinary query settings', database => {

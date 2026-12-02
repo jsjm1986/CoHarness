@@ -13,7 +13,7 @@ import { remoteDesktopAdministration } from '../src/postgres/remote-desktop-admi
 import { createPostgresPool, runMigrations } from '../src/postgres/database.ts'
 import { resolvePostgresRuntimeContext } from '../src/postgres/runtime-context.ts'
 import { removeFixtureOrganization } from './postgres-fixture-cleanup.ts'
-import { postgresTestDatabaseUrl } from './postgres-test-database.mjs'
+import { postgresTestApplicationUrl, postgresTestDatabaseUrl } from './postgres-test-database.mjs'
 
 const databaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
 const describePg = databaseUrl === undefined ? describe.skip : describe
@@ -139,7 +139,8 @@ describePg('PostgreSQL remote desktop administrator authority', () => {
 
   it('retains current administrator membership until accepted file publication settles', async () => {
     const f = await fixture(), writerName = `remote-desktop-write-${randomUUID()}`, revokeName = `remote-desktop-revoke-${randomUUID()}`
-    const writer = createPostgresPool(databaseUrl!, { max: 1, application_name: writerName }), revoker = createPostgresPool(databaseUrl!, { max: 1, application_name: revokeName })
+    const writer = createPostgresPool(postgresTestApplicationUrl(databaseUrl!, writerName), { max: 1 })
+    const revoker = createPostgresPool(postgresTestApplicationUrl(databaseUrl!, revokeName), { max: 1 })
     const base = remoteDesktopAdministration({ ...f.context, pool: writer })
     let entered!: () => void, release!: () => void, pending: Promise<unknown> | undefined, revoked: Promise<unknown> | undefined, settled = false
     const observed = new Promise<void>(resolve => { entered = resolve }), gate = new Promise<void>(resolve => { release = resolve })

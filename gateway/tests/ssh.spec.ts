@@ -1,5 +1,5 @@
 /** Registered SSH targets: revisioned CRUD, project sharing, and qualified runtime resolution. @module */
-import { postgresTestDatabaseUrl } from './postgres-test-database.mjs'
+import { postgresTestApplicationUrl, postgresTestDatabaseUrl } from './postgres-test-database.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
@@ -12,6 +12,10 @@ import { createExecutionFixture } from './execution-fixture.ts'
 
 const databaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
 const describePg = databaseUrl === undefined ? describe.skip : describe
+const fixtureDatabase = `hgw_ssh_${randomUUID().replaceAll('-', '')}_test`
+let control: Pool | undefined
+let created = false
+let fixtureUrl: string
 let pool: Pool
 let cleanup: Array<() => Promise<unknown> | void> = []
 afterEach(async () => { for (const dispose of cleanup.reverse()) await dispose(); cleanup = [] })
@@ -28,11 +32,32 @@ const targetInput = {
 
 describePg('Gateway SSH targets', () => {
   beforeAll(async () => {
-    pool = createPostgresPool(databaseUrl!, { max: 10 })
-    await pool.query('DROP SCHEMA IF EXISTS harness CASCADE')
+    control = createPostgresPool(databaseUrl!, { max: 1 })
+    const url = new URL(databaseUrl!)
+    url.pathname = `/${fixtureDatabase}`
+    url.searchParams.delete('database')
+    fixtureUrl = url.href
+    await control.query(`CREATE DATABASE "${fixtureDatabase}" TEMPLATE template0`)
+    created = true
+    pool = createPostgresPool(fixtureUrl, { max: 10 })
     await runMigrations(pool, resolve(import.meta.dirname, '../deploy/postgres/migrations'))
   })
-  afterAll(async () => { await pool?.end() })
+  afterAll(async () => {
+    try {
+      await pool?.end()
+    } finally {
+      try {
+        if (created) await control?.query(`DROP DATABASE "${fixtureDatabase}"`)
+      } finally {
+        await control?.end()
+      }
+    }
+  })
+
+  it('uses the database owned by this suite', async () => {
+    const { rows } = await pool.query('SELECT current_database() AS name')
+    expect(rows).toEqual([{ name: fixtureDatabase }])
+  })
 
   it('revisions target registration, mutation and removal', async () => {
     const f = await fixture()
@@ -190,7 +215,7 @@ describePg('Gateway SSH targets', () => {
       const request = { targetId: target.publicId, actorPublicId: f.admin.id, runtime: f.project, projectInternalId: f.project.uuid }
       expect(await service.resolveForRuntime(request)).toMatchObject({ userId: f.admin.id })
       const applicationName = `ssh-resolution-${randomUUID()}`
-      const resolver = createPostgresPool(databaseUrl!, { max: 1, application_name: applicationName })
+      const resolver = createPostgresPool(postgresTestApplicationUrl(fixtureUrl, applicationName), { max: 1 })
       const held = await pool.connect()
       let pending: Promise<unknown> | undefined
       try {
