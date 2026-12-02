@@ -15,7 +15,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { installModelSelection } from '@deepseek-ai/dsh-agent'
-import type { Agent, ModelSelectionRef } from '@deepseek-ai/dsh-agent'
+import type { Agent, AgentHandle, ModelSelectionRef } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
 import type {} from '@deepseek-ai/dsh-fs'
 import { assertNever, createUserMessage } from '@deepseek-ai/dsh-llm'
@@ -79,6 +79,13 @@ interface HeadlessIo {
   stderr: { write(chunk: string): unknown }
   /** Request process exit with `code` after the tree disposes. */
   exit(code: number): void
+}
+
+/** The runner owns its Agent handle and can stop observing shared Loader and child work independently. */
+interface RunLifetime {
+  signal: AbortSignal
+  withdrawn: Promise<undefined>
+  handle?: AgentHandle
 }
 
 /** Aggregate the interval's last assistant text; only its final turn can establish completion. */
@@ -264,6 +271,7 @@ function assertAdoptable(header: AdoptableHeader, events: Iterable<SessionEvent>
  * @param agentOptions - provider/model pair for this run.
  * @param setup - per-Agent scope setup installing the model selection.
  * @param cwd - working directory resolved in the mounted filesystem.
+ * @param lifetime - withdrawal signal and ownership of a successfully resumed Agent.
  * @returns the resumed Agent.
  */
 async function resolveAgent(
@@ -273,6 +281,7 @@ async function resolveAgent(
   agentOptions: { provider: string; model: string },
   setup: (agentCtx: Context) => void,
   cwd: string,
+  lifetime: RunLifetime,
 ): Promise<Agent> {
   // Resuming promises the caller a log a later process can continue. Without a
   // durable log the run would succeed, print the id, and still lose the whole
@@ -300,7 +309,9 @@ async function resolveAgent(
   try {
     using observation = await query.observeSession(sessionId)
     assertAdoptable(observation.header, observation.events, sessionId, cwd)
-    const { agent } = await agents.resume({ resumeSessionId: sessionId, agentOptions, setup })
+    lifetime.signal.throwIfAborted()
+    lifetime.handle = await agents.resume({ resumeSessionId: sessionId, agentOptions, setup })
+    const { agent } = lifetime.handle
     // The observation is a snapshot: another writer may have appended a preset
     // selection before this process took the write lease. Re-check the log
     // resume actually attached, now that no other process can append.
@@ -329,11 +340,14 @@ function fail(io: HeadlessIo, error: unknown, json: boolean): void {
  * @param ctx - plugin context carrying the Agent, default model, Session, and launcher IO services.
  * @param config - task, optional exact Session identity, and output mode.
  * @param io - process-facing effects.
+ * @param lifetime - owner of this invocation and its Agent handle.
  */
-async function run(ctx: Context, config: Config, io: HeadlessIo): Promise<void> {
+async function run(ctx: Context, config: Config, io: HeadlessIo, lifetime: RunLifetime): Promise<void> {
+  const { signal, withdrawn } = lifetime
   // Loader siblings mount concurrently. Await the complete application before
   // creating an Agent so its scoped tools and adapters are not half-composed.
-  await ctx.get('loader')?.await()
+  await Promise.race([ctx.get('loader')?.await(), withdrawn])
+  signal.throwIfAborted()
   const agents = ctx.get('agents')
   const defaultModel = ctx.get('agentDefaultModel')
   const sessions = ctx.get('sessions')
@@ -367,8 +381,9 @@ async function run(ctx: Context, config: Config, io: HeadlessIo): Promise<void> 
   }
 
   const task = config.task === undefined || config.task === '-'
-    ? await internals.readStdin()
+    ? await internals.readStdin(signal)
     : config.task
+  signal.throwIfAborted()
   if (task.trim() === '') {
     throw new Error('a task is required, for example: dsh --profile headless "run the tests"')
   }
@@ -386,15 +401,17 @@ async function run(ctx: Context, config: Config, io: HeadlessIo): Promise<void> 
   const sessionId = brandString<SessionId>(config.sessionId ?? `session-${randomUUID()}`)
   const fs = ctx.get('fs')
   const cwd = fs === undefined ? process.cwd() : fs.processPath(await fs.resolve('.'))
-  const agent = config.sessionId === undefined
-    ? (await agents.create({
-      sessionId,
-      meta: { cwd },
-      agentOptions,
-      setup,
-    })).agent
-    : await resolveAgent(ctx, agents, sessionId, agentOptions, setup, cwd)
-  await agent.whenIdle()
+  signal.throwIfAborted()
+  let agent: Agent
+  if (config.sessionId === undefined) {
+    lifetime.handle = await agents.create({ sessionId, meta: { cwd }, agentOptions, setup })
+    agent = lifetime.handle.agent
+  } else {
+    agent = await resolveAgent(ctx, agents, sessionId, agentOptions, setup, cwd, lifetime)
+  }
+  signal.throwIfAborted()
+  await Promise.race([agent.whenIdle(), withdrawn])
+  signal.throwIfAborted()
   if (config.sessionId !== undefined) {
     // The resume-time check read a snapshot; an overlay can still append a
     // preset selection between it and the interval this run now owns, so
@@ -429,16 +446,19 @@ async function run(ctx: Context, config: Config, io: HeadlessIo): Promise<void> 
       }))
       const subagents = ctx.get('subagents') as ChildWait | undefined
       while (true) {
-        await agent.whenIdle()
+        await Promise.race([agent.whenIdle(), withdrawn])
+        signal.throwIfAborted()
         const idleSeq = agent.session.seq
         // Child settlement can wake the parent before the child wait observes it.
-        if (!await subagents?.waitForChildren(agent)
-          && agent.status === 'idle' && agent.session.seq === idleSeq) break
+        const joined = await Promise.race([subagents?.waitForChildren(agent), withdrawn])
+        signal.throwIfAborted()
+        if (!joined && agent.status === 'idle' && agent.session.seq === idleSeq) break
       }
     } finally {
       stopReasoning?.()
     }
     await sessions.flush(agent.session)
+    signal.throwIfAborted()
     if (failure !== undefined) throw failure.error
     const outcome = summarize(agent.session, firstSeq)
     if (projection === undefined) io.stdout.write(outcome.text + '\n')
@@ -467,5 +487,22 @@ export function apply(ctx: Context, config: Config): void {
     throw new Error('headless-runner: the launcher must provide ctx.appExit before the tree mounts')
   }
   const io: HeadlessIo = { stdout: internals.stdout, stderr: internals.stderr, exit }
-  void run(ctx, config, io).catch((error: unknown) => { fail(io, error, config.json === true) })
+  ctx.effect(() => {
+    const controller = new AbortController()
+    const withdrawal = Promise.withResolvers<undefined>()
+    const lifetime: RunLifetime = { signal: controller.signal, withdrawn: withdrawal.promise }
+    const done = run(ctx, config, io, lifetime).catch((error: unknown) => {
+      if (!controller.signal.aborted) {
+        fail(io, error, config.json === true)
+      } else if (error !== controller.signal.reason
+        && !(error instanceof Error && error.cause === controller.signal.reason)) {
+        throw error
+      }
+    })
+    return async () => {
+      controller.abort()
+      withdrawal.resolve(undefined)
+      try { await done } finally { await lifetime.handle?.dispose() }
+    }
+  })
 }

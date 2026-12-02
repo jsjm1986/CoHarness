@@ -1,7 +1,7 @@
 /** Direct one-shot Agent driving, exact Session adoption, machine-readable projection, and exit mapping. */
 
-import { Readable } from 'node:stream'
-import { afterEach, describe, expect, it } from 'vitest'
+import { PassThrough, Readable } from 'node:stream'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
@@ -46,7 +46,8 @@ interface BenchOptions {
   filesystemCwd?: string
   task?: string
   useStdin?: boolean
-  readStdin?: () => Promise<string>
+  readStdin?: (signal: AbortSignal) => Promise<string>
+  disposeHandle?: () => Promise<void>
   sessionId?: string
   json?: boolean
   progress?: boolean
@@ -133,7 +134,7 @@ function selectPreset(session: Session, agentPreset: string): void {
 async function bench(script: Script, options: BenchOptions = {}): Promise<{
   ctx: Context
   output(): { out: string; err: string; order: string[] }
-  run(): Promise<{ code: number; out: string; err: string; order: string[] }>
+  run(owner?: Context): Promise<{ code: number; out: string; err: string; order: string[] }>
 }> {
   const ctx = new Context()
   if (options.additionalWritableRoots !== undefined
@@ -204,13 +205,13 @@ async function bench(script: Script, options: BenchOptions = {}): Promise<{
       })
       script.before?.(session)
       const agent = await mount(ownerCtx, session, createOptions)
-      return { agent, dispose: () => Promise.resolve() , tryDisposeIdle: async () => false }
+      return { agent, dispose: options.disposeHandle ?? (() => Promise.resolve()), tryDisposeIdle: async () => false }
     },
     async resume(ownerCtx: Context, resumeOptions: ResumeAgentOptions): Promise<AgentHandle> {
       const session = ctx.sessions.get(resumeOptions.resumeSessionId)
       if (session === undefined) throw new Error(`no attached Session ${resumeOptions.resumeSessionId}`)
       const agent = await mount(ownerCtx, session, resumeOptions)
-      return { agent, dispose: () => Promise.resolve() , tryDisposeIdle: async () => false }
+      return { agent, dispose: options.disposeHandle ?? (() => Promise.resolve()), tryDisposeIdle: async () => false }
     },
   })
   if (options.omitSessionQuery !== true && (options.sessionId !== undefined || options.observe !== undefined)) {
@@ -223,7 +224,7 @@ async function bench(script: Script, options: BenchOptions = {}): Promise<{
   return {
     ctx,
     output: () => ({ out, err, order: [...order] }),
-    run: async () => {
+    run: async (owner = ctx) => {
       ctx.on('session/flush', () => { order.push('flush') })
       internals.stdout = { write: (chunk: string) => { out += chunk; return true } }
       internals.stderr = { write: (chunk: string) => { err += chunk; return true } }
@@ -237,7 +238,7 @@ async function bench(script: Script, options: BenchOptions = {}): Promise<{
           meta: { cwd: process.cwd(), ...options.preliveMeta },
         })
       }
-      apply(ctx, {
+      apply(owner, {
         ...options.useStdin === true ? {} : { task: options.task ?? 'do the thing' },
         ...options.sessionId === undefined ? {} : { sessionId: options.sessionId },
         ...options.json === undefined ? {} : { json: options.json },
@@ -251,6 +252,111 @@ async function bench(script: Script, options: BenchOptions = {}): Promise<{
 }
 
 describe('headless runner', () => {
+  it('withdraws only the runner while the shared Loader is settling', async () => {
+    const started = Promise.withResolvers<undefined>()
+    const ready = Promise.withResolvers<undefined>()
+    const test = await bench({ afterPrompt() { throw new Error('withdrawn task reached the Agent') } })
+    test.ctx.provide('loader', { await() { started.resolve(undefined); return ready.promise } } as never)
+    const runner = test.ctx.plugin((scope: Context) => { void test.run(scope) })
+    try {
+      await started.promise
+      await runner.dispose()
+      ready.resolve(undefined)
+      await new Promise(resolve => setImmediate(resolve))
+      expect(test.ctx.agents).toBeDefined()
+      expect(test.output()).toEqual({ out: '', err: '', order: [] })
+    } finally {
+      ready.resolve(undefined)
+      await test.ctx.fiber.dispose()
+    }
+  })
+
+  it('delivers an admitted persistence failure to the disposer after withdrawal', async () => {
+    const entered = Promise.withResolvers<undefined>()
+    const flush = Promise.withResolvers<undefined>()
+    const test = await bench({ afterPrompt(session, message) { appendTurn(session, 1, message, 'answer', true) } })
+    test.ctx.on('session/flush', () => {
+      entered.resolve(undefined)
+      return flush.promise
+    })
+    const runner = test.ctx.plugin((scope: Context) => { void test.run(scope) })
+    try {
+      await entered.promise
+      const report = vi.spyOn(runner.ctx.logger, 'error').mockImplementation(() => {})
+      try {
+        const unloading = runner.dispose()
+        const failure = new Error('fixture persistence stopped')
+        flush.reject(failure)
+        await unloading
+        expect(report.mock.calls.flat().map(String).join(' ')).toContain('fixture persistence stopped')
+      } finally {
+        report.mockRestore()
+      }
+      expect(test.output().out).toBe('')
+      expect(test.output().order).not.toContain('exit')
+    } finally {
+      flush.resolve(undefined)
+      await test.ctx.fiber.dispose()
+    }
+  })
+
+  it('releases an open stdin pipe without consuming the next reader’s task', async () => {
+    const input = new PassThrough()
+    const original = Object.getOwnPropertyDescriptor(process, 'stdin')
+    const started = Promise.withResolvers<undefined>()
+    const test = await bench({ afterPrompt() { throw new Error('withdrawn input reached the Agent') } }, {
+      useStdin: true,
+      readStdin(signal) {
+        started.resolve(undefined)
+        return originalInternals.readStdin(signal)
+      },
+    })
+    Object.defineProperty(process, 'stdin', { value: input, configurable: true })
+    try {
+      const runner = test.ctx.plugin((scope: Context) => { void test.run(scope) })
+      await started.promise
+      expect(input.listenerCount('readable')).toBe(1)
+      await runner.dispose()
+      expect(input.listenerCount('readable')).toBe(0)
+      expect(input.destroyed).toBe(false)
+      input.end('second reader')
+      await expect(originalInternals.readStdin(new AbortController().signal)).resolves.toBe('second reader')
+      expect(test.output()).toEqual({ out: '', err: '', order: [] })
+    } finally {
+      input.destroy()
+      if (original !== undefined) Object.defineProperty(process, 'stdin', original)
+      await test.ctx.fiber.dispose()
+    }
+  })
+
+  it('waits for its own live Agent to close and leaves the host running', async () => {
+    const submitted = Promise.withResolvers<undefined>()
+    const closed = Promise.withResolvers<undefined>()
+    const closing = Promise.withResolvers<undefined>()
+    const test = await bench({
+      async afterPrompt() {
+        submitted.resolve(undefined)
+        await closed.promise
+      },
+    }, {
+      disposeHandle: async () => { closing.resolve(undefined); await closed.promise },
+    })
+    const runner = test.ctx.plugin((scope: Context) => { void test.run(scope) })
+    try {
+      await submitted.promise
+      let settled = false
+      const unload = runner.dispose().then(() => { settled = true })
+      await closing.promise
+      expect(settled).toBe(false)
+      closed.resolve(undefined)
+      await unload
+      expect(test.output()).toEqual({ out: '', err: '', order: [] })
+    } finally {
+      closed.resolve(undefined)
+      await test.ctx.fiber.dispose()
+    }
+  })
+
   it('does not reuse an earlier completed reason when the final turn has no terminal event', async () => {
     const test = await bench({ afterPrompt(session, message) {
       appendTurn(session, 1, message, 'earlier answer', true)
@@ -765,7 +871,7 @@ describe('headless runner', () => {
       configurable: true,
     })
     try {
-      await expect(originalInternals.readStdin()).resolves.toBe('piped task')
+      await expect(originalInternals.readStdin(new AbortController().signal)).resolves.toBe('piped task')
     } finally {
       if (original !== undefined) Object.defineProperty(process, 'stdin', original)
     }

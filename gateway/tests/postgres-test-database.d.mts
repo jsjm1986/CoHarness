@@ -5,3 +5,10 @@
  * @returns the validated URI or undefined; invalid selections throw before database work.
  */
 export declare function postgresTestDatabaseUrl(value: string | undefined): string | undefined
+
+/** Name one fixture connection for observations in PostgreSQL.
+ * @param databaseUrl - validated disposable database URL.
+ * @param applicationName - name scoped to the fixture.
+ * @returns a connection URL with this application name.
+ */
+export declare function postgresTestApplicationUrl(databaseUrl: string, applicationName: string): string
