@@ -331,6 +331,11 @@ async function runScenario(scenario: SdkScenario): Promise<{
       await expect(harness.client.prompt('rejected-image', [
         { type: 'image', data: 'AQ==', mimeType: 'image/png' },
       ])).rejects.toThrow('SDK image prompt requires an attachment store')
+      for (const sessionId of ['rejected-query', scenario.sessionId]) {
+        await expect(harness.client.request('session/query', { sessionId, contentBlocks: [
+          { type: 'text', text: '/tmp/project' }, { type: 'image', data: 'AQ==', mimeType: 'image/png' },
+        ] })).rejects.toThrow('SDK image prompt requires an attachment store')
+      }
     }
     const notifications: HarnessNotification[] = []
     const result = await harness.run(scenario.prompt.replaceAll('{{cwd}}', cwd), {

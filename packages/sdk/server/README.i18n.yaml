@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/sdk/server/README.md
 document:
-  en: 56af2f42bc20b5adee11b928cd15c4377039d0f4
-  zh: 27f26c3c4f68a946d6a4358e0beab543ee25ba2e
+  en: fc95eccbe7cc0d562b76d7e524ec886da5e7dfae
+  zh: 08e108eb186ca8a388ce6b7a296bc6869b2c517f
 /:
   en: 3d0239c38d00c1c8
   zh: 61495d48365178df
@@ -30,8 +30,8 @@ document:
   en: 3bf94708e7b5d9c1
   zh: 1680e1f58b548f91
 /deepseek-ai-dsh-sdk-jsonrpc-server/wire-notes:
-  en: 865076b51e9d9a1c
-  zh: 12a4f9b7ec45a797
+  en: 5c36f70f86cff20a
+  zh: fb02a798f2939590
 /deepseek-ai-dsh-sdk-jsonrpc-server/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -48,8 +48,8 @@ document:
   en: f5d5f97a153f7c70
   zh: 003f251b4beef2b9
 /deepseek-ai-dsh-sdk-jsonrpc-server/known-limitations-and-deferred-work:
-  en: 300678ccb0eb8f1a
-  zh: 747be3f70774de9b
+  en: 746f7ef55f11fb7d
+  zh: aa5e0e35fcddc2b6
 /deepseek-ai-dsh-sdk-jsonrpc-server/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

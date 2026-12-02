@@ -48,6 +48,13 @@ interface SessionRecord {
   failure: { readonly error: unknown; readonly atOffset: SessionLogOffset } | undefined
 }
 
+interface SessionAdmission {
+  requests: number
+  /** Fresh Agent opened to resolve the scoped command catalog. */
+  candidate?: AgentHandle | undefined
+  retirement?: Promise<void>
+}
+
 function encodedImage(block: SessionPromptParams['contentBlocks'][number]): block is SdkEncodedImageBlock {
   return block.type === 'image' && 'data' in block
 }
@@ -102,6 +109,7 @@ export class HarnessSdkJsonRpcServer {
   private llmFiber: { dispose(): Promise<void> } | undefined
   private readonly sessions = new Map<string, SessionRecord>()
   private readonly sessionCreations = new Map<string, Promise<SessionRecord>>()
+  private readonly sessionAdmissions = new Map<string, SessionAdmission>()
   private readonly commandTasks = new Set<Promise<CommandExecution | undefined>>()
   private readonly queryActivities = new Set<QueryActivity>()
   private readonly commandInvocation = new AsyncLocalStorage<symbol>()
@@ -315,7 +323,61 @@ export class HarnessSdkJsonRpcServer {
   async prompt(params: SessionPromptParams): Promise<SessionPromptResult> {
     if (!this.initialized) throw new Error('SDK server must be initialized before session/prompt')
     this.validatePromptLimits(params, 'session/prompt')
-    this.lifetime.signal.throwIfAborted()
+    return this.withSessionAdmission(params.sessionId, admission => this.submitPrompt(params, admission))
+  }
+
+  /**
+   * Dispatch text as a Desktop-style input; native commands own Session state changes.
+   * An idle command-lookup Agent with an empty log releases its slot after unsuccessful admissions settle.
+   * @param params - ordered content blocks and receiving Session.
+   * @returns a prompt receipt or native command acknowledgment; command activity completes by notification.
+   * @throws on runtime failure; a recognized command failure never falls back to a prompt.
+   */
+  async query(params: SessionQueryParams): Promise<SessionQueryResult> {
+    if (!this.initialized) throw new Error('SDK server is not initialized')
+    if (this.shuttingDown) throw new Error('SDK server is shutting down')
+    const text = params.contentBlocks.find(block => block.type === 'text')
+    const commands = text?.text.trim().startsWith('/') ? this.ctx.get('commands') : undefined
+    if (text === undefined || commands === undefined) {
+      return { kind: 'prompt', ...await this.prompt(params) }
+    }
+    this.validatePromptLimits(params, 'session/query')
+    return this.withSessionAdmission(params.sessionId, async (admission) => {
+      const rec = await this.getOrCreateSession(params.sessionId, admission)
+      this.lifetime.signal.throwIfAborted()
+      this.assertLiveAgent(rec, params.sessionId)
+      const line = queryCommand(text.text, commands.list(rec.handle.agent))
+      if (line === undefined) return { kind: 'prompt', ...await this.submitPrompt(params, admission) }
+      const images = queryCommandImages(params.contentBlocks, text)
+      const invocation = Symbol()
+      const activity = new QueryActivity(this.ctx, rec.handle.agent, this.transport,
+        () => this.commandInvocation.getStore() === invocation, this.lifetime.signal,
+        (current) => { this.queryActivities.delete(current) })
+      this.queryActivities.add(activity)
+      try {
+        const task = this.commandInvocation.run(invocation, () => commands.execute(rec.handle.agent, line, images.map(image => ({
+          type: 'image' as const, data: image.data, mediaType: image.mimeType,
+          ...image.name === undefined ? {} : { name: image.name },
+        })), this.lifetime.signal))
+        this.commandTasks.add(task)
+        try {
+          const execution = await task
+          if (execution === undefined) throw new Error('The selected command is unavailable in this SDK profile')
+          this.assertLiveAgent(rec, params.sessionId)
+          admission.candidate = undefined
+          activity.accept(execution)
+          return { kind: 'command', execution }
+        } finally {
+          this.commandTasks.delete(task)
+        }
+      } catch (error) {
+        activity.close()
+        throw error
+      }
+    })
+  }
+
+  private async submitPrompt(params: SessionPromptParams, admission: SessionAdmission): Promise<SessionPromptResult> {
     const existing = this.sessions.get(params.sessionId) ?? this.sessionCreations.get(params.sessionId)
     let rec: SessionRecord | undefined
     if (existing === undefined) {
@@ -332,64 +394,60 @@ export class HarnessSdkJsonRpcServer {
     this.assertLiveAgent(rec, params.sessionId)
     const message = createUserMessage({ content, source: { kind: 'user' } })
     rec.handle.agent.followup(message)
+    admission.candidate = undefined
     return { messageId: message.id }
   }
 
   /**
-   * Dispatch text as a Desktop-style input; native commands own Session state changes.
-   * @param params - ordered content blocks and receiving Session.
-   * @returns a prompt receipt or native command acknowledgment; command activity completes by notification.
-   * @throws on runtime failure; a recognized command failure never falls back to a prompt.
+   * Hold the exact Session through input admission. After the last request
+   * settles, an unused command-lookup candidate may release its slot.
+   * @param sessionId - identity shared by concurrent admissions.
+   * @param use - operation that receives the admission owner.
+   * @returns the operation result after releasing its hold.
    */
-  async query(params: SessionQueryParams): Promise<SessionQueryResult> {
-    if (!this.initialized) throw new Error('SDK server is not initialized')
-    if (this.shuttingDown) throw new Error('SDK server is shutting down')
-    const text = params.contentBlocks.find(block => block.type === 'text')
-    if (text?.text.trim().startsWith('/')) {
-      const commands = this.ctx.get('commands')
-      if (commands !== undefined) {
-        this.validatePromptLimits(params, 'session/query')
-        const rec = await this.getOrCreateSession(params.sessionId)
-        this.lifetime.signal.throwIfAborted()
-        this.assertLiveAgent(rec, params.sessionId)
-        const line = queryCommand(text.text, commands.list(rec.handle.agent))
-        if (line !== undefined) {
-          const images = queryCommandImages(params.contentBlocks, text)
-          const invocation = Symbol()
-          const activity: QueryActivity = new QueryActivity(this.ctx, rec.handle.agent, this.transport,
-            () => this.commandInvocation.getStore() === invocation, this.lifetime.signal,
-            (current) => { this.queryActivities.delete(current) })
-          this.queryActivities.add(activity)
-          try {
-            const task = this.commandInvocation.run(invocation, () => commands.execute(rec.handle.agent, line, images.map(image => ({
-              type: 'image' as const, data: image.data, mediaType: image.mimeType,
-              ...image.name === undefined ? {} : { name: image.name },
-            })), this.lifetime.signal))
-            this.commandTasks.add(task)
-            try {
-              const execution = await task
-              if (execution === undefined) throw new Error('The selected command is unavailable in this SDK profile')
-              // The fork's registry contains command/done append failures, so a
-              // disposal-detached Agent settles instead of rejecting; report the
-              // loss at this request's settlement like upstream's thrown append.
-              this.assertLiveAgent(rec, params.sessionId)
-              activity.accept(execution)
-              return { kind: 'command', execution }
-            } finally {
-              this.commandTasks.delete(task)
-            }
-          } catch (error) {
-            activity.close()
-            throw error
-          }
-        }
-      }
+  private async withSessionAdmission<T>(sessionId: string, use: (admission: SessionAdmission) => Promise<T>): Promise<T> {
+    this.lifetime.signal.throwIfAborted()
+    let admission = this.sessionAdmissions.get(sessionId)
+    while (admission?.retirement !== undefined) {
+      await admission.retirement
+      this.lifetime.signal.throwIfAborted()
+      admission = this.sessionAdmissions.get(sessionId)
     }
-    const receipt = await this.prompt({
-      sessionId: params.sessionId,
-      contentBlocks: params.contentBlocks,
+    admission ??= { requests: 0 }
+    this.sessionAdmissions.set(sessionId, admission)
+    admission.requests += 1
+    let result: T
+    try {
+      result = await use(admission)
+    } catch (error) {
+      try {
+        await this.finishSessionAdmission(sessionId, admission)
+      } catch (cleanupError) {
+        throw new AggregateError([error, cleanupError], 'SDK Session admission and cleanup failed', { cause: error })
+      }
+      throw error
+    }
+    await this.finishSessionAdmission(sessionId, admission)
+    return result
+  }
+
+  private async finishSessionAdmission(sessionId: string, admission: SessionAdmission): Promise<void> {
+    admission.requests -= 1
+    if (admission.requests !== 0) return
+    const handle = admission.candidate
+    if (this.shuttingDown || handle === undefined) {
+      this.sessionAdmissions.delete(sessionId)
+      return
+    }
+    admission.retirement = Promise.resolve().then(async () => {
+      try {
+        if (handle.agent.session.seq === 0) await handle.tryDisposeIdle()
+      } finally {
+        if (this.ctx.agents.get(handle.agent.id) !== handle.agent) this.sessions.delete(sessionId)
+        this.sessionAdmissions.delete(sessionId)
+      }
     })
-    return { kind: 'prompt', ...receipt }
+    await admission.retirement
   }
 
   /**
@@ -487,12 +545,13 @@ export class HarnessSdkJsonRpcServer {
 
   private async workingDirectoryAgent(sessionId: string): Promise<Agent> {
     if (!this.initialized) throw new Error('SDK server must be initialized before session/working-directory')
-    const rec = await this.getOrCreateSession(sessionId)
-    if (this.shuttingDown) throw new Error('SDK server is shutting down')
-    // Same live-registry check as `prompt`: an agent-loop reload may dispose
-    // the retained handle while its record survives.
-    this.assertLiveAgent(rec, sessionId)
-    return rec.handle.agent
+    return this.withSessionAdmission(sessionId, async (admission) => {
+      const rec = await this.getOrCreateSession(sessionId)
+      this.lifetime.signal.throwIfAborted()
+      this.assertLiveAgent(rec, sessionId)
+      admission.candidate = undefined
+      return rec.handle.agent
+    })
   }
 
   /**
@@ -512,7 +571,8 @@ export class HarnessSdkJsonRpcServer {
     const initializeTask = this.initializeTask
     if (initializeTask !== undefined) await Promise.allSettled([initializeTask])
     const pendingCreations = [...this.sessionCreations.values()]
-    await Promise.allSettled(pendingCreations)
+    const retiring = [...this.sessionAdmissions.values()].map(admission => admission.retirement)
+    await Promise.allSettled([...pendingCreations, ...retiring])
     await Promise.allSettled([...this.commandTasks])
     this.sessionCreations.clear()
     const records = [...this.sessions.values()]
@@ -619,13 +679,13 @@ export class HarnessSdkJsonRpcServer {
     }
   }
 
-  private async getOrCreateSession(sessionId: string): Promise<SessionRecord> {
+  private async getOrCreateSession(sessionId: string, admission?: SessionAdmission): Promise<SessionRecord> {
     if (this.shuttingDown) throw new Error('SDK server is shutting down')
     const existing = this.sessions.get(sessionId)
     if (existing) return existing
     const pending = this.sessionCreations.get(sessionId)
     if (pending) return pending
-    return this.openSession(sessionId, false)
+    return this.openSession(sessionId, false, admission)
   }
 
   private assertSessionCapacity(): void {
@@ -634,9 +694,9 @@ export class HarnessSdkJsonRpcServer {
     }
   }
 
-  private openSession(sessionId: string, resume: boolean): Promise<SessionRecord> {
+  private openSession(sessionId: string, resume: boolean, admission?: SessionAdmission): Promise<SessionRecord> {
     this.assertSessionCapacity()
-    const creation = this.createSession(sessionId, resume)
+    const creation = this.createSession(sessionId, resume, admission)
     this.sessionCreations.set(sessionId, creation)
     void creation.then(
       () => { this.sessionCreations.delete(sessionId) },
@@ -645,7 +705,7 @@ export class HarnessSdkJsonRpcServer {
     return creation
   }
 
-  private async createSession(sessionId: string, resume: boolean): Promise<SessionRecord> {
+  private async createSession(sessionId: string, resume: boolean, admission?: SessionAdmission): Promise<SessionRecord> {
     if (resume && (await this.ctx.get('sessionPersistence')?.stat(SessionId(sessionId)))?.header.origin === 'subagent') {
       throw new Error(`subagent session "${sessionId}" cannot be resumed directly; resume its root session instead`)
     }
@@ -670,6 +730,7 @@ export class HarnessSdkJsonRpcServer {
       agentOptions,
     }))
     const rec: SessionRecord = { handle, failure: undefined }
+    if (admission !== undefined) admission.candidate = handle
     this.sessions.set(sessionId, rec)
     return rec
   }
