@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { parseArgs } from 'node:util'
 import { resolveLinuxNodePtyAddon, resolveWindowsNodePtyAddons } from './executable-native-pty.ts'
-import { deployLockedPackage, pnpmInvocation } from './executable-packaging.ts'
+import { deployLockedPackage, pnpmInvocation, withIsolatedPkgInput } from './executable-packaging.ts'
 import { copyOfficeSidecar, OFFICE_ASSET_IGNORES } from './build-exe-for-python-sdk-office.ts'
 import { syncPythonRuntimeProduct } from './build-exe-for-python-sdk-resources.ts'
 import { preparePrimaryRuntime, smokePrimaryRuntime, type PrimaryRuntimeTarget } from './primary-runtime/prepare.ts'
@@ -312,16 +312,18 @@ class SingleExeBuild {
     const product = target.platform === 'win' ? `${productBase}.exe` : productBase
     await this.prepareNativePty(target)
     if (!this.cli.dryRun) await mkdir(this.outDir, { recursive: true })
-    await this.runPnpm(`pkg ${target.spec}`, [
+    const pack = (input: string) => this.runPnpm(`pkg ${target.spec}`, [
       'exec',
       'pkg',
-      this.staging,
+      input,
       '--sea',
       '--targets',
       target.spec,
       '--output',
       product,
     ])
+    if (this.cli.dryRun) await pack(join(tmpdir(), 'dsh-pkg-<temporary>', 'node'))
+    else await withIsolatedPkgInput(this.staging, tmpdir(), pack)
     if (!this.cli.dryRun && !existsSync(product)) {
       throw new Error(`build-exe-for-python-sdk: product ${product} is missing after the pkg run; inspect ${this.outDir}.`)
     }

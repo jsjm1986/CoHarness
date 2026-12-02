@@ -54,6 +54,6 @@ Python bootstrap 从相邻目录解析 Office kit，让原生辅助程序与 URL
 
 共享运行时构建器会校验每个锁定归档的摘要，并通过路径、条目类型和重复路径检查流式解压 ZIP 条目。它会拒绝符号链接、特殊文件以及不支持的 wheel 安装方案。
 
-在仓库根目录运行 `pnpm exec tsx scripts/build-exe-for-python-sdk.ts`，会校验闭包、构建包、部署无符号链接的文件树、打包所选目标，并把可执行程序及伴随文件同步到本模块。`scripts/build-python-release.py` 按仓库根版本暂存发布形态的 wheel 包，并将 `deepseek-harness-sdk` 固定到完全相同的运行时版本。
+在仓库根目录运行 `pnpm exec tsx scripts/build-exe-for-python-sdk.ts`，会校验闭包、构建包，并将可执行程序及伴随文件复制到本模块。构建器在系统临时目录中扫描不含符号链接的生产依赖副本。临时目录及其上级目录都不能包含 `node_modules`，以免把工作区开发工具装入可执行程序。`scripts/build-python-release.py` 按仓库根版本暂存 wheel 包，并将 `deepseek-harness-sdk` 固定到完全相同的运行时版本。
 
 已安装 wheel 包冒烟测试会在检出目录外创建干净的虚拟环境，验证分发物与可执行程序的来源，然后覆盖默认及自定义 SDK profile、外部插件、MCP、原生工具、直接 JSON-RPC、检入快照，以及可信运行中的真实提供方。Office 场景会迁移完整的目标载荷目录，并使用所需的平台引擎转换 DOCX：使用目标已声明的原生引擎，未声明原生引擎时使用 WASM。另见 [Python 贡献者工作流](../development.zh.md)。

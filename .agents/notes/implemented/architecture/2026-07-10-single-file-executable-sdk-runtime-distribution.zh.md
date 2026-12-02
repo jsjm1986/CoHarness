@@ -12,7 +12,7 @@ Python SDK 需要无需另行安装 Node.js 的平台运行时。其可执行文
 
 ### 增强 SEA 与配置所有权
 
-可执行文件使用 `@yao-pkg/pkg@6.21.0` 的 `--sea` 模式，目标为 Node 24。增强 SEA 层提供 `/snapshot` 虚拟文件系统与模块 hook，同时保留 ESM 和顶层 await。每次调用构建一个目标。该 VFS 与仓库的回放快照无关。
+可执行文件使用 `@yao-pkg/pkg@6.21.0` 的 `--sea` 模式，目标为 Node 24。安装生产依赖后，打包器的静态模块解析仍会向上级目录查找，因此它读取的临时副本的上级目录都不能包含 `node_modules`。增强 SEA 层提供 `/snapshot` 虚拟文件系统与模块 hook，同时保留 ESM 和顶层 await。每次调用构建一个目标。该 VFS 与仓库的回放快照无关。
 
 已记录的 macOS arm64、Node 24 验证确认了 VFS 内的裸包名 ESM 导入、CJS 互操作、`node:sqlite`、共享 Cordis 实例、缺失打包名称时报错、磁盘 ESM 导入、保持不变的 `file:///snapshot/...` 模块 URL，以及 ad-hoc 签名。这些观察不能替代其他平台或后续产物的验收。
 

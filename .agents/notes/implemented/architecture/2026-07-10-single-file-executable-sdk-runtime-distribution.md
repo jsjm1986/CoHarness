@@ -12,7 +12,7 @@ The Python SDK needs a platform runtime without a separately installed Node.js. 
 
 ### Enhanced SEA and configuration ownership
 
-The executable uses `@yao-pkg/pkg@6.21.0` with `--sea`, targeting Node 24. The enhanced SEA layer adds a `/snapshot` virtual filesystem and module hooks while preserving ESM and top-level await. One invocation builds one target. This VFS is unrelated to the repository's replay snapshots.
+The executable uses `@yao-pkg/pkg@6.21.0` with `--sea`, targeting Node 24. Its static module resolver searches ancestor directories even after production installation, so the packer receives a temporary copy with no ancestor `node_modules`. The enhanced SEA layer adds a `/snapshot` virtual filesystem and module hooks while preserving ESM and top-level await. One invocation builds one target. This VFS is unrelated to the repository's replay snapshots.
 
 The recorded macOS arm64 Node 24 proof established bare-specifier ESM imports inside the VFS, CJS interop, `node:sqlite`, a shared Cordis instance, failure for missing packaged names, imports of on-disk ESM, unchanged `file:///snapshot/...` module URLs, and ad-hoc signing. Those observations do not substitute for acceptance on another platform or a later artifact.
 

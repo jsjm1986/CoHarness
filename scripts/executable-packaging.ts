@@ -1,11 +1,36 @@
 /** Shared production-deploy preparation for the SDK and SSH executable carriers. */
-import { existsSync } from 'node:fs'
-import { copyFile, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { constants, existsSync } from 'node:fs'
+import { copyFile, cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { dump, load } from 'js-yaml'
 import { verifyInstalledRuntimeClosure } from './verify-runtime-closure.ts'
 import { deduplicateStagedWorkspacePackages, materializeStagedLinks } from './build-exe-for-python-sdk-staging.ts'
+
+/**
+ * Package a frozen deployment beyond the reach of the checkout's development dependencies.
+ * @param staging - Materialized, symlink-free production deployment.
+ * @param temporary - Temporary directory whose ancestors contain no installed packages.
+ * @param pack - Dependency walker and executable builder for the isolated copy.
+ */
+export async function withIsolatedPkgInput(
+  staging: string, temporary: string, pack: (input: string) => Promise<void>,
+): Promise<void> {
+  const parent = await realpath(temporary)
+  for (let directory = parent; ; directory = dirname(directory)) {
+    const modules = join(directory, 'node_modules')
+    if (existsSync(modules)) throw new Error(`pkg input would inherit ${modules}. Choose a temporary directory outside installed packages.`)
+    if (dirname(directory) === directory) break
+  }
+  const scratch = await mkdtemp(join(parent, 'dsh-pkg-'))
+  try {
+    const input = join(scratch, 'node')
+    await cp(staging, input, { recursive: true, mode: constants.COPYFILE_FICLONE })
+    await pack(input)
+  } finally {
+    await rm(scratch, { recursive: true, force: true })
+  }
+}
 
 /**
  * Resolve pnpm without invoking a command shell, including Windows shims.
