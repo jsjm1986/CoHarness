@@ -94,7 +94,7 @@ describe('VNC provider shutdown', () => {
       if (outcome === 'flush failed') {
         const file = await open(join(root, `${session.id}.rfb`), 'wx', 0o600)
         const recorder = file.createWriteStream()
-        recorder._final = done => done(failure)
+        recorder._final = (done) => { done(failure) }
         vi.spyOn(file, 'createWriteStream').mockReturnValueOnce(recorder)
         vi.mocked(open).mockResolvedValueOnce(file)
       }
