@@ -10,6 +10,8 @@ Lazy browser acquisition spans local-provider activation, temporary profile crea
 
 ## Decision
 
+Stagehand 4.1.0 accepts a CDP URL and its extension opens a separate WebSocket. An owned Chromium process listens on loopback and admits the origin of the bundled unpacked extension. Its ID follows [Chromium's directory-based ID calculation](https://raw.githubusercontent.com/chromium/chromium/main/components/crx_file/id_util.cc). An attached browser's operator owns its listener and allowed origins.
+
 The native Stagehand provider captures the exact initiating Agent and original Cordis resource Service before startup waits. A synchronous check accompanies Chromium startup and Worker admission, including independent acquisition. Chromium checks it before subprocess dispatch and after readiness; the Worker checks it before admission, immediately before allocation and after readiness. A changed provider or missing required admission rejects the acquisition. Unused grants return to their original accountant; failed completion transfers a coalesced, retryable cleanup operation through `ResourceAcquisitionCleanupError`.
 
 A failed Worker construction reports uncertain occupation to its original accountant. If that report fails, acquisition retains both failures and a coalesced, retryable report. Attachment ownership remains reserved until its owner completes that cleanup. Acknowledging uncertainty does not report quiescence or release the permit.

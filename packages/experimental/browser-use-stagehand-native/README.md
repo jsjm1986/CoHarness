@@ -66,7 +66,7 @@ Install a Chrome or Chromium executable that supports the pinned Stagehand SDK. 
 | `processGraceMs` | `2000` | Termination grace for an owned Chromium range. |
 | `processCloseTimeoutMs` | `5000` | Bound on confirming owned Chromium range termination. |
 
-An existing Chromium browser must expose CDP and permit the Stagehand extension to connect to it. The verified local setup uses `--remote-debugging-port=0`, `--remote-allow-origins=*`, `--enable-unsafe-extension-debugging`, and a dedicated `--user-data-dir`. Set `cdpEndpoint` to Chrome's reported endpoint.
+In `launch` mode, the provider binds CDP to a random loopback port and allows the origin of its bundled Stagehand extension. For local `attach`, use a dedicated browser profile. Load the matching Stagehand extension and find its ID in `chrome://extensions` with Developer mode enabled. Start Chromium with that profile, `--remote-debugging-address=127.0.0.1`, `--remote-debugging-port=0`, `--enable-unsafe-extension-debugging` and `--remote-allow-origins=chrome-extension://<extension-id>`. Set `cdpEndpoint` to the endpoint reported by Chrome.
 
 Attachment allows one exact live Agent at a time. Another Session receives a reservation error until the owner is disposed. Profile configuration selects the connection; tool arguments cannot switch endpoints or models. Disposing an attached runtime leaves the externally owned browser running. When `extensionId` is omitted, the provider reads installed-extension metadata over CDP and reuses the sole enabled Stagehand extension. It installs only when none is present; disabled or ambiguous installations reject attachment. The SDK checks runtime compatibility.
 

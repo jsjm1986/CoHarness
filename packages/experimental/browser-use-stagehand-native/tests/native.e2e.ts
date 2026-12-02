@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { chromium } from 'playwright-core'
 import { expect, it, onTestFailed, onTestFinished, vi } from 'vitest'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { Context } from '@deepseek-ai/cordis'
@@ -21,6 +22,7 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import * as Provider from '../src/index.ts'
 import { stagehandModelSchema } from '../src/native.ts'
 import { launchChromium } from '../src/launch.ts'
+import { bundledStagehandOrigin } from '../src/extension-origin.ts'
 import { nativeModel } from './fixtures/stagehand.ts'
 
 async function mountAttachments(ctx: Context): Promise<void> {
@@ -80,8 +82,10 @@ for (const reuseExtension of [false, true]) {
       await launched.dispose()
 
       stage('external-launch')
+      const extensionOrigin = await bundledStagehandOrigin()
       external = spawn(executable, [
-        '--headless=new', '--remote-debugging-port=0', '--enable-unsafe-extension-debugging', '--remote-allow-origins=*',
+        '--headless=new', '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0',
+        '--enable-unsafe-extension-debugging', `--remote-allow-origins=${extensionOrigin}`,
         `--user-data-dir=${join(root, 'external-profile')}`, '--no-first-run', '--no-default-browser-check', 'about:blank',
       ], { stdio: ['ignore', 'ignore', 'pipe'] })
       exited = once(external, 'exit')
@@ -115,6 +119,7 @@ for (const reuseExtension of [false, true]) {
       const workers = targets.filter(target => target.url.startsWith('chrome-extension://') && target.url.endsWith('/service-worker.js'))
       expect(workers).toHaveLength(1)
       const extensionId = new URL(workers[0]!.url).hostname
+      expect(`chrome-extension://${extensionId}`).toBe(extensionOrigin)
       stage('built-reattachment')
       const { stdout } = await promisify(execFile)(process.execPath, [
         fileURLToPath(new URL('./fixtures/built-attachment.mjs', import.meta.url)), endpoint, `${url}built-worker`,
@@ -160,6 +165,7 @@ it.skipIf(process.env.DSH_STAGEHAND_E2E !== '1')('admits the built attachment Wo
     browser = await launchChromium({ executablePath: executable,
       headless: true, operationTimeoutMs: 30_000, processGraceMs: 2000, processCloseTimeoutMs: 5000 },
     signal, launchContext.subprocess, SessionId('external-browser-fixture'))
+    await expect(chromium.connectOverCDP(browser.endpoint, { headers: { Origin: 'https://preview.example' } })).rejects.toThrow('403')
     const { stdout } = await promisify(execFile)(process.execPath, [
       fileURLToPath(new URL('./fixtures/built-attachment.mjs', import.meta.url)), browser.endpoint, url,
     ], { signal, env: {} })
