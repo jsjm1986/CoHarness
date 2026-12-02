@@ -156,7 +156,7 @@ Host 插件只支持独立本地运行时。自身 realm 或根运行时存在 e
 
 Client 选择只限制一条 DevTools 连接的 realm session、DOM 投影和诊断查询，不停止采集，也不改变共享观测 API。它是显示筛选，不是授权机制：可信调试用户可以打开不带筛选的连接，Host 求值仍拥有原有权限。
 
-CDP target 通过 `Runtime.evaluate` 提供 Host 和已连接 Client realm 中的任意代码执行能力，Host Debugger 操作还会提供额外控制，完整 fetch 采集也包含敏感信息。因此 Worker 只接受 `127.0.0.1` 监听地址。Client ingest 还要求 Host 注入的随机 WebSocket subprotocol token；除非配置明确允许，否则拒绝非 loopback origin。CDP socket 本身不携带 token，loopback 监听是它唯一的访问控制。
+CDP 调试目标可在 Host 和已连接的 Client 中执行代码，完整的 fetch 采集也包含敏感信息。Worker 监听 `127.0.0.1`，请求必须使用 `127.0.0.1` 或 `localhost` 及实际监听端口。服务发现和 CDP 直连接受无 Origin 的原生客户端、Chrome 内置 DevTools 和 Worker 自身的 HTTP 来源。网页托管的 DevTools 应通过已认证的 Host 中继连接。Client 数据上报需要注入的令牌，并沿用其独立的浏览器来源规则。
 
 <a id="model-experience"></a>
 ## 模型体验

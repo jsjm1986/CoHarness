@@ -12,6 +12,8 @@ The Inspector's Host evaluation can read private Sessions, credentials and unred
 
 The [Host plugin](../../../../packages/experimental/inspector/src/host/plugin.ts) requires independent local authority. A present execution-authority provider or required-provider flag in the owning realm or root runtime rejects startup before allocation. Service isolation cannot hide the root policy, and both scopes notify revocation. Policy installation cancels queued startup; a live instance blocks its HTTP and CDP transports synchronously, then removes registrations and closes existing sockets and the Worker. Failed cleanup remains retryable. Withdrawing the policy does not reactivate that instance.
 
+The Worker checks the bound loopback authority on discovery and both WebSocket routes. The debug socket admits bundled DevTools and native clients used by the authenticated relay. Trusting a page to publish Client observations grants no additional debugger origin.
+
 ## Alternatives considered
 
 **Reuse project authentication or execute permission.** Neither grants access to Host memory, credentials or every connected Client. The debugger has no permission-scoped implementation.

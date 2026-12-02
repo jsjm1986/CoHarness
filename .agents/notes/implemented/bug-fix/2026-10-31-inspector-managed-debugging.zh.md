@@ -12,6 +12,8 @@ Inspector 的 Host 求值可以读取私有 Session、凭据和未脱敏 fetch�
 
 [Host 插件](../../../../packages/experimental/inspector/src/host/plugin.ts) 要求独立本地权限。所属 realm 或根运行时存在 execution-authority provider 或要求 provider 的标志时，启动会在分配资源前拒绝。服务隔离不能隐藏根策略，两种范围的撤销都会通知该插件。引入策略会取消排队中的启动；运行中的实例会同步阻止其 HTTP 和 CDP 传输，然后移除注册并关闭已有 socket 和 Worker。清理失败仍可重试。撤下策略不会重新激活该实例。
 
+Worker 在服务发现和两条 WebSocket 路径上核对回环主机和实际端口。调试连接接受内置 DevTools，以及已认证中继使用的原生客户端。授予网页上报 Client 观测数据的权限不会扩大调试来源范围。
+
 ## Alternatives considered
 
 **复用项目身份认证或 execute 权限。** 两者都不会授予访问 Host 内存、凭据或所有已连接 Client 的权限。调试器没有按权限限制的实现。

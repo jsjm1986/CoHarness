@@ -18,3 +18,4 @@ Inspector Client source 只在 loopback origin 或 Host 的 `clientOrigins` 精�
 1. 一起升级 Inspector Host、Client 和 DevTools 资源，然后重新加载已有浏览器页面。自定义 bootstrap producer 必须包含 `clientOrigins: []`，或 Host 上配置的精确列表。
 2. 可信的本地开发主机名仍需在 Host 的 `clientOrigins` 中保留其精确 origin。浏览器仍须能够访问此 Host 的 loopback Worker 端点；允许列表不为 Client ingest 提供远程转发。
 3. 打开底部面板。不符合条件的 origin 会显示 **NodeJS 诊断 · 仅 Host**，不尝试 Client ingest 连接。符合条件的 origin 会显示 Host 与自身 Client；仅 Host 视图排除其他已连接 Client。
+4. 调试使用打印的内置 DevTools 地址或已认证的 Host 中继。列入 `clientOrigins` 的网页可上报自身的 Client 观测数据。自定义调试客户端须使用回环主机和实际监听端口。
