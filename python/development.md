@@ -6,7 +6,7 @@ Follow the workflow for the contributor outcome you need: build runtime artifact
 
 ## Build runtime artifacts
 
-Platform executables are build artifacts and are not checked into git. Run the build from the repository root:
+The executable builder installs the runtime’s production dependencies from the repository lockfile in its staging directory. Build the platform executable from the repository root.
 
 ```sh
 pnpm install

@@ -7,8 +7,7 @@ import { parseArgs } from 'node:util'
 import { build } from 'tsdown'
 import { create as createTar } from 'tar'
 import { verifyRuntimeClosure } from './verify-runtime-closure.ts'
-import { pnpmInvocation, restoreLegacyHoists } from './executable-packaging.ts'
-import { materializeStagedLinks, deduplicateStagedWorkspacePackages } from './build-exe-for-python-sdk-staging.ts'
+import { deployLockedPackage, pnpmInvocation } from './executable-packaging.ts'
 import { resolveLinuxNodePtyAddon } from './executable-native-pty.ts'
 import { artifactManifestSchema, fileDigest, payloadFiles, SSH_HELPER_TARGETS, verifyPayload, type SshHelperTarget } from './ssh-helper/artifact.ts'
 import { probeHelper } from './ssh-helper/probe.ts'
@@ -129,15 +128,7 @@ export async function buildSshHelper(argv: string[]): Promise<void> {
     const staging = join(temporary, 'staging')
     const product = join(temporary, 'dsh-ssh-helper')
     await mkdir(product)
-    try {
-      await pnpm('--filter', closureName, 'deploy', '--legacy', '--prod', '--config.allow-unused-patches=true', '--config.node-linker=hoisted', '--config.auto-install-peers=false', '--config.link-workspace-packages=true', '--config.hoist-workspace-packages=false', staging)
-    } finally {
-      // Legacy deploy records production-only workspace state; pnpm's next exec otherwise prunes build tools.
-      await pnpm('install', '--offline', '--frozen-lockfile', '--prod=false', '--ignore-scripts')
-    }
-    await restoreLegacyHoists(staging, join(root, closureDirectory, 'node_modules'))
-    await materializeStagedLinks(staging)
-    await deduplicateStagedWorkspacePackages(staging, root)
+    await deployLockedPackage({ root, project: join(root, closureDirectory), staging, run: args => pnpm(...args) })
     await prepareNative(staging, product, process.platform, process.arch as 'x64' | 'arm64')
     await verifyNativePayload(join(staging, 'node_modules'), target)
     const stagedManifest = await manifest(join(staging, 'package.json'))

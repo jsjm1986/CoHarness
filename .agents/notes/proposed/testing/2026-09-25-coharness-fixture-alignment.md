@@ -39,4 +39,4 @@ Replay model catalogs declare route-priced image tokens and in-history prompt up
 
 ## Risks
 
-`pnpm deploy --legacy` can alter workspace dependency links. Deployment and source consumers must run sequentially or in separate checkouts. A successful host executable build proves neither another platform nor installed-wheel behavior. This proposal remains partly implemented until the full corpus and required environments pass; individual green checks do not close that obligation.
+The executable builders install their projected production lockfiles in private directories. A successful host executable build proves neither another platform nor installed-wheel behavior. This proposal remains partly implemented until the full corpus and required environments pass; individual green checks do not close that obligation.

@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-07-10-single-file-executable-sdk-runtime-distribution.md
 document:
-  en: add3019d3a45d5ae268c87bb1a16932dc7fa94ea
-  zh: a190808ce4ae8e473c3995b21bd53f98c6b0c658
+  en: 6c75864f3c3db84419d7e6ad91d1074aed60118e
+  zh: 27fca7bc89e4dde24e24112a8cff1ce7193ec578
 /agent-note-executable-sdk-runtime-distribution:
   en: 5ca54419078ba51a
   zh: 30e0c9a6a195d75d
@@ -18,8 +18,8 @@ document:
   en: 08c9e5488613af87
   zh: f71f3fcbcd7f5b9d
 /agent-note-executable-sdk-runtime-distribution/decision/installed-package-closure-and-external-resources:
-  en: 10015c40286092c0
-  zh: e2af55a782964640
+  en: d7a1286b902b328f
+  zh: 148fb0fb4cf6a711
 /agent-note-executable-sdk-runtime-distribution/decision/carriers-platforms-and-isolated-execution:
   en: c146922d2f8f66e5
   zh: d1f33c8cf694ee7d

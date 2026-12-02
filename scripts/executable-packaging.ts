@@ -1,7 +1,11 @@
 /** Shared production-deploy preparation for the SDK and SSH executable carriers. */
 import { existsSync } from 'node:fs'
-import { cp, mkdir, readFile } from 'node:fs/promises'
-import { dirname, extname, join, resolve, sep } from 'node:path'
+import { copyFile, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { dump, load } from 'js-yaml'
+import { verifyInstalledRuntimeClosure } from './verify-runtime-closure.ts'
+import { deduplicateStagedWorkspacePackages, materializeStagedLinks } from './build-exe-for-python-sdk-staging.ts'
 
 /**
  * Resolve pnpm without invoking a command shell, including Windows shims.
@@ -31,40 +35,73 @@ export function pnpmInvocation(args: string[]): [command: string, args: string[]
   return ['pnpm', args]
 }
 
+interface Deployment {
+  root: string
+  project: string
+  staging: string
+  dryRun?: boolean
+  run: (args: string[]) => Promise<void>
+}
+
 /**
- * Restore direct dependencies omitted by pnpm's legacy hoister, excluding nested module trees.
- * @param staging - deployed runtime root.
- * @param sourceNodeModules - deploy source's installed dependencies.
- * @returns names restored from the source installation.
+ * pnpm projects workspace dependencies as canonical file URLs. Carry forward
+ * the same local package's build decision without approving a registry version.
  */
-export async function restoreLegacyHoists(staging: string, sourceNodeModules: string): Promise<string[]> {
-  const manifestPath = join(staging, 'package.json')
-  const manifest = JSON.parse(await readFile(manifestPath, 'utf8')) as {
-    dependencies?: Record<string, string>
+async function projectBuildDecisions(root: string, target: string): Promise<void> {
+  const file = join(target, 'pnpm-workspace.yaml')
+  const settings = load(await readFile(file, 'utf8')) as { allowBuilds?: Record<string, boolean> }
+  const decisions = settings.allowBuilds ?? {}
+  for (const [selector, allowed] of Object.entries(decisions)) {
+    const separator = selector.indexOf('@file:')
+    if (separator < 1) continue
+    const path = selector.slice(separator + '@file:'.length)
+    if (isAbsolute(path)) continue
+    const directory = await realpath(resolve(root, path))
+    const local = relative(root, directory)
+    if (isAbsolute(local) || local === '..' || local.startsWith(`..${sep}`)) continue
+    const projected = `${selector.slice(0, separator)}@${pathToFileURL(directory).href}`
+    decisions[projected] = allowed && decisions[projected] !== false
   }
-  const restored: string[] = []
-  for (const dependency of Object.keys(manifest.dependencies ?? {}).sort()) {
-    const destination = join(staging, 'node_modules', dependency)
-    if (existsSync(destination)) continue
-    const source = join(sourceNodeModules, dependency)
-    if (!existsSync(source)) {
-      throw new Error(
-        `executable-packaging: deployed dependency ${dependency} is absent from both ${destination} and ${source}.`,
-      )
+  await writeFile(file, dump(settings))
+}
+
+/**
+ * Build one hoisted production installation from the repository lock. Only
+ * the private destination receives install metadata or native lifecycle hooks.
+ * @param deployment - workspace, carrier directory, destination, and pnpm command runner.
+ */
+export async function deployLockedPackage(deployment: Deployment): Promise<void> {
+  const { project, staging, run, dryRun } = deployment
+  const root = await realpath(deployment.root)
+  if (!existsSync(join(root, 'pnpm-lock.yaml'))) {
+    throw new Error('executable-packaging: the workspace pnpm-lock.yaml is required for deployment.')
+  }
+  const manifestPath = join(project, 'package.json')
+  const manifest = JSON.parse(await readFile(manifestPath, 'utf8')) as { name: string }
+  if (!dryRun) await mkdir(dirname(staging), { recursive: true })
+  // pnpm resolves projected patch paths from the installation's physical directory.
+  const target = dryRun ? staging : join(await realpath(dirname(staging)), basename(staging))
+  await run([
+    '--filter', manifest.name, 'deploy', '--prod', '--lockfile-only', '--frozen-lockfile',
+    '--config.shared-workspace-lockfile=true', '--config.force-legacy-deploy=false',
+    '--config.node-linker=hoisted', target,
+  ])
+  if (!dryRun) {
+    if (!existsSync(join(target, 'pnpm-lock.yaml'))) {
+      throw new Error('executable-packaging: pnpm did not produce a deployment lockfile.')
     }
-    await mkdir(dirname(destination), { recursive: true })
-    const nestedNodeModules = join(source, 'node_modules')
-    await cp(source, destination, {
-      recursive: true,
-      dereference: true,
-      filter: path => path !== nestedNodeModules && !path.startsWith(nestedNodeModules + sep),
-    })
-    restored.push(dependency)
+    await projectBuildDecisions(root, target)
   }
-  const stillMissing = Object.keys(manifest.dependencies ?? {})
-    .filter(dependency => !existsSync(join(staging, 'node_modules', dependency)))
-  if (stillMissing.length > 0) {
-    throw new Error(`executable-packaging: staged dependencies remain missing: ${stillMissing.join(', ')}.`)
-  }
-  return restored
+  await run(['--dir', target, 'install', '--prod', '--frozen-lockfile', '--config.node-linker=hoisted'])
+  if (dryRun) return
+  const modules = join(target, 'node_modules')
+  await materializeStagedLinks(target)
+  await deduplicateStagedWorkspacePackages(target, target)
+  await copyFile(manifestPath, join(target, 'package.json'))
+  await verifyInstalledRuntimeClosure(target)
+  await Promise.all([
+    rm(join(target, 'pnpm-lock.yaml')), rm(join(target, 'pnpm-workspace.yaml')),
+    rm(join(modules, '.modules.yaml')), rm(join(modules, '.pnpm-workspace-state-v1.json'), { force: true }),
+    rm(join(modules, '.pnpm', 'lock.yaml'), { force: true }),
+  ])
 }

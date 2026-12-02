@@ -26,7 +26,7 @@ CLI 的 [profile loader](../../../../packages/boot/app-boot/README.zh.md)根据�
 
 [`python/sdk-runtime/package.json`](../../../../python/sdk-runtime/package.json)是独立、私有的部署清单。应用 bin 声明其运行时导入；carrier 声明所分发的插件闭包。[闭包校验](../../../../scripts/verify-runtime-closure.ts)按平台矩阵检查所分发预设，并遍历必需 workspace peer。校验时，无法解释的平台表达式仍视为激活，避免隐藏缺失依赖。
 
-构建器使用 `pnpm deploy --legacy --prod`，采用 hoisted 布局，禁用自动 peer 安装，并启用 workspace linking。Legacy deploy 支持本仓库配置；hoisting 提供单一包身份；禁用 peer 自动安装使闭包保持显式；workspace linking 选择本地依赖。构建器恢复遗漏的直接包、将包链接物化、移除 `.bin` 链接，并拒绝剩余符号链接或缺失依赖。Workspace overrides 保持 vendored 依赖来自本地。包的 `files` 声明必须包含生成的共享 chunk。
+构建器从工作区锁文件提取生产依赖，在独立目录中按冻结的锁文件安装，采用 hoisted 布局。已审核的工作区构建脚本在该目录中仍按精确文件身份匹配。构建器检查声明的依赖，将包链接物化，并清除包含构建机路径的 pnpm 元数据。包的 `files` 声明必须包含生成的共享 chunk。
 
 [构建器](../../../../scripts/build-exe-for-python-sdk.ts)打包声明的运行时资产，包括插件图标，并输出可执行文件、原生 ripgrep、Office 依赖、平台资源，以及适用时的 macOS spawn helper。资源清单归构建器与[平台清单](../../../../python/sdk-runtime/platforms.json)所有。开发 carrier 同步保留资源的相对符号链接与可执行权限，使复制树重定位后不依赖构建目录。共享 pkg 补丁通过临时文件重命名发布解包的原生文件，避免暴露只写入一部分的缓存文件。
 

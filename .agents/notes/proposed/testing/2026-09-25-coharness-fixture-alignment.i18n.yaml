@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/proposed/testing/2026-09-25-coharness-fixture-alignment.md
 document:
-  en: a2bc0b30f4b4426cc0ff9e4fac804055b614e02a
-  zh: 33c00b6ca84958a7b1fd547ef01bf501b5f03958
+  en: 7e132f82e867c67010654f1e550ae027be64ae19
+  zh: d9e66811b9da2662201f76402126d4a9860787ab
 /agent-note-coharness-fixture-alignment:
   en: 649ca4e23d4a6541
   zh: 4f75c9c5e611f1e3
@@ -21,5 +21,5 @@ document:
   en: b650bfead3a2b0d5
   zh: e9becab021448f36
 /agent-note-coharness-fixture-alignment/risks:
-  en: 915559adf589fd7a
-  zh: 3447c333c7e2f9b3
+  en: 946fd8f8316f6736
+  zh: e23411fda1e659a6
