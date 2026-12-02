@@ -14,6 +14,8 @@ Python SDK 需要无需另行安装 Node.js 的平台运行时。其可执行文
 
 可执行文件使用 `@yao-pkg/pkg@6.21.0` 的 `--sea` 模式，目标为 Node 24。安装生产依赖后，打包器的静态模块解析仍会向上级目录查找，因此它读取的临时副本的上级目录都不能包含 `node_modules`。增强 SEA 层提供 `/snapshot` 虚拟文件系统与模块 hook，同时保留 ESM 和顶层 await。每次调用构建一个目标。该 VFS 与仓库的回放快照无关。
 
+Python Host 解析 profile 包时需要原生 Node 加载器。0.1.6 的 npm 二进制要求 macOS 15。macOS 构建使用发布包声明的最低系统版本，从固定摘要的同版本上游源码和 N-API 头文件编译，并保留上游 MIT 许可。可执行程序和内嵌原生模块都要核验该最低版本。
+
 已记录的 macOS arm64、Node 24 验证确认了 VFS 内的裸包名 ESM 导入、CJS 互操作、`node:sqlite`、共享 Cordis 实例、缺失打包名称时报错、磁盘 ESM 导入、保持不变的 `file:///snapshot/...` 模块 URL，以及 ad-hoc 签名。这些观察不能替代其他平台或后续产物的验收。
 
 [协议包](../../../../packages/sdk/server/README.zh.md)拥有 JSON-RPC 服务与 stdio 传输。未挂载它的组合可以合法地不提供服务。协议关闭先回复并刷新，再释放根并退出；插件卸载停止服务但不退出进程。[SDK 应用](../../../../packages/bundle/sdk-app/README.zh.md)将 stdin EOF 绑定到 CLI launcher 有界的成功关闭。Launcher 收到 SIGTERM 时释放后以 0 退出，收到 SIGINT 时以 130 退出。管道必须在所请求轮次完成前保持打开。

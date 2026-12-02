@@ -956,6 +956,7 @@ describe('Python release workflows', () => {
     expect(JSON.stringify(manylinuxAddon)).toContain('le 2.28')
     expect(macosCheck).toMatchObject({ if: "runner.os == 'macOS'" })
     expect(JSON.stringify(macosCheck)).toContain('scripts/check-macos-deployment-target.py')
+    expect(JSON.stringify(macosCheck)).toContain('--sea')
     expect(JSON.stringify(macosCheck)).toContain('$EXE-spawn-helper')
     expect(manylinuxSmoke).toMatchObject({ if: "runner.os == 'Linux'" })
     expect(JSON.stringify(manylinuxSmoke)).toContain('-e DSH_TELEMETRY_DISABLED')
@@ -976,7 +977,7 @@ describe('Python release workflows', () => {
     }
 
     expect(macosCheck).toContain('scripts/check-macos-deployment-target.py')
-    expect(macosCheck).toContain('--platform "$PLATFORM" "$EXE" "$EXE-rg" "$EXE-spawn-helper"')
+    expect(macosCheck).toContain('--platform "$PLATFORM" --sea "$EXE" "$EXE" "$EXE-rg" "$EXE-spawn-helper"')
   })
 })
 

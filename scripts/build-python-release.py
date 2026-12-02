@@ -12,6 +12,7 @@ import runpy
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import zipfile
 from pathlib import Path, PurePosixPath
@@ -105,6 +106,9 @@ def main() -> None:
     executable = args.runtime_exe.resolve()
     if executable.name != platform[1]:
         raise ValueError(f"runtime executable must be named {platform[1]}, got {executable.name}")
+    if sys.platform == "darwin" and target.startswith("macos-"):
+        subprocess.run([sys.executable, ROOT / "scripts/check-macos-deployment-target.py",
+                        "--platform", target, "--sea", executable, executable], check=True)
     layout = wheel_layout(target, platform[1])
     resource_paths = tuple(path.removeprefix(f"{target}/") for paths in layout.values()
                            for path in paths if path.startswith(f"{target}/"))

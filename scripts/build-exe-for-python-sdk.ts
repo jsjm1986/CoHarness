@@ -15,6 +15,7 @@ import { parseArgs } from 'node:util'
 import { resolveLinuxNodePtyAddon, resolveWindowsNodePtyAddons } from './executable-native-pty.ts'
 import { deployLockedPackage, pnpmInvocation, withIsolatedPkgInput } from './executable-packaging.ts'
 import { copyOfficeSidecar, OFFICE_ASSET_IGNORES } from './build-exe-for-python-sdk-office.ts'
+import { prepareMacosBuiltinAddon } from './build-exe-for-python-sdk-macos.ts'
 import { syncPythonRuntimeProduct } from './build-exe-for-python-sdk-resources.ts'
 import { preparePrimaryRuntime, smokePrimaryRuntime, type PrimaryRuntimeTarget } from './primary-runtime/prepare.ts'
 
@@ -311,6 +312,7 @@ class SingleExeBuild {
     const productBase = join(this.outDir, `${OUTPUT_BASENAME}-${target.platform}-${target.arch}`)
     const product = target.platform === 'win' ? `${productBase}.exe` : productBase
     await this.prepareNativePty(target)
+    if (target.platform === 'macos' && !this.cli.dryRun) await prepareMacosBuiltinAddon(this.staging, target.arch)
     if (!this.cli.dryRun) await mkdir(this.outDir, { recursive: true })
     const pack = (input: string) => this.runPnpm(`pkg ${target.spec}`, [
       'exec',

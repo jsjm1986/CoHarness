@@ -52,6 +52,8 @@ Python bootstrap 从相邻目录解析 Office kit，让原生辅助程序与 URL
 
 生产部署允许工作区中不属于运行时闭包的补丁保持未使用；闭包内包的补丁仍必须成功应用。此例外仅用于部署命令，仓库安装仍拒绝未使用的补丁。
 
+构建 macOS wheel 时会通过 Xcode Command Line Tools 从固定的上游源码重编 Node 加载器扩展，并检查可执行程序内的原生库是否符合 wheel 声明的最低系统版本。
+
 共享运行时构建器会校验每个锁定归档的摘要，并通过路径、条目类型和重复路径检查流式解压 ZIP 条目。它会拒绝符号链接、特殊文件以及不支持的 wheel 安装方案。
 
 在仓库根目录运行 `pnpm exec tsx scripts/build-exe-for-python-sdk.ts`，会校验闭包、构建包，并将可执行程序及伴随文件复制到本模块。构建器在系统临时目录中扫描不含符号链接的生产依赖副本。临时目录及其上级目录都不能包含 `node_modules`，以免把工作区开发工具装入可执行程序。`scripts/build-python-release.py` 按仓库根版本暂存 wheel 包，并将 `deepseek-harness-sdk` 固定到完全相同的运行时版本。

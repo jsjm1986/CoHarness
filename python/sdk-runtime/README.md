@@ -52,6 +52,8 @@ External profile management uses `dsh plugin --profile <name> ...`. That command
 
 Production deployment permits unused workspace patches for packages outside the runtime closure; patches for included packages must still apply successfully. This exception is confined to the deploy command; repository installation still rejects unused patches.
 
+macOS wheels rebuild the Node loader addon from its pinned upstream sources with Xcode Command Line Tools and check embedded native libraries against the wheel’s deployment target.
+
 The shared runtime builder verifies each locked archive digest and streams ZIP entries through path, entry-type, and duplicate-path checks. It rejects symlinks, special files, and unsupported wheel installation schemes.
 
 From the repository root, `pnpm exec tsx scripts/build-exe-for-python-sdk.ts` verifies the closure, builds packages, and copies the executable and sidecars into this module. The executable builder walks a symlink-free production deployment in the system temporary directory. Its ancestors must contain no `node_modules` directory so workspace development tools cannot enter the executable. `scripts/build-python-release.py` stages wheels at the root repository version and pins `deepseek-harness-sdk` to the exact runtime version.
