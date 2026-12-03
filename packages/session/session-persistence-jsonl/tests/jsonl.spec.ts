@@ -1110,9 +1110,7 @@ describe('JsonlSessionPersistence: immutable format generations', () => {
     const writer = await ctx.sessionPersistence.open(header.id, 'write')
     await writer.close()
     expect((await readdir(directory)).filter(name => name.startsWith('session')).sort())
-      .toEqual(process.platform === 'win32'
-        ? ['session.jsonl', 'session.v1.jsonl', 'session.v7.jsonl']
-        : ['session.jsonl', 'session.lock', 'session.v1.jsonl', 'session.v7.jsonl'])
+      .toEqual(['session.jsonl', 'session.lock', 'session.v1.jsonl', 'session.v7.jsonl'])
 
     await writeFile(v0Path, 'corrupt lower v0\n')
     await writeFile(v1Path, 'corrupt lower v1\n')
