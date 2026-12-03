@@ -52,36 +52,52 @@ async function measure(capacityBytes: number, mode: string): Promise<TerminalIoR
       await ended.promise
     },
   }
+  // Drive the stream the way a real pipe does: the kernel delivers at most one
+  // pipe buffer (64 KiB) per event-loop turn, so the session's protocol pump
+  // drains between turns instead of accumulating the whole blast in one tick.
+  let sinceTurn = 0
+  const PIPE_BYTES = 64 * 1024
+  const emit = async (data: Buffer): Promise<void> => {
+    output.emit('data', data)
+    sinceTurn += data.length
+    if (sinceTurn >= PIPE_BYTES || output.isPaused()) {
+      sinceTurn = 0
+      await new Promise<void>(resolve => setImmediate(resolve))
+    }
+  }
   global.gc?.()
   const heapBefore = process.memoryUsage().heapUsed
+  // Mirror every ResolvedConfig field the schema materializes in production;
+  // a missing key degrades the session to undefined-valued limits instead of
+  // failing at construction, so new fields must be added here deliberately.
   const session = new LocalPtySession(terminal, {
     backendType: 'shell', shellDialect: 'bash', shellPath: '/bin/bash', shellArgs: [],
     rows: 40, cols: 160, scrollbackLines: 10_000, scrollbackMaxBytes: capacityBytes,
-    maxReadBytes: Math.min(256 * 1024, capacityBytes),
+    maxReadBytes: Math.min(256 * 1024, capacityBytes), maxProtocolBufferBytes: 1024 * 1024,
     pollIntervalMs: 1, exactProbeAfterMs: 150, idleSilenceMs: 1,
-    handoffGraceMs: 1, timeoutMs: 120_000, disposeGraceMs: 1,
+    handoffGraceMs: 1, promptTailGraceMs: 0, timeoutMs: 120_000, disposeGraceMs: 1,
   })
   try {
     if (prefillBytes > 0) {
       const prefill = session.startSend({ text: 'prefill', submit: false })
       await writeReady.promise
-      for (let bytes = 0; bytes < prefillBytes; bytes += chunkBytes) output.emit('data', chunk)
+      for (let bytes = 0; bytes < prefillBytes; bytes += chunkBytes) await emit(chunk)
       const ready = await prefill.done
       if (ready.waitReason !== 'inferred_idle') throw new Error('prefill did not reach readiness')
     }
     const start = performance.now()
     const operation = session.startSend({ text: '', submit: false })
-    for (let bytes = 0; bytes < timedBytes; bytes += chunkBytes) output.emit('data', chunk)
+    for (let bytes = 0; bytes < timedBytes; bytes += chunkBytes) await emit(chunk)
     const ingestMs = performance.now() - start
     const result = await operation.done
     const read = session.read({ count: 10_000 })
     const completeMs = performance.now() - start
     if (result.waitReason !== 'inferred_idle' || !result.truncated || !read.truncated) {
-      throw new Error('output did not reach bounded ready endpoint')
+      throw new Error(`output did not reach bounded ready endpoint wait=${result.waitReason} truncated=${result.truncated}/${read.truncated}`)
     }
     const expectedBytes = Math.min(256 * 1024, capacityBytes)
     if (Buffer.byteLength(result.viewport) !== expectedBytes || Buffer.byteLength(read.text) !== expectedBytes) {
-      throw new Error('bounded output endpoint has unexpected byte count')
+      throw new Error(`bounded output endpoint has unexpected byte count viewport=${Buffer.byteLength(result.viewport)} read=${Buffer.byteLength(read.text)} expected=${expectedBytes} capacity=${capacityBytes} truncated=${result.truncated}/${read.truncated} wait=${result.waitReason}`)
     }
     global.gc?.()
     return {

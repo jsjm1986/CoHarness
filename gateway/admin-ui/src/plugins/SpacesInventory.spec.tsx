@@ -7,7 +7,10 @@ import { translatePlugin } from './presentation.ts'
 import { SpacesInventory } from './SpacesInventory.tsx'
 
 vi.mock('../api.ts', () => ({ pluginInventoryList: vi.fn(async () => []) }))
-vi.mock('../language.ts', () => ({ adminLanguage: () => 'zh' }))
+vi.mock('../language.ts', async importOriginal => ({
+  ...(await importOriginal<typeof import('../language.ts')>()),
+  adminLanguage: () => 'zh' as const,
+}))
 
 afterEach(() => { cleanup() })
 

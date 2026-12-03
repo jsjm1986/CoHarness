@@ -1,6 +1,6 @@
 /** Complete native-range evidence remains required after the original lease becomes free. */
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -8,6 +8,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { LocalRuntimeControl } from '../src/local-runtime-control.ts'
 import { LocalRuntimeOwnerStore, type LocalRuntimeOwnerRecord } from '../src/local-runtime-owner.ts'
 import { localKernelBootId } from '../src/local-runtime-protocol.ts'
+import { tightenPrivateFileAcl } from '../src/node-private-file.ts'
 
 const native = vi.hoisted(() => ({ localLinuxRuntimeEmpty: vi.fn(), stopLocalLinuxRuntime: vi.fn() }))
 vi.mock('../src/local-runtime-linux.ts', () => native)
@@ -79,6 +80,8 @@ async function windowsFixture(nativeRange: LocalRuntimeOwnerRecord['nativeRange'
   const store = new LocalRuntimeOwnerStore(join(root, 'owners'), {
     node: 'fixture', kind: 'user', ownerId: 1, runtimeKey: 'user-1', generation: 2, credentialHash: 'a'.repeat(64),
   })
+  await mkdir(store.directory, { recursive: true, mode: 0o700 })
+  await tightenPrivateFileAcl(store.directory)
   const lease = await store.acquire()
   try {
     const reserved = await lease.create(previousBoot ? randomUUID() : await localKernelBootId(), nativeRange)

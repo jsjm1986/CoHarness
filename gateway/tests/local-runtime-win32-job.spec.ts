@@ -67,7 +67,7 @@ process.once('message', () => {
     job = assignRuntimeKillJob(child.pid, nonce)
     const ready = once(child, 'message', { signal: AbortSignal.timeout(10_000) })
     child.send('spawn')
-    expect(await ready).toEqual(['ready'])
+    expect((await ready)[0]).toBe('ready')
     expect(win32RuntimeJobEmpty(nonce, 'observe')).toBe(false)
     expect(() => assignRuntimeKillJob(child.pid!, nonce)).toThrow('already exists')
     expect(win32RuntimeJobEmpty(nonce, 'terminate')).toBe(false)

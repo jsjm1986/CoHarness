@@ -18673,7 +18673,7 @@
       "cumulativeFiles": [
         "packages/test-support/llm-mock-server/package.json"
       ],
-      "localSovereignty": "tracked",
+      "localSovereignty": "adapted",
       "alpha2History": {
         "record": "upgrades/alignment/UPSTREAM-ALIGNMENT-MATRIX-dsh-v0.2.1-rc.2.json",
         "area": "packages/test-support/llm-mock-server",
@@ -18905,7 +18905,7 @@
         "packages/typert/loader/locale/ru.json",
         "packages/typert/loader/package.json"
       ],
-      "localSovereignty": "tracked",
+      "localSovereignty": "adapted",
       "alpha2History": {
         "record": "upgrades/alignment/UPSTREAM-ALIGNMENT-MATRIX-dsh-v0.2.1-rc.2.json",
         "area": "packages/typert/loader",

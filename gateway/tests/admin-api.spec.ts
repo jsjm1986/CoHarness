@@ -220,7 +220,7 @@ describe('admin JSON API', () => {
 
   it.each(['start', 'stop', 'restart'] as const)('refuses administrator %s after revocation during target lookup', async action => {
     const { deps, base, cookie, member, admin } = await setup()
-    const keeper = await deps.users.create({ username: 'keeper-admin', password: 'pw-12345678', role: 'admin' })
+    await deps.users.create({ username: 'keeper-admin', password: 'pw-12345678', role: 'admin' })
     const lookup = deps.users.getById.bind(deps.users)
     let entered!: () => void, release!: () => void
     const observed = new Promise<void>(resolve => { entered = resolve })
@@ -235,8 +235,7 @@ describe('admin JSON API', () => {
     const prepare = vi.fn(() => { throw new Error('Revoked administration cannot prepare a Runtime') })
     deps.instances.beforeStart = prepare
     const pending = fetch(`${base}/admin/api/users/${member.id}/instance/${action}`, {
-      method: 'POST', headers: { cookie, origin: base, 'content-type': 'application/json' },
-      body: JSON.stringify({ actorUserId: keeper.id }),
+      method: 'POST', headers: { cookie, origin: base },
     })
     try {
       await observed

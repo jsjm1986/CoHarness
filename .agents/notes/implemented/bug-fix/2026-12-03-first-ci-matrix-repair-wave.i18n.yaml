@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for 2026-12-03-first-ci-matrix-repair-wave.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-03-first-ci-matrix-repair-wave.md
+document:
+  en: b064340d584091cd298525ea7fb8c517f00ade83
+  zh: 54e97ab304f65120e3102c976d44ac12da8b8284
+/agent-note-repair-the-latent-defects-surfaced-by-the-first-ci-matrix-run:
+  en: 381e58d986ecbe98
+  zh: f2e47cd87a6d718b
+/agent-note-repair-the-latent-defects-surfaced-by-the-first-ci-matrix-run/problem:
+  en: 1dba8cb01a441105
+  zh: 291b007a44a87fc8
+/agent-note-repair-the-latent-defects-surfaced-by-the-first-ci-matrix-run/decision:
+  en: 2d96c4bef12f63c3
+  zh: a56bd2e7005bc8b4
+/agent-note-repair-the-latent-defects-surfaced-by-the-first-ci-matrix-run/alternatives-considered:
+  en: 0b90c0083fa204eb
+  zh: 60129bc6bc16e0f4
+/agent-note-repair-the-latent-defects-surfaced-by-the-first-ci-matrix-run/consequences:
+  en: 343c6ae3b1ab4a6d
+  zh: cc63e78b7aa99849
+/agent-note-repair-the-latent-defects-surfaced-by-the-first-ci-matrix-run/verification:
+  en: 6ef2591b5327879d
+  zh: 0889641f9ac56248
