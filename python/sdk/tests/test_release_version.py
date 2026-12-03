@@ -184,8 +184,9 @@ def test_wheelhouse_rejects_a_missing_companion_and_a_different_version(tmp_path
 def test_wheel_gate_blocks_the_size_limit_before_reading_the_archive(tmp_path: Path) -> None:
     wheel = tmp_path / "sdk.whl"
     with wheel.open("wb") as file:
-        file.truncate(100_000_000)
-    with pytest.raises(RuntimeError, match=r"100000000 bytes, expected fewer than 100000000"):
+        file.truncate(build_python_release.MAX_WHEEL_BYTES)
+    budget = build_python_release.MAX_WHEEL_BYTES
+    with pytest.raises(RuntimeError, match=rf"{budget} bytes, expected fewer than {budget}"):
         build_python_release.verify_wheel(wheel, "sdk", "1.2.3", None)
 
 
