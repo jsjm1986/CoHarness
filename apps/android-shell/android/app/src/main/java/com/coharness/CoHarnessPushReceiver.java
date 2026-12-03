@@ -28,7 +28,7 @@ public final class CoHarnessPushReceiver extends JPushMessageReceiver {
         }
         String sessionId = extras.optString("sessionId", "").trim();
         String runtimeId = extras.optString("runtimeId", "").trim();
-        if (sessionId.isEmpty() || !runtimeId.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")) return;
+        if (!PushIdValidation.validSessionRuntimeIds(sessionId, runtimeId)) return;
 
         Intent launch = context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
         if (launch == null) return;

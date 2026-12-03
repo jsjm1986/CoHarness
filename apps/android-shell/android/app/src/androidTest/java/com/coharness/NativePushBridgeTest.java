@@ -101,6 +101,29 @@ public class NativePushBridgeTest {
         assertEquals("a1b2c3d4-e5f6-7890-abcd-ef1234567890", listener.payload.getString("runtimeId"));
         assertFalse(listener.payload.has("eventSeq"));
     }
+    @Test
+    public void forgedMalformedRuntimeIdsNeverReachTheWebLayer() {
+        Listener listener = new Listener();
+        // The exported launcher activity accepts intents from any installed application;
+        // malformed runtime identities must die before the web layer or receipt reporting,
+        // under the same UUID bar the genuine push services enforce.
+        for (String forged : new String[] {
+            "not-a-uuid",
+            "A1B2C3D4-E5F6-7890-ABCD-EF1234567890",
+            "a1b2c3d4e5f67890abcdef1234567890",
+            "a1b2c3d4-e5f6-7890-abcd-ef1234567890-extra",
+            "../../../../etc/passwd",
+        }) {
+            listener.handleOnNewIntent(new Intent()
+                .putExtra(NativePushStatusPlugin.EXTRA_SESSION_ID, "warm-session")
+                .putExtra(NativePushStatusPlugin.EXTRA_RUNTIME_ID, forged));
+        }
+        assertEquals(0, listener.deliveries);
+        listener.handleOnNewIntent(new Intent()
+            .putExtra(NativePushStatusPlugin.EXTRA_SESSION_ID, "warm-session")
+            .putExtra(NativePushStatusPlugin.EXTRA_RUNTIME_ID, "a1b2c3d4-e5f6-7890-abcd-ef1234567890"));
+        assertEquals(1, listener.deliveries);
+    }
 
     private static List<JSONObject> awaitReceipt(List<JSONObject> captured) throws Exception {
         return awaitReceipt(captured, 5_000);
