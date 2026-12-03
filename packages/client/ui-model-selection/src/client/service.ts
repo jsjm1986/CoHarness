@@ -4,13 +4,8 @@
  * and the composer model seat) resolve their session's directory through
  * this service, which is what makes the dual entry one shared state.
  *
- * Per-session storage follows the client service pattern (InputTriggerService /
- * CommandUiRuntime): a lazy service-internal map whose entry is deleted by the
- * owning scope's disposer. The host `dsh-scope` ScopedLayers registry does
- * does not belong here: it derives scope from the host carrier mechanism
- * (object-keyed), while client scopes tag contexts with branded SessionId
- * strings, and it models global+shadow named registries — this is a
- * per-session singleton with no global layer to merge.
+ * Each directory's invalidations and composer block belong to both its
+ * Session scope and this service. Either owner can be unloaded first.
  */
 import { Service } from '@deepseek-ai/cordis'
 import type { Context } from '@deepseek-ai/cordis'
@@ -29,15 +24,15 @@ declare module '@deepseek-ai/cordis' {
 
 /** Live mutable state in one holder (service methods run behind the caller-ctx tracker). */
 interface LiveState {
-  /** Per-session directories; entries are deleted by their scope disposer. */
-  readonly directories: Map<SessionId, ModelDirectory>
+  readonly directories: Map<SessionId, { directory: ModelDirectory; dispose: () => Promise<void> }>
+  closed: boolean
 }
 
 /** The `ctx.modelDirectories` session model-selection service. */
 export class ModelDirectoryResolver extends Service {
   static inject = ['connection', 'sessions', 'remote']
 
-  private readonly live: LiveState = { directories: new Map() }
+  private readonly live: LiveState = { directories: new Map(), closed: false }
 
   /** Localized composer-block copy; this plugin owns the string it raises. */
   private readonly blockReason: () => string
@@ -51,7 +46,7 @@ export class ModelDirectoryResolver extends Service {
   private readonly formatTransportError: ((operation: 'load' | 'select') => string) | undefined
 
   /**
-   * @param ctx - owning root context (the service registers itself as `models`).
+   * @param ctx - context that owns the model directory service.
    * @param config - localized callbacks for composer blocking and selection failures.
    */
   constructor(ctx: Context, config: {
@@ -65,6 +60,11 @@ export class ModelDirectoryResolver extends Service {
     formatTransportError?: (operation: 'load' | 'select') => string
   }) {
     super(ctx, 'modelDirectories')
+    const { live } = this
+    ctx.effect(() => async () => {
+      live.closed = true
+      await Promise.all([...live.directories.values()].map(entry => entry.dispose()))
+    }, 'ui-model-selection: release Session directories')
     this.blockReason = config.blockReason
     this.formatSelectionError = config.formatSelectionError
     this.formatTransportError = config.formatTransportError
@@ -78,8 +78,9 @@ export class ModelDirectoryResolver extends Service {
    */
   directoryFor(sessionId: SessionId): ModelDirectory {
     const { live } = this
+    if (live.closed) throw new Error('Model directory service was disposed')
     const existing = live.directories.get(sessionId)
-    if (existing !== undefined) return existing
+    if (existing !== undefined) return existing.directory
     const sessions = this.ctx.get('sessions') as ISessions
     const actx = sessions.scope(sessionId)
     if (actx === undefined) throw new Error(`ui-model-selection: session "${String(sessionId)}" resolved no scope`)
@@ -95,42 +96,32 @@ export class ModelDirectoryResolver extends Service {
       this.formatSelectionError,
       this.formatTransportError,
     )
-    live.directories.set(sessionId, directory)
     const remote = (actx.get('remote') as Context['remote']).$forTarget(target)
-    const refresh = (): void => { void directory.load().catch(() => undefined) }
-    actx.effect(() => {
-      const disposers = [remote.$on('llm/adapters-updated', refresh), remote.$on('settings/document-updated', refresh),
-        target === undefined ? actx.on('connection/reset', () => { directory.resetConnected() })
-          : transport.state.subscribe(() => {
-            if (transport.state.getSnapshot() === 'connected') directory.resetConnected()
-          })]
-      return () => { for (const dispose of disposers) dispose() }
-    }, 'ui-model-selection: owning Runtime invalidations')
-    // The composer cannot read this plugin (the dependency runs one way), so
-    // the block is pushed: the Host says whether an adapter serves the
-    // session's route, and only a definite `false` makes the input inert.
-    // `null` — before the first load, or after one failed — must not, or a
-    // slow or unreachable Host would lock a working composer.
     const conversation = this.ctx.get('conversation')
-    if (conversation !== undefined) {
-      const publish = (): void => {
-        conversation.blocks.set(sessionId, directory.store.getSnapshot().routable === false
-          ? { reason: this.blockReason() }
-          : undefined)
+    const refresh = (): void => { void directory.load().catch(() => undefined) }
+    const { blockReason } = this
+    const dispose = actx.effect(function* () {
+      yield () => {
+        directory.dispose()
+        live.directories.delete(sessionId)
       }
-      publish()
-      actx.effect(() => {
-        const stop = directory.store.subscribe(publish)
-        return () => {
-          stop()
-          conversation.blocks.set(sessionId, undefined)
+      yield remote.$on('llm/adapters-updated', refresh)
+      yield remote.$on('settings/document-updated', refresh)
+      yield target === undefined ? actx.on('connection/reset', () => { directory.resetConnected() })
+        : transport.state.subscribe(() => {
+          if (transport.state.getSnapshot() === 'connected') directory.resetConnected()
+        })
+      if (conversation !== undefined) {
+        const publish = (): void => {
+          conversation.blocks.set(sessionId, directory.store.getSnapshot().routable === false
+            ? { reason: blockReason() } : undefined)
         }
-      }, 'ui-model-selection: composer block')
-    }
-    actx.effect(() => () => {
-      directory.dispose()
-      live.directories.delete(sessionId)
-    }, 'ui-model-selection: session directory')
+        publish()
+        yield () => { conversation.blocks.set(sessionId, undefined) }
+        yield directory.store.subscribe(publish)
+      }
+    }, 'ui-model-selection: Session directory')
+    live.directories.set(sessionId, { directory, dispose })
     return directory
   }
 }

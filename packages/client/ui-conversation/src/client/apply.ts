@@ -970,7 +970,7 @@ export function apply(ctx: Context): void {
           if (opened === true) return
           if (!localDesktop) throw new Error('Workspace file preview is unavailable in this application')
           if (!cwd) throw new Error('Session workspace is unavailable')
-          return workspaces.openPath(resolveWorkspacePath(cwd, relativePath))
+          return workspaces.openPath(resolveWorkspacePath(cwd, relativePath), null)
         },
         loadOlder: () => { void scoped.loadOlder() },
         loadHistoryUntil: targetSeq => scoped.loadHistoryUntil(targetSeq),

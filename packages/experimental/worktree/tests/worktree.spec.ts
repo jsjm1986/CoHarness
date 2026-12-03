@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { access, mkdir, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { access, mkdir, readdir, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { join, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { pluginRecordOf } from '@deepseek-ai/dsh-session'
@@ -395,6 +395,83 @@ describe('creating and entering retained worktrees', () => {
     ctx = await harness(root)
     await expect(ctx.worktrees.create(testAgent(ctx, root), {}, AbortSignal.abort(new Error('cancelled')))).rejects.toThrow('cancelled')
     expect(await readdir(root)).toEqual(['.git', 'tracked.txt'])
+  })
+
+  it.each([
+    ['mtime change', true], ['new directory', true], ['mtime change', false], ['new directory', false],
+  ] as const)('validates the allocated directory after reset for %s with provider identity=%s', async (change, hasIdentity) => {
+    const root = await repo()
+    ctx = await harness(root)
+    const agent = testAgent(ctx, root), created = await ctx.worktrees.create(agent, { name: 'restored-identity' })
+    await ctx.workingDirectory.set(agent, root)
+    await git(root, 'worktree', 'remove', created.path)
+    if (!hasIdentity) {
+      const stat = ctx.fs.stat.bind(ctx.fs)
+      vi.spyOn(ctx.fs, 'stat').mockImplementation((target, signal) => stat(target, signal))
+    }
+    let resetStarted = false, inspected = false, identityProcesses = 0
+    const spawn = ctx.subprocess.spawn.bind(ctx.subprocess)
+    vi.spyOn(ctx.subprocess, 'spawn').mockImplementation((spec) => {
+      if (spec.argv.includes('reset')) resetStarted = true
+      if (spec.cwd === created.path && spec.argv.includes('--input-type=module')) identityProcesses++
+      return spawn(spec)
+    })
+    const resolve = ctx.fs.resolve.bind(ctx.fs), moved = join(root, 'retained-original')
+    vi.spyOn(ctx.fs, 'resolve').mockImplementation(async (path, options) => {
+      if (!inspected && resetStarted && path === created.path) {
+        inspected = true
+        if (change === 'mtime change') {
+          await utimes(path, 1, 1)
+        } else {
+          await rename(path, moved)
+          await mkdir(path)
+          await writeFile(join(path, 'preserved.txt'), 'independent directory')
+        }
+      }
+      return resolve(path, options)
+    })
+    const restoring = ctx.worktrees.restore(agent, created)
+    if (change === 'mtime change') {
+      expect(await restoring).toEqual({ path: created.path, branchRecreated: false })
+    } else {
+      await expect(restoring).rejects.toThrow('worktree directory changed after allocation')
+      expect(await readdir(created.path)).toEqual(['preserved.txt'])
+      await access(join(moved, 'tracked.txt'))
+    }
+    expect(inspected).toBe(true)
+    expect(identityProcesses).toBe(hasIdentity ? 0 : 3)
+    expect(ctx.workingDirectory.get(agent.session)).toBe(root)
+  })
+
+  it('serializes restorations of one missing directory and preserves a queued caller cancellation', async () => {
+    const root = await repo()
+    ctx = await harness(root)
+    const agent = testAgent(ctx, root), created = await ctx.worktrees.create(agent, { name: 'one-directory' })
+    await ctx.workingDirectory.set(agent, root)
+    await git(root, 'worktree', 'remove', created.path)
+    const entered = Promise.withResolvers<undefined>(), allow = Promise.withResolvers<undefined>()
+    const original = ctx.fs.resolve.bind(ctx.fs)
+    vi.spyOn(ctx.fs, 'resolve').mockImplementationOnce(async (...args) => {
+      entered.resolve(undefined)
+      await allow.promise
+      return original(...args)
+    })
+    const first = ctx.worktrees.restore(agent, created), controller = new AbortController()
+    const reason = new Error('closed while waiting')
+    await entered.promise
+    const phase = vi.fn()
+    const cancelled = ctx.worktrees.restore(agent, created, controller.signal, phase)
+    const duplicate = ctx.worktrees.restore(agent, created)
+    const pending = Promise.allSettled([first, cancelled, duplicate])
+    try {
+      controller.abort(reason)
+      allow.resolve(undefined)
+      await expect(first).resolves.toEqual({ path: created.path, branchRecreated: false })
+      await expect(cancelled).rejects.toBe(reason)
+      expect(phase).not.toHaveBeenCalled()
+      await expect(duplicate).rejects.toThrow('worktree path already exists')
+      await access(join(created.path, 'tracked.txt'))
+    } finally { allow.resolve(undefined); await pending }
   })
 
   it('refuses truncated Git metadata before allocating a checkout', async () => {

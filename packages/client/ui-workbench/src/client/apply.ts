@@ -159,7 +159,7 @@ export function apply(ctx: ClientContext): void {
           ctx.workspaceResources.disconnect(request.runtimeTarget, new WorkspaceResourceError('access-revoked', message))
         },
         nativeOpenAvailable: nativeCapable,
-        openNativePath: async (request) => {
+        openNativePath: async (request, action) => {
           const target = runtimeTarget()
           if (request.sessionId !== sessionId || !sameResourceRuntime(target, request.runtimeTarget)) {
             throw new WorkspaceResourceError('access-revoked', 'Workspace resource runtime no longer owns this Session')
@@ -167,7 +167,7 @@ export function apply(ctx: ClientContext): void {
           if (!nativeCapable()) throw new Error('native path opening is unavailable in this application')
           const cwd = ctx.sessions.list.getSnapshot().byId[sessionId]?.cwd
           if (!cwd) throw new Error('Session workspace is unavailable')
-          await ctx.workspaces.openPath(resolveWorkspacePath(cwd, workspacePathForResource(cwd, request.path)))
+          await ctx.workspaces.openPath(resolveWorkspacePath(cwd, workspacePathForResource(cwd, request.path)), null, action)
         },
         renderHtml: async (data, read, request, lifetime, signal) =>
           createHtmlDocument(await packHtml(data, createReadHtmlRelative(read, request, lifetime), signal)),

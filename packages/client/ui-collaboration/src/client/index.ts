@@ -142,10 +142,7 @@ export function apply(ctx: ClientContext): void {
       return
     }
     collaboration.invalidateContext()
-    void collaboration.refresh().then(() => {
-      if (collaboration.getSnapshot().environments !== undefined) return collaboration.loadEnvironments()
-      return undefined
-    })
+    void collaboration.refresh()
   })
 
   ctx.on('sessions/prepare-create', async (_options, next): Promise<SessionCreateOptions> => {

@@ -920,6 +920,9 @@ export class CollaborationClient {
     const userId = snapshot.context?.user.id
     if (!snapshot.contextVerified || userId === undefined) return Promise.resolve()
     const active = this.environmentLoad
+    if (cursor !== undefined && snapshot.environments !== undefined && cursor !== snapshot.environments.nextCursor) {
+      return Promise.resolve()
+    }
     if (active?.userId === userId) {
       if (active.cursor === cursor) return active.complete
       return active.page.then(() => {
@@ -980,11 +983,15 @@ export class CollaborationClient {
     } finally { if (this.preferredLoad === controller) this.preferredLoad = undefined }
   }
 
-  private clearEnvironments(): void {
+  private cancelDirectoryReads(): void {
     this.preferredLoad?.abort()
     this.preferredLoad = undefined
     this.environmentLoad?.controller.abort()
     this.environmentLoad = undefined
+  }
+
+  private clearEnvironments(): void {
+    this.cancelDirectoryReads()
     this.scopeSwitch?.abort()
     this.scopeSwitch = undefined
     this.store.update((draft) => {
@@ -1112,7 +1119,11 @@ export class CollaborationClient {
         if (this.contextLoad?.controller === controller) this.contextLoad = undefined
       })
     this.contextLoad = { promise: operation, controller }
-    this.store.update((draft) => { draft.contextVerified = false })
+    this.cancelDirectoryReads()
+    this.store.update((draft) => {
+      draft.contextVerified = false
+      if (draft.environmentsLoading) draft.environmentsLoading = false
+    })
     if (!force && this.getSnapshot().status !== 'ready') {
       this.store.update((draft) => { draft.status = 'loading' })
     }
@@ -1585,9 +1596,8 @@ export class CollaborationClient {
 
   /** Abort in-flight HTTP operations and suppress later publications. */
   dispose(): void {
-    this.preferredLoad?.abort()
+    this.cancelDirectoryReads()
     this.contextLoad?.controller.abort()
-    this.environmentLoad?.controller.abort()
     this.scopeSwitch?.abort()
     if (this.disposed) return
     this.disposed = true

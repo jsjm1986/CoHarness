@@ -9,8 +9,10 @@ import { hostSessionLifecycle } from './session-lifecycle.ts'
 import type {} from '@deepseek-ai/dsh-plugin-manager'
 import type {} from '@deepseek-ai/dsh-plugin-market'
 import { randomUUID } from 'node:crypto'
+import type { BigIntStats } from 'node:fs'
 import { createDesktopApi } from './desktop.ts'
 import { verifyDesktopPath } from './desktop-file.ts'
+import { DEFAULT_DESKTOP_COPY_MAX_BYTES, DEFAULT_DESKTOP_COPY_MAX_FILES, DesktopDocumentCopies, DesktopDocumentRefusal, sameDesktopDocument } from './desktop-document-copies.ts'
 import { computerUseUnavailableReason } from '@deepseek-ai/dsh-computer-use'
 import { createWorkspaceChangesApi } from './workspace-changes.ts'
 import { createWorkspaceFilesApi, subscribeWorkspaceFileChanges, DEFAULT_WORKSPACE_FILE_MAX_BYTES, DEFAULT_WORKSPACE_FILE_MAX_LINES, DEFAULT_WORKSPACE_FILE_MAX_ENTRIES, DEFAULT_WORKSPACE_FILE_MAX_RESOURCES } from './workspace-files.ts'
@@ -1420,6 +1422,10 @@ export interface ApiProxyDefaults {
   canOpenPath?: () => boolean
   /** Maximum UTF-8 bytes returned by one Workspace page or byte window. */
   workspaceFileMaxBytes?: number
+  /** Total disk reservation for desktop document copies. */
+  desktopCopyMaxBytes?: number
+  /** Maximum number of active and retained desktop copies. */
+  desktopCopyMaxFiles?: number
   /** Maximum lines in a Workspace text page. */
   workspaceFileMaxLines?: number
   /** Maximum direct directory entries processed in a Workspace listing. */
@@ -2008,6 +2014,8 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
   const coldSummaryCacheMaxEntries = defaults.coldSummaryCacheMaxEntries ?? DEFAULT_COLD_SUMMARY_CACHE_MAX_ENTRIES
   const coldSummaryCacheMaxBytes = defaults.coldSummaryCacheMaxBytes ?? DEFAULT_COLD_SUMMARY_CACHE_MAX_BYTES
   const coldSummaries = new ColdSummaryCache(coldSummaryCacheMaxEntries, coldSummaryCacheMaxBytes)
+  const desktopCopies = new DesktopDocumentCopies(defaults.desktopCopyMaxBytes ?? DEFAULT_DESKTOP_COPY_MAX_BYTES,
+    defaults.desktopCopyMaxFiles ?? DEFAULT_DESKTOP_COPY_MAX_FILES)
   const catalogLifetime = new AbortController()
   const activeEventStreams = new Set<Promise<void>>()
   const backgroundWork = new Set<Promise<unknown>>()
@@ -2027,6 +2035,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
     await Promise.allSettled([...activeEventStreams, ...backgroundWork])
     snapshotListing = undefined
     coldSummaries.close()
+    await desktopCopies.dispose()
   }, 'api-proxy: Session listings and publications')
 
   /** Reuse storage-qualified metadata while keeping overlapping requests independent. */
@@ -4136,6 +4145,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           details: {},
         })
       }
+      if (error instanceof DesktopDocumentRefusal) return err(request, { code: 'bad-request', message: error.message, details: { issues: [] } })
       return err(request, {
         code: 'internal',
         message: `path open failed: ${error instanceof Error ? error.message : String(error)}`,
@@ -4152,7 +4162,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
    */
   function openPath(
     request: RpcRequest<unknown>, path: string, signal: AbortSignal,
-    action: 'open' | 'reveal' | undefined, application: string | undefined,
+    action: 'open' | 'reveal' | undefined, application: string | undefined, document?: BigIntStats,
   ): Promise<RpcResponse<{ opened: true }>> {
     const injected = defaults.openFileApplication
     const open = action === 'reveal'
@@ -4162,7 +4172,16 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           ? (target: string, openSignal: AbortSignal) => injected(target, application, openSignal)
           : (target: string, openSignal: AbortSignal) => openNativeFileApplication(target, application, openSignal)
         : defaults.openPath ?? ((target: string, openSignal: AbortSignal) => openNativePath(target, openSignal))
-    return openTarget(request, path, signal, open)
+    if (document === undefined) return openTarget(request, path, signal, open)
+    const control = AbortSignal.any([signal, catalogLifetime.signal])
+    return trackBackground(openTarget(request, path, control, async () => {
+      await desktopCopies.open(path, document, control, async () => {
+        const current = await verifyDesktopPath(ctx, defaults.cwd, path, false, control)
+        if ('error' in current || current.document === undefined || !sameDesktopDocument(document, current.document)) {
+          throw new DesktopDocumentRefusal('Workspace access or the selected document changed. Select it again.')
+        }
+      }, open)
+    }))
   }
 
   /** Open one Host-resolved text document in a native editor. */
@@ -6476,7 +6495,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           if (request.payload.application !== undefined) return err(request, { code: 'bad-request', message: 'Directories open in the file manager.', details: { issues: [] } })
           return openTarget(request, verified.verified, signal, defaults.openDirectory ?? openNativeDirectory)
         }
-        return openPath(request, verified.verified, signal, request.payload.action, request.payload.application)
+        return openPath(request, verified.verified, signal, request.payload.action, request.payload.application, verified.document)
       },
 
       async fileApplications(request, signal) {

@@ -2,6 +2,7 @@
 /** Reference links stop traversal; expanded collections retain original entry values. */
 
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import { StrictMode } from 'react'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
@@ -98,6 +99,53 @@ it('pages the selected map or set and reads the remaining text of a live Chat fi
   expect(ui.queryByText('chat-tail', { exact: false })).toBeNull()
   fireEvent.click(ui.getByRole('button', { name: 'Show more' }))
   expect(ui.getByText('"chat-tail"', { exact: false })).toBeTruthy()
+})
+
+it('continues forward through a wide record without enumerating the earlier fields again', () => {
+  const original = Object.fromEntries(Array.from({ length: 111 }, (_, index) => [`field-${index}`, index]))
+  const keys = vi.fn(Reflect.ownKeys)
+  const value = new Proxy(original, { ownKeys: keys })
+  const ui = render(<StrictMode><InspectorJsonTree value={value} t={makeTranslate(en)} /></StrictMode>)
+  const initial = keys.mock.calls.length
+  fireEvent.click(ui.getByRole('button', { name: 'Show more' }))
+  fireEvent.click(ui.getByRole('button', { name: 'Show more' }))
+  expect(keys).toHaveBeenCalledTimes(initial)
+  expect(ui.getAllByRole('listitem')).toHaveLength(11)
+  fireEvent.click(ui.getByRole('button', { name: 'Previous page' }))
+  expect(ui.getByText('field-50:')).toBeTruthy()
+  fireEvent.click(ui.getByRole('button', { name: 'Show more' }))
+  expect(ui.getByText('field-110:')).toBeTruthy()
+})
+
+it('pages long live Chat field names and abbreviates their circular-reference paths', () => {
+  const key = 'x'.repeat(511) + '💡' + 'key-tail'
+  const child: { self?: object } = {}
+  child.self = child
+  const ui = render(<InspectorObjectTree {...fixture()} value={{ [key]: child }} />)
+  expect(ui.container.textContent).not.toContain('key-tail')
+  const field = ui.getByRole('button', { name: 'x'.repeat(511) + '💡…:' })
+  const branch = field.closest('details')!
+  branch.open = true
+  fireEvent(branch, new Event('toggle'))
+  expect(ui.container.textContent).toContain('↩ $.')
+  expect(ui.container.textContent).not.toContain('key-tail')
+  fireEvent.click(field)
+  fireEvent.click(ui.getByRole('button', { name: 'Show more' }))
+  expect(ui.getByText('"key-tail"', { exact: false })).toBeTruthy()
+  fireEvent.click(ui.getByRole('button', { name: 'Back to parent' }))
+  expect(ui.container.textContent).not.toContain('key-tail')
+})
+
+it('keeps a complete final surrogate pair and reads an oversized name on a paged live string', () => {
+  const firstPage = 'n'.repeat(511) + '💡'
+  const ui = render(<InspectorObjectTree {...fixture()} value={{ [firstPage]: 1, [firstPage + 'tail']: 's'.repeat(520) }} />)
+  expect(ui.getByText(firstPage + ':')).toBeTruthy()
+  expect(ui.queryByRole('button', { name: firstPage + ':' })).toBeNull()
+  fireEvent.click(ui.getByRole('button', { name: firstPage + '…:' }))
+  fireEvent.click(ui.getByRole('button', { name: 'Show more' }))
+  expect(ui.getByText('"tail"', { exact: false })).toBeTruthy()
+  fireEvent.click(ui.getByRole('button', { name: 'Back to parent' }))
+  expect(ui.queryByText('"tail"', { exact: false })).toBeNull()
 })
 
 it.each([new Error('unavailable page'), 'unavailable page'])('contains a page inspection failure', (cause) => {

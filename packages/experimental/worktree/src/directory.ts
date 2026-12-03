@@ -31,7 +31,20 @@ async function main() {
       throw new Error('worktree directory changed during allocation');
     }
     if (created && expected === pool) await fs.writeFile('.gitignore', '*\\n', { flag: 'wx' });
+    if (path.relative(expected, destination) === '') {
+      if (opened.ino === 0n) throw new Error('worktree filesystem cannot identify the allocated directory');
+      process.stdout.write([opened.dev, opened.ino].join(':'));
+    }
   }
 }
 main().catch(error => { console.error(error.message); process.exitCode = 1; });
+`
+
+/** Verify the current checkout directory is the object claimed by the allocation child in the same execution world. */
+export const CHECK_DIRECTORY = `
+import { stat } from 'node:fs/promises';
+const entry = await stat('.', { bigint: true });
+if ([entry.dev, entry.ino].join(':') !== process.argv[1]) {
+  throw new Error('worktree directory changed after allocation');
+}
 `

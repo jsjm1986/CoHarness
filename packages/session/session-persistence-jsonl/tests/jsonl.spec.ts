@@ -377,6 +377,31 @@ describe('JsonlSessionPersistence: read budgets', () => {
     expect((await readAll(writer.sessionPersistence, header.id)).events).toEqual(events)
   })
 
+  it.each(['none', 'zstd'] as const)('confirms an opted-in %s prefix for another writer’s append', async (compression) => {
+    const root = await freshRoot(), writer = new Context(), reader = new Context()
+    liveContexts.push(writer, reader)
+    await writer.plugin(JsonlSessionPersistence, { root, compression })
+    await reader.plugin(JsonlSessionPersistence, { root, compression })
+    const header = meta('witnessed-append'), events = oneTurnLog()
+    await using write = await writer.sessionPersistence.create(header)
+    await write.append(events.slice(0, 1))
+    await write.flush()
+    await using read = await reader.sessionPersistence.open(header.id, 'read')
+    await read.read()
+    await write.append(events.slice(1, 2))
+    await write.flush()
+    const untracked = await read.read(1)
+    expect(untracked.appendedToRevision).toBeUndefined()
+    const tracked = await read.read(2, 0, { trackAppend: true })
+    expect(tracked.revision).toBe(untracked.revision)
+    await write.append(events.slice(2))
+    await write.flush()
+    const extended = await read.read(2)
+    expect(extended.events).toEqual(events.slice(2))
+    expect(extended.appendedToRevision).toBe(tracked.revision)
+    expect(extended.revision).not.toBe(tracked.revision)
+  })
+
   it.each(['none', 'zstd'] as const)('reads a single %s snapshot for export and validation', async (compression) => {
     const root = await freshRoot()
     const writer = new Context()
@@ -707,13 +732,14 @@ describe('JsonlSessionPersistence: stored-format refusals', () => {
       await writer.flush()
       return observed
     })
-    const old = await reader.read(1, 1)
+    const old = await reader.read(1, 1, { trackAppend: true })
     expect(old.events).toEqual(events.slice(1, 2))
     expect(old.revision).toBe(first?.revision)
     const fresh = await reader.read(2)
     expect(fresh.events).toEqual(events.slice(2))
     expect(fresh.revision).toBe((await ctx.sessionPersistence.stat(header.id))?.revision)
     expect(fresh.revision).not.toBe(old.revision)
+    expect(fresh.appendedToRevision).toBe(old.revision)
   })
 
   it('serves a read open through the full log read when the header-only read races a writer', async () => {

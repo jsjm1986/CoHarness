@@ -415,6 +415,7 @@ export function apply(ctx: ClientContext): void {
   const archiveRequest = createSnapshotStore<SessionArchiveConfirmRequest | null>(null)
   let archiveRequestId = 0
   let latestArchiveRefusal = 0
+  const pendingArchives = new Map<number, SessionId>()
   const requestSessionRename = shortcutControls.rename
   const unarchiveSession = (sessionId: SessionId): void => {
     uiWorkspace.unarchiveSession(sessionId).catch((reason: unknown) => {
@@ -446,9 +447,17 @@ export function apply(ctx: ClientContext): void {
     // the confirmation names that work and offers to stop it.
     archiveSession: (sessionId) => {
       const requestId = ++archiveRequestId
+      pendingArchives.set(requestId, sessionId)
       uiWorkspace.archiveSession(sessionId).then(() => {
+        if (lifetime.signal.aborted) return
+        for (const [older, target] of pendingArchives) {
+          if (target === sessionId && older < requestId) pendingArchives.delete(older)
+        }
+        const prompt = archiveRequest.getSnapshot()
+        if (prompt?.sessionId === sessionId && prompt.requestId < requestId) archiveRequest.set(null)
         notify({ kind: 'archived', sessionId })
       }).catch((reason: unknown) => {
+        if (lifetime.signal.aborted || !pendingArchives.has(requestId)) return
         const activity = activeSessionRefusal(reason)
         if (activity === undefined) {
           console.warn('session archive rejected:', reason)
@@ -459,7 +468,7 @@ export function apply(ctx: ClientContext): void {
         const list = ctx.sessions.list.getSnapshot()
         const displayTitle = (list.byId[sessionId] ?? list.archivedById[sessionId])?.title ?? sessionId
         archiveRequest.set({ requestId, sessionId, displayTitle, activity })
-      })
+      }).finally(() => { pendingArchives.delete(requestId) })
     },
     unarchiveSession,
   })

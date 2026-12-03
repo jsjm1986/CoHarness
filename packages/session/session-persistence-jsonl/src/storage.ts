@@ -52,7 +52,7 @@ export interface JsonlHandleStorage {
   /** Resolve the current-generation artifact path, or `undefined` when absent. */
   resolveCurrentLog(id: SessionId, signal?: AbortSignal): Promise<string | undefined>
   /** Read and validate the stored log at `path`, including its established event aliasing state. */
-  readStoredLog(path: string, expectedId: SessionId, signal?: AbortSignal): Promise<SessionHandleReadResult>
+  readStoredLog(path: string, expectedId: SessionId, signal?: AbortSignal, trackAppend?: boolean): Promise<SessionHandleReadResult>
   /** Whether the id is still a created-but-unmaterialized session here. */
   hasPendingSession(id: SessionId): boolean
   /** Acquire the session's cross-process write lock in its artifact directory. */
@@ -146,7 +146,7 @@ export class JsonlSessionHandle implements SessionHandle {
           result = this.readPrimed(primed, offset, length)
         } else {
           this.state.primed = undefined
-          result = await this.readCurrent(currentPath, offset, length, options?.signal)
+          result = await this.readCurrent(currentPath, offset, length, options)
         }
       }
     } else if (this.access === 'write' && !this.state.materialized) {
@@ -154,7 +154,7 @@ export class JsonlSessionHandle implements SessionHandle {
     } else {
       const currentPath = await this.storage.resolveCurrentLog(this.id, options?.signal)
       if (currentPath !== undefined) {
-        result = await this.readCurrent(currentPath, offset, length, options?.signal)
+        result = await this.readCurrent(currentPath, offset, length, options)
       } else if (this.storage.hasPendingSession(this.id)) {
         result = { eventState: 'detached', events: [] }
       } else {
@@ -175,9 +175,9 @@ export class JsonlSessionHandle implements SessionHandle {
     path: string,
     offset: number,
     length: number,
-    signal?: AbortSignal,
+    options?: SessionHandleReadOptions,
   ): Promise<SessionHandleReadResult> {
-    const source = await this.storage.readStoredLog(path, this.id, signal)
+    const source = await this.storage.readStoredLog(path, this.id, options?.signal, options?.trackAppend)
     if (source.events.length < this.observedLength) {
       throw new Error(`session "${this.id}": stored log shrank below a previously observed prefix (${source.events.length} < ${this.observedLength})`)
     }
@@ -186,6 +186,7 @@ export class JsonlSessionHandle implements SessionHandle {
       eventState: source.eventState,
       events: source.events.slice(offset, offset + length),
       ...(source.revision === undefined ? {} : { revision: source.revision }),
+      ...(source.appendedToRevision === undefined ? {} : { appendedToRevision: source.appendedToRevision }),
     }
   }
 

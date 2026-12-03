@@ -984,7 +984,7 @@ describe('delivery card interactions', () => {
     expect(preview).toHaveBeenCalledTimes(2)
     expect(preview).toHaveBeenLastCalledWith('report-0.docx')
     fireEvent.click(view.getByRole('button', { name: 'More file actions for report-0.docx' }))
-    fireEvent.click(view.getByRole('menuitem', { name: 'Open in default app' }))
+    fireEvent.click(view.getByRole('menuitem', { name: 'Open a copy in the default app' }))
     expect(props.openPresented).toHaveBeenCalledWith('child-session', 2, 0, 'open', 'report-0.docx', undefined)
     fireEvent.click(view.getByRole('button', { name: 'Collapse delivered files' }))
     expect(view.container.querySelectorAll('[data-presented-file]')).toHaveLength(4)

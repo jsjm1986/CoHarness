@@ -4,7 +4,7 @@ import type {} from '@deepseek-ai/cordis-plugin-loader'
 import type {} from '@deepseek-ai/dsh-settings'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
-import { BlockAssembler, ReasoningEffortId, type LlmRuntime, type GenerateOptions, type RequestUserInput, type FinishReason, type TextBlock } from '@deepseek-ai/dsh-llm'
+import { BlockAssembler, ReasoningEffortId, type LlmRuntime, type GenerateOptions, type RequestUserInput, type FinishReason, type TextBlock, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { Config as OfficialNativeConfig } from '@deepseek-ai/dsh-llm-deepseek-api-key'
 import { deadline, timeoutOf } from '@deepseek-ai/dsh-timeout'
 import { deepFreeze } from '@deepseek-ai/dsh-util-values'
@@ -61,6 +61,61 @@ function assembledText(assembler: BlockAssembler): string {
   // Non-text starts, deltas and completed blocks are rejected before assembly.
   const blocks = assembler.blocks() as TextBlock[]
   return blocks.map(block => block.text).join('')
+}
+
+interface TextLength {
+  bytes: number
+  first: number
+  last: number
+  closed: boolean
+}
+
+function joinsSurrogates(left: number, right: number): boolean {
+  return left >= 0xD800 && left <= 0xDBFF && right >= 0xDC00 && right <= 0xDFFF
+}
+
+/** Count UTF-8 bytes in canonical block order without joining the accumulated translation. */
+class TranslationByteLimit {
+  private readonly blocks = new Map<number, TextLength>()
+  private bytes = 0
+
+  constructor(private readonly limit: number) {}
+
+  accepts(chunk: StreamChunk): boolean {
+    if (chunk.type !== 'text-delta' && chunk.type !== 'block-start' && chunk.type !== 'block-end') return true
+    let block = this.blocks.get(chunk.index)
+    if (block === undefined) {
+      block = { bytes: 0, first: NaN, last: NaN, closed: false }
+      this.blocks.set(chunk.index, block)
+    }
+    if (block.closed || chunk.type === 'block-start') return true
+    if (chunk.type === 'block-end') {
+      // BlockAssembler keeps the first authoritative end and discards later deltas and closes.
+      block.closed = true
+      this.bytes -= block.bytes
+      block.bytes = 0
+      block.first = block.last = NaN
+    }
+    const text = chunk.type === 'text-delta' ? chunk.text : (chunk.block as TextBlock).text
+    if (text.length !== 0) {
+      const first = text.charCodeAt(0)
+      const extra = Buffer.byteLength(text) - (joinsSurrogates(block.last, first) ? 2 : 0)
+      if (block.bytes === 0) block.first = first
+      block.bytes += extra
+      this.bytes += extra
+      block.last = text.charCodeAt(text.length - 1)
+    }
+    if (this.bytes <= this.limit) return true
+    // Only adjacent blocks containing halves of the same scalar can lower the byte count.
+    if (this.bytes - 2 * (this.blocks.size - 1) > this.limit) return false
+    let exact = this.bytes, prior = NaN
+    for (const part of this.blocks.values()) {
+      if (part.bytes === 0) continue
+      if (joinsSurrogates(prior, part.first)) exact -= 2
+      prior = part.last
+    }
+    return exact <= this.limit
+  }
 }
 
 function awaitMetadata<T>(start: () => Promise<T>, signal: AbortSignal, track: (work: Promise<unknown>) => void): Promise<T> {
@@ -212,7 +267,7 @@ export async function translateWithDeepSeek(ctx: Context, spec: PaidTranslationS
     // Durable storage can outlast the admitted owner, credentials, or model catalog.
     await authorize()
     timeout.signal.throwIfAborted()
-    const assembler = new BlockAssembler()
+    const assembler = new BlockAssembler(), budget = new TranslationByteLimit(config.maxResponseBytes)
     let terminal: FinishReason | undefined
     for await (const chunk of prepared.stream(options, { authorize, assertCurrent })) {
       timeout.signal.throwIfAborted()
@@ -223,8 +278,7 @@ export async function translateWithDeepSeek(ctx: Context, spec: PaidTranslationS
       }
       assembler.push(chunk)
       if (chunk.type === 'finish') terminal = chunk.reason
-      const text = assembledText(assembler)
-      if (Buffer.byteLength(text, 'utf8') > config.maxResponseBytes) {
+      if (!budget.accepts(chunk)) {
         throw new TranslationError('TRANSLATION_RESPONSE_LIMIT', 'Native Flash translation exceeds the configured response limit')
       }
     }

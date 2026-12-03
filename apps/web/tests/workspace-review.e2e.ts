@@ -150,7 +150,7 @@ describe('web e2e: delivered files and historical review', () => {
     // one, so the default-app row and its overflow menu are
     // environment-dependent chrome.
     const reviewSnapshot = (await captureStableAria(page, '[data-changes-review]', scaffold.workspaceCwd))
-      .replace(/\n *- button "Open [^\n]* in default app":\n *- img/g, '')
+      .replace(/\n *- button "Open [^\n]* in the default app":\n *- img/g, '')
       .replace(/\n *- button "More file actions for [^\n]*":\n *- img/g, '')
     await compareOrRefreshGolden(join(DIRECTORY, 'review.expected.md'), reviewSnapshot, webSnapshotMode())
     await review.locator('[data-review-tool="split"]').click()
@@ -616,9 +616,9 @@ describe('web e2e: delivered files and historical review', () => {
       appsGate.resolve()
       await menu.getByText('Could not load applications', { exact: true }).waitFor()
       await auditWorkflowState(target, 'deliverables', 'native-applications-failed', menu)
-      await menu.getByRole('menuitem', { name: 'Open in default app', exact: true }).click()
+      await menu.getByRole('menuitem', { name: 'Open a copy in the default app', exact: true }).click()
       await target.mouse.move(0, 0)
-      await expect.poll(() => status.innerText()).toBe('Opening…')
+      await expect.poll(() => status.innerText()).toBe('Opening a copy…')
       expect(await more.isDisabled()).toBe(true)
       await auditWorkflowState(target, 'deliverables', 'native-open-pending', card)
       openGate.resolve()
@@ -628,11 +628,12 @@ describe('web e2e: delivered files and historical review', () => {
       await compareWorkflowGolden(join(DIRECTORY, 'native-open-error.expected.md'),
         await captureStableAria(target, '[data-presented-file]', host.workspaceCwd), webSnapshotMode())
       await more.click()
-      await menu.getByRole('menuitem', { name: 'Fixture Editor (default)', exact: true }).waitFor()
+      await menu.getByRole('menuitem', { name: 'Open a copy in Fixture Editor (default)', exact: true }).waitFor()
       await auditWorkflowState(target, 'deliverables', 'native-application-chooser', menu)
-      await menu.getByRole('menuitem', { name: 'Fixture Editor (default)', exact: true }).click()
+      const nativeMenuSnapshot = await menu.ariaSnapshot()
+      await menu.getByRole('menuitem', { name: 'Open a copy in Fixture Editor (default)', exact: true }).click()
       await target.mouse.move(0, 0)
-      await expect.poll(() => status.innerText()).toBe('Opened in default app')
+      await expect.poll(() => status.innerText()).toBe('Requested to open a private copy')
       expect(open.mock.calls.at(-1)?.[0].payload).toEqual({ path: join(host.workspaceCwd, 'review.txt'), action: 'open', application: 'fixture.editor' })
       await auditWorkflowState(target, 'deliverables', 'native-open-retried', card)
       open.mockImplementationOnce(async (request) => {
@@ -640,7 +641,7 @@ describe('web e2e: delivered files and historical review', () => {
         return { rpcId: request.rpcId, result: { ok: false, error: { code: 'internal', message: 'Directory open unavailable', details: {} } } }
       })
       await more.click()
-      await menu.getByRole('menuitem', { name: 'Open containing folder', exact: true }).click()
+      await menu.getByRole('menuitem', { name: 'Open original file’s folder', exact: true }).click()
       await target.mouse.move(0, 0)
       await expect.poll(() => status.innerText()).toBe('Opening containing folder…')
       expect(await more.isDisabled()).toBe(true)
@@ -650,7 +651,7 @@ describe('web e2e: delivered files and historical review', () => {
       expectTextContrast(await captureTextContrast(target, [{ label: 'reveal-error', text: status, region: card.locator('[role="status"]') }], 'deliverables-native-reveal-error'))
       await auditWorkflowState(target, 'deliverables', 'native-reveal-failed', card)
       await more.click()
-      await menu.getByRole('menuitem', { name: 'Open containing folder', exact: true }).click()
+      await menu.getByRole('menuitem', { name: 'Open original file’s folder', exact: true }).click()
       await target.mouse.move(0, 0)
       await expect.poll(() => status.innerText()).toBe('Requested to open the containing folder')
       expect(open.mock.calls.at(-1)?.[0].payload).toEqual({ path: join(host.workspaceCwd, 'review.txt'), action: 'reveal' })
@@ -693,7 +694,7 @@ describe('web e2e: delivered files and historical review', () => {
         return { rpcId: request.rpcId, result: { ok: false, error: { code: 'internal', message: 'Review reveal unavailable', details: {} } } }
       })
       await nativeMore.click()
-      await menu.getByRole('menuitem', { name: 'Open containing folder', exact: true }).click()
+      await menu.getByRole('menuitem', { name: 'Open original file’s folder', exact: true }).click()
       await expect.poll(() => native.isDisabled()).toBe(true)
       expect(await nativeMore.isDisabled()).toBe(true)
       reviewRevealGate.resolve()
@@ -709,7 +710,7 @@ describe('web e2e: delivered files and historical review', () => {
       await nativeMore.click()
       const [revealRetry] = await Promise.all([
         target.waitForResponse(response => new URL(response.url()).pathname === '/api/host.openPath'),
-        menu.getByRole('menuitem', { name: 'Open containing folder', exact: true }).click(),
+        menu.getByRole('menuitem', { name: 'Open original file’s folder', exact: true }).click(),
       ])
       expect(await revealRetry.json()).toMatchObject({ result: { ok: true } })
       await expect.poll(() => native.getAttribute('data-error')).toBeNull()
@@ -720,6 +721,25 @@ describe('web e2e: delivered files and historical review', () => {
         { path: join(host.workspaceCwd, 'review.txt'), action: 'reveal' },
       ])
       expect(await review.textContent()).toContain('after the turn')
+      const filePath = join(host.workspaceCwd, 'review.txt')
+      const contents = await readFile(filePath)
+      try {
+        await writeFile(filePath, Buffer.from([0, 1, 2, 3]))
+        await review.locator('[data-review-tool="open-file"]').click()
+        const binary = target.getByRole('region', { name: 'review.txt', exact: true })
+        await binary.locator('[data-workspace-file-bytes]').waitFor()
+        const copy = binary.getByRole('button', { name: 'Open a copy in the default app', exact: true })
+        const original = binary.getByRole('button', { name: 'Locate original in file manager', exact: true })
+        await compareWorkflowGolden(join(DIRECTORY, 'native-file-actions.expected.md'),
+          nativeMenuSnapshot + '\n' + await binary.ariaSnapshot(), webSnapshotMode())
+        const registered = open.mock.calls.length
+        await copy.click()
+        await expect.poll(() => open.mock.calls.length).toBe(registered + 1)
+        await original.click()
+        await expect.poll(() => open.mock.calls.slice(registered).map(([request]) => request.payload)).toEqual([
+          { path: filePath, action: 'open' }, { path: filePath, action: 'reveal' },
+        ])
+      } finally { await writeFile(filePath, contents) }
       expect(tripwire.pageErrors).toEqual([])
     } catch (error) { await saveFailureShot(target, 'workspace-review-native-actions'); throw error }
     finally {
@@ -730,7 +750,7 @@ describe('web e2e: delivered files and historical review', () => {
 
   it('owns only its review goldens', async () => {
     await assertFixtureInventory(DIRECTORY, ['review.expected.md', 'native-open-error.expected.md', 'multiple-files.expected.md',
-      'storage-incomplete.expected.md', 'summary-unavailable.expected.md', 'review-native-errors.expected.md'])
+      'storage-incomplete.expected.md', 'summary-unavailable.expected.md', 'review-native-errors.expected.md', 'native-file-actions.expected.md'])
   })
 
   it('reopens the recorded review on an independent Host after the current file is deleted', async () => {

@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
+import { createAssistantMessage, createToolResultMessage, createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SESSION_FORMAT_VERSION, Session, SessionId } from '@deepseek-ai/dsh-session'
 import { installLlmReplay, type ReplayEntry, type ReplayHandle } from '@deepseek-ai/dsh-llm-replay'
 import type { AgentHandle } from '@deepseek-ai/dsh-agent'
@@ -23,15 +23,27 @@ import { auditWorkflowState, compareWorkflowGolden, workflowMatrixEnabled } from
 
 const run = promisify(execFile)
 
-function history(): string {
+function history(toolMeta?: Record<string, number>): string {
   const session = Session.create(SessionId('experimental-panels-source'))
-  for (let turn = 1; turn <= 100; turn++) {
+  const turns = toolMeta === undefined ? 100 : 1
+  for (let turn = 1; turn <= turns; turn++) {
     session.append('turn/start', { turn })
     session.append('user/message', createUserMessage({ content: [{ type: 'text', text: `Inspect local changes ${turn}.` }], source: { kind: 'user' } }), { surfaceOp: 'append' })
     session.append('step/start', { turn, step: 1 })
     session.append('assistant/message', { stream: [], turn, step: 1,
       message: createAssistantMessage({ content: [{ type: 'text', text: `Local inspection ${turn} is complete.` }], source: { provider: 'fixture', model: 'fixture' } }),
     }, { surfaceOp: 'append' })
+    if (toolMeta !== undefined) {
+      const id = ToolCallId('inspect-record')
+      const tool = { type: 'tool-call' as const, id, name: 'inspect_record', arguments: '{}' }
+      session.append('assistant/message', { stream: [], turn, step: 1,
+        message: createAssistantMessage({ content: [tool], source: { provider: 'fixture', model: 'fixture' } }),
+      }, { surfaceOp: 'append' })
+      const call = session.append('tool/call', { turn, step: 1, callId: id, name: tool.name, arguments: tool.arguments })
+      session.append('tool/result', { turn, step: 1, meta: toolMeta,
+        message: createToolResultMessage({ callId: id, isError: false, content: [{ type: 'text', text: 'Inspected record.' }] }),
+      }, { surfaceOp: 'append', sourceEventSeqs: [call.seq] })
+    }
     session.append('step/end', { turn, step: 1 })
     session.append('turn/end', { turn, reason: { kind: 'completed' } })
   }
@@ -452,6 +464,45 @@ describe('web e2e: opt-in panel interactions', () => {
       throw error
     } finally { await page.close() }
   }, 120_000)
+
+  it('reads the tail of a recorded field name in raw and live Chat details', async () => {
+    const prefix = 'f'.repeat(511) + '💡'
+    const key = prefix + 'field-tail'
+    const meta = { [key]: 1, ...Object.fromEntries(Array.from({ length: 55 }, (_, index) => [`counter-${index}`, index])) }
+    const id = await seedSession(scaffold, history(meta), 'inspector-recorded-fields')
+    await (await scaffold.ctx.workspaceRegistry.create(scaffold.workspaceCwd)).attachSession(id)
+    const page = await open(id, null)
+    try {
+      await page.locator('[data-workbench-duplicate-title]').filter({ hasText: 'Inspect local changes 1.' }).waitFor()
+      await page.locator('[data-forge-header]').click()
+      await page.locator('[data-sidebar-right-panel]').getByRole('button', { name: 'New tab', exact: true }).click()
+      await page.getByRole('button', { name: 'Session Log', exact: true }).click()
+      const raw = page.locator('section[aria-label="Raw Log"]')
+      await raw.getByRole('button', { name: 'tool/result', exact: true }).click()
+      await raw.getByRole('button', { name: 'Inspect data', exact: true }).click()
+      await raw.getByRole('button', { name: 'Inspect meta', exact: true }).click()
+      await raw.getByRole('button', { name: 'Show more', exact: true }).click()
+      await raw.getByText('counter-54:', { exact: true }).waitFor()
+      await raw.getByRole('button', { name: 'Previous page', exact: true }).click()
+      const fieldButton = { name: prefix + '…:', exact: true }
+      await raw.getByRole('button', fieldButton).click()
+      await raw.getByRole('button', { name: 'Show more', exact: true }).click()
+      await raw.getByText('"field-tail"', { exact: false }).waitFor()
+      await raw.getByRole('combobox', { name: 'Presentation' }).selectOption('chat-node')
+      const chat = page.locator('section[aria-label="Chat Group"]')
+      await chat.getByRole('button', { name: 'tool-call', exact: true }).click()
+      for (const field of ['data:', 'root:', 'meta:']) await chat.locator('summary').filter({ has: page.getByText(field, { exact: true }) }).click()
+      await chat.getByRole('button', fieldButton).click()
+      const label = chat.getByRole('button', { name: 'Back to parent', exact: true }).locator('xpath=..')
+      await label.getByRole('button', { name: 'Show more', exact: true }).click()
+      const namePage = chat.getByText('"field-tail"', { exact: false })
+      await namePage.waitFor()
+      expect(await namePage.ariaSnapshot()).toMatchInlineSnapshot(`
+        "- strong: "Field name:"
+        - text: "\\"field-tail\\"""
+      `)
+    } finally { await page.close() }
+  })
 
   it('opens deep log details, filters types and changes Inspector presentation on phones', async () => {
     const page = await open()

@@ -235,4 +235,25 @@ describe('PlanReadStore', () => {
     expect(store.state.getSnapshot()[ADDRESS]).toBeUndefined()
     await store.dispose()
   })
+
+  it('a late read on the old connection cannot retire the new connection’s read for the same address', async () => {
+    const previous = Promise.withResolvers<ChatSnapshot>()
+    const current = Promise.withResolvers<ChatSnapshot>()
+    const read = vi.fn().mockReturnValueOnce(previous.promise).mockReturnValueOnce(current.promise)
+    const { sessions, released } = fake(read)
+    const store = new PlanReadStore(sessions)
+    const old = store.load(ADDRESS)
+    await Promise.resolve()
+    store.reset()
+    const fresh = store.load(ADDRESS)
+    previous.resolve(chatWith([planNode('c-1', 'Old')]))
+    await old
+    const joined = store.load(ADDRESS)
+    expect(joined).toBe(fresh)
+    current.resolve(chatWith([planNode('c-1', 'Restored')]))
+    await joined
+    expect(store.state.getSnapshot()[ADDRESS]).toMatchObject({ status: 'ready', plan: { title: 'Restored' } })
+    expect(released).toHaveBeenCalledTimes(2)
+    await store.dispose()
+  })
 })

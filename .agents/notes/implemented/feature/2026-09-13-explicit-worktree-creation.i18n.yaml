@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-09-13-explicit-worktree-creation.md
 document:
-  en: 964d93310998eb91ba190445868001e3244274a3
-  zh: bc1deb4303dac6a94ec8558c2830fe793a0f20c9
+  en: c09ff324263ec4316ec5f08a6055afc067c6c811
+  zh: 5933b25fa9e11c36b8aa8849044a52b3f15c2d77
 /agent-note-explicit-worktree-creation:
   en: 68d9e5eab7671458
   zh: fc889567986f2bbe
@@ -12,8 +12,8 @@ document:
   en: 12ab239ab0c58e31
   zh: c32874442ce66041
 /agent-note-explicit-worktree-creation/decision:
-  en: f87f49fc9c70afed
-  zh: 02b8b4682242d554
+  en: 356107e7919da815
+  zh: 1f639fc8c480ae89
 /agent-note-explicit-worktree-creation/alternatives-considered:
   en: 72d42e892a37b94c
   zh: 92a14a51c6a89c53

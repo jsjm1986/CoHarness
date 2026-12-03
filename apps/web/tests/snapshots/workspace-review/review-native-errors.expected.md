@@ -8,7 +8,7 @@
   - img
 - button "Open review.txt in sidebar":
   - img
-- button "Open review.txt in default app":
+- button "Open a copy of review.txt in the default app":
   - img
 - tooltip "Could not open. Click to retry."
 - button "More file actions for review.txt":
@@ -24,7 +24,7 @@
   - img
 - button "Open review.txt in sidebar":
   - img
-- button "Open review.txt in default app":
+- button "Open a copy of review.txt in the default app":
   - img
 - tooltip "Could not open containing folder. Try again."
 - button "More file actions for review.txt":

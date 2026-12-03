@@ -123,6 +123,7 @@ export interface LocalTarget {
 
 /** Result of probing a path: null when it does not exist. */
 export interface PathInfo {
+  directoryIdentity?: readonly [device: string, inode: string]
   version: FsVersion
   mode: number
   type: 'file' | 'directory' | 'other'
@@ -263,12 +264,15 @@ async function probeStats<T extends Stats | BigIntStats>(
 /**
  * Probe a path for its version, mode, type, and size. Null if absent.
  * @param absolutePath - the path to stat (typically a target key; symlinks are followed).
+ * @param directoryIdentity - include POSIX or Windows device and inode for directories.
  * @returns the metadata, or null when the path — or a parent segment — does not exist.
  */
-export async function probe(absolutePath: string): Promise<PathInfo | null> {
+export async function probe(absolutePath: string, directoryIdentity = false): Promise<PathInfo | null> {
   const info = await probeStats(absolutePath, path => stat(path, { bigint: true }))
   if (!info) return null
   return {
+    ...(directoryIdentity && info.isDirectory() && info.ino !== 0n
+      ? { directoryIdentity: [String(info.dev), String(info.ino)] as const } : {}),
     version: versionOf(info),
     mode: Number(info.mode & 0o777n),
     type: pathType(info),

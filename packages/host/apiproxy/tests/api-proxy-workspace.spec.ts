@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
@@ -255,18 +255,29 @@ describe('host.openPath', () => {
     writeFileSync(target, 'document')
     expect((await api.host.openPath(request({ path: target }), new AbortController().signal)).result)
       .toEqual({ ok: true, value: { opened: true } })
-    expect(opened).toEqual([target])
+    expect(opened).toHaveLength(1)
+    expect(opened[0]).not.toBe(target)
+    const [copy] = opened
+    if (copy === undefined) throw new Error('desktop opener did not receive a copy')
+    expect(readFileSync(copy, 'utf8')).toBe('document')
   })
 
   it('propagates abort into the native boundary as a cancelled RPC error', async () => {
+    const entered = Promise.withResolvers<AbortSignal>()
     const { api, root } = await harness(undefined, undefined, {
       openPath: (_path, signal) => new Promise((_resolve, reject) => {
         signal.addEventListener('abort', () => { reject(new Error('aborted')) }, { once: true })
+        entered.resolve(signal)
       }),
     })
+    const target = join(root, 'a.txt')
+    writeFileSync(target, 'document')
     const abort = new AbortController()
-    const pending = api.host.openPath(request({ path: join(root, 'a.txt') }), abort.signal)
+    const pending = api.host.openPath(request({ path: target }), abort.signal)
+    const openerSignal = await Promise.race([entered.promise, pending])
+    expect(openerSignal).toBeInstanceOf(AbortSignal)
     abort.abort()
+    expect(openerSignal).toMatchObject({ aborted: true })
     expect((await pending).result).toMatchObject({ ok: false, error: { code: 'cancelled' } })
   })
 })

@@ -270,6 +270,20 @@ describe('ScopeControl', () => {
     expect(loadEnvironments).toHaveBeenLastCalledWith()
   })
 
+  it('reloads an open space directory only after the replacement account has been verified', () => {
+    const loadEnvironments = vi.fn(async () => {})
+    const ui = render(<ScopeControl {...scopeProps(snapshot({ environments: { items: [], nextCursor: 'more' } }), { loadEnvironments })} />)
+    fireEvent.click(screen.getByRole('button', { name: t('scope.aria') }))
+    expect(loadEnvironments).not.toHaveBeenCalled()
+    ui.rerender(<ScopeControl {...scopeProps(snapshot({ contextVerified: false }), { loadEnvironments })} />)
+    expect(loadEnvironments).not.toHaveBeenCalled()
+    const context = { ...projectContext, user: { ...projectContext.user, id: 8 } }
+    ui.rerender(<ScopeControl {...scopeProps(snapshot({ context }), { loadEnvironments })} />)
+    expect(loadEnvironments).toHaveBeenCalledExactlyOnceWith()
+    ui.rerender(<ScopeControl {...scopeProps(snapshot({ context, environmentsError: true }), { loadEnvironments })} />)
+    expect(loadEnvironments).toHaveBeenCalledTimes(1)
+  })
+
   it('keeps transient input in this tab and offers the prepared environment in a new tab', () => {
     const openEnvironmentTab = vi.fn()
     const dismissScopeOffer = vi.fn()

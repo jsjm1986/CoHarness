@@ -144,8 +144,12 @@ it.each(['load', 'select'] as const)('ignores a rejected old %s after a newer re
     } else f.directory.dispose()
     const established = f.directory.store.getSnapshot()
     if (operation === 'select' && replace !== 'dispose') expect(established.pending).toBeNull()
-    pending.reject(new TypeError('Synthetic abandoned operation'))
-    await expect(outcome).resolves.toBeInstanceOf(TypeError)
+    if (operation === 'load' && replace === 'dispose') {
+      await expect(outcome).resolves.toMatchObject({ name: 'AbortError' })
+    } else {
+      pending.reject(new TypeError('Synthetic abandoned operation'))
+      await expect(outcome).resolves.toBeInstanceOf(TypeError)
+    }
     expect(f.directory.store.getSnapshot()).toBe(established)
   }
 })

@@ -1674,9 +1674,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'true when `child` is `parent` or a descendant of it.',
       },
       {
-        signature: 'abstract stat(target: FsTarget, signal?: AbortSignal): Promise<FsInfo | undefined>',
+        signature: 'abstract stat(target: FsTarget, signal?: AbortSignal, options?: { directoryIdentity?: boolean }): Promise<FsInfo | undefined>',
         description: 'Return target metadata, or `undefined` when the target does not exist.',
-        parameters: [{ name: 'target', description: 'the resolved target to stat.' }, { name: 'signal', description: 'aborts the metadata round-trip.' }],
+        parameters: [{ name: 'target', description: 'the resolved target to stat.' }, { name: 'signal', description: 'aborts the metadata round-trip.' }, { name: 'options', description: 'request stable object identity for a directory when the backend can supply it.' }],
         returns: 'metadata only, never content; undefined for an absent target.',
       },
       {
@@ -7647,7 +7647,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'FsInfo',
-    declaration: 'export interface FsInfo {\n    version: FsVersion;\n    type: \'file\' | \'directory\' | \'other\';\n    size?: number;\n}',
+    declaration: 'export interface FsInfo {\n    directoryIdentity?: readonly [\n        device: string,\n        inode: string\n    ];\n    version: FsVersion;\n    type: \'file\' | \'directory\' | \'other\';\n    size?: number;\n}',
   },
   {
     name: 'FsMoveOutcome',
@@ -9639,11 +9639,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionHandleReadOptions',
-    declaration: 'export interface SessionHandleReadOptions {\n    readonly signal?: AbortSignal;\n}',
+    declaration: 'export interface SessionHandleReadOptions {\n    readonly trackAppend?: boolean;\n    readonly signal?: AbortSignal;\n}',
   },
   {
     name: 'SessionHandleReadResult',
-    declaration: 'export interface SessionHandleReadResult {\n    readonly revision?: SessionPersistenceRevision;\n    readonly eventState: SessionSeedEventState;\n    readonly events: readonly SessionEvent[];\n}',
+    declaration: 'export interface SessionHandleReadResult {\n    readonly revision?: SessionPersistenceRevision;\n    readonly appendedToRevision?: SessionPersistenceRevision;\n    readonly eventState: SessionSeedEventState;\n    readonly events: readonly SessionEvent[];\n}',
   },
   {
     name: 'SessionHeader',

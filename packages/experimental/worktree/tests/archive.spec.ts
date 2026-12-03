@@ -1,5 +1,5 @@
-import { access, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { access, writeFile, symlink } from 'node:fs/promises'
+import { join, relative } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
@@ -27,7 +27,7 @@ import WorktreeService, { CREATED_RECORD, worktreeProjection } from '../src/inde
 import type { WorktreeCleanup } from '../src/index.ts'
 import * as removal from '../src/removal.ts'
 import { git, repository, UnusedSandbox } from './harness.ts'
-import { mkdtemp, realpath, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 
 /** Archive tests only use the query service's listing and observation APIs. */
@@ -288,6 +288,86 @@ describe('archive-triggered worktree cleanup', { timeout: 30_000 }, () => {
     await access(f.worktree.path)
   })
 
+  it('retains a checkout borrowed through a directory alias and skips directories belonging to a different SSH target', async () => {
+    const f = await fixture()
+    const alias = join(f.temporary, 'borrowed-checkout')
+    await mkdir(join(f.worktree.path, 'nested'))
+    await symlink(f.worktree.path, alias, 'junction')
+    const local = f.ctx.sessions.create(SessionId('borrowed-alias'), { meta: { cwd: join(alias, 'nested') } })
+    const remote = '/remote-only/example'
+    f.ctx.sessions.create(SessionId('remote-directory'), { meta: { cwd: remote, sshTarget: 42 } })
+    const resolve = f.ctx.fs.resolve.bind(f.ctx.fs)
+    const reads = vi.spyOn(f.ctx.fs, 'resolve').mockImplementation(async (path, options) => {
+      if (path === remote) throw new Error('Foreign SSH path reached the local filesystem')
+      return resolve(path, options)
+    })
+    await f.ctx.workspaceRegistry.archiveSession(f.session.id)
+    expect(await settled(f)).toMatchObject({ status: 'retained' })
+    await access(f.worktree.path)
+    await f.ctx.workspaceRegistry.unarchiveSession(f.session.id)
+    await f.ctx.workspaceRegistry.archiveSession(local.id)
+    await f.ctx.workspaceRegistry.archiveSession(f.session.id)
+    expect(await settled(f)).toMatchObject({ status: 'removed' })
+    expect(reads.mock.calls.some(([path]) => path === remote)).toBe(false)
+  })
+
+  it('keeps the checkout when directory publication starts before cleanup and completes after admission', async () => {
+    const f = await fixture(), entered = Promise.withResolvers<undefined>(), publish = Promise.withResolvers<undefined>()
+    const other = f.ctx.sessions.create(SessionId('pending-borrower'), { meta: { cwd: f.root } })
+    const borrower = agentFor(f.ctx, other)
+    await f.ctx.agents.register(borrower)
+    const stat = f.ctx.fs.stat.bind(f.ctx.fs), checkout = await f.ctx.fs.resolve(f.worktree.path)
+    let held = false
+    vi.spyOn(f.ctx.fs, 'stat').mockImplementation(async (target, signal) => {
+      const info = await stat(target, signal)
+      if (!held && target.targetKey === checkout.targetKey) {
+        held = true
+        entered.resolve(undefined)
+        await publish.promise
+      }
+      return info
+    })
+    const entering = f.ctx.workingDirectory.set(borrower, f.worktree.path)
+    const joined = Promise.allSettled([entering])
+    try {
+      await entered.promise
+      await f.ctx.workspaceRegistry.archiveSession(f.session.id)
+      const removed = await settled(f)
+      publish.resolve(undefined)
+      expect(await entering).toBe(f.worktree.path)
+      expect(removed).toMatchObject({ status: 'retained' })
+      await access(f.worktree.path)
+    } finally { publish.resolve(undefined); await joined }
+  })
+
+  it('lets working-directory ensure retain its recorded directory on a provider transport failure during removal', async () => {
+    const f = await fixture(), entered = Promise.withResolvers<undefined>(), release = Promise.withResolvers<undefined>()
+    removeCheckout.mockImplementation(async (...args) => {
+      entered.resolve(undefined)
+      await release.promise
+      return actualRemoveCheckout(...args)
+    })
+    cleanups.push(async () => { release.resolve(undefined) })
+    await f.ctx.workingDirectory.set(f.agent, f.root)
+    await f.ctx.workspaceRegistry.archiveSession(f.session.id)
+    await entered.promise
+    const other = f.ctx.sessions.create(SessionId('degraded-reader'), { meta: { cwd: f.root } })
+    const observer = agentFor(f.ctx, other)
+    await f.ctx.agents.register(observer)
+    const resolve = f.ctx.fs.resolve.bind(f.ctx.fs), probed = Promise.withResolvers<undefined>()
+    vi.spyOn(f.ctx.fs, 'resolve').mockImplementation(async (path, options) => {
+      if (path === f.root) { probed.resolve(undefined); throw new Error('fixture provider disconnected') }
+      return resolve(path, options)
+    })
+    const pending = f.ctx.workingDirectory.ensure(observer)
+    const settledRead = Promise.allSettled([pending])
+    try {
+      await probed.promise
+      release.resolve(undefined)
+      expect(await pending).toBe(f.root)
+    } finally { release.resolve(undefined); await settledRead }
+  })
+
   it('treats a subagent child beneath the archived Session as archived', async () => {
     const f = await fixture()
     const child = f.ctx.sessions.create(SessionId('child'), {
@@ -419,7 +499,7 @@ describe('archive-triggered worktree cleanup', { timeout: 30_000 }, () => {
     expect(await f.ctx.workingDirectory.ensure(f.agent)).toBe(f.worktree.path)
   })
 
-  it('holds directory entry into a checkout being removed and leaves other paths alone', async () => {
+  it.each(['absolute', 'relative', 'relative alias subdirectory'] as const)('holds %s directory entry into a checkout being removed and leaves other paths alone', async (spelling) => {
     const f = await fixture()
     const entered = Promise.withResolvers<undefined>()
     const release = Promise.withResolvers<undefined>()
@@ -437,9 +517,21 @@ describe('archive-triggered worktree cleanup', { timeout: 30_000 }, () => {
     await f.ctx.agents.register(otherAgent)
     expect(await f.ctx.workingDirectory.ensure(otherAgent)).toBe(f.root)
     let settledEntry = false
-    const entering = f.ctx.workingDirectory.set(otherAgent, f.worktree.path)
+    const target = spelling === 'absolute' ? f.worktree.path : spelling === 'relative' ? relative(f.root, f.worktree.path) : 'checkout-link/nested'
+    if (spelling === 'relative alias subdirectory') {
+      await mkdir(join(f.worktree.path, 'nested'))
+      await symlink(f.worktree.path, join(f.root, 'checkout-link'), 'junction')
+    }
+    const resolved = await f.ctx.fs.resolve(target, { cwd: f.root })
+    const compared = Promise.withResolvers<undefined>(), contains = f.ctx.fs.contains.bind(f.ctx.fs)
+    vi.spyOn(f.ctx.fs, 'contains').mockImplementation((parent, child) => {
+      const result = contains(parent, child)
+      if (result && child.targetKey === resolved.targetKey) compared.resolve(undefined)
+      return result
+    })
+    const entering = f.ctx.workingDirectory.set(otherAgent, target)
       .then(() => { settledEntry = true }, () => { settledEntry = true })
-    await new Promise(resolve => setTimeout(resolve, 20))
+    await Promise.race([compared.promise, entering])
     expect(settledEntry).toBe(false)
     release.resolve(undefined)
     await entering

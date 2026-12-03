@@ -10,9 +10,9 @@ Translating successive fragments repeatedly reads a growing Session history. A c
 
 ## Decision
 
-A saved translation belongs to its exact provider, languages, source text and recipe in a durable Session. An index starts from committed request/result pairs and advances through appends verified through the live writer. A revision change outside these writes requires rereading the current source. Each live Session owns its index, and the translator keeps at most one cold Session index. Size limits govern retention while allowing a complete lookup on a cache miss.
+A saved translation belongs to its exact provider, languages, source text and recipe in a durable Session. An index starts from committed request/result pairs and advances through appends verified through the live writer. A revision change outside these writes requires rereading the current source. Each live Session owns its index, and the translator keeps at most one cold Session index. Size limits govern retention while allowing a complete lookup on a cache miss. An incremental reader can request proof that the previous committed bytes still form the prefix. JSONL tracks digests for at most two such Sessions. A missing or changed prefix requires a new lookup against the committed log.
 
-An expanded reasoning block accounts for its entire source, number of fragments and attempted translation calls, including retries and streaming edits. Once a limit is reached it shows the complete original. Already dispatched requests may have reached the selected service. Host-wide admission bounds parallel calls across readers; canceling a waiting disclosure frees its place.
+An expanded reasoning block accounts for its entire source, number of fragments and attempted translation calls, including retries and streaming edits. Once a limit is reached it shows the complete original. Already dispatched requests may have reached the selected service. Host-wide admission bounds parallel calls across readers; canceling a waiting disclosure frees its place. The native translation provider counts incoming UTF-8 text across stream fragments and preserves the first response-limit or HTTP failure if transport cleanup also fails.
 
 ## Alternatives considered
 

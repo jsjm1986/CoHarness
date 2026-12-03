@@ -1806,7 +1806,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-host-apiproxy`
 
 - `inject`: `agentDefaultModel` · `agents` · `attachments` · `directoryPicker` · `llm` · `sessions` · `subagents` · `sessionQuery` · `tools` · `userQuestions` · `workspaceRegistry`
-- `source`: [`packages/host/apiproxy/src/index.ts:62`](../packages/host/apiproxy/src/index.ts)
+- `source`: [`packages/host/apiproxy/src/index.ts:63`](../packages/host/apiproxy/src/index.ts)
 
 ```ts config-catalog
 /** Gateway plugin configuration. */
@@ -1837,6 +1837,10 @@ export interface Config {
   coldSummaryCacheMaxBytes?: number
   /** Maximum bytes retained by one remote Workspace file operation. */
   workspaceFileMaxBytes?: number
+  /** Total disk reservation for local desktop document copies, in bytes. */
+  desktopCopyMaxBytes?: number
+  /** Maximum number of active and retained local desktop document copies. */
+  desktopCopyMaxFiles?: number
   /** Maximum lines returned by one remote Workspace text page. */
   workspaceFileMaxLines?: number
   /** Maximum Host time to scan archived input receipts, in milliseconds. */

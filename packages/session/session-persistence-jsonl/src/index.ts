@@ -142,6 +142,7 @@ interface StoredLogBase extends FrozenStoredEvents {
 /** A decoded current generation that is already durable. */
 interface CurrentStoredLog extends StoredLogBase {
   readonly status: 'current'
+  readonly appendedToRevision?: PersistenceRevision
 }
 
 /** A migrated historical generation retained until an explicit write open publishes it. */
@@ -334,6 +335,8 @@ class JsonlSessionPersistence extends SessionPersistence {
    * revision guard.
    */
   private readonly coldLogMemo = new Map<SessionId, StoredLog>()
+  /** Small content witnesses survive writer invalidation of the decoded event arrays. */
+  private readonly completePrefixes = new Map<SessionId, { revision: PersistenceRevision; bytes: number; digest: Buffer } | undefined>()
   private readonly listedPaths = new WeakMap<SessionPersistenceSnapshot, { path: string; revision: PersistenceRevision }>()
   /** One joinable decode/migration operation per selected historical Session file revision. */
   private readonly migrationPreparations = new Map<SessionId, MigrationPreparation>()
@@ -1014,19 +1017,49 @@ class JsonlSessionPersistence extends SessionPersistence {
    * @param path - the artifact file to read.
    * @param expectedId - the session identity the artifact must carry.
    * @param signal - optional cancellation for the stat/read/decode work.
+   * @param trackAppend - retain a bounded prefix witness for a caller maintaining a projection.
    * @returns the validated stored log with any torn-tail truncation point.
    */
-  async readStoredLog(path: string, expectedId: SessionId, signal?: AbortSignal): Promise<CurrentStoredLog> {
+  async readStoredLog(path: string, expectedId: SessionId, signal?: AbortSignal, trackAppend = false): Promise<CurrentStoredLog> {
     signal?.throwIfAborted()
     const probe = fileRevision(await stat(path, { bigint: true }))
     const memoized = this.coldLogMemo.get(expectedId)
-    if (memoized?.status === 'current' && memoized.revision === probe) {
+    const startTracking = trackAppend && !this.completePrefixes.has(expectedId)
+    if (startTracking) {
+      this.completePrefixes.set(expectedId, undefined)
+      for (const oldest of this.completePrefixes.keys()) {
+        if (this.completePrefixes.size <= COLD_LOG_MEMO_MAX_ENTRIES) break
+        this.completePrefixes.delete(oldest)
+      }
+    }
+    if (memoized?.status === 'current' && memoized.revision === probe && !startTracking) {
       this.coldLogMemo.delete(expectedId)
       this.coldLogMemo.set(expectedId, memoized)
       return memoized
     }
     const { bytes, identity } = await readStableJsonlFile(path, signal, this.maxReadBytes)
-    return this.decodeStoredLog(path, expectedId, bytes, fileRevision(identity), signal)
+    const revision = fileRevision(identity)
+    if (memoized?.status === 'current' && memoized.revision === revision) {
+      if (memoized.tornTruncateTo === undefined) this.rememberCompletePrefix(expectedId, revision, bytes)
+      return memoized
+    }
+    return this.decodeStoredLog(path, expectedId, bytes, revision, signal)
+  }
+
+  private rememberCompletePrefix(id: SessionId, revision: PersistenceRevision, bytes: Buffer): PersistenceRevision | undefined {
+    if (!this.completePrefixes.has(id)) return undefined
+    const hash = createHash('sha256'), previous = this.completePrefixes.get(id)
+    let appendedToRevision: PersistenceRevision | undefined
+    if (previous !== undefined && previous.bytes < bytes.length) {
+      hash.update(bytes.subarray(0, previous.bytes))
+      if (hash.copy().digest().equals(previous.digest)) appendedToRevision = previous.revision
+      hash.update(bytes.subarray(previous.bytes))
+    } else {
+      hash.update(bytes)
+    }
+    this.completePrefixes.delete(id)
+    this.completePrefixes.set(id, { revision, bytes: bytes.length, digest: hash.digest() })
+    return appendedToRevision
   }
 
   /** Decode and memoize one already-stable current physical snapshot. */
@@ -1083,7 +1116,9 @@ class JsonlSessionPersistence extends SessionPersistence {
     const location = this.locate(parsed.meta)
     validateStoredEvents(parsed.meta, parsed.events, location)
     const { events, ...rest } = parsed
+    const appendedToRevision = rest.tornTruncateTo === undefined ? this.rememberCompletePrefix(expectedId, revision, buffer) : undefined
     const stored: CurrentStoredLog = {
+      ...(appendedToRevision === undefined ? {} : { appendedToRevision }),
       status: 'current',
       ...rest,
       ...freezeStoredEvents(events),

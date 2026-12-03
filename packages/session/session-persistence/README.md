@@ -13,7 +13,7 @@ The persisted unit IS the existing `SessionEvent` (event-sourced model — the l
 
 ## Summary
 
-This package lets applications persist and resume session event logs through a backend-independent API. Readers can create, open, inspect, list, append to, read, flush, and close stored sessions while preserving contiguous append-only history. A completed flush is the durability barrier; readers never receive torn tails or invalid records, and only one writer per session is allowed within a backend instance. Use the shipped [JSONL backend](../session-persistence-jsonl/README.md) for one compressed log per session, or implement another backend with the same observable guarantees. A backend may include the exact revision of the snapshot supplying a handle read alongside its event slice.
+This package lets applications persist and resume session event logs through a backend-independent API. Readers can create, open, inspect, list, append to, read, flush, and close stored sessions while preserving contiguous append-only history. A completed flush is the durability barrier; readers never receive torn tails or invalid records, and only one writer per session is allowed within a backend instance. Use the shipped [JSONL backend](../session-persistence-jsonl/README.md) for one compressed log per session, or implement another backend with the same observable guarantees.
 
 ## Table of Contents
 
@@ -63,6 +63,8 @@ This package lets applications persist and resume session event logs through a b
 | `reservedProjectDraft(id, signal?)` | Read the current user's reservation for an unmaterialized project draft. An authorized Host can adopt the reservation after restoring the Session. |
 | `saveDraftModelSelection(id, selection): Promise<void>` | Commit an unmaterialized project draft's model choice in its tracked reservation before acknowledging selection. Providers without a project reservation return immediately. |
 | `heartbeatDraft(request): Promise<void>` / `releaseDraft(request): Promise<void>` | Renew or release a provider-owned draft lease. Both operations are idempotent and never persist prompt text or credentials. |
+
+A backend may include the exact revision of the snapshot supplying a handle read alongside its event slice. A projection can pass `trackAppend: true` to request append evidence. If a later read returns its previous revision in `appendedToRevision`, the entire earlier event sequence is verified as a prefix. Providers may omit this evidence.
 
 <a id="invariants-every-backend-must-honor"></a>
 ## Invariants every backend must honor

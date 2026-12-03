@@ -44,7 +44,7 @@ describe('durable translation results', () => {
     expect(b.errors).toEqual([])
   })
 
-  it.each([true, false])('reads the prefix once, detects replacements, and works with read revisions=%s', async (versioned) => {
+  it.each(['append evidence', 'revision only', 'stat only'] as const)('uses verified prefix extensions and detects replacements with %s', async (evidence) => {
     const b = await storageFixture(cleanups), original = await b.createSession()
     const storage = new TranslationStorage(b.ctx), signal = new AbortController().signal
     const session = original.session!
@@ -59,7 +59,9 @@ describe('durable translation results', () => {
         if (!start && count === undefined) scans++
         const result = await read(start, count, options)
         returned += result.events.length
-        return versioned ? result : { eventState: result.eventState, events: result.events }
+        if (evidence === 'append evidence') return result
+        const { events, revision, eventState } = result
+        return evidence === 'stat only' || revision === undefined ? { eventState, events } : { eventState, events, revision }
       })
       return handle
     })
@@ -71,8 +73,9 @@ describe('durable translation results', () => {
         return request.text
       })
     }
-    expect(scans).toBe(1)
-    expect(returned).toBeLessThan(350)
+    expect(scans).toBe(evidence === 'append evidence' ? 1 : 21)
+    if (evidence === 'append evidence') expect(returned).toBeLessThan(350)
+    const initialScans = scans
     const external = { ...identity, text: 'fragment 0' }, seq = original.events.length + 250
     const rows = [
       { seq, type: 'plugin:translator/request', data: external },
@@ -82,7 +85,7 @@ describe('durable translation results', () => {
       JSON.stringify({ ...row, time: 42, ignorable: true }) + '\n').join(''))]))
     expect(await storage.run(original.id, external, signal, async () => { throw new Error('use current result') }))
       .toBe('External result')
-    expect(scans).toBe(2)
+    expect(scans).toBe(initialScans + 1)
     const added = { seq: seq + 2, time: 43, type: 'plugin:translator/result',
       data: { requestSeq: seq, text: 'New external value' }, ignorable: true }
     await appendFile(original.file, JSON.stringify(added) + '\n')
@@ -91,7 +94,7 @@ describe('durable translation results', () => {
     const bytes = await readFile(original.file, 'utf8')
     await writeFile(original.file, bytes.replace('New external value', 'Alt external value'))
     expect(await storage.run(original.id, external, signal, dispatch)).toBe('Alt external value')
-    expect(scans).toBe(4)
+    expect(scans).toBe(initialScans + 3)
     expect(dispatch).not.toHaveBeenCalled()
   })
 
@@ -104,6 +107,26 @@ describe('durable translation results', () => {
     })
     expect(await storage.run(original.id, identity, signal, dispatch)).toBe(text)
     expect(dispatch).not.toHaveBeenCalled()
+  })
+
+  it('keeps a same-length external replacement made during a different fragment’s writer flush', async () => {
+    const b = await storageFixture(cleanups), original = await b.createSession()
+    const storage = new TranslationStorage(b.ctx), signal = new AbortController().signal
+    const write = (source: TranslationIdentity, value: string) => storage.run(original.id, source, signal, async (log) => {
+      const seq = await log.request(source); await log.result(seq, value); return value
+    })
+    await write(identity, 'original wording')
+    const flush = b.ctx.sessions.flush.bind(b.ctx.sessions)
+    vi.spyOn(b.ctx.sessions, 'flush').mockImplementationOnce(async (session) => {
+      const prior = await readFile(original.file, 'utf8')
+      expect(prior).toContain('original wording')
+      await writeFile(original.file, prior.replace('original wording', 'external wording'))
+      return flush(session)
+    })
+    await write({ ...identity, text: 'another paragraph' }, 'second translation')
+    const provider = vi.fn(async () => 'unexpected translation')
+    expect(await storage.run(original.id, identity, signal, provider)).toBe('external wording')
+    expect(provider).not.toHaveBeenCalled()
   })
 
   it('requires current body access for a saved result even when the catalog revision is unchanged', async () => {

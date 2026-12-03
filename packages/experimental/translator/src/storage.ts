@@ -58,7 +58,6 @@ export const DEFAULT_MAX_INDEX_CHARS = 2 * 1024 * 1024
 
 interface TranslationIndex {
   revision: SessionPersistenceRevision
-  versionedReads: boolean
   end: number
   chars: number
   requests: Map<SessionSeq, string>
@@ -148,7 +147,7 @@ export class TranslationStorage {
           reader ??= persistence.open(id, 'read', { signal })
           const handle = await reader
           current()
-          const result = await handle.read(start, count, { signal })
+          const result = await handle.read(start, count, { signal, trackAppend: true })
           current()
           return result
         }
@@ -169,32 +168,20 @@ export class TranslationStorage {
             try {
               live()
               const previous = slot.index
-              const priorRevision = previous === undefined ? undefined : previous.versionedReads
-                ? (await read(previous.end, 0)).revision : (await persistence.stat(id, { signal }))?.revision
-              live()
               const snapshot = deepFreeze(structuredClone(data))
               const seq = appendPluginRecord(session, type, snapshot)
               await sessions.flush(session)
               live()
-              const extend = previous !== undefined && previous.revision === priorRevision && previous.end <= seq
-              const sample = extend && !previous.versionedReads ? (await persistence.stat(id, { signal }))?.revision : undefined
-              const start = extend ? previous.end : seq
-              const storedSlice = await read(start, extend ? undefined : 1)
-              const { events } = storedSlice
-              let revision = storedSlice.revision
-              if (revision === undefined && sample !== undefined && sample === (await persistence.stat(id, { signal }))?.revision) {
-                revision = sample
-              }
+              const start = previous !== undefined && previous.end <= seq ? previous.end : seq
+              const { events, revision, appendedToRevision } = await read(start)
               live()
               const stored = events[seq - start]
               if (stored === undefined || pluginRecordOf(stored)?.type !== type || !deepEqualJson(stored.data, snapshot)) throw invalid()
-              if (extend && revision !== undefined && slot.index === previous
-                && previous.end === start && previous.revision === priorRevision) {
-                // A verified writer append extends the observed immutable prefix. Unknown revisions rebuild on lookup.
+              if (previous !== undefined && slot.index === previous && previous.end === start
+                && revision !== undefined && appendedToRevision === previous.revision) {
                 delete slot.index
                 fold(previous, events)
                 previous.revision = revision
-                previous.versionedReads = storedSlice.revision !== undefined
                 this.retain(slot, previous)
               }
               return seq
@@ -262,7 +249,7 @@ export class TranslationStorage {
       if (saved?.revision === revision) return saved.results.get(key)
       delete slot.index
       const slice = await read(0)
-      const index: TranslationIndex = { revision: slice.revision ?? revision, versionedReads: slice.revision !== undefined,
+      const index: TranslationIndex = { revision: slice.revision ?? revision,
         end: 0, chars: 0, requests: new Map(), results: new Map() }
       fold(index, slice.events)
       if (slice.revision !== undefined || (await persistence.stat(id, { signal }))?.revision === revision) this.retain(slot, index)

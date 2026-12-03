@@ -25,7 +25,7 @@ function fixture(preferences: TestPreferences = {}) {
   const ctx = new Context(); roots.push(ctx)
   const resolve = vi.fn((request: TranslationRequest) => ({ sourceLanguage: 'auto', ...request }))
   const translate = vi.fn<Context['translator']['translate']>(async () => 'translated')
-  const availableProviders = vi.fn(async (): Promise<readonly TranslationProvider[]> => ['bing', 'google'])
+  const availableProviders = vi.fn<Context['translator']['availableProviders']>(async () => ['bing', 'google'])
   ctx.provide('translator', { maxTextChars: 32, resolve, translate, availableProviders } as never)
   const resolveAgent = vi.fn<Context['sessionController']['resolveAgent']>(async () => ({ agent: {} as never }))
   ctx.provide('sessionController', { resolveAgent } as never)
@@ -222,6 +222,36 @@ it('preserves cancellation after a held native route catalog settles', async () 
   caller.abort(reason)
   pending.resolve(['bing', 'google'])
   await expect(task).rejects.toBe(reason)
+})
+
+it('withdraws a held preferences query and drains its accepted route lookup before disposal', async () => {
+  const b = fixture(), physical = Promise.withResolvers<readonly TranslationProvider[]>()
+  const entered = Promise.withResolvers<AbortSignal>(), caller = new AbortController()
+  b.availableProviders.mockImplementationOnce(async (effective) => {
+    if (effective === undefined) throw new Error('Expected a cancellation signal')
+    entered.resolve(effective)
+    return physical.promise
+  })
+  const query = b.controller.limits(caller.signal)
+  const settled = Promise.allSettled([query])
+  const effective = await entered.promise
+  const withdrawn = new Promise<void>((resolve) => { effective.addEventListener('abort', () => { resolve() }, { once: true }) })
+  let retired = false
+  const disposal = b.ctx.fiber.dispose().then(() => { retired = true })
+  try {
+    await Promise.race([withdrawn, disposal])
+    expect(effective.aborted).toBe(true)
+    expect(caller.signal.aborted).toBe(false)
+    await expect(query).rejects.toBe(effective.reason)
+    expect(retired).toBe(false)
+    await expect(b.controller.limits(caller.signal)).rejects.toBe(effective.reason)
+    expect(b.availableProviders).toHaveBeenCalledTimes(1)
+  } finally {
+    physical.resolve(['bing', 'google'])
+    await settled
+    await disposal
+  }
+  expect(retired).toBe(true)
 })
 
 it('shares bounded dispatch across Sessions and releases canceled waiting capacity', async () => {

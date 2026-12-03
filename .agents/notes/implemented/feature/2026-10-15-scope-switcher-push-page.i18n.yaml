@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-10-15-scope-switcher-push-page.md
 document:
-  en: 0d02a0180c883a9a5fdf04d537acef6c1ba427f4
-  zh: ff39b24d127649e12374f7c412ad333fe1317090
+  en: e620504a1f81c54d48418f9d854014c090a7b948
+  zh: f7611905bb98f28fa28c892fccbf3d297ea49636
 /agent-note-scope-switcher-pushes-a-takeover-page-into-the-sidebar-column:
   en: 50be87b614162869
   zh: f2d8a6ffe0fbb0a5
@@ -12,8 +12,8 @@ document:
   en: e81aa0404e565dff
   zh: 33ad1a97b1eed6e4
 /agent-note-scope-switcher-pushes-a-takeover-page-into-the-sidebar-column/decision:
-  en: f4a3b92010b05df1
-  zh: 47f2452b2dd9f4ac
+  en: 571d8c8022d54297
+  zh: 65b0b23c9d6f96e4
 /agent-note-scope-switcher-pushes-a-takeover-page-into-the-sidebar-column/alternatives-considered:
   en: c5c8d895a6501ae3
   zh: f119a5d75f9b6333

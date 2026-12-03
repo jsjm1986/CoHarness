@@ -37,8 +37,8 @@ export interface WorkspaceFileTabInjected {
    * on the next render pass.
    */
   nativeOpenAvailable: () => boolean
-  /** Open the request's file in the operating system's default application through `host.openPath`. */
-  openNativePath: (request: WorkspaceResourceOpenRequest) => Promise<void>
+  /** Open a copy in the default application or locate the original through `host.openPath`. */
+  openNativePath: (request: WorkspaceResourceOpenRequest, action: 'open' | 'reveal') => Promise<void>
   readDocument: ReadWorkspaceDocument
   pdfT: PropsLocale<'sidebarPdf'>['t']
   officeT: PropsLocale<'sidebarOffice'>['t']
@@ -140,7 +140,7 @@ export function WorkspaceFileTab(props:
     close={() => { tab.actions.close() }} labels={{ ...actions, loading: t('previewLoading') }} />
   return <WorkspaceFilePreview key={key} request={request} initialLine={line} read={readPreview} readBytes={readBytesPreview}
     resource={resource} close={() => { tab.actions.close() }} zoomLabels={zoomLabels} view={fileView}
-    nativeOpen={nativeOpenAvailable() ? () => openNativePath(request) : undefined}
+    nativeOpen={nativeOpenAvailable() ? action => openNativePath(request, action) : undefined}
     labels={{ ...actions, previous: t('previewPrevious'), next: t('previewNext'), loading: t('previewLoading'), binary: t('previewBinary'),
-      openNative: t('previewOpenNative'), imageAlt: name => t('previewImage', { name }), imageFailed: t('previewImageFailed') }} />
+      openNative: t('previewOpenNative'), revealOriginal: t('previewLocateOriginal'), imageAlt: name => t('previewImage', { name }), imageFailed: t('previewImageFailed') }} />
 }

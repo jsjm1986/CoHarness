@@ -173,12 +173,13 @@ export class LocalFileSystem extends FileSystem {
     return path === '' || (path !== '..' && !path.startsWith(`..${sep}`) && !isAbsolute(path))
   }
 
-  override async stat(target: FsTarget, signal?: AbortSignal): Promise<FsInfo | undefined> {
+  override async stat(target: FsTarget, signal?: AbortSignal, options?: { directoryIdentity?: boolean }): Promise<FsInfo | undefined> {
     if (signal?.aborted) throw new FsError('stat aborted', 'FS_ABORTED')
-    const info = await probe(target.targetKey)
+    const info = await probe(target.targetKey, options?.directoryIdentity)
     if (signal?.aborted) throw new FsError('stat aborted', 'FS_ABORTED')
     if (!info) return undefined
-    return { version: info.version, type: info.type, size: info.size }
+    return { version: info.version, type: info.type, size: info.size,
+      ...(info.directoryIdentity === undefined ? {} : { directoryIdentity: info.directoryIdentity }) }
   }
 
   override async lstat(path: string, opts?: { cwd?: string }, signal?: AbortSignal): Promise<FsPathInfo | undefined> {

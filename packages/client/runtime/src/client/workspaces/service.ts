@@ -885,11 +885,13 @@ export class WorkspaceRuntime implements IWorkspaces {
   }
 
   /**
-   * Open a filesystem path with the Host operating system's default application.
+   * Open a verified file copy in the default application, or locate the original in its file manager. Directories open in place.
    * @param path - absolute or host-resolvable path.
+   * @param runtimeTarget - captured Runtime; null selects the bootstrap Host, omission uses the current selection.
+   * @param action - select the original with `reveal`; omission opens a file copy in the default application.
    */
-  async openPath(path: string): Promise<void> {
-    const response = await this.selectedApi().host.openPath({ path })
+  async openPath(path: string, runtimeTarget?: SessionRuntimeTarget | null, action?: 'open' | 'reveal'): Promise<void> {
+    const response = await this.selectedApi(runtimeTarget).host.openPath(action === undefined ? { path } : { path, action })
     if (!response.result.ok) {
       throw new Error(`path open failed: ${response.result.error.message}`)
     }

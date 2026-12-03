@@ -220,9 +220,10 @@ export abstract class FileSystem extends Service {
    * Return target metadata, or `undefined` when the target does not exist.
    * @param target - the resolved target to stat.
    * @param signal - aborts the metadata round-trip.
+   * @param options - request stable object identity for a directory when the backend can supply it.
    * @returns metadata only, never content; undefined for an absent target.
    */
-  abstract stat(target: FsTarget, signal?: AbortSignal): Promise<FsInfo | undefined>
+  abstract stat(target: FsTarget, signal?: AbortSignal, options?: { directoryIdentity?: boolean }): Promise<FsInfo | undefined>
 
   /**
    * Return path metadata without following the final path component when it is a

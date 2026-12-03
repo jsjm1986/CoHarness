@@ -143,6 +143,11 @@ export function ScopeControl({
   const pageRef = useRef<HTMLDivElement>(null)
   const backRef = useRef<HTMLButtonElement>(null)
   const phone = useMediaQuery('(max-width: 767px)')
+  useEffect(() => {
+    if (open && state.contextVerified && state.environments === undefined && !state.environmentsLoading && !state.environmentsError) {
+      void loadEnvironments?.()
+    }
+  }, [open, state.contextVerified, state.environments, state.environmentsLoading, state.environmentsError, loadEnvironments])
   useLayoutEffect(() => {
     if (!open || !wide) return
     backRef.current?.focus({ preventScroll: true })
@@ -584,7 +589,7 @@ export function ScopeControl({
       title={scopeTitle}
       disabled={state.scopeBusy}
       onClick={() => {
-        if (!open && state.environments === undefined && !state.environmentsLoading) void loadEnvironments?.()
+        if (!open && state.environments === undefined && state.environmentsError && !state.environmentsLoading) void loadEnvironments?.()
         setOpen(value => !value)
       }}
     >

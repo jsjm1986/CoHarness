@@ -124,6 +124,39 @@ describe('createMemorySource', () => {
     })
   })
 
+  it('keeps fresh entries after the member leaves and returns to a scope during its first read', async () => {
+    const first = Promise.withResolvers<Awaited<ReturnType<MemorySourceDeps['list']>>>()
+    const list = vi.fn<MemorySourceDeps['list']>().mockReturnValueOnce(first.promise)
+      .mockResolvedValueOnce({ ok: true, value: [] }).mockResolvedValueOnce({ ok: true, value: [entry('personal', 'current')] })
+    const test = harness({ list, scopes: async () => ({ ok: true, value: catalog([
+      { scope: { kind: 'personal' }, writable: true, entries: 1 },
+      { scope: { kind: 'workspace', directory: '/project' }, writable: true, entries: 0 },
+    ]) }) })
+    await subscribed(test, async () => {
+      test.source.select(scopeKeyOf({ kind: 'workspace', directory: '/project' }))
+      test.source.select('personal')
+      await vi.waitFor(() => { expect(test.hook.getSnapshot().entries?.[0]?.key).toBe('current') })
+      first.resolve({ ok: true, value: [entry('personal', 'outdated')] })
+      await first.promise
+      expect(test.hook.getSnapshot().entries?.[0]?.key).toBe('current')
+    })
+  })
+
+  it('an accepted write after the last subscriber leaves waits for a new subscriber to reread', async () => {
+    const receipt = Promise.withResolvers<Awaited<ReturnType<MemorySourceDeps['save']>>>()
+    const test = harness({ save: () => receipt.promise })
+    const stop = test.hook.subscribe(() => {})
+    await vi.waitFor(() => { expect(test.hook.getSnapshot().entries).toHaveLength(1) })
+    const writing = test.source.save({ scope: { kind: 'personal' }, key: 'n', kind: 'guidance', summary: 's', content: 'c' })
+    stop()
+    receipt.resolve({ ok: true, value: { ok: true, operation: 'create', entry: entry('personal', 'n') } })
+    await writing
+    expect(test.deps.scopes).toHaveBeenCalledTimes(1)
+    const stopAgain = test.hook.subscribe(() => {})
+    await vi.waitFor(() => { expect(test.deps.list).toHaveBeenCalledTimes(2) })
+    stopAgain()
+  })
+
   it('reports an error snapshot when the catalog read fails', async () => {
     const test = harness({
       scopes: vi.fn(async () => ({

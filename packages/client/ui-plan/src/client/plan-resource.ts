@@ -45,6 +45,7 @@ export class PlanReadStore {
   private readonly lifetime = new AbortController()
   /** The connection generation the current states belong to; a reset aborts it so no older read publishes. */
   private generation = new AbortController()
+  private readonly reads = new Map<string, Promise<void>>()
   private readonly pending = new Set<Promise<void>>()
 
   constructor(private readonly sessions: ISessions) {}
@@ -55,18 +56,26 @@ export class PlanReadStore {
    * @returns after the read settles; the state it publishes carries the outcome.
    */
   load(address: string): Promise<void> {
-    const current = this.state.getSnapshot()[address]
-    if (this.lifetime.signal.aborted || current !== undefined) return Promise.resolve()
-    this.state.update((state) => { state[address] = { status: 'loading' } })
-    const task = this.read(address, AbortSignal.any([this.lifetime.signal, this.generation.signal]))
+    if (this.lifetime.signal.aborted) return Promise.resolve()
+    const existing = this.reads.get(address)
+    if (existing !== undefined) return existing
+    if (this.state.getSnapshot()[address] !== undefined) return Promise.resolve()
+    const { promise, resolve } = Promise.withResolvers<void>()
+    const task = promise.finally(() => {
+      this.pending.delete(task)
+      if (this.reads.get(address) === task) this.reads.delete(address)
+    })
+    this.reads.set(address, task)
     this.pending.add(task)
-    return task.finally(() => { this.pending.delete(task) })
+    resolve(this.read(address, AbortSignal.any([this.lifetime.signal, this.generation.signal])))
+    return task
   }
 
   /** Forget every state and abandon in-flight reads; a replaced connection may reach a Host that no longer serves them. */
   reset(): void {
     this.generation.abort()
     this.generation = new AbortController()
+    this.reads.clear()
     this.state.set({})
   }
 
@@ -78,6 +87,7 @@ export class PlanReadStore {
   }
 
   private async read(address: string, signal: AbortSignal): Promise<void> {
+    this.state.update((state) => { state[address] = { status: 'loading' } })
     let next: PlanRead
     const target = parsePlanAddress(address)
     if (target === undefined) {

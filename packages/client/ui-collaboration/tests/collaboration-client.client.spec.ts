@@ -510,6 +510,51 @@ describe('CollaborationClient', () => {
     client.dispose()
   })
 
+  it('accepts only the continuation of the directory already displayed after a refresh or account change', async () => {
+    const loadContext = vi.fn().mockResolvedValueOnce(personalContext)
+      .mockResolvedValueOnce({ ...personalContext, user: { ...personalContext.user, id: 8 } })
+    const loadEnvironments = vi.fn<NonNullable<CollaborationTransport['loadEnvironments']>>()
+      .mockResolvedValueOnce({ items: [], nextCursor: 'old' }).mockResolvedValueOnce({ items: [], nextCursor: 'new' })
+      .mockResolvedValueOnce({ items: [], nextCursor: 'other' })
+      .mockResolvedValue({ items: [], nextCursor: null })
+    const client = new CollaborationClient(transport({ loadContext, loadEnvironments }))
+    try {
+      await client.load()
+      await client.loadEnvironments()
+      await client.loadEnvironments()
+      await client.loadEnvironments('old')
+      expect(client.getSnapshot().environments?.nextCursor).toBe('new')
+      await client.load(true)
+      await client.loadEnvironments()
+      await client.loadEnvironments('new')
+      await client.loadEnvironments('other')
+      await client.loadEnvironments('other')
+      expect(loadEnvironments.mock.calls.map(([cursor]) => cursor)).toEqual([undefined, undefined, undefined, 'other'])
+    } finally { client.dispose() }
+  })
+
+  it.each(['pending', 'reverified', 'rejected'] as const)('discards previous directory results while context is %s', async (status) => {
+    const refresh = deferred<CollaborationContext>()
+    const page = deferred<CollaborationEnvironmentPage>()
+    const client = new CollaborationClient(transport({
+      loadContext: vi.fn().mockResolvedValueOnce(personalContext).mockReturnValueOnce(refresh.promise),
+      loadEnvironments: vi.fn().mockResolvedValueOnce({ items: [], nextCursor: 'old' }).mockReturnValueOnce(page.promise),
+    }))
+    try {
+      await client.load()
+      await client.loadEnvironments()
+      const more = client.loadEnvironments('old')
+      const verifying = client.load(true)
+      if (status === 'reverified') { refresh.resolve(personalContext); await verifying }
+      if (status === 'rejected') { refresh.reject(new Error('Context unavailable')); await verifying }
+      page.resolve({ items: [], nextCursor: 'obsolete' })
+      await more
+      expect(client.getSnapshot().environments).toEqual({ items: [], nextCursor: 'old' })
+      refresh.resolve(personalContext)
+      await verifying
+    } finally { client.dispose() }
+  })
+
   it('resolves a favorite beyond the first page and drops its metadata when access is withdrawn', async () => {
     const id = '10000000-0000-4000-8000-000000000009'
     localStorage.setItem(`dsh.spaces.favorite.v1.account:7.runtime:${id}`, '1')

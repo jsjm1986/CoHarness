@@ -43,7 +43,7 @@ Personal space groups the existing Workspace tree or flat list by authorized com
 
 Personal computer groups can show the last successful Session-list read time for a connected Runtime with a [current local observation](../runtime/README.md#workspace-and-session-lists). Unobserved computers have no duration label.
 
-Session and Workspace rename inputs reserve IME confirmation Enter for text composition, including Safari's composition-end ordering; a subsequent Enter submits the completed name. A rename or stop-and-archive dialog closes only for the request the member confirmed or cancelled. A later dialog for the same Session keeps its own draft and decision.
+Session and Workspace rename inputs reserve IME confirmation Enter for text composition, including Safari's composition-end ordering; a subsequent Enter submits the completed name. A rename or stop-and-archive dialog closes only for the request the member confirmed or cancelled. A later dialog for the same Session keeps its own draft and decision. When an ordinary archive succeeds, it dismisses earlier stop requests for that Session, including refusals still in transit.
 
 The remote entry's unsent text transfers to the draft writer only after the saved Session and its exact account, Runtime and computer have been confirmed. A different or unavailable Session leaves the text in the entry document.
 

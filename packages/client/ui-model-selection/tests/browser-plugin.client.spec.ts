@@ -9,12 +9,12 @@
  * Scope disposal drops the directory (HMR safety).
  */
 import { Context } from '@deepseek-ai/cordis'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createScope } from '@deepseek-ai/dsh-client-runtime/client'
 import type { SessionId } from '@deepseek-ai/dsh-client-runtime/client'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { TestRemote } from '@deepseek-ai/dsh-client-test-runtime'
-import type { ModelSelection, RpcError } from '@deepseek-ai/dsh-api-remotes/client'
+import type { ConnectionHandle, ModelSelection, RpcError } from '@deepseek-ai/dsh-api-remotes/client'
 import type { CommandContribution, SelectOption } from '@deepseek-ai/dsh-client-ui-commands/client'
 import type { ModelSelectInjected } from '../src/client/slots.ts'
 import { apply, inject } from '../src/client/index.ts'
@@ -348,6 +348,53 @@ describe('ui-model-selection dual entry', () => {
     const snapshot = face.hooks.modelDirectory.getSnapshot()
     expect(snapshot.groups.flatMap(group => group.models.map(model => model.id))).not.toContain('unlisted')
     expect(b.blockOf('s1')).toBeUndefined()
+  })
+
+  it('releases live Session blocks and invalidations when the model plugin unloads first', async () => {
+    const b = await bench()
+    const scope = b.mint('s1')
+    b.setRoutable(false)
+    const oldResolver = b.ctx.modelDirectories
+    const old = oldResolver.directoryFor(sid('s1'))
+    await old.load()
+    expect(b.blockOf('s1')).toBeDefined()
+
+    await b.fiber.dispose()
+    expect(b.blockOf('s1')).toBeUndefined()
+    expect(() => oldResolver.directoryFor(sid('s1'))).toThrow('disposed')
+    b.ctx.remote.$dispatch('llm/adapters-updated', [])
+    b.ctx.emit('connection/reset')
+    expect(b.calls.models).toBe(1)
+    await expect(old.select({ provider: 'deepseek-official', model: 'deepseek-v4-pro' })).rejects.toThrow()
+    expect(b.calls.select).toBe(0)
+
+    const replacement = b.ctx.plugin({ inject: [...inject], apply })
+    await replacement.await()
+    await b.ctx.modelDirectories.directoryFor(sid('s1')).load()
+    b.ctx.remote.$dispatch('settings/document-updated', ['llm-deepseek', 1])
+    expect(b.calls.models).toBe(3)
+    expect(b.blockOf('s1')).toBeDefined()
+    await scope.fiber.dispose()
+    expect(b.blockOf('s1')).toBeUndefined()
+    await replacement.dispose()
+    await b.ctx.fiber.dispose()
+  })
+
+  it('aborts an outstanding catalog read when the Session scope closes', async () => {
+    const b = await bench()
+    const scope = b.mint('s1')
+    const methods = (b.ctx.get('connection') as ConnectionHandle).api.sessions
+    const reply = Promise.withResolvers<Awaited<ReturnType<typeof methods.models>>>()
+    const models = vi.spyOn(methods, 'models').mockReturnValueOnce(reply.promise)
+    const directory = b.ctx.modelDirectories.directoryFor(sid('s1'))
+    const reading = directory.load()
+    const readSignal = models.mock.calls[0]?.[1]
+    await scope.fiber.dispose()
+    expect(readSignal?.aborted).toBe(true)
+    reply.reject(new Error('Catalog read cancelled'))
+    await expect(reading).rejects.toThrow('Catalog read cancelled')
+    expect(b.blockOf('s1')).toBeUndefined()
+    await b.ctx.fiber.dispose()
   })
 
   it('clears its block when the session scope goes', async () => {

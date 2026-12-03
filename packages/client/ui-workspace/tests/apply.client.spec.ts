@@ -671,6 +671,39 @@ describe('ui-workspace apply', () => {
     await b.ctx.fiber.dispose()
   })
 
+  it('a successful archive retires older refusals for that Session only', async () => {
+    const b = await bench()
+    declare(b.slots, 'sidebar.workspaces', 'shell.overlay')
+    await b.ctx.plugin({ inject: [...inject], apply }).await()
+    const id = sid('finishing')
+    const other = sid('still-running')
+    const refusal = (sessionId: SessionId) => new WorkspaceArchiveError({ code: 'session-active', message: 'active',
+      details: { sessionId, activity: [{ kind: 'turn' }] } })
+    const late = Promise.withResolvers<undefined>()
+    const elsewhere = Promise.withResolvers<undefined>()
+    vi.spyOn(b.ctx.uiWorkspace, 'archiveSession')
+      .mockRejectedValueOnce(refusal(id)).mockReturnValueOnce(late.promise).mockResolvedValueOnce(undefined)
+      .mockReturnValueOnce(elsewhere.promise).mockResolvedValueOnce(undefined)
+    const archive = faceOf(entry(b.slots, ROW_ACTION, 'archive')) as ArchiveSessionInjected
+    const confirm = faceOf(entry(b.slots, 'shell.overlay', 'workspace.session-archive')) as SessionArchiveConfirmInjected
+    const toast = faceOf(entry(b.slots, 'shell.overlay', 'workspace.row-toast')) as RowToastInjected
+    archive.archiveSession(id)
+    await vi.waitFor(() => { expect(confirm.hooks.archiveRequest.getSnapshot()?.sessionId).toBe(id) })
+    archive.archiveSession(id)
+    archive.archiveSession(id)
+    await vi.waitFor(() => { expect(toast.hooks.toast.getSnapshot()?.kind).toBe('archived') })
+    expect(confirm.hooks.archiveRequest.getSnapshot()).toBeNull()
+    late.reject(refusal(id))
+    await late.promise.catch(() => {})
+    expect(confirm.hooks.archiveRequest.getSnapshot()).toBeNull()
+    archive.archiveSession(other)
+    archive.archiveSession(id)
+    await vi.waitFor(() => { expect(toast.hooks.toast.getSnapshot()?.seq).toBe(2) })
+    elsewhere.reject(refusal(other))
+    await vi.waitFor(() => { expect(confirm.hooks.archiveRequest.getSnapshot()?.sessionId).toBe(other) })
+    await b.ctx.fiber.dispose()
+  })
+
   it('the notice share takes the notice down, undoes an archive, and shows the archived rows', async () => {
     const b = await bench()
     declare(b.slots, 'sidebar.workspaces', 'shell.overlay')

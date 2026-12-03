@@ -23,6 +23,7 @@ import {
   createApiProxy,
   DEFAULT_COLD_BLANK_PROBE_MAX_BYTES,
 } from './api-proxy.ts'
+import { DEFAULT_DESKTOP_COPY_MAX_BYTES, DEFAULT_DESKTOP_COPY_MAX_FILES } from './desktop-document-copies.ts'
 import { DEFAULT_WORKSPACE_FILE_STAT_CONCURRENCY, DEFAULT_WORKSPACE_FILE_MAX_BYTES, DEFAULT_WORKSPACE_FILE_MAX_ENTRIES, DEFAULT_WORKSPACE_FILE_MAX_LINES, DEFAULT_WORKSPACE_FILE_MAX_RESOURCES } from './workspace-files.ts'
 import { DEFAULT_COLD_SUMMARY_CACHE_MAX_BYTES, DEFAULT_COLD_SUMMARY_CACHE_MAX_ENTRIES } from './cold-summary-cache.ts'
 import {
@@ -86,6 +87,10 @@ export interface Config {
   coldSummaryCacheMaxBytes?: number
   /** Maximum bytes retained by one remote Workspace file operation. */
   workspaceFileMaxBytes?: number
+  /** Total disk reservation for local desktop document copies, in bytes. */
+  desktopCopyMaxBytes?: number
+  /** Maximum number of active and retained local desktop document copies. */
+  desktopCopyMaxFiles?: number
   /** Maximum lines returned by one remote Workspace text page. */
   workspaceFileMaxLines?: number
   /** Maximum Host time to scan archived input receipts, in milliseconds. */
@@ -117,6 +122,8 @@ export class ApiProxyService extends Service implements ApiProxy {
     coldBlankProbeMaxBytes: z.natural().default(DEFAULT_COLD_BLANK_PROBE_MAX_BYTES),
     coldSummaryCacheMaxEntries: z.number().step(1).min(0).max(Number.MAX_SAFE_INTEGER).default(DEFAULT_COLD_SUMMARY_CACHE_MAX_ENTRIES),
     coldSummaryCacheMaxBytes: z.number().step(1).min(0).max(Number.MAX_SAFE_INTEGER).default(DEFAULT_COLD_SUMMARY_CACHE_MAX_BYTES),
+    desktopCopyMaxBytes: z.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(DEFAULT_DESKTOP_COPY_MAX_BYTES),
+    desktopCopyMaxFiles: z.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(DEFAULT_DESKTOP_COPY_MAX_FILES),
     workspaceFileMaxBytes: z.number().step(1).min(1).default(DEFAULT_WORKSPACE_FILE_MAX_BYTES),
     workspaceFileMaxLines: z.number().step(1).min(1).default(DEFAULT_WORKSPACE_FILE_MAX_LINES),
     workspaceFileStatConcurrency: z.number().step(1).min(1).default(DEFAULT_WORKSPACE_FILE_STAT_CONCURRENCY),
@@ -163,6 +170,8 @@ export class ApiProxyService extends Service implements ApiProxy {
         : { coldBlankProbeMaxBytes: config.coldBlankProbeMaxBytes }),
       ...(config.coldSummaryCacheMaxEntries === undefined ? {} : { coldSummaryCacheMaxEntries: config.coldSummaryCacheMaxEntries }),
       ...(config.coldSummaryCacheMaxBytes === undefined ? {} : { coldSummaryCacheMaxBytes: config.coldSummaryCacheMaxBytes }),
+      ...(config.desktopCopyMaxBytes === undefined ? {} : { desktopCopyMaxBytes: config.desktopCopyMaxBytes }),
+      ...(config.desktopCopyMaxFiles === undefined ? {} : { desktopCopyMaxFiles: config.desktopCopyMaxFiles }),
       ...(config.workspaceFileMaxBytes === undefined ? {} : { workspaceFileMaxBytes: config.workspaceFileMaxBytes }),
       ...(config.workspaceFileMaxLines === undefined ? {} : { workspaceFileMaxLines: config.workspaceFileMaxLines }),
       ...(config.workspaceFileStatConcurrency === undefined ? {} : { workspaceFileStatConcurrency: config.workspaceFileStatConcurrency }),

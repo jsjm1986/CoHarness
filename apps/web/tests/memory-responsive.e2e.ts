@@ -250,6 +250,51 @@ describe('web e2e: responsive memory', () => {
     } finally { await page.close() }
   })
 
+  it('keeps a new Memory draft while an earlier editor delete receipt is in flight', async () => {
+    const key = 'receipt-original'
+    const scope = { kind: 'personal' as const }
+    const original = await scaffold.ctx.memory.save({ scope, key, kind: 'guidance', summary: 'First entry', content: 'First content' }, { kind: 'member' })
+    if (!original.ok) throw new Error(original.code)
+    const page = await newEnglishPage(browser)
+    const committed = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    const deletion = '**/api/memory/delete*'
+    try {
+      await openMemory(page, scaffold)
+      await page.getByRole('button', { name: /receipt-original/ }).click()
+      await page.getByRole('button', { name: 'Edit memory' }).click()
+      await page.route(deletion, async (route) => {
+        const response = await route.fetch()
+        committed.resolve(undefined)
+        await release.promise
+        await route.fulfill({ response })
+      })
+      await page.getByRole('button', { name: 'Delete', exact: true }).click()
+      await page.getByRole('button', { name: 'Delete', exact: true }).click()
+      await committed.promise
+      expect((await scaffold.ctx.memory.entries(scope)).some(entry => entry.key === key)).toBe(false)
+      await page.getByRole('button', { name: 'New', exact: true }).click()
+      const content = page.getByLabel('Content', { exact: true })
+      expect(await content.inputValue()).toBe('')
+      await page.getByLabel('Key', { exact: true }).fill('receipt-successor')
+      await page.getByLabel('Summary', { exact: true }).fill('Second entry')
+      await content.fill('Keep the new draft after the first receipt.')
+      const received = page.waitForResponse(deletion)
+      release.resolve(undefined)
+      await received
+      const golden = fileURLToPath(new URL('./snapshots/memory-responsive/successor-draft.expected.md', import.meta.url))
+      await compareOrRefreshGolden(golden, await captureStableAria(page, '[data-sidebar-right-tab] textarea', scaffold.workspaceCwd), webSnapshotMode())
+      await page.getByRole('button', { name: 'Save', exact: true }).click()
+      await page.getByText('Second entry', { exact: true }).waitFor()
+      expect((await scaffold.ctx.memory.entries(scope)).find(entry => entry.key === 'receipt-successor')?.content)
+        .toBe('Keep the new draft after the first receipt.')
+    } finally {
+      release.resolve(undefined)
+      await page.unrouteAll({ behavior: 'wait' })
+      await page.close()
+    }
+  })
+
   it.each(responsiveViewports)('$name preserves a changed memory and draft after stale or failed deletion', async ({ name, width, height }) => {
     const key = `delete-refusal-${width}-${height}`
     const original = await scaffold.ctx.memory.save({ scope: { kind: 'personal' }, key, kind: 'guidance', summary: 'Refusal fixture', content: 'Original memory' }, { kind: 'member' })

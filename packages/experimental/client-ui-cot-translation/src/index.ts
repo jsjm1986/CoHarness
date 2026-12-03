@@ -36,6 +36,12 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
+async function waitWhileActive<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  const cancelled = Promise.withResolvers<never>()
+  using _listener = addAbortListener(signal, () => { cancelled.reject(signal.reason) })
+  return await Promise.race([work, cancelled.promise])
+}
+
 /** Optional reasoning translation delegates Session-bound storage to the translator. */
 export default class CotTranslationController extends TypertRemoteService {
   static inject = ['translator', 'typert', 'sessionController']
@@ -78,9 +84,14 @@ export default class CotTranslationController extends TypertRemoteService {
    */
   @Remote
   async limits(signal: AbortSignal): Promise<CotTranslationSnapshot> {
-    signal.throwIfAborted()
-    const availableProviders = await this.ctx.translator.availableProviders(signal)
-    signal.throwIfAborted()
+    const effective = AbortSignal.any([signal, this.lifetime.signal])
+    effective.throwIfAborted()
+    const lookup = this.ctx.translator.availableProviders(effective)
+    const settled = lookup.then(() => {}, () => {})
+    this.requests.add(settled)
+    void settled.then(() => { this.requests.delete(settled) })
+    const availableProviders = await waitWhileActive(lookup, effective)
+    effective.throwIfAborted()
     return { maxTextChars: this.ctx.translator.maxTextChars, maxReasoningChars: this.config.maxReasoningChars,
       maxFragments: this.config.maxFragments,
       preferences: this.preferences(), availableProviders }
@@ -131,9 +142,7 @@ export default class CotTranslationController extends TypertRemoteService {
         throw error
       })
       retain(activation.then(() => {}, () => {}))
-      const cancelled = Promise.withResolvers<never>()
-      using _listener = addAbortListener(effective, () => { cancelled.reject(effective.reason) })
-      await Promise.race([activation, cancelled.promise])
+      await waitWhileActive(activation, effective)
       effective.throwIfAborted()
       return await this.ctx.translator.translate(this.resolveSelected(spec), effective, retain)
     } catch (_error) {

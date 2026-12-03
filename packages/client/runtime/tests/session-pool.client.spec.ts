@@ -603,6 +603,12 @@ describe('SessionRuntimePool', () => {
 
     pool.open('project-session' as SessionId)
     expect(pool.list.getSnapshot().current).toBe(clientSessionKey({ kind: 'project', projectId: 7 }, 'project-session' as SessionId))
+    ctx.provide('connection', baseConnection)
+    const workspaces = new WorkspaceRuntime(ctx, baseApi, pool)
+    await workspaces.openPath('/project/report.pdf')
+    await workspaces.openPath('/local/report.pdf', null)
+    expect(projectApi.callsOf('host.openPath')).toEqual([{ path: '/project/report.pdf' }])
+    expect(baseApi.callsOf('host.openPath')).toEqual([{ path: '/local/report.pdf' }])
     pool.setAdditionalStaged([])
     expect(pool.list.getSnapshot().byId[clientSessionKey({ kind: 'project', projectId: 7 }, 'project-session' as SessionId)]).toBeUndefined()
     pool.clear()

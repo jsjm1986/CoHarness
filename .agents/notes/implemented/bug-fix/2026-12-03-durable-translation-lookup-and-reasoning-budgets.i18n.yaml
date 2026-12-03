@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-03-durable-translation-lookup-and-reasoning-budgets.md
 document:
-  en: f3ff939e675e49da0502ba282cf5e3b077edc425
-  zh: b0dd6f1724b2d6cbdd55bf2eab88a988e66444ab
+  en: 29c9b812d06f4a9404567aa6c8a9bef9b956f5bb
+  zh: 3217e3227c6c670b98f33add828e92ebfcd970eb
 /agent-note-keep-translation-admission-tied-to-committed-session-data:
   en: c6d382fb0d729a51
   zh: 8c1c35efe3585c52
@@ -12,8 +12,8 @@ document:
   en: 7289671afd1166a7
   zh: 4074552b2890ab4b
 /agent-note-keep-translation-admission-tied-to-committed-session-data/decision:
-  en: f02d471aafc9fa31
-  zh: f63715bb50f7396a
+  en: 0652a43fc160d8f6
+  zh: 5b567ad704eafbb1
 /agent-note-keep-translation-admission-tied-to-committed-session-data/alternatives-considered:
   en: 07b36342201973a3
   zh: f10c63129627bc15

@@ -4,7 +4,7 @@ import { useCallback, useMemo, useState, useSyncExternalStore } from 'react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type { InspectorObjects, InspectorObjectReference } from './objects.ts'
 import { InspectorObjectValue, type InspectorObjectEntry } from './object-value.ts'
-import { PagedJson } from './PagedJson.tsx'
+import { fieldNameLabel, PagedJson, textPreview } from './PagedJson.tsx'
 import { inspectorJson, RAW_PAGE_SIZE, RAW_STRING_PAGE_SIZE } from './raw-json.ts'
 import css from './inspector.module.css'
 
@@ -39,6 +39,7 @@ function ObjectBranch({ value, name, path, ancestors, root, accessor, absent, na
   const revision = navigation?.revision
   const [expanded, setExpanded] = useState(root === true || json)
   const [limit, setLimit] = useState(RAW_PAGE_SIZE)
+  const [readingName, setReadingName] = useState(false)
   const longString = typeof value === 'string' && value.length > RAW_STRING_PAGE_SIZE
   const content = useMemo(() => {
     try {
@@ -63,7 +64,11 @@ function ObjectBranch({ value, name, path, ancestors, root, accessor, absent, na
     if (value !== null && typeof value === 'object') next.set(value, path)
     return next
   }, [ancestors, value, path])
-  const field = <span className={css.objectField}>{name}: </span>
+  const field = fieldNameLabel(name, () => { setReadingName(true) }, css.objectField)
+  if (readingName) return <li>
+    <button type="button" className={css.objectReference} onClick={() => { setReadingName(false) }}>{t('object.parent')}</button>
+    <PagedJson value={name} name={t('object.fieldName')} t={t} />
+  </li>
   if (content.error !== undefined) return <li role="alert">{field}{content.error}</li>
   if (absent) return <li>{field}<span className={css.objectMuted}>{t('object.absent')}</span></li>
   if (accessor) return <li>{field}<span className={css.objectMuted}>{t('object.accessor')}</span></li>
@@ -83,7 +88,7 @@ function ObjectBranch({ value, name, path, ancestors, root, accessor, absent, na
     {expanded && <ul>
       {content.entries.slice(0, limit).map(({ key, properties, ...entry }) => <ObjectBranch key={key} {...entry}
         name={properties ? t('object.properties') : entry.name}
-        path={properties ? path : `${path}.${entry.name}`} ancestors={children} navigation={navigation} t={t} />)}
+        path={properties ? path : `${path}.${textPreview(entry.name)}`} ancestors={children} navigation={navigation} t={t} />)}
       {content.entries.length === 0 && <li className={css.objectMuted}>{t('object.empty')}</li>}
       {content.entries.length > limit && <li><button type="button" className={css.objectReference}
         onClick={() => { setLimit(value => value + RAW_PAGE_SIZE) }}>{t('object.more')}</button></li>}

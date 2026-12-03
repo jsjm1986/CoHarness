@@ -74,6 +74,8 @@ export interface FsTarget {
  * is the freshness token. `undefined` from `stat` means the target is absent.
  */
 export interface FsInfo {
+  /** Decimal device and inode of a directory in this execution world, when requested and available. */
+  directoryIdentity?: readonly [device: string, inode: string]
   /** Opaque freshness token of the target right now. */
   version: FsVersion
   /** Whether the target is a regular file, a directory, or something else. */

@@ -1,5 +1,6 @@
 /** File-manager and document handoffs for paths supplied by the local client. */
-import { realpath, stat } from 'node:fs/promises'
+import type { BigIntStats } from 'node:fs'
+import { lstat, realpath, stat } from 'node:fs/promises'
 import { extname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { nativeFileManager } from './native-path-opener.ts'
@@ -44,7 +45,7 @@ function refused(message: string): { error: RpcError } {
  * @returns the canonical native path and its kind, or the RPC refusal.
  */
 export async function verifyDesktopPath(ctx: Context, cwd: string, path: string, reveal: boolean, signal: AbortSignal):
-Promise<{ verified: string; directory: boolean } | { error: RpcError }> {
+Promise<{ verified: string; directory: boolean; document?: BigIntStats } | { error: RpcError }> {
   if (path.length === 0) return refused('a non-empty file path is required')
   const target = resolve(cwd, path)
   const inWorkspace = () => contains(resolve(cwd), target) || (ctx.get('workspaceRegistry')?.list() ?? []).some(workspace => contains(workspace.path, target))
@@ -62,8 +63,8 @@ Promise<{ verified: string; directory: boolean } | { error: RpcError }> {
         return refused('path has no verified Host mapping through the filesystem')
       }
     }
-    if (relative(target, await realpath(target)) !== '') return refused('path uses a filesystem alias')
-    const info = await stat(target)
+    const info = await lstat(target, { bigint: true })
+    if (info.isSymbolicLink() || relative(target, await realpath(target)) !== '') return refused('path uses a filesystem alias')
     const packaged = !reveal && info.isDirectory() && await isDesktopPackage(target, manager === 'finder')
     signal.throwIfAborted()
     if (!inWorkspace()) return refused('Workspace access changed during path verification.')
@@ -71,10 +72,10 @@ Promise<{ verified: string; directory: boolean } | { error: RpcError }> {
     if (packaged) return refused('Reveal this directory in the file manager.')
     if (info.isDirectory()) return { verified: target, directory: true }
     if (!info.isFile() || !documentExtensions.has(extname(target).toLowerCase())
-      || (manager !== 'explorer' && (info.mode & 0o111) !== 0)) {
+      || (manager !== 'explorer' && (info.mode & 0o111n) !== 0n)) {
       return refused('Only regular documents can open in an application. Reveal this item in the file manager.')
     }
-    return { verified: target, directory: false }
+    return { verified: target, directory: false, document: info }
   } catch (error) {
     if (signal.aborted) return { error: { code: 'cancelled', message: 'path open was aborted', details: {} } }
     if (error instanceof Error && 'code' in error && (error.code === 'ENOENT' || error.code === 'ENOTDIR')) return refused('path does not exist')

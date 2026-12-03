@@ -14,6 +14,8 @@
 
 `inspector` 保留 Host 与 Client 双编译面（`tsconfig.host.json`/`tsconfig.client.json` 引用）；`session-inspector` 与 `inspector-profile` 为 Host 面包。`inspector-profile` 已注册进 `OPTIONAL_BUNDLES`（供插件管理橱窗开关）与 `apps/cli` 依赖；不进入任何出厂默认组成。
 
+会话检查器的字段页保留自己的迭代器和一页展示值。向后续页浏览对象或 Map 时，可从下一项继续；返回之前的页时可能重新枚举。长字段名可单独查看，标签和循环路径中只显示一页文本。
+
 浏览器 source 的准入及保留的仅 Host 调试遵循 [Client origin 准入决策](../bug-fix/2026-10-23-inspector-client-origin-admission.zh.md)。
 
 ## 已考虑的替代方案

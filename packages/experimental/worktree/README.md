@@ -25,7 +25,7 @@ Create an isolated checkout from a local commit and continue the same Session in
 <a id="use-this-package"></a>
 ## Use this package
 
-Use physical directories for the checkout pool and its parents. Linked pools and redirected branch directories are refused. `maxCleanupResults` retains the latest 256 completed archive results by default. Active attempts and readers already waiting on a revision keep their result.
+Use physical directories for the checkout pool and its parents. Linked pools and redirected branch directories are refused. `maxCleanupResults` retains the latest 256 completed archive results by default. Active attempts and readers already waiting on a revision keep their result. Creation and restoration verify the directory after checkout. An active Session also keeps a checkout when its working directory resolves to a descendant. Entering a checkout during removal waits for cleanup to finish.
 
 Mount the service alongside `workingDirectory`, `fs`, `subprocess`, `sandbox`, and `sandboxPolicy` providers. Add the tool package when models need the operation.
 

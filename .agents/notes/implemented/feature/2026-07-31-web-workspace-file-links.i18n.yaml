@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-07-31-web-workspace-file-links.md
 document:
-  en: 39c7b40d54769dce70999b50b651bd2ab84cbd0e
-  zh: 4fe0f139d7596afde0a2b66a4c89b8abc5a666ee
+  en: 4a5c73494df0ba1e2ccd550e015ae34b374ab380
+  zh: 35a891b1edeee5222f6264aded4540afb3d9aca6
 /agent-note-opening-a-produced-file-from-the-web-ui:
   en: 305f67202f075c4a
   zh: 356559b6527a3e89
@@ -12,11 +12,11 @@ document:
   en: b1c974652d29329d
   zh: 227f54b053671f87
 /agent-note-opening-a-produced-file-from-the-web-ui/decision:
-  en: eb7f7544663fea0d
-  zh: bc34617b2706f488
+  en: 3c1b6e82588d7e67
+  zh: 349ffc7f1e2bb6a9
 /agent-note-opening-a-produced-file-from-the-web-ui/alternatives-considered:
   en: 93b576e946bcf239
   zh: 58f8ca5af79eed30
 /agent-note-opening-a-produced-file-from-the-web-ui/consequences:
-  en: dc4b5d07424d549e
-  zh: 523e66dade66691b
+  en: 79aaa43443f5a991
+  zh: 026a7782dff6f470

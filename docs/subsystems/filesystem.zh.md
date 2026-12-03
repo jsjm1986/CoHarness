@@ -62,6 +62,8 @@ type FsVersion = Branded<'FsVersion'>
  * is the freshness token. `undefined` from `stat` means the target is absent.
  */
 interface FsInfo {
+  /** Decimal device and inode of a directory in this execution world, when requested and available. */
+  directoryIdentity?: readonly [device: string, inode: string]
   /** Opaque freshness token of the target right now. */
   version: FsVersion
   /** Whether the target is a regular file, a directory, or something else. */
@@ -339,9 +341,10 @@ abstract contains(parent: FsTarget, child: FsTarget): boolean
  * Return target metadata, or `undefined` when the target does not exist.
  * @param target - the resolved target to stat.
  * @param signal - aborts the metadata round-trip.
+ * @param options - request stable object identity for a directory when the backend can supply it.
  * @returns metadata only, never content; undefined for an absent target.
  */
-abstract stat(target: FsTarget, signal?: AbortSignal): Promise<FsInfo | undefined>
+abstract stat(target: FsTarget, signal?: AbortSignal, options?: { directoryIdentity?: boolean }): Promise<FsInfo | undefined>
 
 /**
  * Return path metadata without following the final path component when it is a

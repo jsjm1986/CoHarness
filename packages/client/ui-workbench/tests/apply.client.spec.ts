@@ -44,7 +44,7 @@ async function savedLegacyWorkbench() {
 /** The native-open members of the workbench tab inject face these tests exercise. */
 interface NativeOpenInjected {
   nativeOpenAvailable(): boolean
-  openNativePath(request: WorkspaceResourceOpenRequest): Promise<void>
+  openNativePath(request: WorkspaceResourceOpenRequest, action: 'open' | 'reveal'): Promise<void>
 }
 
 /** Runtime check that the registered workbench tab inject face exposes the native-open verbs. */
@@ -866,17 +866,18 @@ describe('workspace file serving', () => {
       const face = injected
       h.sessions.list = { getSnapshot: () => ({ byId: { [A]: { cwd: '/proj' } } }) } as never
       expect(face.nativeOpenAvailable()).toBe(true)
-      await face.openNativePath(openRequest)
-      expect(openPath).toHaveBeenCalledWith('/proj/a.txt')
-      await expect(face.openNativePath({ ...openRequest, path: '../other.txt' })).rejects.toThrow('outside')
-      await expect(face.openNativePath({ ...openRequest, sessionId: 'other' as SessionId })).rejects.toThrow('no longer owns')
+      await face.openNativePath(openRequest, 'open')
+      await face.openNativePath(openRequest, 'reveal')
+      expect(openPath.mock.calls).toEqual([['/proj/a.txt', null, 'open'], ['/proj/a.txt', null, 'reveal']])
+      await expect(face.openNativePath({ ...openRequest, path: '../other.txt' }, 'reveal')).rejects.toThrow('outside')
+      await expect(face.openNativePath({ ...openRequest, sessionId: 'other' as SessionId }, 'reveal')).rejects.toThrow('no longer owns')
       h.sessions.list = { getSnapshot: () => ({ byId: {} }) } as never
-      await expect(face.openNativePath(openRequest)).rejects.toThrow('workspace is unavailable')
+      await expect(face.openNativePath(openRequest, 'reveal')).rejects.toThrow('workspace is unavailable')
       // A remote/Gateway runtime, a missing or incapable description, and a
       // non-loopback transport each hide and refuse the action.
       h.sessions.runtimeTargetFor.mockReturnValue({ kind: 'project', projectId: 7 })
       expect(face.nativeOpenAvailable()).toBe(false)
-      await expect(face.openNativePath({ ...openRequest, runtimeTarget: { kind: 'project', projectId: 7 } }))
+      await expect(face.openNativePath({ ...openRequest, runtimeTarget: { kind: 'project', projectId: 7 } }, 'reveal'))
         .rejects.toThrow('unavailable')
       h.sessions.runtimeTargetFor.mockReturnValue(undefined)
       description = { executionAuthorityRequired: false, canOpenPath: false }
@@ -888,13 +889,13 @@ describe('workspace file serving', () => {
       description = { executionAuthorityRequired: false, canOpenPath: true }
       conn.isLoopback = false
       expect(face.nativeOpenAvailable()).toBe(false)
-      await expect(face.openNativePath(openRequest)).rejects.toThrow('unavailable')
-      expect(openPath).toHaveBeenCalledOnce()
+      await expect(face.openNativePath(openRequest, 'reveal')).rejects.toThrow('unavailable')
+      expect(openPath).toHaveBeenCalledTimes(2)
       // A moved session runtime keeps the ownership fence before the RPC.
       conn.isLoopback = true
       h.sessions.runtimeTargetFor.mockReturnValue({ kind: 'project', projectId: 9 })
-      await expect(face.openNativePath(openRequest)).rejects.toThrow('no longer owns this Session')
-      expect(openPath).toHaveBeenCalledOnce()
+      await expect(face.openNativePath(openRequest, 'reveal')).rejects.toThrow('no longer owns this Session')
+      expect(openPath).toHaveBeenCalledTimes(2)
     } finally { await h.ctx.fiber.dispose() }
   })
 

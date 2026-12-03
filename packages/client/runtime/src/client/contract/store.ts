@@ -237,9 +237,9 @@ export function defineStore<T, A extends ActionsDecl<T>>(
         subscribe: fn => store.subscribe(fn),
         store,
         clearPersisted: () => {
-          if (persistKey === undefined || typeof localStorage === 'undefined') return
+          if (persistKey === undefined) return
           try {
-            localStorage.removeItem(persistKey)
+            if (typeof localStorage !== 'undefined') localStorage.removeItem(persistKey)
           } catch {
             // Storage failures (private mode, quota teardown races) only skip
             // cleanup — the same non-fatal contract as attachPersistence.
