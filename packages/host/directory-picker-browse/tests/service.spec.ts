@@ -241,9 +241,9 @@ describe('BrowseDirectoryPicker grant roots', () => {
   let previousHome: string | undefined
 
   beforeAll(async () => {
-    grantsRoot = await mkdtemp(join(tmpdir(), 'dsh-browse-grants-'))
-    alpha = await mkdir(join(grantsRoot, 'alpha')).then(() => realpathSync(join(grantsRoot, 'alpha')))
-    beta = await mkdir(join(grantsRoot, 'beta')).then(() => realpathSync(join(grantsRoot, 'beta')))
+    grantsRoot = realpathSync.native(await mkdtemp(join(tmpdir(), 'dsh-browse-grants-')))
+    alpha = await mkdir(join(grantsRoot, 'alpha')).then(() => realpathSync.native(join(grantsRoot, 'alpha')))
+    beta = await mkdir(join(grantsRoot, 'beta')).then(() => realpathSync.native(join(grantsRoot, 'beta')))
     const grantsFile = join(grantsRoot, 'directory-grants.json')
     await writeFile(grantsFile, JSON.stringify([
       { path: alpha, mode: 'rw', label: 'Alpha Project' },

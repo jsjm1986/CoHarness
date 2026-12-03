@@ -223,10 +223,12 @@ console.log(`publint-all: linting ${packages.length} package(s) with ${concurren
 
 const [pnpm, ...prefix] = pnpmCommand()
 const selectors = family.patterns.flatMap(pattern => ['--filter', `./${pattern.slice(0, -'/package.json'.length)}`])
-const packed = parsePackReport(execFileSync(pnpm, [
+const packOutput = execFileSync(pnpm, [
   ...prefix, ...selectors, 'pack', '--recursive', '--dry-run', '--json', '--config.ignore-scripts=true',
   `--workspace-concurrency=${String(concurrency)}`,
-], { cwd: packagesRoot, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }))
+], { cwd: packagesRoot, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 })
+if (packOutput.trim() === '') throw new Error('publint-all: pnpm pack --dry-run --json produced no output')
+const packed = parsePackReport(packOutput)
 const results = await runAll(packages, concurrency, packed)
 for (const result of results) printResult(result)
 

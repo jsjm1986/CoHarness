@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-04-third-ci-matrix-repair-wave.md
 document:
-  en: 9d19e7de82a2df19d22e60fd779cc4b11832662c
-  zh: 9a4039b4f9ff5ed6558b4b532f7157271b9188d1
+  en: a51f1f472d1ca4534085907d1448546392aef299
+  zh: 540935666619e713c1ca2a8cee41be44f764fbb7
 /agent-note-wire-fixture-tunnel-administration-source-plane-script-resolution-and-hosted-profile-continuation-calibration:
   en: 92a0ace85ea79077
   zh: 2acd1cf0c40c6a50
@@ -12,8 +12,8 @@ document:
   en: 0e5a649eb1cebdee
   zh: 042387f24b507d56
 /agent-note-wire-fixture-tunnel-administration-source-plane-script-resolution-and-hosted-profile-continuation-calibration/decision:
-  en: a7f09ecf802299e0
-  zh: ca61367232728ee1
+  en: bd5218ed1ed50d53
+  zh: cbeb95efb7fe913d
 /agent-note-wire-fixture-tunnel-administration-source-plane-script-resolution-and-hosted-profile-continuation-calibration/alternatives-considered:
   en: f7b1e0663323bd2a
   zh: 1d9a7e138ec21037

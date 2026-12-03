@@ -19,5 +19,5 @@ const closure = [
 ]
 execaSync('npx', ['tsc', '-b', ...closure.map(name => `vendor/${name.replace('@deepseek-ai/', '').replace('cordis-plugin-', '')}/tsconfig.json`)], { cwd: join(root), stdio: 'inherit' })
 for (const name of closure) {
-  execaSync('npx', ['tsdown', '--config', 'tsdown.config.ts', '--filter', name], { cwd: join(root), stdio: 'inherit' })
+  execaSync('npx', ['tsdown', '--config', 'tsdown.vendor.config.ts', '--filter', name], { cwd: join(root), stdio: 'inherit' })
 }
