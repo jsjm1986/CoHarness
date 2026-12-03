@@ -9,9 +9,12 @@ import { createPostgresPool, runMigrations, transaction } from '../src/postgres/
 import { resolvePostgresRuntimeContext } from '../src/postgres/runtime-context.ts'
 import { publishRecoveryProtocol } from '../src/peer-backup-recovery-access.ts'
 import { PeerProjectRecovery } from '../src/peer-backup-takeover.ts'
-import { postgresTestDatabaseUrl } from './postgres-test-database.mjs'
+import { postgresTestDatabaseUrl, provisionPostgresTestDatabase } from './postgres-test-database.mjs'
 
-const databaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
+const baseDatabaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
+const isolatedDatabase = baseDatabaseUrl === undefined ? undefined : await provisionPostgresTestDatabase(baseDatabaseUrl)
+const databaseUrl = isolatedDatabase?.url
+afterAll(async () => { await isolatedDatabase?.drop() })
 const describePg = databaseUrl === undefined ? describe.skip : describe
 const digest = (char: string) => char.repeat(64)
 

@@ -12,8 +12,11 @@ import { PeerBackupGovernance } from '../src/peer-backup-governance.ts'
 import { createPostgresPool, runMigrations, transaction } from '../src/postgres/database.ts'
 import { TAKEOVER_RESTORE_PREFIX, TAKEOVER_RESTORE_SUFFIX } from '../src/peer-backup-takeover-restore-guard.ts'
 import { disasterRecoveryFixture } from './peer-backup-disaster-fixture.ts'
-import { postgresTestDatabaseUrl } from './postgres-test-database.mjs'
-const url=postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
+import { postgresTestDatabaseUrl, provisionPostgresTestDatabase } from './postgres-test-database.mjs'
+const baseDatabaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
+const isolatedDatabase = baseDatabaseUrl === undefined ? undefined : await provisionPostgresTestDatabase(baseDatabaseUrl)
+const url = isolatedDatabase?.url
+afterAll(async () => { await isolatedDatabase?.drop() })
 const hex=(char:string)=>char.repeat(64)
 let pool:Pool
 const roots:string[]=[]

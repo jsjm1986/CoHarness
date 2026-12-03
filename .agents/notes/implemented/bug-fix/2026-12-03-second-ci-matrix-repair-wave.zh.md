@@ -14,7 +14,7 @@ wheel 预算是在本集成分支自身的发布工作中引入的，分支累�
 
 ## 决策
 
-遵循 CI 测试可靠性准则中"唯一命名空间优于串行化"的原则，`gateway/tests/postgres-test-database.mjs` 暴露 `provisionPostgresTestDatabase`：以服务器自身的原子分配（`CREATE DATABASE`）为每个破坏性 spec 文件供给隔离数据库，随机名保留一次性 `_test` 标记，owner 侧 `drop()` 使用 `DROP DATABASE ... WITH (FORCE)`。十二个投放 schema 的 spec 文件全部在模块作用域以顶层 await 供给隔离库，文件内所有消费方——连接池、夹具、备份与恢复子进程命令、派生的 Gateway 进程——经既有 `databaseUrl` 常量自动命中隔离库而无需进一步改动；根级 `afterAll` 负责投放。受害文件无需改动，因为破坏者不再能触及共享 schema。夹具 spec 增加了 live 供给往返测试，手工维护的 `postgres-test-database.d.mts` 增补了匹配声明。
+遵循 CI 测试可靠性准则中"唯一命名空间优于串行化"的原则，`gateway/tests/postgres-test-database.mjs` 暴露 `provisionPostgresTestDatabase`：以服务器自身的原子分配（`CREATE DATABASE`）为每个破坏性 spec 文件供给隔离数据库，随机名保留一次性 `_test` 标记，owner 侧 `drop()` 使用 `DROP DATABASE ... WITH (FORCE)`。十二个投放 schema 的 spec 文件全部在模块作用域以顶层 await 供给隔离库；另有七个 peer-backup 与内容恢复 spec 同样转化——它们的补充 `node_content_volumes` 插入硬编码 cluster 与数据库 OID 对，该约束在数据库级全局唯一而非按组织唯一，一旦破坏性投放不再意外重置共享状态，并发文件即在共享库上相互冲突——文件内所有消费方——连接池、夹具、备份与恢复子进程命令、派生的 Gateway 进程——经既有 `databaseUrl` 常量自动命中隔离库而无需进一步改动；根级 `afterAll` 负责投放。受害文件无需改动，因为破坏者不再能触及共享 schema。gateway `test:postgres` 清单增补 `tests/postgres-test-database.spec.ts`——其 live 往返引用了数据库 URL，套件清单门禁要求列入。夹具 spec 增加了 live 供给往返测试，手工维护的 `postgres-test-database.d.mts` 增补了匹配声明。
 
 wheel 预算上调至 110,000,000 字节并留有余量，因为该产物是单个捆绑运行时执行体，其体积随合法产品增长。
 

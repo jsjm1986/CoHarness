@@ -13,13 +13,16 @@ import { PostgresUserService } from '../src/postgres/user-service.ts'
 import { createPeerBackupGateway } from '../src/peer-backup-gateway.ts'
 import { PeerProjectFileGate } from '../src/peer-backup-file-gate.ts'
 import { disasterRecoveryFixture,acceptSyntheticRecoveryCandidate } from './peer-backup-disaster-fixture.ts'
-import { postgresTestDatabaseUrl } from './postgres-test-database.mjs'
+import { postgresTestDatabaseUrl, provisionPostgresTestDatabase } from './postgres-test-database.mjs'
 import { testConfig } from './test-config.ts'
 import { PeerBackupGovernance } from '../src/peer-backup-governance.ts'
 import { publishRecoveryProtocol } from '../src/peer-backup-recovery-access.ts'
 import { resolvePostgresRuntimeContext } from '../src/postgres/runtime-context.ts'
 
-const databaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
+const baseDatabaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
+const isolatedDatabase = baseDatabaseUrl === undefined ? undefined : await provisionPostgresTestDatabase(baseDatabaseUrl)
+const databaseUrl = isolatedDatabase?.url
+afterAll(async () => { await isolatedDatabase?.drop() })
 const describeUi = databaseUrl && process.env.HGW_TEST_DISASTER_UI === '1' ? describe : describe.skip
 const snapshots = resolve(import.meta.dirname, 'snapshots/peer-backup-disaster')
 const artifactRoot = process.env.HGW_TEST_UI_ARTIFACTS

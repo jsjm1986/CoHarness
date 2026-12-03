@@ -1,12 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
-import { expect, it } from 'vitest'
+import { afterAll, expect, it } from 'vitest'
 import { createPostgresPool, runMigrations } from '../src/postgres/database.ts'
 import { NODE_CONTENT_RESTORE_PREFIX, NODE_CONTENT_RESTORE_SUFFIX } from '../src/node-content-restore-guard.ts'
-import { postgresTestDatabaseUrl } from './postgres-test-database.mjs'
+import { postgresTestDatabaseUrl, provisionPostgresTestDatabase } from './postgres-test-database.mjs'
 
-const database = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
-
+const baseDatabaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
+const isolatedDatabase = baseDatabaseUrl === undefined ? undefined : await provisionPostgresTestDatabase(baseDatabaseUrl)
+const database = isolatedDatabase?.url
+afterAll(async () => { await isolatedDatabase?.drop() })
 it.skipIf(!database)('refuses to revive a retired placed Runtime or change its unique writer during control restore', async () => {
   const admin = createPostgresPool(database!, { max: 1 })
   const fixture = `hgw_content_restore_${randomUUID().replaceAll('-', '')}_test`
