@@ -10,6 +10,7 @@ import { apply, inject } from '../src/client/apply.ts'
 import type { WorkbenchCatalog, WorkbenchConversation } from '../src/client/catalog.ts'
 import type { LegacyWorkbenchRestore, WorkbenchRestoreOptions } from '../src/client/layout-restore.ts'
 import { createWorkspacePreviewReaders } from '../src/client/preview-readers.ts'
+import type { WorkspaceFileTabInjected } from '../src/client/components/WorkspaceFileTab.tsx'
 import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
 import { Config, apply as nodeApply } from '../src/index.ts'
 import type { IndexInjection } from '@deepseek-ai/dsh-host-webserver'
@@ -819,6 +820,28 @@ describe('workspace file serving', () => {
       expect(tab.canOpen('https://example.com/a.txt')).toBe(false)
       expect(tab.title(openRequest.address)).toBe('a.txt')
       expect(tab.title('dsh-resource://elsewhere')).toBe('dsh-resource://elsewhere')
+    } finally { await h.ctx.fiber.dispose() }
+  })
+
+  it('keeps PDF position on the live tab record and starts fresh for a different file, runtime, or tab', async () => {
+    const h = await harness({ connection: connection() })
+    try {
+      const entry = h.slots.entries('sidebar.right.pane.tab')[0]!
+      const hasPdfView = (value: unknown): value is Pick<WorkspaceFileTabInjected, 'pdfViewFor'> =>
+        typeof value === 'object' && value !== null && 'pdfViewFor' in value && typeof value.pdfViewFor === 'function'
+      const inject = () => {
+        if (!entry.inject) throw new Error('Workspace file tab has no injected services')
+        const face: unknown = Reflect.apply(entry.inject, undefined, [A])
+        if (!hasPdfView(face)) throw new Error('Workspace file tab has no PDF view state')
+        return face
+      }
+      const first = new AbortController().signal
+      const view = inject().pdfViewFor(first, openRequest)
+      view.page = 23
+      expect(inject().pdfViewFor(first, openRequest)).toBe(view)
+      expect(inject().pdfViewFor(new AbortController().signal, openRequest)).toEqual({ page: 1 })
+      expect(inject().pdfViewFor(first, { ...openRequest, runtimeTarget: { kind: 'project', projectId: 8 } })).toEqual({ page: 1 })
+      expect(inject().pdfViewFor(first, { ...openRequest, path: 'b.pdf', address: workspaceResourceAddress(A, 'b.pdf') })).toEqual({ page: 1 })
     } finally { await h.ctx.fiber.dispose() }
   })
 

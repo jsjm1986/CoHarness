@@ -119,6 +119,8 @@ export interface MockLlmServerOptions {
   readonly host?: string
   /** TCP port; zero requests an OS-assigned port. */
   readonly port?: number
+  /** Maximum UTF-8 request body bytes retained per request (32 MiB by default). */
+  readonly maxRequestBytes?: number
   /** Optional exact API key; omission accepts any x-api-key header. */
   readonly apiKey?: string
   /** Ordered request behaviors; exhaustion fails loud unless `repeatLast` is true. */
@@ -170,6 +172,7 @@ export interface MockLlmServer {
 interface ResolvedOptions {
   readonly host: string
   readonly port: number
+  readonly maxRequestBytes: number
   readonly apiKey?: string
   readonly sequence: readonly MockLlmBehavior[]
   readonly lastBehavior: MockLlmBehavior
@@ -204,6 +207,7 @@ function boundedInteger(name: string, value: number, min: number, max: number): 
 function resolveOptions(options: MockLlmServerOptions): ResolvedOptions {
   const host = options.host ?? '127.0.0.1'
   const port = boundedInteger('port', options.port ?? 0, 0, 65_535)
+  const maxRequestBytes = boundedInteger('maxRequestBytes', options.maxRequestBytes ?? 32 * 1024 * 1024, 1, Number.MAX_SAFE_INTEGER)
   const chunkSize = boundedInteger('chunkSize', options.chunkSize ?? 8, 1, Number.MAX_SAFE_INTEGER)
   const chunkDelayMs = boundedInteger(
     'chunkDelayMs',
@@ -268,6 +272,7 @@ function resolveOptions(options: MockLlmServerOptions): ResolvedOptions {
   return {
     host,
     port,
+    maxRequestBytes,
     ...options.apiKey === undefined ? {} : { apiKey: options.apiKey },
     sequence: [...options.sequence],
     lastBehavior,
@@ -296,10 +301,19 @@ function emit(options: ResolvedOptions, event: MockLlmServerEvent): void {
   }
 }
 
-async function readJsonBody(request: IncomingMessage): Promise<unknown> {
+const bodyTooLarge = Symbol('body-too-large')
+
+async function readJsonBody(request: IncomingMessage, limit: number): Promise<unknown> {
+  if (Number(request.headers['content-length']) > limit) return bodyTooLarge
   const chunks: Buffer[] = []
-  for await (const chunk of request) chunks.push(Buffer.from(chunk as Uint8Array))
-  const body = Buffer.concat(chunks).toString('utf8')
+  let bytes = 0
+  const incoming = request.iterator({ destroyOnReturn: false }) as AsyncIterable<Buffer>
+  for await (const chunk of incoming) {
+    bytes += chunk.byteLength
+    if (bytes > limit) return bodyTooLarge
+    chunks.push(chunk)
+  }
+  const body = Buffer.concat(chunks, bytes).toString('utf8')
   return body.length === 0 ? undefined : JSON.parse(body)
 }
 
@@ -681,10 +695,16 @@ export async function startMockLlmServer(options: MockLlmServerOptions): Promise
 
     let body: unknown
     try {
-      body = await readJsonBody(request)
+      body = await readJsonBody(request, resolved.maxRequestBytes)
     } catch {
       response.writeHead(400, { 'content-type': 'application/json' })
       response.end(JSON.stringify({ error: { message: 'request body must be valid JSON', code: 'invalid_json' } }))
+      return
+    }
+    if (body === bodyTooLarge) {
+      request.resume()
+      response.writeHead(413, { 'content-type': 'application/json', connection: 'close' })
+      response.end(JSON.stringify({ error: { message: 'request body exceeds byte limit', code: 'request_too_large' } }))
       return
     }
 

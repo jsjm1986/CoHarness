@@ -14,6 +14,8 @@ Register watcher cleanup before awaiting readiness. Disposal settles the startup
 
 Canonical configuration-path reservations belong to the HMR service instance. The internal watcher helper keeps no process-wide registration map; its duplicate global map is removed. Public `watchConfig()` still rejects duplicate canonical paths and aliases through the existing instance registry.
 
+A file-backed Include owns a separate file and overlay update queue. A Cordis config update can reach it directly while HMR refreshes its file. The Include therefore drains both sources before removing its children. Explicit Loader settlement observes that queue; service readiness only tracks imports and fiber lifecycles, keeping a queued update from waiting for itself.
+
 ## Consequences
 
 Provider and root disposal own a configuration watcher even before its readiness event arrives. The watcher cannot remain active merely because that event is delayed. Successful registration, serial refresh behavior and the public disposer retain their existing semantics. This change concerns the HMR watcher, not general completion ordering for unrelated resources during enclosing-owner shutdown.

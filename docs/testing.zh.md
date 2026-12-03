@@ -14,7 +14,9 @@
 - **快照**（`pnpm run test:snapshot`）：无密钥预期输出覆盖传输约定与呈现；持久化日志固定组装后的后端行为。ACP 启动自动化服务器示例、回放录制会话，并对归一化 JSON-RPC 与重新持久化的日志执行 diff（[ACP 快照 Agent Note](../.agents/notes/implemented/testing/2026-06-19-acp-snapshot-tests.zh.md)）；headless 场景通过未导出的 JSONL 测试 driver 启动各自显式的示例组装，`apps/cli` 负责产品 CLI（命令行界面）`dsh --profile headless` 的验收。transcript（文本记录）变化时使用 `test:snapshot:record`，回放输入仍有效时使用 `test:snapshot:refresh`；请审查每一处 JSONL 与预期差异。一个 ACP 场景（`text-turn`）固定完整的系统提示词与工具 schema 内容；其他 fixture（测试前置数据）将其 token 化，因此修改只会扰动一行（[pinned-header Agent Note](../.agents/notes/archived/testing/2026-07-06-pin-request-header-content-in-one-scenario.md)）。
 - **Web 浏览器快照**（`pnpm run test:web`；始终存在的 `web verification` PR 检查）：Chromium 将回放后的浏览器输出与 `apps/web/tests/snapshots/` 比较。CI 强制只读的 `DSH_SNAPSHOT=replay`，record/refresh 留在本地，每处 golden diff 都须评审（[web e2e 车道](../.agents/notes/implemented/testing/2026-07-24-web-gui-browser-e2e-lane.zh.md)、[CI 门禁决策](../.agents/notes/implemented/testing/2026-07-30-web-browser-snapshot-ci-gate.zh.md)、[分层验证决策](../.agents/notes/implemented/testing/2026-09-11-web-verification-tiering.zh.md)）。`scripts/ci-pr-scope.ts` 依据 `scripts/web-test-policy.json` 为每个 PR 选择 `skip`/`scoped`/`focused`/`full` 层级；无法分类的路径与未映射的浏览器渲染包回退到 `full`。`test:web` 会[先构建](../.agents/notes/implemented/bug-fix/2026-07-28-themed-scrollbars-and-reserved-gutter.zh.md)以交付插件 CSS。
 
-签入仓库的会话格式 JSONL 使用规范打包行布局；无密钥快照门禁通过 `session` header 发现每一份此类 fixture，[临时迁移器](../scripts/migrate-packed-session-fixtures.ts)改写旧版布局。
+已提交的 Session JSONL 使用规范的压缩行格式。无密钥快照根据 `session` 头识别夹具。[临时迁移工具](../scripts/migrate-packed-session-fixtures.ts) 可重写旧格式。
+
+`run-gates` 保留每个子进程标准输出和标准错误合计最后 64 KiB，并报告省略的字节数。`DSH_GATE_VERBOSE=1` 可实时输出完整日志。
 
 ## spec 如何执行
 

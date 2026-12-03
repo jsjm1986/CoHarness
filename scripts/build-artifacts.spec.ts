@@ -1,6 +1,6 @@
 /** Actual create/verify commands over private committed source and generated-output fixtures. */
 import { execFileSync, spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -14,9 +14,17 @@ const tsx = import.meta.resolve('tsx/esm')
 const roots: string[] = []
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 5 }) })
 
-function fixture(options: { appDirectory?: string; appOutput?: string; appExport?: string; profile?: ClientBuildProfile } = {}) {
-  const root = mkdtempSync(join(tmpdir(), 'dsh-build-artifacts-'))
-  roots.push(root)
+function fixture(options: {
+  appDirectory?: string
+  appOutput?: string
+  appExport?: string
+  hostBuildInfo?: string
+  profile?: ClientBuildProfile
+} = {}) {
+  const temporary = mkdtempSync(join(tmpdir(), 'dsh-build-artifacts-'))
+  roots.push(temporary)
+  const root = join(temporary, 'repository')
+  mkdirSync(root)
   const write = (path: string, contents: string | object): void => {
     mkdirSync(dirname(join(root, path)), { recursive: true })
     writeFileSync(join(root, path), typeof contents === 'string' ? contents : JSON.stringify(contents))
@@ -33,7 +41,7 @@ function fixture(options: { appDirectory?: string; appOutput?: string; appExport
   write('tsconfig.json', { files: [], references: [{ path: './tsconfig.host.json' }] })
   write('host.ts', 'export const host = true\n')
   write('tsconfig.host.json', {
-    files: ['host.ts'], compilerOptions: { composite: true, noEmit: true, tsBuildInfoFile: '.typecheck/host.tsbuildinfo' },
+    files: ['host.ts'], compilerOptions: { composite: true, noEmit: true, tsBuildInfoFile: options.hostBuildInfo ?? '.typecheck/host.tsbuildinfo' },
     references: packages.map(path => ({ path })),
   })
   for (const directory of packages) {
@@ -162,6 +170,13 @@ describe('workspace build artifact CLI', { timeout: 30_000 }, () => {
       expect(result.output).toMatch(/not a generated repository path|unsupported compiler output root|belongs to another package/)
     },
   )
+
+  it('refuses the repository parent before reading compiler build information', () => {
+    const f = fixture({ hostBuildInfo: '..' })
+    const result = f.cli('create')
+    expect(result.status, result.output).toBe(1)
+    expect(result.output).toContain(`not a generated repository path: ${realpathSync(resolve(f.root, '..'))}`)
+  })
 
   it.each(['missing', 'stale', 'source'] as const)('rejects %s files inside the emitted app src directory', (kind) => {
     const f = fixture()

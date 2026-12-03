@@ -167,6 +167,18 @@ describe('classifyCiPrScope', () => {
     ], '')).toMatchObject({ reason: 'full', coverageMode: 'full', snapshotMode: 'scoped' })
   })
 
+  it.each([
+    'scripts/client-build-environment.ts', 'scripts/bundle-input-isolation.ts',
+    'scripts/web-product-bundle-isolation.ts', 'scripts/build.ts', 'scripts/compile-referenced-projects.ts',
+    'scripts/dev-web.ts', 'scripts/run-gates.ts', 'scripts/pnpm-invocation.ts',
+    'scripts/ci-pr-scope.ts', 'scripts/ci-scope-policy.json',
+  ])('runs the browser inventory for the changed browser build input %s', (path) => {
+    const plan = resolveCiPrScopePlans([path], '', undefined, { DSH_CI_SCOPE_POLICY: 'shadow' })
+    expect(plan.baselineStatus).toBe('available')
+    expect(plan.candidate.snapshotMode).toBe('full')
+    expect(plan.execution.snapshotMode).toBe('full')
+  })
+
   it('keeps the browser inventory when the lockfile or a manifest moves', () => {
     expect(classifyCiPrScope([
       'packages/session/session-format/src/chain.ts',

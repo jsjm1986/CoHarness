@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-10-19-sidebar-files-tab-port.md
 document:
-  en: 26dfb0c2b0acc61b6beee677baf34324b9732770
-  zh: 77d2064461177d9d45392abb82ffb4eef58c5008
+  en: fe6b02eee47ca9b0b4f21e754f1ec13ae76d1598
+  zh: 43cb62617f4abde35f54f017fd242682d17b6e3e
 /agent-note-the-right-sidebar-files-tab-lands-over-the-fork-s-connection-and-resource-seams:
   en: 722bfad4efa77c94
   zh: 9f0d204015bab215
@@ -12,8 +12,8 @@ document:
   en: 5bcfd480fcdbb75a
   zh: e9b8a0acf052213f
 /agent-note-the-right-sidebar-files-tab-lands-over-the-fork-s-connection-and-resource-seams/decision:
-  en: 7f7ddb8c52d0c4c7
-  zh: 2e3ceca11ef78ec3
+  en: 2d7f11d2741301ab
+  zh: 947ccd14b6074c13
 /agent-note-the-right-sidebar-files-tab-lands-over-the-fork-s-connection-and-resource-seams/alternatives-considered:
   en: 8de5473ceed515ff
   zh: 80b8ed8b09497619

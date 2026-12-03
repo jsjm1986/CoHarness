@@ -11,6 +11,7 @@ import { setTimeout as pollDelay } from 'node:timers/promises'
 import { linuxProcessGroupLiveMember } from '../packages/subprocess/subprocess-local/src/proc-stat.ts'
 import { valid as validVersion } from 'semver'
 import { z } from 'zod'
+import { CommandDiagnostics } from './command-diagnostics.ts'
 
 const TARGET_PACKAGE = '@deepseek-ai/dsh'
 const DEFAULT_TIMEOUT_MS = 300_000
@@ -390,7 +391,7 @@ function assertNever(value: never): never {
  * @param command - Executable path or name.
  * @param args - Arguments passed without shell interpolation on POSIX.
  * @param options - Working directory, environment, timeout, termination grace, and caller lifetime.
- * @returns Exit facts, captured output, duration, and whether timeout handling began.
+ * @returns Exit facts, up to 64 KiB of recent diagnostics with an omission count, duration, and whether timeout handling began.
  * @throws The caller's abort reason after its process tree and output pipes settle.
  * @throws A termination failure when process-tree or output-pipe settlement is unconfirmed.
  */
@@ -414,11 +415,12 @@ export async function runCommandWithTimeout(
     shell: process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(command),
     stdio: ['ignore', 'pipe', 'pipe'],
   })
-  let output = ''
+  const diagnostics = new CommandDiagnostics()
+  const output = () => diagnostics.output().map(chunk => chunk.text).join('')
   child.stdout.setEncoding('utf8')
   child.stderr.setEncoding('utf8')
-  child.stdout.on('data', (chunk) => { output += String(chunk) })
-  child.stderr.on('data', (chunk) => { output += String(chunk) })
+  child.stdout.on('data', (chunk: string) => { diagnostics.append('stdout', chunk) })
+  child.stderr.on('data', (chunk: string) => { diagnostics.append('stderr', chunk) })
   const exited = new Promise<{ status: number | null; signal: NodeJS.Signals | null }>((resolveExit, reject) => {
     child.once('error', reject)
     child.once('close', (status, signal) => { resolveExit({ status, signal }) })
@@ -442,7 +444,7 @@ export async function runCommandWithTimeout(
     ])
     switch (first.type) {
       case 'exit':
-        return { ...first.outcome, durationMs: performance.now() - started, output, timedOut: false }
+        return { ...first.outcome, durationMs: performance.now() - started, output: output(), timedOut: false }
       case 'timeout':
       case 'aborted':
         break
@@ -471,7 +473,7 @@ export async function runCommandWithTimeout(
     ])
     if (graceful !== undefined) {
       if (first.type === 'aborted') throw first.reason
-      return { ...graceful, durationMs: performance.now() - started, output, timedOut: true }
+      return { ...graceful, durationMs: performance.now() - started, output: output(), timedOut: true }
     }
     // Group absence ends signalling even when an inherited output pipe closes later.
     if (!groupState.exited) {
@@ -489,7 +491,7 @@ export async function runCommandWithTimeout(
     ])
     if (forced === undefined) throw new Error('process tree or output pipes did not settle during termination')
     if (first.type === 'aborted') throw first.reason
-    return { ...forced, durationMs: performance.now() - started, output, timedOut: true }
+    return { ...forced, durationMs: performance.now() - started, output: output(), timedOut: true }
   } finally {
     exitPoll.abort()
     if (timeout !== undefined) clearTimeout(timeout)

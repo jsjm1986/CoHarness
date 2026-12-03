@@ -6,6 +6,8 @@ import { renderPdfPage, type PdfDocument } from './document.ts'
 import { openPdf } from './runtime.ts'
 import { PdfWorkerFailure } from './errors.ts'
 import { pdfTextRenderer } from './text.ts'
+import { PdfPageWindow } from './page-window.tsx'
+import type { PdfViewState } from '../contract/pdf-preview.ts'
 import type { ZoomViewportProps } from '../contract/zoom/ZoomViewport.tsx'
 import type { ZoomLabels, ZoomPreference } from '../contract/zoom/types.ts'
 import type {} from './locales.ts'
@@ -16,7 +18,7 @@ export interface PdfBodyProps extends PropsLocale<'sidebarPdf'> {
   data: Uint8Array<ArrayBuffer>
   signal: AbortSignal
   /** Page and zoom preferences belong to the containing tab and survive a hidden body. */
-  view: { page: number; zoom?: ZoomPreference }
+  view: PdfViewState
   /** Document notice shown before the pages in the reader's scrollport. */
   readonly notice?: ReactNode
   /** Main-bundle viewport reused by the lazy PDF body. */
@@ -49,6 +51,7 @@ export function PdfBody(props: PdfBodyProps): ReactNode {
   const [attempt, setAttempt] = useState(0)
   const [pageWidth, setPageWidth] = useState<number>()
   const [renderZoom, setRenderZoom] = useState(1)
+  const [scrollport, setScrollport] = useState<HTMLElement | null>(null)
   const [, bumpZoom] = useReducer((version: number) => version + 1, 0)
   const renderedLruRef = useRef<Map<number, RenderedPdfPageEntry>>(new Map())
   const trimCanvases = useCallback((): void => {
@@ -62,7 +65,6 @@ export function PdfBody(props: PdfBodyProps): ReactNode {
   }, [])
   const pageVisibility = useCallback((page: number, visible: boolean): void => {
     if (visible) {
-      view.page = page
       const lru = renderedLruRef.current
       const entry = lru.get(page)
       if (entry !== undefined) {
@@ -71,7 +73,7 @@ export function PdfBody(props: PdfBodyProps): ReactNode {
       }
     }
     trimCanvases()
-  }, [view, trimCanvases])
+  }, [trimCanvases])
   const registerRenderedPage = useCallback((page: number, entry: RenderedPdfPageEntry): void => {
     const lru = renderedLruRef.current
     lru.delete(page)
@@ -95,6 +97,7 @@ export function PdfBody(props: PdfBodyProps): ReactNode {
     const lifetime = new AbortController()
     const signal = AbortSignal.any([lifetime.signal, ownerSignal])
     setLoad(undefined)
+    setPageWidth(undefined)
     const session = openPdf(data, signal, (error) => {
       if (!signal.aborted) setLoad({ kind: 'failed', data, error })
     })
@@ -119,18 +122,14 @@ export function PdfBody(props: PdfBodyProps): ReactNode {
       <Button size="sm" onClick={() => { setAttempt(value => value + 1) }}>{t('retry')}</Button>
     </div>
   }
-  const pages = <section className={css.body} data-pdf-preview>
-    {Array.from({ length: load.document.numPages }, (_, index) => (
-      <PdfPage key={index} document={load.document} page={index + 1}
-        requested={index === 0 || view.page === index + 1} onVisible={pageVisibility} signal={ownerSignal}
-        onRendered={registerRenderedPage} onUnmounted={unregisterRenderedPage}
-        onWidth={index === 0 ? setPageWidth : undefined} zoom={renderZoom} zoomSurfaceClass={zoomSurfaceClass} t={t} />
-    ))}
-  </section>
   return <ZoomViewport preference={preference} intrinsicWidth={pageWidth} labels={labels}
-    signal={ownerSignal} onPreference={setZoomPreference} onRenderZoom={setRenderZoom}>
+    signal={ownerSignal} onPreference={setZoomPreference} onRenderZoom={setRenderZoom} scrollportRef={setScrollport}>
     {notice}
-    {pages}
+    <PdfPageWindow count={load.document.numPages} position={view} scrollport={scrollport} render={(page, initial) => (
+      <PdfPage document={load.document} page={page} requested={page === initial || page === view.page}
+        onVisible={pageVisibility} signal={ownerSignal} onRendered={registerRenderedPage} onUnmounted={unregisterRenderedPage}
+        onWidth={page === initial ? setPageWidth : undefined} zoom={renderZoom} zoomSurfaceClass={zoomSurfaceClass} t={t} />
+    )} />
   </ZoomViewport>
 }
 
@@ -200,7 +199,13 @@ function PdfPage({
       observer.disconnect()
     }
   }, [page, onVisible, state])
-  useEffect(() => () => { textTask.current?.cancel() }, [])
+  useEffect(() => {
+    const node = canvas.current as HTMLCanvasElement
+    return () => {
+      textTask.current?.cancel()
+      node.width = node.height = 0
+    }
+  }, [])
   useEffect(() => {
     if (!requested) return
     setFailure(undefined)

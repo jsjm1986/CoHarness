@@ -16,7 +16,10 @@ import {
 } from './run-gates.ts'
 
 // Graph fixtures select their own browser pool instead of inheriting the CI host's pool.
-beforeEach(() => vi.stubEnv('DSH_WEB_SNAPSHOT_WORKERS', undefined))
+beforeEach(() => {
+  vi.stubEnv('DSH_WEB_SNAPSHOT_WORKERS', undefined)
+  vi.stubEnv('DSH_GATE_VERBOSE', undefined)
+})
 afterEach(() => vi.unstubAllEnvs())
 
 /**
@@ -966,6 +969,48 @@ describe('Linux primary graph', () => {
 })
 
 describe('gate process outcomes', () => {
+  it('bounds buffered diagnostics while preserving stream ownership and the final error', async () => {
+    const result = await runGate(gate('verbose diagnostic', { args: ['-e',
+      "process.stdout.write('before\\n' + 'x'.repeat(256 * 1024), () => process.stderr.write('错误终点\\n')); process.exitCode = 1",
+    ] }))
+    expect(result.status).toBe('failed')
+    const body = result.output.map(chunk => chunk.text).join('')
+    expect(Buffer.byteLength(body)).toBeLessThan(70 * 1024)
+    expect(body).toMatch(/bytes omitted/)
+    expect(body).not.toContain('before')
+    expect(result.output.at(-1)).toEqual({ stream: 'stderr', text: '错误终点\n' })
+  })
+
+  it('streams full verbose diagnostics without retaining them', async () => {
+    vi.stubEnv('DSH_GATE_VERBOSE', '1')
+    const initialDrainListeners = process.stdout.listenerCount('drain')
+    const drained = Promise.withResolvers<boolean>()
+    let bytes = 0
+    let waiting = false
+    let writesWhileWaiting = 0
+    const spy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+      const first = bytes === 0
+      bytes += Buffer.byteLength(chunk)
+      if (waiting) writesWhileWaiting++
+      if (!first) return true
+      waiting = true
+      setImmediate(() => {
+        drained.resolve(process.stdout.listenerCount('drain') > initialDrainListeners)
+        waiting = false
+        process.stdout.emit('drain')
+      })
+      return false
+    })
+    try {
+      const result = await runGate(gate('full verbose', { args: ['-e', "process.stdout.write('a'.repeat(1024 * 1024))"] }))
+      expect(result.status).toBe('passed')
+      expect(result.output).toEqual([])
+      expect(await drained.promise).toBe(true)
+      expect(writesWhileWaiting).toBe(0)
+      expect(bytes).toBe(1024 * 1024)
+    } finally { spy.mockRestore() }
+  })
+
   it('streams selected gate output without retaining it', async () => {
     const write = vi.spyOn(process.stdout, 'write').mockReturnValue(true)
     try {

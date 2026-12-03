@@ -40,8 +40,8 @@ export type WatchWorkspaceDirectory = (sessionId: SessionId, path: string, signa
  *
  * The Host's `host/workspace-file-changed` frames already name every observed
  * relative path; arming the watcher therefore yields `ready` immediately, and
- * each frame under the watched directory yields `change`. The generator parks on
- * a one-slot wake signal so frames cannot queue between yields.
+ * each frame under the watched directory yields `change`. A counter retains
+ * notifications between reads. One abort listener wakes the parked iterator.
  * @param resources - the workspace-resources registry that owns change frames.
  * @param targetOf - runtime target holding the Session's Host connection.
  * @param relativeOf - absolute path to workspace-relative conversion; `undefined` when outside the root.
@@ -57,31 +57,34 @@ export function createWatch(
     const target = targetOf(sessionId)
     const directory = relativeOf(sessionId, path)
     if (target === undefined || directory === undefined) return
-    const queue: 'change'[] = []
+    let pending = 0
     let wake: (() => void) | undefined
+    const resume = (): void => {
+      const waiting = wake
+      wake = undefined
+      waiting?.()
+    }
     const stop = resources.observeChanges(target, (change) => {
       if (change.sessionId !== sessionId) return
       const changed = change.path.replace(/\\/g, '/')
       if (directory !== '' && changed !== directory && !changed.startsWith(`${directory}/`)) return
-      queue.push('change')
-      const waking = wake
-      wake = undefined
-      waking?.()
+      pending++
+      resume()
     })
     const aborted = (): boolean => signal.aborted
+    signal.addEventListener('abort', resume, { once: true })
     try {
       yield 'ready'
       while (!aborted()) {
-        if (queue.length === 0) {
-          await new Promise<void>((resolve) => {
-            wake = resolve
-            signal.addEventListener('abort', () => { resolve() }, { once: true })
-          })
-        }
+        if (pending === 0) await new Promise<void>((resolve) => { wake = resolve })
         if (aborted()) return
-        while (queue.length > 0) { queue.shift(); yield 'change' }
+        pending--
+        yield 'change'
       }
-    } finally { stop() }
+    } finally {
+      signal.removeEventListener('abort', resume)
+      stop()
+    }
   }
 }
 

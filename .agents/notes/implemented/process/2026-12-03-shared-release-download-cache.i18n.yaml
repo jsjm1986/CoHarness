@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-03-shared-release-download-cache.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/process/2026-12-03-shared-release-download-cache.md
+document:
+  en: 5e63d3222ea39198ab10c357fe4413f7a04a96b4
+  zh: 278a038f205790bbf8f4621b0bb3d6fec157653c
+/agent-note-verified-archives-in-shared-build-caches:
+  en: f66d8e177f9925fb
+  zh: b2ba926db7497daf
+/agent-note-verified-archives-in-shared-build-caches/problem:
+  en: 9046758d881a769a
+  zh: 148300219068e71b
+/agent-note-verified-archives-in-shared-build-caches/decision:
+  en: cc76cd7fc83b5362
+  zh: 1e4c2e86810d12a0
+/agent-note-verified-archives-in-shared-build-caches/alternatives-considered:
+  en: 3f205c4c38151b7f
+  zh: bb70c3229606cb80
+/agent-note-verified-archives-in-shared-build-caches/consequences:
+  en: 179615a62c36652c
+  zh: d9f8b1d252f2258c

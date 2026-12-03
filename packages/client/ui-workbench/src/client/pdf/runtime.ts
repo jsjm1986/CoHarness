@@ -5,12 +5,13 @@ import type { PdfSession } from './document.ts'
 import { PdfWorkerFailure } from './errors.ts'
 
 const WORKER_READY = 'dsh-pdf-worker-ready'
+const WORKER_SHUTDOWN_GRACE_MS = 1_000
 
 /**
  * Open complete PDF bytes with an explicitly owned Worker. Startup failure
  * never falls back to main-thread PDF parsing. Disposal keeps the Worker alive
- * for PDF.js teardown, except after a fatal worker error, then terminates the
- * native Worker and revokes its source URL.
+ * for PDF.js teardown for up to one second. Failure or expiry releases the native
+ * Worker and its source URL even when PDF.js never acknowledges termination.
  * @param data - complete PDF bytes retained by the preview; the worker receives a copy.
  * @param signal - document/body lifetime.
  * @param reportFailure - reports a fatal Worker failure, including failures after document loading.
@@ -49,16 +50,24 @@ export function openPdf(data: Uint8Array<ArrayBuffer>, signal: AbortSignal, repo
   const dispose = (): Promise<void> => {
     if (closing !== undefined) return closing
     closing = Promise.resolve().then(async () => {
+      let deadline: ReturnType<typeof setTimeout> | undefined
       try {
-        if (loading !== undefined) await Promise.race([loading.destroy(), broken.promise])
+        if (loading !== undefined) {
+          deadline = setTimeout(() => { broken.resolve(undefined) }, WORKER_SHUTDOWN_GRACE_MS)
+          await Promise.race([loading.destroy(), broken.promise])
+        }
       } finally {
+        clearTimeout(deadline)
         removeReady?.()
         stopped.removeEventListener('abort', aborted)
-        bridge?.destroy()
         worker?.removeEventListener('error', workerFailed)
         worker?.removeEventListener('messageerror', workerFailed)
-        worker?.terminate()
-        if (url !== undefined) URL.revokeObjectURL(url)
+        try {
+          bridge?.destroy()
+        } finally {
+          worker?.terminate()
+          if (url !== undefined) URL.revokeObjectURL(url)
+        }
       }
     }).catch((error: unknown) => { console.error('[pdf] cleanup failed', error) })
     lifetime.abort()

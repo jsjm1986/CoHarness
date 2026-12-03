@@ -67,6 +67,30 @@ function setup(controller = new AbortController(), failed = vi.fn()) {
 }
 
 describe('PDF Worker lifecycle', () => {
+  it('reclaims the Worker and Blob when the document never acknowledges shutdown', async () => {
+    vi.useFakeTimers()
+    const h = setup()
+    const destruction = Promise.withResolvers<undefined>()
+    releases.push(() => { destruction.resolve(undefined) })
+    try {
+      workers[0]!.ready()
+      await h.entered.promise
+      h.loading.resolve({ numPages: 1, getPage: vi.fn() })
+      await h.session.document
+      h.destroy.mockReturnValue(destruction.promise)
+      const closing = h.session.dispose()
+      expect(h.session.dispose()).toBe(closing)
+      await vi.advanceTimersByTimeAsync(1_500)
+      expect(workers[0]!.terminate).toHaveBeenCalledOnce()
+      await closing
+      expect(revokeURL).toHaveBeenCalledExactlyOnceWith('blob:pdf-worker')
+      expect(api.destroyBridge).toHaveBeenCalledOnce()
+    } finally {
+      destruction.resolve(undefined)
+      vi.useRealTimers()
+    }
+  })
+
   it('starts a real module-worker port before calling getDocument with complete bytes and local assets', async () => {
     const h = setup()
     expect(workers[0]!.options).toEqual({ type: 'module', name: 'dsh-pdf' })
@@ -218,6 +242,21 @@ describe('PDF Worker lifecycle', () => {
     await expect(h.session.dispose()).resolves.toBeUndefined()
     expect(log).toHaveBeenCalledExactlyOnceWith('[pdf] cleanup failed', failure)
     expect(api.destroyBridge).toHaveBeenCalledOnce()
+    expect(workers[0]!.terminate).toHaveBeenCalledOnce()
+    expect(revokeURL).toHaveBeenCalledOnce()
+  })
+
+  it('releases the native Worker and Blob if the PDF.js port rejects destruction', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const h = setup()
+    workers[0]!.ready()
+    await h.entered.promise
+    h.loading.resolve({ numPages: 1, getPage: vi.fn() })
+    await h.session.document
+    const failure = new Error('bridge is closed')
+    api.destroyBridge.mockImplementationOnce(() => { throw failure })
+    await h.session.dispose()
+    expect(log).toHaveBeenCalledExactlyOnceWith('[pdf] cleanup failed', failure)
     expect(workers[0]!.terminate).toHaveBeenCalledOnce()
     expect(revokeURL).toHaveBeenCalledOnce()
   })

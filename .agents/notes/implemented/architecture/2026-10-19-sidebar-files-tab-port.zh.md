@@ -15,7 +15,7 @@ Status: implemented
 不改公共面，把包移植到 fork 接缝上：
 
 - `face.ts` 经 `createList(resolve, relativeOf)` 绑定列举：`resolve` 返回 Session 的 `connection`（base target）或 `connection.forTarget(target)` 的 `workspaceFiles` 句柄，`relativeOf` 把显示的绝对目录换算成工作区相对路径，线路调用对根发送 `{ sessionId }`、对子目录发送 `{ sessionId, path }`。失败以 `RpcError` 呈现。
-- `createWatch(resources, targetOf, relativeOf)` 用每打开一个 `DirectoryNode` 一条 `workspaceResources.observeChanges` 订阅替代每目录一条流，按 `sessionId` 与目录前缀过滤 `host/workspace-file-changed` 帧。订阅在产出 `ready` 之前就位，使就绪与首次拉取之间不丢帧；每个接受的帧先入队再唤醒挂起的生成器，因此唤醒不会消费一个未入队的变化。
+- `createWatch(resources, targetOf, relativeOf)` 用每打开一个 `DirectoryNode` 一条 `workspaceResources.observeChanges` 订阅替代每目录一条流，按 `sessionId` 与目录前缀过滤 `host/workspace-file-changed` 帧。订阅及其唯一的取消监听器在产出 `ready` 之前就位。每个匹配帧都会增加待处理计数并唤醒等待读取的生成器。关闭目录时清空计数并释放两项注册。
 - `WorkspaceResourceRegistry.observeChanges(target, listener)` 是注册表的新方法——此前失效事件只能经 `handleChange` 写入，没有供功能代码订阅的入口。
 - `index.ts` 在共享 tab 管线之外注入 `connection`、`sessions`、`workspaceResources`，把 `files` 类型注册进 `sidebarRightTabs`，正文注册进键控 `sidebar.right.pane.tab`，标签标题注册进 `sidebar.right.pane.tab.title`，声明 Session 作用域的 `sidebar.right.tab.files.actions` 列表，并按平台默认绑定 `workspace.files` 命令。
 - 文件打开不变：`fileAddressFor` 生成 `dsh-resource://file/session/<sessionId>/<path>`，`tab.actions.openResource` 把它落在该 tab 自己的 pane 里，由 `ui-workbench` 认领。

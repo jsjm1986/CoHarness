@@ -28,6 +28,7 @@ import { en, NS, zh } from './locales.ts'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import { WorkspaceFileTab } from './components/WorkspaceFileTab.tsx'
+import type { PdfViewState } from './contract/pdf-preview.ts'
 import { WorkspaceFileTitle } from './components/WorkspaceFileTitle.tsx'
 import { PdfPreview } from './components/PdfPreview.tsx'
 import { createWorkspacePreviewReaders } from './preview-readers.ts'
@@ -78,6 +79,7 @@ export function apply(ctx: ClientContext): void {
   const connection = ctx.get('connection') as ConnectionHandle | undefined
   const config = Config((globalThis as { __DSH_WORKBENCH_CONFIG__?: unknown }).__DSH_WORKBENCH_CONFIG__ ?? {})
   const chooser = createWorkbenchStore()
+  const pdfViews = new WeakMap<AbortSignal, { request: WorkspaceResourceOpenRequest; view: PdfViewState }>()
   const lifetime = new AbortController()
   let restoreOperation: AbortController | undefined
   let disposed = false
@@ -143,6 +145,15 @@ export function apply(ctx: ClientContext): void {
       }
       return {
         ...createWorkspacePreviewReaders(connection),
+        pdfViewFor: (signal, request) => {
+          const saved = pdfViews.get(signal)
+          if (saved?.request.address === request.address && sameResourceRuntime(saved.request.runtimeTarget, request.runtimeTarget)) {
+            return saved.view
+          }
+          const view = { page: 1 }
+          pdfViews.set(signal, { request, view })
+          return view
+        },
         pdfT: ctx.locale.bind('sidebarPdf'),
         officeT: ctx.locale.bind('sidebarOffice'),
         markdownT: ctx.locale.bind('sidebarMarkdown'),

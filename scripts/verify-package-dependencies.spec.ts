@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -542,6 +542,42 @@ describe('face-aware source classification', () => {
     expect(() => sourceFacts({ 'src/index.ts': 'export function apply() {}' }, {
       exports: { './node': target },
     })).toThrow('Host export ./node has no source entry')
+  })
+
+  it.each([
+    { default: './lib/../lib/companion.js' },
+    { default: './lib/../lib/companion.js', types: './lib/types/companion.d.ts' },
+    { default: './lib/companion.js', types: './lib/types/../types/companion.d.ts' },
+  ])('rejects invalid Node export path segments before mapping sources: %j', (target) => {
+    expect(() => sourceFacts({
+      'src/index.ts': 'export function apply() {}',
+      'src/companion.ts': 'export const companion = true',
+    }, { exports: { './companion': target } })).toThrow('Host export ./companion cannot map')
+  })
+
+  it('reads additional Node root conditions and their package-local re-exports', () => {
+    const subject = sourceFacts({
+      'src/index.ts': 'export function apply() {}',
+      'src/node/index.mts': "export { helper } from '../helpers/helper.mjs'",
+      'src/helpers/helper.mts': "export { helper } from 'root-platform-runtime'",
+    }, { exports: { '.': { types: './lib/types/index.d.ts', node: { import: './lib/node/index.mjs' }, default: './lib/index.js' } } })
+    expect(subject.hostRuntimeSourceUses.get('root-platform-runtime')).toContain('packages/g/probe/src/helpers/helper.mts')
+  })
+
+  it('requires relative Host imports and directory links to resolve inside the package source directory', () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-host-source-'))
+    roots.push(root)
+    const subject = pkg('@f/probe', 'packages/g/probe/package.json')
+    const directory = join(root, subject.dir)
+    mkdirSync(join(directory, 'src'), { recursive: true })
+    mkdirSync(join(directory, 'fixture'))
+    writeFileSync(join(directory, 'fixture', 'component.ts'), 'export const component = true')
+    const inspect = () => readPackageDependencyFacts(root, subject, 'client-host', new Set([CORDIS, subject.name]), policy())
+    writeFileSync(join(directory, 'src', 'index.ts'), "export * from '../fixture/component.ts'")
+    expect(inspect).toThrow('resolves outside its source directory')
+    symlinkSync(join(directory, 'fixture'), join(directory, 'src', 'ordinary-link'), process.platform === 'win32' ? 'junction' : 'dir')
+    writeFileSync(join(directory, 'src', 'index.ts'), "export * from './ordinary-link/component.ts'")
+    expect(inspect).toThrow('resolves outside its source directory')
   })
 
   it('rejects a Node export outside the source mapping', () => {

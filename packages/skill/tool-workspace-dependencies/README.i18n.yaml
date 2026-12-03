@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/skill/tool-workspace-dependencies/README.md
 document:
-  en: 795b9ee0808dd75f23017ce0e29fa70d1b8b26c4
-  zh: 520341a78568a6334b6c450e63304ad58f6512fe
+  en: 528aaf1e6a862b18acdeb935c6de00480fb93b25
+  zh: c8a2bf18c1fc613d0e78049d61e7b294f7e5cd12
 /:
   en: e562521af5095c9b
   zh: f879f7db6ee3c2b9
@@ -27,8 +27,8 @@ document:
   en: 709eda9a01bc0a81
   zh: bb4693ddd755866a
 /deepseek-ai-dsh-tool-workspace-dependencies/use-this-package/build-a-carrier-payload:
-  en: 0f3e570525053f09
-  zh: 1b0cd3b653e1bd5d
+  en: ea013fa8ede2d1f8
+  zh: 3c879c77284f10fb
 /deepseek-ai-dsh-tool-workspace-dependencies/understand-the-implementation:
   en: 0121e57a754cb26f
   zh: 2933fc0415da013d

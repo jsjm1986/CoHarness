@@ -1184,7 +1184,8 @@
       "note": ".agents/notes/implemented/architecture/2026-09-20-upstream-alpha2-client-lane-audit.md"
     },
     "test-support/llm-mock-server": {
-      "sovereignty": "tracked"
+      "sovereignty": "adapted",
+      "note": "docs/upgrade-guide/v0.2.1-rc.1.coharness.1/mock-server-requests/guide.md"
     },
     "test-support/llm-replay": {
       "sovereignty": "adapted"

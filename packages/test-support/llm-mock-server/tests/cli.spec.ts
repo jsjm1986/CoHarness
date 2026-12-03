@@ -15,6 +15,7 @@ describe('mock LLM server CLI parser', () => {
       '--sequence', 'connection_refused,partial_disconnect,success',
       '--host', 'localhost',
       '--port', '9010',
+      '--max-request-bytes', '4096',
       '--api-key', 'mock-key',
       '--listen-delay-ms', '100',
       '--repeat-last',
@@ -37,6 +38,7 @@ describe('mock LLM server CLI parser', () => {
           sequence: ['partial_disconnect', 'success'],
           host: 'localhost',
           port: 9010,
+          maxRequestBytes: 4096,
           apiKey: 'mock-key',
           repeatLast: true,
           successText: 'done',
@@ -77,6 +79,12 @@ describe('mock LLM server CLI parser', () => {
     })
   })
 
+  it('accepts an OS-assigned port for a concurrently launched ordinary server', () => {
+    expect(parseMockLlmCliArgs(['--sequence', 'success', '--port', '0'])).toMatchObject({
+      kind: 'run', config: { startsUnavailable: false, server: { port: 0 } },
+    })
+  })
+
   it('parses a reproducible weighted random profile', () => {
     expect(parseMockLlmCliArgs([
       '--sequence', 'random',
@@ -112,6 +120,9 @@ describe('mock LLM server CLI parser', () => {
     [['--sequence', 'connection_refused'], /must be followed/],
     [['--sequence', 'unknown'], /unknown behavior/],
     [['--sequence', 'connection_refused,success', '--port', '0'], /nonzero/],
+    [['--sequence', 'connection_refused,success'], /explicit nonzero/],
+    [['--sequence', 'success', '--port', '65536'], /between 0 and 65535/],
+    [['--sequence', 'success', '--max-request-bytes', '0'], /between 1 and/],
     [['--sequence', 'success', '--listen-delay-ms', '5'], /requires connection_refused/],
     // `=` syntax: a space-separated leading-dash value is a tokenizer error, not a bounds probe.
     [['--sequence', 'connection_refused,success', '--listen-delay-ms=-1'], /integer between 0 and 2147483647/],

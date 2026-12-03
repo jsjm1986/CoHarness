@@ -3,10 +3,9 @@ import { Suspense, useEffect, useState, type ReactNode } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import { readApiResponseBytes } from '@deepseek-ai/dsh-client-runtime/client'
 import type { FactoryComponentPropsOf } from '@deepseek-ai/dsh-client-ui-slots'
-import type { PdfPreviewInput } from '../contract/pdf-preview.ts'
+import type { PdfPreviewInput, PdfViewState } from '../contract/pdf-preview.ts'
 import { usePreviewViewer } from '../contract/preview/use-preview-viewer.ts'
 import { ZoomViewport, zoomSurfaceClass } from '../contract/zoom/ZoomViewport.tsx'
-import type { ZoomPreference } from '../contract/zoom/types.ts'
 import css from './PdfPreview.module.css'
 
 const loadPdfBody = async () => ({ default: (await import('../pdf/pdf.tsx')).PdfBody })
@@ -26,7 +25,7 @@ export function PdfPreview({ sourceUrl, documentKey, maxBytes, t }: PdfPreviewPr
 function PdfRead({ sourceUrl, maxBytes, t }: Omit<PdfPreviewProps, 'documentKey'>): ReactNode {
   const [state, setState] = useState<ReadState>({ kind: 'loading' })
   const [attempt, setAttempt] = useState(0)
-  const [view] = useState<{ page: number; zoom?: ZoomPreference }>(() => ({ page: 1 }))
+  const [view] = useState<PdfViewState>(() => ({ page: 1 }))
   const PdfBody = usePreviewViewer(loadPdfBody, maxBytes > 0)
   useEffect(() => {
     if (maxBytes === 0) return

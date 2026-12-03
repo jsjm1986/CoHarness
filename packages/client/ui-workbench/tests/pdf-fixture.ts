@@ -20,6 +20,26 @@ export function pdfFixture(userUnit = 1, rotation = 0): Uint8Array {
   return pdfObjects(objects)
 }
 
+/**
+ * @param count - printed page count.
+ * @param mixedSizes - make every third sheet taller.
+ * @returns a PDF with a selectable heading on each page.
+ */
+export function numberedPdf(count: number, mixedSizes = false): Uint8Array {
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    `<< /Type /Pages /Kids [${Array.from({ length: count }, (_, i) => `${4 + i * 2} 0 R`).join(' ')}] /Count ${count} >>`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ]
+  for (let page = 1; page <= count; page++) {
+    const height = mixedSizes && page % 3 === 0 ? 460 : 400
+    const stream = `BT /F1 14 Tf 24 ${height - 48} Td (Reader page ${page}) Tj ET`
+    objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 320 ${height}] /Resources << /Font << /F1 3 0 R >> >> /Contents ${objects.length + 2} 0 R >>`,
+      `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`)
+  }
+  return pdfObjects(objects)
+}
+
 /** @param objects - ASCII PDF objects with explicit references. @returns complete bytes with deterministic offsets. */
 export function pdfObjects(objects: readonly string[]): Uint8Array {
   let text = '%PDF-1.7\n'

@@ -1,10 +1,10 @@
 /** Prepare pinned, relocatable script interpreters without installing into the build host. */
 
 import { execFileSync } from 'node:child_process'
-import { createHash, randomUUID } from 'node:crypto'
-import { createWriteStream } from 'node:fs'
-import { cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { cp, lstat, mkdir, realpath } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { constants, createWriteStream } from 'node:fs'
+import { cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs'
+import { cp, lstat, mkdir, open, realpath, rename, rm, type FileHandle } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
@@ -13,44 +13,133 @@ import { parseArgs } from 'node:util'
 import * as yauzl from 'yauzl'
 import { x as extractTar } from 'tar'
 import { copyPrimaryRuntime, parsePrimaryRuntime, workspaceDependencyPaths, type PrimaryRuntimeManifest } from '../../packages/skill/tool-workspace-dependencies/src/index.ts'
+import { withFileLock } from '../../packages/util/atomic-write/src/index.ts'
 import { prunePrimaryRuntimePythonTests } from './prune-python-tests.ts'
 import lock from './lock.json' with { type: 'json' }
 
-/**
- * Download or reuse an archive only when its bytes match the release lock.
- * @param url - Locked archive URL.
- * @param sha256 - Expected hexadecimal digest for the selected algorithm.
- * @param cache - Download cache directory.
- * @param algorithm - Digest algorithm; npm archives use SHA-512.
- * @returns Verified local archive path.
- */
-export async function downloadPrimaryRuntimeAsset(url: string, sha256: string, cache: string, algorithm: 'sha256' | 'sha512' = 'sha256'): Promise<string> {
-  mkdirSync(cache, { recursive: true })
-  const destination = join(cache, sha256)
-  let bytes: Buffer
-  let cached = true
-  try { bytes = readFileSync(destination) } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-    cached = false
-    const timeout = Number(process.env.DSH_RESOURCE_DOWNLOAD_TIMEOUT_MS ?? '300000')
-    if (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > 2_147_483_647) throw new Error('DSH_RESOURCE_DOWNLOAD_TIMEOUT_MS must be an integer from 1 to 2147483647')
-    const response = await fetch(url, { signal: AbortSignal.timeout(timeout) })
-    if (!response.ok) throw new Error(`primary runtime download: ${String(response.status)} ${url}`)
-    bytes = Buffer.from(await response.arrayBuffer())
+type DigestAlgorithm = 'sha256' | 'sha512'
+
+function archiveByteLimit(): number {
+  const value = Number(process.env.DSH_RESOURCE_DOWNLOAD_MAX_BYTES ?? 512 * 1024 * 1024)
+  if (!Number.isSafeInteger(value) || value < 1) throw new Error('DSH_RESOURCE_DOWNLOAD_MAX_BYTES must be a positive safe integer')
+  return value
+}
+
+class ArchiveTooLarge extends Error {
+  constructor(limit: number) { super(`primary runtime download: archive exceeds the ${limit} byte limit`) }
+}
+
+async function digestArchive(
+  source: AsyncIterable<Uint8Array>, algorithm: DigestAlgorithm, limit: number, copy?: FileHandle,
+): Promise<string> {
+  const hash = createHash(algorithm)
+  let seen = 0
+  for await (const chunk of source) {
+    seen += chunk.byteLength
+    if (seen > limit) throw new ArchiveTooLarge(limit)
+    hash.update(chunk)
+    if (copy !== undefined) await copy.writeFile(chunk)
   }
-  if (createHash(algorithm).update(bytes).digest('hex') !== sha256) {
-    rmSync(destination, { force: true })
-    throw new Error(`primary runtime download: checksum mismatch for ${url}`)
-  }
-  if (cached) return destination
-  const temporary = join(cache, `.${randomUUID()}`)
+  return hash.digest('hex')
+}
+
+async function* responseChunks(body: NonNullable<Response['body']>): AsyncGenerator<Uint8Array> {
+  const reader = body.getReader()
+  let active = true
   try {
-    writeFileSync(temporary, bytes)
-    renameSync(temporary, destination)
+    for (;;) {
+      const { value, done } = await reader.read()
+      if (done) { active = false; return }
+      yield value
+    }
+  } catch (error) {
+    active = false
+    throw error
   } finally {
-    rmSync(temporary, { force: true })
+    try { if (active) await reader.cancel() } finally { reader.releaseLock() }
   }
-  return destination
+}
+
+async function* archiveChunks(file: FileHandle, size: number): AsyncGenerator<Uint8Array> {
+  const buffer = Buffer.allocUnsafe(Math.max(1, Math.min(size, 1024 * 1024)))
+  for (;;) {
+    const { bytesRead } = await file.read(buffer, 0, buffer.length)
+    if (bytesRead === 0) return
+    yield buffer.subarray(0, bytesRead)
+  }
+}
+
+async function cachedArchive(
+  path: string, digest: string, algorithm: DigestAlgorithm, limit: number,
+): Promise<'valid' | 'missing' | 'invalid' | 'oversized'> {
+  let entry: FileHandle
+  try { entry = await open(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW) } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'missing'
+    throw error
+  }
+  try {
+    const info = await entry.stat()
+    if (!info.isFile()) throw new Error('primary runtime download: cache entry must be a regular file')
+    if (info.size > limit) return 'oversized'
+    const actual = await digestArchive(archiveChunks(entry, info.size), algorithm, limit)
+    return actual === digest ? 'valid' : 'invalid'
+  } catch (error) {
+    if (error instanceof ArchiveTooLarge) return 'oversized'
+    throw error
+  } finally { await entry.close() }
+}
+
+/**
+ * Download or reuse an archive only when its streamed bytes match the release lock.
+ * @param url - Locked archive URL.
+ * @param digest - Expected lowercase hexadecimal digest for the selected algorithm.
+ * @param cache - Shared directory for verified archives.
+ * @param algorithm - Digest algorithm; npm archives use SHA-512.
+ * @returns Verified local archive path. Concurrent prepares share the published file.
+ */
+export async function downloadPrimaryRuntimeAsset(url: string, digest: string, cache: string, algorithm: DigestAlgorithm = 'sha256'): Promise<string> {
+  const bits = algorithm === 'sha256' ? 256 : 512
+  if (digest.length !== bits / 4 || /[^0-9a-f]/.test(digest)) {
+    throw new Error(`primary runtime download: SHA-${bits} requires ${bits / 4} lowercase hexadecimal digits`)
+  }
+  const limit = archiveByteLimit()
+  const destination = join(cache, digest)
+  const existing = await cachedArchive(destination, digest, algorithm, limit)
+  if (existing === 'valid') return destination
+  if (existing === 'oversized') throw new ArchiveTooLarge(limit)
+  const timeout = Number(process.env.DSH_RESOURCE_DOWNLOAD_TIMEOUT_MS ?? '300000')
+  if (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > 2_147_483_647) throw new Error('DSH_RESOURCE_DOWNLOAD_TIMEOUT_MS must be an integer from 1 to 2147483647')
+  await mkdir(cache, { recursive: true })
+  return withFileLock(destination, async () => {
+    const state = await cachedArchive(destination, digest, algorithm, limit)
+    if (state === 'valid') return destination
+    if (state === 'oversized') throw new ArchiveTooLarge(limit)
+    if (state === 'invalid') {
+      await rm(destination)
+      throw new Error(`primary runtime download: checksum mismatch for ${url}`)
+    }
+    // Only the digest lock holder owns this partial file, including a previous holder's interrupted download.
+    const temporary = destination + '.partial'
+    await rm(temporary, { force: true })
+    const signal = AbortSignal.timeout(timeout)
+    const response = await fetch(url, { signal })
+    try {
+      if (!response.ok) throw new Error(`primary runtime download: ${String(response.status)} ${url}`)
+      if (Number(response.headers.get('content-length')) > limit) throw new ArchiveTooLarge(limit)
+      if (!response.body) throw new Error('primary runtime download: response has no archive body')
+      {
+        await using output = await open(temporary, 'wx', 0o600)
+        const hash = await digestArchive(responseChunks(response.body), algorithm, limit, output)
+        if (hash !== digest) throw new Error(`primary runtime download: checksum mismatch for ${url}`)
+      }
+      await rename(temporary, destination)
+      return destination
+    } finally {
+      try {
+        if (!response.bodyUsed && response.body !== null) await response.body.cancel()
+      } finally { await rm(temporary, { force: true }) }
+    }
+  }, { waitMs: timeout })
 }
 
 /**

@@ -69,7 +69,7 @@ pnpm dsh --profile headless "test provider recovery"
 | `wrong_content_type` | 以 `application/json` 内容类型发送有效 SSE 正文 |
 | `random` | 按带权重的种子随机选择具体请求行为 |
 
-`connection_refused` 只能在 CLI 中使用，且必须是第一个条目。它会延迟绑定调用方指定的非零端口，因此 `--listen-delay-ms` 期间的请求会收到真实 TCP 拒绝；其余条目在 listener 启动后开始。
+`connection_refused` 只能在 CLI 中使用，且必须是第一个条目。它会延迟绑定调用方指定的非零端口，因此 `--listen-delay-ms` 期间的请求会收到真实 TCP 拒绝；其余条目在 listener 启动后开始。 普通 CLI 运行默认使用 8000 端口。并发启动时使用 `--port 0`，从各自的 `ready` 记录读取绑定端口。每个请求体默认限 32 MiB。请求超过 `maxRequestBytes`（CLI 为 `--max-request-bytes`）时，服务会在消耗脚本条目前返回 HTTP 413。
 
 ### 随机模式
 
