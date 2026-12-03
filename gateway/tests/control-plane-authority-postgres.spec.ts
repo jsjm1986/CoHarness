@@ -11,10 +11,12 @@ import { PostgresInstanceRepository } from '../src/postgres/instance-repository.
 import { PRINCIPAL_HEADER } from '../src/principal.ts'
 import { GatewayTunnelAccess } from '../src/tunnel-access.ts'
 import { createExecutionFixture } from './execution-fixture.ts'
-import { postgresTestDatabaseUrl } from './postgres-test-database.mjs'
+import { postgresTestDatabaseUrl, provisionPostgresTestDatabase } from './postgres-test-database.mjs'
 
-const databaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
-
+const baseDatabaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
+const isolatedDatabase = baseDatabaseUrl === undefined ? undefined : await provisionPostgresTestDatabase(baseDatabaseUrl)
+const databaseUrl = isolatedDatabase?.url
+afterAll(async () => { await isolatedDatabase?.drop() })
 describe.skipIf(databaseUrl === undefined)('PostgreSQL control plane authority', () => {
   let pool: Pool
   beforeAll(async () => {

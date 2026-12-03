@@ -10,7 +10,7 @@ RUNTIME_DISTRIBUTIONS = {
     "python": "deepseek-harness-runtime-python",
 }
 PAYLOAD_DIRECTORY = "payload"
-MAX_WHEEL_BYTES = 100_000_000
+MAX_WHEEL_BYTES = 110_000_000
 
 
 def runtime_filenames(executable: str) -> tuple[str, ...]:

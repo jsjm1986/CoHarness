@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { Client } from 'pg'
-import { postgresTestApplicationUrl, postgresTestDatabaseUrl } from './postgres-test-database.mjs'
+import { postgresTestApplicationUrl, postgresTestDatabaseUrl, provisionPostgresTestDatabase } from './postgres-test-database.mjs'
 
 describe('PostgreSQL test selection', () => {
   it('permits a missing URI for keyless suites', () => { expect(postgresTestDatabaseUrl(undefined)).toBeUndefined() })
@@ -33,6 +33,21 @@ describe('PostgreSQL test selection', () => {
     'postgresql://127.0.0.1/harness?application_name=planted_test?x',
   ])('rejects a non-disposable or malformed selection (%s)', url => {
     expect(() => postgresTestDatabaseUrl(url)).toThrow('HGW_TEST_DATABASE_URL must select a disposable test database')
+  })
+})
+
+describe('PostgreSQL isolated database provisioning', () => {
+  const databaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
+
+  it.skipIf(databaseUrl === undefined)('provisions an isolated disposable database and drops it on owner request', async () => {
+    const isolated = await provisionPostgresTestDatabase(databaseUrl!)
+    expect(postgresTestDatabaseUrl(isolated.url)).toBe(isolated.url)
+    expect(isolated.database).not.toBe(new Client({ connectionString: databaseUrl }).database)
+    const probe = new Client({ connectionString: isolated.url })
+    await probe.connect()
+    await probe.end()
+    await isolated.drop()
+    await expect(probe.connect()).rejects.toThrow()
   })
 })
 

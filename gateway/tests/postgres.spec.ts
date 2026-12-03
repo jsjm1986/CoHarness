@@ -1,5 +1,5 @@
 import type { RuntimeId } from '../src/runtime-catalog.ts'
-import { postgresTestDatabaseUrl } from './postgres-test-database.mjs'
+import { postgresTestDatabaseUrl, provisionPostgresTestDatabase } from './postgres-test-database.mjs'
 import { createHash, generateKeyPairSync, randomUUID } from 'node:crypto'
 import { access, copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -49,7 +49,10 @@ import type { UserRow } from '../src/auth.ts'
 import type { UsageEvent } from '../src/model-governance.ts'
 import * as Password from '../src/password.ts'
 
-const DATABASE_URL = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
+const baseDatabaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
+const isolatedDatabase = baseDatabaseUrl === undefined ? undefined : await provisionPostgresTestDatabase(baseDatabaseUrl)
+const DATABASE_URL = isolatedDatabase?.url
+afterAll(async () => { await isolatedDatabase?.drop() })
 const describePg = DATABASE_URL === undefined ? describe.skip : describe
 const MIGRATIONS = resolve(import.meta.dirname, '../deploy/postgres/migrations')
 

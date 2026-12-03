@@ -1,5 +1,5 @@
 /** The public configuration applier restarts an isolated real Gateway and confirms its new revision. */
-import { postgresTestDatabaseUrl } from './postgres-test-database.mjs'
+import { postgresTestDatabaseUrl, provisionPostgresTestDatabase } from './postgres-test-database.mjs'
 import { randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
@@ -7,7 +7,7 @@ import { createServer, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Pool } from 'pg'
 import { nodeConfigurationAuthority } from '../src/postgres/node-configuration-authority.ts'
 import { testConfig, testEnvironment } from './test-config.ts'
@@ -16,7 +16,10 @@ import { resolvePostgresRuntimeContext } from '../src/postgres/runtime-context.t
 import { PostgresMaintenanceService } from '../src/postgres/maintenance-service.ts'
 import { NodeConfigurationStore, readNodeConfiguration } from '../src/node-config-store.ts'
 
-const databaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
+const baseDatabaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
+const isolatedDatabase = baseDatabaseUrl === undefined ? undefined : await provisionPostgresTestDatabase(baseDatabaseUrl)
+const databaseUrl = isolatedDatabase?.url
+afterAll(async () => { await isolatedDatabase?.drop() })
 const describePg = databaseUrl === undefined ? describe.skip : describe
 const execute = promisify(execFile)
 const sourceEntry = resolve(import.meta.dirname, '../src/index.ts')

@@ -1,5 +1,5 @@
 /** Immutable request participants over real Gateway HTTP and PostgreSQL. */
-import { postgresTestDatabaseUrl } from './postgres-test-database.mjs'
+import { postgresTestDatabaseUrl, provisionPostgresTestDatabase } from './postgres-test-database.mjs'
 import { resolve } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { Client, type Pool } from 'pg'
@@ -8,7 +8,10 @@ import { createPostgresPool, runMigrations } from '../src/postgres/database.ts'
 import { GatewayExecutionIdentity, verifyExecutionAttribution, type ExecutionIdentityState } from '../src/execution-identity.ts'
 import { createExecutionFixture, type Receipt } from './execution-fixture.ts'
 
-const databaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
+const baseDatabaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
+const isolatedDatabase = baseDatabaseUrl === undefined ? undefined : await provisionPostgresTestDatabase(baseDatabaseUrl)
+const databaseUrl = isolatedDatabase?.url
+afterAll(async () => { await isolatedDatabase?.drop() })
 const describePg = databaseUrl === undefined ? describe.skip : describe
 let pool: Pool
 const cleanup: Array<() => Promise<void>> = []

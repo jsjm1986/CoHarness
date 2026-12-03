@@ -1,4 +1,4 @@
-import { postgresTestDatabaseUrl } from './postgres-test-database.mjs'
+import { postgresTestDatabaseUrl, provisionPostgresTestDatabase } from './postgres-test-database.mjs'
 import { DesktopAccess, desktopPolicyOwner } from '../src/desktop-access.ts'
 import { TerminalAccess, terminalPolicyOwner } from '../src/terminal-access.ts'
 import { createHash, randomUUID } from 'node:crypto'
@@ -16,7 +16,10 @@ import { PostgresWebhookEndpointService, WebhookSecretCipher } from '../src/post
 import { PostgresCollaborationService } from '../src/postgres/collaboration-service.ts'
 import { hashPassword } from '../src/password.ts'
 
-const databaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
+const baseDatabaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
+const isolatedDatabase = baseDatabaseUrl === undefined ? undefined : await provisionPostgresTestDatabase(baseDatabaseUrl)
+const databaseUrl = isolatedDatabase?.url
+afterAll(async () => { await isolatedDatabase?.drop() })
 const describePg = databaseUrl === undefined ? describe.skip : describe
 let pool: Pool
 let cleanup: Array<() => Promise<unknown> | void> = []
