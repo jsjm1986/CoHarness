@@ -807,9 +807,10 @@ function coverageWorkerArgs(): { instrumented: string[]; exempt: string[] } {
 function ciUnitGates(): Gate[] {
   return [
     pnpmScript('native-system', 'build:native-system'),
+    pnpmScript('vendor-artifacts', 'build:vendor'),
     pnpmExec('unit', ['vitest', 'run'], {
       label: 'test',
-      needs: ['native-system'],
+      needs: ['native-system', 'vendor-artifacts'],
       streamOutput: true,
     }),
   ]
@@ -836,7 +837,8 @@ function coverageGates(): Gate[] {
     })
   return [
     pnpmScript('native-system', 'build:native-system'),
-    { ...instrumented, needs: ['native-system'] },
+    pnpmScript('vendor-artifacts', 'build:vendor'),
+    { ...instrumented, needs: ['native-system', 'vendor-artifacts'] },
     pnpmExec('coverage-exempt-heavy', [
       'vitest',
       'run',
