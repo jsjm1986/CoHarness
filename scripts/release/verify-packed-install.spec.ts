@@ -21,7 +21,7 @@ function prepare() {
 function verify(fixture: ReturnType<typeof prepare>, signal: AbortSignal, from = fixture.packed, family = 'vendor') {
   return execa(process.execPath, ['--import', tsx, script, '--family', family, '--from', from], {
     cwd: fixture.root,
-    env: { npm_config_offline: 'true', npm_config_cache: fixture.cache },
+    env: { npm_config_offline: 'true', npm_config_cache: fixture.cache, TSX_TSCONFIG_PATH: fileURLToPath(new URL('../../tsconfig.base.json', import.meta.url)) },
     cancelSignal: signal,
     reject: false,
   })

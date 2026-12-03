@@ -24,6 +24,11 @@ const TOOL_CONTINUATION_BUDGET_MS = Math.ceil(EXPECTED_TOOL_CONTINUATION_CI_MS *
 /** Standard two-CPU hosted CI catalog median is 858.364 ms; 900 ms is the rounded expectation. */
 const EXPECTED_CATALOG_CI_MS = 900
 const CATALOG_BUDGET_MS = Math.ceil(EXPECTED_CATALOG_CI_MS * PERFORMANCE_BUDGET_HEADROOM)
+/** Standard two-CPU hosted CI profile-continuation medians are 4,400.930 ms and 6,128.932 ms across
+ * two runs; within-run samples span 3,300-6,557 ms under shared-runner contention while minima stay
+ * at the scaled reference. 5,000 ms is the rounded expectation; the 1.25x headroom alone applies. */
+const EXPECTED_PROFILE_CONTINUATION_CI_MS = 5_000
+const PROFILE_CONTINUATION_BUDGET_MS = Math.ceil(EXPECTED_PROFILE_CONTINUATION_CI_MS * PERFORMANCE_BUDGET_HEADROOM)
 /** Reviewed hosted limit: floor(238 × 1.25); calibration records the original reference. */
 const REQUEST_HISTORY_BUDGET_MS = 297
 const EXPECTED_RETAINED_HEAP_MB = 23
@@ -83,6 +88,18 @@ describe('standard hosted tool-continuation calibration', () => {
     expectTotalWithinBudget(recordedMedian, TOOL_CONTINUATION_BUDGET_MS)
     expect(TOOL_CONTINUATION_BUDGET_MS).toBe(1_125)
     expect(() => expectTotalWithinBudget(1_400, TOOL_CONTINUATION_BUDGET_MS)).toThrow()
+  })
+})
+
+describe('standard hosted profile-continuation calibration', () => {
+  it('accepts recorded two-CPU samples but rejects a material regression', () => {
+    const recordedMedian = median([6_393.772, 6_557.103, 6_128.932, 5_727.769, 3_829.882])
+
+    expect(recordedMedian).toBe(6_128.932)
+    expect(() => expectTotalWithinBudget(recordedMedian, 4_250)).toThrow()
+    expectTotalWithinBudget(recordedMedian, PROFILE_CONTINUATION_BUDGET_MS)
+    expect(PROFILE_CONTINUATION_BUDGET_MS).toBe(6_250)
+    expect(() => expectTotalWithinBudget(7_000, PROFILE_CONTINUATION_BUDGET_MS)).toThrow()
   })
 })
 
@@ -162,7 +179,8 @@ describe('continuing tool-heavy Sessions with large histories', () => {
       const totalMs = samples.map(sample => sample.totalMs)
       const budgetMs = scenario === 'request-history' ? REQUEST_HISTORY_BUDGET_MS
         : scenario === 'catalog' ? CATALOG_BUDGET_MS
-          : scenario === 'tool-continuation' ? TOOL_CONTINUATION_BUDGET_MS : ciTimeBudget(EXPECTED_MS[scenario])
+          : scenario === 'tool-continuation' ? TOOL_CONTINUATION_BUDGET_MS
+            : scenario === 'profile-continuation' ? PROFILE_CONTINUATION_BUDGET_MS : ciTimeBudget(EXPECTED_MS[scenario])
       const retainedHeapBudgetMb = EXPECTED_RETAINED_HEAP_MB * PERFORMANCE_BUDGET_HEADROOM
       console.log(JSON.stringify({
         benchmark: 'agent-continuation/' + scenario, workload: WORKLOAD,

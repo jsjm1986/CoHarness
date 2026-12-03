@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-04-third-ci-matrix-repair-wave.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-04-third-ci-matrix-repair-wave.md
+document:
+  en: 1a6d2c396ad779b2699f7ab0e38c08bc92d78887
+  zh: 86162b9ebccb8b8be5a456026488defcf6e7757d
+/agent-note-wire-fixture-tunnel-administration-source-plane-script-resolution-and-hosted-profile-continuation-calibration:
+  en: 92a0ace85ea79077
+  zh: 2acd1cf0c40c6a50
+/agent-note-wire-fixture-tunnel-administration-source-plane-script-resolution-and-hosted-profile-continuation-calibration/problem:
+  en: bcefff72abf3d217
+  zh: b57b036a4790c7f8
+/agent-note-wire-fixture-tunnel-administration-source-plane-script-resolution-and-hosted-profile-continuation-calibration/decision:
+  en: 11fc57e35a882371
+  zh: 624294541311e283
+/agent-note-wire-fixture-tunnel-administration-source-plane-script-resolution-and-hosted-profile-continuation-calibration/alternatives-considered:
+  en: f7b1e0663323bd2a
+  zh: 1d9a7e138ec21037
+/agent-note-wire-fixture-tunnel-administration-source-plane-script-resolution-and-hosted-profile-continuation-calibration/consequences:
+  en: c9c44058a830cd91
+  zh: 46aae5adc32aa6b8
