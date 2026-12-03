@@ -162,23 +162,12 @@ describe('session export compression config', () => {
       workspaceFileMaxEntries: 2000,
       workspaceFileStatConcurrency: 32,
       workspaceFileMaxResources: 512,
+      desktopCopyMaxBytes: 512 * 1024 * 1024,
+      desktopCopyMaxFiles: 64,
     })
-    expect(ApiProxyService.Config({ sessionExportCompressionLevel: 0 }))
-      .toEqual({
-        promptReceiptLookupTimeoutMs: 30_000,
-        sessionExportCompressionLevel: 0, coldBlankProbeMaxBytes: 1024,
-        coldSummaryCacheMaxEntries: 512, coldSummaryCacheMaxBytes: 1024 * 1024,
-        workspaceFileMaxBytes: 2 * 1024 * 1024, workspaceFileMaxLines: 5000,
-        workspaceFileMaxEntries: 2000, workspaceFileStatConcurrency: 32, workspaceFileMaxResources: 512,
-      })
-    expect(ApiProxyService.Config({ sessionExportCompressionLevel: 9 }))
-      .toEqual({
-        promptReceiptLookupTimeoutMs: 30_000,
-        sessionExportCompressionLevel: 9, coldBlankProbeMaxBytes: 1024,
-        coldSummaryCacheMaxEntries: 512, coldSummaryCacheMaxBytes: 1024 * 1024,
-        workspaceFileMaxBytes: 2 * 1024 * 1024, workspaceFileMaxLines: 5000,
-        workspaceFileMaxEntries: 2000, workspaceFileStatConcurrency: 32, workspaceFileMaxResources: 512,
-      })
+    for (const level of [0, 9] as const) {
+      expect(ApiProxyService.Config({ sessionExportCompressionLevel: level }).sessionExportCompressionLevel).toBe(level)
+    }
     for (const value of [-1, 10, 1.5]) {
       expect(() => ApiProxyService.Config({ sessionExportCompressionLevel: value } as never)).toThrow()
     }
@@ -187,24 +176,22 @@ describe('session export compression config', () => {
 
 describe('cold blank probe config', () => {
   it('accepts a per-Session byte bound including zero and rejects invalid bounds', () => {
-    expect(ApiProxyService.Config({ coldBlankProbeMaxBytes: 0 }))
-      .toEqual({
-        promptReceiptLookupTimeoutMs: 30_000,
-        sessionExportCompressionLevel: 6, coldBlankProbeMaxBytes: 0,
-        coldSummaryCacheMaxEntries: 512, coldSummaryCacheMaxBytes: 1024 * 1024,
-        workspaceFileMaxBytes: 2 * 1024 * 1024, workspaceFileMaxLines: 5000,
-        workspaceFileMaxEntries: 2000, workspaceFileStatConcurrency: 32, workspaceFileMaxResources: 512,
-      })
-    expect(ApiProxyService.Config({ coldBlankProbeMaxBytes: 2048 }))
-      .toEqual({
-        promptReceiptLookupTimeoutMs: 30_000,
-        sessionExportCompressionLevel: 6, coldBlankProbeMaxBytes: 2048,
-        coldSummaryCacheMaxEntries: 512, coldSummaryCacheMaxBytes: 1024 * 1024,
-        workspaceFileMaxBytes: 2 * 1024 * 1024, workspaceFileMaxLines: 5000,
-        workspaceFileMaxEntries: 2000, workspaceFileStatConcurrency: 32, workspaceFileMaxResources: 512,
-      })
+    for (const bound of [0, 2048]) {
+      expect(ApiProxyService.Config({ coldBlankProbeMaxBytes: bound }).coldBlankProbeMaxBytes).toBe(bound)
+    }
     for (const value of [-1, 1.5]) {
       expect(() => ApiProxyService.Config({ coldBlankProbeMaxBytes: value })).toThrow()
+    }
+  })
+})
+
+describe('desktop document copy config', () => {
+  it('accepts positive byte and file limits and rejects invalid bounds', () => {
+    expect(ApiProxyService.Config({ desktopCopyMaxBytes: 1234, desktopCopyMaxFiles: 1 }))
+      .toMatchObject({ desktopCopyMaxBytes: 1234, desktopCopyMaxFiles: 1 })
+    for (const value of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(() => ApiProxyService.Config({ desktopCopyMaxBytes: value })).toThrow()
+      expect(() => ApiProxyService.Config({ desktopCopyMaxFiles: value })).toThrow()
     }
   })
 })
