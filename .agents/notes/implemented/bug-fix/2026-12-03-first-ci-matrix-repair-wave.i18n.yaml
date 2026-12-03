@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-03-first-ci-matrix-repair-wave.md
 document:
-  en: b064340d584091cd298525ea7fb8c517f00ade83
-  zh: 54e97ab304f65120e3102c976d44ac12da8b8284
+  en: 6755855c213a480e9ff659c5e1092dc1c29829fa
+  zh: d7d7f873a7d288624caa49020d2c84316459fb2a
 /agent-note-repair-the-latent-defects-surfaced-by-the-first-ci-matrix-run:
   en: 381e58d986ecbe98
   zh: f2e47cd87a6d718b
@@ -18,8 +18,8 @@ document:
   en: 0b90c0083fa204eb
   zh: 60129bc6bc16e0f4
 /agent-note-repair-the-latent-defects-surfaced-by-the-first-ci-matrix-run/consequences:
-  en: 343c6ae3b1ab4a6d
-  zh: cc63e78b7aa99849
+  en: 53d4855af4cece57
+  zh: c6c995888e05dd99
 /agent-note-repair-the-latent-defects-surfaced-by-the-first-ci-matrix-run/verification:
   en: 6ef2591b5327879d
   zh: 0889641f9ac56248

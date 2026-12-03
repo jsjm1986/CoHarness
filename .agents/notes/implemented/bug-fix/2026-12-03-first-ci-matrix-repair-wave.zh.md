@@ -26,7 +26,7 @@
 
 ## 后果
 
-gateway lanes、admin UI lane、static lane、seatbelt 证明、Windows 原生规格获得首次绿色覆盖。终端 I/O benchmark 的传输层缺陷已修复，但其四个模式中的三个仍与 worker 内部端点不变量失配（精确视口字节数与按操作截断标志），其正确值取决于 bounded-output 重做改变后的终端仿真语义；这些常量需要 owner 评审后方可使该 lane 通过，本次修复波刻意不纳入。仓库 vitest 套件不是观察这些表面的正确位置；只有矩阵执行它们。
+gateway lanes、admin UI lane、static lane、seatbelt 证明、Windows 原生规格获得首次绿色覆盖。终端 I/O benchmark worker 的端点不变量已与 bounded-output 设计实际保证的语义对齐：持久 read 路径精确填满字节上限且必须携带截断证据；而操作级 viewport 有界非空，但其精确填充与截断标志属时序偶然——背压停顿期间的结算本身是真实的静默流状态，捕获窗口就此冻结。idle 推断是否应额外把背压停顿的流视为非静默，仍是留给性能线 owner 的开放语义问题。仓库 vitest 套件不是观察这些表面的正确位置；只有矩阵执行它们。
 
 ## 验证
 

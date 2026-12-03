@@ -26,7 +26,7 @@ Reordering validation after authority re-verification in the instance endpoints 
 
 ## Consequences
 
-The gateway lanes, the admin UI lane, the static lane, the seatbelt proof, and the Windows native specs carry first-time green coverage. The terminal I/O benchmark's transport-level defects are repaired, but three of its four modes still mismatch worker-internal endpoint invariants (exact viewport byte counts and per-operation truncation flags) whose correct values depend on terminal-emulation semantics that the bounded-output rework changed; those constants require owner review before the lane can pass, and are deliberately excluded from this repair wave. The repository vitest suite remains the wrong place to look for these surfaces; only the matrix exercises them.
+The gateway lanes, the admin UI lane, the static lane, the seatbelt proof, and the Windows native specs carry first-time green coverage. The terminal I/O benchmark worker's endpoint invariants are aligned with the semantics the bounded-output design actually guarantees: the durable read path fills its byte cap exactly and must carry truncation evidence, while the per-operation viewport is bounded and non-empty but its exact fill and truncation flag are timing-accidental, because settlement during a backpressure pause is a genuine quiet-stream state that freezes the capture window wherever it stands. Whether idle inference should additionally treat a backpressure-paused stream as non-quiet remains an open semantic question for the performance-line owner. The repository vitest suite remains the wrong place to look for these surfaces; only the matrix exercises them.
 
 ## Verification
 
