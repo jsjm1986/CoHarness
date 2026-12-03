@@ -40,6 +40,7 @@ import {
   TrajectoryView, type TrajectoryViewInjected,
 } from '../src/client/TrajectoryView.tsx'
 import { createTrajectoryDurationStore } from '../src/client/duration-store.ts'
+import { createTrajectoryWrapStore } from '../src/client/wrap-store.ts'
 import { TrajectorySearchIndex } from '../src/client/trajectory-search-index.ts'
 import type { TrajectorySnapshot } from '../src/client/trajectory-contract.ts'
 import { deriveTrajectoryTimeline } from '../src/client/timeline.ts'
@@ -1274,6 +1275,18 @@ describe('TrajectoryView state', () => {
     } finally {
       index.mockRestore()
     }
+  })
+
+  it.each([
+    ['dsh.trajectory.duration', createTrajectoryDurationStore],
+    ['dsh.trajectory.wrap', createTrajectoryWrapStore],
+  ] as const)('restores only boolean values for %s', (key, create) => {
+    for (const value of ['false', null, {}]) {
+      localStorage.setItem(key, JSON.stringify(value))
+      expect(create().getSnapshot()).toBe(false)
+    }
+    create().set(true)
+    expect(create().getSnapshot()).toBe(true)
   })
 
   it('persists the duration preference through the runtime snapshot-store seam', () => {

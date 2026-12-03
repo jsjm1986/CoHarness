@@ -41,6 +41,7 @@ function setup(ctx = new Context()) {
     ctx,
     aliases: createToolNameAliases(),
     processTimeoutMs: 5_000,
+    maxProcessTimeoutMs: 10_000,
     registrations,
     callOrigins: new Map(),
     modCommands: new Set(),
@@ -179,6 +180,52 @@ describe('files through the filesystem seam', () => {
 })
 
 describe('processes through the subprocess seam', () => {
+  it.each(['process.run', 'http.fetch'] as const)('validates the requested %s deadline before allocating resources', async (op) => {
+    const ctx = new Context()
+    await ctx.plugin(LocalSubprocessRuntime)
+    const { call } = setup(ctx)
+    const spawn = vi.spyOn(ctx.subprocess, 'spawn')
+    for (const timeoutMs of [0, -1, 0.5, Infinity, NaN, 10_001, '5', null]) {
+      await expect(call(op, { argv: [process.execPath], url: 'about:blank', init: { timeoutMs } })).rejects.toThrow('timeoutMs must be an integer between 1 and 10000')
+    }
+    expect(spawn).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])('waits for the managed process range after the main process settles (failure=%s)', async (fail) => {
+    const ctx = new Context()
+    await ctx.plugin(LocalSubprocessRuntime)
+    const { call } = setup(ctx)
+    const spin = ctx.subprocess.spawn.bind(ctx.subprocess)
+    const entering = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    const terminate = vi.fn()
+    vi.spyOn(ctx.subprocess, 'spawn').mockImplementation(async (spec) => {
+      const child = await spin(spec)
+      return {
+        ...child, done: child.done.then((outcome) => {
+          if (fail) throw new Error('process observation failed')
+          return outcome
+        }),
+        terminate() { terminate(); child.terminate() },
+        async waitForExit() {
+          entering.resolve(undefined)
+          await release.promise
+          return child.waitForExit()
+        },
+      }
+    })
+    let settled = false
+    const result = call('process.run', { argv: [process.execPath, '--version'], init: { timeoutMs: 6_000 } })
+      .then(value => value, (error: unknown) => error).finally(() => { settled = true })
+    try {
+      await entering.promise
+      expect(terminate).toHaveBeenCalledOnce()
+      expect(settled).toBe(false)
+    } finally { release.resolve(undefined) }
+    if (fail) expect(await result).toEqual(new Error('process observation failed'))
+    else expect(await result).toMatchObject({ exitCode: 0 })
+  })
+
   it('runs argv with an explicit cwd and env, and reports a signal-terminated child', async () => {
     const ctx = new Context()
     await ctx.plugin(LocalSubprocessRuntime)

@@ -66,7 +66,7 @@ JSONL 持久会话存储后端：`SessionPersistence` 的一个具体实现（`d
 
 默认产物是独立 [Zstandard frame](../../../.agents/notes/implemented/architecture/2026-07-19-zstandard-jsonl-session-logs.zh.md) 的标准拼接：一个仅包含 header 行的带 checksum frame，后跟每个持久 append 批次一个带 checksum frame。后端使用 Node 内置 Zstandard API 和默认压缩级别，不提供级别开关。列表只读取并验证 header frame。`compression: 'none'` 在原始表示中保留相同逻辑行。
 
-`readRaw()` 返回解压后的 JSONL，代次文件名以 `.jsonl` 结尾；压缩后缀仅用于存储。导出校验和内容使用同一个物理快照，并保留已提交的代次。
+读取当前代次的句柄会返回同一次解码文件快照的版本，空切片也携带该版本。`readRaw()` 返回解压后的 JSONL，代次文件名以 `.jsonl` 结尾；压缩后缀仅用于存储。导出校验和内容使用同一个物理快照，并保留已提交的代次。
 
 全量读取、导出和迁移在读取或解码前应用读取上限。头部探测接受最多 1 MiB 的解码数据，压缩日志接受最多 1,000,000 个完整帧。超过上限时报告 `too-large`，保留已存储的代次。
 

@@ -64,7 +64,7 @@ function agentFor(ctx: Context, session: Session): Agent {
   return agent
 }
 
-async function fixture(options: { cache?: boolean; retainOnArchive?: boolean; maxOutputBytes?: number } = {}) {
+async function fixture(options: { cache?: boolean; retainOnArchive?: boolean; maxOutputBytes?: number; maxCleanupResults?: number } = {}) {
   const temporary = await realpath(await mkdtemp(join(tmpdir(), 'dsh-worktree-archive-')))
   cleanups.push(() => rm(temporary, { recursive: true, force: true }))
   const root = await repository(temporary)
@@ -131,6 +131,34 @@ function detachable(f: Fixture, id: string, meta: { cwd?: string }) {
 }
 
 describe('archive-triggered worktree cleanup', { timeout: 30_000 }, () => {
+  it('retains active attempts and the latest completed results within the configured history', async () => {
+    const f = await fixture({ maxCleanupResults: 1 })
+    const entered = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    cleanups.push(async () => { release.resolve(undefined) })
+    removeCheckout.mockImplementation(async (_ctx, _directory, request) => {
+      if (request.path === f.worktree.path) {
+        entered.resolve(undefined)
+        await release.promise
+      }
+      return false
+    })
+    await f.ctx.workspaceRegistry.archiveSession(f.session.id)
+    await entered.promise
+    const pending = settled(f)
+    const other = f.ctx.sessions.create(SessionId('other-checkout'), { meta: { cwd: f.root } })
+    const otherAgent = agentFor(f.ctx, other)
+    await f.ctx.agents.register(otherAgent)
+    await f.ctx.worktrees.create(otherAgent, { name: 'other' })
+    await f.ctx.workspaceRegistry.archiveSession(other.id)
+    expect(await settled(f, other)).toMatchObject({ status: 'retained' })
+    expect(await f.ctx.worktrees.cleanupOf(f.session, null)).toMatchObject({ status: 'scheduled' })
+    release.resolve(undefined)
+    expect(await pending).toMatchObject({ status: 'retained' })
+    expect(await f.ctx.worktrees.cleanupOf(other, null)).toBeNull()
+    expect(await f.ctx.worktrees.cleanupOf(f.session, null)).toMatchObject({ status: 'retained' })
+  })
+
   it('removes the clean checkout the archived Session created and keeps its branch and commits', async () => {
     const f = await fixture()
     await writeFile(join(f.worktree.path, 'local.txt'), 'not pushed\n')

@@ -236,6 +236,21 @@ export function openNativePath(
 }
 
 /**
+ * Browse a verified ordinary directory in the desktop file manager.
+ * @param path - absolute directory verified by the Host.
+ * @param signal - caller lifetime.
+ * @param internals - injectable platform and command runner.
+ * @returns after the file-manager handoff.
+ */
+export async function openNativeDirectory(path: string, signal: AbortSignal, internals: PathOpenerInternals = {}): Promise<void> {
+  if ((internals.platform ?? process.platform) === 'darwin') {
+    await (internals.run ?? runNativeCommand)('open', ['-b', 'com.apple.finder', path], signal, 'hidden')
+    return
+  }
+  await openNativePathWithIntent(`${path}/`, signal, 'association', internals)
+}
+
+/**
  * Open a filesystem path through its file-type association, including HTML and SVG.
  * @param path - absolute or host-resolvable path; the caller verifies local access.
  * @param signal - caller lifetime; abort terminates the native command.

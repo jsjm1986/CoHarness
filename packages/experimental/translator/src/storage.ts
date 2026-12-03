@@ -1,7 +1,7 @@
 /** Durable provider-independent translations through an existing Session writer. */
 import type { Context } from '@deepseek-ai/cordis'
-import { appendPluginRecord, pluginRecordOf, SessionSeq, type SessionId } from '@deepseek-ai/dsh-session'
-import { SessionPersistenceNotFoundError, type SessionPersistence } from '@deepseek-ai/dsh-session-persistence'
+import { appendPluginRecord, pluginRecordOf, SessionSeq, type Session, type SessionEvent, type SessionId } from '@deepseek-ai/dsh-session'
+import { SessionPersistenceNotFoundError, type SessionHandle, type SessionHandleReadResult, type SessionPersistence, type SessionPersistenceRevision } from '@deepseek-ai/dsh-session-persistence'
 import { deepEqualJson, deepFreeze } from '@deepseek-ai/dsh-util-values'
 import type { TranslationIdentity, TranslationRequestRecord } from './types.ts'
 import { TranslationError } from './error.ts'
@@ -53,12 +53,55 @@ function identityKey(identity: TranslationIdentity): string {
   return JSON.stringify([identity.provider, identity.text, identity.sourceLanguage, identity.targetLanguage, identity.recipe])
 }
 
+/** Default maximum UTF-16 code units retained for a live or most recently queried cold Session. */
+export const DEFAULT_MAX_INDEX_CHARS = 2 * 1024 * 1024
+
+interface TranslationIndex {
+  revision: SessionPersistenceRevision
+  versionedReads: boolean
+  end: number
+  chars: number
+  requests: Map<SessionSeq, string>
+  results: Map<string, string>
+}
+
+interface IndexSlot {
+  readonly owner: unknown
+  reading?: Promise<void>
+  index?: TranslationIndex
+}
+
+function fold(index: TranslationIndex, events: readonly SessionEvent[]): void {
+  for (const event of events) {
+    const record = pluginRecordOf(event)
+    if (record?.type === 'plugin:translator/request') {
+      const key = identityKey(requestData(record.data))
+      index.requests.set(record.seq, key)
+      index.chars += key.length
+    }
+    if (record?.type !== 'plugin:translator/result') continue
+    const data = record.data
+    if (!object(data) || typeof data.requestSeq !== 'number' || !Number.isSafeInteger(data.requestSeq)
+      || data.requestSeq < 0 || Object.is(data.requestSeq, -0) || typeof data.text !== 'string') throw invalid()
+    const key = index.requests.get(SessionSeq(data.requestSeq))
+    if (key === undefined) throw invalid()
+    index.chars += data.text.length - (index.results.get(key)?.length ?? 0)
+    index.results.set(key, data.text)
+  }
+  index.end += events.length
+}
+
 /** Saved results need no live Session; uncached translations use its existing writer. */
 export class TranslationStorage {
+  private readonly liveIndexes = new WeakMap<Session, IndexSlot>()
+  private cold?: { id: SessionId; slot: IndexSlot }
   private readonly translations = new Map<string, Promise<void>>()
 
-  /** @param ctx - translator context with optional live Sessions and durable persistence. */
-  constructor(private readonly ctx: Context) {
+  /**
+   * @param ctx - translator context with optional live Sessions and durable persistence.
+   * @param maxIndexChars - maximum retained identity and result code units per Session.
+   */
+  constructor(private readonly ctx: Context, private readonly maxIndexChars = DEFAULT_MAX_INDEX_CHARS) {
     ctx.effect(() => async () => { await Promise.all(this.translations.values()) })
   }
 
@@ -69,32 +112,49 @@ export class TranslationStorage {
    * @param identity - provider, exact source, languages, and recipe; identical concurrent attempts share cache admission.
    * @param signal - operation cancellation, also observed after every storage await.
    * @param operation - uncached translation using the pinned live Session.
+   * @param retain - optionally include accepted writes in the caller's quiescence barrier.
    * @returns saved or newly translated text, durably retained. Operation rejection returns without
    * waiting for accepted writes; identical retries and storage disposal wait for those writes to settle.
    */
   run(id: SessionId, identity: TranslationIdentity, signal: AbortSignal,
-    operation: (log: TranslationLog) => Promise<string>): Promise<string> {
+    operation: (log: TranslationLog) => Promise<string>, retain?: (settled: Promise<void>) => void): Promise<string> {
     const persistence = this.ctx.get('sessionPersistence')
     const key = JSON.stringify([id, identityKey(identity)])
     const writes: Promise<void>[] = []
+    let reader: Promise<SessionHandle> | undefined
+    const close = async (): Promise<void> => {
+      const opening = reader
+      reader = undefined
+      // A rejected open owns no handle; its error is reported by the read.
+      const handle = await opening?.catch(() => undefined)
+      await handle?.close()
+    }
     const task = (this.translations.get(key) ?? Promise.resolve()).then(async () => {
       signal.throwIfAborted()
       if (persistence === undefined) throw required()
+      const held: unknown = Reflect.get(persistence, Symbol.for('cordis.original')) ?? persistence
       const current = (): void => {
         signal.throwIfAborted()
         // Traceable proxies differ per access; the cordis.original symbol unwraps the target.
         const provided = this.ctx.get('sessionPersistence') as { [key: symbol]: unknown } | undefined
         const unwrapped = provided?.[Symbol.for('cordis.original')] ?? provided
-        const held: unknown = Reflect.get(persistence, Symbol.for('cordis.original')) ?? persistence
         if (unwrapped !== held) throw required()
       }
       try {
         current()
-        if (await persistence.stat(id, { signal }) === undefined) throw required()
+        const slot = this.slot(id, this.ctx.get('sessions')?.get(id), held)
+        const read = async (start: number, count?: number): Promise<SessionHandleReadResult> => {
+          current()
+          reader ??= persistence.open(id, 'read', { signal })
+          const handle = await reader
+          current()
+          const result = await handle.read(start, count, { signal })
+          current()
+          return result
+        }
+        const cached = await this.lookup(id, identity, slot, persistence, signal, current, read)
         current()
-        const cached = await this.lookup(id, identity, persistence, signal, current)
-        current()
-        if (cached !== undefined) return cached
+        if (cached !== undefined) { await close(); current(); return cached }
         const sessions = this.ctx.get('sessions'), session = sessions?.get(id)
         if (sessions === undefined || session === undefined) {
           throw new TranslationError('TRANSLATION_SESSION_INACTIVE', 'Uncached translation requires an active Session')
@@ -108,25 +168,52 @@ export class TranslationStorage {
           const writing = (async () => {
             try {
               live()
+              const previous = slot.index
+              const priorRevision = previous === undefined ? undefined : previous.versionedReads
+                ? (await read(previous.end, 0)).revision : (await persistence.stat(id, { signal }))?.revision
+              live()
               const snapshot = deepFreeze(structuredClone(data))
               const seq = appendPluginRecord(session, type, snapshot)
               await sessions.flush(session)
               live()
-              const stored = (await this.read(id, persistence, signal, live, seq, 1))[0]
+              const extend = previous !== undefined && previous.revision === priorRevision && previous.end <= seq
+              const sample = extend && !previous.versionedReads ? (await persistence.stat(id, { signal }))?.revision : undefined
+              const start = extend ? previous.end : seq
+              const storedSlice = await read(start, extend ? undefined : 1)
+              const { events } = storedSlice
+              let revision = storedSlice.revision
+              if (revision === undefined && sample !== undefined && sample === (await persistence.stat(id, { signal }))?.revision) {
+                revision = sample
+              }
               live()
+              const stored = events[seq - start]
               if (stored === undefined || pluginRecordOf(stored)?.type !== type || !deepEqualJson(stored.data, snapshot)) throw invalid()
+              if (extend && revision !== undefined && slot.index === previous
+                && previous.end === start && previous.revision === priorRevision) {
+                // A verified writer append extends the observed immutable prefix. Unknown revisions rebuild on lookup.
+                delete slot.index
+                fold(previous, events)
+                previous.revision = revision
+                previous.versionedReads = storedSlice.revision !== undefined
+                this.retain(slot, previous)
+              }
               return seq
             } catch (error) {
+              if (error instanceof SessionPersistenceNotFoundError) { signal.throwIfAborted(); throw invalid() }
               failure(error, signal)
             }
           })()
           writes.push(writing.then(() => {}, () => {}))
           return writing
         }
-        return await operation({
+        const translated = await operation({
           request: data => append('plugin:translator/request', data),
           async result(requestSeq, text) { await append('plugin:translator/result', { requestSeq, text }) },
         })
+        await Promise.all(writes)
+        await close()
+        current()
+        return translated
       } catch (error) {
         failure(error, signal)
       }
@@ -134,37 +221,56 @@ export class TranslationStorage {
     const settled = task.then(() => {}, () => {})
     const tail = settled.then(async () => {
       await Promise.all(writes)
+      try { await close() }
+      catch { this.ctx.logger.warn('Translation read handle did not close after a failed request') }
       if (this.translations.get(key) === tail) this.translations.delete(key)
     })
     this.translations.set(key, tail)
+    retain?.(tail)
     return task
   }
 
-  private async read(id: SessionId, persistence: SessionPersistence, signal: AbortSignal,
-    current: () => void, start = 0, count?: number) {
-    current()
-    await using handle = await persistence.open(id, 'read', { signal })
-    current()
-    const stored = await handle.read(start, count, { signal })
-    current()
-    return stored.events
+  private slot(id: SessionId, session: Session | undefined, owner: unknown): IndexSlot {
+    if (session === undefined) {
+      if (this.cold?.id !== id || this.cold.slot.owner !== owner) this.cold = { id, slot: { owner } }
+      return this.cold.slot
+    }
+    const saved = this.liveIndexes.get(session)
+    if (saved !== undefined && saved.owner === owner) return saved
+    const slot = { owner }
+    this.liveIndexes.set(session, slot)
+    return slot
   }
 
-  private async lookup(id: SessionId, identity: TranslationIdentity, persistence: SessionPersistence,
-    signal: AbortSignal, current: () => void): Promise<string | undefined> {
-    const requests = new Map<SessionSeq, TranslationRequestRecord>()
-    const results = new Map<string, string>()
-    for (const event of await this.read(id, persistence, signal, current)) {
-      const record = pluginRecordOf(event)
-      if (record?.type === 'plugin:translator/request') requests.set(record.seq, requestData(record.data))
-      if (record?.type !== 'plugin:translator/result') continue
-      const data = record.data
-      if (!object(data) || typeof data.requestSeq !== 'number' || !Number.isSafeInteger(data.requestSeq)
-        || data.requestSeq < 0 || Object.is(data.requestSeq, -0) || typeof data.text !== 'string') throw invalid()
-      const request = requests.get(SessionSeq(data.requestSeq))
-      if (request === undefined) throw invalid()
-      results.set(identityKey(request), data.text)
-    }
-    return results.get(identityKey(identity))
+  private retain(slot: IndexSlot, index: TranslationIndex): void {
+    // Large histories remain fully readable; only smaller translation indexes stay resident.
+    if (index.chars <= this.maxIndexChars) slot.index = index
+  }
+
+  private async lookup(id: SessionId, identity: TranslationIdentity, slot: IndexSlot, persistence: SessionPersistence,
+    signal: AbortSignal, current: () => void,
+    read: (start: number, count?: number) => Promise<SessionHandleReadResult>): Promise<string | undefined> {
+    // Admission serializes prefix reads only. Different provider requests may proceed together.
+    const key = identityKey(identity)
+    const task = (slot.reading ?? Promise.resolve()).then(async () => {
+      current()
+      const saved = slot.index
+      const witness = saved === undefined ? undefined : await read(saved.end, 0)
+      const revision = witness?.revision ?? (await persistence.stat(id, { signal }))?.revision
+      current()
+      if (revision === undefined) throw required()
+      if (saved?.revision === revision) return saved.results.get(key)
+      delete slot.index
+      const slice = await read(0)
+      const index: TranslationIndex = { revision: slice.revision ?? revision, versionedReads: slice.revision !== undefined,
+        end: 0, chars: 0, requests: new Map(), results: new Map() }
+      fold(index, slice.events)
+      if (slice.revision !== undefined || (await persistence.stat(id, { signal }))?.revision === revision) this.retain(slot, index)
+      current()
+      return index.results.get(key)
+    })
+    const settled = task.then(() => {}, () => {})
+    slot.reading = settled
+    try { return await task } finally { if (slot.reading === settled) delete slot.reading }
   }
 }

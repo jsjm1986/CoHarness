@@ -163,13 +163,14 @@ export function pageSlice<T>(items: readonly T[], page: number, pageSize: number
 /**
  * Group a date-sorted page by modification date.
  * @param documents - current page, already ordered.
- * @returns groups in encounter order; invalid timestamps use `Unknown`.
+ * @param unknownLabel - localized heading for invalid modification dates.
+ * @returns groups in encounter order.
  */
-export function groupDocumentsByDate<T extends ListingDoc>(documents: readonly T[]): DatedDocGroup<T>[] {
+export function groupDocumentsByDate<T extends ListingDoc>(documents: readonly T[], unknownLabel?: string): DatedDocGroup<T>[] {
   const groups: DatedDocGroup<T>[] = []
   const seen = new Map<string, DatedDocGroup<T>>()
   for (const item of documents) {
-    const date = getDateGroup(item.modifiedAt)
+    const date = getDateGroup(item.modifiedAt, unknownLabel)
     let group = seen.get(date)
     if (group === undefined) {
       group = { date, documents: [] }

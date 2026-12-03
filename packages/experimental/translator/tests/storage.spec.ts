@@ -1,5 +1,5 @@
 /** Successful Session translations survive remounts and restarts without another provider query. */
-import { pluginRecordOf, SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { appendPluginRecord, pluginRecordOf, SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
 import { appendFile, readFile, writeFile } from 'node:fs/promises'
 import type { ServerResponse } from 'node:http'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -42,6 +42,80 @@ describe('durable translation results', () => {
     expect(await b.readEvents(original.id)).toEqual(first)
     expect(b.ctx.sessions.list()).toEqual([])
     expect(b.errors).toEqual([])
+  })
+
+  it.each([true, false])('reads the prefix once, detects replacements, and works with read revisions=%s', async (versioned) => {
+    const b = await storageFixture(cleanups), original = await b.createSession()
+    const storage = new TranslationStorage(b.ctx), signal = new AbortController().signal
+    const session = original.session!
+    for (let i = 0; i < 250; ++i) appendPluginRecord(session, 'plugin:translator/request', { ...identity, text: String(i) })
+    await b.ctx.sessions.flush(session)
+    const prefix = await readFile(original.file)
+    let scans = 0, returned = 0
+    const open = b.ctx.sessionPersistence.open.bind(b.ctx.sessionPersistence)
+    vi.spyOn(b.ctx.sessionPersistence, 'open').mockImplementation(async (...args) => {
+      const handle = await open(...args), read = handle.read.bind(handle)
+      vi.spyOn(handle, 'read').mockImplementation(async (start, count, options) => {
+        if (!start && count === undefined) scans++
+        const result = await read(start, count, options)
+        returned += result.events.length
+        return versioned ? result : { eventState: result.eventState, events: result.events }
+      })
+      return handle
+    })
+    for (let i = 0; i < 21; ++i) {
+      const request = { ...identity, text: `fragment ${i}` }
+      await storage.run(original.id, request, signal, async (log) => {
+        const seq = await log.request(request)
+        await log.result(seq, request.text)
+        return request.text
+      })
+    }
+    expect(scans).toBe(1)
+    expect(returned).toBeLessThan(350)
+    const external = { ...identity, text: 'fragment 0' }, seq = original.events.length + 250
+    const rows = [
+      { seq, type: 'plugin:translator/request', data: external },
+      { seq: seq + 1, type: 'plugin:translator/result', data: { requestSeq: seq, text: 'External result' } },
+    ]
+    await writeFile(original.file, Buffer.concat([prefix, Buffer.from(rows.map(row =>
+      JSON.stringify({ ...row, time: 42, ignorable: true }) + '\n').join(''))]))
+    expect(await storage.run(original.id, external, signal, async () => { throw new Error('use current result') }))
+      .toBe('External result')
+    expect(scans).toBe(2)
+    const added = { seq: seq + 2, time: 43, type: 'plugin:translator/result',
+      data: { requestSeq: seq, text: 'New external value' }, ignorable: true }
+    await appendFile(original.file, JSON.stringify(added) + '\n')
+    const dispatch = vi.fn(async () => 'unexpected')
+    expect(await storage.run(original.id, external, signal, dispatch)).toBe('New external value')
+    const bytes = await readFile(original.file, 'utf8')
+    await writeFile(original.file, bytes.replace('New external value', 'Alt external value'))
+    expect(await storage.run(original.id, external, signal, dispatch)).toBe('Alt external value')
+    expect(scans).toBe(4)
+    expect(dispatch).not.toHaveBeenCalled()
+  })
+
+  it('reads complete saved results when the translated Session exceeds its retained index budget', async () => {
+    const b = await storageFixture(cleanups), original = await b.createSession()
+    const storage = new TranslationStorage(b.ctx, 1), signal = new AbortController().signal
+    const dispatch = vi.fn(async () => { throw new Error('saved result') })
+    const text = await storage.run(original.id, identity, signal, async (log) => {
+      const seq = await log.request(identity); await log.result(seq, 'complete saved text'); return 'complete saved text'
+    })
+    expect(await storage.run(original.id, identity, signal, dispatch)).toBe(text)
+    expect(dispatch).not.toHaveBeenCalled()
+  })
+
+  it('requires current body access for a saved result even when the catalog revision is unchanged', async () => {
+    const b = await storageFixture(cleanups), original = await b.createSession()
+    const storage = new TranslationStorage(b.ctx), signal = new AbortController().signal
+    await storage.run(original.id, identity, signal, async (log) => {
+      const seq = await log.request(identity); await log.result(seq, 'saved'); return 'saved'
+    })
+    vi.spyOn(b.ctx.sessionPersistence, 'open').mockRejectedValueOnce(new Error('body unavailable'))
+    const provider = vi.fn(async () => 'unexpected')
+    await expect(storage.run(original.id, identity, signal, provider)).rejects.toMatchObject({ code: 'TRANSLATION_STORAGE_ERROR' })
+    expect(provider).not.toHaveBeenCalled()
   })
 
   it('persists request before dispatch and result before return through the existing live writer', async () => {

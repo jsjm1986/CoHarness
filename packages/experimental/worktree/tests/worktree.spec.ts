@@ -56,6 +56,62 @@ describe('creating and entering retained worktrees', () => {
     expect(await contents(join(result.path, 'tracked.txt'))).toBe('initial\n')
   })
 
+  it.each(['pool', 'branch', 'inside', 'root'] as const)('requires a physical checkout directory when a %s component is redirected', async (part) => {
+    const root = await repo()
+    const outside = await repo()
+    const pool = join(root, 'pool')
+    const inside = join(root, 'other')
+    await mkdir(inside)
+    if (part === 'branch') {
+      await mkdir(pool)
+      await symlink(outside, join(pool, 'nested'), 'junction')
+    } else {
+      await symlink(part === 'inside' ? inside : part === 'root' ? root : outside, pool, 'junction')
+    }
+    ctx = await harness(root, { directory: 'pool' })
+    const agent = testAgent(ctx, root)
+    await expect(ctx.worktrees.create(agent, { name: 'nested/topic' })).rejects.toThrow(/pool|symbolic link/)
+    expect(await readdir(inside)).toEqual([])
+    expect(await git(outside, 'status', '--porcelain')).toBe('')
+    expect(await git(root, 'branch', '--list', 'nested/topic')).toBe('')
+    expect(ctx.workingDirectory.get(agent.session)).toBe(root)
+  })
+
+  it('refuses a pool remapped by the filesystem provider during admission', async () => {
+    const root = await repo()
+    ctx = await harness(root, { directory: 'pool' })
+    const agent = testAgent(ctx, root)
+    const resolve = ctx.fs.resolve.bind(ctx.fs)
+    vi.spyOn(ctx.fs, 'resolve').mockImplementation((name, options) => resolve(name === 'pool' ? root : name, options))
+    await expect(ctx.worktrees.create(agent, { name: 'topic' })).rejects.toThrow('worktree pool')
+    expect(await git(root, 'branch', '--list', 'topic')).toBe('')
+  })
+
+  it('verifies the allocated directory again before populating it', async () => {
+    const root = await repo()
+    ctx = await harness(root, { directory: 'pool' })
+    const agent = testAgent(ctx, root)
+    const target = join(root, 'pool', 'topic')
+    let exists = true
+    const stat = ctx.fs.stat.bind(ctx.fs)
+    vi.spyOn(ctx.fs, 'stat').mockImplementation((entry, signal) =>
+      !exists ? Promise.resolve(undefined) : stat(entry, signal))
+    await expect(ctx.worktrees.create(agent, { name: 'topic' }, undefined, (phase) => {
+      if (phase === 'checkout') exists = false
+    })).rejects.toThrow('worktree directory changed after allocation')
+    expect(await readdir(target)).toEqual(['.git'])
+    expect(ctx.workingDirectory.get(agent.session)).toBe(root)
+  })
+
+  it('allocates a nested branch only below physical pool directories', async () => {
+    const root = await repo()
+    ctx = await harness(root, { directory: 'private/checkouts' })
+    const agent = testAgent(ctx, root)
+    const checkout = await ctx.worktrees.create(agent, { name: 'group/topic' })
+    expect(checkout.path).toBe(join(root, 'private/checkouts/group/topic'))
+    expect(await git(checkout.path, 'branch', '--show-current')).toBe('group/topic')
+  })
+
   it('reports the prepare stage, then the checkout stage, before each begins', async () => {
     const root = await repo()
     ctx = await harness(root)
@@ -145,15 +201,15 @@ describe('creating and entering retained worktrees', () => {
       await writeFile(pool, 'retain this file\n')
     } else {
       const inspect = ctx.fs.lstat.bind(ctx.fs)
-      vi.spyOn(ctx.fs, 'lstat').mockImplementationOnce(async (...args) => {
+      vi.spyOn(ctx.fs, 'lstat').mockImplementation(async (...args) => {
         const found = await inspect(...args)
-        await writeFile(pool, 'retain this file\n')
+        if (args[0] === join(pool, 'blocked')) await writeFile(pool, 'retain this file\n')
         return found
       })
     }
 
     await expect(ctx.worktrees.create(agent, { name: 'blocked' })).rejects.toThrow(stage === 'preflight'
-      ? 'a parent path segment is not a directory' : 'EEXIST')
+      ? 'a parent path segment is not a directory' : 'non-directory')
 
     expect(await contents(pool)).toBe('retain this file\n')
     expect(await git(root, 'branch', '--list', 'blocked')).toBe('')

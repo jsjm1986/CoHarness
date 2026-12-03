@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import type { Browser, Locator, Page } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import { clientSessionKey, RpcId } from '@deepseek-ai/dsh-host-apiproxy/api'
+import { clientSessionKey, RpcId, type SettingsApi } from '@deepseek-ai/dsh-host-apiproxy/api'
 import { settingsNamespace } from '@deepseek-ai/dsh-settings'
 import type {} from '@deepseek-ai/dsh-memory'
 import type { MemoryEntry } from '@deepseek-ai/dsh-memory/client'
@@ -13,7 +13,7 @@ import type {} from '@deepseek-ai/dsh-workspace'
 import type {} from '@deepseek-ai/dsh-host-apiproxy'
 import { captureStableAria, compareOrRefreshGolden, launchWebScaffold, seedSession, webSnapshotMode, watchConsole, type WebScaffold } from './scaffold.ts'
 import { centerControlInScrollports, expectViewportFit, responsiveBrowser, responsiveBrowserName, responsiveMobileEmulation, responsiveViewports } from './responsive-browser.ts'
-import { saveFailureShot } from './support.ts'
+import { newEnglishPage, saveFailureShot, waitForOptionalSettled } from './support.ts'
 import { auditResponsiveControl } from './responsive-controls.ts'
 import { captureTextContrast, expectTextContrast } from './text-contrast.ts'
 import { expectSwitchContrast } from './switch-contrast.ts'
@@ -236,11 +236,13 @@ describe('web e2e: responsive memory', () => {
       await disclosure.click()
       await disclosure.click()
       expect(await confirmation.count()).toBe(0)
+      if (width === 390 && height === 844) await edit.click()
       await panel.getByRole('button', { name: 'Delete', exact: true }).click()
       await confirmation.waitFor()
       await panel.getByRole('button', { name: 'Delete', exact: true }).click()
+      await expect.poll(async () => (await scaffold.ctx.memory.entries({ kind: 'personal' })).some(entry => String(entry.key) === key)).toBe(false)
+      await search.waitFor()
       await expect.poll(() => disclosure.count()).toBe(0)
-      expect((await scaffold.ctx.memory.entries({ kind: 'personal' })).some(entry => String(entry.key) === key)).toBe(false)
       expect(tripwire.pageErrors).toEqual([])
     } catch (error) {
       await saveFailureShot(page, `memory-${responsiveBrowserName}-${name}`)
@@ -267,6 +269,16 @@ describe('web e2e: responsive memory', () => {
       const concurrent = await scaffold.ctx.memory.save({ scope: { kind: 'personal' }, key, kind: 'guidance', summary: 'Changed elsewhere', content: 'Committed elsewhere', expectedRevision: original.entry.revision }, { kind: 'member' })
       if (!concurrent.ok) throw new Error(`Concurrent fixture refused: ${concurrent.code}`)
       await page.getByRole('button', { name: 'Delete', exact: true }).click()
+      const confirmation = page.locator('[data-memory-editor-delete-confirmation]')
+      await confirmation.getByText('Delete this memory? This cannot be undone.', { exact: true }).waitFor()
+      if (width === 390 && height === 844) {
+        const golden = fileURLToPath(new URL('./snapshots/memory-responsive/editor-delete-confirmation.expected.md', import.meta.url))
+        await compareOrRefreshGolden(golden, await captureStableAria(page, '[data-memory-editor-delete-confirmation]', scaffold.workspaceCwd), webSnapshotMode())
+      }
+      await confirmation.getByRole('button', { name: 'Cancel', exact: true }).click()
+      expect(await content.inputValue()).toBe('Unsubmitted draft must survive')
+      await page.getByRole('button', { name: 'Delete', exact: true }).click()
+      await confirmation.getByRole('button', { name: 'Delete', exact: true }).click()
       await page.getByRole('alert').getByText('This entry changed elsewhere — refresh and retry', { exact: true }).waitFor()
       await expectMemoryContrast(page, [page.getByRole('alert')], `${name}-stale-delete`)
       const kind = page.getByLabel('Kind', { exact: true })
@@ -279,6 +291,7 @@ describe('web e2e: responsive memory', () => {
       await expectControlBoundaryContrast(page, kind, `${name}-kind`)
       await expectControlBoundaryContrast(page, content, `${name}-content`)
       expect(await content.inputValue()).toBe('Unsubmitted draft must survive')
+      await confirmation.getByRole('button', { name: 'Cancel', exact: true }).click()
       await page.getByRole('button', { name: 'Cancel', exact: true }).click()
       await page.getByRole('button', { name: 'Refresh', exact: true }).click()
       await page.getByText('Changed elsewhere', { exact: true }).waitFor()
@@ -482,6 +495,68 @@ describe('web e2e: responsive memory', () => {
     await compareOrRefreshGolden(fileURLToPath(new URL('./snapshots/memory-responsive/feedback.expected.md', import.meta.url)),
       summary.join('\n'), webSnapshotMode())
   }, 180_000)
+
+  it('restores the Memory switch after permission changes during a write', async () => {
+    const page = await newEnglishPage(browser)
+    const tripwire = watchConsole(page)
+    const namespace = settingsNamespace('memory')
+    let writable = true
+    let writes = 0
+    try {
+      await page.addInitScript((key) => { localStorage.setItem('dsh.sessions.current', JSON.stringify({ sessionId: key })) },
+        clientSessionKey({ kind: 'personal' }, SESSION))
+      await scaffold.ctx.settings.update(namespace, { enabled: true })
+      await page.route('**/api/settings.describe*', async (route) => {
+        if (writable) return route.continue()
+        const response = await route.fetch()
+        const envelope = await response.json() as Awaited<ReturnType<SettingsApi['describe']>>
+        if (!envelope.result.ok) throw new Error(envelope.result.error.message)
+        const memory = envelope.result.value.namespaces.find(view => view.ns === 'memory')
+        if (memory === undefined) throw new Error('Settings describe omitted Memory')
+        memory.writable = false
+        memory.writableReason = 'project'
+        await route.fulfill({ response, json: envelope })
+      })
+      await page.route('**/api/settings.mutate*', async (route) => {
+        const request = route.request().postDataJSON() as { payload: { ns: string } }
+        if (request.payload.ns !== 'memory' || ++writes > 1) return route.continue()
+        writable = false
+        await route.fulfill({ status: 403, body: 'Settings are read-only' })
+      })
+      await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
+      await waitForOptionalSettled(page)
+      await page.getByRole('button', { name: 'Plugins', exact: true }).click()
+      await page.getByRole('button', { name: 'View Memory', exact: true }).click()
+      const card = page.locator('[data-plugin-item-detail="memory"]')
+      const toggle = card.getByRole('switch', { name: 'Memory enabled', exact: true })
+      await expect.poll(() => toggle.getAttribute('aria-checked')).toBe('true')
+      await toggle.click()
+      const error = card.getByRole('alert')
+      await error.waitFor()
+      await expect.poll(() => toggle.isDisabled()).toBe(true)
+      expect(scaffold.ctx.settings.get(namespace)).toMatchObject({ enabled: true })
+      const blocked = await captureStableAria(page, '[data-plugin-item-detail="memory"]', scaffold.workspaceCwd)
+      writable = true
+      await scaffold.ctx.settings.update(namespace, { enabled: false })
+      await expect.poll(() => toggle.getAttribute('aria-checked')).toBe('false')
+      await expect.poll(() => toggle.isEnabled()).toBe(true)
+      await toggle.click()
+      await expect.poll(() => toggle.getAttribute('aria-checked')).toBe('true')
+      await error.waitFor({ state: 'hidden' })
+      expect(scaffold.ctx.settings.get(namespace)).toMatchObject({ enabled: true })
+      expect(writes).toBe(2)
+      const allowed = await captureStableAria(page, '[data-plugin-item-detail="memory"]', scaffold.workspaceCwd)
+      const golden = fileURLToPath(new URL('./snapshots/memory-responsive/plugin-permission-recovery.expected.md', import.meta.url))
+      await compareOrRefreshGolden(golden, `## Read-only\n${blocked}\n\n## Write accepted\n${allowed}`, webSnapshotMode())
+      expect(tripwire.pageErrors).toEqual([])
+    } finally {
+      try { await page.unrouteAll({ behavior: 'wait' }) }
+      finally {
+        try { await page.close() }
+        finally { await scaffold.ctx.settings.update(namespace, { enabled: true }) }
+      }
+    }
+  })
 
   it.skipIf(!workflowMatrixEnabled)('retains the Memory plugin setting after a failed write and accepts an explicit retry', async () => {
     const page = await newWorkflowPage(browser)

@@ -25,6 +25,8 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+工作树池及父目录应使用实体目录。创建时拒绝链接池和被重定向的分支目录。`maxCleanupResults` 默认保留最近 256 条已完成的归档清理结果。执行中的尝试和正在等待指定版本的读取者仍能取得结果。
+
 将服务与 `workingDirectory`、`fs`、`subprocess`、`sandbox` 和 `sandboxPolicy` 提供方一起挂载。模型需要此操作时，再添加工具包。
 
 挂载设置提供方时，`worktree` 命名空间在组合默认值之上持久化 `retainOnArchive`。Forge 客户端在插件页的 Worktree 设置卡片提供该开关。每次归档在安排清理前读取已接受的偏好；更改不影响已排队的清理。没有设置提供方时，使用组合的实时值。

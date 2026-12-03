@@ -49,6 +49,7 @@ export default defineMod({ name: 'token-weather', version: '0.1.0', root: import
 | `hookTimeoutMs` | `10000` | 钩子每个事件自身的运行时间（Claude Code 的限制）；`next` 或 `$` 调用内部的时间不计入 |
 | `catchTimeoutMs` | `1000` | `.catch` 处理器的运行时间 |
 | `processTimeoutMs` | `30000` | `$.process.run` 与 `$.http.fetch` 的默认超时 |
+| `maxProcessTimeoutMs` | `max(300000, processTimeoutMs)` | 进程与 HTTP 调用可请求的最大整数毫秒值。进程结果在整个托管进程范围退出后返回。 |
 | `toolAliases` | — | 追加到内置表的 Claude Code 工具名 → harness 工具名条目 |
 | `bandColumns` | `120` | 提示框上方横幅向 `ui.render` 报告的列数（`bodyColumns` 与 `viewport.columns`） |
 | `bandRows` | `10` | 横幅报告的 `maxRows` 行数 |

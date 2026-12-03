@@ -57,6 +57,9 @@
       "path": "../../util/crypto"
     },
     {
+      "path": "../../util/timeout"
+    },
+    {
       "path": "../../util/values"
     },
     {

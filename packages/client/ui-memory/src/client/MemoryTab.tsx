@@ -343,6 +343,7 @@ function MemoryEditor({ editor, t, onSave, onDelete, onClose }: {
   const [content, setContent] = useState(editing?.content ?? '')
   const [operation, setOperation] = useState<'save' | 'delete' | undefined>(undefined)
   const saving = operation !== undefined
+  const [deletePrompt, setDeletePrompt] = useState<'idle' | 'confirming' | 'cancelled'>('idle')
   const [failure, setFailure] = useState<string | undefined>(undefined)
 
   const submit = async (): Promise<void> => {
@@ -409,21 +410,30 @@ function MemoryEditor({ editor, t, onSave, onDelete, onClose }: {
         <textarea id={`${fieldId}-content`} className={css.contentArea} value={content} disabled={saving} onChange={(event) => { setContent(event.target.value) }} />
       </div>
       {failure === undefined ? null : <span className={css.editorError} role="alert">{failure}</span>}
-      <div className={css.editorActions}>
-        <Button variant="primary" disabled={saving} onClick={() => { void submit() }}>
-          {operation === 'save' ? t('editor.saving') : t('editor.save')}
-        </Button>
-        <Button variant="ghost" disabled={saving} onClick={onClose}>{t('editor.cancel')}</Button>
-        <span className={css.spacer} />
-        {editing === undefined ? null : (
-          <Button
-            variant="ghost"
-            disabled={saving}
-            aria-busy={operation === 'delete'}
-            onClick={() => { void remove() }}
-          >
-            {t(operation === 'delete' ? 'editor.deleting' : 'editor.delete')}
-          </Button>
+      <div className={css.editorActions} data-memory-editor-delete-confirmation={deletePrompt === 'confirming' || undefined}>
+        {deletePrompt === 'confirming' ? (
+          <>
+            <span id={`${fieldId}-confirm`} role="status" className={css.confirmText}>{t('editor.confirmDelete')}</span>
+            <span className={css.confirmActions}>
+              <Button variant="outline" disabled={saving} aria-describedby={`${fieldId}-confirm`} aria-busy={saving} onClick={() => { void remove() }}>
+                {t(saving ? 'editor.deleting' : 'editor.confirmAction')}
+              </Button>
+              <Button variant="ghost" autoFocus disabled={saving} aria-describedby={`${fieldId}-confirm`}
+                onClick={() => { setDeletePrompt('cancelled'); setFailure(undefined) }}>{t('editor.cancel')}</Button>
+            </span>
+          </>
+        ) : (
+          <>
+            <Button variant="primary" disabled={saving} onClick={() => { void submit() }}>
+              {operation === 'save' ? t('editor.saving') : t('editor.save')}
+            </Button>
+            <Button variant="ghost" disabled={saving} onClick={onClose}>{t('editor.cancel')}</Button>
+            <span className={css.spacer} />
+            {editing === undefined ? null : (
+              <Button variant="ghost" autoFocus={deletePrompt === 'cancelled'} disabled={saving}
+                onClick={() => { setDeletePrompt('confirming'); setFailure(undefined) }}>{t('editor.delete')}</Button>
+            )}
+          </>
         )}
       </div>
     </div>

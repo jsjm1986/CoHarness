@@ -33,6 +33,17 @@ import type {
 /** Visibility of a root conversation inside one project. */
 export type CollaborationVisibility = 'project' | 'private'
 
+/**
+ * Resolve a visibility command from either collaboration menu.
+ * @param id - Selected collaboration menu entry.
+ * @returns The entry's visibility, or undefined for other menu commands.
+ */
+export function menuVisibility(id: string): CollaborationVisibility | undefined {
+  if (id === 'visibility:private') return 'private'
+  if (id === 'visibility:project') return 'project'
+  return undefined
+}
+
 /** Project UI policy returned by the Gateway. */
 export type ProjectThemePolicy = 'follow-user' | 'light' | 'dark'
 
@@ -881,7 +892,13 @@ export class CollaborationClient {
   private membershipRevision = 0
   private contextLoad: { promise: Promise<void>; controller: AbortController } | undefined
   private disposed = false
-  private environmentLoad: { promise: Promise<void>; controller: AbortController; userId: number } | undefined
+  private environmentLoad: {
+    page: Promise<void>
+    complete: Promise<void>
+    controller: AbortController
+    userId: number
+    cursor: string | undefined
+  } | undefined
   private preferredLoad: AbortController | undefined
   private scopeSwitch: AbortController | undefined
   private lastVisitedSpace: string | undefined
@@ -902,10 +919,21 @@ export class CollaborationClient {
     const snapshot = this.getSnapshot()
     const userId = snapshot.context?.user.id
     if (!snapshot.contextVerified || userId === undefined) return Promise.resolve()
-    if (this.environmentLoad !== undefined && this.environmentLoad.userId === userId) return this.environmentLoad.promise
+    const active = this.environmentLoad
+    if (active?.userId === userId) {
+      if (active.cursor === cursor) return active.complete
+      return active.page.then(() => {
+        const current = this.getSnapshot()
+        if (active.controller.signal.aborted || !current.contextVerified || current.context?.user.id !== userId) return
+        if (cursor === undefined) return this.loadEnvironments()
+        const next = current.environments?.nextCursor
+        if (!current.environmentsError && next !== null && next !== undefined && (active.cursor === undefined || next === cursor)) {
+          return this.loadEnvironments(next)
+        }
+      })
+    }
     this.environmentLoad?.controller.abort()
     const controller = new AbortController()
-    this.store.update((draft) => { draft.environmentsLoading = true })
     const pending = Promise.resolve().then(() => loadDirectory(cursor, controller.signal)).then((page) => {
       if (this.disposed || controller.signal.aborted || this.getSnapshot().context?.user.id !== userId) return
       this.store.update((draft) => {
@@ -925,8 +953,11 @@ export class CollaborationClient {
       this.environmentLoad = undefined
       if (!this.disposed) this.store.update((draft) => { draft.environmentsLoading = false })
     })
-    this.environmentLoad = { promise: pending, controller, userId }
-    return cursor === undefined ? Promise.all([pending, this.loadPreferredEnvironments(userId)]).then(() => {}) : pending
+    const read = { page: pending, complete: pending, controller, userId, cursor }
+    this.environmentLoad = read
+    if (cursor === undefined) read.complete = Promise.all([pending, this.loadPreferredEnvironments(userId)]).then(() => {})
+    this.store.update((draft) => { draft.environmentsLoading = true })
+    return read.complete
   }
 
   private async loadPreferredEnvironments(userId: number): Promise<void> {

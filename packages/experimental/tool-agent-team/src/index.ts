@@ -4,7 +4,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { SubagentError } from '@deepseek-ai/dsh-subagent'
-import { TeamTaskId } from '@deepseek-ai/dsh-experimental-agent-team'
+import { TEAM_WRITE_SCOPE_LIMITS, TeamTaskId } from '@deepseek-ai/dsh-experimental-agent-team'
 import type { TeamTaskView } from '@deepseek-ai/dsh-experimental-agent-team'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { InferValue, ValueSchemaSpec } from '@deepseek-ai/dsh-tools'
@@ -31,6 +31,8 @@ The Team Lead and all teammates share the same working directory and filesystem.
 Use the names returned by subagent, subagent_fork, or list_agents as owner when assigning or filtering shared tasks. The root can reassign tasks to itself or any continuable descendant; other agents claim ready tasks themselves. Shared-task workflow is list, get, claim with the current revision, perform the work, then complete. Task readiness never starts an owner. The root agent must wait for required teammates before giving the final answer.
 
 Task changes do not end wait_agent calls, add inbox messages, or start idle agents. Use send_message when another agent needs to act on a task.`
+
+const scopeLimits = `At most ${TEAM_WRITE_SCOPE_LIMITS.count} prefixes, ${TEAM_WRITE_SCOPE_LIMITS.prefixBytes} UTF-8 bytes per prefix, and ${TEAM_WRITE_SCOPE_LIMITS.totalBytes} UTF-8 bytes in the normalized JSON array.`
 
 /** One shared task, matching the public `TeamTaskView`. */
 const TASK_VIEW_SCHEMA = {
@@ -124,7 +126,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       write_scopes: {
         type: 'array',
         items: { type: 'string' },
-        description: 'Advisory workspace-relative file or directory prefixes this task expects to modify.',
+        description: `Advisory workspace-relative file or directory prefixes this task expects to modify. ${scopeLimits}`,
       },
     },
     output: jsonOutput(TASK_VIEW_SCHEMA),
@@ -212,7 +214,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       subject: { type: 'string', description: 'Replacement title for edit.' },
       description: { type: 'string', description: 'Replacement details for edit.' },
       blocked_by: { type: 'array', items: { type: 'string' }, description: 'Complete blocker list for set_dependencies.' },
-      write_scopes: { type: 'array', items: { type: 'string' }, description: 'Replacement advisory write scopes for edit.' },
+      write_scopes: { type: 'array', items: { type: 'string' }, description: `Replacement advisory write scopes for edit. ${scopeLimits}` },
       owner: { type: 'string', description: 'Agent name of the root or any continuable descendant for root-only reassign; omit to unassign.' },
     },
     output: jsonOutput(TASK_VIEW_SCHEMA),

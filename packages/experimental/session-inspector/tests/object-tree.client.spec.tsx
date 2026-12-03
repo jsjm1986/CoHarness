@@ -9,7 +9,7 @@ import { SessionSeq, type SessionId } from '@deepseek-ai/dsh-session/types'
 import { ConversationLocationIndex } from '@deepseek-ai/dsh-client-runtime/client'
 import { InspectorJsonTree, InspectorObjectTree } from '../src/client/views/InspectorObjectTree.tsx'
 import type { InspectorObjects, InspectorObjectReference } from '../src/client/views/objects.ts'
-import { en } from '../src/client/locales.ts'
+import { en, zh } from '../src/client/locales.ts'
 
 interface TreeProbeData {
   readonly status: string
@@ -27,37 +27,84 @@ declare module '@deepseek-ai/dsh-client-runtime/client' {
 
 afterEach(cleanup)
 
-it('expands all JSON containers and array items without object links or collection-property disclosures', () => {
-  const text = JSON.stringify({ data: { items: Array.from({ length: 75 }, (_, index) => ({ value: index })) } })
-  const ui = render(<InspectorJsonTree text={text} t={makeTranslate(en)} />)
-  expect(ui.getByText('74')).toBeTruthy()
+it('expands each field of a small JSON record without object links or collection-property disclosures', () => {
+  const value = { data: { items: [{ value: 7 }] } }
+  const ui = render(<InspectorJsonTree value={value} t={makeTranslate(en)} />)
+  expect(ui.getByText('7')).toBeTruthy()
   expect(ui.container.querySelectorAll('details:not([open])')).toHaveLength(0)
   expect(ui.queryByRole('button')).toBeNull()
   expect(ui.queryByText(`${en['object.properties']}:`)).toBeNull()
   const branch = ui.getByText('data:').closest('details')!
   branch.open = false
   fireEvent(branch, new Event('toggle'))
-  expect(ui.queryByText('74')).toBeNull()
+  expect(ui.queryByText('7')).toBeNull()
   branch.open = true
   fireEvent(branch, new Event('toggle'))
-  expect(ui.getByText('74')).toBeTruthy()
+  expect(ui.getByText('7')).toBeTruthy()
   expect(ui.container.querySelectorAll('details:not([open])')).toHaveLength(0)
 })
 
 it('updates JSON values while retaining collapsed fields and renders an undefined serialization', () => {
   const t = makeTranslate(en)
-  const ui = render(<InspectorJsonTree text='{"data":{"text":"before"}}' t={t} />)
+  const ui = render(<InspectorJsonTree value={{ data: { text: 'before' } }} t={t} />)
   const branch = ui.getByText('data:').closest('details')!
   branch.open = false
   fireEvent(branch, new Event('toggle'))
-  ui.rerender(<InspectorJsonTree text='{"data":{"text":"after"}}' t={t} />)
+  ui.rerender(<InspectorJsonTree value={{ data: { text: 'after' } }} t={t} />)
   expect(ui.getByText('data:').closest('details')).toBe(branch)
   expect(branch.open).toBe(false)
   branch.open = true
   fireEvent(branch, new Event('toggle'))
   expect(ui.getByText('"after"')).toBeTruthy()
-  ui.rerender(<InspectorJsonTree text="" t={t} />)
+  ui.rerender(<InspectorJsonTree value={undefined} t={t} />)
   expect(ui.getByText('undefined')).toBeTruthy()
+})
+
+it('inspects long field names, cycles, accessors and sparse slots without reading hidden values', () => {
+  const key = 'n'.repeat(512) + 'field-tail'
+  const values: Record<string, unknown> = { [key]: 1, nested: {}, sparse: new Array<unknown>(2) }
+  values.self = values
+  values.nested = { owner: values }
+  Object.defineProperty(values, 'get', { enumerable: true, get() { throw new Error('do not evaluate') } })
+  const ui = render(<InspectorJsonTree value={values} t={makeTranslate(en)} />)
+  expect(ui.getByText(en['object.accessor'], { exact: false })).toBeTruthy()
+  expect(ui.getByText('[Circular]', { exact: false })).toBeTruthy()
+  fireEvent.click(ui.getByRole('button', { name: 'n'.repeat(512) + '…:' }))
+  fireEvent.click(ui.getByRole('button', { name: 'Show more' }))
+  expect(ui.getByText('"field-tail"', { exact: false })).toBeTruthy()
+  fireEvent.click(ui.getByRole('button', { name: 'Back to parent' }))
+  fireEvent.click(ui.getByRole('button', { name: 'Inspect nested' }))
+  expect(ui.getByText('[Circular]', { exact: false })).toBeTruthy()
+  ui.rerender(<InspectorJsonTree value={values} t={makeTranslate(zh)} />)
+  expect(ui.getByText('[循环引用]', { exact: false })).toBeTruthy()
+  ui.rerender(<InspectorJsonTree value={values} t={makeTranslate(en)} />)
+  fireEvent.click(ui.getByRole('button', { name: 'Back to parent' }))
+  fireEvent.click(ui.getByRole('button', { name: 'Inspect sparse' }))
+  expect(ui.getAllByText(en['object.absent'], { exact: false })).toHaveLength(2)
+  ui.rerender(<InspectorJsonTree value={Array.from({ length: 75 }, (_, i) => i)} t={makeTranslate(en)} />)
+  expect(ui.queryByRole('button', { name: 'Back to parent' })).toBeNull()
+  expect(ui.getAllByRole('listitem')).toHaveLength(50)
+})
+
+it('pages the selected map or set and reads the remaining text of a live Chat field', () => {
+  const pairs = Array.from({ length: 65 }, (_, i): [number, number] => [i, i])
+  const ui = render(<InspectorJsonTree value={new Map(pairs)} t={makeTranslate(en)} />)
+  fireEvent.click(ui.getByRole('button', { name: 'Show more' }))
+  expect(ui.getAllByRole('listitem')).toHaveLength(15)
+  ui.rerender(<InspectorJsonTree value={new Set(pairs.map(([i]) => i))} t={makeTranslate(en)} />)
+  fireEvent.click(ui.getByRole('button', { name: 'Show more' }))
+  expect(ui.getAllByRole('listitem')).toHaveLength(15)
+  ui.rerender(<InspectorObjectTree {...fixture()} value={{ note: 'x'.repeat(512) + 'chat-tail' }} />)
+  expect(ui.queryByText('chat-tail', { exact: false })).toBeNull()
+  fireEvent.click(ui.getByRole('button', { name: 'Show more' }))
+  expect(ui.getByText('"chat-tail"', { exact: false })).toBeTruthy()
+})
+
+it.each([new Error('unavailable page'), 'unavailable page'])('contains a page inspection failure', (cause) => {
+  const unreadable = new Proxy({}, { getPrototypeOf() { throw cause } })
+  const value = { text: 'x'.repeat(513), unreadable }
+  const ui = render(<InspectorJsonTree value={value} t={makeTranslate(en)} />)
+  expect(ui.getByRole('alert').textContent).toBe('unavailable page')
 })
 
 it.each(['turn', 'step'] as const)('refreshes expanded %s Data after an in-place publication without losing disclosure state', (kind) => {

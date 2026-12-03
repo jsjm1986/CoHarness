@@ -2679,7 +2679,7 @@ lsp 工具将提供方选择和语言服务器子进程置于 ctx.lsp 之后，�
     },
     "write_scopes": {
       "type": "array",
-      "description": "Advisory workspace-relative file or directory prefixes this task expects to modify.",
+      "description": "Advisory workspace-relative file or directory prefixes this task expects to modify. At most 64 prefixes, 4096 UTF-8 bytes per prefix, and 16384 UTF-8 bytes in the normalized JSON array.",
       "items": {
         "type": "string"
       }
@@ -2805,7 +2805,7 @@ lsp 工具将提供方选择和语言服务器子进程置于 ctx.lsp 之后，�
     },
     "write_scopes": {
       "type": "array",
-      "description": "Replacement advisory write scopes for edit.",
+      "description": "Replacement advisory write scopes for edit. At most 64 prefixes, 4096 UTF-8 bytes per prefix, and 16384 UTF-8 bytes in the normalized JSON array.",
       "items": {
         "type": "string"
       }

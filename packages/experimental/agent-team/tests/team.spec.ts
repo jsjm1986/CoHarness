@@ -93,6 +93,23 @@ describe('TeamService', () => {
     expect(ctx.agentTeams.listTasks(lead)).toHaveLength(1)
   })
 
+  it('bounds new and edited task scopes before appending a revision', async () => {
+    const { ctx, lead } = await setup()
+    await ctx.agentTeams.setEnabled(lead, true)
+    const info = { subject: 'scope', description: 'coordinate writes' }
+    const long = '界'.repeat(1366)
+    const escaped = Array.from({ length: 4 }, (_, index) => String(index) + '"'.repeat(2050))
+    for (const scopes of [Array<string>(65).fill('src'), [long], escaped]) {
+      await expect(ctx.agentTeams.createTask(lead, { ...info, writeScopes: scopes }))
+        .rejects.toMatchObject({ code: 'TEAM_INVALID_WRITE_SCOPE' })
+    }
+    const valid = await ctx.agentTeams.createTask(lead, { ...info, writeScopes: ['docs', './docs/', '界'.repeat(1365)] })
+    expect(valid.writeScopes).toEqual(['docs', '界'.repeat(1365)])
+    await expect(ctx.agentTeams.updateTask(lead, { taskId: valid.id, expectedRevision: 1, action: 'edit', writeScopes: [long] }))
+      .rejects.toMatchObject({ code: 'TEAM_INVALID_WRITE_SCOPE' })
+    expect(lead.session.snapshotEvents().filter(row => row.type === 'team/task')).toHaveLength(1)
+  })
+
   it('scopes the task board to each root Session log', async () => {
     const { ctx, lead } = await setup()
     const other = await ctx.agentLoop.create(SessionId('other'), { provider: 'mock', model: 'mock' })
@@ -110,7 +127,7 @@ describe('TeamService', () => {
       teamId: TeamId(lead.id),
       task: {
         id: TeamTaskId('task-1'), revision: 1, subject: 'legacy',
-        description: 'durable', status: 'pending', blockedBy: [], writeScopes: [],
+        description: 'durable', status: 'pending', blockedBy: [], writeScopes: ['x'.repeat(4097)],
       },
     })
     await ctx.sessions.flush(lead.session)
@@ -118,6 +135,11 @@ describe('TeamService', () => {
     expect(ctx.agentTeams.isEnabled(lead)).toBe(true)
     const legacy = ctx.agentTeams.getTask(lead, TeamTaskId('task-1'))
     expect(legacy.subject).toBe('legacy')
+    expect(legacy.writeScopes).toEqual(['x'.repeat(4097)])
+    await expect(ctx.agentTeams.updateTask(lead, { taskId: legacy.id, expectedRevision: 1, action: 'claim' }))
+      .rejects.toMatchObject({ code: 'TEAM_INVALID_WRITE_SCOPE' })
+    const repaired = await ctx.agentTeams.updateTask(lead, { taskId: legacy.id, expectedRevision: 1, action: 'edit', writeScopes: ['src'] })
+    expect(repaired.writeScopes).toEqual(['src'])
     const rows = lead.session.snapshotEvents().filter(row => row.type === 'team/task')
     expect((rows[0]?.data as { version: number }).version).toBe(1)
   })

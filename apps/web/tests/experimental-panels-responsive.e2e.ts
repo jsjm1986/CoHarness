@@ -464,6 +464,15 @@ describe('web e2e: opt-in panel interactions', () => {
       await table.waitFor()
       expect(Number(await table.getAttribute('aria-rowcount'))).toBeGreaterThan(100)
       const scroller = inspector.getByRole('region', { name: 'Raw Log', exact: true })
+      await table.getByRole('button', { name: 'turn/end', exact: true }).first().click()
+      const reason = inspector.getByText('reason:', { exact: true }).locator('xpath=ancestor::details[1]')
+      await reason.waitFor()
+      expect(await reason.ariaSnapshot()).toMatchInlineSnapshot(`
+        "- group:
+          - text: "reason: Object"
+          - list:
+            - listitem: "kind: \\"completed\\"""
+      `)
       await scroller.evaluate((node) => { node.scrollTop = node.scrollHeight / 2 })
       await table.locator('tbody tr:not([aria-hidden])').first().locator('td').nth(1).getByRole('button').last().click()
       const details = inspector.getByRole('separator', { name: 'Resize raw data panel' })

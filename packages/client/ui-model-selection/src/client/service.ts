@@ -67,6 +67,7 @@ export class ModelDirectoryResolver extends Service {
     super(ctx, 'modelDirectories')
     this.blockReason = config.blockReason
     this.formatSelectionError = config.formatSelectionError
+    this.formatTransportError = config.formatTransportError
   }
 
   /**

@@ -64,27 +64,36 @@ export class InspectorObjectValue {
 
   /**
    * Enumerate one level without evaluating accessors or descending into children.
+   * @param jsonFields - For raw JSON, read only enumerable own fields and array elements.
+   * @param start - Skip earlier entries when opening a later page.
    * @returns Original children; Map keys remain values rather than being coerced to property names.
    */
-  *entries(): IterableIterator<InspectorObjectEntry> {
+  *entries(jsonFields = false, start = 0): IterableIterator<InspectorObjectEntry> {
     const value = this.value
     if (value instanceof Map) {
       let index = 0
       const entries: ReadonlyMap<unknown, unknown> = value
       for (const [key, item] of entries) {
-        yield { key: String(index), name: String(index++), value: { key, value: item } }
+        if (index >= start) yield { key: String(index), name: String(index), value: { key, value: item } }
+        index++
       }
     } else if (value instanceof Set) {
       let index = 0
-      for (const item of value) yield { key: String(index), name: String(index++), value: item }
+      for (const item of value) {
+        if (index >= start) yield { key: String(index), name: String(index), value: item }
+        index++
+      }
     } else if (value instanceof ArrayBuffer || value instanceof DataView) {
       const bytes = value instanceof ArrayBuffer ? new Uint8Array(value) : new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
       yield { key: 'bytes', name: 'bytes', value: bytes }
     } else if (value !== null && typeof value === 'object') {
       const length = indexedLength(value)
       if (length !== undefined) {
-        yield { key: 'properties', name: '', properties: true, value: new CollectionProperties(value, length) }
-        for (let index = 0; index < length; index++) yield field(value, String(index), index)
+        if (!jsonFields) yield { key: 'properties', name: '', properties: true, value: new CollectionProperties(value, length) }
+        for (let index = start; index < length; index++) yield field(value, String(index), index)
+      } else if (jsonFields) {
+        let index = 0
+        for (const key in value) if (Object.hasOwn(value, key) && index++ >= start) yield field(value, key, index)
       } else {
         const target = value instanceof CollectionProperties ? value.value : value
         for (const [index, key] of Reflect.ownKeys(target).entries()) {

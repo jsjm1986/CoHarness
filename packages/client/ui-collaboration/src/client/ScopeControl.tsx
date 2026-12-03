@@ -1,4 +1,5 @@
 import type { CollaborationComputer, CollaborationComputerId } from './collaboration-client.ts'
+import { menuVisibility } from './collaboration-client.ts'
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import {
@@ -934,7 +935,8 @@ export function ScopeControl({
               setProjectSettingsOpen(true)
               return
             }
-            stageVisibility(id.slice('visibility:'.length) as CollaborationVisibility)
+            const visibility = menuVisibility(id)
+            if (visibility !== undefined) stageVisibility(visibility)
           }}
           side="top"
           align="start"

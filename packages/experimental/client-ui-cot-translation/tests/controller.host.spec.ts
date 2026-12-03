@@ -20,10 +20,11 @@ class PreferenceSettings extends SettingsProvider {
   }
 }
 
-function fixture(preferences: Partial<CotTranslationPreferences> = {}) {
+type TestPreferences = Partial<CotTranslationPreferences> & { maxConcurrentTranslations?: number; maxReasoningChars?: number }
+function fixture(preferences: TestPreferences = {}) {
   const ctx = new Context(); roots.push(ctx)
   const resolve = vi.fn((request: TranslationRequest) => ({ sourceLanguage: 'auto', ...request }))
-  const translate = vi.fn(async () => 'translated')
+  const translate = vi.fn<Context['translator']['translate']>(async () => 'translated')
   const availableProviders = vi.fn(async (): Promise<readonly TranslationProvider[]> => ['bing', 'google'])
   ctx.provide('translator', { maxTextChars: 32, resolve, translate, availableProviders } as never)
   const resolveAgent = vi.fn<Context['sessionController']['resolveAgent']>(async () => ({ agent: {} as never }))
@@ -52,13 +53,13 @@ it('exposes configured limits without translating and uses explicit provider and
   const b = fixture({ provider: 'google' }), request = {
     text: 'original', targetLanguage: 'zh', provider: 'google' as const, sessionId: SessionId('source'),
   }
-  expect(await b.controller.limits(new AbortController().signal)).toEqual({ maxTextChars: 32,
+  expect(await b.controller.limits(new AbortController().signal)).toEqual({ maxTextChars: 32, maxReasoningChars: 65_536, maxFragments: 32,
     preferences: { provider: 'google', targetLanguage: 'auto' }, availableProviders: ['bing', 'google'] })
   expect(b.translate).not.toHaveBeenCalled()
   const signal = new AbortController().signal
   expect(await b.controller.translate(request, signal)).toBe('translated')
   expect(b.resolve).toHaveBeenCalledWith(request)
-  expect(b.translate).toHaveBeenCalledWith({ sourceLanguage: 'auto', ...request }, signal)
+  expect(b.translate).toHaveBeenCalledWith({ sourceLanguage: 'auto', ...request }, expect.any(AbortSignal), expect.any(Function))
   expect(b.resolveAgent).not.toHaveBeenCalled()
 })
 
@@ -196,7 +197,7 @@ it('validates preference codes while providing volatile Bing and automatic langu
 
 it('reports accepted Host preferences and uses them when a request omits its provider', async () => {
   const b = fixture({ provider: 'google', targetLanguage: 'ja' }), signal = new AbortController().signal
-  expect(await b.controller.limits(signal)).toEqual({ maxTextChars: 32,
+  expect(await b.controller.limits(signal)).toEqual({ maxTextChars: 32, maxReasoningChars: 65_536, maxFragments: 32,
     preferences: { provider: 'google', targetLanguage: 'ja' }, availableProviders: ['bing', 'google'] })
   expect(await b.controller.translate({ text: 'original', targetLanguage: 'ja' }, signal)).toBe('translated')
   expect(b.resolve).toHaveBeenCalledWith({ text: 'original', provider: 'google', targetLanguage: 'ja' })
@@ -205,12 +206,12 @@ it('reports accepted Host preferences and uses them when a request omits its pro
 
 it.each(['deepseek-account', 'deepseek-official'] as const)('keeps accepted %s cache lookup available when new requests are ineligible', async (provider) => {
   const b = fixture({ provider }), signal = new AbortController().signal
-  expect(await b.controller.limits(signal)).toEqual({ maxTextChars: 32,
+  expect(await b.controller.limits(signal)).toEqual({ maxTextChars: 32, maxReasoningChars: 65_536, maxFragments: 32,
     preferences: { provider, targetLanguage: 'auto' }, availableProviders: ['bing', 'google'] })
   const request = { text: 'original', provider, targetLanguage: 'zh', sessionId: SessionId('existing-source') }
   expect(await b.controller.translate(request, signal)).toBe('translated')
   expect(b.resolve).toHaveBeenCalledWith(request)
-  expect(b.translate).toHaveBeenCalledWith({ sourceLanguage: 'auto', ...request }, signal)
+  expect(b.translate).toHaveBeenCalledWith({ sourceLanguage: 'auto', ...request }, expect.any(AbortSignal), expect.any(Function))
   expect(b.availableProviders).toHaveBeenCalledOnce()
 })
 
@@ -221,4 +222,72 @@ it('preserves cancellation after a held native route catalog settles', async () 
   caller.abort(reason)
   pending.resolve(['bing', 'google'])
   await expect(task).rejects.toBe(reason)
+})
+
+it('shares bounded dispatch across Sessions and releases canceled waiting capacity', async () => {
+  const b = fixture({ maxConcurrentTranslations: 1, maxReasoningChars: 12 })
+  const held = Promise.withResolvers<string>()
+  b.translate.mockImplementationOnce(() => held.promise)
+  const signal = new AbortController().signal, second = new AbortController()
+  const request = { text: 'first', sessionId: SessionId('one'), targetLanguage: 'zh' }
+  const first = b.controller.translate(request, signal)
+  const queued = b.controller.translate({ ...request, text: 'second', sessionId: SessionId('two') }, second.signal)
+  try {
+    await expect(b.controller.translate({ ...request, text: 'third' }, signal)).rejects.toMatchObject({ code: 'cotTranslation/failed' })
+    expect(b.translate).toHaveBeenCalledTimes(1)
+    const reason = new Error('closed second disclosure')
+    const aborted = expect(queued).rejects.toBe(reason)
+    second.abort(reason)
+    await aborted
+    const next = b.controller.translate({ ...request, text: 'next' }, signal)
+    held.resolve('first')
+    expect(await Promise.all([first, next])).toEqual(['first', 'translated'])
+    await expect(b.controller.translate({ ...request, text: 'x'.repeat(13) }, signal)).rejects.toMatchObject({ code: 'cotTranslation/failed' })
+    expect(b.translate).toHaveBeenCalledTimes(2)
+  } finally { held.resolve('first'); second.abort(); await Promise.allSettled([first, queued]) }
+})
+
+it('retains admission after cancellation until shared Session activation finishes', async () => {
+  const b = fixture({ maxConcurrentTranslations: 1 })
+  const activation = Promise.withResolvers<Awaited<ReturnType<typeof b.resolveAgent>>>()
+  const entered = Promise.withResolvers<undefined>()
+  b.resolveAgent.mockImplementationOnce(() => { entered.resolve(undefined); return activation.promise })
+  b.translate.mockRejectedValueOnce(new TranslationError('TRANSLATION_SESSION_INACTIVE', 'inactive'))
+  const source = new AbortController(), signal = new AbortController().signal
+  const request = { text: 'first', targetLanguage: 'zh', sessionId: SessionId('first') }
+  const first = b.controller.translate(request, source.signal)
+  try {
+    await entered.promise
+    const reason = new Error('reader closed'), cancelled = expect(first).rejects.toBe(reason)
+    source.abort(reason); await cancelled
+    const second = b.controller.translate({ ...request, text: 'second' }, signal)
+    await expect(b.controller.translate({ ...request, text: 'overflow' }, signal)).rejects.toMatchObject({ code: 'cotTranslation/failed' })
+    expect(b.translate).toHaveBeenCalledTimes(1)
+    activation.resolve({ agent: {} as never })
+    expect(await second).toBe('translated')
+    expect(b.translate).toHaveBeenCalledTimes(2)
+  } finally { activation.resolve({ agent: {} as never }); source.abort(); await Promise.allSettled([first]) }
+})
+
+it('unloads queued requests immediately and drains provider work that outlasts public cancellation', async () => {
+  const b = fixture({ maxConcurrentTranslations: 1 }), physical = Promise.withResolvers<undefined>()
+  const started = Promise.withResolvers<undefined>()
+  b.translate.mockImplementationOnce(async (_spec, signal, retain) => {
+    retain?.(physical.promise)
+    started.resolve(undefined)
+    return await new Promise<string>((_resolve, reject) => signal?.addEventListener('abort', () => { reject(new Error('provider canceled', { cause: signal.reason })) }, { once: true }))
+  })
+  const request = { text: 'held', targetLanguage: 'zh' }, signal = new AbortController().signal
+  const first = b.controller.translate(request, signal)
+  await started.promise
+  const second = b.controller.translate({ ...request, text: 'queued' }, signal)
+  const rejected = Promise.allSettled([first, second])
+  let retired = false
+  const disposal = b.ctx.fiber.dispose().then(() => { retired = true })
+  try {
+    expect((await rejected).map(x => x.status)).toEqual(['rejected', 'rejected'])
+    expect(retired).toBe(false)
+    expect(b.translate).toHaveBeenCalledTimes(1)
+  } finally { physical.resolve(undefined); await disposal }
+  expect(retired).toBe(true)
 })

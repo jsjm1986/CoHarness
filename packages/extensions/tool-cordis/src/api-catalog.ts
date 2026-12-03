@@ -4759,9 +4759,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'a complete specification; exceeding `maxTextChars` throws `TRANSLATION_TEXT_LIMIT`.',
       },
       {
-        signature: 'async translate(spec: TranslationSpec, signal?: AbortSignal): Promise<string>',
+        signature: 'async translate(spec: TranslationSpec, signal?: AbortSignal, retain?: (settled: Promise<void>) => void): Promise<string>',
         description: 'Translate one resolved specification; the selected provider receives its text.',
-        parameters: [{ name: 'spec', description: 'complete routing and language choices from `resolve()`.' }, { name: 'signal', description: 'optional caller cancellation, combined with service disposal.' }],
+        parameters: [{ name: 'spec', description: 'complete routing and language choices from `resolve()`.' }, { name: 'signal', description: 'optional caller cancellation, combined with service disposal.' }, { name: 'retain', description: 'optionally retain admission through each accepted provider or storage operation\'s settlement, including work that outlives caller cancellation or a provider deadline. Settlement promises always fulfill.' }],
         returns: 'translated plain text, durably retained before return when a Session is supplied. An uncached supplied Session must be active; otherwise rejects with `TRANSLATION_SESSION_INACTIVE` before dispatch. Rejects provider/storage/limit failures and preserves cancellation reasons.',
       },
     ],
@@ -5445,7 +5445,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         signature: 'async cleanupOf(session: Session, revision: number | null): Promise<WorktreeCleanup | null>',
         description: 'Read the archive cleanup of a Session\'s created checkout; waiting never starts one. Absent without the Workspace and query providers.',
         parameters: [{ name: 'session', description: 'archived Session whose cleanup is read.' }, { name: 'revision', description: 'null reads at once; a matching revision waits for that attempt to settle.' }],
-        returns: 'the attempt state, or null when none exists, the revision was superseded, or the service is stopping.',
+        returns: 'the attempt state, or null when no result is retained, the revision was superseded, or the service is stopping.',
       },
     ],
   },
@@ -7078,12 +7078,16 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface CordisRuntimeTreeReader {\n    getTree(): Promise<CordisRuntimeTree>;\n}',
   },
   {
+    name: 'CotTranslationLimits',
+    declaration: 'export interface CotTranslationLimits {\n    maxTextChars: number;\n    maxReasoningChars: number;\n    maxFragments: number;\n}',
+  },
+  {
     name: 'CotTranslationPreferences',
     declaration: 'export interface CotTranslationPreferences {\n    provider: TranslationProvider;\n    targetLanguage: string;\n}',
   },
   {
     name: 'CotTranslationSnapshot',
-    declaration: 'export interface CotTranslationSnapshot {\n    maxTextChars: number;\n    preferences: CotTranslationPreferences;\n    availableProviders: readonly TranslationProvider[];\n}',
+    declaration: 'export interface CotTranslationSnapshot extends CotTranslationLimits {\n    preferences: CotTranslationPreferences;\n    availableProviders: readonly TranslationProvider[];\n}',
   },
   {
     name: 'CreateAgentOptions',
@@ -9639,7 +9643,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionHandleReadResult',
-    declaration: 'export interface SessionHandleReadResult {\n    readonly eventState: SessionSeedEventState;\n    readonly events: readonly SessionEvent[];\n}',
+    declaration: 'export interface SessionHandleReadResult {\n    readonly revision?: SessionPersistenceRevision;\n    readonly eventState: SessionSeedEventState;\n    readonly events: readonly SessionEvent[];\n}',
   },
   {
     name: 'SessionHeader',

@@ -8,7 +8,7 @@ import type {} from '@deepseek-ai/dsh-subagent'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { TeamError } from './error.ts'
 import { TeamJournal } from './journal.ts'
-import { teamProjectionDefinition } from './projection.ts'
+import { createTeamProjectionDefinition } from './projection.ts'
 import { TeamTaskBoard } from './task-board.ts'
 import { TeamTaskId } from './types.ts'
 import type {
@@ -19,7 +19,7 @@ import type {
 } from './types.ts'
 
 export type * from './types.ts'
-export { TeamId, TeamMessageId, TeamTaskId } from './types.ts'
+export { TEAM_WRITE_SCOPE_LIMITS, TeamId, TeamMessageId, TeamTaskId } from './types.ts'
 export { TeamError } from './error.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -76,7 +76,7 @@ export class TeamService extends TypertRemoteService {
 
   protected [Service.init](): void {
     const ctx = this.ctx
-    ctx.sessionProjections.register(teamProjectionDefinition)
+    ctx.sessionProjections.register(createTeamProjectionDefinition())
     this.journal = new TeamJournal(ctx)
     this.tasks = new TeamTaskBoard(ctx, this.journal, this.maxTasks)
     if (this.defaultEnabled) {

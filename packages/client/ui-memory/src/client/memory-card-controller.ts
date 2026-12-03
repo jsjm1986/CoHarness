@@ -42,7 +42,7 @@ export interface MemoryCardFace {
 
 /** Bridges the `memory` scope onto the Memory card's toggle. */
 export class MemoryCardController {
-  private saving = false
+  private pending: symbol | undefined
   private failed = false
   private readonly store: SnapshotStore<MemoryCardState>
 
@@ -58,7 +58,7 @@ export class MemoryCardController {
       available: snapshot.status === 'ready',
       writable: snapshot.writable,
       enabled: snapshot.value?.enabled ?? true,
-      saving: this.saving || snapshot.write.status === 'saving',
+      saving: this.pending !== undefined || snapshot.write.status === 'saving',
       failed: this.failed,
     }
   }
@@ -71,19 +71,22 @@ export class MemoryCardController {
    * @param enabled - requested feature state.
    */
   private async setEnabled(enabled: boolean): Promise<void> {
-    this.saving = true
+    const request = Symbol()
+    this.pending = request
     this.failed = false
     this.store.set(this.projection())
+    let failed: boolean
     try {
       await this.scope.set('enabled', enabled)
       const write = this.scope.getSnapshot().write
-      if (write.status === 'blocked' || write.status === 'error') this.failed = true
+      failed = write.status === 'blocked' || write.status === 'error'
     } catch {
-      this.failed = true
-    } finally {
-      this.saving = false
-      this.store.set(this.projection())
+      failed = true
     }
+    if (this.pending !== request) return
+    this.pending = undefined
+    this.failed = failed
+    this.store.set(this.projection())
   }
 
   /**

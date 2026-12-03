@@ -5,6 +5,8 @@
 // the full client carrier without launching a native application in CI.
 import { responsiveBrowser } from './responsive-browser.ts'
 import { auditWorkflowState, newWorkflowPage } from './workflow-responsive-state.ts'
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Browser, Page } from 'playwright'
 
@@ -130,6 +132,21 @@ describe('web e2e: a finished turn ends with the files it produced', () => {
   afterAll(async () => {
     await browser?.close()
     await scaffold?.close()
+  })
+
+  it('refuses unsupported document handlers in the local authenticated browser', async () => {
+    const path = join(scaffold.workspaceCwd, 'opaque.data')
+    await writeFile(path, 'ordinary bytes')
+    const response: unknown = await page.evaluate(async (path): Promise<unknown> => {
+      const method = 'host.fileApplications'
+      const reply = await fetch(`/api/${method}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type: 'client-request', rpcId: 'unsupported-document', method, payload: { path } }),
+      })
+      const body: unknown = await reply.json()
+      return body
+    }, path)
+    expect(response).toMatchObject({ result: { ok: false, error: { code: 'bad-request' } } })
   })
 
   it.skipIf(MODE === 'record')('adapts a ten-file summary without leaving one line', async () => {

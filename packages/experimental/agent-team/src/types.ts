@@ -5,6 +5,9 @@ import type { Branded } from '@deepseek-ai/dsh-brand'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 
+/** Input and serialized UTF-8 bounds for new task write scopes; historical task snapshots retain their original values. */
+export const TEAM_WRITE_SCOPE_LIMITS = { count: 64, prefixBytes: 4096, totalBytes: 16_384 } as const
+
 /** Identifies the implicit team rooted at one top-level Session. */
 export type TeamId = Branded<'TeamId'>
 

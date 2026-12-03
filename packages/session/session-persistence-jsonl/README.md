@@ -66,7 +66,7 @@ Historical CoHarness headers and packed streams are decoded by `coharnessJsonlFo
 
 The default artifact is a standard concatenation of independent [Zstandard frames](../../../.agents/notes/implemented/architecture/2026-07-19-zstandard-jsonl-session-logs.md): one checksummed frame containing only the header line, followed by one checksummed frame per durable append batch. The backend uses Node's built-in Zstandard API with its default compression level and exposes no level knob. Listing reads and validates only the header frame. `compression: 'none'` keeps the same logical lines in the original raw representation.
 
-`readRaw()` returns decompressed JSONL with its generation filename ending in `.jsonl`; compression suffixes belong only to storage. Export validation and content use one physical snapshot, and the committed generation stays unchanged.
+Current-generation handle reads carry the revision of the same decoded file snapshot, including empty slices. `readRaw()` returns decompressed JSONL with its generation filename ending in `.jsonl`; compression suffixes belong only to storage. Export validation and content use one physical snapshot, and the committed generation stays unchanged.
 
 Full reads, exports, and migrations apply the read budget before reading or decoding the log. Header probes accept up to 1 MiB of decoded data, and compressed logs accept up to 1,000,000 complete frames. A read that exceeds a limit reports `too-large` and preserves the stored generation.
 

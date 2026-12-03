@@ -185,6 +185,7 @@ export class JsonlSessionHandle implements SessionHandle {
     return {
       eventState: source.eventState,
       events: source.events.slice(offset, offset + length),
+      ...(source.revision === undefined ? {} : { revision: source.revision }),
     }
   }
 

@@ -105,15 +105,12 @@ export class PlanReadStore {
       : session.mode === 'unknown' ? undefined
         : { parentSessionId: session.parentSessionId, childSessionId: session.childSessionId, mode: session.mode }
     if (resolved === undefined) return { code: 'plan/unavailable', message: 'The Session this plan belongs to cannot be resolved.' }
-    let reference: SessionReference
+    let reference: SessionReference | undefined
+    let failureCode = 'plan/unavailable'
     try {
       reference = this.sessions.retain(resolved, { source: 'planPreview', signal })
       await reference.ready
-    } catch (error) {
-      if (signal.aborted) throw error
-      return { code: 'plan/unavailable', message: messageOf(error) }
-    }
-    try {
+      failureCode = 'plan/read-failed'
       const snapshot = await reference.binding.session.readCallHistory(target.callId, signal)
       signal.throwIfAborted()
       for (const node of snapshot.nodes.values()) {
@@ -124,9 +121,9 @@ export class PlanReadStore {
       return { code: 'plan/not-found', message: 'The submitted plan was not found in this Session.' }
     } catch (error) {
       if (signal.aborted) throw error
-      return { code: 'plan/read-failed', message: messageOf(error) }
+      return { code: failureCode, message: messageOf(error) }
     } finally {
-      reference.release()
+      reference?.release()
     }
   }
 }

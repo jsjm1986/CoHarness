@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, realpathSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
@@ -252,6 +252,7 @@ describe('host.openPath', () => {
     // The filesystem round-trip accepts only the canonical Host path a
     // resolved target reports back, so the fixture names its realpathed root.
     const target = join(root, 'a.txt')
+    writeFileSync(target, 'document')
     expect((await api.host.openPath(request({ path: target }), new AbortController().signal)).result)
       .toEqual({ ok: true, value: { opened: true } })
     expect(opened).toEqual([target])

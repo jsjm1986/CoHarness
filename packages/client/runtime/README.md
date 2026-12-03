@@ -21,6 +21,8 @@ Direct browser consumers that read JSON, text or complete binary responses reuse
 
 For each prompt that can reach a local root or continuable child Agent, the runtime samples the browser's current `Intl.DateTimeFormat().resolvedOptions().timeZone` and attaches it to that one Session or subagent prompt RPC. It is neither cached nor included in Session creation or fork state, so travel and concurrent tabs keep message-local zone records. A browser that cannot provide a non-empty zone fails the prompt locally instead of silently substituting deployment state.
 
+Snapshot stores with `acceptsPersisted` check decoded browser storage before publishing it. An invalid value leaves the initial state available for the next edit.
+
 Settings owners share the React-free `SettingsScopeSpec`, `SettingsScope`, and snapshot types defined here. `settingsFieldControlState(scope, field)` resolves the source that stores a field; composite scopes provide `getFieldControlState`, while single-source scopes use their namespace snapshot. ui-settings owns `ctx.settingsScope.bind(spec)`, its Host transport, schema validation, and lifecycle; see [its package contract](../ui-settings/README.md).
 
 `SlotRegistry.bindStore(handle, sessionId?)` resolves the framework-owned instance of an already registered handle. Service consumers share that instance with renderer entries and write through its declared actions; an unregistered handle or missing session scope throws.

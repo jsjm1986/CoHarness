@@ -45720,7 +45720,7 @@
       "digest": "0bcfaf5566d271028429ac7b562cb59053c9d78b8ae14708c35fac835108d1b1",
       "names": [],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:236"
+        "packages/experimental/agent-team/src/types.ts:239"
       ]
     },
     {
@@ -46394,7 +46394,7 @@
         "packages/experimental/agent-team/src/types.ts#TeamMessageSnapshot"
       ],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:127"
+        "packages/experimental/agent-team/src/types.ts:130"
       ]
     },
     {
@@ -46741,7 +46741,7 @@
         "packages/experimental/agent-team/src/types.ts#TeamTaskSnapshot"
       ],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:79"
+        "packages/experimental/agent-team/src/types.ts:82"
       ]
     },
     {
@@ -46964,9 +46964,9 @@
         "packages/core/session/src/types.ts:27",
         "packages/core/session/src/types.ts:348",
         "packages/deliverables/workspace-changes/src/types.ts:6",
-        "packages/experimental/agent-team/src/types.ts:21",
-        "packages/experimental/agent-team/src/types.ts:33",
-        "packages/experimental/agent-team/src/types.ts:9",
+        "packages/experimental/agent-team/src/types.ts:12",
+        "packages/experimental/agent-team/src/types.ts:24",
+        "packages/experimental/agent-team/src/types.ts:36",
         "packages/goal/goal/src/types.ts:20",
         "packages/host/apiproxy/src/api/rpc.ts:19",
         "packages/interaction/commands/src/brand.ts:31",
@@ -47097,14 +47097,14 @@
         "packages/experimental/agent-team/src/types.ts#TeamMemberSnapshotV1"
       ],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:66"
+        "packages/experimental/agent-team/src/types.ts:69"
       ]
     },
     {
       "digest": "54de4759e70a805bdec293dcfbc01eba51781a2d9e007777f5bf0d65f72976d9",
       "names": [],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:228"
+        "packages/experimental/agent-team/src/types.ts:231"
       ]
     },
     {
@@ -47370,7 +47370,7 @@
         "packages/experimental/agent-team/src/types.ts#TeamMemberSnapshot"
       ],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:51"
+        "packages/experimental/agent-team/src/types.ts:54"
       ]
     },
     {
@@ -47791,7 +47791,7 @@
       "digest": "7a1a83b0dd7c3a67d46d2b703e204a69b1db4e596b867777c1dde1d9ac65662e",
       "names": [],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:235"
+        "packages/experimental/agent-team/src/types.ts:238"
       ]
     },
     {
@@ -48110,7 +48110,7 @@
         "packages/experimental/agent-team/src/types.ts#TeamMessageSnapshotV1"
       ],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:140"
+        "packages/experimental/agent-team/src/types.ts:143"
       ]
     },
     {
@@ -48185,7 +48185,7 @@
       "digest": "8c4526fee7905b8d17b80b27fe2fc61108b16fcb03337d977159cdbc19f83e04",
       "names": [],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:221"
+        "packages/experimental/agent-team/src/types.ts:224"
       ]
     },
     {
@@ -48754,7 +48754,7 @@
       "digest": "a9427866376b691aace0ce25aa0e1bdec2a14156a05152947a467da3f7967cb9",
       "names": [],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:222"
+        "packages/experimental/agent-team/src/types.ts:225"
       ]
     },
     {
@@ -48985,7 +48985,7 @@
       "digest": "b1ebd5cda47d90d980bb05bffc3f970c51537b9aff15b3bc3d639811727741b1",
       "names": [],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:214"
+        "packages/experimental/agent-team/src/types.ts:217"
       ]
     },
     {
@@ -49014,7 +49014,7 @@
         "packages/experimental/agent-team/src/types.ts#TeamTaskStatus"
       ],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:76"
+        "packages/experimental/agent-team/src/types.ts:79"
       ]
     },
     {
@@ -49262,7 +49262,7 @@
       "digest": "c024a36f1555607da300384ac7a79ef106d2044cfe75c915b6deb39e02de7dba",
       "names": [],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:213"
+        "packages/experimental/agent-team/src/types.ts:216"
       ]
     },
     {
@@ -49337,7 +49337,7 @@
       "digest": "c2a13242efc3bea4b36a843ddf1524ff4d33c765a71b582fa1fdbfa4fa148434",
       "names": [],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:206"
+        "packages/experimental/agent-team/src/types.ts:209"
       ]
     },
     {
@@ -49538,7 +49538,7 @@
         "packages/experimental/agent-team/src/types.ts#TeamMessageSource"
       ],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:148"
+        "packages/experimental/agent-team/src/types.ts:151"
       ]
     },
     {
@@ -49777,7 +49777,7 @@
         "packages/experimental/agent-team/src/types.ts#TeamMemberPhase"
       ],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:48"
+        "packages/experimental/agent-team/src/types.ts:51"
       ]
     },
     {
@@ -49933,7 +49933,7 @@
       "digest": "ea08ec1df0c33108fd03345b9af199cf04dea450aa045d3c683f216311403403",
       "names": [],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:229"
+        "packages/experimental/agent-team/src/types.ts:232"
       ]
     },
     {

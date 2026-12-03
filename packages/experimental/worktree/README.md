@@ -25,6 +25,8 @@ Create an isolated checkout from a local commit and continue the same Session in
 <a id="use-this-package"></a>
 ## Use this package
 
+Use physical directories for the checkout pool and its parents. Linked pools and redirected branch directories are refused. `maxCleanupResults` retains the latest 256 completed archive results by default. Active attempts and readers already waiting on a revision keep their result.
+
 Mount the service alongside `workingDirectory`, `fs`, `subprocess`, `sandbox`, and `sandboxPolicy` providers. Add the tool package when models need the operation.
 
 When a settings provider is mounted, the `worktree` namespace persists `retainOnArchive` over the composition default. The Forge client exposes the switch on the Worktree settings card on the Plugins page. Each archive reads the accepted preference before scheduling cleanup; changing it does not affect cleanup already scheduled. Without a settings provider, the composition's live value applies.

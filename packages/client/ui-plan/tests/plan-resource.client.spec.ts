@@ -114,11 +114,13 @@ describe('PlanReadStore', () => {
   })
 
   it('reports unavailable when the Session cannot be opened', async () => {
-    const { sessions } = fake(undefined, Promise.reject(new Error('no such session')))
+    const { sessions, released, readCallHistory } = fake(undefined, Promise.reject(new Error('no such session')))
     const store = new PlanReadStore(sessions)
     await store.load(ADDRESS)
     const read = store.state.getSnapshot()[ADDRESS] as PlanRead & { status: 'failed' }
     expect(read.failure).toEqual({ code: 'plan/unavailable', message: 'no such session' })
+    expect(released).toHaveBeenCalledTimes(1)
+    expect(readCallHistory).not.toHaveBeenCalled()
     await store.dispose()
   })
 
@@ -187,13 +189,14 @@ describe('PlanReadStore', () => {
   it('publishes nothing when the retained Session rejects across a reset', async () => {
     let rejectReady!: (error: unknown) => void
     const ready = new Promise<never>((_resolve, reject) => { rejectReady = reject })
-    const { sessions } = fake(vi.fn(async () => chatWith([planNode('c-1')])), ready)
+    const { sessions, released } = fake(vi.fn(async () => chatWith([planNode('c-1')])), ready)
     const store = new PlanReadStore(sessions)
     const loading = store.load(ADDRESS)
     await Promise.resolve()
     store.reset()
     rejectReady(new Error('session replaced'))
     await loading
+    expect(released).toHaveBeenCalledTimes(1)
     expect(store.state.getSnapshot()[ADDRESS]).toBeUndefined()
     await store.dispose()
   })

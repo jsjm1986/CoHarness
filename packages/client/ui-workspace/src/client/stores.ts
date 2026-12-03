@@ -45,6 +45,24 @@ type WorkspaceViewState = {
   archivedFilter?: ArchivedFilter
 }
 
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function recordOf(value: unknown, accepts: (entry: unknown) => boolean): boolean {
+  return record(value) && Object.values(value).every(accepts)
+}
+
+function acceptsWorkspaceView(value: unknown): value is WorkspaceViewState {
+  return record(value)
+    && (value.groupBy === 'workspace' || value.groupBy === 'workspace-tree' || value.groupBy === 'flat')
+    && (value.orderBy === 'manual' || value.orderBy === 'updated')
+    && (value.archivedFilter === undefined || value.archivedFilter === 'default' || value.archivedFilter === 'show' || value.archivedFilter === 'only')
+    && recordOf(value.groupExpansion, entry => typeof entry === 'boolean')
+    && recordOf(value.sessionOrderByAccount, entry => Array.isArray(entry) && entry.every(id => typeof id === 'string'))
+    && recordOf(value.sessionUpdatedAtByAccount, entry => recordOf(entry, Number.isFinite))
+}
+
 /**
  * Annotation twin of the actions literal below (the export needs a declared
  * return type); drift fails assignability at the defineStore call.
@@ -89,6 +107,7 @@ export function createWorkspaceViewStore(): EngineStoreHandle<WorkspaceViewState
       archivedFilter: 'default',
     }),
     persist: 'dsh.workspace.view.v5',
+    acceptsPersisted: acceptsWorkspaceView,
     actions: {
       setGroupBy: (d, mode: SessionGroupBy) => { d.groupBy = mode },
       setOrderBy: (d, mode: SessionOrderBy) => { d.orderBy = mode },

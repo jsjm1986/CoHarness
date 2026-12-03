@@ -24,13 +24,40 @@ vi.mock('node:child_process', async (importOriginal) => {
 
 import { release as osRelease } from 'node:os'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { canOpenNativePath, nativeFileManager, revealNativePath, openNativeAssociatedPath, openNativePath, openNativeTextFile, type PathOpenerRunner } from '../src/index.ts'
+import { canOpenNativePath, nativeFileManager, revealNativePath, openNativeAssociatedPath, openNativeDirectory, openNativePath, openNativeTextFile, type PathOpenerRunner } from '../src/index.ts'
 
 const signal = () => new AbortController().signal
 
 beforeEach(() => { execFileMock.mockReset() })
 
 describe('native path opener', () => {
+  it('browses ordinary directories using Finder, a desktop directory association, or Explorer', async () => {
+    const run = vi.fn<PathOpenerRunner>(async () => ({ stdout: '', stderr: '' }))
+    const control = signal()
+    execFileMock.mockImplementation((_command, _args, _options, callback) => { callback(null, '', '') })
+    await openNativeDirectory('/work/native-dir', control, { platform: 'darwin' })
+    expect(execFileMock.mock.calls[0]?.[0]).toBe('open')
+    await openNativeDirectory('/work/default-dir', control, { env: {}, osRelease: 'linux', run })
+    await openNativeDirectory('/work/docs.v2', control, { platform: 'darwin', run })
+    expect(run).toHaveBeenLastCalledWith('open', ['-b', 'com.apple.finder', '/work/docs.v2'], control, 'hidden')
+    await openNativeDirectory('/work/docs.v2', control, { platform: 'linux', osRelease: 'linux', env: {}, run })
+    expect(run).toHaveBeenLastCalledWith('xdg-open', ['/work/docs.v2/'], control, 'hidden')
+    await openNativeDirectory('C:/work/folder', control, { platform: 'win32', run })
+    expect(run).toHaveBeenLastCalledWith('explorer.exe', ['file:///C:/work/folder/'], control, 'visible')
+  })
+
+  it('browses a WSL directory through its translated Windows desktop path', async () => {
+    const run = vi.fn<PathOpenerRunner>(async command => command === 'wslpath'
+      ? { stdout: 'C:\\work\\docs.v2\\\r\n', stderr: '' }
+      : { stdout: '', stderr: '' })
+    const control = signal()
+    await openNativeDirectory('/mnt/c/work/docs.v2', control, { platform: 'linux', env: { WSL_DISTRO_NAME: 'Ubuntu' }, run })
+    expect(run.mock.calls).toEqual([
+      ['wslpath', ['-w', '/mnt/c/work/docs.v2/'], control, 'hidden'],
+      ['explorer.exe', ['file:///C:/work/docs.v2/'], control, 'visible'],
+    ])
+  })
+
   it('opens with macOS open(1)', async () => {
     const run = vi.fn<PathOpenerRunner>(async () => ({ stdout: '', stderr: '' }))
     await openNativePath('/Users/test/file.txt', signal(), { platform: 'darwin', run })

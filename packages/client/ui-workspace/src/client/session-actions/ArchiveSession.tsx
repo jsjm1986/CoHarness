@@ -73,7 +73,7 @@ export function ArchiveSessionRowButton({
 
 /**
  * The `shell.overlay` entry: nothing while no confirmation is pending,
- * otherwise one dialog per request (keyed by the Session). Confirming asks
+ * otherwise one dialog per request. Confirming asks
  * the Host to stop the listed work and archive; cancelling leaves the
  * Session running and visible.
  * @param props - the request hook, its settlement, the stop-and-archive hop, and the locale seat.
@@ -86,10 +86,10 @@ export function SessionArchiveConfirmDialog({
   if (request === null) return null
   return (
     <ArchiveConfirmForm
-      key={request.sessionId}
+      key={request.requestId}
       request={request}
       stopAndArchiveSession={stopAndArchiveSession}
-      onSettle={settleSessionArchive}
+      onSettle={() => { settleSessionArchive(request.requestId) }}
       t={t}
     />
   )

@@ -691,6 +691,31 @@ describe('JsonlSessionPersistence: stored-format refusals', () => {
     expect(failure?.message).toContain(`(raw log: ${path})`)
   })
 
+  it('pairs a sliced read with the decoded revision when another writer appends before delivery', async () => {
+    const header = meta('revision-slice', '/work')
+    await using writer = await ctx.sessionPersistence.create(header)
+    const events = oneTurnLog()
+    await writer.append(events.slice(0, 2))
+    await writer.flush()
+    const first = await ctx.sessionPersistence.stat(header.id)
+    await using reader = await ctx.sessionPersistence.open(header.id, 'read')
+    const service = ctx.sessionPersistence as typeof ctx.sessionPersistence & Pick<JsonlHandleStorage, 'readStoredLog'>
+    const load = service.readStoredLog.bind(service)
+    vi.spyOn(service, 'readStoredLog').mockImplementationOnce(async (...args) => {
+      const observed = await load(...args)
+      await writer.append(events.slice(2))
+      await writer.flush()
+      return observed
+    })
+    const old = await reader.read(1, 1)
+    expect(old.events).toEqual(events.slice(1, 2))
+    expect(old.revision).toBe(first?.revision)
+    const fresh = await reader.read(2)
+    expect(fresh.events).toEqual(events.slice(2))
+    expect(fresh.revision).toBe((await ctx.sessionPersistence.stat(header.id))?.revision)
+    expect(fresh.revision).not.toBe(old.revision)
+  })
+
   it('serves a read open through the full log read when the header-only read races a writer', async () => {
     const m = meta('stat-race-open', '/work')
     await writeLog(ctx.sessionPersistence, m, oneTurnLog())
@@ -1414,7 +1439,7 @@ describe('JsonlSessionPersistence: durability and crash semantics', () => {
     expect(await readFile(rawLogPath(root, '/work', m.id), 'utf8')).toBe(`${JSON.stringify(toHeaderLine(m))}\n`)
     const reader = await ctx.sessionPersistence.open(m.id, 'read')
     const read = await reader.read()
-    expect(read).toEqual({ eventState: 'shared-frozen', events: [] })
+    expect(read).toEqual({ eventState: 'shared-frozen', events: [], revision: (await ctx.sessionPersistence.stat(m.id))?.revision })
     await reader.close()
   })
 

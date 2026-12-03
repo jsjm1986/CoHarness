@@ -245,13 +245,21 @@ describe('createUserDocClient', () => {
     await expect(createUserDocClient().list()).rejects.toThrow('nope')
   })
 
-  it('treats delete 404 as success and rethrows other failures', async () => {
+  it('acknowledges deletion only for success or a confirmed missing document', async () => {
     const client = createUserDocClient()
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, text: async () => '' })))
     await client.remove(ref.docId)
 
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 404, text: async () => '{}' })))
-    await client.remove(ref.docId)
+    await expect(client.remove(ref.docId)).rejects.toBeInstanceOf(UserDocServiceUnavailableError)
+
+    for (const code of ['DOCUMENT_NOT_FOUND', 'DIRECTORY_NOT_FOUND']) {
+      vi.stubGlobal('fetch', vi.fn(async () => ({
+        ok: false, status: 404, text: async () => JSON.stringify({ error: { code } }),
+      })))
+      if (code === 'DOCUMENT_NOT_FOUND') await expect(client.remove(ref.docId)).resolves.toBeUndefined()
+      else await expect(client.remove(ref.docId)).rejects.toMatchObject({ code })
+    }
 
     vi.stubGlobal('fetch', vi.fn(async () => ({
       ok: false,

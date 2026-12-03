@@ -25,6 +25,8 @@ English | [中文](README.zh.md)
 <a id="use-this-package"></a>
 ## Use this package
 
+`openNativeDirectory` browses a Host-verified ordinary directory in Finder, Explorer or the Linux directory handler. The caller verifies workspace ownership and the item type before choosing a native operation.
+
 Use this runner when a host-side integration must execute one native command and needs its output, its failure, or both — and must never involve a shell.
 
 ### Running a command

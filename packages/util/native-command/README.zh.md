@@ -25,6 +25,8 @@ kind: "package-library"
 <a id="use-this-package"></a>
 ## 使用本包
 
+`openNativeDirectory` 在 Finder、资源管理器或 Linux 目录处理器中浏览 Host 已核验的普通目录。调用方在选择原生操作前核对工作区归属及目标类型。
+
 当宿主侧集成需要执行一条原生命令、并需要它的输出或失败信息（或两者兼要）、且绝不能涉及 shell 时，使用本运行器。
 
 ### 运行一条命令

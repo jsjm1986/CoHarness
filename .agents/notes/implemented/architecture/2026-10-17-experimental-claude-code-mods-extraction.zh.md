@@ -10,6 +10,8 @@
 
 ## 决策
 
+Mod 持有其启动的进程范围，直到子进程提供者确认该范围内的进程均已退出。进程与 HTTP 调用接受正整数毫秒期限，最大值由部署配置。
+
 落地依赖能在本分支内解析的一对包，其余以具名阻塞项延期：
 
 - **`claude-code-mods`** —— 模组桥接：`defineMod` 注册表、钩子引擎、宿主操作与三个可运行示例。移植时将 `dsh-client-store` 导入重映射为 `dsh-client-runtime/client`，并摘除 `session-controller`/`ui-session`/`remote-access` 开发依赖。

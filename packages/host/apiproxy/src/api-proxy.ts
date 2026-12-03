@@ -10,6 +10,7 @@ import type {} from '@deepseek-ai/dsh-plugin-manager'
 import type {} from '@deepseek-ai/dsh-plugin-market'
 import { randomUUID } from 'node:crypto'
 import { createDesktopApi } from './desktop.ts'
+import { verifyDesktopPath } from './desktop-file.ts'
 import { computerUseUnavailableReason } from '@deepseek-ai/dsh-computer-use'
 import { createWorkspaceChangesApi } from './workspace-changes.ts'
 import { createWorkspaceFilesApi, subscribeWorkspaceFileChanges, DEFAULT_WORKSPACE_FILE_MAX_BYTES, DEFAULT_WORKSPACE_FILE_MAX_LINES, DEFAULT_WORKSPACE_FILE_MAX_ENTRIES, DEFAULT_WORKSPACE_FILE_MAX_RESOURCES } from './workspace-files.ts'
@@ -206,7 +207,8 @@ import {
 } from '@deepseek-ai/dsh-api-remotes'
 import {
   canOpenNativePath, nativeFileApplications, nativeFileManager, openNativeFileApplication,
-  openNativePath, openNativeTextFile, revealNativePath,
+  openNativePath,
+  openNativeDirectory, openNativeTextFile, revealNativePath,
   type NativeFileApplication,
 } from './native-path-opener.ts'
 
@@ -1388,6 +1390,8 @@ export interface ApiProxyDefaults {
   cwd: string
   /** Native open-with-default-application; injectable for carrier tests. */
   openPath?: (path: string, signal: AbortSignal) => Promise<void>
+  /** Open a verified directory in the file manager; injectable for carrier tests. */
+  openDirectory?: (path: string, signal: AbortSignal) => Promise<void>
   /** Native reveal-in-file-manager; injectable for carrier tests. */
   revealPath?: (path: string, signal: AbortSignal) => Promise<void>
   /** Native open-with-chosen-application; injectable for carrier tests. */
@@ -4115,44 +4119,6 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
     return { code: 'internal', message: 'settings service is absent: this deployment does not mount a settings provider (e.g. @deepseek-ai/dsh-settings-file) in its composition', details: {} }
   }
 
-  /**
-   * Prove one client-supplied path round-trips through the composed filesystem
-   * back to the identical Host path before a native handoff accepts it. A
-   * deployment without an `fs` capability has no filesystem authority to verify
-   * against, so its injected opener keeps its own trust.
-   * @returns the resolved Host path, or the refusal error.
-   */
-  async function verifyDesktopPath(
-    path: string, signal: AbortSignal,
-  ): Promise<{ verified: string } | { error: RpcError }> {
-    if (path.length === 0) {
-      return { error: { code: 'bad-request', message: 'a non-empty file path is required', details: { issues: [] } } }
-    }
-    const hostPath = resolve(path)
-    const fs = ctx.get('fs')
-    if (fs === undefined) return { verified: hostPath }
-    const mapped = fs.processPathFromHostPath(hostPath)
-    if (mapped !== undefined) {
-      try {
-        if (fs.processPath(await fs.resolve(mapped, { signal })) === hostPath) {
-          return { verified: hostPath }
-        }
-      } catch (error: unknown) {
-        if (isAborted(signal)) {
-          return { error: { code: 'cancelled', message: 'path open was aborted', details: {} } }
-        }
-        return {
-          error: {
-            code: 'internal',
-            message: `path verification failed: ${error instanceof Error ? error.message : String(error)}`,
-            details: {},
-          },
-        }
-      }
-    }
-    return { error: { code: 'bad-request', message: 'path has no verified Host mapping through the filesystem', details: { issues: [] } } }
-  }
-
   /** Open one Host-resolved target and map native failures onto the wire vocabulary. */
   async function openTarget(
     request: RpcRequest<unknown>, path: string, signal: AbortSignal,
@@ -6504,8 +6470,12 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
       async openPath(request, signal) {
         const authorized = authorizePersonalConfiguration()
         if (authorized.error !== undefined) return err(request, authorized.error)
-        const verified = await verifyDesktopPath(request.payload.path, signal)
+        const verified = await verifyDesktopPath(ctx, defaults.cwd, request.payload.path, request.payload.action === 'reveal', signal)
         if ('error' in verified) return err(request, verified.error)
+        if (verified.directory && request.payload.action !== 'reveal') {
+          if (request.payload.application !== undefined) return err(request, { code: 'bad-request', message: 'Directories open in the file manager.', details: { issues: [] } })
+          return openTarget(request, verified.verified, signal, defaults.openDirectory ?? openNativeDirectory)
+        }
         return openPath(request, verified.verified, signal, request.payload.action, request.payload.application)
       },
 
@@ -6514,8 +6484,9 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         if (authorized.error !== undefined) return err(request, authorized.error)
         try {
           if (!canOpenPaths()) return ok(request, { applications: [] })
-          const verified = await verifyDesktopPath(request.payload.path, signal)
+          const verified = await verifyDesktopPath(ctx, defaults.cwd, request.payload.path, false, signal)
           if ('error' in verified) return err(request, verified.error)
+          if (verified.directory || !canOpenPaths()) return ok(request, { applications: [] })
           const applications = defaults.fileApplications !== undefined
             ? await defaults.fileApplications(verified.verified, signal)
             : await nativeFileApplications(verified.verified, signal)

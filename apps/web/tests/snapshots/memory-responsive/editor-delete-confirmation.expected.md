@@ -1,0 +1,3 @@
+- status: Delete this memory? This cannot be undone.
+- button "Delete"
+- button "Cancel"

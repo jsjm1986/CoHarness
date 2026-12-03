@@ -570,6 +570,13 @@ describe('plugin registration', () => {
       expect(openPath).toHaveBeenLastCalledWith({ path: '/work/report.txt', action: 'open', application: 'com.editor.zed' }, expect.any(AbortSignal))
       await tab.openChanged(sessionId, 1, 0, 'open', '/work/report.txt')
       await face.openChanged(sessionId, 1, 0, 'open', '/work/report.txt')
+      const opens = openPath.mock.calls.length
+      const reads = fileApplications.mock.calls.length
+      await face.openPresented(sessionId, 1, 0, 'open', '../other/report.txt')
+      face.loadPresentedApps('outside', '/other/report.txt')
+      await vi.waitFor(() => { expect(face.hooks.presentedApps.getSnapshot().outside?.failed).toBe(true) })
+      expect(openPath).toHaveBeenCalledTimes(opens)
+      expect(fileApplications).toHaveBeenCalledTimes(reads)
       openPath.mockResolvedValueOnce({ result: { ok: false, error: { code: 'forbidden' } } })
       await face.openPresented(sessionId, 1, 0, 'open', 'report.txt')
       expect(face.hooks.presentedOpen.getSnapshot()['/api/present.open?sessionId=local-review&seq=1&index=0']).toBe('error')

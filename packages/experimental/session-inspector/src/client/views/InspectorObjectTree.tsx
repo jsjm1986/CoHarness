@@ -4,6 +4,8 @@ import { useCallback, useMemo, useState, useSyncExternalStore } from 'react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type { InspectorObjects, InspectorObjectReference } from './objects.ts'
 import { InspectorObjectValue, type InspectorObjectEntry } from './object-value.ts'
+import { PagedJson } from './PagedJson.tsx'
+import { inspectorJson, RAW_PAGE_SIZE, RAW_STRING_PAGE_SIZE } from './raw-json.ts'
 import css from './inspector.module.css'
 
 /** Original value and Session-local reference navigation. */
@@ -31,24 +33,22 @@ interface BranchProps extends ValueTreeProps {
   readonly absent?: boolean
 }
 
-const PAGE_SIZE = 50
-
 function ObjectBranch({ value, name, path, ancestors, root, accessor, absent, navigation, t }: BranchProps) {
   const json = navigation === undefined
   const objects = navigation?.objects
   const revision = navigation?.revision
   const [expanded, setExpanded] = useState(root === true || json)
-  const [limit, setLimit] = useState(json ? Infinity : PAGE_SIZE)
+  const [limit, setLimit] = useState(RAW_PAGE_SIZE)
+  const longString = typeof value === 'string' && value.length > RAW_STRING_PAGE_SIZE
   const content = useMemo(() => {
     try {
       const reference = !root && value !== null && typeof value === 'object' ? objects?.reference(value) : undefined
       const circular = value !== null && typeof value === 'object' ? ancestors.get(value) : undefined
       const inline = reference === undefined || reference.kind === 'nodeData'
-      const display = inline && circular === undefined && !accessor ? new InspectorObjectValue(value) : undefined
+      const display = inline && circular === undefined && !accessor && !longString ? new InspectorObjectValue(value) : undefined
       const entries: InspectorObjectEntry[] = []
       if (expanded && display?.expandable === true) {
-        for (const entry of display.entries()) {
-          if (json && entry.properties) continue
+        for (const entry of display.entries(json)) {
           entries.push(entry)
           if (entries.length > limit) break
         }
@@ -57,7 +57,7 @@ function ObjectBranch({ value, name, path, ancestors, root, accessor, absent, na
     } catch (error) {
       return { error: error instanceof Error ? error.message : String(error) }
     }
-  }, [value, root, objects, ancestors, accessor, expanded, limit, revision, json])
+  }, [value, root, objects, ancestors, accessor, expanded, limit, revision, json, longString])
   const children = useMemo(() => {
     const next = new Map(ancestors)
     if (value !== null && typeof value === 'object') next.set(value, path)
@@ -74,6 +74,7 @@ function ObjectBranch({ value, name, path, ancestors, root, accessor, absent, na
   </button>
   if (reference !== undefined && (reference.kind !== 'nodeData' || content.circular !== undefined)) return <li>{field}{link}</li>
   if (content.circular !== undefined) return <li>{field}<span className={css.objectMuted}>↩ {content.circular}</span></li>
+  if (longString) return <li><PagedJson value={value} name={name} t={t} /></li>
   // oxlint-disable-next-line typescript/no-non-null-assertion -- Accessors, references, cycles, and read errors return above.
   const display = content.display!
   if (!display.expandable) return <li>{field}<span className={css.objectValue}>{display.label}</span></li>
@@ -85,7 +86,7 @@ function ObjectBranch({ value, name, path, ancestors, root, accessor, absent, na
         path={properties ? path : `${path}.${entry.name}`} ancestors={children} navigation={navigation} t={t} />)}
       {content.entries.length === 0 && <li className={css.objectMuted}>{t('object.empty')}</li>}
       {content.entries.length > limit && <li><button type="button" className={css.objectReference}
-        onClick={() => { setLimit(value => value + PAGE_SIZE) }}>{t('object.more')}</button></li>}
+        onClick={() => { setLimit(value => value + RAW_PAGE_SIZE) }}>{t('object.more')}</button></li>}
     </ul>}
   </details></li>
 }
@@ -96,13 +97,19 @@ function ValueTree(props: ValueTreeProps) {
 }
 
 /**
- * Display serialized Inspector JSON with every container initially expanded and no reference navigation.
- * @param props - Successful inspectorJson output and localized tree labels; empty text represents undefined.
- * @returns The same value tree as Chat details, without collection paging or runtime-object links.
+ * Display a complete small record or inspect a larger value one page at a time.
+ * @param props - Original record and localized tree labels.
+ * @returns Recorded fields, or a local error when formatting fails.
  */
-export function InspectorJsonTree({ text, t }: PropsLocale<'session-inspector'> & { readonly text: string }) {
-  const value = useMemo<unknown>(() => text === '' ? undefined : JSON.parse(text), [text])
-  return <ValueTree value={value} t={t} />
+export function InspectorJsonTree({ value, revision, t }: PropsLocale<'session-inspector'> & { readonly value: unknown; readonly revision?: object }) {
+  const detail = useMemo(() => {
+    const preview = inspectorJson(value)
+    const parsed: unknown = preview.failed || preview.text === '' ? undefined : JSON.parse(preview.text)
+    return { ...preview, parsed }
+  }, [value, revision])
+  if (detail.failed) return <pre role="alert">{t('table.rawError')}{'\n'}{detail.text}</pre>
+  if (detail.paged) return <PagedJson value={value} revision={detail} t={t} />
+  return <ValueTree value={detail.parsed} t={t} />
 }
 
 /**

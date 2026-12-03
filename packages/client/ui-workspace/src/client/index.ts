@@ -413,6 +413,8 @@ export function apply(ctx: ClientContext): void {
   // callback and the surface reads through its bound hook.
   const renameRequest = derive(shortcutControls.state, state => state.renameTarget)
   const archiveRequest = createSnapshotStore<SessionArchiveConfirmRequest | null>(null)
+  let archiveRequestId = 0
+  let latestArchiveRefusal = 0
   const requestSessionRename = shortcutControls.rename
   const unarchiveSession = (sessionId: SessionId): void => {
     uiWorkspace.unarchiveSession(sessionId).catch((reason: unknown) => {
@@ -443,6 +445,7 @@ export function apply(ctx: ClientContext): void {
     // The Host's refusal for running work is the one case that asks first:
     // the confirmation names that work and offers to stop it.
     archiveSession: (sessionId) => {
+      const requestId = ++archiveRequestId
       uiWorkspace.archiveSession(sessionId).then(() => {
         notify({ kind: 'archived', sessionId })
       }).catch((reason: unknown) => {
@@ -451,9 +454,11 @@ export function apply(ctx: ClientContext): void {
           console.warn('session archive rejected:', reason)
           return
         }
+        if (requestId < latestArchiveRefusal) return
+        latestArchiveRefusal = requestId
         const list = ctx.sessions.list.getSnapshot()
         const displayTitle = (list.byId[sessionId] ?? list.archivedById[sessionId])?.title ?? sessionId
-        archiveRequest.set({ sessionId, displayTitle, activity })
+        archiveRequest.set({ requestId, sessionId, displayTitle, activity })
       })
     },
     unarchiveSession,
@@ -461,7 +466,9 @@ export function apply(ctx: ClientContext): void {
   installWorkspaceShortcuts(ctx, uiWorkspace, shortcutControls, archiveInjected().archiveSession)
   const archiveConfirmInjected = (): SessionArchiveConfirmInjected => ({
     hooks: { archiveRequest },
-    settleSessionArchive: () => { archiveRequest.set(null) },
+    settleSessionArchive: (requestId) => {
+      if (archiveRequest.getSnapshot()?.requestId === requestId) archiveRequest.set(null)
+    },
     stopAndArchiveSession: async (sessionId) => {
       await uiWorkspace.archiveSession(sessionId, { stopActivity: true })
       notify({ kind: 'stoppedAndArchived', sessionId })

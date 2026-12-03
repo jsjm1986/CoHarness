@@ -2672,7 +2672,7 @@ Create one unowned pending task on the shared Team task board.
     },
     "write_scopes": {
       "type": "array",
-      "description": "Advisory workspace-relative file or directory prefixes this task expects to modify.",
+      "description": "Advisory workspace-relative file or directory prefixes this task expects to modify. At most 64 prefixes, 4096 UTF-8 bytes per prefix, and 16384 UTF-8 bytes in the normalized JSON array.",
       "items": {
         "type": "string"
       }
@@ -2798,7 +2798,7 @@ Compare-and-set a shared task action using the latest revision from team_task_ge
     },
     "write_scopes": {
       "type": "array",
-      "description": "Replacement advisory write scopes for edit.",
+      "description": "Replacement advisory write scopes for edit. At most 64 prefixes, 4096 UTF-8 bytes per prefix, and 16384 UTF-8 bytes in the normalized JSON array.",
       "items": {
         "type": "string"
       }

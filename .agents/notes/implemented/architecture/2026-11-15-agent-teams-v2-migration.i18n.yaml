@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-11-15-agent-teams-v2-migration.md
 document:
-  en: 82b90250f46a4f69609ce8fe2ff8698446bafb0e
-  zh: 076b5444872d67684723c4275a192a1be9f6aad4
+  en: 7841dc0e066f6d73994193c4cb13b52371f227a1
+  zh: 92e12e629895d9e2ec9a70814d3219f8d60e4920
 /agent-note-agent-teams-v2-migration-on-experimental-package-paths:
   en: 579d6b702958a1c3
   zh: 6071ea0981696a4f
@@ -12,8 +12,8 @@ document:
   en: 4875291b38ddbe8a
   zh: 109c91cec0741584
 /agent-note-agent-teams-v2-migration-on-experimental-package-paths/decision:
-  en: a382087fbff580f0
-  zh: 847c015baeb235d3
+  en: 4f97df82222e62d3
+  zh: d99891738ebb9b7c
 /agent-note-agent-teams-v2-migration-on-experimental-package-paths/consequences:
   en: 11eaa17cfb6ca3c3
   zh: 5a5f9991ab1416df

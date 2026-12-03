@@ -868,6 +868,10 @@ describe('workspace file serving', () => {
       expect(face.nativeOpenAvailable()).toBe(true)
       await face.openNativePath(openRequest)
       expect(openPath).toHaveBeenCalledWith('/proj/a.txt')
+      await expect(face.openNativePath({ ...openRequest, path: '../other.txt' })).rejects.toThrow('outside')
+      await expect(face.openNativePath({ ...openRequest, sessionId: 'other' as SessionId })).rejects.toThrow('no longer owns')
+      h.sessions.list = { getSnapshot: () => ({ byId: {} }) } as never
+      await expect(face.openNativePath(openRequest)).rejects.toThrow('workspace is unavailable')
       // A remote/Gateway runtime, a missing or incapable description, and a
       // non-loopback transport each hide and refuse the action.
       h.sessions.runtimeTargetFor.mockReturnValue({ kind: 'project', projectId: 7 })

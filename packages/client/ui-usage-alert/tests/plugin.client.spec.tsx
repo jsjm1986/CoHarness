@@ -62,13 +62,26 @@ describe('usage alert browser plugin', () => {
   })
 
   it('loads the authenticated same-origin account summary', async () => {
-    const view: UsageView = { month: '2026-08', alerts: [] }
+    const view: UsageView = { month: '2026-08', alerts: [
+      { metric: 'tokens', threshold: 80, createdAt: 10 }, { metric: 'company-cost', threshold: 100, createdAt: 12 },
+    ] }
     const fetchCall = vi.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve(view) })
     vi.stubGlobal('fetch', fetchCall)
     const b = await bench()
 
     await expect(b.face?.loadUsage()).resolves.toEqual(view)
     expect(fetchCall).toHaveBeenCalledWith('/account/api/usage', { credentials: 'same-origin' })
+  })
+
+  it.each([
+    null, {}, { alerts: [] }, { month: '2026-00', alerts: [] }, { month: '2026-13', alerts: [] }, { month: '2026-08', alerts: null },
+    ...[null, { metric: 'unknown', threshold: 80, createdAt: 1 }, { metric: 'tokens', threshold: 50, createdAt: 1 },
+      { metric: 'tokens', threshold: 100, createdAt: 'yesterday' }].map(alert => ({ month: '2026-08', alerts: [alert] })),
+  ])('omits malformed usage advisories from the authenticated overlay (%#)', async (body) => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(body)))
+    const b = await bench()
+    await expect(b.face?.loadUsage()).resolves.toBeNull()
+    await b.fiber.dispose()
   })
 
   it('keeps non-success and failed advisory reads out of the shell', async () => {

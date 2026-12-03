@@ -961,12 +961,7 @@ export function apply(ctx: Context): void {
           const description = connection.hostDescription.getSnapshot()
           const localDesktop = runtimeTarget.kind === 'base' && connection.isLoopback
             && description?.executionAuthorityRequired === false && description.canOpenPath
-          let relativePath: string
-          try { relativePath = workspacePathForResource(cwd, path) }
-          catch (error) {
-            if (localDesktop) return workspaces.openPath(resolveWorkspacePath(cwd, path))
-            throw error
-          }
+          const relativePath = workspacePathForResource(cwd, path)
           const address = workspaceResourceAddress(sessionId, relativePath)
           const opened = ctx.bail('workspace/resource-open', {
             runtimeTarget, sessionId, path: relativePath, address,
@@ -974,7 +969,8 @@ export function apply(ctx: Context): void {
           })
           if (opened === true) return
           if (!localDesktop) throw new Error('Workspace file preview is unavailable in this application')
-          return workspaces.openPath(resolveWorkspacePath(cwd, path))
+          if (!cwd) throw new Error('Session workspace is unavailable')
+          return workspaces.openPath(resolveWorkspacePath(cwd, relativePath))
         },
         loadOlder: () => { void scoped.loadOlder() },
         loadHistoryUntil: targetSeq => scoped.loadHistoryUntil(targetSeq),

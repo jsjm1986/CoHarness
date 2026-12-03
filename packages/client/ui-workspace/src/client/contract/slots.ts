@@ -374,6 +374,8 @@ export interface ArchiveSessionInjected {
  * refused the plain archive because this work still runs.
  */
 export interface SessionArchiveConfirmRequest {
+  /** Identifies this opening, including another request for the same Session. */
+  readonly requestId: number
   /** Session to stop and archive. */
   sessionId: SessionId
   /** The row's display title, named in the dialog. */
@@ -392,7 +394,7 @@ export interface SessionArchiveConfirmInjected {
     archiveRequest: HostObservable<SessionArchiveConfirmRequest | null>
   }
   /** Consume or cancel the pending confirmation. */
-  settleSessionArchive: () => void
+  settleSessionArchive: (requestId: number) => void
   /**
    * Archive a Session after the Host stops its running work; resolves once
    * the archive set is durable (the stops settle in the background) and
@@ -415,6 +417,8 @@ export interface RenameSessionInjected {
 
 /** A Session rename the rename action asked for; the dialog entry opens on it. */
 export interface SessionRenameTarget {
+  /** Identifies this opening, including another request for the same Session. */
+  readonly requestId: number
   /** Session to rename. */
   sessionId: SessionId
   /** Title the dialog seeds its draft from. */
@@ -428,7 +432,7 @@ export interface SessionRenameDialogInjected {
     renameRequest: HostObservable<SessionRenameTarget | null>
   }
   /** Consume or cancel the pending request. */
-  settleSessionRename: () => void
+  settleSessionRename: (requestId: number) => void
   /** Rename a Session (explicit user title; resolves on host acceptance). */
   renameSession: (sessionId: SessionId, title: string) => Promise<void>
 }

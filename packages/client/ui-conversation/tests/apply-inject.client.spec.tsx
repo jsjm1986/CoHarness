@@ -286,6 +286,20 @@ describe('conversation slot inject API', () => {
     await b.runtime.dispose()
   })
 
+  it('refuses an outside path on a local desktop before passing it to workspaces', async () => {
+    const b = await bench(true)
+    try {
+      const { injected } = b.chatViewApi(ROOT)
+      await expect(injected.openFile('../other/document.txt')).rejects.toThrow('outside')
+      const list = b.runtime.ctx.sessions.list
+      const summary = list.getSnapshot()
+      const current = vi.spyOn(list, 'getSnapshot').mockReturnValue({ ...summary, byId: {} })
+      try { await expect(injected.openFile('document.txt')).rejects.toThrow('workspace is unavailable') }
+      finally { current.mockRestore() }
+      expect(b.runtime.workspaces.calls.some(call => call.method === 'openPath')).toBe(false)
+    } finally { await b.runtime.dispose() }
+  })
+
   it('openFile on a local desktop resolves against session cwd and calls workspaces.openPath', async () => {
     const b = await bench(true)
     const { injected } = b.chatViewApi(ROOT)

@@ -6,7 +6,7 @@ import { afterEach, expect, it, onTestFailed } from 'vitest'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { settingsNamespace } from '@deepseek-ai/dsh-settings'
 import { captureStableAria, compareOrRefreshGolden, launchWebScaffold, watchConsole, webSnapshotMode, type WebScaffold } from './scaffold.ts'
-import { newEnglishPage, saveFailureShot } from './support.ts'
+import { newEnglishPage, saveFailureShot, ZH_BROWSER_LOCALE } from './support.ts'
 
 const OVERLAY = fileURLToPath(new URL('./default-model.overlay.yml', import.meta.url))
 const EXPECTED = new URL('./expected/model-transport-recovery/', import.meta.url)
@@ -27,7 +27,7 @@ afterEach(async () => {
 })
 
 /** Create one ordinary Session with two declared routes and no model execution. */
-async function createWorld(name: string) {
+async function createWorld(name: string, locale: 'en' | 'zh' = 'en') {
   scaffold = await launchWebScaffold({ extraOverlayPath: OVERLAY })
   await scaffold.ctx.settings.update(settingsNamespace('llm-pi-ai'), {
     providers: {
@@ -44,7 +44,8 @@ async function createWorld(name: string) {
   const workspace = await scaffold.ctx.workspaceRegistry.create(scaffold.workspaceCwd)
   await workspace.attachSession(sessionId)
   browser = await chromium.launch()
-  page = await newEnglishPage(browser)
+  page = locale === 'en' ? await newEnglishPage(browser)
+    : await browser.newPage({ viewport: { width: 1680, height: 1000 }, locale: ZH_BROWSER_LOCALE })
   const target = page
   onTestFailed(() => saveFailureShot(target, `model-transport-${name}`))
   await target.addInitScript((id) => {
@@ -97,8 +98,8 @@ it.skipIf(MODE === 'record')('recovers a cold model label after one failed deliv
   expect(tripwire.pageErrors).toEqual([])
 })
 
-it.skipIf(MODE === 'record')('reports a failed selection delivery and permits a new explicit selection', async () => {
-  const { target, host, sessionId, console: tripwire } = await createWorld('selection')
+it.skipIf(MODE === 'record').each(['en', 'zh'] as const)('reports a failed selection delivery in %s and permits a new explicit selection', async (locale) => {
+  const { target, host, sessionId, console: tripwire } = await createWorld(`selection-${locale}`, locale)
   let selections = 0
   const failed = Promise.withResolvers<undefined>()
   await target.route(/\/api\/session\.selectModel(?:\?.*)?$/u, async (route) => {
@@ -115,26 +116,27 @@ it.skipIf(MODE === 'record')('reports a failed selection delivery and permits a 
     await route.fulfill({ response })
   })
   await target.goto(host.authenticatedUrl, { waitUntil: 'load' })
-  const trigger = target.getByRole('button', { name: 'Select model, current Origin Large', exact: true })
+  const trigger = target.getByRole('button', { name: locale === 'en' ? 'Select model, current Origin Large' : '选择模型，当前 Origin Large', exact: true })
   await trigger.waitFor()
   await expect.poll(() => trigger.getAttribute('aria-busy')).toBe('false')
   await trigger.click()
-  await target.getByRole('menuitem', { name: /^Model/u }).click()
+  await target.getByRole('menuitem', { name: locale === 'en' ? /^Model/u : /^模型/u }).click()
   const choice = target.getByRole('menuitemradio', { name: /^Acme Large/u })
   await choice.click()
   await failed.promise
-  const notice = target.getByRole('alert').filter({ hasText: 'Could not confirm the model change. Reload models to check the current selection.' })
+  const notice = target.getByRole('alert').filter({ hasText: locale === 'en'
+    ? 'Could not confirm the model change. Reload models to check the current selection.' : '无法确认模型切换结果，请重新加载模型列表以查看当前选择' })
   await notice.waitFor()
   await expect.poll(() => trigger.getAttribute('aria-busy')).toBe('false')
   expect(await choice.isEnabled()).toBe(true)
   expect(await trigger.textContent()).toContain('Origin Large')
   expect(selections).toBe(1)
   await mkdir(fileURLToPath(EXPECTED), { recursive: true })
-  await compareOrRefreshGolden(fileURLToPath(new URL('selection-failure.expected.md', EXPECTED)),
+  await compareOrRefreshGolden(fileURLToPath(new URL(locale === 'en' ? 'selection-failure.expected.md' : 'selection-failure.zh.expected.md', EXPECTED)),
     await captureStableAria(target, '[role="alert"]', host.workspaceCwd), MODE)
   expect(selections).toBe(1)
   await choice.click()
-  const selected = target.getByRole('button', { name: 'Select model, current Acme Large', exact: true })
+  const selected = target.getByRole('button', { name: locale === 'en' ? 'Select model, current Acme Large' : '选择模型，当前 Acme Large', exact: true })
   await selected.waitFor()
   await expect.poll(() => selected.getAttribute('aria-busy')).toBe('false')
   await expect.poll(() => selected.getAttribute('aria-expanded')).toBe('false')

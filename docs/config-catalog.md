@@ -830,7 +830,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-experimental-agent-team`
 
 - `inject`: `agents` · `sessions` · `sessionPersistence` · `sessionProjections` · `subagents`
-- `source`: [`packages/experimental/agent-team/src/types.ts:165`](../packages/experimental/agent-team/src/types.ts)
+- `source`: [`packages/experimental/agent-team/src/types.ts:168`](../packages/experimental/agent-team/src/types.ts)
 
 ```ts config-catalog
 /** Team-service defaults and deployment limits. */
@@ -943,7 +943,7 @@ export interface StagehandModelConfig {
 ## `@deepseek-ai/dsh-experimental-claude-code-mods`
 
 - `inject`: `workingDirectory`
-- `source`: [`packages/experimental/claude-code-mods/src/index.ts:53`](../packages/experimental/claude-code-mods/src/index.ts)
+- `source`: [`packages/experimental/claude-code-mods/src/index.ts:54`](../packages/experimental/claude-code-mods/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config: the limits mod hooks run under. */
@@ -954,6 +954,8 @@ export interface Config {
   catchTimeoutMs?: number
   /** Default `$.process.run` and `$.http.fetch` timeout in milliseconds (Claude Code: 30 seconds). */
   processTimeoutMs?: number
+  /** Largest timeout a mod may request for a process or HTTP operation, in milliseconds. */
+  maxProcessTimeoutMs?: number
   /** Claude Code tool name → harness tool name entries added to the built-in alias table. */
   toolAliases?: Record<string, string>
   /** Columns the band above the prompt reports to `ui.render` as `bodyColumns` and `viewport.columns`. */
@@ -980,6 +982,12 @@ export interface Config {
   provider: Volatile<CotTranslationPreferences['provider']>
   /** Target language code; auto follows the browser UI locale. */
   targetLanguage: Volatile<string>
+  /** Maximum UTF-16 code units submitted automatically by one expanded block. */
+  maxReasoningChars: number
+  /** Maximum fragments and attempts for one expanded block. */
+  maxFragments: number
+  /** Maximum simultaneous fragment requests across all readers, with the same number of waiting slots. */
+  maxConcurrentTranslations: number
 }
 
 /** Translation choices; auto targets the active browser UI language. */
@@ -1463,6 +1471,8 @@ export interface Config {
   timeoutMs: number
   /** Maximum UTF-16 code units per request; at least two to admit one supplementary-plane character. */
   maxTextChars: number
+  /** Maximum retained UTF-16 code units of translation identities and results per indexed Session. */
+  maxIndexChars: number
   /** Maximum anonymous JSON-body bytes or paid assembled UTF-8 translation bytes. */
   maxResponseBytes: number
   /** Deadline for native admission and complete translation output, in milliseconds. */
@@ -1496,6 +1506,8 @@ export type PaidTranslationProvider = 'deepseek-account' | 'deepseek-official'
 export interface Config {
   /** Keep every checkout when its Session is archived; editable live from the Plugins page. */
   retainOnArchive: Volatile<boolean>
+  /** Number of completed archive results available to late observers. Pending attempts always remain available. */
+  maxCleanupResults?: number
   /** Relative checkout pool inside the source repository. */
   directory?: string
   /** Prefix for automatically generated branch and checkout names. */

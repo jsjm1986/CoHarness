@@ -44,6 +44,8 @@ export type BakedActions<T, A extends ActionsDecl<T>> = {
 export interface StoreSpec<T, A extends ActionsDecl<T>> {
   init: () => T
   persist?: string
+  /** Accept a decoded browser-storage value. Rejected values leave the initial state in place. */
+  acceptsPersisted?: (value: unknown) => value is T
   actions: A
 }
 

@@ -70,6 +70,12 @@ function rafBatch(notify: () => void): () => void {
   }
 }
 
+interface SnapshotPersistence<T> {
+  name: string
+  storage?: 'local' | 'session'
+  acceptsPersisted?: ((value: unknown) => value is T) | undefined
+}
+
 /**
  * Create a snapshot store.
  *
@@ -84,12 +90,12 @@ function rafBatch(notify: () => void): () => void {
  * @returns the store.
  */
 export function createSnapshotStore<T>(
-  init: T, opts?: { flush?: 'raf' | 'sync'; persist?: { name: string; storage?: 'local' | 'session' } }): SnapshotStore<T> {
+  init: T, opts?: { flush?: 'raf' | 'sync'; persist?: SnapshotPersistence<T> }): SnapshotStore<T> {
   // Immer enters through produce() in update() below (identical semantics to
   // the immer middleware without its setState-signature mutator generics).
   const withSelector = subscribeWithSelector(() => init)
   const api: StoreApi<T> = createStore<T>()(withSelector)
-  if (opts?.persist) attachPersistence(api, opts.persist.name, opts.persist.storage)
+  if (opts?.persist) attachPersistence(api, opts.persist)
 
   let subscribe = (fn: () => void) => api.subscribe(fn)
   if (opts?.flush === 'raf') {
@@ -124,7 +130,7 @@ export function createSnapshotStore<T>(
  * because the corruption happens before serialization. Storage failures
  * (quota, private mode) only disable persistence, never break the store.
  */
-function attachPersistence<T>(api: StoreApi<T>, name: string, kind: 'local' | 'session' = 'local'): void {
+function attachPersistence<T>(api: StoreApi<T>, { name, storage: kind, acceptsPersisted }: SnapshotPersistence<T>): void {
   // Non-browser runs (node e2e booting the client tree) have no localStorage:
   // persistence silently disables — same contract as a storage failure, minus
   // the per-store console noise a ReferenceError would produce.
@@ -136,7 +142,8 @@ function attachPersistence<T>(api: StoreApi<T>, name: string, kind: 'local' | 's
   try {
     const raw = storage.getItem(name)
     if (raw !== null) {
-      api.setState(devFreeze(JSON.parse(raw) as T), true)
+      const decoded: unknown = JSON.parse(raw)
+      if (acceptsPersisted === undefined || acceptsPersisted(decoded)) api.setState(devFreeze(decoded as T), true)
     }
   } catch (error) {
     console.error(`snapshot store '${name}' rehydration failed:`, error)
@@ -218,7 +225,7 @@ export function defineStore<T, A extends ActionsDecl<T>>(
         : scopeKey === undefined ? decl.persist : `${decl.persist}.${scopeKey}`
       const store = createSnapshotStore<T>(
         decl.init(),
-        persistKey !== undefined ? { persist: { name: persistKey } } : undefined)
+        persistKey !== undefined ? { persist: { name: persistKey, acceptsPersisted: decl.acceptsPersisted } } : undefined)
       const actions = {} as Record<string, (...params: unknown[]) => void>
       for (const key of Object.keys(decl.actions)) {
         const mutate = decl.actions[key] as (draft: T, ...params: unknown[]) => void

@@ -574,8 +574,7 @@ export function createUserDocClient(privateResourceUrl: (url: string) => string 
       try {
         await json<undefined>(`${ROOT}?id=${encodeURIComponent(docId)}`, requestInit('DELETE', signal))
       } catch (error) {
-        if (error instanceof UserDocServiceUnavailableError) return
-        if (error instanceof UserDocHttpError && error.status === 404) return
+        if (error instanceof UserDocHttpError && error.status === 404 && error.code === 'DOCUMENT_NOT_FOUND') return
         throw error
       }
     },

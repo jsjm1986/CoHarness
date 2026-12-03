@@ -1,4 +1,4 @@
-import { conversationProject } from './collaboration-client.ts'
+import { conversationProject, menuVisibility } from './collaboration-client.ts'
 import { useEffect, useRef, useState } from 'react'
 import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import {
@@ -159,7 +159,8 @@ export function ConversationShareAction({
       selectedId={`visibility:${access.visibility}`}
       onSelect={(id) => {
         setOpen(false)
-        void setVisibility(id.slice('visibility:'.length) as CollaborationVisibility)
+        const visibility = menuVisibility(id)
+        if (visibility !== undefined) void setVisibility(visibility)
       }}
       align="start"
       portal

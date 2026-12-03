@@ -58,6 +58,7 @@ function within(root: string, path: string): boolean {
 /** Owns pending cleanup, gates directory entry into a checkout being removed, and drains before the service is released. */
 export class WorktreeReclamation {
   private readonly attempts = new Map<SessionId, Attempt>()
+  private readonly completed = new Set<SessionId>()
   private readonly removing = new Map<string, Promise<void>>()
   private readonly pending = new Set<Promise<unknown>>()
   private readonly lifetime = new AbortController()
@@ -67,10 +68,12 @@ export class WorktreeReclamation {
    * @param ctx - scope injecting the Workspace registry, Session query, store, working-directory, and
    *   sandbox-policy providers; the projection cache is read when mounted.
    * @param host - the service operations the module runs through.
+   * @param maxResults - maximum number of completed results available for later lookup.
    */
   constructor(
     private readonly ctx: Context,
     private readonly host: ReclamationHost,
+    private readonly maxResults: number,
   ) {
     // Listeners withdraw before the drain so a disposing service never fails
     // unrelated directory access or an unarchive with its own abort.
@@ -89,13 +92,17 @@ export class WorktreeReclamation {
       if (attempt === undefined) return
       attempt.cancelled = true
       await attempt.done
-      this.attempts.delete(sessionId)
+      if (this.attempts.get(sessionId) === attempt) {
+        this.attempts.delete(sessionId)
+        this.completed.delete(sessionId)
+      }
     })
     ctx.effect(() => async () => {
       this.lifetime.abort(new Error('worktree reclamation stopped'))
       for (const attempt of this.attempts.values()) attempt.cancelled = true
       await Promise.allSettled(this.pending)
       this.attempts.clear()
+      this.completed.clear()
     }, 'worktree: drain archive cleanup')
   }
 
@@ -110,7 +117,7 @@ export class WorktreeReclamation {
     if (attempt === undefined || (revision !== null && revision !== attempt.revision)) return null
     if (revision !== null) await attempt.done
     // A cold Session without creations withdraws its placeholder while it settles.
-    if (this.lifetime.signal.aborted || this.attempts.get(session.id) !== attempt) return null
+    if (this.lifetime.signal.aborted || attempt.cancelled) return null
     return { revision: attempt.revision, status: attempt.status }
   }
 
@@ -125,11 +132,25 @@ export class WorktreeReclamation {
       worktree: owned?.[0]?.worktree ?? { path: '', branch: '', baseCommit: '', repositoryRoot: '' },
       revision: ++this.revision, status: 'scheduled', cancelled: false, done: Promise.resolve(),
     }
+    const previous = this.attempts.get(sessionId)
+    if (previous !== undefined) previous.cancelled = true
+    this.completed.delete(sessionId)
     this.attempts.set(sessionId, attempt)
     // run() settles every outcome into the attempt, so the task never rejects.
     const task = this.run(sessionId, attempt, owned)
     this.pending.add(task)
-    attempt.done = task.then(() => { this.pending.delete(task) })
+    attempt.done = task.finally(() => {
+      this.pending.delete(task)
+      if (attempt.cancelled || this.attempts.get(sessionId) !== attempt) return
+      this.completed.add(sessionId)
+      if (this.completed.size > this.maxResults) {
+        const oldest = this.completed.values().next()
+        if (!oldest.done) {
+          this.completed.delete(oldest.value)
+          this.attempts.delete(oldest.value)
+        }
+      }
+    })
   }
 
   private async run(sessionId: SessionId, attempt: Attempt, owned: readonly WorktreeCreation[] | undefined): Promise<void> {
@@ -138,7 +159,8 @@ export class WorktreeReclamation {
       const creations = owned ?? (await this.creationsOf(sessionId, undefined)).filter(creation => creation.owned)
       const candidate = creations[0]?.worktree
       if (candidate === undefined) {
-        this.attempts.delete(sessionId)
+        attempt.cancelled = true
+        if (this.attempts.get(sessionId) === attempt) this.attempts.delete(sessionId)
         return
       }
       Object.assign(attempt, { worktree: candidate })

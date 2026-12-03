@@ -4,7 +4,7 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import { clientSessionKey, type SessionRuntimeTarget } from '@deepseek-ai/dsh-client-runtime/client'
 import {
   CollaborationClient, CollaborationRequestError, createBrowserCollaborationTransport,
-  parseCollaborationContext, parseConversationDetail, type CollaborationContext,
+  menuVisibility, parseCollaborationContext, parseConversationDetail, type CollaborationContext,
   type CollaborationTransport, type ConversationDetail, type CollaborationEnvironmentPage,
 } from '../src/client/collaboration-client.ts'
 
@@ -415,6 +415,85 @@ describe('browser transport', () => {
 })
 
 describe('CollaborationClient', () => {
+  it('maps only the two visibility commands shared by the scope and conversation menus', () => {
+    expect(menuVisibility('visibility:project')).toBe('project')
+    expect(menuVisibility('visibility:private')).toBe('private')
+    expect(menuVisibility('visibility:unknown')).toBeUndefined()
+    expect(menuVisibility('project:settings')).toBeUndefined()
+  })
+
+  it('appends once from the refreshed continuation when more is requested during refresh', async () => {
+    const refresh = deferred<CollaborationEnvironmentPage>()
+    const loadEnvironments = vi.fn<NonNullable<CollaborationTransport['loadEnvironments']>>().mockResolvedValueOnce({ items: [], nextCursor: 'old' })
+      .mockReturnValueOnce(refresh.promise).mockResolvedValueOnce({ items: [], nextCursor: null })
+    const client = new CollaborationClient(transport({ loadEnvironments }))
+    try {
+      await client.load()
+      await client.loadEnvironments()
+      const replacing = client.loadEnvironments()
+      const more = client.loadEnvironments('old')
+      const duplicate = client.loadEnvironments('old')
+      refresh.resolve({ items: [], nextCursor: 'new' })
+      await Promise.all([replacing, more, duplicate])
+      expect(loadEnvironments.mock.calls.map(([cursor]) => cursor)).toEqual([undefined, undefined, 'new'])
+      expect(client.getSnapshot().environmentsCursor).toBe('new')
+    } finally { client.dispose() }
+  })
+
+  it('runs a requested first-page refresh after an in-flight continuation', async () => {
+    const append = deferred<CollaborationEnvironmentPage>()
+    const loadEnvironments = vi.fn<NonNullable<CollaborationTransport['loadEnvironments']>>().mockReturnValueOnce(append.promise)
+      .mockResolvedValueOnce({ items: [], nextCursor: 'fresh' })
+    const client = new CollaborationClient(transport({ loadEnvironments }))
+    try {
+      await client.load()
+      const appending = client.loadEnvironments('more')
+      const refreshing = client.loadEnvironments()
+      append.resolve({ items: [], nextCursor: null })
+      await Promise.all([appending, refreshing])
+      expect(loadEnvironments.mock.calls.map(([cursor]) => cursor)).toEqual(['more', undefined])
+      expect(client.getSnapshot().environments?.nextCursor).toBe('fresh')
+    } finally { client.dispose() }
+  })
+
+  it('shares first-page completion while a continuation can proceed before favorite metadata arrives', async () => {
+    const id = '10000000-0000-4000-8000-000000000009'
+    localStorage.setItem(`dsh.spaces.favorite.v1.account:7.runtime:${id}`, '1')
+    const preferred = deferred<[]>()
+    const loadEnvironments = vi.fn().mockResolvedValueOnce({ items: [], nextCursor: 'next' })
+      .mockResolvedValueOnce({ items: [], nextCursor: null })
+    const client = new CollaborationClient(transport({ loadEnvironments, loadPreferredEnvironments: () => preferred.promise }))
+    try {
+      await client.load()
+      const initial = client.loadEnvironments()
+      expect(client.loadEnvironments()).toBe(initial)
+      await client.loadEnvironments('next')
+      expect(loadEnvironments).toHaveBeenCalledTimes(2)
+      expect(client.getSnapshot().preferredEnvironments).toBeUndefined()
+      preferred.resolve([])
+      await initial
+      expect(client.getSnapshot().preferredEnvironments).toEqual([])
+    } finally { preferred.resolve([]); client.dispose() }
+  })
+
+  it.each(['invalidate', 'end', 'error'] as const)('drops queued pagination on %s', async (outcome) => {
+    const refresh = deferred<CollaborationEnvironmentPage>()
+    const loadEnvironments = vi.fn().mockResolvedValueOnce({ items: [], nextCursor: 'old' })
+      .mockReturnValueOnce(refresh.promise)
+    const client = new CollaborationClient(transport({ loadEnvironments }))
+    try {
+      await client.load()
+      await client.loadEnvironments()
+      const replacing = client.loadEnvironments()
+      const more = client.loadEnvironments('old')
+      if (outcome === 'invalidate') client.invalidateContext()
+      if (outcome === 'error') refresh.reject(new Error('offline'))
+      else refresh.resolve({ items: [], nextCursor: outcome === 'invalidate' ? 'new' : null })
+      await Promise.all([replacing, more])
+      expect(loadEnvironments).toHaveBeenCalledTimes(2)
+    } finally { client.dispose() }
+  })
+
   it('retains loaded destinations across pages and resets them on an explicit refresh', async () => {
     const first = { target: { kind: 'personal' as const, runtimeId: '10000000-0000-4000-8000-000000000001' as never }, name: 'Lin', nodeName: 'A', observedState: 'ready' }
     const second = { ...first, target: { kind: 'personal' as const, runtimeId: '10000000-0000-4000-8000-000000000002' as never }, nodeName: 'B' }

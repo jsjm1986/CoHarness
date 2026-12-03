@@ -60,16 +60,19 @@ async function bench() {
   const ctx = new Context()
   let current: ModelSelection = { provider: 'deepseek-official', model: 'deepseek-v4-flash' }
   let selectionFailure: RpcError | undefined
+  let offline = false
   const calls = { models: 0, select: 0 }
   ctx.provide('connection', { api: { sessions: {
     models: () => {
       calls.models += 1
+      if (offline) return Promise.reject(new Error('offline'))
       return Promise.resolve({
         result: { ok: true as const, value: { current, routable, groups: GROUPS, failures: [] } },
       })
     },
     selectModel: (payload: { provider: string; model: string; reasoningEffort?: string }) => {
       calls.select += 1
+      if (offline) return Promise.reject(new Error('offline'))
       if (selectionFailure !== undefined) {
         return Promise.resolve({ result: { ok: false as const, error: selectionFailure } })
       }
@@ -135,6 +138,7 @@ async function bench() {
   }
   return {
     ctx, fiber, mint, calls,
+    disconnect: () => { offline = true },
     contribution: () => {
       if (contribution?.ui.kind !== 'popupSelect') throw new Error('model command must select an option')
       return { ...contribution, ui: contribution.ui }
@@ -173,6 +177,21 @@ describe('ui-model-selection dual entry', () => {
     expect(options[1]?.active).toBeUndefined()
   })
 
+  it('uses the active locale when loading or selecting loses its transport', async () => {
+    const b = await bench()
+    b.mint('s1')
+    const face = b.seat().inject!(sid('s1'))
+    b.disconnect()
+    await expect(b.contribution().ui.options(projection('s1'), new AbortController().signal)).rejects.toThrow()
+    expect(face.hooks.modelDirectory.getSnapshot().error).toBe('无法加载模型列表，请重试')
+    await expect(face.select({ provider: 'deepseek-official', model: 'deepseek-v4-flash' })).resolves.toBe(false)
+    expect(face.selectionError()).toBe('无法确认模型切换结果，请重新加载模型列表以查看当前选择')
+    b.ctx.locale.setLocale('en')
+    await expect(face.select({ provider: 'deepseek-official', model: 'deepseek-v4-flash' })).resolves.toBe(false)
+    expect(face.selectionError()).toBe('Could not confirm the model change. Reload models to check the current selection.')
+    await b.fiber.dispose()
+  })
+
   it('uses actionable localized copy when an image-bearing session rejects a text-only model', async () => {
     const b = await bench()
     b.mint('s1')
@@ -187,7 +206,7 @@ describe('ui-model-selection dual entry', () => {
       provider: 'deepseek-official',
       model: 'deepseek-v4-flash',
     })).resolves.toBe(false)
-    expect(face.directory.getSnapshot().error).toBe(
+    expect(face.hooks.modelDirectory.getSnapshot().error).toBe(
       '当前对话含有图片，DeepSeek-V4-Flash 仅支持文本。请选择“支持图片”的模型，或新建纯文本对话。',
     )
     const options = await b.contribution().ui.options(projection('s1'), new AbortController().signal)
@@ -204,15 +223,15 @@ describe('ui-model-selection dual entry', () => {
     // Switch through the SEAT entry; the directory holds the submission until it settles.
     const selection = { provider: 'deepseek-official', model: 'deepseek-v4-pro', reasoningEffort: 'max' }
     const settled = seatFace.select(selection)
-    expect(seatFace.directory.getSnapshot()).toMatchObject({ status: 'selecting', pending: selection })
+    expect(seatFace.hooks.modelDirectory.getSnapshot()).toMatchObject({ status: 'selecting', pending: selection })
     expect(await settled).toBe(true)
-    expect(seatFace.directory.getSnapshot()).toMatchObject({ status: 'ready', pending: null })
+    expect(seatFace.hooks.modelDirectory.getSnapshot()).toMatchObject({ status: 'ready', pending: null })
     expect(b.hostCurrent()).toEqual({
       provider: 'deepseek-official',
       model: 'deepseek-v4-pro',
       reasoningEffort: 'max',
     })
-    expect(seatFace.directory.getSnapshot().current).toEqual({
+    expect(seatFace.hooks.modelDirectory.getSnapshot().current).toEqual({
       provider: 'deepseek-official',
       model: 'deepseek-v4-pro',
       reasoningEffort: 'max',
@@ -229,7 +248,7 @@ describe('ui-model-selection dual entry', () => {
     const options = await b.contribution().ui.options(projection('s1'), new AbortController().signal)
     const pro = options.find((o: SelectOption) => o.label === 'DeepSeek-V4-Pro')!
     await b.contribution().ui.onSelect(pro, projection('s1'))
-    expect(seatFace.directory.getSnapshot().current).toEqual({
+    expect(seatFace.hooks.modelDirectory.getSnapshot().current).toEqual({
       provider: 'deepseek-official',
       model: 'deepseek-v4-pro',
       reasoningEffort: 'high',
@@ -243,10 +262,10 @@ describe('ui-model-selection dual entry', () => {
     const faceA = b.seat().inject!(sid('a'))
     const faceA2 = b.seat().inject!(sid('a'))
     const faceB = b.seat().inject!(sid('b'))
-    expect(faceA.directory).toBe(faceA2.directory)
-    expect(faceA.directory).not.toBe(faceB.directory)
+    expect(faceA.hooks.modelDirectory).toBe(faceA2.hooks.modelDirectory)
+    expect(faceA.hooks.modelDirectory).not.toBe(faceB.hooks.modelDirectory)
     // The service face resolves the same instance the seat inject handed out.
-    expect(b.ctx.modelDirectories.directoryFor(sid('a')).store).toBe(faceA.directory)
+    expect(b.ctx.modelDirectories.directoryFor(sid('a')).store).toBe(faceA.hooks.modelDirectory)
   })
 
   it('drops a pending selection on connection reset and ignores its late settlement', async () => {
@@ -255,11 +274,11 @@ describe('ui-model-selection dual entry', () => {
     const face = b.seat().inject!(sid('s1'))
     await b.ctx.modelDirectories.directoryFor(sid('s1')).load()
     const late = face.select({ provider: 'deepseek-official', model: 'deepseek-v4-pro' })
-    expect(face.directory.getSnapshot().pending).toEqual({ provider: 'deepseek-official', model: 'deepseek-v4-pro' })
+    expect(face.hooks.modelDirectory.getSnapshot().pending).toEqual({ provider: 'deepseek-official', model: 'deepseek-v4-pro' })
     b.ctx.emit('connection/reset')
-    expect(face.directory.getSnapshot()).toMatchObject({ status: 'loading', pending: null })
+    expect(face.hooks.modelDirectory.getSnapshot()).toMatchObject({ status: 'loading', pending: null })
     await late
-    expect(face.directory.getSnapshot().pending).toBeNull()
+    expect(face.hooks.modelDirectory.getSnapshot().pending).toBeNull()
   })
 
   it('drops an unconsumed local selection and restores the Host target after reconnect', async () => {
@@ -270,9 +289,9 @@ describe('ui-model-selection dual entry', () => {
     b.setHostCurrent({ provider: 'deepseek-official', model: 'deepseek-v4-flash' })
 
     b.ctx.emit('connection/reset')
-    expect(face.directory.getSnapshot()).toMatchObject({ current: null, status: 'loading' })
+    expect(face.hooks.modelDirectory.getSnapshot()).toMatchObject({ current: null, status: 'loading' })
     await Promise.resolve()
-    expect(face.directory.getSnapshot()).toMatchObject({
+    expect(face.hooks.modelDirectory.getSnapshot()).toMatchObject({
       current: { provider: 'deepseek-official', model: 'deepseek-v4-flash' },
       status: 'ready',
     })
@@ -285,7 +304,7 @@ describe('ui-model-selection dual entry', () => {
     await first.fiber.dispose()
     b.mint('s1')
     const face2 = b.seat().inject!(sid('s1'))
-    expect(face2.directory).not.toBe(face1.directory)
+    expect(face2.hooks.modelDirectory).not.toBe(face1.hooks.modelDirectory)
   })
 
   it('blocks the composer only once the Host reports the route unservable', async () => {
@@ -326,7 +345,7 @@ describe('ui-model-selection dual entry', () => {
     face.load()
     await Promise.resolve()
     await Promise.resolve()
-    const snapshot = face.directory.getSnapshot()
+    const snapshot = face.hooks.modelDirectory.getSnapshot()
     expect(snapshot.groups.flatMap(group => group.models.map(model => model.id))).not.toContain('unlisted')
     expect(b.blockOf('s1')).toBeUndefined()
   })

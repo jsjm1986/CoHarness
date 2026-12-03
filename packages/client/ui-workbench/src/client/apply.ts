@@ -1,5 +1,5 @@
 /** Contributes workbench controls without importing the conversation renderer. */
-import { WorkspaceResourceError, clientSessionKey, runtimeTargetKey, commitSessionNavigation, parseClientSessionKey, parseWorkspaceResourceAddress, resolveWorkspacePath, workspaceResourceAddress } from '@deepseek-ai/dsh-client-runtime/client'
+import { WorkspaceResourceError, clientSessionKey, runtimeTargetKey, commitSessionNavigation, parseClientSessionKey, parseWorkspaceResourceAddress, resolveWorkspacePath, workspacePathForResource, workspaceResourceAddress } from '@deepseek-ai/dsh-client-runtime/client'
 import type { WorkspaceResourceOpenRequest, WorkspaceResourceSource, WorkspaceResourceTarget } from '@deepseek-ai/dsh-client-runtime/client'
 import type { ClientContext, ConversationViewport, ProjectUiPolicySnapshot, SessionId, SessionRuntimeTarget } from '@deepseek-ai/dsh-client-runtime/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
@@ -161,12 +161,13 @@ export function apply(ctx: ClientContext): void {
         nativeOpenAvailable: nativeCapable,
         openNativePath: async (request) => {
           const target = runtimeTarget()
-          if (!sameResourceRuntime(target, request.runtimeTarget)) {
+          if (request.sessionId !== sessionId || !sameResourceRuntime(target, request.runtimeTarget)) {
             throw new WorkspaceResourceError('access-revoked', 'Workspace resource runtime no longer owns this Session')
           }
           if (!nativeCapable()) throw new Error('native path opening is unavailable in this application')
-          const cwd = ctx.sessions.list.getSnapshot().byId[request.sessionId]?.cwd
-          await ctx.workspaces.openPath(resolveWorkspacePath(cwd, request.path))
+          const cwd = ctx.sessions.list.getSnapshot().byId[sessionId]?.cwd
+          if (!cwd) throw new Error('Session workspace is unavailable')
+          await ctx.workspaces.openPath(resolveWorkspacePath(cwd, workspacePathForResource(cwd, request.path)))
         },
         renderHtml: async (data, read, request, lifetime, signal) =>
           createHtmlDocument(await packHtml(data, createReadHtmlRelative(read, request, lifetime), signal)),

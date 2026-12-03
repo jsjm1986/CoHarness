@@ -55,7 +55,7 @@ async function registerUi(ctx: Context, lifetime: AbortController): Promise<void
   if (initial === undefined) return
   if (!initial.ok) throw initial.error
   const preferences = createSnapshotStore(initial.value.preferences)
-  const translationLimit = createSnapshotStore(initial.value.maxTextChars)
+  const translationLimit = createSnapshotStore(initial.value)
   const availableProviders = createSnapshotStore(initial.value.availableProviders)
   acceptedRevision = lastReadRevision
   function refresh(): void {
@@ -65,7 +65,7 @@ async function registerUi(ctx: Context, lifetime: AbortController): Promise<void
         const result = await read()
         if (result?.ok) {
           preferences.set(result.value.preferences)
-          translationLimit.set(result.value.maxTextChars)
+          translationLimit.set(result.value)
           availableProviders.set(result.value.availableProviders)
           acceptedRevision = lastReadRevision
         }
@@ -101,7 +101,7 @@ async function registerUi(ctx: Context, lifetime: AbortController): Promise<void
       const accepted = preferences.getSnapshot()
       if (isDisposed() || acceptedRevision !== revision || request.provider !== accepted.provider
         || (accepted.targetLanguage !== 'auto' && request.targetLanguage !== accepted.targetLanguage)
-        || request.text.length > translationLimit.getSnapshot()) throw new Error('Translation preferences or limits changed')
+        || request.text.length > translationLimit.getSnapshot().maxTextChars) throw new Error('Translation preferences or limits changed')
       const result = await ctx.remote.cotTranslation.translate({ ...request, sessionId }, signal)
       if (!result.ok) throw result.error
       return result.value

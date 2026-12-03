@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-09-21-archive-stops-running-session-work.md
 document:
-  en: 99bf9d677144eb350ee71a27553951562595d0bb
-  zh: 3475b3442d9c4ec93466d96d0ea70bd70f446f04
+  en: 062287eac6fb4e5cd8c454610ef98b24acc92166
+  zh: 28c361f6918a6577bd152e294b716f33872f9b0d
 /agent-note-archiving-a-session-with-running-work:
   en: 0fbbf70c0c7c2bfa
   zh: 5d3119ee84af3796
@@ -12,8 +12,8 @@ document:
   en: 7926983089aebab2
   zh: 366e32db00674a83
 /agent-note-archiving-a-session-with-running-work/decision:
-  en: 48b098ca0c4a4c45
-  zh: 1e23f8cedd00dbe3
+  en: 58957746ece8c537
+  zh: 5af24bb547cc7850
 /agent-note-archiving-a-session-with-running-work/alternatives-considered:
   en: b364ccfbc7ed17d1
   zh: 426d722dd5ede446

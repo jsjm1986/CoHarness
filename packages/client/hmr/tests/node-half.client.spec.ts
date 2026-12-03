@@ -3,7 +3,8 @@
  * report through clientModuleHost.rebuilt, and everything dies with the fiber.
  */
 import { EventEmitter } from 'node:events'
-import type { ServerResponse, IncomingMessage } from 'node:http'
+import { ServerResponse, IncomingMessage } from 'node:http'
+import { Socket } from 'node:net'
 import { mkdtempSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -520,15 +521,22 @@ it('closes a backpressured stream before queuing another graph update', async ()
   const routes: WebRoute[] = []
   const host = fakeClientModuleHost(new Map())
   const fiber = await mount(host, fakeHttpServer(routes), false)
-  const slow = fakeResponse([])
-  const healthy = fakeResponse([])
+  const connect = async () => {
+    const socket = new Socket()
+    const request = new IncomingMessage(socket)
+    request.method = 'GET'
+    const response = new ServerResponse(request)
+    response.assignSocket(socket)
+    const write = vi.spyOn(response, 'write').mockReturnValue(true)
+    await routes[0]!.handler(request, response)
+    return { response, write }
+  }
   try {
-    for (const response of [slow, healthy]) {
-      await routes[0]!.handler({ method: 'GET' } as IncomingMessage, response as unknown as ServerResponse)
-    }
-    slow.writableNeedDrain = true
+    const slow = await connect()
+    const healthy = await connect()
+    vi.spyOn(slow.response, 'writableNeedDrain', 'get').mockReturnValue(true)
     host.fireGraphChanged()
-    expect(slow.destroy).toHaveBeenCalledOnce()
+    expect(slow.response.destroyed).toBe(true)
     expect(slow.write).toHaveBeenCalledTimes(2)
     expect(healthy.write).toHaveBeenCalledTimes(3)
     host.fireGraphChanged()

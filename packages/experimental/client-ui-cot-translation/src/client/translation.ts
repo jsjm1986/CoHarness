@@ -1,11 +1,12 @@
 /** Sequential paragraph translation for one expanded reasoning disclosure. */
+import type { CotTranslationLimits } from '../types.ts'
 import type { TranslationRequest } from '@deepseek-ai/dsh-experimental-translator/types'
 
 /** One source fragment and its untranslated separator. */
 interface Fragment { text: string; suffix: string; complete: boolean }
 
 /** Display-only result retained while this reasoning disclosure is mounted. */
-export interface TranslationState { text: string; pending: boolean; failed: boolean }
+export interface TranslationState { text: string; pending: boolean; failed: boolean; limited?: true }
 
 /** Cancellation-aware callback supplied by the Remote consumer. */
 export type TranslateText = (request: TranslationRequest, signal: AbortSignal) => Promise<string>
@@ -17,8 +18,7 @@ export type TranslateText = (request: TranslationRequest, signal: AbortSignal) =
  * @param maxTextChars - translator's configured UTF-16 request limit.
  * @returns whitespace-preserving fragments with completion flags for translation eligibility.
  */
-export function reasoningFragments(text: string, running: boolean, maxTextChars: number): Fragment[] {
-  const result: Fragment[] = []
+export function* reasoningFragments(text: string, running: boolean, maxTextChars: number): Generator<Fragment> {
   const separator = /\r?\n(?:[\t ]*\r?\n)+/g
   let start = 0
   while (true) {
@@ -33,10 +33,10 @@ export function reasoningFragments(text: string, running: boolean, maxTextChars:
       remaining = remaining.slice(cut)
       const suffix = remaining.match(/^\s+/)?.[0] ?? ''
       remaining = remaining.slice(suffix.length)
-      result.push({ text: source, suffix, complete: true })
+      yield { text: source, suffix, complete: true }
     }
-    result.push({ text: remaining, suffix: match?.[0] ?? '', complete: match !== null || !running })
-    if (match === null) return result
+    yield { text: remaining, suffix: match?.[0] ?? '', complete: match !== null || !running }
+    if (match === null) return
     start = match.index + match[0].length
   }
 }
@@ -48,16 +48,21 @@ export class ReasoningTranslation {
   private fragments: Fragment[] = []
   private pending = false
   private failed = false
+  private disposed = false
+  private limited = false
+  private source = ''
+  private attempts = 0
+  private submitted = 0
 
   /**
    * @param selection - explicit provider and resolved target language.
-   * @param maxTextChars - configured translator request limit.
+   * @param limits - per-request and complete reasoning translation budgets.
    * @param translate - one cancellation-aware Remote request.
    * @param publish - component-local display state update.
    */
   constructor(
     private readonly selection: Pick<TranslationRequest, 'provider' | 'targetLanguage'>,
-    private readonly maxTextChars: number,
+    private readonly limits: CotTranslationLimits,
     private readonly translate: TranslateText,
     private readonly publish: (state: TranslationState) => void,
   ) {}
@@ -68,7 +73,15 @@ export class ReasoningTranslation {
    * @param running - whether its tail is still streaming.
    */
   update(text: string, running: boolean): void {
-    this.fragments = reasoningFragments(text, running, this.maxTextChars)
+    if (this.disposed) return
+    this.source = text
+    if (this.limited || text.length > this.limits.maxReasoningChars) { this.limit(); return }
+    this.fragments = []
+    let count = 0
+    for (const fragment of reasoningFragments(text, running, this.limits.maxTextChars)) {
+      if (fragment.text.trim() !== '' && ++count > this.limits.maxFragments) { this.limit(); return }
+      this.fragments.push(fragment)
+    }
     this.emit()
     void this.run()
   }
@@ -77,12 +90,25 @@ export class ReasoningTranslation {
   retry(): void { this.failed = false; void this.run() }
 
   /** Abort the disclosure's requests and suppress all later publications. */
-  dispose(): void { this.controller.abort() }
+  dispose(): void { this.disposed = true; this.controller.abort() }
 
-  private isDisposed(): boolean { return this.controller.signal.aborted }
+  private limit(): void {
+    this.limited = true
+    this.failed = false
+    this.fragments = []
+    this.cache.clear()
+    this.controller.abort()
+    this.emit()
+  }
+
+  private stopped(): boolean { return this.disposed || this.limited }
 
   private emit(): void {
-    if (this.isDisposed()) return
+    if (this.disposed) return
+    if (this.limited) {
+      this.publish({ text: this.source, pending: false, failed: false, limited: true })
+      return
+    }
     const text = this.fragments.map((fragment) => {
       const content = fragment.complete ? this.cache.get(fragment.text) ?? fragment.text : fragment.text
       return content + fragment.suffix
@@ -91,21 +117,26 @@ export class ReasoningTranslation {
   }
 
   private async run(): Promise<void> {
-    if (this.pending || this.failed || this.isDisposed()) return
+    if (this.pending || this.failed || this.stopped()) return
     let next = this.fragments.find(fragment => fragment.complete && fragment.text.trim() !== '' && !this.cache.has(fragment.text))
     if (next === undefined) return
     this.pending = true
     this.emit()
     try {
       while (next !== undefined) {
+        if (++this.attempts > this.limits.maxFragments || this.submitted + next.text.length > this.limits.maxReasoningChars) {
+          this.limit()
+          return
+        }
+        this.submitted += next.text.length
         const translated = await this.translate({ ...this.selection, text: next.text }, this.controller.signal)
-        if (this.isDisposed()) return
+        if (this.stopped()) return
         this.cache.set(next.text, translated)
         this.emit()
         next = this.fragments.find(fragment => fragment.complete && fragment.text.trim() !== '' && !this.cache.has(fragment.text))
       }
     } catch (_error) {
-      if (!this.isDisposed()) this.failed = true
+      if (!this.stopped()) this.failed = true
     } finally {
       this.pending = false
       this.emit()

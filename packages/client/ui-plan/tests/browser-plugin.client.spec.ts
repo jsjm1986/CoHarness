@@ -116,11 +116,8 @@ describe('ui-plan browser apply', () => {
     const tail = b.slots.entries('conversation.chat.turnTail').find(entry => entry.component === PlanCards)
     expect(tail).toBeDefined()
     const injected = (tail?.inject as never as (id: SessionId) => {
-      keyedHooks: { plans: (turn: string) => { getSnapshot(): readonly unknown[] } }
       openPlan: (callId: string) => void
     })(SID)
-    expect(injected.keyedHooks.plans('1').getSnapshot()).toEqual([])
-    expect(injected.keyedHooks.plans('1')).toBe(injected.keyedHooks.plans('1'))
     injected.openPlan('c-1')
     expect(b.sidebarRight.openSessionResource).toHaveBeenCalledWith(SID, 'dsh-resource://plan/s-plan/c-1')
 
@@ -191,6 +188,29 @@ describe('ui-plan browser apply', () => {
     })().hooks.planDocument
     expect(reads.getSnapshot()).toEqual({})
     await fiber.dispose()
+  })
+
+  it('joins an open preview and releases its Session before plugin disposal settles', async () => {
+    const b = await bench()
+    const ready = Promise.withResolvers<undefined>()
+    const release = vi.fn()
+    b.sessions.retain.mockReturnValue({ ready: ready.promise, release })
+    const fiber = b.ctx.plugin({ inject: [...inject], apply })
+    await fiber.await()
+    const entry = b.slots.entries('sidebar.right.pane.tab').find(entry => entry.component === PlanPreview)
+    const preview = (entry!.inject as never as () => { loadPlan: (address: string) => Promise<void> })()
+    const reading = preview.loadPlan('dsh-resource://plan/s-1/c-1')
+    const { signal } = b.sessions.retain.mock.calls[0]![1] as { signal: AbortSignal }
+    const aborted = new Promise<void>((resolve) => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
+    const disposed = vi.fn()
+    const disposal = fiber.dispose().then(disposed)
+    await aborted
+    await Promise.resolve()
+    expect(disposed).not.toHaveBeenCalled()
+    ready.reject(new Error('Session disconnected'))
+    await Promise.all([reading, disposal])
+    expect(release).toHaveBeenCalledTimes(1)
+    expect(disposed).toHaveBeenCalledTimes(1)
   })
 
   it('throws loud for a card seat injected into an unknown Session', async () => {

@@ -8,7 +8,6 @@ import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import { InspectorTableHierarchy, inspectorRowCollapsed, type InspectorDisclosure, type InspectorRecord, type InspectorRow } from './table-model.ts'
 import { inspectorPreview } from './format.ts'
-import { inspectorJson } from './raw-json.ts'
 import { InspectorDetails } from './InspectorDetails.tsx'
 import { InspectorJsonTree, InspectorObjectTree } from './InspectorObjectTree.tsx'
 import type { InspectorChatTarget, InspectorObjects, InspectorObjectReference } from './objects.ts'
@@ -288,7 +287,6 @@ export function InspectorTable({ title, flash, showTime, modeSelector, objects, 
     .map((index, level) => [index, level]))
   const lastItem = items.at(-1)
   const bottom = lastItem === undefined ? 0 : Math.max(0, virtual.getTotalSize() - lastItem.end)
-  const detail = useMemo(() => inspectorJson(objects === undefined ? record?.value : undefined), [record, objects])
   const detailValue = objectTarget === undefined ? record?.value : objectTarget.read()
   const breadcrumbs = [objectHistory?.rootLabel ?? rowLabel,
     ...(objectHistory?.references.map(reference => `${t(`object.${reference.kind}`)} · ${reference.identity}`) ?? [])]
@@ -341,11 +339,10 @@ export function InspectorTable({ title, flash, showTime, modeSelector, objects, 
       </table>
       {rows.length === 0 && <p className={css.empty}>{t('table.empty')}</p>}
     </div>
-    {selected !== null && <InspectorDetails failed={detail.failed}
-      text={record === undefined ? t('table.removed') : detail.failed ? `${t('table.rawError')}\n${detail.text}` : detail.text}
+    {selected !== null && <InspectorDetails text={record === undefined ? t('table.removed') : ''}
       close={() => { setSelected(null); setObjectHistory(null) }} t={t}>
-      {objects === undefined ? record === undefined || detail.failed ? undefined
-        : <InspectorJsonTree key={selected} text={detail.text} t={t} /> : <>
+      {objects === undefined ? record === undefined ? undefined
+        : <InspectorJsonTree key={selected} value={record.value} revision={record} t={t} /> : <>
         <nav className={css.objectBreadcrumbs} aria-label={t('object.navigation')}><ol>
           {breadcrumbs.map((label, index) => <li key={index}>
             {index > 0 && <span aria-hidden="true">›</span>}
