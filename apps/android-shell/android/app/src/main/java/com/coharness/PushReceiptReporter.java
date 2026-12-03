@@ -20,10 +20,29 @@ public final class PushReceiptReporter {
         void post(JSONObject payload);
     }
 
+    /** Test seam: instrumentation replaces the JPush registration lookup the same way as the sink. */
+    public interface RegistrationIdLookup {
+        String lookup(Context context);
+    }
+
+    private static final RegistrationIdLookup JPUSH_LOOKUP = context -> {
+        try {
+            String value = JPushInterface.getRegistrationID(context);
+            return value == null ? "" : value;
+        } catch (RuntimeException error) {
+            return "";
+        }
+    };
+
     private static volatile Sink sink = PushReceiptReporter::postToGateway;
+    private static volatile RegistrationIdLookup registrationIdLookup = JPUSH_LOOKUP;
 
     public static void setSink(Sink replacement) {
         sink = replacement == null ? PushReceiptReporter::postToGateway : replacement;
+    }
+
+    public static void setRegistrationIdLookup(RegistrationIdLookup replacement) {
+        registrationIdLookup = replacement == null ? JPUSH_LOOKUP : replacement;
     }
 
     /** Parse a JPush notification and report the outcome; malformed extras are dropped. */
@@ -39,12 +58,7 @@ public final class PushReceiptReporter {
         String runtimeId = extras.optString("runtimeId", "").trim();
         String eventSeq = extras.optString("eventSeq", "").trim();
         if (sessionId.isEmpty() || eventSeq.isEmpty()) return;
-        String token;
-        try {
-            token = JPushInterface.getRegistrationID(context);
-        } catch (RuntimeException error) {
-            token = "";
-        }
+        String token = registrationIdLookup.lookup(context);
         report(context, "jpush", token == null ? "" : token.trim(), runtimeId, sessionId, eventSeq, kind);
     }
 
