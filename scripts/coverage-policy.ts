@@ -139,7 +139,7 @@ export function resolveCoveragePolicy(platform: NodeJS.Platform, pwshAvailable: 
       // The built Node entry invokes the independently covered process bootstrap through fd 7.
       'packages/ptc-runtime/ptc-runtime-node/src/process-entry.ts',
       'packages/ptc-runtime/ptc-runtime-node/src/persistent-process-entry.ts',
-      // A killed executable lint-contract test can leave a non-product source probe behind.
+      // Source probes left by interrupted older lint-contract runs are outside the product corpus.
       COVERAGE_LINT_PROBE,
       // Client/web UI files whose remaining branches need a browser-grade
       // harness the jsdom lane doesn't cover yet. TODO(gui): cover and

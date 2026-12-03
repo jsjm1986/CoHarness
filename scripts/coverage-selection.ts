@@ -9,7 +9,7 @@ export interface CoverageSelection {
   readonly exclude: readonly string[]
 }
 
-/** Failed executable lint fixtures may leave a transient source file with this name. */
+/** Pattern for package source probes left behind by older executable lint fixtures. */
 export const COVERAGE_LINT_PROBE = 'packages/*/*/src/oxlint-contract-*.ts'
 
 /** Identify modules whose explicit syntax emits no runtime statements.
