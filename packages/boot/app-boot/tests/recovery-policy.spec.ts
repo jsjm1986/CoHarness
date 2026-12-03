@@ -126,7 +126,7 @@ it('seals group isolation before importing its approved children', async () => {
 it('inspects the installation-owned package Group and admits its children individually', async () => {
   const f = fixture()
   const groupName = '@deepseek-ai/cordis-plugin-group'
-  f.plugin(groupName, `export { default } from ${JSON.stringify(import.meta.resolve(groupName))}`)
+  f.plugin(groupName, `export { default } from ${JSON.stringify(import.meta.resolve(groupName + '/src/index.ts'))}`)
   f.plugin('accepted-child')
   f.plugin('pending-child')
   const accepted = { id: 'accepted', name: 'accepted-child' }
