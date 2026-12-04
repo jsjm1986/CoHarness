@@ -85,7 +85,7 @@ export async function expectSkillTextReadable(page: Page, content: Locator, text
             ))),
           }
         })
-      }) as Promise<Reading>
+      })
     }
     let reading: Reading = []
     await expect.poll(async () => {
