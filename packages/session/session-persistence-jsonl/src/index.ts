@@ -1236,7 +1236,7 @@ class JsonlSessionPersistence extends SessionPersistence {
           signal?.throwIfAborted()
           if (name === LEASE_FILENAME) continue
           await checkDirectory()
-          await rm(join(directory, name), { recursive: true, force: true })
+          await rm(join(directory, name), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
         }
       }
     } catch (error: unknown) {

@@ -189,7 +189,7 @@ async function createLeafDirectoryWin32(parent: string, target: string): Promise
   try {
     await publishNewFileWin32(staging, target)
   } catch (error) {
-    await rm(staging, { recursive: true, force: true })
+    await rm(staging, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
     if (isEEXIST(error) && await assertDirectory(target)) return
     throw error
   }
