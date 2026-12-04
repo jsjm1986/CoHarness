@@ -165,7 +165,6 @@ it('installs a local bundle through the built Admin workflow and verifies the re
       }
       if (pathname === '/internal/runtime/resources/finish') return reply(200, {})
       if (pathname === '/internal/runtime/plugin-management/authorize') return reply(204)
-      if (pathname === '/internal/runtime/plugin-state') return 'async'
       if (pathname === '/internal/runtime/plugin-inventory' && req.method === 'POST') return reply(200, {})
       return false
     }
