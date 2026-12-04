@@ -10,6 +10,8 @@ it('labels opaque scalar objects without exposing enumerable internals', () => {
     [/pattern/gi, '/pattern/gi'],
     [new WeakMap(), 'WeakMap'],
     [new WeakSet(), 'WeakSet'],
+    [10n, '10n'],
+    [function named() {}, '[Function named]'],
   ] as const) {
     const inspected = new InspectorObjectValue(value)
     expect(inspected.label).toBe(label)
