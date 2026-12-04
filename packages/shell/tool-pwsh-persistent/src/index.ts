@@ -394,8 +394,11 @@ async function executeCommand(
       // shell, or interactive child whose marker never comes.
       let snapshot = retainedScrollback(ctx, owner, id, latest)
       let quiet = 0
+      // Read the signal through a function boundary: it can abort while the
+      // drain awaits, past the narrowing the early exits established above.
+      const expired = (): boolean => commandDeadline.signal.aborted
       while (!snapshot.text.includes(marker.end) && quiet < IN_FLIGHT_DRAIN_POLLS) {
-        if (commandDeadline.signal.aborted || timeoutOf(commandDeadline.signal, TIMEOUT_CODE) !== undefined) break
+        if (expired()) break
         await pause()
         const page = ctx.terminals.read(owner, id, { offset: 0, count: SCROLLBACK_PAGE_LINES })
         const next = retainedScrollback(ctx, owner, id, page)
@@ -405,7 +408,7 @@ async function executeCommand(
         const complete = commandOutput(snapshot, marker, wrapped)
         if (complete !== undefined) return renderCaptured(complete, config.maxOutputChars)
       }
-      if (commandDeadline.signal.aborted || timeoutOf(commandDeadline.signal, TIMEOUT_CODE) !== undefined) continue
+      if (expired()) continue
       return renderCaptured(
         partialOutput(snapshot, marker, wrapped, fallback, fallbackTruncated),
         config.maxOutputChars,
