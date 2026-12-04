@@ -716,6 +716,26 @@ describe('JsonlSessionPersistence: stored-format refusals', () => {
     expect(failure?.message).toContain(`(raw log: ${path})`)
   })
 
+  it('omits the revision fields the storage result does not carry', async () => {
+    const header = meta('revision-absent', '/work')
+    await using writer = await ctx.sessionPersistence.create(header)
+    const events = oneTurnLog()
+    await writer.append(events.slice(0, 2))
+    await writer.flush()
+    await using reader = await ctx.sessionPersistence.open(header.id, 'read')
+    const service = ctx.sessionPersistence as typeof ctx.sessionPersistence & Pick<JsonlHandleStorage, 'readStoredLog'>
+    const load = service.readStoredLog.bind(service)
+    vi.spyOn(service, 'readStoredLog').mockImplementationOnce(async (...args) => {
+      const observed = await load(...args)
+      const { revision: _revision, appendedToRevision: _appendedToRevision, ...rest } = observed
+      return rest
+    })
+    const result = await reader.read(0, 2)
+    expect(result.events).toEqual(events.slice(0, 2))
+    expect(result.revision).toBeUndefined()
+    expect(result.appendedToRevision).toBeUndefined()
+  })
+
   it('pairs a sliced read with the decoded revision when another writer appends before delivery', async () => {
     const header = meta('revision-slice', '/work')
     await using writer = await ctx.sessionPersistence.create(header)

@@ -170,10 +170,12 @@ export default class CotTranslationController extends TypertRemoteService {
     const turn = Promise.withResolvers<undefined>()
     const start = (): void => { turn.resolve(undefined) }
     this.waiting.add(start)
+    // Rejecting an already-settled turn is a specified no-op, so the abort
+    // listener needs no membership branch: the dequeue path synchronously
+    // resolves the turn before any abort listener can observe the removal.
     using _listener = addAbortListener(signal, () => {
-      if (this.waiting.delete(start)) {
-        turn.reject(signal.reason)
-      }
+      this.waiting.delete(start)
+      turn.reject(signal.reason)
     })
     await turn.promise
   }

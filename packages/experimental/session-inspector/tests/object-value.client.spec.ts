@@ -46,6 +46,15 @@ it('supports null prototypes, symbol fields, accessors, and disappearing Proxy p
   expect(new InspectorObjectValue(Object.create({ constructor: 1 })).label).toBe('Object')
 })
 
+it('skips Map and Set entries below the requested start offset', () => {
+  const map = new Map([['first', 1], ['second', 2]])
+  expect([...new InspectorObjectValue(map).entries(false, 1)])
+    .toEqual([{ key: '1', name: '1', value: { key: 'second', value: 2 } }])
+  const set = new Set(['first', 'second'])
+  expect([...new InspectorObjectValue(set).entries(false, 1)])
+    .toEqual([{ key: '1', name: '1', value: 'second' }])
+})
+
 it.each([Array.from({ length: 100_000 }, (_, index) => index), new Uint8Array(100_000)])(
   'reads only the first page of indexed values without listing all keys', (value) => {
     const keys = vi.spyOn(Reflect, 'ownKeys')

@@ -9,6 +9,16 @@ import { en } from '../src/client/locales.ts'
 
 afterEach(cleanup)
 
+it('alerts on failed raw records and renders plain otherwise', () => {
+  const t = makeTranslate(en)
+  const failedUi = render(<InspectorDetails text="decode failure" close={vi.fn()} t={t} failed />)
+  expect(failedUi.getByRole('alert').textContent).toBe('decode failure')
+  failedUi.unmount()
+  const plainUi = render(<InspectorDetails text="record" close={vi.fn()} t={t} />)
+  expect(plainUi.queryByRole('alert')).toBeNull()
+  plainUi.unmount()
+})
+
 it('drags the upper edge, retains height across record changes, and stops on cancellation', () => {
   const t = makeTranslate(en)
   const close = vi.fn()

@@ -34,6 +34,29 @@ function fixture(preferences: TestPreferences = {}) {
   return { ctx, controller, resolve, translate, availableProviders, resolveAgent, config }
 }
 
+it('surfaces provider lookup faults through the limits read', async () => {
+  const b = fixture()
+  b.availableProviders.mockRejectedValueOnce(new Error('lookup fault'))
+  await expect(b.controller.limits(new AbortController().signal)).rejects.toThrow('lookup fault')
+})
+
+it('rejects a queued translation when its waiter aborts before a slot opens', async () => {
+  const b = fixture({ maxConcurrentTranslations: 1 })
+  const gate = Promise.withResolvers<string>()
+  b.translate.mockImplementationOnce(() => gate.promise)
+  const scoped = { text: 'reasoning', targetLanguage: 'ja' } as never
+  const first = b.controller.translate(scoped, new AbortController().signal)
+  const control = new AbortController()
+  const second = b.controller.translate(scoped, control.signal)
+  const observed = second.catch((error: unknown) => error)
+  await vi.waitFor(() => { expect(b.translate).toHaveBeenCalledTimes(1) })
+  await new Promise(resolve => setTimeout(resolve, 20))
+  control.abort(new Error('withdrawn'))
+  expect(await observed).toMatchObject({ message: 'withdrawn' })
+  gate.resolve('translated')
+  await first
+})
+
 it('publishes editable preferences and uses saved routing while the settings provider is attached', async () => {
   const b = fixture({ provider: 'bing' })
   const provider = b.ctx.plugin(PreferenceSettings)

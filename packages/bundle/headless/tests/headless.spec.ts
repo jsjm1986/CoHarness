@@ -329,6 +329,28 @@ describe('headless runner', () => {
     }
   })
 
+  it('refuses errored stdin and reads nothing from an ended or destroyed stdin', async () => {
+    const original = Object.getOwnPropertyDescriptor(process, 'stdin')
+    try {
+      const errored = new PassThrough()
+      errored.destroy(new Error('stdin fault'))
+      Object.defineProperty(process, 'stdin', { value: errored, configurable: true })
+      await expect(originalInternals.readStdin(new AbortController().signal)).rejects.toThrow('stdin fault')
+
+      const ended = new PassThrough()
+      ended.end()
+      Object.defineProperty(process, 'stdin', { value: ended, configurable: true })
+      await expect(originalInternals.readStdin(new AbortController().signal)).resolves.toBe('')
+
+      const destroyed = new PassThrough()
+      destroyed.destroy()
+      Object.defineProperty(process, 'stdin', { value: destroyed, configurable: true })
+      await expect(originalInternals.readStdin(new AbortController().signal)).resolves.toBe('')
+    } finally {
+      if (original !== undefined) Object.defineProperty(process, 'stdin', original)
+    }
+  })
+
   it('waits for its own live Agent to close and leaves the host running', async () => {
     const submitted = Promise.withResolvers<undefined>()
     const closed = Promise.withResolvers<undefined>()
