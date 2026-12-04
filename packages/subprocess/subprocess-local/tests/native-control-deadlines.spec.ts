@@ -86,7 +86,7 @@ describe('native process control deadlines', () => {
       // before the already-written output, and a done race would discard it.
       const [data] = await Promise.race([
         once(handle.stdout!, 'data'),
-        new Promise((_resolve, reject) => setTimeout(() => reject(new Error('Owned command produced no output before the readiness deadline')), 30_000)),
+        new Promise((_resolve, reject) => setTimeout(() => { reject(new Error('Owned command produced no output before the readiness deadline')) }, 30_000)),
       ]) as [Buffer]
       pid = Number(data.toString('utf8'))
       expect(Number.isSafeInteger(pid) && pid > 0).toBe(true)

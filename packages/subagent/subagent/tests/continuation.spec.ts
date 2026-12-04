@@ -80,7 +80,12 @@ class GatedAdapter extends LlmAdapter {
 const cleanups: Array<() => Promise<void>> = []
 afterEach(async () => {
   const errors: unknown[] = []
-  for (const cleanup of cleanups.splice(0)) {
+  // Teardown runs in reverse acquisition order: a cleanup registered later
+  // may depend on resources an earlier one removes — the cold-resume cases
+  // open a second context on the same persistence root after the root's own
+  // removal cleanup was registered, and Windows refuses to unlink files whose
+  // handles that context still holds open.
+  for (const cleanup of cleanups.splice(0).reverse()) {
     try { await cleanup() } catch (error) { errors.push(error) }
   }
   if (errors.length === 1) throw errors[0]

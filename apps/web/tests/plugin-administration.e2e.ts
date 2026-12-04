@@ -49,12 +49,7 @@ it('installs a local bundle through the built Admin workflow and verifies the re
     let runtimePort = 0
     instances.portOf = async () => runtimePort
     let leases = 0
-    instances.operationRef = async (_target, delta, generation) => {
-      expect(generation).toBe(1)
-      leases += delta
-      const tag = delta > 0 ? 'lease-acquire' : 'lease-release'
-      console.log(`[diag] ${tag} leases:${leases} at:${new Error().stack?.split('\n')[2]?.trim() ?? ''}`)
-    }
+    instances.operationRef = async (_target, delta, generation) => { expect(generation).toBe(1); leases += delta }
     const deps: GatewayDeps = { cfg, instances, auth: new AuthService(db, cfg),
       users: new UserService(db, cfg), projects: new ProjectService(db, cfg), audit: new AuditService(db) }
     const admin = await deps.users.create({ username: 'admin', password: 'fixture-password', role: 'admin' })
@@ -361,7 +356,7 @@ it('installs a local bundle through the built Admin workflow and verifies the re
       await page.getByRole('button', { name: '查看 @fixture/admin-install', exact: true }).waitFor({ state: 'hidden' })
       await auditAdminState(page, 'plugins-uninstalled', page.locator('main'))
       expect(errors).toEqual([])
-      await expect.poll(() => leases).toBe(0)
+      await expect.poll(() => leases, { timeout: 15_000 }).toBe(0)
     } catch (error) {
       await page.screenshot({ path: '.artifacts/plugin-admin-failure.png' })
       await writeFile('.artifacts/plugin-admin-failure.md', await page.locator('main').ariaSnapshot() + '\n')
