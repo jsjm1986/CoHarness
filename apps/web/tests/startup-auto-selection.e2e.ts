@@ -206,7 +206,13 @@ describe('web e2e: startup auto-selection', () => {
 
     await page.waitForSelector(ROOT_PHASE, { timeout: 15_000 })
     expect(await page.locator(ROOT_PHASE).first().getAttribute('data-phase')).toBe('settling')
-    expect(await page.getByRole('status', { name: 'Loading workspace', exact: true }).count()).toBe(1)
+    const loadingCount = await page.getByRole('status', { name: 'Loading workspace', exact: true }).count()
+    if (loadingCount !== 1) {
+      const regions = await page.locator('[data-workspace], [class*="workspace"]').evaluateAll(nodes => nodes.length).catch(() => -1)
+      const bodyText = (await page.locator('body').innerText()).slice(0, 500)
+      console.error(`[startup evidence] loadingCount=${loadingCount} workspaceRegions=${regions} body=${JSON.stringify(bodyText)}`)
+    }
+    expect(loadingCount).toBe(1)
     expect(await page.locator('textarea').first().isVisible()).toBe(false)
     await page.evaluate(() => {
       ;(window as unknown as { __pendingComposer: Element | null }).__pendingComposer = document.querySelector('textarea')

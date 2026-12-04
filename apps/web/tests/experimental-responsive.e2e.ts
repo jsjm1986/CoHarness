@@ -134,7 +134,13 @@ describe('web e2e: opt-in plugin responsive pages', () => {
       await language.fill('zh')
       await save.click()
       const failure = detail.getByText('The deployment did not accept these values; they were left for you to correct.', { exact: true })
-      await failure.waitFor()
+      try {
+        await failure.waitFor()
+      } catch (error) {
+        const detailText = (await detail.innerText()).slice(0, 600)
+        console.error(`[responsive evidence] detail=${JSON.stringify(detailText)}`)
+        throw error
+      }
       expect(await language.inputValue()).toBe('zh')
       for (const viewport of responsiveViewports) {
         await page.setViewportSize(viewport)
