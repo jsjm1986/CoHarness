@@ -26,6 +26,10 @@ const TIMEOUT_CODE = 'PERSISTENT_BASH_TIMEOUT'
 // scrollback is assembled only when a command settles or needs partial output.
 const SCROLLBACK_PAGE_LINES = 1_000
 const POLL_INTERVAL_MS = 25
+// Reads after a premature stdin_read settle whose stream stays quiet before
+// the capture is accepted as final: in-flight bytes drain within a few reads,
+// while an interactive child produces nothing further and falls to partial.
+const IN_FLIGHT_DRAIN_POLLS = 4
 
 const DEFAULT_DESCRIPTION = 'Run commands in a persistent bash shell. State, including the current directory and exported environment variables, persists across calls for this agent.'
 
@@ -386,7 +390,27 @@ async function executeCommand(
     // or an interactive child. Return what was captured instead of spinning
     // until the command deadline.
     if (result.waitReason === 'stdin_read') {
-      const snapshot = retainedScrollback(ctx, owner, id, latest)
+      // A premature stdin_read observation does not mean the shell's writes
+      // reached the scrollback: under load the reader trails the writer, and
+      // the stream's quiet window closes while bytes are still in flight or
+      // the command is still producing. While the capture keeps growing, wait
+      // for the end marker that completion actually prints; only a capture
+      // that stays quiet across the drain reads is the interrupt, replaced
+      // shell, or interactive child whose marker never comes.
+      let snapshot = retainedScrollback(ctx, owner, id, latest)
+      let quiet = 0
+      while (!snapshot.text.includes(marker.end) && quiet < IN_FLIGHT_DRAIN_POLLS) {
+        if (commandDeadline.signal.aborted || timeoutOf(commandDeadline.signal, TIMEOUT_CODE) !== undefined) break
+        await pause()
+        const page = ctx.terminals.read(owner, id, { offset: 0, count: SCROLLBACK_PAGE_LINES })
+        const next = retainedScrollback(ctx, owner, id, page)
+        if (next.text.length > snapshot.text.length) { snapshot = next; quiet = 0 } else quiet += 1
+      }
+      if (snapshot.text.includes(marker.end)) {
+        const complete = commandOutput(snapshot, marker)
+        if (complete !== undefined) return renderCaptured(complete, config.maxOutputChars)
+      }
+      if (commandDeadline.signal.aborted || timeoutOf(commandDeadline.signal, TIMEOUT_CODE) !== undefined) continue
       return renderCaptured(
         partialOutput(snapshot, marker, fallback, fallbackTruncated),
         config.maxOutputChars,

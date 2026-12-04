@@ -100,6 +100,9 @@ type StubMode =
   | 'spawn-error'
   | 'send-error'
   | 'prompt-after-idle'
+  | 'drain-completion'
+  | 'drain-torn'
+  | 'drain-flood'
   | 'incremental-fallback'
   | 'empty-page-after-latest'
   | 'paged-scrollback'
@@ -115,6 +118,7 @@ class StubTerminalSession implements TerminalBackendSession {
   readonly pid = 123
   statusValue: TerminalSessionStatus = { kind: 'running' }
   scrollback = this.motd
+  syntaxReported = false
   closed: string[] = []
   mode: StubMode
   sends = 0
@@ -158,13 +162,19 @@ class StubTerminalSession implements TerminalBackendSession {
         this.scrollback += output
         return this.operation(Promise.resolve(this.result(output, 'inferred_idle')))
       }
-      const output = `pwsh: syntax error\n${this.motd}`
+      // The shell answers the broken line once; empty observer sends after
+      // that produce nothing new, exactly like a real shell idling at its
+      // repainted prompt.
+      const output = this.syntaxReported ? '' : `pwsh: syntax error\n${this.motd}`
+      this.syntaxReported = true
       this.scrollback += output
       return this.operation(Promise.resolve(this.result(output, 'stdin_read')))
     }
     if (this.mode === 'prompt-only' || this.mode === 'prompt-crlf') {
       const newline = this.mode === 'prompt-crlf' ? '\r\n' : '\n'
-      const output = `pwsh: syntax error${newline}${this.motd}${newline}`
+      // Only the submitted line produces the error and reprompt; empty
+      // observer sends leave the idle shell's scrollback untouched.
+      const output = request.text.length > 0 ? `pwsh: syntax error${newline}${this.motd}${newline}` : ''
       this.scrollback += output
       return this.operation(Promise.resolve(this.result(output, 'stdin_read')))
     }
@@ -220,6 +230,46 @@ class StubTerminalSession implements TerminalBackendSession {
       this.scrollback += output
       return this.operation(Promise.resolve(this.result(output, 'stdin_read')))
     }
+    if (this.mode === 'drain-flood') {
+      // An unbounded producer keeps the capture growing through every drain
+      // read without ever printing the end marker; only the command deadline
+      // ends the wait.
+      const start = START_PATTERN.exec(request.text)?.[0]
+      const output = request.text.length > 0 ? `${start ?? ''}\n` : ''
+      this.scrollback += output
+      return this.operation(Promise.resolve(this.result(output, 'stdin_read')))
+    }
+    if (this.mode === 'drain-torn') {
+      // The end marker arrives through the drain without its status digits,
+      // so even a completed capture cannot extract a status line.
+      if (request.text.length > 0) {
+        const start = START_PATTERN.exec(request.text)?.[0]
+        const end = END_PATTERN.exec(request.text)?.[0]
+        const output = `${start ?? ''}\n`
+        this.scrollback += output
+        const completion = `torn output\n${end ?? ''}\n`
+        setTimeout(() => { this.scrollback += completion }, 5)
+        return this.operation(Promise.resolve(this.result(output, 'stdin_read')))
+      }
+      return this.operation(Promise.resolve(this.result('', 'stdin_read')))
+    }
+    if (this.mode === 'drain-completion') {
+      // The end marker's bytes are still in flight when the premature
+      // stdin_read settles: the first send captures only the start, and the
+      // completion reaches the scrollback through the drain reads.
+      if (request.text.length > 0) {
+        const start = START_PATTERN.exec(request.text)?.[0]
+        const end = END_PATTERN.exec(request.text)?.[0]
+        const output = `${start ?? ''}\n`
+        this.scrollback += output
+        const completion = `full output\n${end ?? ''}0\n${this.motd}`
+        // The settle-to-first-read gap is synchronous, so a short timer keeps
+        // the in-flight completion invisible until the drain pause reads.
+        setTimeout(() => { this.scrollback += completion }, 5)
+        return this.operation(Promise.resolve(this.result(output, 'stdin_read')))
+      }
+      return this.operation(Promise.resolve(this.result('', 'stdin_read')))
+    }
     const commandOutput = this.mode === 'large'
       ? this.largeOutput
       : this.mode === 'nonzero' ? ''
@@ -251,6 +301,7 @@ class StubTerminalSession implements TerminalBackendSession {
     if (this.mode === 'empty-page-after-latest' && (request.offset ?? 0) > 0) {
       return { text: '', totalLines: 2, lineBegin: 1, lineEnd: 1, truncated: false }
     }
+    if (this.mode === 'drain-flood') this.scrollback += `${this.scrollback.split('\n').length}\n`
     const lines = this.scrollback.split('\n')
     if (this.mode === 'paged-scrollback') {
       const offset = request.offset ?? 0
@@ -585,6 +636,31 @@ describe('tool-pwsh-persistent', () => {
     expect(result.endsWith('stub> ')).toBe(true)
     expect(result).not.toContain('DSH_PERSISTENT_PWSH_START')
   })
+
+  it('completes through the in-flight drain when the end marker arrives after a premature stdin_read', async () => {
+    const { ctx, owner, stub } = await setup({ backendType: 'stub' })
+    await call(ctx, owner, 'warm up')
+    stub.sessions[0]!.mode = 'drain-completion'
+    const result = text(await call(ctx, owner, 'flooding'))
+    expect(result).toBe('full output')
+    expect(result).not.toContain('beginning of this command output was dropped')
+  })
+
+  it('falls back to partial output when the drained end marker has no status digits', async () => {
+    const { ctx, owner, stub } = await setup({ backendType: 'stub' })
+    await call(ctx, owner, 'warm up')
+    stub.sessions[0]!.mode = 'drain-torn'
+    const result = text(await call(ctx, owner, 'torn'))
+    expect(result).toContain('torn output')
+  })
+
+  it('ends an unbounded drain flood at the command deadline', async () => {
+    const { ctx, owner, stub } = await setup({ backendType: 'stub', timeoutMs: 60 })
+    await call(ctx, owner, 'warm up')
+    stub.sessions[0]!.mode = 'drain-flood'
+    const result = text(await call(ctx, owner, 'flood'))
+    expect(result).toContain('timed out')
+  }, 15_000)
 
   it('does not attribute old scrollback truncation to a complete current command', async () => {
     const { ctx, owner, stub } = await setup({ backendType: 'stub', maxOutputChars: 1_000 })
