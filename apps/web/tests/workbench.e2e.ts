@@ -1449,7 +1449,16 @@ describe('web: Cordis Workspace workbench', () => {
     expect(await a.locator('[data-state="ongoing"]').count()).toBeGreaterThan(0)
     expect(await b.locator('[data-state="ongoing"]').count()).toBeGreaterThan(0)
     const approval = a.locator('[data-approval-key]')
-    await approval.waitFor({ timeout: 60_000 })
+    try {
+      await approval.waitFor({ timeout: 60_000 })
+    } catch (error) {
+      const ongoing = await a.locator('[data-state="ongoing"]').count()
+      const paneCount = await panes.count()
+      const frameFacts = Object.fromEntries(hostIds.map(id => [id, assistantFrames.get(id) ?? 0]))
+      const eventFacts = Object.fromEntries(hostIds.map(id => [id, (events.get(id) ?? []).map(row => row.type).slice(-8)]))
+      console.error(`[workbench evidence] ongoing=${ongoing} panes=${paneCount} frames=${JSON.stringify(frameFacts)} tailEvents=${JSON.stringify(eventFacts)}`)
+      throw error
+    }
     await prompt(c, replyPrompt)
     await expect.poll(() => (assistantFrames.get(hostIds[2]!) ?? 0) > 0, { timeout: 30_000 }).toBe(true)
     await c.getByRole('button', { name: 'Close pane', exact: true }).click()
