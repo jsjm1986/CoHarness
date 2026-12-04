@@ -175,7 +175,7 @@ describe('workspace build artifact CLI', { timeout: 30_000 }, () => {
     const f = fixture({ hostBuildInfo: '..' })
     const result = f.cli('create')
     expect(result.status, result.output).toBe(1)
-    expect(result.output).toContain(`not a generated repository path: ${realpathSync(resolve(f.root, '..'))}`)
+    expect(result.output).toContain(`not a generated repository path: ${realpathSync(resolve(f.root, '..')).replaceAll('\\', '/')}`)
   })
 
   it.each(['missing', 'stale', 'source'] as const)('rejects %s files inside the emitted app src directory', (kind) => {

@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module'
+import { realpathSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -6,7 +7,7 @@ import { expect, it, onTestFinished } from 'vitest'
 import { withIsolatedPkgInput } from './executable-packaging.ts'
 
 async function fixture() {
-  const root = await mkdtemp(join(tmpdir(), 'dsh-pkg-input-test-'))
+  const root = realpathSync.native(await mkdtemp(join(tmpdir(), 'dsh-pkg-input-test-')))
   onTestFinished(() => rm(root, { recursive: true, force: true }))
   const staging = join(root, 'checkout', 'python', 'node')
   const temporary = join(root, 'artifacts with spaces')
