@@ -222,13 +222,27 @@ const concurrency = publintConcurrency(packages.length)
 console.log(`publint-all: linting ${packages.length} package(s) with ${concurrency} worker(s).`)
 
 const [pnpm, ...prefix] = pnpmCommand()
-const selectors = family.patterns.flatMap(pattern => ['--filter', `./${pattern.slice(0, -'/package.json'.length)}`])
-const packOutput = execFileSync(pnpm, [
-  ...prefix, ...selectors, 'pack', '--recursive', '--dry-run', '--json', '--config.ignore-scripts=true',
-  `--workspace-concurrency=${String(concurrency)}`,
-], { cwd: packagesRoot, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 })
-if (packOutput.trim() === '') throw new Error('publint-all: pnpm pack --dry-run --json produced no output')
-const packed = parsePackReport(packOutput)
+// Recursive `--filter` pack selection depends on pnpm's glob semantics, which
+// drop every selection on Windows and produce silently empty output; explicit
+// per-member packing is platform-invariant. Each report arrives as one object
+// rather than the recursive array; parsePackReport accepts both.
+const packed = new Map<string, readonly string[]>()
+{
+  let nextPack = 0
+  await Promise.all(Array.from({ length: concurrency }, async () => {
+    for (;;) {
+      const index = nextPack
+      nextPack += 1
+      const target = packages[index]
+      if (target === undefined) return
+      const output = execFileSync(pnpm, [
+        ...prefix, 'pack', '--dry-run', '--json', '--config.ignore-scripts=true',
+      ], { cwd: resolve(packagesRoot, target.directory), encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 })
+      if (output.trim() === '') throw new Error(`publint-all: pnpm pack --dry-run --json produced no output for ${target.directory}`)
+      for (const [name, files] of parsePackReport(output)) packed.set(name, files)
+    }
+  }))
+}
 const results = await runAll(packages, concurrency, packed)
 for (const result of results) printResult(result)
 
