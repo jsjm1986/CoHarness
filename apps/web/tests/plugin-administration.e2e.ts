@@ -49,7 +49,12 @@ it('installs a local bundle through the built Admin workflow and verifies the re
     let runtimePort = 0
     instances.portOf = async () => runtimePort
     let leases = 0
-    instances.operationRef = async (_target, delta, generation) => { expect(generation).toBe(1); leases += delta }
+    instances.operationRef = async (_target, delta, generation) => {
+      expect(generation).toBe(1)
+      leases += delta
+      const tag = delta > 0 ? 'lease-acquire' : 'lease-release'
+      console.log(`[diag] ${tag} leases:${leases} at:${new Error().stack?.split('\n')[2]?.trim() ?? ''}`)
+    }
     const deps: GatewayDeps = { cfg, instances, auth: new AuthService(db, cfg),
       users: new UserService(db, cfg), projects: new ProjectService(db, cfg), audit: new AuditService(db) }
     const admin = await deps.users.create({ username: 'admin', password: 'fixture-password', role: 'admin' })

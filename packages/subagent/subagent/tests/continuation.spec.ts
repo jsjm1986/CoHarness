@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { readdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -124,7 +124,19 @@ async function setupWith(
       // Disposing the whole fiber closes every session's write lease; a bare
       // persistence-fiber dispose would leave agent-owned handles to GC.
       await ctx.fiber.dispose()
-      rmSync(persistedRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+      try {
+        rmSync(persistedRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+      } catch (error) {
+        // Windows removal EPERM means a handle inside the tree is still open;
+        // name the survivors so the leak holder is identifiable from CI logs.
+        const survivors: string[] = []
+        try {
+          for (const entry of readdirSync(persistedRoot, { recursive: true, withFileTypes: true })) {
+            if (entry.isFile()) survivors.push(join(entry.parentPath, entry.name))
+          }
+        } catch { /* tree already gone */ }
+        throw new Error(`continuation cleanup failed; surviving files: ${survivors.join(', ') || '(none readable)'}`, { cause: error })
+      }
     })
   }
   await ctx.plugin(AgentLoop, { agents: [] })

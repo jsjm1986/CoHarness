@@ -81,9 +81,12 @@ describe('native process control deadlines', () => {
     }, { platform: 'win32' })
     let pid: number | undefined
     try {
+      // Pipe bytes survive process exit, so readiness is data-before-deadline,
+      // never data-before-exit: under load the exit event can be processed
+      // before the already-written output, and a done race would discard it.
       const [data] = await Promise.race([
         once(handle.stdout!, 'data'),
-        handle.done.then(() => { throw new Error('Owned command exited before readiness') }),
+        new Promise((_resolve, reject) => setTimeout(() => reject(new Error('Owned command produced no output before the readiness deadline')), 30_000)),
       ]) as [Buffer]
       pid = Number(data.toString('utf8'))
       expect(Number.isSafeInteger(pid) && pid > 0).toBe(true)
