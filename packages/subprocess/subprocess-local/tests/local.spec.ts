@@ -1032,7 +1032,7 @@ describe('LocalSubprocessRuntime', () => {
     const ctx = new Context()
     const fiber = await ctx.plugin(LocalSubprocessRuntime)
     const handle = await ctx.subprocess.spawn(spec('echo managed'))
-    expect(handle).not.toHaveProperty('pid')
+    expect(typeof handle.pid === 'number' && handle.pid > 0).toBe(true)
     const result = await handle.done
     expect(result.exitCode).toBe(0)
     expect(handle.collected.stdout!.readFrom(0).text).toBe('managed\n')
