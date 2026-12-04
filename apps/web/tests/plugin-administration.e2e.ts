@@ -3,6 +3,7 @@ import { responsiveBrowser, responsiveMobileEmulation } from './responsive-brows
 import { auditAdminState } from './admin-responsive-state.ts'
 import type { Locator, Route } from 'playwright'
 import { spawn } from 'node:child_process'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from 'node:fs/promises'
 import { parse as parseYaml } from 'yaml'
 import { generateKeyPairSync, randomUUID } from 'node:crypto'
@@ -25,6 +26,8 @@ import { AuditService } from '../../../gateway/src/audit.ts'
 import { InstanceManager } from '../../../gateway/src/instances.ts'
 import { GatewayPrincipalSigner, PRINCIPAL_HEADER } from '../../../gateway/src/principal.ts'
 import { GatewayPluginManagement } from '../../../gateway/src/plugin-management.ts'
+import { PluginStateError, readObservedState } from '../../../gateway/src/plugin-state.ts'
+import { INSTANCE_PROFILE } from '../../../gateway/src/instances.ts'
 import { createGatewayServer, type GatewayDeps } from '../../../gateway/src/server.ts'
 import { createAdminApiHandler } from '../../../gateway/src/admin-api.ts'
 import { RuntimeCatalogError, type RuntimeCatalogEntry, type RuntimeId, type RuntimeNodeId } from '../../../gateway/src/runtime-catalog.ts'
@@ -78,25 +81,137 @@ it('installs a local bundle through the built Admin workflow and verifies the re
       allocationReceipt: unsupportedAllocation, retire: unsupportedAllocation }
     deps.nodeServiceIdentity = { nodeId, organizationId: 'fixture', authorize: async () => { throw new Error('The plugin fixture has no node bridge') } }
     deps.pluginManagement = new GatewayPluginManagement(deps, new GatewayPrincipalSigner(pair.privateKey, 'fixture', 30000), nodeId)
-    const server = createGatewayServer(deps, { admin: createAdminApiHandler(deps), adminRoot: resolve(globalThis.process.env.DSH_ADMIN_ASSET_ROOT ?? 'gateway/public/admin') })
+    // In-memory fixture runtime plane: the production /internal/runtime/*
+    // endpoints are PostgreSQL-backed node infrastructure the fixture cannot
+    // host, so it authenticates the one credential it issued and answers the
+    // exact wire protocols — resource admission with admit-immediately
+    // semantics and administrator plugin management — in memory.
+    const fixturePolicy = {
+      sampleMs: 50, staleMs: 5000, cpuTarget: 0.9, eventLoopTargetMs: 100,
+      linuxMemoryReserveRatio: 0.1, maxQueued: 64, maxQueuedPerUser: 64,
+      maxQueuedPerProject: 64, maxQueuedBytes: 1048576, maxWaitMs: 30000,
+    }
+    // In-memory plugin desired-state and inventory stores mirroring the
+    // PostgreSQL semantics the admin workflow and the runtime wire protocol
+    // share: decimal revisions with optimistic concurrency, per-target rows.
+    const stateRows = new Map<string, { revision: number; state: unknown; applied: number }>()
+    const stateKey = (target: { kind: string; id: number }) => `${target.kind}:${target.id}`
+    const rowFor = (key: string) => stateRows.get(key) ?? { revision: 0, state: null, applied: 0 }
+    const fixturePluginState = {
+      async get(target: { kind: string; id: number }) {
+        const row = rowFor(stateKey(target))
+        return { revision: String(row.revision), state: row.state }
+      },
+      async set(target: { kind: string; id: number }, state: unknown, revision: unknown) {
+        const key = stateKey(target), row = rowFor(key)
+        if (String(row.revision) !== revision) throw new PluginStateError(409, 'plugin state changed; reload before saving')
+        if (state === null) stateRows.delete(key)
+        else stateRows.set(key, { ...row, revision: row.revision + 1, state })
+        return { revision: String(rowFor(key).revision), state: rowFor(key).state }
+      },
+      async readForSubject(subject: { target?: { kind: string; id: number } }) {
+        const row = rowFor(stateKey(subject.target ?? { kind: 'user', id: admin.id }))
+        return { revision: String(row.revision), state: row.state, appliedRevision: String(row.applied) }
+      },
+      async publishForSubject(subject: { target?: { kind: string; id: number } }, state: unknown, baseRevision: unknown) {
+        const key = stateKey(subject.target ?? { kind: 'user', id: admin.id }), row = rowFor(key)
+        if (typeof baseRevision !== 'string' || baseRevision !== String(row.revision)) {
+          return { status: 'conflict' as const, current: { revision: String(row.revision), state: row.state } }
+        }
+        stateRows.set(key, { ...row, revision: row.revision + 1, state })
+        return { status: 'applied' as const, revision: String(row.revision + 1) }
+      },
+      async markApplied(target: { kind: string; id: number }, revision: unknown) {
+        const key = stateKey(target), row = rowFor(key)
+        stateRows.set(key, { ...row, applied: typeof revision === 'string' ? Number(revision) : row.revision })
+      },
+      async applied(target: { kind: string; id: number }) { return String(rowFor(stateKey(target)).applied) },
+      async observed(dshHome: string) { return await readObservedState(join(dshHome, 'profiles', INSTANCE_PROFILE)) },
+      async projection() { return null },
+      async project() {},
+      async list() {
+        return [...stateRows.entries()].map(([key, row]) => {
+          const [kind, id] = key.split(':')
+          const entries = (row.state as { entries?: unknown[] })?.entries?.length ?? 0
+          return { target: { kind, id: Number(id) }, revision: String(row.revision), entries }
+        })
+      },
+    }
+    deps.pluginState = fixturePluginState as never
+    deps.pluginInventory = { async report() {}, async list() { return [] } }
+    deps.pluginAccess = {
+      async get(owner: unknown) { return { ...(owner as object), enabled: true, revision: '0' } },
+      async set(owner: unknown, enabled: unknown) { return { ...(owner as object), enabled, revision: '1' } },
+    } as never
+    const fixtureStateRead = () => fixturePluginState.readForSubject({})
+    const fixtureStatePublish = async (state: unknown, baseRevision: unknown) =>
+      await fixturePluginState.publishForSubject({}, state, baseRevision)
+    const replyFixture = (res: ServerResponse, status: number, payload?: unknown): true => {
+      res.writeHead(status, { 'content-type': 'application/json' })
+      res.end(payload === undefined ? '' : JSON.stringify(payload))
+      return true
+    }
+    const fixtureRuntime = (req: IncomingMessage, res: ServerResponse, pathname: string, body: string): boolean => {
+      const stateRead = req.method === 'GET' && pathname === '/internal/runtime/plugin-state'
+      if (req.method !== 'POST' && !stateRead) return false
+      const reply = (status: number, payload?: unknown) => replyFixture(res, status, payload)
+      if (pathname === '/internal/runtime/resources/register') return reply(200, { nextSequence: 1, policy: fixturePolicy })
+      if (pathname === '/internal/runtime/resources/request') return reply(200, { state: 'active' })
+      if (pathname === '/internal/runtime/resources/statuses') {
+        try {
+          const parsed = JSON.parse(body) as { operations?: unknown[] }
+          return reply(200, (parsed.operations ?? []).map(() => ({ state: 'active' })))
+        } catch { return reply(200, []) }
+      }
+      if (pathname === '/internal/runtime/resources/finish') return reply(200, {})
+      if (pathname === '/internal/runtime/plugin-management/authorize') return reply(204)
+      if (pathname === '/internal/runtime/plugin-state') return 'async'
+      if (pathname === '/internal/runtime/plugin-inventory' && req.method === 'POST') return reply(200, {})
+      return false
+    }
+    const server = createGatewayServer(deps, {
+      admin: createAdminApiHandler(deps), adminRoot: resolve(globalThis.process.env.DSH_ADMIN_ASSET_ROOT ?? 'gateway/public/admin'),
+      runtimeAuthorize: async (req) => {
+        const header = req.headers.authorization ?? ''
+        return header === 'Bearer fixture-runtime-token'
+          ? { organizationId: 'fixture', target: { kind: 'user', id: admin.id, runtimeId }, generation: 1 }
+          : false
+      },
+      runtime: async (req, res, pathname, body) => {
+        if (pathname === '/internal/runtime/plugin-state') {
+          const reply = (status: number, payload?: unknown) => replyFixture(res, status, payload)
+          if (req.method === 'GET') return reply(200, await fixtureStateRead())
+          if (req.method === 'POST') {
+            try {
+              const payload = JSON.parse(body) as { state?: unknown; baseRevision?: unknown }
+              const outcome = await fixtureStatePublish(payload.state, payload.baseRevision)
+              if (outcome.status === 'conflict') return reply(409, outcome.current)
+              return reply(200, { revision: outcome.revision })
+            } catch { return reply(400, { error: 'invalid plugin state report' }) }
+          }
+        }
+        return fixtureRuntime(req, res, pathname, body)
+      },
+    })
     await new Promise<void>(ready => server.listen(0, '127.0.0.1', ready))
     cleanup.push(() => new Promise<void>((resolve, reject) => {
       server.closeAllConnections()
       server.close((error) => { if (error) reject(error); else resolve() })
     }))
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`; cfg.publicOrigins.push(base)
+
     // Managed runtimes authenticate admin traffic by a verified principal against the credential
     // injected at launch; the fixture reproduces that launch contract with a patch overlay and a
     // credential file naming this test's signer public key and runtime identity.
     const overlay = join(root, 'gateway-runtime.patch.yml')
-    await writeFile(overlay, "- insert:\n    - id: gateway-runtime\n      name: '@deepseek-ai/dsh-gateway-runtime'\n")
+    await writeFile(overlay, "- insert:\n    - id: gateway-runtime\n      name: '@deepseek-ai/dsh-gateway-runtime'\n    - id: gateway-resource-budget\n      name: '@deepseek-ai/dsh-gateway-runtime/resource-budget'\n    - id: gateway-execution\n      name: '@deepseek-ai/dsh-gateway-execution'\n    - id: archive-gateway\n      name: '@deepseek-ai/dsh-archive-gateway'\n")
     const workspace = join(root, 'workspace')
     await mkdir(workspace, { recursive: true })
     await mkdir(home, { recursive: true })
     await writeFile(join(home, 'directory-grants.json'), JSON.stringify([{ path: workspace, mode: 'rw' }]))
     const credential = join(root, 'gateway-credential.json')
     await writeFile(credential, JSON.stringify({
-      version: 1, gatewayUrl: base, organization: 'fixture', token: 'fixture-runtime-token',
+      version: 1, gatewayUrl: base, organization: 'fixture', token: 'fixture-runtime-token', pluginInstallSources: 'registry,path',
       principalPublicKey: pair.publicKey.export({ format: 'pem', type: 'spki' }).toString(),
       runtime: { kind: 'user', id: admin.id, runtimeId, generation: 1 },
     }))
