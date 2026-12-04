@@ -1,6 +1,5 @@
 /** Native process helpers use the owning command's cleanup budget. */
 import { execFileSync, spawnSync } from 'node:child_process'
-import { once } from 'node:events'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createProcessInspector } from '../src/process-inspector.ts'
 import { createWindowsProcessInspector } from '../src/windows-inspector.ts'
@@ -75,21 +74,17 @@ describe('native process control deadlines', () => {
 
   it('carries the ordinary spawn budget into synchronous host-exit termination', async () => {
     const handle = spawnSubprocess({
-      argv: [process.execPath, '-e', 'process.stdout.write(String(process.pid)); setTimeout(() => process.exit(213), 5000)'],
+      argv: [process.execPath, '-e', 'setTimeout(() => process.exit(213), 5000)'],
       cwd: process.cwd(), graceMs: 47,
       stdio: { stdin: 'ignore', stdout: 'pipe', stderr: 'inherit' },
     }, { platform: 'win32' })
     let pid: number | undefined
     try {
-      // Pipe bytes survive process exit, so readiness is data-before-deadline,
-      // never data-before-exit: under load the exit event can be processed
-      // before the already-written output, and a done race would discard it.
-      const [data] = await Promise.race([
-        once(handle.stdout!, 'data'),
-        new Promise((_resolve, reject) => setTimeout(() => { reject(new Error('Owned command produced no output before the readiness deadline')) }, 30_000)),
-      ]) as [Buffer]
-      pid = Number(data.toString('utf8'))
-      expect(Number.isSafeInteger(pid) && pid > 0).toBe(true)
+      // The handle publishes the spawned pid directly; reading it back over
+      // stdout asked the Windows pipe chain for delivery it cannot guarantee
+      // under hosted-runner load.
+      pid = handle.pid
+      expect(pid !== undefined && Number.isSafeInteger(pid) && pid > 0).toBe(true)
       vi.mocked(spawnSync).mockImplementationOnce((_file, args) => {
         expect(args).toEqual(['/PID', String(pid), '/T', '/F'])
         process.kill(pid!, 'SIGKILL')

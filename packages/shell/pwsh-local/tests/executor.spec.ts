@@ -223,6 +223,7 @@ describe('spawn construction (pure, every platform)', () => {
     protected override spawnProcess(spec: SubprocessSpawnSpec): SubprocessHandle {
       this.specs.push(spec)
       return {
+        pid: undefined,
         control: undefined,
         stdin: undefined,
         stdout: undefined,
@@ -354,6 +355,7 @@ describe('background spawn failure (fake backend, every platform)', () => {
     }
     protected override spawnProcess(): SubprocessHandle {
       return {
+        pid: undefined,
         stdin: undefined,
         stdout: undefined,
         stderr: undefined,
@@ -394,6 +396,7 @@ describe('cancellation against a hanging backend (fake backend, every platform)'
     }
     protected override spawnProcess(): SubprocessHandle {
       return {
+        pid: undefined,
         stdin: undefined,
         stdout: undefined,
         stderr: undefined,

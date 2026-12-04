@@ -123,6 +123,7 @@ function fakeChild(): FakeChild {
     resolveDone({ exitCode: 0, signal: null })
   }
   const handle: SubprocessHandle = {
+    pid: undefined,
     control: undefined,
     stdin: toChild,
     stdout: fromChild,

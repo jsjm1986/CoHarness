@@ -1028,6 +1028,7 @@ describe('coverage seams', () => {
       graceMs: 1,
       stdio: { stdin: 'ignore', stdout: 'inherit', stderr: 'inherit' },
     }), {
+      pid: undefined,
       stdin: null,
       stdout: null,
       stderr: null,
@@ -1051,6 +1052,7 @@ describe('coverage seams', () => {
     const handle = bindManagedProcess(spec('true', {
       stdio: { stdin: 'ignore', stdout: 'inherit', stderr: 'inherit' },
     }), {
+      pid: undefined,
       stdin: null,
       stdout: null,
       stderr: null,
@@ -1083,6 +1085,7 @@ describe('coverage seams', () => {
     const handle = bindManagedProcess(spec('true', {
       stdio: { stdin: 'ignore', stdout: 'inherit', stderr: 'inherit' },
     }), {
+      pid: undefined,
       stdin: null,
       stdout: null,
       stderr: null,
@@ -1118,6 +1121,7 @@ describe('coverage seams', () => {
         graceMs: 10,
         stdio: { stdin: 'ignore', stdout: 'inherit', stderr: 'inherit' },
       }), {
+        pid: undefined,
         stdin: null,
         stdout: null,
         stderr: null,
@@ -1154,6 +1158,7 @@ describe('coverage seams', () => {
         graceMs: 10,
         stdio: { stdin: 'ignore', stdout: 'inherit', stderr: 'inherit' },
       }), {
+        pid: undefined,
         stdin: null,
         stdout: null,
         stderr: null,

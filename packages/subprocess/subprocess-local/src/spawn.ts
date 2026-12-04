@@ -432,6 +432,7 @@ export function bindManagedProcess(
   }
 
   return {
+    pid: launch.pid,
     /* v8 ignore start -- pipe-mode streams exist on every conforming launch;
        the null-coalesces guard an internal adapter defect only. */
     stdin: stdinMode === 'pipe' ? stdin ?? undefined : undefined,
@@ -496,6 +497,7 @@ export function spawnSubprocess(
     direct,
   )
   return bindManagedProcess(spec, {
+    pid,
     stdin: child.stdin,
     stdout: child.stdout,
     stderr: child.stderr,

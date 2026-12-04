@@ -66,6 +66,7 @@ function ordinary(control = false) {
   const terminate = vi.fn(finish)
   const waitForExit = vi.fn(async () => { await completion.promise; return true })
   const handle: SubprocessHandle = {
+    pid: undefined,
     stdin, stdout, stderr, control: channel, collected: {}, done: completion.promise, terminate, waitForExit,
   }
   return { handle, finish, completion, stdin, stdout, stderr, channel, terminate, waitForExit }

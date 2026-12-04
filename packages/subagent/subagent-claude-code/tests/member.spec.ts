@@ -77,6 +77,7 @@ function fakeChild(): SubprocessHandle {
     resolveDone({ exitCode: 0, signal: null })
   }
   return {
+    pid: undefined,
     control: undefined,
     stdin,
     stdout,

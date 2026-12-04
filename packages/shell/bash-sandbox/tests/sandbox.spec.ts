@@ -138,6 +138,7 @@ describe('the provider hand-off', () => {
     vi.spyOn(ctx.subprocess, 'spawn').mockImplementation(async () => {
       entered.resolve(undefined)
       return {
+        pid: undefined,
         stdin: undefined, stdout: undefined, stderr: undefined, control: undefined,
         collected: { stdout: reader, stderr: reader }, done: completion.promise,
         terminate: () => {}, waitForExit: () => Promise.resolve(true),
@@ -581,6 +582,7 @@ describe('background sandbox facts', () => {
       readFrom: () => ({ text: '', nextOffset: 0, lossy: false }),
     }
     vi.spyOn(ctx.subprocess, 'spawn').mockResolvedValue({
+      pid: undefined,
       control: undefined,
       stdin: undefined,
       stdout: undefined,

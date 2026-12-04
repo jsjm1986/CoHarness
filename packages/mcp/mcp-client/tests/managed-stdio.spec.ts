@@ -29,6 +29,7 @@ function processFixture(options: { missingPipe?: boolean; writeError?: boolean }
   const state = { unconfirmed: false, observationError: undefined as Error | undefined }
   const terminate = vi.fn(() => { done.resolve({ exitCode: null, signal: 'SIGTERM' }) })
   const handle: SubprocessHandle = {
+    pid: undefined,
     stdin, stdout: options.missingPipe ? undefined : stdout, stderr, control: undefined, collected: {}, done: done.promise, terminate,
     async waitForExit() { if (state.observationError !== undefined) throw state.observationError; return !state.unconfirmed },
   }

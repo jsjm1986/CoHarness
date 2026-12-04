@@ -408,6 +408,7 @@ it.each([undefined, 5000])('admits the compatibility read, writer and restorativ
     stdout.end('install progress\n')
     stderr.end()
     return {
+      pid: undefined,
       stdin: undefined, control: undefined,
       stdout: spec.stdio.stdout === 'pipe' ? stdout : undefined,
       stderr: spec.stdio.stderr === 'pipe' ? stderr : undefined,
@@ -464,6 +465,7 @@ it.each([true, false])('keeps the writer record only if launch failure leaves pr
 it('reports a managed executable startup failure after confirming its cleanup', async () => {
   const { context, dir } = fixture()
   const spawn: PackageProcessSpawn = async () => ({
+    pid: undefined,
     stdin: undefined, stdout: undefined, stderr: undefined, control: undefined, collected: {},
     done: Promise.resolve().then(() => { throw Object.assign(new Error('missing pnpm'), { code: 'ENOENT' }) }),
     terminate() {}, async waitForExit() { return true },
@@ -480,6 +482,7 @@ it('terminates the managed range when an installation produces no progress', asy
   const done = Promise.withResolvers<{ exitCode: null; signal: 'SIGTERM' }>()
   const terminate = vi.fn(() => { stdout.end(); done.resolve({ exitCode: null, signal: 'SIGTERM' }) })
   const spawn: PackageProcessSpawn = async () => ({
+    pid: undefined,
     stdin: undefined, stdout, stderr: undefined, control: undefined, collected: {},
     done: done.promise, terminate, async waitForExit() { return true },
   })
@@ -497,6 +500,7 @@ it('returns a managed inspection startup error and propagates unconfirmed regist
     timeoutMs: 3000, spawn: async () => { throw failure },
   })).resolves.toMatchObject({ exitCode: null, cause: failure })
   const spawn: PackageProcessSpawn = async () => ({
+    pid: undefined,
     stdin: undefined, stdout: undefined, stderr: undefined, control: undefined, collected: {},
     done: Promise.resolve({ exitCode: 0, signal: null }), terminate() {}, async waitForExit() { return false },
   })

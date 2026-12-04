@@ -155,6 +155,7 @@ it('writes managed Git diagnostics before releasing the request', async () => {
   stderr.end('0123456789')
   const waitForExit = vi.fn(async () => true)
   const spawn = vi.fn<PackageProcessSpawn>(async () => ({
+    pid: undefined,
     stdin: undefined, control: undefined, stdout, stderr, collected: {},
     done: Promise.resolve({ exitCode: 128, signal: null }), terminate() {}, waitForExit,
   }))
@@ -176,6 +177,7 @@ it('reports a managed Git startup failure even when no streams were allocated', 
   const result = await checkGithubConnection(parseInstallSpec('github:acme/plugin'), dir, {
     env, timeoutMs: 3000, outputBytes: 400, signal: controller.signal,
     spawn: async () => ({
+      pid: undefined,
       stdin: undefined, stdout: undefined, stderr: undefined, control: undefined, collected: {},
       done: Promise.resolve().then(() => { throw Object.assign(new Error('missing git'), { code: 'ENOENT' }) }),
       terminate() {}, waitForExit: cleaned,
@@ -196,6 +198,7 @@ it('reports a managed deadline even when Git exits normally after cancellation',
       spawn: async () => {
         deadline.abort()
         return {
+          pid: undefined,
           stdin: undefined, stdout: undefined, stderr: undefined, control: undefined, collected: {},
           done: Promise.resolve({ exitCode: 0, signal: null }), terminate() {}, async waitForExit() { return true },
         }
@@ -213,6 +216,7 @@ it('closes captured Git output when the managed range cannot be observed', async
   await expect(checkGithubConnection(parseInstallSpec('github:acme/plugin'), dir, {
     env, timeoutMs: 3000, outputBytes: 400, signal: controller.signal,
     spawn: async () => ({
+      pid: undefined,
       stdin: undefined, stdout: undefined, stderr, control: undefined, collected: {},
       done: Promise.resolve({ exitCode: 0, signal: null }), terminate, async waitForExit() { return false },
     }),

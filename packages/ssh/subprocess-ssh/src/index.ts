@@ -19,6 +19,8 @@ class RemoteCleanupError extends AggregateError {}
 
 /** One remote ordinary process; stdin and control remain usable during asynchronous SSH allocation. */
 class RemoteProcess implements SubprocessHandle {
+  /** The remote host's process id is not a local scheduling or signalling token. */
+  readonly pid: number | undefined = undefined
   readonly stdin: Writable | undefined
   readonly stdout: Readable | undefined
   readonly stderr: Readable | undefined

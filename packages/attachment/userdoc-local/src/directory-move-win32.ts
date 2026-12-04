@@ -104,6 +104,12 @@ export async function withWindowsDirectoryMove<T>(
       if ((flags & MOVEFILE_REPLACE_EXISTING) !== 0 && !(await lstat(target)).isFile()) {
         throw new Error('A regular private move placeholder is required.')
       }
+      // Windows MoveFileExW may complete a directory-over-file replacement that
+      // POSIX rename refuses; the file-over-file contract is enforced here, not
+      // delegated to platform behavior.
+      if ((flags & MOVEFILE_REPLACE_EXISTING) !== 0 && !(await lstat(source)).isFile()) {
+        throw new Error('A regular private move source is required.')
+      }
       const sourcePath = toNamespacedPath(source), targetPath = toNamespacedPath(target)
       await new Promise<void>((accept, reject) => {
         // Write-through completion is real I/O and stays off the JS thread, but

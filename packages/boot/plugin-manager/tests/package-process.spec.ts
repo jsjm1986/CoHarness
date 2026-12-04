@@ -7,6 +7,7 @@ import { capturePackageProcess, confirmPackageProcessExit, packageProcessArgv } 
 
 function processHandle(overrides: Partial<SubprocessHandle> = {}): SubprocessHandle {
   return {
+    pid: undefined,
     stdin: undefined, stdout: undefined, stderr: undefined, control: undefined, collected: {},
     done: Promise.resolve({ exitCode: 0, signal: null }),
     terminate: vi.fn(), waitForExit: vi.fn(async () => true), ...overrides,

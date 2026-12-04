@@ -38,6 +38,7 @@ async function owned(options: { missingStderr?: boolean } = {}) {
     done.resolve({ exitCode: 0, signal: null })
   })
   const handle: SubprocessHandle = {
+    pid: undefined,
     stdin: undefined, stdout: undefined, stderr: options.missingStderr ? undefined : stderr, control: undefined, collected: {},
     done: done.promise, terminate,
     async waitForExit() { if (range.error !== undefined) throw range.error; return range.confirmed },

@@ -32,6 +32,7 @@ async function setup() {
   const terminate = vi.fn(() => { completion.resolve({ exitCode: null, signal: 'SIGTERM' }) })
   const output = { readFrom: () => ({ text: '', nextOffset: 0, lossy: false }) }
   const handle: SubprocessHandle = {
+    pid: undefined,
     stdin: undefined, stdout: undefined, stderr: undefined, control: undefined,
     collected: { stdout: output, stderr: output }, done: completion.promise,
     terminate, waitForExit: async () => { await completion.promise; return true },

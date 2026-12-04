@@ -108,6 +108,7 @@ class FakeReader implements SubprocessOutputReader {
  * abort→terminate escalation.
  */
 class FakeHandle implements SubprocessHandle {
+  readonly pid = undefined
   readonly control = undefined
   readonly stdin = undefined
   readonly stdout = undefined

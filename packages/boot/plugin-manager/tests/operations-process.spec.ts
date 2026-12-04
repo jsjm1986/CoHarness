@@ -153,6 +153,7 @@ it.each([true, false])('settles a managed writer only after its range is confirm
     calls++
     expect(JSON.parse(readFileSync(record, 'utf8'))).toEqual({ managed: true })
     return {
+      pid: undefined,
       stdin: undefined, stdout: undefined, stderr: undefined, control: undefined, collected: {},
       done: Promise.resolve({ exitCode: 0, signal: null }),
       terminate() {},

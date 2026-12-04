@@ -171,6 +171,7 @@ function fakeChild(options: FakeChildOptions = {}): FakeChild {
     })
   })
   const handle: SubprocessHandle = {
+    pid: undefined,
     control: undefined,
     stdin,
     stdout,

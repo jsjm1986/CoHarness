@@ -238,12 +238,14 @@ describe('local user-document service', () => {
     })
     expect(duplicate.receivedBytes).toBe(bytes.byteLength)
     expect((await service.completeUpload(session.uploadId, digest)).state).toBe('verifying')
-    let completed = await service.inspectUpload(session.uploadId)
-    for (let attempt = 0; completed.state === 'verifying' && attempt < 50; attempt += 1) {
-      await new Promise(resolve => setTimeout(resolve, 2))
-      completed = await service.inspectUpload(session.uploadId)
-    }
-    expect(completed.state).toBe('complete')
+    // Verification is genuinely asynchronous; wait on the state itself with a
+    // bounded observation window instead of a wall-clock guess calibrated for
+    // fast machines.
+    const completed = await vi.waitFor(async () => {
+      const inspected = await service.inspectUpload(session.uploadId)
+      expect(inspected.state).toBe('complete')
+      return inspected
+    }, { timeout: 10_000, interval: 20 })
     expect(completed.ref).toMatchObject({ name: 'resume.txt', bytes: 5 })
     expect(await service.list()).toHaveLength(1)
   })

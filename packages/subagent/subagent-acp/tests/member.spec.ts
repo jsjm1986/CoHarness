@@ -660,6 +660,7 @@ describe('AcpMemberTransport startup failures', () => {
   it('rejects a child handle that dropped a piped protocol stream', async () => {
     const dir = root()
     const stubHandle: SubprocessHandle = {
+      pid: undefined,
       control: undefined,
       stdin: undefined,
       stdout: undefined,
