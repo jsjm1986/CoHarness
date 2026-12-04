@@ -333,6 +333,10 @@ describe('headless runner', () => {
     const original = Object.getOwnPropertyDescriptor(process, 'stdin')
     try {
       const errored = new PassThrough()
+      // destroy(err) also emits 'error' asynchronously; readStdin rejects from
+      // the synchronous `errored` property without ever attaching a listener,
+      // so the test itself consumes the event to keep the worker clean.
+      errored.on('error', () => {})
       errored.destroy(new Error('stdin fault'))
       Object.defineProperty(process, 'stdin', { value: errored, configurable: true })
       await expect(originalInternals.readStdin(new AbortController().signal)).rejects.toThrow('stdin fault')
