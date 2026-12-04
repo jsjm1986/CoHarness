@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for 2026-12-04-subprocess-handle-pid.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-04-subprocess-handle-pid.md
+document:
+  en: 09c85036796182512f68ebe61b828f7a72a2826f
+  zh: ad328dd0e5164a4ef79ed90ff9ccc760dde40aeb
+/agent-note-subprocesshandle-exposes-the-spawned-pid-directly:
+  en: 28ea26e624e0bfed
+  zh: 44eadf13859a4ba8
+/agent-note-subprocesshandle-exposes-the-spawned-pid-directly/problem:
+  en: 3d7c612b133c67d3
+  zh: c2e885994e105434
+/agent-note-subprocesshandle-exposes-the-spawned-pid-directly/decision:
+  en: d1ae7a906faa9422
+  zh: dbcffe7cac8b846f
+/agent-note-subprocesshandle-exposes-the-spawned-pid-directly/alternatives-considered:
+  en: 20dc446c09b9d892
+  zh: 1fb1f619b17b0a59
+/agent-note-subprocesshandle-exposes-the-spawned-pid-directly/consequences:
+  en: e079535963ba6c97
+  zh: bc3c5b6dfb9b263f
+/agent-note-subprocesshandle-exposes-the-spawned-pid-directly/verification:
+  en: 62cad775b77e90d9
+  zh: a8018b0d86689876
