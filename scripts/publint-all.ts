@@ -1,6 +1,7 @@
 /** Check the files selected by pnpm pack for the dsh release family. */
 
-import { execFileSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { readFileSync } from 'node:fs'
 import { posix, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -8,6 +9,8 @@ import { publint, type Message, type PackFile } from 'publint'
 import { formatMessage } from 'publint/utils'
 import ts from 'typescript'
 import { defaultParallelism } from './parallelism.ts'
+
+const execFileAsync = promisify(execFile)
 import { isBrowserBundleFormatFalsePositive } from './publint-browser-format.ts'
 import { releaseFamily, type ReleaseMember } from './release/families.ts'
 import { pnpmCommand } from './release/process.ts'
@@ -235,7 +238,7 @@ const packed = new Map<string, readonly string[]>()
       nextPack += 1
       const target = packages[index]
       if (target === undefined) return
-      const output = execFileSync(pnpm, [
+      const { stdout: output } = await execFileAsync(pnpm, [
         ...prefix, 'pack', '--dry-run', '--json', '--config.ignore-scripts=true',
       ], { cwd: resolve(packagesRoot, target.directory), encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 })
       if (output.trim() === '') throw new Error(`publint-all: pnpm pack --dry-run --json produced no output for ${target.directory}`)
