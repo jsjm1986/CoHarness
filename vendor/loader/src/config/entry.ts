@@ -234,7 +234,8 @@ export class Entry {
     } finally {
       this._initTask = undefined
     }
-    if ((!wasDisabled && this.disabled) || this._initGeneration !== generation || this.parent.tree.store[this.options.id] !== this || this.parent.ctx.fiber.uid === null) return
+    const superseded = this._initGeneration !== generation
+    if ((this.disabled && (!wasDisabled || superseded)) || this.parent.tree.store[this.options.id] !== this || this.parent.ctx.fiber.uid === null) return
     const plugin = this.loader.unwrapExports(moduleNamespace)
     this._patchContext([])
     this.loader.showLog(this, 'apply')

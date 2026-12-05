@@ -457,6 +457,34 @@ describe('vendored Cordis, Loader, and Include lifecycle guards', () => {
     }
   })
 
+  it('mounts an entry that is disabled and then re-enabled during its pending import', async () => {
+    const { ctx, include } = await bootTree('[]\n')
+    const importEntered = Promise.withResolvers<undefined>()
+    const releaseImport = Promise.withResolvers<undefined>()
+    let applyCalls = 0
+    vi.spyOn(include, 'import').mockImplementationOnce(async () => {
+      importEntered.resolve(undefined)
+      await releaseImport.promise
+      return { name: 'late-mount', apply() { applyCalls += 1 } }
+    })
+    try {
+      const creating = include.create({ name: './late.mjs' })
+      await importEntered.promise
+      const entry = Object.values(include.store)[0]!
+      await entry.update({ disabled: true })
+      const reenabling = entry.update({ disabled: null })
+      releaseImport.resolve(undefined)
+      await Promise.all([creating, reenabling])
+      await ctx.loader.await()
+      expect(entry.options.disabled).toBeUndefined()
+      expect(applyCalls).toBe(1)
+      expect(entry.fiber?.uid).toBeTruthy()
+    } finally {
+      releaseImport.resolve(undefined)
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('keeps the base config file untouched on Include.write() while runtime patches are active', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'dsh-patched-write-'))
     tempRoots.push(dir)
