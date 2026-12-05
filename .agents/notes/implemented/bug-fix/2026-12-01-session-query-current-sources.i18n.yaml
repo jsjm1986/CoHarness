@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-01-session-query-current-sources.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-01-session-query-current-sources.md
+document:
+  en: 56c99cadce21dbed5ef47549d8ad1d21378e8576
+  zh: aa74ffcd3c8242ddfdd33d98a9576f379c92cd49
+/agent-note-match-session-reads-to-the-log-and-source-owner:
+  en: 62c477107ca46067
+  zh: 36ab2dbf5c2ef543
+/agent-note-match-session-reads-to-the-log-and-source-owner/problem:
+  en: 4e20fab2974bc88c
+  zh: aa4f74c30953c057
+/agent-note-match-session-reads-to-the-log-and-source-owner/decision:
+  en: 21e011db6d834a70
+  zh: c4d49b0e04354eaf
+/agent-note-match-session-reads-to-the-log-and-source-owner/alternatives-considered:
+  en: 521699ae7f52d760
+  zh: a580005caa25f1e8
+/agent-note-match-session-reads-to-the-log-and-source-owner/consequences:
+  en: 188d5174d129363a
+  zh: 507a286dc55d79d5

@@ -48,6 +48,7 @@ describe.skipIf(!built)('built index parsing (plain node)', () => {
       }
       class Manager extends Service {
         constructor(ctx) { super(ctx, 'pluginManager') }
+        approvedMarketIndexes() { return undefined }
         listBundles() { return Promise.resolve([]) }
         listVersionExemptions() { return { exemptions: {}, warnings: [] } }
       }

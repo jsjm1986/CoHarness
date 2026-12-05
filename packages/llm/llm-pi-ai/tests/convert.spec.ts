@@ -1302,6 +1302,18 @@ describe('toStreamChunks', () => {
     ])
   })
 
+  it('keeps terminal decisions when the provider reports invalid usage', async () => {
+    const invalid = usage(10, -1)
+    const done = await collect(toStreamChunks(feed({
+      type: 'done', reason: 'stop', message: assistant({ usage: invalid }),
+    })))
+    const failed = await collect(toStreamChunks(feed({
+      type: 'error', reason: 'error', error: assistant({ usage: invalid, stopReason: 'error', errorMessage: 'unavailable' }),
+    })))
+    expect(done.map(chunk => chunk.type)).toEqual(['finish'])
+    expect(failed).toEqual([{ type: 'finish', reason: { kind: 'error', failure: { message: 'unavailable', code: 'PI_AI_ERROR' } } }])
+  })
+
   it('maps aborted error events to aborted finish', async () => {
     const error = assistant({ stopReason: 'aborted' })
     const chunks = await collect(toStreamChunks(feed({ type: 'error', reason: 'aborted', error })))
@@ -1327,6 +1339,9 @@ describe('toStreamChunks', () => {
 })
 
 describe('mapStopReason / mapUsage', () => {
+  it.each([-1, 0.5, Number.NaN])('omits a malformed provider count (%s)', (negative) => {
+    expect(mapUsage(usage(10, negative))).toBeUndefined()
+  })
   it.each([
     ['stop', { kind: 'stop' }],
     ['length', { kind: 'max-tokens' }],

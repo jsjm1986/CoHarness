@@ -2,6 +2,7 @@
 
 import { createLazyRequire } from '@deepseek-ai/dsh-lazy-require'
 import {
+  allocPtrSlot,
   ERROR_INSUFFICIENT_BUFFER,
   Win32Error,
   extendWin32ProcessBindings,
@@ -93,6 +94,7 @@ export interface Win32Bindings extends Win32ProcessBindings {
     flagsAndAttributes: number,
     templateFile: null,
   ): NativePtr
+  getFileInformationByHandleEx(file: NativePtr, informationClass: number, buffer: Buffer, size: number): number
   lockFileEx(
     file: NativePtr,
     flags: number,
@@ -145,6 +147,30 @@ export function ptrAddress(ptr: NativePtr): bigint {
  */
 export function allocBytes(length: number): NativePtr {
   return requireKoffi().alloc('uint8', length) as NativePtr
+}
+
+/** Release a block owned by Koffi.
+ * @param pointer - pointer returned by a Koffi allocator.
+ */
+export function freeAllocatedMemory(pointer: NativePtr): void {
+  requireKoffi().free(pointer)
+}
+
+/** Own pointer out-parameters until a synchronous Win32 operation finishes.
+ * @param operation - callback that allocates and borrows each required slot.
+ * @returns the operation result.
+ */
+export function withPointerSlots<T>(operation: (allocate: () => NativePtr) => T): T {
+  const slots: NativePtr[] = []
+  try {
+    return operation(() => {
+      const slot = allocPtrSlot()
+      slots.push(slot)
+      return slot
+    })
+  } finally {
+    for (const slot of slots) freeAllocatedMemory(slot)
+  }
 }
 
 /**
@@ -268,6 +294,7 @@ function bindings(): Win32Bindings {
     createFileW: bind(kernel32, 'CreateFileW', PVOID, [
       'str16', 'uint32', 'uint32', PVOID, 'uint32', 'uint32', PVOID,
     ]),
+    getFileInformationByHandleEx: bind(kernel32, 'GetFileInformationByHandleEx', 'int', [PVOID, 'int', PVOID, 'uint32']),
     lockFileEx: bind(kernel32, 'LockFileEx', 'int', [
       PVOID, 'uint32', 'uint32', 'uint32', 'uint32', PVOID,
     ]),

@@ -8,6 +8,8 @@ export function installWindowsObservationInput(inspectorEntry, posix, ownedPids)
   const require = createRequire(inspectorEntry), koffi = require('koffi')
   const originalLoad = koffi.load, originalSpawnSync = childProcess.spawnSync
   const originalCommand = childProcess.execFileSync
+  const originalSystemRoot = process.env.SystemRoot
+  process.env.SystemRoot = 'R:\\Windows'
   let unavailable = false, error = 18, nextHandle = 2000n, row = 0, rows = []
   const handles = new Map()
   const writeRow = entry => {
@@ -58,7 +60,7 @@ export function installWindowsObservationInput(inspectorEntry, posix, ownedPids)
     } }
   }
   childProcess.spawnSync = (...args) => {
-    if (args[0] !== 'taskkill') return originalSpawnSync(...args)
+    if (args[0] !== 'R:\\Windows\\System32\\taskkill.exe') return originalSpawnSync(...args)
     const pid = Number(args[1][1])
     assert.ok(ownedPids().includes(pid), 'Only the fixture terminal and its captured descendant may receive taskkill')
     const identity = posix.snapshot().tree(pid).find(member => member.pid === pid)
@@ -68,6 +70,12 @@ export function installWindowsObservationInput(inspectorEntry, posix, ownedPids)
   syncBuiltinESMExports()
   return {
     setUnavailable(value) { unavailable = value },
-    restore() { koffi.load = originalLoad; childProcess.spawnSync = originalSpawnSync; syncBuiltinESMExports() },
+    restore() {
+      if (originalSystemRoot === undefined) delete process.env.SystemRoot
+      else process.env.SystemRoot = originalSystemRoot
+      koffi.load = originalLoad
+      childProcess.spawnSync = originalSpawnSync
+      syncBuiltinESMExports()
+    },
   }
 }

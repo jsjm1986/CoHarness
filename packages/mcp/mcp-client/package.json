@@ -29,6 +29,7 @@
     "lib/index.js",
     "lib/deadline-*.js",
     "lib/generation-*.js",
+    "lib/limits-*.js",
     "lib/types/**/*.js",
     "lib/types/**/*.d.ts"
   ],

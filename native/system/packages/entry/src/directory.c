@@ -209,10 +209,10 @@ static void execute_directory(napi_env env, void *data) {
       struct attrlist attributes = { .bitmapcount = ATTR_BIT_MAP_COUNT, .volattr = ATTR_VOL_INFO | ATTR_VOL_UUID };
       struct { uint32_t length; unsigned char uuid[16]; } result = {0};
       if (fgetattrlist(handle->fd, &attributes, &result, sizeof(result), 0) != 0) {
-        request->error = errno;
+        if (errno != ENOTSUP && errno != EOPNOTSUPP && errno != EINVAL) request->error = errno;
         return;
       }
-      if (result.length != sizeof(result)) { request->error = EIO; return; }
+      if (result.length != sizeof(result)) return;
       memcpy(request->volume, result.uuid, sizeof(request->volume));
 #elif defined(__linux__)
       struct statfs filesystem;

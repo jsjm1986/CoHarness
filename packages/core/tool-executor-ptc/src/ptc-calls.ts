@@ -19,7 +19,7 @@ interface Reset {
 
 /** Serializes recovery with complete calls, including their nested-tool cleanup. */
 export class PtcCalls {
-  private readonly calls = new Map<SessionId, Set<Call>>()
+  private readonly calls = new Map<SessionId | undefined, Set<Call>>()
   private readonly resets = new Map<SessionId, Reset>()
   private disposed = false
 
@@ -45,16 +45,16 @@ export class PtcCalls {
 
   /**
    * Await canceled predecessors before resolving authority and admitting a call.
-   * @param sessionId - Calling Session.
+   * @param sessionId - Session owning a retained or policy-bound environment, or undefined for lifetime tracking only.
    * @param signal - Caller cancellation.
    * @param mode - Current standing mode, if supported, read after preceding cleanup.
    * @param run - Complete call, including nested-tool cleanup.
    * @returns The call result.
    */
   async run<T>(
-    sessionId: SessionId, signal: AbortSignal, mode: () => SandboxMode | undefined, run: (signal: AbortSignal) => Promise<T>,
+    sessionId: SessionId | undefined, signal: AbortSignal, mode: () => SandboxMode | undefined, run: (signal: AbortSignal) => Promise<T>,
   ): Promise<T> {
-    for (;;) {
+    while (sessionId !== undefined) {
       const reset = this.resets.get(sessionId)
       if (reset !== undefined) {
         try { await reset.done } catch (error) {

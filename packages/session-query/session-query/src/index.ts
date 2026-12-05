@@ -10,8 +10,10 @@ import {
   SessionSeq,
   snapshotSessionEvent,
   type SessionId,
+  type SessionMessageProjection,
   type SessionSeq as SessionSeqType,
 } from '@deepseek-ai/dsh-session'
+import { currentSessionMessageProjections } from '@deepseek-ai/dsh-session-format-catalog/message-projections'
 import { foldSessionTitle } from '@deepseek-ai/dsh-session-title'
 import type { SessionTitleSnapshot } from '@deepseek-ai/dsh-session-title'
 import type {
@@ -196,6 +198,7 @@ export abstract class SessionQueryEngine extends Service {
       loaded.events,
       loaded.header,
       loaded.inheritedEventCount,
+      this.messageProjections(),
     )
     return {
       session: structuredClone(loaded.header),
@@ -275,7 +278,7 @@ export abstract class SessionQueryEngine extends Service {
    */
   async listEvents(sessionId: SessionId): Promise<SessionEventRecord[]> {
     const loaded = await this._corpus.load(sessionId)
-    return tracing.eventRecords(sessionId, loaded.events)
+    return tracing.eventRecords(sessionId, loaded.events, this.messageProjections())
   }
 
   /**
@@ -320,7 +323,7 @@ export abstract class SessionQueryEngine extends Service {
       session: structuredClone(loaded.header),
       inheritedEventCount: loaded.inheritedEventCount,
       capturedThroughSeq: loaded.events.at(-1)?.seq ?? null,
-      events: tracing.currentSurfaceEvents(sessionId, loaded.events),
+      events: tracing.currentSurfaceEvents(sessionId, loaded.events, this.messageProjections()),
     }
   }
 
@@ -349,8 +352,15 @@ export abstract class SessionQueryEngine extends Service {
     signal?.throwIfAborted()
     return {
       session: loaded.header,
-      ...tracing.traceEvent(request.sessionId, loaded.events, request.seq),
+      ...tracing.traceEvent(request.sessionId, loaded.events, request.seq, this.messageProjections()),
     }
+  }
+
+  private messageProjections(): readonly SessionMessageProjection[] {
+    const configured = this.ctx.sessions.messageProjections
+    if (configured.length === 0) return currentSessionMessageProjections
+    const types = new Set(configured.map(projection => projection.type))
+    return [...configured, ...currentSessionMessageProjections.filter(projection => !types.has(projection.type))]
   }
 
   /**

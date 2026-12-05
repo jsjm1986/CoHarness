@@ -32,6 +32,7 @@ async function setup() {
   const terminate = vi.fn(() => { completion.resolve({ exitCode: null, signal: 'SIGTERM' }) })
   const output = { readFrom: () => ({ text: '', nextOffset: 0, lossy: false }) }
   const handle: SubprocessHandle = {
+    pid: undefined,
     stdin: undefined, stdout: undefined, stderr: undefined, control: undefined,
     collected: { stdout: output, stderr: output }, done: completion.promise,
     terminate, waitForExit: async () => { await completion.promise; return true },
@@ -86,9 +87,13 @@ describe('pwsh preparation deadline', () => {
       sandbox: { mode: 'read-only', denied: false },
     })
     expect(test.spawn).not.toHaveBeenCalled()
+    let disposed = false
+    const disposing = test.ctx.fiber.dispose().then(() => { disposed = true })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(disposed).toBe(false)
     if (late === 'success') test.prepared.resolve(test.wrap)
     else test.prepared.reject(new Error('late preparation rejection'))
-    await vi.advanceTimersByTimeAsync(0)
+    await disposing
     expect(test.spawn).not.toHaveBeenCalled()
     expect(vi.getTimerCount()).toBe(0)
   })
@@ -133,7 +138,7 @@ describe('pwsh preparation deadline', () => {
     signal?.addEventListener('abort', () => { controller.abort(new Error('later caller abort')) }, { once: true })
     await vi.advanceTimersByTimeAsync(10)
     expect(controller.signal.aborted).toBe(true)
-    expect(run.observed.result).toMatchObject({ timedOut: true, aborted: false })
+    await expect(run.promise).resolves.toMatchObject({ timedOut: true, aborted: false })
     expect(test.spawn).not.toHaveBeenCalled()
   })
 

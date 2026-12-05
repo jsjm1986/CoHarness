@@ -1,5 +1,5 @@
 import { spawnSync as nodeSpawnSync } from 'node:child_process'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   createWindowsProcessInspector,
   isInvalidHandle,
@@ -12,6 +12,7 @@ import type {
   WindowsProcessInspectorInternals,
   WindowsProcessState,
 } from '@deepseek-ai/dsh-subprocess-local/src/windows-inspector.ts'
+import type { ProcessInspector } from '../src/process-inspector.ts'
 
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:child_process')>()
@@ -27,7 +28,12 @@ function fakeInternals() {
     counts,
     internals: {
       snapshot: () => { counts.enumerations += 1; return [...entries] },
-      processState: (pid) => { counts.stateReads += 1; return states.get(pid) },
+      processState: (pid, observe) => {
+        counts.stateReads += 1
+        const state = states.get(pid)
+        if (state !== undefined) observe?.(state)
+        return state
+      },
       taskkill: (pid: number, force: boolean) => { kills.push([pid, force]) },
     } satisfies WindowsProcessInspectorInternals,
     add(entry: ProcessEntry, started?: string, active = true): void {
@@ -93,6 +99,8 @@ describe('windowsProcessTree', () => {
 
 describe('WindowsProcessInspector (injected internals)', () => {
   it('hides the default taskkill helper window for both termination tiers', () => {
+    vi.stubEnv('SystemRoot', 'R:\\Windows')
+    onTestFinished(() => { vi.unstubAllEnvs() })
     const taskkill = vi.mocked(nodeSpawnSync)
     taskkill.mockReturnValueOnce({} as never).mockReturnValueOnce({} as never)
     const inspector = createWindowsProcessInspector(1000)
@@ -102,22 +110,22 @@ describe('WindowsProcessInspector (injected internals)', () => {
     expect(taskkill).toHaveBeenCalledTimes(2)
     expect(taskkill).toHaveBeenNthCalledWith(
       1,
-      'taskkill',
+      'R:\\Windows\\System32\\taskkill.exe',
       ['/PID', '77', '/T', '/F'],
       { stdio: 'ignore', windowsHide: true, timeout: 1000, killSignal: 'SIGKILL' },
     )
     expect(taskkill).toHaveBeenNthCalledWith(
       2,
-      'taskkill',
+      'R:\\Windows\\System32\\taskkill.exe',
       ['/PID', '78', '/T'],
       { stdio: 'ignore', windowsHide: true, timeout: 1000, killSignal: 'SIGKILL' },
     )
   })
 
-  it('exposes the shell pid as the pseudo foreground group and never proves stdin waits', () => {
+  it('keeps unsupported Windows foreground and input reads unknown', () => {
     const fake = fakeInternals()
-    const inspector = new WindowsProcessInspector(1000, fake.internals)
-    expect(inspector.foregroundPgid(77)).toBe(77)
+    const inspector: ProcessInspector = new WindowsProcessInspector(1000, fake.internals)
+    expect(inspector.foregroundPgid(77)).toBeUndefined()
     expect(inspector.isStdinWaiting(77, 10)).toBe(false)
     expect(inspector.snapshot().session(77)).toEqual([])
   })
@@ -159,6 +167,24 @@ describe('WindowsProcessInspector (injected internals)', () => {
     expect(fake.kills).toEqual([[10, true]])
   })
 
+  it('keeps the observed process object through tree signalling', () => {
+    const fake = fakeInternals()
+    const operations: string[] = []
+    const inspector = new WindowsProcessInspector(1000, {
+      ...fake.internals,
+      processState: (_pid, observe) => {
+        const state = { started: 'exact', active: true }
+        operations.push('opened')
+        observe?.(state)
+        operations.push('closed')
+        return state
+      },
+      taskkill: () => { operations.push('signalled') },
+    })
+    inspector.signalProcess({ pid: 10, started: 'exact' }, 'SIGKILL')
+    expect(operations).toEqual(['opened', 'signalled', 'closed'])
+  })
+
   it('accepts an injected internals factory through the creator', () => {
     const fake = fakeInternals()
     expect(createWindowsProcessInspector(1000, fake.internals)).toBeInstanceOf(WindowsProcessInspector)
@@ -182,12 +208,12 @@ const win32 = process.platform === 'win32' ? describe : describe.skip
 
 win32('WindowsProcessInspector over the real koffi bindings', () => {
   it('walks the live process table from the test runner itself', () => {
-    const inspector = createWindowsProcessInspector(1000)
+    const inspector: ProcessInspector = createWindowsProcessInspector(1000)
     const tree = inspector.snapshot().tree(process.pid)
     const self = tree.find(member => member.pid === process.pid)
     expect(self).toBeDefined()
     expect(inspector.snapshot().alive(self!)).toBe(true)
-    expect(inspector.foregroundPgid(process.pid)).toBe(process.pid)
+    expect(inspector.foregroundPgid(process.pid)).toBeUndefined()
   })
 
   it('reports absent process identities and no-ops tree signalling', () => {

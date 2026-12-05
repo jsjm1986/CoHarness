@@ -51,7 +51,7 @@ On a `turn/end` observed with `reason.kind === 'completed'`, the pass skips when
 - no `llm` service is present or no provider/model resolves (one warning per session);
 - the session's durable extraction cursor already reached this `turn/end`'s seq — interrupted passes review the same slice again.
 
-Otherwise the replayed prefix plus the verbatim extraction instruction (with the current catalog and the write cap interpolated) streams as one `purpose: 'memory'` request; the model drives the restricted tool loop below. The extraction cursor commits only after the loop completes, so a cancelled or failed pass re-reviews the same slice next time.
+Otherwise the replayed prefix plus the verbatim extraction instruction (with the current catalog and the write cap interpolated) streams as one `purpose: 'memory'` request; the model drives the restricted tool loop below. Both extraction and consolidation copy catalog rows literally into their instructions. The extraction cursor commits only after the loop completes, so a cancelled or failed pass re-reviews the same slice next time.
 
 The pending slot retains the latest capture eligible for extraction. A later acknowledgement or turn that already performed a memory write cannot replace it: its replay prefix, cursor target, and triggering participant remain together. When no eligible capture is pending, later completed turns can replace the slot for consolidation evaluation.
 

@@ -1,7 +1,8 @@
 /** Test-owned workspaces face: the renderer standard-kit observable plus recorded actions. */
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
 import type {
-  DirectoryListing, IWorkspaces, SessionId, SnapshotStore, StartSessionOptions, WorkspaceId, WorkspaceListState, WorkspaceView,
+  DirectoryListing, IWorkspaces, SessionId, SessionRuntimeTarget, SnapshotStore, StartSessionOptions,
+  WorkspaceId, WorkspaceListState, WorkspaceView,
 } from '@deepseek-ai/dsh-client-runtime/client'
 import { workspaceListState } from './fixtures.ts'
 import type { Stabilizer } from './fixtures.ts'
@@ -114,12 +115,16 @@ export class TestWorkspaces implements IWorkspaces {
   }
 
   /**
-   * Open a path with the host OS default application (recorded; default no-op).
+   * Record opening a copy or locating its original on the Host.
    * @param path - host-resolvable path.
+   * @param runtimeTarget - captured Runtime, or null for the bootstrap Host.
+   * @param action - the requested native file operation.
    */
-  async openPath(path: string): Promise<void> {
-    this.calls.push({ method: 'openPath', args: [path] })
-    await (this.stubs.get('openPath')?.(path) as Promise<void> | undefined)
+  async openPath(path: string, runtimeTarget?: SessionRuntimeTarget | null, action?: 'open' | 'reveal'): Promise<void> {
+    const args = action === undefined && runtimeTarget === undefined ? [path] : [path, runtimeTarget]
+    if (action !== undefined) args.push(action)
+    this.calls.push({ method: 'openPath', args })
+    await (this.stubs.get('openPath')?.(...args) as Promise<void> | undefined)
   }
 
   /**

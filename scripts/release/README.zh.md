@@ -28,7 +28,7 @@
 
 记录缺失或歧义、决定待审、验收为空、输入未认领、提交不符、产物变化、检查失败或环境无效都会阻止发布。修正记录或验证本身，然后产生新证据。存量失败和环境缺失不构成豁免。不得将上游目标变化改称普通产品发行。
 
-改写时间戳版本的旧基线不能代替已提交的家族版本。旧发布器也调用共享守卫，已验收发布由受保护的家族 workflow 负责。Native 发行遵循[现有验证器](../../native/system/scripts/verify-release.mjs)中的版本与 tag 规则。
+`pnpm run publish:npm-baseline pack` 从稳定版本的源码提交构建带时间戳版本的本地包。`pnpm run publish:npm-baseline verify --manifest <path>` 核验已有发布。旧的 `release` 和 `publish` 子命令会在构建或访问注册表之前退出。发布已提交的家族版本时，通过受保护的 Release (dsh) 或 Release (vendor) workflow 提交上述候选证据。Native 发行遵循[现有验证器](../../native/system/scripts/verify-release.mjs)中的版本与 tag 规则。
 
 <a id="verification-owner"></a>
 

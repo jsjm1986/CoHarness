@@ -189,18 +189,39 @@ describe('retry projection', () => {
       }
     })
     const definition = definitions.find(spec => spec.key === 'llmRetry')!
-    const event: SessionEvent = {
-      type: 'llm/retry',
-      data: { provider: 'mock', policyKey: 'policy', retry: 1, retryId: 'retry-1' },
-    } as never
+    const session = ctx.sessions.create()
+    const retryId = retry.RetryId('retry-1')
+    const event = session.append('llm/retry', {
+      provider: 'mock', policyKey: 'policy', retry: 1, retryId, turn: 1, step: 1,
+      mode: 'normal', maxRetries: 2, delayMs: 500, failure: { code: 'TRANSPORT', message: 'unavailable' },
+    })
     const state = definition.apply({}, event)
 
     expect(definition.apply(state, event)).toBe(state)
+    const started = session.append('llm/retry-started', { retryId, retry: 1, turn: 1, step: 1 })
+    const counted = definition.apply(state, started)
+    expect(counted).not.toBe(state)
+    expect(definition.apply(counted, started)).toBe(counted)
+    expect(definition.apply(counted, event)).toBe(counted)
     await ctx.fiber.dispose()
   })
 })
 
 describe('provider-routed retry policy', () => {
+  it('writes no retry event when cancellation occurs before scheduling finishes', async () => {
+    const adapter = new ScriptedAdapter([new LlmError('busy', 'RATE_LIMIT')])
+    let cancel = () => {}
+    ;({ ctx: context } = await harness(adapter, {
+      mock: normalConfig({ backoff: { jitterRatio: 0.2 } }),
+    }, undefined, { random: () => { cancel(); return 0.5 } }))
+    const agent = await context.agentLoop.create(SessionId('cancel-retry-delay-selection'), { provider: 'mock', model: 'mock' })
+    cancel = () => { agent.cancel({ kind: 'user' }) }
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
+    await agent.whenIdle()
+    expect(adapter.requests).toHaveLength(1)
+    expect(agent.session.snapshotEvents().filter(event => event.type === 'llm/retry' || event.type === 'llm/retry-started')).toEqual([])
+  })
+
   it('records the scheduled delay before retrying the request', async () => {
     vi.useFakeTimers()
     const adapter = new ScriptedAdapter([
@@ -751,12 +772,12 @@ describe('provider-routed retry policy', () => {
     )).toBe(true)
   })
 
-  it('lets downstream specialized recovery run before always fallback', async () => {
+  it.each(['always', 'normal'] as const)('lets downstream specialized recovery run before %s fallback', async (mode) => {
     const adapter = new ScriptedAdapter([
-      new LlmError('requires specialized recovery', 'AUTH'),
+      new LlmError('requires specialized recovery', 'TRANSPORT'),
       textResponse('specialized recovery won'),
     ])
-    ;({ ctx: context } = await harness(adapter, { mock: alwaysConfig() }))
+    ;({ ctx: context } = await harness(adapter, { mock: mode === 'always' ? alwaysConfig() : normalConfig() }))
     context.on('agent/request-error', async () => ({ kind: 'retry' }))
     const agent = await context.agentLoop.create(SessionId('retry-always-composition'), {
       provider: 'mock',
@@ -863,9 +884,9 @@ describe('provider-routed retry policy', () => {
     expect(agent.session.snapshotEvents().some(event => event.type === 'llm/retry')).toBe(false)
   })
 
-  it('drains delegated recovery before turn cancellation reaches idle', async () => {
-    const adapter = new ScriptedAdapter([new LlmError('bad key', 'AUTH')])
-    const mounted = await harness(adapter, { mock: alwaysConfig() })
+  it.each(['always', 'normal'] as const)('drains %s delegated recovery before turn cancellation reaches idle', async (mode) => {
+    const adapter = new ScriptedAdapter([new LlmError('upstream unavailable', 'TRANSPORT')])
+    const mounted = await harness(adapter, { mock: mode === 'always' ? alwaysConfig() : normalConfig() })
     context = mounted.ctx
     const downstream = Promise.withResolvers<RequestErrorAction>()
     const entered = Promise.withResolvers<undefined>()

@@ -221,7 +221,7 @@ export interface ServerRequest {
   payload: unknown
 }
 
-const serverRequestJsonCache = new WeakMap<RpcRequest<{ type: string }>, string>()
+const serverRequestJsonMemo = Symbol('serverRequestJson')
 
 /**
  * Serialize one server-initiated frame as its wire `ServerRequest` envelope,
@@ -233,7 +233,7 @@ const serverRequestJsonCache = new WeakMap<RpcRequest<{ type: string }>, string>
  * @returns the envelope JSON text.
  */
 export function serverRequestJson(frame: RpcRequest<{ type: string }>): string {
-  const cached = serverRequestJsonCache.get(frame)
+  const cached = (frame as { [serverRequestJsonMemo]?: string })[serverRequestJsonMemo]
   if (cached !== undefined) return cached
   const envelope: ServerRequest = {
     type: 'server-request',
@@ -242,7 +242,7 @@ export function serverRequestJson(frame: RpcRequest<{ type: string }>): string {
     payload: frame.payload,
   }
   const json = JSON.stringify(envelope)
-  serverRequestJsonCache.set(frame, json)
+  if (Object.isExtensible(frame)) Object.defineProperty(frame, serverRequestJsonMemo, { value: json })
   return json
 }
 

@@ -245,6 +245,13 @@ function requireInvocation(pkgName: string, value: unknown): void {
     requireStrictCodec(pkgName, parameter.codec, `invocation "${id}" parameter codec`)
     if (parameter.strictCodec !== undefined) requireStrictCodec(pkgName, parameter.strictCodec, `invocation "${id}" strict input codec`)
   }
+  if (invocation.uplink !== undefined) {
+    if (invocation.mode !== 'stream') {
+      throw new Error(`typert-loader: ${pkgName} invocation "${id}" uplink requires stream mode`)
+    }
+    const uplink = requireObject(pkgName, invocation.uplink, `invocation "${id}" uplink`)
+    requireStrictCodec(pkgName, uplink.codec, `invocation "${id}" uplink codec`)
+  }
   if (invocation.cancellation !== undefined) {
     const cancellation = requireObject(pkgName, invocation.cancellation, `invocation "${id}" cancellation`)
     if (cancellation.parameter !== 'signal') {
@@ -343,6 +350,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const registered = new Map<string, () => Promise<void>>()
   // In-flight import/register tasks by entry name.
   const pending = new Map<string, Promise<void>>()
+  const publication = new AbortController()
   // Artifact paths by package name. Negative verdicts (unresolvable specifier —
   // unconfigured loader builtins and subpath rows — or no typert export) are
   // cached as null and never expire: plugin-set changes take effect on restart.
@@ -352,11 +360,11 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const dirty = new Set<string>()
   let flushQueued = false
   let active = true
-  ctx.effect(function* () {
-    yield () => {
-      active = false
-      dirty.clear()
-    }
+  ctx.effect(() => async () => {
+    active = false
+    dirty.clear()
+    publication.abort()
+    await Promise.allSettled([...pending.values()])
   }, 'typert loader lifetime')
 
   const resolveArtifact = (pkgName: string): TypertArtifact | null => {
@@ -442,11 +450,14 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     if (registered.has(entryName) || pending.has(entryName)) return undefined
     const artifact = resolveArtifact(entryName)
     if (artifact === null) return undefined
-    const task = loadManifest(artifact.packageName, artifact.path).then((manifest) => {
-      // The entry may have unmounted (or already re-registered) while the import was in flight.
-      if (!active || !qualifies(entryName) || registered.has(entryName)) return
+    const published = Promise.withResolvers<TypertContribution | undefined>()
+    const stop = (): void => { published.resolve(undefined) }
+    publication.signal.addEventListener('abort', stop, { once: true })
+    void loadManifest(artifact.packageName, artifact.path).then(published.resolve, published.reject)
+    const task = published.promise.then((manifest) => {
+      if (manifest === undefined || !active || !qualifies(entryName) || registered.has(entryName)) return
       registered.set(entryName, ctx.typert.register(manifest))
-    })
+    }).finally(() => { publication.signal.removeEventListener('abort', stop) })
     pending.set(entryName, task)
     // Two-armed settle: a bare .finally() would mint a second, unhandled rejection.
     const settle = (): void => { pending.delete(entryName) }

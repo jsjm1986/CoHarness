@@ -6,7 +6,7 @@
  * @module @deepseek-ai/dsh-hooks-claude-code/config
  */
 
-import { matcherDiagnostic, type MatcherGroup } from '@deepseek-ai/dsh-hook-protocol'
+import { matcherDiagnostic, parseHookTimeoutSeconds, type MatcherGroup } from '@deepseek-ai/dsh-hook-protocol'
 
 const CLAUDE_EVENTS = [
   'SessionStart',
@@ -33,14 +33,6 @@ export interface ParsedClaudeConfig {
   skipped: SkippedHook[]
 }
 
-/** Substitution variables applied to each `command` string at parse time. */
-export interface SubstitutionVars {
-  /** Replaces `${CLAUDE_PLUGIN_ROOT}` — the plugin's root dir. */
-  pluginRoot?: string
-  /** Replaces `${CLAUDE_PROJECT_DIR}` — the project root. */
-  projectDir?: string
-}
-
 /** A plain (non-null, non-array) object, else undefined. */
 function asObject(value: unknown): Record<string, unknown> | undefined {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -49,33 +41,17 @@ function asObject(value: unknown): Record<string, unknown> | undefined {
 }
 
 /**
- * Apply `${CLAUDE_PLUGIN_ROOT}` / `${CLAUDE_PROJECT_DIR}` substitution to a command string.
- * @param command - the raw command from config.
- * @param vars - the substitution values; a token whose variable is unset stays verbatim.
- * @returns the command with every occurrence of each set token replaced.
- */
-export function substituteCommand(command: string, vars: SubstitutionVars): string {
-  let out = command
-  if (vars.pluginRoot !== undefined) out = out.split('${CLAUDE_PLUGIN_ROOT}').join(vars.pluginRoot)
-  if (vars.projectDir !== undefined) out = out.split('${CLAUDE_PROJECT_DIR}').join(vars.projectDir)
-  return out
-}
-
-/**
  * Parse either a settings `hooks` value or a bare `hooks.json` event map. Malformed entries are
  * ignored rather than failing boot; unsupported events are ignored before their groups are parsed,
- * non-command hooks are returned in `skipped`, and substitutions are applied to every surviving
- * command. Matcher fields on UserPromptSubmit and Stop are discarded because those events have no
- * matcher subject. A matcher-bearing supported runnable group with an invalid regex throws a
+ * non-command hooks are returned in `skipped`, and command text retains its original quoting.
+ * UserPromptSubmit and Stop have no matcher subject. A matcher-bearing supported runnable group with an invalid regex throws a
  * `SyntaxError`, allowing the bridge to reject the complete config before listener registration.
  *
  * @param raw - the parsed JSON config: a settings object with a `hooks` key, or the bare
  *   event map.
- * @param vars - substitution values applied to every surviving `command` (defaults to
- *   none).
  * @returns the runnable per-event groups plus the skipped non-command hooks.
  */
-export function parseClaudeCodeConfig(raw: unknown, vars: SubstitutionVars = {}): ParsedClaudeConfig {
+export function parseClaudeCodeConfig(raw: unknown): ParsedClaudeConfig {
   const config: ClaudeCodeHookConfig = {}
   const skipped: SkippedHook[] = []
   // Accept either `{ hooks: { … } }` (a settings file) or the bare event map.
@@ -100,9 +76,10 @@ export function parseClaudeCodeConfig(raw: unknown, vars: SubstitutionVars = {})
           continue
         }
         if (typeof hook.command !== 'string') continue
+        const timeout = parseHookTimeoutSeconds(hook.timeout)
         commands.push({
-          command: substituteCommand(hook.command, vars),
-          ...typeof hook.timeout === 'number' ? { timeoutSec: hook.timeout } : {},
+          command: hook.command,
+          ...timeout !== undefined ? { timeoutSec: timeout } : {},
         })
       }
       if (commands.length === 0) continue

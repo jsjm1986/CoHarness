@@ -37,7 +37,7 @@ All three surfaces (`current`, `shadowed`, and `log-only`) are searchable by def
 <a id="source-and-index-lifecycle"></a>
 ## Source and index lifecycle
 
-The service requires `ctx.sessions` and observes optional `ctx.sessionPersistence` dynamically. One serialized search compares durable snapshot revisions, inspects only new or changed logs, reconciles the index transactionally, and runs the query. Inspections are read-only, use the configured concurrency limit, and settle before a failed or cancelled search releases the search queue. A stable source observation is required before committing index changes. Reopening an unchanged store reuses its persisted index. Source or transaction failure leaves the index readable and the next search retries.
+The service requires `ctx.sessions` and observes optional `ctx.sessionPersistence` dynamically. Each serialized search compares durable revisions, inspects changed logs, and updates the index transactionally before searching. `searchEvents` observes only the requested Session. `searchSessions` reconciles the corpus and reports an unreadable body as a search failure. Replacing the persistence provider invalidates its durable index rows, including rows currently covered by a live Session. Inspections are read-only, use the configured concurrency limit, and settle before a failed or cancelled search releases the search queue. A stable source observation is required before committing index changes. Reopening an unchanged store reuses its persisted index. Source or transaction failure leaves the index readable and the next search retries.
 
 `openAt: startup` is the default: service activation imports `node:sqlite`, opens the handle, and fails before publication when the index is invalid. `openAt: first-search` publishes the service as ACTIVE without importing the SQLite module or opening a handle; the first concurrent searches share one readiness promise, and disposal before any search opens nothing. This mode supports compositions that need clean Node 22 startup output by deferring SQLite's experimental warning until the first actual search; it does not suppress a warning at that point. An invalid database likewise fails the first search instead of service activation. `openAt: never` turns full-text search off for the deployment: `searchSessions` and `searchEvents` fail with `SESSION_QUERY_SEARCH_DISABLED` before any request normalization, node:sqlite is never imported or opened, and no source observation or reconciliation runs, while every inherited exact read, filter, and trace on `ctx.sessionQuery` keeps working.
 
@@ -58,6 +58,7 @@ The database is disposable but reset is guarded: every recognized schema version
 | `snippetChars` | `240` | Maximum snippet length in Unicode code points. |
 | `readWindowMax` | `50` | Maximum `before` or `after` raw-event count for inherited `readEvent()`. |
 | `persistedReadConcurrency` | `4` | Maximum concurrent persisted-log inspections per search or inherited batch read. Accepts positive safe integers. |
+| `preparedSessionCacheSize` | `5` | Number of cold prepared sessions retained for inherited `observeSession` reads. Accepts positive safe integers. |
 
 <a id="tokenizer-and-limits"></a>
 ## Tokenizer and limits

@@ -55,6 +55,19 @@ function alive(pid) {
   catch (error) { if (error.code === 'ESRCH') return false; throw error }
 }
 
+function timeOutNextMacTable(execute, message) {
+  let pending = true
+  childProcess.execFileSync = (...args) => {
+    if (pending && args[0] === '/bin/ps' && args[1].includes('-axo')) {
+      pending = false
+      throw Object.assign(new Error(message), { code: 'ETIMEDOUT' })
+    }
+    return execute(...args)
+  }
+  syncBuiltinESMExports()
+  return () => assert.equal(pending, false, message)
+}
+
 const descendantProgram = `
   const fs = require('node:fs');
   const publish = (path, value) => { const pending = path + '.' + process.pid; fs.writeFileSync(pending, JSON.stringify(value)); fs.renameSync(pending, path) };
@@ -75,19 +88,13 @@ for (const scenario of selected === 'all' ? ['normal', 'frozen', 'recovery', 'pa
   const root = await mkdtemp(join(tmpdir(), 'dsh-terminal-clock-'))
   const originalNow = Date.now, originalPath = process.env.PATH
   const originalReadDirectory = filesystem.readdirSync, originalReadFile = filesystem.readFileSync, originalCommand = childProcess.execFileSync
-  const originalPrepend = process.prependListener
   let ctx, handle, descendant, sibling, siblingDescendant, termination, primaryError, retainedExits = [], unreadable = false
-  let windowsInput
+  let windowsInput, assertCleanupTimeout
   const failures = []
   const confirmed = new Set()
   const close = async operation => { try { await operation() } catch (error) { failures.push(error) } }
   try {
-    if (scenario === 'recovery' || scenario === 'partial' || scenario === 'windows-read') process.prependListener = function (event, listener) {
-      if (event === 'exit') retainedExits.push(listener)
-      return originalPrepend.call(this, event, listener)
-    }
     ctx = await boot('terminal-clock', resolveConfigPath(config, undefined))
-    process.prependListener = originalPrepend
     if (scenario === 'windows-read') {
       const inspectorEntry = process.env.DSH_TERMINAL_CLOCK_WINDOWS_INSPECTOR_ENTRY
       const posixEntry = process.env.DSH_TERMINAL_CLOCK_POSIX_INSPECTOR_ENTRY
@@ -100,8 +107,17 @@ for (const scenario of selected === 'all' ? ['normal', 'frozen', 'recovery', 'pa
     }
     // Without a user-manager executable, Linux selects its documented terminal-session fallback.
     process.env.PATH = ''
+    const exitListenersBeforeSpawn = new Set(process.listeners('exit'))
+    const assertStartupTimeout = process.platform === 'darwin' && scenario === 'partial'
+      ? timeOutNextMacTable(originalCommand, 'Initial terminal process table timed out') : undefined
     handle = await ctx.subprocess.spawnTerminal({ argv: [process.execPath, '-e', leaderProgram, join(root, 'child.json'), join(root, 'term.json')],
       cwd: root, rows: 24, cols: 80, terminalType: 'dumb', graceMs: 100, shellActivity: scenario === 'partial' || scenario === 'windows-read' })
+    if (assertStartupTimeout !== undefined) {
+      childProcess.execFileSync = originalCommand
+      syncBuiltinESMExports()
+      assertStartupTimeout()
+    }
+    retainedExits = process.listeners('exit').filter(listener => !exitListenersBeforeSpawn.has(listener))
     handle.output.resume()
     descendant = (await json(join(root, 'child.json'))).pid
     assert.ok(Number.isSafeInteger(descendant) && descendant > 0 && descendant !== handle.pid)
@@ -152,6 +168,9 @@ for (const scenario of selected === 'all' ? ['normal', 'frozen', 'recovery', 'pa
       assert.ok(logged.some(error => unavailable(error) || error?.errors?.some(unavailable)))
       assert.ok(retainedExits.every(listener => process.listeners('exit').includes(listener)))
       unreadable = false
+      if (process.platform === 'darwin') {
+        assertCleanupTimeout = timeOutNextMacTable(originalCommand, 'Terminal process table timed out during cleanup')
+      }
     }
     if (scenario === 'partial') {
       await handle.inspectForeground()
@@ -195,6 +214,7 @@ for (const scenario of selected === 'all' ? ['normal', 'frozen', 'recovery', 'pa
     if (scenario === 'frozen') Date.now = () => 1_700_000_000_000
     termination = handle.terminate()
     await bounded(termination, 5000)
+    assertCleanupTimeout?.()
     await handle.done
     await until(() => !alive(handle.pid) && !alive(descendant))
     if (scenario === 'recovery') {
@@ -218,7 +238,6 @@ for (const scenario of selected === 'all' ? ['normal', 'frozen', 'recovery', 'pa
   } catch (error) { primaryError = error; throw error }
   finally {
     Date.now = originalNow
-    process.prependListener = originalPrepend
     unreadable = false
     windowsInput?.setUnavailable(false)
     filesystem.readdirSync = originalReadDirectory; filesystem.readFileSync = originalReadFile; childProcess.execFileSync = originalCommand; syncBuiltinESMExports()

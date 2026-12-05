@@ -85,7 +85,7 @@ Agent-step concurrency uses the [agent-loop configuration](../agent-loop/README.
 
 ### Restrict tools per agent
 
-`ctx.tools.restrict(filter)` applies an allow or deny mask to the global tools one agent inherits; masks intersect, scoped registrations stay visible, and the restriction lifts when disposed. `ctx.tools.get(name, scope)` resolves a tool as one scope sees it. A Host-local presenter consumer passes the calling agent when it must match the definition that executed. `ctx.tools.schemas(scope)` returns the visible schemas without the `execute` functions.
+`ctx.tools.restrict(filter)` applies an allow or deny mask to the global tools one agent inherits; masks intersect, scoped registrations stay visible, and the restriction lifts when disposed. `ctx.tools.get(name, scope)` resolves a tool as one scope sees it. A Host-local presenter consumer passes the calling agent when it must match the definition that executed. `ctx.tools.schemas(scope)` returns the visible schemas without the `execute` functions. Only the viewing scope's registrations are exempt from the inherited filters. Executors that provide prompt sections inject `systemPrompt`.
 
 ### Enforce policy on calls
 
@@ -95,7 +95,7 @@ A tool’s `projectContent` installs execution-prepared content before post-exec
 
 ### Host presentation descriptors
 
-A tool can retain pure `presentCall()` and `presentResult()` methods for Host-local consumers. The built-in Web Client does not consume those values. It selects a renderer through `tool.call.toolview` and derives card props from raw call arguments, result content, failure state, and persisted metadata. The [Client-derived presentation decision](../../../.agents/notes/implemented/architecture/2026-08-23-client-derived-tool-presentation.md) owns this transport split.
+The CoHarness Host can attach an optional view from a tool's pure `presentCall()` or `presentResult()` method to history entries and live events. The view stays separate from the durable Session event. The Web Client selects the renderer through `tool.call.toolview` and displays the recorded call or result when presentation data is missing or unsupported. See the [tool presentation plugin](../../client/ui-tool/README.md).
 
 -----
 
@@ -135,6 +135,8 @@ The [PTC executor](../tool-executor-ptc/README.md) owns program transport, SDK g
 ### Extension points
 
 Tool plugins call `ctx.tools.register()` and their schemas flow into prompt assembly automatically. `tools/pre-execute` is the reorderable allow/deny/ask gate; `ctx.tools.guard()` adds monotonic owner policy after it; `tools/execute` wraps normalized canonical dispatch for timeout, retry, or metrics; `tools/post-execute` may replace content or value, block with feedback, or attach ordered contexts; `tools/result` observes the immutable final outcome. MCP servers discover tools and register them with the server's schemas.
+
+Guards may await authority checks before returning a denial. The shared pipeline waits for them after approval.
 
 </details>
 

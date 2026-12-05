@@ -1546,7 +1546,7 @@ describe('PersistenceCoordinator session preparations', () => {
     try {
       expect(() => { ctx.sessions.announce(preparation.session) }).toThrow(/no longer matches/)
     } finally {
-      detach()
+      await detach()
       preparation[Symbol.dispose]()
       await fiber.dispose()
       await ctx.fiber.dispose()
@@ -1610,7 +1610,7 @@ describe('PersistenceCoordinator session preparations', () => {
       expect(backend.store.get(id)?.events.map(event => event.seq))
         .toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8])
     } finally {
-      detach()
+      await detach()
       preparation[Symbol.dispose]()
       await fiber.dispose()
       await ctx.fiber.dispose()
@@ -1718,7 +1718,7 @@ describe('PersistenceCoordinator session preparations', () => {
       coordinator = new PersistenceCoordinator(inner, backend)
     }, { inject: ['sessions'] }))
     let preparation: Awaited<ReturnType<typeof coordinator.prepare>> | undefined
-    let detach: (() => void) | undefined
+    let detach: ReturnType<Context['sessions']['enter']> | undefined
 
     try {
       const cached = await coordinator.inspect(id)
@@ -1738,7 +1738,7 @@ describe('PersistenceCoordinator session preparations', () => {
       expect(() => { ctx.sessions.announce(preparation!.session) }).not.toThrow()
       expect(preparations.reservationFor(preparation.session)).toBeUndefined()
     } finally {
-      detach?.()
+      await detach?.()
       preparation?.[Symbol.dispose]()
       await fiber.dispose()
       await ctx.fiber.dispose()
@@ -2559,10 +2559,8 @@ describe('PersistenceCoordinator retirement', () => {
 
       await vi.waitFor(() => {
         expect(backend.appendAttempts).toBeGreaterThanOrEqual(1)
-        expect([...internals.live.values()][0]?.writes.pending).toEqual(expect.arrayContaining([
-          expect.objectContaining({ seq: 0 }),
-          expect.objectContaining({ seq: 1 }),
-        ]))
+        expect([...internals.live.values()][0]?.writes.hasWork).toBe(true)
+        expect([...internals.live.values()][0]?.writes.active).toBeUndefined()
       })
 
       retryEnabled = true
@@ -2786,6 +2784,68 @@ describe('SessionPersistence service registration', () => {
     await expect(ctx.sessions.flush(session))
       .rejects.toThrow(/unsupported legacy request\/header-delta event at seq 0/)
     await Promise.allSettled([fiber.dispose()])
+  })
+
+  it.each(['receipt', 'observed', 'unpublished'])('validates a live suffix against a historical prefix (%s)', async (state) => {
+    const id = SessionId('migrated-live-prefix')
+    const legacyVersion: number = 2
+    const header = { ...meta(id), version: legacyVersion as SessionHeader['version'], agentPreset: 'code' }
+    const predecessor = { meta: header, events: oneTurnLog() }
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    const reader = new ControlledBackend()
+    reader.store.set(id, predecessor)
+    let coordinator!: PersistenceCoordinator<never>
+    const readProvider = await ctx.plugin(Object.assign((inner: Context) => {
+      coordinator = new PersistenceCoordinator(inner, reader)
+    }, { inject: ['sessions'] }))
+    const expected = await coordinator.inspect(id)
+    await readProvider.dispose()
+    const session = ctx.sessions.create(id, {
+      meta: expected.meta,
+      seed: expected.events,
+    })
+    session.append('turn/start', { turn: 2 })
+    const medium = new ControlledBackend()
+    medium.store.set(id, predecessor)
+    const migrateStored = vi.fn(async (
+      _source: SessionStorageMetadata, target: SessionStorageMetadata, migrated: readonly SessionEvent[],
+    ) => {
+      if (state === 'unpublished') return undefined
+      medium.store.set(id, { ...target, events: [...migrated] })
+      const revision = await medium.readStoredRevision(id)
+      if (revision === undefined) throw new Error('committed Session was not found')
+      return state === 'receipt' ? revision : undefined
+    })
+    const backend: PersistenceBackend<never> = {
+      name: medium.name,
+      loadStored: medium.loadStored.bind(medium),
+      readStoredRevision: medium.readStoredRevision.bind(medium),
+      appendBatch: medium.appendBatch.bind(medium),
+      commitRepair: medium.commitRepair.bind(medium),
+      listStored: medium.listStored.bind(medium),
+      close: medium.close.bind(medium),
+      supportsBodyMigration: true,
+      migrateStored,
+    }
+    try {
+      await ctx.plugin(Object.assign((inner: Context) => {
+        new PersistenceCoordinator(inner, backend)
+      }, { inject: ['sessions'] }))
+      if (state === 'unpublished') {
+        await expect(ctx.sessions.flush(session)).rejects.toMatchObject({ code: 'dependency' })
+        expect(medium.store.get(id)).toEqual(predecessor)
+        return
+      }
+      await expect(ctx.sessions.flush(session)).resolves.toBe(true)
+      expect(migrateStored).toHaveBeenCalledOnce()
+      expect(medium.store.get(id)?.meta).toMatchObject({ version: SESSION_FORMAT_VERSION, agentPreset: 'ptc' })
+      expect(medium.store.get(id)?.events.map(event => event.type)).toEqual([
+        ...expected.events.map(event => event.type), 'session/end-seed', 'turn/start',
+      ])
+    } finally {
+      await ctx.fiber.dispose()
+    }
   })
 
   it('rejects a stored legacy fallback header during load', async () => {

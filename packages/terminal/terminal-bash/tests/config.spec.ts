@@ -5,7 +5,7 @@ import { resolveConfig, validateConfig } from '@deepseek-ai/dsh-terminal-bash/sr
 function config(overrides: Partial<Config> = {}): Config {
   return {
     backendType: 'shell', shellDialect: 'bash', shellPath: '/bin/bash', shellArgs: [], rows: 40, cols: 160,
-    scrollbackLines: 100, scrollbackMaxBytes: 1024, maxReadBytes: 512,
+    scrollbackLines: 100, scrollbackMaxBytes: 1024, maxReadBytes: 512, maxProtocolBufferBytes: 1024 * 1024,
     pollIntervalMs: 10, exactProbeAfterMs: 20, idleSilenceMs: 100, handoffGraceMs: 50, promptTailGraceMs: 0, timeoutMs: 1000,
     disposeGraceMs: 100,
     ...overrides,
@@ -22,6 +22,7 @@ describe('terminal-bash config', () => {
     expect(() => { validateConfig(config({ shellPath: '' })) }).toThrow('shellPath')
     expect(() => { validateConfig(config({ rows: 0 })) }).toThrow('rows')
     expect(() => { validateConfig(config({ rows: 1.5 })) }).toThrow('rows')
+    expect(() => { validateConfig(config({ maxProtocolBufferBytes: 0 })) }).toThrow('maxProtocolBufferBytes')
     expect(() => { validateConfig(config({ maxReadBytes: 2048 })) }).toThrow('must not exceed')
   })
 

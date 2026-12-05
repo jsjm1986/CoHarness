@@ -93,22 +93,42 @@ function configuredRoots(cfg: GatewayConfig): string[] {
   return cfg.projectPathRoots.map(canonicalIfPresent)
 }
 
-function blockedDirectoryRoots(cfg: GatewayConfig): string[] {
+function blockedDirectoryRoots(cfg: GatewayConfig, allowances?: {
+  userProjects?: boolean; stateParent?: string | undefined; steward?: boolean
+}): string[] {
+  const stateRoots = [cfg.stateRoot, dirname(cfg.organizationModelCredentialKeyFile), dirname(cfg.webhookSecretKeyFile)]
+    .map(canonicalIfPresent)
+    .filter(path => path !== allowances?.stateParent)
   const roots = [
     cfg.usersRoot,
+    cfg.backupDir,
+    cfg.tunnelStateDir,
     cfg.projectRuntimesRoot,
-    cfg.userProjectsRoot,
+    allowances?.userProjects === true ? undefined : cfg.userProjectsRoot,
     cfg.principalKeyDir,
     cfg.runtimeCredentialDir,
-    dirname(cfg.organizationModelCredentialKeyFile),
-    dirname(cfg.webhookSecretKeyFile),
+    cfg.bootstrapAdminPasswordFile,
+    cfg.tunnelCredentialKeyFile,
+    cfg.organizationModelCredentialKeyFile,
+    cfg.webhookSecretKeyFile,
+    cfg.databaseUrlFile,
+    cfg.nodeConfigFile,
+    cfg.managedDataApprovalFile,
+    cfg.projectNameKeyFile,
+    cfg.nodeContent?.databaseUrlFile,
+    cfg.nodeContent?.dataDirectory,
     cfg.gatewayDir,
     cfg.dshRepoRoot,
+    allowances?.steward === true ? undefined : cfg.steward.root,
+    cfg.steward.readerDatabaseUrlFile,
+    cfg.steward.sourcePath || undefined,
+    cfg.steward.toolsPackage,
+    cfg.desktopId === undefined ? undefined : cfg.desktopDriverPackage,
     cfg.modelGovernancePackage,
     cfg.guardPatch === '' ? undefined : dirname(cfg.guardPatch),
     cfg.defaultEnvFile === '' ? undefined : dirname(cfg.defaultEnvFile),
   ].filter((path): path is string => path !== undefined)
-  return [...new Set(roots.map(canonicalIfPresent))]
+  return [...new Set([...stateRoots, ...roots.map(canonicalIfPresent)])]
 }
 
 function blockedForBrowsing(canonical: string, blockedRoots: readonly string[]): boolean {
@@ -204,12 +224,12 @@ function readEntries(
  * Reject an administrator-imported project path that can expose Gateway-owned data.
  * @param cfg - Gateway filesystem and launcher configuration
  * @param canonical - existing canonical directory selected for the project
- * @param options - permits the user-managed allocator inside its dedicated root
+ * @param options - allow an assigned managed user project or the exact provisioned Steward workspace.
  */
 export function assertProjectImportPathAllowed(
   cfg: GatewayConfig,
   canonical: string,
-  options: { allowUserProjectsRoot?: boolean } = {},
+  options: { allowUserProjectsRoot?: boolean; assignedSteward?: boolean } = {},
 ): void {
   if (cfg.launcher === 'systemd' && !configuredRoots(cfg).some(root => {
     return canonical !== root && containedBy(root, canonical)
@@ -228,10 +248,16 @@ export function assertProjectImportPathAllowed(
     throw new Error('project-path-reserved')
   }
 
-  for (const blocked of blockedDirectoryRoots(cfg)) {
-    if (blocked === userProjectsRoot) continue
-    if (userRootAllowed && containedBy(blocked, userProjectsRoot)) continue
-    if (pathsOverlap(canonical, blocked)) throw new Error('project-path-reserved')
+  const stateRoot = canonicalIfPresent(cfg.stateRoot)
+  const assignedSteward = options.assignedSteward === true
+    && canonical === canonicalIfPresent(cfg.steward.workspacePath)
+  const blocked = blockedDirectoryRoots(cfg, {
+    userProjects: userRootAllowed,
+    stateParent: userRootAllowed && containedBy(stateRoot, userProjectsRoot) ? stateRoot : undefined,
+    steward: assignedSteward,
+  })
+  for (const reserved of blocked) {
+    if (pathsOverlap(canonical, reserved)) throw new Error('project-path-reserved')
   }
 }
 

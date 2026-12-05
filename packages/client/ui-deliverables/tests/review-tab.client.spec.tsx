@@ -294,20 +294,20 @@ describe('ReviewTab', () => {
     expect(injected.reloadPresentedHost).not.toHaveBeenCalled()
     fireEvent.click(view.getByRole('button', { name: 'Open out/big.bin in sidebar' }))
     expect(openResourceMock).toHaveBeenCalledWith(workspaceResourceAddress(SESSION, 'out/big.bin'))
-    fireEvent.click(view.getByRole('button', { name: 'Open out/big.bin in default app' }))
+    fireEvent.click(view.getByRole('button', { name: 'Open a copy of out/big.bin in the default app' }))
     expect(injected.openChanged).toHaveBeenCalledWith('viewed', 5, 1, 'open', 'out/big.bin')
     act(() => { controller.state.set({ '/api/changes.open?sessionId=viewed&seq=5&index=1': 'opening' }) })
-    expect((view.getByRole('button', { name: 'Open out/big.bin in default app' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((view.getByRole('button', { name: 'Open a copy of out/big.bin in the default app' }) as HTMLButtonElement).disabled).toBe(true)
     act(() => { controller.state.set({ '/api/changes.open?sessionId=viewed&seq=5&index=1': 'error' }) })
-    expect(view.getByRole('button', { name: 'Open out/big.bin in default app' }).hasAttribute('data-error')).toBe(true)
+    expect(view.getByRole('button', { name: 'Open a copy of out/big.bin in the default app' }).hasAttribute('data-error')).toBe(true)
     act(() => { controller.state.set({ '/api/changes.open?sessionId=viewed&seq=5&index=1': 'nativeUnavailable' }) })
-    expect(view.queryByRole('button', { name: 'Open out/big.bin in default app' })).toBeNull()
+    expect(view.queryByRole('button', { name: 'Open a copy of out/big.bin in the default app' })).toBeNull()
     expect(view.queryByRole('button', { name: 'More file actions for out/big.bin' })).toBeNull()
     act(() => {
       controller.state.set({})
       controller.host.set({ name: 'server', available: false, fileManager: null })
     })
-    expect(view.queryByRole('button', { name: 'Open out/big.bin in default app' })).toBeNull()
+    expect(view.queryByRole('button', { name: 'Open a copy of out/big.bin in the default app' })).toBeNull()
     expect(view.queryByRole('button', { name: 'More file actions for out/big.bin' })).toBeNull()
     expect(view.getByText(en['changes.oversized'])).toBeTruthy()
   })
@@ -332,17 +332,17 @@ describe('ReviewTab', () => {
     expect(injected.loadPresentedApps).toHaveBeenCalledWith('/api/changes.open?sessionId=viewed&seq=5&index=1', 'out/big.bin')
     const items = view.getAllByRole('menuitem')
     expect(items.map(item => item.textContent)).toEqual([
-      en['presented.defaultApp'], 'Zed', 'TextEdit (default)', en['presented.finder'],
+      en['presented.defaultApp'], 'Open a copy in Zed', 'Open a copy in TextEdit (default)', en['presented.finder'],
     ])
-    fireEvent.click(view.getByRole('menuitem', { name: 'Zed' }))
+    fireEvent.click(view.getByRole('menuitem', { name: 'Open a copy in Zed' }))
     expect(injected.openChanged).toHaveBeenCalledWith('viewed', 5, 1, 'open', 'out/big.bin', 'com.editor.zed')
     expect(view.queryByRole('menu')).toBeNull()
     // The footer offers the Host's file manager; the first row stays the OS default.
     fireEvent.click(view.getByRole('button', { name: 'More file actions for out/big.bin' }))
-    fireEvent.click(view.getByRole('menuitem', { name: 'Show in Finder' }))
+    fireEvent.click(view.getByRole('menuitem', { name: 'Show original in Finder' }))
     expect(injected.openChanged).toHaveBeenLastCalledWith('viewed', 5, 1, 'reveal', 'out/big.bin', undefined)
     fireEvent.click(view.getByRole('button', { name: 'More file actions for out/big.bin' }))
-    fireEvent.click(view.getByRole('menuitem', { name: 'Open in default app' }))
+    fireEvent.click(view.getByRole('menuitem', { name: 'Open a copy in the default app' }))
     expect(injected.openChanged).toHaveBeenLastCalledWith('viewed', 5, 1, 'open', 'out/big.bin', undefined)
     expect(injected.loadPresentedApps).toHaveBeenCalledTimes(3)
     // An in-flight gesture closes the chooser and disables both controls.
@@ -351,7 +351,7 @@ describe('ReviewTab', () => {
     act(() => { controller.state.set({ '/api/changes.open?sessionId=viewed&seq=5&index=1': 'revealing' }) })
     expect(view.queryByRole('menu')).toBeNull()
     expect((view.getByRole('button', { name: 'More file actions for out/big.bin' }) as HTMLButtonElement).disabled).toBe(true)
-    expect((view.getByRole('button', { name: 'Open out/big.bin in default app' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((view.getByRole('button', { name: 'Open a copy of out/big.bin in the default app' }) as HTMLButtonElement).disabled).toBe(true)
   })
 
   it('re-reads associations on each chooser open and shows their transient states', () => {

@@ -9,6 +9,7 @@ import {
   constants, zstdCompress, zstdDecompress, type ZstdOptions,
 } from 'node:zlib'
 import { promisify } from 'node:util'
+import { SessionPersistenceReadError } from '@deepseek-ai/dsh-session-persistence'
 import { NodePrivateZstdFrameDecoder } from './zstd-private-decoder.ts'
 import { PublicZstdFrameDecoder } from './zstd-public-decoder.ts'
 import { ZstdOutputLimitError } from './zstd-errors.ts'
@@ -38,6 +39,8 @@ export interface ZstdFrameScan {
   /** Start of an incomplete final frame, when EOF interrupts one. */
   tornStart?: number
 }
+
+const MAX_STORED_FRAMES = 1_000_000
 
 /**
  * Locate complete frames without decompressing their blocks. Invalid complete
@@ -97,6 +100,9 @@ export function scanZstdFrames(buffer: Buffer, maxFrames = Number.POSITIVE_INFIN
       if (buffer.length - offset < 4) return { frames, tornStart: start }
       offset += 4
     }
+    if (frames.length === MAX_STORED_FRAMES) {
+      throw new SessionPersistenceReadError('too-large', `Zstandard Session log exceeds ${MAX_STORED_FRAMES} complete frames`)
+    }
     frames.push({ start, end: offset })
     if (frames.length === maxFrames) return { frames }
   }
@@ -144,12 +150,14 @@ export interface ZstdFrameDecoder {
    * @param source - concatenated Zstandard frame bytes.
    * @param frames - structurally complete ranges within `source`.
    * @param maxOutputBytes - optional total plaintext budget across all frames.
+   * @param maxFirstFrameBytes - optional tighter plaintext budget for the first frame.
    * @returns one plaintext buffer per frame.
    */
   decode(
     source: Buffer,
     frames: readonly ZstdFrameRange[],
     maxOutputBytes?: number,
+    maxFirstFrameBytes?: number,
   ): Generator<Buffer, void, void>
   /** Release decoder-owned resources; repeated calls are harmless. */
   close(): void

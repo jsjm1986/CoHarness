@@ -69,7 +69,7 @@ The repository script writes JSONL to stdout: a `ready` record carries the `/v1`
 | `wrong_content_type` | Send a valid SSE body under `application/json` |
 | `random` | Select a concrete request behavior from weighted seeded randomness |
 
-`connection_refused` is CLI-only and must be the first entry. It delays binding a caller-specified nonzero port, so requests during `--listen-delay-ms` receive a real TCP refusal; the remaining entries begin after the listener starts.
+`connection_refused` is CLI-only and must be the first entry. It delays binding a caller-specified nonzero port, so requests during `--listen-delay-ms` receive a real TCP refusal; the remaining entries begin after the listener starts. Ordinary CLI runs default to port 8000. Use `--port 0` for concurrent servers and read each bound port from its `ready` record. Request bodies are limited to 32 MiB per request. The server returns HTTP 413 before consuming a sequence entry when a request exceeds `maxRequestBytes` (CLI `--max-request-bytes`).
 
 ### Random mode
 

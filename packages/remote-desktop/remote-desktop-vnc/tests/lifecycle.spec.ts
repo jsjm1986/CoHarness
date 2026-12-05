@@ -1,17 +1,20 @@
 /** Real Cordis consumers retain in-flight VNC transports and audit writes through provider withdrawal. */
-import { mkdtemp, readFile, rm, appendFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, appendFile, open } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { Duplex } from 'node:stream'
+import { Duplex, Writable } from 'node:stream'
+import { once } from 'node:events'
+import { finished } from 'node:stream/promises'
 import { Context } from '@deepseek-ai/cordis'
 import { RemoteDesktopToken, type RemoteDesktop } from '@deepseek-ai/dsh-remote-desktop'
 import { describe, expect, it, vi } from 'vitest'
 import { VncRemoteDesktop } from '../src/index.ts'
 import { VncAuditLog } from '../src/audit.ts'
+import { recordRfb } from '../src/bridge.ts'
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
-  return { ...actual, appendFile: vi.fn(actual.appendFile) }
+  return { ...actual, appendFile: vi.fn(actual.appendFile), open: vi.fn(actual.open) }
 })
 
 class Transport extends Duplex {
@@ -36,6 +39,87 @@ async function consume(ctx: Context): Promise<RemoteDesktop> {
 }
 
 describe('VNC provider shutdown', () => {
+  it('feeds the browser only as the required recorder accepts bytes', async () => {
+    const upstream = new Transport()
+    const writing = Promise.withResolvers<(error?: Error | null) => void>()
+    const capture: Buffer[] = []
+    const recorder = new Writable({
+      write(bytes: Buffer, _encoding, done) { capture.push(bytes); writing.resolve(done) },
+    })
+    const transport = recordRfb(upstream, recorder)
+    const closed = finished(transport, { cleanup: true }).catch((error: unknown) => {
+      expect(error).toMatchObject({ code: 'ABORT_ERR' })
+    })
+    const received: Buffer[] = []
+    transport.on('data', (bytes: Buffer) => { received.push(bytes) })
+    const delivered = once(transport, 'data')
+    try {
+      const frame = Buffer.from('upstream display bytes')
+      upstream.push(frame)
+      const commit = await writing.promise
+      expect(received).toEqual([])
+      expect(capture).toEqual([frame])
+      commit()
+      await delivered
+      expect(received).toEqual([frame])
+    } finally {
+      recorder.destroy()
+      transport.destroy()
+      upstream.destroy()
+      await closed
+    }
+  })
+
+  it.each(['recorded', 'flush failed'] as const)('owns the recording through stream close when %s', async (outcome) => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-vnc-recording-'))
+    const ctx = new Context()
+    const upstream = new Transport()
+    const received = Promise.withResolvers<Buffer>()
+    const browser = new Duplex({
+      read() {},
+      write(bytes: Buffer, _encoding, done) { received.resolve(bytes); done() },
+    })
+    class RecordingVnc extends VncRemoteDesktop {
+      protected override dial(): Promise<Duplex> { return Promise.resolve(upstream) }
+    }
+    let serving: Promise<void> | undefined
+    try {
+      await ctx.plugin(RecordingVnc, { endpoints: [{ nodeId: 'fixture', host: '127.0.0.1', port: 5900 }], recordingDir: root })
+      const service = await consume(ctx)
+      const request = { principal: 'alice', target: { nodeId: 'fixture' }, level: 'control' as const }
+      await service.grant({ ...request, scope: { kind: 'machine' }, recording: true, grantedBy: 'root' }, { principal: 'root', admin: true })
+      await service.confirm(request)
+      const session = await service.attach(request)
+      const failure = new Error('recording flush failed')
+      if (outcome === 'flush failed') {
+        const file = await open(join(root, `${session.id}.rfb`), 'wx', 0o600)
+        const recorder = file.createWriteStream()
+        recorder._final = (done) => { done(failure) }
+        vi.spyOn(file, 'createWriteStream').mockReturnValueOnce(recorder)
+        vi.mocked(open).mockResolvedValueOnce(file)
+      }
+      serving = service.serveStream(session.stream.token, browser)
+      void serving.catch(() => {})
+      const frame = Buffer.from('framebuffer fixture')
+      upstream.push(frame)
+      expect(await received.promise).toEqual(frame)
+      browser.destroy()
+      if (outcome === 'flush failed') {
+        await expect(serving).rejects.toMatchObject({ code: 'REMOTE_DESKTOP_TRANSPORT', cause: failure })
+      } else {
+        await serving
+        expect(await readFile(join(root, `${session.id}.rfb`))).toEqual(frame)
+      }
+    } finally {
+      browser.destroy()
+      upstream.destroy()
+      try { await Promise.allSettled([serving]) } finally {
+        await ctx.fiber.dispose()
+        await rm(root, { recursive: true, force: true })
+      }
+    }
+  })
+
   it('refuses new work and waits for a delayed dial without installing a late pump', async () => {
     const entered = Promise.withResolvers<undefined>(), release = Promise.withResolvers<undefined>()
     const disposing = Promise.withResolvers<undefined>(), upstream = new Transport(), browser = new Transport(), late = new Transport()
@@ -79,7 +163,9 @@ describe('VNC provider shutdown', () => {
     }
     await using owner = { ctx: new Context(), async [Symbol.asyncDispose]() { await this.ctx.fiber.dispose() } }
     const ctx = owner.ctx
-    ctx.provide('credentials', { resolve: async () => {
+    let resolvingSignal: AbortSignal | undefined
+    ctx.provide('credentials', { resolve: async (_ref: unknown, _model: unknown, signal: AbortSignal) => {
+      resolvingSignal = signal
       credentialsEntered.resolve(undefined); await releaseCredentials.promise
       return { value: 'fixture-secret' }
     } } as never)
@@ -93,8 +179,11 @@ describe('VNC provider shutdown', () => {
     let closing: Promise<void> | undefined
     try {
       await credentialsEntered.promise
+      expect(upstream.listenerCount('error')).toBeGreaterThan(0)
+      expect(upstream.listenerCount('close')).toBeGreaterThan(0)
       closing = provider.dispose().then(() => { closed = true })
       await disposing.promise
+      expect(resolvingSignal?.aborted).toBe(true)
       expect(closed).toBe(false)
       expect(browser.destroyed).toBe(true)
       expect(upstream.destroyed).toBe(true)

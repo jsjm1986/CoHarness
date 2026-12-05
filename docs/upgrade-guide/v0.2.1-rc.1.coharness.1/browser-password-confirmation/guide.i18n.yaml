@@ -1,0 +1,19 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.1-rc.1.coharness.1/browser-password-confirmation/guide.md
+document:
+  en: bf975001b1505275418c24afa1f0b979d8037d16
+  zh: 41a826ad56c53b63154791f707f391e60fb31809
+/:
+  en: 903f0ebe06e4e324
+  zh: 11fed6f44250ae05
+/gateway-browser-password-confirmation:
+  en: b7276a8e98bdaf07
+  zh: a62a32678c81fd62
+/gateway-browser-password-confirmation/change:
+  en: ac40e137e7819568
+  zh: de95528b50a597a6
+/gateway-browser-password-confirmation/migration:
+  en: fa46675111d7abe7
+  zh: cbf3c52a1b96205e

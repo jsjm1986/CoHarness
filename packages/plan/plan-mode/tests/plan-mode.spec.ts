@@ -303,13 +303,12 @@ describe('ctx.planMode: get/set', () => {
     expect(agent.session.snapshotEvents().filter(event => event.type === 'plan/mode')).toHaveLength(2)
   })
 
-  it('a between-turns reversal of a mid-turn pending intent cancels without logging', async () => {
+  it.each(['in the open turn', 'after the turn'])('clears a queued choice when it is reversed %s', async (timing) => {
     const ctx = await setup()
     const agent = await agentWithSession(ctx)
     openTurn(agent.session)
     expect(ctx.planMode.set(agent, true)).toBe('queued')
-    closeTurn(agent.session)
-    // Back to the logged state: the pending intent clears, nothing lands.
+    if (timing === 'after the turn') closeTurn(agent.session)
     expect(ctx.planMode.set(agent, false)).toBe('cancelled')
     expect(agent.session.snapshotEvents().some(event => event.type === 'plan/mode')).toBe(false)
     expect(ctx.planMode.get(agent)).toEqual({ active: false })
@@ -782,7 +781,7 @@ describe('/plan', () => {
     await ctx.commands.execute(entering, '/plan', [], signal)
     expect((await ctx.commands.execute(entering, '/plan off', [], signal))?.result)
       .toEqual({ kind: 'success', text: 'Plan mode entry cancelled.' })
-    expect(ctx.planMode.get(entering)).toEqual({ active: false, pending: false })
+    expect(ctx.planMode.get(entering)).toEqual({ active: false })
     expect(enteringSteer).not.toHaveBeenCalled()
     await boundary(ctx, entering, 'step-start')
     expect(ctx.planMode.get(entering)).toEqual({ active: false })

@@ -72,12 +72,14 @@ function parsePayload(body: string): GitHubJsonObject {
 /**
  * Create one exact-route GitHub handler.
  * @param ctx - adapter context carrying credentials and webhook runtime.
+ * @param signal - cancels intake and dispatch when the route unloads.
  * @param config - validated source, credential reference, and body ceiling.
  * @returns an HTTP handler that answers after in-memory dispatch, never rule settlement.
  */
 export function createGitHubWebhookHandler(
   ctx: Context,
   config: GitHubWebhookHandlerConfig,
+  signal?: AbortSignal,
 ): WebRoute['handler'] {
   return async (request, response) => {
     try {
@@ -88,7 +90,13 @@ export function createGitHubWebhookHandler(
       if (!isJsonContentType(request.headers['content-type'])) {
         throw new WebhookHttpError(415, 'content type must be application/json')
       }
-      const body = await readBoundedUtf8Body(request, config.maxBodyBytes)
+      const abortBody = (): void => { request.destroy() }
+      signal?.throwIfAborted()
+      signal?.addEventListener('abort', abortBody, { once: true })
+      let body: string
+      try { body = await readBoundedUtf8Body(request, config.maxBodyBytes) }
+      finally { signal?.removeEventListener('abort', abortBody) }
+      signal?.throwIfAborted()
       const signature = requiredHeader(request, 'x-hub-signature-256')
       const deliveryId = requiredHeader(request, 'x-github-delivery')
       const eventName = requiredHeader(request, 'x-github-event')
@@ -103,6 +111,7 @@ export function createGitHubWebhookHandler(
         // Octokit verification errors carry no response detail safe or useful to the sender.
       }
       if (!verified) throw new WebhookHttpError(401, 'invalid webhook signature')
+      signal?.throwIfAborted()
       const payload = parsePayload(body)
       const delivery: VerifiedWebhookDelivery<'github'> = {
         kind: 'github',
@@ -119,6 +128,11 @@ export function createGitHubWebhookHandler(
       }
       respond(response, 202)
     } catch (error: unknown) {
+      if (signal?.aborted === true && (request.destroyed || response.destroyed)) return
+      if (signal?.aborted === true) {
+        respond(response, 503, 'webhook ingress is unavailable')
+        return
+      }
       if (error instanceof WebhookHttpError) {
         respond(response, error.status, error.message)
         return

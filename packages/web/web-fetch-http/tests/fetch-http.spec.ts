@@ -92,6 +92,34 @@ describe('policy helpers', () => {
 })
 
 describe('public-network policy', () => {
+  it('accepts a public IPv4 answer without looking up DNS64 prefixes', async () => {
+    const resolve = vi.fn(async () => [{ address: '93.184.216.34', family: 4 }])
+    await expect(resolvePublicAddresses('example.test', new AbortController().signal, resolve))
+      .resolves.toEqual([{ address: '93.184.216.34', family: 4 }])
+    expect(resolve).toHaveBeenCalledOnce()
+  })
+
+  it.each(['file:///fixture', 'https://fixture@web.example/', 'https://:fixture@web.example/', 'https://web.example/#fragment'])(
+    'refuses invalid API destinations before resolving %s',
+    async (endpoint) => {
+      await expect(fetchPlugin.requestPublicWeb(new URL(endpoint), {}, new AbortController().signal, { body: '{}' }))
+        .rejects.toMatchObject({ code: 'WEB_BLOCKED_URL' })
+      expect(publicHttpNetwork.resolve).not.toHaveBeenCalled()
+    },
+  )
+
+  it('refuses to follow a validated credential-bearing POST redirect', async () => {
+    const received: Array<{ path: string | undefined; method: string | undefined; authorization: string | undefined }> = []
+    handler = (req, res) => {
+      received.push({ path: req.url, method: req.method, authorization: req.headers.authorization })
+      req.on('end', () => { res.writeHead(307, { location: `${base}/next` }); res.end() })
+      req.resume()
+    }
+    await expect(fetchPlugin.requestPublicWeb(new URL(`${base}/api`), { authorization: 'Bearer test-key' },
+      AbortSignal.timeout(5000), { body: '{}', trustedProxyOrigins: [] })).rejects.toThrow()
+    expect(received).toEqual([{ path: '/api', method: 'POST', authorization: 'Bearer test-key' }])
+  })
+
   it('accepts only globally reachable unicast addresses', () => {
     for (const address of ['8.8.8.8', '2001:4860:4860::8888', '::ffff:8.8.8.8']) {
       expect(isPublicIpAddress(address), address).toBe(true)
@@ -140,6 +168,35 @@ describe('public-network policy', () => {
     await expect(resolvePublicAddresses('[2001:4860:4860::8888]', new AbortController().signal, resolver))
       .resolves.toEqual([{ address: '2001:4860:4860::8888', family: 6 }])
     expect(resolver).toHaveBeenCalledWith('ipv4only.arpa', { all: true, order: 'verbatim' })
+  })
+
+  it.each(['unavailable', 'timeout'] as const)('uses only pinned IPv4 when the DNS64 probe is %s', async (failure) => {
+    const resolver = async (name: string) => {
+      if (name !== 'ipv4only.arpa') return [{ address: '8.8.8.8', family: 4 }, { address: '2001:4860::8888', family: 6 }]
+      if (failure === 'unavailable') throw new Error('DNS64 probe unavailable')
+      return new Promise<never>(() => { /* The probe has its own deadline. */ })
+    }
+    await expect(resolvePublicAddresses('dual-stack.test', new AbortController().signal, resolver,
+      { ipv4Fallback: true, timeoutMs: 5 })).resolves.toEqual([{ address: '8.8.8.8', family: 4 }])
+    await expect(resolvePublicAddresses('dual-stack.test', new AbortController().signal, resolver,
+      { ipv4Fallback: false, timeoutMs: 5 })).rejects.toThrow()
+  })
+
+  it('retains IPv6-only verification and caller cancellation', async () => {
+    const unavailable = async () => { throw new Error('DNS64 probe unavailable') }
+    await expect(resolvePublicAddresses('[2001:4860::8888]', new AbortController().signal, unavailable))
+      .rejects.toThrow('DNS64 probe unavailable')
+    const controller = new AbortController()
+    const requesting = Promise.withResolvers<undefined>()
+    const direct = resolvePublicAddresses('dual-stack.test', controller.signal, async (name) => {
+      if (name !== 'ipv4only.arpa') return [{ address: '8.8.8.8', family: 4 }, { address: '2001:4860::8888', family: 6 }]
+      requesting.resolve(undefined)
+      return new Promise<never>(() => { /* The caller owns cancellation. */ })
+    })
+    await requesting.promise
+    const reason = new Error('request ended')
+    controller.abort(reason)
+    await expect(direct).rejects.toBe(reason)
   })
 
   it('rejects a network-specific NAT64 address that translates to private IPv4', async () => {
@@ -529,6 +586,17 @@ describe('HttpFetchProvider body cancellation on error paths', () => {
     await expect(provider().fetch({ url: 'http://127.0.0.1:9/' }))
       .rejects.toThrow(expect.objectContaining({ code: 'WEB_PROVIDER_ERROR' }))
     expect(cancelled()).toBe(true)
+  })
+
+  it('cancels the body before releasing a response with an invalid redirect location', async () => {
+    const { response, cancelled } = fakeResponse({ status: 302, headers: {}, location: 'https://[' })
+    const release = vi.fn<(bodyCancelled: boolean) => void>()
+    vi.spyOn(publicHttpNetwork, 'request').mockResolvedValue({
+      response: response as import('undici').Response, close: async () => { release(cancelled()) },
+    })
+    await expect(provider().fetch({ url: 'http://127.0.0.1:9/' }))
+      .rejects.toMatchObject({ code: 'WEB_PROVIDER_ERROR', message: 'invalid redirect Location' })
+    expect(release).toHaveBeenCalledExactlyOnceWith(true)
   })
 })
 

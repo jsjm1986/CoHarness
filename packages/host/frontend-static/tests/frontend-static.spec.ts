@@ -127,6 +127,8 @@ describe('real Loader composition', () => {
       body: 'dsh web authentication required; reopen the URL printed by dsh web.\n',
     })
 
+    const shellHead = await fetch(new URL('/', launchUrl), authenticated({ method: 'HEAD' }))
+    expect(shellHead.headers.get('content-security-policy')).toBe("frame-ancestors 'none'")
     // Real assets with their MIME types; a live rebuild is served on the next read.
     // Hashed `/assets/` payloads carry the immutable cache contract.
     const hashed = await fetch(`http://127.0.0.1:${String(port)}/assets/app-12345678.js`)

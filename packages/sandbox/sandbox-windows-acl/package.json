@@ -38,6 +38,7 @@
     "@deepseek-ai/dsh-subprocess": "workspace:*"
   },
   "dependencies": {
+    "@deepseek-ai/dsh-atomic-write": "workspace:*",
     "@deepseek-ai/dsh-lazy-require": "workspace:*",
     "@deepseek-ai/dsh-skill": "workspace:*",
     "@deepseek-ai/dsh-win32-process": "workspace:*",

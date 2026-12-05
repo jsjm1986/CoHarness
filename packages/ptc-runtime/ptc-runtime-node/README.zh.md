@@ -73,6 +73,8 @@ profile 编辑器可从 `@deepseek-ai/dsh-ptc-runtime-node/configuration` 导入
 
 `scriptPersistence: false` 是默认值：每次调用都使用全新进程和 context，忽略 `stateOwner`。设为 `true` 后，运行时按下述生命周期规则为每个所有者保留 context。顶层声明、函数与对象身份可供后续调用使用，包括通过顶层 `await` 初始化的值。函数局部变量仍只在函数内有效。该选项要求 `executionMode: vm-script`；两种设置接受相同语法。
 
+空闲输出保留为字节流。运行时只在生成诊断时解码有界 stderr 尾部。启动已经取消时，会关闭随后返回的进程控制管道。
+
 ```yaml
 - id: ptc-runtime
   config:

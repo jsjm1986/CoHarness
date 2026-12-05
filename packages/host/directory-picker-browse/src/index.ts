@@ -8,7 +8,8 @@
  * @module @deepseek-ai/dsh-host-directory-picker-browse
  */
 
-import { lstatSync, readFileSync, realpathSync } from 'node:fs'
+import { lstatSync, readFileSync, realpath, realpathSync } from 'node:fs'
+import { promisify } from 'node:util'
 import { mkdir, opendir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join, posix, resolve, sep, win32 } from 'node:path'
@@ -23,7 +24,7 @@ import type {
   DirectoryEntry, DirectoryListing, DirectoryPickerCapability,
 } from '@deepseek-ai/dsh-host-directory-picker'
 import { openPinnedDirectory } from './pinned-directory.ts'
-import type { DirectoryRoot } from './pinned-directory.ts'
+import type { DirectoryObjectIdentity, DirectoryRoot } from './pinned-directory.ts'
 
 /**
  * Ancestor chain from the filesystem root to `target` inclusive — the
@@ -82,7 +83,8 @@ function contains(root: string, target: string): boolean {
 function classify(grants: readonly GrantRoot[], target: string): GrantRoot | undefined {
   let match: GrantRoot | undefined
   for (const grant of grants) {
-    if (contains(grant.path, target) && (match === undefined || grant.path.length > match.path.length)) match = grant
+    if (contains(grant.path, target) && (match === undefined || grant.path.length > match.path.length
+      || grant.path === match.path && grant.mode === 'ro')) match = grant
   }
   return match
 }
@@ -131,7 +133,7 @@ function loadGrantRoots(path: string, required: boolean): GrantRoot[] {
     }
     if (required && !fullyQualified(record.path)) throw new Error('managed directory grants require fully qualified paths')
     try {
-      const path = resolve(realpathSync(record.path)), info = lstatSync(path, { bigint: true })
+      const path = resolve(realpathSync.native(record.path)), info = lstatSync(path, { bigint: true })
       if (!info.isDirectory() || info.ino === 0n) throw new Error('directory grant must name a real directory with a filesystem identity')
       const name = typeof record.label === 'string' && record.label !== ''
         ? record.label
@@ -145,26 +147,19 @@ function loadGrantRoots(path: string, required: boolean): GrantRoot[] {
   return roots
 }
 
-/** realpath when the path exists; otherwise the unresolved path (for classify). */
-function canonicalize(path: string): string {
-  try {
-    return realpathSync(path)
-  } catch {
-    return path
-  }
+const nativeRealpath = promisify(realpath.native)
+
+async function canonicalize(path: string, signal?: AbortSignal): Promise<string> {
+  signal?.throwIfAborted()
+  return resolve(await raceAbort(nativeRealpath(path), signal))
 }
 
-/**
- * Ancestor crumbs from the containing grant root to `target` inclusive —
- * never the filesystem root above that grant.
- */
 function crumbsFromGrantRoot(target: string, root: string): DirectoryEntry[] {
-  const crumbs = ancestryCrumbs(target)
-  const index = crumbs.findIndex(crumb => crumb.path === root || canonicalize(crumb.path) === root)
-  /* v8 ignore start -- classify already required containment; ancestry that cannot name the grant root is not a listed target. */
-  if (index === -1) return crumbs
-  /* v8 ignore stop */
-  return crumbs.slice(index)
+  return ancestryCrumbs(target).filter(crumb => contains(root, crumb.path))
+}
+
+function sameIdentity(left: DirectoryObjectIdentity, right: DirectoryObjectIdentity): boolean {
+  return left.device === right.device && left.inode === right.inode
 }
 
 /** One streamed listing candidate: the dirent facts a row needs, nothing else retained. */
@@ -298,7 +293,8 @@ async function directoryRow(
       // network filesystem must not keep a departed caller's request alive.
       if (grants === undefined) enterable = (await raceAbort(stat(path), signal)).isDirectory()
       else {
-        const canonical = canonicalize(path), grant = classify(grants, canonical)
+        const canonical = await canonicalize(path, signal)
+        const grant = classify(grants, canonical)
         if (grant === undefined) return null
         const opened = await openForCaller(openPinnedDirectory(grant, canonical, batchEntries, signal), signal)
         try { await raceAbort(opened.verify(), signal); enterable = true }
@@ -388,11 +384,6 @@ export default class BrowseDirectoryPicker extends DirectoryPicker {
       throw new DirectoryPickerError('directory-unreadable', path, `cannot list "${path}": not a fully qualified path`)
     }
     const target = resolve(path ?? home)
-    const canonical = this.restricted ? canonicalize(target) : target
-    const selected = classify(roots, canonical)
-    if (this.restricted && selected === undefined) {
-      throw new DirectoryPickerError('directory-unreadable', target, `cannot list ${target}: outside authorized directories`)
-    }
     // Stream the level (opendir, one dirent at a time) into a name-sorted
     // window of maxEntries + 1 candidates: memory stays bounded no matter how
     // many children the directory holds, the window keeps the name-sorted
@@ -404,6 +395,9 @@ export default class BrowseDirectoryPicker extends DirectoryPicker {
     const window: ListingCandidate[] = []
     let evicted = false
     try {
+      const canonical = this.restricted ? await canonicalize(target, signal) : target
+      const selected = classify(roots, canonical)
+      if (this.restricted && selected === undefined) throw new Error('outside authorized directories')
       // Every filesystem await races the caller's signal: a stalled
       // opendir/read on a network filesystem must not keep a departed
       // caller's scan alive, and an already-aborted request rejects even
@@ -437,7 +431,7 @@ export default class BrowseDirectoryPicker extends DirectoryPicker {
           entries.push(row)
         }
         await raceAbort(level.verify(), signal)
-        const crumbs = selected === undefined ? ancestryCrumbs(target) : crumbsFromGrantRoot(target, selected.path)
+        const crumbs = selected === undefined ? ancestryCrumbs(target) : crumbsFromGrantRoot(canonical, selected.path)
         return { path: target, home, crumbs, entries, truncated }
       } finally {
         // Manual read() never auto-closes; close on every exit. The aborted
@@ -461,12 +455,9 @@ export default class BrowseDirectoryPicker extends DirectoryPicker {
       throw new DirectoryPickerError('directory-create-failed', path, `cannot create under "${path}": not a fully qualified parent path`)
     }
     const parent = resolve(path)
-    const canonical = this.restricted ? canonicalize(parent) : parent
-    const selected = classify(this.grantRoots, canonical)
-    if (this.restricted && selected === undefined) {
-      throw new DirectoryPickerError('directory-create-failed', parent, `cannot create under ${parent}: outside authorized directories`)
+    if (this.restricted && this.grantRoots.length === 0) {
+      throw new DirectoryPickerError('directory-create-failed', parent, 'no authorized directories are available')
     }
-    if (selected?.mode === 'ro') throw new DirectoryPickerError('directory-create-failed', parent, `cannot create under ${parent}: read-only directory`)
     // The backend owns segment validation (the wire schema also refuses these,
     // but direct service consumers must hit the same fence).
     if (name.trim() === '' || name === '.' || name === '..' || /[/\\]/.test(name) || name.includes('\0')) {
@@ -474,12 +465,26 @@ export default class BrowseDirectoryPicker extends DirectoryPicker {
     }
     const target = join(parent, name)
     try {
+      const canonical = this.restricted ? await canonicalize(parent) : parent
+      const selected = classify(this.grantRoots, canonical)
+      if (this.restricted && selected === undefined) throw new Error('outside authorized directories')
+      if (selected?.mode === 'ro') throw new Error('read-only directory')
       // Non-recursive: the parent is the directory the browser is showing, so
       // a missing parent is a real failure, not a level to invent.
       if (selected === undefined) await mkdir(target)
       else {
-        const directory = await openPinnedDirectory(selected, canonical, this.config.readBatchEntries)
-        try { await directory.verify(); await directory.createDirectory(name); await directory.verify() }
+        let inWriteRoot = false
+        const directory = await openPinnedDirectory(selected, canonical, this.config.readBatchEntries, undefined, (identity) => {
+          inWriteRoot ||= sameIdentity(identity, selected.identity)
+          if (inWriteRoot && this.grantRoots.some(grant => grant.mode === 'ro' && sameIdentity(identity, grant.identity))) {
+            throw new Error('read-only directory')
+          }
+        })
+        try {
+          await directory.verify()
+          await directory.createDirectory(name)
+          await directory.verify()
+        }
         finally { await directory.close() }
       }
       return target

@@ -1,4 +1,6 @@
-import { describe, expect, expectTypeOf, it } from 'vitest'
+import { describe, expect, expectTypeOf, it, vi } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
+import { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { ShellExecRequest, ShellExecSpec, ShellExecution, ShellExecutor, ShellRunResult } from '@deepseek-ai/dsh-shell'
 import { DEFAULT_HOOK_TIMEOUT_MS, runHook } from '@deepseek-ai/dsh-hook-protocol'
 import type { RunHookOptions } from '@deepseek-ai/dsh-hook-protocol'
@@ -99,6 +101,32 @@ describe('runHook — payload + env + stdin plumbing', () => {
     expect(specs[0]!.workdir).toBe('/work')
   })
 
+  it('uses the invoking Session to resolve the shell sandbox policy', async () => {
+    const ctx = new Context()
+    const session = Session.create(SessionId('hook-session'))
+    const policy = { mode: 'read-only' as const, workspaceRoot: '/assigned' }
+    const resolve = vi.fn(() => policy)
+    ctx.provide('sandboxPolicy', { resolve } as never)
+    const { bash, specs } = recordingBash(async () => result())
+    await runHook({ ...bash, sandboxMode: 'workspace-write' }, { command: 'h' }, {
+      payload: {}, scope: { ctx, session }, cwd: '/assigned', signal: testSignal(),
+      defaultTimeoutMs: 1000, trailingNewline: true,
+    }, clock())
+    expect(resolve).toHaveBeenCalledExactlyOnceWith({ session })
+    expect(specs[0]!.sandboxPolicy).toBe(policy)
+  })
+
+  it('reports a scoped shell without a sandbox policy service before launching the hook', async () => {
+    const ctx = new Context()
+    const session = Session.create(SessionId('hook-session'))
+    const { bash, specs } = recordingBash(async () => result())
+    const { output } = await runHook({ ...bash, sandboxMode: 'workspace-write' }, { command: 'h' }, {
+      payload: {}, scope: { ctx, session }, signal: testSignal(), defaultTimeoutMs: 1000, trailingNewline: true,
+    }, clock())
+    expect(specs).toHaveLength(0)
+    expect(output).toMatchObject({ failure: 'execution-error', stderr: 'Hook shell has no sandbox policy service' })
+  })
+
   it('a per-hook timeoutSec (seconds) overrides the default (ms)', async () => {
     const { bash, specs } = recordingBash(async () => result())
     await runHook(bash, { command: 'h', timeoutSec: 3 }, { payload: {}, signal: testSignal(), defaultTimeoutMs: 60000, trailingNewline: true }, clock())
@@ -137,6 +165,24 @@ describe('runHook — outcome decoding + duration', () => {
     expect(output.exitCode).toBeUndefined()
     expect(output.decision).toBeUndefined()
     expect(output.stderr).toBe('killed')
+    expect(output.failure).toBe('execution-error')
+  })
+
+  it.each([
+    ['timed-out', { timedOut: true }],
+    ['cancelled', { aborted: true }],
+    ['truncated', { stderr: { text: 'captured tail', truncated: true } }],
+  ] as const)('suppresses seemingly valid hook decisions on %s', async (failure, over) => {
+    const { bash } = recordingBash(async () => result({
+      stdout: { text: JSON.stringify({ decision: 'block', continue: false }), truncated: false },
+      ...over,
+    }))
+    const { output } = await runHook(bash, { command: 'h' }, {
+      payload: {}, signal: testSignal(), defaultTimeoutMs: 1000, trailingNewline: true,
+    }, clock())
+    expect(output).toMatchObject({ exitCode: 0, failure, stdout: '' })
+    expect(output.decision).toBeUndefined()
+    expect(output.continue).toBeUndefined()
   })
 
   it('an executor rejection (infra fault) becomes a non-blocking error, never throws', async () => {
@@ -145,6 +191,19 @@ describe('runHook — outcome decoding + duration', () => {
     expect(output.exitCode).toBeUndefined()
     expect(output.stderr).toBe('bad workdir: ENOENT')
     expect(output.decision).toBeUndefined()
+  })
+
+  it('reports cancellation when a withdrawn executor rejects', async () => {
+    const cancellation = new AbortController()
+    const reason = new Error('caller cancelled')
+    const { bash } = recordingBash(async () => {
+      cancellation.abort(reason)
+      throw reason
+    })
+    const { output } = await runHook(bash, { command: 'h' }, {
+      payload: {}, signal: cancellation.signal, defaultTimeoutMs: 1000, trailingNewline: true,
+    }, clock())
+    expect(output).toMatchObject({ failure: 'cancelled', stderr: 'caller cancelled' })
   })
 
   it('a non-Error rejection is stringified onto stderr', async () => {

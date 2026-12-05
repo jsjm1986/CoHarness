@@ -25,6 +25,10 @@
 ```ts type-equiv
 /** One persistence event slice returned by {@link SessionHandle.read}. */
 interface SessionHandleReadResult {
+  /** Source-qualified revision of the same committed snapshot as the returned slice, when supplied by the backend. */
+  readonly revision?: SessionPersistenceRevision
+  /** Earlier revision whose entire committed event sequence is verified as a prefix of this revision. */
+  readonly appendedToRevision?: SessionPersistenceRevision
   /**
    * Whether event values are exclusively owned or shared only after deep
    * freezing. Slicing preserves the producer's state even when no events remain.

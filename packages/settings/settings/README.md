@@ -38,12 +38,12 @@ Use this package when users must change a plugin's configuration at runtime with
 - `replace(ns, section)` — sets the user section wholesale: the deliberate reset (`replace({})` re-inherits `base` and schema defaults).
 - `mutate(ns, ops)` — applies ordered `{ op: 'set' | 'unset', path }` edits to the section as it stands when the write reaches the front of the queue. This is the removal path for any caller holding an INCOMPLETE view: a configuration UI reads the redacted descriptor, so rebuilding a section from it and replacing wholesale deletes every secret the wire never returned, while an op names the one field it means.
 - Every write takes an optional `expectedRevision`. Each descriptor carries the namespace's `revision`, a monotonic counter over its RAW section; a write whose expectation no longer matches rejects with `SettingsConflictError` (`code: 'SETTINGS_CONFLICT'`, both revisions attached) instead of overwriting the writer that landed first. The write queue orders writes but cannot by itself tell a fresh writer from one holding a stale snapshot.
-- Service teardown refuses new writes and watcher starts, then drains every queued write and every started watcher invocation before disposal completes; a write already handed to persistence still reaches storage after its registrant unloads but commits and notifies nobody; an authorization-pending write is refused before storage.
+- Service teardown closes admission, withdraws the service and awaits its dependents, then drains queued writes and started observers before closing provider resources. Writes already handed to persistence settle in storage without notifying a disposed owner. Unstarted writes and writes awaiting authorization are refused.
 
 <a id="provider-contract"></a>
 ## Provider contract
 
-Subclasses implement `writable`, `load()`, and `persist(ns, section)`, optionally override `documentPath` and `prepareDocument()` for one local user-editable file, and push externally observed documents through the protected `publish(doc)`. The base service init loads and publishes the document once before the service becomes injectable; a provider with its own init (watcher, connection) delegates first via `yield* super[Service.init]()`. At publish, each registered namespace re-resolves independently: an invalid section keeps that namespace's last good value and warns — a live reload never takes the process down — while boot-time and registration-time validation fail loud.
+Subclasses implement `writable`, `load()`, and `persist(ns, section)`, optionally override `documentPath` and `prepareDocument()` for one local user-editable file, and push externally observed documents through the protected `publish(doc)`. The base loads the document and calls the optional `start()` hook before making the service injectable. The optional `close()` hook releases provider resources after withdrawal and drain. A provider with multiple writers overrides `withWriteTransaction(operation)` to observe the latest raw document and run each write phase under its storage lock. Authorization runs between phases, and the final phase rechecks the namespace revision before persistence. An invalid namespace keeps its last good resolved value and advances its raw revision so an older editor cannot replace the external edit.
 
 <a id="events"></a>
 ## Events
@@ -67,7 +67,7 @@ No direct invalidation; a consumer that folds a settings value into the request 
 
 - **Single user layer** — resolution knows schema defaults, one composition `base`, and one user document; it does not yet record which layer supplied each resolved value.
 - **`redactSecrets` deliberately fails closed for opaque schema nodes** — the walker follows `object`/`dict`/`array`; a union, intersection, tuple, transform, or lazy subtree is omitted and recorded as an opaque secret position instead of being returned verbatim. Schema serialization still belongs to the caller: a wire surface must remove secret defaults from its `schema.toJSON()` envelope as well as requesting redacted values.
-- **Cross-process concurrency is provider-defined** — the seam serializes writes per namespace in-process only; concurrent processes converge by provider behavior (the local file provider read-modify-writes under a writer lock, so namespaces survive concurrent writers and same-namespace conflicts resolve last-write-wins).
+- **Cross-process concurrency is provider-defined** — the seam serializes writes per namespace in-process only; concurrent processes converge by provider behavior (the local file provider read-modify-writes under a writer lock, so disjoint edits survive and revisions are checked against the latest file).
 
 <a id="dev-note"></a>
 ### Dev Note

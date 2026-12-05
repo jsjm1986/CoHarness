@@ -25,6 +25,8 @@ Search and fetch share no request schema and no business logic, but they are del
 
 Use `dsh-web` to search the web or fetch a URL without tying callers to a specific vendor. It selects a usable backend for each operation and gives callers consistent cancellation, errors, and result limits. Choose it for plugins or tools that call `ctx.web.search()` or `ctx.web.fetch()`; the shipped `dsh-tool-web` tools load it for you. A search or fetch requires a configured, usable provider because this package does not make network requests on its own.
 
+Provider disposal removes it from selection immediately, cancels its in-flight operations and waits for them to settle. Pass cancellation through to upstream I/O.
+
 ## Table of Contents
 
 - [Service API (`ctx.web`)](#service-api-ctxweb)

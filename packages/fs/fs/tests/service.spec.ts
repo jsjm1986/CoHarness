@@ -5,7 +5,7 @@
  * abstract service contract, so a minimal fake backend exercises it.
  */
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { FileSystem, FsError, FsTargetKey, FsVersion } from '@deepseek-ai/dsh-fs'
 import type {
@@ -156,6 +156,24 @@ describe('FileSystem provider seam', () => {
     await ctx.plugin(FakeFileSystem)
     const fs = ctx.fs as FakeFileSystem
     expect(await fs.stat(await fs.resolve('missing.txt'))).toBeUndefined()
+  })
+
+  it('reports a missing target when it disappears after inspecting its path', async () => {
+    const ctx = new Context()
+    const provider = await ctx.plugin(FakeFileSystem)
+    try {
+      const fs = ctx.fs as FakeFileSystem
+      const path = 'file.txt'
+      fs.files.set(path, 'content')
+      const target = await fs.resolve(path)
+      const lstat = fs.lstat.bind(fs)
+      vi.spyOn(fs, 'lstat').mockImplementationOnce(async (path) => {
+        const info = await lstat(path)
+        fs.files.delete(path)
+        return info
+      })
+      await expect(fs.inspectPath(target, path, '/workspace')).resolves.toEqual({ kind: 'missing' })
+    } finally { await provider.dispose() }
   })
 
   it('lstat returns path metadata before resolving a target', async () => {

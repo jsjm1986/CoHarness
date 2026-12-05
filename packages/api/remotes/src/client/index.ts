@@ -105,6 +105,7 @@ export type {
   CordisDynamicPluginId,
   CordisDynamicPluginRunId,
   CordisDynamicRunMode,
+  CordisInspectConnectionId,
   CordisInspectMethodManifest,
   CordisInspectPlatform,
   CordisInspectProviderManifest,
@@ -164,8 +165,9 @@ export const inject = ['remote']
  * @returns disposer after every selected Remote namespace is ready.
  */
 export async function apply(ctx: Context): Promise<() => Promise<void>> {
-  const disposers: Array<() => Promise<void>> = []
-  try {
+  const mounted = Promise.withResolvers<void>()
+  const owned = ctx.effect(function* () {
+    let preceding = Promise.resolve()
     for (const contribution of [
       agentPresetsRemote, commandsRemote, goalsRemote, llmRemote, dynamicRemote,
       fileReferencesRemote, pluginInventoryRemote, pluginManagerRemote, mcpManagerRemote, pluginMarketRemote, pluginRegistryProbeRemote,
@@ -173,15 +175,17 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
       permissionPresetsRemote,
       sessionReferencesRemote, subagentsRemote, scheduleRemote, userQuestionsRemote,
     ]) {
-      disposers.push(await ctx.remote.$mount(contribution))
+      const dependency = preceding
+      const scope = ctx.inject(['remote'], async (owner) => {
+        await dependency
+        return await owner.remote.$mount(contribution)
+      })
+      yield scope.dispose
+      preceding = scope.await().then(() => undefined)
     }
-  } catch (error) {
-    for (const dispose of disposers.reverse()) await dispose()
-    throw error
-  }
-  // Unwound in reverse mount order, so a namespace never outlives one mounted
-  // after it.
-  return async () => {
-    for (const dispose of disposers.reverse()) await dispose()
-  }
+    mounted.resolve(preceding)
+  }, 'api-remotes: Client namespaces')
+  try { await mounted.promise }
+  catch (error: unknown) { await owned(); throw error }
+  return async () => { await owned() }
 }

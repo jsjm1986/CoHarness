@@ -112,8 +112,8 @@ interface Domain<S extends DomainSpec> {
   table<N extends keyof S['tables'] & string>(name: N): KvTable<TableKeyOf<S, N>, TableValueOf<S, N>>
 
   /**
-   * Close this domain: reject new writes immediately, drain already-queued
-   * writes (their events still emit), release the backend unit, then free
+   * Close this domain: drain the registered owner, reject new writes, drain
+   * queued writes (their events still emit), release the backend unit, then free
    * the domain name for a later open. Idempotent — repeated calls share one
    * teardown. The consumer owns this call (typically as its own `ctx.effect`
    * disposer); the facility closes any domain left open when it unmounts.
@@ -210,9 +210,11 @@ The mounted domain facility. Opens declared domains over routed backends; one fa
  * facility does not tie the domain to any consumer fiber. Domains still
  * open when the facility unmounts are closed by the plugin disposer.
  * @param spec - The domain declaration, typically from `defineDomain`.
+ * @param drainOwner - Optional owner callback that stops admission and joins
+ *   work still using the unit before any close, including facility shutdown.
  * @returns the opened domain handle, typed by the spec.
  */
-async open<S extends DomainSpec>(spec: S): Promise<Domain<S>>
+open<S extends DomainSpec>(spec: S, drainOwner?: () => Promise<void>): Promise<Domain<S>>
 
 /**
  * Look up an open domain by name, untyped. Diagnostic surface; typed
@@ -228,7 +230,7 @@ get(name: string): DomainImpl | undefined
  * idempotent, so double-closing an already-closed domain is harmless.
  * @returns resolution after every unit is released.
  */
-async closeAll(): Promise<void>
+closeAll(): Promise<void>
 ```
 
 Source: [`packages/storage/storage-domain/src/index.ts`](../../packages/storage/storage-domain/src/index.ts)

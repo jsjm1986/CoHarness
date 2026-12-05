@@ -18,10 +18,12 @@ import type { ChatViewSlotProps } from '../contract/slots.ts'
 import stripCss from '../contract/ComposerStatsStrip.module.css'
 import { formatTokensPerSecond, formatTurnStepCounts } from './message-chrome.ts'
 import { deriveStats, type WindowStats } from './window-stats.ts'
-import { formatCacheHitPercent, formatExactTokens, formatTokens } from './token-format.ts'
+import { billedInputTokens, cacheHitPercent, formatExactTokens, formatTokens } from '../contract/token-format.ts'
 import { MEASURE_STYLE, useStatDialog } from './stat-dialog.ts'
 import css from './StatsPills.module.css'
 import dialogCss from './stat-dialog.module.css'
+
+export { billedInputTokens, cacheHitPercent }
 
 /**
  * Compact duration: 45.2s under a minute, 2m42s from there on.
@@ -38,26 +40,6 @@ export function formatDuration(ms: number, t: ChatViewSlotProps['t']): string {
   })
 }
 
-/**
- * Display-ready cache-hit share of prompt-side input over the whole durable log.
- * @param usage - the session's token-usage projection value.
- * @returns integer text when integer rounding stays below 100, otherwise the
- * minimum decimal precision that still rounds below 100; a full hit returns
- * 100, and no billed input returns null.
- */
-export function cacheHitPercent(usage: TokenUsageProjection): string | null {
-  const denominator = billedInputTokens(usage)
-  return formatCacheHitPercent(usage.cacheReadTokens, denominator)
-}
-
-/**
- * Sum the three disjoint prompt-side billing buckets.
- * @param usage - the session's token-usage projection value.
- * @returns billed input tokens.
- */
-export function billedInputTokens(usage: TokenUsageProjection): number {
-  return usage.uncachedInputTokens + usage.cacheReadTokens + usage.cacheWriteTokens
-}
 
 /** Registration-side inject face carrying the live performance detail preference. */
 export interface StatsPillsInjected {

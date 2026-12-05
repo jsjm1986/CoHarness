@@ -1279,13 +1279,13 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
   const [view, setView] = useState<View>({ kind: 'list' })
   const [filter, setFilter] = useState('')
   const [statusFilter, setStatusFilter] = useState<'all' | 'enabled' | 'disabled' | 'pending'>('all')
+  const panel = useRef<HTMLElement>(null)
   useEffect(() => { ensure() }, [ensure])
   // A package an install just enabled: scroll it into view and mark it for a moment.
   const { highlight, clearHighlight } = { highlight: state.highlight, clearHighlight: props.clearHighlight }
   useEffect(() => {
     if (highlight === null) return
-    const card = document.querySelector(`[data-plugin-package="${highlight}"]`)
-    if (card !== null && typeof card.scrollIntoView === 'function') card.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    panel.current?.querySelector('[data-plugin-highlight]')?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
     const timer = setTimeout(clearHighlight, HIGHLIGHT_MS)
     return () => { clearTimeout(timer) }
   }, [highlight, clearHighlight])
@@ -1489,7 +1489,7 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
   }
 
   return (
-    <section className={css.page} data-plugin-panel aria-busy={state.status === 'loading' || refreshing}>
+    <section ref={panel} className={css.page} data-plugin-panel aria-busy={state.status === 'loading' || refreshing}>
       <header className={css.pageHead}>
         <div className={css.toolbar}>
           {loaded && entities.length > 4

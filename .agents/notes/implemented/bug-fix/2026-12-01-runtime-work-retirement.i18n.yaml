@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-01-runtime-work-retirement.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-01-runtime-work-retirement.md
+document:
+  en: 27fb91820b5961c4d2bba6175bdf39e600a63e76
+  zh: 4fa3a772cbd3c946b7731ee1fb4660bc89de84f1
+/agent-note-drain-accepted-agent-work-on-release:
+  en: 8a321afb004c1fac
+  zh: 367378b421aadf24
+/agent-note-drain-accepted-agent-work-on-release/problem:
+  en: a288b73eb69747ca
+  zh: 23fda482ee69bf4e
+/agent-note-drain-accepted-agent-work-on-release/decision:
+  en: e561c7fb7c31a52c
+  zh: e831b4e7a05556d9
+/agent-note-drain-accepted-agent-work-on-release/alternatives-considered:
+  en: 356a7d2bf3abd415
+  zh: d8346286f31fe86d
+/agent-note-drain-accepted-agent-work-on-release/consequences:
+  en: 421c97b95f527997
+  zh: a9f29319f7bd4d66

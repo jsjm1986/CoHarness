@@ -16,7 +16,7 @@
  */
 import type { ReactNode } from 'react'
 import clsx from 'clsx'
-import { CredentialScanner, type SecretRange } from './credential-scanner.ts'
+import { CredentialScanner } from './credential-scanner.ts'
 import { formatTables } from './format-tables.ts'
 import { ReferenceIcon } from './ReferenceIcon.tsx'
 import { SecretText, type SecretTextLabels } from './SecretText.tsx'
@@ -79,12 +79,9 @@ export function projectUserText(
   secretLabels?: SecretTextLabels,
 ): ReactNode {
   const secrets: SecretDecoration[] = []
-  let secretFrom = 0
-  let secret: SecretRange | undefined
-  while ((secret = SECRET_SCANNER.match(text, secretFrom)) !== undefined) {
+  SECRET_SCANNER.scan(text, (secret) => {
     secrets.push({ start: secret.start, end: secret.end, raw: text.slice(secret.start, secret.end), masked: secret.data.masked })
-    secretFrom = secret.end
-  }
+  })
   const ranges: DecorationRange[] = []
   SESSION_WIRE_RE.lastIndex = 0
   let wire: RegExpExecArray | null

@@ -12,6 +12,7 @@ import type { ProjectionSnapshot } from '@deepseek-ai/dsh-session-projection'
 import type {} from '@deepseek-ai/dsh-session-projection-cache'
 import { SESSION_QUERY_DEFAULT_PREPARED_SESSION_CACHE_SIZE, SessionQueryError } from './config.ts'
 import { readColdSessionLog, type ColdSessionLog } from './cold-read.ts'
+import { assertSessionHeadersCompatible } from './sources.ts'
 
 /** One exact immutable Session cut retained for the caller's read lifetime. */
 export interface SessionObservation extends Disposable {
@@ -139,11 +140,14 @@ export class SessionObservationReader {
         return { observation: this.live(attachedDuringStat, projectionMode), session: attachedDuringStat }
       }
       let entry = this.cachedEntry(persistence, sessionId, snapshot.revision)
-      if (entry === undefined) {
+      if (entry !== undefined) {
+        assertSessionHeadersCompatible(snapshot.header, entry.session.header)
+      } else {
         const loaded = await this.loadSource(persistence, sessionId, signal)
         throwIfObservationAborted(signal)
         const attached = this.ctx.sessions.get(sessionId)
         if (attached !== undefined) return { observation: this.live(attached, projectionMode), session: attached }
+        assertSessionHeadersCompatible(snapshot.header, loaded.header)
         // The handle marks persisted events as adoptable; synthetic closers
         // are owned by this read, so the combined seed needs no copy.
         const seed = loaded.events

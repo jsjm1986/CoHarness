@@ -11,7 +11,7 @@ The model-facing `todo_write` tool: the agent's whole task list, replaced wholes
 
 ## Summary
 
-`dsh-tool-todo` gives the agent a structured task list to plan with: break multi-step work into concrete tasks, mark the task you are working on, and check tasks off as they finish. The list survives across turns and reopened sessions, so the agent and the UI always see the latest plan. One configuration flag decides whether several tasks may be in progress at once, for agents that run work in parallel. Use it wherever an agent should keep a visible task list; each update replaces the whole list, and only the owning agent session can change it.
+`dsh-tool-todo` gives the agent a structured task list that it replaces with each update. The latest list remains visible after the turn ends and across reopening the session. Starting the next turn clears the standing list. A configuration flag controls whether multiple tasks may be in progress.
 
 ## Table of Contents
 

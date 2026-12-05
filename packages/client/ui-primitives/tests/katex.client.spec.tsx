@@ -27,3 +27,25 @@ it('keeps the source readable after a chunk failure without repeatedly importing
   expect(view.container.textContent).toBe('y')
   expect(warn).toHaveBeenCalledOnce()
 })
+
+it('caps author-specified dimensions in both inline and display formulas', async () => {
+  for (const displayMode of [false, true]) {
+    const view = render(<MathTex value={String.raw`\rule{21em}{1em}`} displayMode={displayMode} />)
+    await waitFor(() => { expect(view.container.querySelector('mspace')).not.toBeNull() })
+    const rule = view.container.querySelector('mspace')
+    expect(rule?.getAttribute('width')).toBe('20em')
+    view.unmount()
+  }
+})
+
+it('carries the dimension limit into the non-strict rendering fallback', async () => {
+  const renderToString = vi.fn<typeof import('katex').default.renderToString>()
+    .mockImplementationOnce(() => { throw new Error('strict syntax') }).mockReturnValue('<span>formula</span>')
+  vi.doMock('katex', () => ({ default: { renderToString } }))
+  const view = render(<MathTex value="x" displayMode={false} />)
+  await waitFor(() => { expect(view.getByText('formula')).toBeDefined() })
+  expect(renderToString.mock.calls.map(([, options]) => options)).toEqual([
+    { displayMode: false, maxSize: 20, throwOnError: true },
+    { displayMode: false, maxSize: 20, strict: 'ignore', throwOnError: false },
+  ])
+})

@@ -13,6 +13,8 @@ kind: "package-reference"
 
 **消费方按操作解析。** `resolve(ref)` 在每个操作开始时调用（LLM（大语言模型）适配器每次模型请求解析一次），绝不跨操作缓存——正是这次读取让改过的凭据无需重启任何插件就作用于下一次请求。
 
+调用方可将 `AbortSignal` 作为 `resolve` 的第三个参数。执行异步查询的只读凭据层会接收该信号。
+
 **空的存储值等于不存在。** 处处如此：`resolve` 跳过它，`describe` 报告未配置。空白永远不会伪装成已配置的机密。
 
 <a id="two-key-spaces-two-questions"></a>

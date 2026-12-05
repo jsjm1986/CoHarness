@@ -7,7 +7,7 @@ kind: "package-reference"
 
 English | [中文](README.zh.md)
 
-The row an [agent preset](../../preset/agent-preset-registry/README.md) carries to say which form of its tools the model sees: `native` (every schema) or `ptc` (only `run_code` plus a generated TypeScript SDK).
+Compatibility row for selecting the executor of an [agent preset](../../preset/agent-preset-registry/README.md). New presets mount the [native executor](../tool-executor-native/README.md) or [PTC executor](../tool-executor-ptc/README.md) directly.
 
 ## Summary
 
@@ -28,7 +28,7 @@ Use `dsh-agent-tool-presentation` in an [agent preset](../../preset/agent-preset
 
 The tool registry cannot move into a preset. Its consumers are all host-plane — [`dsh-agent-loop`](../agent-loop/README.md) reads its scheduler, [`dsh-apiproxy`](../../host/apiproxy/README.md) reads its presenters to render tool cards, and every tool plugin registers into it — and a service only moves down when all of its consumers move with it.
 
-What a preset can own is the **presentation** of that registry. `ctx.tools.presentAs()` declares it for the mounting agent alone, so a PTC mode session runs beside native ones in one process, each seeing its own catalog. The deployment's `mode` on the [`dsh-tools`](../tools/README.md) row remains the default that agents declaring nothing get.
+A preset selects an executor for its standing scope. This row mounts the configured executor plugin in that scope, so Agents joining the preset use its tool catalog. Presets without a scoped executor inherit the deployment executor.
 
 <a id="what-it-does"></a>
 ## What it does
@@ -50,7 +50,7 @@ No direct invalidation; the presentation is fixed when the agent is composed, so
 
 ## Known Limitations and Deferred Work
 
-- **The runtime stays host-plane** — a preset can select PTC mode but cannot supply the TypeScript runtime it needs; a deployment that composes none can compose no ptc preset.
+- **The runtime stays host-plane.** PTC tool code uses the language and generated SDK of the runtime installed by the deployment.
 
 <a id="dev-note"></a>
 ### Dev Note

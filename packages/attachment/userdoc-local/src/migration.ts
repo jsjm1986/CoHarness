@@ -27,7 +27,11 @@ async function moveFile(source: string, targetDirectory: string, root: string): 
     published = true
     await unlink(source)
   } catch (error) {
-    if (published) await unlink(target.path).catch(() => {})
+    if (published) {
+      try { await unlink(target.path) } catch (cleanupError) {
+        throw new AggregateError([error, cleanupError], 'Legacy document migration and publication rollback failed.')
+      }
+    }
     throw error
   }
 }

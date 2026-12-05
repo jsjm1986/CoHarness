@@ -1,0 +1,15 @@
+- id: llm-deepseek
+  disabled: true
+- id: sdk-jsonrpc-server
+  inject: [sdkAppStartup, loader, goalAttributionReady]
+- insert:
+    - id: commands
+      name: '@deepseek-ai/dsh-commands'
+    - id: goal
+      name: '@deepseek-ai/dsh-goal'
+    - id: goal-round-driver
+      name: '@deepseek-ai/dsh-goal-round-driver'
+    - id: command-goal
+      name: '@deepseek-ai/dsh-command-goal'
+    - id: sdk-goal-attribution-model
+      name: './model.mjs'

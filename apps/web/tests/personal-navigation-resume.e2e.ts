@@ -146,6 +146,9 @@ it('restores the offline computer after reload and transfers input only to its o
   const pointer = `dsh.personal.current.v1.account:7.runtime:${bootstrap!.runtimeId}`
   let unavailable = false
   const reads: string[] = []
+  const consoleEvidence: string[] = []
+  page.on('console', (message) => { if (message.type() === 'error' || message.type() === 'warning') consoleEvidence.push(`${message.type()}: ${message.text()}`) })
+  page.on('pageerror', (error) => { consoleEvidence.push(`pageerror: ${error.message}`) })
   try {
     await page.route('**/api/prepare/v1/session.history*', async (route) => {
       const target = new URL(route.request().url()).searchParams.get('dshRuntime')!
@@ -163,9 +166,23 @@ it('restores the offline computer after reload and transfers input only to its o
     await expect.poll(stored).toBe(exact)
     unavailable = true
     reads.length = 0
+    consoleEvidence.length = 0
     await page.reload({ waitUntil: 'networkidle' })
     const editor = page.locator('[data-conversation-intent]')
-    await editor.getByRole('button', { name: 'Retry' }).waitFor({ timeout: 30_000 })
+    try {
+      await editor.getByRole('button', { name: 'Retry' }).waitFor({ timeout: 30_000 })
+    } catch (error) {
+      const intentCount = await page.locator('[data-conversation-intent]').count()
+      const intentFacts = await page.locator('[data-conversation-intent]').evaluateAll(nodes => nodes.map(node => ({
+        failure: node.getAttribute('data-intent-failure'), runtime: node.getAttribute('data-intent-runtime'),
+        phase: node.querySelector('[data-intent-phase]')?.getAttribute('data-intent-phase') ?? null,
+      })))
+      const bodyText = (await page.locator('body').innerText()).slice(0, 600)
+      console.error(`[offline-restore evidence] reads=${JSON.stringify(reads)} intents=${intentCount} facts=${JSON.stringify(intentFacts)}`)
+      console.error(`[offline-restore evidence] console=${JSON.stringify(consoleEvidence.slice(0, 12))}`)
+      console.error(`[offline-restore evidence] body=${JSON.stringify(bodyText)}`)
+      throw error
+    }
     expect(await editor.getAttribute('data-intent-runtime')).toBe(remote!.runtimeId)
     await editor.locator('textarea').fill('Keep this input on the Compute computer')
     await editor.locator('textarea').press('Enter')

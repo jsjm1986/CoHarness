@@ -19,6 +19,8 @@ Status: implemented
 - `developerTools` 门控三处：trajectory `conversation.view` 页签、`AgentPresetSeat` 切换器（禁用时 `apply` 仍会 stage 但拒绝挂载，与上游一致）、deliverables 的代码 diff 卡片——三个读取点各自消费同一个 observable。
 - 链接打开在 sidebar 模式下经 `web/browser-open` bail 分发，无消费方认领时回落 `window.open`；conversation 包通过 `ctx.reflect.get('sidebarRightTabs')` 收窄到本地结构类型来探测 Browser 可用性，因为类型化依赖会产生 project-reference 环（`ui-sidebar-right` 已经消费 `ui-conversation`）。
 
+设置描述通过 RPC 从 Host 传到浏览器。共享 schema 服务重建字段元数据和引用关系，包括循环引用。草稿校验采用转换节点声明的输入约束。Host 拥有转换回调及其输出类型，浏览器直接接受已解析的转换值。独立 Admin 编辑器复用同一数据读取方法。
+
 ## 考虑过但未采用的方案
 
 **把 `ctx.configForms` 作为第二个偏好服务整体移植。** 否决：`SettingsScope` 已实现尾序写入、pending-revision 栅栏与 memory 回落；并行服务会撕裂 README 记录的设置权限模型。

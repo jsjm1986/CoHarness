@@ -1527,7 +1527,7 @@ create, edit, pause, and resume require direct-human root authority; complete an
 
 ### `schedule_create`
 
-Create a reminder in the current session that delivers prompt when it becomes due. Supply exactly one timing parameter: after_seconds, at, every_seconds, daily, weekly, or cron. Local times that do not exist in the zone are skipped; repeated local times fire once, at the earlier instant. After downtime, a recurring reminder delivers only its latest missed occurrence. Delivery can repeat after a crash.
+Create a reminder in the current session that delivers prompt when it becomes due. Supply exactly one timing parameter: after_seconds, at, every_seconds, daily, weekly, or cron. Local times that do not exist in the zone are skipped; repeated local times fire once, at the earlier instant. After downtime, a recurring reminder delivers only its latest missed occurrence. If delivery could not be confirmed, it may repeat.
 
 ```json
 {
@@ -2672,7 +2672,7 @@ Create one unowned pending task on the shared Team task board.
     },
     "write_scopes": {
       "type": "array",
-      "description": "Advisory workspace-relative file or directory prefixes this task expects to modify.",
+      "description": "Advisory workspace-relative file or directory prefixes this task expects to modify. At most 64 prefixes, 4096 UTF-8 bytes per prefix, and 16384 UTF-8 bytes in the normalized JSON array.",
       "items": {
         "type": "string"
       }
@@ -2798,7 +2798,7 @@ Compare-and-set a shared task action using the latest revision from team_task_ge
     },
     "write_scopes": {
       "type": "array",
-      "description": "Replacement advisory write scopes for edit.",
+      "description": "Replacement advisory write scopes for edit. At most 64 prefixes, 4096 UTF-8 bytes per prefix, and 16384 UTF-8 bytes in the normalized JSON array.",
       "items": {
         "type": "string"
       }

@@ -115,7 +115,8 @@ def test_stage_sdk_keeps_distribution_module_and_runtime_pin_distinct(tmp_path: 
 def test_copy_package_omits_generated_carriers_before_staging_one_target(tmp_path: Path) -> None:
     source = tmp_path / "source"
     module = source / "src/deepseek_harness_runtime"
-    for path in ("runtime/macos-arm64/primary-runtime/runtime.json", "runtime/node/package.json",
+    for path in ("payload/macos-arm64/primary-runtime/runtime.json",
+                 "runtime/macos-arm64/primary-runtime/runtime.json", "runtime/node/package.json",
                  "runtime/deepseek-harness-sdk-runtime-win-x64.exe", "__init__.py", "_resources.py"):
         file = module / path
         file.parent.mkdir(parents=True, exist_ok=True)
@@ -126,73 +127,67 @@ def test_copy_package_omits_generated_carriers_before_staging_one_target(tmp_pat
 
 
 @pytest.mark.parametrize(
-    ("target", "with_helper"),
-    [("linux-x64", False), ("macos-arm64", True), ("macos-x64", True), ("win-x64.exe", False)],
+    "target", ["linux-x64", "macos-arm64", "macos-x64", "win-x64"]
 )
-def test_stage_runtime_copies_platform_payload(
-    tmp_path: Path, target: str, with_helper: bool
-) -> None:
-    executable = tmp_path / f"deepseek-harness-sdk-runtime-{target}"
-    executable.write_bytes(b"runtime")
-    executable.chmod(0o755)
-    expected = {executable.name: b"runtime"}
-    ripgrep = (
-        executable.with_name(f"{executable.stem}-rg.exe")
-        if executable.suffix == ".exe"
-        else Path(f"{executable}-rg")
-    )
-    ripgrep.write_bytes(b"ripgrep")
-    ripgrep.chmod(0o755)
-    expected[ripgrep.name] = b"ripgrep"
-    if with_helper:
-        spawn_helper = Path(f"{executable}-spawn-helper")
-        spawn_helper.write_bytes(b"helper")
-        spawn_helper.chmod(0o755)
-        expected[spawn_helper.name] = b"helper"
-    office = executable.parent / build_python_release.office_sidecar_name(executable.name)
-    office_asset = office / "node_modules" / "@deepseek-ai" / "libreoffice-kit-wasm" / "assets" / "soffice.data"
-    office_asset.parent.mkdir(parents=True)
-    office_asset.write_bytes(b"office data")
-    resources = executable.with_name(executable.name.removeprefix("deepseek-harness-sdk-runtime-").removesuffix(".exe"))
-    resource = resources / "office-skills/office-docx/SKILL.md"
-    resource.parent.mkdir(parents=True)
-    resource.write_text("# office-docx")
-    destination = tmp_path / "staging"
+def test_stage_runtime_copies_only_the_files_owned_by_each_platform_wheel(tmp_path: Path, target: str) -> None:
+    _, executable = build_python_release.PLATFORMS[target]
+    prefix = "deepseek-harness-sdk-runtime"
+    tools = [f"{prefix}-{target}-rg" + (".exe" if target == "win-x64" else "")]
+    if target.startswith("macos-"):
+        tools.append(f"{prefix}-{target}-spawn-helper")
+    expected = {
+        "runtime": [executable],
+        "office": [f"{prefix}-{target}-office/node_modules/engine/asset"],
+        "tools": [*tools, f"{target}/office-skills/docx/SKILL.md", f"{target}/primary-runtime/runtime.json",
+                  f"{target}/primary-runtime/dependencies/node/node", f"{target}/primary-runtime/dependencies/pnpm/pnpm.cjs"],
+        "python": [f"{target}/primary-runtime/dependencies/python/bin/python3"],
+    }
+    for paths in expected.values():
+        for path in paths:
+            item = tmp_path / path
+            item.parent.mkdir(parents=True, exist_ok=True)
+            item.write_text(path)
+            item.chmod(0o755)
 
-    build_python_release.stage_runtime(destination, "1.2.3", executable, executable.name)
-
-    runtime_dir = destination / "src" / "deepseek_harness_runtime" / "runtime"
-    assert {
-        path.name: path.read_bytes()
-        for path in runtime_dir.glob("deepseek-harness-sdk-runtime-*")
-        if path.is_file()
-    } == expected
-    assert (runtime_dir / office.name / office_asset.relative_to(office)).read_bytes() == b"office data"
-    assert (runtime_dir / resources.name / resource.relative_to(resources)).read_text() == "# office-docx"
-    pyproject = (destination / "pyproject.toml").read_text()
-    assert 'license = "Apache-2.0"' in pyproject
-    assert 'license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]' in pyproject
-    assert 'dsh = "deepseek_harness_runtime:main"' in pyproject
-    assert (destination / "platforms.json").read_bytes() == (
-        ROOT / "python" / "sdk-runtime" / "platforms.json"
-    ).read_bytes()
-    assert (destination / "LICENSE").read_bytes() == (ROOT / "LICENSE").read_bytes()
-    assert (destination / "THIRD_PARTY_NOTICES.md").read_bytes() == (
-        ROOT / "THIRD_PARTY_NOTICES.md"
-    ).read_bytes()
+    for part, roots in build_python_release.wheel_layout(target, executable).items():
+        destination = tmp_path / f"stage-{part}"
+        build_python_release.stage_runtime(destination, "1.2.3", tmp_path, part, roots)
+        module = destination / "src/deepseek_harness_runtime"
+        payload = module / "payload"
+        assert {file.relative_to(payload).as_posix(): file.read_text()
+                for file in payload.rglob("*") if file.is_file()} == {path: path for path in expected[part]}
+        assert all((payload / path).stat().st_mode & 0o100 for path in expected[part])
+        assert not (module / "runtime").exists()
+        assert (module / "__init__.py").exists() is (part == "runtime")
+        pyproject = (destination / "pyproject.toml").read_text()
+        assert f'name = "{build_python_release.RUNTIME_DISTRIBUTIONS[part]}"' in pyproject
+        assert 'license = "Apache-2.0"' in pyproject
+        assert 'license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]' in pyproject
+        assert ('dsh = "deepseek_harness_runtime:main"' in pyproject) is (part == "runtime")
+        for name in ("office", "tools", "python"):
+            assert (f'"deepseek-harness-runtime-{name}==1.2.3"' in pyproject) is (part == "runtime")
+        for filename in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
+            assert (destination / filename).read_bytes() == (ROOT / filename).read_bytes()
 
 
-def test_stage_runtime_rejects_a_noncanonical_executable_name(tmp_path: Path) -> None:
-    executable = tmp_path / "renamed.exe"
-    executable.write_bytes(b"runtime")
+def test_wheelhouse_rejects_a_missing_companion_and_a_different_version(tmp_path: Path) -> None:
+    target = "linux-x64"
+    platform = build_python_release.PLATFORMS[target]
+    for part in ("runtime", "office", "tools"):
+        (tmp_path / build_python_release.wheel_filename(part, "1.2.3", platform)).touch()
+    (tmp_path / build_python_release.wheel_filename("python", "1.2.4", platform)).touch()
 
-    with pytest.raises(ValueError, match="must be named deepseek-harness-sdk-runtime-win-x64.exe"):
-        build_python_release.stage_runtime(
-            tmp_path / "staging",
-            "1.2.3",
-            executable,
-            "deepseek-harness-sdk-runtime-win-x64.exe",
-        )
+    with pytest.raises(RuntimeError, match=r"missing .*python-1\.2\.3.*unexpected .*python-1\.2\.4"):
+        build_python_release.check_wheelhouse(tmp_path, "1.2.3", target)
+
+
+def test_wheel_gate_blocks_the_size_limit_before_reading_the_archive(tmp_path: Path) -> None:
+    wheel = tmp_path / "sdk.whl"
+    with wheel.open("wb") as file:
+        file.truncate(build_python_release.MAX_WHEEL_BYTES)
+    budget = build_python_release.MAX_WHEEL_BYTES
+    with pytest.raises(RuntimeError, match=rf"{budget} bytes, expected fewer than {budget}"):
+        build_python_release.verify_wheel(wheel, "sdk", "1.2.3", None)
 
 
 @pytest.mark.parametrize("platform_tag,selected", [

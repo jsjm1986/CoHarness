@@ -351,23 +351,21 @@ export class PwshLocalExecutor extends ShellExecutor {
     let argv: readonly string[] = []
     let preparationTimedOut = false
     if (typeof argvOrPrepare === 'function') {
-      const signal = spawnSignal ?? new AbortController().signal
-      const cancelled = Promise.withResolvers<never>()
-      const abort = (): void => { cancelled.reject(signal.reason) }
-      signal.addEventListener('abort', abort, { once: true })
       try {
-        argv = await Promise.race([
-          Promise.resolve().then(() => { signal.throwIfAborted(); return argvOrPrepare(signal) }),
-          cancelled.promise,
-        ])
-        signal.throwIfAborted()
+        const preparation = this.prepareArgv(spawnSignal, argvOrPrepare)
+        spawnSignal = preparation.signal
+        const disarmDeadline = disarm
+        disarm = () => { preparation.detach(); disarmDeadline() }
+        argv = await preparation.result
+        spawnSignal.throwIfAborted()
+        this.assertPreparationActive()
       } catch (error) {
         if (!classify().timedOut) {
           disarm()
           throw error
         }
         preparationTimedOut = true
-      } finally { signal.removeEventListener('abort', abort) }
+      }
     } else { argv = argvOrPrepare }
 
     // A synchronous spawn throw (pre-aborted signal, alternative subprocess

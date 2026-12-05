@@ -103,6 +103,8 @@ export class AcpSession {
   readonly agent: Agent
   private readonly modelControl: AcpModelControl
   private outputTail = Promise.resolve()
+  private readonly topologyLifetime = new AbortController()
+  private readonly topologyTasks = new Set<Promise<void>>()
   private inflight: InflightPrompt | undefined
   private closing: Promise<void> | undefined
   private readonly pendingSelections = new Map<string, ModelSelection>()
@@ -214,9 +216,15 @@ export class AcpSession {
   /** Resolve topology state off-chain, then serialize its notification without blocking execution updates. */
   topologyChanged(): void {
     if (this.closing !== undefined) return
-    void this.modelControl.options()
+    const signal = this.topologyLifetime.signal
+    const ended = Promise.withResolvers<undefined>()
+    const abort = (): void => { ended.resolve(undefined) }
+    signal.addEventListener('abort', abort, { once: true })
+    // The adapter registration owns catalog reads. This session can stop
+    // waiting for an optional update while the provider finishes cleanup.
+    const task = Promise.race([this.modelControl.options(signal), ended.promise])
       .then((configOptions) => {
-        if (this.closing !== undefined) return
+        if (configOptions === undefined || this.closing !== undefined) return
         const previous = this.outputTail
         this.outputTail = previous
           .then(() => this.notify({
@@ -231,9 +239,13 @@ export class AcpSession {
       })
       /* v8 ignore start -- option discovery contains per-provider failure. */
       .catch((error: unknown) => {
-        this.ctx.logger.warn(`acp: config-option update failed: ${errorChain(error)}`)
+        if (!this.topologyLifetime.signal.aborted) this.ctx.logger.warn(`acp: config-option update failed: ${errorChain(error)}`)
+      }).finally(() => {
+        signal.removeEventListener('abort', abort)
+        this.topologyTasks.delete(task)
       })
     /* v8 ignore stop */
+    this.topologyTasks.add(task)
   }
 
   /**
@@ -451,11 +463,13 @@ export class AcpSession {
     this.closing = (async () => {
       const failures: unknown[] = []
       const inflight = this.inflight
+      this.topologyLifetime.abort(new Error(detail))
       this.cancelPrompt(detail)
       if (inflight === undefined || !inflight.messageQueued) this.agent.cancel({ kind: 'user' })
       try {
         await inflight?.admissionDone
         await this.agent.whenIdle()
+        await Promise.allSettled(this.topologyTasks)
         await this.outputTail
       } catch (error: unknown) {
         failures.push(new Error('ACP session activity drain failed', { cause: error }))

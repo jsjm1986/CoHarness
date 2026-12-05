@@ -161,13 +161,17 @@ it('keeps the complete Windows command line below the CreateProcess limit for lo
 })
 
 it('uses the Windows desktop for WSL paths and rejects an empty translation', async () => {
-  const run = vi.fn<runner.NativeCommandRunner>(async command => ({
-    stdout: command === 'wslpath' ? 'C:\\音频.mp3\n' : JSON.stringify([application]), stderr: '',
+  const windowsScript = '\\\\wsl.localhost\\Ubuntu\\tmp\\associations.ps1'
+  const run = vi.fn<runner.NativeCommandRunner>(async (command, args) => ({
+    stdout: command !== 'wslpath' ? JSON.stringify([application])
+      : args[1]?.endsWith('associations.ps1') ? windowsScript + '\n' : 'C:\\音频.mp3\n', stderr: '',
   }))
   const facts = { platform: 'linux' as const, osRelease: 'microsoft', env: {}, run }
   expect(await nativeFileApplications('/mnt/c/音频.mp3', signal, facts)).toEqual([application])
   await openNativeFileApplication('/mnt/c/音频.mp3', application.id, signal, facts)
   expect(run).toHaveBeenCalledWith('wslpath', ['-w', '/mnt/c/音频.mp3'], signal, 'hidden')
+  expect(run.mock.calls.filter(([command]) => command === 'powershell.exe').map(([, args]) => args.at(-1)))
+    .toEqual([windowsScript, windowsScript])
   const empty = async () => ({ stdout: '', stderr: '' })
   await expect(nativeFileApplications('/a', signal, { ...facts, run: empty })).rejects.toThrow('no Windows path')
 })

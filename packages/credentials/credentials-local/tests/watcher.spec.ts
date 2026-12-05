@@ -14,14 +14,21 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
   return {
     ...actual,
-    readFile: (async (path: unknown, ...rest: never[]) => {
-      const error = fsHarness.nextReadError
-      if (error !== undefined) {
-        fsHarness.nextReadError = undefined
-        throw error
-      }
-      return (actual.readFile as (path: unknown, ...args: never[]) => Promise<unknown>)(path, ...rest)
-    }) as typeof actual.readFile,
+    open: async (...args: Parameters<typeof actual.open>) => {
+      const file = await actual.open(...args)
+      const readFile = file.readFile.bind(file)
+      file.readFile = new Proxy(readFile, {
+        apply: async (target, _receiver, args: Parameters<typeof readFile>) => {
+          const error = fsHarness.nextReadError
+          if (error !== undefined) {
+            fsHarness.nextReadError = undefined
+            throw error
+          }
+          return target(...args)
+        },
+      })
+      return file
+    },
   }
 })
 

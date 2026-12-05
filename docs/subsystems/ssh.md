@@ -12,7 +12,7 @@ Filesystem identities, executable lookup, process cwd, sandbox workspace roots a
 
 ## Transport and trust
 
-Administrative RPC uses the helper’s SSH exec streams. Ordinary stdin, stdout, stderr, terminal output and optional fd 7 control traffic use separately authenticated forwarded Unix sockets. Each forwarded stream has its own SSH channel window; paused program output does not share the control or administrative window. All channels still share connection bandwidth and transport failure.
+Administrative RPC uses the helper’s SSH exec streams. Ordinary stdin, stdout, stderr, terminal output and optional fd 7 control traffic have separately authenticated channels. Linux and macOS multiplex Unix-socket forwards. Windows negotiates dedicated loopback TCP forwards to the helper. Each stream has its own SSH channel window.
 
 Deployment authentication, installed artifact verification and per-stream TLS authentication belong to [`dsh-ssh`](../../packages/ssh/ssh/README.md). The helper executes filesystem and process requests with trusted local providers on the remote machine. SSH is a transport; the selected remote sandbox provider enforces file effects.
 
@@ -54,6 +54,10 @@ type HelperLaunch = {
 interface Config {
   /** OpenSSH host alias, including its existing user, key and known-host configuration. */
   host: string
+  /** Absolute local OpenSSH configuration file. Omit to use OpenSSH's default files. */
+  sshConfigFile?: string
+  /** Absolute local OpenSSH executable. Windows defaults to the client shipped with Git for Windows. */
+  sshExecutable?: string
   /** Explicit script or self-contained executable invocation. */
   launch: HelperLaunch
   /** Absolute path to the installed, bundled helper entry. */
@@ -136,6 +140,7 @@ declare class SshConnection extends Service {
      * @param signal - optional cancellation; omission keeps the forward until explicit or connection cleanup.
      * An allocation already sent to OpenSSH settles before cancellation rolls it back.
      * @returns the requested remote loopback port and its idempotent, retained cleanup owner.
+     * @throws On Windows, before allocating a remote listener.
      */
     forwardLoopback(localPort: number, beforeClose: () => Promise<void>, signal?: AbortSignal): Promise<SshLoopbackForward>;
   /** Drain retained consumers and the reachable helper before awaiting the local SSH process range. */
@@ -193,6 +198,7 @@ async connectStream(endpoint: SshStreamEndpoint, signal?: AbortSignal): Promise<
  * @param signal - optional cancellation; omission keeps the forward until explicit or connection cleanup.
  * An allocation already sent to OpenSSH settles before cancellation rolls it back.
  * @returns the requested remote loopback port and its idempotent, retained cleanup owner.
+ * @throws On Windows, before allocating a remote listener.
  */
 forwardLoopback(localPort: number, beforeClose: () => Promise<void>, signal?: AbortSignal): Promise<SshLoopbackForward>
 

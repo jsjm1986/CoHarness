@@ -32,12 +32,21 @@ public class NativePushBridgeTest {
             long deadline = SystemClock.elapsedRealtime() + 20_000;
             JSONObject observed = null;
             while (SystemClock.elapsedRealtime() < deadline && observed == null) {
-                HttpURLConnection connection = (HttpURLConnection) new URL("http://127.0.0.1:38761/observed?session=" + session).openConnection();
+                HttpURLConnection connection = (HttpURLConnection) new URL("http://127.0.0.1:38761/observed?session=" + session).openConnection(java.net.Proxy.NO_PROXY);
                 connection.setConnectTimeout(2_000);
                 connection.setReadTimeout(2_000);
+                connection.setRequestProperty("connection", "close");
                 try {
-                    String body = new String(connection.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+                    java.io.InputStream in = connection.getInputStream();
+                    java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
+                    byte[] chunk = new byte[4096];
+                    int read;
+                    while ((read = in.read(chunk)) != -1) buffer.write(chunk, 0, read);
+                    String body = new String(buffer.toByteArray(), StandardCharsets.UTF_8);
                     observed = new JSONObject(body).optJSONObject("observed");
+                } catch (java.io.IOException | org.json.JSONException tunnelFailure) {
+                    // The adb-reverse tunnel recycles forwarded connections; a dead pooled socket
+                    // must not end the poll before the deadline.
                 } finally { connection.disconnect(); }
                 if (observed == null) SystemClock.sleep(50);
             }
@@ -101,6 +110,29 @@ public class NativePushBridgeTest {
         assertEquals("a1b2c3d4-e5f6-7890-abcd-ef1234567890", listener.payload.getString("runtimeId"));
         assertFalse(listener.payload.has("eventSeq"));
     }
+    @Test
+    public void forgedMalformedRuntimeIdsNeverReachTheWebLayer() {
+        Listener listener = new Listener();
+        // The exported launcher activity accepts intents from any installed application;
+        // malformed runtime identities must die before the web layer or receipt reporting,
+        // under the same UUID bar the genuine push services enforce.
+        for (String forged : new String[] {
+            "not-a-uuid",
+            "A1B2C3D4-E5F6-7890-ABCD-EF1234567890",
+            "a1b2c3d4e5f67890abcdef1234567890",
+            "a1b2c3d4-e5f6-7890-abcd-ef1234567890-extra",
+            "../../../../etc/passwd",
+        }) {
+            listener.handleOnNewIntent(new Intent()
+                .putExtra(NativePushStatusPlugin.EXTRA_SESSION_ID, "warm-session")
+                .putExtra(NativePushStatusPlugin.EXTRA_RUNTIME_ID, forged));
+        }
+        assertEquals(0, listener.deliveries);
+        listener.handleOnNewIntent(new Intent()
+            .putExtra(NativePushStatusPlugin.EXTRA_SESSION_ID, "warm-session")
+            .putExtra(NativePushStatusPlugin.EXTRA_RUNTIME_ID, "a1b2c3d4-e5f6-7890-abcd-ef1234567890"));
+        assertEquals(1, listener.deliveries);
+    }
 
     private static List<JSONObject> awaitReceipt(List<JSONObject> captured) throws Exception {
         return awaitReceipt(captured, 5_000);
@@ -127,6 +159,7 @@ public class NativePushBridgeTest {
         assertTrue("diagnostic APKs cannot supply native proof", BuildConfig.NATIVE_PUSH_ENABLED);
         List<JSONObject> captured = new ArrayList<>();
         PushReceiptReporter.setSink(captured::add);
+        PushReceiptReporter.setRegistrationIdLookup(context -> "test-jpush-registration");
         try {
             new CoHarnessPushReceiver().onNotifyMessageArrived(
                 InstrumentationRegistry.getInstrumentation().getTargetContext(),
@@ -138,9 +171,10 @@ public class NativePushBridgeTest {
             assertEquals("jpush", payload.getString("provider"));
             assertEquals("arrival-session", payload.getString("sessionId"));
             assertEquals(41L, payload.getLong("eventSeq"));
-            assertTrue(payload.has("token"));
+            assertEquals("test-jpush-registration", payload.getString("token"));
         } finally {
             PushReceiptReporter.setSink(null);
+            PushReceiptReporter.setRegistrationIdLookup(null);
         }
     }
 
@@ -148,6 +182,7 @@ public class NativePushBridgeTest {
     public void openedReportsThroughTheReceiptSink() throws Exception {
         List<JSONObject> captured = new ArrayList<>();
         PushReceiptReporter.setSink(captured::add);
+        PushReceiptReporter.setRegistrationIdLookup(context -> "test-jpush-registration");
         try {
             PushReceiptReporter.reportMessage(
                 InstrumentationRegistry.getInstrumentation().getTargetContext(),
@@ -158,6 +193,7 @@ public class NativePushBridgeTest {
             assertEquals(42L, payload.getLong("eventSeq"));
         } finally {
             PushReceiptReporter.setSink(null);
+            PushReceiptReporter.setRegistrationIdLookup(null);
         }
     }
 
@@ -253,7 +289,8 @@ public class NativePushBridgeTest {
                     .put("sessionId", "up-e2e-session").put("runtimeId", runtimeId)
                     .put("eventSeq", "99").toString();
                 String deliveryEndpoint = endpoint;
-                new Thread(() -> {
+                Exception[] postFailure = new Exception[1];
+                Thread poster = new Thread(() -> {
                     try {
                         HttpURLConnection connection = (HttpURLConnection) new URL(deliveryEndpoint).openConnection();
                         connection.setRequestMethod("POST");
@@ -266,9 +303,12 @@ public class NativePushBridgeTest {
                         connection.getInputStream().close();
                         connection.disconnect();
                     } catch (Exception error) {
-                        throw new RuntimeException(error);
+                        postFailure[0] = error;
                     }
-                }).join(15_000);
+                }, "up-e2e-post");
+                poster.start();
+                poster.join(15_000);
+                if (postFailure[0] != null) throw postFailure[0];
                 List<JSONObject> receipts = awaitReceipt(captured, 30_000);
                 assertEquals(1, receipts.size());
                 JSONObject receipt = receipts.get(0);

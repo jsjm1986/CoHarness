@@ -851,6 +851,17 @@ describe('LocalUserDocFs readiness', () => {
 })
 
 describe('LocalUserDocFs maintenance sweep', () => {
+  it('lets an idle process exit while the retention sweep is scheduled', async () => {
+    const engine = createEngine(await documentRoot())
+    const timer = vi.spyOn(globalThis, 'setInterval')
+    engine.attach()
+    const result = timer.mock.results[0]
+    expect(result?.type).toBe('return')
+    const timeout = result?.value as NodeJS.Timeout | undefined
+    expect(timeout?.hasRef()).toBe(false)
+    await engine.dispose()
+  })
+
   it('defers both retention and upload cleanup while the host denies background writes', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     let open = true

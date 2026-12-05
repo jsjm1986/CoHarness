@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-11-01-model-request-execution.md
 document:
-  en: 1c636553f170a233baf9f07be0703eb9585fc22a
-  zh: 891aa713babb0193fe836865502d8174ea25faa5
+  en: 0caaa96a7084256c89e38b99e6d609adae3b2ad2
+  zh: 63db1e3484a1997cb5940f669557b45ba26fdef8
 /agent-note-model-streams-retain-execution-and-billing-owners:
   en: df7371acd2b251fc
   zh: dc4ec5b7d4e0fb7e
@@ -12,8 +12,8 @@ document:
   en: 60a35ce368983aa7
   zh: c707563373e51861
 /agent-note-model-streams-retain-execution-and-billing-owners/decision:
-  en: 4cf81b12f576ae61
-  zh: 11aef837bbe42143
+  en: a6645862fc0f6c30
+  zh: 09452e1a8e194872
 /agent-note-model-streams-retain-execution-and-billing-owners/alternatives-considered:
   en: d331bd24bcaacfbf
   zh: 0d9cbc10548b7005

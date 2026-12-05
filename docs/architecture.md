@@ -78,9 +78,12 @@ The [event map](event-producer-consumer.md) lists every event's producers and co
 
 A **step** is one model request plus the tools it calls. A **turn** is zero or more steps: it opens before its first input is claimed and closes once nothing is owed.
 
+The Agent driver enters the `agent/background` waterfall before driving turns. A context provider can clear its request-scoped state around `next()`. Managed plugins authorize background work from admitted input or durable execution scope.
+
 ```text
 turn/start
   -> agent/before-inbox-claim          park | history | ordinary claim
+     first step with neither a pending wake nor history admission -> close the turn
   claim next-step input plus one queued message
   assemble prompt sections + tool schemas
   -> agent/pre-step                   reject | enter(messages)
@@ -104,7 +107,7 @@ Recovery admission belongs to the root composition: the Agent registry and defau
 
 Input reaches the driver through one inbox. Some messages wake it immediately, while injected context waits for another message to wake it. A tool waiting for background output can inspect pending user steering delivered with a wake. Releasing the wait leaves the producer running.
 
-The synchronous `agent/before-inbox-claim` hook can park a step with its inbox intact or enter it from committed Session history. A project decision uses the latter for its dedicated turn and leaves ordinary input queued.
+The synchronous `agent/before-inbox-claim` hook can park a step with its inbox intact or enter it from committed Session history. A project decision uses the latter for its dedicated turn and leaves ordinary input queued. If a first step loses its waking input, the turn closes before claiming queued context or running pre-step plugins. The next waking input can claim the queued context.
 
 `agent/pre-step` decides what the model sees. Listeners may rewrite the claimed messages or reject them outright; a rejected or empty first claim still closes a durable turn that spent no step, so the log records the attempt. Each step reads the prompt sections and tool schemas that plugins registered, and each request-admission attempt refreshes registered runtime context — the accepted assembly's sections, schemas, and variables stay bound while provider-supplied context text is re-evaluated and committed as a fresh snapshot.
 

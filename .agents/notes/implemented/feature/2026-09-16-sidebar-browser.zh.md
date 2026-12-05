@@ -20,6 +20,8 @@ Status: implemented
 
 当前 Web 与 Desktop 都使用 iframe 载体。它的默认 Web 策略是 `sandbox="allow-scripts allow-forms allow-same-origin allow-popups allow-popups-to-escape-sandbox"`；frame 没有直接的下载或顶层导航 flag。popup 会脱离 sandbox，Web popup 会保留 opener，并可以通过该链导航顶层应用。same-origin 允许被访问的 origin 使用自己的 Cookie 与 Web storage；它不会让跨域目标与 DSH 变成同源。iframe 不发送 referrer，也不添加包自有的 Permissions Policy，因此浏览器默认策略与用户授权生效。最右侧 toolbar 开关会为当前 tab occurrence 移除 sandbox attribute；该模式不持久化，启用期间持续显示警告。未受 sandbox 约束的页面可以按浏览器 activation 规则导航顶层应用，并使用下载、模态对话框和输入锁定。本包不执行 Host 侧 URL probe 或代理。
 
+应用主界面只能作为顶层文档打开。其 HTTP 响应通过 `frame-ancestors 'none'` 在脚本执行前限制嵌入。侧栏导航后会关闭可读的应用同源文档，已被替换的加载回调不会关闭新页面。允许嵌入的表单各自保留对应的响应策略。
+
 每个 tab 获得一个 `BrowserController` class。它的命令接口只有 `loadUrl`、`goBack`、`goForward` 与 `reload`；它负责地址校验和 `BrowserNavigation` 状态机。`BrowserFrame` 接口负责临时 sandbox 与 document 状态以及载体操作，`IframeImpl` 为当前 iframe 载体实现该接口。Slot injection 通过 `useBrowserFrame` 提供按 key 索引的 frame 状态，并提供普通 callback，因此 React body 不接收 controller 或 observable source；它只负责可编辑草稿与 iframe DOM。未来的 `ElectronWebViewImpl` 可以实现相同接口，而不把 URL 或载体状态放进组件。
 
 `BrowserNavigation` 保存 canonical 当前 URL、受控加载 revision、导航状态，以及有上限的序列与当前位置。新地址丢弃 forward 分支；后退和前进移动 index；刷新重建应用最后已知的 URL 且不增加 history。body 重挂载不会自行导航：已保存的 checkpoint 以显式恢复操作呈现，只有该操作或新的显式导航才会加载 iframe；typed-open 初始 URL 每个 occurrence 只消费一次。Session-scoped store 只持久化该 class 的 immutable snapshot，供标题渲染与应用刷新恢复。occurrence abort 会删除其 controller，并且仅当已提交的 open-record 成员关系 `sidebarRight.openTabs` 不再列出该 tab 时才删除已保存导航：`TabDomain` 在 abort 已消失 record 前先发布该成员关系，因此 record 删除会清除 history，而 `ui-sidebar-right` 卸载、热重载与身份换钥会保留它。

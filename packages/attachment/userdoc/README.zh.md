@@ -25,9 +25,11 @@ kind: "package-reference"
 
 个人存储与项目存储属于隔离的运行时。Gateway 文档 broker 可以在任意两个已授权作用域之间复制快照，包括项目到项目，但不会让文档 id 或路径跨运行时可移植；目标存储会重新生成 id 和名称。组织级元数据目录记录所有权、快照谱系、重试和审计操作，文件字节仍留在运行时存储中。
 
+拥有待关闭资源的提供方，在组合资源 effect 中通过 `ctx.provide` 发布。`retainConsumer` 登记 HTTP 请求的排空操作，也覆盖消费方和提供方各自开始卸载的情况。
+
 提供方适配器可以在不依赖 Context 的列表实现上复用 `defaultUserDocDirectoryPage` 和 `defaultUserDocTrashPage`，分页与验证保持 `UserDocStore` 默认行为。`USERDOC_ERROR_CODES` 和 `userDocErrorStatus` 定义共用的稳定错误码及 HTTP 映射，包括权限拒绝、待完成请求达到上限和传输元数据格式错误。
 
-`UserDocScope.nodeId` 独立于 Runtime 标识电脑本地存储，`nodeName` 仅用于显示。`/identity` 中可在浏览器使用的 `userDocLocationUrl` 将文档路径绑定到该位置，并将受管总览及复制操作路由至 Gateway。服务端重新检查当前账号、电脑和项目权限；位置描述本身不授予权限。`UserDocLocation.metadataOnNode` 标记需要到所属电脑解析名称的项目，其初始 `name` 为公开项目标识。参见[浏览器文档参考](../../../gateway/docs/node-agent/browser/README.zh.md)。
+`UserDocScope.nodeId` 独立于 Runtime 标识电脑本地存储，`nodeName` 仅用于显示。`/identity` 中可在浏览器使用的 `userDocLocationUrl` 将 `/api/documents` 路由下的路径绑定到该位置，并将受管总览及复制操作路由至 Gateway。服务端重新检查当前账号、电脑和项目权限；位置描述本身不授予权限。`UserDocLocation.metadataOnNode` 标记需要到所属电脑解析名称的项目，其初始 `name` 为公开项目标识。参见[浏览器文档参考](../../../gateway/docs/node-agent/browser/README.zh.md)。
 
 ## 概述
 

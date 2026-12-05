@@ -44,7 +44,7 @@ type SelectionErrorFormatter = (
   capability: ModelInputCapability | undefined,
 ) => string
 
-/** One session's shared directory controller; disposed with the session scope. */
+/** One Session's shared model directory, owned by its Session scope and the model-selection plugin. */
 export class ModelDirectory {
   /** The shared snapshot both entries render from (uSES-safe store). */
   readonly store: SnapshotStore<ModelDirectoryState> = createSnapshotStore<ModelDirectoryState>({
@@ -53,7 +53,7 @@ export class ModelDirectory {
 
   /** Latest operation wins; an older response never overwrites a newer one. */
   private generation = 0
-  private disposed = false
+  private readonly lifetime = new AbortController()
 
   /**
    * @param sessions - the session wire face (captured from the plugin's root connection).
@@ -83,12 +83,12 @@ export class ModelDirectory {
     this.store.update((s) => { s.status = 'loading'; s.pending = null; s.error = null })
     let response: Awaited<ReturnType<IApiClient['sessions']['models']>>
     try {
-      response = await this.sessions.models({ sessionId: this.sessionId })
+      response = await this.sessions.models({ sessionId: this.sessionId }, this.lifetime.signal)
     } catch (error: unknown) {
       this.rejectTransport(generation, 'load', error)
     }
     const { result } = response
-    if (this.disposed || generation !== this.generation) {
+    if (this.lifetime.signal.aborted || generation !== this.generation) {
       if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`)
       return result.value
     }
@@ -133,7 +133,7 @@ export class ModelDirectory {
       this.rejectTransport(generation, 'select', error)
     }
     const { result } = response
-    if (this.disposed || generation !== this.generation) {
+    if (this.lifetime.signal.aborted || generation !== this.generation) {
       if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`)
       return
     }
@@ -161,7 +161,7 @@ export class ModelDirectory {
    * while the restarted Host has restored the last logged model selection.
    */
   resetConnected(): void {
-    if (this.disposed) return
+    if (this.lifetime.signal.aborted) return
     ++this.generation
     this.store.update((s) => {
       s.current = null
@@ -176,13 +176,13 @@ export class ModelDirectory {
     void this.load().catch(() => { /* the next menu open remains the explicit retry surface */ })
   }
 
-  /** Scope teardown: late settlements lose write access to the store. */
+  /** Cancel catalog reads and retire store publication. An admitted selection retains its Host acknowledgement. */
   dispose(): void {
-    this.disposed = true
+    this.lifetime.abort()
   }
 
   private rejectTransport(generation: number, operation: 'load' | 'select', error: unknown): never {
-    if (!this.disposed && generation === this.generation) {
+    if (!this.lifetime.signal.aborted && generation === this.generation) {
       const message = this.formatTransportError(operation)
       this.store.update((s) => { s.status = 'error'; s.pending = null; s.error = message })
     }
@@ -190,6 +190,7 @@ export class ModelDirectory {
   }
 
   private assertAvailable(): void {
+    if (this.lifetime.signal.aborted) throw new Error('Model directory was disposed')
     if (!this.available()) {
       throw new Error('model selection is unavailable for addressed subagent sessions')
     }

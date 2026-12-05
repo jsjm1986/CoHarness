@@ -366,6 +366,20 @@ describe('draft-provider model discovery', () => {
     expect(server.headers[0]?.authorization).toBeUndefined()
   })
 
+  it('uses stored inputs only when a draft identifies a valid matching endpoint', async () => {
+    const server = await listingServer({ body: JSON.stringify({ data: [{ id: 'example' }] }) })
+    const resolveApiKey = vi.fn(async () => 'saved-key')
+    const profile = { api: undefined, baseURL: undefined, managed: false, headers: { 'x-provider': 'saved' }, resolveApiKey }
+
+    await expect(discoverModels({ baseURL: 'relative/path' }, () => profile)).rejects.toMatchObject({ code: 'DISCOVERY_FAILED' })
+    await discoverModels({ baseURL: server.url, apiKey: 'draft-key' }, () => profile)
+    expect(resolveApiKey).not.toHaveBeenCalled()
+    await discoverModels({ baseURL: server.url }, () => ({ ...profile, baseURL: server.url }))
+    expect(resolveApiKey).toHaveBeenCalledOnce()
+    expect(server.headers.map(headers => [headers.authorization, headers['x-provider']]))
+      .toEqual([['Bearer draft-key', undefined], ['Bearer saved-key', 'saved']])
+  })
+
   it('leaves a catalog route\'s credential unresolved, having never reached the network', async () => {
     // The catalog answers before any endpoint is asked, so a route whose
     // profile names a credential that is not set must still answer rather than

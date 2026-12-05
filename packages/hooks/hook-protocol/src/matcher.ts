@@ -7,7 +7,8 @@
  * @module @deepseek-ai/dsh-hook-protocol/matcher
  */
 
-import type { MatcherGroup, MatcherMode } from './types.ts'
+import { createContext, Script } from 'node:vm'
+import type { CommandHook, MatcherGroup, MatcherMode } from './types.ts'
 
 /** True for an absent / empty / `'*'` pattern — the match-all sentinels. */
 function isMatchAll(matcher: string | undefined): boolean {
@@ -77,4 +78,73 @@ export function selectHookGroups(
   mode: MatcherMode,
 ): MatcherGroup[] {
   return (groups ?? []).filter(group => group.hooks.length > 0 && matchesMatcher(group.matcher, query, mode))
+}
+
+/** Time allowed for regex matching at one configured hook point. */
+export const DEFAULT_MAX_MATCHER_TIME_MS = 50
+
+/** Regex selection at a hook point exhausted its shared budget. */
+export class HookMatcherTimeoutError extends Error {
+  /**
+   * @param mode - the bridge's matching dialect.
+   * @param matcher - the regex being evaluated when the budget elapsed.
+   * @param budgetMs - the configured limit for the full hook point.
+   * @param durationMs - time spent evaluating regexes at the hook point.
+   */
+  constructor(mode: MatcherMode, readonly matcher: string, budgetMs: number, readonly durationMs: number) {
+    super(`${mode} hook matching exceeded ${budgetMs} ms`)
+    this.name = 'HookMatcherTimeoutError'
+  }
+}
+
+/**
+ * Keep compiled matchers with one bridge and bound regex work on each event.
+ * @param mode - the bridge's matching dialect.
+ * @param maxTimeMs - the wall-clock budget shared by regex evaluations at a hook point.
+ * @returns a selector that applies the hook permission before running its matcher.
+ * @throws {HookMatcherTimeoutError} when regex evaluation consumes the matching budget.
+ */
+export function createHookGroupSelector(mode: MatcherMode, maxTimeMs: number): (
+  groups: readonly MatcherGroup[] | undefined, query: string, permits: (hook: CommandHook) => boolean,
+) => MatcherGroup[] {
+  const patterns = new Map<string, RegExp | undefined>()
+  const state: { pattern?: RegExp; query?: string } = {}
+  const context = createContext(state)
+  const evaluate = new Script('pattern.test(query)')
+  return (groups, query, permits) => {
+    const selected: MatcherGroup[] = []
+    let timeLeft = maxTimeMs
+    for (const group of groups ?? []) {
+      const hooks = group.hooks.filter(permits)
+      if (hooks.length === 0) continue
+      const matcher = group.matcher
+      let matches = isMatchAll(matcher)
+      if (!matches && matcher !== undefined) {
+        if (mode === 'claude-code' && CLAUDE_LITERAL.test(matcher)) {
+          matches = matcher.split('|').includes(query)
+        } else {
+          if (!patterns.has(matcher)) patterns.set(matcher, compileRegex(matcher))
+          const pattern = patterns.get(matcher)
+          if (pattern === undefined) continue
+          const before = performance.now()
+          let interrupted = false
+          try {
+            state.query = query
+            state.pattern = pattern
+            matches = evaluate.runInContext(context, { timeout: Math.max(1, Math.ceil(timeLeft)) }) === true
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException | undefined)?.code !== 'ERR_SCRIPT_EXECUTION_TIMEOUT') throw error
+            interrupted = true
+          } finally {
+            delete state.query
+            delete state.pattern
+            timeLeft -= performance.now() - before
+          }
+          if (interrupted || timeLeft <= 0) throw new HookMatcherTimeoutError(mode, matcher, maxTimeMs, maxTimeMs - timeLeft)
+        }
+      }
+      if (matches) selected.push(hooks.length === group.hooks.length ? group : { ...group, hooks })
+    }
+    return selected
+  }
 }

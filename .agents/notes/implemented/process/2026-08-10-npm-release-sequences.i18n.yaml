@@ -3,20 +3,20 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/process/2026-08-10-npm-release-sequences.md
 document:
-  en: 1037837320906e527754df9032acaab34025bf2d
-  zh: 3f572500277bdc656856d50f33905f4f05b510b2
+  en: 54648a623d298477d107f46c7e29dedf7729d975
+  zh: af8547ca01a60b20b5a6e1e521b05ef4bc01096b
 /agent-note-private-npm-publication-as-three-independent-sequences:
   en: 176f873a6b094838
   zh: 9baeba69cbaea9cf
 /agent-note-private-npm-publication-as-three-independent-sequences/problem:
-  en: 5bdcfb3352994384
-  zh: 7afba51e3828d5b9
+  en: 62a5c2540177d957
+  zh: cb4411436a747de5
 /agent-note-private-npm-publication-as-three-independent-sequences/decision:
   en: a15c7c13f167e5ac
   zh: 63bcc2ef60c2f344
 /agent-note-private-npm-publication-as-three-independent-sequences/decision/three-independent-sequences:
-  en: 63ca920de98c130f
-  zh: 5499aff736c83097
+  en: d1a7efce77c1a14b
+  zh: c323b98fbe531bcf
 /agent-note-private-npm-publication-as-three-independent-sequences/decision/versions-land-in-the-repository-from-a-local-command-ci-only-checks-and-uploads:
   en: 8bcfeab50c225fdb
   zh: 5756aa77571e611a
@@ -33,11 +33,11 @@ document:
   en: 6b8b7699650bd99e
   zh: e9e751584136ae98
 /agent-note-private-npm-publication-as-three-independent-sequences/decision/release-family-objects:
-  en: e8bb80d936e2cbbd
-  zh: bc4ae297e98a5446
+  en: df7240c3acc80689
+  zh: f0c8954ead958d63
 /agent-note-private-npm-publication-as-three-independent-sequences/decision/workflow-shape-pack-everything-at-once-then-publish-as-one-set:
-  en: 001dbe6f598c8bef
-  zh: 74b90fff8446433c
+  en: 875dc74b139ebe8e
+  zh: 9e1cb9421a6977c2
 /agent-note-private-npm-publication-as-three-independent-sequences/decision/repository-changes-this-carried:
   en: b431120e10743a82
   zh: fed1920d6d6dee52
@@ -45,8 +45,8 @@ document:
   en: aa7e2c50cc1986f0
   zh: 74b253625a41cd27
 /agent-note-private-npm-publication-as-three-independent-sequences/alternatives-considered:
-  en: 80580916e7ddaace
-  zh: 5c2d3aaea620cb31
+  en: ef6c7a2917d4ae56
+  zh: 47ac8298949535bb
 /agent-note-private-npm-publication-as-three-independent-sequences/consequences:
   en: 7e68ae555fe83e2c
   zh: 229b5954c8b125a7

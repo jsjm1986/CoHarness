@@ -296,6 +296,10 @@ describe('JsonTree', () => {
       fireEvent.click(screen.getByRole('menuitem', { name }))
     }
 
+    hover('missing:')
+    select('Copy JSON')
+    await waitFor(() => { expect(writeText).toHaveBeenLastCalledWith('undefined') })
+
     fireEvent.click(hover('plain:'))
     await waitFor(() => { expect(writeText).toHaveBeenLastCalledWith('hello') })
 

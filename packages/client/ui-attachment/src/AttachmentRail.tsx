@@ -18,6 +18,8 @@ export interface AttachmentRailItem {
   alt: string
   /** Accessible label of the item's remove control. */
   removeLabel: string
+  /** A pending submission still owns this image. */
+  removeDisabled?: boolean
 }
 
 /** Rail-level strings the owner resolves from its own locale namespace. */
@@ -178,6 +180,7 @@ export function AttachmentRail<T extends AttachmentRailItem>({ items, labels, on
               type="button"
               className={css.remove}
               aria-label={item.removeLabel}
+              disabled={item.removeDisabled}
               onClick={() => { onRemove(item) }}
             >
               <IconCloseFill14 size={12} />

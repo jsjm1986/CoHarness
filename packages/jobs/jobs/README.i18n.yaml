@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/jobs/jobs/README.md
 document:
-  en: e1e86556756e0414ef35b4c49632d57cb67ccdba
-  zh: fc742385b8aa2ad32c1ad846f1c7704cf9aa4013
+  en: 4da49b6a2ea1ec655b29964fdb5cd2fe24a086f4
+  zh: 9ca9d5cce373a21d3a559be1b7b8ad465d53e095
 /:
   en: 4055a3bc920e4ac2
   zh: 3bc99f3b5bc2fd71
@@ -45,8 +45,8 @@ document:
   en: 75edabaddba43364
   zh: f53e4d27ceec9a6f
 /deepseek-ai-dsh-jobs/understand-the-implementation/service-operations:
-  en: 3808d87b49b8d9c4
-  zh: cc87a80a58dc1d65
+  en: c84c37873e31904b
+  zh: b99d6485af07ffe4
 /deepseek-ai-dsh-jobs/further-exploration:
   en: 14a42f5debabd3ea
   zh: 16a60585a7280ccf

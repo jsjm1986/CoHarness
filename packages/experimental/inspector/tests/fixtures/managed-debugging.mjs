@@ -1,5 +1,6 @@
 /** Real Loader/Web composition keeps unrestricted debugging out of managed execution. */
 import assert from 'node:assert/strict'
+import { get } from 'node:http'
 import { createRequire, syncBuiltinESMExports } from 'node:module'
 import { writeSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
@@ -76,6 +77,23 @@ try {
     await response.body?.cancel()
     return response.status
   }
+  const checkDiscovery = async () => {
+    const bootstrap = await fetch(ctx.connection.authenticatedUrl(`${origin}/api/experimental-inspector/bootstrap`))
+    assert.equal(bootstrap.status, 200)
+    const worker = new URL((await bootstrap.json()).endpoint)
+    const discovery = new URL('/json/version', `http://${worker.host}`)
+    const status = headers => new Promise((resolve, reject) => {
+      get(discovery, { headers }, response => {
+        response.resume()
+        response.once('end', () => resolve(response.statusCode))
+        response.once('error', reject)
+      }).once('error', reject)
+    })
+    return {
+      native: await status({}), devtools: await status({ origin: 'devtools://devtools' }),
+      otherHost: await status({ host: 'preview.example' }), otherOrigin: await status({ origin: 'https://preview.example' }),
+    }
+  }
   const evaluate = async () => {
     socket = new WebSocket(ctx.connection.authenticatedUrl(`${origin.replace(/^http/u, 'ws')}/inspector/devtools/cdp`))
     socket.on('error', () => {})
@@ -123,6 +141,7 @@ try {
         const outcome = await pending
         mark(`${id} loader settled ready=${outcome.ready}`)
         if (outcome.ready) { status = await fetchBootstrap(); mark(`${id} bootstrap ${status}`); evaluated = await evaluate(); mark(`${id} evaluated=${evaluated}`) }
+        if (control === 'independent') console.log(JSON.stringify({ workerDiscovery: await checkDiscovery() }))
         if (timing === 'running') {
           policy = await install()
           await Promise.all(inspectorWorkers(before).map(worker => worker.completion))

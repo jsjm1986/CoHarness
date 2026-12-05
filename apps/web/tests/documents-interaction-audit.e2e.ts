@@ -59,6 +59,20 @@ describe('web e2e: document interaction coverage', () => {
     if (failures.length) throw new AggregateError(failures, 'document UI audit cleanup failed')
   })
 
+  it('keeps a document with an out-of-range timestamp available in its date group', async () => {
+    page = await browser.newPage({ viewport: { width: 1280, height: 844 }, locale: 'en-US' })
+    consoleState = watchConsole(page)
+    await fixture(page)
+    await page.route(/\/api\/documents(?:\?.*)?$/, route => route.fulfill({
+      json: { limits, directoryId: '', directories: [], documents: [{ ...item, modifiedAt: Number.MAX_VALUE }] },
+    }))
+    await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
+    await page.getByRole('button', { name: 'Documents', exact: true }).click()
+    const group = page.getByRole('group', { name: 'Upload date Date unknown', exact: true })
+    await group.getByText(documentName, { exact: true }).waitFor()
+    expect(await group.getByText('Date unknown', { exact: true }).ariaSnapshot()).toMatchInlineSnapshot('"- text: Date unknown"')
+  })
+
   it('closes a pending document dialog and retries failed management scripts', async () => {
     page = await browser.newPage({ viewport: { width: 1280, height: 844 }, locale: 'en-US', reducedMotion: 'reduce' })
     consoleState = watchConsole(page)

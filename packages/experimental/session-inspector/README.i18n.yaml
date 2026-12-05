@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/experimental/session-inspector/README.md
 document:
-  en: 4820ead3e2ce77e20d832e432a6bc3232fb3c9d1
-  zh: 82053ad2c990246c96ecc10b8a703cf1dbe1d2da
+  en: 87d35747e96945a2bfbde3f4ba5abb2ec7053966
+  zh: 86df0a56104004db57643312aaf81a16e843cb38
 /:
   en: 0a2bfa5b44f68150
   zh: b43dafddb48f1bf7
@@ -18,8 +18,8 @@ document:
   en: 76368b6b1da79c80
   zh: 52384aee991ac542
 /deepseek-ai-dsh-experimental-session-inspector/use-this-package:
-  en: d0b38295de31f50e
-  zh: f1054e1e17cf6a60
+  en: 514f74e49379c3b3
+  zh: a1b9aa2062026b85
 /deepseek-ai-dsh-experimental-session-inspector/understand-the-implementation:
   en: 6d71dcef4dca024b
   zh: 17b24af15211fede
@@ -30,8 +30,8 @@ document:
   en: 258d6659c6cb3789
   zh: a6517f274c596a7a
 /deepseek-ai-dsh-experimental-session-inspector/known-limitations-and-deferred-work:
-  en: bf2b68c4be0d9d6f
-  zh: 1530b5fa68f2baa1
+  en: 77ce56898a5decf0
+  zh: 89a2ea028db0bb1d
 /deepseek-ai-dsh-experimental-session-inspector/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 8ec3e73528ddb1a6

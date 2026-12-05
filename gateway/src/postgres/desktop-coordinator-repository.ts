@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { PoolClient } from 'pg'
 import { transaction } from './database.ts'
+import { lockAdministrator } from './administrator-authority.ts'
 import type { PostgresRuntimeContext } from './runtime-context.ts'
 import type {
   DesktopCoordinatorRepository,
@@ -146,7 +147,8 @@ class PostgresCoordinatorTx implements DesktopCoordinatorTx {
   }
 
   async grantById(grantId: string): Promise<DesktopGrantRow | undefined> {
-    const { rows } = await this.client.query<PgGrantRow>(`SELECT * FROM harness.desktop_grants WHERE grant_id = $1`, [grantId])
+    const { rows } = await this.client.query<PgGrantRow>(
+      `SELECT * FROM harness.desktop_grants WHERE grant_id = $1 AND starts_with(resource_key, $2)`, [grantId, this.key('')])
     return rows[0] === undefined ? undefined : grantOf(this.organizationId, rows[0])
   }
 
@@ -180,8 +182,9 @@ class PostgresCoordinatorTx implements DesktopCoordinatorTx {
     if (patch.stoppingAt !== undefined) push('stopping_at', patch.stoppingAt)
     if (patch.releasedAt !== undefined) push('released_at', patch.releasedAt)
     if (sets.length === 0) return
-    params.push(grantId)
-    await this.client.query(`UPDATE harness.desktop_grants SET ${sets.join(', ')} WHERE grant_id = $${String(params.length)}`, params)
+    params.push(grantId, this.key(''))
+    await this.client.query(`UPDATE harness.desktop_grants SET ${sets.join(', ')}
+      WHERE grant_id = $${String(params.length - 1)} AND starts_with(resource_key, $${String(params.length)})`, params)
   }
 
   async liveQueue(resourceKey: string): Promise<DesktopQueueRow[]> {
@@ -218,8 +221,9 @@ class PostgresCoordinatorTx implements DesktopCoordinatorTx {
     if (patch.settledAt !== undefined) push('settled_at', patch.settledAt)
     if (patch.grantId !== undefined) push('grant_id', patch.grantId)
     if (sets.length === 0) return
-    params.push(queueId)
-    await this.client.query(`UPDATE harness.desktop_queue SET ${sets.join(', ')} WHERE queue_id = $${String(params.length)}`, params)
+    params.push(queueId, this.key(''))
+    await this.client.query(`UPDATE harness.desktop_queue SET ${sets.join(', ')}
+      WHERE queue_id = $${String(params.length - 1)} AND starts_with(resource_key, $${String(params.length)})`, params)
   }
 
   async nextFencing(resourceKey: string): Promise<number> {
@@ -258,12 +262,13 @@ export class PostgresDesktopCoordinatorRepository implements DesktopCoordinatorR
 
   async initialize(): Promise<void> {}
 
-  async transact<T>(resourceKey: string, fn: (tx: DesktopCoordinatorTx) => Promise<T>): Promise<T> {
+  async transact<T>(resourceKey: string, fn: (tx: DesktopCoordinatorTx) => Promise<T>, administratorUserId?: number): Promise<T> {
     return transaction(this.context.pool, async (client) => {
       // Shared coordinator lock first: transactAll's exclusive lock excludes
       // the whole-resource sweep while unrelated resources proceed together.
       await client.query('SELECT pg_advisory_xact_lock_shared($1)', [lockKey(scopedKey(this.context.organizationId, GLOBAL_LOCK_KEY))])
       await client.query('SELECT pg_advisory_xact_lock($1)', [lockKey(scopedKey(this.context.organizationId, resourceKey))])
+      if (administratorUserId !== undefined) await lockAdministrator(client, this.context, administratorUserId)
       return fn(new PostgresCoordinatorTx(client, this.context.organizationId))
     })
   }

@@ -1,10 +1,12 @@
 import { parseConversationArchiveId } from '../src/archive-identity.ts'
+import { createHash } from 'node:crypto'
 import { mkdtemp, mkdir, stat, writeFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { Pool } from 'pg'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ConversationArchiveService } from '../src/postgres/conversation-archive-service.ts'
+import { ArchiveFileStaging } from '../src/archive-file-staging.ts'
 
 const context = {
   organizationId: 'org-1', organizationSlug: 'org', nodeId: 'node-1', nodeName: 'node',
@@ -395,8 +397,12 @@ describe('ConversationArchiveService', () => {
     temporaryRoots.push(root)
     const file = join(root, 'owned.bin')
     const directory = join(root, 'not-a-file')
-    await writeFile(file, 'content')
+    const content = 'content'
+    const evidence = { expected_sha256: createHash('sha256').update(content).digest('hex'), expected_bytes: String(Buffer.byteLength(content)) }
+    await writeFile(file, content)
     await mkdir(directory)
+    const child = join(directory, 'kept.bin')
+    await writeFile(child, 'keep')
     const client = {
       query: vi.fn(async (text: string) => {
         if (text.startsWith('SELECT i.runtime_id')) return { rows: [{ runtime_id: runtimeUUID }], rowCount: 1 }
@@ -406,8 +412,8 @@ describe('ConversationArchiveService', () => {
           return { rows: [{ archive_id: archiveId, desired_revision: '1', status: 'pending', action: 'purge' }], rowCount: 1 }
         }
         if (text.includes('SELECT id::text,archive_id,local_path,attempts')) return {
-          rows: [{ id: 'file-cleanup', archive_id: archiveId, local_path: file, attempts: 1 },
-            { id: 'directory-cleanup', archive_id: archiveId, local_path: directory, attempts: 1 }], rowCount: 2,
+          rows: [{ id: 'file-cleanup', archive_id: archiveId, local_path: file, attempts: 1, ...evidence },
+            { id: 'directory-cleanup', archive_id: archiveId, local_path: directory, attempts: 1, ...evidence }], rowCount: 2,
         }
         if (text.includes('SELECT DISTINCT f.local_path')) return { rows: [{ local_path: file }, { local_path: directory }], rowCount: 2 }
         return { rows: [], rowCount: 0 }
@@ -415,13 +421,13 @@ describe('ConversationArchiveService', () => {
       release: vi.fn(),
     }
     const pool = Object.assign(new Pool(), { connect: vi.fn(async () => client), query: client.query })
-    const service = new ConversationArchiveService({ ...context, pool })
+    const service = new ConversationArchiveService({ ...context, pool }, 30, undefined, false, undefined, undefined, new ArchiveFileStaging(root))
     await expect(service.purge(archiveId)).resolves.toBe(true)
     await expect(stat(file)).resolves.toBeDefined()
     await expect(service.acknowledgeCommand('command', 1)).resolves.toBe(true)
     await expect(service.cleanupDue()).resolves.toBe(1)
     await expect(stat(file)).rejects.toMatchObject({ code: 'ENOENT' })
-    await expect(stat(directory)).resolves.toBeDefined()
+    await expect(stat(child)).resolves.toBeDefined()
   })
 
   it('does not unlink a path that another content record still references', async () => {
@@ -452,16 +458,19 @@ describe('ConversationArchiveService', () => {
       query: vi.fn(async (text: string) => {
         if (text.startsWith('SELECT i.runtime_id')) return { rows: [{ runtime_id: runtimeUUID }], rowCount: 1 }
         if (text.includes('SELECT id::text,archive_id,local_path,attempts')) {
-          return { rows: [{ id: '00000000-0000-4000-8000-000000000001', archive_id: archiveId, local_path: root, attempts: 0 }], rowCount: 1 }
+          return { rows: [{
+            id: '00000000-0000-4000-8000-000000000001', archive_id: archiveId, local_path: root, attempts: 0,
+            expected_sha256: createHash('sha256').digest('hex'), expected_bytes: '0',
+          }], rowCount: 1 }
         }
         return { rows: [], rowCount: 0 }
       }),
       release: vi.fn(),
     }
     const pool = Object.assign(new Pool(), { connect: vi.fn(async () => client), query: client.query })
-    const service = new ConversationArchiveService({ ...context, pool })
+    const service = new ConversationArchiveService({ ...context, pool }, 30, undefined, false, undefined, undefined, new ArchiveFileStaging(root))
     await expect(service.cleanupDue()).resolves.toBe(0)
-    expect(client.query.mock.calls.some(([text]) => String(text).includes('SET lease_until=NULL,last_error'))).toBe(true)
+    expect(client.query.mock.calls.some(([text]) => text.includes('next_attempt_at=now()+'))).toBe(true)
     await expect(stat(root)).resolves.toBeDefined()
   })
 })

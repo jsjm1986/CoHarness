@@ -16,6 +16,8 @@ Extend the `ctx.fs` Service Definition with `patchText`, `deleteFile`, and `move
 
 Host errno failures now classify through the exported `fsErrorFromErrno`/`FS_ERROR_CODES` pair, so every resolve/stat/list/read/write failure carries a stable `FsError` code and the SSH provider validates remote codes against the same list. A new `fs/delete-intent` waterfall joins the intent vocabulary: delete guards ride it, patch and move-source guards ride `fs/edit-intent`, and move-destination guards ride `fs/write-intent`.
 
+Text mutations use the filesystem provider’s byte budget. Patch preflight retains at most that budget across its virtual files, and descriptor reads enforce it even when files grow during a read. Explicit editor creation still obtains write authorization and publishes only to an absent target.
+
 ## Consequences
 
 - `FileSystem` implementers must add the three methods; every in-repo fake gained typed `Promise<never>` stubs or real behavior.

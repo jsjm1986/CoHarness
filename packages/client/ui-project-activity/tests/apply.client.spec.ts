@@ -170,7 +170,7 @@ describe('ui-project-activity apply', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       requests.push(requestUrl(input))
       return Response.json(requestUrl(input).includes('/activity') ? { items: [] }
-        : { ...readyJournal, status: { generating } })
+        : { ...readyJournal, status: { ...readyJournal.status, generating } })
     })
     vi.useFakeTimers()
     open()
@@ -188,7 +188,7 @@ describe('ui-project-activity apply', () => {
     let reads = 0
     vi.spyOn(globalThis, 'fetch').mockImplementation(async input => Response.json(
       requestUrl(input).includes('/activity') ? { items: [] }
-        : { ...readyJournal, status: { generating: ++reads === 1 } }))
+        : { ...readyJournal, status: { ...readyJournal.status, generating: ++reads === 1 } }))
     actions.progressLoaded.mockImplementationOnce(() => { face.refresh(null) })
     vi.useFakeTimers()
     open()
@@ -278,7 +278,7 @@ describe('ui-project-activity apply', () => {
     const deadline = new AbortController()
     vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal)
     vi.spyOn(globalThis, 'fetch').mockImplementation(async input => Response.json(
-      requestUrl(input).includes('/activity') ? { items: [] } : { ...readyJournal, status: { generating: true } }))
+      requestUrl(input).includes('/activity') ? { items: [] } : { ...readyJournal, status: { ...readyJournal.status, generating: true } }))
     open()
     await vi.waitFor(() => { expect(actions.progressLoaded).toHaveBeenCalledTimes(1) })
     deadline.abort('deadline elapsed')
@@ -311,7 +311,7 @@ describe('ui-project-activity apply', () => {
   it('cancels the poll when the last visible body is released', async () => {
     const { face, actions, open } = body(await boot())
     const fetcher = vi.spyOn(globalThis, 'fetch').mockImplementation(async input => Response.json(
-      requestUrl(input).includes('/activity') ? { items: [] } : { ...readyJournal, status: { generating: true } }))
+      requestUrl(input).includes('/activity') ? { items: [] } : { ...readyJournal, status: { ...readyJournal.status, generating: true } }))
     vi.useFakeTimers()
     const close = open()
     const other = new AbortController()
@@ -381,7 +381,7 @@ describe('ui-project-activity apply', () => {
     const fetcher = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       requests.push(requestUrl(input))
       return Response.json(requestUrl(input).includes('/activity') ? { items: [] }
-        : { enabled: true, periods: [], status: { generating: false } })
+        : readyJournal)
     })
     try {
       policy.set('project', 'follow-user', { projectId: 11 })

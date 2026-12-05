@@ -4,10 +4,10 @@
  * accepted prompt.
  */
 import { describe, expect, it, vi } from 'vitest'
-import type { ClientContext, ObservableSnapshot } from '@deepseek-ai/dsh-client-runtime/client'
+import type { ClientContext, ObservableSnapshot, SessionId } from '@deepseek-ai/dsh-client-runtime/client'
 import { InputTriggerController } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import type { SubmitOutcome } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
-import { SessionInputShell } from '../src/client/input/facade.ts'
+import { SessionInputShell, type SessionInputDeps } from '../src/client/input/facade.ts'
 import type { DraftAttachmentId, DraftDocumentId, QueuedMessage } from '../src/client/input/contract.ts'
 
 const mention = '@[Research](dsh-session:InNvdXJjZSI)'
@@ -16,6 +16,13 @@ const commandImages = {
   serialize: () => Promise.resolve([]),
   release: () => {},
   unsupportedNotice: (token: string) => `${token.trim()} images-unsupported`,
+}
+
+function emptyTriggerController(): InputTriggerController {
+  return new InputTriggerController({
+    actx: {} as ClientContext, sessionId: 'draft' as SessionId,
+    roster: { all: () => [], sources: () => [] },
+  })
 }
 
 function chip(shell: SessionInputShell): void {
@@ -315,6 +322,94 @@ describe('submit transaction hardening', () => {
     expect(shell.addImages(['img-2' as DraftAttachmentId])).toBe(true)
     shell.submit('queue')
     expect(sink).toHaveBeenCalledTimes(2)
+  })
+
+  it('reserves an image for exactly one send while later text and images can be sent independently', async () => {
+    const original = 'original' as DraftAttachmentId
+    const later = 'later' as DraftAttachmentId
+    const pending = Promise.withResolvers<SubmitOutcome>()
+    const sink = vi.fn<SessionInputDeps['defaultSink']>()
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce({ kind: 'success' })
+    const shell = new SessionInputShell({ actx: {} as ClientContext, defaultSink: sink, commandImages })
+    shell.addImages([original])
+    shell.submit()
+    expect(shell.snapshot.lockedImageIds).toEqual([original])
+    expect(shell.removeImage(original)).toBe(false)
+    shell.addImages([later])
+    shell.setDraft('next')
+    shell.submit()
+    expect(sink.mock.calls.map(([text, images]) => [text, images])).toEqual([['', [original]], ['next', [later]]])
+    expect(shell.removeImage(later)).toBe(false)
+    await vi.waitFor(() => { expect(shell.snapshot.phase).toBe('plain') })
+    expect(shell.snapshot.imageIds).toEqual([original])
+    pending.resolve({ kind: 'error' })
+    await vi.waitFor(() => { expect(shell.snapshot.lockedImageIds).toBeUndefined() })
+    expect(shell.removeImage(original)).toBe(true)
+    expect(shell.removeImage(original)).toBe(false)
+  })
+
+  it('keeps reserved attachments out of command adjudication and freezes the draft while awaiting its decision', async () => {
+    const original = 'original' as DraftAttachmentId
+    const pending = Promise.withResolvers<SubmitOutcome>()
+    const decision = Promise.withResolvers<Awaited<ReturnType<InputTriggerController['adjudicate']>>>()
+    const controller = emptyTriggerController()
+    const adjudicate = vi.spyOn(controller, 'adjudicate').mockImplementation(() => decision.promise)
+    const deps = { actx: {} as ClientContext, defaultSink: () => pending.promise, commandImages }
+    const shell = new SessionInputShell({ ...deps, inputTriggers: () => controller })
+    const other = new SessionInputShell(deps)
+    shell.addImages([original])
+    shell.submit()
+    shell.setDraft('/inspect')
+    shell.submit()
+    expect(adjudicate).toHaveBeenCalledWith('/inspect', expect.any(AbortSignal), { images: 0 })
+    expect(shell.snapshot.phase).toBe('adjudicating')
+    expect(shell.removeImage(original)).toBe(false)
+    expect(shell.transferImagesTo(other)).toBe(false)
+    decision.resolve('handled')
+    await vi.waitFor(() => { expect(shell.snapshot.phase).toBe('plain') })
+    expect(shell.snapshot.lockedImageIds).toEqual([original])
+    pending.resolve({ kind: 'success' })
+    await vi.waitFor(() => { expect(shell.snapshot.imageIds).toEqual([]) })
+  })
+
+  it('drops a reference serialized after its submit attempt is cancelled', async () => {
+    const encoded = Promise.withResolvers<string>()
+    const controller = emptyTriggerController()
+    const serializeReference = vi.spyOn(controller, 'serializeReference').mockImplementation(() => encoded.promise)
+    const defaultSink = vi.fn()
+    const shell = new SessionInputShell({
+      actx: {} as ClientContext, commandImages, defaultSink, inputTriggers: () => controller,
+    })
+    chip(shell)
+    shell.submit()
+    expect(serializeReference).toHaveBeenCalledOnce()
+    shell.dispose()
+    encoded.resolve(mention)
+    await new Promise<void>(resolve => setImmediate(resolve))
+    expect(defaultSink).not.toHaveBeenCalled()
+  })
+
+  it('transfers only unreserved images and rejects transfers involving a submitting draft', async () => {
+    const original = 'original' as DraftAttachmentId
+    const transferable = 'transferable' as DraftAttachmentId
+    const pending = Promise.withResolvers<SubmitOutcome>()
+    const deps = { actx: {} as ClientContext, defaultSink: () => pending.promise, commandImages }
+    const source = new SessionInputShell(deps)
+    const destination = new SessionInputShell(deps)
+    source.addImages([original])
+    source.submit()
+    source.addImages([transferable])
+    expect(source.transferImagesTo(destination)).toBe(true)
+    expect(source.snapshot.imageIds).toEqual([original])
+    expect(destination.snapshot.imageIds).toEqual([transferable])
+    destination.setDraft('another send')
+    destination.submit()
+    expect(destination.transferImagesTo(source)).toBe(false)
+    expect(source.transferImagesTo(destination)).toBe(false)
+    expect(source.removeImage(transferable)).toBe(false)
+    pending.resolve({ kind: 'success' })
+    await vi.waitFor(() => { expect([source.snapshot.imageIds, destination.snapshot.imageIds]).toEqual([[], []]) })
   })
 
   it('retains an image-only rejection without duplicating its prompt error notice', async () => {

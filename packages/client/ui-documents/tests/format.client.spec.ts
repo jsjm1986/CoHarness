@@ -27,5 +27,8 @@ describe('getDateGroup', () => {
 
   it('accepts a localized fallback for an invalid timestamp', () => {
     expect(getDateGroup(Number.NaN, '日期未知')).toBe('日期未知')
+    expect(getDateGroup(8.64e15 + 1, '日期未知')).toBe('日期未知')
+    expect(getDateGroup(-8.64e15 - 1, '日期未知')).toBe('日期未知')
+    expect(getDateGroup(8.64e15)).toBe('+275760-09-13')
   })
 })

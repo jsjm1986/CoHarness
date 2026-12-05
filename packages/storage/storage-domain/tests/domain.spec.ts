@@ -25,6 +25,30 @@ const bareSpec = defineDomain({
   tables: { rows: domainTable<string, Item>(itemSchema) },
 })
 
+it('keeps the storage unit open until its registered owner finishes accepted work', async () => {
+  const { ctx, facility } = await harness()
+  const draining = Promise.withResolvers<undefined>()
+  const finish = Promise.withResolvers<undefined>()
+  const value = { label: 'committed during withdrawal', count: 1 }
+  const domain = await facility.open(bareSpec, async () => {
+    draining.resolve(undefined)
+    await finish.promise
+    await domain.table('rows').put('last', value)
+  })
+  const closing = facility.closeAll()
+  try {
+    await draining.promise
+    expect(domain.table('rows').get('last')).toBeUndefined()
+    await expect(facility.open(spec)).rejects.toMatchObject({ code: 'closed' })
+  } finally {
+    finish.resolve(undefined)
+    await closing
+  }
+  const reopened = await new DomainFacility(ctx, { backend: 'memory' }).open(bareSpec)
+  try { expect(reopened.table('rows').get('last')).toEqual(value) }
+  finally { await reopened.close(); await ctx.fiber.dispose() }
+})
+
 /** Boot a context with the storage hub, one memory backend, and a facility over it. */
 async function harness(options?: { pool?: MemoryMediaPool; config?: Partial<Config> }) {
   const ctx = new Context()
@@ -119,6 +143,16 @@ describe('DomainFacility.open', () => {
     const { ctx } = await harness()
     const routeless = new DomainFacility(ctx, { backend: 'memory' })
     await expect(routeless.open(bareSpec)).resolves.toBeDefined()
+  })
+
+  it('uses the default backend for a name with no own route entry', async () => {
+    const { ctx, facility } = await harness()
+    try {
+      const domain = await facility.open(defineDomain({ ...bareSpec, name: 'constructor' }))
+      await domain.table('rows').put('a', { label: 'stored on the default backend', count: 1 })
+      expect(domain.table('rows').size).toBe(1)
+      await domain.close()
+    } finally { await ctx.fiber.dispose() }
   })
 
   it('treats a table key the backend omitted from loadAll as empty', async () => {
@@ -351,6 +385,116 @@ describe('global singleton', () => {
 })
 
 describe('close and lifecycle', () => {
+  it.each([false, true])('retires a unit whose opening overlaps facility withdrawal (close reports failure: %s)', async (fails) => {
+    const { ctx, backend, facility } = await harness()
+    const loading = Promise.withResolvers<undefined>()
+    const resume = Promise.withResolvers<undefined>()
+    const open = backend.kv.open.bind(backend.kv)
+    const failure = new Error('open unit cleanup failed')
+    vi.spyOn(backend.kv, 'open').mockImplementationOnce(async (descriptor) => {
+      const unit = await open(descriptor)
+      const loadAll = unit.loadAll.bind(unit)
+      const close = unit.close.bind(unit)
+      if (fails) vi.spyOn(unit, 'close').mockImplementationOnce(async () => { await close(); throw failure })
+      vi.spyOn(unit, 'loadAll').mockImplementationOnce(async () => {
+        loading.resolve(undefined)
+        await resume.promise
+        return loadAll()
+      })
+      return unit
+    })
+    try {
+      const opening = facility.open(spec)
+      await loading.promise
+      const closed = facility.closeAll()
+      resume.resolve(undefined)
+      if (fails) {
+        await Promise.all([
+          expect(opening).rejects.toMatchObject({ errors: [expect.objectContaining({ code: 'closed' }), failure] }),
+          expect(closed).rejects.toMatchObject({ errors: [failure] }),
+        ])
+      } else {
+        await expect(opening).rejects.toMatchObject({ code: 'closed' })
+        await closed
+      }
+      const reopened = await new DomainFacility(ctx, { backend: 'memory' }).open(spec)
+      await reopened.close()
+    } finally {
+      resume.resolve(undefined)
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('releases its name when the backend reports a failure after closing the unit', async () => {
+    const { ctx, backend, facility } = await harness()
+    const open = backend.kv.open.bind(backend.kv)
+    vi.spyOn(backend.kv, 'open').mockImplementationOnce(async (descriptor) => {
+      const unit = await open(descriptor)
+      const close = unit.close.bind(unit)
+      vi.spyOn(unit, 'close').mockImplementationOnce(async () => {
+        await close()
+        throw new Error('unit close reported a failure')
+      })
+      return unit
+    })
+    try {
+      const domain = await facility.open(spec)
+      await expect(domain.close()).rejects.toThrow('unit close reported a failure')
+      const reopened = await facility.open(spec)
+      await reopened.close()
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it('reports both load and release errors to the opening caller', async () => {
+    const { ctx, backend, facility } = await harness()
+    const open = backend.kv.open.bind(backend.kv)
+    const loadFailure = new Error('unable to load stored records')
+    const closeFailure = new Error('unit reported a release failure')
+    vi.spyOn(backend.kv, 'open').mockImplementationOnce(async (descriptor) => {
+      const unit = await open(descriptor)
+      const close = unit.close.bind(unit)
+      vi.spyOn(unit, 'loadAll').mockRejectedValueOnce(loadFailure)
+      vi.spyOn(unit, 'close').mockImplementationOnce(async () => { await close(); throw closeFailure })
+      return unit
+    })
+    try {
+      await expect(facility.open(spec)).rejects.toMatchObject({ errors: [loadFailure, closeFailure] })
+      const reopened = await facility.open(spec)
+      await reopened.close()
+      await expect(facility.closeAll()).resolves.toBeUndefined()
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it('releases the unit and reports both owner and backend errors during close', async () => {
+    const { ctx, backend, facility } = await harness()
+    const ownerFailure = new Error('owner could not finish accepted work')
+    const closeFailure = new Error('unit reported a release failure')
+    const open = backend.kv.open.bind(backend.kv)
+    vi.spyOn(backend.kv, 'open').mockImplementationOnce(async (descriptor) => {
+      const unit = await open(descriptor)
+      const close = unit.close.bind(unit)
+      vi.spyOn(unit, 'close').mockImplementationOnce(async () => { await close(); throw closeFailure })
+      return unit
+    })
+    try {
+      const domain = await facility.open(spec, async () => { throw ownerFailure })
+      await expect(domain.close()).rejects.toMatchObject({ errors: [ownerFailure, closeFailure] })
+      const reopened = await facility.open(spec)
+      await reopened.close()
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it('releases every domain when one owner drain fails', async () => {
+    const { ctx, facility } = await harness()
+    const first = await facility.open(spec, async () => { throw new Error('owner drain failed') })
+    const second = await facility.open(bareSpec)
+    try {
+      await expect(facility.closeAll()).rejects.toThrow('storage domains failed to close')
+      await expect(first.table('items').put('x', { label: 'closed', count: 1 })).rejects.toMatchObject({ code: 'closed' })
+      await expect(second.table('rows').put('x', { label: 'closed', count: 1 })).rejects.toMatchObject({ code: 'closed' })
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it('close drains queued writes, then rejects reads and writes, and frees the name', async () => {
     const pool = new MemoryMediaPool()
     const { facility } = await harness({ pool })

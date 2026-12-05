@@ -2,17 +2,17 @@
 
 [English](README.md) | 中文
 
-DeepSeek Harness Python SDK 的平台运行时 wheel 包。它把普通 `dsh` CLI（命令行界面）及其封闭的 Node 依赖树打包成原生可执行程序，因此使用 SDK 不需要系统 Node.js。本包只发布 wheel 包。
+DeepSeek Harness Python SDK 的平台运行时 wheel 集合。它把普通 `dsh` CLI（命令行界面）及其封闭的 Node 依赖树打包成原生可执行程序，因此使用 SDK 不需要系统 Node.js。本包只发布 wheel 包。
 
 ## 安装命令与产物
 
-wheel 包会安装 `dsh` 控制台命令和 `deepseek_harness_runtime` Python 模块。`dsh` 将参数转发给内置可执行程序，并要求非空 `DSH_HOME`；它不会回退到 `~/.dsh`。
+可执行程序 wheel 会安装 `dsh` 控制台命令和 `deepseek_harness_runtime` Python 模块。`dsh` 将参数转发给内置可执行程序，并要求非空 `DSH_HOME`；它不会回退到 `~/.dsh`。
 
-生产可执行程序位于模块的 `runtime/` 目录，命名为 `deepseek-harness-sdk-runtime-<platform>-<arch>`；Windows 使用 `.exe` 后缀。Linux 与 macOS wheel 包含目标平台原生的 `-rg` 伴随程序，Windows 包含 `-rg.exe`，macOS 还包含 `node-pty` 使用的 `-spawn-helper`。已发布目标是 Linux x64、Linux arm64、macOS arm64、macOS x64 与 Windows x64。wheel 包标签必须与载荷严格匹配；不发布 Windows arm64 wheel 包。
+生产可执行程序位于模块的 `payload/` 目录，命名为 `deepseek-harness-sdk-runtime-<platform>-<arch>`；Windows 使用 `.exe` 后缀。可执行程序 wheel 精确锁定其余三个 wheel 的版本。`deepseek-harness-runtime-office` 提供 Office 引擎，`deepseek-harness-runtime-python` 提供 CPython 和锁定的库，`deepseek-harness-runtime-tools` 提供独立 Node、pnpm、Office 技能和原生辅助程序。Linux 与 macOS 的辅助程序为 `-rg`，Windows 为 `-rg.exe`，macOS 还有 `node-pty` 使用的 `-spawn-helper`。已发布目标是 Linux x64、Linux arm64、macOS arm64、macOS x64 与 Windows x64。wheel 包标签必须与载荷严格匹配；不发布 Windows arm64 wheel 包。
 
-每个目标还要求 `<executable-stem>-office/`，其中 stem 不含 `.exe`。该目录包含完整的已安装 Office 包及其依赖，保留引擎资源、清单、许可证、源码清单与辅助程序权限。复制可执行文件时必须一并复制此目录。缺少目标引擎会使 sidecar 构建失败，错误会指出其 npm 包名与目标平台／架构。
+每个目标还要求 `<executable-stem>-office/`，其中 stem 不含 `.exe`。该目录包含完整的已安装 Office 包及其依赖，保留引擎资源、清单、许可证、源码清单与辅助程序权限。复制可执行文件时必须一并复制此目录和平台资源。缺少目标引擎会使 sidecar 构建失败，错误会指出其 npm 包名与目标平台／架构。
 
-每个 wheel 还包含 `<platform>-<arch>/primary-runtime/`（CPython、锁定版本的 Office Python 库、独立 Node 和 pnpm）及同级 `office-skills/`（七个 Office 技能目录）。它们是可重定位的普通文件，不嵌入可执行文件。共享构建器为全部五个 wheel 目标选择原生归档，并在对应构建主机上执行冒烟检查。打包与已安装运行时定位会拒绝缺失资源、平台不符的元数据及 Python 或 Node 执行权限丢失。较短的平台目录避免在 Windows Python DLL 路径中重复可执行文件名称。
+每个平台安装后包含 `<platform>-<arch>/primary-runtime/`（CPython、锁定版本的 Office Python 库、独立 Node 和 pnpm）及同级 `office-skills/`（七个 Office 技能目录）。它们是可重定位的普通文件，不嵌入可执行文件。共享构建器为全部五个 wheel 目标选择原生归档，并在对应构建主机上执行冒烟检查。打包与已安装运行时定位会拒绝缺失资源、平台不符的元数据及 Python 或 Node 执行权限丢失。较短的平台目录避免在 Windows Python DLL 路径中重复可执行文件名称。
 
 随包入口 `runtime-bootstrap.mjs` 通过 `DSH_BUNDLED_PRIMARY_RUNTIME` 提供载体默认路径，为 Office kit 解析相邻的 `<executable-stem>-office/` 包目录，并在 `dsh` CLI 运行前分发 `DSH_SUBPROCESS_RUNNER` 与 PTC worker 模式。`sdk` profile 在未设置 `DSH_PRIMARY_RUNTIME` 时使用内置 primary runtime；显式路径覆盖它，空字符串禁用查询与 Office 提供方。外部 payload 保持 `primary-runtime/` 与同级 `office-skills/` 布局。加载后的技能给出内置 Node 与伴随 Office CLI 的绝对路径；自定义的纯 Python payload 必须配置 `skill-office.config.cli: false` 或提供 `skill-office.config.node`。SDK 原位读取 Python，不复制到 `DSH_HOME`。源码与仅供开发的 Node 载体没有随包默认路径，需显式设置 `DSH_PRIMARY_RUNTIME`。
 
@@ -23,7 +23,7 @@ wheel 包会安装 `dsh` 控制台命令和 `deepseek_harness_runtime` Python �
   disabled: true
 ```
 
-Office 操作技能通过提供方在加载时追加的绝对路径，调用随附的 Node 可执行文件与 LibreOffice Kit CLI。解释器与 CLI 的选择，以及成套替换 skill 集合的方法，见 [Office 提供方](../../packages/skill/skill-office/README.zh.md#use-this-package)。任意 skill 集合通过文件系统 skill 提供方加载。配置 patch 在进程启动时生效；切换 skills 无需重建 runtime wheel 或 Python 环境。
+Office 操作技能通过提供方在加载时追加的绝对路径，调用随附的 Node 可执行文件与 LibreOffice Kit CLI。解释器与 CLI 的选择，以及成套替换 skill 集合的方法，见 [Office 提供方](../../packages/skill/skill-office/README.zh.md#use-this-package)。任意 skill 集合通过文件系统 skill 提供方加载。配置 patch 在进程启动时生效；切换 skills 无需重建运行时 wheel 集合或 Python 环境。
 
 仓库构建还会物化仅限开发的 `runtime/node/` 载体。它在系统 Node 22.19 或更高版本上运行 `node runtime/node/runtime-bootstrap.mjs`。系统不会自动选择它，而且 wheel 包与 sdist 均不包含它。
 
@@ -52,8 +52,10 @@ Python bootstrap 从相邻目录解析 Office kit，让原生辅助程序与 URL
 
 生产部署允许工作区中不属于运行时闭包的补丁保持未使用；闭包内包的补丁仍必须成功应用。此例外仅用于部署命令，仓库安装仍拒绝未使用的补丁。
 
+构建 macOS wheel 时会通过 Xcode Command Line Tools 从固定的上游源码重编 Node 加载器扩展，并检查可执行程序内的原生库是否符合 wheel 声明的最低系统版本。
+
 共享运行时构建器会校验每个锁定归档的摘要，并通过路径、条目类型和重复路径检查流式解压 ZIP 条目。它会拒绝符号链接、特殊文件以及不支持的 wheel 安装方案。
 
-在仓库根目录运行 `pnpm exec tsx scripts/build-exe-for-python-sdk.ts`，会校验闭包、构建包、部署无符号链接的文件树、打包所选目标，并把可执行程序及伴随文件同步到本模块。`scripts/build-python-release.py` 按仓库根版本暂存发布形态的 wheel 包，并将 `deepseek-harness-sdk` 固定到完全相同的运行时版本。
+在仓库根目录运行 `pnpm exec tsx scripts/build-exe-for-python-sdk.ts`，会校验闭包、构建包，并将可执行程序及伴随文件复制到本模块。构建器在系统临时目录中扫描不含符号链接的生产依赖副本。临时目录及其上级目录都不能包含 `node_modules`，以免把工作区开发工具装入可执行程序。`scripts/build-python-release.py` 按仓库根版本暂存 wheel 包，并将 `deepseek-harness-sdk` 固定到完全相同的运行时版本。
 
 已安装 wheel 包冒烟测试会在检出目录外创建干净的虚拟环境，验证分发物与可执行程序的来源，然后覆盖默认及自定义 SDK profile、外部插件、MCP、原生工具、直接 JSON-RPC、检入快照，以及可信运行中的真实提供方。Office 场景会迁移完整的目标载荷目录，并使用所需的平台引擎转换 DOCX：使用目标已声明的原生引擎，未声明原生引擎时使用 WASM。另见 [Python 贡献者工作流](../development.zh.md)。

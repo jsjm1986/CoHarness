@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for 2026-12-02-retire-file-preset-generations.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-02-retire-file-preset-generations.md
+document:
+  en: 420095a1fbcb9bd843717b20331eaad1c07ec10c
+  zh: a99227e52a186a66a9270445d1f68b06a9248e77
+/agent-note-retire-unused-file-preset-generations:
+  en: 65332bb8745e1c9f
+  zh: 891cb8cb3ab685c7
+/agent-note-retire-unused-file-preset-generations/problem:
+  en: bd9aa8c10818f764
+  zh: e55265be4d5b908b
+/agent-note-retire-unused-file-preset-generations/decision:
+  en: f6a5921e2de22925
+  zh: f230c55c5dc9d564
+/agent-note-retire-unused-file-preset-generations/alternatives-considered:
+  en: 175e6f35857b7e58
+  zh: c7ea393f611cdc9a
+/agent-note-retire-unused-file-preset-generations/consequences:
+  en: 980baed2d62863de
+  zh: 6c5b1d807034ddb5
+/agent-note-retire-unused-file-preset-generations/verification:
+  en: 5edd4b756e323017
+  zh: 5b560cdb229aed0a

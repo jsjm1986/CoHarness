@@ -10,6 +10,8 @@ The upstream rc.2 tree carries eleven `packages/experimental/` packages that thi
 
 ## Decision
 
+A mod owns its spawned process range until the subprocess provider reports its exit. Process and HTTP calls accept positive integer deadlines up to the deployment ceiling.
+
 Land the pair whose dependencies resolve inside the fork, and defer the rest with named blockers:
 
 - **`claude-code-mods`** — the mod bridge: `defineMod` registry, hook engine, host ops, and three runnable examples. Ported with `dsh-client-store` imports remapped to `dsh-client-runtime/client` and `session-controller`/`ui-session`/`remote-access` dev dependencies dropped.

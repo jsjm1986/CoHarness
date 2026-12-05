@@ -271,6 +271,7 @@ export abstract class SubprocessRuntime extends Service {
     const observe = (): Promise<unknown> => waitForExit()
     void this.track(handle.done.then(observe, observe)).catch((error: unknown) => { this.ctx.logger.error(error) })
     return {
+      pid: handle.pid,
       stdin: handle.stdin, stdout: handle.stdout, stderr: handle.stderr, control: handle.control,
       collected: handle.collected, done: handle.done, terminate: () => { handle.terminate() }, waitForExit,
     }

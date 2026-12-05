@@ -33,7 +33,7 @@ Run `pnpm run dev:web` (or a watch process using the shared Client tsdown preset
 
 ### What a reload does
 
-Each successful reload re-executes the plugin bundle and remounts the plugin with fresh state. Plugins that depend on the reloaded one reload with it automatically. Failures surface as a page-local synchronization error on the sidebar Plugins page, where they can be retried without waiting for another rebuild.
+Each successful reload re-executes the plugin bundle and remounts the plugin with fresh state. Plugins that depend on the reloaded one reload with it automatically. Failures surface as a page-local synchronization error on the sidebar Plugins page, where they can be retried without waiting for another rebuild. A HEAD request for the event stream returns its headers immediately. A subscriber falling behind graph changes reconnects to receive the current graph.
 
 ### Configuration
 

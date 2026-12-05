@@ -62,6 +62,8 @@ type FsVersion = Branded<'FsVersion'>
  * is the freshness token. `undefined` from `stat` means the target is absent.
  */
 interface FsInfo {
+  /** Decimal device and inode of a directory in this execution world, when requested and available. */
+  directoryIdentity?: readonly [device: string, inode: string]
   /** Opaque freshness token of the target right now. */
   version: FsVersion
   /** Whether the target is a regular file, a directory, or something else. */
@@ -72,6 +74,8 @@ interface FsInfo {
 ```
 
 `lstat` 是路径级、不跟随链接的元数据原语。它接收路径而不是 `FsTarget`，因为 `resolve` 会有意跟随 symlink 以产生稳定标识；需要检查信任边界的消费方可以先调用 `lstat`，在解析前拒绝 `symlink`。
+
+`FsPathInspection` 是 `inspectPath` 的结果。`found` 携带当前的 `FsInfo`。`missing`、`symlink` 和 `not-directory` 分别说明未能观测路径或目标的原因。
 
 ```ts type-equiv
 /**
@@ -337,9 +341,10 @@ abstract contains(parent: FsTarget, child: FsTarget): boolean
  * Return target metadata, or `undefined` when the target does not exist.
  * @param target - the resolved target to stat.
  * @param signal - aborts the metadata round-trip.
+ * @param options - request stable object identity for a directory when the backend can supply it.
  * @returns metadata only, never content; undefined for an absent target.
  */
-abstract stat(target: FsTarget, signal?: AbortSignal): Promise<FsInfo | undefined>
+abstract stat(target: FsTarget, signal?: AbortSignal, options?: { directoryIdentity?: boolean }): Promise<FsInfo | undefined>
 
 /**
  * Return path metadata without following the final path component when it is a
@@ -358,12 +363,31 @@ abstract stat(target: FsTarget, signal?: AbortSignal): Promise<FsInfo | undefine
 abstract lstat(path: string, opts?: { cwd?: string }, signal?: AbortSignal): Promise<FsPathInfo | undefined>
 
 /**
+ * Inspect the components of an authorized relative path and stat its resolved target.
+ * @param target - the target resolved by this provider for the same path and base.
+ * @param path - the slash-separated relative spelling, including any leading `./`, or `'.'` for the base.
+ * @param cwd - the base for the relative path in this provider's execution world.
+ * @param signal - aborts the metadata inspection.
+ * @returns fresh target metadata or the reason inspection stopped.
+ */
+async inspectPath(target: FsTarget, path: string, cwd: string, signal?: AbortSignal): Promise<FsPathInspection>
+
+/**
  * Read the whole regular text file as a single decoded string.
  * @param target - the resolved target to read.
  * @param signal - aborts the read.
  * @returns the full decoded UTF-8 content.
  */
 abstract readText(target: FsTarget, signal?: AbortSignal): Promise<string>
+
+/**
+ * Read bounded text for mutation preflight, without recording a model observation.
+ * @param target - the selected regular file.
+ * @param signal - cancels the provider's read.
+ * @param maxBytes - additional caller budget for a multi-file patch, when applicable.
+ * @returns the text before line-ending normalization.
+ */
+async readEditText(target: FsTarget, signal?: AbortSignal, maxBytes: number = this.editMaxBytes): Promise<string>
 
 /**
  * Stream the whole regular text file as decoded text chunks (same text

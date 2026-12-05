@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.1-rc.1.coharness.1/desktop-request-authorization/guide.md
 document:
-  en: 018bcfeed06361ba56698ddf47e0557abd6bd43c
-  zh: 25a3866064085eb5cb7da88591bb203da4515a27
+  en: b9bddac0b53a45c53437a48e43ee7d23f95e5c6c
+  zh: f66aa1b70c965f8670cea7987bd68c907e791d3b
 /:
   en: 97917e0e536cca78
   zh: c049d6b3ec708b6e
@@ -12,8 +12,8 @@ document:
   en: 46b504483598b98e
   zh: 915bd5881e9c6c12
 /upgrade-desktop-request-authorization/change:
-  en: f2874dbbc952ade9
-  zh: aed8bda75365a54d
+  en: 80599ff2e60f8168
+  zh: 73bc49e602e5981a
 /upgrade-desktop-request-authorization/action:
   en: 2f1fc612d8a52dd2
   zh: 7bf568f33af72d32

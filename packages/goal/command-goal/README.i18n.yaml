@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/goal/command-goal/README.md
 document:
-  en: 326c14d414a39f5f72273451d5e5b4d3d159f600
-  zh: 2e4941c5e38447653fc199b4f1f6989a14de0985
+  en: 19f5c132f002207be4e171554a1f7d96209a5a9d
+  zh: 6c75ea5558df27d0ecaa8dbbbd78a3a43d0b1ba0
 /:
   en: 9348af20fbb99ee4
   zh: 61495d48365178df
@@ -30,11 +30,11 @@ document:
   en: b542d90272a9b64e
   zh: 9f8bfb4ca7784428
 /deepseek-ai-dsh-command-goal/model-experience/human-goal-control/what-the-model-sees:
-  en: a4c7a3d502c58794
-  zh: a47ab70d7aa4f0a4
+  en: ecb94e2ab3b772a6
+  zh: d330c43cb483df28
 /deepseek-ai-dsh-command-goal/model-experience/human-goal-control/token-effect:
-  en: 1c48e9c98cee51b0
-  zh: 63b2f981bdaf6ca4
+  en: 680e8c0c2fa453ce
+  zh: 0930c71cb80cdd1d
 /deepseek-ai-dsh-command-goal/model-experience/human-goal-control/kv-cache-effect:
   en: 15426cc075dc65d7
   zh: d952295e514f3a6e

@@ -49,12 +49,13 @@ it('captures the nearest exact Agent scope before private allocation instead of 
   const acquire = vi.fn(async (_request: ResourceRequest) => { throw new Error('captured MCP allocation refused') })
   ctx.provide('resourceBudgetRequired', true)
   new class extends ResourceBudget { acquire = acquire }(ctx)
-  const owner = new McpProcessOwner(nested.ctx, {
-    transport: 'stdio', serverName: 'scoped', command: 'unused', args: [], env: {}, cwd: '',
+  const config = {
+    transport: 'stdio' as const, serverName: 'scoped', command: 'unused', args: [], env: {}, cwd: '',
     toolCallTimeoutMs: 5_000, failOnStartupError: true, closeTimeoutMs: 5_000, expandTemplates: false,
-  })
+  }
+  const owner = new McpProcessOwner(nested.ctx, config)
   onTestFinished(async () => { await owner.close() })
-  await expect(owner.transport().start()).rejects.toThrow('captured MCP allocation refused')
+  await expect(owner.transport(config).start()).rejects.toThrow('captured MCP allocation refused')
   expect(acquire).toHaveBeenCalledWith(expect.objectContaining({ kind: 'process', sessionId: child.id }))
 })
 
@@ -169,6 +170,7 @@ it('retries retained process cleanup on a repeated dispose and confirms the clos
   const status = McpClient.connectionStatusOf(fiber)
   reportingUnavailable = true
   await mounted?.dispose()
+  expect(status?.closure().closeConfirmed).toBe(false)
   expect(status?.closure().cleanupError).toBeTypeOf('string')
   expect(occupied.size).toBe(1)
   // The report is still unavailable: the repeated call settles and the record stands.

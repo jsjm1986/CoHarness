@@ -10,7 +10,7 @@ English | [中文](2026-11-07-steward-lane-isolation-approval-binding.zh.md)
 
 ## Decision
 
-Read-classified statements now face `READ_LANE_DENY` ([steward-query.ts](../../../../gateway/src/postgres/steward-query.ts)): before any connection is touched, the shared single-pass SQL lexer inspects identifier tokens outside comments and string literals (and refuses Unicode-escaped `U&"..."` identifiers) and rejects with `steward-statement-forbidden` when it references a function whose effects escape `READ ONLY`. Statements also execute on a dedicated small pool (`dsh-steward-query`, wired in [index.ts](../../../../gateway/src/index.ts)) instead of the shared gateway pool, and every successful client is `DISCARD ALL`-cleared before release — three independent layers so neither a missed deny-list entry nor session residue can reach a shared connection. Approval verification now joins the claimed interaction's `call_id` to the durable `tool/call` event and requires `arguments.sql` to equal the statement being executed, so an approval spends exactly the previewed write; missing events or malformed arguments fail closed. The steward tool and executor share a classifier that recognizes modifying CTEs (including after `SEARCH`/`CYCLE` clauses) and executing `EXPLAIN ANALYZE` writes as writes. The executor still spends approval against the exact SQL. Dry-run EXPLAIN plans execute no inner statement.
+Reads and previews use the restricted organization login. Connections are discarded or reset before reuse. Approved writes use the separate execution pool and match the durable Steward tool call, its execution mode and exact SQL. The [Runtime authority decision](2026-12-01-recheck-runtime-authority-at-use.md) records the organization-specific permissions.
 
 ## Alternatives considered
 
@@ -20,4 +20,4 @@ Read-classified statements now face `READ_LANE_DENY` ([steward-query.ts](../../.
 
 ## Consequences
 
-The read lane cannot mutate session state, reach sibling backends, or consume cross-statement locks; a denial is journaled like every other attempt. Approvals that predate `call_id` recording deny rather than grandfather, matching the lane's fail-closed posture. A write that differs from its preview by even whitespace denies — the runtime must present the statement it intends to run.
+Every attempt is journaled. The durable tool call must contain the SQL for which the Runtime requests execution.

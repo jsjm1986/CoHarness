@@ -33,7 +33,7 @@ kind: "package-library"
 pnpm exec tsx scripts/build-exe-for-ssh-helper.ts
 ```
 
-构建器需要 Node 24、C/C++ 编译器和该 Node 安装附带的开发头文件。Linux 还需要 `musl-gcc`，其 node-pty 扩展必须满足 glibc 基线。[原生构建工作流](../../../.github/workflows/build-exe-for-ssh-helper.yml) 在打包前准备兼容扩展。`--target` 选择一个原生目标，`--skip-build` 复用已准备的 JS／原生输出，`--dry-run` 校验目标与依赖声明而不构建。
+构建器需要 Node 24、C/C++ 编译器和该 Node 安装附带的开发头文件。Linux 还需要 `musl-gcc`，其 node-pty 扩展必须满足 glibc 基线。[原生构建工作流](../../../.github/workflows/build-exe-for-ssh-helper.yml) 在打包前准备兼容扩展。复用已有工作区制作发行包时，请在编译前运行 `pnpm run clean`，避免将 `lib/` 里的过期文件打进可执行文件。`--target` 选择一个原生目标，`--skip-build` 复用所选提交的 JS 和原生构建产物，`--dry-run` 校验目标与依赖声明而不构建。
 
 | 目标 | 原生发行包 | 检查的部署基线 |
 |---|---|---|
@@ -63,7 +63,7 @@ pnpm exec tsx scripts/build-exe-for-ssh-helper.ts
 <summary>实现细节 — 点击展开</summary>
 
 
-载体通过仓库带补丁的 `pkg --sea` 流程内嵌完整依赖集合。入口分派 SSH helper、托管子进程启动器或 PTC worker。共享的[部署函数](../../../scripts/executable-packaging.ts) 也用于 Python SDK 构建器。生产部署会在调用构建工具前恢复开发依赖安装状态，避免 pnpm 的自动依赖检查将它们删除。
+载体通过仓库带补丁的 `pkg --sea` 流程内嵌完整依赖集合。入口分派 SSH helper、托管子进程启动器或 PTC worker。[共享部署代码](../../../scripts/executable-packaging.ts) 在独立目录中按工作区锁文件安装载体的生产依赖。helper 省略 Cordis Loader 用于读取 ESM 内部状态的可选原生扩展，确认所有必需依赖均可解析后再检查随包二进制文件。打包器从工作树以外的临时目录读取已验证的安装内容。
 
 操作系统必须从真实文件执行 Landlock 和 PTY 启动器。进程内的解析钩子将 system 包指向随包分发的原生目录；node-pty 使用其既有的相对可执行文件定位 spawn-helper 的约定。二进制检查在打包前覆盖内嵌原生模块，并在发布前覆盖外部资源。
 

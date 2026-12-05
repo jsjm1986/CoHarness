@@ -161,6 +161,13 @@ it('reads project names only from the chosen computer in the authorized space pi
   const browser = await responsiveBrowser.launch(process.env['DSH_TEST_BROWSER_EXECUTABLE'] ? { executablePath: process.env['DSH_TEST_BROWSER_EXECUTABLE'] } : {})
   const page = await browser.newPage({ viewport: { width: 1600, height: 1000 }, locale: 'en-US', ...workflowTouchOptions })
   try {
+    let hasNextPage = false
+    await page.route('**/account/api/runtimes', async (route) => {
+      if (!hasNextPage) return route.continue()
+      const response = await route.fetch()
+      const directory = await response.json() as { items: unknown[]; nextCursor: string | null }
+      await route.fulfill({ response, json: { ...directory, nextCursor: 'next-page' } })
+    })
     await page.goto(fixture.url, { waitUntil: 'networkidle' })
     await page.getByRole('button', { name: 'Switch personal or project scope', exact: true }).click()
     const selector = page.getByRole('dialog', { name: 'Switch personal or project scope', exact: true })
@@ -177,6 +184,12 @@ it('reads project names only from the chosen computer in the authorized space pi
     expect(await selector.getByText('Office project', { exact: true }).count()).toBe(0)
     expect(fixture.preparations.size).toBe(0)
     expect(fixture.calls.get(personalTargets[1]!.runtimeId) ?? 0).toBe(0)
+    const more = selector.getByRole('button', { name: 'Load more spaces', exact: true })
+    expect(await more.count()).toBe(0)
+    hasNextPage = true
+    fixture.renewEventStreams(personalTargets[0]!.runtimeId)
+    await more.waitFor()
+    expect(await more.ariaSnapshot()).toMatchInlineSnapshot('"- button \"Load more spaces\""')
   } finally { await browser.close(); await fixture.close() }
 }, 60_000)
 

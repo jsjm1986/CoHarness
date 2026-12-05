@@ -399,6 +399,55 @@
       }
     ]
   },
+  "response/surface": {
+    "phase": "response",
+    "change": "surface",
+    "primary": 2,
+    "compactionEntries": 1,
+    "compactionPhysical": 1,
+    "summaries": 0,
+    "closed": 1,
+    "failed": 1,
+    "replacementsDuringCompaction": 0,
+    "seedRetained": true,
+    "admissions": 3,
+    "released": 3,
+    "usage": [
+      {
+        "purpose": "assistant",
+        "actor": 7,
+        "inputs": [
+          "10000000-0000-4000-8000-000000000007"
+        ],
+        "status": "succeeded"
+      },
+      {
+        "purpose": "assistant",
+        "actor": 7,
+        "inputs": [
+          "10000000-0000-4000-8000-000000000007"
+        ],
+        "status": "succeeded"
+      },
+      {
+        "purpose": "compaction",
+        "actor": 7,
+        "inputs": [
+          "10000000-0000-4000-8000-000000000007"
+        ],
+        "status": "succeeded"
+      }
+    ],
+    "unapplied": {
+      "provider": "governance-fixture",
+      "model": "governance-model",
+      "summary": [{ "type": "text", "text": "Owned project policy preserved." }],
+      "usage": {
+        "inputTokens": 20000,
+        "outputTokens": 8
+      }
+    }
+  },
   "none/none": {
     "phase": "none",
     "change": "none",

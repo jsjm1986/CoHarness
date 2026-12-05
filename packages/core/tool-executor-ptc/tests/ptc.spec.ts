@@ -121,7 +121,7 @@ function registerEcho(ctx: Context, name = 'echo'): unknown[] {
 }
 
 /** A structural fake of the owning agent: captures session appends. */
-function fakeAgent(): { agent: Agent; events: { type: string; data: unknown }[] } {
+function fakeAgent(admit?: (type: string) => void): { agent: Agent; events: { type: string; data: unknown }[] } {
   const events: { type: string; data: unknown }[] = []
   const ctx = new Context()
   onTestFinished(async () => { await ctx.fiber.dispose() })
@@ -131,6 +131,7 @@ function fakeAgent(): { agent: Agent; events: { type: string; data: unknown }[] 
     session: {
       header: { cwd: '/workspace' },
       append: (type: string, data: unknown) => {
+        admit?.(type)
         if (type.startsWith('tool/ptc-')) events.push({ type, data })
         return { seq: SessionSeq(++seq) }
       },
@@ -2994,7 +2995,7 @@ it.each([
   { owned: true, unload: 'executor' },
   { owned: false, unload: 'runtime' },
   { owned: true, unload: 'runtime' },
-] as const)('settles nested calls after the PTC $unload fiber unloads (Agent: $owned)', async ({ owned, unload }) => {
+] as const)('cancels and drains nested calls before the PTC $unload fiber unloads (Agent: $owned)', async ({ owned, unload }) => {
   const ctx = new Context()
   provideWorkingDirectoryFixture(ctx)
   await ctx.plugin(SystemPrompt)
@@ -3002,38 +3003,91 @@ it.each([
   const runtimeProvider = await ctx.plugin(FakeRuntime)
   const provider = ctx.plugin(PtcToolExecutor)
   await provider
+  const entered = Promise.withResolvers<undefined>()
+  const stopped = Promise.withResolvers<undefined>()
+  const release = Promise.withResolvers<undefined>()
   ctx.tools.register(defineTool({
     name: 'echo', description: 'Retained capability.', parameters: {},
     output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
-    execute: async () => 'settled',
+    execute: async (_args, { signal }) => {
+      signal.addEventListener('abort', () => { stopped.resolve(undefined) }, { once: true })
+      entered.resolve(undefined)
+      await release.promise
+      signal.throwIfAborted()
+      return 'settled'
+    },
   }))
-  const entered = Promise.withResolvers<undefined>()
-  const release = Promise.withResolvers<undefined>()
   const runtime = ctx.ptcRuntime as FakeRuntime
-  runtime.behavior = async (request) => {
-    entered.resolve(undefined)
-    await release.promise
-    return { logs: [], value: await request.bindings[0]!.functions.echo!({}) }
-  }
+  runtime.behavior = async request => ({ logs: [], value: await request.bindings[0]!.functions.echo!({}) })
   const agent = { ctx, id: SessionId('unloading-ptc'), session: Session.create(SessionId('unloading-ptc')) } as Agent
   const input = {
     calls: [{ type: 'tool-call' as const, id: ToolCallId('unloading-program'), name: RUN_CODE_NAME,
-      arguments: JSON.stringify({ code: 'return await tools.echo({})', description: 'Invoke retained tool after unload' }) }],
+      arguments: JSON.stringify({ code: 'return await tools.echo({})', description: 'Invoke an in-flight tool' }) }],
     signal: new AbortController().signal,
     ...owned ? { agent } : {},
   }
   const pending = ctx.tools.execute(input)
+  let disposal: Promise<void> | undefined
   try {
     await entered.promise
-    await (unload === 'runtime' ? runtimeProvider : provider).dispose()
-    await expect(ctx.tools.execute(input)).rejects.toThrow('selected tool executor is unavailable')
+    let disposed = false
+    disposal = (unload === 'runtime' ? runtimeProvider : provider).dispose().then(() => { disposed = true })
+    await stopped.promise
+    expect(disposed).toBe(false)
     release.resolve(undefined)
-    expect((await pending).results[0]?.result).toMatchObject({ isError: false, value: { logs: [], result: 'settled' } })
+    expect((await pending).results[0]?.result.isError).toBe(true)
+    await disposal
+    await expect(ctx.tools.execute(input)).rejects.toThrow('selected tool executor is unavailable')
     if (owned) expect(agent.session.snapshotEvents().filter(event => event.type === 'tool/ptc-dispatch'))
-      .toMatchObject([{ data: { name: 'echo', isError: false, content: [{ type: 'text', text: 'settled' }] } }])
+      .toMatchObject([{ data: { name: 'echo', isError: true } }])
   } finally {
     release.resolve(undefined)
-    await Promise.allSettled([pending])
+    await Promise.allSettled([pending, disposal])
     await ctx.fiber.dispose()
   }
+})
+
+it.each(['tool/ptc-dispatch-start', 'tool/ptc-dispatch'])('settles the program when the Session rejects %s', async (event) => {
+  const { ctx, runtime, tools } = await setup()
+  onTestFinished(() => ctx.fiber.dispose())
+  registerEcho(ctx)
+  const { agent } = fakeAgent((type) => { if (type === event) throw new Error('Session rejected the dispatch record') })
+  runtime.behavior = async (request) => {
+    const echo = request.bindings[0]!.functions.echo!
+    await Promise.allSettled([echo({ value: 'one' }), echo({ value: 'two' })])
+    return { logs: [] }
+  }
+  const result = await tools.execute({
+    agent, name: RUN_CODE_NAME, callId: ToolCallId('dispatch-record-rejected'), signal: new AbortController().signal,
+    arguments: { code: 'return await tools.echo({value: "one"})', description: 'Echo a value' },
+  })
+  expect(result).toMatchObject({ isError: true, error: { message: 'Session rejected the dispatch record' } })
+})
+
+it('joins two failed settle writes and reports the first failure', async () => {
+  const { ctx, runtime, tools } = await setup()
+  const shapers = Promise.withResolvers<undefined>()
+  onTestFinished(async () => { shapers.resolve(undefined); await ctx.fiber.dispose() })
+  registerEcho(ctx)
+  let shaped = 0
+  ctx.on('tools/ptc-dispatch-log', async (_dispatch, next) => {
+    if (++shaped === 2) shapers.resolve(undefined)
+    await shapers.promise
+    return next()
+  })
+  let failed = 0
+  const { agent } = fakeAgent((type) => {
+    if (type === 'tool/ptc-dispatch') throw new Error(`settle write ${++failed} failed`)
+  })
+  runtime.behavior = async (request) => {
+    const echo = request.bindings[0]!.functions.echo!
+    await Promise.allSettled([echo({ value: 'one' }), echo({ value: 'two' })])
+    return { logs: [] }
+  }
+  const result = await tools.execute({
+    agent, name: RUN_CODE_NAME, callId: ToolCallId('two-settle-writes'), signal: new AbortController().signal,
+    arguments: { code: 'return await tools.echo({value: "one"})', description: 'Echo a value' },
+  })
+  expect(failed).toBe(2)
+  expect(result).toMatchObject({ isError: true, error: { message: 'settle write 1 failed' } })
 })

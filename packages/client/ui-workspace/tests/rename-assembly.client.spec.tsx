@@ -195,6 +195,36 @@ describe('session rename through the assembled browser', () => {
     await runtime.dispose()
   })
 
+  it('keeps the replacement draft for the same Session when the previous rename completes', async () => {
+    const runtime = await createRuntime()
+    const first = Promise.withResolvers<Awaited<ReturnType<ISession['rename']>>>()
+    const rename = vi.fn<ISession['rename']>().mockReturnValueOnce(first.promise)
+    await runtime.sessions.add({ id: SID, summary: { title: '原名', displayTitle: '原名', cwd: '/w/alpha' }, session: { rename } })
+    await seedWorkspace(runtime)
+    await declareFrame(runtime)
+    await runtime.mount({ inject: [...inject], apply })
+    const view = runtime.renderRoot()
+    try {
+      const row = (await view.findByText('原名')).closest<HTMLElement>('[role="treeitem"]')!
+      fireEvent.click(within(row).getByLabelText('会话“原名”的操作'))
+      fireEvent.click(view.getByRole('menuitem', { name: '重命名', hidden: true }))
+      const old = await view.findByLabelText('会话名称')
+      fireEvent.change(old, { target: { value: '第一稿' } })
+      fireEvent.keyDown(old, { key: 'Enter' })
+      await waitFor(() => { expect(rename).toHaveBeenCalledWith('第一稿') })
+      const registration = runtime.slots.entries('sidebar.workspaces.session.menu.item').find(entry => entry.options.id === 'rename')
+      const face = (registration!.inject as () => { requestSessionRename: (id: SessionId, title: string) => void })()
+      act(() => { face.requestSessionRename(SID, '重新打开') })
+      const next = view.getByLabelText('会话名称') as HTMLInputElement
+      expect(next).not.toBe(old)
+      expect(next.value).toBe('重新打开')
+      fireEvent.change(next, { target: { value: '保留此稿' } })
+      await act(async () => { first.resolve({ ok: true, value: { title: '第一稿', seq: SessionSeq(8) } }); await first.promise })
+      expect(view.getByLabelText('会话名称')).toBe(next)
+      expect(next.value).toBe('保留此稿')
+    } finally { await runtime.dispose() }
+  })
+
   it('a rejected rename keeps the dialog open with the error surfaced', async () => {
     const runtime = await createRuntime()
     const rename = vi.fn<ISession['rename']>(async () => ({

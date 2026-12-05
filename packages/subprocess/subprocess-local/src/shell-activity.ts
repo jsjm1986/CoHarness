@@ -1,8 +1,11 @@
 /** Private shell lifecycle files; ordinary output never authorizes terminal reclamation. */
-import { readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { closeSync, constants, fstatSync, openSync, readSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import type { SubprocessTerminalActivity, SubprocessTerminalSpawnSpec } from '@deepseek-ai/dsh-subprocess'
 import { privateTemporaryDirectory } from './tempdir.ts'
+
+// A record contains two decimal counters and a short state name.
+const MAX_ACTIVITY_RECORD_BYTES = 128
 
 function quote(value: string): string { return `'${value.replaceAll("'", "'\\''")}'` }
 
@@ -45,8 +48,16 @@ export class ShellActivity {
   dispose(): void { rmSync(this.directory, { recursive: true, force: true }) }
 
   private read(): string {
-    try { return readFileSync(join(this.directory, 'state'), 'utf8') }
-    catch (_unavailableShellObservation) { return '' }
+    try {
+      const fd = openSync(join(this.directory, 'state'), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+      try {
+        const observation = fstatSync(fd)
+        if (!observation.isFile() || observation.size > MAX_ACTIVITY_RECORD_BYTES) return ''
+        const buffer = Buffer.allocUnsafe(MAX_ACTIVITY_RECORD_BYTES + 1)
+        const length = readSync(fd, buffer, 0, buffer.length, 0)
+        return length === observation.size ? buffer.toString('utf8', 0, length) : ''
+      } finally { closeSync(fd) }
+    } catch (_unavailableShellObservation) { return '' }
   }
 }
 

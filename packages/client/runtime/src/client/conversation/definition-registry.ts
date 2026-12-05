@@ -40,7 +40,8 @@ export abstract class ConversationDefinitionRegistry<Definition> extends Service
   ): () => void {
     if (this.definitions.has(key)) throw new Error(duplicateMessage)
     const owner = this.ctx
-    const dispose = owner.effect(() => {
+    // oxlint-disable-next-line typescript/no-misused-promises -- synchronous registration cleanup retains its Cordis effect identity
+    return owner.effect(() => {
       this.definitions.set(key, definition)
       this.refresh()
       return () => {
@@ -49,7 +50,6 @@ export abstract class ConversationDefinitionRegistry<Definition> extends Service
         this.refresh()
       }
     }, effectName)
-    return () => { void dispose() }
   }
 
   /** Refresh cached entries and synchronously invalidate subscribers. */

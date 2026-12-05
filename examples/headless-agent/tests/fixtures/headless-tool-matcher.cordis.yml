@@ -1,0 +1,18 @@
+- id: agent-default-model
+  config:
+    provider: cli-mock
+    model: cli-mock
+
+- insert:
+    - id: cli-mock-llm
+      name: './cli-mock-llm.ts'
+    - id: matcher-claude-code
+      name: '@deepseek-ai/dsh-hooks-claude-code'
+      disabled: !!js "process.env.DSH_FIXTURE_HOOK_DIALECT !== 'claude-code'"
+      config:
+        configPath: ./matcher-hooks.json
+    - id: matcher-codex
+      name: '@deepseek-ai/dsh-hooks-codex'
+      disabled: !!js "process.env.DSH_FIXTURE_HOOK_DIALECT !== 'codex'"
+      config:
+        configPath: ./matcher-hooks.json

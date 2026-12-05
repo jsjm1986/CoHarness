@@ -104,6 +104,8 @@ A call runs through three steps: `resolve()` fills `workdir`/`timeoutMs`/`stdout
 
 The foreground deadline starts before argv preparation and retains the same signal and remaining budget through execution. Preparation timeout returns empty output, `timedOut: true`, and null `exitCode` and `signal`; caller cancellation before process publication still rejects. Late preparation success or failure cannot trigger a spawn.
 
+The executor owns pending preparation through disposal. A result deadline can settle while preparation unwinds. The retiring executor cancels and joins that work before it releases its scope.
+
 ### Invariants and ownership
 
 - The `graceMs` budget must be positive, finite, and no greater than `MAX_TIMER_DELAY_MS` so Node can represent it with one timer; invalid values are refused where they are written.

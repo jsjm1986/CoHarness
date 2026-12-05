@@ -13,7 +13,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { RemoteDesktopError } from '@deepseek-ai/dsh-remote-desktop'
 import type { RemoteDesktopGrantInput } from '@deepseek-ai/dsh-remote-desktop'
 import { VncRemoteDesktop } from '../src/index.ts'
-import { managedHandshake } from '../src/managed.ts'
+import { managedHandshake, viewHandshake } from '../src/managed.ts'
 
 const ADMIN = { principal: 'root', admin: true }
 const KEY_EVENT = Buffer.from([4, 1, 0, 0, 0, 0, 0, 0x61])
@@ -100,7 +100,9 @@ async function ardServer(peer: Duplex, expectCreds: { username: string; password
   const prime = Buffer.from(dhGroup.getPrime())
   const generator = Buffer.from(dhGroup.getGenerator())
   const dh = createDiffieHellman(prime, generator)
-  const serverPublic = dh.generateKeys()
+  const serverKey = dh.generateKeys()
+  const serverPublic = Buffer.alloc(prime.length)
+  serverKey.copy(serverPublic, serverPublic.length - serverKey.length)
   peer.write(Buffer.from('RFB 003.889\n', 'latin1'))
   expect((await r.take(12)).toString('latin1')).toBe('RFB 003.008\n')
   peer.write(Buffer.concat([Buffer.from([4, 30, 33, 35, 36])]))
@@ -150,6 +152,53 @@ async function browserPreamble(peer: Duplex): Promise<void> {
   peer.write(Buffer.from([1]))
   expect((await r.take(24 + 12)).equals(serverInit('fake-desktop'))).toBe(true)
 }
+
+describe('view handshake', () => {
+  it.each([3, 7])('completes a standard RFB 3.%d None exchange', async (version) => {
+    const [client, browser] = duplexPair()
+    const [upstream, server] = duplexPair()
+    const browserRead = reader(browser), serverRead = reader(server)
+    const versionBytes = Buffer.from(`RFB 003.00${version}\n`)
+    const done = viewHandshake(client, upstream)
+    try {
+      server.write(versionBytes)
+      expect(await browserRead.take(12)).toEqual(versionBytes)
+      browser.write(versionBytes)
+      expect(await serverRead.take(12)).toEqual(versionBytes)
+      const offer = version === 3 ? Buffer.from([0, 0, 0, 1]) : Buffer.from([1, 1])
+      server.write(offer)
+      expect(await browserRead.take(offer.length)).toEqual(offer)
+      if (version === 7) {
+        browser.write(Buffer.from([1]))
+        expect(await serverRead.take(1)).toEqual(Buffer.from([1]))
+      }
+      browser.write(Buffer.from([1]))
+      expect(await serverRead.take(1)).toEqual(Buffer.from([1]))
+      const desktop = serverInit('fixture')
+      server.write(desktop)
+      expect(await browserRead.take(desktop.length)).toEqual(desktop)
+      await expect(done).resolves.toEqual({ clientResidual: Buffer.alloc(0), upstreamResidual: Buffer.alloc(0) })
+    } finally {
+      client.destroy()
+      upstream.destroy()
+      await Promise.allSettled([done])
+    }
+  })
+
+  it('cancels an incomplete exchange and removes its readers', async () => {
+    const [client] = duplexPair()
+    const [upstream] = duplexPair()
+    const controller = new AbortController()
+    const done = viewHandshake(client, upstream, 60_000, controller.signal)
+    const result = expect(done).rejects.toThrow('cancelled')
+    controller.abort()
+    await result
+    expect(client.listenerCount('data')).toBe(0)
+    expect(upstream.listenerCount('data')).toBe(0)
+    client.destroy()
+    upstream.destroy()
+  })
+})
 
 describe('managedHandshake', () => {
   it('authenticates ARD host-side while the browser negotiates None', async () => {
@@ -285,7 +334,7 @@ describe('managedHandshake', () => {
       serverEnd.write(Buffer.from('NOPE 000.000\n', 'latin1'))
     })()
     await expect(managedHandshake(client, upstream, { password: 'x' }))
-      .rejects.toThrow('bad RFB banner')
+      .rejects.toThrow('unsupported RFB version')
     client.destroy()
     upstream.destroy()
 
@@ -303,7 +352,7 @@ describe('managedHandshake', () => {
       browserEnd2.write(Buffer.from('HTTP/1.1 400\n', 'latin1'))
     })()
     await expect(managedHandshake(client2, upstream2, { password: 'x' }))
-      .rejects.toThrow('browser sent a bad RFB preamble')
+      .rejects.toThrow('unsupported RFB version')
     await script
     client2.destroy()
     upstream2.destroy()

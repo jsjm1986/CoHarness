@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/filesystem.md
 document:
-  en: f41be8af7d9fd96d61c4297ef8d79f9377409ae4
-  zh: bd912e0d5c32e2c41e24a4d41e9ed66afdd7f22f
+  en: 97801f3c630d2cc70698301bc00b1ed696eb62eb
+  zh: 4d4c52400ca4634dc0150d7faae53b5a554c5d5c
 /filesystem:
   en: 9085200a1975c5cd
   zh: 48af21e513f7dc25
 /filesystem/target-identity-and-metadata-provider-contract:
-  en: 6b984bb053626a09
-  zh: 0d6ca76e02396643
+  en: 1232135006b1c067
+  zh: f3a6a3abfcd6f852
 /filesystem/write-and-edit-guards-provider-contract:
   en: 067137c8b8181c98
   zh: 0a9c8282789d147f

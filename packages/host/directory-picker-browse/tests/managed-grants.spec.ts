@@ -1,5 +1,5 @@
 /** Managed directory browsing preserves explicit grants independently of the model tool guard. */
-import { mkdtemp, mkdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -62,6 +62,43 @@ it.each([
   } else {
     expect(await capability.createDirectory(nested, 'child')).toBe(join(nested, 'child'))
   }
+})
+
+it.each([['rw', 'ro'], ['ro', 'rw']] as const)('enforces read-only when the same directory has %s and %s grants', async (...modes) => {
+  await writeFile(grants, JSON.stringify(modes.map(mode => ({ path: root, mode }))))
+  const capability = await load()
+  await expect(capability.createDirectory(root, 'child')).rejects.toThrow('read-only')
+  await expect(stat(join(root, 'child'))).rejects.toMatchObject({ code: 'ENOENT' })
+})
+
+it('retains the read-only grant on a directory renamed within a writable grant', async () => {
+  const original = join(root, 'original')
+  const renamed = join(root, 'renamed')
+  await mkdir(original)
+  await writeFile(grants, JSON.stringify([{ path: root, mode: 'rw' }, { path: original, mode: 'ro' }]))
+  const capability = await load()
+  await rename(original, renamed)
+  await expect(capability.createDirectory(renamed, 'child')).rejects.toThrow('read-only')
+  await expect(stat(join(renamed, 'child'))).rejects.toMatchObject({ code: 'ENOENT' })
+})
+
+it('uses the same nested grant for native spellings of one directory', async () => {
+  const inner = join(root, 'ReviewFiles')
+  const anotherSpelling = join(root, 'reviewfiles')
+  await mkdir(inner)
+  await writeFile(grants, JSON.stringify([{ path: root, mode: 'rw' }, { path: inner, mode: 'ro' }]))
+  const capability = await load()
+  const metadata = await stat(anotherSpelling, { bigint: true }).catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+    throw error
+  })
+  if (metadata === undefined) {
+    await expect(capability.list(anotherSpelling)).rejects.toMatchObject({ code: 'directory-unreadable' })
+    return
+  }
+  expect(metadata.ino).toBe((await stat(inner, { bigint: true })).ino)
+  expect((await capability.list(anotherSpelling)).crumbs[0]?.name).toBe('ReviewFiles')
+  await expect(capability.createDirectory(inner, 'readonly-child')).rejects.toThrow('read-only')
 })
 
 it('keeps an empty managed grant set denied instead of opening host directories', async () => {

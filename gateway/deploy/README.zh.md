@@ -6,17 +6,20 @@
 
 ## 前置条件
 
-- 带 systemd 的 Linux、root 权限、Docker Compose、供一次性导入/回滚使用的 `sqlite3`，以及 Node 25（`/usr/local/bin/node`；nvm 布局需调整单元内路径）。创建共享项目单元使用的不可登录 `harness-project` 账户，创建各个 `HGW_PROJECT_PATH_ROOTS` 目录，并授予该账户这些根目录下每个项目目录所需的 Unix 读写权限。每个配置根都会成为管理员宿主机浏览器的一项顶层入口；根本身只能导航，导入项目必须是其严格后代。两个受控根都必须让后续创建的目录继承运行时访问权，例如执行 `install -d -o root -g harness-project -m 2770 /srv/harness/projects/admin /srv/harness/projects/user-projects`（无法使用组继承时改用等效默认 ACL）。setgid 父目录会让 Gateway 以 `0770` 创建的项目目录带上共享运行时组。
+- 带 systemd 的 Linux、root 权限、Docker Compose、供一次性导入/回滚使用的 `sqlite3`，以及 Node 25（`/usr/local/bin/node`；nvm 布局需调整单元内路径）。创建共享项目单元使用的不可登录 `harness-project` 账户，创建各个 `HGW_PROJECT_PATH_ROOTS` 目录，并授予该账户这些根目录下每个项目目录所需的 Unix 读写权限。每个配置根都会成为管理员宿主机浏览器的一项顶层入口；根本身只能导航，导入项目必须是其严格后代。两个受控根都必须让后续创建的目录继承运行时访问权，例如执行 `install -d -o root -g harness-project -m 2770 /srv/harness/projects/admin /srv/harness/projects/user-projects`（无法使用组继承时改用等效默认 ACL）。Gateway 单元以 `UMask=0077` 创建普通文件。新建受管项目目录时即授予属主和属组访问权限，并继承父目录的属组和默认 ACL。已有项目目录保留部署方配置的权限。
 - 钉死版本的 dsh：`npm install -g @deepseek-ai/dsh@0.1.0-rc.8`（升级 = 改版本号 + 滚动重启，绝不检出源码）。注意：开发 clone 里未提交的本地工作（例如 UI 改动）在合入上游前不在 npm 发行版内。
 - 公网域名的 DNS/入口控制权（Nginx 或 Cloudflare Tunnel）。
 - 运行文件监听器的宿主（HMR profile 或 `watch` 会话）需要覆盖被监听树的文件描述符上限：chokidar 监听器已在 macOS 26（arm64）`1048575` 软上限下验证无 `EMFILE`（errno -24）；启动时报 `EMFILE` 表示需要调大 `ulimit -n`，而非监听器缺陷。
 - 仅当 profile 挂载实验性 `@deepseek-ai/dsh-experimental-ptc-runtime-python` 时，需要 `PATH` 上的 CPython 3.10+ 或绝对路径 `pythonBin`；运行时在加载时探测解释器并拒绝非 CPython 或低于 3.10 的二进制，老版本系统 `python3` 不会被静默选中（已验证：宿主 `python3` 3.9.6 被拒，3.12.13 通过运行时套件）。
 
+<a id="install"></a>
 ## 安装
 
 在精确的发布 checkout 中执行 `pnpm install --frozen-lockfile && DSH_BUILD_CLIENT_PROFILE=coharness pnpm run build:production`。发布构建会在打包 Harness 和 Web 前重新生成所引用的 TypeScript 项目产物。它构建树外插件和 Admin SPA，对 Gateway 做类型检查，并按发布清单验证 CLI、Web、Gateway、Admin、插件和迁移文件。
 
-执行数据库备份或恢复的节点还需要匹配 PostgreSQL 安装的[私密连接适配器](postgres/README.zh.md#private-maintenance-connections)；启用维护命令前，应在实际执行主机上构建。普通 Gateway 和节点代理构建不要求 C 工具链。
+执行数据库备份或恢复的节点还需要匹配 PostgreSQL 安装的[私密连接适配器](postgres/README.zh.md#private-maintenance-connections)。启用维护命令前在实际执行主机上构建。Linux 生产构建需要 C 编译器和静态 libc 开发文件，以生成项目监督程序。
+
+用 `install -D -o root -g root -m 0755 gateway/libexec/hgw-runtime-supervisor /usr/local/libexec/hgw-runtime-supervisor` 安装 Linux 发布包中的监督程序。可执行文件及其父目录只由 root 修改。配置的路径必须在每个项目单元的挂载策略下可见。切换已有节点前先排空仍使用共享账号的全部项目和 Steward 单元，再更换已安装的监督程序。新的监督程序还隔离 IPC 并挂载私有 `/dev/shm`。核对运行时停止回执后再允许新分配。`pnpm --dir gateway run test:linux-project-supervision` 仅在可丢弃的 Linux systemd 主机上以 root 执行，并使用已构建的 Gateway 和监督程序。
 
 Windows 节点先把发布包放入最终目录，再从该目录运行 `pnpm exec tsx scripts/gateway-runtime-packages.ts`，为发布包内已构建的工作区包创建目录联接。在 Windows 上按锁文件安装依赖，由 pnpm 为目标平台创建原生依赖链接。记录该平台的 Runtime 指纹后，在切换前从同一目录运行 `pnpm run build:production --verify-only`。
 
@@ -32,6 +35,8 @@ Admin 归档频道由 PostgreSQL migration 015 启用。可通过 `HGW_ARCHIVE_R
 托管桌面按节点选择启用。在宿主机上安装 Cua Driver 应用并授予其操作系统桌面权限，配置已发布的 `@deepseek-ai/dsh-experimental-computer-use-cua-driver-mcp` 包目录（将构建产物复制到发布根下的 `packages/experimental/computer-use-cua-driver-mcp`，或用 `HGW_DESKTOP_DRIVER_PACKAGE` 指向绝对包目录），并把 `HGW_DESKTOP_ID` 设为本节点的桌面标识。之后每个启动的运行时都会挂载 computer-use 服务与该提供者，并发布托管桌面策略；部署需要固定路径或 `--direct` 时，可用 `HGW_DESKTOP_DRIVER_COMMAND` 和 `HGW_DESKTOP_DRIVER_ARGS` 替换 `cua-driver` 查找与 `mcp` 参数。管理员随后在桌面协调页授权用户与项目，每位参与者在作曲器中对活动根会话和桌面完成确认后，驱动调用才会执行。`HGW_DESKTOP_ID` 未设置时，运行时不挂载驱动，也不会读取驱动包。
 
 面向用户的 VNC 访问通过 `HGW_REMOTE_DESKTOP=on|off` 单独配置，默认为 `on`。不提供已配置 VNC 端点的节点设为 `off`：新启动的受管 Runtime 禁用 VNC 提供方与流，不引用 Gateway 的私有桌面文件。控制器保留通过鉴权的空目标列表和结构化不可用响应，桌面环境元数据继续启用。即使宿主机没有 GUI，明确配置外部 VNC 服务器时仍应保持 `on`。此设置可在节点部署配置中管理；保存不会直接应用，应用要求已完成停写的维护状态。不要通过放宽文件权限或停止活动任务绕过缺失的桌面配置。
+
+使用 Systemd 启动器时，本机 Gateway 持有 `endpoints.json`、`grants.jsonl` 和 `audit.jsonl`。Gateway 在提供 VNC 存储前将目录绑定到配置中的组织，并将既有审计文件收紧为仅所有者可访问。该组织的管理员可查看保留的全部历史，成员可查看带有自身账号 ID 的记录。各 Runtime 经已鉴权的 Gateway 连接读取或变更桌面状态。新的必需录制保存到所属 Runtime 的 `$DSH_HOME/remote-desktop/recordings`，历史录制仍留在部署目录。管理端审计列表只展示具备事件类型和数值时间戳的有效记录，并保留历史记录中的附加字段。
 
 ## 每用户开号
 
@@ -193,7 +198,7 @@ RELEASE_NAME=coharness-REVISION
 
 复制 Windows 发布目录后，重新创建指向待发布目录的安装包目录链接。以待发布的 CLI 包清单为安装基准，通过 `createRuntimeResolution` 解析受管 Web profile。启用前根据待发布根目录核对安装包的真实路径。Gateway 报告就绪时，继承自旧发布目录的链接仍可能加载旧版 Host 或浏览器包。
 
-Windows 手动 `node-agent-task.ps1 -Restart` 和 `-Uninstall` 要求任务仅包含该脚本持有的一个动作。先暂停同安装目录内其他已启用任务，并确认 Gateway/Runtime 进程全部停止；无法读取进程清单时拒绝操作。正常 watchdog 故障恢复保持原样。不要使用调用 `taskkill /T /F`、停止 Runtime supervisor 或清扫 Gateway 进程树的旧部署脚本。工作无法安全停止时，使用独立数据库、身份、目录和端口验证候选，不替换生产。
+Windows 的 `-TaskName` 与 `-AlsoWatch` 指定计划程序根目录中的任务，名称支持空格。多个同伴任务以逗号或分号分隔，名称不得包含百分号、控制字符或 Windows 文件名保留字符。Windows 手动 `node-agent-task.ps1 -Restart` 和 `-Uninstall` 要求任务仅包含该脚本持有的一个动作。先暂停同安装目录内其他已启用任务，并确认 Gateway/Runtime 进程全部停止；无法读取进程清单时拒绝操作。正常 watchdog 故障恢复保持原样。不要使用调用 `taskkill /T /F`、停止 Runtime supervisor 或清扫 Gateway 进程树的旧部署脚本。工作无法安全停止时，使用独立数据库、身份、目录和端口验证候选，不替换生产。
 
 激活、自动回退与清理共用发布锁。激活期间会拒绝清理请求。当前版本、进程引用和打开的文件均会阻止清理。
 

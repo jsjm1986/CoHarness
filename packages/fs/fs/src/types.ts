@@ -74,6 +74,8 @@ export interface FsTarget {
  * is the freshness token. `undefined` from `stat` means the target is absent.
  */
 export interface FsInfo {
+  /** Decimal device and inode of a directory in this execution world, when requested and available. */
+  directoryIdentity?: readonly [device: string, inode: string]
   /** Opaque freshness token of the target right now. */
   version: FsVersion
   /** Whether the target is a regular file, a directory, or something else. */
@@ -96,6 +98,11 @@ export interface FsPathInfo {
   /** Byte size of the path entry, when the backend can report it. */
   size?: number
 }
+
+/** Result of inspecting a relative path chain and its resolved target without reading content. */
+export type FsPathInspection =
+  | { readonly kind: 'found'; readonly info: FsInfo }
+  | { readonly kind: 'missing' | 'symlink' | 'not-directory' }
 
 /**
  * One direct child returned by {@link FileSystem.listDir}. Listing returns

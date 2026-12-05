@@ -6,6 +6,8 @@
 
 import type { SessionEvent, SessionHeader, SessionId, SessionLogOffset, SessionSeedEventState } from '@deepseek-ai/dsh-session'
 
+import type { SessionPersistenceRevision } from './revision.ts'
+
 /**
  * Log access granted by an open. `write` is read-write: the session's single
  * mutator, which also reads its own log. `read` only observes — it never
@@ -15,12 +17,18 @@ export type SessionAccess = 'read' | 'write'
 
 /** Options for {@link SessionHandle.read}. */
 export interface SessionHandleReadOptions {
+  /** Request evidence for subsequent appends so incremental projections can reuse this prefix. */
+  readonly trackAppend?: boolean
   /** Optional cancellation for backend read work. */
   readonly signal?: AbortSignal
 }
 
 /** One persistence event slice returned by {@link SessionHandle.read}. */
 export interface SessionHandleReadResult {
+  /** Source-qualified revision of the same committed snapshot as the returned slice, when supplied by the backend. */
+  readonly revision?: SessionPersistenceRevision
+  /** Earlier revision whose entire committed event sequence is verified as a prefix of this revision. */
+  readonly appendedToRevision?: SessionPersistenceRevision
   /**
    * Whether event values are exclusively owned or shared only after deep
    * freezing. Slicing preserves the producer's state even when no events remain.

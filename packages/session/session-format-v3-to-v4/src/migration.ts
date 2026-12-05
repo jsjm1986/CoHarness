@@ -1,6 +1,6 @@
 /** CoHarness v3→v4 migration: fold streamed assistant chunks into settled assistant events. */
 
-import { SessionFormatError, SessionFormatUnsupportedMigrationError } from '@deepseek-ai/dsh-session-format'
+import { SessionFormatError } from '@deepseek-ai/dsh-session-format'
 import type {
   SessionFormatEvent,
   SessionFormatEventRun,
@@ -21,8 +21,6 @@ interface V3AttemptGroup {
   readonly turn: number
   readonly step: number
   readonly accumulator: AssistantStreamAccumulator
-  /** Whether every buffered chunk sits on the inherited side of the seed cut. */
-  readonly inherited: boolean
   lastSeq: number
   lastTime: number
   terminal: boolean
@@ -46,7 +44,7 @@ class V3ToV4Stage implements SessionFormatMigrationStage {
   private sourceSeen = 0
   private targetSeq = 0
   private inheritedCut: number | undefined
-  private cutSeen = false
+  private sourceBoundary: number | undefined
   private pending: V3PendingAttempt | undefined
   private turn: number | undefined
   private stepOpen = false
@@ -72,7 +70,7 @@ class V3ToV4Stage implements SessionFormatMigrationStage {
       if (this.pending !== undefined) {
         throw new SessionFormatError(`inherited Session cut splits one Assistant attempt at seq ${event.seq}`)
       }
-      this.cutSeen = true
+      this.sourceBoundary = event.seq
       this.inheritedCut = this.targetSeq
       this.emitSource(event, context)
       return
@@ -104,22 +102,15 @@ class V3ToV4Stage implements SessionFormatMigrationStage {
   /**
    * Whether a `session/end-seed` event is the inherited-seed cut marker: the
    * self-describing `inherited: true` form written by an upstream migration,
-   * or a released-v3 bare marker exactly at the header's seed count. Later
-   * `end-seed` events are ordinary delimiters.
+   * or a released-v3 bare marker exactly at the header's seed count. Nested
+   * forks carry ancestor markers, and the final boundary identifies this fork.
    */
   private isCutMarker(event: SessionFormatEvent): boolean {
-    if (event.type !== 'session/end-seed' || this.cutSeen) return false
+    if (event.type !== 'session/end-seed') return false
     const data = isRecord(event.data) ? event.data : undefined
     if (data?.['inherited'] === true) {
       if (!this.sourceHeader.isSeeded) {
         throw new SessionFormatError('format v3 unseeded Session contains an inherited end-seed marker')
-      }
-      /* When this stage reads a stored v3 artifact directly, the seed count is
-       * in the same sequence space and a flagged marker off the cut is corrupt.
-       * A chained source states the boundary only in-band, so the flagged form
-       * is accepted at whichever position the upstream stage emitted it. */
-      if (this.sourceCut !== undefined && event.seq !== this.sourceCut) {
-        throw new SessionFormatError('format v3 inherited end-seed marker disagrees with its seed cut')
       }
       return true
     }
@@ -132,8 +123,11 @@ class V3ToV4Stage implements SessionFormatMigrationStage {
      * the bare marker at the seed count and chained migrations emit the
      * `inherited: true` form, so a missing marker means the artifact is
      * corrupt rather than merely short. */
-    if (this.sourceHeader.isSeeded && !this.cutSeen) {
+    if (this.sourceHeader.isSeeded && this.sourceBoundary === undefined) {
       throw new SessionFormatError('format v3 seeded Session lacks its inherited end-seed marker')
+    }
+    if (this.sourceHeader.isSeeded && this.sourceCut !== undefined && this.sourceBoundary !== this.sourceCut) {
+      throw new SessionFormatError('format v3 inherited end-seed marker disagrees with its seed cut')
     }
     return this.inheritedCut as number
   }
@@ -186,7 +180,6 @@ class V3ToV4Stage implements SessionFormatMigrationStage {
         turn,
         step,
         accumulator: new AssistantStreamAccumulator(),
-        inherited: this.sourceHeader.isSeeded && !this.cutSeen,
         lastSeq: event.seq,
         lastTime: event.time,
         terminal: false,
@@ -194,12 +187,6 @@ class V3ToV4Stage implements SessionFormatMigrationStage {
       afterLastChunk: [],
     }
     const group = this.pending.group
-    /* v8 ignore next 4 -- a cut marker refuses while a group is open, so a pending group always agrees with the current side of the cut. */
-    if (group.inherited !== (this.sourceHeader.isSeeded && !this.cutSeen)) {
-      throw new SessionFormatUnsupportedMigrationError(
-        'inherited Session cut splits one Assistant attempt',
-      )
-    }
     group.accumulator.push({ time: event.time, chunk: chunk as unknown as StreamChunk })
     group.lastSeq = event.seq
     group.lastTime = event.time

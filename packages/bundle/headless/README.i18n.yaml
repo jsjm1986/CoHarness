@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/bundle/headless/README.md
 document:
-  en: f07bc7c9568eb5210ce2b841a21e24d68f131500
-  zh: 8d957f9dc56433cd32436536c3f0ddcd596d1b7c
+  en: 4bf8f248a5b6c2aaa1f19b7d91f1c7dffcfef1dd
+  zh: 33508a85c9a3a835cdcaf0b659fbd8ee3b6442fd
 /:
   en: aac4a93a3a5b00d6
   zh: 07bde2df0c861ceb
 /deepseek-ai-dsh-headless:
-  en: 19e6431711500b3c
-  zh: e016703539e2c306
+  en: f1c512e8e6fd6e95
+  zh: 2b83082ab7daa368
 /deepseek-ai-dsh-headless/summary:
   en: 2c31f2cf129ed020
   zh: 2b34e3640b011475

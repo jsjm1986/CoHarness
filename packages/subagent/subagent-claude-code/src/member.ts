@@ -60,16 +60,18 @@ class ClaudeMemberSession implements ExternalMemberSession {
   private allocation: Promise<SubprocessHandle> | undefined
   private queryHandle: Query | undefined
   private readonly controller = new AbortController()
+  private readonly onAbort = (): void => { this.controller.abort() }
+  private disposal: Promise<void> | undefined
 
   constructor(
     private readonly config: ClaudeMemberConfig,
     private readonly spawn: ClaudeCodeRunSpec['spawn'],
     externalId: string | undefined,
-    signal: AbortSignal,
+    private readonly signal: AbortSignal,
   ) {
     this.externalId = externalId
-    if (signal.aborted) this.controller.abort()
-    else signal.addEventListener('abort', () => { this.controller.abort() }, { once: true })
+    if (signal.aborted) this.onAbort()
+    else signal.addEventListener('abort', this.onAbort, { once: true })
   }
 
   async *turn(prompt: string, signal: AbortSignal): AsyncIterable<string | ExternalTurnBound | ExternalTurnOutcome> {
@@ -93,8 +95,6 @@ class ClaudeMemberSession implements ExternalMemberSession {
       persistSession: true,
       ...this.externalId === undefined ? {} : { resume: this.externalId },
     }
-    const q = officialQuery({ prompt, options })
-    this.queryHandle = q
     let result: ExternalTurnOutcome | undefined
     let failure: Error | undefined
     // A fresh session reports its id on the init message, while the prompt is
@@ -102,6 +102,10 @@ class ClaudeMemberSession implements ExternalMemberSession {
     // binding and pending record before the result can arrive unrecorded.
     let needsBind = this.externalId === undefined
     try {
+      signal.throwIfAborted()
+      this.controller.signal.throwIfAborted()
+      const q = officialQuery({ prompt, options })
+      this.queryHandle = q
       this.child = await this.allocation
       if (this.child === undefined) throw new Error('claude member SDK did not request a managed process')
       signal.throwIfAborted()
@@ -124,16 +128,13 @@ class ClaudeMemberSession implements ExternalMemberSession {
             },
           }
         } else {
-          failure = new Error(
-            `claude member turn failed (${message.subtype}): `
-            + ('errors' in message && Array.isArray(message.errors)
-              ? message.errors.join('; ')
-              : 'no result'),
-          )
+          failure = new Error('claude member turn failed')
         }
       }
-    } catch (error: unknown) {
-      failure = error instanceof Error ? error : new Error(String(error))
+    } catch {
+      signal.throwIfAborted()
+      this.controller.signal.throwIfAborted()
+      failure ??= new Error('claude member SDK turn failed')
     }
     if (failure !== undefined) throw failure
     if (result === undefined) throw new Error('claude member turn ended without a result')
@@ -146,7 +147,12 @@ class ClaudeMemberSession implements ExternalMemberSession {
     return Promise.resolve({ kind: 'unknown' })
   }
 
-  async dispose(): Promise<void> {
+  dispose(): Promise<void> {
+    return this.disposal ??= this.close()
+  }
+
+  private async close(): Promise<void> {
+    this.signal.removeEventListener('abort', this.onAbort)
     this.controller.abort()
     let child = this.child
     if (child === undefined) {
@@ -156,11 +162,16 @@ class ClaudeMemberSession implements ExternalMemberSession {
     }
     this.child = undefined
     this.allocation = undefined
-    if (child === undefined) {
-      this.queryHandle?.close()
-      return
+    const query = this.queryHandle
+    this.queryHandle = undefined
+    if (child !== undefined) await disposeClaudeCodeChild(query, child)
+    else if (query !== undefined) {
+      try {
+        query.close()
+      } catch {
+        throw new Error('claude member SDK cleanup failed')
+      }
     }
-    await disposeClaudeCodeChild(this.queryHandle, child)
   }
 
   private captureSessionId(message: SDKMessage): void {

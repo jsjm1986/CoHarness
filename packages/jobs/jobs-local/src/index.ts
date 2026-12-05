@@ -91,8 +91,6 @@ interface TrackedJob {
   ring: OutputRing
   /** The model's consuming cursor; {@link JobRegistry.readAt} never moves it. */
   modelCursor: number
-  /** Whether the first post-settlement read already handed out `result`. */
-  resultDelivered: boolean
   /** Producer-shared progress line and commit binding. */
   state: ProducerState
   /** Terminal reason; a recorded kill reason is merged in at settlement. */
@@ -305,7 +303,6 @@ export class LocalJobRegistry extends JobRegistry {
       status: 'running',
       ring,
       modelCursor: 0,
-      resultDelivered: false,
       state,
       detail: undefined,
       result: undefined,
@@ -387,8 +384,8 @@ export class LocalJobRegistry extends JobRegistry {
     return this.view(this.expect(id, caller))
   }
 
-  read(id: JobId, caller?: SessionId): JobRead {
-    return this.readJob(this.expect(id, caller))
+  read(id: JobId, caller?: SessionId, mode?: 'preview'): JobRead {
+    return this.readJob(this.expect(id, caller), mode)
   }
 
   readAt(id: JobId, from: number, caller?: SessionId): JobOutputRead {
@@ -536,12 +533,16 @@ export class LocalJobRegistry extends JobRegistry {
    * after settlement. A terminal read is the point the settled stream drops
    * to the settled cap: settlement kept every unconsumed byte for it.
    */
-  private readJob(job: TrackedJob): JobRead {
+  private readJob(job: TrackedJob, mode?: 'preview'): JobRead {
     const read = job.ring.readFrom(job.modelCursor)
-    job.modelCursor = job.ring.total
-    const result = isTerminal(job.status) && !job.resultDelivered ? job.result : undefined
-    if (result !== undefined) job.resultDelivered = true
-    if (isTerminal(job.status)) job.ring.trim(this.settledRetainBytes)
+    const result = isTerminal(job.status) ? job.result : undefined
+    if (mode !== 'preview') {
+      job.modelCursor = job.ring.total
+      if (isTerminal(job.status)) {
+        job.result = undefined
+        job.ring.trim(this.settledRetainBytes)
+      }
+    }
     return {
       chunks: read.chunks,
       lossy: read.lossy,
@@ -739,6 +740,7 @@ export class LocalJobRegistry extends JobRegistry {
   /** Drop settled records and announce each removal, the one visible-set change no per-job record carries. */
   private drop(jobs: readonly TrackedJob[]): void {
     for (const job of jobs) {
+      if (this.store.get(job.id) !== job) continue
       this.store.delete(job.id)
       this.emit({ type: 'removed', job: this.view(job) }, job.owner)
     }

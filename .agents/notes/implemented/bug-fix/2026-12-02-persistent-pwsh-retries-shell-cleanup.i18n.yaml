@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-02-persistent-pwsh-retries-shell-cleanup.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-02-persistent-pwsh-retries-shell-cleanup.md
+document:
+  en: 6462ca75c66e2a68167f839864774eee4a338e4f
+  zh: eb817ea51826e5f8e8db4e6a4337ff3ce87e24cf
+/agent-note-persistent-powershell-retries-shell-cleanup:
+  en: 27c76ad96e5d4c1c
+  zh: 46567f32e2018099
+/agent-note-persistent-powershell-retries-shell-cleanup/problem:
+  en: 39192bec350699e8
+  zh: a1fb7b45085d1f3a
+/agent-note-persistent-powershell-retries-shell-cleanup/decision:
+  en: 9ce77472fa1f450d
+  zh: 633cd81f78a3a220
+/agent-note-persistent-powershell-retries-shell-cleanup/alternatives-considered:
+  en: 860aeebf01b03a11
+  zh: 8771fe4bb4aceac5
+/agent-note-persistent-powershell-retries-shell-cleanup/consequences:
+  en: 70382d2aad7ab180
+  zh: 58e070d245327d84

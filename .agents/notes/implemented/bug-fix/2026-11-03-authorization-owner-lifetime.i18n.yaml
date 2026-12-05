@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-11-03-authorization-owner-lifetime.md
 document:
-  en: 650979caa43e07922efd91c9bc2cc2f146f020a9
-  zh: 8cfc9ec8e7eed3833d066eced25066a6cd0ab86e
+  en: 4954d1afd40122e2dd8209f8e6b9d5f94ebd30a3
+  zh: e840e31e9a05854d9683b2192e64a4c49bb768e7
 /agent-note-authorization-attempts-retain-their-service-and-credential-owner:
   en: cf833e95de4e1e0e
   zh: 27fc42e3610f40e7
@@ -12,8 +12,8 @@ document:
   en: d8ec0ce81717aea0
   zh: caeff0b1c68f0abe
 /agent-note-authorization-attempts-retain-their-service-and-credential-owner/decision:
-  en: d3c76de8c8f4ed21
-  zh: 6733bad136a082f9
+  en: 6966f1c96cfa0713
+  zh: 05d4c1e3f9b0f344
 /agent-note-authorization-attempts-retain-their-service-and-credential-owner/alternatives-considered:
   en: 1ed57eb870959ba0
   zh: 72427200b41d1594

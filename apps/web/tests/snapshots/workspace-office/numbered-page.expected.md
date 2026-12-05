@@ -1,0 +1,2 @@
+- img "PDF page 96"
+- text: Reader page 96

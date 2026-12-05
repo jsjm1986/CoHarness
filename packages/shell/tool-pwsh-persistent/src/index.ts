@@ -24,6 +24,10 @@ const TIMEOUT_CODE = 'PERSISTENT_PWSH_TIMEOUT'
 // scrollback is assembled only when a command settles or needs partial output.
 const SCROLLBACK_PAGE_LINES = 1_000
 const POLL_INTERVAL_MS = 25
+// Reads after a premature stdin_read settle whose stream stays quiet before
+// the capture is accepted as final: in-flight bytes drain within a few reads,
+// while an interactive child produces nothing further and falls to partial.
+const IN_FLIGHT_DRAIN_POLLS = 4
 
 const DEFAULT_DESCRIPTION = 'Run commands in a persistent PowerShell shell. State, including the current directory and exported environment variables, persists across calls for this agent.'
 
@@ -70,33 +74,11 @@ function markers(): CommandMarkers {
   }
 }
 
-/**
- * Escape a command body for embedding in the wrapper's double-quoted string.
- * Backtick escapes keep every character literal: backtick first so the
- * escapes this function inserts are never re-escaped, `$` so no expansion
- * happens at wrapper construction, and `\r\n`/ESC so multi-line commands and
- * raw control bytes ride one physical input line without PSReadLine mangling.
- * @param value - the model's PowerShell command text.
- * @returns the escaped double-quoted-string body.
- */
-function quoteForPwsh(value: string): string {
-  return value
-    .replaceAll('`', '``')
-    .replaceAll('"', '`"')
-    .replaceAll('$', '`$')
-    .replaceAll('\r', '')
-    .replaceAll('\n', '`n')
-    .replaceAll('\x1b', '`e')
-}
-
 function wrapCommand(command: string, marker: CommandMarkers): string {
-  // Keep the wrapper on one physical line: PSReadLine renders the echoed
-  // input, and a wrapped line would split the echo the extraction strips.
-  // The echoed END nonce can never fabricate completion because the status
-  // regex needs digits immediately after it and the echo continues with
-  // quote characters.
-  const body = quoteForPwsh(command)
-  return `Write-Output '${marker.start}'; $LASTEXITCODE = $null; $__s = 1; try { Invoke-Expression "${body}"; $__ok = $? } catch { $__ok = $false }; if ($null -ne $LASTEXITCODE) { $__s = [int]$LASTEXITCODE } else { $__s = if ($__ok) { 0 } else { 1 } }; Write-Output ('${marker.end}' + $__s)`
+  // Send one ASCII line so PSReadLine never interprets a command's quotes or control characters.
+  const body = Buffer.from(command.replaceAll('\r', ''), 'utf8').toString('base64')
+  const script = `([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${body}')))`
+  return `Write-Output '${marker.start}'; $LASTEXITCODE = $null; $__s = 1; try { Invoke-Expression ${script}; $__ok = $? } catch { $__ok = $false }; if ($null -ne $LASTEXITCODE) { $__s = [int]$LASTEXITCODE } else { $__s = if ($__ok) { 0 } else { 1 } }; Write-Output ('${marker.end}' + $__s)`
 }
 
 function trimTrailingNewline(text: string): string {
@@ -248,7 +230,7 @@ function persistentShells(ctx: Context, config: ResolvedConfig): PersistentShell
   const pending = new WeakMap<Agent, Promise<TerminalSessionId>>()
   const live = new Map<Agent, TerminalSessionId>()
   const creating = new Set<Promise<TerminalSessionId>>()
-  const ownerCleanupInstalled = new WeakSet<Agent>()
+  const ownerCleanups = new Map<Agent, () => Promise<void>>()
   const lifecycle = new AbortController()
 
   const close = async (owner: Agent, id: TerminalSessionId, reason: string): Promise<void> => {
@@ -259,44 +241,54 @@ function persistentShells(ctx: Context, config: ResolvedConfig): PersistentShell
   ctx.effect(() => async () => {
     lifecycle.abort(new Error('tool-pwsh-persistent disposed during shell creation'))
     await Promise.allSettled([...creating])
-    const closing = [...live].map(async ([owner, id]) => { await close(owner, id, 'tool-pwsh-persistent disposed') })
-    await Promise.all(closing)
-    live.clear()
+    const outcomes = await Promise.allSettled([...live.keys()].map(owner => reset(owner, 'tool-pwsh-persistent disposed')))
+    const failures: unknown[] = []
+    for (const outcome of outcomes) if (outcome.status === 'rejected') failures.push(outcome.reason)
+    if (failures.length > 0) throw new AggregateError(failures, 'persistent pwsh shell cleanup failed')
   }, 'tool-pwsh-persistent shell cleanup')
 
   const reset = async (owner: Agent, reason: string): Promise<void> => {
     pending.delete(owner)
     const id = live.get(owner)
-    live.delete(owner)
     if (id !== undefined) await close(owner, id, reason)
+    live.delete(owner)
+    const release = ownerCleanups.get(owner)
+    ownerCleanups.delete(owner)
+    await release?.()
   }
 
   const get = (owner: Agent, signal: AbortSignal): Promise<TerminalSessionId> => {
+    lifecycle.signal.throwIfAborted()
     const existing = pending.get(owner)
     if (existing !== undefined) return existing
     const combinedSignal = AbortSignal.any([signal, lifecycle.signal])
     const creation = (async () => {
+      if (live.has(owner)) await reset(owner, 'persistent pwsh retrying shell cleanup')
       try {
+        combinedSignal.throwIfAborted()
         const cwd = await ctx.workingDirectory.ensure(owner, combinedSignal)
         const spawned = await ctx.terminals.spawn(owner, {
           type: config.backendType,
           cwd,
         }, combinedSignal)
         live.set(owner, spawned.sessionId)
-        if (!ownerCleanupInstalled.has(owner)) {
-          ownerCleanupInstalled.add(owner)
-          owner.ctx.effect(() => () => {
-            pending.delete(owner)
-            live.delete(owner)
-          }, 'tool-pwsh-persistent owner cache cleanup')
-        }
+        const release = owner.ctx.effect(() => () => {
+          if (live.get(owner) !== spawned.sessionId) return
+          pending.delete(owner)
+          live.delete(owner)
+          ownerCleanups.delete(owner)
+        }, 'tool-pwsh-persistent owner cache cleanup')
+        ownerCleanups.set(owner, release)
         return spawned.sessionId
       } catch (error: unknown) {
         await reset(owner, 'persistent pwsh initialization failed')
         throw error
       }
     })()
-    const tracked = creation.finally(() => {
+    const tracked = creation.catch((error: unknown) => {
+      pending.delete(owner)
+      throw error
+    }).finally(() => {
       creating.delete(tracked)
     })
     creating.add(tracked)
@@ -393,7 +385,30 @@ async function executeCommand(
     // shell, or an interactive child. Return what was captured instead of
     // spinning until the command deadline.
     if (result.waitReason === 'stdin_read') {
-      const snapshot = retainedScrollback(ctx, owner, id, latest)
+      // A premature stdin_read observation does not mean the shell's writes
+      // reached the scrollback: under load the reader trails the writer, and
+      // the stream's quiet window closes while bytes are still in flight or
+      // the command is still producing. While the capture keeps growing, wait
+      // for the end marker that completion actually prints; only a capture
+      // that stays quiet across the drain reads is the interrupt, replaced
+      // shell, or interactive child whose marker never comes.
+      let snapshot = retainedScrollback(ctx, owner, id, latest)
+      let quiet = 0
+      // Read the signal through a function boundary: it can abort while the
+      // drain awaits, past the narrowing the early exits established above.
+      const expired = (): boolean => commandDeadline.signal.aborted
+      while (!snapshot.text.includes(marker.end) && quiet < IN_FLIGHT_DRAIN_POLLS) {
+        if (expired()) break
+        await pause()
+        const page = ctx.terminals.read(owner, id, { offset: 0, count: SCROLLBACK_PAGE_LINES })
+        const next = retainedScrollback(ctx, owner, id, page)
+        if (next.text.length > snapshot.text.length) { snapshot = next; quiet = 0 } else quiet += 1
+      }
+      if (snapshot.text.includes(marker.end)) {
+        const complete = commandOutput(snapshot, marker, wrapped)
+        if (complete !== undefined) return renderCaptured(complete, config.maxOutputChars)
+      }
+      if (expired()) continue
       return renderCaptured(
         partialOutput(snapshot, marker, wrapped, fallback, fallbackTruncated),
         config.maxOutputChars,

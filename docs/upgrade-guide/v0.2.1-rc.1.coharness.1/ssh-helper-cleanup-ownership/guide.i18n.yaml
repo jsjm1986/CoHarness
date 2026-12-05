@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.1-rc.1.coharness.1/ssh-helper-cleanup-ownership/guide.md
 document:
-  en: 0f70443270e84df23c94563c522e01bd95da59a8
-  zh: 1e2313a3e61cf7a11623a75af84d0aefa329ad11
+  en: 8e0f884dbabe3ff833670d094b900521a47d72c4
+  zh: a2cabc5ce77ae96bb01d4951ec68013de80ac801
 /:
   en: 94019bc6c84364f7
   zh: dd0c4eaf9e24c8e4
@@ -12,8 +12,8 @@ document:
   en: 3d0be66d07f7853d
   zh: 3e54f6581227230c
 /preserve-ssh-helper-cleanup-until-confirmation/change:
-  en: 2a18973175360e1c
-  zh: f762368982904619
+  en: e52709dc2e415013
+  zh: 10f932734b64e8a6
 /preserve-ssh-helper-cleanup-until-confirmation/migration:
-  en: d1ef52a8df2e0ebe
-  zh: 5d70e7b53ce8bbf5
+  en: 4565e58449fe15f1
+  zh: 7800d33e6ecdd2f9

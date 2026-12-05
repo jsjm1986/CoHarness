@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/context/time-context/README.md
 document:
-  en: 64ae0683d9e113495d356a76a5df22e34f36b7f6
-  zh: 8d042e50c45f773726a0a99d7b12403c50cb3ff2
+  en: 10e824fbb90210c2ea0a09082b9d2c3b61746505
+  zh: e7b03dc28afaa2cf051e713330e62f358e4164d8
 /:
   en: 31845b1e35963b05
   zh: 61495d48365178df
@@ -12,20 +12,20 @@ document:
   en: 88fa5b2fae00eab0
   zh: 759c162325f1072c
 /deepseek-ai-dsh-time-context/summary:
-  en: 17e49c1b5badb823
-  zh: eef99436db5c91d2
+  en: acd8147a47df199b
+  zh: 48bbd90175a0fc40
 /deepseek-ai-dsh-time-context/table-of-contents:
   en: 3cb73e21818eb740
   zh: 559d4a0740edaefe
 /deepseek-ai-dsh-time-context/config:
-  en: 06d854b214cc527d
-  zh: 8e3b23cf0b0c96d6
+  en: 186cfbaf91f66602
+  zh: 5ee1032a42e7bd2b
 /deepseek-ai-dsh-time-context/request-zone-ownership:
   en: 73ee3f7331010e4c
   zh: 83c4cf8ed25db9d4
 /deepseek-ai-dsh-time-context/timing-semantics:
-  en: 31c79cdbcc381dab
-  zh: 8e33d0d28c849126
+  en: bda4e718169f3ce2
+  zh: f085be9a32cf4b56
 /deepseek-ai-dsh-time-context/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -42,14 +42,14 @@ document:
   en: d583e2c01b797bef
   zh: 74b908a4fd7972e7
 /deepseek-ai-dsh-time-context/model-experience/preparation-time-temporal-context/token-effect:
-  en: cbcec14d9437c2a5
-  zh: 6628d75c0411959d
+  en: 518e7db0073b95c0
+  zh: fbb2389ad306ab54
 /deepseek-ai-dsh-time-context/model-experience/preparation-time-temporal-context/kv-cache-effect:
   en: 2fbf2175168e8244
   zh: 003f251b4beef2b9
 /deepseek-ai-dsh-time-context/known-limitations-and-deferred-work:
-  en: dacc34a7c9cbacc2
-  zh: 2abb5fe5280ffeff
+  en: 9ef677e50c6b62b0
+  zh: 982a8e63d47fde20
 /deepseek-ai-dsh-time-context/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

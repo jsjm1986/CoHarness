@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-08-30-terminal-protocol-replies.md
 document:
-  en: 7cb4f019882feb4ee872055bf778198e866d0e4b
-  zh: ed0e75945b679f941baf8cd1d76d360abe5f15e7
+  en: 1314005b88f1f3ccc043e8462587dd905199087a
+  zh: cee51203791085f0b9c8cb3a983d5f1daa90ed4c
 /agent-note-drain-terminal-protocol-replies-before-pty-sends:
   en: f844de31b03181e6
   zh: f8f74e3a52b1dc77
@@ -15,8 +15,8 @@ document:
   en: 42a96eeaf9f8e4f5
   zh: 49c18b5646d9927f
 /agent-note-drain-terminal-protocol-replies-before-pty-sends/verification:
-  en: c1eb0381e70ba5e6
-  zh: 799cb0bfff282a8a
+  en: c9b1bdd1a584cba4
+  zh: 586a3a0f530b965a
 /agent-note-drain-terminal-protocol-replies-before-pty-sends/alternatives-considered:
   en: df9b171329145047
   zh: bed77871011f9fae

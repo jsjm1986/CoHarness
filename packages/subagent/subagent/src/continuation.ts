@@ -607,9 +607,8 @@ export class SubagentContinuationManager {
   }
 
   /**
-   * Cold-resume one absent tree member under its live root alone: the durable
-   * creation ancestry — verified through each creator's committed catalog —
-   * authorizes membership without requiring the member's own creator live.
+   * Cold-resume one absent tree member under its live root. The durable
+   * creation ancestry authorizes membership and identifies its composition.
    */
   private async restoreTarget(
     root: Agent,
@@ -634,11 +633,31 @@ export class SubagentContinuationManager {
     let activation: Activation
     try {
       const independentlySelected = hasIndependentPresetSelection(ownEvents)
-      const agentPreset = independentlySelected
+      let agentPreset = independentlySelected
         ? source.values?.agentPreset ?? undefined
         : undefined
       if (independentlySelected && typeof agentPreset !== 'string') {
         throw new SubagentError(`subagent "${childId}" has no agent preset projection for restoration`, 'NOT_RESUMABLE')
+      }
+      let compositionParent: Agent | undefined
+      if (!independentlySelected || source.meta.sshTarget !== undefined) {
+        const creator = source.meta.parentSession === undefined ? undefined : this.ctx.agents.get(source.meta.parentSession)
+        if (creator !== undefined && creator.session.header.sshTarget === source.meta.sshTarget) {
+          compositionParent = creator
+        } else {
+          const presets = this.ctx.get('agentPresets')
+          const recorded = source.meta.agentPreset
+          const rootPreset = presets?.composedPreset(root.ctx)
+          if (source.meta.sshTarget === root.session.header.sshTarget
+            && (independentlySelected || recorded === undefined || recorded === rootPreset)
+            && (source.meta.sshTarget === undefined || rootPreset !== undefined)) {
+            compositionParent = root
+          } else if (source.meta.sshTarget === undefined && recorded !== undefined) {
+            agentPreset = recorded
+          } else {
+            throw new SubagentError(`subagent "${childId}" has no available inherited composition`, 'NOT_RESUMABLE')
+          }
+        }
       }
       activation = await this.activations.materialize({
         childId,
@@ -646,6 +665,7 @@ export class SubagentContinuationManager {
         root,
         ancestors,
         path,
+        ...(compositionParent === undefined ? {} : { compositionParent }),
         agentOptions: {
           ...descriptor.agentProvider !== undefined ? { provider: descriptor.agentProvider } : {},
           ...descriptor.agentModel !== undefined ? { model: descriptor.agentModel } : {},

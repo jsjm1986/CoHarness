@@ -6,7 +6,7 @@ import { resolveSlotLabel, type BoundActions } from '@deepseek-ai/dsh-client-ui-
 import {
   createSnapshotStore, resolveWorkspacePath, workspacePathForResource, workspaceResourceAddress, type ISessions, type SessionId,
   permissionAvailabilitySource, permissionUnavailableReason, commitSessionNavigation,
-  sessionPersistenceKey, parseClientSessionKey, runtimeTargetKey,
+  addressRuntimeUrl, sessionPersistenceKey, parseClientSessionKey, runtimeTargetKey,
   type NodeDraftOwner, type ObservableSnapshot, type ProjectUiPolicySnapshot,
 } from '@deepseek-ai/dsh-client-runtime/client'
 import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
@@ -392,7 +392,7 @@ export function apply(ctx: Context): void {
   // Chat semantic reader positions by session, surviving view switches and
   // width reflow when the tab ring remounts the view. Deliberately not
   // persisted: a fresh page load keeps the open-jump-to-bottom default.
-  const chatScrollPositions = new Map<SessionId, ChatScrollPosition>()
+  const chatScrollPositions = new Map<SessionId, { current: ChatScrollPosition | null }>()
 
   const developerTools = ctx.settingsScope.developerTools.enabled
   const viewTabs = (): ViewTab[] => {
@@ -416,9 +416,22 @@ export function apply(ctx: Context): void {
     version: () => slots.getVersion('conversation.view') + (developerTools.getSnapshot() ? 0 : 1),
   }
 
+  // The composer-block registry: a plugin that knows a session cannot send —
+  // ui-model-selection, when no adapter serves the session's route — raises a block
+  // here, and the bar reads its own session's store. It cannot flow the other
+  // way: this package must not import the plugins that would know.
+  const composerBlocks = new ComposerBlockRegistry()
+
   // The per-session input machine registry (SessionInputResolver face; published as
   // ctx.conversation.input by the service below sharing this one instance).
-  const inputHub = new InputHub(ctx, t, id => chatStore.canRestoreDraft(id), () => chatStore.hasUnsavedNodeDrafts())
+  const inputHub = new InputHub(ctx, t, id => chatStore.canRestoreDraft(id), () => chatStore.hasUnsavedNodeDrafts(), (id) => {
+    composerBlocks.forget(id)
+    chatScrollPositions.delete(id)
+    const viewport = ctx.get('conversationViewport') as ConversationViewportController | undefined
+    viewport?.forgetReveal(id)
+    const conversation = ctx.get('conversation') as ConversationController | undefined
+    conversation?.forgetDocumentStore(id)
+  })
   ctx.effect(() => {
     const guard = (event: BeforeUnloadEvent): void => { if (inputHub.hasUnsavedDrafts()) event.preventDefault() }
     const windowEvents = globalThis as {
@@ -429,11 +442,7 @@ export function apply(ctx: Context): void {
     return () => { windowEvents.removeEventListener?.('beforeunload', guard) }
   }, 'ui-conversation: guard unsynchronized input')
 
-  // The composer-block registry: a plugin that knows a session cannot send —
-  // ui-model-selection, when no adapter serves the session's route — raises a block
-  // here, and the bar reads its own session's store. It cannot flow the other
-  // way: this package must not import the plugins that would know.
-  const composerBlocks = new ComposerBlockRegistry()
+
 
   // Fixed input commands: the shortcuts catalog's non-editable rows plus the
   // double-Escape cancellation. When no composition carries the shortcuts
@@ -610,29 +619,27 @@ export function apply(ctx: Context): void {
   }, ConversationRoot)
 
   const viewport = new ConversationViewportController(sessions, slots.bindStore(viewportStore), workspaces)
-  ctx.effect(() => {
-    const sync = (): void => { viewport.setEnabled(viewportAvailable.getSnapshot()) }
-    const stop = viewportAvailable.subscribe(sync)
-    sync()
-    return () => { stop(); viewport.setEnabled(false) }
-  }, 'ui-conversation: workbench contribution availability')
-  ctx.inject(['projectUiPolicy'], inner => inner.effect(() => {
-    const sync = (): void => {
-      const required = connection.hostDescription.getSnapshot()?.executionAuthorityRequired
-      const account = inner.projectUiPolicy.getSnapshot().verifiedAccountId
-      viewport.setPersistenceScope(required === false ? 'local' : account !== undefined ? `account:${account}` : undefined)
-    }
-    const stopHost = connection.hostDescription.subscribe(sync)
-    const stopIdentity = inner.projectUiPolicy.subscribe(sync)
-    sync()
-    return () => { stopHost(); stopIdentity(); viewport.setPersistenceScope(undefined) }
-  }, 'ui-conversation: verified workbench persistence'))
-  ctx.effect(() => {
-    const dispose = ctx.reflect.provide('conversationViewport', viewport)
-    return () => {
-      viewport.dispose()
-      void dispose()
-    }
+  ctx.effect(function* () {
+    yield () => { viewport.dispose() }
+    yield ctx.effect(() => {
+      const sync = (): void => { viewport.setEnabled(viewportAvailable.getSnapshot()) }
+      const stop = viewportAvailable.subscribe(sync)
+      sync()
+      return () => { stop(); viewport.setEnabled(false) }
+    }, 'ui-conversation: workbench contribution availability')
+    const policy = ctx.inject(['projectUiPolicy'], inner => inner.effect(() => {
+      const sync = (): void => {
+        const required = connection.hostDescription.getSnapshot()?.executionAuthorityRequired
+        const account = inner.projectUiPolicy.getSnapshot().verifiedAccountId
+        viewport.setPersistenceScope(required === false ? 'local' : account !== undefined ? `account:${account}` : undefined)
+      }
+      const stopHost = connection.hostDescription.subscribe(sync)
+      const stopIdentity = inner.projectUiPolicy.subscribe(sync)
+      sync()
+      return () => { stopHost(); stopIdentity(); viewport.setPersistenceScope(undefined) }
+    }, 'ui-conversation: verified workbench persistence'))
+    yield policy.dispose
+    yield ctx.reflect.provide('conversationViewport', viewport)
   }, 'ui-conversation: conversation viewport capability')
 
   slots.registerFactory({
@@ -692,17 +699,17 @@ export function apply(ctx: Context): void {
                 const from = inputHub.shell(sessionId)
                 const to = inputHub.shell(nextId)
                 const draft = from.draftSnapshot()
-                const { imageIds, documentIds } = from.snapshot
-                if (imageIds.length === 0 || to.addImages(imageIds)) {
+                const { documentIds } = from.snapshot
+                if (from.transferImagesTo(to)) {
                   if (draft.text !== '' || draft.references.length > 0) {
                     to.setDraft(draft)
                     from.setDraft('')
                   }
-                  for (const id of imageIds) from.removeImage(id)
                   const conversation = concreteConversation(ctx)
                   const moved: DraftDocumentId[] = []
                   for (const doc of conversation.documentStore(sessionId).getSnapshot()) {
-                    if (!documentIds.includes(doc.id) || doc.status !== 'ready' || doc.docId === undefined) continue
+                    if (!documentIds.includes(doc.id) || from.snapshot.lockedDocumentIds?.includes(doc.id) === true
+                      || doc.status !== 'ready' || doc.docId === undefined) continue
                     const ref = { docId: doc.docId, name: doc.name, bytes: doc.bytes, mediaType: doc.mediaType }
                     if (!conversation.attachDocument(nextId, ref)) continue
                     from.removeDocument(doc.id)
@@ -836,12 +843,10 @@ export function apply(ctx: Context): void {
           return null
         },
         removeImage: (id) => {
-          conversation.releaseDraftImage(id)
-          shell.removeImage(id)
+          if (shell.removeImage(id)) conversation.releaseDraftImage(id)
         },
         removeDocument: (id) => {
-          conversation.removeDraftDocument(sessionId, id)
-          shell.removeDocument(id)
+          if (shell.removeDocument(id)) conversation.removeDraftDocument(sessionId, id)
         },
         retryDocument: (id) => {
           conversation.retryDraftDocument(sessionId, id)
@@ -920,6 +925,8 @@ export function apply(ctx: Context): void {
     inject: (sessionId: SessionId, actions: BoundActions<typeof chatStore>): ChatViewInjected => {
       const conversation = concreteConversation(ctx)
       const scoped = scopedConversation(sessions, sessionId)
+      const position = chatScrollPositions.get(sessionId) ?? { current: null }
+      chatScrollPositions.set(sessionId, position)
       const loadImage: MessageImageLoader = Object.assign(
         (attachment: import('@deepseek-ai/dsh-attachment').ImageAttachmentRef) =>
           conversation.resolveImage(sessionId, attachment),
@@ -936,6 +943,17 @@ export function apply(ctx: Context): void {
           window.open(url, '_blank', 'noopener,noreferrer')
         },
         presentation,
+        fileMediaAddress: (address) => {
+          const session = parseClientSessionKey(sessionId)
+          const target = sessions.runtimeIdentityFor?.(sessionId)
+          const url = new URL(address)
+          url.searchParams.set('sessionId', session?.sessionId ?? sessionId)
+          const runtime = target ?? session?.runtime
+          if (runtime !== undefined) addressRuntimeUrl(url, runtime)
+          const carrier = connection.forSession?.(sessionId) ?? connection
+          try { return carrier.privateResourceUrl?.(url.href) ?? url.href }
+          catch { return undefined } // The browser identity fence can close before the view unmounts.
+        },
         fileMentions: owner => ctx.get('chatFileMentions')?.forClosing(owner),
         openFile: async (path, options) => {
           const cwd = sessions.list.getSnapshot().byId[sessionId]?.cwd
@@ -943,12 +961,7 @@ export function apply(ctx: Context): void {
           const description = connection.hostDescription.getSnapshot()
           const localDesktop = runtimeTarget.kind === 'base' && connection.isLoopback
             && description?.executionAuthorityRequired === false && description.canOpenPath
-          let relativePath: string
-          try { relativePath = workspacePathForResource(cwd, path) }
-          catch (error) {
-            if (localDesktop) return workspaces.openPath(resolveWorkspacePath(cwd, path))
-            throw error
-          }
+          const relativePath = workspacePathForResource(cwd, path)
           const address = workspaceResourceAddress(sessionId, relativePath)
           const opened = ctx.bail('workspace/resource-open', {
             runtimeTarget, sessionId, path: relativePath, address,
@@ -956,7 +969,8 @@ export function apply(ctx: Context): void {
           })
           if (opened === true) return
           if (!localDesktop) throw new Error('Workspace file preview is unavailable in this application')
-          return workspaces.openPath(resolveWorkspacePath(cwd, path))
+          if (!cwd) throw new Error('Session workspace is unavailable')
+          return workspaces.openPath(resolveWorkspacePath(cwd, relativePath), null)
         },
         loadOlder: () => { void scoped.loadOlder() },
         loadHistoryUntil: targetSeq => scoped.loadHistoryUntil(targetSeq),
@@ -968,11 +982,8 @@ export function apply(ctx: Context): void {
           actions.setView(TRAJECTORY_VIEW_ID)
         },
         chatScroll: {
-          save: (position) => {
-            if (position === null) chatScrollPositions.delete(sessionId)
-            else chatScrollPositions.set(sessionId, position)
-          },
-          read: () => chatScrollPositions.get(sessionId) ?? null,
+          save: (next) => { position.current = next },
+          read: () => position.current,
         },
         hooks: { revealTarget: viewport.revealTarget(sessionId) },
         ackReveal: () => { viewport.ackReveal(sessionId) },

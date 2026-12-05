@@ -2,6 +2,7 @@
 
 import type { RequestImageAttachment } from '@deepseek-ai/dsh-attachment'
 import { LlmError, type LlmOperationDispatch } from '@deepseek-ai/dsh-llm'
+import { DispatchRefusal } from './dispatch.ts'
 import { DeepSeekFilesClient, isFilesQuotaError } from './files-api.ts'
 import type { DeepSeekFileId } from './file-id.ts'
 import { messagesApiRoot } from './messages-api.ts'
@@ -41,6 +42,7 @@ interface FileStoreOptions {
 }
 
 interface SharedUpload {
+  dispatchRequest: LlmOperationDispatch | undefined
   controller: AbortController
   promise: Promise<DeepSeekFileReference>
   settled: boolean
@@ -152,7 +154,7 @@ export class DeepSeekFileStore {
    * @param signal - cancellation of this wait; shared transport stops when no waiter remains.
    * @returns a reusable file id and whether this call published a new upload.
    */
-  ensureUploaded(
+  async ensureUploaded(
     version: RequestImageAttachment,
     connection: DeepSeekFileConnection,
     policy: DeepSeekFilePolicy,
@@ -161,14 +163,21 @@ export class DeepSeekFileStore {
     signal?.throwIfAborted()
     const scope = fileScope(connection)
     const key = `${scope}\0${version.variantId}`
-    let active = this.inflight.get(key)
-    if (active?.controller.signal.aborted) {
-      this.inflight.delete(key)
-      active = undefined
+    for (;;) {
+      const active = this.inflight.get(key)
+      if (active === undefined || active.controller.signal.aborted) break
+      try {
+        return await waitForUpload(active, signal)
+      } catch (error) {
+        if (!(error instanceof DispatchRefusal) || active.dispatchRequest === connection.dispatchRequest) throw error
+        // Each caller owns admission for any physical upload it starts. A
+        // shared success may be reused like a stored id. A refusal is local.
+        signal?.throwIfAborted()
+      }
     }
-    if (active !== undefined) return waitForUpload(active, signal)
     const controller = new AbortController()
     const shared: SharedUpload = {
+      dispatchRequest: connection.dispatchRequest,
       controller,
       settled: false,
       waiters: 0,

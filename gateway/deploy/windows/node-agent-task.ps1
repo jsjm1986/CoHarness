@@ -30,6 +30,23 @@ param(
   [Parameter(ParameterSetName = 'Install')][Parameter(ParameterSetName = 'Watchdog')][string]$AlsoWatch = ''
 )
 $ErrorActionPreference = 'Stop'
+# The template manages literal task leaves in Task Scheduler's root folder.
+function Assert-TaskLeaf([string]$Name) {
+  if ([string]::IsNullOrWhiteSpace($Name) -or $Name -ne $Name.Trim() -or $Name.EndsWith('.') -or $Name -match '[\x00-\x1f<>:"/\\|?*%,;]') {
+    throw 'TaskName and AlsoWatch entries must be literal task names in the root folder'
+  }
+}
+function Get-RootTask([string]$Name) {
+  Get-ScheduledTask -TaskPath '\' -ErrorAction Stop | Where-Object { $_.TaskName -eq $Name }
+}
+# CommandLineToArgvW treats a backslash immediately before the final quote as an escape.
+function Quote-TaskArgument([string]$Value) {
+  if ($Value -match '[\x00-\x1f"]') { throw 'task arguments must not contain quotes or control characters' }
+  return '"' + ($Value -replace '(\\+)$', '$1$1') + '"'
+}
+Assert-TaskLeaf $TaskName
+$watchNames = @($AlsoWatch -split '[,;]' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+foreach ($name in $watchNames) { Assert-TaskLeaf $name }
 # True only when the task hosts the agent itself: the watchdog's registered
 # action also names this script, so matching the -Run invocation keeps a
 # watchdog (or ad-hoc restart) task restart from sweeping a live agent.
@@ -102,7 +119,7 @@ function Assert-AgentControlSafe([object]$Task, [string]$ScriptFile) {
   }
 }
 if ($Uninstall -or $Restart) {
-  $controlled = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -eq $TaskName }
+  $controlled = Get-RootTask $TaskName
   if ($controlled) { Assert-AgentControlSafe $controlled $PSCommandPath }
   elseif ($Restart) { throw "task $TaskName is not registered" }
 }
@@ -112,30 +129,30 @@ if ($Install -or $Uninstall -or $Restart) {
     throw 'registering, removing, or restarting the agent task requires an elevated shell'
   }
 }
-if ($TaskName -match '[<>"|]') { throw 'TaskName must not contain any of <>"|' }
 # Every path and executable name lands inside cmd /c quoting or the registered
 # argument string; a literal " breaks quoting and %FOO% is env-expanded by cmd.
 foreach ($p in @($GatewayDir, $StateRoot, $LogFile, $ConnectionFile, $EnvFile, $NodeExe)) {
-  if ($p -match '["%]') { throw 'paths and executable names must not contain " or %' }
+  if ($p -match '[\x00-\x1f"%]') { throw 'paths and executable names must not contain quotes, percent signs, or control characters' }
 }
 if ($Uninstall) {
   # Unregistering never terminates a running instance: the watchdog goes first
   # so it cannot relaunch the agent, then the agent task is ended and swept, or
   # the orphaned node.exe keeps heartbeating on its channel lease indefinitely.
-  if (Get-ScheduledTask -TaskName "$TaskName-watchdog" -ErrorAction SilentlyContinue) { Unregister-ScheduledTask -TaskName "$TaskName-watchdog" -Confirm:$false }
-  $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -eq $TaskName }
+  $watchdogTask = Get-RootTask "$TaskName-watchdog"
+  if ($watchdogTask) { Unregister-ScheduledTask -InputObject $watchdogTask -Confirm:$false }
+  $task = Get-RootTask $TaskName
   if ($task) {
     $actions = $task.Actions
     if (Test-HostsAgent $actions) {
-      & cmd.exe /c "schtasks /end /tn `"$TaskName`" >nul 2>nul" | Out-Null
+      if ($task.State -eq 'Running') { Stop-ScheduledTask -InputObject $task }
       $deadline = (Get-Date).AddSeconds(30)
       do {
         Start-Sleep -Milliseconds 500
-        $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -eq $TaskName }
+        $task = Get-RootTask $TaskName
       } until ($task.State -ne 'Running' -or (Get-Date) -gt $deadline)
       Sweep-AgentOrphans $actions
     }
-    Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
+    Unregister-ScheduledTask -InputObject $task -Confirm:$false
   }
   Write-Output "removed tasks $TaskName and $TaskName-watchdog"
   return
@@ -153,33 +170,33 @@ if ($Install) {
   $logDir = Split-Path -Parent $LogFile
   if ($logDir) { New-Item -ItemType Directory -Path $logDir -Force | Out-Null }
   if ($ConnectionFile) { $connectionDir = Split-Path -Parent $ConnectionFile; if ($connectionDir) { New-Item -ItemType Directory -Path $connectionDir -Force | Out-Null } }
-  $runArgs = ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -Run' -f $PSCommandPath)
-  $runArgs += (' -GatewayDir "{0}" -StateRoot "{1}"' -f $GatewayDir, $StateRoot)
-  if ($ConnectionFile) { $runArgs += (' -ConnectionFile "{0}"' -f $ConnectionFile) }
-  if ($EnvFile) { $runArgs += (' -EnvFile "{0}"' -f (Resolve-Path -LiteralPath $EnvFile).Path) }
-  if ($NodeExe -ne 'node.exe') { $runArgs += (' -NodeExe "{0}"' -f $NodeExe) }
-  $runArgs += (' -LogFile "{0}"' -f $LogFile)
+  $runArgs = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ' + (Quote-TaskArgument $PSCommandPath) + ' -Run'
+  $runArgs += ' -GatewayDir ' + (Quote-TaskArgument $GatewayDir) + ' -StateRoot ' + (Quote-TaskArgument $StateRoot)
+  if ($ConnectionFile) { $runArgs += ' -ConnectionFile ' + (Quote-TaskArgument $ConnectionFile) }
+  if ($EnvFile) { $runArgs += ' -EnvFile ' + (Quote-TaskArgument (Resolve-Path -LiteralPath $EnvFile).Path) }
+  if ($NodeExe -ne 'node.exe') { $runArgs += ' -NodeExe ' + (Quote-TaskArgument $NodeExe) }
+  $runArgs += ' -LogFile ' + (Quote-TaskArgument $LogFile)
   $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $runArgs -WorkingDirectory $GatewayDir
   $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
   $settings = New-ScheduledTaskSettingsSet -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) `
     -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
-  Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger (New-ScheduledTaskTrigger -AtStartup) `
+  Register-ScheduledTask -TaskPath '\' -TaskName $TaskName -Action $action -Trigger (New-ScheduledTaskTrigger -AtStartup) `
     -Principal $principal -Settings $settings -Description 'DeepSeek Harness outbound computer connection' -Force | Out-Null
   $watchdogLog = Join-Path $StateRoot 'logs\node-agent-watchdog.log'
-  $watchdogArgs = ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -Watchdog -TaskName "{1}" -LogFile "{2}"' -f $PSCommandPath, $TaskName, $watchdogLog)
-  if ($AlsoWatch) { $watchdogArgs += (' -AlsoWatch "{0}"' -f (($AlsoWatch -split '[,;]' | ForEach-Object { $_.Trim() } | Where-Object { $_ }) -join ',')) }
+  $watchdogArgs = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ' + (Quote-TaskArgument $PSCommandPath)
+  $watchdogArgs += ' -Watchdog -TaskName ' + (Quote-TaskArgument $TaskName) + ' -LogFile ' + (Quote-TaskArgument $watchdogLog)
+  if ($watchNames.Count) { $watchdogArgs += ' -AlsoWatch ' + (Quote-TaskArgument ($watchNames -join ',')) }
   $watchdogAction = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $watchdogArgs -WorkingDirectory $GatewayDir
   $watchdogTrigger = New-ScheduledTaskTrigger -Once -At ((Get-Date).AddMinutes(2)) -RepetitionInterval (New-TimeSpan -Minutes 5)
   $watchdogSettings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
-  Register-ScheduledTask -TaskName "$TaskName-watchdog" -Action $watchdogAction -Trigger $watchdogTrigger `
+  Register-ScheduledTask -TaskPath '\' -TaskName "$TaskName-watchdog" -Action $watchdogAction -Trigger $watchdogTrigger `
     -Principal $principal -Settings $watchdogSettings -Description 'Restarts the Harness node agent task whenever it is not running' -Force | Out-Null
   Write-Output "registered tasks $TaskName and $TaskName-watchdog; start the agent with: schtasks /Run /TN $TaskName"
   return
 }
 if ($Watchdog) {
-  foreach ($name in @($TaskName) + ($AlsoWatch -split '[,;]' | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
-    # -TaskName is a wildcard pattern on Get-ScheduledTask; keep the exact leaf.
-    $task = Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -eq $name }
+  foreach ($name in @($TaskName) + $watchNames) {
+    $task = Get-RootTask $name
     if (-not $task) { Write-Output "watchdog: task $name is not registered"; continue }
     # Disabled means someone turned the task off on purpose; a clean exit 0 is
     # a deliberate park (a terminal refusal). A kill-style stop such as
@@ -189,8 +206,7 @@ if ($Watchdog) {
     if ($task.State -eq 'Running' -or $task.State -eq 'Disabled') { continue }
     $info = $task | Get-ScheduledTaskInfo -ErrorAction SilentlyContinue
     if ($info -and $info.LastTaskResult -eq 0) { continue }
-    schtasks /run /tn "$name" | Out-Null
-    if ($LASTEXITCODE -ne 0) { Write-Output "watchdog: schtasks /run $name failed (exit $LASTEXITCODE)"; continue }
+    try { Start-ScheduledTask -InputObject $task } catch { Write-Output "watchdog: starting $name failed: $_"; continue }
     if ($LogFile) {
       $logDir = Split-Path -Parent $LogFile
       if ($logDir -and -not (Test-Path -LiteralPath $logDir)) { New-Item -ItemType Directory -Path $logDir -Force | Out-Null }
@@ -208,10 +224,10 @@ if ($Restart) {
   # moment the agent stops, so the whole sequence must run inside this script —
   # and outside the agent task's own process tree, or stopping the task kills
   # this script with it (launch it as an ad-hoc task or from another service).
-  $current = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -eq $TaskName }
+  $current = Get-RootTask $TaskName
   if (-not $current) { throw "task $TaskName is not registered" }
   if ($current.State -eq 'Disabled') { throw "task $TaskName is Disabled; enable it before restarting" }
-  & cmd.exe /c "schtasks /end /tn `"$TaskName`" >nul 2>nul" | Out-Null
+  if ($current.State -eq 'Running') { Stop-ScheduledTask -InputObject $current }
   # Task Scheduler ends only the process it started (powershell.exe); a node.exe
   # descendant would keep heartbeating on its lease as an orphan. Sweep survivors
   # before the next start or the second agent loops on already-connected while
@@ -223,7 +239,7 @@ if ($Restart) {
   $stoppedSeen = $false
   do {
     Start-Sleep -Milliseconds 500
-    $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -eq $TaskName }
+    $task = Get-RootTask $TaskName
     $state = if ($task) { $task.State } else { '' }
     if ($state -ne 'Running') { $stoppedSeen = $true }
   } until ($stoppedSeen -or (Get-Date) -gt $deadline)
@@ -237,10 +253,9 @@ if ($Restart) {
   # Running again after a real stop means the watchdog beat us to it — that is
   # the restart we wanted, not a failure.
   if ($state -ne 'Running') {
-    schtasks /run /tn "$TaskName" | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "task $TaskName failed to start (schtasks exit $LASTEXITCODE)" }
+    Start-ScheduledTask -InputObject $current
     $deadline = (Get-Date).AddSeconds(30)
-    do { Start-Sleep -Milliseconds 500; $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -eq $TaskName }; $state = if ($task) { $task.State } else { '' } } until ($state -eq 'Running' -or (Get-Date) -gt $deadline)
+    do { Start-Sleep -Milliseconds 500; $task = Get-RootTask $TaskName; $state = if ($task) { $task.State } else { '' } } until ($state -eq 'Running' -or (Get-Date) -gt $deadline)
     if ($state -ne 'Running') { throw "task $TaskName did not reach Running after restart" }
   }
   Write-Output "restarted task $TaskName"

@@ -123,8 +123,8 @@ export interface DesktopCoordinatorTx {
 
 export interface DesktopCoordinatorRepository {
   initialize(): Promise<void>
-  /** Run `fn` holding an exclusive lock on one resource's coordination state. */
-  transact<T>(resourceKey: string, fn: (tx: DesktopCoordinatorTx) => Promise<T>): Promise<T>
+  /** Run `fn` under an exclusive resource lock and retain a supplied browser administrator's authority. */
+  transact<T>(resourceKey: string, fn: (tx: DesktopCoordinatorTx) => Promise<T>, administratorUserId?: number): Promise<T>
   /** Run `fn` holding the coordinator-wide lock (cross-resource sweeps). */
   transactAll<T>(fn: (tx: DesktopCoordinatorTx) => Promise<T>): Promise<T>
   /** Consistent snapshot for admin/listing reads; no lock held. */
@@ -418,7 +418,7 @@ export class DesktopCoordinator {
       if (current === undefined) throw new DesktopCoordinationError('not-found', `no grant ${grantId}`)
       if (current.state !== 'held') throw new DesktopCoordinationError('conflict', `grant ${grantId} is ${current.state}`)
       await tx.updateGrant(grantId, { state: 'stopping', reason: 'revoked', stoppingAt: this.now() })
-    })
+    }, admin.userId)
     await this.audit?.write({ userId: admin.userId, action: 'desktop.revoke', detail: JSON.stringify({ grantId, resourceKey: grant.resourceKey }) })
   }
 
@@ -437,7 +437,7 @@ export class DesktopCoordinator {
       }
       await tx.upsertResource({ ...row, state: 'available', stateNote: null, updatedAt: this.now() })
       await this.promoteNext(tx, resourceKey)
-    })
+    }, admin.userId)
     await this.audit?.write({ userId: admin.userId, action: 'desktop.clear', detail: JSON.stringify({ resourceKey }) })
   }
 

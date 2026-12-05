@@ -2,6 +2,8 @@
 {"label":"exact central stop without data qualification","status":200,"state":"stopped","generation":1,"stops":1,"starts":0,"dataRetained":true,"operations":0}
 {"label":"stale exact stop","status":409,"state":"stopped","generation":1,"stops":1,"starts":0,"dataRetained":true,"operations":0}
 {"label":"exact central start","status":200,"state":"ready","generation":2,"stops":1,"starts":1,"dataRetained":true,"operations":0}
+{"label":"project confirmation cannot stop a newer generation","status":409,"state":"ready","generation":2,"stops":1,"starts":1,"dataRetained":true,"operations":0}
+{"label":"project confirmation cannot restart a newer generation","status":409,"state":"ready","generation":2,"stops":1,"starts":1,"dataRetained":true,"operations":0}
 {"label":"stale restart","status":409,"state":"ready","generation":2,"stops":1,"starts":1,"dataRetained":true,"operations":0}
 {"label":"exact central restart","status":200,"state":"ready","generation":3,"stops":2,"starts":2,"dataRetained":true,"operations":0}
 {"label":"project cannot retire","status":400,"state":"ready","generation":3,"stops":2,"starts":2,"dataRetained":true,"operations":0}

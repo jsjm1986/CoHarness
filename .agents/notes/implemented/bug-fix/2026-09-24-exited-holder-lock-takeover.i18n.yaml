@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-09-24-exited-holder-lock-takeover.md
 document:
-  en: ac38b2dbab030e5db45933ff793f81cea654230a
-  zh: d724382b11fa8c04df5c7b681189c43093c6d0bd
+  en: 9b2af7f262415b5f20818152f4e4de25af7d0352
+  zh: 6b2e0e7764f9fab5328c7775cdbea5a9d1515b94
 /agent-note-taking-over-a-writer-lock-whose-holder-exited:
   en: ecf6fb35c9eed3ca
   zh: 59c29b64e23608e4
@@ -21,5 +21,5 @@ document:
   en: 7eb7c5818049415a
   zh: f84c39c55bb3bc5a
 /agent-note-taking-over-a-writer-lock-whose-holder-exited/consequences:
-  en: 4f0a2514963ab4a0
-  zh: 07a2edd41bd3b3c4
+  en: b615f9ecea362846
+  zh: b75278e52ee2ba49

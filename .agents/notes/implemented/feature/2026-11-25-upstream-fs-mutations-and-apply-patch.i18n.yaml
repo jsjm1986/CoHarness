@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-11-25-upstream-fs-mutations-and-apply-patch.md
 document:
-  en: 9147fe463aaf323c95f9fa9587bb3e97a65e2ccc
-  zh: d52c1f1c94b0947f85c9ebabae5f852dc033002a
+  en: 1690de064ca8bbd1a072938dd07605c89ed48ce9
+  zh: 7dbe6c18e8b1ae55c02aea4130381cc8ad20e7e8
 /agent-note-upstream-fs-mutation-vocabulary-and-apply-patch-absorption:
   en: a6801ff085fa4ea5
   zh: c7ba5162b859f580
@@ -12,8 +12,8 @@ document:
   en: 900380d9e5769870
   zh: 134c4234dffabab7
 /agent-note-upstream-fs-mutation-vocabulary-and-apply-patch-absorption/decision:
-  en: 7342646c7790aecf
-  zh: dbcb56caf4fc26e9
+  en: 96d09cc3fa57bcb2
+  zh: 6166bc18ea8f8f33
 /agent-note-upstream-fs-mutation-vocabulary-and-apply-patch-absorption/consequences:
   en: 118d4c8c21fe8381
   zh: cfd6c444aac01c9e

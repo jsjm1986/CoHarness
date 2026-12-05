@@ -71,7 +71,7 @@ class IntersectionObserverStub {
 
 function harness() {
   const controller = new AbortController()
-  const preference: { page: number; zoom?: ZoomPreference } = { page: 1 }
+  const preference: { page: number; offset?: number; zoom?: ZoomPreference } = { page: 1 }
   function View({ data = 'one' }: { readonly data?: string }) {
     const bytes = useMemo(() => new TextEncoder().encode(data), [data])
     const props: PdfBodyProps = { data: bytes, signal: controller.signal, view: preference, t: makeTranslate(en),
@@ -89,6 +89,18 @@ function harness() {
 const documentOf = (numPages = 3): PdfDocument => ({ numPages, getPage: vi.fn() })
 
 describe('PDF body', () => {
+  it('bounds mounted pages and observers while opening at a retained page', async () => {
+    IntersectionObserverStub.instances = []
+    vi.stubGlobal('IntersectionObserver', IntersectionObserverStub)
+    const h = harness()
+    h.preference.page = 79
+    const view = render(<h.View />)
+    await act(async () => { loads[0]!.deferred.resolve(documentOf(96)) })
+    expect(view.container.querySelectorAll('[data-pdf-page]').length).toBeLessThanOrEqual(25)
+    expect(IntersectionObserverStub.instances.filter(observer => !observer.disconnected).length).toBeLessThanOrEqual(25)
+    expect(screen.getByRole('img', { name: 'PDF page 79' })).toBeTruthy()
+  })
+
   it('does not start a load for a tab record that has already ended', () => {
     const h = harness()
     h.controller.abort()
@@ -281,7 +293,7 @@ describe('PDF body', () => {
     expect(screen.getByRole('alert').textContent).toContain(en.password)
   })
 
-  it('renders later pages only when they approach the viewport and records the reached page', async () => {
+  it('prepares nearby pages and records the page reached by scrolling', async () => {
     IntersectionObserverStub.instances = []
     vi.stubGlobal('IntersectionObserver', IntersectionObserverStub)
     const h = harness()
@@ -294,7 +306,12 @@ describe('PDF body', () => {
     expect(engine.render.mock.calls.map(([, page]) => page)).toEqual([1])
     await act(async () => { observer.intersect(second, true) })
     expect(engine.render.mock.calls.map(([, page]) => page)).toEqual([1, 2])
+    expect(h.preference.page).toBe(1)
+    const port = view.container.querySelector<HTMLElement>('[data-document-zoom-scrollport]')!
+    second.getBoundingClientRect = () => new DOMRect(0, -20, 100, 100)
+    fireEvent.scroll(port)
     expect(h.preference.page).toBe(2)
+    expect(h.preference.offset).toBeCloseTo(0.2)
     expect(screen.getByRole('img', { name: 'PDF page 2' })).toBeTruthy()
     view.unmount()
     expect(IntersectionObserverStub.instances.every(instance => instance.disconnected)).toBe(true)

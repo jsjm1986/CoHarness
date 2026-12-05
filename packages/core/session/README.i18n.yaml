@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/core/session/README.md
 document:
-  en: 51b4e9d8c4bf9814f93e854f1df1983b8ae97c81
-  zh: 1f30b1154d5cf1afea75fa633b2bb8db0cbd3b46
+  en: 918f1b58fa97b36affa79c940908a2dc1e202a35
+  zh: dbdd1fa321d7304042213f9e5ee55d33e37f2235
 /:
   en: 1c8be05e4c02cbd0
   zh: 61495d48365178df
@@ -105,8 +105,8 @@ document:
   en: 5eb30cfb410d52c0
   zh: d25edaac6d6209e6
 /dsh-session/known-limitations-and-deferred-work:
-  en: 881570e434b64bbc
-  zh: 4c861fd43d71c240
+  en: c2c7560e96d4595f
+  zh: cfd2c1e47f3e607c
 /dsh-session/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

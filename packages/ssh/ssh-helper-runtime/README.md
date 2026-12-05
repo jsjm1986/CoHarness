@@ -33,7 +33,7 @@ This private workspace produces release archives; it is not a profile plugin or 
 pnpm exec tsx scripts/build-exe-for-ssh-helper.ts
 ```
 
-The builder requires Node 24, a C/C++ compiler and the development headers from that Node installation. Linux additionally needs `musl-gcc`; its node-pty addon must meet the glibc baseline. The [native workflow](../../../.github/workflows/build-exe-for-ssh-helper.yml) prepares the compatible addon before packaging. `--target` selects one native target, `--skip-build` reuses prepared JS/native outputs, and `--dry-run` validates the target and dependency declarations without building.
+The builder requires Node 24, a C/C++ compiler and the development headers from that Node installation. Linux additionally needs `musl-gcc`; its node-pty addon must meet the glibc baseline. The [native workflow](../../../.github/workflows/build-exe-for-ssh-helper.yml) prepares the compatible addon before packaging. When reusing a checkout for a release, run `pnpm run clean` before compilation so obsolete `lib/` files stay out of the executable. `--target` selects one native target, `--skip-build` reuses JS and native outputs from the selected commit, and `--dry-run` validates the target and dependency declarations without building.
 
 | Target | Native archive | Checked deployment baseline |
 |---|---|---|
@@ -62,7 +62,7 @@ Ordinary PR and master CI run source and build-script checks without building SS
 <details>
 <summary>Implementation internals — click to expand</summary>
 
-The carrier embeds its closed dependency set with the repository’s patched `pkg --sea` pipeline. Its entry dispatches the SSH helper, managed subprocess runner or PTC worker. Shared [deployment helpers](../../../scripts/executable-packaging.ts) also serve the Python SDK builder. Production deploy restores development installation state before invoking build tools, so pnpm’s automatic dependency check cannot prune them.
+The carrier embeds its closed dependency set with the repository’s patched `pkg --sea` pipeline. Its entry dispatches the SSH helper, managed subprocess runner or PTC worker. The [shared deployment code](../../../scripts/executable-packaging.ts) installs the carrier’s production dependencies from the workspace lockfile in a private directory. The helper omits Cordis Loader’s optional native ESM introspection addon and verifies that all required dependencies still resolve before inspecting the shipped binaries. The packager reads the verified installation from a temporary directory outside the checkout.
 
 The operating system must execute the Landlock and PTY launchers from real files. A process-local resolution hook points the system package at its co-shipped native directory; node-pty uses its existing executable-relative spawn-helper convention. Binary inspection covers the embedded native modules before packaging and the external resources before publication.
 

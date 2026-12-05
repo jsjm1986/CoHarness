@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for 2026-12-04-web-e2e-managed-fixture-infrastructure.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-04-web-e2e-managed-fixture-infrastructure.md
+document:
+  en: 39bab1e6e9e43284760d10423e28e89b86d8fe1b
+  zh: e68829e297d6b03402a01d457108d91ee56374df
+/agent-note-rebuild-the-managed-composition-fixture-infrastructure-for-web-e2e:
+  en: b19aa7ae08c09a1d
+  zh: a30cf5f4e109a5ab
+/agent-note-rebuild-the-managed-composition-fixture-infrastructure-for-web-e2e/problem:
+  en: 37d2054d29fc45c0
+  zh: 98edb5514b18f9e2
+/agent-note-rebuild-the-managed-composition-fixture-infrastructure-for-web-e2e/evidence-chain:
+  en: d8cc3843a5c4443e
+  zh: af06a443ab4cda59
+/agent-note-rebuild-the-managed-composition-fixture-infrastructure-for-web-e2e/decision:
+  en: 2d8b35d86399cf49
+  zh: d5a50f839d93ddf5
+/agent-note-rebuild-the-managed-composition-fixture-infrastructure-for-web-e2e/consequences:
+  en: 40ca6d7938e39f14
+  zh: e7e4afd1ee694621
+/agent-note-rebuild-the-managed-composition-fixture-infrastructure-for-web-e2e/alternatives-considered:
+  en: d05e250f20b3dacc
+  zh: 900185ad1f50e42e

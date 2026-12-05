@@ -431,6 +431,13 @@ Writes are two explicit steps. `resolveTarget` sanitizes the untrusted client na
 
 ```ts cordis-catalog
 /**
+ * Retain a consumer's admitted document operations through shared-owner shutdown.
+ * @param drain - idempotent stop-and-join operation that keeps the store usable until it settles.
+ * @returns a disposer to release the registration after the consumer has drained.
+ */
+retainConsumer(drain: () => Promise<void>): () => void
+
+/**
  * Resolve one untrusted client file name to the absolute path a `save` will
  * create. Implementations sanitize the name, keep the result inside the
  * document root, and pick a leaf that no existing entry holds.

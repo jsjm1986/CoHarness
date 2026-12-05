@@ -36,11 +36,11 @@ export function perplexitySearchOperations(
           const credential = await resolveApiKey(config.provider, profile)
           const key = typeof credential === 'object' ? credential.value : credential
           const source = typeof credential === 'object' ? credential.source : undefined
-          const headers = { ...key === undefined ? {} : { authorization: `Bearer ${key}` }, ...model.headers, ...profile.headers,
-            ...options.sessionId === undefined ? {} : { 'x-deepseek-harness-session-id': options.sessionId },
-          }
+          const headers = new Headers({ ...model.headers, ...profile.headers })
+          if (key !== undefined) headers.set('authorization', `Bearer ${key}`)
+          if (options.sessionId !== undefined) headers.set('x-deepseek-harness-session-id', options.sessionId)
           return observer.dispatch(() => prepared.run(options.signal,
-            (usage) => { observer.usage(usage, source) }, () => Promise.resolve(headers)))
+            (usage) => { observer.usage(usage, source) }, () => Promise.resolve(Object.fromEntries(headers))), source)
         },
       }
     },

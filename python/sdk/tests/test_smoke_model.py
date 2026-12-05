@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import os
 import runpy
+import stat
 import subprocess
 import urllib.request
 from pathlib import Path
@@ -30,6 +32,61 @@ def live_result(**overrides: object) -> RunResult:
     }
     values.update(overrides)
     return RunResult(**values)
+
+
+def test_packaged_scenarios_isolate_user_installed_skills(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    skill = tmp_path / "skills" / "personal" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("personal skill")
+    monkeypatch.setenv("DSH_AGENTS_HOME", str(tmp_path))
+    observed: list[Path] = []
+
+    def inspect_skill_root() -> None:
+        directory = Path(os.environ["DSH_AGENTS_HOME"])
+        assert directory != tmp_path and list(directory.iterdir()) == []
+        observed.append(directory)
+        raise RuntimeError("scenario failed")
+
+    monkeypatch.setitem(SMOKE["main"].__globals__, "run_smoke", inspect_skill_root)
+    with pytest.raises(RuntimeError, match="scenario failed"):
+        SMOKE["main"]()
+
+    assert len(observed) == 1 and not observed[0].exists()
+    assert os.environ["DSH_AGENTS_HOME"] == str(tmp_path)
+    assert skill.read_text() == "personal skill"
+
+
+def test_office_relocation_keeps_independent_executables_and_sidecars(tmp_path: Path) -> None:
+    executable = tmp_path / "runtime"
+    executable.write_bytes(b"executable")
+    executable.chmod(0o751)
+    resources = tmp_path / "sidecars"
+    resources.mkdir()
+    data = resources / "payload"
+    data.write_bytes(b"original")
+    if os.name == "posix":
+        (resources / "payload-link").symlink_to(data.name)
+    relocated = tmp_path / "relocated"
+    relocated.mkdir()
+
+    for source in (executable, resources):
+        SMOKE["copy_office_runtime_product"](source, relocated / source.name)
+
+    copy = relocated / executable.name
+    assert copy.read_bytes() == executable.read_bytes()
+    assert stat.S_IMODE(copy.stat().st_mode) == stat.S_IMODE(executable.stat().st_mode)
+    assert not copy.samefile(executable)
+    copied_payload = relocated / resources.name / data.name
+    assert copied_payload.read_bytes() == data.read_bytes()
+    assert not copied_payload.samefile(data)
+    copied_payload.write_bytes(b"changed")
+    assert data.read_bytes() == b"original"
+    if os.name == "posix":
+        copied_link = copied_payload.with_name("payload-link")
+        assert not copied_link.is_symlink()
+        assert copied_link.read_bytes() == b"original"
 
 
 @pytest.fixture

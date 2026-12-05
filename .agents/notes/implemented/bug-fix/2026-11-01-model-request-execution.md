@@ -18,7 +18,7 @@ Stream admission, each dispatch guard, and the file watcher share one queue for 
 
 Observing an optional execution authority establishes managed behavior for the plugin lifetime. Removing that authority cannot convert pending or later work into an independent call. Missing executing Agents still refuse Auto; Runtime infrastructure calls without explicit billing proof remain unattributed even with a Session trace or ambient Agent. The [infrastructure activity decision](2026-11-01-infrastructure-model-activity.md) defines that ownership. Cancellation during initial attribution produces an aborted finish and cancelled usage rather than an identity failure.
 
-Unload marks policy unavailable immediately. The asynchronous context remains until the last active iterator settles, while model runtime retains responsibility for transport and permit closure. The outbox accepts late durable records after its sender stops. The next activation can deliver them. After a final HTTP 400, the sender moves the original file to the rejected directory and continues with later records. Unavailable content volumes return 503 and retain their records in the delivery queue.
+Unload marks the policy unavailable and cancels the model requests retained by that provider. The asynchronous context and outbox stay available until the active iterators settle and commit final usage. The model runtime still owns transport and permit closure. The next activation retries records whose intake receipt is pending. After a final HTTP 400, the sender moves the original file to the rejected directory and continues with later records. Unavailable content volumes return 503 and retain their records in the delivery queue.
 
 ## Alternatives considered
 

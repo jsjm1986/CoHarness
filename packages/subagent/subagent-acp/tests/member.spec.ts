@@ -1,6 +1,6 @@
 import { AgentRegistry, type Agent } from '@deepseek-ai/dsh-agent'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { realpathSync, mkdirSync, mkdtempSync, rmSync, existsSync, readFileSync } from 'node:fs'
+import { realpathSync, mkdirSync, mkdtempSync, rmSync, existsSync, readFileSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -113,6 +113,40 @@ function transcriptRead(file: string): TranscriptEntry[] {
 }
 
 describe('AcpMemberTransport', () => {
+  it.each(['initialize', 'load', 'new', 'prompt'])('cancels and reaps a real ACP child with an unanswered %s request', async (method) => {
+    const dir = root()
+    const ready = join(dir, 'held')
+    const controller = new AbortController()
+    const reason = new Error('member cancelled')
+    const id = SessionId('member')
+    const store = new ExternalBindingStore(join(dir, 'bindings.jsonl'))
+    if (method === 'load') store.bind(id, 'bound-acp-session')
+    let child: SubprocessHandle | undefined
+    const transport = new AcpMemberTransport(memberConfig(dir, {
+      MOCK_LOAD_SESSION: '1',
+      MOCK_HELD_METHOD: method,
+      MOCK_HELD_READY_FILE: ready,
+    }), (spec) => {
+      child = spawnSubprocess(spec)
+      return child
+    })
+    let error: unknown
+    const turn = collect(externalMemberTurn({
+      sessionId: id, messages: userMessages(['continue']), signal: controller.signal,
+    }, store, transport)).catch((failure: unknown) => { error = failure })
+    try {
+      await vi.waitFor(() => { expect(existsSync(ready)).toBe(true) }, { timeout: 5_000 })
+      controller.abort(reason)
+      await vi.waitFor(() => { expect(error).toBe(reason) }, { timeout: 5_000 })
+      expect(await child?.waitForExit()).toBe(true)
+    } finally {
+      controller.abort(reason)
+      child?.terminate()
+      await child?.waitForExit()
+      await turn
+    }
+  })
+
   it('rejects probe when the agent cannot load sessions', async () => {
     const dir = root()
     const transport = new AcpMemberTransport(memberConfig(dir, {}), spawnSubprocess)
@@ -298,6 +332,48 @@ describe('ACP member plugin composition', () => {
       permission: 'reject',
       env: {},
     })).rejects.toThrow(/llm/)
+  })
+
+  it('restores distinct named routes and binding files when the LLM service is replaced', async () => {
+    const dir = root()
+    const stateDir = join(dir, 'state')
+    const ctx = new Context()
+    contexts.push(ctx)
+    provideWorkingDirectoryFixture(ctx)
+    await ctx.plugin(SubagentRuntime)
+    await ctx.plugin(LocalSubprocessRuntime)
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(AgentRegistry)
+    const { LlmRuntime } = await import('@deepseek-ai/dsh-llm')
+    const first = await ctx.plugin(LlmRuntime)
+    const entries = [['alpha-acp', true], ['beta-acp', false]] as const
+    for (const [providerName, legacyMemberRoute] of entries) {
+      await ctx.plugin(acp, {
+        providerName, legacyMemberRoute, command: process.execPath, args: [mockServer],
+        resume: true, permission: 'reject', stateDir, memberCwd: dir,
+        env: { MOCK_LOAD_SESSION: '1', MOCK_TEXT: providerName },
+      })
+    }
+    const routes = entries.map(([name]) => ctx.subagents.getProvider(name)!.agentRouteDefaults!.provider)
+    expect(routes[0]).toBe(ACP_MEMBER_ROUTE)
+    expect(routes[1]).not.toBe(routes[0])
+    expect(ctx.llm.listProviders().map(provider => provider.id).sort()).toEqual([...routes].sort())
+    await expect(ctx.plugin(acp, {
+      providerName: 'another-legacy-owner', legacyMemberRoute: true,
+      command: process.execPath, args: [mockServer], env: {}, resume: true, permission: 'reject', stateDir,
+    })).rejects.toThrow('an adapter for provider "acp-member" is already registered')
+    expect(ctx.subagents.getProvider('another-legacy-owner')).toBeUndefined()
+    await first.dispose()
+    await ctx.plugin(LlmRuntime)
+    expect(ctx.llm.listProviders().map(provider => provider.id).sort()).toEqual([...routes].sort())
+    for (const [index, [name]] of entries.entries()) {
+      const session = ctx.sessions.create(SessionId(name), { meta: { cwd: dir } })
+      ctx.agents.register({ id: session.id, session, ctx, status: 'idle' } as Agent)
+      expect(outcomeText(await collect(ctx.llm.stream({
+        provider: routes[index]!, model: ACP_MEMBER_MODEL, messages: userMessages(['task']), sessionId: session.id,
+      })))).toBe(name)
+    }
+    expect(readdirSync(stateDir).sort()).toEqual([expect.stringMatching(/^acp-[a-f0-9]+\.jsonl$/), 'acp.jsonl'])
   })
 
   it.each([false, true])('routes ACP member and one-shot calls to the selected world (remote=%s)', async (remote) => {
@@ -584,6 +660,7 @@ describe('AcpMemberTransport startup failures', () => {
   it('rejects a child handle that dropped a piped protocol stream', async () => {
     const dir = root()
     const stubHandle: SubprocessHandle = {
+      pid: undefined,
       control: undefined,
       stdin: undefined,
       stdout: undefined,
@@ -605,6 +682,32 @@ describe('AcpMemberTransport startup failures', () => {
       spawnSubprocess,
     )
     await expect(transport.open(undefined, signal)).rejects.toThrow()
+  })
+
+  it.each(['initialization', 'session opening'] as const)('preserves a %s failure alongside its cleanup failure', async (stage) => {
+    const initialization = stage === 'initialization'
+    const cleanupError = new Error('managed range wait failed')
+    const transport = new AcpMemberTransport(
+      memberConfig(root(), initialization ? { MOCK_CRASH_ON_INITIALIZE: '1' } : {}),
+      (spec) => {
+        const child = spawnSubprocess(spec)
+        return {
+          ...child,
+          waitForExit: async (waitSignal) => {
+            if (waitSignal !== undefined) throw cleanupError
+            return child.waitForExit()
+          },
+        }
+      },
+    )
+    const failure = await transport.open(initialization ? undefined : 'acp-session-1', signal).catch((error: unknown) => error)
+    if (!(failure instanceof AggregateError)) throw new Error('Expected startup and cleanup failures', { cause: failure })
+    expect(failure.message).toBe(`subagent-acp member: ${stage} and cleanup failed`)
+    const failures: readonly unknown[] = failure.errors
+    const [startupFailure, cleanupFailure] = failures
+    expect(startupFailure).toBeInstanceOf(Error)
+    if (!initialization) expect(String(startupFailure)).toContain('does not advertise `loadSession`')
+    expect(cleanupFailure).toBe(cleanupError)
   })
 })
 

@@ -19,6 +19,7 @@ import type {
   FsEditRequest,
   FsInfo,
   FsPathInfo,
+  FsPathInspection,
   FsObservation,
   FsTarget,
   FsVersion,
@@ -27,6 +28,24 @@ import type {
 } from './types.ts'
 
 import { FsError } from './types.ts'
+
+/** Default UTF-8 read budget for one edit or one patch's retained text. */
+export const DEFAULT_EDIT_MAX_BYTES = 16 * 1024 * 1024
+
+/**
+ * Decode exactly the bytes eligible for a text mutation, with no line-ending conversion.
+ * @param bytes - bounded file content from the filesystem provider.
+ * @param displayPath - the path used in diagnostics.
+ * @returns the original UTF-8 text, excluding a UTF-8 BOM.
+ */
+export function decodeEditText(bytes: Uint8Array, displayPath: string): string {
+  if (bytes.includes(0)) throw new FsError(`cannot edit "${displayPath}": binary file`, 'FS_NOT_TEXT')
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  } catch (error) {
+    throw new FsError(`cannot edit "${displayPath}": invalid UTF-8 text`, 'FS_NOT_TEXT', { cause: error })
+  }
+}
 
 export { fsErrorFromErrno } from './errno.ts'
 export {
@@ -46,6 +65,7 @@ export type {
   FsInfo,
   FsObservation,
   FsPathInfo,
+  FsPathInspection,
   FsTarget,
   FsWriteIntent,
   FsWriteOutcome,
@@ -200,9 +220,10 @@ export abstract class FileSystem extends Service {
    * Return target metadata, or `undefined` when the target does not exist.
    * @param target - the resolved target to stat.
    * @param signal - aborts the metadata round-trip.
+   * @param options - request stable object identity for a directory when the backend can supply it.
    * @returns metadata only, never content; undefined for an absent target.
    */
-  abstract stat(target: FsTarget, signal?: AbortSignal): Promise<FsInfo | undefined>
+  abstract stat(target: FsTarget, signal?: AbortSignal, options?: { directoryIdentity?: boolean }): Promise<FsInfo | undefined>
 
   /**
    * Return path metadata without following the final path component when it is a
@@ -221,12 +242,52 @@ export abstract class FileSystem extends Service {
   abstract lstat(path: string, opts?: { cwd?: string }, signal?: AbortSignal): Promise<FsPathInfo | undefined>
 
   /**
+   * Inspect the components of an authorized relative path and stat its resolved target.
+   * @param target - the target resolved by this provider for the same path and base.
+   * @param path - the slash-separated relative spelling, including any leading `./`, or `'.'` for the base.
+   * @param cwd - the base for the relative path in this provider's execution world.
+   * @param signal - aborts the metadata inspection.
+   * @returns fresh target metadata or the reason inspection stopped.
+   */
+  async inspectPath(target: FsTarget, path: string, cwd: string, signal?: AbortSignal): Promise<FsPathInspection> {
+    const anchor = path.startsWith('./') ? './' : ''
+    const relative = path.slice(anchor.length)
+    let prefix = ''
+    for (const segment of relative.split('/')) {
+      prefix = prefix === '' ? segment : `${prefix}/${segment}`
+      const info = await this.lstat(`${anchor}${prefix}`, { cwd }, signal)
+      if (info === undefined) return { kind: 'missing' }
+      if (info.type === 'symlink') return { kind: 'symlink' }
+      if (prefix !== relative && info.type !== 'directory') return { kind: 'not-directory' }
+    }
+    const info = await this.stat(target, signal)
+    return info === undefined ? { kind: 'missing' } : { kind: 'found', info }
+  }
+
+  /**
    * Read the whole regular text file as a single decoded string.
    * @param target - the resolved target to read.
    * @param signal - aborts the read.
    * @returns the full decoded UTF-8 content.
    */
   abstract readText(target: FsTarget, signal?: AbortSignal): Promise<string>
+
+  /** Report the provider's limit for reading text before a mutation.
+   * @returns the input limit in UTF-8 bytes.
+   */
+  get editMaxBytes(): number { return DEFAULT_EDIT_MAX_BYTES }
+
+  /**
+   * Read bounded text for mutation preflight, without recording a model observation.
+   * @param target - the selected regular file.
+   * @param signal - cancels the provider's read.
+   * @param maxBytes - additional caller budget for a multi-file patch, when applicable.
+   * @returns the text before line-ending normalization.
+   */
+  async readEditText(target: FsTarget, signal?: AbortSignal, maxBytes: number = this.editMaxBytes): Promise<string> {
+    const bytes = await this.readBytes(target, signal, Math.min(maxBytes, this.editMaxBytes))
+    return decodeEditText(bytes, target.displayPath)
+  }
 
   /**
    * Stream the whole regular text file as decoded text chunks (same text

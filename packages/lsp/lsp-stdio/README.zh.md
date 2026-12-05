@@ -51,7 +51,7 @@ Namespace 插件（`name`／`inject`／`Config`／`apply`，无默认导出）�
 | `extensionToLanguage` | （必填） | 小写、以点开头的扩展名 → LSP language id（例如 `{ '.ts': 'typescript' }`）。 |
 | `initializationOptions` | `null` | 转发给服务器的静态 `initialize` 选项。 |
 | `configuration` | `null` | 每个 `workspace/configuration` 配置项的静态答案。 |
-| `maxMessageBytes` | `16000000` | 从服务器接受的单条 framed 消息最大大小。 |
+| `maxMessageBytes` | `16000000` | 服务器入站消息或服务器请求应答中，单条消息的 UTF-8 字节上限。 |
 | `maxStderrBytes` | `1000000` | 为诊断保留的 stderr 尾部最大大小。 |
 | `maxDocumentBytes` | `4000000` | 该主机可打开的源文件大小上限。 |
 | `shutdownTimeoutMs` | `5000` | 升级前用于优雅 `shutdown`／`exit` 的预算。 |

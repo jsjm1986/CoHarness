@@ -113,6 +113,10 @@ class ArchiveProjectionCache {
     if (value.bytes > ARCHIVE_PROJECTION_CACHE_MAX_BYTES) return
     this.values.set(sessionId, value)
     this.bytes += value.bytes
+    this.evict()
+  }
+
+  private evict(): void {
     while (this.bytes > ARCHIVE_PROJECTION_CACHE_MAX_BYTES) {
       const oldest = this.values.keys().next().value
       if (oldest === undefined) break
@@ -144,6 +148,7 @@ class ArchiveProjectionCache {
       bytes,
     })
     this.bytes += bytes
+    this.evict()
     return true
   }
 

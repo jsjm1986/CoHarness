@@ -280,7 +280,7 @@ function authorizeDocumentAction(host: UserDocHttpHost, action: DocumentAction, 
   // document store; an actual Cordis Context always exposes `get`.
   const get = host.get
   if (typeof get !== 'function') return
-  const runtime = get.call(host, 'gatewayRuntime') as Context['gatewayRuntime'] | undefined
+  const runtime = runtimeForCatalog(host)
   const collaboration = get.call(host, 'collaboration') as Context['collaboration'] | undefined
   if (runtime?.identity.kind === 'project' && collaboration === undefined) {
     throw new DocumentAuthorizationUnavailableError()
@@ -301,7 +301,12 @@ function authorizeDocumentAction(host: UserDocHttpHost, action: DocumentAction, 
 
 function runtimeForCatalog(host: UserDocHttpHost): Context['gatewayRuntime'] | undefined {
   const get = host.get
-  return typeof get === 'function' ? get.call(host, 'gatewayRuntime') as Context['gatewayRuntime'] | undefined : undefined
+  if (typeof get !== 'function') return undefined
+  const runtime = get.call(host, 'gatewayRuntime') as Context['gatewayRuntime'] | undefined
+  if (runtime === undefined && get.call(host, 'executionAuthorityRequired') === true) {
+    throw new DocumentAuthorizationUnavailableError()
+  }
+  return runtime
 }
 
 interface DocumentCatalogSelection {
@@ -492,27 +497,33 @@ async function authorizeTrashRequest(
   } catch (error) {
     if (!(error instanceof DocumentCatalogAuthorizationError)
       || error.code !== 'DOCUMENT_OWNERSHIP_UNKNOWN' && error.code !== 'DOCUMENT_IDENTITY_STALE') throw error
-    let existing: UserDocTrashRef | undefined
-    try {
-      const matches = (await host.userDocs.listTrash()).filter(item => item.docId === docId
-        && (target.trashId === undefined || item.trashId === target.trashId)
-        && (target.incarnationId === undefined || item.identity?.incarnationId === target.incarnationId)
-        && (target.revision === undefined || item.identity?.revision === target.revision))
-      existing = matches.length === 1 ? matches[0] : undefined
-    } catch {
-      throw error
-    }
-    if (existing === undefined) throw error
-    // A trash-state ownership check is the safe idempotent equivalent of the
-    // active-state delete check; it still rejects another user's entry.
-    const [selection] = await authorizeCatalogMutation(host, 'restore', [{ docId,
-      ...(existing.identity === undefined
-        ? target.incarnationId === undefined ? {} : { incarnationId: target.incarnationId, revision: target.revision }
-        : { incarnationId: existing.identity.incarnationId, revision: existing.identity.revision }),
-      ...(existing.trashId === undefined ? {} : { trashId: existing.trashId }) }])
-    await assertActiveDocumentAbsent(host, docId)
-    return { alreadyTrashed: existing, ...(selection === undefined ? {} : { selection }) }
+    return authorizeRetainedTrash(host, docId, target, error)
   }
+}
+
+async function authorizeRetainedTrash(
+  host: UserDocHttpHost, docId: UserDocId, target: DocumentCatalogExpected, failure: unknown,
+): Promise<{ alreadyTrashed: UserDocTrashRef; selection?: DocumentCatalogSelection }> {
+  let existing: UserDocTrashRef | undefined
+  try {
+    const matches = (await host.userDocs.listTrash()).filter(item => item.docId === docId
+      && (target.trashId === undefined || item.trashId === target.trashId)
+      && (target.incarnationId === undefined || item.identity?.incarnationId === target.incarnationId)
+      && (target.revision === undefined || item.identity?.revision === target.revision))
+    existing = matches.length === 1 ? matches[0] : undefined
+  } catch {
+    throw failure
+  }
+  if (existing === undefined) throw failure
+  // A trash-state ownership check is the safe idempotent equivalent of the
+  // active-state delete check; it still rejects another user's entry.
+  const [selection] = await authorizeCatalogMutation(host, 'restore', [{ docId,
+    ...(existing.identity === undefined
+      ? target.incarnationId === undefined ? {} : { incarnationId: target.incarnationId, revision: target.revision }
+      : { incarnationId: existing.identity.incarnationId, revision: existing.identity.revision }),
+    ...(existing.trashId === undefined ? {} : { trashId: existing.trashId }) }])
+  await assertActiveDocumentAbsent(host, docId)
+  return { alreadyTrashed: existing, ...(selection === undefined ? {} : { selection }) }
 }
 
 function trashRemoval(document: UserDocTrashRef): DocumentCatalogRemoval {
@@ -1340,8 +1351,8 @@ async function readTransferDirectoryCreatePayload(req: UserDocRequest): Promise<
     throw new DocumentTransferHttpError(400, 'INVALID_DOCUMENT_TRANSFER', 'Invalid document directory JSON.')
   }
   const value = object(decoded)
-  if (value === undefined || value.version !== 1 || typeof value.name !== 'string' || value.name === ''
-    || value.name.length > 255 || typeof value.directory !== 'string' || value.directory.length > 4096) {
+  if (value === undefined || value.version !== 1 || typeof value.name !== 'string' || !safeTransferDocId(value.name)
+    || value.name.includes('/') || value.name.length > 255 || typeof value.directory !== 'string' || value.directory.length > 4096) {
     throw new DocumentTransferHttpError(400, 'INVALID_DOCUMENT_TRANSFER', 'Invalid document directory request.')
   }
   return { version: 1, scope: transferScope(value.scope), directory: value.directory, name: value.name }
@@ -1555,6 +1566,7 @@ async function transferDirectoryCreate(host: UserDocHttpHost, req: UserDocReques
       || typeof directory.name !== 'string' || directory.name === '') {
       throw new DocumentTransferHttpError(503, 'DOCUMENT_TRANSFER_UNAVAILABLE', 'Cross-scope folder creation returned invalid metadata.')
     }
+    abort.signal.throwIfAborted()
     json(res, 201, {
       version: 1,
       scope: transferSummary(value.scope),
@@ -1907,28 +1919,29 @@ async function writeUploadChunk(
   const uploadId = uploadIdFrom(rawId)
   const index = parseUploadIndex(rawIndex)
   const ownerId = uploadOwnerId(host)
-  const session = await host.userDocs.inspectUpload(uploadId, undefined, ownerId)
-  if (session.state !== 'uploading') {
-    req.resume()
-    uploadStatus(res, session)
-    return
-  }
-  const range = parseUploadRange(singleHeader(req.headers['content-range']))
-  const expectedLength = range.end - range.start + 1
-  const declared = singleHeader(req.headers['content-length'])
-  const contentLength = declared === undefined ? NaN : Number(declared)
-  if (!Number.isSafeInteger(contentLength) || contentLength !== expectedLength
-    || expectedLength > session.chunkBytes) {
-    req.resume()
-    throw new UserDocError('Upload chunk length is invalid.', DOCUMENT_UPLOAD_RANGE_CODE)
-  }
-  const sha256 = singleHeader(req.headers['x-dsh-chunk-sha256'])
-  if (typeof sha256 !== 'string') {
-    req.resume()
-    throw new UserDocError('Upload chunk hash is missing.', DOCUMENT_UPLOAD_HASH_CODE)
-  }
   const abort = abortFor(req, res)
   try {
+    const session = await host.userDocs.inspectUpload(uploadId, abort.signal, ownerId)
+    abort.signal.throwIfAborted()
+    if (session.state !== 'uploading') {
+      req.resume()
+      uploadStatus(res, session)
+      return
+    }
+    const range = parseUploadRange(singleHeader(req.headers['content-range']))
+    const expectedLength = range.end - range.start + 1
+    const declared = singleHeader(req.headers['content-length'])
+    const contentLength = declared === undefined ? NaN : Number(declared)
+    if (!Number.isSafeInteger(contentLength) || contentLength !== expectedLength
+      || expectedLength > session.chunkBytes) {
+      req.resume()
+      throw new UserDocError('Upload chunk length is invalid.', DOCUMENT_UPLOAD_RANGE_CODE)
+    }
+    const sha256 = singleHeader(req.headers['x-dsh-chunk-sha256'])
+    if (typeof sha256 !== 'string') {
+      req.resume()
+      throw new UserDocError('Upload chunk hash is missing.', DOCUMENT_UPLOAD_HASH_CODE)
+    }
     const updated = await host.userDocs.writeUploadChunk(uploadId, {
       index,
       start: range.start,
@@ -2030,21 +2043,20 @@ async function moveDocument(host: UserDocHttpHost, res: UserDocResponse, url: UR
 async function download(host: UserDocHttpHost, req: UserDocRequest, res: UserDocResponse, url: URL): Promise<void> {
   authorizeDocumentAction(host, 'read')
   const docId = UserDocId(requiredQuery(url, 'id'))
-  const controller = new AbortController()
   const requestState: { disconnected: unknown } = { disconnected: false }
   const responseDestroyed = (): boolean => (res as unknown as { destroyed?: unknown }).destroyed === true
   let opened: Awaited<ReturnType<UserDocStore['openRead']>> | undefined
   const abort = (): void => {
     requestState.disconnected = true
-    if (!controller.signal.aborted) controller.abort(new Error('HTTP client disconnected.'))
     void opened?.body.cancel().catch(() => {})
   }
   const onResponseClose = (): void => { if (!res.writableEnded) abort() }
   req.once('aborted', abort)
   res.once('close', onResponseClose)
   try {
+    if (responseDestroyed()) return
     opened = await host.userDocs.openRead(docId)
-    if (requestState.disconnected === true) return
+    if (requestState.disconnected === true || responseDestroyed()) return
     const inline = url.searchParams.get('inline') === '1' && inlinePreviewMedia(opened.ref.mediaType)
     const frameAncestors = inline && opened.ref.mediaType === 'application/pdf' ? "'self'" : "'none'"
     const headers = {
@@ -2074,7 +2086,7 @@ async function download(host: UserDocHttpHost, req: UserDocRequest, res: UserDoc
       if (!res.write(chunk) && await waitForResponseWritable(res) === 'close') break
       if (requestState.disconnected === true || responseDestroyed()) break
     }
-    if (requestState.disconnected !== true && !res.writableEnded) res.end()
+    if (requestState.disconnected !== true && !responseDestroyed() && !res.writableEnded) res.end()
   } catch (error) {
     // Opening the document happens before any response headers are committed;
     // let the outer route map provider errors to its stable JSON envelope.
@@ -2083,7 +2095,7 @@ async function download(host: UserDocHttpHost, req: UserDocRequest, res: UserDoc
   } finally {
     req.removeListener('aborted', abort)
     res.removeListener('close', onResponseClose)
-    if (requestState.disconnected === true) await opened?.body.cancel().catch(() => {})
+    if (requestState.disconnected === true || responseDestroyed()) await opened?.body.cancel().catch(() => {})
   }
 }
 
@@ -2140,11 +2152,12 @@ async function trashDocument(host: UserDocHttpHost, res: UserDocResponse, url: U
     trashed = expected === undefined ? await host.userDocs.trash(docId) : await host.userDocs.trash(docId, undefined, expected)
   } catch (error) {
     if (!(error instanceof UserDocError) || error.code !== DOCUMENT_TRASHED_CODE) throw error
-    const matches = (await host.userDocs.listTrash()).filter(item => item.docId === docId)
-    const existing = matches.length === 1 ? matches[0] : undefined
-    if (existing === undefined) throw error
-    await assertActiveDocumentAbsent(host, docId)
-    trashed = existing
+    const selected = authorization.selection
+    const existing = await authorizeRetainedTrash(host, docId, {
+      ...target,
+      ...(selected === undefined ? {} : { incarnationId: selected.incarnationId, revision: selected.revision }),
+    }, error)
+    trashed = existing.alreadyTrashed
   }
   await syncCatalog(host, [], false, 'legacy', [trashRemoval(trashed)], true)
   json(res, 200, { version: 1, document: trashed })
@@ -2307,7 +2320,13 @@ export async function handleUserDocHttp(host: UserDocHttpHost, req: UserDocReque
                 : pageListing({
                   directoryId: UserDocDirectoryId(''), directories: [], documents: await host.userDocs.list(abort.signal),
                 }, listOptions))
-            json(res, 200, { limits: host.userDocs.limits, ...response, documents: response.documents.map(publicRef) })
+            abort.signal.throwIfAborted()
+            json(res, 200, {
+              limits: host.userDocs.limits,
+              ...response,
+              documents: response.documents.map(publicRef),
+              ...('directories' in response ? { directories: response.directories.map(publicDirectoryRef) } : {}),
+            })
             // A full reconciliation runs after the response; mutation
             // authorization remains synchronous on its dedicated path.
             await queueCatalogSync(host, documents ?? response.documents, listOptions === undefined)
@@ -2454,6 +2473,7 @@ export async function handleUserDocHttp(host: UserDocHttpHost, req: UserDocReque
 /** Register the streaming document subtree in the current Connection transport. */
 export function apply(ctx: Context): void {
   const host = userDocHttpHost(ctx)
+  const store = ctx.userDocs
   const warm = host.userDocs.warm
   if (typeof warm === 'function') {
     ctx.effect(() => {
@@ -2466,7 +2486,12 @@ export function apply(ctx: Context): void {
   }
   ctx.effect(function* () {
     const scope = new UserDocHttpScope(host)
-    yield ctx.effect(() => () => scope.dispose(), 'host-userdoc-http: drain requests and catalog')
+    yield ctx.effect(() => {
+      const release = store.retainConsumer(() => scope.dispose())
+      return async () => {
+        try { await scope.dispose() } finally { release() }
+      }
+    }, 'host-userdoc-http: drain requests and catalog')
     yield ctx.connection.http.handlePrefix(
       USERDOC_HTTP_PATH,
       (req, res) => scope.handle(req, res),

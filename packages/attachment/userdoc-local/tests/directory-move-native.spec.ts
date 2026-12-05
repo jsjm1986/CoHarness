@@ -10,7 +10,7 @@ const state = vi.hoisted(() => ({
   next: 10, unloads: 0, errno: 0, failedCall: '', callbackError: undefined as Error | string | undefined,
   statError: undefined as Error | undefined, closeError: undefined as Error | undefined,
   rootCloseError: undefined as Error | undefined, syncError: undefined as Error | undefined,
-  unloadError: undefined as Error | undefined, replaced: false,
+  unloadError: undefined as Error | undefined, replaced: false, targetIsFile: false,
 }))
 
 function information(fd: number, replacement = false) {
@@ -39,7 +39,10 @@ vi.mock('node:fs/promises', () => ({
   },
   lstat: async (path: string) => {
     const found = [...state.opened].find(([, name]) => name === path)
-    if (found === undefined) throw new Error('The directory must be opened before lexical verification.')
+    if (found === undefined) {
+      if (path === join(root, 'parent', 'target')) return { ...information(0), isFile: () => state.targetIsFile }
+      throw new Error('The directory must be opened before lexical verification.')
+    }
     return information(found[0], state.replaced)
   },
 }))
@@ -74,7 +77,7 @@ beforeEach(() => {
   state.opened.clear(); state.closed.length = 0; state.calls.length = 0
   state.next = 10; state.unloads = 0; state.errno = 0; state.failedCall = ''; state.replaced = false
   state.callbackError = undefined; state.statError = undefined; state.closeError = undefined
-  state.rootCloseError = undefined; state.syncError = undefined; state.unloadError = undefined
+  state.rootCloseError = undefined; state.syncError = undefined; state.unloadError = undefined; state.targetIsFile = false
   Object.defineProperty(process, 'platform', { ...platform, value: 'linux' })
   Object.defineProperty(process, 'arch', { ...architecture, value: 'arm64' })
   vi.mocked(withWindowsDirectoryMove).mockClear()
@@ -116,6 +119,20 @@ it('retains the macOS exclusive flag and parent descriptors', async () => {
   await move(scope => scope.rename())
   expect(state.calls.at(-1)?.declaration).toContain('renameatx_np(')
   expect(state.calls.at(-1)?.args).toEqual([11, 'source', 11, 'target', 4])
+  expectClosed()
+})
+
+it('replaces a regular private move placeholder without exclusive flags', async () => {
+  state.targetIsFile = true
+  await expect(move(async (scope) => { await scope.replaceFile(); return scope.renamed })).resolves.toBe(true)
+  const call = state.calls.find(entry => entry.declaration.includes('syscall('))
+  expect(call?.args).toEqual([276, 11, 'source', 11, 'target', 0])
+  expectClosed()
+})
+
+it('refuses a replacement without a regular private move placeholder', async () => {
+  await expect(move(scope => scope.replaceFile())).rejects.toThrow('A regular private move placeholder is required.')
+  expect(state.calls.some(entry => entry.declaration.includes('syscall('))).toBe(false)
   expectClosed()
 })
 

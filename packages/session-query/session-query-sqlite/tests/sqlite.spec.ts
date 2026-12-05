@@ -245,12 +245,14 @@ describe('SQLite session search', () => {
       path: ':memory:',
       openAt: 'first-search',
       persistedReadConcurrency: configuredValue,
+      preparedSessionCacheSize: configuredValue,
     })
     expect(configured.openAt).toBe('first-search')
     expect(configured.persistedReadConcurrency).toBe(configuredValue)
     const configuredCtx = await liveContext(configured)
     expect((configuredCtx.sessionQuery as SqliteSessionQueryEngine).config.persistedReadConcurrency)
       .toBe(configuredValue)
+    expect((configuredCtx.sessionQuery as SqliteSessionQueryEngine).config.preparedSessionCacheSize).toBe(configuredValue)
 
     for (const persistedReadConcurrency of [0, Number.MAX_SAFE_INTEGER + 1]) {
       expect(() => new SqliteSessionQueryEngine.Config({
@@ -407,7 +409,7 @@ describe('SQLite session search', () => {
       }), { surfaceOp: 'append' })
       await expect(search('appended')).resolves.toMatchObject({ items: [{ seq: 2 }] })
       expect(read).toHaveBeenCalledTimes(2)
-      detach()
+      await detach()
       const replacement = ctx.sessions.prepare(id, {
         ...options,
         seed: [
@@ -849,12 +851,10 @@ describe('SQLite session search', () => {
       query: 'needle',
       filters: [{ kind: 'future' } as never],
     })).rejects.toThrow(expectCode('SESSION_QUERY_INVALID_FILTER'))
-    await expect(ctx.sessionQuery.searchEvents({
-      sessionId: session.id,
-      query: 'needle',
-      cursor: SessionSearchCursor('not-json'),
-    }))
-      .rejects.toThrow(expectCode('SESSION_QUERY_INVALID_CURSOR'))
+    for (const cursor of ['not-json', Buffer.from(JSON.stringify(42)).toString('base64url')]) {
+      await expect(ctx.sessionQuery.searchEvents({ sessionId: session.id, query: 'needle', cursor: SessionSearchCursor(cursor) }))
+        .rejects.toThrow(expectCode('SESSION_QUERY_INVALID_CURSOR'))
+    }
     await expect(ctx.sessionQuery.searchEvents({ sessionId: SessionId('absent'), query: 'needle' }))
       .rejects.toThrow(expectCode('SESSION_QUERY_SESSION_NOT_FOUND'))
 
@@ -923,6 +923,28 @@ describe('SQLite session search', () => {
 })
 
 describe('SQLite reconciliation and source lifecycle', () => {
+  it('searches a live or cold session without indexing an unrelated unavailable body', async () => {
+    const cold = header('scoped-cold')
+    const unrelated = header('scoped-unavailable')
+    TestPersistence.reset([
+      { meta: cold, events: messageEvents('cold needle') },
+      { meta: unrelated, events: messageEvents('unavailable body') },
+    ])
+    const ctx = await liveContext()
+    const live = ctx.sessions.create(SessionId('scoped-live'), { seed: messageEvents('live needle') })
+    await ctx.plugin(TestPersistence)
+    TestPersistence.inspectEffect = (entry) => {
+      if (entry.meta.id === unrelated.id) throw new Error('unrelated body unavailable')
+    }
+    await expect(ctx.sessionQuery.searchEvents({ sessionId: live.id, query: 'needle' }))
+      .resolves.toMatchObject({ items: [{ seq: 0 }] })
+    expect(TestPersistence.inspections.size).toBe(0)
+
+    await expect(ctx.sessionQuery.searchEvents({ sessionId: cold.id, query: 'needle' }))
+      .resolves.toMatchObject({ items: [{ seq: 0 }] })
+    expect([...TestPersistence.inspections]).toEqual([[cold.id, 1]])
+  })
+
   it('owns queued request and filter values before waiting for the serializer', async () => {
     const durable = header('owned')
     TestPersistence.reset([{ meta: durable, events: messageEvents('durable needle') }])
@@ -977,7 +999,7 @@ describe('SQLite reconciliation and source lifecycle', () => {
     await expect(ctx.sessionQuery.searchSessions({ query: 'persisted' })).resolves.toEqual({ items: [] })
     await expect(ctx.sessionQuery.searchSessions({ query: 'live' }))
       .resolves.toMatchObject({ items: [{ header: shared, live: true, persisted: true }] })
-    detach()
+    await detach()
     await expect(ctx.sessionQuery.searchSessions({ query: 'persisted' }))
       .resolves.toMatchObject({ items: [{ header: shared, live: false, persisted: true }] })
 
@@ -1008,7 +1030,7 @@ describe('SQLite reconciliation and source lifecycle', () => {
     expect(TestPersistence.loads.get(shared.id)).toBeUndefined()
     expect(TestPersistence.inspections.get(shared.id)).toBeUndefined()
 
-    detach()
+    await detach()
     await expect(ctx.sessionQuery.searchSessions({ query: 'persisted' }))
       .resolves.toMatchObject({ items: [{ header: shared, live: false, persisted: true }] })
     expect(TestPersistence.loads.get(shared.id)).toBeUndefined()
@@ -1058,10 +1080,11 @@ describe('SQLite reconciliation and source lifecycle', () => {
     const detachFirst = ctx.sessions.enter(first)
     ctx.sessions.announce(first)
     await ctx.plugin(TestPersistence)
-    TestPersistence.snapshotEffect = () => {
+    TestPersistence.snapshotEffect = async () => {
       TestPersistence.snapshotEffect = undefined
-      detachFirst()
+      const detaching = detachFirst()
       ctx.sessions.create(SessionId('second'), { seed: messageEvents('second needle') })
+      await detaching
     }
 
     await expect(ctx.sessionQuery.searchSessions({ query: 'second' }))
@@ -1166,6 +1189,31 @@ describe('SQLite reconciliation and source lifecycle', () => {
     await expect(ctx.sessionQuery.searchSessions({ query: 'old' })).resolves.toEqual({ items: [] })
     expect(TestPersistence.inspections.get(durable.id)).toBe(2)
     await replacement.dispose()
+  })
+
+  it('reloads replacement storage after an exact search was served by its live owner', async () => {
+    const durable = header('colliding-live-overlay')
+    TestPersistence.reset([{ meta: durable, events: messageEvents('old content') }])
+    const revision = TestPersistence.revisions.get(durable.id)!
+    const ctx = await liveContext()
+    const prior = await ctx.plugin(TestPersistence)
+    const search = (query: string) => ctx.sessionQuery.searchEvents({ sessionId: durable.id, query })
+    await expect(search('old')).resolves.toMatchObject({ items: [{ seq: 0 }] })
+    await prior.dispose()
+
+    const live = ctx.sessions.prepare(durable.id, {
+      seed: messageEvents('live content'), meta: { createdAt: durable.createdAt },
+    })
+    const detach = ctx.sessions.enter(live)
+    ctx.sessions.announce(live)
+    TestPersistence.set({ meta: durable, events: messageEvents('new content') })
+    TestPersistence.revisions.set(durable.id, revision)
+    await ctx.plugin(TestPersistence)
+    await expect(search('live')).resolves.toMatchObject({ items: [{ seq: 0 }] })
+    await detach()
+
+    await expect(search('new')).resolves.toMatchObject({ items: [{ seq: 0 }] })
+    await expect(search('old')).resolves.toEqual({ session: durable, items: [] })
   })
 
   it('retries when a successful observation belongs to a source unmounted during listing', async () => {

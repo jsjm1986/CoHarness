@@ -90,6 +90,7 @@ export const SERVICE_PAGE: Record<string, string> = {
   compaction: 'compaction.md',
   collaboration: 'collaboration.md',
   cordisInspect: 'extensions.md',
+  cordisInspectStreams: 'extensions.md',
   inspector: 'extensions.md',
   credentials: 'credentials.md',
   directoryPicker: 'workspace.md',
@@ -148,6 +149,7 @@ export const SERVICE_PAGE: Record<string, string> = {
   toolResultPruner: 'compaction.md',
   tools: 'tools.md',
   typert: 'typert.md',
+  typertHostRequestPolicy: 'typert.md',
   typertGateway: 'typert.md',
   userQuestions: 'user-questions.md',
   projectQuestionsGateway: 'user-questions.md',
@@ -173,8 +175,8 @@ export const SERVICE_PAGE: Record<string, string> = {
  * or names itself here. Client-face keys (the projection analyzes the host
  * face only) name the package README that owns their surface.
  *
- * Two categories remain, and neither is a projection gap a scanning rule could
- * close. An OPTIONAL key (`key?: X`) is a value the launcher or boot code
+ * Private registration state names its owning package. An OPTIONAL key
+ * (`key?: X`) is a value the launcher or boot code
  * installs before the tree mounts, which the analyzer skips by rule because no
  * plugin provides it and `inject` cannot reach it. A client-face key belongs to
  * the browser Context, which this host-face program never sees; the browser
@@ -182,6 +184,9 @@ export const SERVICE_PAGE: Record<string, string> = {
  * to a model as `cordis_runtime_inspect what:"client"`).
  */
 export const SERVICE_WALK_EXEMPTIONS: Record<string, string> = {
+  remoteSessionPolicies: 'composition-local registration storage owned by host/apiproxy remote-session-routing',
+  clientConnectionLaunchAuthority: 'private Host-root launch authorization documented in packages/client/connection/README.md',
+  openInAppCatalog: 'optional platform probe fixture owned by host/open-in-app',
   gatewayLaunchPreload: 'optional one-shot launcher handoff documented in packages/context/gateway-runtime/README.md',
   switchWebRuntime: 'document-owned browser navigation callback documented in packages/client/web/README.md',
   recoveryPolicy: 'not a service: optional immutable recovery permission installed before plugin composition — packages/boot/app-boot/README.md owns the boot contract',
@@ -193,8 +198,10 @@ export const SERVICE_WALK_EXEMPTIONS: Record<string, string> = {
   sidebarRightTabs: 'client-face tab registry — packages/client/ui-sidebar-right/README.md owns the API',
   shortcuts: 'client-face keyboard shortcut service — packages/client/shortcuts/README.md owns the API',
   executionAuthorityRequired: 'managed-deployment marker is owned by packages/context/execution-authority/README.md',
+  webFetchTrustedProxyOrigins: 'managed Web egress policy is owned by packages/web/web/README.md',
   agentShutdownSignal: 'not a service: process-owned Agent shutdown admission signal, documented in apps/cli/reference/README.md',
   agentPreStepTiming: 'Managed pre-step timing callback documented in packages/core/agent/README.md#step-admission',
+  presetMountInventory: 'Runtime-owned standing mount set — packages/preset/agent-preset-registry/README.md owns mount lifecycle',
   resourceBudgetRequired: 'managed-deployment marker is owned by packages/context/gateway-runtime/README.md#resource-admission',
   gatewayWorkspaceCatalogRevision: 'not a service: root-owned Workspace publication sequence — packages/context/gateway-runtime/README.md owns publication ordering',
   runtimeStartupMarks: 'not a service: launcher startup milestones — packages/context/gateway-runtime/README.md owns boot timing',
@@ -538,6 +545,7 @@ export const LINK_MAP: Readonly<Record<string, string>> = {
   FsInfo: 'filesystem.md',
   FsObservation: 'filesystem.md',
   FsPathInfo: 'filesystem.md',
+  FsPathInspection: 'filesystem.md',
   FsObservationActor: 'filesystem.md',
   FsTarget: 'filesystem.md',
   FsVersion: 'filesystem.md',
@@ -872,6 +880,7 @@ export const LINK_MAP: Readonly<Record<string, string>> = {
   CredentialRef: 'credentials.md',
   CredentialKey: 'credentials.md',
   CredentialInfo: 'credentials.md',
+  ModelCredentialUse: 'credentials.md',
   CredentialRecord: 'credentials.md',
   CredentialRecordEntry: 'credentials.md',
   CredentialRecordInfo: 'credentials.md',
@@ -983,6 +992,7 @@ export const FOUNDATION_TYPE_NAMES: ReadonlySet<string> = new Set([
   'Error',
   'Map',
   'ReadonlyMap',
+  'ReadonlySet',
   'Exclude',
   'Extract',
   'NonNullable',
@@ -1075,6 +1085,9 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   ApprovalRequestId: 'dynamic Plugin approval identity is owned by packages/extensions/cordis-host-runner/src/types.ts',
   CordisErrorDetails: 'Cordis runtime error payload is owned by packages/extensions/cordis-host-runner/src/types.ts',
   CordisInspectPlatform: 'Cordis inspect platform identity is owned by packages/extensions/cordis-host-runner/src/types.ts',
+  CordisInspectConnectionId: 'Cordis inspect stream identity is owned by packages/extensions/cordis-host-runner/src/types.ts',
+  CordisInspectConnectionReady: 'Cordis inspect stream announcement is owned by packages/extensions/cordis-host-runner/src/types.ts',
+  CordisInspectDelivery: 'Cordis inspect directed delivery is owned by packages/extensions/cordis-host-runner/src/types.ts',
   CordisInspectProviderManifest: 'Cordis inspect provider manifest is owned by packages/extensions/cordis-host-runner/src/types.ts',
   CordisInspectProviderView: 'Cordis inspect provider view is owned by packages/extensions/cordis-host-runner/src/types.ts',
   CordisInspectQueryRequest: 'Cordis inspect transport payload is owned by packages/extensions/cordis-host-runner/src/types.ts',
@@ -1193,7 +1206,7 @@ export const CORDIS_CATALOG_POLICY: CordisCatalogPolicy = {
   linkedTypePages: LINK_MAP,
   foundationTypeNames: FOUNDATION_TYPE_NAMES,
   typeLinkExemptions: TYPE_LINK_EXEMPTIONS,
-  runtimeServiceExclusions: new Set(['cordisInspect', 'dynamicCordisRunner']),
+  runtimeServiceExclusions: new Set(['cordisInspect', 'cordisInspectStreams', 'dynamicCordisRunner']),
   runtimeServices: [{
     key: 'timer',
     type: 'TimerService',

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import Storage, { BackendRegistry, storageBackendServiceKey } from '../src/index.ts'
 import type { StorageBackend } from '../src/index.ts'
@@ -21,6 +21,30 @@ describe('BackendRegistry', () => {
     const registry = new BackendRegistry()
     registry.register('json', fakeBackend())
     expect(() => registry.register('json', fakeBackend())).toThrowMatchingObject({ code: 'duplicate-backend' })
+  })
+
+  it('drains consumers of the original backend even if one drain rejects', async () => {
+    const registry = new BackendRegistry()
+    const backend = fakeBackend(), successor = fakeBackend()
+    const unregister = registry.register('json', backend)
+    const failed = vi.fn(async () => { throw new Error('drain failed') })
+    const release = Promise.withResolvers<undefined>()
+    const joined = vi.fn(() => release.promise)
+    registry.trackDrain(backend, failed)
+    const detach = registry.trackDrain(backend, joined)
+    unregister()
+    registry.register('json', successor)
+    await expect(registry.drain(successor)).resolves.toBeUndefined()
+    const drain = registry.drain(backend)
+    try {
+      await Promise.resolve()
+      expect(failed).toHaveBeenCalledOnce()
+      expect(joined).toHaveBeenCalledOnce()
+    } finally {
+      release.resolve(undefined)
+      detach()
+      await expect(drain).rejects.toThrow('storage consumers failed to drain')
+    }
   })
 })
 

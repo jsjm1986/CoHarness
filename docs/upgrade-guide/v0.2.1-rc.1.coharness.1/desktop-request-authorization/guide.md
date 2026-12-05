@@ -9,6 +9,8 @@ English | [中文](guide.zh.md)
 
 ## Change
 
+Local `host.openPath` and `host.fileApplications` require an existing path in the default or a registered workspace. Use its physical path for supported documents. Choose Reveal for scripts, executables and application packages. Custom clients should surface Host refusals.
+
 `@deepseek-ai/dsh-host-open-in-app` requires `connection` alongside `webServer` and `subprocess`. Missing authentication leaves its routes unregistered. Requests suspended during authentication withdrawal or plugin unload receive 503; current browser refusals keep their authentication status. Catalog and icon results and every new launcher handoff require current authorization. Already opened desktop applications remain independent.
 
 ## Action

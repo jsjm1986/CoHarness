@@ -14,6 +14,8 @@ Unix PowerShell 会在启动期间以及持有 PTY 时查询终端光标位置�
 
 ## 验证
 
+待处理的输入和应答各有独立字节上限。任一队列触及阈值时，终端暂停从提供方读取。单次交付越过上限时结束对应会话。关闭时等待已经交给提供方的应答。启动取消先开始回滚终端，再等待就绪任务收尾。
+
 terminal-bash session suite 覆盖拆分光标查询、应答顺序、队列合并、解析器与应答失败、超时所有权、取消、teardown 和过期检查。index 与真实 shell suite 覆盖有界的 PowerShell 启动循环以及现有 bash 行为。实现保留原有 sanitizer、输出限幅、sandbox policy 和进程检查器 seam。
 
 ## 备选方案

@@ -5,7 +5,7 @@
 
 A fiber is one loaded plugin instance: its lifecycle state, validated config, and registered effects. `ctx.fiber` is the current fiber, and `ctx.effect()` delegates to it.
 
-### ctx.effect(execute, label?)
+### ctx.effect(execute, label?, options?)
 
 ```ts cordis-catalog
 /**
@@ -19,10 +19,13 @@ A fiber is one loaded plugin instance: its lifecycle state, validated config, an
  *
  * @param execute — the effect body; see {@link Effect} for accepted shapes.
  * @param label — effect label shown in `getEffects()` diagnostics.
+ * @param options — `unload: 'after-effects'` keeps a final cleanup on the owner.
+ * Explicit disposal and a yielding parent can release it earlier. At owner unload
+ * any such cleanup still pending runs after the ordinary effects settle.
  * @returns a disposer that tears the effect down and settles once done.
  */
-effect(execute: () => SyncEffect, label?: string): Disposable<Promise<void>>
-effect(execute: () => Effect, label?: string): AsyncDisposable<Promise<void>>
+effect(execute: () => SyncEffect, label?: string, options?: { unload: 'after-effects' }): Disposable<Promise<void>>
+effect(execute: () => Effect, label?: string, options?: { unload: 'after-effects' }): AsyncDisposable<Promise<void>>
 ```
 
 Register a cleanup-aware effect on this fiber.
@@ -31,10 +34,11 @@ Register a cleanup-aware effect on this fiber.
 
 - `execute` — the effect body; see `Effect` for accepted shapes.
 - `label` — effect label shown in `getEffects()` diagnostics.
+- `options` — `unload: 'after-effects'` keeps a final cleanup on the owner. Explicit disposal and a yielding parent can release it earlier. At owner unload any such cleanup still pending runs after the ordinary effects settle.
 
 **Returns** a disposer that tears the effect down and settles once done.
 
-[Source](../../vendor/cordis/src/fiber.ts#L415)
+[Source](../../vendor/cordis/src/fiber.ts#L419)
 
 ### ctx.fiber
 
@@ -141,7 +145,7 @@ get name()
 
 The plugin's display name, inherited from the nearest named ancestor, else `'root'`.
 
-[Source](../../vendor/cordis/src/fiber.ts#L336)
+[Source](../../vendor/cordis/src/fiber.ts#L337)
 
 ### fiber.assertActive()
 
@@ -159,9 +163,9 @@ Throw if the fiber has already been disposed.
 
 **Returns** nothing when the fiber is still active.
 
-[Source](../../vendor/cordis/src/fiber.ts#L351)
+[Source](../../vendor/cordis/src/fiber.ts#L352)
 
-### fiber.effect(execute, label?)
+### fiber.effect(execute, label?, options?)
 
 ```ts cordis-catalog
 /**
@@ -175,10 +179,13 @@ Throw if the fiber has already been disposed.
  *
  * @param execute — the effect body; see {@link Effect} for accepted shapes.
  * @param label — effect label shown in `getEffects()` diagnostics.
+ * @param options — `unload: 'after-effects'` keeps a final cleanup on the owner.
+ * Explicit disposal and a yielding parent can release it earlier. At owner unload
+ * any such cleanup still pending runs after the ordinary effects settle.
  * @returns a disposer that tears the effect down and settles once done.
  */
-effect(execute: () => SyncEffect, label?: string): Disposable<Promise<void>>
-effect(execute: () => Effect, label?: string): AsyncDisposable<Promise<void>>
+effect(execute: () => SyncEffect, label?: string, options?: { unload: 'after-effects' }): Disposable<Promise<void>>
+effect(execute: () => Effect, label?: string, options?: { unload: 'after-effects' }): AsyncDisposable<Promise<void>>
 ```
 
 Register a cleanup-aware effect on this fiber.
@@ -187,10 +194,11 @@ Register a cleanup-aware effect on this fiber.
 
 - `execute` — the effect body; see `Effect` for accepted shapes.
 - `label` — effect label shown in `getEffects()` diagnostics.
+- `options` — `unload: 'after-effects'` keeps a final cleanup on the owner. Explicit disposal and a yielding parent can release it earlier. At owner unload any such cleanup still pending runs after the ordinary effects settle.
 
 **Returns** a disposer that tears the effect down and settles once done.
 
-[Source](../../vendor/cordis/src/fiber.ts#L415)
+[Source](../../vendor/cordis/src/fiber.ts#L419)
 
 ### fiber.getEffects()
 
@@ -207,7 +215,7 @@ Return metadata for currently registered effects.
 
 **Returns** one `EffectMeta` tree per labeled live effect.
 
-[Source](../../vendor/cordis/src/fiber.ts#L568)
+[Source](../../vendor/cordis/src/fiber.ts#L581)
 
 ### fiber.await()
 
@@ -225,7 +233,7 @@ Wait for current lifecycle work and rethrow startup errors.
 
 **Returns** this fiber, once it has settled into a stable state.
 
-[Source](../../vendor/cordis/src/fiber.ts#L704)
+[Source](../../vendor/cordis/src/fiber.ts#L721)
 
 ### fiber.restart()
 
@@ -243,7 +251,7 @@ Dispose and immediately reload this plugin with its current config.
 
 **Returns** a promise resolving once the reload settled.
 
-[Source](../../vendor/cordis/src/fiber.ts#L718)
+[Source](../../vendor/cordis/src/fiber.ts#L735)
 
 ### fiber.update(config, noSave?)
 
@@ -271,7 +279,7 @@ Runs the `internal/update` waterfall first, so update hooks (and HMR) can veto o
 
 **Returns** nothing; the restart runs behind the `internal/update` waterfall.
 
-[Source](../../vendor/cordis/src/fiber.ts#L737)
+[Source](../../vendor/cordis/src/fiber.ts#L754)
 
 ## Effect
 

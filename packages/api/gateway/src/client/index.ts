@@ -232,12 +232,23 @@ class ClientRemoteService extends Service implements TypertClientRemote {
 
   async $mount(contribution: TypertRemoteContribution): ReturnType<TypertClientRemote['$mount']> {
     const callerCtx = this.ctx
-    const owned = callerCtx.effect(async () => {
-      const dispose = await this.enqueue(() => this.mountContribution(callerCtx, contribution))
-      return () => this.enqueue(dispose)
-    }, `api-gateway.client.$mount(${JSON.stringify(contribution.package)})`)
-    await owned
-    return async () => { await owned() }
+    return await this.enqueue(async () => {
+      this.validateContribution(contribution)
+      const ready = Promise.withResolvers<TypertDisposer>()
+      const install = () => this.installContribution(contribution)
+      const release = (dispose: TypertDisposer) => this.enqueue(dispose)
+      const owned = callerCtx.effect(function* () {
+        yield callerCtx.typert.remotes.register(contribution)
+        ready.resolve(install())
+        yield async () => {
+          const dispose = await ready.promise.catch(() => undefined)
+          if (dispose !== undefined) await release(dispose)
+        }
+      }, `api-gateway.client.$mount(${JSON.stringify(contribution.package)})`)
+      try { await ready.promise }
+      catch (error: unknown) { await owned(); throw error }
+      return async () => { await owned() }
+    })
   }
 
   $on<Event extends TypertRemoteEvent>(
@@ -313,12 +324,7 @@ class ClientRemoteService extends Service implements TypertClientRemote {
     return result
   }
 
-  private async mountContribution(
-    callerCtx: Context,
-    contribution: TypertRemoteContribution,
-  ): Promise<TypertDisposer> {
-    this.validateContribution(contribution)
-    const disposeRemote = callerCtx.typert.remotes.register(contribution)
+  private async installContribution(contribution: TypertRemoteContribution): Promise<TypertDisposer> {
     const installed: TypertDisposer[] = []
     const touchedNamespaces = new Set<RemoteNamespaceService>()
     try {
@@ -328,12 +334,10 @@ class ClientRemoteService extends Service implements TypertClientRemote {
       for (const namespace of touchedNamespaces) namespace.publishMethods()
     } catch (error) {
       for (const dispose of installed.reverse()) await dispose()
-      await disposeRemote()
       throw error
     }
     return async () => {
       for (const dispose of installed.reverse()) await dispose()
-      await disposeRemote()
     }
   }
 

@@ -1,5 +1,5 @@
 /** Contributes workbench controls without importing the conversation renderer. */
-import { WorkspaceResourceError, clientSessionKey, runtimeTargetKey, commitSessionNavigation, parseClientSessionKey, parseWorkspaceResourceAddress, resolveWorkspacePath, workspaceResourceAddress } from '@deepseek-ai/dsh-client-runtime/client'
+import { WorkspaceResourceError, clientSessionKey, runtimeTargetKey, commitSessionNavigation, parseClientSessionKey, parseWorkspaceResourceAddress, resolveWorkspacePath, workspacePathForResource, workspaceResourceAddress } from '@deepseek-ai/dsh-client-runtime/client'
 import type { WorkspaceResourceOpenRequest, WorkspaceResourceSource, WorkspaceResourceTarget } from '@deepseek-ai/dsh-client-runtime/client'
 import type { ClientContext, ConversationViewport, ProjectUiPolicySnapshot, SessionId, SessionRuntimeTarget } from '@deepseek-ai/dsh-client-runtime/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
@@ -28,6 +28,7 @@ import { en, NS, zh } from './locales.ts'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import { WorkspaceFileTab } from './components/WorkspaceFileTab.tsx'
+import type { PdfViewState } from './contract/pdf-preview.ts'
 import { WorkspaceFileTitle } from './components/WorkspaceFileTitle.tsx'
 import { PdfPreview } from './components/PdfPreview.tsx'
 import { createWorkspacePreviewReaders } from './preview-readers.ts'
@@ -78,6 +79,7 @@ export function apply(ctx: ClientContext): void {
   const connection = ctx.get('connection') as ConnectionHandle | undefined
   const config = Config((globalThis as { __DSH_WORKBENCH_CONFIG__?: unknown }).__DSH_WORKBENCH_CONFIG__ ?? {})
   const chooser = createWorkbenchStore()
+  const pdfViews = new WeakMap<AbortSignal, { request: WorkspaceResourceOpenRequest; view: PdfViewState }>()
   const lifetime = new AbortController()
   let restoreOperation: AbortController | undefined
   let disposed = false
@@ -143,6 +145,15 @@ export function apply(ctx: ClientContext): void {
       }
       return {
         ...createWorkspacePreviewReaders(connection),
+        pdfViewFor: (signal, request) => {
+          const saved = pdfViews.get(signal)
+          if (saved?.request.address === request.address && sameResourceRuntime(saved.request.runtimeTarget, request.runtimeTarget)) {
+            return saved.view
+          }
+          const view = { page: 1 }
+          pdfViews.set(signal, { request, view })
+          return view
+        },
         pdfT: ctx.locale.bind('sidebarPdf'),
         officeT: ctx.locale.bind('sidebarOffice'),
         markdownT: ctx.locale.bind('sidebarMarkdown'),
@@ -159,14 +170,15 @@ export function apply(ctx: ClientContext): void {
           ctx.workspaceResources.disconnect(request.runtimeTarget, new WorkspaceResourceError('access-revoked', message))
         },
         nativeOpenAvailable: nativeCapable,
-        openNativePath: async (request) => {
+        openNativePath: async (request, action) => {
           const target = runtimeTarget()
-          if (!sameResourceRuntime(target, request.runtimeTarget)) {
+          if (request.sessionId !== sessionId || !sameResourceRuntime(target, request.runtimeTarget)) {
             throw new WorkspaceResourceError('access-revoked', 'Workspace resource runtime no longer owns this Session')
           }
           if (!nativeCapable()) throw new Error('native path opening is unavailable in this application')
-          const cwd = ctx.sessions.list.getSnapshot().byId[request.sessionId]?.cwd
-          await ctx.workspaces.openPath(resolveWorkspacePath(cwd, request.path))
+          const cwd = ctx.sessions.list.getSnapshot().byId[sessionId]?.cwd
+          if (!cwd) throw new Error('Session workspace is unavailable')
+          await ctx.workspaces.openPath(resolveWorkspacePath(cwd, workspacePathForResource(cwd, request.path)), null, action)
         },
         renderHtml: async (data, read, request, lifetime, signal) =>
           createHtmlDocument(await packHtml(data, createReadHtmlRelative(read, request, lifetime), signal)),

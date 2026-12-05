@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { chromium } from 'playwright-core'
 import { expect, it, onTestFailed, onTestFinished, vi } from 'vitest'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { Context } from '@deepseek-ai/cordis'
@@ -21,6 +22,7 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import * as Provider from '../src/index.ts'
 import { stagehandModelSchema } from '../src/native.ts'
 import { launchChromium } from '../src/launch.ts'
+import { bundledStagehandOrigin } from '../src/extension-origin.ts'
 import { nativeModel } from './fixtures/stagehand.ts'
 
 async function mountAttachments(ctx: Context): Promise<void> {
@@ -80,8 +82,10 @@ for (const reuseExtension of [false, true]) {
       await launched.dispose()
 
       stage('external-launch')
+      const extensionOrigin = await bundledStagehandOrigin()
       external = spawn(executable, [
-        '--headless=new', '--remote-debugging-port=0', '--enable-unsafe-extension-debugging', '--remote-allow-origins=*',
+        '--headless=new', '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0',
+        '--enable-unsafe-extension-debugging', `--remote-allow-origins=${extensionOrigin}`,
         `--user-data-dir=${join(root, 'external-profile')}`, '--no-first-run', '--no-default-browser-check', 'about:blank',
       ], { stdio: ['ignore', 'ignore', 'pipe'] })
       exited = once(external, 'exit')
@@ -115,6 +119,7 @@ for (const reuseExtension of [false, true]) {
       const workers = targets.filter(target => target.url.startsWith('chrome-extension://') && target.url.endsWith('/service-worker.js'))
       expect(workers).toHaveLength(1)
       const extensionId = new URL(workers[0]!.url).hostname
+      expect(`chrome-extension://${extensionId}`).toBe(extensionOrigin)
       stage('built-reattachment')
       const { stdout } = await promisify(execFile)(process.execPath, [
         fileURLToPath(new URL('./fixtures/built-attachment.mjs', import.meta.url)), endpoint, `${url}built-worker`,
@@ -160,6 +165,7 @@ it.skipIf(process.env.DSH_STAGEHAND_E2E !== '1')('admits the built attachment Wo
     browser = await launchChromium({ executablePath: executable,
       headless: true, operationTimeoutMs: 30_000, processGraceMs: 2000, processCloseTimeoutMs: 5000 },
     signal, launchContext.subprocess, SessionId('external-browser-fixture'))
+    await expect(chromium.connectOverCDP(browser.endpoint, { headers: { Origin: 'https://preview.example' } })).rejects.toThrow('403')
     const { stdout } = await promisify(execFile)(process.execPath, [
       fileURLToPath(new URL('./fixtures/built-attachment.mjs', import.meta.url)), browser.endpoint, url,
     ], { signal, env: {} })
@@ -178,12 +184,17 @@ it.skipIf(process.env.DSH_STAGEHAND_E2E !== '1')('admits the built attachment Wo
 })
 
 it.skipIf(process.env.DSH_STAGEHAND_E2E !== '1' || !process.env.DSH_STAGEHAND_PROVIDER || !process.env.DSH_STAGEHAND_MODEL || !process.env.DSH_STAGEHAND_MODEL_API_KEY)('extracts a controlled heading using an independently configured host model', { timeout: 120_000, retry: 0 }, async ({ signal }) => {
+  const credentialRef = 'STAGEHAND_TEST_API_KEY'
+  const previous = process.env.STAGEHAND_TEST_API_KEY
+  const key = process.env.DSH_STAGEHAND_MODEL_API_KEY
+  if (!key) throw new Error('DSH_STAGEHAND_MODEL_API_KEY is required for this test')
   const server = createServer((_request, response) => {
     response.setHeader('content-type', 'text/html')
     response.end('<!doctype html><h1>Stagehand structured result</h1>')
   })
   const ctx = new Context()
   try {
+    process.env.STAGEHAND_TEST_API_KEY = key
     await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve) })
     const address = server.address()
     if (address === null || typeof address === 'string') throw new Error('Missing fixture address')
@@ -192,7 +203,7 @@ it.skipIf(process.env.DSH_STAGEHAND_E2E !== '1' || !process.env.DSH_STAGEHAND_PR
     await ctx.plugin(BrowserUseRegistry)
     const model = stagehandModelSchema.parse({ provider: process.env.DSH_STAGEHAND_PROVIDER, model: process.env.DSH_STAGEHAND_MODEL })
     const provider = await import('@deepseek-ai/dsh-llm-pi-ai')
-    await ctx.plugin(provider, { providers: { [model.provider]: { apiKeyEnv: 'DSH_STAGEHAND_MODEL_API_KEY' } } })
+    await ctx.plugin(provider, { providers: { [model.provider]: { apiKeyEnv: credentialRef } } })
     await ctx.plugin(Provider, { model, mode: 'launch', ...process.env.DSH_BROWSER_EXECUTABLE === undefined ? {} : { executablePath: process.env.DSH_BROWSER_EXECUTABLE } })
     const harness = await mountAgentLoopTestHarness(ctx)
     const agent = await harness.create(SessionId('stagehand-real-model'), {})
@@ -207,8 +218,13 @@ it.skipIf(process.env.DSH_STAGEHAND_E2E !== '1' || !process.env.DSH_STAGEHAND_PR
     expect(JSON.stringify(result.content)).toContain('Stagehand structured result')
     expect(agent.session.snapshotEvents().some(event => event.type === 'browser-use/stagehand-llm-request')).toBe(true)
   } finally {
-    await ctx.fiber.dispose()
-    await new Promise<void>((resolve, reject) => { server.close((error) => { if (error) reject(error); else resolve() }) })
+    try { await ctx.fiber.dispose() } finally {
+      if (previous === undefined) delete process.env.STAGEHAND_TEST_API_KEY
+      else process.env.STAGEHAND_TEST_API_KEY = previous
+      if (server.listening) {
+        await new Promise<void>((resolve, reject) => { server.close((error) => { if (error) reject(error); else resolve() }) })
+      }
+    }
   }
 })
 

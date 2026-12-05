@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-10-13-openpath-fs-roundtrip-verification.md
 document:
-  en: b947f0ff32c6d8d721e14b5f2d01d3970117e827
-  zh: 45f846eb99cc60069d60341015427d15cefea071
+  en: bd3c3894ebd0780cc707287c50741386dfad8efd
+  zh: 98b3925b5bf912e1fa7ea30bbff0f674d4311595
 /agent-note-host-openpath-verifies-client-paths-through-the-filesystem:
   en: 795614216d9fbd04
   zh: 9e5ad7aefd7088cf
@@ -12,8 +12,8 @@ document:
   en: 5c1056af0b0d9f90
   zh: ef020024cbe6f282
 /agent-note-host-openpath-verifies-client-paths-through-the-filesystem/decision:
-  en: 7e5df0aee35dd168
-  zh: 8db6793972141c13
+  en: 3101ccdb9a5618ee
+  zh: 06f7a1b7a5e6a8bf
 /agent-note-host-openpath-verifies-client-paths-through-the-filesystem/alternatives-considered:
   en: ca6878a05bc1d733
   zh: 189c16de60f51ecf

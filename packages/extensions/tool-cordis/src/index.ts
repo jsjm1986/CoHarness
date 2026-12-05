@@ -56,8 +56,9 @@ export function apply(ctx: Context): void {
       schema: { type: 'json' },
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
     },
-    execute(_args, _exec): Promise<JsonValue> {
-      return Promise.resolve({ providers: ctx.cordisInspect.list() } as unknown as JsonValue)
+    async execute(_args, exec): Promise<JsonValue> {
+      const providers = await ctx.cordisInspect.listForAgent(exec.agent, exec.signal)
+      return { providers: providers.map(({ methods, ...provider }) => ({ ...provider, methods: methods.map(method => ({ ...method })) })) }
     },
     presentCall: presentInspectListCall,
   }))

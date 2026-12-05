@@ -90,9 +90,7 @@ describe('local attachment store', () => {
 
     await saveImageFile(storageRoot, { data: PNG, mediaType: 'image/png' }, LIMITS, POLICY)
 
-    // Each process first proves DSH_HOME durable all the way to the filesystem
-    // root; existence alone cannot vouch for a concurrent creator's fsync.
-    // Later directory creation can then stop at that process-proven boundary.
+    // Publication retains a proof for the current home and its ancestors.
     expect(fsControl.syncedDirectories).toEqual([
       ...parentChainToRoot(base),
       // Staging precedes publication because the streamed digest selects the
@@ -109,6 +107,19 @@ describe('local attachment store', () => {
       bucket,
       objects,
     ])
+  })
+
+  it.skipIf(process.platform === 'win32')('syncs the current home entries after the same paths are recreated', async () => {
+    const storageRoot = await root()
+    const base = join(storageRoot, '..', '..')
+    await saveImageFile(storageRoot, { data: PNG, mediaType: 'image/png' }, LIMITS, POLICY)
+    await rm(base, { recursive: true })
+    await mkdir(base)
+    fsControl.syncedDirectories.length = 0
+
+    await saveImageFile(storageRoot, { data: PNG, mediaType: 'image/png' }, LIMITS, POLICY)
+
+    expect(fsControl.syncedDirectories.slice(0, parentChainToRoot(base).length)).toEqual(parentChainToRoot(base))
   })
 
   it('creates and persists a missing nested home directory against the filesystem root', async () => {

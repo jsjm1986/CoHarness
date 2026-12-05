@@ -10,7 +10,7 @@
 
 ## 决策
 
-一个已提交计划是一个按退出工具调用键控的隐藏 `submitted-plan` Chat 节点——原生 `tool/call` id，或 `tool/ptc-dispatch-start`/`tool/ptc-dispatch` 对的 `subCallId`。`submittedPlanDefinition` Conversation 定义在两类事件族上都产出这些节点；隐藏节点不进入 `order` 或 `locations`，但 `chat.nodes.values()` 保留它们，因此 `conversation.chat.turnTail` 卡片直接按回合过滤节点存储——同一存储已保留事件，无需再为其持久化。
+一个已提交计划是一个按退出工具调用键控的隐藏 `submitted-plan` Chat 节点——原生 `tool/call` id，或 `tool/ptc-dispatch-start`/`tool/ptc-dispatch` 对的 `subCallId`。`submittedPlanDefinition` Conversation 定义在两类事件族上都产出这些节点；隐藏节点不进入 `order` 或 `locations`，但 `chat.nodes.values()` 保留它们，因此 `conversation.chat.turnTail` 卡片直接按回合过滤节点存储——同一存储已保留事件，无需再为其持久化。各张已挂载的卡片通过标准会话 Hook 选择本回合，并按对象标识比较计划。卸载卡片时同时释放订阅和所选计划。
 
 卡片经 `openSessionResource` 把 `dsh-resource://plan/<session>/<callId>`（直属子代理则是 `dsh-resource://plan/subagent/<parent>/<child>/<mode>/<callId>`）打开进可见 Session 的侧边栏。`plan` 侧栏标签类型认领这些地址以及瞬态 `dsh-resource://plan-review/<session>/<key>` 地址——后者把未提交评审的 Markdown 放在导航参数中而非持久存储：从未落日志的评审无法从历史恢复，其内容随标签旅行。`resourceSession` 从地址解析归属（subagent 地址取子 id），使子代理计划在父屏幕下打开仍通过侧栏归属校验。
 

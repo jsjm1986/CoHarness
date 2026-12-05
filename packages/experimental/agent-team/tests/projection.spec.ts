@@ -3,11 +3,13 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import {
   emptyTeamState,
-  teamProjectionDefinition,
-  teamProjectionView,
+  createTeamProjectionDefinition,
 } from '../src/projection.ts'
 import { TeamId, TeamTaskId } from '../src/types.ts'
 import type { TeamTaskSnapshot } from '../src/types.ts'
+
+const teamProjectionDefinition = createTeamProjectionDefinition()
+const teamProjectionView = (state: ReturnType<typeof emptyTeamState>) => teamProjectionDefinition.wire.view(state)
 
 const ROOT = SessionId('team-root')
 const TEAM = TeamId(ROOT)
@@ -38,6 +40,14 @@ describe('agentTeam projection', () => {
     const state = emptyTeamState(ROOT)
     expect(state).toEqual({ inheritedEventCount: 0, id: TEAM, tasks: [], nextTaskNumber: 1 })
     expect(teamProjectionView(state)).toEqual({ enabled: false, tasks: [] })
+  })
+
+  it('reuses a board only within the owning projection registration', () => {
+    const state = emptyTeamState(ROOT)
+    const other = createTeamProjectionDefinition()
+    expect(teamProjectionView({ ...state })).toBe(teamProjectionView(state))
+    expect(other.wire.view(state)).toEqual(teamProjectionView(state))
+    expect(other.wire.view(state)).not.toBe(teamProjectionView(state))
   })
 
   it('selects Team mode through team/mode and ignores inherited prefix rows', () => {

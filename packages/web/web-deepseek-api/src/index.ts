@@ -12,6 +12,7 @@ import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-agent'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-web'
+import { launchedByGateway, launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
 import { installSettingsSection, settingsNamespace } from '@deepseek-ai/dsh-settings'
 import { DeepSeekFetchApiProvider } from './fetch.ts'
 import { DEEPSEEK_DEFAULT_COUNT, DEEPSEEK_WEB_API_BASE_URL, DeepSeekSearchApiProvider } from './search.ts'
@@ -113,17 +114,25 @@ export function apply(ctx: Context, config: Config): void {
     setSource: (source) => { sectionSource = source },
     onChange: () => {},
   })
-  const auth = () => deepSeekWebAuth(ctx, { apiKey: config.apiKey.get(), apiKeyEnv: sectionSource().apiKeyEnv ?? config.apiKeyEnv.get() })
-  ctx.web.registerSearchProvider(new DeepSeekSearchApiProvider(() => ({
-    ...auth(),
-    baseURL: sectionSource().baseURL ?? config.baseURL.get(),
-    count: sectionSource().count ?? config.count.get(),
-    ...(sectionSource().sendOriginalQuestion ?? config.sendOriginalQuestion.get()) ? {
-      originalQuestion: () => latestUserQuestion(ctx.get('agents')?.currentInitiator()?.session),
-    } : {},
-  })))
-  ctx.web.registerFetchProvider(new DeepSeekFetchApiProvider(() => ({
-    ...auth(),
-    baseURL: sectionSource().baseURL ?? config.baseURL.get(),
-  })))
+  const settings = () => {
+    const section = sectionSource()
+    const configuredURL = config.baseURL.get()
+    const configuredRef = config.apiKeyEnv.get()
+    const baseURL = section.baseURL ?? configuredURL
+    const apiKeyEnv = section.apiKeyEnv ?? configuredRef
+    const managed = launchedByGateway(launchEnvironmentOf(ctx)) || ctx.get('collaborationRequired') === true
+    const moved = baseURL.replace(/\/+$/u, '') !== configuredURL.replace(/\/+$/u, '')
+    const localKeyOnly = managed && (moved || apiKeyEnv !== configuredRef)
+    return {
+      ...deepSeekWebAuth(ctx, { apiKey: localKeyOnly ? undefined : config.apiKey.get(), apiKeyEnv, localKeyOnly }),
+      ...managed && moved ? { publicProxyOrigins: ctx.root.get('webFetchTrustedProxyOrigins') ?? [] } : {},
+      baseURL,
+      count: section.count ?? config.count.get(),
+      ...(section.sendOriginalQuestion ?? config.sendOriginalQuestion.get()) ? {
+        originalQuestion: () => latestUserQuestion(ctx.get('agents')?.currentInitiator()?.session),
+      } : {},
+    }
+  }
+  ctx.web.registerSearchProvider(new DeepSeekSearchApiProvider(settings))
+  ctx.web.registerFetchProvider(new DeepSeekFetchApiProvider(settings))
 }

@@ -6,6 +6,7 @@
 {"scope":"organization","api":"openai-completions","credential":"stored","redirect":"cross-origin","status":400,"sourceRequests":1,"destinationRequests":0,"forwardedCredential":false,"decryptions":1}
 {"scope":"organization","api":"openai-completions","credential":"draft","redirect":"same-origin","status":200,"sourceRequests":2,"destinationRequests":0,"forwardedCredential":false,"decryptions":0}
 {"scope":"organization","api":"openai-completions","credential":"draft","redirect":"cross-origin","status":400,"sourceRequests":1,"destinationRequests":0,"forwardedCredential":false,"decryptions":0}
+{"scope":"organization","timeoutStatus":504,"providerClosedAfterTimeout":true,"providerClosedAfterBrowserDisconnect":true}
 {"scope":"organization","api":"openai-responses","credential":"stored","redirect":"same-origin","status":200,"sourceRequests":2,"destinationRequests":0,"forwardedCredential":false,"decryptions":1}
 {"scope":"organization","api":"openai-responses","credential":"stored","redirect":"cross-origin","status":400,"sourceRequests":1,"destinationRequests":0,"forwardedCredential":false,"decryptions":1}
 {"scope":"organization","api":"openai-responses","credential":"draft","redirect":"same-origin","status":200,"sourceRequests":2,"destinationRequests":0,"forwardedCredential":false,"decryptions":0}
@@ -18,6 +19,7 @@
 {"scope":"project","api":"openai-completions","credential":"stored","redirect":"cross-origin","status":400,"sourceRequests":1,"destinationRequests":0,"forwardedCredential":false,"decryptions":1}
 {"scope":"project","api":"openai-completions","credential":"draft","redirect":"same-origin","status":200,"sourceRequests":2,"destinationRequests":0,"forwardedCredential":false,"decryptions":0}
 {"scope":"project","api":"openai-completions","credential":"draft","redirect":"cross-origin","status":400,"sourceRequests":1,"destinationRequests":0,"forwardedCredential":false,"decryptions":0}
+{"scope":"project","timeoutStatus":504,"providerClosedAfterTimeout":true,"providerClosedAfterBrowserDisconnect":true}
 {"scope":"project","api":"openai-responses","credential":"stored","redirect":"same-origin","status":200,"sourceRequests":2,"destinationRequests":0,"forwardedCredential":false,"decryptions":1}
 {"scope":"project","api":"openai-responses","credential":"stored","redirect":"cross-origin","status":400,"sourceRequests":1,"destinationRequests":0,"forwardedCredential":false,"decryptions":1}
 {"scope":"project","api":"openai-responses","credential":"draft","redirect":"same-origin","status":200,"sourceRequests":2,"destinationRequests":0,"forwardedCredential":false,"decryptions":0}

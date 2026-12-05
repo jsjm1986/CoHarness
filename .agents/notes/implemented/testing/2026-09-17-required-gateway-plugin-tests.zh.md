@@ -10,7 +10,7 @@ Status: implemented
 
 ## 决策
 
-根目录 [`test:plugins`](../../../../package.json) 运行 `dsh-directory-guard` 与 `dsh-model-governance` 的 Vitest 配置。[run-gates](../../../../scripts/run-gates.ts) 在 `ci-primary`、`ci-linux-primary`、`ci-consumers`、`ci-consumers-scoped` 和 `check-all` 中把两者作为必需检查运行。两个配置都使用根目录 [`tsconfig.base.json`](../../../../tsconfig.base.json) 的源码路径和 [`standardDecoratorPlugin`](../../../../vitest.shared.ts)。两个插件目录前缀都通过[作用域策略](../../../../scripts/ci-scope-policy.json)选择 Gateway 车道。
+根目录 [`test:plugins`](../../../../package.json) 与 CI 必需检查共用 [`run-gates`](../../../../scripts/run-gates.ts) 中的 Vitest 配置清单，覆盖 `dsh-directory-guard`、`dsh-model-governance` 和 `dsh-steward-tools`。每个配置均使用根目录 [`tsconfig.base.json`](../../../../tsconfig.base.json) 的源码路径和 [`standardDecoratorPlugin`](../../../../vitest.shared.ts)。[作用域策略](../../../../scripts/ci-scope-policy.json) 会为这三个插件目录中的变更选择 Gateway 检查。
 
 ## 考虑过的替代方案
 
@@ -24,4 +24,4 @@ Status: implemented
 
 ## 测试
 
-[`run-gates.spec.ts`](../../../../scripts/run-gates.spec.ts)、[`ci-workflow.spec.ts`](../../../../scripts/ci-workflow.spec.ts) 与 [`ci-pr-scope.spec.ts`](../../../../scripts/ci-pr-scope.spec.ts) 覆盖必需执行、失败的子进程、workflow 归属和插件前缀选择。两个插件套件已在本地通过。缺口：源码套件不证明打包后的插件加载或已部署的关闭行为；未声明托管 CI 运行结果。
+[`run-gates.spec.ts`](../../../../scripts/run-gates.spec.ts)、[`ci-workflow.spec.ts`](../../../../scripts/ci-workflow.spec.ts) 与 [`ci-pr-scope.spec.ts`](../../../../scripts/ci-pr-scope.spec.ts) 覆盖本地和 CI 套件选择、失败的子进程、workflow 归属和插件路径选择。打包后的插件加载和部署环境中的关闭行为需要单独验证。

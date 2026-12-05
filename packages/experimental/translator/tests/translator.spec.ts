@@ -7,7 +7,7 @@ import { once } from 'node:events'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import Translator, { TranslationError, type Config, type TranslationSpec } from '../src/index.ts'
 
 type Reply = (req: IncomingMessage, res: ServerResponse, body: string) => void
@@ -152,6 +152,24 @@ describe('anonymous translator', () => {
     await expect(translator.translate(translator.resolve({ text: 'hello', targetLanguage: 'zh', provider: 'bing' })))
       .rejects.toThrow(expect.objectContaining({ code: 'TRANSLATION_INVALID_RESPONSE' }))
   })
+
+  it.each([[503, 'TRANSLATION_HTTP_ERROR'], [200, 'TRANSLATION_RESPONSE_LIMIT']] as const)(
+    'retains the known error for HTTP %i when dropping the anonymous response body fails', async (status, code) => {
+      const ctx = new Context()
+      cleanups.push(async () => { await ctx.fiber.dispose() })
+      await ctx.plugin(Translator, Translator.Config({ maxResponseBytes: 5 }))
+      const cancel = vi.fn(() => { throw new Error('private cleanup detail') })
+      const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(
+        new ReadableStream({ start(controller) { controller.enqueue(new Uint8Array(6)) }, cancel }), { status }))
+      try {
+        const spec = ctx.translator.resolve({ text: 'hello', targetLanguage: 'zh' })
+        const message = status === 200 ? 'bing translation response exceeds 5 bytes' : 'bing translation failed (HTTP 503)'
+        await expect(ctx.translator.translate(spec)).rejects.toMatchObject({ code, message })
+        expect(cancel).toHaveBeenCalledOnce()
+      } finally {
+        fetch.mockRestore()
+      }
+    })
 
   it('enforces response-byte limits on multibyte text at and below the exact limit', async () => {
     const payload = [[['中']]]

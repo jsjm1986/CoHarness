@@ -1,0 +1,7 @@
+- id: llm-deepseek
+  disabled: true
+- id: sdk-jsonrpc-server
+  inject: [sdkAppStartup, loader, queryConcurrencyReady]
+- insert:
+    - id: query-concurrency-model
+      name: './model.mjs'

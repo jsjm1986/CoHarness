@@ -1,4 +1,4 @@
-/** Build, publish, and verify one commit-addressed npm workspace baseline. */
+/** Build a local npm workspace baseline and verify a recorded baseline against its registry. */
 
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -245,9 +245,7 @@ class WorkspacePackageSet {
     const packages: PackageTarget[] = []
     const names = new Set<string>()
     const baseVersion = expectString(readObject(resolve(root, 'package.json')), 'version', 'package.json')
-    if (!/^\d+\.\d+\.\d+$/.test(baseVersion)) {
-      throw new Error(`package.json must have a stable X.Y.Z version, got ${baseVersion}`)
-    }
+    validateBaseVersion(baseVersion, 'package.json')
     for (const manifestPath of manifestPaths) {
       const manifest = readObject(resolve(root, manifestPath))
       const name = expectString(manifest, 'name', manifestPath)
@@ -289,7 +287,7 @@ class WorkspacePackageSet {
   }
 }
 
-/** Immutable local release bundle consumed by publish and verify. */
+/** Immutable local release bundle consumed by the pack and verification commands. */
 class ReleaseBundle {
   private constructor(
     readonly directory: string,
@@ -533,7 +531,7 @@ class BaselinePackager {
     )
   }
 
-  pack(plan: BaselinePackPlan): ReleaseBundle {
+  pack(plan: BaselinePackPlan): void {
     const { artifactDirectory } = plan
     if (existsSync(artifactDirectory)) {
       throw new Error(`output already exists: ${artifactDirectory}`)
@@ -585,18 +583,6 @@ class BaselinePackager {
       console.log(`  version:  ${bundle.manifest.version}`)
       console.log(`  dist-tag: ${bundle.manifest.distTag}`)
       console.log(`  manifest: ${resolve(bundle.directory, RELEASE_MANIFEST_NAME)}`)
-      console.log('  publish:  ' + formatCopyableCommand('pnpm', [
-        '--dir',
-        this.repositoryRoot,
-        'exec',
-        'tsx',
-        resolve(this.repositoryRoot, 'scripts/publish-npm-baseline.ts'),
-        'publish',
-        '--manifest',
-        resolve(bundle.directory, RELEASE_MANIFEST_NAME),
-        '--yes',
-      ]))
-      return bundle
     } finally {
       worktree.dispose()
       if (createdArtifactDirectory) {
@@ -606,8 +592,8 @@ class BaselinePackager {
   }
 }
 
-/** Publishes and verifies a release bundle against its recorded registry. */
-class RegistryPublication {
+/** Verifies a release bundle against its recorded registry. */
+class RegistryVerification {
   private readonly npmEnvironment = npmClientEnvironment()
   private readonly npmWorkingDirectory = tmpdir()
 
@@ -615,37 +601,6 @@ class RegistryPublication {
     private readonly bundle: ReleaseBundle,
     private readonly runner: CommandRunner,
   ) {}
-
-  async publish(assumeYes: boolean): Promise<void> {
-    this.pingRegistry()
-    this.requireIdentity()
-    if (!assumeYes) await this.confirm()
-
-    for (const pkg of this.bundle.manifest.packages) {
-      const existingIntegrity = this.remoteIntegrity(pkg.name)
-      if (existingIntegrity === undefined) {
-        this.runner.run('npm', [
-          'publish',
-          this.bundle.tarballPath(pkg),
-          `--registry=${this.bundle.manifest.registry}`,
-          `--tag=${this.bundle.manifest.distTag}`,
-        ], this.npmWorkingDirectory, this.npmEnvironment)
-      } else {
-        if (existingIntegrity !== pkg.integrity) {
-          throw new Error(
-            `${pkg.name}@${this.bundle.manifest.version} already exists with different integrity`,
-          )
-        }
-        console.log(
-          `publish-npm-baseline: already published ${pkg.name}@${this.bundle.manifest.version}`,
-        )
-      }
-      this.ensureDistTag(pkg.name, this.bundle.manifest.distTag)
-    }
-    this.ensureDistTag(RELEASE_ENTRY_PACKAGE, LATEST_DIST_TAG)
-    this.verifyRemote()
-    this.verifyReleaseEntryDistTag()
-  }
 
   verify(): void {
     this.pingRegistry()
@@ -698,24 +653,6 @@ class RegistryPublication {
     )
   }
 
-  private requireIdentity(): void {
-    const { registry } = this.bundle.manifest
-    const identity = this.runner.capture(
-      'npm', ['whoami', `--registry=${registry}`], this.npmWorkingDirectory, this.npmEnvironment,
-    )
-    console.log(`publish-npm-baseline: registry identity ${identity} at ${registry}`)
-  }
-
-  private async confirm(): Promise<void> {
-    await confirmEnter(
-      `Publish ${this.bundle.manifest.packages.length} packages as `
-      + `${this.bundle.manifest.version} to ${this.bundle.manifest.registry}? `
-      + 'Press Enter to continue or type anything to cancel: ',
-      'publish requires an interactive terminal or --yes',
-      'publication cancelled',
-    )
-  }
-
   private remoteIntegrity(name: string): string | undefined {
     const { registry, version } = this.bundle.manifest
     const result = this.runner.result(
@@ -744,17 +681,6 @@ class RegistryPublication {
       this.npmEnvironment,
     )
     return parseDistTagListing(raw, name).get(distTag)
-  }
-
-  private ensureDistTag(name: string, distTag: string): void {
-    if (this.remoteDistTag(name, distTag) === this.bundle.manifest.version) return
-    const { registry, version } = this.bundle.manifest
-    this.runner.run(
-      'npm',
-      ['dist-tag', 'add', `${name}@${version}`, distTag, `--registry=${registry}`],
-      this.npmWorkingDirectory,
-      this.npmEnvironment,
-    )
   }
 }
 
@@ -937,7 +863,7 @@ function validateDistTag(value: string): void {
 
 function validateBaseVersion(value: string, context: string): void {
   if (!/^\d+\.\d+\.\d+$/.test(value)) {
-    throw new Error(`${context} must have a stable X.Y.Z version, got ${value}`)
+    throw new Error(`${context} must have a stable X.Y.Z version for local baseline packing, got ${value}. Use the release:dsh sequence for prereleases.`)
   }
 }
 
@@ -987,29 +913,19 @@ function formatCommand(command: string, args: string[]): string {
   return [command, ...args].map(value => JSON.stringify(value)).join(' ')
 }
 
-function formatCopyableCommand(command: string, args: string[]): string {
-  return [command, ...args].map(quoteShellArgument).join(' ')
-}
-
-function quoteShellArgument(value: string): string {
-  if (/^[\w./:@=+-]+$/.test(value)) return value
-  const singleQuote = String.fromCodePoint(39)
-  const escapedSingleQuote = `${singleQuote}"${singleQuote}"${singleQuote}`
-  return `${singleQuote}${value.replaceAll(singleQuote, escapedSingleQuote)}${singleQuote}`
-}
-
 function printUsage(): void {
-  console.log(`Usage:
-  pnpm exec tsx scripts/publish-npm-baseline.ts pack [options]
-  pnpm exec tsx scripts/publish-npm-baseline.ts release [options] [--yes]
-  pnpm exec tsx scripts/publish-npm-baseline.ts publish --manifest <path> [--yes]
+  console.log(`Local baseline packing and verification.
+Use the protected Release (dsh) or Release (vendor) workflow to publish.
+
+Usage:
+  pnpm exec tsx scripts/publish-npm-baseline.ts pack [options] [--yes]
   pnpm exec tsx scripts/publish-npm-baseline.ts verify --manifest <path>
 
-Pack/release options:
-  --ref <git-ref>       Git commit to stage (default: HEAD)
+Pack options:
+  --ref <git-ref>       Git commit with a stable X.Y.Z workspace version (default: HEAD)
   --registry <url>      npm registry (default: ${DEFAULT_REGISTRY})
   --output-dir <path>   Artifact root (default: ${DEFAULT_OUTPUT_DIRECTORY})
-  --yes                 pack/release without waiting for Enter`)
+  --yes                 pack without waiting for Enter`)
 }
 
 async function main(): Promise<void> {
@@ -1022,10 +938,13 @@ async function main(): Promise<void> {
     printUsage()
     return
   }
+  if (command === 'release' || command === 'publish') {
+    throw new Error(`${command} is retired. Publish through the protected Release (dsh) or Release (vendor) workflow with candidate CI evidence. See scripts/release/README.md.`)
+  }
   const runner = new CommandRunner()
   const repositoryRoot = runner.capture('git', ['rev-parse', '--show-toplevel'], process.cwd())
 
-  if (command === 'pack' || command === 'release') {
+  if (command === 'pack') {
     const { values } = parseArgs({
       args: process.argv.slice(3),
       options: {
@@ -1043,28 +962,21 @@ async function main(): Promise<void> {
       outputDirectory: resolve(values['output-dir']),
     })
     await plan.confirm(values.yes)
-    const bundle = packager.pack(plan)
-    if (command === 'release') {
-      await new RegistryPublication(bundle, runner).publish(values.yes)
-    }
+    packager.pack(plan)
     return
   }
 
-  if (command === 'publish' || command === 'verify') {
+  if (command === 'verify') {
     const { values } = parseArgs({
       args: process.argv.slice(3),
       options: {
         manifest: { type: 'string' },
-        yes: { type: 'boolean', default: false },
       },
       strict: true,
     })
-    if (values.manifest === undefined) throw new Error(`${command} requires --manifest`)
-    if (command === 'verify' && values.yes) throw new Error('verify does not accept --yes')
+    if (values.manifest === undefined) throw new Error('verify requires --manifest')
     const bundle = ReleaseBundle.load(values.manifest, runner)
-    const publication = new RegistryPublication(bundle, runner)
-    if (command === 'publish') await publication.publish(values.yes)
-    else publication.verify()
+    new RegistryVerification(bundle, runner).verify()
     return
   }
 

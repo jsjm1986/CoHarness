@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-10-03-plugin-desired-state-projection.md
 document:
-  en: e7a4f13b542e8fe07ca8abf1b504a723865ebbee
-  zh: 93e771b088f337c524bde2d909d9392e1b64230d
+  en: 67be8371ff55cc4ac4daa5b0932cec2b03b90242
+  zh: 617950eccc16ab0103c91e63e99c38e31d617498
 /agent-note-postgresql-desired-plugin-state-projects-into-runtime-profiles-and-instances-publish-observed-composition:
   en: a63343444b6bee85
   zh: b8a09ba17ca5ab84
@@ -12,8 +12,8 @@ document:
   en: a629b35a81e567ff
   zh: 75960e3e01366e66
 /agent-note-postgresql-desired-plugin-state-projects-into-runtime-profiles-and-instances-publish-observed-composition/decision:
-  en: 21feab9f35a58cbb
-  zh: 843c73a9f28dfd53
+  en: 7d184c95036ac8e9
+  zh: 5f2f0c3a9655d1b2
 /agent-note-postgresql-desired-plugin-state-projects-into-runtime-profiles-and-instances-publish-observed-composition/alternatives-considered:
   en: b66618f6fffcbadc
   zh: 678685be4d984a17

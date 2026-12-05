@@ -7,6 +7,7 @@ import { LlmError } from '@deepseek-ai/dsh-llm'
 import type { ImageAttachmentRef, RequestImageAttachment } from '@deepseek-ai/dsh-attachment'
 import { DeepSeekFileStore, MAX_IMAGE_BYTES } from '../src/file-store.ts'
 import { DeepSeekFileId } from '../src/file-id.ts'
+import { DispatchRefusal, guardDispatch } from '../src/dispatch.ts'
 import { deepSeekFileScope, DeepSeekUploadIndex } from '../src/upload-index.ts'
 
 const REF: ImageAttachmentRef = {
@@ -68,6 +69,35 @@ function uploadFetch(now: () => number = () => NOW) {
 }
 
 describe('DeepSeekFileStore', () => {
+  it('lets a waiting caller perform its own admission after an earlier caller was refused', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'dsh-file-independent-admission-'))
+    roots.push(dir)
+    const remote = uploadFetch()
+    const store = new DeepSeekFileStore({ index: new DeepSeekUploadIndex(join(dir, 'index.json')), fetch: remote.fetchImpl, now: () => NOW })
+    const entered = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    const refusing = { ...CONNECTION, dispatchRequest: guardDispatch(async () => {
+      entered.resolve(undefined)
+      await release.promise
+      throw new LlmError('The caller is no longer admitted.', 'MODEL_POLICY_UNAVAILABLE')
+    }) }
+    const first = store.ensureUploaded(VERSION, refusing, POLICY)
+    const firstFailure = expect(first).rejects.toBeInstanceOf(DispatchRefusal)
+    await entered.promise
+    let admissions = 0
+    const authorize = <T>(request: () => Promise<T>): Promise<T> => {
+      admissions += 1
+      return request()
+    }
+    const sameCaller = expect(store.ensureUploaded(VERSION, refusing, POLICY)).rejects.toBeInstanceOf(DispatchRefusal)
+    const second = store.ensureUploaded(VERSION, { ...CONNECTION, dispatchRequest: authorize }, POLICY)
+    release.resolve(undefined)
+    await firstFailure
+    await sameCaller
+    await expect(second).resolves.toMatchObject({ uploaded: true })
+    expect(admissions).toBe(1)
+    expect(remote.uploads()).toBe(1)
+  })
   it('retains the request authorization callback through file upload lookup', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'dsh-file-authorization-'))
     roots.push(dir)

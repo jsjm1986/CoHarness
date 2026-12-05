@@ -4,6 +4,45 @@ import Schema from '@deepseek-ai/schemastery'
 /** Live schemastery node used for settings introspection and validation. */
 export type SchemaNode = Schema
 
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** Reconstruct the reference graph using the serializable Schemastery fields consumed by settings. */
+function rehydrateDescription(description: unknown): SchemaNode {
+  if (!record(description) || !record(description.refs)) throw new TypeError('Invalid settings schema description')
+  const nodes = new Map<string, { wire: Record<string, unknown>; live: SchemaNode }>()
+  for (const [id, wire] of Object.entries(description.refs)) {
+    if (!record(wire) || typeof wire.type !== 'string' || Object.hasOwn(Object.prototype, wire.type)) {
+      throw new TypeError('Invalid settings schema node')
+    }
+    const fields: Record<string, unknown> = {}
+    for (const key of ['meta', 'bits', 'value', 'preserve', 'constructor'] as const) {
+      if (Object.hasOwn(wire, key)) fields[key] = wire[key]
+    }
+    if (wire.type === 'transform') fields.callback = (input: unknown) => input
+    nodes.set(id, { wire, live: new Schema({ type: wire.type, ...fields }) })
+  }
+  const reference = (id: unknown): SchemaNode => {
+    const node = typeof id === 'number' && Number.isSafeInteger(id) && id >= 0 ? nodes.get(String(id)) : undefined
+    if (!node) throw new TypeError('Invalid settings schema reference')
+    return node.live
+  }
+  for (const { live, wire } of nodes.values()) {
+    if (wire.inner !== undefined) live.inner = reference(wire.inner)
+    if (wire.sKey !== undefined) live.sKey = reference(wire.sKey)
+    if (wire.list !== undefined) {
+      if (!Array.isArray(wire.list)) throw new TypeError('Invalid settings schema list')
+      live.list = wire.list.map(reference)
+    }
+    if (wire.dict !== undefined) {
+      if (!record(wire.dict)) throw new TypeError('Invalid settings schema dictionary')
+      live.dict = Object.fromEntries(Object.entries(wire.dict).map(([key, child]) => [key, reference(child)]))
+    }
+  }
+  return reference(description.uid)
+}
+
 function cloneContainer(container: unknown, key: string): Record<string, unknown> | unknown[] {
   if (Array.isArray(container)) return [...container as unknown[]]
   if (typeof container === 'object' && container !== null) return { ...container as Record<string, unknown> }
@@ -33,23 +72,24 @@ function cloneSpine(root: Record<string, unknown>, path: readonly string[]): {
 /** Stateless schema operations for the settings service and the standalone Admin editor. */
 export const settingsSchemaOperations = {
   /**
-   * Rehydrate one serialized `schema.toJSON()` envelope.
+   * Rehydrate the data and input constraints of a remote settings schema.
    * @param serialized - serialized Schemastery node.
    * @returns live schema node.
    */
   rehydrate(serialized: unknown): SchemaNode {
-    return new Schema(serialized as Schema)
+    return rehydrateDescription(serialized)
   },
 
   /**
    * Validate a settings draft.
    * @param schema - live schema node.
    * @param draft - candidate settings value.
+   * @param source - a Host-resolved value has already passed its transforms.
    * @returns validation failure text, or `undefined` when valid.
    */
-  validate(schema: SchemaNode, draft: unknown): string | undefined {
+  validate(schema: SchemaNode, draft: unknown, source: 'draft' | 'resolved' = 'draft'): string | undefined {
     try {
-      schema(draft)
+      schema(draft, source === 'resolved' ? { ignore: (_value, node) => node.type === 'transform' } : {})
       return undefined
     } catch (error) {
       return error instanceof Error ? error.message : String(error)

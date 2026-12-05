@@ -740,6 +740,7 @@ export function launchLinuxScope(
     internals.sleep ?? sleepWithAbort,
   )
   return {
+    pid: child.pid,
     stdin: child.stdin,
     stdout: child.stdout,
     stderr: child.stderr,

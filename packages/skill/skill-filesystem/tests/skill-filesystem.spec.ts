@@ -96,8 +96,10 @@ class TestFileSystem extends FileSystem {
     throw new Error('not needed in skill tests')
   }
 
-  override async readBytes(_target: FsTarget, _signal: AbortSignal | undefined, _maxBytes: number): Promise<Uint8Array> {
-    throw new Error('not needed in skill tests')
+  override async readBytes(target: FsTarget, signal: AbortSignal | undefined, maxBytes: number): Promise<Uint8Array> {
+    const bytes = Buffer.from(await this.readText(target, signal))
+    if (bytes.length > maxBytes) throw new FsError('skill exceeds the requested byte limit', 'FS_TOO_LARGE')
+    return bytes
   }
 
   override async readByteRange(target: FsTarget, range: { offset: number; length: number }): Promise<Uint8Array> {
@@ -249,6 +251,103 @@ describe('FileSystemSkillProvider', () => {
     const noGit = await tempDir('skill-no-git')
     await writeSkill(join(noGit, '.dsh/skills'), 'fallback-root', 'Fallback root')
     expect((await ctx.skills.list({ cwd: noGit })).map(skill => skill.name)).toContain('fallback-root')
+  })
+
+  it.each(['host', 'provider-stat', 'provider-read', 'provider-return'] as const)(
+    'skips an oversized skill while keeping valid siblings (%s)', async (mode) => {
+      const home = await tempDir('skill-byte-limit')
+      const root = join(home, '.dsh/skills')
+      const ctx = new Context()
+      onTestFinished(async () => {
+        await ctx.fiber.dispose()
+        await rm(home, { recursive: true, force: true })
+      })
+      await writeFlatSkill(root, 'short-skill', 'Short skill')
+      await writeFlatSkill(root, 'large-skill', 'Large skill', '字'.repeat(200))
+      if (mode !== 'host') {
+        await ctx.plugin(TestFileSystem)
+        const fs = ctx.fs as TestFileSystem
+        const large = join(root, 'large-skill.md')
+        if (mode !== 'provider-stat') fs.statOverrides.set(large, { type: 'file', version: FsVersion('fixture'), size: 64 })
+        if (mode === 'provider-return') {
+          const read = fs.readBytes.bind(fs)
+          vi.spyOn(fs, 'readBytes').mockImplementation((target, signal, limit) =>
+            target.displayPath === large ? readFile(large) : read(target, signal, limit))
+        }
+      }
+      await ctx.plugin(SkillRegistry)
+      await ctx.plugin(SkillFileSystem, { dshHome: join(home, '.dsh'), agentsHome: join(home, '.agents'), watch: false, maxSkillBytes: 256 })
+      expect(await ctx.skills.snapshot()).toMatchObject({ skills: [{ name: 'short-skill' }], complete: true })
+      expect((await ctx.skills.get('short-skill'))?.content).toBe('Flat body.')
+    },
+  )
+
+  it('rejects file size limits beyond the maximum for a programmatic provider', () => {
+    const ctx = new Context()
+    expect(() => new SkillFileSystem.FileSystemSkillProvider(ctx, {
+      signal: new AbortController().signal, invalidate: () => {},
+    }, { maxSkillBytes: 16_777_217 })).toThrow(/maxSkillBytes exceeds 16777216/)
+  })
+
+  it.each(['host', 'win32', 'linux'] as const)('rejects NUL and malformed UTF-8 in host skill files (%s open flags)', async (mode) => {
+    const home = await tempDir('skill-byte-validation')
+    const root = join(home, '.dsh/skills')
+    const ctx = await setupLocal(home)
+    onTestFinished(async () => { await ctx.fiber.dispose(); await rm(home, { recursive: true, force: true }) })
+    await writeFlatSkill(root, 'valid', 'Valid skill')
+    await writeFlatSkill(root, 'contains-nul', 'Contains NUL', 'a\u0000b')
+    await writeFile(join(root, 'invalid-utf8.md'), Buffer.concat([
+      Buffer.from('---\nname: invalid-utf8\ndescription: Invalid UTF-8\n---\n'), Buffer.of(0xff),
+    ]))
+    const warn = vi.spyOn(ctx.logger, 'warn')
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+    if (mode !== 'host') Object.defineProperty(process, 'platform', { ...platform, value: mode })
+    try {
+      expect((await ctx.skills.list()).map(skill => skill.name)).toEqual(['valid'])
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('binary file'))
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('invalid UTF-8 text'))
+    } finally { Object.defineProperty(process, 'platform', platform) }
+  })
+
+  it('requires the runtime filesystem for project skills in a collaborative Host', async () => {
+    const home = await tempDir('skill-collaboration-home'), project = await tempDir('skill-collaboration-project')
+    const ctx = new Context()
+    onTestFinished(async () => {
+      await ctx.fiber.dispose()
+      await Promise.all([home, project].map(path => rm(path, { recursive: true, force: true })))
+    })
+    ctx.provide('collaborationRequired', true)
+    await writeFlatSkill(join(home, '.dsh/skills'), 'same', 'User skill')
+    await writeFlatSkill(join(project, '.dsh/skills'), 'same', 'Project skill')
+    const control = { signal: new AbortController().signal, invalidate: () => {} }
+    const provider = new SkillFileSystem.FileSystemSkillProvider(ctx, control, {
+      dshHome: join(home, '.dsh'), agentsHome: join(home, '.agents'), watch: false,
+    })
+    onTestFinished(() => provider.dispose())
+    const definitions = async () => {
+      const result = await provider.list({ cwd: project })
+      return Array.isArray(result) ? result : result.candidates
+    }
+    expect(await definitions()).toMatchObject([{ source: 'user-dsh', description: 'User skill' }])
+    const fs = await ctx.plugin(TestFileSystem)
+    const projectSkill = (await definitions()).find(skill => skill.source === 'project-dsh')!
+    expect(projectSkill.description).toBe('Project skill')
+    const backend = ctx.fs as TestFileSystem
+    const resolving = Promise.withResolvers<undefined>(), resume = Promise.withResolvers<undefined>()
+    const statPath = backend.stat.bind(backend)
+    vi.spyOn(backend, 'stat').mockImplementation(async (target, signal) => {
+      if (target.displayPath === join(project, '.git')) {
+        resolving.resolve(undefined)
+        await resume.promise
+      }
+      return await statPath(target, signal)
+    })
+    const pending = definitions()
+    await resolving.promise
+    try { await fs.dispose() }
+    finally { resume.resolve(undefined) }
+    expect(await pending).toMatchObject([{ source: 'user-dsh', description: 'User skill' }])
+    expect(await provider.get(projectSkill, { cwd: project })).toBeUndefined()
   })
 
   it('lets project skills override runtime while runtime overrides custom and user skills', async () => {

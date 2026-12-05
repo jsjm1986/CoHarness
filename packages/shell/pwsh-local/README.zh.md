@@ -104,6 +104,8 @@ if (result.timedOut) console.log('timed out after', result.timeoutMs)
 
 前台 deadline 从 argv 准备开始，并在准备与执行之间保持同一信号和剩余预算。准备阶段超时返回空输出、`timedOut: true`，且 `exitCode` 和 `signal` 均为 `null`；调用方在发布进程前取消仍会拒绝调用。准备晚到的成功或失败不会触发 spawn。
 
+执行器在卸载前持续持有待完成的准备工作。准备收尾时，调用仍可按时返回超时。执行器退出时取消并等待该工作结束，再释放作用域。
+
 ### 不变式与归属
 
 - `graceMs` 预算必须为正有限值且不大于 `MAX_TIMER_DELAY_MS`，这样 Node 就能用一个定时器表示它；无效值在写入处被拒绝。

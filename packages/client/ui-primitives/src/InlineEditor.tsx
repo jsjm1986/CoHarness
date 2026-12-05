@@ -45,6 +45,10 @@ export function InlineEditor({ value, label, onChange, onSave, onCancel, classNa
     }
     fit()
     // A width change rewraps the text; the refit height leaves the width unchanged.
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', fit)
+      return () => { window.removeEventListener('resize', fit) }
+    }
     const observer = new ResizeObserver(fit)
     observer.observe(node)
     return () => { observer.disconnect() }

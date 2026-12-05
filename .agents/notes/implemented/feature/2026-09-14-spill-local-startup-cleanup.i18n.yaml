@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-09-14-spill-local-startup-cleanup.md
 document:
-  en: ec727a06f6bdc5c93bba7e33755b289dc9490843
-  zh: cc7f832990a451486528e447d64d303e6d731b44
+  en: fd142daee47e523166a4dfa484366c0bb7791dd0
+  zh: a729233f167b969102198f2153e8f014e34fbe1e
 /agent-note-spill-local-startup-cleanup:
   en: a897636f576ec3ce
   zh: 945e5c95877576b8
@@ -12,11 +12,11 @@ document:
   en: 79a4655864ec055b
   zh: db692cf488275ad6
 /agent-note-spill-local-startup-cleanup/decision:
-  en: d3fe647a59ecac17
-  zh: 336a43e3ab3a09d1
+  en: 8e99b8113a84d3f7
+  zh: 4a598076b4936c24
 /agent-note-spill-local-startup-cleanup/alternatives-considered:
-  en: 30624933dbe19fbe
-  zh: afc5c23263dda53e
+  en: 8504a4a28898112b
+  zh: 205b6add393cc768
 /agent-note-spill-local-startup-cleanup/consequences:
   en: e66a28c08dfbf3cb
   zh: 1e4d45e02a54f8a4

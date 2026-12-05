@@ -886,6 +886,30 @@ export class GatewayExecutionIdentity {
   }
 
   /**
+   * Resolve the current author of one original queued input for reference ACL checks.
+   * @param subject - authenticated Runtime owning the target Session.
+   * @param value - exact input receipt, target, message identity and original content digest.
+   * @returns the author's public identifier after current target access is verified.
+   */
+  async referenceInputAuthor(subject: RuntimeCredentialSubject, value: unknown): Promise<number> {
+    const request = object(value, ['sessionId', 'inputId', 'messageId', 'contentHash'])
+    const sessionId = identity(request.sessionId)
+    const receiptId = inputId(request.inputId)
+    const messageId = identity(request.messageId)
+    const digest = contentHash(request.contentHash)
+    if (subject.target.kind !== 'project') throw new ExecutionIdentityError(403, 'input reference access requires a project Runtime')
+    return this.inRuntime(subject, async (client, owner) => {
+      const input = await this.receipt(client, owner, sessionId, receiptId)
+      if (input.kind !== 'message' || input.message_id !== messageId || input.content_hash !== digest) {
+        throw new ExecutionIdentityError(403, 'reference input does not match its admission')
+      }
+      const [author] = await eligibleActors(this.nodeId, client, owner, sessionId, [input.created_by_user_id], 'execute')
+      if (author === undefined) throw new ExecutionIdentityError(403, 'reference input author is unavailable')
+      return Number(author.public_id)
+    })
+  }
+
+  /**
    * Record or withdraw the authenticated user's confirmation for this Session and desktop.
    * @param subject - current runtime credential.
    * @param principal - verified interactive requester; no model-provided actor is accepted.

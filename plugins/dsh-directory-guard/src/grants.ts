@@ -30,7 +30,7 @@ export function loadGrants(file: string): Grant[] {
     const record = entry as { path?: unknown; mode?: unknown }
     if (typeof record.path !== 'string' || (record.mode !== 'ro' && record.mode !== 'rw')) continue
     try {
-      grants.push({ path: realpathSync(record.path), mode: record.mode })
+      grants.push({ path: realpathSync.native(record.path), mode: record.mode })
     } catch {
       // Granted directory no longer exists on disk; skip it.
     }

@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-07-27-skill-catalog-hot-refresh.md
 document:
-  en: c44d3f8ebfc292c34ecd1b3cbee3cd7f0278e444
-  zh: 485df70b1cdeb59421a9d97570f1a34eb3fed73e
+  en: 9dd491919ea7475188ee3f017b5ba41f60fcbfe7
+  zh: 52507a0a4412d095a556aaabc2bce34db0316797
 /agent-note-skill-catalog-hot-refresh:
   en: eeb2d5e6949cb6b7
   zh: 67621d79746ea5f3
@@ -12,8 +12,8 @@ document:
   en: 130ae203aa047092
   zh: fe9254a523a98bfd
 /agent-note-skill-catalog-hot-refresh/decision:
-  en: 804ef5708441fed6
-  zh: 4567504281f79ec4
+  en: 85226628a8bf4ec3
+  zh: 0d060b2aac5eba30
 /agent-note-skill-catalog-hot-refresh/verification:
   en: 5e6556b68f77835b
   zh: ff58f2f7aad404ca

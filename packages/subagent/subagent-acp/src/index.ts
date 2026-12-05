@@ -20,7 +20,7 @@ import type {
   SubagentCapabilities,
   SubagentProvider,
 } from '@deepseek-ai/dsh-subagent'
-import { ExternalBindingStore } from '@deepseek-ai/dsh-subagent/external'
+import { ExternalBindingStore, bindExternalMemberRoute, externalMemberIdentity } from '@deepseek-ai/dsh-subagent/external'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import { acpConfigurationFailure, type AcpRunSpec, DEFAULT_DISPOSE_EOF_GRACE_MS, DEFAULT_DISPOSE_GRACE_MS, type PermissionPolicy, startAcpRun } from './run.ts'
 import {
@@ -33,6 +33,7 @@ import {
 
 export const name = 'subagent-acp'
 export const inject = ['subagents', 'subprocess']
+const DEFAULT_PROVIDER_NAME = 'acp'
 
 /** Config: how to spawn and drive the child ACP agent process. */
 export interface Config {
@@ -75,11 +76,13 @@ export interface Config {
    */
   resume?: boolean
   /**
-   * Directory holding the member binding store (`<stateDir>/acp.jsonl`),
+   * Directory holding the member binding store,
    * mapping each durable child session to its ACP session id and pending
    * prompt. Used only when {@link resume} is enabled; defaults under `~/.dsh`.
    */
   stateDir?: string
+  /** Retain the historical shared route and binding filename for one existing named provider. */
+  legacyMemberRoute?: boolean
   /**
    * Workspace override for persistent ACP members; omitted uses the member
    * Session's working directory. Used only with {@link resume}.
@@ -88,7 +91,7 @@ export interface Config {
 }
 
 export const Config: z<Config> = z.object({
-  providerName: z.string().default('acp'),
+  providerName: z.string().default(DEFAULT_PROVIDER_NAME),
   command: z.string().required(),
   args: z.array(z.string()).default([]),
   permission: z.union(['allow', 'reject'] as const).default('reject'),
@@ -96,6 +99,7 @@ export const Config: z<Config> = z.object({
   disposeEofGraceMs: z.number().default(DEFAULT_DISPOSE_EOF_GRACE_MS),
   disposeGraceMs: z.number().default(DEFAULT_DISPOSE_GRACE_MS),
   resume: z.boolean().default(false),
+  legacyMemberRoute: z.boolean().default(false),
   stateDir: z.string(),
   memberCwd: z.string(),
 })
@@ -136,14 +140,14 @@ class AcpProvider implements SubagentProvider {
     name: string,
     ctx: Context,
     config: ResolvedConfig,
-    prepareMember?: (request: ContinuableCreateRequest) => Promise<void>,
+    member?: { route: string; prepare(request: ContinuableCreateRequest): Promise<void> },
   ) {
     this.name = name
     this.ctx = ctx
     this.config = config
-    if (prepareMember !== undefined) {
+    if (member !== undefined) {
       this.agentRouteDefaults = {
-        provider: ACP_MEMBER_ROUTE,
+        provider: member.route,
         model: ACP_MEMBER_MODEL,
       }
       this.prepareContinuable = async (
@@ -151,7 +155,7 @@ class AcpProvider implements SubagentProvider {
       ): Promise<ContinuableCreateSpec> => {
         // Probe once at member creation: a one-shot-only ACP agent is rejected
         // here, before the durable child exists.
-        await prepareMember(request)
+        await member.prepare(request)
         return {}
       }
     }
@@ -195,27 +199,26 @@ class AcpProvider implements SubagentProvider {
   }
 }
 
-export function apply(ctx: Context, config: Config): void {
+export async function apply(ctx: Context, config: Config): Promise<void> {
   // schemastery (Config) has already filled every defaulted field.
   const resolved = config as ResolvedConfig
   assertPositiveFinite('disposeEofGraceMs', resolved.disposeEofGraceMs)
   assertPositiveFinite('disposeGraceMs', resolved.disposeGraceMs)
   const validated: ResolvedConfig = resolved
 
-  // Persistent members need the `llm` service for their model route AND the
-  // `resume` opt-in. Without either the provider stays one-shot only: no
-  // `prepareContinuable`, so continuable starts are rejected.
-  let prepareMember: ((request: ContinuableCreateRequest) => Promise<void>) | undefined
-  const llm = ctx.get('llm')
+  let member: { route: string; prepare(request: ContinuableCreateRequest): Promise<void> } | undefined
   if (validated.resume) {
-    if (llm === undefined) {
+    if (ctx.get('llm') === undefined) {
       throw new Error(
         'subagent-acp: `resume` requires the `llm` service for the member model route',
       )
     }
-    const store = new ExternalBindingStore(
-      join(validated.stateDir ?? join(homedir(), '.dsh', 'external-members'), 'acp.jsonl'),
+    const identity = externalMemberIdentity(
+      validated.legacyMemberRoute ? DEFAULT_PROVIDER_NAME : validated.providerName,
+      DEFAULT_PROVIDER_NAME,
+      ACP_MEMBER_ROUTE,
     )
+    const store = new ExternalBindingStore(join(validated.stateDir ?? join(homedir(), '.dsh', 'external-members'), identity.filename))
     const resolveMember = async (agent: Agent, configured: string | undefined, signal: AbortSignal) => {
       const execution = await resolveChildExecution(ctx, agent, validated.memberCwd ?? configured, signal)
       const memberConfig: AcpMemberConfig = {
@@ -227,12 +230,6 @@ export function apply(ctx: Context, config: Config): void {
       return { execution, transport: new AcpMemberTransport(memberConfig,
         spec => execution.subprocess.spawn({ ...spec, sessionId: agent.id, resourceOrigin: 'execution' })) }
     }
-    prepareMember = async (request) => {
-      assertExternalModelExecution(ctx)
-      assertExternalModelExecution(request.parent.ctx)
-      const { transport } = await resolveMember(request.parent, request.cwd, request.signal)
-      await transport.probe(request.signal)
-    }
     const transport = async (child: SessionId, signal: AbortSignal) => {
       assertExternalModelExecution(ctx)
       const agent = externalMemberAgent(ctx, child)
@@ -241,18 +238,22 @@ export function apply(ctx: Context, config: Config): void {
       store.assertExecution(child, member.execution)
       return member.transport
     }
-    ctx.effect(() => {
-      const registration = llm.registerAdapter(
-        [ACP_MEMBER_ROUTE],
-        new AcpMemberAdapter(transport, store),
-      )
-      return () => { registration() }
-    })
+    const route = bindExternalMemberRoute(ctx, identity.route, new AcpMemberAdapter(transport, store))
+    await route.ready()
+    route.assertAvailable()
+    member = { route: identity.route, async prepare(request) {
+      route.assertAvailable()
+      assertExternalModelExecution(ctx)
+      assertExternalModelExecution(request.parent.ctx)
+      const { transport } = await resolveMember(request.parent, request.cwd, request.signal)
+      await transport.probe(request.signal)
+      route.assertAvailable()
+    } }
   }
   ctx.subagents.registerProvider(new AcpProvider(
     validated.providerName,
     ctx,
     validated,
-    prepareMember,
+    member,
   ))
 }

@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for 2026-12-04-windows-move-source-type-validation.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-04-windows-move-source-type-validation.md
+document:
+  en: 1f9d5731d36b56c4abad12bfcc8dc012670d4c7d
+  zh: 492cddd2aa230a249962a8258f190609cf35eb68
+/agent-note-validate-windows-move-source-types-through-owned-handles:
+  en: 338f18c9f021ed79
+  zh: 4984b2fc16dd4cfc
+/agent-note-validate-windows-move-source-types-through-owned-handles/problem:
+  en: 59b4685669f27137
+  zh: 8f65abfb06176650
+/agent-note-validate-windows-move-source-types-through-owned-handles/decision:
+  en: 919285fb4d980e4b
+  zh: a4f59fdd859fd314
+/agent-note-validate-windows-move-source-types-through-owned-handles/alternatives-considered:
+  en: a6ccf620356124b3
+  zh: 2a3f00b173fdc240
+/agent-note-validate-windows-move-source-types-through-owned-handles/consequences:
+  en: b8f8d57cf14b5909
+  zh: cabdd2722ec468d2
+/agent-note-validate-windows-move-source-types-through-owned-handles/verification:
+  en: cfa1fd51017fb19c
+  zh: 616a77bd0e0a950c

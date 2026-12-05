@@ -867,6 +867,45 @@ describe('PiAiAdapter provider routing', () => {
     expect(server.paths).toEqual(['/chat/completions'])
     expect(server.closedResponses).toBe(1)
   })
+
+  it('retains its model permit until the SDK response acknowledges cancellation', async () => {
+    const ctx = await harness('https://pi-fixture.invalid/v1', { streamIdleTimeoutMs: 20 })
+    onTestFinished(() => ctx.fiber.dispose())
+    const wireRead = Promise.withResolvers<undefined>()
+    const cancelling = Promise.withResolvers<undefined>()
+    const bodyEnded = Promise.withResolvers<undefined>()
+    const released = Promise.withResolvers<undefined>()
+    const caller = new AbortController()
+    const uncertain = vi.fn(async () => {})
+    const release = vi.fn(async () => { released.resolve(undefined) })
+    ctx.provide('resourceBudget', { acquire: async () => ({ signal: new AbortController().signal, uncertain, release }) })
+    const body = new ReadableStream<Uint8Array>({
+      pull() { wireRead.resolve(undefined) },
+      cancel() {
+        cancelling.resolve(undefined)
+        return bodyEnded.promise
+      },
+    }, { highWaterMark: 0 })
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(body, { headers: { 'content-type': 'text/event-stream' } }))
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const pending = assemble(ctx, { model: 'deepseek-flash', messages: [], signal: caller.signal })
+      await wireRead.promise
+      await vi.advanceTimersByTimeAsync(20)
+      expect((await pending).finish).toMatchObject({ kind: 'error', failure: { code: 'TIMEOUT' } })
+      await cancelling.promise
+      expect(uncertain).toHaveBeenCalledOnce()
+      expect(release).not.toHaveBeenCalled()
+      bodyEnded.resolve(undefined)
+      await released.promise
+      expect(release).toHaveBeenCalledOnce()
+    } finally {
+      caller.abort()
+      bodyEnded.resolve(undefined)
+      vi.useRealTimers()
+      fetch.mockRestore()
+    }
+  })
 })
 
 describe('provider profile lifecycle', () => {

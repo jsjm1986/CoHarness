@@ -4,6 +4,12 @@ import type { GatewayConfig } from './config.ts'
 import type { EffectiveGrant } from './projects.ts'
 import { runtimeDirectoryGrants } from './runtime-directory-grants.ts'
 import type { GatewayDeps } from './server.ts'
+import { LinuxRuntimeDirectory, replaceLinuxRuntimeFile } from './linux-runtime-directory.ts'
+
+interface GrantProjectionOptions {
+  existingHome?: boolean
+  systemd?: boolean
+}
 
 /**
  * Write pretty-printed grants to `$DSH_HOME/directory-grants.json`, creating the directory.
@@ -13,7 +19,7 @@ import type { GatewayDeps } from './server.ts'
  * @returns absolute path of the written file
  */
 export function writeGrantsFile(cfg: GatewayConfig, username: string, grants: EffectiveGrant[]): string {
-  return writeRuntimeGrantsFile(join(cfg.usersRoot, username, 'dsh'), grants, cfg.usersRoot)
+  return writeRuntimeGrantsFile(join(cfg.usersRoot, username, 'dsh'), grants, cfg.usersRoot, { systemd: cfg.launcher === 'systemd' })
 }
 
 /**
@@ -21,11 +27,24 @@ export function writeGrantsFile(cfg: GatewayConfig, username: string, grants: Ef
  * @param dshHome - assigned private Runtime directory.
  * @param grants - effective grants for this exact Runtime.
  * @param containmentRoot - managed root under which an ordinary directory may be provisioned.
- * @param options - use an existing home only after the repository verifies its node-private recovery binding; no directory is created.
+ * @param options - use the existing home for a verified recovery binding, and retain directory descriptors for systemd preparation.
  * @returns absolute path of the written projection.
  */
-export function writeRuntimeGrantsFile(dshHome: string, grants: EffectiveGrant[], containmentRoot?: string, options?:{existingHome:true}): string {
+export function writeRuntimeGrantsFile(dshHome: string, grants: EffectiveGrant[], containmentRoot?: string, options?: GrantProjectionOptions): string {
   const resolvedHome = resolve(dshHome)
+  if (options?.systemd === true) {
+    if (!options.existingHome && containmentRoot !== undefined) managedSubpath(resolve(containmentRoot), resolvedHome)
+    const directory = LinuxRuntimeDirectory.open(dshHome, !options.existingHome)
+    try {
+      const existing = lstatSync(directory.entry('directory-grants.json'), { throwIfNoEntry: false })
+      if (existing !== undefined && (!existing.isFile() || existing.nlink !== 1)) throw new Error('Runtime grants projection must be a regular file with one link')
+      replaceLinuxRuntimeFile(directory, 'directory-grants.json', JSON.stringify(grants, null, 2), 0o600, directory.stat())
+      directory.assertCurrent(dshHome)
+      return join(dshHome, 'directory-grants.json')
+    } finally {
+      directory.close()
+    }
+  }
   if(options?.existingHome){
     if(!isAbsolute(dshHome)||dshHome!==resolvedHome||realpathSync(dshHome)!==dshHome)throw new Error('Retained Runtime home must be an existing canonical directory')
   }else if (containmentRoot !== undefined) ensureManagedDirectoryTree(resolve(containmentRoot), resolvedHome)
@@ -62,15 +81,19 @@ export function writeRuntimeGrantsFile(dshHome: string, grants: EffectiveGrant[]
   return path
 }
 
-/** Create a managed directory tree one component at a time without following links. */
-function ensureManagedDirectoryTree(root: string, target: string): void {
+function managedSubpath(root: string, target: string): string[] {
   const nested = relative(root, target)
   if (nested === '' || nested.startsWith(`..${sep}`) || nested === '..' || isAbsolute(nested)) {
     throw new Error(`runtime dsh home is outside its managed root: ${target}`)
   }
+  return nested.split(sep).filter(Boolean)
+}
+
+/** Create a managed directory tree one component at a time without following links. */
+function ensureManagedDirectoryTree(root: string, target: string): void {
   // The managed root itself may be absent, but its parent must be a real
   // directory before creation begins; never let recursive mkdir follow it.
-  const parts = nested.split(sep).filter(Boolean)
+  const parts = managedSubpath(root, target)
   let current = root
   try {
     const rootEntry = lstatSync(current)
@@ -133,7 +156,8 @@ export async function applyGrantsToUser(
       if (storage?.provisioning === 'preparing') continue
       const subject = { ...user, ...storage, runtimeId: target.runtimeId }
       writeRuntimeGrantsFile(storage?.dshHome ?? join(deps.cfg.usersRoot, user.username, 'dsh'),
-        await runtimeDirectoryGrants(subject, deps.projects), deps.cfg.usersRoot,storage?.retainedData?{existingHome:true}:undefined)
+        await runtimeDirectoryGrants(subject, deps.projects), deps.cfg.usersRoot,
+        { existingHome: storage?.retainedData === true, systemd: deps.cfg.launcher === 'systemd' })
       const address = target.runtimeId === undefined ? userId : target
       const state = await deps.instances.stateOf(address)
       if (state !== 'ready' && state !== 'starting') continue

@@ -3,7 +3,7 @@ import type { RuntimeId } from '../src/runtime-catalog.ts'
 import { createHash, generateKeyPairSync, randomUUID } from 'node:crypto'
 import type { AddressInfo } from 'node:net'
 import { createServer } from 'node:http'
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import type { Pool, QueryResultRow } from 'pg'
@@ -111,6 +111,38 @@ describePg('PostgreSQL project creation and mutations', () => {
       WHERE application_name=$1 AND wait_event_type='Lock' AND ($2::text IS NULL OR starts_with(query,$2))) waiting`,
     [applicationName, prefix])).rows[0]!.waiting
   }
+
+  it('does not register a mount for an independently configured backup directory', async () => {
+    const f = await fixture()
+    f.cfg.backupDir = join(f.imports, 'backup')
+    await mkdir(f.cfg.backupDir)
+    await expect(f.service.create({ name: 'Reserved storage', path: f.cfg.backupDir, createdBy: f.creator, actorUserId: f.creator }))
+      .rejects.toThrow('project-path-reserved')
+    const rows = await pool.query('SELECT 1 FROM harness.project_mounts WHERE organization_id=$1', [f.context.organizationId])
+    expect(rows.rowCount).toBe(0)
+    const regular = join(f.imports, 'workspace')
+    await mkdir(regular)
+    await expect(f.service.create({ name: 'Shared workspace', path: regular, createdBy: f.creator, actorUserId: f.creator }))
+      .resolves.toMatchObject({ name: 'Shared workspace' })
+  })
+
+  it('seeds the configured Steward workspace and keeps ordinary imports and sibling paths reserved', async () => {
+    const f = await fixture()
+    const root = join(f.root, 'steward')
+    const config = testConfig(f.root, { HGW_STEWARD: 'on', HGW_STEWARD_ROOT: root })
+    const workspace = config.steward.workspacePath
+    const sibling = join(root, 'other')
+    await mkdir(workspace, { recursive: true })
+    await mkdir(sibling)
+    const service = new PostgresProjectService(f.context, config)
+
+    await expect(service.create({ name: 'Ordinary project', path: workspace, createdBy: f.creator, actorUserId: f.creator }))
+      .rejects.toThrow('project-path-reserved')
+    await expect(service.ensureSteward({ name: 'Steward', path: sibling })).rejects.toThrow('project-path-reserved')
+    const seeded = await service.ensureSteward({ name: 'Steward', path: workspace })
+    expect(seeded.path).toBe(await realpath(workspace))
+    await expect(service.stewardProject()).resolves.toEqual({ id: seeded.id, name: seeded.name, path: seeded.path })
+  })
 
   it.each(['administrator', 'owner', 'disabled-account', 'deleted-account', 'disabled-membership', 'missing-membership', 'disabled-organization'] as const)(
     'requires current administrator authority for removal (%s)', async state => {
@@ -1174,6 +1206,7 @@ describePg('PostgreSQL project creation and mutations', () => {
   it('removes only the new managed directory when an insert rolls back', async () => {
     const { cfg, context, creator, service } = await fixture()
     const retained = await service.createManaged({ name: 'Retained', ownerUserId: creator })
+    if (process.platform !== 'win32') expect((await stat(retained.path)).mode & 0o777).toBe(0o770)
     await writeFile(join(retained.path, 'retained.txt'), 'retained')
     await expect(service.createManaged({ name: 'Retained', ownerUserId: creator })).rejects.toThrow('duplicate project name')
     expect(await readdir(cfg.userProjectsRoot)).toEqual([basename(retained.path)])

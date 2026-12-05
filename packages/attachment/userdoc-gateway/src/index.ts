@@ -37,14 +37,18 @@ export class GatewayUserDocStore extends UserDocStore {
   readonly limits: UserDocLimits
 
   /**
-   * @param ctx - provider's service-registration context.
    * @param transport - disposal-owned authenticated transport.
    * @param descriptor - validated server limits and independently confirmed public root.
    */
-  constructor(ctx: Context, private readonly transport: DocumentTransport, descriptor: { root: string; limits: UserDocLimits }) {
-    super(ctx)
+  constructor(private readonly transport: DocumentTransport, descriptor: { root: string; limits: UserDocLimits }) {
+    super()
     this.root = descriptor.root
     this.limits = Object.freeze({ ...descriptor.limits, upload: Object.freeze({ ...descriptor.limits.upload }) })
+  }
+
+  /** Wait for retained consumers before shutting down the provider transport. */
+  async dispose(): Promise<void> {
+    await this.disposeAfterConsumers(() => this.transport.dispose())
   }
 
   resolveTarget(input: ResolveUserDocTarget): Promise<UserDocTarget> {
@@ -134,7 +138,14 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     if (!Object.hasOwn(Config.dict!, key)) throw new Error(`Unknown Gateway document option: ${key}`)
   }
   const transport = new DocumentTransport(ctx, config)
+  const owner: { store?: GatewayUserDocStore } = {}
+  const closeTransport = ctx.effect(() => () => owner.store?.dispose() ?? transport.dispose(),
+    'userdoc-gateway: pending document requests')
   const descriptor = await transport.call({ kind: 'describe' })
   transport.bindRoot(descriptor.root, resolve(expandHomePath(config.documentRoot)))
-  new GatewayUserDocStore(ctx, transport, descriptor)
+  const service = owner.store = new GatewayUserDocStore(transport, descriptor)
+  ctx.effect(function* () {
+    yield closeTransport
+    yield ctx.provide('userDocs', service)
+  }, 'userdoc-gateway: document store')
 }

@@ -2393,6 +2393,20 @@ describe('trace and exact read rendering', () => {
     expect(text(result)).toContain(new Date(session.snapshotEvents()[0]?.time ?? 0).toISOString())
   })
 
+  it('renders a safe-integer log timestamp outside the ISO date range', async () => {
+    const mounted = await mount()
+    const time = Number.MAX_SAFE_INTEGER
+    const session = mounted.ctx.sessions.create(SessionId('wide-time'), {
+      meta: { cwd: '/work' },
+      seed: [{
+        type: 'user/message', seq: SessionSeq(0), time, surfaceOp: 'append',
+        data: createUserMessage({ content: [{ type: 'text', text: 'recorded prompt' }], source: { kind: 'user' } }),
+      }],
+    })
+    const result = await mounted.call('session_event_trace', { session_id: session.id, seq: 0 })
+    expect(text(result)).toContain(String(time))
+  })
+
   it('renders unabridged fenced target JSON and readable semantic or log-only neighbor summaries', async () => {
     const mounted = await mount()
     const session = createSession(mounted.ctx, 'read', '/work')

@@ -65,6 +65,7 @@ kind: "package-reference"
 | `closeTimeoutMs` | `5,000` | 传输关闭与待处理本地工作停稳的预算 |
 | `expandTemplates` | `false` | 在运行时解析传输字符串中的 `${credential:REF}`，并在诊断中脱敏解析出的值 |
 | `url` / `headers` | — | streamable-http：端点 URL 与额外请求标头 |
+| `maxResponseBytes` | `16,777,216` | streamable-http 单次 HTTP 响应或持久 GET 流中单个事件的解码字节上限 |
 | `toolCallTimeoutMs` | `60,000` | 每次 `tools/call` 或资源请求的超时 |
 | `maxInstructionBytes` | `32,768` | 包括服务器归属信息在内的服务器指令 UTF-8 字节上限；超出时连接失败 |
 | `failOnStartupError` | `false` | 初始连接或工具同步失败时拒绝插件激活 |
@@ -74,6 +75,8 @@ kind: "package-reference"
 | `reconnect.maxAttempts` | `10` | 每次中断内连续失败尝试次数上限，超出后放弃 |
 
 生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-mcp-client)是每个受支持字段的穷尽式真源。
+
+Streamable HTTP 接受不含内嵌凭据的 HTTP 和 HTTPS URL。重定向必须保持同源和 HTTP 方法。可以显式配置私有端点。
 
 启动后，服务器的工具会以 `mcp__<serverName>__<tool>` 形式出现——试着用一条提示词调用其中一个。如果初始连接失败，harness 仍会启动，但该服务器的工具不会出现，并会记录一条错误。设置 `failOnStartupError: true` 会拒绝插件激活；[app-boot 的启动策略](../../boot/app-boot/README.zh.md)仍允许可选 MCP 配置项失败，而不中止 harness。
 
@@ -106,7 +109,7 @@ kind: "package-reference"
 
 凭据通知只在解析值发生变化时重建连接；同值通知保留连接及其重连预算。旧连接必须先关闭并完成本地清理，替代连接才会启动。清理未完成时，替代连接会被阻止，直到 Host 重启。
 
-启用模板展开后，失败诊断、工具调用失败与 MCP `isError` 工具结果文本保留上游消息，但会把本实例解析出的每个值（包括早期轮换值与 URL 编码形式）替换为 `[redacted]`。成功的工具结果保留原内容。
+启用模板展开后，失败诊断、工具调用失败与 MCP `isError` 工具结果文本保留上游消息，但会把本实例解析出的每个值（包括早期轮换值以及字面字符与百分号编码混合的形式）替换为 `[redacted]`。其余诊断文字保留原样。成功的工具结果保留原内容。
 
 `mcp/tool-call` 瀑布事件包裹传输发送。服务专属政策必须向下委派无关命名空间，并在准入本服务请求后调用 `next()`。调用独有的信号可增加撤权取消而不修改原始工具执行；MCP 标准结果和图片处理保持不变。
 
@@ -141,7 +144,7 @@ kind: "package-reference"
 | [`src/tools.ts`](src/tools.ts) | 工具桥接：发现、命名、注册交换、执行、图片投影 |
 | [`src/transport.ts`](src/transport.ts) | 托管 stdio 与 SDK Streamable HTTP 传输工厂 |
 | [`src/managed-stdio.ts`](src/managed-stdio.ts) | 本地进程准入、SDK 编解码与发现、可重试的进程范围清理 |
-| [`src/status.ts`](src/status.ts) | 按 Fiber 关联的状态单元，保留最终清理结果 |
+| [`src/status.ts`](src/status.ts) | 由 Fiber 持有的状态单元，保留最终清理结果 |
 | [`src/probe.ts`](src/probe.ts) | 一次性探测：连接、识别、列出工具、关闭——不注册任何内容 |
 | [`src/deadline.ts`](src/deadline.ts) | 启动与探测预算背后的共享结算截止时间 |
 | [`src/diagnostic.ts`](src/diagnostic.ts) | 原因链诊断与秘密值脱敏 |
@@ -152,17 +155,19 @@ kind: "package-reference"
 <a id="lifecycle-and-sync"></a>
 ### 生命周期与同步
 
-`apply` 解析重连策略、在当前注册作用域内预留 `serverName`、启动监督器，并等待初始连接加发现完成。独立 agent（智能体）作用域可以复用相同 namespace，因为其工具与传输彼此隔离；同一作用域内重复会在加载时失败。监督器把所有同步——初始、通知与重连——串行到同一条队列，因此两次同步绝不会交错执行各自的先 dispose 后注册交换。dispose 会取消待执行的重连、关闭协商中的传输或已绑定的客户端、等待进行中的尝试与排队同步完全停稳，然后注销当前世代。
+`apply` 解析重连策略、预留 `serverName`、启动监督器，并等待初始连接和发现完成。每个 Cordis 根 Context 持有其各个注册作用域中的名称预留，其中包括一个无作用域的命名空间。同一根 Context 和作用域内的重名会在加载时失败。不同作用域或不同根 Context 可以复用名称。监督器在同一条队列中串行处理初始同步、通知同步与重连，使注册交换按顺序执行。释放操作会取消待执行的重连、关闭协商中的传输或已绑定的客户端、等待进行中的尝试与排队同步完全停稳，然后注销当前世代。
 
 SDK 通过旧版通知或现代协议订阅接收工具列表变化。监督器将每次重新同步排队；获取失败时保留之前的注册代，注册冲突则回滚本次尝试。每次故障共享一个尝试预算：连续失败达到 `maxAttempts` 后注销工具并停止重连；连接持续超过 `maxDelayMs` 则重置预算。
 
-组合多个实例的管理器（如 `dsh-mcp-manager`）通过 `connectionStatusOf(fiber)` 观察单个实例。句柄在同一 Fiber 重载后仍然存活，并在释放后保留最终连接与清理结果；最终释放会解除其观察者。状态观察者可在重载期间释放该 Fiber；清理仍会覆盖该次连接尝试。`probeServer(ctx, config, options)` 在不预留名称、不注册工具的情况下测试服务器。其 `timeoutMs` 共同约束模板解析、连接与列举，独立于运行时 `startupTimeoutMs`；清理使用 `closeTimeoutMs` 并单独报告 `closeConfirmed`。已确认的传输关闭仍可能携带 `cleanupError`；未确认关闭或清理错误都会阻止同一 Fiber 上的替代连接。
+组合多个实例的管理器（如 `dsh-mcp-manager`）通过 `connectionStatusOf(fiber)` 观察单个实例。实际插件 Fiber 在重载期间持有状态单元，并在释放后保留最终连接与清理结果。最终释放会解除其观察者。状态观察者可在重载期间释放该 Fiber，清理仍会覆盖该次连接尝试。`probeServer(ctx, config, options)` 在不预留名称、不注册工具的情况下测试服务器。其 `timeoutMs` 共同约束模板解析、连接与列举，独立于运行时 `startupTimeoutMs`。清理使用 `closeTimeoutMs` 并单独报告 `closeConfirmed`。已确认的传输关闭仍可能携带 `cleanupError`。未确认关闭或清理错误都会阻止同一 Fiber 上的替代连接。
 
 ### 工具执行内部细节
 
 工具调用向 SDK 提供原始名称、完整工具定义、JSON 参数、取消信号及配置的超时。SDK 负责协议校验、已声明输出 schema 的校验和现代协议请求 header。成功结果规范值为 `{ content: JsonValue[], structuredContent? }`，为编程调用方及 PTC 模式保留有效的 MCP JSON 块。MCP `isError` 结果会在图片持久化前抛出。桥接器在保存前校验整批图片；拒绝时将每张图片投影为诊断文本。
 
-stdio 发现与服务分别使用经过准入的进程。发现进程不能执行 `initialize`；SDK 判断现代或旧版兼容性后，才由新的服务进程采用该结果。重连会等待旧受管范围停止。活跃 Agent 注册作用域提供捕获的 Session；全局服务器使用 Runtime 基础设施归属。关闭失败会记录到该 Fiber 的状态单元中——释放仍会停稳并释放命名空间，但同一 Fiber 在 Host 重启前不能挂载替代连接。
+stdio 发现与服务分别使用经过准入的进程。 两个进程均使用该次连接解析出的命令、参数、环境和工作目录。启用模板展开时，原始 stderr 不写入 Host 日志。协议消息停止时，SDK 收到关闭通知。受管进程范围退出且资源上报成功后，才确认 stdio 关闭。发现进程不能执行 `initialize`；SDK 判断现代或旧版兼容性后，才由新的服务进程采用该结果。重连会等待旧受管范围停止。活跃 Agent 注册作用域提供捕获的 Session；全局服务器使用 Runtime 基础设施归属。关闭失败会记录到该 Fiber 的状态单元中——释放仍会停稳并释放命名空间，但同一 Fiber 在 Host 重启前不能挂载替代连接。
+
+一次性探测完成后释放私有子进程提供方及其 Cordis effect。
 
 `mountMcpClient(ctx, config)` 为编程所有者提供 `ready` 与 `dispose()`。`dispose()` 在 `closeTimeoutMs` 内完成，未完成的清理记录在状态单元中而不抛出；该记录未完成期间，再次调用会重试 stdio 所有者仍保留的进程清理，并记录新的结果。释放依赖或独占浏览器预留前，必须等待此释放器并读取 `connectionStatusOf(fiber).closure()`；Cordis 作用域释放通过日志报告子项错误。Loader 的 `apply` 使用同一句柄完成激活。
 

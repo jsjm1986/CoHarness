@@ -142,6 +142,41 @@ describe('real Loader composition', () => {
     }
   })
 
+  it('holds the local filesystem while a separately unloading HTTP plugin finishes its admitted read', async () => {
+    const ctx = await load()
+    const origin = `http://127.0.0.1:${String(ctx.webServer.port)}`
+    const fetch = authenticatedFetch(ctx, origin)
+    const entered = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    const original = LocalUserDocStore.prototype.list.bind(ctx.userDocs)
+    const reading = vi.spyOn(LocalUserDocStore.prototype, 'list').mockImplementation(async (signal) => {
+      entered.resolve(undefined)
+      await release.promise
+      return original(signal)
+    })
+    const pending = fetch(`${origin}/api/documents`)
+    try {
+      await entered.promise
+      const entries = [...ctx.loader.entries()]
+      const http = entries.find(entry => entry.options.name === '@deepseek-ai/dsh-host-userdoc-http')?.fiber
+      const provider = entries.find(entry => entry.options.name === '@deepseek-ai/dsh-userdoc-local')?.fiber
+      if (http === undefined || provider === undefined) throw new Error('Document plugins failed to load.')
+      const stoppingHttp = http.dispose()
+      expect((await fetch(`${origin}/api/documents`)).status).toBe(404)
+      const stoppingProvider = provider.dispose()
+      expect((await fetch(`${origin}/api/documents`)).status).toBe(404)
+      release.resolve(undefined)
+      const response = await pending
+      expect(response.status).toBe(200)
+      expect(await response.json()).toMatchObject({ documents: [] })
+      await Promise.all([stoppingHttp, stoppingProvider])
+    } finally {
+      release.resolve(undefined)
+      reading.mockRestore()
+      await pending
+    }
+  })
+
   it('retains queued catalog delivery after removing the HTTP route', async () => {
     const entered = Promise.withResolvers<undefined>()
     const release = Promise.withResolvers<undefined>()

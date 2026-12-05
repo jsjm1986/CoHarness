@@ -33,7 +33,7 @@ export class BrowserController {
     this.navigation = new BrowserNavigation(options.initial)
     this.frame = new IframeImpl(
       () => { this.reload() },
-      (revision) => { this.frameLoaded(revision) },
+      (revision, origin) => { this.frameLoaded(revision, origin) },
     )
     options.signal.addEventListener('abort', () => { this.dispose() }, { once: true })
   }
@@ -95,8 +95,14 @@ export class BrowserController {
     this.frame.setDocument({ target: request.target, src: request.target.url, revision: request.revision })
   }
 
-  private frameLoaded(revision: number): void {
-    if (this.disposed) return
+  private frameLoaded(revision: number, origin?: string): void {
+    if (this.disposed || this.frame.getSnapshot().document?.revision !== revision) return
+    if (origin === this.options.applicationOrigin && origin !== 'null') {
+      this.frame.clearDocument()
+      this.navigation.addressFailed('application-origin')
+      this.publish()
+      return
+    }
     const previous = this.navigation.snapshot
     this.navigation.frameLoaded(revision)
     if (this.navigation.snapshot !== previous) this.publish()
@@ -135,8 +141,8 @@ export interface BrowserInjected {
   reload(tabId: TabId): void
   /** @param tabId - tab occurrence. */
   toggleSandbox(tabId: TabId): void
-  /** @param tabId - tab occurrence. @param revision - rendered document revision. */
-  reportLoaded(tabId: TabId, revision: number): void
+  /** @param tabId - tab occurrence. @param revision - rendered document revision. @param origin - readable final document origin. */
+  reportLoaded(tabId: TabId, revision: number, origin?: string): void
   /** @param tabId - tab occurrence. @param revision - rendered document revision that emitted `error`. */
   reportLoadFailed(tabId: TabId, revision: number): void
 }
@@ -180,7 +186,7 @@ export function createBrowserControllers(
     goForward: (tabId) => { controller(tabId)?.goForward() },
     reload: (tabId) => { controller(tabId)?.reload() },
     toggleSandbox: (tabId) => { controller(tabId)?.frame.toggleSandbox() },
-    reportLoaded: (tabId, revision) => { controller(tabId)?.frame.reportLoaded(revision) },
+    reportLoaded: (tabId, revision, origin) => { controller(tabId)?.frame.reportLoaded(revision, origin) },
     reportLoadFailed: (tabId, revision) => { controller(tabId)?.frame.reportLoadFailed(revision) },
   }
 }

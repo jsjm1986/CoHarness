@@ -38,9 +38,10 @@ kind: "package-reference"
 - 运行时注册 `connection/authenticate` provider，使 Connection 在浏览器令牌交换与 Cookie 之前就向 index、`/api`、通用通道和事件流放行已验证的 principal；经 Gateway 启动的进程绝不单独接受浏览器凭据。每个受限用途的断言只接受其声明的 HTTP 方法和路径，绝不能提供 index 或开启事件流。
 - `connection/request` 监听器要求 `x-dsh-gateway-principal`，验证其签名、有效期、组织、scope、运行时身份和 generation，再通过请求局部的 `current()` / `requireCurrent()` 暴露它。
 - 已分配环境在私有凭据与每份 principal 中携带相同 `runtimeId`。旧式单实例组合在两者中都省略它；不匹配或仅一方省略时拒绝认证。
-- `interactive()` 只在认证 HTTP 操作仍活动时暴露该主体。`current()` 标识起始认证分发，并可以沿异步上下文传递；它不会向脱离请求的工作授予交互权限。
-- `request()` 只接受凭据 loopback origin 上的绝对 `/internal/runtime/` 路径，加入私有 bearer token，并且只在调用方明确要求时转发浏览器 principal。
+- `interactive()` 只在认证 HTTP 操作仍活动时暴露该主体。`current()` 标识起始认证分发，并可以沿异步上下文传递；它不会向脱离请求的工作授予交互权限。Agent 驱动器从清除请求上下文后开始运行。
+- `request()` 只接受凭据 loopback origin 上的绝对 `/internal/runtime/` 路径，并拒绝重定向。它加入私有 bearer token，并且只在调用方明确要求时转发浏览器 principal。
 - 执行输入和会话登记可使用当前 HTTP 操作的 UUID 关联耗时。UUID 不参与授权判定。
+- 会话创建登记会返回所有者当前的授权请求。使用工厂函数登记时，所有者可在原请求权限下重试准备。取消登记只移除该次登记。
 - 流式请求体明确提供 `duplex: 'half'`；传输保留这一 Node fetch 选项，不缓冲请求体。
 - 私有 `/api/internal/gateway/readiness` 端点只接受 nonce、由启动 token 和精确运行时身份派生的 HMAC，并返回匹配的响应证明；运行时端口上的任意监听器都不能满足 Gateway 的就绪检查。 `requiredPlugins` 默认空列表；每个配置的 Loader 条目 id 必须恰好对应一个已激活条目。Loader 缺失、条目不存在、未激活或存在歧义均返回503。Gateway 组合要求模型治理、执行授权及已启用的目录守卫。
 - 凭据和 principal 断言在各自的解析与请求边界失败关闭。运行时 bearer token 不会通过公开服务字段暴露。
@@ -61,6 +62,8 @@ kind: "package-reference"
 可选的 `personalDraft` 声明将普通个人主体绑定到确切分配的 Runtime 及一次预备 HTTP 操作。`prepare` 仅用于 `POST /api/prepare/v1/session.create`。`admit-input` 仅用于 `POST /api/admit/v1/session.prompt`。执行提供者只在原 HTTP 请求仍活跃时使用该声明。缺少声明时沿用常规登记。
 
 项目凭据会在应用根上下文中保留[协作要求](../collaboration/README.zh.md#application-authorization)，覆盖运行时或授权提供方的替换过程。
+
+项目启动凭据携带运维批准的索引完整 URL。Runtime 校验后向 Gateway Execution 提供只读副本。缺少字段的项目凭据允许零个来源。
 
 独立入口 `./steward-statement` 为 steward 审批工具和 Gateway 执行器归类 SQL。执行器应用对应的事务与审批规则。
 

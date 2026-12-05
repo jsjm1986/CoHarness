@@ -1,9 +1,9 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { SandboxPolicy } from '@deepseek-ai/dsh-sandbox'
 import { launcherPath } from '@deepseek-ai/node-addon-system/landlock-run'
@@ -100,6 +100,35 @@ describe.skipIf(!landlockUsable)('sandbox-local: real Landlock confinement throu
     const denied = await runConfined(sandbox, `echo hi > ${outside}/denied.txt`, { mode: 'workspace-write', workspaceRoot: workdir })
     expect(denied.result.status).not.toBe(0)
     expect(existsSync(join(outside, 'denied.txt'))).toBe(false)
+  })
+
+  it('keeps service credentials private while allowing writes to an adjacent directory', async () => {
+    const workdir = await tempDir(homedir())
+    const credentials = join(workdir, '..credentials')
+    const documents = join(workdir, 'documents')
+    await mkdir(credentials)
+    await mkdir(documents)
+    const privateFile = join(credentials, 'test.txt')
+    const output = join(documents, 'output.txt')
+    await writeFile(privateFile, 'synthetic credential')
+    vi.stubEnv('CREDENTIALS_DIRECTORY', credentials + '/')
+    onTestFinished(() => { vi.unstubAllEnvs() })
+    const sandbox = await provider()
+    const test = `
+      import assert from 'node:assert/strict'
+      import { readFileSync, writeFileSync } from 'node:fs'
+      assert.throws(() => readFileSync(process.argv[1]), { code: 'EACCES' })
+      assert.throws(() => writeFileSync(process.argv[1], 'denied'), { code: 'EACCES' })
+      writeFileSync(process.argv[2], 'allowed')
+    `
+    const confined = await sandbox.confine(
+      [process.execPath, '--input-type=module', '-e', test, privateFile, output],
+      { mode: 'workspace-write', workspaceRoot: workdir },
+    )
+    const result = spawnSync(confined.argv[0]!, confined.argv.slice(1), { timeout: 30_000, encoding: 'utf8' })
+    expect(result.status, result.stderr).toBe(0)
+    expect(readFileSync(privateFile, 'utf8')).toBe('synthetic credential')
+    expect(readFileSync(output, 'utf8')).toBe('allowed')
   })
 
   it('workspace-write grants the host /tmp (the documented Landlock-profile difference)', async () => {

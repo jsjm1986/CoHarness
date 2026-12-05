@@ -1695,3 +1695,18 @@ describe('module graph order', () => {
       .toThrow('module graph cycle @fixture/cycle-a -> @fixture/cycle-b -> @fixture/cycle-a')
   })
 })
+
+it('withdraws queued graph reconciliation when the owning service unloads', async () => {
+  const { context, route } = constructWithRoute([], { contextBaseUrl: new URL('./', import.meta.url).href })
+  await route
+  const queue = vi.spyOn(globalThis, 'queueMicrotask').mockImplementation(() => {})
+  emitLoaderEntryChange(context, '@fixture/retired')
+  const pending = queue.mock.calls[0]?.[0]
+  queue.mockRestore()
+  expect(pending).toBeTypeOf('function')
+  const loader = context.loader
+  await context.fiber.dispose()
+  const entries = vi.spyOn(loader, 'entries')
+  pending?.()
+  expect(entries).not.toHaveBeenCalled()
+})

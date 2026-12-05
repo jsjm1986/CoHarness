@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for 2026-12-01-reviewed-data-and-dispatch-boundaries.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-01-reviewed-data-and-dispatch-boundaries.md
+document:
+  en: 2dafb4c8787acdc68b88751c5b417c718c3327e4
+  zh: cd2ae42eb3171643b21201574d5774d353580fea
+/agent-note-protect-stored-data-and-report-accepted-work-accurately:
+  en: 9d6215575c2e9d6f
+  zh: a7fb7155d84906d6
+/agent-note-protect-stored-data-and-report-accepted-work-accurately/problem:
+  en: 05a5cd237d0947dd
+  zh: d93ab9422ece1dfe
+/agent-note-protect-stored-data-and-report-accepted-work-accurately/decision:
+  en: 61aea42dc3caf5b9
+  zh: 60dfa79f0ee81c26
+/agent-note-protect-stored-data-and-report-accepted-work-accurately/alternatives-considered:
+  en: 6b7ece777c2b4b46
+  zh: 2dc5cfc070481311
+/agent-note-protect-stored-data-and-report-accepted-work-accurately/consequences:
+  en: 039a7593f908795d
+  zh: 61227ca83aa23683
+/agent-note-protect-stored-data-and-report-accepted-work-accurately/verification:
+  en: 8bc5c0c753ed4374
+  zh: acfe308e39e781e5

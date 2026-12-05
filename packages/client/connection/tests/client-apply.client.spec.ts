@@ -974,3 +974,30 @@ it('pins pooled private resources to their owning Runtime without changing the b
   const documents = new URL(pooled.privateResourceUrl!('/api/documents/scope/content?scope=personal&dshNode=node-b'), 'https://gateway.example')
   expect(documents.searchParams.has('dshRuntime')).toBe(false)
 })
+
+it.each(['provider', 'consumer first', 'root'])('keeps authenticated fetch until connection consumers finish %s disposal', async (order) => {
+  const ctx = new Context()
+  mountedContexts.push(ctx)
+  const original = globalThis.fetch
+  const owner = ctx.plugin((scope) => {
+    installConnection(scope, { location: { origin: 'https://harness.example', hostname: 'harness.example' } })
+  })
+  await owner
+  const wrapped = globalThis.fetch
+  expect(wrapped).not.toBe(original)
+  const started = Promise.withResolvers<undefined>()
+  const finish = Promise.withResolvers<undefined>()
+  const dependent = ctx.inject(['connection'], (scope) => {
+    scope.effect(() => async () => { started.resolve(undefined); await finish.promise })
+  })
+  await dependent
+  const retiring = order === 'consumer first' ? dependent.dispose() : undefined
+  if (retiring !== undefined) await started.promise
+  const disposing = order === 'root' ? ctx.fiber.dispose() : owner.dispose()
+  try {
+    await started.promise
+    await new Promise<void>((resolve) => { setImmediate(resolve) })
+    expect(globalThis.fetch).toBe(wrapped)
+  } finally { finish.resolve(undefined); await Promise.all([disposing, retiring]) }
+  expect(globalThis.fetch).toBe(original)
+})

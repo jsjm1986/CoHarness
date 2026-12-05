@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/cookbook/extension-cookbook.md
 document:
-  en: 05778572fdbab3a3008164fc7756a3fda281a594
-  zh: 9839344f6efceef5bb99e4a0b05356e6f46aafb9
+  en: b831e7ca6f9988fec948d4f22c945d7d51ccfd8e
+  zh: ae9b24e58ae19de66533b4a2804bbdc5f45a2f3b
 /cookbook-extension-plugin-shapes:
   en: 206362f325ef81e3
   zh: d9a98b400f6666a9
@@ -18,8 +18,8 @@ document:
   en: bfae17cfe150ce80
   zh: 2aaa94d20e2b51f3
 /cookbook-extension-plugin-shapes/an-external-protocol-driver:
-  en: fc5e0d074214eaaf
-  zh: aac2bf67d6e7b30a
+  en: fdea757f66c3fa60
+  zh: ab76e480427d8af1
 /cookbook-extension-plugin-shapes/runnable-wirings:
   en: c42484c46c67887a
   zh: 3d9bbfdd8fd12529

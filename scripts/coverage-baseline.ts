@@ -521,7 +521,6 @@ export const coverageBaselineFiles: readonly string[] = [
   'packages/client/ui-conversation/src/client/chat/register-node-renderers.ts',
   'packages/client/ui-conversation/src/client/chat/stat-dialog.ts',
   'packages/client/ui-conversation/src/client/chat/step-process.ts',
-  'packages/client/ui-conversation/src/client/chat/token-format.ts',
   'packages/client/ui-conversation/src/client/chat/turn-assistant.ts',
   'packages/client/ui-conversation/src/client/chat/turn-trigger.ts',
   'packages/client/ui-conversation/src/client/contract/assistant-content.ts',

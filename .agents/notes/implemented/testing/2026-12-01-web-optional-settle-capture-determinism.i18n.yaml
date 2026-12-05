@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-01-web-optional-settle-capture-determinism.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/testing/2026-12-01-web-optional-settle-capture-determinism.md
+document:
+  en: 3eb0fd6e28072ab1a1b06a933224f8d1679fd399
+  zh: abec265d45fe567c2c24c551b7bfa84d7f9c8269
+/agent-note-web-captures-await-optional-entry-settlement:
+  en: f807365ebdf71ba7
+  zh: 0f0f5da790f3b847
+/agent-note-web-captures-await-optional-entry-settlement/problem:
+  en: b886dea2b97e3bca
+  zh: 252405d007a810bc
+/agent-note-web-captures-await-optional-entry-settlement/decision:
+  en: 5d0564cd067c663e
+  zh: 756baa9db35617a7
+/agent-note-web-captures-await-optional-entry-settlement/alternatives-considered:
+  en: ecb66d876d1003fb
+  zh: 2e1394b73e93c5e9
+/agent-note-web-captures-await-optional-entry-settlement/consequences:
+  en: 34d5a9aa36b40e42
+  zh: 41bb73d1d9f8479e

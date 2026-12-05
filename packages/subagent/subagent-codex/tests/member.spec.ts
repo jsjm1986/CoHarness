@@ -123,6 +123,7 @@ function fakeChild(): FakeChild {
     resolveDone({ exitCode: 0, signal: null })
   }
   const handle: SubprocessHandle = {
+    pid: undefined,
     control: undefined,
     stdin: toChild,
     stdout: fromChild,
@@ -699,6 +700,23 @@ describe('CodexMemberSession', () => {
 })
 
 describe('codex member plugin', () => {
+  it('binds the member route when LLM starts after the provider and when LLM is replaced', async () => {
+    const ctx = new Context()
+    contexts.push(ctx)
+    provideWorkingDirectoryFixture(ctx)
+    await ctx.plugin(SubagentRuntime)
+    await ctx.plugin(LocalSubprocessRuntime)
+    await ctx.plugin(codex, { stateDir: root() })
+    const provider = ctx.subagents.getProvider('codex')!
+    const route = provider.agentRouteDefaults!.provider
+    const first = await ctx.plugin(LlmRuntime)
+    expect(ctx.llm.listProviders().map(entry => entry.id)).toEqual([route])
+    await first.dispose()
+    await ctx.plugin(LlmRuntime)
+    expect(ctx.subagents.getProvider('codex')!.agentRouteDefaults!.provider).toBe(route)
+    expect(ctx.llm.listProviders().map(entry => entry.id)).toEqual([route])
+  })
+
   it.each([false, true])('routes member and one-shot processes to their selected world (remote=%s)', async (remote) => {
     const dir = root()
     const ctx = new Context()

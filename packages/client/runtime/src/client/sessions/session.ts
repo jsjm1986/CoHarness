@@ -249,7 +249,7 @@ export class Session implements SessionFace {
     /** Durable admission may precede the queue publication noticing its claim. */
     admitted?: readonly ImageAttachmentRef[]
     readonly onRetire?: ((retirement: PendingSubmissionRetirement) => void) | undefined
-    retiring: boolean
+    retirement?: { attachments: readonly ImageAttachmentRef[]; cancel?: () => void }
   }>()
 
   /**
@@ -427,7 +427,7 @@ export class Session implements SessionFace {
       text: input.text,
       images: input.images,
     }]
-    this.submissionSettlements.set(requestId, { placement, onRetire: input.onRetire, retiring: false })
+    this.submissionSettlements.set(requestId, { placement, onRetire: input.onRetire })
     this.promptAttempted = true
     this.notifier.markDirty()
     return {
@@ -1199,6 +1199,7 @@ export class Session implements SessionFace {
 
   /** Stop in-flight history work and release submission observers for this scope. */
   dispose(): void {
+    if (this.disposed) return
     this.disposed = true
     this.stagedReceipt?.journal.close()
     this.stagedReceipt = undefined
@@ -1213,10 +1214,16 @@ export class Session implements SessionFace {
     this.historyExpansionPromise = null
     this.openPromise = null
     this.fillPromise = null
+    const failures: unknown[] = []
     for (const [requestId, settlement] of [...this.submissionSettlements]) {
-      if (settlement.admitted !== undefined) this.scheduleObservedRetirement(requestId, settlement.admitted)
-      else this.retireFailedSubmission(requestId)
+      settlement.retirement?.cancel?.()
+      const attachments = settlement.retirement?.attachments ?? settlement.admitted
+      try {
+        this.finishSubmission(requestId, attachments === undefined ? { reason: 'failed' } : { reason: 'observed', attachments })
+      } catch (error) { failures.push(error) }
     }
+    this.notifier.dispose()
+    if (failures.length) throw new AggregateError(failures, 'Failed to release Session submissions')
   }
 
   /** Rebuild the current window after a low-frequency Definition or view registration change. */
@@ -1706,7 +1713,7 @@ export class Session implements SessionFace {
       const source = event.data.source
       if (source.kind !== 'user' || !('rpcId' in source) || typeof source.rpcId !== 'string') return
       const settlement = this.submissionSettlements.get(source.rpcId)
-      if (settlement === undefined || settlement.retiring) return
+      if (settlement === undefined || settlement.retirement !== undefined) return
       settlement.admitted = imageRefsIn(event.data.content)
       this.retireAdmittedSubmission(source.rpcId)
     }
@@ -1747,7 +1754,7 @@ export class Session implements SessionFace {
       const source = message.source
       if (source.kind !== 'user' || !('rpcId' in source)) continue
       const settlement = this.submissionSettlements.get(source.rpcId)
-      if (settlement === undefined || settlement.retiring
+      if (settlement === undefined || settlement.retirement !== undefined
         || (settlement.queueSeq !== undefined && event.seq < settlement.queueSeq)) continue
       settlement.queueTarget = target
       settlement.queueIndex = start + index
@@ -1820,16 +1827,15 @@ export class Session implements SessionFace {
   /** Latch an observed settlement and retire one frame later. */
   private scheduleObservedRetirement(requestId: RpcId, attachments: readonly ImageAttachmentRef[]): void {
     const settlement = this.submissionSettlements.get(requestId)
-    if (settlement === undefined || settlement.retiring) return
-    settlement.retiring = true
-    scheduleFrame(() => { this.finishSubmission(requestId, { reason: 'observed', attachments }) })
+    if (settlement === undefined || settlement.retirement !== undefined) return
+    settlement.retirement = { attachments }
+    settlement.retirement.cancel = scheduleFrame(() => { this.finishSubmission(requestId, { reason: 'observed', attachments }) })
   }
 
   /** Retire one local echo immediately after a failed prompt or pre-admission abort. */
   private retireFailedSubmission(requestId: RpcId): void {
     const settlement = this.submissionSettlements.get(requestId)
-    if (settlement === undefined || settlement.retiring || settlement.admitted !== undefined) return
-    settlement.retiring = true
+    if (settlement === undefined || settlement.retirement !== undefined || settlement.admitted !== undefined) return
     this.finishSubmission(requestId, { reason: 'failed' })
   }
 
@@ -2146,7 +2152,7 @@ export class Session implements SessionFace {
   /** Whether any transcript echo still needs durable admission evidence. */
   private hasUnadmittedTranscriptSubmission(): boolean {
     for (const settlement of this.submissionSettlements.values()) {
-      if (settlement.placement === 'transcript' && settlement.admitted === undefined && !settlement.retiring) return true
+      if (settlement.placement === 'transcript' && settlement.admitted === undefined && settlement.retirement === undefined) return true
     }
     return false
   }
@@ -2158,7 +2164,7 @@ export class Session implements SessionFace {
       const source = event.data.source
       if (source.kind !== 'user' || !('rpcId' in source) || typeof source.rpcId !== 'string') continue
       const settlement = this.submissionSettlements.get(source.rpcId)
-      if (settlement?.placement === 'transcript' && settlement.admitted === undefined && !settlement.retiring) return true
+      if (settlement?.placement === 'transcript' && settlement.admitted === undefined && settlement.retirement === undefined) return true
     }
     return false
   }
@@ -2220,25 +2226,52 @@ export class Session implements SessionFace {
     }
   }
 
-  /**
-   * One tail read merged into the open window. A tail whose logical base no
-   * longer touches the window (the stream was down for longer than one page
-   * covers) replaces the window instead: bridging it would replay every missed
-   * page, so this rare case pays a stage re-entry's cost rather than a walk.
-   */
+  /** Read up to the live-history page budget to join a disjoint tail to the resident window. */
+  private async readTailBridge(
+    tail: HistoryPage,
+    beforeSeq: number,
+    signal: AbortSignal,
+    history: IApiClient['sessions']['history'] | undefined,
+  ): Promise<HistoryPage | undefined> {
+    const pages = [tail]
+    let earliest = tail
+    for (let remaining = LIVE_HISTORY_RETAINED_PAGES; remaining > 0 && earliest.hasMore; remaining--) {
+      const predecessor = await this.fetchHistoryPage({ beforeSeq, maxMessages: PAGE_MESSAGES }, signal, history)
+      if (predecessor === undefined) return undefined
+      const events = predecessor.entries.map(entry => entry.event)
+      const base = logicalBaseSeq(events, predecessor.omittedSpans)
+      const end = logicalTailSeq(events, predecessor.omittedSpans)
+      if (base === null || base >= beforeSeq || end !== beforeSeq - 1) return undefined
+      pages.push(predecessor)
+      if (base <= (this.windowTailSeq() ?? -1) + 1) {
+        pages.reverse()
+        return {
+          ...tail,
+          hasMore: predecessor.hasMore,
+          entries: pages.flatMap(page => page.entries),
+          omittedSpans: pages.flatMap(page => page.omittedSpans),
+        }
+      }
+      earliest = predecessor
+      beforeSeq = base
+    }
+    return undefined
+  }
+
+  /** Merge a recovered tail, with a bounded backward bridge for the staged window. */
   private async mergeTail(signal: AbortSignal): Promise<void> {
     const generation = this.openGeneration
     if (this.openState !== 'open') return
     const recovery = this.muxRecovery
     const active = recovery === undefined ? signal : AbortSignal.any([signal, recovery.signal])
+    const isCurrent = () => !active.aborted && generation === this.openGeneration && this.openState === 'open'
     let page: HistoryPage | undefined
     try { page = await this.fetchHistoryPage({ maxMessages: PAGE_MESSAGES }, active, recovery?.history) }
     catch (error) {
       if (!active.aborted) throw error
       return
     }
-    // oxlint-disable-next-line typescript/no-unnecessary-condition -- the operation may be superseded while the page awaits.
-    if (active.aborted || page === undefined || generation !== this.openGeneration || this.openState !== 'open') return
+    if (page === undefined || !isCurrent()) return
     if (this.unverifiedWarmSeq !== undefined) {
       const rewound = (warmTailLastSeq(page.entries, page.omittedSpans) ?? -1) < this.unverifiedWarmSeq
       this.unverifiedWarmSeq = undefined
@@ -2248,10 +2281,24 @@ export class Session implements SessionFace {
         return
       }
     }
-    const pageBase = logicalBaseSeq(page.entries.map(entry => entry.event), page.omittedSpans)
-    const tailSeq = this.windowTailSeq()
+    let pageBase = logicalBaseSeq(page.entries.map(entry => entry.event), page.omittedSpans)
+    let tailSeq = this.windowTailSeq()
+    if (this.stageActive && pageBase !== null && tailSeq !== null && pageBase > tailSeq + 1) {
+      let bridged: HistoryPage | undefined
+      try { bridged = await this.readTailBridge(page, pageBase, active, recovery?.history) }
+      catch (error) {
+        if (!active.aborted) throw error
+        return
+      }
+      if (!isCurrent()) return
+      if (bridged !== undefined) {
+        page = bridged
+        pageBase = logicalBaseSeq(page.entries.map(entry => entry.event), page.omittedSpans)
+      }
+      tailSeq = this.windowTailSeq()
+    }
     if (pageBase !== null && tailSeq !== null && pageBase > tailSeq + 1) {
-      this.installWindow(page.entries, page.hasMore, page.projections, page.omittedSpans)
+      this.installWindow(page.entries, page.hasMore, page.projections, page.omittedSpans, this.lastExecutionRestriction)
       if (this.stageActive && this.running) this.beginLiveHistory()
       return
     }
@@ -2502,9 +2549,15 @@ function imageRefsIn(content: unknown): readonly ImageAttachmentRef[] {
 }
 
 /** Run one callback on the next animation frame, or a macrotask in non-visual tests. */
-function scheduleFrame(fn: () => void): void {
-  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => { fn() })
-  else setTimeout(fn, 0)
+function scheduleFrame(fn: () => void): () => void {
+  if (typeof globalThis.requestAnimationFrame === 'function') {
+    const frame = globalThis.requestAnimationFrame(fn)
+    return () => {
+      if (typeof globalThis.cancelAnimationFrame === 'function') globalThis.cancelAnimationFrame(frame)
+    }
+  }
+  const timer = setTimeout(fn, 0)
+  return () => { clearTimeout(timer) }
 }
 
 /**

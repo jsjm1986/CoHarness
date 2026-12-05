@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for 2026-12-03-android-bridge-instrumentation-proof.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-03-android-bridge-instrumentation-proof.md
+document:
+  en: 26c1ad846ac381e884e021cbd75c978cf54df446
+  zh: 4374b7c9e91b4c0fe321f64ad4ee826bcdc101a0
+/agent-note-close-the-android-bridge-instrumentation-proof-on-real-devices:
+  en: f5f7e06678fc5436
+  zh: 8fde5edf4cd6d2b2
+/agent-note-close-the-android-bridge-instrumentation-proof-on-real-devices/problem:
+  en: 08035c3ab991f2d6
+  zh: 54c89a9efe0fe3be
+/agent-note-close-the-android-bridge-instrumentation-proof-on-real-devices/decision:
+  en: 235f915e4c0a855a
+  zh: f6174c164f137795
+/agent-note-close-the-android-bridge-instrumentation-proof-on-real-devices/alternatives-considered:
+  en: 03b1edcd689854f0
+  zh: 9515d78a58da22e0
+/agent-note-close-the-android-bridge-instrumentation-proof-on-real-devices/consequences:
+  en: 18e7af0a6ff7f1d7
+  zh: df3b6a082682ee76
+/agent-note-close-the-android-bridge-instrumentation-proof-on-real-devices/verification:
+  en: ba9c33a8f8925eb4
+  zh: 0b92cc8b91f09646

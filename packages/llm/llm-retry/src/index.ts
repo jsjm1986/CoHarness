@@ -95,18 +95,13 @@ function cancellableDelay(delayMs: number, signal: AbortSignal): Promise<boolean
   })
 }
 
-interface RetryStateEntry {
-  retry: number
-  retryId: RetryId
-}
-
-type LlmRetryState = Record<string, RetryStateEntry>
-
-// The cast bridges the branded retry id, which Zod cannot express directly.
-const llmRetryStateSchema: zod.ZodType<LlmRetryState> = zod.record(zod.string(), zod.object({
+const llmRetryStateSchema = zod.record(zod.string(), zod.object({
   retry: zod.number().int().nonnegative(),
-  retryId: zod.string(),
-})) as unknown as zod.ZodType<LlmRetryState>
+  retryId: zod.string().transform(RetryId),
+  scheduled: zod.number().int().positive().optional(),
+}))
+type LlmRetryState = zod.output<typeof llmRetryStateSchema>
+
 declare module '@deepseek-ai/dsh-session-projection/types' {
   interface SessionProjectionStateMap {
     /** Retry state for the current step by provider and policy. */
@@ -124,16 +119,24 @@ export function apply(ctx: Context, config: Config = {}, internals: RetryInterna
   validateConfig(config)
   ctx.sessionProjections.register({
     key: 'llmRetry',
-    stateVersion: 1,
+    stateVersion: 2,
     stateSchema: llmRetryStateSchema,
     init: () => ({}),
     apply: (state, event) => {
       if (event.type === 'step/start' || event.type === 'turn/end') return {}
-      if (event.type !== 'llm/retry') return state
-      const key = retryStateKey(event.data.provider, event.data.policyKey)
-      const entry = state[key]
-      if (entry?.retry === event.data.retry && entry.retryId === event.data.retryId) return state
-      return { ...state, [key]: { retry: event.data.retry, retryId: event.data.retryId } }
+      if (event.type === 'llm/retry') {
+        const key = retryStateKey(event.data.provider, event.data.policyKey)
+        const previous = state[key]
+        if (previous?.retryId === event.data.retryId
+          && (previous.scheduled === event.data.retry || previous.retry >= event.data.retry)) return state
+        return { ...state, [key]: { retry: previous?.retry ?? 0, retryId: event.data.retryId, scheduled: event.data.retry } }
+      }
+      if (event.type === 'llm/retry-started') {
+        const started = Object.entries(state).find(([, entry]) =>
+          entry.retryId === event.data.retryId && entry.scheduled === event.data.retry)
+        if (started !== undefined) return { ...state, [started[0]]: { retry: event.data.retry, retryId: event.data.retryId } }
+      }
+      return state
     },
   })
   const random = internals.random ?? Math.random
@@ -195,9 +198,10 @@ export function apply(ctx: Context, config: Config = {}, internals: RetryInterna
     { agent, turn, step, provider, failure, retryPolicy: policy, signal }: Parameters<Events['agent/request-error']>[0],
     next: () => Promise<RequestErrorAction>,
   ): Promise<RequestErrorAction> {
-    if (policy === undefined) return next()
+    if (policy === undefined || (policy.mode === 'normal' && !policy.retryableCodes.includes(failure.code))) return next()
+    const withdrawn = (): boolean => signal.aborted || lifetime.signal.aborted
+    if (withdrawn()) return
     if (policy.mode === 'always') {
-      if (signal.aborted || lifetime.signal.aborted) return
       const fusedSignal = AbortSignal.any([signal, lifetime.signal])
       // The loop and plugin lifetime stay open until delegated recovery settles.
       // An abort then wins before the decision or fallback can mutate later state.
@@ -212,15 +216,17 @@ export function apply(ctx: Context, config: Config = {}, internals: RetryInterna
       if (downstream.type === 'decision' && downstream.decision?.kind === 'retry') {
         return downstream.decision
       }
-    } else if (!policy.retryableCodes.includes(failure.code)) {
-      return next()
+    } else {
+      const downstream = await next()
+      if (withdrawn()) return
+      if (downstream?.kind === 'retry') return downstream
     }
 
     const policyKey = retryPolicyKey(policy)
     const retryState = ctx.sessionProjections.stateOf(agent.session, 'llmRetry') as LlmRetryState
     const previous = retryState[retryStateKey(provider, policyKey)]
     const previousRetry = previous?.retry ?? 0
-    if (policy.mode === 'normal' && previousRetry >= policy.maxRetries) return next()
+    if (policy.mode === 'normal' && previousRetry >= policy.maxRetries) return
     const retry = previousRetry + 1
     const retryId = previous?.retryId ?? RetryId(randomUUID())
     let delayMs: number
@@ -228,7 +234,7 @@ export function apply(ctx: Context, config: Config = {}, internals: RetryInterna
       && Number.isFinite(failure.providerRetryAfterMs)
       && failure.providerRetryAfterMs > 0) {
       if (failure.providerRetryAfterMs > policy.maxDelayMs) {
-        if (policy.mode === 'normal') return next()
+        if (policy.mode === 'normal') return
         delayMs = localDelay(policy, retry, random)
       } else {
         delayMs = failure.providerRetryAfterMs

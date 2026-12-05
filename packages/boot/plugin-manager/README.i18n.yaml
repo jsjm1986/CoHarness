@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/boot/plugin-manager/README.md
 document:
-  en: e71657ee704f80528cb08d1ddb3fe48436241f43
-  zh: fd139c18841b3fda8a1e9a2782427ed8e1dc1b95
+  en: e596807b0c7173d3a8a6ea3a95a3f46e82367a1e
+  zh: c95404993f42e6b86ff97e9dfa8d5c49dcd0bcc6
 /:
   en: 65283627208ef4c9
   zh: aa3f833ec24bb65a
@@ -18,14 +18,14 @@ document:
   en: 87679c51aa3693f5
   zh: 11684a48a5806afb
 /deepseek-ai-dsh-plugin-manager/use-this-package:
-  en: 5fba6a314b5af53b
-  zh: 275f6820231ba613
+  en: 7e8f70ebd8b2a6b1
+  zh: 972f610916026d08
 /deepseek-ai-dsh-plugin-manager/use-this-package/version-compatibility-and-exemptions:
   en: 920c0acb3b9feaf3
   zh: ba6e832a256880a7
 /deepseek-ai-dsh-plugin-manager/use-this-package/configuration:
-  en: abb1c5327c019fe4
-  zh: ff44866bc8706660
+  en: 5c1736650702cfcb
+  zh: e0e3bda89c10f727
 /deepseek-ai-dsh-plugin-manager/understand-the-implementation:
   en: e7bda76ea497b14d
   zh: 76125a866ac6f39a
@@ -51,8 +51,8 @@ document:
   en: e801495e58af4bbf
   zh: 4f55cb8b6acc1dbe
 /deepseek-ai-dsh-plugin-manager/known-limitations-and-deferred-work/failure-behavior:
-  en: 34cd41f48aed2a87
-  zh: 8711c08778a8e8b6
+  en: 3ea9981a9806dbb5
+  zh: efd5038e96d3a782
 /deepseek-ai-dsh-plugin-manager/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

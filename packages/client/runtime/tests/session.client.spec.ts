@@ -14,6 +14,7 @@ import type {} from '@deepseek-ai/dsh-commands/types'
 import type { SessionAssistantStreamFrame, SessionId } from '@deepseek-ai/dsh-api-remotes/client'
 import { LlmAttemptId, ToolCallId } from '@deepseek-ai/dsh-llm/brand'
 import { Session } from '../src/client/sessions/session.ts'
+import { sessionPresentation } from '../src/client/sessions/presentation.ts'
 import { PendingWait } from '../src/client/sessions/pending.ts'
 import type {
   ChatConversationViewNode, ChatLocationNodeIndex, ChatNodeStore, ChatSnapshot,
@@ -234,6 +235,17 @@ function feedStream(session: Session, frame: SessionAssistantStreamFrame): void 
 }
 
 describe('open', () => {
+  it('reads durable admission from the owning Session on every presentation call', () => {
+    const { session } = makeSession()
+    const policy = vi.spyOn(session, 'hasDurableAdmission')
+      .mockReturnValueOnce(true).mockReturnValueOnce(false)
+    const face = sessionPresentation(session, 'browser-key' as SessionId, id => id)
+    expect(face.hasDurableAdmission?.()).toBe(true)
+    expect(face.hasDurableAdmission?.()).toBe(false)
+    expect(policy.mock.contexts).toEqual([session, session])
+    session.dispose()
+  })
+
   it('keeps a bare Session blank until visible content arrives', () => {
     const { session } = makeSession()
     expect(session.getSnapshot()).toMatchObject({ blank: true, composerPhase: 'blank' })
@@ -1190,6 +1202,17 @@ describe('pending submission echoes', () => {
     }
   })
 
+  it('releases later submissions when an earlier retirement listener fails', () => {
+    const { session } = makeSession()
+    const observer = vi.fn()
+    session.beginSubmission({ mode: 'queue', text: 'one', images: [], onRetire: () => { throw new Error('observer failed') } })
+    session.beginSubmission({ mode: 'queue', text: 'two', images: [], onRetire: observer })
+    expect(() => { session.dispose() }).toThrow(AggregateError)
+    expect(observer.mock.calls).toEqual([[{ reason: 'failed' }]])
+    expect(session.getSnapshot().pendingSubmissions).toEqual([])
+    expect(() => { session.dispose() }).not.toThrow()
+  })
+
   it('disposes an unresolved echo once and leaves no pending submission', () => {
     const { session } = makeSession()
     const retired = vi.fn()
@@ -1210,6 +1233,31 @@ describe('pending submission echoes', () => {
       placement: 'queued' as const,
       message: createUserMessage({ content: [{ type: 'text', text: '队' }] as never, source: { kind: 'user' } as never }),
     })),
+  })
+
+  it('settles a queue-observed echo during disposal even if its scheduled frame never runs', () => {
+    const { session } = makeSession()
+    const callbacks = new Map<number, FrameRequestCallback>()
+    const cancel = vi.fn((id: number) => { callbacks.delete(id) })
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      callbacks.set(1, cb)
+      return 1
+    })
+    vi.stubGlobal('cancelAnimationFrame', cancel)
+    try {
+      const retired = vi.fn()
+      session.handleRunning(true)
+      const handle = session.beginSubmission({ mode: 'steer', text: 'pending', images: [], onRetire: retired })
+      session.handleMuxEnvelope('queue' as never, queueFrame([{ rpcId: handle.requestId }]))
+      expect(retired).not.toHaveBeenCalled()
+      expect(callbacks.size).toBe(1)
+      session.dispose()
+      session.dispose()
+      expect(cancel).toHaveBeenCalledWith(1)
+      expect(callbacks.size).toBe(0)
+      expect(retired.mock.calls).toEqual([[{ reason: 'observed', attachments: [] }]])
+      expect(session.getSnapshot().pendingSubmissions).toEqual([])
+    } finally { session.dispose(); vi.unstubAllGlobals() }
   })
 
   const durableUser = (seq: number, rpcId: string): SessionEvent => ({
@@ -1851,6 +1899,115 @@ describe('remaining branches', () => {
     expect(session.getSnapshot().hasMore).toBe(true)
   })
 
+  async function stagedExpandedHistory() {
+    const { api, session } = makeSession()
+    const older = plainTurn(0, 0, 'older question', 'older answer')
+    const initial = plainTurn(6, 1, 'recent question', 'recent answer')
+    api.onHistory = ({ beforeSeq }) => beforeSeq === undefined ? histResponse(initial, true) : histResponse(older)
+    onTestFinished(() => { session.dispose() })
+    session.enterStage()
+    await session.open()
+    await session.loadOlder()
+    expect(session.getSnapshot().hasMore).toBe(false)
+    return { api, session, loaded: [...older, ...initial] }
+  }
+
+  it('preserves manually loaded history over a disjoint Mux tail with a contiguous backward bridge', async () => {
+    const { api, session, loaded } = await stagedExpandedHistory()
+    const mid = plainTurn(13, 2, 'missed question', 'missed answer')
+    const tail = plainTurn(19, 3, 'new question', 'new answer')
+    const bridgeStarted = deferred<undefined>()
+    const lastPage = deferred<Awaited<ReturnType<typeof histResponse>>>()
+    const read = vi.fn<Parameters<Session['beginMuxRecovery']>[2]>(({ beforeSeq }) => {
+      if (beforeSeq === undefined) return histResponse(tail, true)
+      if (beforeSeq === 19) return histResponse(mid, true)
+      expect(beforeSeq).toBe(13)
+      bridgeStarted.resolve(undefined)
+      return lastPage.promise
+    })
+    const carrier = new AbortController()
+    expect(session.beginMuxRecovery(24, carrier.signal, read)).toBe(true)
+    session.handleMuxEnvelope('baseline' as never, { type: 'session/subscribed', sessionId: SID, lastSeq: 24 })
+    const repaired = session.resync()
+    try {
+      await Promise.race([
+        bridgeStarted.promise,
+        repaired.then(() => { throw new Error('Repair settled before reading the older bridge page') }),
+      ])
+      expect(chatSeqs(session.getSnapshot())).toEqual(loaded.map(event => event.seq))
+    } finally {
+      lastPage.resolve(await histResponse([], true, [{ startSeq: 12, endSeq: 12 }]))
+      await repaired
+    }
+    expect(read.mock.calls.map(([request]) => request.beforeSeq)).toEqual([undefined, 19, 13])
+    expect(api.callsOf('session.history')).toHaveLength(2)
+    expect(chatSeqs(session.getSnapshot())).toEqual([...loaded, ...mid, ...tail].map(event => event.seq))
+    expect(session.getSnapshot().hasMore).toBe(false)
+  })
+
+  it('uses the recovered tail when a predecessor leaves a gap before the tail', async () => {
+    const { api, session } = await stagedExpandedHistory()
+    const tail = plainTurn(19, 3, 'new question', 'new answer')
+    api.onHistory = ({ beforeSeq }) => beforeSeq === undefined ? histResponse(tail, true)
+      : histResponse(plainTurn(12, 2, 'incomplete page', 'missing tail'), true)
+
+    await session.resync()
+
+    expect(api.callsOf('session.history').slice(2)).toMatchObject([{ sessionId: SID }, { beforeSeq: 19 }])
+    expect(chatSeqs(session.getSnapshot())).toEqual(tail.map(event => event.seq))
+    expect(session.getSnapshot().hasMore).toBe(true)
+  })
+
+  it('uses the recovered tail when the bridge cannot reach the loaded window within three pages', async () => {
+    const { api, session } = await stagedExpandedHistory()
+    const tail = plainTurn(36, 6, 'new question', 'new answer')
+    api.onHistory = ({ beforeSeq }) => {
+      if (beforeSeq === undefined) return histResponse(tail, true)
+      return histResponse(plainTurn(beforeSeq - 6, beforeSeq / 6 - 1, 'missed question', 'missed answer'), true)
+    }
+
+    await session.resync()
+
+    expect(api.callsOf('session.history').slice(2)).toMatchObject([
+      { sessionId: SID }, { beforeSeq: 36 }, { beforeSeq: 30 }, { beforeSeq: 24 },
+    ])
+    expect(chatSeqs(session.getSnapshot())).toEqual(tail.map(event => event.seq))
+    expect(session.getSnapshot().hasMore).toBe(true)
+  })
+
+  it.each(['responds', 'rejects'] as const)('keeps the loaded window when a superseded Mux bridge %s', async (outcome) => {
+    const { session, loaded } = await stagedExpandedHistory()
+    const tail = plainTurn(18, 3, 'new question', 'new answer')
+    const bridgeStarted = deferred<AbortSignal | undefined>()
+    const bridge = deferred<Awaited<ReturnType<typeof histResponse>>>()
+    void bridge.promise.catch(() => undefined)
+    const read: Parameters<Session['beginMuxRecovery']>[2] = ({ beforeSeq }, signal) => {
+      if (beforeSeq === undefined) return histResponse(tail, true)
+      bridgeStarted.resolve(signal)
+      return bridge.promise
+    }
+    const carrier = new AbortController()
+    const withdrawn = new DOMException('Mux generation ended', 'AbortError')
+    expect(session.beginMuxRecovery(23, carrier.signal, read)).toBe(true)
+    session.handleMuxEnvelope('baseline' as never, { type: 'session/subscribed', sessionId: SID, lastSeq: 23 })
+    const repaired = session.resync()
+    try {
+      const signal = await Promise.race([
+        bridgeStarted.promise,
+        repaired.then(() => { throw new Error('Repair settled before reading the bridge page') }),
+      ])
+      carrier.abort(withdrawn)
+      expect(signal?.aborted).toBe(true)
+    } finally {
+      carrier.abort(withdrawn)
+      if (outcome === 'responds') bridge.resolve(await histResponse(plainTurn(12, 2, 'missed question', 'missed answer'), true))
+      else bridge.reject(withdrawn)
+      await repaired
+    }
+    expect(chatSeqs(session.getSnapshot())).toEqual(loaded.map(event => event.seq))
+    expect(session.getSnapshot().hasMore).toBe(false)
+  })
+
   it('a tail read that also covers an older prefix merges the whole page and keeps node identity for the rest', async () => {
     const { api, session } = makeSession()
     api.onHistory = () => histResponse(plainTurn(6, 1, '中', '间'), true)
@@ -1947,6 +2104,23 @@ describe('remaining branches', () => {
 })
 
 describe('resync', () => {
+  it.each([true, false])('preserves the Host execution restriction when replacing a disjoint tail (restricted=%s)', async (restricted) => {
+    const { api, session } = makeSession()
+    const history = (seq: number) => ok({
+      events: entries(plainTurn(seq, 1, 'question', 'answer')) as never[],
+      hasMore: true,
+      ...(restricted ? { executionRestriction: 'recovery-read-only' as const } : {}),
+    })
+    api.onHistory = () => Promise.resolve(history(0))
+    await session.open()
+    api.onHistory = () => Promise.resolve(history(20))
+    await session.resync()
+    const tail = session.captureWarmTail()
+    expect(tail?.entries[0]?.event.seq).toBe(20)
+    expect(tail?.executionRestriction).toBe(restricted ? 'recovery-read-only' : undefined)
+    session.dispose()
+  })
+
   it('uses the pending history read when it covers the new mux watermark', async () => {
     const original = plainTurn(0, 0, 'first question', 'first answer')
     const nextTurn = plainTurn(6, 1, 'missed question', 'missed answer')

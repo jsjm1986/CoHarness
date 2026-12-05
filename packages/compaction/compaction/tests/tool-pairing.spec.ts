@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createUserMessage, ToolCallId , createMessage, createToolResultMessage } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
-import { CompactionId, compactCheckpointSource, toolPairingBalancedAfter, toolPairingBalancedBefore } from '@deepseek-ai/dsh-compaction'
+import { CompactionId, ToolPairingIndex, compactCheckpointSource, toolPairingBalancedAfter, toolPairingBalancedBefore } from '@deepseek-ai/dsh-compaction'
 import { Session, SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { SessionEvent, SessionSeq as SessionSeqType } from '@deepseek-ai/dsh-session'
 
@@ -266,17 +266,18 @@ describe('tool-pairing cache refresh', () => {
       },
     } as unknown as Session
 
-    expect(toolPairingBalancedAfter(session, nodes[2]!)).toBe(true)
+    const pairing = new ToolPairingIndex()
+    expect(pairing.balanced(session, nodes[2]!, 1)).toBe(true)
     expect(eventReads).toBe(3)
 
-    expect(toolPairingBalancedBefore(session, nodes[0]!)).toBe(true)
-    expect(toolPairingBalancedAfter(session, nodes[1]!)).toBe(false)
+    expect(pairing.balanced(session, nodes[0]!, 0)).toBe(true)
+    expect(pairing.balanced(session, nodes[1]!, 1)).toBe(false)
     expect(eventReads).toBe(3)
 
     events.push({
       type: 'turn/end', seq: SessionSeq(3), time: 3, data: { turn: 1, reason: { kind: 'completed' } },
     })
-    expect(toolPairingBalancedAfter(session, nodes[2]!)).toBe(true)
+    expect(pairing.balanced(session, nodes[2]!, 1)).toBe(true)
     expect(eventReads).toBe(3)
 
     events.push({
@@ -287,7 +288,7 @@ describe('tool-pairing cache refresh', () => {
       surfaceOp: 'append',
     })
     nodes.push(SessionSeq(4))
-    expect(toolPairingBalancedAfter(session, nodes[3]!)).toBe(true)
+    expect(pairing.balanced(session, nodes[3]!, 1)).toBe(true)
     expect(eventReads).toBe(4)
 
     events.push(
@@ -322,7 +323,7 @@ describe('tool-pairing cache refresh', () => {
       },
     )
     nodes.push(SessionSeq(5), SessionSeq(6))
-    expect(toolPairingBalancedAfter(session, nodes[5]!)).toBe(true)
+    expect(pairing.balanced(session, nodes[5]!, 1)).toBe(true)
     expect(eventReads).toBe(6)
 
     events.push({
@@ -334,7 +335,7 @@ describe('tool-pairing cache refresh', () => {
     })
     nodes.splice(0, nodes.length, SessionSeq(7))
     generation += 1
-    expect(toolPairingBalancedAfter(session, nodes[0]!)).toBe(true)
+    expect(pairing.balanced(session, nodes[0]!, 1)).toBe(true)
     expect(eventReads).toBe(7)
   })
 

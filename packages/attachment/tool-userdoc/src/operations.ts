@@ -3,7 +3,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { DOCUMENT_NOT_FOUND_CODE, UserDocError, UserDocId } from '@deepseek-ai/dsh-userdoc'
-import type { UserDocErrorCode } from '@deepseek-ai/dsh-userdoc'
+import type { UserDocErrorCode, UserDocRef } from '@deepseek-ai/dsh-userdoc'
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import {
   formatList,
@@ -191,17 +191,20 @@ export async function readDocument(
   assertPersonalScope(ctx, exec)
   const request = resolveReadRequest(args, limits)
   await storeCall(exec.signal, () => ctx.userDocs.stat(UserDocId(request.docId), exec.signal))
-  const opened = await storeCall(exec.signal, () => ctx.userDocs.openRead(UserDocId(request.docId)))
+  let ref: UserDocRef
   let bytes: Awaited<ReturnType<typeof readBoundedBytes>>
   try {
+    exec.signal.throwIfAborted()
+    const opened = await ctx.userDocs.openRead(UserDocId(request.docId))
+    ref = opened.ref
     bytes = await readBoundedBytes(opened.body, limits.maxReadBytes, exec.signal)
   } catch (error: unknown) {
     exec.signal.throwIfAborted()
     throw translateStoreError(error)
   }
   exec.signal.throwIfAborted()
-  const decoded = decodeDocumentText(bytes, opened.ref)
-  return formatRead(opened.ref, decoded, request.offset, request.limit, limits.maxOutputBytes)
+  const decoded = decodeDocumentText(bytes, ref)
+  return formatRead(ref, decoded, request.offset, request.limit, limits.maxOutputBytes)
 }
 
 /**

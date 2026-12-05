@@ -28,9 +28,9 @@ Paid cache misses require an active built-in Account or Official owner, configur
 
 The [optional bundle](../../packages/experimental/cot-translation-bundle/README.md) composes the translator with the [GUI consumer](../../packages/experimental/client-ui-cot-translation/README.md). Its `cotTranslation` Remote serves authenticated browser calls. When a Session is inactive and has no saved result, the Host joins normal Session controller activation and retries once. Activation retains normal preset hooks, resume markers, and interrupted-turn repair; cancellation stops the caller's wait and prevents a later translation call without cancelling shared activation. Bundle settings select a translation service and target language; `auto` follows the active interface language.
 
-`CotTranslationPreferences` contains the accepted provider and target language. `CotTranslationSnapshot` pairs these preferences with the translator's current `maxTextChars` and eligible provider IDs. The browser reads this Host snapshot before registering translation controls, including when local settings storage is unavailable. Accepted settings updates and reconnects refresh both values; a changed request limit cancels and splits the expanded text again.
+`CotTranslationPreferences` contains the accepted provider and target language. `CotTranslationSnapshot` pairs these preferences with the current per-request `maxTextChars`, whole-block `maxReasoningChars`, `maxFragments`, and eligible provider IDs. The browser reads this Host snapshot before registering translation controls, including when local settings storage is unavailable. Accepted settings updates and reconnects refresh both values; a changed request limit cancels and splits the expanded text again.
 
-The GUI registers in the session-scoped `conversation.chat.reasoning.body` single Slot, replacing Chat's default entry. Both entries reuse the official `conversation.chat.reasoning.content` Factory; the translation wrapper selects display text, owns its toolbar and view state, and supplies its localized labels without duplicating Markdown rendering. While enabled, the GUI translates completed paragraphs and request-sized prefixes of long streaming paragraphs only after expansion, and restores completed results from the current Session. Its local cache only optimizes that disclosure. The unfinished tail remains original. Original remains accessible. Closing the disclosure, switching provider or language, and unloading cancel outstanding calls and exclude late results. Provider failure preserves the original and requires an explicit retry; translated text never replaces original Session events or model input.
+The GUI registers in the session-scoped `conversation.chat.reasoning.body` single Slot, replacing Chat's default entry. Both entries reuse the official `conversation.chat.reasoning.content` Factory; the translation wrapper selects display text, owns its toolbar and view state, and supplies its localized labels without duplicating Markdown rendering. While enabled, the GUI translates completed paragraphs and request-sized prefixes of long streaming paragraphs only after expansion, and restores completed results from the current Session. Its local cache only optimizes that disclosure. A block exceeding either complete-input budget displays its full original. The Host bounds simultaneous and queued calls across Sessions and readers. The unfinished tail remains original. Original remains accessible. Closing the disclosure, switching provider or language, and unloading cancel outstanding calls and exclude late results. Provider failure preserves the original and requires an explicit retry; translated text never replaces original Session events or model input.
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
@@ -92,11 +92,13 @@ resolve(request: TranslationRequest): TranslationSpec
  * Translate one resolved specification; the selected provider receives its text.
  * @param spec - complete routing and language choices from `resolve()`.
  * @param signal - optional caller cancellation, combined with service disposal.
+ * @param retain - optionally retain admission through each accepted provider or storage operation's settlement,
+ * including work that outlives caller cancellation or a provider deadline. Settlement promises always fulfill.
  * @returns translated plain text, durably retained before return when a Session is supplied.
  * An uncached supplied Session must be active; otherwise rejects with `TRANSLATION_SESSION_INACTIVE` before dispatch.
  * Rejects provider/storage/limit failures and preserves cancellation reasons.
  */
-async translate(spec: TranslationSpec, signal?: AbortSignal): Promise<string>
+async translate(spec: TranslationSpec, signal?: AbortSignal, retain?: (settled: Promise<void>) => void): Promise<string>
 ```
 
 Source: [`packages/experimental/translator/src/index.ts`](../../packages/experimental/translator/src/index.ts)

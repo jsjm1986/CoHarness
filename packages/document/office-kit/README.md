@@ -25,7 +25,7 @@ Render Office documents as PDFs or PNG images, convert them between formats, and
 <a id="use-this-package"></a>
 ## Use this package
 
-The [Web bundle](../../bundle/web-app/README.md) and the [SDK bundle](../../bundle/sdk-app/README.md) mount this provider as `office-kit`; model-facing Office tools belong to a later feature batch. Independent compositions mount `@deepseek-ai/dsh-office-kit` as a `cordis.yml` row.
+The [Web bundle](../../bundle/web-app/README.md) and the [SDK bundle](../../bundle/sdk-app/README.md) mount this provider as `office-kit`. Independent compositions mount `@deepseek-ai/dsh-office-kit` as a `cordis.yml` row.
 
 Callers submit authorized source identity, version, optional byte size, a deferred bounded read, and input extension; PDF conversions also name a scheduling priority, and image rendering, format conversion, and recalculation run at foreground priority. A changed source version rejects the operation. Cancellation rejects with its reason; failures use `OfficeKitError`. Every result carries the missing fonts; PDF results also carry the conversion generation, which changes on configuration replacement.
 
@@ -101,7 +101,7 @@ Callers recheck content authorization and source version before consulting the c
 <a id="model-experience"></a>
 ## Model Experience
 
-Indirectly, through model-facing Office tools (a later feature batch) that return rendered images and converted files from this service.
+Indirectly, through [`tool-office`](../tool-office/README.md) when the composition mounts it. Releasing a Session cancels its pending output requests and removes its retained output files.
 
 #### KV Cache effect
 

@@ -26,6 +26,10 @@ const TIMEOUT_CODE = 'PERSISTENT_BASH_TIMEOUT'
 // scrollback is assembled only when a command settles or needs partial output.
 const SCROLLBACK_PAGE_LINES = 1_000
 const POLL_INTERVAL_MS = 25
+// Reads after a premature stdin_read settle whose stream stays quiet before
+// the capture is accepted as final: in-flight bytes drain within a few reads,
+// while an interactive child produces nothing further and falls to partial.
+const IN_FLIGHT_DRAIN_POLLS = 4
 
 const DEFAULT_DESCRIPTION = 'Run commands in a persistent bash shell. State, including the current directory and exported environment variables, persists across calls for this agent.'
 
@@ -76,8 +80,7 @@ function quoteForBash(value: string): string {
   return `$'${value
     .replaceAll('\\', '\\\\')
     .replaceAll("'", "\\'")
-    .replaceAll('\r', '\\r')
-    .replaceAll('\n', '\\n')}'`
+    .replace(/[\u0001-\u001f\u007f]/gu, control => `\\x${control.charCodeAt(0).toString(16).padStart(2, '0')}`)}'`
 }
 
 function wrapCommand(command: string, marker: CommandMarkers): string {
@@ -226,7 +229,7 @@ function persistentShells(ctx: Context, config: ResolvedConfig): PersistentShell
   const pending = new WeakMap<Agent, Promise<TerminalSessionId>>()
   const live = new Map<Agent, TerminalSessionId>()
   const creating = new Set<Promise<TerminalSessionId>>()
-  const ownerCleanupInstalled = new WeakSet<Agent>()
+  const ownerCleanups = new Map<Agent, () => Promise<void>>()
   const lifecycle = new AbortController()
 
   const close = async (owner: Agent, id: TerminalSessionId, reason: string): Promise<void> => {
@@ -237,19 +240,22 @@ function persistentShells(ctx: Context, config: ResolvedConfig): PersistentShell
   ctx.effect(() => async () => {
     lifecycle.abort(new Error('tool-bash-persistent disposed during shell creation'))
     await Promise.allSettled([...creating])
-    const closing = [...live].map(async ([owner, id]) => { await close(owner, id, 'tool-bash-persistent disposed') })
-    await Promise.all(closing)
-    live.clear()
+    const outcomes = await Promise.allSettled([...live.keys()].map(owner => reset(owner, 'tool-bash-persistent disposed')))
+    const failures: unknown[] = []
+    for (const outcome of outcomes) if (outcome.status === 'rejected') failures.push(outcome.reason)
+    if (failures.length > 0) throw new AggregateError(failures, 'persistent bash shell cleanup failed')
   }, 'tool-bash-persistent shell cleanup')
 
   const reset = async (owner: Agent, reason: string): Promise<void> => {
     pending.delete(owner)
     const id = live.get(owner)
-    live.delete(owner)
     if (id !== undefined) await close(owner, id, reason)
+    live.delete(owner)
+    await ownerCleanups.get(owner)?.()
   }
 
   const get = (owner: Agent, signal: AbortSignal): Promise<TerminalSessionId> => {
+    lifecycle.signal.throwIfAborted()
     const existing = pending.get(owner)
     if (existing !== undefined) return existing
     const combinedSignal = AbortSignal.any([signal, lifecycle.signal])
@@ -261,12 +267,13 @@ function persistentShells(ctx: Context, config: ResolvedConfig): PersistentShell
           cwd,
         }, combinedSignal)
         live.set(owner, spawned.sessionId)
-        if (!ownerCleanupInstalled.has(owner)) {
-          ownerCleanupInstalled.add(owner)
-          owner.ctx.effect(() => () => {
+        if (!ownerCleanups.has(owner)) {
+          const release = owner.ctx.effect(() => () => {
             pending.delete(owner)
             live.delete(owner)
+            ownerCleanups.delete(owner)
           }, 'tool-bash-persistent owner cache cleanup')
+          ownerCleanups.set(owner, release)
         }
         // Suppress input echo and history expansion, which would otherwise
         // rewrite `!` sequences or discard the whole wrapper line before bash
@@ -383,7 +390,30 @@ async function executeCommand(
     // or an interactive child. Return what was captured instead of spinning
     // until the command deadline.
     if (result.waitReason === 'stdin_read') {
-      const snapshot = retainedScrollback(ctx, owner, id, latest)
+      // A premature stdin_read observation does not mean the shell's writes
+      // reached the scrollback: under load the reader trails the writer, and
+      // the stream's quiet window closes while bytes are still in flight or
+      // the command is still producing. While the capture keeps growing, wait
+      // for the end marker that completion actually prints; only a capture
+      // that stays quiet across the drain reads is the interrupt, replaced
+      // shell, or interactive child whose marker never comes.
+      let snapshot = retainedScrollback(ctx, owner, id, latest)
+      let quiet = 0
+      // Read the signal through a function boundary: it can abort while the
+      // drain awaits, past the narrowing the early exits established above.
+      const expired = (): boolean => commandDeadline.signal.aborted
+      while (!snapshot.text.includes(marker.end) && quiet < IN_FLIGHT_DRAIN_POLLS) {
+        if (expired()) break
+        await pause()
+        const page = ctx.terminals.read(owner, id, { offset: 0, count: SCROLLBACK_PAGE_LINES })
+        const next = retainedScrollback(ctx, owner, id, page)
+        if (next.text.length > snapshot.text.length) { snapshot = next; quiet = 0 } else quiet += 1
+      }
+      if (snapshot.text.includes(marker.end)) {
+        const complete = commandOutput(snapshot, marker)
+        if (complete !== undefined) return renderCaptured(complete, config.maxOutputChars)
+      }
+      if (expired()) continue
       return renderCaptured(
         partialOutput(snapshot, marker, fallback, fallbackTruncated),
         config.maxOutputChars,
@@ -430,6 +460,7 @@ function registerPersistentBash(ctx: Context, config: ResolvedConfig): void {
     },
     async execute(args, exec) {
       if (args.command.trim().length === 0) throw new ToolArgsError(['command must be a non-empty string'])
+      if (args.command.includes('\0')) throw new ToolArgsError(['command must not contain NUL'])
       const owner = exec.agent
       if (owner === undefined) throw new ToolContextUnavailableError('bash requires an owning agent session')
       return serialized(owner, async () => {

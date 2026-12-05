@@ -57,6 +57,7 @@ export class LocalSubprocessRuntime extends SubprocessRuntime {
       timer = setTimeout(() => { child.kill('SIGKILL') }, spec.graceMs)
     }
     const handle: SubprocessHandle = {
+      pid: undefined,
       stdin: spec.stdio.stdin === 'pipe' ? child.stdin ?? undefined : undefined,
       stdout: spec.stdio.stdout === 'pipe' ? child.stdout ?? undefined : undefined,
       stderr: spec.stdio.stderr === 'pipe' ? child.stderr ?? undefined : undefined,

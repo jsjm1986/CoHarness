@@ -6,6 +6,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHmac, createPublicKey, randomUUID, timingSafeEqual, verify as verifySignature, type KeyObject } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { posix } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Context, FiberState, Service } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
@@ -26,6 +27,7 @@ import { StreamPrincipalLeasePool, type StreamPrincipalRenewalConfig } from './s
 export type { StreamPrincipalRenewalConfig } from './stream-principal-leases.ts'
 import type {} from '@deepseek-ai/dsh-resource-budget'
 import type {} from '@deepseek-ai/dsh-model-access'
+import type {} from '@deepseek-ai/dsh-web'
 import type {} from '@deepseek-ai/dsh-host-apiproxy'
 import { RpcId } from '@deepseek-ai/dsh-host-apiproxy/api'
 import { agentCarrier } from '@deepseek-ai/dsh-agent'
@@ -109,6 +111,12 @@ export interface GatewayRuntimeCredential {
   principalPublicKey: string
   /** Present only when this managed release enables private event-connection renewal. */
   streamPrincipalRenewal?: StreamPrincipalRenewalConfig
+  /** Canonical operator-approved market URLs for a project Runtime. */
+  approvedPluginMarketIndexes?: readonly string[]
+  /** Operator package-source policy carried to either kind of managed Runtime. */
+  pluginInstallSources?: string
+  /** Exact proxy origins authorized to enforce public-target validation for a project Runtime. */
+  trustedWebProxyOrigins?: readonly string[]
 }
 
 /** Request-local assertion and its verified claims. */
@@ -138,6 +146,8 @@ export interface GatewayRuntimeRequestInit extends RequestInit {
   duplex?: 'half'
   /** Forward the current browser principal when this operation needs user authority. */
   principal?: boolean | GatewayRequestPrincipal
+  /** Internal runtime calls refuse all redirects, regardless of the supplied fetch option. */
+  redirect?: RequestRedirect
 }
 
 /** Default byte budget for JSON bodies returned by the private Gateway API. */
@@ -369,6 +379,24 @@ export function parseGatewayRuntimeCredential(value: unknown): GatewayRuntimeCre
     throw new Error('Gateway runtime credential must name a loopback HTTP origin')
   }
   createPublicKey(credential.principalPublicKey)
+  const indexes = credential.approvedPluginMarketIndexes
+  if (indexes !== undefined && (runtime.kind !== 'project' || !Array.isArray(indexes)
+    || indexes.length !== new Set(indexes).size || !indexes.every((value: unknown) => {
+    if (typeof value !== 'string' || !URL.canParse(value)) return false
+    const url = new URL(value)
+    return url.href === value && (url.protocol === 'http:' || url.protocol === 'https:')
+        && url.username === '' && url.password === '' && !url.href.includes('#')
+  }))) throw new Error('invalid Gateway project plugin market index policy')
+  if (credential.pluginInstallSources !== undefined && typeof credential.pluginInstallSources !== 'string') {
+    throw new Error('invalid Gateway plugin install source policy')
+  }
+  const proxies = credential.trustedWebProxyOrigins
+  if (proxies !== undefined && (runtime.kind !== 'project' || !Array.isArray(proxies)
+    || proxies.length !== new Set(proxies).size || !proxies.every((value: unknown) => {
+    if (typeof value !== 'string' || !URL.canParse(value)) return false
+    const url = new URL(value)
+    return url.origin === value && (url.protocol === 'http:' || url.protocol === 'https:')
+  }))) throw new Error('invalid Gateway project Web proxy policy')
   if (credential.streamPrincipalRenewal !== undefined) {
     const renewal = record(credential.streamPrincipalRenewal)
     if (renewal?.enabled !== true || !positiveInteger(renewal.intervalMs) || renewal.intervalMs > 2_147_483_647
@@ -589,6 +617,10 @@ export class GatewayRuntime extends Service {
   readonly nodeId: GatewayRuntimeCredential['nodeId']
   /** Gateway organization bound to this runtime. */
   readonly organization: string
+  /** Launch-time approval for project index destinations. Personal Runtimes have no project policy. */
+  readonly approvedPluginMarketIndexes: readonly string[] | undefined
+  /** Package-source policy supplied by the Runtime's launching Gateway. */
+  readonly pluginInstallSources: string | undefined
   /** Whether managed model phases may emit metadata-only timing samples. */
   readonly modelTimings: boolean
 
@@ -599,7 +631,8 @@ export class GatewayRuntime extends Service {
   private readonly verifiedHeaders = new WeakMap<object, { readonly header: string; readonly claims: GatewayPrincipalClaims }>()
   private readonly requests = new AsyncLocalStorage<{ principal: GatewayRequestPrincipal; interactive: boolean; operationId?: string }>()
   private readonly readinessRequests = new AsyncLocalStorage<string>()
-  private readonly sessionCreations = new Map<SessionId, Promise<GatewaySessionCreationAuthorization>>()
+  private readonly sessionCreations = new Map<SessionId,
+    Promise<GatewaySessionCreationAuthorization> | (() => Promise<GatewaySessionCreationAuthorization>)>()
   private readonly readinessPlugins: readonly string[]
   private readonly streamPrincipals: StreamPrincipalLeasePool | undefined
   private executionSettings: () => RuntimeExecutionSettings = () => ({ mode: 'resident' })
@@ -652,6 +685,9 @@ export class GatewayRuntime extends Service {
     this.identity = { ...this.credential.runtime }
     this.nodeId = this.credential.nodeId
     this.organization = this.credential.organization
+    this.approvedPluginMarketIndexes = this.identity.kind === 'project'
+      ? Object.freeze([...(this.credential.approvedPluginMarketIndexes ?? [])]) : undefined
+    this.pluginInstallSources = this.credential.pluginInstallSources
     this.gatewayUrl = new URL(this.credential.gatewayUrl)
     this.publicKey = authority.publicKey
     this.streamPrincipals = this.credential.streamPrincipalRenewal === undefined ? undefined : new StreamPrincipalLeasePool({
@@ -704,6 +740,12 @@ export class GatewayRuntime extends Service {
       ctx.root.effect(() => ctx.root.provide('collaborationRequired', true),
         'gateway-runtime: shared project authorization policy')
     }
+    if (this.identity.kind === 'project' && ctx.root.get('webFetchTrustedProxyOrigins') === undefined) {
+      const approved = Object.freeze([...(this.credential.trustedWebProxyOrigins ?? [])])
+      ctx.root.effect(() => ctx.root.provide('webFetchTrustedProxyOrigins', approved),
+        'gateway-runtime: project Web proxy policy')
+    }
+    ctx.on('agent/background', (_payload, next) => this.requests.exit(next), { prepend: true })
     // Connection consults this provider before its token exchange and cookie;
     // a gateway-launched runtime admits only verified principal assertions, so
     // every absent or invalid answer is a denial. The `connection/request`
@@ -728,7 +770,15 @@ export class GatewayRuntime extends Service {
     })
     ctx.inject(['webServer'], (scope) => {
       scope.effect(() => scope.webServer.registerRequestGuard((request, response) => {
-        const pathname = new URL(request.url ?? '/', 'http://dsh.invalid').pathname
+        let pathname: string
+        try {
+          pathname = posix.normalize(decodeURIComponent(new URL(request.url ?? '/', 'http://dsh.invalid').pathname).replaceAll('\\', '/')).toLowerCase()
+        } catch {
+          request.resume()
+          response.writeHead(400, { 'cache-control': 'no-store' })
+          response.end()
+          return false
+        }
         if (!pathname.startsWith('/assets/') && !pathname.startsWith('/plugins/') && pathname !== '/favicon.svg') return true
         const rejection = ctx.connection.requestRejection(request, 'http')
         if (rejection === undefined) return true
@@ -773,11 +823,6 @@ export class GatewayRuntime extends Service {
         claims: this.verifyRequestPrincipal(request.headers, header),
       }
       this.assertPurposePermitted(principal.claims, request.kind, requestMeta.method, requestMeta.pathname, request.url)
-      const draftStep = principal.claims.personalDraft
-      if (draftStep !== undefined && (request.kind !== 'http' || requestMeta.method !== 'POST'
-        || requestMeta.pathname !== (draftStep === 'prepare' ? '/api/prepare/v1/session.create' : '/api/admit/v1/session.prompt'))) {
-        throw new Error('personal draft assertion does not match the request')
-      }
       if (request.kind === 'upgrade' && request.signal !== undefined
         && (requestMeta.pathname === '/api/events.mux' || requestMeta.pathname === '/api/events.host')
         && this.streamPrincipals !== undefined) {
@@ -825,6 +870,11 @@ export class GatewayRuntime extends Service {
     pathname: string | undefined,
     url?: string,
   ): void {
+    const draftStep = claims.personalDraft
+    if (draftStep !== undefined && (kind !== 'http' || method !== 'POST'
+      || pathname !== (draftStep === 'prepare' ? '/api/prepare/v1/session.create' : '/api/admit/v1/session.prompt'))) {
+      throw new Error('personal draft assertion does not match the request')
+    }
     if (claims.purpose === 'runtime-asset') {
       const asset = claims.asset as NonNullable<GatewayPrincipalClaims['asset']>
       if (kind !== 'http' || method !== asset.method || url !== asset.path) {
@@ -1011,12 +1061,12 @@ export class GatewayRuntime extends Service {
   /**
    * Publish one pending lazy-creation capability for other Gateway Consumers.
    * @param sessionId - project root whose first append will materialize it.
-   * @param authorization - in-flight or resolved Gateway capability.
+   * @param authorization - in-flight or resolved capability, or a provider-owned acquisition function.
    * @returns an exact-registration disposer.
    */
   registerSessionCreation(
     sessionId: SessionId,
-    authorization: Promise<GatewaySessionCreationAuthorization>,
+    authorization: Promise<GatewaySessionCreationAuthorization> | (() => Promise<GatewaySessionCreationAuthorization>),
   ): () => void {
     const existing = this.sessionCreations.get(sessionId)
     if (existing !== undefined && existing !== authorization) {
@@ -1034,7 +1084,8 @@ export class GatewayRuntime extends Service {
    * @returns the capability promise, or undefined after materialization or rollback.
    */
   sessionCreation(sessionId: SessionId): Promise<GatewaySessionCreationAuthorization> | undefined {
-    return this.sessionCreations.get(sessionId)
+    const authorization = this.sessionCreations.get(sessionId)
+    return typeof authorization === 'function' ? authorization() : authorization
   }
 
   /**
@@ -1075,6 +1126,7 @@ export class GatewayRuntime extends Service {
 
   /**
    * Call the authenticated loopback API without exposing its bearer token to other plugins.
+   * The fetch rejects redirects so the request stays on the selected internal route.
    * @param path - absolute internal runtime API path.
    * @param options - fetch options and optional current-principal forwarding.
    * @returns the Gateway HTTP response.
@@ -1101,7 +1153,7 @@ export class GatewayRuntime extends Service {
     if (principal === true) headers.set(GATEWAY_PRINCIPAL_HEADER, this.requireCurrent().assertion)
     else if (principal !== false) headers.set(GATEWAY_PRINCIPAL_HEADER, principal.assertion)
     else headers.delete(GATEWAY_PRINCIPAL_HEADER)
-    return fetch(target, { ...init, headers })
+    return fetch(target, { ...init, headers, redirect: 'error' })
   }
 }
 

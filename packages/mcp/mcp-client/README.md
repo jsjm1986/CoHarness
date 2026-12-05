@@ -64,6 +64,7 @@ Add one entry per server; nothing else is required. After the harness starts, th
 | `closeTimeoutMs` | `5,000` | Budget for transport closure and pending local work to settle |
 | `expandTemplates` | `false` | Resolve `${credential:REF}` in transport strings at runtime and redact resolved values from diagnostics |
 | `url` / `headers` | — | streamable-http: endpoint URL and extra request headers |
+| `maxResponseBytes` | `16,777,216` | streamable-http limit on decoded bytes per HTTP response or per event in a persistent GET stream |
 | `toolCallTimeoutMs` | `60,000` | Timeout per `tools/call` or resource request |
 | `maxInstructionBytes` | `32,768` | Maximum UTF-8 bytes of server instructions including attribution; an oversized value rejects the connection |
 | `failOnStartupError` | `false` | Reject plugin activation when the initial connection or tool synchronization fails |
@@ -73,6 +74,8 @@ Add one entry per server; nothing else is required. After the harness starts, th
 | `reconnect.maxAttempts` | `10` | Consecutive failed attempts per outage before giving up |
 
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-mcp-client) is the exhaustive source for every accepted field.
+
+Streamable HTTP accepts HTTP and HTTPS URLs without embedded credentials. Redirects must keep the same origin and HTTP method. Private endpoints may be configured explicitly.
 
 After startup, the server's tools appear as `mcp__<serverName>__<tool>` — try a prompt that uses one. If the initial connection fails, the harness still starts but no tools from that server appear, and an error is logged. Setting `failOnStartupError: true` rejects plugin activation; [app-boot's startup policy](../../boot/app-boot/README.md) still permits an optional MCP entry to fail without aborting the harness.
 
@@ -105,7 +108,7 @@ With `expandTemplates: true`, `command`, `args`, `env` values, `cwd`, `url`, and
 
 Credential notifications rebuild the connection only when the resolved values change; same-value notifications preserve the connection and its reconnect budget. The old connection must close and finish local cleanup before a replacement starts. Incomplete cleanup blocks replacement until the Host restarts.
 
-With template expansion enabled, failure diagnostics, tool-call failures, and MCP `isError` tool-result text keep upstream messages but replace every value the instance resolved, including earlier rotations and URL-encoded forms, with `[redacted]`. Successful tool results retain their content.
+With template expansion enabled, failure diagnostics, tool-call failures, and MCP `isError` tool-result text keep upstream messages but replace every value the instance resolved, including earlier rotations and mixed literal and percent-encoded forms, with `[redacted]`. Other diagnostic text keeps its spelling. Successful tool results retain their content.
 
 The `mcp/tool-call` waterfall surrounds transport dispatch. A server-specific policy must delegate unrelated namespaces and call `next()` after admitting its own request. Its invocation-owned signal can add revocation cancellation without changing the original tool execution; canonical MCP result and image handling remain unchanged.
 
@@ -140,7 +143,7 @@ This section explains the design decisions behind the bridge and points at the c
 | [`src/tools.ts`](src/tools.ts) | Tool bridge: discovery, naming, registration swap, execution, image projection |
 | [`src/transport.ts`](src/transport.ts) | Factory for managed stdio and SDK Streamable HTTP transports |
 | [`src/managed-stdio.ts`](src/managed-stdio.ts) | Local process admission, SDK framing and discovery, retryable range cleanup |
-| [`src/status.ts`](src/status.ts) | Status cell keyed by Fiber, retaining its final cleanup result |
+| [`src/status.ts`](src/status.ts) | Fiber-owned status cell, retaining its final cleanup result |
 | [`src/probe.ts`](src/probe.ts) | One-shot probe: connect, identify, list tools, close — nothing registers |
 | [`src/deadline.ts`](src/deadline.ts) | Shared settlement deadline behind the startup and probe budgets |
 | [`src/diagnostic.ts`](src/diagnostic.ts) | Cause-chain diagnostics and secret-value redaction |
@@ -151,17 +154,19 @@ The exported `createMcpToolDefinition(ctx, options)` adapts an upstream tool sch
 <a id="lifecycle-and-sync"></a>
 ### Lifecycle and sync
 
-`apply` resolves the reconnect policy, reserves the `serverName` inside the current registration scope, starts the supervisor, and awaits the initial connection plus discovery. Independent Agent scopes may reuse the same namespace because their tools and transports are isolated; a duplicate inside one scope fails at load. The supervisor serializes every sync — initial, notification, and reconnect — through one queue so two syncs can never interleave their dispose-previous/register-next swap. Disposal cancels pending reconnects, closes the negotiating transport or attached client, waits for the in-flight attempt and queued syncs to quiesce, and unregisters the current generation.
+`apply` resolves the reconnect policy, reserves the `serverName`, starts the supervisor, and awaits the initial connection and discovery. Each Cordis root owns the name reservations for its registration scopes, including one unscoped namespace. A duplicate within the same root and scope fails at load. Independent scopes and roots may reuse a name. The supervisor serializes initial sync, notification sync, and reconnect through one queue so registration swaps run in order. Disposal cancels pending reconnects, closes the negotiating transport or attached client, waits for the in-flight attempt and queued syncs to quiesce, and unregisters the current generation.
 
 The SDK receives tool-list changes through legacy notifications or a modern subscription. The supervisor queues each re-sync; a fetch failure keeps the previous generation registered, while a registration conflict rolls back the attempted generation. Each outage shares one attempt budget: after `maxAttempts` consecutive failures the tools are unregistered and reconnection stops, and a connection that stays up past `maxDelayMs` resets the budget.
 
-A manager composing instances observes one instance through `connectionStatusOf(fiber)`. The handle survives reloads of the same Fiber and retains the final connection and cleanup result after disposal; final disposal detaches its observers. Status observers may dispose the Fiber during a reload; cleanup still covers that connection attempt. `probeServer(ctx, config, options)` tests a server without reserving a name or registering tools. Its `timeoutMs` bounds template resolution, connection, and listing together, independently of runtime `startupTimeoutMs`; cleanup uses `closeTimeoutMs` and reports `closeConfirmed` separately. Confirmed transport closure can still carry a `cleanupError`; either unconfirmed closure or a cleanup error blocks replacement on the same Fiber.
+A manager composing instances observes one instance through `connectionStatusOf(fiber)`. The actual plugin Fiber owns the status cell across reloads and retains its final connection and cleanup result after disposal. Final disposal detaches its observers. Status observers may dispose the Fiber during a reload, and cleanup still covers that connection attempt. `probeServer(ctx, config, options)` tests a server without reserving a name or registering tools. Its `timeoutMs` bounds template resolution, connection, and listing together, independently of runtime `startupTimeoutMs`. Cleanup uses `closeTimeoutMs` and reports `closeConfirmed` separately. Confirmed transport closure can still carry a `cleanupError`. Either unconfirmed closure or a cleanup error blocks replacement on the same Fiber.
 
 ### Tool execution internals
 
 A tool call uses the SDK with the raw name, complete tool definition, JSON arguments, abort signal, and configured timeout. The SDK owns protocol validation, advertised output-schema validation, and modern request headers. Canonical success is `{ content: JsonValue[], structuredContent? }`, preserving valid MCP JSON blocks for programmatic and PTC mode callers. An MCP `isError` result throws before image persistence. The bridge validates each image batch before saving it; a refusal projects every image as diagnostic text.
 
-Stdio discovery and serving use separate admitted processes. The discovery process cannot execute `initialize`; the SDK decides modern or legacy compatibility before a fresh serving process adopts that verdict. Reconnect waits for the old managed range to stop. A live Agent registration scope supplies the captured Session; global servers use Runtime infrastructure attribution. Shutdown failure is recorded in the Fiber's status cell — disposal still settles and releases the namespace, while the same Fiber cannot mount a replacement until the Host restarts.
+Stdio discovery and serving use separate admitted processes. Both use the command, arguments, environment and working directory resolved for that connection attempt. Raw stderr stays private when template expansion is enabled. The SDK receives the protocol close notification when messages stop. Stdio closure is confirmed after the managed process range exits and its resource report succeeds. The discovery process cannot execute `initialize`; the SDK decides modern or legacy compatibility before a fresh serving process adopts that verdict. Reconnect waits for the old managed range to stop. A live Agent registration scope supplies the captured Session; global servers use Runtime infrastructure attribution. Shutdown failure is recorded in the Fiber's status cell — disposal still settles and releases the namespace, while the same Fiber cannot mount a replacement until the Host restarts.
+
+A completed one-shot probe releases its private subprocess provider and its Cordis effect.
 
 `mountMcpClient(ctx, config)` exposes `ready` and `dispose()` for programmatic owners. `dispose()` settles within `closeTimeoutMs` and records incomplete cleanup in the status cell instead of throwing; while that record is incomplete, another call retries the process cleanup a stdio owner still retains and records the new result. Await the disposer and read `connectionStatusOf(fiber).closure()` before releasing dependencies or exclusive browser reservations; Cordis scope disposal reports child errors through logging. `apply` uses the same handle for Loader activation.
 

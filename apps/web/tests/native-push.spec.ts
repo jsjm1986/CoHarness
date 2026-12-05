@@ -95,11 +95,13 @@ describe('Android Web notification protocol', () => {
     const originalFetch = globalThis.fetch
     const fetcher = vi.fn((url: string, options: RequestInit) => originalFetch(new URL(url, endpoint), options))
     const storage = new Map<string, string>()
-    const tabStorage = new Map<string, string>()
     const assign = vi.fn()
     vi.stubGlobal('fetch', fetcher)
-    vi.stubGlobal('localStorage', { setItem: (key: string, value: string) => storage.set(key, value) })
-    vi.stubGlobal('sessionStorage', { setItem: (key: string, value: string) => tabStorage.set(key, value) })
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+    })
+    vi.stubGlobal('sessionStorage', { setItem: () => { throw new Error('storage disabled') } })
     vi.stubGlobal('window', { location: { assign } })
     await setupNativePush()
     expect(bridge.requestedName).toBe('NativePushStatus')
@@ -112,11 +114,9 @@ describe('Android Web notification protocol', () => {
     expect(action).toBeTypeOf('function')
     const runtimeA = '10000000-0000-4000-8000-000000000001', runtimeB = '20000000-0000-4000-8000-000000000002'
     action!({ sessionId: 'session-17', runtimeId: runtimeA, eventSeq: '42' })
-    expect(tabStorage.get(`dsh.sessions.current.v2.${runtimeA}`)).toBe(JSON.stringify({ sessionId: 'session-17' }))
-    expect(assign).toHaveBeenCalledExactlyOnceWith(`/?dshRuntime=${runtimeA}`)
-    action!({ sessionId: 'session-17', runtimeId: runtimeB })
-    expect(tabStorage.get(`dsh.sessions.current.v2.${runtimeA}`)).toBe(JSON.stringify({ sessionId: 'session-17' }))
-    expect(tabStorage.get(`dsh.sessions.current.v2.${runtimeB}`)).toBe(JSON.stringify({ sessionId: 'session-17' }))
+    expect(assign).toHaveBeenCalledExactlyOnceWith(`/?dshRuntime=${runtimeA}#dshPushSession=session-17`)
+    action!({ sessionId: 'session & 17', runtimeId: runtimeB })
+    expect(assign).toHaveBeenLastCalledWith(`/?dshRuntime=${runtimeB}#dshPushSession=session+%26+17`)
     expect(storage.has('dsh.sessions.current')).toBe(false)
     action!({ sessionId: 'session-17' })
     action!({ sessionId: 'session-17', runtimeId: 'invalid' })
@@ -128,12 +128,16 @@ describe('Android Web notification protocol', () => {
     bridge.statusSupported = false
     const storage = new Map<string, string>()
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ id: 'test-device' }))))
-    vi.stubGlobal('localStorage', { setItem: (key: string, value: string) => storage.set(key, value) })
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+    })
     await setupNativePush()
     await vi.waitFor(() => { expect(storage.get('hgw.push.device-id.jpush')).toBe('test-device') })
   })
 
   it('registers stored and live UnifiedPush endpoints under their own provider', async () => {
+    bridge.jpush = false
     bridge.unifiedpushConfigured = true
     bridge.unifiedpushEndpoint = 'https://ntfy.example.com/upSTORED'
     const requests: { url: string | undefined; body: unknown }[] = []
@@ -155,19 +159,25 @@ describe('Android Web notification protocol', () => {
     const originalFetch = globalThis.fetch
     vi.stubGlobal('fetch', (url: string, options: RequestInit) => originalFetch(new URL(url, endpoint), options))
     const storage = new Map<string, string>()
-    vi.stubGlobal('localStorage', { setItem: (key: string, value: string) => storage.set(key, value) })
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+    })
     await setupNativePush()
     await vi.waitFor(() => { expect(storage.get('hgw.push.device-id.unifiedpush')).toBe('test-device') })
     expect(requests).toContainEqual({ url: '/account/api/push-devices', body: {
       token: 'https://ntfy.example.com/upSTORED', platform: 'android', provider: 'unifiedpush',
     } })
+    expect(bridge.listeners.get('notificationAction')).toBeTypeOf('function')
     const endpointListener = bridge.listeners.get('unifiedPushEndpoint')
     expect(endpointListener).toBeTypeOf('function')
     requests.length = 0
+    const previousRegistrationId = '018f8c3e-9d74-7f2e-b4a1-2c3d4e5f6a7b'
+    storage.set('hgw.push.device-id.unifiedpush', previousRegistrationId)
     endpointListener!({ endpoint: 'https://ntfy.example.com/upNEW' })
     await vi.waitFor(() => {
       expect(requests).toEqual([{ url: '/account/api/push-devices', body: {
-        token: 'https://ntfy.example.com/upNEW', platform: 'android', provider: 'unifiedpush',
+        token: 'https://ntfy.example.com/upNEW', platform: 'android', provider: 'unifiedpush', previousRegistrationId,
       } }])
     })
   })

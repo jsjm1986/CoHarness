@@ -1,15 +1,6 @@
 import type { ContextPressureProjection } from '@deepseek-ai/dsh-token-meter/client'
 
-/** Compact token count for narrow stats surfaces.
- * @param n - non-negative token count.
- * @returns abbreviated token text.
- */
-export function formatTokens(n: number): string {
-  const scaled = (v: number): string => v >= 100 ? String(Math.round(v)) : String(Math.round(v * 10) / 10)
-  if (n < 1_000) return String(n)
-  if (n < 1_000_000) return `${scaled(n / 1_000)}K`
-  return `${scaled(n / 1_000_000)}M`
-}
+export { formatCompactTokens as formatTokens } from '@deepseek-ai/dsh-client-ui-primitives'
 
 /** Context occupancy values projected for the compact context meter. */
 export interface ContextOccupancy {

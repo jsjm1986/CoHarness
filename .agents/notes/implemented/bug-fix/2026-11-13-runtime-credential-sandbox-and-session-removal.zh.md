@@ -10,7 +10,7 @@ Status: implemented
 
 ## Decision
 
-[profiles.ts](../../../../packages/sandbox/sandbox-local/src/profiles.ts) 通过 `hiddenCredentialRoots()` 计算需要隐藏的目录（已存在的 `/run/credentials` 与 `$CREDENTIALS_DIRECTORY`）。bwrap 在每个目录上挂载空 tmpfs；Landlock 授权无法相减，因此把对 `/` 的读授权替换为隐藏目录每一级祖先的同级路径。`scrubbedParentEnv()` 删除 `CREDENTIALS_DIRECTORY`。对于项目 Runtime，`/internal/runtime/session/remove` 要求当前身份断言且 `collaboration.access(..., 'manage').canManage` 为真；`GatewaySessionPersistence.remove` 转发请求身份。
+[profiles.ts](../../../../packages/sandbox/sandbox-local/src/profiles.ts) 通过 `hiddenCredentialRoots()` 计算需要隐藏的目录（已存在的 `/run/credentials` 与 `$CREDENTIALS_DIRECTORY`）。bwrap 在可写绑定后遮蔽解析得到的目录。Landlock 在两个授权列表中都只保留隐藏目录周围的同级路径。通过解析目录路径，别名和重叠的可写授权均无法恢复凭据访问。`scrubbedParentEnv()` 删除 `CREDENTIALS_DIRECTORY`。对于项目 Runtime，`/internal/runtime/session/remove` 要求当前身份断言且 `collaboration.access(..., 'manage').canManage` 为真；`GatewaySessionPersistence.remove` 转发请求身份。
 
 ## Alternatives considered
 
@@ -20,7 +20,7 @@ Status: implemented
 
 ## Consequences
 
-在 systemd 主机上，两种 Linux 运行器下的受限 shell 命令只能看到空的凭据目录。Landlock 授权无法排除子树，因此当 Runtime 持有 `$CREDENTIALS_DIRECTORY` 时，其 Landlock 受限命令无法列出 `/` 或 `/run`；对其他路径的读取不变，没有凭据目录的进程仍保留 `/` 授权。通过 Runtime API 删除项目会话时，若转发的成员不能管理该会话，则返回 `forbidden`。个人 Runtime 的删除保留现有的创建者范围检查。仅凭 bearer 的读取与追加仍受 `belongsToRuntime` 约束；对受限命令隐藏令牌是这些路由的控制措施。
+在 systemd 主机上，两种 Linux 运行器下的受限 shell 命令都无法读取服务凭据。Landlock 授权无法排除子树，因此当 Runtime 持有 `$CREDENTIALS_DIRECTORY` 时，其 Landlock 受限命令无法列出 `/` 或 `/run`；对其他路径的读取不变，没有凭据目录的进程仍保留 `/` 授权。通过 Runtime API 删除项目会话时，若转发的成员不能管理该会话，则返回 `forbidden`。个人 Runtime 的删除保留现有的创建者范围检查。仅凭 bearer 的读取与追加仍受 `belongsToRuntime` 约束；对受限命令隐藏令牌是这些路由的控制措施。
 
 ## Verification
 

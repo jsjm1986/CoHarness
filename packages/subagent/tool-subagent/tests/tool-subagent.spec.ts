@@ -1148,7 +1148,7 @@ describe('dsh-tool-subagent background mode', () => {
 describe('dsh-tool-subagent continuable background mode', () => {
   const roots: string[] = []
   afterEach(() => {
-    for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
+    for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   })
 
   /** Boot the real continuable stack without any model-facing follow-up adapter. */

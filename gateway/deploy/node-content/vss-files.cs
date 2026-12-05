@@ -56,10 +56,13 @@ public static class HgwVssFiles {
         var pending=new Stack<string>();
         var seen=new HashSet<string>(StringComparer.Ordinal);
         foreach(string relative in paths){
-            string current=device;
-            foreach(string part in relative.Split('\\')){
+            string[] parts=relative.Split('\\');
+            foreach(string part in parts){
                 if(part.Length==0 || part=="." || part==".." || part.IndexOfAny(new char[]{':','/','\0'})>=0)
                     throw new ArgumentException("Invalid path within the selected volume.");
+            }
+            string current=device;
+            foreach(string part in parts){
                 current+="\\"+part;
                 if(Attributes(current)==UInt32.MaxValue)break;
             }

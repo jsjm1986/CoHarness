@@ -5,6 +5,7 @@ import { once } from 'node:events'
 import assert from 'node:assert/strict'
 import { Context, Service } from '@deepseek-ai/cordis'
 import { z } from 'zod'
+import type { SshConnection } from '../../../ssh/src/index.ts'
 import { SshRpcPeer, SSH_PROTOCOL_VERSION } from '../../../ssh/src/protocol.ts'
 import { helloSchema, type SshStreamEndpoint } from '../../../ssh/src/schemas.ts'
 import { authenticateStream } from '../../../ssh/src/stream-security.ts'
@@ -12,12 +13,13 @@ import { authenticateStream } from '../../../ssh/src/stream-security.ts'
 interface Config { executable: string; helperHash: string; workspace: string; home: string; path: string }
 
 /** Loader-mounted fixture; only its administrative transport differs from SshConnection. */
-export default class DirectHelper extends Service {
+export default class DirectHelper extends Service implements Pick<SshConnection, 'ready' | 'retainConsumer' | 'ptcLaunch' | 'request' | 'connectStream' | 'dispose'> {
   readonly ready: Promise<z.infer<typeof helloSchema>>
   private readonly rpc: SshRpcPeer
   private readonly child: ReturnType<typeof spawn>
   private readonly exited: Promise<void>
   private readonly sockets = new Set<Socket>()
+  private readonly consumers = new Set<() => Promise<void>>()
   private closing: Promise<void> | undefined
   private diagnostic = ''
   private readonly deadline: NodeJS.Timeout
@@ -55,6 +57,14 @@ export default class DirectHelper extends Service {
 
   get ptcLaunch(): { kind: 'embedded'; executable: string } { return { kind: 'embedded', executable: this.config.executable } }
 
+  retainConsumer(cleanup: () => Promise<void>): () => Promise<void> {
+    if (this.closing) throw new Error('Artifact helper is closing')
+    let pending: Promise<void> | undefined
+    const close = (): Promise<void> => pending ??= Promise.resolve().then(cleanup).then(() => { this.consumers.delete(close) })
+    this.consumers.add(close)
+    return close
+  }
+
   async request<T>(method: string, params: unknown, schema: z.ZodType<T>, signal?: AbortSignal): Promise<T> {
     return this.rpc.request(method, params, schema, signal ?? AbortSignal.timeout(30_000))
   }
@@ -79,8 +89,11 @@ export default class DirectHelper extends Service {
   private async close(): Promise<void> {
     try {
       await this.ready
+      const consumers = await Promise.allSettled([...this.consumers].map(close => close()))
       await this.rpc.request('close', {}, z.null(), AbortSignal.timeout(10_000))
       this.child.stdin?.end()
+      const failures = consumers.flatMap((result): unknown[] => result.status === 'rejected' ? [result.reason] : [])
+      if (failures.length) throw new AggregateError(failures, 'Artifact helper consumer cleanup failed')
     } finally {
       this.rpc.close()
       const sockets = [...this.sockets].reverse().map(async (socket) => {

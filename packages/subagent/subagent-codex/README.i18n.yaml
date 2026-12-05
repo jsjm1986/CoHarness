@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/subagent/subagent-codex/README.md
 document:
-  en: 6e8d52f27cf9b5e48d940993215141b85ec17e72
-  zh: bdc2cc929b717fdc96983706367034ecb64f40b0
+  en: d2cc2fa6db2be651e6a46630adad3760eaa06e4b
+  zh: d1ba532069f7432c4fb941355f1702b0fab07c3d
 /:
   en: 266b664df709da67
   zh: 07bde2df0c861ceb
@@ -27,8 +27,8 @@ document:
   en: 51a701ae442bf529
   zh: a176018dbfb7a6c8
 /deepseek-ai-dsh-subagent-codex/persistent-members:
-  en: 06113f1bed27181b
-  zh: d771372139b7dd3a
+  en: 9b036c2852881dab
+  zh: 01c83fbc30f8305c
 /deepseek-ai-dsh-subagent-codex/product-compatibility-and-evidence:
   en: 3cbfdcb4554b8ba0
   zh: 6addb017de5002bd
@@ -51,8 +51,8 @@ document:
   en: 4c391bb16e3cd380
   zh: ab3847efe35fa6dc
 /deepseek-ai-dsh-subagent-codex/model-experience/parent-scheduling-and-results-indirectly/what-the-model-sees:
-  en: 2547336cd3ac48d9
-  zh: 871fba5c3d1e2f98
+  en: 18338781e3dc8f29
+  zh: 2aafe03c3ceb4b5c
 /deepseek-ai-dsh-subagent-codex/model-experience/parent-scheduling-and-results-indirectly/token-effect:
   en: 0bf99fe5b871cb64
   zh: 6bb608e9b39ffb5b
@@ -60,8 +60,8 @@ document:
   en: fdbb7dcbf8b37f2b
   zh: 9accaada9f21e36a
 /deepseek-ai-dsh-subagent-codex/known-limitations-and-deferred-work:
-  en: 0fa9ca60a3ccf9fb
-  zh: dd62faf8bd8a8d20
+  en: e6782b9d1ef25505
+  zh: c7c2e6cd996c9f6f
 /deepseek-ai-dsh-subagent-codex/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

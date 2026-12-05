@@ -3,12 +3,14 @@ import { createSnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
 import type { ClientContext, SnapshotStore, SessionId } from '@deepseek-ai/dsh-client-runtime/client'
 import type { ShortcutCommand, ShortcutCommandId } from '@deepseek-ai/dsh-client-shortcuts/client'
 
+import type { SessionRenameTarget } from './contract/slots.ts'
+
 /** Transient requests consumed by the existing workspace browser. */
 export interface WorkspaceShortcutState {
   readonly searchRequest: number
   readonly addRequested: boolean
   readonly directoryBusy: boolean
-  readonly renameTarget: { readonly sessionId: SessionId; readonly currentTitle: string } | null
+  readonly renameTarget: SessionRenameTarget | null
   readonly forkError: { readonly reason: 'unavailable' | 'failed'; readonly seq: number } | null
 }
 
@@ -19,7 +21,7 @@ interface WorkspaceShortcutControls {
   closeAdd: () => void
   directoryBusy: (busy: boolean) => void
   rename: (sessionId: SessionId, currentTitle: string) => void
-  closeRename: () => void
+  closeRename: (requestId: number) => void
   forkFailed: (reason: 'unavailable' | 'failed') => void
   dismissForkError: () => void
 }
@@ -33,6 +35,7 @@ export function createWorkspaceShortcutControls(): WorkspaceShortcutControls {
     searchRequest: 0, addRequested: false, directoryBusy: false, renameTarget: null, forkError: null,
   })
   let forkErrorSeq = 0
+  let renameRequestId = 0
   return {
     state,
     search: () => { state.set({ ...state.getSnapshot(), searchRequest: state.getSnapshot().searchRequest + 1 }) },
@@ -40,9 +43,12 @@ export function createWorkspaceShortcutControls(): WorkspaceShortcutControls {
     closeAdd: () => { state.set({ ...state.getSnapshot(), addRequested: false }) },
     directoryBusy: (busy: boolean) => { state.set({ ...state.getSnapshot(), directoryBusy: busy }) },
     rename: (sessionId: SessionId, currentTitle: string) => {
-      state.set({ ...state.getSnapshot(), renameTarget: { sessionId, currentTitle } })
+      state.set({ ...state.getSnapshot(), renameTarget: { requestId: ++renameRequestId, sessionId, currentTitle } })
     },
-    closeRename: () => { state.set({ ...state.getSnapshot(), renameTarget: null }) },
+    closeRename: (requestId) => {
+      const current = state.getSnapshot()
+      if (current.renameTarget?.requestId === requestId) state.set({ ...current, renameTarget: null })
+    },
     forkFailed: (reason) => {
       forkErrorSeq += 1
       state.set({ ...state.getSnapshot(), forkError: { reason, seq: forkErrorSeq } })

@@ -20,7 +20,7 @@ const props = () => ({
 })
 
 it.each([
-  ['finder', 'Show in Finder'], ['explorer', 'Show in File Explorer'], ['directory', 'Open containing folder'],
+  ['finder', 'Show original in Finder'], ['explorer', 'Show original in File Explorer'], ['directory', 'Open original file’s folder'],
 ] as const)('uses the Host %s action and closes the menu after selection', (fileManager, label) => {
   const p = props()
   const view = render(<PresentedFileCard {...p} host={{ ...p.host, fileManager }} />)
@@ -29,7 +29,7 @@ it.each([
   expect(p.onAction).toHaveBeenCalledWith('reveal', undefined)
   expect(view.queryByRole('menu')).toBeNull()
   fireEvent.click(view.getByRole('button', { name: 'More file actions for out/report.pdf' }))
-  fireEvent.click(view.getByRole('menuitem', { name: /Open in default app/ }))
+  fireEvent.click(view.getByRole('menuitem', { name: /Open a copy in the default app/ }))
   expect(p.onAction).toHaveBeenLastCalledWith('open', undefined)
   expect(p.onAction).toHaveBeenCalledTimes(2)
 })
@@ -114,7 +114,7 @@ it('shows the basename while retaining the full location for hover and actions',
   expect(view.getByTitle(path)).toBeTruthy()
   expect(view.getByText('result.pdf')).toBeTruthy()
   fireEvent.click(view.getByRole('button', { name: `More file actions for ${path}` }))
-  fireEvent.click(view.getByRole('menuitem', { name: 'Open in default app' }))
+  fireEvent.click(view.getByRole('menuitem', { name: 'Open a copy in the default app' }))
   expect(p.onAction).toHaveBeenCalledWith('open', undefined)
   view.rerender(<PresentedFileCard {...p} cwd="/work" />)
   expect(view.getByTitle('/work/out/report.pdf')).toBeTruthy()
@@ -147,7 +147,7 @@ it('keeps focus on the available preview button after selecting a native action'
   const p = props()
   const view = render(<PresentedFileCard {...p} />)
   fireEvent.click(view.getByRole('button', { name: 'More file actions for out/report.pdf' }))
-  const item = view.getByRole('menuitem', { name: 'Show in Finder' })
+  const item = view.getByRole('menuitem', { name: 'Show original in Finder' })
   item.focus()
   fireEvent.click(item)
   view.rerender(<PresentedFileCard {...p} phase="revealing" />)

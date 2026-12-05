@@ -1056,10 +1056,10 @@ prepare(id?: SessionId, options?: PrepareSessionOptions): Session
  * @param session - a {@link prepare}d session not yet in the store.
  * @returns the detach disposer (publication hooks + store removal). When called from
  *   a synchronous `session/created` listener, removal and disposal wait until
- *   that creation dispatch unwinds.
+ *   that creation dispatch unwinds. A pending confirmed write returns a drain promise.
  * @throws if a session with this id is already in the store.
  */
-enter(session: Session): () => void
+enter(session: Session): () => Promise<void> | void
 
 /** Emit `session/created` exactly once for an {@link enter}ed session (with
  * the carrier {@link enter} captured). Separate from {@link enter} so the

@@ -12,9 +12,12 @@ import { resolvePostgresRuntimeContext } from '../src/postgres/runtime-context.t
 import { TAKEOVER_RESTORE_PREFIX, TAKEOVER_RESTORE_SUFFIX } from '../src/peer-backup-takeover-restore-guard.ts'
 import { createPostgresPool, runMigrations, transaction } from '../src/postgres/database.ts'
 import { disasterRecoveryFixture,acceptSyntheticRecoveryCandidate } from './peer-backup-disaster-fixture.ts'
-import { postgresTestDatabaseUrl } from './postgres-test-database.mjs'
+import { postgresTestDatabaseUrl, provisionPostgresTestDatabase } from './postgres-test-database.mjs'
 
-const databaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
+const baseDatabaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
+const isolatedDatabase = baseDatabaseUrl === undefined ? undefined : await provisionPostgresTestDatabase(baseDatabaseUrl)
+const databaseUrl = isolatedDatabase?.url
+afterAll(async () => { await isolatedDatabase?.drop() })
 describe.skipIf(!databaseUrl)('disaster execution permits', () => {
   let pool: Pool
   const roots: string[] = []

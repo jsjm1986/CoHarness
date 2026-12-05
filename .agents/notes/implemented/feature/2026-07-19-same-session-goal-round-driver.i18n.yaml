@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-07-19-same-session-goal-round-driver.md
 document:
-  en: 9a2bbf40e86dd7ed5a35ca90e736bb321455488f
-  zh: a094b1289cd38e5f2c4e58270b653ffe984b9cbb
+  en: d398ac446a1fe0e8f50b29ee4c033fe3791a401c
+  zh: be3422a4180ab7059ab27e643887fa96d53d498b
 /agent-note-same-session-goal-round-driver:
   en: bb5ac988d2dbd7f7
   zh: f809ac6b1422c10a
@@ -27,8 +27,8 @@ document:
   en: 609977b9489dc644
   zh: 2c6522585cf8f9b5
 /agent-note-same-session-goal-round-driver/decision/process-lifecycle:
-  en: 2eeb37d22ff4eb7c
-  zh: 18a1b5be80cf3625
+  en: 2d7d784d86d5bbfe
+  zh: 05c2c54f37e3a873
 /agent-note-same-session-goal-round-driver/testing:
   en: 7732ade0c5a6145a
   zh: 0e529d8a5a7e8256

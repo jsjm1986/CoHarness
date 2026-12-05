@@ -16,6 +16,14 @@ function renderEditor(value = 'draft') {
 }
 
 describe('InlineEditor', () => {
+  it('refits on viewport resize when element size observation is unavailable', () => {
+    vi.stubGlobal('ResizeObserver', undefined)
+    const { box } = renderEditor()
+    Object.defineProperty(box, 'scrollHeight', { value: 48, configurable: true })
+    fireEvent(window, new Event('resize'))
+    expect(box.style.height).toBe('48px')
+  })
+
   it('preserves the draft through composition Escape and modified editing shortcuts', () => {
     const { box, onCancel, onSave } = renderEditor()
     fireEvent.compositionStart(box)

@@ -405,10 +405,10 @@
       "sovereignty": "adapted"
     },
     "compaction/compaction-image-offload": {
-      "sovereignty": "tracked"
+      "sovereignty": "adapted"
     },
     "compaction/compaction-tool-result-pruner": {
-      "sovereignty": "tracked"
+      "sovereignty": "adapted"
     },
     "computer-use/computer-use": {
       "sovereignty": "adapted"
@@ -856,7 +856,7 @@
       "sovereignty": "adapted"
     },
     "mcp/mcp-resources": {
-      "sovereignty": "adapted"
+      "sovereignty": "tracked"
     },
     "memory/memory": {
       "sovereignty": "owned"
@@ -911,7 +911,8 @@
       "sovereignty": "adapted"
     },
     "sandbox/sandbox-windows-acl": {
-      "sovereignty": "tracked"
+      "sovereignty": "adapted",
+      "note": ".agents/notes/implemented/architecture/2026-12-01-windows-temp-grant-jobs.md"
     },
     "schedule/schedule": {
       "sovereignty": "adapted"
@@ -1042,13 +1043,14 @@
       "sovereignty": "adapted"
     },
     "shell/bash-sandbox": {
-      "sovereignty": "tracked"
+      "sovereignty": "adapted",
+      "note": ".agents/notes/implemented/architecture/2026-12-01-windows-temp-grant-jobs.md"
     },
     "shell/pwsh-local": {
       "sovereignty": "adapted"
     },
     "shell/pwsh-sandbox": {
-      "sovereignty": "tracked"
+      "sovereignty": "adapted"
     },
     "shell/shell": {
       "sovereignty": "adapted"
@@ -1182,7 +1184,8 @@
       "note": ".agents/notes/implemented/architecture/2026-09-20-upstream-alpha2-client-lane-audit.md"
     },
     "test-support/llm-mock-server": {
-      "sovereignty": "tracked"
+      "sovereignty": "adapted",
+      "note": "docs/upgrade-guide/v0.2.1-rc.1.coharness.1/mock-server-requests/guide.md"
     },
     "test-support/llm-replay": {
       "sovereignty": "adapted"
@@ -1206,7 +1209,7 @@
       "sovereignty": "adapted"
     },
     "typert/loader": {
-      "sovereignty": "tracked"
+      "sovereignty": "adapted"
     },
     "typert/protocol": {
       "sovereignty": "adapted"
@@ -1260,13 +1263,14 @@
     },
     "util/plugin-market-index": {
       "note": ".agents/notes/implemented/feature/2026-10-02-plugin-market-index-format.md",
-      "sovereignty": "adapted"
+      "sovereignty": "tracked"
     },
     "util/time": {
       "sovereignty": "adapted"
     },
     "util/timeout": {
-      "sovereignty": "tracked"
+      "sovereignty": "adapted",
+      "note": ".agents/notes/implemented/architecture/2026-07-06-timeout-deadline-library.md"
     },
     "util/values": {
       "sovereignty": "adapted"

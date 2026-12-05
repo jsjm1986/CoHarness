@@ -128,7 +128,7 @@ function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 type SessionListMutation =
-  | { kind: 'upsert'; summary: ClientSessionSummary }
+  | { kind: 'upsert'; summary: Omit<ClientSessionSummary, 'visibility' | 'projectId'> }
   | { kind: 'remove'; sessionId: SessionId }
   | { kind: 'status'; sessionId: SessionId; running: boolean }
   | { kind: 'activity'; sessionId: SessionId; updatedAt: number }
@@ -208,6 +208,7 @@ export class SessionManager {
   private readonly catalogs = new Map<SessionId, SubagentCatalogSnapshot>()
   private readonly catalogInflight = new Map<SessionId, CatalogInflight>()
   /** Catalog owners whose membership changed while a pull was in flight: one trailing refresh after it settles. */
+  private readonly lifetime = new AbortController()
   private readonly catalogStale = new Set<SessionId>()
   private readonly openCatalogs = new Set<SessionId>()
   private readonly catalogDebounce = new Map<SessionId, ReturnType<typeof setTimeout>>()
@@ -388,17 +389,24 @@ export class SessionManager {
 
   /** Release reconnect queues, delayed catalog work, and live job observations owned by this manager. */
   dispose(): void {
+    if (this.lifetime.signal.aborted) return
+    this.lifetime.abort()
+    this.notifier.dispose()
     this.resyncGeneration++
     this.resyncQueue = []
     this.clearWarmCache()
     this.draftWorkspaceIds.clear()
-    for (const session of this.sessions.values()) session.dispose()
     for (const timer of this.catalogDebounce.values()) clearTimeout(timer)
     this.catalogDebounce.clear()
     this.catalogStale.clear()
     for (const entry of this.jobObservations.values()) entry.abort.abort()
     this.jobObservations.clear()
     this.observedJobs.clear()
+    const failures: unknown[] = []
+    for (const session of this.sessions.values()) {
+      try { session.dispose() } catch (error) { failures.push(error) }
+    }
+    if (failures.length) throw new AggregateError(failures, 'Failed to release resident Sessions')
   }
 
   /**
@@ -721,6 +729,7 @@ export class SessionManager {
    * @param parentSessionId - catalog owner.
    */
   refreshSubagents(parentSessionId: SessionId): Promise<void> {
+    if (this.lifetime.signal.aborted) return Promise.resolve()
     const existing = this.catalogInflight.get(parentSessionId)
     if (existing !== undefined) return existing.promise
     this.catalogStale.delete(parentSessionId)
@@ -736,7 +745,8 @@ export class SessionManager {
     this.notifier.markDirty()
     const operation = (async () => {
       try {
-        const result = await this.remote.subagents.list(parentSessionId)
+        const result = await this.remote.subagents.list(parentSessionId, this.lifetime.signal)
+        if (this.lifetime.signal.aborted) return
         if (result.ok) {
           const parentAvailable = this.catalogInflight.get(parentSessionId)?.parentAvailableOverride
             ?? result.value.parentAvailable
@@ -763,6 +773,7 @@ export class SessionManager {
           })
         }
       } catch (error: unknown) {
+        if (this.lifetime.signal.aborted) return
         const folded = transportError<never>(error)
         this.catalogs.set(parentSessionId, {
           entries: this.withCatalogMutations(
@@ -824,6 +835,7 @@ export class SessionManager {
 
   /** Full refresh via session.list (single-flight: an in-flight call is reused). */
   refreshList(): Promise<void> {
+    if (this.lifetime.signal.aborted) return Promise.resolve()
     if (this.listInflight !== null) return this.listInflight
     this.listState = 'loading'
     this.listError = null
@@ -836,7 +848,8 @@ export class SessionManager {
       const record = observe?.()
       const started = record === undefined ? undefined : performance.now()
       try {
-        const { result } = await this.api.sessions.list({})
+        const { result } = await this.api.sessions.list({}, this.lifetime.signal)
+        if (this.lifetime.signal.aborted) return
         if (result.ok) {
           const duration = started === undefined ? undefined : performance.now() - started
           const rawBaseline = this.listPhase === 'pending'
@@ -913,6 +926,7 @@ export class SessionManager {
           this.listError = result.error
         }
       } catch (error) {
+        if (this.lifetime.signal.aborted) return
         this.listState = 'error'
         const folded = transportError<never>(error)
         /* v8 ignore next -- the `? null` arm is unreachable: transportError always returns ok:false. */
@@ -1081,7 +1095,7 @@ export class SessionManager {
    * create() echo race — whichever lands second must fill the placeholder's
    * missing cwd/parentSessionId, never overwrite list-refresh data).
    */
-  private mergeSummary(summary: ClientSessionSummary): void {
+  private mergeSummary(summary: Omit<ClientSessionSummary, 'visibility' | 'projectId'>): void {
     this.recordMutation({ kind: 'upsert', summary })
   }
 
@@ -1856,12 +1870,7 @@ function applyMutation(summaries: readonly ClientSessionSummary[], mutation: Ses
         // create echo, the select echo, a list row) reports the CURRENT one.
         ...(mutation.summary.agentPreset !== undefined
           ? { agentPreset: mutation.summary.agentPreset } : {}),
-        // Visibility mutates through setVisibility; the freshest list row wins.
-        ...(mutation.summary.visibility !== undefined
-          ? { visibility: mutation.summary.visibility } : {}),
         ...(mutation.summary.executionRestriction === undefined ? {} : { executionRestriction: mutation.summary.executionRestriction }),
-        ...(existing.projectId === undefined && mutation.summary.projectId !== undefined
-          ? { projectId: mutation.summary.projectId } : {}),
       }
       if (!filled.blank && filled.workspaceId !== undefined) {
         const { workspaceId: _workspaceId, ...engaged } = filled

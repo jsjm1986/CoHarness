@@ -11,6 +11,10 @@ window.__ModuleLoader__.load({
         window.__draftInit = {
           initializations: () => initializations,
           startSession: (workspaceId, options) => ctx.uiWorkspace.startSession(workspaceId, options),
+          current: () => ctx.sessions.list.getSnapshot().current,
+          open: id => ctx.sessions.open(id),
+          retainInfo: id => ctx.sessions.retainInfo(id).getSnapshot(),
+          prefill: (sessionId, prompt) => ctx.emit('conversation/draft-initialize', { sessionId, prompt }),
           /**
            * The selection once it lands inside the Workspace this gesture
            * started: an ambient startup restore can publish a foreign Session

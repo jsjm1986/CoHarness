@@ -9,8 +9,8 @@
  * @module @deepseek-ai/dsh-skill-filesystem
  */
 
-import { access, lstat, readdir, readFile, realpath, stat } from 'node:fs/promises'
-import { unwatchFile, watchFile, type Stats } from 'node:fs'
+import { access, lstat, open, readdir, realpath, stat } from 'node:fs/promises'
+import { constants, unwatchFile, watchFile, type Stats } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { canonicalizeWatchPath, resolveAgentsHome, resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import type { Context } from '@deepseek-ai/cordis'
@@ -18,7 +18,7 @@ import chokidar from 'chokidar'
 import z from '@deepseek-ai/schemastery'
 import type Schema from '@deepseek-ai/schemastery'
 import { parse as parseYaml } from 'yaml'
-import type { FileSystem, FsDirEntry, FsTarget } from '@deepseek-ai/dsh-fs'
+import { FsError, type FileSystem, type FsDirEntry } from '@deepseek-ai/dsh-fs'
 import {
   BUNDLED_SKILL_RANK,
   isSkillName,
@@ -40,6 +40,8 @@ const USER_AGENTS_RANK = 500
 const DEFAULT_WATCH_STABILITY_THRESHOLD_MS = 200
 const DEFAULT_WATCH_POLL_INTERVAL_MS = 100
 const DEFAULT_WATCH_MAX_PROJECTS = 128
+const DEFAULT_SKILL_MAX_BYTES = 1_048_576
+const MAX_SKILL_MAX_BYTES = 16_777_216
 /** Bound the number of skill bodies held by concurrent reads during one catalog scan. */
 const CATALOG_READ_LIMIT = 4
 
@@ -72,6 +74,8 @@ export interface Config {
   watchFollowSymlinks?: boolean
   /** Bundled skill root; defaults to `$DSH_BUNDLED_SKILL_DIR` when default roots are included, otherwise mounts none. */
   bundledSkillDir?: string
+  /** Maximum bytes accepted from a skill Markdown file. */
+  maxSkillBytes?: number
 }
 
 export const Config: Schema<Config> = z.object({
@@ -87,6 +91,7 @@ export const Config: Schema<Config> = z.object({
   watchMaxProjects: z.number().default(DEFAULT_WATCH_MAX_PROJECTS),
   watchFollowSymlinks: z.boolean().default(true),
   bundledSkillDir: z.string(),
+  maxSkillBytes: z.number().step(1).min(1).max(MAX_SKILL_MAX_BYTES).default(DEFAULT_SKILL_MAX_BYTES),
 })
 
 interface SkillRoot {
@@ -153,6 +158,7 @@ export class FileSystemSkillProvider implements SkillProvider {
   private readonly customSkillDirs: string[]
   private readonly watchManager: SkillWatchManager
   private readonly bundledSkillDir: string | undefined
+  private readonly maxSkillBytes: number
   private disposal: Promise<void> | undefined
 
   constructor(
@@ -165,6 +171,9 @@ export class FileSystemSkillProvider implements SkillProvider {
     this.dshHome = resolveDshHome(config.dshHome)
     this.agentsHome = resolveAgentsHome(config.agentsHome)
     this.customSkillDirs = (config.customSkillDirs ?? []).map(root => resolve(root))
+    this.maxSkillBytes = config.maxSkillBytes ?? DEFAULT_SKILL_MAX_BYTES
+    assertPositiveInteger('maxSkillBytes', this.maxSkillBytes)
+    if (this.maxSkillBytes > MAX_SKILL_MAX_BYTES) throw new RangeError(`skill-filesystem: maxSkillBytes exceeds ${MAX_SKILL_MAX_BYTES}`)
     this.watchManager = new SkillWatchManager(ctx, control.invalidate, resolveWatchConfig(config))
     control.signal.addEventListener('abort', () => { void this.dispose() }, { once: true })
     // The environment bundled root is a default root: an isolated provider
@@ -195,7 +204,7 @@ export class FileSystemSkillProvider implements SkillProvider {
     for (const root of roots) {
       options.signal?.throwIfAborted()
       try {
-        const discovered = await discoverRoot(root, this.ctx, this.name, options.signal)
+        const discovered = await discoverRoot(root, this.ctx, this.name, this.maxSkillBytes, options.signal)
         options.signal?.throwIfAborted()
         candidates.push(...discovered)
       } catch (error) {
@@ -215,7 +224,7 @@ export class FileSystemSkillProvider implements SkillProvider {
    */
   async get(candidate: SkillCandidate, options: SkillLookupOptions): Promise<SkillDefinition | undefined> {
     const locator = candidate.locator as LocalLocator
-    const parsed = await parseSkillFile(locator.path, this.ctx, options.signal, candidate.source === 'bundled')
+    const parsed = await parseSkillFile(locator.path, this.ctx, candidate.source, this.maxSkillBytes, options.signal)
     if (parsed === undefined) return undefined
     return {
       name: parsed.name,
@@ -250,8 +259,9 @@ export class FileSystemSkillProvider implements SkillProvider {
 
   private async roots(cwd: string | undefined, signal?: AbortSignal): Promise<SkillRoot[]> {
     const roots: SkillRoot[] = []
-    if (this.includeDefaultRoots && cwd !== undefined) {
-      const projectRoot = await findProjectRoot(resolve(cwd), optionalFileSystem(this.ctx), signal)
+    const fs = optionalFileSystem(this.ctx)
+    if (this.includeDefaultRoots && cwd !== undefined && (fs !== undefined || !requiresProjectFileSystem(this.ctx))) {
+      const projectRoot = await findProjectRoot(resolve(cwd), fs, signal)
       roots.push(
         { path: join(projectRoot, '.dsh/skills'), source: 'project-dsh', rank: PROJECT_DSH_RANK, projectRoot },
         { path: join(projectRoot, '.agents/skills'), source: 'project-agents', rank: PROJECT_AGENTS_RANK, projectRoot },
@@ -734,7 +744,9 @@ function hasErrorCode(error: unknown, code: string): boolean {
   return typeof error === 'object' && error !== null && 'code' in error && error.code === code
 }
 
-async function discoverRoot(root: SkillRoot, ctx: Context, provider: string, signal?: AbortSignal): Promise<SkillCandidate[]> {
+async function discoverRoot(
+  root: SkillRoot, ctx: Context, provider: string, maxBytes: number, signal?: AbortSignal,
+): Promise<SkillCandidate[]> {
   const skills: SkillCandidate[] = []
   const entries = await listSkillRootEntries(root, ctx, signal)
   const locators = entries.sort((a, b) => a.name.localeCompare(b.name)).flatMap((entry) => {
@@ -746,7 +758,7 @@ async function discoverRoot(root: SkillRoot, ctx: Context, provider: string, sig
   for (let offset = 0; offset < locators.length; offset += CATALOG_READ_LIMIT) {
     signal?.throwIfAborted()
     const reads = locators.slice(offset, offset + CATALOG_READ_LIMIT).map(async (locator): Promise<SkillCandidate | undefined> => {
-      const parsed = await parseSkillFile(locator.path, ctx, signal, root.trustedHost === true)
+      const parsed = await parseSkillFile(locator.path, ctx, root.source, maxBytes, signal)
       if (parsed === undefined) return
       return {
         name: parsed.name,
@@ -774,6 +786,7 @@ async function discoverRoot(root: SkillRoot, ctx: Context, provider: string, sig
 async function listSkillRootEntries(root: SkillRoot, ctx: Context, signal?: AbortSignal): Promise<SkillRootEntry[]> {
   const fs = optionalFileSystem(ctx)
   if (fs !== undefined && root.trustedHost !== true) return await listSkillRootEntriesFromFileSystem(root, fs, signal)
+  if (isProjectSkill(root.source) && requiresProjectFileSystem(ctx)) return []
   return await listSkillRootEntriesFromNode(root, ctx, signal)
 }
 
@@ -814,8 +827,10 @@ async function listSkillRootEntriesFromNode(root: SkillRoot, ctx: Context, signa
   return result
 }
 
-async function parseSkillFile(path: string, ctx: Context, signal?: AbortSignal, trustedHost = false): Promise<ParsedSkill | undefined> {
-  const raw = await readSkillText(ctx, path, signal, trustedHost)
+async function parseSkillFile(
+  path: string, ctx: Context, source: SkillSource, maxBytes: number, signal?: AbortSignal,
+): Promise<ParsedSkill | undefined> {
+  const raw = await readSkillText(ctx, path, source, maxBytes, signal)
   signal?.throwIfAborted()
   if (raw === undefined) {
     return undefined
@@ -863,60 +878,65 @@ function optionalFileSystem(ctx: Context): FileSystem | undefined {
   return ctx.get('fs')
 }
 
-async function readSkillText(
-  ctx: Context, path: string, signal?: AbortSignal, trustedHost = false,
-): Promise<{ path: string; content: string } | undefined> {
-  signal?.throwIfAborted()
-  const fs = optionalFileSystem(ctx)
-  if (fs !== undefined && !trustedHost) {
-    return await readSkillTextFromFileSystem(ctx, fs, path, signal)
-  }
-  try {
-    const resolvedPath = await realpath(path)
-    return { path: resolvedPath, content: await readFile(resolvedPath, { encoding: 'utf8', signal }) }
-  } catch (error) {
-    signal?.throwIfAborted()
-    if (isAbsentSkillPathError(error)) return undefined
-    throw error
-  }
+function isProjectSkill(source: SkillSource): boolean {
+  return source === 'project-dsh' || source === 'project-agents'
 }
 
-async function readSkillTextFromFileSystem(
-  ctx: Context, fs: FileSystem, path: string, signal?: AbortSignal,
+function requiresProjectFileSystem(ctx: Context): boolean {
+  return ctx.root.get('collaborationRequired') === true
+}
+
+async function readSkillText(
+  ctx: Context, path: string, source: SkillSource, maxBytes: number, signal?: AbortSignal,
 ): Promise<{ path: string; content: string } | undefined> {
-  // A missing or temporarily inaccessible skill file is not fatal to discovery.
   signal?.throwIfAborted()
-  let target
   try {
-    target = await fs.resolve(path, signal === undefined ? undefined : { signal })
+    const fs = optionalFileSystem(ctx)
+    const raw = fs !== undefined && source !== 'bundled'
+      ? await readSkillFromProvider(fs, path, maxBytes, signal)
+      : isProjectSkill(source) && requiresProjectFileSystem(ctx) ? undefined : await readSkillFromHost(path, maxBytes, signal)
+    signal?.throwIfAborted()
+    if (raw === undefined) return undefined
+    if (raw.bytes.length > maxBytes) throw oversizedSkill(maxBytes)
+    const decoder = new TextDecoder('utf-8', { fatal: true })
+    if (raw.bytes.includes(0)) throw new FsError('binary file', 'FS_NOT_TEXT')
+    let content: string
+    try { content = decoder.decode(raw.bytes) } catch { throw new FsError('invalid UTF-8 text', 'FS_NOT_TEXT') }
+    return { path: raw.path, content }
   } catch (error) {
     signal?.throwIfAborted()
     if (isAbsentSkillPathError(error)) return undefined
-    throw error
-  }
-  signal?.throwIfAborted()
-  let info
-  try {
-    info = await fs.stat(target, signal)
-  } catch (error) {
-    signal?.throwIfAborted()
-    if (isAbsentSkillPathError(error)) return undefined
-    throw error
-  }
-  if (info === undefined || info.type !== 'file') return undefined
-  try {
-    return { path: fs.processPath(target), content: await fs.readText(target, signal) }
-  } catch (error) {
-    signal?.throwIfAborted()
-    if (isAbsentSkillPathError(error)) return undefined
-    if (!hasErrorCode(error, 'FS_NOT_TEXT')) throw error
-    ctx.logger.warn(`skill file ${path} ignored: ${fsReadErrorMessage(target, error)}`)
+    if (!hasErrorCode(error, 'FS_NOT_TEXT') && !hasErrorCode(error, 'FS_TOO_LARGE')) throw error
+    ctx.logger.warn(`skill file ${path} ignored: ${errorMessage(error)}`)
     return undefined
   }
 }
 
-function fsReadErrorMessage(target: FsTarget, error: unknown): string {
-  return `failed to read text file at ${target.displayPath}: ${errorMessage(error)}`
+function oversizedSkill(maxBytes: number): FsError {
+  return new FsError(`file exceeds ${maxBytes} bytes`, 'FS_TOO_LARGE')
+}
+
+async function readSkillFromProvider(fs: FileSystem, path: string, maxBytes: number, signal?: AbortSignal) {
+  const target = await fs.resolve(path, signal === undefined ? undefined : { signal })
+  signal?.throwIfAborted()
+  const info = await fs.stat(target, signal)
+  if (info === undefined || info.type !== 'file') return undefined
+  if (info.size !== undefined && info.size > maxBytes) throw oversizedSkill(maxBytes)
+  return { path: fs.processPath(target), bytes: await fs.readBytes(target, signal, maxBytes) }
+}
+
+async function readSkillFromHost(path: string, maxBytes: number, signal?: AbortSignal) {
+  const resolvedPath = await realpath(path)
+  const flags = constants.O_RDONLY | (process.platform === 'win32' ? 0 : constants.O_NONBLOCK | constants.O_NOFOLLOW)
+  const handle = await open(resolvedPath, flags)
+  try {
+    const info = await handle.stat()
+    if (!info.isFile()) throw new FsError('not a regular file', 'FS_NOT_REGULAR_FILE')
+    if (info.size > maxBytes) throw oversizedSkill(maxBytes)
+    const chunks: Buffer[] = []
+    for await (const chunk of handle.createReadStream({ autoClose: false, start: 0, end: maxBytes, signal })) chunks.push(chunk as Buffer)
+    return { path: resolvedPath, bytes: Buffer.concat(chunks) }
+  } finally { await handle.close() }
 }
 
 async function nodeEntryKind(fullPath: string, entry: { isDirectory(): boolean; isFile(): boolean; isSymbolicLink(): boolean }, ctx: Context): Promise<'directory' | 'file' | undefined> {

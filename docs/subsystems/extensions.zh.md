@@ -29,14 +29,25 @@ register(registration: HostCordisInspectProviderRegistration): () => void
 /**
  * Replace the mirrored Client provider directory.
  * @param providers - complete Client manifest snapshot.
+ * @param userId - authenticated project member, absent for a standalone Client.
+ * @param connectionId - exact Host-issued project event stream identity.
+ * @returns whether the manifest was installed for a current owner.
  */
-syncClientManifest(providers: readonly CordisInspectProviderManifest[]): void
+syncClientManifest( providers: readonly CordisInspectProviderManifest[], userId?: number, connectionId?: CordisInspectConnectionId, ): boolean
 
 /**
  * Return the complete known Host and Client provider directory.
  * @returns Host providers followed by the Client providers.
  */
 list(): CordisInspectProviderView[]
+
+/**
+ * Read live Client providers belonging to the Agent's verified executing member.
+ * @param agent - the requesting Agent, if the tool runs in one.
+ * @param signal - cancels execution authorization.
+ * @returns the Host providers and the current member's Client providers.
+ */
+async listForAgent(agent: Agent | undefined, signal: AbortSignal): Promise<CordisInspectProviderView[]>
 
 /**
  * Execute one provider query on its owning platform.
@@ -56,14 +67,34 @@ async query( platform: CordisInspectPlatform, providerId: string, methodName: st
  * @param agent - Agent whose Session owns the query.
  * @param requestId - Pending Client query identity.
  * @param resolution - Client provider result or failure.
+ * @param userId - authenticated project member, absent for a standalone Client.
+ * @param connectionId - exact project event stream that received the request.
  * @returns acknowledgement with accepted true only for a success that settles the query; failures remain diagnostics.
  */
-resolveClientQuery( agent: Agent, requestId: CordisInspectRequestId, resolution: CordisInspectQueryResolution, ): CordisInspectResolveAck
+resolveClientQuery( agent: Agent, requestId: CordisInspectRequestId, resolution: CordisInspectQueryResolution, userId?: number, connectionId?: CordisInspectConnectionId, ): CordisInspectResolveAck
 ```
 
 Types: [Agent](core.zh.md)
 
 Source: [`packages/extensions/cordis-host-runner/src/inspect-registry.ts`](../../packages/extensions/cordis-host-runner/src/inspect-registry.ts)
+
+<a id="ctxcordisinspectstreams--cordisinspectstreamregistry"></a>
+
+### `ctx.cordisInspectStreams` — `CordisInspectStreamRegistry`
+
+Project event streams register a private reply path for read-only inspect queries.
+
+```ts cordis-catalog
+/**
+ * Bind an authenticated project member and the actual event stream.
+ * @param userId - authenticated member from the stream's authority.
+ * @param send - sends a query or settlement only to this stream.
+ * @returns the ID announced to the Client and the stream's disposer.
+ */
+openClient(userId: number, send: (delivery: CordisInspectDelivery) => void): { id: CordisInspectConnectionId; close: () => void }
+```
+
+Source: [`packages/extensions/cordis-host-runner/src/types.ts`](../../packages/extensions/cordis-host-runner/src/types.ts)
 
 <a id="ctxdynamiccordisrunner--dynamiccordisrunnerservice"></a>
 
@@ -134,7 +165,7 @@ async run( agent: Agent, pluginId: CordisDynamicPluginId, packageId: CordisDynam
  * @param resolution - Browser refusal or exact Client activation result.
  * @returns Whether the still-pending request accepted this resolution.
  */
-@Remote('resolveRequestRun') async resolveRequestRun( requestId: ApprovalRequestId, resolution: DynamicCordisRunResolution, ): Promise<DynamicCordisResolveAck>
+@Remote('resolveRequestRun') resolveRequestRun( requestId: ApprovalRequestId, resolution: DynamicCordisRunResolution, ): Promise<DynamicCordisResolveAck>
 
 /**
  * Settle a direct panel run after this page loaded or failed its Client half.
@@ -143,7 +174,7 @@ async run( agent: Agent, pluginId: CordisDynamicPluginId, packageId: CordisDynam
  * @param resolution - Exact Client activation result from the acting page.
  * @returns The committed activation or its failure.
  */
-@Remote('settleUserRun') async settleUserRun( agent: Agent, pluginId: CordisDynamicPluginId, resolution: DynamicCordisRunResolution, ): Promise<DynamicCordisRunResponse>
+@Remote('settleUserRun') settleUserRun( agent: Agent, pluginId: CordisDynamicPluginId, resolution: DynamicCordisRunResolution, ): Promise<DynamicCordisRunResponse>
 
 /**
  * Stop the active run while retaining every Package version.
@@ -164,18 +195,20 @@ async stop(agent: Agent, pluginId: CordisDynamicPluginId): Promise<DynamicCordis
 /**
  * Replace the Host mirror of the Client inspect provider directory.
  * @param providers - complete Client provider manifest.
+ * @param connectionId - Host-issued stream identity for a project Client.
  * @returns null after accepting the manifest.
  */
-@Remote('syncInspectManifest') syncInspectManifest(providers: readonly CordisInspectProviderManifest[]): null
+@Remote('syncInspectManifest') syncInspectManifest(providers: readonly CordisInspectProviderManifest[], connectionId?: CordisInspectConnectionId): null
 
 /**
  * Claim one pending Client inspect query with its live result.
  * @param agent - Session that owns the query.
  * @param requestId - exact pending query identity.
  * @param resolution - provider result or structured refusal.
+ * @param connectionId - Host-issued stream identity for a project Client.
  * @returns whether this answer won the query.
  */
-@Remote('resolveInspectQuery') resolveInspectQuery( agent: Agent, requestId: CordisInspectRequestId, resolution: CordisInspectQueryResolution, ): CordisInspectResolveAck
+@Remote('resolveInspectQuery') resolveInspectQuery( agent: Agent, requestId: CordisInspectRequestId, resolution: CordisInspectQueryResolution, connectionId?: CordisInspectConnectionId, ): CordisInspectResolveAck
 
 /**
  * Frame-wide inventory, grouped as one row per stable Plugin. In project
@@ -311,6 +344,24 @@ One exact activation was withdrawn.
  * @mode emit
  */
 '@deepseek-ai/cordis/dynamic-retract'(retracted: DynamicCordisRetracted): void
+```
+
+Source: [`packages/extensions/cordis-host-runner/src/types.ts`](../../packages/extensions/cordis-host-runner/src/types.ts)
+
+<a id="deepseek-aicordisinspect-connection--emit"></a>
+
+#### `@deepseek-ai/cordis/inspect-connection` — emit
+
+Announce the host-generated inspection identity to its owning stream.
+
+```ts cordis-catalog
+/**
+ * Announce the host-generated inspection identity to its owning stream.
+ * @param ready - the stream's private inspection identity.
+ * @mode emit
+ * @dshScopeScan unsupported
+ */
+'@deepseek-ai/cordis/inspect-connection'(ready: CordisInspectConnectionReady): void
 ```
 
 Source: [`packages/extensions/cordis-host-runner/src/types.ts`](../../packages/extensions/cordis-host-runner/src/types.ts)

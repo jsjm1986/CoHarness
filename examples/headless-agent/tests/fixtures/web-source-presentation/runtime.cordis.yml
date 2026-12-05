@@ -1,0 +1,15 @@
+- id: llm-deepseek
+  disabled: true
+
+- id: sdk-jsonrpc-server
+  inject: [sdkAppStartup, loader, webSourceFixtureReady]
+
+- insert:
+    - id: web
+      name: '@deepseek-ai/dsh-web'
+    - id: tool-web
+      name: '@deepseek-ai/dsh-tool-web'
+      config:
+        fetch: false
+    - id: web-source-fixture
+      name: './plugin.mjs'

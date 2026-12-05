@@ -76,6 +76,7 @@ describe('real Loader composition', () => {
     git(root, 'init', '-q', cwd)
     await writeFile(join(cwd, 'tracked.txt'), 'one\n')
     git(cwd, 'add', '-A'); git(cwd, 'commit', '-q', '-m', 'init')
+    if (isolated) git(cwd, 'update-index', '--split-index')
     const session = context.sessions.create(SessionId('composed'), { meta: { cwd } })
     startTurn(session, 1)
     await context.waterfall('tools/pre-execute', { agent: { session } } as never, () => Promise.resolve(undefined as never))

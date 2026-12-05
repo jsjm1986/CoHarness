@@ -262,13 +262,18 @@
   cursor: pointer;
 }
 
-.documentAction:hover {
+.documentAction:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.documentAction:enabled:hover {
   background: var(--dsw-alias-interactive-bg-hover-solid);
 }
 
 /* Removal is the chip's only destructive action; its hover answers in the
    error hue so the destructive read arrives before the click, not after. */
-.documentActionRemove:hover {
+.documentActionRemove:enabled:hover {
   color: var(--dsw-alias-state-error-primary);
 }
 

@@ -41,7 +41,7 @@ with DeepSeekHarness(
 print(result.final_response)
 ```
 
-`DeepSeekHarness` 延迟启动运行时，并在调用 `close()` 或退出上下文管理器前复用该进程。首次 profile 握手通过 `initialize_timeout_seconds` 使用独立的 30 秒默认上限；普通轮次在未设置 `request_timeout_seconds` 时仍不设上限。超时信息包含保留的运行时诊断。`cwd` 是 agent workspace；`runtime_cwd` 独立选择子进程工作目录。两者都会在启动前转成绝对路径。`provider`、`model`、可选的 `reasoning_effort` 和可选的正整数 `max_tokens` 通过 JSON-RPC 初始化发送。子进程环境继承启动进程的环境；`base_url` 与 `api_key` 会显式覆盖其中的 `DEEPSEEK_BASE_URL` 与 `DEEPSEEK_API_KEY`。输入行、挂起请求、入站请求、通知和输出都受 `HarnessConfig` 限制；初始化、请求和关闭超时必须是 SDK 计时器范围内的正有限秒数。
+`DeepSeekHarness` 延迟启动运行时，并在调用 `close()` 或退出上下文管理器前复用该进程。首次 profile 握手通过 `initialize_timeout_seconds` 使用独立的 30 秒默认上限；普通轮次在未设置 `request_timeout_seconds` 时仍不设上限。设置该参数后，`Session.run()` 对查询回执和完成通知使用同一个本地等待期限。超时会释放订阅和会话锁。超时信息包含保留的运行时诊断。`cwd` 是 agent workspace；`runtime_cwd` 独立选择子进程工作目录。两者都会在启动前转成绝对路径。`provider`、`model`、可选的 `reasoning_effort` 和可选的正整数 `max_tokens` 通过 JSON-RPC 初始化发送。子进程环境继承启动进程的环境；`base_url` 与 `api_key` 会显式覆盖其中的 `DEEPSEEK_BASE_URL` 与 `DEEPSEEK_API_KEY`。输入行、挂起请求、入站请求、通知和输出都受 `HarnessConfig` 限制；初始化、请求和关闭超时必须是 SDK 计时器范围内的正有限秒数。
 
 `harness.resume_session(saved_session_id)` 恢复持久化历史，并返回可调用 `run()` 的 `Session`。请保存原会话 id，并沿用其 `dsh_home` 和工作区。恢复会保留存储的目录、修复最后一个被中断的轮次，且不发送新输入。会话缺失、不可读、不兼容或被占用时会抛出异常，不创建替代会话。`start_session(id)` 只打开惰性句柄，不会请求持久化恢复。此 API 不恢复 shell、浏览器或其他外部进程。
 
@@ -82,7 +82,7 @@ with DeepSeekHarness(
 
 ## 结果与通知
 
-`Session.run()` 的活动区间从提示词被持久 inbox 接收时开始，到整个 agent 下一次进入空闲状态时结束，并返回 `RunResult(session_id, final_response, finish_reason, events, notifications)`。`final_response` 是该区间内根会话最后提交的助手文本。`finish_reason` 是最后一个根会话 `turn/end` 的 `kind`，例如 `completed`、`max-tokens` 或 `error`；没有轮次结束时为 `None`。缺少字符串 `data.reason.kind` 的 `turn/end` 违反协议，并会抛出 `SdkProtocolError`。
+`Session.run()` 的活动区间从收到提示词已入队的 `agent/inbox/spliced` 通知时开始，到整个 agent 下一次进入空闲状态时结束，并返回 `RunResult(session_id, final_response, finish_reason, events, notifications)`。会话检查点策略决定已入队提示词何时落盘。`final_response` 是该区间内根会话最后提交的助手文本。`finish_reason` 是最后一个根会话 `turn/end` 的 `kind`，例如 `completed`、`max-tokens` 或 `error`；没有轮次结束时为 `None`。缺少字符串 `data.reason.kind` 的 `turn/end` 违反协议，并会抛出 `SdkProtocolError`。
 
 所属后台任务会在根运行事件中发布 `job/registered` 与 `job/settled`，保留原始所有者、确切工具调用 id 与根调用 id。这些历史事实不会恢复实时控制；见[本地注册表生命周期](../../packages/jobs/jobs-local/README.zh.md#lifecycle)。
 

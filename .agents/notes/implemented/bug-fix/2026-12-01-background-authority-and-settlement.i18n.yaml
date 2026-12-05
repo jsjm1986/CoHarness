@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-01-background-authority-and-settlement.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-01-background-authority-and-settlement.md
+document:
+  en: 5d563d731f0ec0121313b19bdb872ee20d91e188
+  zh: 63fa65431f020a1759b06b0c15636977bb182b1c
+/agent-note-bind-background-authority-and-settlement-to-their-owner:
+  en: 3ba13e18e11f6efa
+  zh: e4b7bc10882347ed
+/agent-note-bind-background-authority-and-settlement-to-their-owner/problem:
+  en: 8ee511d654349144
+  zh: bef20c5f88ec232f
+/agent-note-bind-background-authority-and-settlement-to-their-owner/decision:
+  en: 44353ddf5a72783c
+  zh: f9d3966550eeb1a1
+/agent-note-bind-background-authority-and-settlement-to-their-owner/alternatives-considered:
+  en: 9361681489ad0ba2
+  zh: 8e67a70bd18ecec0
+/agent-note-bind-background-authority-and-settlement-to-their-owner/consequences:
+  en: 8bcd2e769ab400a1
+  zh: 70622bb561f7cbb2

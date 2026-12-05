@@ -11,7 +11,7 @@ kind: "package-reference"
 
 ## 概述
 
-`dsh-time-context` 给模型一只时钟：在符合条件的步骤上，它追加一条持久、带来源的读数，包含当前时间、附加到当前开放请求的浏览器时区，以及自前一条模型可见消息以来的经过时长。它帮助模型按用户的浏览器时区解释未明确限定时区的日期与时间；时区来源混杂或缺失时，它告诉模型去询问。本插件需主动启用：默认组合不启用它，Schedule Web overlay 会挂载它。正的 `refreshIntervalMs` 会减少读数累积的频率；省略或设为 `0` 时，每个符合条件的步骤都会注入。
+`dsh-time-context` 给模型一只时钟：在符合条件的步骤上，它追加一条持久、带来源的读数，包含当前时间、附加到当前开放请求的浏览器时区，以及自前一条模型可见消息以来的经过时长。它帮助模型按用户的浏览器时区解释未明确限定时区的日期与时间；时区来源混杂或缺失时，它告诉模型去询问。本插件需主动启用：默认组合不启用它，Schedule Web overlay 会挂载它。`refreshIntervalMs` 默认为 600,000 毫秒。设为 `0` 后，每个符合条件的步骤都会注入。
 
 ## 目录
 
@@ -32,12 +32,12 @@ kind: "package-reference"
   name: '@deepseek-ai/dsh-time-context'
   config:
     timeZone: Asia/Shanghai  # optional fallback when the request has no unique browser zone
-    refreshIntervalMs: 60000 # optional; omit or set to 0 for every eligible attempt
+    refreshIntervalMs: 60000 # optional; default 600000, 0 for every eligible attempt
 ```
 
 当当前开放轮次只包含一个经 Host 校验的浏览器时区时，使用该请求本地时区格式化时间戳。浏览器时区记录缺失或混杂时，`timeZone` 提供显示回退；省略它则会在插件加载时解析一次 Node 进程时区。Node 遵循 `TZ`，每个显式回退值都经 `Intl.DateTimeFormat` 校验。
 
-`refreshIntervalMs` 必须是非负安全整数。省略或设为 `0` 时，会为每个信号尚未中止且将进入步骤的合格 pre-step 添加上下文。正数值只会在会话没有更早的 time-context 注入、挂钟时间倒退，或自最新注入起已经过至少相应毫秒数时添加上下文。
+`refreshIntervalMs` 必须是非负安全整数。显式设为 `0` 时，会为每个信号尚未中止且将进入步骤的合格 pre-step 添加上下文。正数值只会在会话没有更早的 time-context 注入、挂钟时间倒退，或自最新注入起已经过至少相应毫秒数时添加上下文。
 
 <a id="request-zone-ownership"></a>
 ## 请求时区归属
@@ -51,7 +51,7 @@ kind: "package-reference"
 
 该插件会前置一个 `agent/pre-step` 监听器，并先行委托下游。需要注入且下游决策进入步骤时，它会向返回批次追加一条带来源的 `UserMessage`。AgentLoop 在 `step/start` 之后、请求派生之前记录最终批次。决策被拒绝、监听器失败或信号已经中止时，不会记录任何内容。
 
-正数间隔调度会扫描原始持久会话事件，查找最新一条归因于插件的消息，其中包括已被压缩（compaction）遮蔽的读数。因此，它无需进程本地缓存也能在恢复后继续生效。正数间隔可以有意让后续请求复用现有历史，而不添加新读数；Schedule Web overlay 会省略该间隔。
+Session 投影保留最近一次 time-context 读数，包括被压缩遮蔽的读数。正数间隔允许后续请求复用现有历史而省略新读数。Schedule Web overlay 使用默认间隔。
 
 第 1 步从最新一条在其之前持久化的用户、助手或工具结果消息起测量。为该步骤拟议的提示词尚未追加。后续步骤从同一轮次中前一个 time-context 事件起测量。缺少基线时报告 `unavailable`，挂钟时间倒退时将经过时长限制为零。
 
@@ -84,7 +84,7 @@ Elapsed since the preceding step context: <duration-or-unavailable>.
 
 #### Token 影响
 
-每个读数都会累积，直到压缩将其遮蔽。正数间隔会减少新增读数；省略或设为 `0` 时，每次合格的准备尝试都会添加一条。
+每个读数都会累积，直到压缩将其遮蔽。正数间隔会减少新增读数。显式设为 `0` 时，每次合格的准备尝试都会添加一条。
 
 #### KV Cache 影响
 
@@ -97,7 +97,7 @@ Elapsed since the preceding step context: <duration-or-unavailable>.
 - **混合轮次会询问**：如果同一个开放轮次包含来自不同浏览器时区的提示词，模型会收到要求澄清的指令，而不会猜测哪个时区拥有未限定的时间。
 - **回退值不代表用户权威**：浏览器时区记录缺失或混杂时，配置或进程时区用于格式化时钟，但面向模型的策略仍要求澄清。
 - **整秒显示**：时间戳与持续时间省略亚秒精度，尽管持久事件时间保留毫秒。
-- **压缩之间的历史成本**：省略或设为 `0` 时，每次合格尝试都会保留一条读数；正数间隔可以降低但无法消除该成本，也可能使后续请求缺少新鲜的浏览器时区指导。
+- **压缩之间的历史成本**：显式设为 `0` 时，每次合格尝试都会保留一条读数。正数间隔可以降低但无法消除该成本，也可能使后续请求缺少新鲜的浏览器时区指导。
 
 <a id="dev-note"></a>
 ### 开发备注

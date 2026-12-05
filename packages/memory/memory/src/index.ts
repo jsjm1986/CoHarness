@@ -22,6 +22,7 @@ import { rankEntries, summaryOf } from './search.ts'
 import {
   memoryConsolidationCursorKey,
   memoryDomain,
+  memoryEntrySchema,
   memoryRecordKey,
   memoryScopeId,
   memoryScopePrefix,
@@ -72,6 +73,7 @@ interface WriteAdmission {
 export {
   memoryConsolidationCursorKey,
   memoryDomain,
+  memoryEntrySchema,
   memoryExtractionCursorKey,
   memoryRecordKey,
   memoryScopeId,
@@ -226,6 +228,7 @@ export default class MemoryService extends TypertRemoteService {
 
   /** Head of the serialized write chain. */
   private writeChain: Promise<unknown> = Promise.resolve()
+  private stopping = false
 
   /** Live feature-switch source; falls back to the composition entry. */
   private switchSource: () => MemorySwitches
@@ -261,10 +264,16 @@ export default class MemoryService extends TypertRemoteService {
         /* Commits notify synchronously; provider changes notify when their source is replaced. */
       },
     })
-    this.ready = ctx.storageDomain.open(memoryDomain)
+    this.ready = ctx.storageDomain.open(memoryDomain, async () => {
+      this.stopping = true
+      await this.writeChain
+    })
     ctx.effect(async () => {
       const domain = await this.ready
-      return async () => { await domain.close() }
+      return async () => {
+        this.stopping = true
+        await domain.close()
+      }
     })
   }
 
@@ -726,7 +735,8 @@ export default class MemoryService extends TypertRemoteService {
 
   /** Queue `work` behind the in-flight write; failures never wedge the chain. */
   private serialize<T>(work: () => Promise<T>): Promise<T> {
-    const result = this.writeChain.then(work, work)
+    if (this.stopping) return Promise.reject(new Error('Memory service is stopping'))
+    const result = this.writeChain.then(work)
     this.writeChain = result.then(
       () => undefined,
       () => undefined,
@@ -745,7 +755,9 @@ export default class MemoryService extends TypertRemoteService {
     const available = this.switchSource().enabled && (this.space === 'project'
       ? scope.kind === 'project'
       : scope.kind === 'personal' || scope.kind === 'workspace')
-    if (!available) return { ok: false, code: 'memory_invalid', reason: 'scope-unavailable' }
+    if (!available || !memoryEntrySchema.shape.scope.safeParse(scope).success) {
+      return { ok: false, code: 'memory_invalid', reason: 'scope-unavailable' }
+    }
     if (writer.kind === 'agent' && scope.kind === 'workspace') {
       const own = this.scopesFor(writer.agent).find(candidate => candidate.kind === 'workspace')
       if (own === undefined) return { ok: false, code: 'memory_invalid', reason: 'scope-unavailable' }

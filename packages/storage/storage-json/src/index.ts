@@ -110,11 +110,13 @@ function validateDescriptor(descriptor: KvUnitDescriptor): void {
 export function apply(ctx: Context, config: Config) {
   registerManagedDataPath({ owner: '@deepseek-ai/dsh-storage-json', kind: 'directory', path: config.root }, process.env.DSH_MANAGED_DATA_MANIFEST)
   const backend = new JsonStorageBackend(config.root)
+  const registry = ctx.storage.backend
   ctx.effect(() => {
-    const unregister = ctx.storage.backend.register('json', backend)
+    const unregister = registry.register('json', backend)
     return async () => {
       unregister()
-      await backend.close()
+      try { await registry.drain(backend) }
+      finally { await backend.close() }
     }
   })
   ctx.provide(storageBackendServiceKey('json'), backend)

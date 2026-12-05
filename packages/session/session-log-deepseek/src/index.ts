@@ -63,10 +63,6 @@ interface AcceptanceFold {
   readonly throughSeq: SessionSeqCursor
 }
 
-const acceptanceFolds = new WeakMap<Session, AcceptanceFold>()
-/** Per-session sequence of the first pending event that did not fit; warns once each time the boundary moves. */
-const blockedWarnings = new WeakMap<Session, number>()
-
 /**
  * UTF-8 length of one value's JSON text as the request body encodes it.
  * @returns `Infinity` when the value fails to serialize, which counts as exceeding every limit.
@@ -125,7 +121,10 @@ function wireEvent(event: SessionEvent): DeepSeekSessionLogWireEvent {
  * @returns greatest accepted sequence, or `-1` before any accepted request.
  */
 export function acceptedThrough(session: Session): SessionSeqCursor {
-  const previous = acceptanceFolds.get(session)
+  return foldAcceptance(session).throughSeq
+}
+
+function foldAcceptance(session: Session, previous?: AcceptanceFold): AcceptanceFold {
   let throughSeq = previous?.throughSeq ?? -1
   const length = session.seq
   const start = previous?.scannedEvents ?? SessionLogOffset(0)
@@ -156,8 +155,7 @@ export function acceptedThrough(session: Session): SessionSeqCursor {
     if (event.data.sessionId !== session.id) continue
     if (acceptedSeq > throughSeq) throughSeq = acceptedSeq
   }
-  acceptanceFolds.set(session, { scannedEvents: length, throughSeq })
-  return throughSeq
+  return { scannedEvents: length, throughSeq }
 }
 
 /**
@@ -171,6 +169,8 @@ export function apply(ctx: Context, config: Config): void {
     throw new Error('session-log-deepseek: allowedEndpoints must contain absolute http(s) URLs')
   }
   const { killSwitchEnv, audit, maxBytes } = config
+  const acceptanceFolds = new WeakMap<Session, AcceptanceFold>()
+  const blockedWarnings = new WeakMap<Session, number>()
   ctx.deepseekLlmApiExtensions.register('dsh_session_log', {
     prepare: (request) => {
       if (!config.enabled.get()) return undefined
@@ -193,7 +193,9 @@ export function apply(ctx: Context, config: Config): void {
       const session = ctx.sessions.get(SessionId(request.sessionId))
       if (session === undefined) return undefined
 
-      const afterSeq = acceptedThrough(session)
+      const acceptance = foldAcceptance(session, acceptanceFolds.get(session))
+      acceptanceFolds.set(session, acceptance)
+      const afterSeq = acceptance.throughSeq
       // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
       const pending = session.snapshotEvents(SessionLogOffset(afterSeq + 1))
       const envelope = {

@@ -15,6 +15,7 @@ import type { CordisRuntimeTreeReader } from '../../shared/cordis/reader.ts'
 import type { InspectorQueryRouter } from '../inspection/query-router.ts'
 import type { InspectorRealmRegistry } from '../inspection/realm-store.ts'
 import type { InspectorSourceRegistry, SourceConnection } from './hub.ts'
+import { admitsInspectorRequest } from './request-admission.ts'
 
 /** Bound endpoint information returned to the Host controller. */
 export interface InspectorEndpointInfo {
@@ -97,7 +98,11 @@ export class InspectorEndpoint {
   }
 
   private handleHttp(request: IncomingMessage, response: import('node:http').ServerResponse): void {
-    const pathname = new URL(request.url ?? '/', 'http://inspector.invalid').pathname
+    if (!admitsInspectorRequest(request.headersDistinct, this.boundPort(), 'debugger')) {
+      response.writeHead(403).end()
+      return
+    }
+    const pathname = URL.parse(request.url ?? '/', 'http://inspector.invalid')?.pathname
     if (pathname === '/json' || pathname === '/json/list') {
       this.json(response, [this.target()])
       return
@@ -122,6 +127,12 @@ export class InspectorEndpoint {
       socket.destroy()
       return
     }
+    const ingest = url.pathname === '/ingest'
+    if (!admitsInspectorRequest(request.headersDistinct, this.boundPort(), ingest ? 'ingest' : 'debugger')
+      || (ingest && !this.authorizedClient(request))) {
+      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
+      return
+    }
     if (url.pathname === `/devtools/page/${this.config.targetId}`) {
       let clientSourceId: InspectorClientSelection
       try {
@@ -134,11 +145,7 @@ export class InspectorEndpoint {
       this.cdpServer.handleUpgrade(request, socket, head, (ws) => { this.acceptCdp(ws, clientSourceId) })
       return
     }
-    if (url.pathname === '/ingest') {
-      if (!this.authorizedClient(request)) {
-        socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
-        return
-      }
+    if (ingest) {
       this.ingestServer.handleUpgrade(request, socket, head, (ws) => { this.acceptIngest(ws) })
       return
     }

@@ -114,11 +114,13 @@ describe('PlanReadStore', () => {
   })
 
   it('reports unavailable when the Session cannot be opened', async () => {
-    const { sessions } = fake(undefined, Promise.reject(new Error('no such session')))
+    const { sessions, released, readCallHistory } = fake(undefined, Promise.reject(new Error('no such session')))
     const store = new PlanReadStore(sessions)
     await store.load(ADDRESS)
     const read = store.state.getSnapshot()[ADDRESS] as PlanRead & { status: 'failed' }
     expect(read.failure).toEqual({ code: 'plan/unavailable', message: 'no such session' })
+    expect(released).toHaveBeenCalledTimes(1)
+    expect(readCallHistory).not.toHaveBeenCalled()
     await store.dispose()
   })
 
@@ -187,13 +189,14 @@ describe('PlanReadStore', () => {
   it('publishes nothing when the retained Session rejects across a reset', async () => {
     let rejectReady!: (error: unknown) => void
     const ready = new Promise<never>((_resolve, reject) => { rejectReady = reject })
-    const { sessions } = fake(vi.fn(async () => chatWith([planNode('c-1')])), ready)
+    const { sessions, released } = fake(vi.fn(async () => chatWith([planNode('c-1')])), ready)
     const store = new PlanReadStore(sessions)
     const loading = store.load(ADDRESS)
     await Promise.resolve()
     store.reset()
     rejectReady(new Error('session replaced'))
     await loading
+    expect(released).toHaveBeenCalledTimes(1)
     expect(store.state.getSnapshot()[ADDRESS]).toBeUndefined()
     await store.dispose()
   })
@@ -230,6 +233,27 @@ describe('PlanReadStore', () => {
     finish(chatWith([planNode('c-1')]))
     await loading
     expect(store.state.getSnapshot()[ADDRESS]).toBeUndefined()
+    await store.dispose()
+  })
+
+  it('a late read on the old connection cannot retire the new connection’s read for the same address', async () => {
+    const previous = Promise.withResolvers<ChatSnapshot>()
+    const current = Promise.withResolvers<ChatSnapshot>()
+    const read = vi.fn().mockReturnValueOnce(previous.promise).mockReturnValueOnce(current.promise)
+    const { sessions, released } = fake(read)
+    const store = new PlanReadStore(sessions)
+    const old = store.load(ADDRESS)
+    await Promise.resolve()
+    store.reset()
+    const fresh = store.load(ADDRESS)
+    previous.resolve(chatWith([planNode('c-1', 'Old')]))
+    await old
+    const joined = store.load(ADDRESS)
+    expect(joined).toBe(fresh)
+    current.resolve(chatWith([planNode('c-1', 'Restored')]))
+    await joined
+    expect(store.state.getSnapshot()[ADDRESS]).toMatchObject({ status: 'ready', plan: { title: 'Restored' } })
+    expect(released).toHaveBeenCalledTimes(2)
     await store.dispose()
   })
 })

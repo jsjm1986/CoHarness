@@ -6,7 +6,7 @@
  * platform; the real-FFI round-trip lives in grant.spec.ts (win32 only).
  */
 
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi, type Mock } from 'vitest'
 import { tmpdir } from 'node:os'
 import koffi from 'koffi'
 
@@ -21,8 +21,9 @@ function stubBindings(overrides: Partial<Win32Bindings>): Win32Bindings {
 }
 
 /** The stub the grant-then-fail-revoke sequence needs: every call succeeds until the DACL read is flipped off. */
-function grantThenFailApi(): { api: Win32Bindings; failReads: () => void } {
+function grantThenFailApi(): { api: Win32Bindings; localFree: Mock<Win32Bindings['localFree']>; failReads: () => void } {
   const state = { failReads: false }
+  const localFree = vi.fn<Win32Bindings['localFree']>(() => 0n as NativePtr)
   const api = stubBindings({
     convertStringSidToSidW: vi.fn((_sid: string, slot: NativePtr) => {
       koffi.encode(slot, PVOID, 42n)
@@ -40,6 +41,7 @@ function grantThenFailApi(): { api: Win32Bindings; failReads: () => void } {
       return temp.length
     }),
     createFileW: vi.fn(() => 7n as NativePtr),
+    getFileInformationByHandleEx: vi.fn(() => 1),
     lockFileEx: vi.fn(() => 1),
     unlockFileEx: vi.fn(() => 1),
     closeHandle: vi.fn(() => 1),
@@ -58,11 +60,11 @@ function grantThenFailApi(): { api: Win32Bindings; failReads: () => void } {
       return 0
     }),
     setNamedSecurityInfoW: vi.fn(() => 0),
-    localFree: vi.fn(() => 0n as NativePtr),
+    localFree,
     getLastError: vi.fn(() => 2),
     formatMessageW: vi.fn(() => 0),
   })
-  return { api, failReads: () => { state.failReads = true } }
+  return { api, localFree, failReads: () => { state.failReads = true } }
 }
 
 describe('AclWriteGrant failure paths', () => {
@@ -128,7 +130,7 @@ describe('AclWriteGrant failure paths', () => {
     expect(localFree).toHaveBeenCalledWith(42n) // the parsed capability SID is not stranded
   })
 
-  it('create frees both earlier SIDs when the world SID cannot be created', () => {
+  it('releases each earlier SID with its allocator when the world SID cannot be created', () => {
     const localFree = vi.fn(() => 0n as NativePtr)
     let calls = 0
     const api = stubBindings({
@@ -143,7 +145,16 @@ describe('AclWriteGrant failure paths', () => {
       formatMessageW: vi.fn(() => 0),
     })
     expect(() => AclWriteGrant.create('S-1-4-42-42', api)).toThrow(/CreateWellKnownSid/)
-    expect(localFree).toHaveBeenCalledTimes(2)
+    expect(localFree).toHaveBeenCalledTimes(1)
     expect(localFree).toHaveBeenCalledWith(42n)
+  })
+
+  it('releases the converted SID once across repeated disposal', () => {
+    const { api, localFree } = grantThenFailApi()
+    const grant = AclWriteGrant.create('S-1-4-42-42', api)
+    grant.dispose()
+    grant.dispose()
+    expect(localFree).toHaveBeenCalledExactlyOnceWith(42n)
+    expect(() => { grant.add('C:\\granted') }).toThrow('is disposed')
   })
 })

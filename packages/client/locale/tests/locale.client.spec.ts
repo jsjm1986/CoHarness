@@ -53,6 +53,17 @@ describe('LocaleRuntime', () => {
     expect(t('missing.key')).toBe('missing.key')
   })
 
+  it('resolves package text through a registered language fallback while preserving empty translations', () => {
+    const { svc } = make()
+    svc.addLanguage({ id: 'fr', label: 'Français', fallback: 'en' })
+    svc.addLanguage({ id: 'fr-CA', label: 'Français canadien', fallback: 'fr' })
+    svc.setLocale('fr-CA')
+    expect(svc.resolveText('Shared label')).toBe('Shared label')
+    expect(svc.resolveText({ en: 'Open', fr: 'Ouvrir' })).toBe('Ouvrir')
+    expect(svc.resolveText({ en: 'Open', fr: 'Ouvrir', 'fr-ca': '' })).toBe('')
+    expect(svc.resolveText({ en: 'Open' })).toBe('Open')
+  })
+
   it('falls through to the common vocabulary after the namespace misses (production keys)', () => {
     const { svc } = make()
     // The shipped common pair is registered by apply; the bench registers it
@@ -416,4 +427,38 @@ describe('LocaleRuntime', () => {
       { id: 'en', label: 'English' },
     ])
   })
+})
+
+it('resolves own dictionary entries and interpolation arguments including Object method names', () => {
+  const { svc } = make()
+  svc.register('labels', 'en', { message: '{toString} {known}', empty: '', constructor: 'Builder' })
+  svc.setLocale('en')
+  const t = svc.bind('labels')
+  expect(t('toString', {})).toBe('toString')
+  expect(t('constructor')).toBe('Builder')
+  expect(t('empty')).toBe('')
+  expect(t('message', { known: 'ok' })).toBe('{toString} ok')
+})
+
+it.each(['loading', 'unavailable'] as const)('keeps the current locale while its namespace is %s', (status) => {
+  const host = stubSettingsScope<LocaleSettings>()
+  const { svc } = make(host)
+  host.publish({ status, writable: true })
+  const previous = svc.getSnapshot()
+  svc.setLocale(previous.active === 'en' ? 'zh' : 'en')
+  expect(svc.getSnapshot()).toBe(previous)
+  expect(host.set).not.toHaveBeenCalled()
+})
+
+it('leaves a pending settings write with its provider after the locale plugin unloads', async () => {
+  const host = stubSettingsScope<LocaleSettings>()
+  const pending = Promise.withResolvers<undefined>()
+  host.set.mockImplementation(() => pending.promise)
+  const { svc, ctx } = make(host)
+  svc.setLocale('en')
+  await ctx.fiber.dispose()
+  const read = vi.spyOn(host.scope, 'getSnapshot')
+  pending.resolve(undefined)
+  await pending.promise
+  expect(read).not.toHaveBeenCalled()
 })

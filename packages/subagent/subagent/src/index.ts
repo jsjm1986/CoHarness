@@ -710,14 +710,6 @@ export class SubagentRuntime extends TypertRemoteService {
         { value: clientTimeZone },
       )
     }
-    const parent = this.ctx.get('agents')?.get(parentSessionId)
-    if (parent === undefined) {
-      throw new RemoteError(
-        'subagent/parent-unavailable',
-        `parent session "${parentSessionId}" is not live`,
-        { parentSessionId },
-      )
-    }
     const authority = await this.authorizeControlTier(parentSessionId, 'write')
     if (authority !== undefined) {
       try {
@@ -726,6 +718,14 @@ export class SubagentRuntime extends TypertRemoteService {
       } catch (error: unknown) {
         throw collaborationRemoteRefusal(error, 'write', childSessionId)
       }
+    }
+    const parent = this.ctx.get('agents')?.get(parentSessionId)
+    if (parent === undefined) {
+      throw new RemoteError(
+        'subagent/parent-unavailable',
+        `parent session "${parentSessionId}" is not live`,
+        { parentSessionId },
+      )
     }
     const participant = authority?.participant.scope.kind === 'project' ? authority.participant : undefined
     const source: BrowserPromptSource = {

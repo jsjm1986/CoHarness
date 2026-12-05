@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/util/native-command/README.md
 document:
-  en: 758c908449ce3571a0ee4b67158d75fb8db988a2
-  zh: 2717fa4ca9eb5bdb0f26bdcfad3bc4d7a456cca8
+  en: ff16b5486b61a9abc48f367999966dd95a7704d2
+  zh: 7fe8bbe3885e9b500dfe2830a100c0f411477e71
 /:
   en: 3e0acbcc586810bb
   zh: 688d34f126d1450e
@@ -18,8 +18,8 @@ document:
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
 /deepseek-ai-dsh-native-command/use-this-package:
-  en: aba695cba233905f
-  zh: c6359da30eb8e372
+  en: 84c33ddb0fcf6a9e
+  zh: 0348bdecd757830b
 /deepseek-ai-dsh-native-command/use-this-package/running-a-command:
   en: 9131d2b9faf6d876
   zh: f192f7a636320077
@@ -27,8 +27,8 @@ document:
   en: 987bed629737b59d
   zh: 258e30f813b0edcb
 /deepseek-ai-dsh-native-command/use-this-package/opening-a-host-path:
-  en: 7746dce7009d5442
-  zh: 3fee2aad82800bab
+  en: 328917f37729532a
+  zh: 7f7845166c15e625
 /deepseek-ai-dsh-native-command/understand-the-implementation:
   en: 78e86818bea36f9f
   zh: 71dc1ad3e4cbe9f1

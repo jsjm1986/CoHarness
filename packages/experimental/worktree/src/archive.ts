@@ -4,6 +4,7 @@
  * archive-admission families, so it holds for every Session the Workspace archives.
  */
 import type { Context } from '@deepseek-ai/cordis'
+import type { FsTarget } from '@deepseek-ai/dsh-fs'
 import { SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type { Session, SessionHeader, SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
@@ -31,7 +32,7 @@ export interface ReclamationHost {
   /** Whether the deployment keeps every checkout on archive; read at each admission. */
   retainOnArchive(): boolean
   /** Run `body` after every operation on `path` that was requested earlier, and before any requested later. */
-  exclusiveCheckout<T>(path: string, body: () => Promise<T>): Promise<T>
+  exclusiveCheckout<T>(path: string, sshTarget: number | undefined, body: () => Promise<T>): Promise<T>
   /** Inspect and, when eligible and admitted, remove the checkout without force. Rejects on Git failure. */
   removeCheckout(session: Session, request: CreatedWorktree, signal: AbortSignal, admit: () => boolean): Promise<boolean>
   /** Read the `worktree` unit's live host state for a Session, or `undefined` before it is computed. */
@@ -46,19 +47,12 @@ interface Attempt {
   done: Promise<void>
 }
 
-/**
- * Whether `path` is `root` or lies below it. Both are canonical absolute
- * directories of one execution world without a trailing separator, so string
- * prefixing is exact.
- */
-function within(root: string, path: string): boolean {
-  return path === root || path.startsWith(`${root}/`)
-}
-
 /** Owns pending cleanup, gates directory entry into a checkout being removed, and drains before the service is released. */
 export class WorktreeReclamation {
   private readonly attempts = new Map<SessionId, Attempt>()
-  private readonly removing = new Map<string, Promise<void>>()
+  private readonly completed = new Set<SessionId>()
+  private readonly entering = new Map<SessionId, { path: string; cwd: string }>()
+  private readonly removing = new Map<Attempt, { path: string; target: FsTarget; sshTarget: number | undefined }>()
   private readonly pending = new Set<Promise<unknown>>()
   private readonly lifetime = new AbortController()
   private revision = 0
@@ -67,21 +61,39 @@ export class WorktreeReclamation {
    * @param ctx - scope injecting the Workspace registry, Session query, store, working-directory, and
    *   sandbox-policy providers; the projection cache is read when mounted.
    * @param host - the service operations the module runs through.
+   * @param maxResults - maximum number of completed results available for later lookup.
    */
   constructor(
     private readonly ctx: Context,
     private readonly host: ReclamationHost,
+    private readonly maxResults: number,
   ) {
     // Listeners withdraw before the drain so a disposing service never fails
     // unrelated directory access or an unarchive with its own abort.
-    ctx.on('working-directory/access', ({ agent, path, signal }, next) => {
-      const target = path ?? ctx.workingDirectory.get(agent.session)
-      const blocked = [...this.removing.keys()].find(root => within(root, target))
-      if (blocked === undefined) return next()
-      return this.host.exclusiveCheckout(blocked, async () => {
+    ctx.on('working-directory/access', async ({ agent, path, signal }, next) => {
+      const sshTarget = agent.session.header.sshTarget
+      const sameRealm = () => [...this.removing.values()].filter(entry => entry.sshTarget === sshTarget)
+      const cwd = ctx.workingDirectory.get(agent.session)
+      const publish = async (): Promise<string> => {
         signal.throwIfAborted()
-        return await next()
-      })
+        const id = agent.session.id
+        // ensure may recover to the Session's original directory; set may be validating a new, relative directory.
+        this.entering.set(id, { path: path ?? agent.session.header.cwd ?? cwd, cwd })
+        try { return await next() } finally { this.entering.delete(id) }
+      }
+      if (sameRealm().length === 0) return publish()
+      let target: FsTarget | undefined
+      try {
+        target = await ctx.fs.resolve(path ?? cwd, { cwd, signal })
+      } catch {
+        signal.throwIfAborted()
+        // The working-directory service owns provider failure handling. Wait for any possibly conflicting removal first.
+      }
+      const blocked = sameRealm().filter(entry => target === undefined || ctx.fs.contains(entry.target, target))
+      const paths = [...new Set(blocked.map(entry => entry.path))].sort()
+      const enter = paths.reduceRight<() => Promise<string>>((later, checkout) => () =>
+        this.host.exclusiveCheckout(checkout, sshTarget, later), publish)
+      return enter()
     })
     ctx.on('workspace/session-archived', ({ sessionId }) => { this.schedule(sessionId) })
     ctx.on('workspace/session-unarchiving', async ({ sessionId }) => {
@@ -89,13 +101,17 @@ export class WorktreeReclamation {
       if (attempt === undefined) return
       attempt.cancelled = true
       await attempt.done
-      this.attempts.delete(sessionId)
+      if (this.attempts.get(sessionId) === attempt) {
+        this.attempts.delete(sessionId)
+        this.completed.delete(sessionId)
+      }
     })
     ctx.effect(() => async () => {
       this.lifetime.abort(new Error('worktree reclamation stopped'))
       for (const attempt of this.attempts.values()) attempt.cancelled = true
       await Promise.allSettled(this.pending)
       this.attempts.clear()
+      this.completed.clear()
     }, 'worktree: drain archive cleanup')
   }
 
@@ -110,7 +126,7 @@ export class WorktreeReclamation {
     if (attempt === undefined || (revision !== null && revision !== attempt.revision)) return null
     if (revision !== null) await attempt.done
     // A cold Session without creations withdraws its placeholder while it settles.
-    if (this.lifetime.signal.aborted || this.attempts.get(session.id) !== attempt) return null
+    if (this.lifetime.signal.aborted || attempt.cancelled) return null
     return { revision: attempt.revision, status: attempt.status }
   }
 
@@ -125,11 +141,25 @@ export class WorktreeReclamation {
       worktree: owned?.[0]?.worktree ?? { path: '', branch: '', baseCommit: '', repositoryRoot: '' },
       revision: ++this.revision, status: 'scheduled', cancelled: false, done: Promise.resolve(),
     }
+    const previous = this.attempts.get(sessionId)
+    if (previous !== undefined) previous.cancelled = true
+    this.completed.delete(sessionId)
     this.attempts.set(sessionId, attempt)
     // run() settles every outcome into the attempt, so the task never rejects.
     const task = this.run(sessionId, attempt, owned)
     this.pending.add(task)
-    attempt.done = task.then(() => { this.pending.delete(task) })
+    attempt.done = task.finally(() => {
+      this.pending.delete(task)
+      if (attempt.cancelled || this.attempts.get(sessionId) !== attempt) return
+      this.completed.add(sessionId)
+      if (this.completed.size > this.maxResults) {
+        const oldest = this.completed.values().next()
+        if (!oldest.done) {
+          this.completed.delete(oldest.value)
+          this.attempts.delete(oldest.value)
+        }
+      }
+    })
   }
 
   private async run(sessionId: SessionId, attempt: Attempt, owned: readonly WorktreeCreation[] | undefined): Promise<void> {
@@ -138,7 +168,8 @@ export class WorktreeReclamation {
       const creations = owned ?? (await this.creationsOf(sessionId, undefined)).filter(creation => creation.owned)
       const candidate = creations[0]?.worktree
       if (candidate === undefined) {
-        this.attempts.delete(sessionId)
+        attempt.cancelled = true
+        if (this.attempts.get(sessionId) === attempt) this.attempts.delete(sessionId)
         return
       }
       Object.assign(attempt, { worktree: candidate })
@@ -146,11 +177,11 @@ export class WorktreeReclamation {
         sessionId, path: candidate.path, cleanup: { revision: attempt.revision, status: attempt.status },
       })
       const session = await this.creatorSession(sessionId)
-      if (session === undefined || attempt.cancelled || ctx.sandboxPolicy.resolve({ session }).mode === 'read-only'
-        || !await this.unused(candidate, sessionId)) {
+      if (session === undefined || attempt.cancelled || ctx.sandboxPolicy.resolve({ session }).mode === 'read-only') {
         attempt.status = 'retained'
       } else {
-        attempt.status = await this.remove(session, candidate, attempt) ? 'removed' : 'retained'
+        const target = await ctx.fs.resolve(candidate.path, { signal: this.lifetime.signal })
+        attempt.status = await this.unused(candidate, target, session.header.sshTarget, sessionId) && await this.remove(session, candidate, target, attempt) ? 'removed' : 'retained'
       }
     } catch (error: unknown) {
       attempt.status = 'failed'
@@ -168,16 +199,16 @@ export class WorktreeReclamation {
    * competing operations settled. A Session has one attempt and unarchiving
    * awaits it, so removals of one path never overlap.
    */
-  private async remove(session: Session, worktree: CreatedWorktree, attempt: Attempt): Promise<boolean> {
-    const operation = this.host.exclusiveCheckout(worktree.path, async () => {
-      if (attempt.cancelled || !await this.unused(worktree, undefined)) return false
+  private async remove(session: Session, worktree: CreatedWorktree, target: FsTarget, attempt: Attempt): Promise<boolean> {
+    const operation = this.host.exclusiveCheckout(worktree.path, session.header.sshTarget, async () => {
+      if (attempt.cancelled || !await this.unused(worktree, target, session.header.sshTarget, undefined)) return false
       return await this.host.removeCheckout(session, worktree, this.lifetime.signal, () => !attempt.cancelled)
     })
-    this.removing.set(worktree.path, operation.then(() => {}, () => {}))
+    this.removing.set(attempt, { path: worktree.path, target, sshTarget: session.header.sshTarget })
     try {
       return await operation
     } finally {
-      this.removing.delete(worktree.path)
+      this.removing.delete(attempt)
     }
   }
 
@@ -189,20 +220,31 @@ export class WorktreeReclamation {
    * removal that would discard changes, and an idle process in a removed
    * directory fails its next command.
    */
-  private async unused(worktree: CreatedWorktree, archivingId: SessionId | undefined): Promise<boolean> {
+  private async unused(
+    worktree: CreatedWorktree, target: FsTarget, sshTarget: number | undefined, archivingId: SessionId | undefined,
+  ): Promise<boolean> {
     const ctx = this.ctx
     const signal = this.lifetime.signal
     signal.throwIfAborted()
     const records = await ctx.sessionQuery.listSessions(signal)
     const headers = new Map(records.map(record => [record.header.id, record.header] as const))
     const archived = new Set(ctx.workspaceRegistry.archivedSessionIds)
+    const outside = new Set<string>()
     if (archivingId !== undefined) archived.add(archivingId)
     for (const record of records) {
       const id = record.header.id
-      if (archived.has(id) || ancestorArchived(record.header, headers, archived)) continue
+      if (record.header.sshTarget !== sshTarget || archived.has(id) || ancestorArchived(record.header, headers, archived)) continue
+      const entering = this.entering.get(id)
+      if (entering !== undefined) {
+        const destination = await ctx.fs.resolve(entering.path, { cwd: entering.cwd, signal })
+        if (ctx.fs.contains(target, destination)) return false
+      }
       const live = ctx.sessions.get(id)
       const cwd = live === undefined ? await this.directoryOf(record.header) : ctx.workingDirectory.get(live)
-      if (cwd !== null && within(worktree.path, cwd)) return false
+      if (cwd !== null && !outside.has(cwd)) {
+        if (cwd === worktree.path || ctx.fs.contains(target, await ctx.fs.resolve(cwd, { signal }))) return false
+        outside.add(cwd)
+      }
       const creations = live === undefined ? await this.creationsOf(id, record.header) : (this.host.projectionState(live)?.created ?? [])
       if (creations.some(creation => creation.worktree.path === worktree.path)) return false
       signal.throwIfAborted()

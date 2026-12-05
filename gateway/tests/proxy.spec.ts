@@ -64,6 +64,8 @@ const server = http.createServer((req, res) => {
       connection: 'close, X-Runtime-Hop',
       'x-runtime-hop': 'upstream connection',
       'content-type': 'application/json',
+      'clear-site-data': '"cookies"',
+      'set-cookie': ['runtime_ui=open; Path=/', 'hgw_scope=personal; Path=/'],
     })
     res.write('{"ok":')
     res.end('true}')
@@ -500,7 +502,7 @@ describe('proxy handlers', () => {
       id: '00000000-0000-4000-8000-000000000091' as RuntimeId,
       nodeId: '00000000-0000-4000-8000-000000000092' as RuntimeNodeId,
     }
-    const { deps, base, cookie } = await setup(false, {}, undefined, {
+    const { deps, base, cookie } = await setup(false, { HGW_TRUSTED_PROXIES: '127.0.0.1,10.0.0.3' }, undefined, {
       async placement() { return { target: 'personal', local: true, resetScope: false } },
       async landing() { return { target: 'personal', local: true, resetScope: false } },
       async resolve(user) {
@@ -508,12 +510,12 @@ describe('proxy handlers', () => {
       },
     })
     await deps.instances.ensureRunning((await deps.users.getByUsername('alice'))!)
-    const response = await fetch(`${base}/api/refused`, { headers: { cookie } })
+    const response = await fetch(`${base}/api/refused`, { headers: { cookie, 'x-forwarded-for': '192.0.2.99, 198.51.100.7, 10.0.0.3' } })
     expect(response.status).toBe(403)
     expect(await response.text()).toBe('refused')
     const rows = await deps.audit.query({ action: 'api' })
     expect(rows).toHaveLength(1)
-    expect(rows[0]).toMatchObject({ userId: 1, methodPath: 'GET /api/refused', status: 403 })
+    expect(rows[0]).toMatchObject({ userId: 1, methodPath: 'GET /api/refused', status: 403, ip: '198.51.100.7' })
     expect(JSON.parse(rows[0]!.detail!)).toEqual({ runtimeId: environment.id, nodeId: environment.nodeId, generation: 1 })
   })
 
@@ -844,6 +846,8 @@ describe('proxy handlers', () => {
       expect(response.complete).toBe(true)
       expect(response.statusCode).toBe(200)
       expect(body).toBe('{"ok":true}')
+      expect(response.headers['clear-site-data']).toBeUndefined()
+      expect(response.headers['set-cookie']).toEqual(['runtime_ui=open; Path=/'])
     }
     expect(sockets.size).toBe(1)
     for (const response of headers) {

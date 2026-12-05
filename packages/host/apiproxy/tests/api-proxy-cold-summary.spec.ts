@@ -482,7 +482,7 @@ it('keeps attached order, draft materialization, cold cwd filtering and same-id 
   const overlap = await reader.read([])
   expect(overlap.items).toEqual((await f.list()).filter(item => item.sessionId === f.first))
   expect(overlap.order).toEqual((await f.list()).map(item => item.sessionId))
-  detach()
+  await detach()
   const detached = await reader.read([])
   expect(detached.items).toEqual((await f.list()).filter(item => item.sessionId === f.first))
   const replacement = f.ctx.sessions.prepare(f.first, { meta: { createdAt: 205 } })
@@ -491,7 +491,7 @@ it('keeps attached order, draft materialization, cold cwd filtering and same-id 
   const recreated = await reader.read([])
   expect(recreated.items).toEqual((await f.list()).filter(item => item.sessionId === f.first))
   expect(recreated.order).toEqual((await f.list()).map(item => item.sessionId))
-  unmount()
+  await unmount()
   reader.dispose()
 })
 

@@ -1,9 +1,12 @@
 /** Git working-tree snapshots, tree diffs, and ignore checks through the subprocess capability. */
-import { copyFile, lstat, mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
-import { dirname, join, relative, resolve } from 'node:path'
+import { constants, createWriteStream } from 'node:fs'
+import { lstat, mkdir, mkdtemp, open, readdir, realpath, rm } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import nativePath, { dirname, join } from 'node:path'
+import { pipeline } from 'node:stream/promises'
 import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import { parseNumstat, type NumstatEntry } from './numstat.ts'
-import { canonicalPath, isInside, toPosix } from './paths.ts'
+import { canonicalPath, isInside, toPosix, type PathDialect } from './paths.ts'
 
 /** Milliseconds a git child gets to exit after termination starts; a fixed lifecycle constant. */
 const TERMINATE_GRACE_MS = 2_000
@@ -22,7 +25,8 @@ export interface GitRunResult {
 /** Per-command spawn facts. */
 export interface GitRunOptions {
   cwd: string
-  env?: Readonly<Record<string, string>> | undefined
+  env?: Readonly<NodeJS.ProcessEnv> | undefined
+  config?: readonly string[] | undefined
   stdin?: string | undefined
   /** In-memory stdout cap for this command, replacing the runner's `outputMaxBytes`. */
   maxBytes?: number | undefined
@@ -39,19 +43,42 @@ export interface GitLimits {
 
 /** Snapshot storage in the same execution world as git. */
 export interface GitStorage {
+  readonly path: PathDialect
+  userConfigRoot(signal: AbortSignal): Promise<string>
   canonical(path: string, signal?: AbortSignal): Promise<string>
   mkdir(path: string, signal?: AbortSignal): Promise<void>
   temporary(prefix: string, signal?: AbortSignal): Promise<string>
   copyIndex(source: string, destination: string, signal?: AbortSignal): Promise<void>
+  copySharedIndexes(sourceDir: string, destinationDir: string, signal: AbortSignal): Promise<void>
   remove(path: string): Promise<void>
 }
 
 const localStorage: GitStorage = {
+  path: nativePath,
+  userConfigRoot: () => Promise.resolve(process.env.XDG_CONFIG_HOME || join(homedir(), '.config')),
   canonical: canonicalPath,
   mkdir: async (path) => { await mkdir(path, { recursive: true }) },
   temporary: prefix => mkdtemp(prefix),
-  copyIndex: async (source, destination) => {
-    await copyFile(source, destination).catch((error: unknown) => { if (!isMissing(error)) throw error })
+  copyIndex: async (source, destination, signal) => {
+    const entry = await lstat(source).catch((error: unknown) => { if (!isMissing(error)) throw error })
+    if (entry === undefined) {
+      await rm(destination, { force: true })
+      return
+    }
+    if (!entry.isFile()) throw new Error('Git snapshot metadata must be a regular file')
+    const input = await open(source, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW)
+    try {
+      const opened = await input.stat()
+      if (!opened.isFile() || opened.dev !== entry.dev || opened.ino !== entry.ino) throw new Error('Git snapshot metadata changed during open')
+      await pipeline(input.createReadStream({ autoClose: false }), createWriteStream(destination), { signal })
+    } finally { await input.close() }
+  },
+  async copySharedIndexes(sourceDir, destinationDir, signal) {
+    for (const name of await readdir(sourceDir)) {
+      if (/^sharedindex\.(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(name)) {
+        await this.copyIndex(join(sourceDir, name), join(destinationDir, name), signal)
+      }
+    }
   },
   remove: path => rm(path, { recursive: true, force: true }),
 }
@@ -76,7 +103,7 @@ export class GitRunner {
     const timeout = AbortSignal.timeout(this.limits.timeoutMs)
     const signal = AbortSignal.any([options.signal, timeout])
     const handle = await this.subprocess.spawn({
-      argv: [this.executable, ...args], resourceOrigin: 'infrastructure',
+      argv: [this.executable, ...(options.config ?? []).flatMap(value => ['-c', value]), ...args], resourceOrigin: 'infrastructure',
       cwd: options.cwd,
       stdio: {
         stdin: options.stdin === undefined ? 'ignore' : { data: options.stdin },
@@ -86,7 +113,7 @@ export class GitRunner {
       graceMs: TERMINATE_GRACE_MS,
       signal,
       // The subprocess credential scrub removes ambient GIT_CONFIG_KEY_n entries.
-      env: { GIT_CONFIG_COUNT: '0', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C', ...options.env },
+      env: { GIT_CONFIG_COUNT: '0', GIT_CONFIG_PARAMETERS: undefined, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C', ...options.env },
     })
     const outcome = await handle.done
     if (signal.aborted) {
@@ -117,10 +144,12 @@ export interface GitWorkspace {
   root: string
   /** Absolute git directory holding the repository's index. */
   gitDir: string
+  infoDir?: string
   /** Private directory holding the snapshot object store and each snapshot's scratch index. */
   scratch: string
   /** Environment that routes object writes to the private store and object reads through the repository's store. */
-  env: Readonly<Record<string, string>>
+  env: Readonly<NodeJS.ProcessEnv>
+  config?: readonly string[]
   /** Work-tree paths a snapshot must skip: the private directory when a temporary root lies inside the work tree. */
   excludes: readonly string[]
 }
@@ -180,17 +209,79 @@ export async function canSkipLocalGitDiscovery(cwd: string, signal: AbortSignal)
 export async function locateGitWorkspace(
   git: GitRunner, cwd: string, scratch: () => Promise<string>, signal: AbortSignal,
 ): Promise<GitWorkspace | null> {
-  const found = await git.run(['rev-parse', '--show-toplevel', '--absolute-git-dir', '--git-path', 'objects'], { cwd, signal })
+  const path = git.storage.path
+  const found = await git.run(['rev-parse', '--show-toplevel', '--absolute-git-dir', '--git-path', 'objects', '--git-path', 'info', '--show-object-format'], { cwd, signal })
   if (found.exitCode === 128 && /not a git repository/i.test(found.stderr)) return null
-  const lines = ok(found, 'git rev-parse').stdout.split('\n').map(line => resolve(cwd, line))
-  const [root, gitDir, repositoryObjects] = lines as [string, string, string]
+  const lines = complete(found, 'git rev-parse').stdout.replace(/\r?\n$/, '').split(/\r?\n/)
+  const [top, metadata, objectStore, info, format] = lines
+  if (lines.length !== 5 || !top || !metadata || !objectStore || !info
+    || (format !== 'sha1' && format !== 'sha256' && format !== '--show-object-format')) {
+    throw new Error('Git reported unsupported workspace metadata')
+  }
+  const root = path.resolve(cwd, top)
+  const gitDir = path.resolve(cwd, metadata)
   // git reports the canonical root; compare the private directory in the same spelling.
   const directory = await git.storage.canonical(await scratch(), signal)
-  const objects = join(directory, 'objects')
-  await git.storage.mkdir(objects, signal)
-  const excludes = isInside(root, directory) ? [toPosix(relative(root, directory))] : []
-  const env = { GIT_OBJECT_DIRECTORY: objects, GIT_ALTERNATE_OBJECT_DIRECTORIES: repositoryObjects }
-  return { root, gitDir, scratch: directory, env, excludes }
+  const isolatedDir = path.join(directory, 'repository')
+  const disabledConfig = path.join(directory, 'disabled-config')
+  const isolatedEnv = {
+    GIT_CONFIG: undefined, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_SYSTEM: disabledConfig, GIT_CONFIG_GLOBAL: disabledConfig,
+    HOME: directory, USERPROFILE: directory, XDG_CONFIG_HOME: directory,
+    GIT_DIR: isolatedDir, GIT_COMMON_DIR: isolatedDir, GIT_WORK_TREE: undefined, GIT_INDEX_FILE: undefined,
+    GIT_OBJECT_DIRECTORY: undefined, GIT_ALTERNATE_OBJECT_DIRECTORIES: undefined, GIT_NAMESPACE: undefined,
+    GIT_ATTR_NOSYSTEM: '1', GIT_NO_REPLACE_OBJECTS: '1', GIT_DEFAULT_HASH: undefined, GIT_DEFAULT_REF_FORMAT: undefined,
+  }
+  await git.storage.mkdir(directory, signal)
+  ok(await git.run(['init', '--bare', '--template=', ...format === 'sha256' ? ['--object-format=sha256'] : []], { cwd: directory, env: isolatedEnv, signal }), 'private git init')
+  const userConfig = await git.storage.userConfigRoot(signal)
+  const config = [
+    'core.bare=false', 'core.fsmonitor=false', `core.hooksPath=${path.join(isolatedDir, 'hooks')}`, 'core.splitIndex=false',
+    `core.excludesfile=${path.join(userConfig, 'git', 'ignore')}`, `core.attributesfile=${path.join(userConfig, 'git', 'attributes')}`,
+  ]
+  const filters = '^core\\.(excludesfile|attributesfile|filemode|ignorecase|autocrlf|eol|symlinks|precomposeunicode|sparsecheckout|sparsecheckoutcone)$'
+  const settings = await git.run(['config', '--null', '--path', '--get-regexp', filters], { cwd: root, signal })
+  const entries = settings.exitCode === 1 ? [] : complete(settings, 'git config').stdout.split('\0').filter(Boolean)
+  for (const entry of entries) {
+    const separator = entry.indexOf('\n')
+    config.push(separator < 0 ? `${entry}=true` : `${entry.slice(0, separator)}=${entry.slice(separator + 1)}`)
+  }
+  const env = {
+    ...isolatedEnv, GIT_WORK_TREE: root, GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(path.resolve(cwd, objectStore)),
+    GIT_OBJECT_DIRECTORY: path.join(isolatedDir, 'objects'),
+  }
+  const infoDir = path.resolve(cwd, info)
+  await git.storage.mkdir(path.join(isolatedDir, 'info'), signal)
+  const excludes = isInside(root, directory, path) ? [toPosix(path.relative(root, directory), path)] : []
+  return { root, gitDir, infoDir, scratch: directory, env, config, excludes }
+}
+
+function complete(result: GitRunResult, what: string): GitRunResult {
+  if (result.truncated) throw new Error(`${what} output exceeded the configured cap`)
+  return ok(result, what)
+}
+
+async function withWorkspaceIndex<T>(
+  git: GitRunner, workspace: GitWorkspace, signal: AbortSignal, use: (env: Readonly<NodeJS.ProcessEnv>) => Promise<T>,
+): Promise<T> {
+  const path = git.storage.path
+  const scratch = await git.storage.temporary(path.join(workspace.scratch, 'index-'), signal)
+  try {
+    const index = path.join(scratch, 'index')
+    await git.storage.copyIndex(path.join(workspace.gitDir, 'index'), index, signal)
+    const isolatedDir = workspace.env.GIT_DIR
+    if (isolatedDir !== undefined) {
+      if (workspace.infoDir !== undefined) {
+        for (const name of ['exclude', 'attributes', 'sparse-checkout']) {
+          await git.storage.copyIndex(path.join(workspace.infoDir, name), path.join(isolatedDir, 'info', name), signal)
+        }
+      }
+      // Git refreshes shared-index mtimes when it opens a split index. Let it see only private copies.
+      await git.storage.copySharedIndexes(workspace.gitDir, isolatedDir, signal)
+    }
+    return await use({ ...workspace.env, GIT_INDEX_FILE: index })
+  } finally {
+    await git.storage.remove(scratch)
+  }
 }
 
 /**
@@ -205,21 +296,15 @@ export async function locateGitWorkspace(
  * @returns the tree object id.
  */
 export async function snapshotTree(git: GitRunner, workspace: GitWorkspace, signal: AbortSignal): Promise<string> {
-  const scratch = await git.storage.temporary(join(workspace.scratch, 'index-'), signal)
-  try {
-    const index = join(scratch, 'index')
-    // A repository without an index yet (fresh `git init`) starts from scratch.
-    await git.storage.copyIndex(join(workspace.gitDir, 'index'), index, signal)
-    const env = { ...workspace.env, GIT_INDEX_FILE: index }
+  return withWorkspaceIndex(git, workspace, signal, async (env) => {
     // `--ignore-errors` skips unreadable files and reports them through exit code 1; the index is still complete.
     const pathspec = workspace.excludes.length === 0 ? [] : ['--', '.', ...workspace.excludes.map(path => `:(exclude,literal)${path}`)]
-    const added = await git.run(['add', '--all', '--ignore-errors', ...pathspec], { cwd: workspace.root, env, signal })
+    const options = { cwd: workspace.root, env, config: workspace.config, signal }
+    const added = await git.run(['add', '--all', '--ignore-errors', ...pathspec], options)
     /* v8 ignore next -- git reports a skipped unreadable file only on hosts whose permissions the tests can revoke. */
     if (added.exitCode !== 1) ok(added, `git add in ${workspace.root}`)
-    return ok(await git.run(['write-tree'], { cwd: workspace.root, env, signal }), 'git write-tree').stdout.trim()
-  } finally {
-    await git.storage.remove(scratch)
-  }
+    return complete(await git.run(['write-tree'], options), 'git write-tree').stdout.trim()
+  })
 }
 
 /** A blob one snapshot tree holds at a path. */
@@ -242,8 +327,8 @@ export async function treeBlob(
   git: GitRunner, workspace: GitWorkspace, tree: string, path: string, signal: AbortSignal,
 ): Promise<TreeBlob | null> {
   // The path is a pathspec; literal matching keeps `*`, `?`, and `[` in a file name from selecting another entry.
-  const result = ok(await git.run(['ls-tree', '-z', '-l', tree, '--', path], {
-    cwd: workspace.root, env: { ...workspace.env, GIT_LITERAL_PATHSPECS: '1' }, signal,
+  const result = complete(await git.run(['ls-tree', '-z', '-l', tree, '--', path], {
+    cwd: workspace.root, env: { ...workspace.env, GIT_LITERAL_PATHSPECS: '1' }, config: workspace.config, signal,
   }), 'git ls-tree')
   const entry = result.stdout.split('\0')[0] as string
   const match = /^\d+ (\S+) ([0-9a-f]+) +(\d+)\t/.exec(entry)
@@ -283,10 +368,9 @@ export async function diffTrees(
   git: GitRunner, workspace: GitWorkspace, before: string, after: string, signal: AbortSignal,
 ): Promise<NumstatEntry[]> {
   if (before === after) return []
-  const result = ok(await git.run(['diff-tree', '-r', '-M', '-z', '--numstat', before, after], {
-    cwd: workspace.root, env: workspace.env, signal,
+  const result = complete(await git.run(['diff-tree', '--no-ext-diff', '--no-textconv', '-r', '-M', '-z', '--numstat', before, after], {
+    cwd: workspace.root, env: workspace.env, config: workspace.config, signal,
   }), 'git diff-tree')
-  if (result.truncated) throw new Error('git diff-tree output exceeded the configured cap')
   return parseNumstat(result.stdout)
 }
 
@@ -300,7 +384,8 @@ export async function diffTrees(
  * @returns slash-separated gitlink paths relative to the repository root.
  */
 export async function gitlinkPaths(git: GitRunner, workspace: GitWorkspace, signal: AbortSignal): Promise<Set<string>> {
-  const result = ok(await git.run(['ls-files', '-z', '--stage'], { cwd: workspace.root, env: workspace.env, signal }), 'git ls-files')
+  const result = await withWorkspaceIndex(git, workspace, signal, async env =>
+    complete(await git.run(['ls-files', '-z', '--stage'], { cwd: workspace.root, env, config: workspace.config, signal }), 'git ls-files'))
   const links = new Set<string>()
   for (const entry of result.stdout.split('\0')) {
     if (entry.startsWith('160000 ')) links.add(entry.slice(entry.indexOf('\t') + 1))
@@ -322,9 +407,9 @@ export async function ignoredPaths(
   git: GitRunner, workspace: GitWorkspace, paths: readonly string[], signal: AbortSignal,
 ): Promise<Set<string>> {
   if (paths.length === 0) return new Set()
-  const result = await git.run(['check-ignore', '-z', '--stdin'], {
-    cwd: workspace.root, env: workspace.env, stdin: `${paths.join('\0')}\0`, signal,
-  })
+  const result = await withWorkspaceIndex(git, workspace, signal, env => git.run(['check-ignore', '-z', '--stdin'], {
+    cwd: workspace.root, env, config: workspace.config, stdin: `${paths.join('\0')}\0`, signal,
+  }))
   if (result.exitCode === 1) return new Set()
-  return new Set(ok(result, 'git check-ignore').stdout.split('\0').filter(path => path !== ''))
+  return new Set(complete(result, 'git check-ignore').stdout.split('\0').filter(path => path !== ''))
 }

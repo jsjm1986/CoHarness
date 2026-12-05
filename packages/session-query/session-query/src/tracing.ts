@@ -4,6 +4,7 @@ import { foldSurface, isSurfaceEvent, snapshotSessionEvent } from '@deepseek-ai/
 import type {
   SessionEvent,
   SessionId,
+  SessionMessageProjection,
   SessionSeq,
   SurfaceEvent,
   SurfaceEventType,
@@ -28,26 +29,30 @@ interface EventLogAnalysis {
  * Classify a raw event log with one canonical surface fold.
  * @param sessionId - owner of the event log.
  * @param events - detached raw event log.
+ * @param projections - message interpreters for the observed Session.
  * @returns lightweight records in ascending log order.
  */
 export function eventRecords(
   sessionId: SessionId,
   events: readonly SessionEvent[],
+  projections: readonly SessionMessageProjection[],
 ): SessionEventRecord[] {
-  return analyzeEventLog(sessionId, events).records
+  return analyzeEventLog(sessionId, events, projections).records
 }
 
 /**
  * Fold and return the current model surface after validating the whole log.
  * @param sessionId - owner used in query diagnostics.
  * @param events - detached raw event log from one corpus observation.
+ * @param projections - message interpreters for the observed Session.
  * @returns detached current surface events in folded order.
  */
 export function currentSurfaceEvents(
   sessionId: SessionId,
   events: readonly SessionEvent[],
+  projections: readonly SessionMessageProjection[],
 ): SurfaceEvent[] {
-  const analysis = analyzeEventLog(sessionId, events)
+  const analysis = analyzeEventLog(sessionId, events, projections)
   return analysis.currentSeqs.map((seq) => {
     const event = events[seq]
     /* v8 ignore next 6 -- analyzeEventLog validated contiguous seqs and foldSurface returned only surface-event seqs. */
@@ -66,12 +71,14 @@ export function currentSurfaceEvents(
  * @param sessionId - owner of the event log.
  * @param events - detached raw event log.
  * @param seq - target event seq.
+ * @param projections - message interpreters for the observed Session.
  * @returns direct surface replacements and relationships to cited source events.
  */
 export function traceEvent(
   sessionId: SessionId,
   events: readonly SessionEvent[],
   seq: SessionSeq,
+  projections: readonly SessionMessageProjection[],
 ): SessionEventTrace {
   const target = events[seq]
   if (target === undefined || target.seq !== seq) {
@@ -81,7 +88,7 @@ export function traceEvent(
     )
   }
 
-  const analysis = analyzeEventLog(sessionId, events)
+  const analysis = analyzeEventLog(sessionId, events, projections)
 
   const replacementChain: SessionSeq[] = []
   let replacement = analysis.replacedBy.get(seq)
@@ -181,10 +188,11 @@ export function traceSession(
 function analyzeEventLog(
   sessionId: SessionId,
   events: readonly SessionEvent[],
+  projections: readonly SessionMessageProjection[],
 ): EventLogAnalysis {
   let folded: ReturnType<typeof foldSurface>
   try {
-    folded = foldSurface(events)
+    folded = foldSurface(events, projections)
   } catch (error: unknown) {
     throw new SessionQueryError(
       /* v8 ignore next -- foldSurface throws Error instances */

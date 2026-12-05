@@ -29,6 +29,16 @@ interface ResolvedCredential {
 }
 ```
 
+Managed model adapters provide `ModelCredentialUse` with the Provider route and configured API base URL. The credential layer checks both values before resolving a protected reference.
+
+```ts type-equiv
+/** Exact route and configured base URL requesting a managed model credential. */
+interface ModelCredentialUse {
+  provider: string
+  baseURL: string
+}
+```
+
 ## Description
 
 `describe(ref)` answers configuration surfaces without exposing a value: whether the reference resolves, from which layer, and whether `set` would currently succeed. The local provider reports a reference supplied by the live process environment as `writable: false`. Registered read-only layers also report `writable: false`; `set` and `unset` reject while a layer owns the reference.
@@ -36,7 +46,7 @@ interface ResolvedCredential {
 ```ts type-equiv
 /** Source and writability facts for one reference, safe for configuration UIs — never the value. */
 interface CredentialInfo {
-  /** Whether {@link CredentialProvider.resolve} would currently return a value. */
+  /** Whether a credential is available for its configured use. */
   configured: boolean
   /** Source layer currently supplying the value; absent while unconfigured. */
   source?: string
@@ -57,7 +67,7 @@ interface ReadOnlyCredentialLayer {
   /** Return whether this layer exclusively owns one reference. */
   owns(ref: CredentialRef): boolean
   /** Resolve an owned reference without falling through to the writable provider source. */
-  resolve(ref: CredentialRef): Promise<ResolvedCredential | undefined>
+  resolve(ref: CredentialRef, model?: ModelCredentialUse, signal?: AbortSignal): Promise<ResolvedCredential | undefined>
   /** Describe an owned reference without exposing its value. */
   describe(ref: CredentialRef): Promise<CredentialInfo>
 }
@@ -92,11 +102,11 @@ Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnp
  * whichever ran last would leave the other reading a payload it cannot parse.
  *
  * @param flow - the key it writes, its label, its methods, and its runner.
- * @returns Disposer that withdraws this flow.
+ * @returns Disposer that withdraws this flow and joins its active attempt, including accepted writes.
  * @throws {AuthorizationError} code `DUPLICATE_FLOW` when the key is already claimed.
  * @throws {AuthorizationError} code `WITHDRAWN` after service disposal.
  */
-registerFlow(flow: AuthorizationFlow): () => void
+registerFlow(flow: AuthorizationFlow): () => Promise<void>
 
 /**
  * Every registered flow, for a surface listing what can be authorized.
@@ -168,9 +178,11 @@ registerReadOnlyLayer(layer: ReadOnlyCredentialLayer): () => void
  * operations — that per-operation read is what makes a changed credential
  * reach the next operation without a restart.
  * @param ref - the reference to resolve.
+ * @param model - exact route and endpoint when the caller is a managed model adapter.
+ * @param signal - optional cancellation for provider-owned lookup work.
  * @returns the value and its source, or `undefined` while unconfigured.
  */
-async resolve(ref: CredentialRef): Promise<ResolvedCredential | undefined>
+async resolve(ref: CredentialRef, model?: ModelCredentialUse, signal?: AbortSignal): Promise<ResolvedCredential | undefined>
 
 /**
  * Describe one reference for configuration surfaces without exposing the

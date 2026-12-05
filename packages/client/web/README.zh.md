@@ -21,7 +21,7 @@ Web 启动内核等待 Host 提供的就绪信号，通过 `new AppWebEntry(el, 
 
 外壳基础样式会在支持的浏览器中为普通内容自动添加中西文间距。代码、终端、diff、读取和搜索输出会保留源码中的原始间距和列对齐；不支持 `text-autospace` 的引擎会忽略这些声明。启动失败报告中的长路径会换行，报告在视口内滚动。加载指示器在减少动态效果模式下保持缓慢旋转，在强制颜色模式下使用系统颜色，均不依赖主题加载。
 
-`ClientEntries` 同时负责最初的 Loader 条目创建，以及之后的页面级图协调、重试和重建代码替换。Host 输出 bootstrap 与 application 批次；显式的页面载体通过 `applyIndexInjections` 执行同一结构化注入表。CoHarness 保留 runtime 预加载、静态平台模块、鉴权和 AbortSignal 兼容实现。
+`ClientEntries` 同时负责最初的 Loader 条目创建，以及之后的页面级图协调、重试和重建代码替换。Host 输出 bootstrap 与 application 批次；显式的页面载体通过 `applyIndexInjections` 执行同一结构化注入表。CoHarness 保留 runtime 预加载、静态平台模块、鉴权和 AbortSignal 兼容实现。销毁入口时会取消在途的 bundle 请求，并等待首次启动和当前 Runtime 切换结束。
 
 主入口 Gateway 可以在连接目标电脑前，为已认证的远端 Runtime 渲染发布包中的公共页面。前端通过 `@deepseek-ai/dsh-client-web/boot` 入口提供当前标签页内的未发送草稿，同时加载渲染器的共享模块并读取该 Runtime 的已认证启动配置。等待期间以及必需插件加载失败后，仍可编辑当前草稿，也可通过完整工作区链接在新标签页打开选定账号、电脑、作用域和 Runtime 对应的页面。浏览器只在原来保存的会话和 Gateway 账号能使用草稿写入服务时交接文字。找不到可交接的原会话时，文字保留在原页面供复制。
 

@@ -1,5 +1,6 @@
 /** Bounded offline Session validation includes roots and children without waking a Runtime. */
 import { Worker } from 'node:worker_threads'
+import { fileURLToPath } from 'node:url'
 import { PeerBackupError } from './peer-backup-repository.ts'
 
 /** Read every persisted Session through its installed format provider, preserving the original files.
@@ -11,8 +12,11 @@ import { PeerBackupError } from './peer-backup-repository.ts'
 export async function inspectPersonalSessions(root:string,limits:{maxBytes:number;maxRows:number},signal:AbortSignal,sourcePlatform?:'posix'|'win32'):Promise<{sessionIds:string[];rows:number}>{
   signal.throwIfAborted()
   const env={...process.env};delete env.DSH_MANAGED_DATA_MANIFEST
-  const extension=import.meta.url.endsWith('.ts')?'ts':'js'
+  const source = import.meta.url.endsWith('.ts')
+  const extension = source ? 'ts' : 'js'
+  if (source) env.TSX_TSCONFIG_PATH = fileURLToPath(new URL('../tsconfig.run.json', import.meta.url))
   const worker=new Worker(new URL(`./peer-backup-personal-sessions-worker.${extension}`,import.meta.url),{
+    ...(source ? { execArgv: ['--import', import.meta.resolve('tsx/esm')] } : {}),
     workerData:{root,...limits,sourcePlatform},env,resourceLimits:{maxOldGenerationSizeMb:256},
   })
   const abort=()=>{void worker.terminate()}

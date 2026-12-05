@@ -107,6 +107,14 @@ describe('pagination', () => {
 })
 
 describe('groupDocumentsByDate', () => {
+  it('keeps documents with out-of-range modification times under one localized heading', () => {
+    const grouped = groupDocumentsByDate([
+      { ...mixed[0]!, modifiedAt: Number.MAX_VALUE }, mixed[2]!, { ...mixed[3]!, modifiedAt: -Number.MAX_VALUE },
+    ], '日期未知')
+    expect(grouped.map(g => g.date)).toEqual(['日期未知', '2026-08-18'])
+    expect(grouped[0]?.documents).toHaveLength(2)
+  })
+
   it('groups in list order by modification date', () => {
     const grouped = groupDocumentsByDate([
       mixed[2]!,

@@ -33,9 +33,11 @@ Schema 21 uses an integer internal session key plus the stable external `session
 
 Serialized `data` smaller than 4 KiB stays as SQLite `TEXT`. At or above that threshold, the writer uses Zstandard level 3 with a fixed dictionary and stores a `BLOB` only when it is smaller than the original text. Each row decompresses independently. Tagged varints preserve the complete ordered `source_event_seqs` array using consecutive ranges or deltas.
 
-An append uses `BEGIN IMMEDIATE` to validate the schema and bounded event tail, insert the new batch, and increment the Session revision. The tail check rejects a stale writer before mutation. The default 200 ms write-behind interval groups new events into a batch.
+An append uses `BEGIN IMMEDIATE` to validate the schema and bounded event tail, insert the new batch, and increment the Session revision. The transaction rejects a stale tail or first append that finds another owner’s header before mutation. The default 200 ms write-behind interval groups new events into a batch.
 
 Reads scan events in sequence order. `readFrom(id, fromSeq)` starts at the requested sequence and avoids decoding the earlier prefix. Corruption in the committed prefix rejects the read. Mutating recovery can remove a torn final suffix after rechecking its start sequence under the write lock.
+
+Each event accepts up to 256 MiB of UTF-8 `data` and 1,000,000 source references. A row beyond either limit reports `too-large` and remains in the database for inspection.
 
 <a id="schema-compatibility"></a>
 ## Schema compatibility
@@ -46,7 +48,7 @@ A pristine database initializes at schema 21. Opening rejects foreign applicatio
 
 Every mutation checks the application identity, format version, schema cookie, and external-write version inside its write transaction. The first write on a connection, a changed schema cookie, or a commit from another connection requires validating the ordered schema definitions. Whitespace-equivalent definitions remain compatible. Runtime statements and pragmas live in packaged `.sql` resources.
 
-Logical Session format migration is separate from the database schema. The provider publishes migrated headers and events together in one transaction guarded by the inspected source revision.
+Logical Session format migration is separate from the database schema. The provider publishes migrated headers and events together in one transaction guarded by the inspected source revision. It returns the revision of that exact successor.
 
 <a id="configuration-schemastery"></a>
 ## Configuration (schemastery)
@@ -63,7 +65,7 @@ interface Config {
 }
 ```
 
-`journalMode` defaults to `wal`, `busyTimeoutMs` defaults to `5,000`, `preparedSessionCacheSize` defaults to `5`, `writeBatchMaxDelayMs` defaults to `200`, `maxPendingEvents` defaults to `100,000`, and `maxPendingBytes` defaults to `64 MiB`. The timeout bounds each synchronous SQLite lock wait. Because SQLite may return `SQLITE_BUSY` immediately while changing journal mode, cold open yields between attempts and starts no further attempt after an open-relative retry cutoff. An in-progress synchronous SQLite call may finish after that cutoff. The provider disables trusted schemas and memory-mapped I/O on every connection, then reads both settings back. The selected journal mode is also read back and must match; in-memory databases explicitly accept SQLite's `memory` result. After selecting the journal, the provider pins `synchronous=FULL` and verifies it so SQLite build defaults cannot weaken committed-append durability. On POSIX, the database parent and file must be owned by the current user, the parent must not be group/world-writable, and the file must have no group/world permissions. Symbolic links and non-regular files reject. Windows also rejects symbolic links and non-regular files, but deployments remain responsible for restricting the directory and file ACLs to the harness user. Path and ownership failures reject plugin initialization. Node SQLite loads lazily on the first persistence operation; the import suppresses only Node 22's exact SQLite `ExperimentalWarning`. Store-identity and schema failures reject that operation before data is exposed or mutated.
+`journalMode` defaults to `wal`, `busyTimeoutMs` defaults to `5,000`, `preparedSessionCacheSize` defaults to `5`, `writeBatchMaxDelayMs` defaults to `200`, `maxPendingEvents` defaults to `100,000`, and `maxPendingBytes` defaults to `64 MiB`. The timeout bounds each synchronous SQLite lock wait. Because SQLite may return `SQLITE_BUSY` immediately while changing journal mode, cold open yields between attempts and starts no further attempt after an open-relative retry cutoff. An in-progress synchronous SQLite call may finish after that cutoff. The provider disables trusted schemas and memory-mapped I/O on every connection, then reads both settings back. The selected journal mode is also read back and must match; in-memory databases explicitly accept SQLite's `memory` result. After selecting the journal, the provider pins `synchronous=FULL` and verifies it so SQLite build defaults cannot weaken committed-append durability. On POSIX, the database parent and file must be owned by the current user, the parent must not be group/world-writable, and the file must have no group/world permissions. Symbolic links and non-regular files reject. Windows also rejects symbolic links and non-regular files, but deployments remain responsible for restricting the directory and file ACLs to the harness user. Path and ownership failures reject plugin initialization. The first persistence operation loads Node SQLite in the requesting store, using Node’s ordinary warning behavior. A closed store rejects new operations. Store-identity and schema failures reject that operation before data is exposed or mutated.
 
 <a id="model-experience"></a>
 ## Model Experience

@@ -3,7 +3,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import type { Context } from '@deepseek-ai/cordis'
+import type { Context, Fiber } from '@deepseek-ai/cordis'
 import type { EntryOptions } from '@deepseek-ai/cordis-plugin-loader'
 import { applyEntryPatches, entryListSchema, type PatchOptions } from '@deepseek-ai/cordis-plugin-include'
 import { load } from 'js-yaml'
@@ -13,6 +13,13 @@ import { recoveryCanonical as canonical, recoveryHash as hash } from './recovery
 import { inspectRecoveryConnections, type RecoveryConnection } from './recovery-connections.ts'
 import { recoveryArtifactHasher } from './recovery-artifacts.ts'
 import { resolvePluginResource } from './package-meta.ts'
+
+const GROUP_PACKAGE = '@deepseek-ai/cordis-plugin-group'
+const GROUP_MARKER = Symbol.for('cordis.group')
+
+function isInspectedGroup(row: EntryOptions): boolean {
+  return row.name === 'cordis:group' || row.name === GROUP_PACKAGE
+}
 
 /** One exact entry and its installed package bytes approved for execution. */
 export interface RecoveryRowApproval {
@@ -74,7 +81,7 @@ function expressions(value: unknown, path = ''): Map<string, string> {
 function normalized(row: EntryOptions): EntryOptions {
   const copy = structuredClone(row)
   if (row.name === '@deepseek-ai/dsh-agent-loop') copy.config = { ...(record(row.config) ? row.config : {}), agents: [] }
-  if (row.name === 'cordis:group' && Array.isArray(row.config)) copy.config = []
+  if (isInspectedGroup(row) && Array.isArray(row.config)) copy.config = []
   return copy
 }
 const permanentSuspension = (name: string): boolean =>
@@ -109,7 +116,7 @@ export function inspectRecoveryComposition(input: RecoveryCompositionInput): Rec
   const resolveModule = input.resolveModule ?? localModule
   const approved = new Set(input.approvedItems)
   const trusted = new Map<string, EntryOptions[]>()
-  const flatten = (rows: readonly EntryOptions[]): EntryOptions[] => rows.flatMap(row => row.group === true || row.name === 'cordis:group'
+  const flatten = (rows: readonly EntryOptions[]): EntryOptions[] => rows.flatMap(row => row.group === true || isInspectedGroup(row)
     ? Array.isArray(row.config) ? [row, ...flatten(row.config as EntryOptions[])] : [row] : [row])
   for (const row of flatten(input.trustedEntries)) trusted.set(row.name, [...trusted.get(row.name) ?? [], normalized(row)])
   const artifact = recoveryArtifactHasher()
@@ -123,7 +130,7 @@ export function inspectRecoveryComposition(input: RecoveryCompositionInput): Rec
     const reference = trusted.get(row.name)
     const requestedExpressions = expressions(row)
     if (row.name === 'cordis:include' || row.name === '@deepseek-ai/cordis-plugin-include') reason = 'include-unverifiable'
-    else if (permanentSuspension(row.name) || row.group === true && row.name !== 'cordis:group') reason = 'dynamic-composition-unverifiable'
+    else if (permanentSuspension(row.name) || row.group === true && !isInspectedGroup(row)) reason = 'dynamic-composition-unverifiable'
     else if ([...requestedExpressions].some(([path, code]) => !reference?.some(base => expressions(base).get(path) === code))) reason = 'expression-unverifiable'
     else if (reference === undefined || !reference.some(base => canonical(base) === canonical(row))) manual = true
     let artifactSha256 = ''
@@ -133,6 +140,9 @@ export function inspectRecoveryComposition(input: RecoveryCompositionInput): Rec
       try {
         const file = resolveModule(row.name, input.parentURL)
         artifactSha256 = artifact(file)
+        if (row.name === GROUP_PACKAGE && realpathSync(file) !== realpathSync(input.resolveTrustedModule(row.name))) {
+          reason = 'group-artifact-unverifiable'
+        }
         if (reference !== undefined) {
           try {
             const trustedFile = input.resolveTrustedModule(row.name)
@@ -193,7 +203,7 @@ export function prepareRecoveryEntries(ctx: Context, entries: readonly EntryOpti
       row.config = (original.config as EntryOptions[]).map(visit)
       return row
     }
-    if (row.group === true) return { ...row, disabled: true, group: false, config: undefined }
+    if (row.group === true && !isInspectedGroup(row)) return { ...row, disabled: true, group: false, config: undefined }
     let file: string
     try { file = localModule(row.name, parentURL) } catch (error) {
       const profile = ctx.get('profileContext')
@@ -202,6 +212,7 @@ export function prepareRecoveryEntries(ctx: Context, entries: readonly EntryOpti
     }
     const actual = artifact(file, expected.dependencyClosure === true)
     if (actual !== expected.artifactSha256) throw new Error(`Recovery plugin artifact changed: ${row.name}`)
+    if (isInspectedGroup(row) && Array.isArray(original.config)) row.config = (original.config as EntryOptions[]).map(visit)
     return row
   }
   return entries.map(visit)
@@ -252,6 +263,15 @@ export function installRecoveryPolicy(
   freeze(copy)
   installAdmission(ctx, copy.oldSessionIds)
   ctx.effect(() => ctx.provide('recoveryPolicy', copy), 'recovery composition permission')
+  ctx.on('internal/config', function (this: Fiber, _config: unknown, next: () => unknown): unknown {
+    const entry = this.entry
+    const plugin = this.runtime?.callback as Record<PropertyKey, unknown> | undefined
+    if (entry !== undefined && this.parent.fiber.entry !== entry && plugin?.[GROUP_MARKER]
+      && !isInspectedGroup(entry.options) && entry.options.name !== 'cordis:include') {
+      throw new Error('Recovery requires an inspected group or the bootstrap Include')
+    }
+    return next()
+  }, { global: true, prepend: true })
 }
 
 /** Parse a file-backed preset as inert rows for the recovery preflight.

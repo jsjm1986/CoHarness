@@ -190,11 +190,11 @@ async function installGlobalProxy(policy: ProxyPolicy): Promise<() => Promise<vo
     // spawned child copies. With no policy active there is no normalization to stand behind, so the
     // user's own values return for the window and the outer install's come back when it ends. An
     // install underneath that proxied nothing published nothing, and there is nothing to put back.
-    const restoreEnv = inheritedProxyEnv === undefined ? undefined : writeProxyEnv(inheritedProxyEnv)
     const undici = await import('undici')
     const previous = undici.getGlobalDispatcher()
     const direct = new undici.Agent()
     undici.setGlobalDispatcher(direct)
+    const restoreEnv = inheritedProxyEnv === undefined ? undefined : writeProxyEnv(inheritedProxyEnv)
     active = policy
     installed = undefined
     return async () => {
@@ -205,12 +205,12 @@ async function installGlobalProxy(policy: ProxyPolicy): Promise<() => Promise<vo
       await direct.close()
     }
   }
-  const restoreEnv = applyPolicyEnv(policy)
   const { getGlobalDispatcher, setGlobalDispatcher } = await import('undici')
   const previousDispatcher = getGlobalDispatcher()
   const previousInstalled = installed
   const agent = await createPolicyDispatcher(policy)
   setGlobalDispatcher(agent)
+  const restoreEnv = applyPolicyEnv(policy)
   active = policy
   installed = agent
   return async () => {
@@ -268,8 +268,8 @@ export function proxyEnvironmentForChild(): Readonly<Record<string, string | und
     const resolved = policy[field as keyof typeof POLICY_ENV_NAMES]
     // Naming a scheme in either casing claims that scheme: the child then gets exactly what the
     // user wrote, in the casing they wrote it, rather than a value derived for this process.
-    const named = field !== 'noProxy' && names.some(name => inherited[name] !== undefined)
-    for (const name of names) overlay[name] = named ? inherited[name] : resolved
+    const named = field !== 'noProxy' && names.some(name => Boolean(inherited[name]?.trim()))
+    for (const name of names) overlay[name] = named ? (inherited[name]?.trim() ? inherited[name] : undefined) : resolved
   }
   const parsedByNode = [...POLICY_ENV_NAMES.httpProxy, ...POLICY_ENV_NAMES.httpsProxy]
   if (parsedByNode.some(name => overlay[name] !== undefined && !isSupportedProxyUrl(overlay[name]))) {

@@ -14,6 +14,42 @@ import type { CompactionId } from './brand.ts'
 
 export type { CompactionId }
 
+/** Completed summary, source range, and provider call facts. */
+export type CompactionSummaryRecord = {
+  compactionId: CompactionId
+  sourceCommandId?: CommandId
+  summary: ContentBlock[]
+  shadowedRange: { start: SessionSeq; end: SessionSeq }
+  shadowedSeqs: SessionSeq[]
+  shadowedTokenCount: number
+  /** The provider route that wrote the summary. */
+  provider: string
+  /**
+   * The model that wrote the summary — the summarize call's envelope,
+   * reported by the backend that made the call, logged so the one-shot
+   * request is reconstructable from log + code and "which model wrote
+   * this summary" has a durable answer (the reconstructability Agent Note).
+   */
+  model: string
+  /** The generation cap the summarize call sent, when one applied. */
+  maxTokens?: number
+  /** Provider-reported token usage for the summarization request, when emitted. */
+  usage?: TokenUsage
+} & (
+  | {
+    /** Complete provider output before the backend's safe summary projection. */
+    rawOutput: ContentBlock[]
+    /** Identifies exactly one call through this context's `ctx.llm.stream()`. */
+    llmStreamCall: true
+  }
+  | {
+    /** Optional complete output from an unmarked template, remote, or other summarizer. */
+    rawOutput?: ContentBlock[]
+    /** An unmarked summary does not identify a call through this context's LLM seam. */
+    llmStreamCall?: never
+  }
+)
+
 declare module '@deepseek-ai/dsh-session/types' {
   interface SessionEventMap {
     /**
@@ -31,45 +67,19 @@ declare module '@deepseek-ai/dsh-session/types' {
      * consumer may pair a replacement with the metering event directly
      * before it (`compaction/prune` documents the shared protocol).
      */
-    'compaction/summary': {
-      compactionId: CompactionId
-      sourceCommandId?: CommandId
-      summary: ContentBlock[]
-      shadowedRange: { start: SessionSeq; end: SessionSeq }
-      shadowedSeqs: SessionSeq[]
-      shadowedTokenCount: number
-      /** The provider route that wrote the summary. */
-      provider: string
-      /**
-       * The model that wrote the summary — the summarize call's envelope,
-       * reported by the backend that made the call, logged so the one-shot
-       * request is reconstructable from log + code and "which model wrote
-       * this summary" has a durable answer (the reconstructability Agent Note).
-       */
-      model: string
-      /** The generation cap the summarize call sent, when one applied. */
-      maxTokens?: number
-      /** Provider-reported token usage for the summarization request, when emitted. */
-      usage?: TokenUsage
-    } & (
-      | {
-        /** Complete provider output before the backend's safe summary projection. */
-        rawOutput: ContentBlock[]
-        /** Identifies exactly one call through this context's `ctx.llm.stream()`. */
-        llmStreamCall: true
-      }
-      | {
-        /** Optional complete output from an unmarked template, remote, or other summarizer. */
-        rawOutput?: ContentBlock[]
-        /** An unmarked summary does not identify a call through this context's LLM seam. */
-        llmStreamCall?: never
-      }
-    )
+    'compaction/summary': CompactionSummaryRecord
     /**
      * Marks the end of a compaction — log-only, releases the lock. Its owner
      * matches `compaction/start`; `error` records an unsuccessful attempt.
      */
-    'compaction/end': { compactionId: CompactionId; sourceCommandId?: CommandId; turn: number | null; error?: string }
+    'compaction/end': {
+      compactionId: CompactionId
+      sourceCommandId?: CommandId
+      turn: number | null
+      error?: string
+      /** Completed model work when the replacement could not be published. */
+      unappliedSummary?: CompactionSummaryRecord
+    }
     /**
      * Shadow price of one model-free prune replacement — log-only, no
      * surfaceOp. The shared shadow-price protocol: a surface `replace` event

@@ -45,7 +45,14 @@ async function fixture() {
   return { store, record }
 }
 
-const probes = (path: string) => command.mock.calls.filter(call => (call[1] as string[]).at(-1) === path)
+function aclPath(args: string[]): string | undefined {
+  expect(args.slice(0, 3)).toEqual(['-NoProfile', '-NonInteractive', '-EncodedCommand'])
+  const script = Buffer.from(args[3]!, 'base64').toString('utf16le')
+  const encodedPath = /FromBase64String\('([A-Za-z0-9+/=]+)'\)/u.exec(script)?.[1]
+  return encodedPath === undefined ? undefined : Buffer.from(encodedPath, 'base64').toString('utf16le')
+}
+
+const probes = (path: string) => command.mock.calls.filter(call => aclPath(call[1] as string[]) === path)
 
 it('replays each private verdict across repeated reads', async () => {
   const { store } = await fixture()
@@ -83,7 +90,7 @@ it('re-probes the record when its file identity changes, not the directory', asy
 
 it('re-probes every not-private verdict and recovers on the next read', async () => {
   const { store } = await fixture()
-  command.mockImplementation(async (_command: string, args: string[]) => args.at(-1) === store.recordPath ? FOREIGN : PRIVATE)
+  command.mockImplementation(async (_command: string, args: string[]) => aclPath(args) === store.recordPath ? FOREIGN : PRIVATE)
   for (let i = 0; i < 3; i++) await expect(store.read()).rejects.toThrow('bounded private file')
   expect(probes(store.recordPath)).toHaveLength(3)
   expect(probes(store.directory)).toHaveLength(1)

@@ -154,9 +154,9 @@ it('does not allocate after close or disposal overtakes discovery', async () => 
     const discovery = Promise.withResolvers<RemoteResult<TerminalEnvironment>>()
     vi.mocked(h.remote.environment).mockReturnValueOnce(discovery.promise)
     const loading = model.refresh()
-    await model[action]()
+    const stopping = model[action]()
     discovery.resolve(success(environment))
-    await loading
+    await Promise.all([loading, stopping])
     await model.refresh()
     expect(h.remote.create).not.toHaveBeenCalled()
   }

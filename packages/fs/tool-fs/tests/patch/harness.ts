@@ -31,7 +31,7 @@ export const remove = (path: string) => `*** Delete File: ${path}`
 export const move = (source: string, destination: string, before = 'old', after = 'new') =>
   `*** Update File: ${source}\n*** Move to: ${destination}\n@@\n-${before}\n+${after}`
 
-export async function setup(options: { policy?: boolean; mode?: SandboxMode; provider?: typeof LocalFileSystem; applyPatch?: boolean; toolMode?: 'native' | 'ptc' } = {}) {
+export async function setup(options: { policy?: boolean; mode?: SandboxMode; provider?: typeof LocalFileSystem; applyPatch?: boolean; toolMode?: 'native' | 'ptc'; editMaxBytes?: number } = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'dsh-patch-executor-')))
   onTestFinished(() => rm(root, { recursive: true, force: true }))
   const workspace = join(root, 'workspace')
@@ -49,7 +49,9 @@ export async function setup(options: { policy?: boolean; mode?: SandboxMode; pro
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SandboxPolicyService, { mode: options.mode })
     await ctx.plugin(SandboxedFileSystem, { cwd: providerRoot })
-  } else await ctx.plugin(options.provider ?? LocalFileSystem, { cwd: providerRoot })
+  } else await ctx.plugin(options.provider ?? LocalFileSystem, {
+    cwd: providerRoot, ...(options.editMaxBytes === undefined ? {} : { editMaxBytes: options.editMaxBytes }),
+  })
   if (options.policy !== false) await ctx.plugin(FsPolicy)
   const toolFiber = await ctx.plugin(ToolFs, { applyPatch: options.applyPatch ?? true })
   const fs = ctx.fs as LocalFileSystem

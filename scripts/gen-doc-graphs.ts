@@ -105,6 +105,15 @@ const GROUP_ORDER = [
 
 const SERVICE_ROLES: ServiceRole[] = [
   {
+    key: 'typertHostRequestPolicy',
+    pkg: 'typert-protocol',
+    title: 'Authorization for managed Typert requests',
+    mode: 'seam',
+    implementations: ['host-apiproxy'],
+    consumers: ['api-gateway'],
+    note: 'Checks current Host authorization before lookups and before each stream item is delivered.',
+  },
+  {
     key: 'connection',
     pkg: 'client-connection',
     title: 'Host RPC transport and request authentication',
@@ -933,6 +942,14 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Registers host inspect providers, mirrors the client provider manifest, and routes client queries through the dynamic Cordis transport.',
   },
   {
+    key: 'cordisInspectStreams',
+    pkg: 'cordis-host-runner',
+    title: 'Client inspect stream registration',
+    mode: 'core',
+    consumers: ['host-apiproxy'],
+    note: 'Binds each collaboration browser connection to its authenticated user and releases its manifest when the stream closes.',
+  },
+  {
     key: 'schedule',
     pkg: 'schedule',
     title: 'Host scheduled messages',
@@ -1247,11 +1264,13 @@ type CallSiteIndex = Map<ts.SignatureDeclaration | ts.JSDocSignature, ts.CallExp
 const EVENT_API_METHODS = new Set(['on', 'once', 'emit', 'parallel', 'serial', 'waterfall', 'bail', 'dispatch'])
 
 /**
- * Dispatchers implemented by loadable plugins outside the packages/ TypeScript
- * aggregate. Keep this list explicit because those plugin programs are built
- * separately and are intentionally not merged into the host Context program.
+ * Dispatchers outside the Host Context event APIs, including external plugins
+ * and notifications written directly into an authenticated browser stream.
  */
 const CURATED_EVENT_DISPATCHERS: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
+  '@deepseek-ai/cordis/inspect-connection': { 'host-apiproxy': ['host/remote-event'] },
+  '@deepseek-ai/cordis/inspect-query': { 'host-apiproxy': ['host/remote-event'] },
+  '@deepseek-ai/cordis/inspect-query-resolved': { 'host-apiproxy': ['host/remote-event'] },
   'cordis/dynamic-package': {
     'external official Cordis plugin': ['emit'],
   },

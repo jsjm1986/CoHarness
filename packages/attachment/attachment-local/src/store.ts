@@ -20,7 +20,6 @@ import { detectImage, probeImage } from './image.ts'
 import type { DetectedImage } from './image.ts'
 
 const ID_PATTERN = /^sha256:([a-f0-9]{64})$/
-const durableHomes = new Set<string>()
 
 function digest(data: Uint8Array): string {
   return createHash('sha256').update(data).digest('hex')
@@ -169,16 +168,12 @@ async function ensureDurableDirectory(path: string, boundary: string): Promise<v
 }
 
 /**
- * Establish this process's proof that one DSH_HOME entry and every ancestor
- * below the filesystem root are durable. Mere existence is insufficient: a
- * concurrent process may have created the directory but not synced its parent.
+ * Prove the current DSH_HOME entry and every ancestor below the filesystem
+ * root for this publication. A previously synced path can name a new directory.
  */
 async function ensureDurableHome(path: string): Promise<string> {
   const home = resolve(path)
-  if (!durableHomes.has(home)) {
-    await ensureDurableDirectory(home, parse(home).root)
-    durableHomes.add(home)
-  }
+  await ensureDurableDirectory(home, parse(home).root)
   return home
 }
 
@@ -312,9 +307,6 @@ async function stageImmutableObject(
   signal?: AbortSignal,
 ): Promise<StagedImmutableObject> {
   const staging = join(root, 'tmp')
-  // Establish DSH_HOME itself against the filesystem root once per process.
-  // Every process performs that proof independently, so observing a directory
-  // another process created can never be mistaken for durable publication.
   const boundary = await ensureDurableHome(dirname(dirname(resolve(root))))
   await ensureDurableDirectory(staging, boundary)
   const temporary = join(staging, randomUUID())

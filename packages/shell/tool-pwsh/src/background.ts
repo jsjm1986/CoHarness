@@ -123,6 +123,7 @@ export function processJob(
         if (controller.signal.aborted) process.kill()
       } finally {
         await process.done
+        if (controller.signal.aborted || process.status === 'killed') await process.waitForRangeExit?.()
       }
       return outcome(process)
     } catch (error: unknown) {

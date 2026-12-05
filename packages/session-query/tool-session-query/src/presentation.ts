@@ -205,7 +205,8 @@ function seqList(values: readonly number[]): string {
 }
 
 function formatTime(value: number): string {
-  return new Date(value).toISOString()
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? String(value) : date.toISOString()
 }
 
 function presentSessionSearchCall(args: SessionSearchCallArgs): GenericCallView {

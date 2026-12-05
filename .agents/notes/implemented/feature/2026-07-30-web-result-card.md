@@ -10,6 +10,8 @@ The `web_search` and `web_fetch` tools each declared a generic pending card (`pr
 
 ## Decision
 
+The fetch tool owns its one-conversion memo for the registered tool lifetime. The search renderer quotes source metadata as inline text and produces URL links only after HTTP(S) validation.
+
 Add one `card: 'web'` result arm to `ToolResultView` (`packages/core/tools/src/presentation.ts`), a union `WebResultView = WebSearchResultView | WebFetchResultView` discriminated by a `kind: 'search' | 'fetch'` field, plus a `WebSource` shape for one citeable source. Both tools now declare `presentResult`.
 
 One tag with a `kind` discriminant, not two tags. Both calls are web retrieval and a web frontend renders them with one component family (a retrieval card whose body differs by kind), so a shared `card` keeps every card consumer's switch to one added arm and lets the frontend branch on `kind` inside it. Two tags would force every present and future consumer to add two arms for what is one visual family. The `kind` values match the two tools' existing generic call-view `kind`s, so a call and its result read as the same category.

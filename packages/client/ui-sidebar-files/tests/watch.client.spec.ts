@@ -40,6 +40,24 @@ function mount(options: { directory?: string | undefined; target?: WorkspaceReso
 }
 
 describe('createWatch', () => {
+  it('keeps one cancellation listener across directory changes and removes it when the subscription ends', async () => {
+    const h = mount()
+    const added = vi.spyOn(h.controller.signal, 'addEventListener')
+    const removed = vi.spyOn(h.controller.signal, 'removeEventListener')
+    await h.iterator.next()
+    for (let change = 0; change < 8; change++) {
+      const waiting = h.iterator.next()
+      h.push('src/a.ts')
+      await expect(waiting).resolves.toEqual({ done: false, value: 'change' })
+    }
+    const waiting = h.iterator.next()
+    h.controller.abort()
+    await expect(waiting).resolves.toMatchObject({ done: true })
+    expect(added.mock.calls.filter(([event]) => event === 'abort')).toHaveLength(1)
+    expect(removed).toHaveBeenCalledWith('abort', added.mock.calls[0]?.[1])
+    expect(h.listeners.size).toBe(0)
+  })
+
   it('arms ready immediately and forwards changes under the directory', async () => {
     const h = mount()
     await expect(h.iterator.next()).resolves.toEqual({ done: false, value: 'ready' })
@@ -47,6 +65,26 @@ describe('createWatch', () => {
     const next = h.iterator.next()
     h.push('src/a.ts')
     await expect(next).resolves.toEqual({ done: false, value: 'change' })
+  })
+
+  it('preserves queued changes and drops the remaining notifications when cancelled', async () => {
+    const h = mount()
+    await h.iterator.next()
+    for (const path of ['src/a.ts', 'src/b.ts', 'src/c.ts']) h.push(path)
+    await expect(h.iterator.next()).resolves.toMatchObject({ value: 'change' })
+    await expect(h.iterator.next()).resolves.toMatchObject({ value: 'change' })
+    h.controller.abort()
+    await expect(h.iterator.next()).resolves.toMatchObject({ done: true })
+    expect(h.listeners.size).toBe(0)
+  })
+
+  it('removes the cancellation listener when the caller ends the ready iterator', async () => {
+    const h = mount()
+    const removed = vi.spyOn(h.controller.signal, 'removeEventListener')
+    await h.iterator.next()
+    await h.iterator.return?.()
+    expect(removed).toHaveBeenCalledWith('abort', expect.any(Function))
+    expect(h.listeners.size).toBe(0)
   })
 
   it('ignores frames from other Sessions and outside the directory', async () => {

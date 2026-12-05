@@ -6,14 +6,15 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { environmentForAgent } from '@deepseek-ai/dsh-agent-preset-registry'
 import { FsError } from '@deepseek-ai/dsh-fs'
-import type { FileSystem, FsInfo, FsObservation, FsTarget, FsVersion } from '@deepseek-ai/dsh-fs'
+import type { FileSystem, FsInfo, FsObservation, FsPathInspection, FsTarget, FsVersion } from '@deepseek-ai/dsh-fs'
 import { remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
 import { CollaborationError, collaborationRefusal } from '@deepseek-ai/dsh-collaboration'
 import type { CollaborationAuthority } from '@deepseek-ai/dsh-collaboration'
 import type { Session, SessionHeader, SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import type { HostFrame } from './api/events.ts'
-import type { RpcError, RpcRequest, RpcResponse } from './api/rpc.ts'
+import type { RpcError, RpcRequest, RpcResponse, RpcResult } from './api/rpc.ts'
+import type { DownloadsApi } from './api/downloads.ts'
 import type { WorkspaceFileEntry, WorkspaceFilesApi, WorkspaceFileStat } from './api/workspace-files.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -50,6 +51,12 @@ const FILE_FAILURE_MESSAGES: Record<FileFailureCode, string> = {
   'workspace-file/stale-version': 'The file changed while reading. Reload its metadata and retry.',
 }
 
+const PATH_INSPECTION_FAILURES: Record<Exclude<FsPathInspection['kind'], 'found'>, FileFailureCode> = {
+  missing: 'workspace-file/not-found',
+  symlink: 'workspace-file/outside-workspace',
+  'not-directory': 'workspace-file/not-directory',
+}
+
 class FileFailure extends Error {
   constructor(readonly error: RpcError) { super(error.message) }
 }
@@ -67,6 +74,18 @@ function relativePath(input: string, sessionId: SessionId): string {
   const segments = input.replaceAll('\\', '/').split('/')
   if (segments.includes('..')) refuse('workspace-file/outside-workspace', sessionId, '.')
   return segments.filter(part => part !== '' && part !== '.').join('/') || '.'
+}
+
+function workspaceMediaPath(cwd: string, path: string, sessionId: SessionId): string {
+  const grammar = /^[A-Za-z]:[/\\]|^\\\\/u.test(cwd) ? win32 : posix
+  if (path.length > 4096 || path.includes('\0') || !grammar.isAbsolute(path)
+    || path.split(grammar === win32 ? /[/\\]/u : '/').includes('..')) {
+    refuse('workspace-file/outside-workspace', sessionId, '.')
+  }
+  const relative = grammar.relative(cwd, path)
+  if (grammar === win32) return relativePath(relative, sessionId)
+  if (relative.split('/').includes('..')) refuse('workspace-file/outside-workspace', sessionId, '.')
+  return relative || '.'
 }
 
 /**
@@ -124,23 +143,16 @@ async function headerOf(ctx: Context, sessionId: SessionId, signal: AbortSignal)
 }
 
 async function locate(
-  ctx: Context, fs: FileSystem, cwd: string, path: string, sessionId: SessionId, signal: AbortSignal,
+  ctx: Context, fs: FileSystem, cwd: string, path: string, sessionId: SessionId, signal: AbortSignal, literal: boolean,
 ): Promise<LocatedFile> {
+  const lookupPath = literal ? `./${path}` : path
   const root = await fs.resolve('.', { cwd, signal })
-  const target = await fs.resolve(path, { cwd, signal })
+  const target = await fs.resolve(lookupPath, { cwd, signal })
   if (!fs.contains(root, target)) refuse('workspace-file/outside-workspace', sessionId, path)
   await ctx.serial('workspace-files/authorize', sessionId, fs.processPath(target))
-  let prefix = ''
-  for (const segment of path.split('/')) {
-    prefix = prefix === '' ? segment : `${prefix}/${segment}`
-    const info = await fs.lstat(prefix, { cwd }, signal)
-    if (info === undefined) refuse('workspace-file/not-found', sessionId, path)
-    if (info.type === 'symlink') refuse('workspace-file/outside-workspace', sessionId, path)
-    if (prefix !== path && info.type !== 'directory') refuse('workspace-file/not-directory', sessionId, path)
-  }
-  const info = await fs.stat(target, signal)
-  if (info === undefined) refuse('workspace-file/not-found', sessionId, path)
-  return { fs, cwd, root, target, info, path, sessionId }
+  const inspection = await fs.inspectPath(target, lookupPath, cwd, signal)
+  if (inspection.kind !== 'found') refuse(PATH_INSPECTION_FAILURES[inspection.kind], sessionId, path)
+  return { fs, cwd, root, target, info: inspection.info, path, sessionId }
 }
 
 function metadata(file: LocatedFile): WorkspaceFileStat {
@@ -186,7 +198,8 @@ function readFailure(error: unknown, sessionId: SessionId, path: string, signal:
  * @param options - validated limits, current-principal authorization, and project root policy.
  * @returns unary methods using the existing RPC error and cancellation behavior.
  */
-export function createWorkspaceFilesApi(ctx: Context, options: ReadOptions): WorkspaceFilesApi {
+export function createWorkspaceFilesApi(ctx: Context, options: ReadOptions):
+WorkspaceFilesApi & { readMedia: NonNullable<DownloadsApi['workspaceMedia']> } {
   const limits: Limits = {
     maxBytes: options.maxBytes ?? DEFAULT_WORKSPACE_FILE_MAX_BYTES,
     maxLines: options.maxLines ?? DEFAULT_WORKSPACE_FILE_MAX_LINES,
@@ -203,21 +216,22 @@ export function createWorkspaceFilesApi(ctx: Context, options: ReadOptions): Wor
     await Promise.allSettled([...pending])
   }, 'apiproxy: Workspace file reads')
 
-  async function unary<T>(request: RpcRequest<{ sessionId: SessionId; path?: string }>, external: AbortSignal | undefined,
-    operation: (file: LocatedFile, signal: AbortSignal) => Promise<T>): Promise<RpcResponse<T>> {
-    const { sessionId } = request.payload
+  async function read<T>(sessionId: SessionId, input: string, external: AbortSignal | undefined,
+    operation: (file: LocatedFile, signal: AbortSignal) => Promise<T>,
+    fromCwd?: typeof workspaceMediaPath): Promise<RpcResult<T>> {
     let signal = external === undefined ? lifetime.signal : AbortSignal.any([external, lifetime.signal])
     let path = '.'
-    const work = (async (): Promise<RpcResponse<T>> => {
+    const work = (async (): Promise<RpcResult<T>> => {
       try {
         signal.throwIfAborted()
         const authorized = await options.authorize(sessionId)
-        if ('error' in authorized) return { rpcId: request.rpcId, result: { ok: false, error: authorized.error } }
+        if ('error' in authorized) return { ok: false, error: authorized.error }
         signal = options.principalSignal(signal, authorized.authority)
         signal.throwIfAborted()
-        path = relativePath(request.payload.path ?? '.', sessionId)
+        if (fromCwd === undefined) path = relativePath(input, sessionId)
         const header = await headerOf(ctx, sessionId, signal)
         if (header?.cwd === undefined) throw new FileFailure({ code: 'workspace-file/unknown-session', message: 'Session workspace is unavailable.', details: { sessionId } })
+        if (fromCwd !== undefined) path = fromCwd(header.cwd, input, sessionId)
         let fs: FileSystem
         let cwd: string
         if (header.sshTarget === undefined) {
@@ -235,33 +249,54 @@ export function createWorkspaceFilesApi(ctx: Context, options: ReadOptions): Wor
             throw new FileFailure({ code: 'workspace-file/unknown-session', message: 'Session workspace is unavailable.', details: { sessionId } })
           }
           const found = await options.agent(sessionId)
-          if ('error' in found) return { rpcId: request.rpcId, result: { ok: false, error: found.error } }
+          if ('error' in found) return { ok: false, error: found.error }
           const remote = environmentForAgent(ctx, found.agent, 'fs')
           if (remote === undefined) throw new Error('SSH-bound session has no realm filesystem')
           fs = remote
           cwd = header.cwd
         }
-        const file = await locate(ctx, fs, cwd, path, sessionId, signal)
+        const literal = fromCwd !== undefined
+        const file = await locate(ctx, fs, cwd, path, sessionId, signal, literal)
         const value = await operation(file, signal)
-        const current = await locate(ctx, fs, cwd, path, sessionId, signal)
+        const current = await locate(ctx, fs, cwd, path, sessionId, signal, literal)
         if (current.target.targetKey !== file.target.targetKey || current.info.version !== file.info.version) refuse('workspace-file/stale-version', sessionId, path)
         // Access may be revoked while provider I/O is in flight. No bytes are returned until this recheck succeeds.
         if (authorized.authority !== undefined) {
           try { await authorized.authority.authorize(sessionId, 'read') } catch (error: unknown) {
-            return { rpcId: request.rpcId, result: { ok: false, error: collaborationRefusal(error, 'read', sessionId) } }
+            return { ok: false, error: collaborationRefusal(error, 'read', sessionId) }
           }
         }
         signal.throwIfAborted()
-        return { rpcId: request.rpcId, result: { ok: true, value } }
+        return { ok: true, value }
       } catch (error: unknown) {
-        return { rpcId: request.rpcId, result: { ok: false, error: readFailure(error, sessionId, path, signal, limits) } }
+        return { ok: false, error: readFailure(error, sessionId, path, signal, limits) }
       }
     })()
     pending.add(work)
     try { return await work } finally { pending.delete(work) }
   }
 
+  async function unary<T>(request: RpcRequest<{ sessionId: SessionId; path?: string }>, signal: AbortSignal | undefined,
+    operation: (file: LocatedFile, signal: AbortSignal) => Promise<T>): Promise<RpcResponse<T>> {
+    const { sessionId, path = '.' } = request.payload
+    return { rpcId: request.rpcId, result: await read(sessionId, path, signal, operation) }
+  }
+
   return {
+    readMedia: ({ sessionId, path, head, maxBytes }, signal) => read(sessionId, path, signal, async (file, abort) => {
+      if (file.info.type !== 'file') refuse('workspace-file/not-regular-file', sessionId, file.path)
+      const size = file.info.size
+      const target = { path: file.path, ...(size === undefined ? {} : { size }) }
+      if (size !== undefined && size > maxBytes) {
+        throw new FsError('Workspace preview exceeds the byte limit.', 'FS_TOO_LARGE')
+      }
+      if (head) return target
+      const bytes = await file.fs.readByteRange(file.target, {
+        offset: 0, length: size ?? maxBytes + 1, expectedVersion: file.info.version,
+      }, abort)
+      if (bytes.byteLength > maxBytes) throw new FsError('Workspace preview exceeds the byte limit.', 'FS_TOO_LARGE')
+      return { ...target, bytes }
+    }, workspaceMediaPath),
     renderOffice: (request, signal) => unary(request, signal, async (file, abort) => {
       if (file.info.type !== 'file') refuse('workspace-file/not-regular-file', file.sessionId, file.path)
       const version = wireVersion(file.info.version)
@@ -298,12 +333,13 @@ export function createWorkspaceFilesApi(ctx: Context, options: ReadOptions): Wor
       if (file.info.type !== 'directory') refuse('workspace-file/not-directory', file.sessionId, file.path)
       const limit = bound(request.payload.maxEntries, limits.maxEntries, file.sessionId, file.path)
       const children = await file.fs.listDir(file.target, abort, limit + 1)
-      const candidates: Array<{ name: string; path: string }> = []
+      const candidates: Array<{ name: string; path: string; target: FsTarget }> = []
       for (const child of children.slice(0, limit)) {
         if (child.name === '.' || child.name === '..' || /[\\/\0]/u.test(child.name)) continue
         if (!file.fs.contains(file.root, child.target)) continue
         candidates.push({
           name: child.name,
+          target: child.target,
           path: file.path === '.' ? child.name : `${file.path}/${child.name}`,
         })
       }
@@ -318,6 +354,13 @@ export function createWorkspaceFilesApi(ctx: Context, options: ReadOptions): Wor
           const item = candidates[index]
           /* v8 ignore next -- index stays within candidates.length by the loop guard */
           if (item === undefined) break
+          try {
+            await ctx.serial('workspace-files/authorize', file.sessionId, file.fs.processPath(item.target))
+          } catch (error: unknown) {
+            const denial = readFailure(error, file.sessionId, item.path, signal, limits)
+            if (denial.code === 'collaboration-forbidden' && denial.details.reason === 'forbidden') continue
+            throw error
+          }
           const info = await file.fs.lstat(item.path, { cwd: file.cwd }, signal)
           if (info === undefined || info.type === 'symlink' || info.type === 'other') continue
           results[index] = {

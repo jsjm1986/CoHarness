@@ -71,7 +71,7 @@ describe('AuthorizationService registry', () => {
     expect(ctx.authorization.describe(KEY)?.label).toBe('ChatGPT (Codex)')
     expect(ctx.authorization.describe(OTHER)).toBeUndefined()
 
-    dispose()
+    await dispose()
 
     expect(ctx.authorization.list()).toEqual([])
     expect(ctx.authorization.describe(KEY)).toBeUndefined()
@@ -85,23 +85,30 @@ describe('AuthorizationService registry', () => {
       .toThrow(/already registered/)
   })
 
-  it('withdraws an attempt still running when its flow leaves', async () => {
+  it('withdraws a flow and joins its runner before allowing a replacement attempt', async () => {
     const ctx = await harness()
-    let started: (() => void) | undefined
-    const running = new Promise<void>((resolve) => {
-      started = resolve
-    })
-    const dispose = ctx.authorization.registerFlow(committingFlow(ctx, KEY, session =>
-      new Promise((_resolve, reject) => {
-        started?.()
-        session.signal.addEventListener('abort', () => { reject(new Error('withdrawn')) }, { once: true })
-      })))
+    const running = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    const dispose = ctx.authorization.registerFlow(committingFlow(ctx, KEY, async () => {
+      running.resolve(undefined)
+      await release.promise
+    }))
 
     const attempt = ctx.authorization.begin({ key: KEY, interaction: surface() })
-    await running
-    dispose()
-
-    await expect(attempt).resolves.toEqual({ status: 'cancelled' })
+    await running.promise
+    let disposed = false
+    const disposal = dispose().then(() => { disposed = true })
+    try {
+      await expect(attempt).resolves.toEqual({ status: 'cancelled' })
+      expect(ctx.authorization.describe(KEY)).toBeUndefined()
+      expect(disposed).toBe(false)
+    } finally {
+      release.resolve(undefined)
+      await disposal
+    }
+    const replacement = ctx.authorization.registerFlow(committingFlow(ctx))
+    await expect(ctx.authorization.begin({ key: KEY, interaction: surface() })).resolves.toEqual({ status: 'authorized' })
+    await replacement()
   })
 })
 
@@ -236,6 +243,29 @@ describe('AuthorizationService.begin', () => {
 
     await expect(ctx.authorization.begin({ key: KEY, interaction: surface(), signal: controller.signal }))
       .resolves.toEqual({ status: 'cancelled' })
+  })
+
+  it('reports cancellation when withdrawal arrives as a flow rejection propagates', async () => {
+    const ctx = await harness()
+    const controller = new AbortController()
+    const flow = Promise.withResolvers<undefined>()
+    const started = Promise.withResolvers<undefined>()
+    ctx.authorization.registerFlow({ ...committingFlow(ctx), run: () => {
+      started.resolve(undefined)
+      return flow.promise
+    } })
+    const attempt = ctx.authorization.begin({ key: KEY, interaction: surface(), signal: controller.signal })
+    try {
+      await started.promise
+      flow.reject(new Error('flow failed'))
+      await Promise.resolve()
+      controller.abort()
+      await expect(attempt).resolves.toEqual({ status: 'cancelled' })
+      await expect(ctx.credentials.readRecord(KEY)).resolves.toBeUndefined()
+    } finally {
+      flow.resolve(undefined)
+      await ctx.fiber.dispose()
+    }
   })
 
   it('withdraws a running attempt through cancel(), and ignores cancel() for an idle key', async () => {
@@ -727,7 +757,7 @@ describe('session.commit and cancellation', () => {
         await admitted.promise
         if (via === 'signal') controller.abort()
         else if (via === 'cancel') ctx.authorization.cancel(KEY)
-        else dispose()
+        else void dispose()
         // Past admission the withdrawal is ignored: the caller waits for the
         // write and hears its own failure, not a revoked grant.
         let answered = false
@@ -872,7 +902,7 @@ describe('session.commit and cancellation', () => {
     const attempt = ctx.authorization.begin({ key: KEY, interaction: surface() })
     try {
       await entered.promise
-      dispose()
+      void dispose()
       await expect(attempt).resolves.toEqual({ status: 'cancelled' })
       release.resolve(undefined)
       await finished.promise
@@ -908,7 +938,7 @@ describe('session.commit and cancellation', () => {
       await admitted.promise
       // The write is past its admission checkpoint: disposal withdraws the
       // attempt's remaining life, not the write already handed to storage.
-      dispose()
+      void dispose()
       storage.resolve(undefined)
       await expect(attempt).resolves.toEqual({ status: 'authorized' })
       expect(await ctx.credentials.readRecord(KEY)).toEqual(grant('admitted'))

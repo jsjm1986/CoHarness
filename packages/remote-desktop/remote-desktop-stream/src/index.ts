@@ -17,15 +17,18 @@ import { WebSocketDuplex } from './ws-duplex.ts'
 /** Cordis plugin name used by loader diagnostics. */
 export const name = 'remote-desktop-stream'
 
-/** Plugin config: the mounted pathname. */
+/** Upgrade pathname and inbound WebSocket message limit. */
 export interface Config {
   /** Exact pathname the stream upgrade route serves; clients append `?token=`. */
   streamPath?: string
+  /** Maximum bytes in one binary message sent by the browser. */
+  maxMessageBytes?: number
 }
 
 /** Validated plugin config: every field defaults. */
 export const Config: z<Config> = z.object({
   streamPath: z.string().default('/api/remote-desktop/stream'),
+  maxMessageBytes: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(100 * 1024 * 1024),
 })
 
 /** Complete config after schemastery applies every field default. */
@@ -45,7 +48,7 @@ export function apply(ctx: Context, config: ResolvedConfig): void {
     mount.effect(function* () {
       const provider = mount.remoteDesktop
       const logger = mount.logger
-      const wss = new WebSocketServer({ noServer: true })
+      const wss = new WebSocketServer({ noServer: true, maxPayload: config.maxMessageBytes })
       const lifetime = new AbortController()
       const sockets = new Set<Duplex>()
       const socketClosures = new Set<Promise<void>>()
@@ -78,7 +81,7 @@ export function apply(ctx: Context, config: ResolvedConfig): void {
           void socketClosed.then(() => { sockets.delete(socket); socketClosures.delete(socketClosed) })
           wss.handleUpgrade(req, socket, head, (ws) => {
             if (closing) { ws.terminate(); return }
-            const duplex = new WebSocketDuplex(ws)
+            const duplex = new WebSocketDuplex(ws, config.maxMessageBytes)
             sockets.add(duplex)
             duplex.once('close', () => { sockets.delete(duplex) })
             const cancelled = new AbortController()

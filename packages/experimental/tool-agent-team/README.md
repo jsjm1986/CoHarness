@@ -36,6 +36,8 @@ The plugin takes no configuration. The retired `interrupt`, `freshProvider`, and
 <a id="tools-and-authority"></a>
 ## Tools and authority
 
+Task create/edit describe the [write-scope limits](../agent-team/README.md) in their parameter help. Existing task revisions retain their saved prefixes.
+
 The generated [tool catalog](../../../docs/tool-catalog.md#deepseek-aidsh-experimental-tool-agent-team) owns exact schemas. The adapter supplies `team_task_create`, `team_task_list`, `team_task_get`, and `team_task_update`; every registration is conditional on `ctx.agentTeams.isEnabled(caller)`, so tool discovery and the policy section appear only in Team sessions.
 
 `team_task_update` is compare-and-set: `expected_revision` must match the board's current revision or the call fails with `TEAM_TASK_STALE_REVISION`, which is how concurrent members avoid overwriting each other. `owner` arguments are agent names resolved through `ctx.subagents.resolveName` — the durable names `subagent` returns and `list_agents` shows, including root-relative paths. Reassign is root-only; the root may target itself or any continuable descendant. Other members claim only ready, unowned tasks and manage tasks they own. Task results replace the internal owner Session id with the member's agent name.

@@ -92,10 +92,12 @@ export default class PluginMarket extends TypertRemoteService {
   private readonly cache = new Map<string, CachedIndex>()
   private readonly pending = new Map<string, Promise<IndexDocument>>()
   private readonly errors = new Map<string, string>()
+  private readonly ownerContext: Context
   private scope: SettingsScope<{ indexes: string[] }> | undefined
 
   constructor(ctx: Context, private readonly config: Config) {
     super(ctx, 'pluginMarket')
+    this.ownerContext = ctx
     ctx.on('loader/volatile-update', () => {
       this.dropRemovedSources()
       ctx.emit('plugin-market/changed')
@@ -121,6 +123,15 @@ export default class PluginMarket extends TypertRemoteService {
         ...error === undefined ? {} : { error },
       }
     })
+  }
+
+  /**
+   * Load the sources the caller may select in the index editor.
+   * @returns operator-approved choices, or null when this profile accepts user-supplied market URLs.
+   */
+  @Remote
+  async indexOptions(): Promise<readonly string[] | null> {
+    return await this.authorizeIndexChoice() ?? null
   }
 
   /**
@@ -225,18 +236,42 @@ export default class PluginMarket extends TypertRemoteService {
    */
   private indexScope(): SettingsScope<{ indexes: string[] }> | undefined {
     if (this.scope !== undefined || this.lifetime.signal.aborted) return this.scope
-    const settings = this.ctx.get('settings')
+    const ctx = this.ownerContext
+    const settings = ctx.get('settings')
     if (settings === undefined) return undefined
     const scope = settings.register('plugin-market', z.object({ indexes: z.array(z.string()).default([]) }), {
       base: { indexes: [...this.config.indexes.get()] },
+      owner: 'project',
+      authorizeWrite: async ({ indexes }) => {
+        const approved = await this.authorizeIndexChoice()
+        if (approved === undefined) return
+        const previous = scope.get().indexes
+        const rejected = indexes.find(url => !approved.includes(url) && !previous.includes(url))
+        if (rejected !== undefined) {
+          throw new RemoteError('plugin-market/invalid-index-url', 'Choose an index approved by the operator.', {
+            url: rejected, reason: 'not-approved',
+          })
+        }
+      },
       label: { zh: '插件市场', en: 'Plugin markets' },
     })
-    scope.watch(() => {
+    const unwatch = scope.watch(() => {
       this.dropRemovedSources()
-      this.ctx.emit('plugin-market/changed')
+      ctx.emit('plugin-market/changed')
     })
     this.scope = scope
+    ctx.effect(() => () => {
+      unwatch()
+      this.scope = undefined
+    }, 'plugin-market: index settings observer')
     return scope
+  }
+
+  private async authorizeIndexChoice(): Promise<readonly string[] | undefined> {
+    const manager = this.ownerContext.pluginManager
+    if (manager.approvedMarketIndexes() === undefined) return undefined
+    await manager.authorize('manage')
+    return manager.approvedMarketIndexes() ?? []
   }
 
   /** Drop cached reads and errors of URLs the configured sources no longer list. */
@@ -258,11 +293,14 @@ export default class PluginMarket extends TypertRemoteService {
   private sources(): { readonly url: string; readonly error?: string }[] {
     const seen = new Set<string>()
     const urls = this.indexScope()?.get().indexes ?? this.config.indexes.get()
+    const approved = this.ownerContext.pluginManager.approvedMarketIndexes()
     return urls.flatMap((url) => {
       if (seen.has(url)) return []
       seen.add(url)
       try {
-        return normalizeIndexUrl(url) === url ? [{ url }] : [{ url, error: `Index URL is not in canonical form; use ${normalizeIndexUrl(url)}` }]
+        const canonical = normalizeIndexUrl(url)
+        if (canonical !== url) return [{ url, error: `Index URL is not in canonical form; use ${canonical}` }]
+        return approved === undefined || approved.includes(url) ? [{ url }] : [{ url, error: 'The operator has not approved this index.' }]
       } catch (error) {
         return [{ url, error: messageOf(error) }]
       }

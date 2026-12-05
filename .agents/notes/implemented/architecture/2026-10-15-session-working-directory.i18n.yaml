@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-10-15-session-working-directory.md
 document:
-  en: 1839ef07bc39f7df7a7de9de51f7183be57fd6b2
-  zh: 92bf9ea1c1c08f24351a52213be73e05cd7b6c62
+  en: c4167feb579c3dd81f89869dcf530819f234099d
+  zh: 727fefba4943fa039e49eb844f282d247519662f
 /agent-note-session-working-directory:
   en: b22f0364aacb36b4
   zh: 06c608888d86979e
@@ -12,8 +12,8 @@ document:
   en: 3d0c4cb5f84747d6
   zh: 63b536352ef78fa9
 /agent-note-session-working-directory/decision:
-  en: 11c28318fb9710eb
-  zh: 0a2c132a0acd3a5e
+  en: bf7181e622dd7cbd
+  zh: 4211c4af2856b3a9
 /agent-note-session-working-directory/alternatives-considered:
   en: 8532a34d2df115ca
   zh: 56ce5188423ce776

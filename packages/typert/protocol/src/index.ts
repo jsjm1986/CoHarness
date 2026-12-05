@@ -83,6 +83,7 @@ export type {
   TypertHostContextAdapter,
   TypertHostContextProvider,
   TypertHostContextResolver,
+  TypertHostRequestPolicy,
   TypertResource,
   TypertResourceDeclaration,
   TypertResourceEntry,

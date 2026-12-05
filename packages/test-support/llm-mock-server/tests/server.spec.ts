@@ -1,5 +1,5 @@
 import { request } from 'node:http'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished } from 'vitest'
 import type { MockLlmBehavior, MockLlmServer, MockLlmServerEvent } from '../src/index.ts'
 import { startMockLlmServer } from '../src/index.ts'
 
@@ -32,6 +32,32 @@ function messages(
     ...options.signal === undefined ? {} : { signal: options.signal },
   })
 }
+
+it('bounds declared and chunked bodies by UTF-8 bytes before consuming a script entry', async () => {
+  const allowed = JSON.stringify('测试'), tooLarge = JSON.stringify('测试x')
+  const server = await start(['success'], { maxRequestBytes: Buffer.byteLength(allowed) })
+  const response = await messages(server, { body: tooLarge })
+  expect(response.status).toBe(413)
+  expect(await response.json()).toMatchObject({ error: { code: 'request_too_large' } })
+  const chunked = await new Promise<number | undefined>((resolve, reject) => {
+    const req = request(server.baseURL + '/v1/messages', { method: 'POST' }, (reply) => {
+      reply.resume()
+      req.end()
+      resolve(reply.statusCode)
+    })
+    onTestFinished(() => { req.destroy() })
+    req.on('error', reject)
+    req.write(tooLarge.slice(0, 2))
+    req.write(tooLarge.slice(2))
+  })
+  expect(chunked).toBe(413)
+  expect(server.requests).toEqual([])
+  const accepted = await messages(server, { body: allowed })
+  expect(accepted.status).toBe(200)
+  await accepted.text()
+  expect(server.requests).toHaveLength(1)
+  expect(server.requests[0]).toMatchObject({ body: '测试', attempt: 1, behavior: 'success' })
+})
 
 function rawMessages(server: MockLlmServer, chunks: readonly Buffer[]): Promise<void> {
   return new Promise((resolve, reject) => {

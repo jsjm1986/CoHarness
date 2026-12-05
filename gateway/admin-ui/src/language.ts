@@ -49,5 +49,6 @@ export type CopyTranslate<K extends string> = (key: K, parameters?: Record<strin
  */
 export function translateCopy<K extends string>(language: AdminLanguage, pair: CopyPair<K>): CopyTranslate<K> {
   const dictionary = language === 'en' ? pair.en : pair.zh
-  return (key, parameters) => Object.entries(parameters ?? {}).reduce((text, [name, value]) => text.replaceAll(`{${name}}`, value), dictionary[key])
+  return (key, parameters) => parameters === undefined ? dictionary[key] : dictionary[key].replace(/\{(\w+)\}/gu,
+    (placeholder: string, name: string) => Object.hasOwn(parameters, name) ? parameters[name] ?? placeholder : placeholder)
 }

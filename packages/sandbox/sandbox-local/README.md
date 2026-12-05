@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`dsh-sandbox-local` confines commands and their descendants on Linux, macOS, and Windows while sharing the host kernel and filesystem. It chooses a supported platform runner automatically and fails with `SANDBOX_UNAVAILABLE` when none is usable, so commands never silently run without confinement. Each execution reports `full` or `partial` enforcement plus denial and runner-failure signatures, allowing callers to distinguish an unavailable or broken sandbox from a policy denial. Choose it for host-local bash or pwsh execution; use a container or remote executor when the process needs an isolated environment.
+`dsh-sandbox-local` confines commands and their descendants on Linux, macOS, and Windows while sharing the host kernel and filesystem. It chooses a supported platform runner automatically and fails with `SANDBOX_UNAVAILABLE` when none is usable, so commands never silently run without confinement. Each execution reports `full` or `partial` enforcement plus denial signatures and runner startup evidence, allowing callers to distinguish an unavailable or broken sandbox from a policy denial. Choose it for host-local bash or pwsh execution; use a container or remote executor when the process needs an isolated environment.
 
 ## Table of Contents
 
@@ -50,11 +50,11 @@ The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-a
 
 ### Confined execution and enforcement
 
-With the provider mounted, a command runs under the mode you resolve per call. Enforcement is a reported fact, not a promise: `full` means the backend governs every promised file effect, while `partial` means it governs only a subset — the Windows ACL rung (hard-link, unconfined-read, and AppContainer-ACL boundaries) and older Landlock ABIs are the current partial cases, so a consumer that requires an absolute boundary can reject or surface them. Denied file effects surface through the backend's denial dialect, and a runner that fails before executing the command reports a structured runner-failure signature.
+With the provider mounted, a command runs under the mode you resolve per call. Enforcement is a reported fact, not a promise: `full` means the backend governs every promised file effect, while `partial` means it governs only a subset — the Windows ACL rung (hard-link, unconfined-read, and AppContainer-ACL boundaries) and older Landlock ABIs are the current partial cases, so a consumer that requires an absolute boundary can reject or surface them. Denied file effects surface through the backend's denial dialect, and a runner that fails before executing the command reports a startup failure.
 
 ### Failures and recovery
 
-An unsupported platform or an unusable runner fails closed: `confine()` rejects with `SANDBOX_UNAVAILABLE` and names the runner options for the platform, and the consumer surfaces that error rather than running the command unconfined. A runner that starts but refuses its profile is identified by its fatal stderr signature and exit code, so a broken sandbox is not mistaken for a denied command. The `runnerCommand` override is an operator assertion: it skips functional probes and assumes the configured runner implements the bwrap-compatible profile honestly.
+An unsupported platform or an unusable runner fails closed: `confine()` rejects with `SANDBOX_UNAVAILABLE` and names the runner options for the platform, and the consumer surfaces that error rather than running the command unconfined. Consumers that request Windows startup evidence own a private report until they classify the settled outcome or abandon the launch. Provider withdrawal preserves these reports while retiring its write grants. Other runners report startup failures through their stderr and exit status. The `runnerCommand` override is an operator assertion: it skips functional probes and assumes the configured runner implements the bwrap-compatible profile honestly.
 
 Functional probes force-kill a stalled native client at `probeTimeoutMs` and return only after that client closes. A timeout makes the candidate unusable; it cannot authorize unconfined execution. The provider caches the completed selection verdict. The [probe ownership decision](../../../.agents/notes/implemented/bug-fix/2026-10-29-native-capability-probe-closure.md) records the failure and lifetime rules.
 
@@ -74,14 +74,16 @@ Selection is by platform first, probes second: each platform has a runner chain 
 
 ### Platform profiles
 
-The bwrap profile combines a read-only host root, a fresh `/dev`, and `/proc` from a private PID namespace — commands manage their descendants but cannot see host processes, so procfs magic links cannot bypass the mounts; `workspace-write` adds an ephemeral `/tmp` and a writable workspace bind. Service-credential directories — `/run/credentials` and the process's `$CREDENTIALS_DIRECTORY` — are hidden on both Linux runners: bwrap always mounts an empty tmpfs over each, and when the process holds a `$CREDENTIALS_DIRECTORY` the Landlock read allow-list grants every sibling path except them, so Landlock-confined commands then cannot list `/` or `/run`. A Gateway-launched Runtime receives its Gateway API token there, and confined commands run as the same account. The private-PID note records the boundary.
+The bwrap profile combines a read-only host root, a fresh `/dev`, and `/proc` from a private PID namespace — commands manage their descendants but cannot see host processes, so procfs magic links cannot bypass the mounts; `workspace-write` adds an ephemeral `/tmp` and a writable workspace bind. Service-credential directories — `/run/credentials` and the process's `$CREDENTIALS_DIRECTORY` — are hidden on both Linux runners: bwrap mounts an empty tmpfs over each after writable binds, and when the process holds a `$CREDENTIALS_DIRECTORY`, Landlock excludes the resolved credential directories from its read and write grants, so Landlock-confined commands then cannot list `/` or `/run`. A Gateway-launched Runtime receives its Gateway API token there, and confined commands run as the same account. The private-PID note records the boundary.
 
 
 The `@deepseek-ai/node-addon-system/landlock-run` API supplies the platform launcher, functional probe, and grant vocabulary; this provider maps mode to grants only, keeping path resolution and probe parsing with the versioned binary.
 
-The Seatbelt profile is allow-default with `(deny file-write*)` plus write allow-lists derived from the shared `writableRoots` helper, so exactly the mode's promised file effects are governed; every root is canonicalized because Seatbelt matches resolved paths (`/tmp` IS `/private/tmp`).
+The Seatbelt profile limits writes by the confined process and its children with `(deny file-write*)` and the allow-list from `writableRoots`. Seatbelt matches resolved paths, so the provider canonicalizes each writable root. It reports `partial` because external services operate under their own file permissions.
 
 The Windows rung keeps one deterministic write SID and standing ACE per workspace, while every live session/workspace pair gets a random private temp directory with a distinct SID and revocable ACE — sessions sharing a workspace share its intended write authority without inheriting one another's temp authority. A fresh provider always chooses a new temp path and SID, so crash residue cannot block or authorize a resumed session. The rung reports `partial` enforcement because NTFS hard links alias one file object across paths, reads stay unconfined, and a tree another AppContainer tool has ACL'd with a package SID is unreadable to the Low-integrity child.
+
+On disposal, the Windows provider records the closure of admission before waiting for any admission already in progress. It confirms that every registered Job has stopped before revoking the ACE and removing the private temp directory. If confirmation fails, disposal reports the failure and retains the grant and its control directory. See the [Windows grant lifecycle decision](../../../.agents/notes/implemented/architecture/2026-12-01-windows-temp-grant-jobs.md).
 
 With the built-in Windows runner and a skill registry, this provider registers the [ACL diagnosis skill](../sandbox-windows-acl/README.md#failures-and-recovery). An operator-supplied `runnerCommand` does not register it; provider disposal removes the skill and its extracted resources.
 
@@ -89,7 +91,7 @@ When the built ACL runner is absent, source launch pins the `tsx/esm/api` loader
 
 ### Denial and runner-failure dialects
 
-Each runner's kernel speaks its own denial dialect, carried on every wrap as `denialSignatures`, and `runnerFailureRules` give each runner's fatal signature, so consumers classify a runner refusal before checking denial signatures. The exact strings and exit codes live in [`src/index.ts`](src/index.ts).
+Each invocation carries the backend's `denialSignatures` and `runnerFailureRules`. Consumers check startup evidence before they check denial signatures. The evidence rules and exit codes are defined in [`src/index.ts`](src/index.ts).
 
 ### Source map
 

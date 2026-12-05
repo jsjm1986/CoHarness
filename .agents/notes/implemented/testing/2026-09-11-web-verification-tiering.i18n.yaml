@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/testing/2026-09-11-web-verification-tiering.md
 document:
-  en: 653a3634899d3969a40749f367ad353cbfbe2b3d
-  zh: fb4436b2a3a8174402c7569a931a5c89416a1676
+  en: 2c6c8d83c44a572264c7ed43c65facb0cb911595
+  zh: 5af7ffb2d8368bfff90ca2f59d4f258c1bfd480c
 /agent-note-tiered-web-browser-verification-by-changed-path-impact:
   en: 443d8612b0fb1b6a
   zh: 9ec71890e77717bf
@@ -12,8 +12,8 @@ document:
   en: 5e58168d53fea0d1
   zh: e30351b8a420028e
 /agent-note-tiered-web-browser-verification-by-changed-path-impact/decision:
-  en: ab6becf1ace43dd3
-  zh: 17b2f1d7cf466a76
+  en: f43b10672f7aa28e
+  zh: 7a661b2dffec71bf
 /agent-note-tiered-web-browser-verification-by-changed-path-impact/alternatives-considered:
   en: 5d988e548e170dcb
   zh: d2771d2f7052332f

@@ -27,9 +27,9 @@ kind: "package-reference"
 
 在插件中启用[思考过程翻译组合包](../cot-translation-bundle/README.zh.md)，然后展开思考内容。启用组合包之前，此功能不会出现。组合包详情页提供暂存的翻译服务和目标语言设置；保存后两项选择一起生效。默认翻译服务为 Bing，`auto` 跟随当前界面语言。填写 `zh`、`en` 或 `ja` 等语言代码可指定目标语言。
 
-“查看原文”和“查看译文”复用译文正文上方插件工具栏内的一个常显入口。插件自行维护此操作及其状态，思考标题只控制展开与折叠。两种视图复用同一个紧凑 Markdown 组件和排版，不改变思考预览，也不重复发送请求。完整段落和流式长段落中达到请求长度的前缀异步翻译，未完成的末尾片段保留原文。失败时保留原始正文，并提供重试；开始重试前，“查看译文”保持禁用。关闭思考内容或停用组合包会取消对应请求。
+“查看原文”和“查看译文”复用译文正文上方插件工具栏内的一个常显入口。插件自行维护此操作及其状态，思考标题只控制展开与折叠。两种视图复用同一个紧凑 Markdown 组件和排版，不改变思考预览，也不重复发送请求。完整段落和流式长段落中达到请求长度的前缀异步翻译，未完成的末尾片段保留原文。失败时保留原始正文，并提供重试；开始重试前，“查看译文”保持禁用。关闭思考内容或停用组合包会取消对应请求。超出字符数或片段预算时显示完整原文，并停止自动翻译。
 
-自定义组合可将本插件与[翻译服务](../translator/README.zh.md)和普通 Web GUI 一起挂载。本插件的配置字段是 `provider` 和 `targetLanguage`；完整定义见生成的[配置目录](../../../docs/config-catalog.zh.md)。
+自定义组合可将本插件与[翻译服务](../translator/README.zh.md)和普通 Web GUI 一起挂载。组合可配置 `provider`、`targetLanguage`、`maxReasoningChars`、`maxFragments` 和 `maxConcurrentTranslations`。最后一项限制所有阅读者的并发和等待数量。阅读者取消后，已接纳的提供方调用、存储操作和共享激活均已完成时才释放活动名额。默认值见生成的[配置目录](../../../docs/config-catalog.zh.md)。
 
 `cot-translation` 设置分区在组合默认值之上保存提供方与目标语言。翻译请求与浏览器读取同一份已接受值；没有设置提供方时使用组合值。触屏表单的操作目标至少为 44 像素，可编辑文字至少为 16 像素。
 
@@ -41,7 +41,7 @@ kind: "package-reference"
 <details>
 <summary>维护者细节 — 点击展开</summary>
 
-浏览器向 Chat 的 `conversation.chat.reasoning.body` single Slot 注册包装组件，通过官方 `conversation.chat.reasoning.content` Factory 渲染原文或译文。包装组件自行维护工具栏与视图状态，将自己的本地化 Markdown labels 传入 Factory；Factory 负责排版。Host 暴露可取消的翻译 Remote 方法。Host 在浏览器启用翻译前提供已接受的翻译服务和语言偏好。设置更新及重新连接会刷新这些偏好和 translator 的请求长度限制。限制变化时，展开内容的请求被取消并重新分片。每个展开区域的生命周期控制器串行处理完整片段，在挂载期间缓存译文，在拆分长段落时保留空白和 Unicode 代理对，并忽略取消后的结果。
+浏览器向 Chat 的 `conversation.chat.reasoning.body` single Slot 注册包装组件，通过官方 `conversation.chat.reasoning.content` Factory 渲染原文或译文。包装组件自行维护工具栏与视图状态，将自己的本地化 Markdown labels 传入 Factory；Factory 负责排版。Host 暴露可取消的翻译 Remote 方法。Host 在浏览器启用翻译前提供已接受的翻译服务和语言偏好。设置更新及重新连接会刷新这些偏好和 translator 的请求长度限制。限制变化时，展开内容的请求被取消并重新分片。每个展开区域的生命周期控制器串行处理完整片段，在挂载期间缓存译文，在拆分长段落时保留空白和 Unicode 代理对，并忽略取消后的结果。 卸载 Host 插件会取消正在等待的偏好查询，并等待其路由查找结束。
 
 浏览器将每个请求绑定到展开区域的 Session。Host 要求请求使用已接受的提供方以及配置中显式指定的目标语言；`auto` 使用浏览器区域语言。已认证的 Client 提供原文与 Session 身份，Host 不校验原文是否属于该 Session。translator 持久化与 Provider 无关的请求／结果记录，在折叠、重载或重新打开 Session 后复用已完成结果。浏览器缓存只优化当前展示。
 

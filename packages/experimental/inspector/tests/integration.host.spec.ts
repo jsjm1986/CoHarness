@@ -39,8 +39,8 @@ class TestCdpClient {
     })
   }
 
-  static async connect(url: string): Promise<TestCdpClient> {
-    const socket = new WebSocket(url)
+  static async connect(url: string, options: WebSocket.ClientOptions = {}): Promise<TestCdpClient> {
+    const socket = new WebSocket(url, options)
     await new Promise<void>((resolve, reject) => {
       socket.once('open', () => { resolve() })
       socket.once('error', reject)
@@ -97,6 +97,15 @@ describe('experimental Inspector real Worker', () => {
     inspector = undefined
     if (server !== undefined) await new Promise<void>((resolve) => { server!.close(() => { resolve() }) })
     server = undefined
+  })
+
+  it('admits bundled DevTools while keeping configured Client origins on the ingest socket', async () => {
+    const clientOrigin = 'https://client.example'
+    inspector = await startInspector({ port: 0, captureFetch: false, clientOrigins: [clientOrigin] })
+    const url = inspector.endpoint.webSocketDebuggerUrl
+    await expect(TestCdpClient.connect(url, { origin: clientOrigin })).rejects.toThrow('403')
+    await expect(TestCdpClient.connect(url, { origin: 'devtools://devtools', headers: { Host: 'preview.example' } })).rejects.toThrow('403')
+    cdp = await TestCdpClient.connect(url, { origin: 'devtools://devtools' })
   })
 
   it('settles pending fixture calls when their WebSocket closes', async () => {

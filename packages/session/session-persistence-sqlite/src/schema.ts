@@ -67,6 +67,7 @@ type DatabaseSyncConstructor = typeof import('node:sqlite')['DatabaseSync']
  * @param path - SQLite path, including `:memory:`.
  * @param journalMode - validated journal pragma.
  * @param busyTimeoutMs - validated maximum wait for a competing SQLite lock.
+ * @param expected - optional store-owned reference schema.
  * @returns the configured database handle.
  * @throws when connection settings, schema ownership, or SQLite setup cannot be validated.
  */
@@ -75,12 +76,13 @@ export async function openDatabase(
   path: string,
   journalMode: JournalMode,
   busyTimeoutMs: number,
+  expected?: SchemaIdentity,
 ): Promise<DatabaseSync> {
   const deadline = performance.now() + busyTimeoutMs
   const db = new Database(path, { timeout: busyTimeoutMs })
   try {
     configureConnectionSecurity(db, path)
-    configureDatabase(Database, db, path)
+    configureDatabase(db, path, expected ?? createExpectedSchema(Database))
     await selectJournalMode(db, path, journalMode, deadline)
     configureDurability(db, path)
     return db
@@ -107,9 +109,9 @@ function configureConnectionSecurity(db: DatabaseSync, path: string): void {
 }
 
 function configureDatabase(
-  Database: DatabaseSyncConstructor,
   db: DatabaseSync,
   path: string,
+  expected: SchemaIdentity,
 ): void {
   db.exec(sql('page-size'))
   db.exec(sql('foreign-keys-on'))
@@ -134,7 +136,7 @@ function configureDatabase(
       )
     }
     if (onDisk === 0) initializeDatabase(db)
-    validateRequiredSchema(Database, db, path)
+    validateRequiredSchema(db, path, expected)
     db.exec(sql('commit'))
     began = false
   } catch (error: unknown) {
@@ -212,17 +214,18 @@ function initializeDatabase(db: DatabaseSync): void {
   db.exec(sql('set-user-version-21'))
 }
 
-let canonicalSchema: SchemaIdentity | undefined
-
-function expectedSchema(Database: DatabaseSyncConstructor): SchemaIdentity {
-  if (canonicalSchema !== undefined) return canonicalSchema
+/**
+ * Derive this store's reference schema from an isolated in-memory database.
+ * @param Database - SQLite constructor used by the store.
+ * @returns exact and normalized schema metadata.
+ */
+export function createExpectedSchema(Database: DatabaseSyncConstructor): SchemaIdentity {
   const reference = new Database(':memory:')
   try {
     reference.exec(sql('foreign-keys-on'))
     reference.exec(sql('schema'))
     const exact = schemaObjects(reference)
-    canonicalSchema = { exact, normalized: normalizeSchema(exact) }
-    return canonicalSchema
+    return { exact, normalized: normalizeSchema(exact) }
   } finally {
     reference.close()
   }
@@ -243,12 +246,11 @@ function normalizeSchema(value: string): string {
 }
 
 function validateRequiredSchema(
-  Database: DatabaseSyncConstructor,
   db: DatabaseSync,
   path: string,
+  expected: SchemaIdentity,
 ): void {
   const actual = schemaObjects(db)
-  const expected = expectedSchema(Database)
   if (actual !== expected.exact && normalizeSchema(actual) !== expected.normalized) {
     throw new Error(`session database at "${path}" does not contain the required schema objects`)
   }
@@ -260,6 +262,7 @@ function validateRequiredSchema(
  * @param db - open owned database with an active immediate transaction.
  * @param path - database location used in ownership diagnostics.
  * @param verified - schema and external-write versions last verified on this open database.
+ * @param expected - optional store-owned reference schema.
  * @returns the versions confirmed inside the mutation transaction.
  * @throws when another writer changed the application identity, schema, or version.
  */
@@ -268,6 +271,7 @@ export function validateSchemaForMutation(
   db: DatabaseSync,
   path: string,
   verified?: Readonly<{ schema: number; data: number }>,
+  expected?: SchemaIdentity,
 ): Readonly<{ schema: number; data: number }> {
   const version = integerField(db.prepare(sql('select-user-version')).get(), 'user_version')
   const applicationId = integerField(db.prepare(sql('select-application-id')).get(), 'application_id')
@@ -279,7 +283,9 @@ export function validateSchemaForMutation(
   const versions = db.prepare(sql('select-schema-version')).get()
   const schema = integerField(versions, 'schema_version')
   const data = integerField(versions, 'data_version')
-  if (verified?.schema !== schema || verified.data !== data) validateRequiredSchema(Database, db, path)
+  if (verified?.schema !== schema || verified.data !== data) {
+    validateRequiredSchema(db, path, expected ?? createExpectedSchema(Database))
+  }
   if (version !== SCHEMA_VERSION) {
     throw new Error(`session database schema changed before mutation (expected ${SCHEMA_VERSION}, got ${version})`)
   }

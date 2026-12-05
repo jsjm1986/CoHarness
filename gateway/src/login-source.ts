@@ -3,6 +3,7 @@
  * SQLite and PostgreSQL authentication services.
  */
 import { BlockList, isIP } from 'node:net'
+import type { IncomingMessage } from 'node:http'
 
 /** Failure-counting window for both login lock scopes. */
 export const LOGIN_LOCK_WINDOW_MS = 10 * 60 * 1000
@@ -112,4 +113,14 @@ export function forwardedClientAddress(peer: string, forwardedFor: string | stri
     current = next
   }
   return current
+}
+
+/**
+ * Resolve the browser address shared by authentication and Gateway audit records.
+ * @param entries - validated trusted proxies from the Gateway configuration.
+ * @returns a request-address resolver using the compiled proxy policy.
+ */
+export function gatewayClientAddress(entries: readonly string[]): (request: IncomingMessage) => string {
+  const proxies = trustedProxyList(entries)
+  return request => forwardedClientAddress(request.socket.remoteAddress ?? '', request.headers['x-forwarded-for'], proxies)
 }

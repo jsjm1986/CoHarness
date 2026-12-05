@@ -63,7 +63,9 @@ export class LspInstance {
    * @returns an instance owning allocation and handshake cleanup.
    */
   static async create(spec: InstanceSpec, spawner: ConnectionSpawner, writer?: ConnectionWriter): Promise<LspInstance> {
-    const connection = await LspConnection.create(spec, spawner, (method, params) => answerServerRequest(spec, method, params), writer)
+    const connection = await LspConnection.create(
+      spec, spawner, (method, params, id) => answerServerRequest(spec, method, params, id), writer,
+    )
     return new LspInstance(spec, connection)
   }
 
@@ -346,13 +348,21 @@ const CLIENT_CAPABILITIES = {
   },
 } as const
 
-function answerServerRequest(spec: InstanceSpec, method: string, params: unknown): Promise<unknown> {
+function answerServerRequest(spec: InstanceSpec, method: string, params: unknown, id: number | string): Promise<unknown> {
   if (method === 'workspace/configuration') {
     // Answer every requested item with the one static configuration value.
     const record = params as { items?: unknown[] } | null
     /* v8 ignore next -- a configuration request always carries an items array; the empty fallback is defensive. */
     const items = Array.isArray(record?.items) ? record.items : []
-    return Promise.resolve(items.map(() => spec.configuration))
+    if (items.length === 0) return Promise.resolve([])
+    const serializedItem = JSON.stringify([spec.configuration])
+    const itemBytes = Buffer.byteLength(serializedItem) - 2
+    const envelopeBytes = Buffer.byteLength(JSON.stringify({ jsonrpc: '2.0', id, result: [] }))
+    if (items.length > Math.floor((spec.maxMessageBytes - envelopeBytes + 1) / (itemBytes + 1))) {
+      return Promise.reject(new LspError('workspace/configuration result exceeds the message limit', 'LSP_MESSAGE_TOO_LARGE'))
+    }
+    const [item] = JSON.parse(serializedItem) as unknown[]
+    return Promise.resolve(Array<unknown>(items.length).fill(item))
   }
   if (LIFECYCLE_NOOP_METHODS.has(method)) {
     // Accept lifecycle bookkeeping requests with an empty result; we register nothing dynamic.

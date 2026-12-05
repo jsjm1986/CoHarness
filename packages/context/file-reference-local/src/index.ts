@@ -53,6 +53,8 @@ export class LocalFileReferenceService extends FileReferenceService {
 
   private readonly config: FileSearchConfig
   private readonly searches = new Map<Agent, { cwd: string; search: WorkspaceFileSearch }>()
+  private readonly lifetime = new AbortController()
+  private readonly searchDisposals = new Set<Promise<void>>()
   private readonly promptFibers = new Map<Agent, ReturnType<Context['inject']>>()
   private readonly promptDisposals = new Set<Promise<void>>()
 
@@ -93,7 +95,7 @@ export class LocalFileReferenceService extends FileReferenceService {
     for (const agent of ctx.agents.list()) installPrompt(agent)
     ctx.on('agent/created', async ({ agent }) => { await installPrompt(agent) })
     ctx.on('agent/disposed', ({ agent }) => {
-      this.searches.get(agent)?.search.dispose()
+      this.retireSearch(this.searches.get(agent)?.search)
       this.searches.delete(agent)
       disposePrompt(agent)
     })
@@ -103,15 +105,24 @@ export class LocalFileReferenceService extends FileReferenceService {
       if (agent !== undefined) this.searches.get(agent)?.search.invalidate()
     })
     ctx.effect(() => async () => {
-      for (const { search } of this.searches.values()) search.dispose()
+      this.lifetime.abort(new Error('file reference service disposed'))
+      for (const { search } of this.searches.values()) this.retireSearch(search)
       this.searches.clear()
       const promptFibers = [...this.promptFibers.values()]
       this.promptFibers.clear()
       await Promise.all([
         ...promptFibers.map(fiber => fiber.dispose()),
         ...this.promptDisposals,
+        ...this.searchDisposals,
       ])
     }, 'file-reference-local: search cache')
+  }
+
+  private retireSearch(search: WorkspaceFileSearch | undefined): void {
+    if (search === undefined) return
+    const task = search.dispose()
+    this.searchDisposals.add(task)
+    void task.then(() => { this.searchDisposals.delete(task) })
   }
 
   override async list(
@@ -119,14 +130,18 @@ export class LocalFileReferenceService extends FileReferenceService {
     query: string,
     signal: AbortSignal,
   ): Promise<FileReferenceCandidate[]> {
-    const cwd = await this.ctx.workingDirectory.ensure(agent, signal)
+    const scopedSignal = AbortSignal.any([signal, this.lifetime.signal])
+    scopedSignal.throwIfAborted()
+    const cwd = await this.ctx.workingDirectory.ensure(agent, scopedSignal)
+    scopedSignal.throwIfAborted()
+    if (this.ctx.agents.get(agent.id) !== agent) return []
     let cached = this.searches.get(agent)
     if (cached?.cwd !== cwd) {
-      cached?.search.dispose()
+      this.retireSearch(cached?.search)
       cached = { cwd, search: new WorkspaceFileSearch(cwd, this.config) }
       this.searches.set(agent, cached)
     }
-    return cached.search.list(query, signal)
+    return cached.search.list(query, scopedSignal)
   }
 }
 

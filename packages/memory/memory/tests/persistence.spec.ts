@@ -42,6 +42,11 @@ it('round-trips an entry through JSON storage across a service restart', async (
     { scope: PERSONAL, key: 'durable', kind: 'guidance', summary: 'persists', content: 'body' },
     { kind: 'agent', agent },
   )
+  const address = { kind: 'workspace' as const, directory: join(root, 'workspace'), sshTarget: 7 }
+  const draft = { key: 'build-notes', kind: 'guidance' as const, summary: 'build notes', content: 'Compile before packaging.' }
+  await expect(first.service.memberSave({ ...draft, scope: { ...address, directory: '' } }))
+    .resolves.toEqual({ ok: false, code: 'memory_invalid', reason: 'scope-unavailable' })
+  await expect(first.service.memberSave({ ...draft, scope: address })).resolves.toMatchObject({ ok: true })
   await first.ctx.fiber.dispose()
 
   const second = await boot()
@@ -49,6 +54,8 @@ it('round-trips an entry through JSON storage across a service restart', async (
   expect(restored).toBeDefined()
   expect(restored!.summary).toBe('persists')
   expect(restored!.content).toBe('body')
+  await expect(second.service.memberRead({ scope: address, key: draft.key }))
+    .resolves.toMatchObject({ scope: address, content: draft.content })
 })
 
 it('backs up and skips a schema-invalid record on open', async () => {

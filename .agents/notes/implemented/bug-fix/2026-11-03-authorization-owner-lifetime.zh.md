@@ -10,7 +10,7 @@ Status: implemented
 
 ## 决策
 
-[服务](../../../../packages/credentials/authorization/src/index.ts) 在 fiber 开始停止时关闭准入，撤回活动尝试，并等待完整流程和提交尾部工作。每次尝试都保留原始凭据提供器，用于修改和确认。释放仍会保留[已经接纳的写入](2026-10-01-authorization-session-scoped-commit.zh.md)；活动取消不会把写入转给替代提供器。
+[服务](../../../../packages/credentials/authorization/src/index.ts) 在 fiber 开始停止时关闭准入，撤回活动尝试，并等待完整流程和提交尾部工作。每次尝试都保留原始凭据提供器，用于修改和确认。释放仍会保留[已经接纳的写入](2026-10-01-authorization-session-scoped-commit.zh.md)；活动取消不会把写入转给替代提供器。 单个注册的注销会等到该授权流的尝试释放凭据键。
 
 已退役的回调不发布通知，问题和新提交会以 `WITHDRAWN` 拒绝。问题同时接收尝试和问题自身的取消，并拒绝迟到回答。同步流程异常与异步拒绝采用相同的结算处理。
 

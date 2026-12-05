@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { setImmediate } from 'node:timers/promises'
 import { inspect } from 'node:util'
 import { Context, FiberState } from '@deepseek-ai/cordis'
+import { agentEvents, type Agent } from '@deepseek-ai/dsh-agent'
 import { SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { ResourceOperationId } from '@deepseek-ai/dsh-resource-budget'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -67,6 +68,40 @@ afterEach(() => {
 })
 
 describe('Gateway runtime credential', () => {
+  it('carries the operator’s package-source policy to both Runtime kinds', () => {
+    const { credential } = fixture()
+    const pluginInstallSources = 'registry:mirror.example.org:8443'
+    for (const kind of ['project', 'user']) {
+      expect(parseGatewayRuntimeCredential({ ...credential, runtime: { ...credential.runtime, kind }, pluginInstallSources })
+        .pluginInstallSources).toBe(pluginInstallSources)
+    }
+    expect(() => parseGatewayRuntimeCredential({ ...credential, pluginInstallSources: [] })).toThrow('invalid Gateway plugin install source policy')
+  })
+
+  it('accepts canonical proxy origin approvals only on a project launch credential', () => {
+    const { credential } = fixture()
+    const trustedWebProxyOrigins = ['http://mirror.example:8080', 'https://market.example']
+    expect(parseGatewayRuntimeCredential({ ...credential, trustedWebProxyOrigins }).trustedWebProxyOrigins).toEqual(trustedWebProxyOrigins)
+    expect(() => parseGatewayRuntimeCredential({ ...credential, runtime: { ...credential.runtime, kind: 'user' }, trustedWebProxyOrigins }))
+      .toThrow('invalid Gateway project Web proxy policy')
+    expect(() => parseGatewayRuntimeCredential({ ...credential, trustedWebProxyOrigins: ['https://edge.example/path'] }))
+      .toThrow('invalid Gateway project Web proxy policy')
+  })
+
+  it('accepts canonical market approvals only on a project launch credential', () => {
+    const { credential } = fixture()
+    const approvedPluginMarketIndexes = ['http://mirror.example:8080/index.json', 'https://market.example/index.json']
+    expect(parseGatewayRuntimeCredential({ ...credential, approvedPluginMarketIndexes }).approvedPluginMarketIndexes)
+      .toEqual(approvedPluginMarketIndexes)
+    expect(() => parseGatewayRuntimeCredential({ ...credential, runtime: { ...credential.runtime, kind: 'user' }, approvedPluginMarketIndexes }))
+      .toThrow('invalid Gateway project plugin market index policy')
+    for (const value of [false, ['https://MARKET.example/index.json'], ['https://market.example/#'],
+      ['https://market.example/', 'https://market.example/'], ['file:///mirror']]) {
+      expect(() => parseGatewayRuntimeCredential({ ...credential, approvedPluginMarketIndexes: value }))
+        .toThrow('invalid Gateway project plugin market index policy')
+    }
+  })
+
   it.each(['http://127.0.0.1:8899', 'http://localhost:8899', 'http://[::1]:8899'])('accepts the loopback origin %s', (gatewayUrl) => {
     const { credential } = fixture()
     expect(parseGatewayRuntimeCredential({ ...credential, gatewayUrl }).gatewayUrl).toBe(gatewayUrl)
@@ -492,13 +527,14 @@ describe('Gateway request context', () => {
     expect(ctx.gatewayRuntime.sessionCreation(sessionId)).toBeUndefined()
     expect(() => GatewaySessionCreationAuthorization('')).toThrow(/must not be empty/)
 
-    const seen: Array<{ url: string; authorization: string | null; principal: string | null }> = []
+    const seen: Array<{ url: string; authorization: string | null; principal: string | null; redirect: RequestRedirect | undefined }> = []
     vi.stubGlobal('fetch', vi.fn((input: URL | RequestInfo, init?: RequestInit) => {
       const headers = new Headers(init?.headers)
       seen.push({
         url: typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
         authorization: headers.get('authorization'),
         principal: headers.get(GATEWAY_PRINCIPAL_HEADER),
+        redirect: init?.redirect,
       })
       return Promise.resolve(new Response('{}', { status: 200 }))
     }))
@@ -524,6 +560,11 @@ describe('Gateway request context', () => {
     let detached: Promise<void> | undefined
     const firstRun = run(first, async () => {
       expect(ctx.gatewayRuntime.interactive()?.claims.user.id).toBe(9)
+      await agentEvents(ctx, {} as Agent).waterfall('agent/background', {}, async () => {
+        expect(ctx.gatewayRuntime.current()).toBeUndefined()
+        await Promise.resolve()
+        expect(ctx.gatewayRuntime.interactive()).toBeUndefined()
+      })
       detached = detachedRelease.promise.then(() => {
         expect(ctx.gatewayRuntime.current()?.claims.user.id).toBe(9)
         expect(ctx.gatewayRuntime.interactive()).toBeUndefined()
@@ -543,23 +584,26 @@ describe('Gateway request context', () => {
     await firstRun
     detachedRelease.resolve(undefined)
     await detached
-    await ctx.gatewayRuntime.request('/internal/runtime/session/list')
+    await ctx.gatewayRuntime.request('/internal/runtime/session/list', { redirect: 'follow' })
 
     expect(seen).toEqual([
       {
         url: 'http://127.0.0.1:8899/internal/runtime/session/list',
         authorization: 'Bearer runtime-secret',
         principal: second,
+        redirect: 'error',
       },
       {
         url: 'http://127.0.0.1:8899/internal/runtime/session/list',
         authorization: 'Bearer runtime-secret',
         principal: first,
+        redirect: 'error',
       },
       {
         url: 'http://127.0.0.1:8899/internal/runtime/session/list',
         authorization: 'Bearer runtime-secret',
         principal: null,
+        redirect: 'error',
       },
     ])
     expect(ctx.gatewayRuntime.current()).toBeUndefined()
@@ -801,6 +845,26 @@ it('answers connection/authenticate on Headers or Node records before any cookie
     }
   } finally { await ctx.fiber.dispose(); await rm(root, { recursive: true, force: true }) }
 })
+
+it.each([['prepare', '/api/prepare/v1/session.create'], ['admit-input', '/api/admit/v1/session.prompt']] as const)(
+  'admits a %s draft assertion only at its registered HTTP request', async (personalDraft, path) => {
+    const { credential, issue } = fixture()
+    const root = await mkdtemp(join(tmpdir(), 'personal-draft-authentication-'))
+    const runtimeId = '11111111-1111-4111-8111-111111111111' as NonNullable<GatewayRuntimeCredential['runtime']['runtimeId']>
+    const runtime = { kind: 'user' as const, id: 9, generation: 7, runtimeId }
+    const credentialPath = join(root, 'credential.json')
+    await writeFile(credentialPath, JSON.stringify({ ...credential, runtime }))
+    process.env.DSH_GATEWAY_CREDENTIAL_FILE = credentialPath
+    const ctx = new Context()
+    ctx.provide('connection', {} as never)
+    try {
+      await ctx.plugin(GatewayRuntime)
+      const headers = { [GATEWAY_PRINCIPAL_HEADER]: issue({ personalDraft, runtime, scope: { kind: 'personal' } }) }
+      expect(ctx.bail('connection/authenticate', { kind: 'http', method: 'POST', url: path, headers })).toBe('allow')
+      expect(ctx.bail('connection/authenticate', { kind: 'index', method: 'GET', url: '/', headers })).toBe('deny')
+    } finally { await ctx.fiber.dispose(); await rm(root, { recursive: true, force: true }) }
+  },
+)
 
 it('confines signed terminal management to metadata and termination HTTP endpoints', async () => {
   const { credential, issue } = fixture()

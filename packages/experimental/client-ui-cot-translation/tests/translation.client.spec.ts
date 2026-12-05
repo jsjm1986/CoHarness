@@ -2,10 +2,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import { ReasoningTranslation, reasoningFragments, type TranslateText, type TranslationState } from '../src/client/translation.ts'
 
-function fixture(maxTextChars = 4000) {
+function fixture(maxTextChars = 4000, maxReasoningChars = 65_536, maxFragments = 32) {
   const states: TranslationState[] = []
   const translate = vi.fn<TranslateText>(async ({ text }) => `译:${text}`)
-  const controller = new ReasoningTranslation({ provider: 'google', targetLanguage: 'zh' }, maxTextChars, translate,
+  const controller = new ReasoningTranslation({ provider: 'google', targetLanguage: 'zh' }, { maxTextChars, maxReasoningChars, maxFragments }, translate,
     (state) => { states.push(state) })
   return { controller, translate, states }
 }
@@ -29,7 +29,7 @@ describe('reasoning translation', () => {
 
   it('retains exact whitespace and keeps every chunk within the configured Unicode-safe cap', () => {
     for (const text of ['abcdefgh', 'hello world again', 'A😀B😀C😀', 'AB😀CD', 'first\r\n \r\nsecond', '  leading   trailing  ']) {
-      const parts = reasoningFragments(text, false, 3)
+      const parts = [...reasoningFragments(text, false, 3)]
       expect(parts.map(part => part.text + part.suffix).join('')).toBe(text)
       for (const part of parts) {
         expect(part.text.length).toBeLessThanOrEqual(3)
@@ -115,4 +115,48 @@ describe('reasoning translation', () => {
     expect(b.states).toHaveLength(count)
     expect(b.translate).toHaveBeenCalledTimes(1)
   })
+})
+
+it('keeps oversized and over-fragmented complete reasoning original before any provider call', () => {
+  for (const source of ['a'.repeat(21), 'one\r\n\r\ntwo\n\nthree']) {
+    const b = fixture(10, 20, 2)
+    b.controller.update(source, false)
+    expect(b.states.at(-1)).toEqual({ text: source, pending: false, failed: false, limited: true })
+    b.controller.retry()
+    expect(b.translate).not.toHaveBeenCalled()
+    b.controller.dispose()
+  }
+})
+
+it('stops a growing block in flight and keeps new source and late results separate', async () => {
+  const b = fixture(10, 20, 2), held = Promise.withResolvers<string>()
+  b.translate.mockImplementationOnce(() => held.promise)
+  b.controller.update('one\n\ntwo', true)
+  const source = 'one\n\ntwo\n\nthree'
+  b.controller.update(source, false)
+  expect(b.translate.mock.calls[0]?.[1].aborted).toBe(true)
+  held.resolve('late')
+  await held.promise
+  await Promise.resolve()
+  expect(b.states.at(-1)).toEqual({ text: source, pending: false, failed: false, limited: true })
+  expect(b.translate).toHaveBeenCalledTimes(1)
+  b.controller.dispose()
+})
+
+it('bounds cumulative admission across edited sources and explicit retries', async () => {
+  const b = fixture(5, 8, 2)
+  b.controller.update('first', false)
+  await vi.waitFor(() => { expect(b.states.at(-1)?.pending).toBe(false) })
+  b.controller.update('other', false)
+  expect(b.states.at(-1)).toMatchObject({ text: 'other', limited: true })
+  expect(b.translate).toHaveBeenCalledTimes(1)
+  b.controller.dispose()
+  const retries = fixture(5, 20, 1)
+  retries.translate.mockRejectedValueOnce(new Error('unavailable'))
+  retries.controller.update('one', false)
+  await vi.waitFor(() => { expect(retries.states.at(-1)?.failed).toBe(true) })
+  retries.controller.retry()
+  expect(retries.states.at(-1)).toMatchObject({ text: 'one', limited: true })
+  expect(retries.translate).toHaveBeenCalledTimes(1)
+  retries.controller.dispose()
 })

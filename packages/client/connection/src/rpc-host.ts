@@ -12,7 +12,7 @@ import {
   type RpcId as RpcIdType,
   type ServerResponse as RpcServerResponse,
 } from '@deepseek-ai/dsh-host-apiproxy/api'
-import { bridge, type FetchHandler } from './http-bridge.ts'
+import { bridge, DEFAULT_MAX_REQUEST_BODY_BYTES, type FetchHandler } from './http-bridge.ts'
 import { header, isRemoteAuthority, isTrustedApiRequest } from './api-request-trust.ts'
 import { API_PATH, HOST_EVENTS_PATH, MUX_EVENTS_PATH } from './api-path.ts'
 import type { BrowserAuth } from './browser-auth.ts'
@@ -140,12 +140,14 @@ export class HostConnectionService extends Service implements HostConnectionHand
    * @param trustedHosts - deployment authorities accepted by trusted-host channels.
    * @param browserAuth - process token and persistent browser-session owner.
    * @param websocketHeartbeatIntervalMs - interval between Ping frames on registered WebSocket channels.
+   * @param maxRequestBodyBytes - maximum buffered request size on registered HTTP channels.
    */
   constructor(
     ctx: Context,
     private readonly trustedHosts: readonly string[],
     private readonly browserAuth: BrowserAuth,
     private readonly websocketHeartbeatIntervalMs = 30_000,
+    private readonly maxRequestBodyBytes = DEFAULT_MAX_REQUEST_BODY_BYTES,
   ) {
     super(ctx, 'connection')
     this.allowsRemoteAuthorities = trustedHosts.some(isRemoteAuthority)
@@ -419,16 +421,13 @@ export class HostConnectionService extends Service implements HostConnectionHand
         // waterfall as the `/api` route, so authentication and request-context
         // plugins apply identically to generic channels.
         await owner.waterfall('connection/request', buildConnectionRequestBoundary('http', req), async () => {
-          await bridge(req, res, fetchHandler)
+          await bridge(req, res, fetchHandler, this.maxRequestBodyBytes)
         })
       },
     }
-    return owner.effect(
-      // The global service store, not an inject-scoped read: a channel
-      // registrant declares `connection`, not `webServer`.
-      () => (owner.get('webServer') as WebServer).register(route),
-      `client-connection: ${channel} rpc channel`,
-    )
+    const server = owner.get('webServer')
+    if (server === undefined) throw new Error(`connection: RPC channel ${JSON.stringify(channel)} requires an active Web server`)
+    return owner.effect(() => server.register(route), `client-connection: ${channel} rpc channel`)
   }
 
   private registerInterceptor(

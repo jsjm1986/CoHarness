@@ -15,8 +15,12 @@ function brandGrant(grant: RemoteDesktopGrant): RemoteDesktopGrant {
   return { ...grant, id: RemoteDesktopGrantId(String(grant.id)) }
 }
 
-/** Re-brand ids after a JSON round trip so loaded events satisfy the types. */
-function brandEvent(raw: RemoteDesktopAuditEvent): RemoteDesktopAuditEvent {
+/**
+ * Re-brand ids in the verified Gateway or historical file event.
+ * @param raw - JSON-decoded audit event.
+ * @returns the audit event with opaque capability identifiers.
+ */
+export function brandEvent(raw: RemoteDesktopAuditEvent): RemoteDesktopAuditEvent {
   switch (raw.kind) {
     case 'consent':
       return { ...raw, grants: raw.grants.map(id => RemoteDesktopGrantId(String(id))) }
@@ -51,6 +55,7 @@ export class VncAuditLog {
     private readonly file: string,
     private readonly capacity: number,
     private readonly logger: Pick<LoggerService, 'warn'>,
+    private readonly managedAppend?: (event: RemoteDesktopAuditEvent) => () => Promise<void>,
   ) {}
 
   /**
@@ -58,10 +63,12 @@ export class VncAuditLog {
    * @param file - the append-only JSONL path, or `':memory:'`.
    * @param capacity - retained event count for `all()` and tail reload.
    * @param logger - sink for append-failure and unreadable-row warnings.
+   * @param managedAppend - optional Gateway queue retaining the interactive assertion with each event.
    * @returns the opened log with the retained tail loaded.
    */
-  static async open(file: string, capacity: number, logger: Pick<LoggerService, 'warn'>): Promise<VncAuditLog> {
-    const log = new VncAuditLog(file, capacity, logger)
+  static async open(file: string, capacity: number, logger: Pick<LoggerService, 'warn'>,
+    managedAppend?: (event: RemoteDesktopAuditEvent) => () => Promise<void>): Promise<VncAuditLog> {
+    const log = new VncAuditLog(file, capacity, logger, managedAppend)
     if (file === ':memory:') return log
     let text: string
     try {
@@ -104,18 +111,26 @@ export class VncAuditLog {
    * @param event - the committed lifecycle event.
    */
   record(event: RemoteDesktopAuditEvent): void {
-    this.events.push(event)
-    if (this.events.length > this.capacity) this.events.splice(0, this.events.length - this.capacity)
-    if (this.file === ':memory:') return
-    const line = `${JSON.stringify(event)}\n`
-    const file = this.file
-    this.writeChain = this.writeChain.then(async () => {
-      await mkdir(dirname(file), { recursive: true })
-      await appendFile(file, line, 'utf8')
-    }).catch((error: unknown) => {
+    if (this.managedAppend === undefined) {
+      this.events.push(event)
+      if (this.events.length > this.capacity) this.events.splice(0, this.events.length - this.capacity)
+    }
+    const append = this.managedAppend?.(event) ?? this.localAppend(event)
+    if (append === undefined) return
+    this.writeChain = this.writeChain.then(append).catch((error: unknown) => {
       if (this.warned) return
       this.warned = true
       this.logger.warn(error instanceof Error ? error : new Error(String(error)))
     })
+  }
+
+  private localAppend(event: RemoteDesktopAuditEvent): (() => Promise<void>) | undefined {
+    const file = this.file
+    if (file === ':memory:') return undefined
+    const line = JSON.stringify(event) + '\n'
+    return async () => {
+      await mkdir(dirname(file), { recursive: true })
+      await appendFile(file, line, { encoding: 'utf8', mode: 0o600 })
+    }
   }
 }

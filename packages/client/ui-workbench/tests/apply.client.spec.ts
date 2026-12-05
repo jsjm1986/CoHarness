@@ -10,6 +10,7 @@ import { apply, inject } from '../src/client/apply.ts'
 import type { WorkbenchCatalog, WorkbenchConversation } from '../src/client/catalog.ts'
 import type { LegacyWorkbenchRestore, WorkbenchRestoreOptions } from '../src/client/layout-restore.ts'
 import { createWorkspacePreviewReaders } from '../src/client/preview-readers.ts'
+import type { WorkspaceFileTabInjected } from '../src/client/components/WorkspaceFileTab.tsx'
 import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
 import { Config, apply as nodeApply } from '../src/index.ts'
 import type { IndexInjection } from '@deepseek-ai/dsh-host-webserver'
@@ -44,7 +45,7 @@ async function savedLegacyWorkbench() {
 /** The native-open members of the workbench tab inject face these tests exercise. */
 interface NativeOpenInjected {
   nativeOpenAvailable(): boolean
-  openNativePath(request: WorkspaceResourceOpenRequest): Promise<void>
+  openNativePath(request: WorkspaceResourceOpenRequest, action: 'open' | 'reveal'): Promise<void>
 }
 
 /** Runtime check that the registered workbench tab inject face exposes the native-open verbs. */
@@ -822,6 +823,28 @@ describe('workspace file serving', () => {
     } finally { await h.ctx.fiber.dispose() }
   })
 
+  it('keeps PDF position on the live tab record and starts fresh for a different file, runtime, or tab', async () => {
+    const h = await harness({ connection: connection() })
+    try {
+      const entry = h.slots.entries('sidebar.right.pane.tab')[0]!
+      const hasPdfView = (value: unknown): value is Pick<WorkspaceFileTabInjected, 'pdfViewFor'> =>
+        typeof value === 'object' && value !== null && 'pdfViewFor' in value && typeof value.pdfViewFor === 'function'
+      const inject = () => {
+        if (!entry.inject) throw new Error('Workspace file tab has no injected services')
+        const face: unknown = Reflect.apply(entry.inject, undefined, [A])
+        if (!hasPdfView(face)) throw new Error('Workspace file tab has no PDF view state')
+        return face
+      }
+      const first = new AbortController().signal
+      const view = inject().pdfViewFor(first, openRequest)
+      view.page = 23
+      expect(inject().pdfViewFor(first, openRequest)).toBe(view)
+      expect(inject().pdfViewFor(new AbortController().signal, openRequest)).toEqual({ page: 1 })
+      expect(inject().pdfViewFor(first, { ...openRequest, runtimeTarget: { kind: 'project', projectId: 8 } })).toEqual({ page: 1 })
+      expect(inject().pdfViewFor(first, { ...openRequest, path: 'b.pdf', address: workspaceResourceAddress(A, 'b.pdf') })).toEqual({ page: 1 })
+    } finally { await h.ctx.fiber.dispose() }
+  })
+
   it('exposes the pane tab inject face with per-session runtime and html packing', async () => {
     const h = await harness({ connection: connection() })
     try {
@@ -866,13 +889,18 @@ describe('workspace file serving', () => {
       const face = injected
       h.sessions.list = { getSnapshot: () => ({ byId: { [A]: { cwd: '/proj' } } }) } as never
       expect(face.nativeOpenAvailable()).toBe(true)
-      await face.openNativePath(openRequest)
-      expect(openPath).toHaveBeenCalledWith('/proj/a.txt')
+      await face.openNativePath(openRequest, 'open')
+      await face.openNativePath(openRequest, 'reveal')
+      expect(openPath.mock.calls).toEqual([['/proj/a.txt', null, 'open'], ['/proj/a.txt', null, 'reveal']])
+      await expect(face.openNativePath({ ...openRequest, path: '../other.txt' }, 'reveal')).rejects.toThrow('outside')
+      await expect(face.openNativePath({ ...openRequest, sessionId: 'other' as SessionId }, 'reveal')).rejects.toThrow('no longer owns')
+      h.sessions.list = { getSnapshot: () => ({ byId: {} }) } as never
+      await expect(face.openNativePath(openRequest, 'reveal')).rejects.toThrow('workspace is unavailable')
       // A remote/Gateway runtime, a missing or incapable description, and a
       // non-loopback transport each hide and refuse the action.
       h.sessions.runtimeTargetFor.mockReturnValue({ kind: 'project', projectId: 7 })
       expect(face.nativeOpenAvailable()).toBe(false)
-      await expect(face.openNativePath({ ...openRequest, runtimeTarget: { kind: 'project', projectId: 7 } }))
+      await expect(face.openNativePath({ ...openRequest, runtimeTarget: { kind: 'project', projectId: 7 } }, 'reveal'))
         .rejects.toThrow('unavailable')
       h.sessions.runtimeTargetFor.mockReturnValue(undefined)
       description = { executionAuthorityRequired: false, canOpenPath: false }
@@ -884,13 +912,13 @@ describe('workspace file serving', () => {
       description = { executionAuthorityRequired: false, canOpenPath: true }
       conn.isLoopback = false
       expect(face.nativeOpenAvailable()).toBe(false)
-      await expect(face.openNativePath(openRequest)).rejects.toThrow('unavailable')
-      expect(openPath).toHaveBeenCalledOnce()
+      await expect(face.openNativePath(openRequest, 'reveal')).rejects.toThrow('unavailable')
+      expect(openPath).toHaveBeenCalledTimes(2)
       // A moved session runtime keeps the ownership fence before the RPC.
       conn.isLoopback = true
       h.sessions.runtimeTargetFor.mockReturnValue({ kind: 'project', projectId: 9 })
-      await expect(face.openNativePath(openRequest)).rejects.toThrow('no longer owns this Session')
-      expect(openPath).toHaveBeenCalledOnce()
+      await expect(face.openNativePath(openRequest, 'reveal')).rejects.toThrow('no longer owns this Session')
+      expect(openPath).toHaveBeenCalledTimes(2)
     } finally { await h.ctx.fiber.dispose() }
   })
 

@@ -502,6 +502,23 @@ describe('dsh-subagent-dsh-sdk provider', () => {
     await ctx.fiber.dispose()
   })
 
+  it.each(['initializeTimeoutMs', 'shutdownTimeoutMs', 'disposeEofGraceMs', 'disposeGraceMs'])(
+    'rejects a %s above the Node timer range at load', async (field) => {
+      const ctx = new Context()
+      provideWorkingDirectoryFixture(ctx)
+      await ctx.plugin(SubagentRuntime)
+      try {
+        await expect(ctx.plugin(sdk, {
+          providerName: 'sdk', dshBin: fakeRuntime, profile: 'sdk', patches: [], dshHome: isolatedHome(),
+          provider: 'p', model: 'm', env: {},
+          [field]: 2_147_483_648,
+        })).rejects.toThrow(`${field} must be no greater than 2147483647`)
+      } finally {
+        await ctx.fiber.dispose()
+      }
+    },
+  )
+
   it.each([0, -1, 1.5, Number.NaN, Number.MAX_SAFE_INTEGER + 1])(
     'rejects invalid maxTokens %s at load',
     async (maxTokens) => {

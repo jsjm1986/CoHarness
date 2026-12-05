@@ -53,3 +53,12 @@ it('omits Chat identity columns from previews without hiding nested business key
 it('bounds nested arrays by their length instead of enumerating their elements', () => {
   expect(inspectorPreview({ data: { values: [1, 2, 3] } })).toBe('[3]')
 })
+it('reads only the horizontal preview fields of a wide record', () => {
+  const record = Object.defineProperty({ a: 1, b: 2, c: 3, d: 4, e: 5 }, 'unread', {
+    enumerable: true, get() { throw new Error('unread field') },
+  })
+  expect(inspectorPreview(record)).toBe('a: 1 · b: 2 · c: 3 · d: 4 · e: 5')
+  expect(inspectorPreview(Object.assign(Object.create({ inherited: 1 }), { own: 'visible' }))).toBe('visible')
+  expect(inspectorPreview({ type: 'reasoning-delta', text: 'private' }, ['text'])).toBe('')
+  expect(inspectorPreview({ type: 'reasoning-delta' })).toBe('')
+})

@@ -12,7 +12,7 @@ export type ListingFailure = 'fetch' | 'invalid' | 'changed'
 
 /** Why the last source change was refused. */
 export type SourceFailure =
-  | { readonly kind: 'invalid' | 'duplicate' | 'unavailable' }
+  | { readonly kind: 'invalid' | 'duplicate' | 'unavailable' | 'not-approved' | 'options' }
   | { readonly kind: 'other'; readonly reason: string }
 
 /** Plugins loaded before "Show more", and loaded again by each press. */
@@ -43,6 +43,8 @@ export interface DiscoverState {
   readonly listing: ListingState | null
   /** Whether the source editor is open; it is always shown when no source exists. */
   readonly editing: boolean
+  /** Undefined while editor authority is unconfirmed. Null allows a user-entered URL. */
+  readonly indexOptions: readonly string[] | null | undefined
   readonly draft: string
   readonly saving: boolean
   readonly sourceFailure: SourceFailure | null
@@ -81,11 +83,14 @@ export interface DiscoverFace {
 const MAX_PAGE = 100
 
 const INITIAL: DiscoverState = {
-  status: 'idle', indexes: [], selected: null, listing: null, editing: false, draft: '', saving: false, sourceFailure: null,
+  status: 'idle', indexes: [], selected: null, listing: null, editing: false, indexOptions: undefined, draft: '', saving: false, sourceFailure: null,
 }
 
 function sourceFailure(failure: RemoteFailure): SourceFailure {
-  if (failure.code === 'plugin-market/invalid-index-url') return { kind: failure.details.reason === 'duplicate' ? 'duplicate' : 'invalid' }
+  if (failure.code === 'plugin-market/invalid-index-url') {
+    if (failure.details.reason === 'not-approved') return { kind: 'not-approved' }
+    return { kind: failure.details.reason === 'duplicate' ? 'duplicate' : 'invalid' }
+  }
   if (failure.code === 'plugin-market/settings-unavailable') return { kind: 'unavailable' }
   return { kind: 'other', reason: failure.message }
 }
@@ -100,6 +105,7 @@ export class DiscoverController {
   readonly store: SnapshotStore<DiscoverState> = createSnapshotStore<DiscoverState>(INITIAL)
   private disposed = false
   private indexRead = 0
+  private optionsRead = 0
   private listingRead = 0
   /** Select the last source once the list it was added to arrives. */
   private selectAdded = false
@@ -140,7 +146,7 @@ export class DiscoverController {
         const listing = this.state().listing
         if (listing !== null) void this.load(listing.url, listing.query, PAGE_SIZE, true)
       },
-      toggleSources: () => { this.patch({ editing: !this.state().editing, sourceFailure: null }) },
+      toggleSources: () => { void this.toggleSources() },
       editDraft: (text) => { this.patch({ draft: text, sourceFailure: null }) },
       addSource: () => {
         const draft = this.state().draft.trim()
@@ -170,6 +176,21 @@ export class DiscoverController {
 
   private patch(next: Partial<DiscoverState>): void {
     this.store.set({ ...this.state(), ...next })
+  }
+
+  private async toggleSources(): Promise<void> {
+    const read = ++this.optionsRead
+    const editing = !this.state().editing
+    this.patch({ editing, indexOptions: undefined, sourceFailure: null })
+    if (!editing) return
+    const answer = await this.ctx.remote.pluginMarket.indexOptions()
+    if (this.disposed || read !== this.optionsRead || !this.state().editing) return
+    if (!answer.ok) {
+      this.patch({ sourceFailure: { kind: 'options' } })
+      return
+    }
+    const { draft } = this.state()
+    this.patch({ indexOptions: answer.value, draft: answer.value === null || answer.value.includes(draft) ? draft : '' })
   }
 
   private async loadIndexes(): Promise<void> {

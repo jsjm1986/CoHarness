@@ -32,11 +32,21 @@ import type { HarnessClientOptions, HarnessNotification, NotificationFilter } fr
 
 /** Retained stderr lines used to diagnose an unexpected runtime death. */
 const STDERR_TAIL_LIMIT = 400
+const STDERR_TAIL_BYTES = 64 * 1024
+const STDERR_LINE_BYTES = 4096
 
 /** Grace for the runtime's stdio streams to settle after its exit edge. */
 const STREAM_SETTLE_MS = 100
 const MAX_TIMER_DELAY_MS = 2_147_483_647
 const DEFAULT_SESSION_RELATIONSHIP_LIMIT = 10_000
+
+function boundedStderrLine(line: string): string {
+  const suffix = line.slice(-STDERR_LINE_BYTES)
+  const bytes = Buffer.from(suffix, 'utf8')
+  let start = Math.max(0, bytes.length - STDERR_LINE_BYTES)
+  while (start > 0 && (bytes.readUInt8(start) & 0xc0) === 0x80) start += 1
+  return bytes.toString('utf8', start)
+}
 
 function validateTimerDelay(value: number | undefined, name: string): void {
   if (value === undefined) return
@@ -129,8 +139,8 @@ class FifoQueue<T> {
 export interface NotificationSubscription extends AsyncIterable<HarnessNotification> {
   /**
    * Await the next matching notification.
-   * @returns the notification; after the runtime died, drains what was
-   * already delivered and then rejects; after {@link close}, rejects
+   * @returns the notification; after runtime stdio closes, drains queued
+   * frames and then rejects; after {@link close}, rejects
    * immediately (the queue is dropped).
    */
   next(): Promise<HarnessNotification>
@@ -261,6 +271,7 @@ export class HarnessClient {
   private child: ChildProcess | undefined
   private transport: JsonRpcLineTransport | undefined
   private readonly stderrTail: string[] = []
+  private stderrTailBytes = 0
   private readonly subscriptions = new Map<string, NotificationSubscriptionImpl>()
   private readonly sessionParents = new Map<string, string>()
   private subscriptionSerial = 0
@@ -326,37 +337,22 @@ export class HarnessClient {
     child.stderr.on('data', (chunk: string) => {
       stderrBuffer += chunk
       const newline = stderrBuffer.lastIndexOf('\n')
-      if (newline >= 0) {
-        this.appendStderr(stderrBuffer.slice(0, newline).split('\n'))
-        stderrBuffer = stderrBuffer.slice(newline + 1)
-      }
-    })
-    let signalStreamsSettled!: () => void
-    this.streamsSettled = new Promise((resolve) => { signalStreamsSettled = resolve })
-    const settled = { stderr: false, process: false }
-    const maybeSettle = (): void => {
-      if (settled.stderr && settled.process) signalStreamsSettled()
-    }
-    child.stderr.once('close', () => {
-      if (stderrBuffer.length > 0) this.appendStderr([stderrBuffer])
-      settled.stderr = true
-      maybeSettle()
+      if (newline >= 0) this.appendStderr(stderrBuffer.slice(0, newline).split('\n'))
+      stderrBuffer = boundedStderrLine(stderrBuffer.slice(newline + 1))
     })
     child.once('exit', (code) => {
       this.exitCode = code
-      settled.process = true
-      maybeSettle()
-      this.sessionParents.clear()
-      this.failSubscriptions(this.closedError('DeepSeek Harness runtime exited'))
     })
-    child.once('close', () => {
-      // Failed spawns emit close without an exit event.
-      settled.process = true
-      maybeSettle()
-      // All stdio has settled: stdout 'end' already drained every tail frame,
-      // so closing now cannot drop responses — it only fails requests that
-      // will never be answered.
-      this.transport?.close()
+    this.streamsSettled = new Promise<void>((resolve) => {
+      child.once('close', () => {
+        // Node's child close follows stdio drainage, including frames and
+        // descendant lineage still in the pipe at the process exit event.
+        if (stderrBuffer.length > 0) this.appendStderr([stderrBuffer])
+        this.transport?.close()
+        this.sessionParents.clear()
+        this.failSubscriptions(this.closedError('DeepSeek Harness runtime exited'))
+        resolve()
+      })
     })
     const transport = new JsonRpcLineTransport(child.stdout, child.stdin, {
       ...(this.options.maxLineBytes === undefined ? {} : { maxLineBytes: this.options.maxLineBytes }),
@@ -438,7 +434,7 @@ export class HarnessClient {
   }
 
   /**
-   * Queue one prompt and return its durable inbox identity.
+   * Queue one prompt and return its inbox admission identity.
    * @param sessionId - target session; an unknown id creates it.
    * @param contentBlocks - the user message, sent verbatim.
    * @returns the queued message id.
@@ -586,8 +582,9 @@ export class HarnessClient {
   /**
    * Shut the runtime down and reap it: a best-effort protocol `shutdown`
    * bounded by `shutdownTimeoutMs`, then the shared stdin-EOF → SIGTERM →
-   * SIGKILL ladder until the process actually exited. Calls share pending or
-   * successful teardown; a failed attempt can be retried on the same child.
+   * SIGKILL ladder until the process actually exits. The remaining streams
+   * drain within the disposal grace. Calls share pending or successful
+   * teardown; a failed attempt can be retried on the same child.
    * Starting or submitting new work remains forbidden after the first call.
    * @returns settlement of the complete teardown; rejects when exit is unconfirmed.
    */
@@ -623,6 +620,9 @@ export class HarnessClient {
       disposeEofGraceMs: this.options.disposeEofGraceMs ?? 6_000,
       disposeGraceMs: this.options.disposeGraceMs ?? 3_000,
     })
+    await this.settleStreams(this.options.disposeGraceMs ?? 3_000)
+    child.stdout?.destroy()
+    child.stderr?.destroy()
     this.transport?.close()
     this.sessionParents.clear()
     this.failSubscriptions(this.closedError('DeepSeek Harness runtime closed'))
@@ -688,17 +688,23 @@ export class HarnessClient {
   }
 
   private appendStderr(lines: string[]): void {
-    const kept = lines.filter(line => line.length > 0)
-    this.stderrTail.push(...kept)
-    if (this.stderrTail.length > STDERR_TAIL_LIMIT) {
-      this.stderrTail.splice(0, this.stderrTail.length - STDERR_TAIL_LIMIT)
+    for (const line of lines) {
+      if (line === '') continue
+      const retained = boundedStderrLine(line)
+      this.stderrTail.push(retained)
+      this.stderrTailBytes += Buffer.byteLength(retained) + 1
+    }
+    while (this.stderrTail.length > STDERR_TAIL_LIMIT || this.stderrTailBytes > STDERR_TAIL_BYTES) {
+      const removed = this.stderrTail.shift()
+      if (removed === undefined) break
+      this.stderrTailBytes -= Buffer.byteLength(removed) + 1
     }
   }
 
-  private settleStreams(): Promise<void> {
+  private settleStreams(timeoutMs = STREAM_SETTLE_MS): Promise<void> {
     return new Promise<void>((resolve) => {
       let settled = false
-      const timer = setTimeout(() => { finish() }, STREAM_SETTLE_MS)
+      const timer = setTimeout(() => { finish() }, timeoutMs)
       timer.unref()
       const finish = (): void => {
         if (settled) return

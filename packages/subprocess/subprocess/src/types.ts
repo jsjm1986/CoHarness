@@ -173,6 +173,8 @@ export interface SubprocessCollectedOutputs {
  * and observation limits.
  */
 export interface SubprocessHandle {
+  /** The spawned operating-system process id, when the provider launched one. */
+  readonly pid: number | undefined
   /** The child's stdin, present iff spawned with `stdin: 'pipe'`. */
   readonly stdin: Writable | undefined
   /** The child's raw stdout, present iff spawned with `stdout: 'pipe'`. */
@@ -267,6 +269,8 @@ export interface SubprocessTerminalActivity {
 export interface SubprocessTerminalHandle {
   /** Top-level terminal process id. */
   readonly pid: number
+  /** Set by providers whose Windows console has no per-process-group foreground observation. */
+  readonly windowsConsole?: true | undefined
   /** UTF-8 terminal output bytes in delivery order; ends after queued output when the terminal exits. */
   readonly output: Readable
   /** Resolves when the top-level process exits; rejects for a terminal startup, provider, or live transport failure. */
@@ -295,7 +299,7 @@ export interface SubprocessTerminalHandle {
   /**
    * Deliver a signal to the current foreground process group.
    * @param signal - permitted terminal signal.
-   * @returns the exact group id that received it.
+   * @returns the receiving group id, or the root process id for a Windows console.
    */
   signalForeground(signal: SubprocessTerminalSignal): Promise<number>
   /**

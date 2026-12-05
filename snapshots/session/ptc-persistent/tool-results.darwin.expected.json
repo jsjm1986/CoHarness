@@ -1,0 +1,6 @@
+{
+  "call_retain": "File sandbox enforcement is partial on this host.",
+  "call_reuse": "raw child output\n{\n  \"value\": 2,\n  \"same\": true,\n  \"sameDirectory\": true\n}\nFile sandbox enforcement is partial on this host.",
+  "call_exit": "Error: code run failed (worker-exit): Node process exited (7, signal null); retained variables were cleared\nFile sandbox: workspace-write; enforcement: partial.",
+  "call_recover": "{\n  \"missing\": true,\n  \"recreated\": 0\n}\nFile sandbox enforcement is partial on this host."
+}

@@ -1,5 +1,6 @@
 /** Persisted rebuilding metadata accepts only its reviewed management fields, including nested historical review receipts. */
 import { randomUUID } from 'node:crypto'
+import { readdir } from 'node:fs/promises'
 import { expect,it } from 'vitest'
 import { GOVERNANCE_REBUILD_SCHEMA_VERSION,governanceRebuildInventory,governanceRebuildSafeColumns,type GovernanceRebuildTable } from '../src/peer-governance-rebuild-manifest.ts'
 import { governanceRebuildRecordDigest,parseGovernanceRebuildRecord } from '../src/peer-governance-rebuild-validation.ts'
@@ -9,6 +10,27 @@ const org=randomUUID()
 function row(table:GovernanceRebuildTable,values:Record<string,unknown>={}){
   return Object.fromEntries(governanceRebuildSafeColumns(table).map(name=>[name,name==='organization_id'?org:values[name]??null]))
 }
+
+it('reviews the latest bundled PostgreSQL migration before exporting a recovery point', async () => {
+  const files = await readdir(new URL('../deploy/postgres/migrations/', import.meta.url))
+  const latest = files.filter(name => /^\d{3}_[a-z0-9_-]+\.sql$/u.test(name)).sort().at(-1)
+  expect(GOVERNANCE_REBUILD_SCHEMA_VERSION).toBe(Number(latest?.slice(0, 3)))
+})
+
+it('preserves the archive cleanup inventory of old recovery points and keeps new file evidence node-owned', () => {
+  expect(governanceRebuildInventory(152)?.digest).toBe('42bd411b8e94e854b6f6edbd13dbc328190fc3e886114d347b2bf5a7642f0ca7')
+  expect(governanceRebuildInventory(150)).toEqual(governanceRebuildInventory(152))
+  expect(governanceRebuildInventory(151)).toEqual(governanceRebuildInventory(152))
+  expect(governanceRebuildInventory(153)).toEqual(governanceRebuildInventory(155))
+  expect(governanceRebuildInventory(154)).toEqual(governanceRebuildInventory(155))
+  const table = 'conversation_archive_file_cleanup'
+  for (const name of ['expected_bytes', 'expected_sha256']) {
+    expect(governanceRebuildInventory(152)?.tables[table]).not.toContainEqual({ name, disposition: 'node-owned' })
+    expect(governanceRebuildInventory(155)?.tables[table]).toContainEqual({ name, disposition: 'node-owned' })
+  }
+  expect(governanceRebuildSafeColumns(table, 155)).toEqual([])
+})
+
 it('retains the shipped schema-135 inventory and excludes transient recovery approvals from new packages',()=>{
   expect(governanceRebuildInventory(135)?.digest).toBe('e9676310059367d8348d7696617006344b6d330c57bc45b4220be1d23683fa7b')
   expect(governanceRebuildInventory(135)?.dispositions).toHaveLength(154)

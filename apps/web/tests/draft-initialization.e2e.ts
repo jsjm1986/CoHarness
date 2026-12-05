@@ -26,6 +26,10 @@ const MODE = webSnapshotMode()
 interface DraftInitHandle {
   initializations(): number
   startSession(workspaceId: string | undefined, options: { prompt?: string; clearPreviousDraft?: boolean }): void
+  current(): string | undefined
+  open(id: string): void
+  retainInfo(id: string): { referenceCount: number; retainedBy: { composer?: number } }
+  prefill(sessionId: string, prompt: string): void
   selectedIn(workspaceId: string | undefined): string | undefined
   reusable(workspaceId: string | undefined, sessionId: string | undefined): boolean
 }
@@ -120,6 +124,45 @@ describe('web e2e: Session draft initialization', () => {
     await page.reload({ waitUntil: 'load' })
     await page.waitForSelector('[class*="frame"]', { timeout: 30_000 })
     await expect.poll(() => composerText(page), { timeout: 15_000 }).toBe('prefilled draft text')
+  })
+
+  it('keeps an off-screen prefill through an immediate return to another Session', async () => {
+    const workspace = await newWorkspace('offscreen-prefill')
+    const other = await newWorkspace('offscreen-other')
+    const page = await openPage()
+    try {
+      await startSession(page, workspace, {})
+      await expect.poll(() => selectedIn(page, workspace), { timeout: 15_000 }).toBeDefined()
+      const target = await page.evaluate(() => (window as typeof window & { __draftInit: DraftInitHandle }).__draftInit.current())
+      if (target === undefined) throw new Error('Expected the target Session to be selected')
+      await startSession(page, other, {})
+      await expect.poll(() => selectedIn(page, other), { timeout: 15_000 }).toBeDefined()
+      const counts = await page.evaluate((id) => {
+        const api = (window as typeof window & { __draftInit: DraftInitHandle }).__draftInit
+        const other = api.current()
+        if (other === undefined) throw new Error('Expected a selected Session to return to')
+        const initial = api.retainInfo(id).referenceCount
+        api.prefill(id, 'Continue this draft after returning')
+        const beforeOpen = api.retainInfo(id).referenceCount
+        api.open(id)
+        const opened = api.retainInfo(id).retainedBy.composer ?? 0
+        api.open(other)
+        const away = api.retainInfo(id).retainedBy.composer ?? 0
+        api.open(id)
+        return { initial, beforeOpen, opened, away }
+      }, target)
+      expect(counts).toEqual({ initial: 0, beforeOpen: 0, opened: 1, away: 1 })
+      await expect.poll(() => composerText(page), { timeout: 15_000 }).toBe('Continue this draft after returning')
+      const hostId = await selectedIn(page, workspace)
+      if (hostId === undefined) throw new Error('Expected to return to the target Session')
+      const events = await hostEvents(hostId)
+      expect(events.some(event => event.type === 'user/message' || event.type === 'turn/start')).toBe(false)
+      const snapshot = await captureStableAria(page, '[data-composer-card] textarea', scaffold.workspaceCwd)
+      await compareOrRefreshGolden(join(SNAPSHOT_DIR, 'offscreen-prefill.expected.md'), snapshot, MODE)
+      expect(tripwires.at(-1)?.pageErrors).toEqual([])
+    } finally {
+      await page.close()
+    }
   })
 
   it('preserves an existing draft without clear and replaces it with clear, on Workspace reuse', async () => {
@@ -265,6 +308,6 @@ describe('web e2e: Session draft initialization', () => {
   })
 
   it.skipIf(MODE === 'record')('keeps the fixture inventory closed', async () => {
-    await assertFixtureInventory(SNAPSHOT_DIR, ['reference.expected.md', 'admission-failure.expected.md'])
+    await assertFixtureInventory(SNAPSHOT_DIR, ['reference.expected.md', 'admission-failure.expected.md', 'offscreen-prefill.expected.md'])
   })
 })

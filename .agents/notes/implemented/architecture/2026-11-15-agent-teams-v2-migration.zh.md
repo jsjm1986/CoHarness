@@ -11,6 +11,7 @@
 ## 决策
 
 - 保留 experimental 包路径与 npm 名（`experimental/agent-team`、`tool-agent-team`、`client-ui-agent-team`、`agent-team-profile`）；不携带上游 `team/*` 与 `client/ui-agent-team` 的搬迁。
+- 新任务快照限制从队友接纳的写入范围及其序列化大小。版本 1 和 2 的读取器保留已经记录的前缀。Lead 可以先显式替换超限集合，再追加其他任务修订。每个已安装的 Team 投影独立持有任务视图缓存。
 - 事件声明合并为版本联合：`team/member`、`team/task`、`team/message/queued`、`team/message/delivered` 接受 `{version: 1 | 2, ...}` 仅用于解码，另加新的 `team/mode: { enabled: boolean }`。写入方只发出 `version: 2` 的任务记录与 `team/mode`。
 - `agentTeam` 是 `sessionProjections` 注册（`teamProjectionDefinition`），宿主状态为 `{id, enabled?, tasks, nextTaskNumber, inheritedEventCount}`，连线视图携带 `{enabled, tasks: TeamTaskView[], failure?}`。历史 v1 任务记录正常折叠并隐含启用模式，使已发布日志保持可操作；member 与 message 记录被信封联合容忍、其余忽略。
 - `TeamService` 保留本地 `TypertRemoteService` + `ctx.agents.reserveUse` 日志纪律：变更经 `TeamJournal.transact` 在根 Session 上串行化，追加 v2 记录、flush，并在持久化未确认时抛出 `TEAM_TASK_PERSISTENCE_UNCONFIRMED`。`setEnabled` 仅根可用（`TEAM_LEAD_REQUIRED`），每次变更写一条 `team/mode`；`defaultEnabled` 在 `agent/created` 时为新根选择模式。

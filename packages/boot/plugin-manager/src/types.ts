@@ -66,13 +66,15 @@ export type PluginDesiredStatePublish =
 export interface PluginManagementAuthorization {
   /** Modules a managed profile cannot disable or replace through a bundle. */
   readonly protectedModules: ReadonlySet<string>
+  /** Exact operator-approved market URLs when the deployment restricts its project index destinations. */
+  readonly approvedMarketIndexes?: readonly string[]
   /** Recheck the current caller before profile reads or writes.
    * @param capability - the deployment's policy gates both 'read' and 'manage'; an unqualified account sees nothing.
    * @returns After the deployment permits the operation; rejects without permission.
    */
   authorize(capability?: PluginManagementCapability): Promise<void>
   /**
-   * Gate one installable spec by its form before pnpm runs. Present only in
+   * Gate one installable spec before inspection or installation. Present only in
    * deployments that restrict install sources; absent means any spec form is
    * acceptable. The parsed spec, not the raw string, reaches the policy so a
    * URL spelled several ways cannot slip past a host rule.
@@ -81,6 +83,14 @@ export interface PluginManagementAuthorization {
    * 'plugin-management/install-source' otherwise.
    */
   authorizeInstall?(spec: ParsedInstallSpec): Promise<void>
+  /**
+   * Admit an effective registry URL before lookup or installation. Omit for
+   * profiles that accept caller-selected registries.
+   * @param registry - the normalized URL supplied to pnpm.
+   * @param configured - whether the profile's deployment configuration offers this URL.
+   * @returns Whether this registry may be contacted.
+   */
+  allowsInstallRegistry?(registry: string, configured: boolean): boolean
   /**
    * Read the profile's saved desired state. Present only in deployments with
    * a durable state store; standalone profiles manage files directly.
@@ -306,11 +316,12 @@ export type InstallSpecKind = 'registry' | 'path' | 'git' | 'tarball'
  * and a tarball URL carry the `host` pnpm fetches them from, which no registry
  * stands in for; only their dependencies come from the registry.
  */
-export type ParsedInstallSpec =
+export type ParsedInstallSpec = { readonly alias?: string } & (
   | { readonly kind: 'registry'; readonly spec: string; readonly name: string; readonly range?: string }
   | { readonly kind: 'path'; readonly spec: string; readonly path: string }
   | { readonly kind: 'tarball'; readonly spec: string; readonly path?: string; readonly host?: string }
   | { readonly kind: 'git'; readonly spec: string; readonly host: string }
+)
 
 /** Why a spec was refused before anything installed. */
 export type PluginInspectProblem =

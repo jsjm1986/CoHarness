@@ -14,6 +14,8 @@ Unix PowerShell uses terminal cursor-position queries during startup and while i
 
 ## Verification
 
+Pending input and reply bytes have separate limits. The terminal pauses its provider when either queue reaches its watermark, and ends the affected session if an individual delivery exceeds the limit. Termination joins a reply already handed to the provider. A cancelled startup joins its readiness operation after starting terminal rollback.
+
 The terminal-bash session suite covers split cursor queries, reply ordering, queue coalescing, parser and reply failures, timeout ownership, cancellation, teardown, and stale inspections. Index and real-shell suites cover the bounded PowerShell startup loop and existing bash behavior. The implementation keeps the existing sanitizer, output limits, sandbox policy, and process-inspector seam unchanged.
 
 ## Alternatives considered

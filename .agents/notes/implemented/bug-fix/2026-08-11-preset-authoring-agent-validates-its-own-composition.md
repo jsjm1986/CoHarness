@@ -22,7 +22,7 @@ Underneath all four sat a capability claim: the agent "cannot start one \[a sess
 
 The skill teaches the agent to mount-validate its own composition through `ctx.agentPresets`, and every remaining example is taken from a shipped composition in the same repository.
 
-`standingKeyFor(id)` is the check. It runs `ensureStanding()` — the same real mount a session start performs, minus the agent — so it rejects a row whose package does not resolve, a row whose config is invalid, a service published into the root realm, and a row that never activated. A failed mount deletes the standing entry and disposes its scope, leaving nothing behind; a successful one installs the standing generation the first real session would have installed anyway. The skill therefore places it as the final check on a finished edit rather than a per-line loop.
+`standingKeyFor(id)` validates the composition through the same mount as Session startup. An unresolved package, invalid row config, root-realm service or inactive row fails validation. A failed mount deletes its standing entry and disposes the scope. A successful mount is available to the first Session. The skill asks for validation once after editing the composition.
 
 The skill states plainly that `list()`'s `broken` field is **not** validation. Discovery's health check proves the file parses in the loader's dialect and holds named rows, and every one of the four failures above passes it.
 
@@ -63,7 +63,7 @@ The skill's own `cordis_mount` snippet was executed verbatim through the tool re
 
 ## Consequences
 
-- A successful validation leaves a standing generation that is never reclaimed, which is the [standing-mount](../architecture/2026-08-08-per-preset-standing-mounts.md) cost the roster already carries per generation — the agent pays it once at the end of an edit instead of the user paying it at the first session.
+- Validation pays for mounting the current generation before the first Session requests it. Unused generations release their resources on retirement. See the [generation lifetime decision](../architecture/2026-12-02-retire-file-preset-generations.md).
 - The skill now depends on `cordis_inspect`'s generated API catalog staying current for `agentPresets`; `verify-cordis-api` in `doc-sync` is what holds that.
 - Two examples are now quotations of `standard`'s composition. They drift if that file's `delegation` group changes, which the `web-agent-presets` e2e does not catch.
 - The four corrected statements were the skill's only concrete illustrations of the realm rule. Replacing rather than deleting them keeps the rule teachable; the replacements are verifiable by reading one shipped file.

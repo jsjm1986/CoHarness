@@ -18,8 +18,10 @@ import { appendFileSync, mkdirSync, readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { dirname } from 'node:path'
 import { z } from 'zod'
-import type { MessageId, RequestMessage, StreamChunk, TokenUsage } from '@deepseek-ai/dsh-llm'
+import { symbols, type Context } from '@deepseek-ai/cordis'
+import type { LlmAdapter, LlmRuntime, MessageId, RequestMessage, StreamChunk, TokenUsage } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
+import { SubagentError } from './error.ts'
 
 /**
  * Resolve independent model routes and stores for named external Provider instances.
@@ -35,6 +37,42 @@ export function externalMemberIdentity(
 ): { route: string; filename: string } {
   const suffix = providerName === defaultName ? '' : `-${createHash('sha256').update(providerName).digest('hex')}`
   return { route: `${defaultRoute}${suffix}`, filename: `${defaultName}${suffix}.jsonl` }
+}
+
+/**
+ * Register a persistent member's model route for the lifetime of each visible LLM service.
+ * @param ctx - external provider's owning context.
+ * @param route - durable model provider route for this member instance.
+ * @param adapter - model adapter serving the route on the current LLM service.
+ * @returns A startup join for a present LLM service and a check for later member admission.
+ */
+export function bindExternalMemberRoute(ctx: Context, route: string, adapter: LlmAdapter): {
+  ready: () => Promise<void>
+  assertAvailable: () => void
+} {
+  let boundLlm: LlmRuntime | undefined
+  const original = (llm: LlmRuntime | undefined): LlmRuntime | undefined =>
+    (llm as (LlmRuntime & { [symbols.original]?: LlmRuntime }) | undefined)?.[symbols.original] ?? llm
+  const binding = ctx.inject(['llm'], (scope) => {
+    const llm = scope.llm
+    const implementation = original(llm)
+    scope.effect(() => {
+      const registration = llm.registerAdapter([route], adapter)
+      boundLlm = implementation
+      return () => {
+        boundLlm = undefined
+        registration()
+      }
+    })
+  })
+  return {
+    ready: async () => { await binding.await() },
+    assertAvailable: () => {
+      if (boundLlm === undefined || original(ctx.get('llm')) !== boundLlm) {
+        throw new SubagentError(`Persistent member route "${route}" requires an active LLM service.`, 'UNSUPPORTED_CAPABILITY')
+      }
+    },
+  }
 }
 
 /** The durable harness↔external association for one member child. */

@@ -176,6 +176,27 @@ describe('request stability across the loop', () => {
     ])
   })
 
+  it('declares the complete tool set when tool visibility changes at a new series', async () => {
+    const adapter = new MockAdapter([textResponse('one'), textResponse('two')])
+    const ctx = await harness(adapter)
+    const agent = await ctx.agentLoop.create(SessionId('series-tools'), { provider: 'mock', model: 'mock' })
+    ctx.on('agent/pre-step', async ({ turn }, next) => {
+      const decision = await next()
+      return decision.kind === 'enter' && turn === 2 ? { ...decision, startsRequestSeries: true } : decision
+    })
+    try {
+      send(agent, 'first')
+      await waitForIdle(ctx, agent)
+      ctx.tools.register(defineContentToolFixture({
+        name: 'report', description: 'Return a status.', parameters: {}, execute: async () => [],
+      }))
+      send(agent, 'next series')
+      await waitForIdle(ctx, agent)
+      expect(adapter.requests[1]?.toolHistory).toMatchObject({ tools: [{ name: 'report' }], updates: [] })
+      expect(agent.session.snapshotEvents().some(event => event.type === 'developer/message')).toBe(false)
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it('keeps the series declaration when an outer listener rebuilds the enter decision', async () => {
     const adapter = new MockAdapter([textResponse('one'), textResponse('two')])
     const ctx = await harness(adapter)

@@ -4,6 +4,20 @@ import { expect, it } from 'vitest'
 import { inspectorJson } from '../src/client/views/raw-json.ts'
 import { chatNodeWithLocation } from './chat-node-fixture.client.ts'
 
+it('stops before serializing the rest of a wide, deep, or text-heavy record', () => {
+  const untouched = { toJSON() { throw new Error('outside the preview') } }
+  let deep: unknown = untouched
+  for (let level = 0; level < 1000; level++) deep = { child: deep }
+  const largeKey = 'n'.repeat(1000)
+  for (const value of [
+    deep, { [largeKey]: untouched }, [Array(5000).fill(untouched)], 's'.repeat(65536),
+    new Map(Array.from({ length: 600 }, (_, i) => [i, untouched])),
+    Object.fromEntries(Array.from({ length: 600 }, (_, i) => [i, untouched])),
+    Array.from({ length: 30 }, () => Array<string>(30).fill('one')),
+    Array<string>(40).fill('s'.repeat(500)),
+  ]) expect(inspectorJson(value)).toEqual({ text: '', failed: false, paged: true })
+})
+
 it('serializes a real Chat Node after its Location source has been materialized', () => {
   const node = chatNodeWithLocation()
   const detail = inspectorJson(node)
@@ -39,6 +53,7 @@ it('expands shared non-circular values separately in each branch', () => {
 })
 
 it('keeps bigint values readable and contains serialization errors', () => {
+  expect(inspectorJson(Object.assign(Object.create({ inherited: 1 }), { own: 2 })).text).toBe('{\n  "own": 2\n}')
   expect(inspectorJson({ count: 123n })).toEqual({ text: '{\n  "count": "123n"\n}', failed: false })
   expect(inspectorJson(undefined)).toEqual({ text: '', failed: false })
   expect(inspectorJson({ toJSON() { throw new Error('unavailable value') } }))

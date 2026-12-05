@@ -237,6 +237,39 @@ describe('migration verifier Worker lifecycle', () => {
     expect(state.workers).toHaveLength(0)
   })
 
+  it.each([
+    Object.assign(new TypeError('invalid Worker path'), { code: 'ERR_WORKER_PATH' }),
+    new DOMException('Worker arguments could not be cloned', 'DataCloneError'),
+  ])('releases the lease and the local slot on a pre-start constructor refusal (%s)', async (failure) => {
+    const release = vi.fn(async () => {})
+    const uncertain = vi.fn(async () => {})
+    budget = { acquire: async () => ({ signal: new AbortController().signal, release, uncertain }) }
+    state.constructorFailure = failure
+    await expect(verifier.verify('/stage', 'none', 'session', 0)).rejects.toMatchObject({ reason: 'unavailable' })
+    expect(release).toHaveBeenCalledOnce()
+    expect(uncertain).not.toHaveBeenCalled()
+    expect(state.workers).toHaveLength(0)
+
+    state.constructorFailure = undefined
+    const retry = verifier.verify('/stage', 'none', 'session', 0)
+    await vi.waitFor(() => { expect(state.workers).toHaveLength(1) })
+    worker().emit('message', { ok: true, result })
+    await expect(retry).resolves.toEqual(result)
+    expect(release).toHaveBeenCalledTimes(2)
+  })
+
+  it('preserves a worker read-budget refusal and releases its lease', async () => {
+    const release = vi.fn(async () => {})
+    const uncertain = vi.fn(async () => {})
+    budget = { acquire: async () => ({ signal: new AbortController().signal, release, uncertain }) }
+    const observed = expect(verifier.verify('/stage', 'none', 'session', 0)).rejects.toMatchObject({ code: 'too-large' })
+    await vi.waitFor(() => { expect(state.workers).toHaveLength(1) })
+    worker().emit('message', { ok: false, message: 'stored log exceeds the read budget', tooLarge: true })
+    await observed
+    expect(release).toHaveBeenCalledOnce()
+    expect(uncertain).not.toHaveBeenCalled()
+  })
+
   it('retains unknown construction failure for the enclosing process supervisor', async () => {
     const release = vi.fn(async () => {})
     const uncertain = vi.fn(async () => {})

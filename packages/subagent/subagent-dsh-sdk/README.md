@@ -92,7 +92,7 @@ The provider advertises `agentOptions: true`, with `agentPreset`/`outputSchema`/
 | `controlPollMs` | `100` | Resource observation interval and maximum held output read. |
 | `controlCleanupTimeoutMs` | `4000` | Bound on joined control cleanup. |
 
-`controlPollMs < controlRequestTimeoutMs < controlCleanupTimeoutMs` is required. Give EOF shutdown enough time for cooperative control cleanup; forced termination preserves uncertainty for missing resource reports. Managed model calls require the parent LLM service and a CLI supporting the private bootstrap. Configure resource capacity on the parent rather than installing an independent child budget.
+Timer values must be positive and at most 2,147,483,647 milliseconds. `controlPollMs < controlRequestTimeoutMs < controlCleanupTimeoutMs` is required. Give EOF shutdown enough time for cooperative control cleanup; forced termination preserves uncertainty for missing resource reports. Managed model calls require the parent LLM service and a CLI supporting the private bootstrap. Configure resource capacity on the parent rather than installing an independent child budget.
 
 ```yaml
 - id: subagent-dsh-sdk

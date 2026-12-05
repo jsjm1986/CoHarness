@@ -103,7 +103,10 @@ async function billingExecution(
   return { managed: true, identity: { inputs: state.inputs, ...state.primaryActorUserId === undefined ? {} : { primaryActorUserId: state.primaryActorUserId } } }
 }
 
-/** Mount policy provider plus final llm/stream enforcement and metering. */
+/**
+ * Mount the policy provider and meter local and delegated model streams.
+ * @param ctx - Runtime context that owns the request iterators and usage outbox.
+ */
 export function apply(ctx: Context): void {
   const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
   const policyPath = process.env.DSH_MODEL_GOVERNANCE ?? join(home, 'model-governance.json')
@@ -111,13 +114,10 @@ export function apply(ctx: Context): void {
   const policy = reader.load()
   let stopped = false
   const requests = new AsyncLocalStorage<ModelExecution>()
-  let activeRequests = 0
+  const stopping = new AbortController()
+  const activeRequests = new Set<AsyncGenerator<StreamChunk, void>>()
   const deployment = { managed: ctx.get('executionAuthorityRequired') === true || ctx.get('executionAuthority') !== undefined }
   ctx.inject(['executionAuthority'], () => { deployment.managed = true })
-  ctx.effect(() => () => {
-    stopped = true
-    if (activeRequests === 0) requests.disable()
-  }, 'model-governance: retained request context')
   const userDeclared = new UserDeclaredRoutes()
   const access = new ReloadableModelAccess(policy, userDeclared)
   const providerConfig = new ReloadableModelProviderConfig(ctx, {
@@ -125,6 +125,7 @@ export function apply(ctx: Context): void {
     providers: policy.providers,
   })
   ctx.provide('modelAccess', {
+    lifetimeSignal: stopping.signal,
     decide(target) {
       if (stopped) return { allowed: false, reason: POLICY_UNAVAILABLE_REASON }
       const execution = requests.getStore()
@@ -202,9 +203,16 @@ export function apply(ctx: Context): void {
   ctx.effect(() => async () => {
     stopped = true
     access.unavailable()
-    await reloader?.close()
-    await refreshTail
-    await outbox.close()
+    stopping.abort(new LlmError(POLICY_UNAVAILABLE_REASON, 'MODEL_POLICY_UNAVAILABLE'))
+    const cleanup = await Promise.allSettled([
+      reloader?.close(),
+      refreshTail,
+      ...[...activeRequests].map(request => request.return(undefined)),
+    ])
+    requests.disable()
+    cleanup.push(...await Promise.allSettled([outbox.close()]))
+    const failures = cleanup.flatMap(result => result.status === 'rejected' ? [result.reason] : [])
+    if (failures.length > 0) throw new AggregateError(failures, 'Model governance shutdown failed')
   }, 'model-governance: drain policy reload and usage outbox')
   reloader = new PolicyReloader({
     filename: policyPath,
@@ -325,22 +333,27 @@ export function apply(ctx: Context): void {
     const attributedId = explicitId ?? initiatorId
     const authority = ctx.get('executionAuthority')
     deployment.managed ||= ctx.get('executionAuthorityRequired') === true || authority !== undefined
-    const billingAgent = infrastructure ? undefined : initiator ?? (explicitId === undefined ? undefined : agents?.get(explicitId))
+    const invocationAgent = infrastructure ? undefined : initiator ?? (explicitId === undefined ? undefined : agents?.get(explicitId))
     const base: Omit<UsageRecord, 'credentialSource' | 'credentialClass' | 'status' | 'usage'> = {
       eventId: randomUUID(), occurredAt: Date.now(), provider: options.provider, model: options.model,
       purpose: options.purpose ?? 'assistant', ...attributedId === undefined ? {} : { sessionId: String(attributedId) },
     }
-    if (initiatorId !== undefined && explicitId !== undefined && initiatorId !== explicitId) {
-      return (async function* (): AsyncIterable<StreamChunk> {
-        enqueue({ ...base, credentialSource: 'none', credentialClass: 'unknown', status: 'failed' })
+    async function* streamRequest(): AsyncGenerator<StreamChunk, void> {
+      if (stopped) {
         yield { type: 'finish', reason: { kind: 'error', failure: {
-          message: 'model-governance: initiating Agent and explicit sessionId disagree', code: 'MODEL_ATTRIBUTION_CONFLICT',
+          message: POLICY_UNAVAILABLE_REASON, code: 'MODEL_POLICY_UNAVAILABLE',
         } } }
-      })()
-    }
-    return (async function* (): AsyncIterable<StreamChunk> {
-      activeRequests++
+        return
+      }
+      activeRequests.add(request)
       try {
+        if (initiatorId !== undefined && explicitId !== undefined && initiatorId !== explicitId) {
+          enqueue({ ...base, credentialSource: 'none', credentialClass: 'unknown', status: 'failed' })
+          yield { type: 'finish', reason: { kind: 'error', failure: {
+            message: 'model-governance: initiating Agent and explicit sessionId disagree', code: 'MODEL_ATTRIBUTION_CONFLICT',
+          } } }
+          return
+        }
         let execution: Awaited<ReturnType<typeof billingExecution>>
         let decision: Awaited<ReturnType<typeof currentAccess>>
         let agent: Agent | undefined
@@ -348,22 +361,28 @@ export function apply(ctx: Context): void {
           options.signal?.throwIfAborted()
           assertExecutionIssuer(ctx, { authority, deployment })
           const captured = infrastructure ? undefined : authority?.current()
-          agent = billingAgent ?? (explicitId === undefined && captured !== undefined ? agents?.get(captured.parentSessionId) : undefined)
-          execution = await billingExecution(options, billingAgent, authority)
+          agent = invocationAgent
+          if (agent === undefined && explicitId === undefined && captured !== undefined) {
+            agent = agents?.get(captured.parentSessionId)
+            if (agent === undefined) throw new Error('The captured model execution owner is unavailable.')
+            base.sessionId = String(agent.session.id)
+          }
+          execution = await billingExecution(options, agent, authority)
           decision = await currentAccess(options, options.signal)
           options.signal?.throwIfAborted()
           assertExecutionIssuer(ctx, { authority, deployment })
         } catch {
-          // Cancellation and failed attribution both stop dispatch before any model work.
-          const cancelled = options.signal?.aborted === true
+          const withdrawn = stopping.signal.aborted && options.signal?.reason === stopping.signal.reason
+          const cancelled = options.signal?.aborted === true && !withdrawn
           enqueue({ ...base, credentialSource: 'none', credentialClass: 'unknown', status: cancelled ? 'cancelled' : 'failed' })
           yield { type: 'finish', reason: { kind: cancelled ? 'aborted' : 'error', failure: {
-            message: cancelled ? 'model-governance: model request cancelled during execution attribution' : 'model-governance: execution identity could not be verified', code: cancelled ? 'ABORTED' : 'MODEL_EXECUTION_IDENTITY_FAILED',
+            message: withdrawn ? POLICY_UNAVAILABLE_REASON : cancelled ? 'model-governance: model request cancelled during execution attribution' : 'model-governance: execution identity could not be verified',
+            code: withdrawn ? 'MODEL_POLICY_UNAVAILABLE' : cancelled ? 'ABORTED' : 'MODEL_EXECUTION_IDENTITY_FAILED',
           } } }
           return
         }
         if (execution.identity !== undefined) {
-          if (execution.identity.primaryActorUserId === undefined || attributedId === undefined) {
+          if (execution.identity.primaryActorUserId === undefined || base.sessionId === undefined) {
             enqueue({ ...base, credentialSource: 'none', credentialClass: 'unknown', status: 'failed' })
             yield { type: 'finish', reason: { kind: 'error', failure: {
               message: 'model-governance: verified billing inputs require a Session and primary actor', code: 'MODEL_EXECUTION_IDENTITY_FAILED',
@@ -401,10 +420,11 @@ export function apply(ctx: Context): void {
           })
         }
       } finally {
-        activeRequests--
-        if (stopped && activeRequests === 0) requests.disable()
+        activeRequests.delete(request)
       }
-    })()
+    }
+    const request = streamRequest()
+    return request
   }
   ctx.on('llm/stream', meter, { global: true })
   ctx.on('llm/delegated-stream', meter, { global: true })

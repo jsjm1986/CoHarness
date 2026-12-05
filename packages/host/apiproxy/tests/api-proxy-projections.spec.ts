@@ -13,9 +13,9 @@ import { z } from 'zod'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import { AttachmentStore } from '@deepseek-ai/dsh-attachment'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { createSystemMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
-import type { Session } from '@deepseek-ai/dsh-session'
+import type { Session, SessionSeq } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
 import UserQuestionService from '@deepseek-ai/dsh-user-questions'
@@ -398,6 +398,12 @@ describe('session.list projections column', () => {
 })
 
 describe('session/projection push frame', () => {
+  async function nextFrame(stream: AsyncIterator<RpcRequest<MuxFrame>>): Promise<MuxFrame> {
+    const result = await stream.next()
+    if (result.done === true) throw new Error('mux ended before the expected frame')
+    return result.value.payload
+  }
+
   /** Drain frames until `count` session/projection frames arrived. */
   async function collect(iterable: AsyncIterable<RpcRequest<MuxFrame>>, count: number, abort: AbortController): Promise<MuxFrame[]> {
     const frames: MuxFrame[] = []
@@ -447,6 +453,93 @@ describe('session/projection push frame', () => {
     const tail = await proxy.sessions.history(request({ sessionId: session.id }))
     if (!tail.result.ok) throw new Error('unreachable')
     expect(tail.result.value.projections?.asOfSeq).toBe(pushes.at(-1)?.seq)
+  })
+
+  it('streams every durable event when a system-message burst supersedes unread context breakdowns', async () => {
+    const { ctx, session } = await harness(true)
+    const other = ctx.sessions.create()
+    const count = 550
+    const seed = (target: Session): SessionSeq => target.append('system/message', {
+      turn: 1, step: 1, message: createSystemMessage('previous system prompt'),
+    }, { surfaceOp: 'append' }).seq
+    const originalSeqs = Array.from({ length: count }, () => seed(session))
+    const otherOriginal = seed(other)
+    const tokens = z.object({ messageTokens: z.number(), systemTokens: z.number(), toolsTokens: z.number() })
+    ctx.sessionProjections.register<'contextBreakdown', z.infer<typeof tokens> & { systems: never[] }>({
+      key: 'contextBreakdown',
+      stateSchema: tokens.extend({ systems: z.array(z.never()) }),
+      init: () => ({ messageTokens: 0, systemTokens: 0, toolsTokens: 0, systems: [] }),
+      apply: (state, event) => event.type === 'system/message' && event.data.message.content.length === 0
+        ? { ...state, messageTokens: state.messageTokens + 1 }
+        : state,
+      wire: { viewSchema: tokens, view: ({ messageTokens, systemTokens, toolsTokens }) => ({ messageTokens, systemTokens, toolsTokens }) },
+      stateVersion: 1,
+    })
+    const ready = Promise.withResolvers<undefined>()
+    const onChanged = ctx.sessionProjections.onChanged.bind(ctx.sessionProjections)
+    const spy = vi.spyOn(ctx.sessionProjections, 'onChanged').mockImplementationOnce((listener) => {
+      const dispose = onChanged(listener)
+      ready.resolve(undefined)
+      return dispose
+    })
+    const proxy = api(ctx)
+    await ready.promise
+    spy.mockRestore()
+    const abort = new AbortController()
+    const stream = proxy.events.mux(request({}), abort.signal)[Symbol.asyncIterator]()
+    try {
+      for (const id of [session.id, other.id]) {
+        expect(await nextFrame(stream)).toMatchObject({ type: 'session/event', sessionId: id, event: { seq: 0 } })
+        expect(await nextFrame(stream)).toMatchObject({ type: 'session/subscribed', sessionId: id })
+      }
+
+      const replace = (target: Session, seq: SessionSeq): void => {
+        target.append('system/message', { turn: 2, step: 1, message: createSystemMessage('') }, {
+          surfaceOp: { op: 'replace', startSeq: seq, endSeq: seq },
+          sourceEventSeqs: [seq],
+        })
+      }
+      for (const seq of originalSeqs) {
+        if (seq === count - 1) replace(other, otherOriginal)
+        replace(session, seq)
+      }
+
+      const frames: MuxFrame[] = []
+      for (let i = 0; i < count + 3; i++) {
+        const payload = await nextFrame(stream)
+        expect(payload.type).not.toBe('stream/error')
+        frames.push(payload)
+      }
+      expect(frames.flatMap(frame => frame.type === 'session/event' && frame.sessionId === session.id ? [frame.event.seq] : []))
+        .toEqual(Array.from({ length: count }, (_, seq) => count + seq))
+      expect(frames.slice(-4)).toMatchObject([
+        { type: 'session/projection', sessionId: other.id, key: 'contextBreakdown', value: { messageTokens: 1, systemTokens: 0, toolsTokens: 0 }, seq: 1 },
+        { type: 'session/event', sessionId: other.id, event: { seq: 1 } },
+        { type: 'session/projection', sessionId: session.id, key: 'contextBreakdown', value: { messageTokens: count, systemTokens: 0, toolsTokens: 0 }, seq: 2 * count - 1 },
+        { type: 'session/event', sessionId: session.id, event: { seq: 2 * count - 1 } },
+      ])
+    } finally {
+      abort.abort()
+      await stream.return?.()
+    }
+  })
+
+  it('still closes a stalled mux when durable events alone exceed the item limit', async () => {
+    const { ctx, session } = await harness(false)
+    const abort = new AbortController()
+    const stream = api(ctx).events.mux(request({}), abort.signal)[Symbol.asyncIterator]()
+    try {
+      expect(await nextFrame(stream)).toMatchObject({ type: 'session/subscribed', sessionId: session.id })
+      seedMessages(session, 1025)
+      expect(await nextFrame(stream)).toMatchObject({
+        type: 'stream/error',
+        error: { code: 'internal', message: 'event stream queue limit exceeded' },
+      })
+      expect((await stream.next()).done).toBe(true)
+    } finally {
+      abort.abort()
+      await stream.return?.()
+    }
   })
 
   it('emits no projection frames when the composition has no registry', async () => {

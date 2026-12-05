@@ -14,7 +14,7 @@ CoHarness 比上游多两条约束：每个 Session 可以在自己的 SSH realm
 
 `dsh-working-directory` 拥有每个 Session 唯一的日志化有效目录。其投影从不可变的原始项目初始化，并折叠 `working-directory/change`；消费方读取该 owner，而不是从 header 或沙箱根推导执行路径。目录变更经由 Session 执行世界的文件系统提供方校验——绑定 SSH 的 Session 通过 `environmentForAgent` 在其 realm 内解析与检查，该文件系统缺失时直接失败而不回落主机——在 Session 内串行化，且只在新目录可用后才发布。
 
-选择在符号链接解析后必须留在原始项目内。`resolve` 与 `set` 拒绝越界路径；`ensure` 在记录目录消失或不再满足边界约束时恢复原始项目。校验遇到文件系统传输故障时保留记录目录并按 Session 告警一次，不提交替代目录，因此不可达的 SSH 主机不会移动执行位置。
+选择在符号链接解析后必须留在原始项目内。`resolve` 与 `set` 拒绝越界路径；`ensure` 在记录目录消失或不再满足边界约束时恢复原始项目。文件系统明确返回目录不存在时，使用与空 stat 结果相同的恢复路径。明确的权限拒绝原样传播。提供方不可达时保留已记录的目录，直到能够校验目录前按 Session 最多告警一次。
 
 `dsh-base` 组合全局挂载 `working_directory({ cd? })`。该工具读取或修改 Session 目录，因此每个 Agent preset 都能选择或恢复目录，包括没有文件编辑工具的 preset。Web 组合将动作类工具保留在 preset 作用域中。
 

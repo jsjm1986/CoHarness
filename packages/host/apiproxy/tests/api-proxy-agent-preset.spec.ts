@@ -85,8 +85,7 @@ function roster(ids: readonly string[], userIds: readonly string[] = []): unknow
       agent.session.append('agent-preset/selected', { agentPreset: id })
       return Promise.resolve(id)
     },
-    // The standing scope key a cold transcript read resolves presenters in.
-    standingKeyFor: (id?: string) => {
+    acquireScope: (id?: string) => {
       const wanted = id ?? ids[0] ?? ''
       standingKeyRequests.push(wanted)
       if (!ids.includes(wanted) || failingStandingKeys.has(wanted)) {
@@ -97,7 +96,7 @@ function roster(ids: readonly string[], userIds: readonly string[] = []): unknow
         key = { agentPreset: wanted }
         standingKeys.set(wanted, key)
       }
-      return Promise.resolve(key)
+      return Promise.resolve({ key, dispose: async () => { releasedStandingKeys.push(key) } })
     },
   }
 }
@@ -105,6 +104,7 @@ function roster(ids: readonly string[], userIds: readonly string[] = []): unknow
 /** Standing keys the roster double minted, and the ids readers asked for. */
 const standingKeys = new Map<string, object>()
 const standingKeyRequests: string[] = []
+const releasedStandingKeys: object[] = []
 /** Preset ids whose standing mount the double reports as unusable. */
 const failingStandingKeys = new Set<string>()
 
@@ -449,6 +449,7 @@ describe('skills over the layered host registry', () => {
     const id = SessionId('preview-cancelled')
     ctx.sessions.create(id, { meta: { cwd: '/workspace', agentPreset: 'standard' } })
     const abort = new AbortController()
+    const releasedBefore = releasedStandingKeys.length
     const ready = Promise.withResolvers<AbortSignal | undefined>()
     const source = Promise.withResolvers<undefined>()
     const read = (options: { signal?: AbortSignal }): Promise<undefined> => {
@@ -473,10 +474,12 @@ describe('skills over the layered host registry', () => {
       await response
     })
     expect(await ready.promise).toBe(abort.signal)
+    expect(releasedStandingKeys).toHaveLength(releasedBefore)
     abort.abort(new Error('preview closed'))
     expect((await response).result).toMatchObject({
-      ok: false, error: { code: 'internal', message: `skill ${method === 'list' ? 'listing' : 'preview'} failed: Error: preview closed` },
+      ok: false, error: { code: 'cancelled' },
     })
+    expect(releasedStandingKeys.slice(releasedBefore)).toEqual([standingKeys.get('standard')])
   })
 
   it('passes the live agent as the view scope to the host registry', async () => {
@@ -554,6 +557,8 @@ describe('session.history presenter scope', () => {
     const { api } = await harness(['standard', 'minimal'], {
       list: () => Promise.resolve([{ header: meta }]),
       listHeaders: () => Promise.resolve([meta]),
+      isPending: () => false,
+      readHeader: (id: SessionId) => Promise.resolve(id === meta.id ? meta : undefined),
       inspect: () => Promise.resolve({
         meta,
         events: [{ type: 'agent-preset/selected', seq: 1, time: 0, data: { agentPreset: 'minimal' } }],
@@ -625,6 +630,8 @@ describe('session.history presenter scope', () => {
     const { api } = await harness(['standard'], {
       list: () => Promise.resolve([{ header: meta }]),
       listHeaders: () => Promise.resolve([meta]),
+      isPending: () => false,
+      readHeader: (id: SessionId) => Promise.resolve(id === meta.id ? meta : undefined),
       inspect: () => Promise.resolve({ meta, events: [] }),
     })
     // The preset broke after the session ran: the roster rejects the mount.
@@ -689,7 +696,8 @@ describe('session.create reusing a workspace blank session', () => {
     ctx.provide('sessionPersistence', {
       list: () => Promise.resolve(meta === undefined ? [] : [{ header: meta }]),
       listHeaders: () => Promise.resolve(meta === undefined ? [] : [meta]),
-      readHeader: (id: unknown) => Promise.resolve(meta?.id === id ? meta : undefined),
+      isPending: () => false,
+      readHeader: (id: SessionId) => Promise.resolve(meta?.id === id ? meta : undefined),
       inspect: () => Promise.resolve({ meta, events: [...(options.stored?.events ?? [])] }),
       reserveDraft: () => Promise.resolve(undefined),
     } as never)

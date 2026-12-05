@@ -37,15 +37,20 @@ const recordSchema = z.object({
   version: z.literal(1), identity: identitySchema, lock: witnessSchema,
   nonce: z.string().uuid().transform(value => value as LocalRuntimeOwnerNonce), token: z.string().regex(/^[\w-]{43}$/u),
   bootId: z.string().uuid(), phase: phaseSchema,
-  nativeRange: z.literal('linux-slice').optional(),
+  nativeRange: z.enum(['linux-slice', 'windows-job']).optional(),
   url: z.string().optional(), groupPid: z.number().int().positive().safe().optional(),
-  /** Kernel creation instant of `groupPid` in Unix epoch milliseconds; fences PID reuse on kill paths. */
+  posixGroupStop: z.literal(true).optional(),
+  /** Creation witness retained for Windows records written before Job ownership. */
   groupStartedAt: z.number().int().positive().safe().optional(),
 }).strict().superRefine((record, ctx) => {
   if (record.url === undefined !== (record.groupPid === undefined)
     || record.groupStartedAt !== undefined && record.groupPid === undefined
     || ['starting', 'running', 'stopping', 'uncertain'].includes(record.phase) && record.url === undefined) {
     ctx.addIssue({ code: 'custom', message: 'Allocated local runtime ownership requires its endpoint and process group' })
+  }
+  if (record.posixGroupStop && (record.nativeRange !== undefined || record.groupPid === undefined
+    || !['stopping', 'stopped'].includes(record.phase))) {
+    ctx.addIssue({ code: 'custom', message: 'POSIX group stop evidence requires a stopping or stopped group-only allocation' })
   }
   if (record.url === undefined) return
   let url: URL
@@ -331,7 +336,7 @@ export class LocalRuntimeOwnerLease {
   private disposal: Promise<void> | undefined
 
   constructor(readonly store: LocalRuntimeOwnerStore, private readonly handle: OwnerDescriptor,
-    readonly witness: LocalRuntimeOwnerRecord['lock']) {}
+    readonly witness: LocalRuntimeOwnerRecord['lock'], private readonly inherited = false) {}
 
   /**
    * Validate the inherited reservation before the independent owner may allocate.
@@ -346,7 +351,7 @@ export class LocalRuntimeOwnerLease {
       fd,
       stat: () => { const stat = fstatSync(fd, { bigint: true }); return Promise.resolve({ device: String(stat.dev), inode: String(stat.ino) }) },
       close: () => { closeSync(fd); return Promise.resolve() },
-    }, record.lock)
+    }, record.lock, true)
     await lease.verify()
     await tryLockExclusive(fd)
     const current = await store.read()
@@ -403,10 +408,10 @@ export class LocalRuntimeOwnerLease {
   /**
    * Commit the allocation reservation before starting its independent owner.
    * @param bootId - kernel boot identity, independent of the wall clock.
-   * @param nativeRange - positively probed native descendant containment, when available.
+   * @param nativeRange - native containment required before this generation starts, when applicable.
    * @returns newly persisted capability; an existing generation is never reopened.
    */
-  create(bootId: string, nativeRange?: 'linux-slice'): Promise<LocalRuntimeOwnerRecord> {
+  create(bootId: string, nativeRange?: LocalRuntimeOwnerRecord['nativeRange']): Promise<LocalRuntimeOwnerRecord> {
     return this.mutate(async () => {
       if (await this.store.read() !== undefined || await this.store.cancelled()) throw new Error('Local runtime generation is already fenced')
       const record = recordSchema.parse({ version: 1, identity: this.store.identity, lock: this.witness,
@@ -428,6 +433,7 @@ export class LocalRuntimeOwnerLease {
       const next = recordSchema.parse(record), current = await this.store.read()
       if (current === undefined || current.nonce !== next.nonce || current.token !== next.token
         || current.nativeRange !== next.nativeRange
+        || current.posixGroupStop !== next.posixGroupStop
         || current.bootId !== next.bootId || JSON.stringify(next.identity) !== JSON.stringify(this.store.identity)
         || next.lock.device !== this.witness.device || next.lock.inode !== this.witness.inode
         || current.url !== undefined && next.url !== current.url
@@ -438,6 +444,21 @@ export class LocalRuntimeOwnerLease {
       if (!transitions[current.phase].includes(next.phase)) throw new Error('Local runtime owner transition is fenced')
       await this.write(next)
       return next
+    })
+  }
+
+  /**
+   * Record the original supervisor's intent to terminate its own POSIX group.
+   * @returns the stopping record. The controller must still acquire the lease and observe the group exit.
+   */
+  recordPosixGroupStop(): Promise<LocalRuntimeOwnerRecord> {
+    return this.mutate(async () => {
+      const current = await this.store.read()
+      if (!this.inherited || current?.phase !== 'stopping' || current.nativeRange !== undefined
+        || current.groupPid !== process.pid) throw new Error('POSIX group stop requires its original supervising process')
+      const stopping = recordSchema.parse({ ...current, posixGroupStop: true })
+      await this.write(stopping)
+      return stopping
     })
   }
 

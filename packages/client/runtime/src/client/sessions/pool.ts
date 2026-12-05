@@ -87,6 +87,8 @@ function targetKey(target: ConnectionRuntimeTarget): string {
  * The runtime assembly supplies the Workspace mirror for each target connection.
  */
 export class SessionRuntimePool implements ISessions {
+  /** Ordered cleanup for the pool and its public service. */
+  readonly lifetime: () => Promise<void>
   readonly searchResultLimit: number
   readonly list: SnapshotStore<SessionListState>
   /** Explicit selection commits from this document, independent of transient list projections. */
@@ -116,7 +118,7 @@ export class SessionRuntimePool implements ISessions {
   private stagedIds: readonly SessionId[] = []
   private readonly retentionSources = new Map<SessionId, ObservableSnapshot<SessionRetainInfo>>()
   private readonly runtimeOperations = new Map<string, { references: number }>()
-  private readonly lifetime = new AbortController()
+  private readonly lifetimeController = new AbortController()
   private directoryRows: readonly SessionSummary[] = []
   private personalDirectory = false
   private aggregatePersonalDirectory = true
@@ -138,6 +140,7 @@ export class SessionRuntimePool implements ISessions {
     private readonly createWorkspaceMirror: (api: ConnectionHandle['api']) => TargetWorkspaceMirror,
     private readonly conversation?: ConversationRuntime,
     timingPolicy?: ProjectUiPolicyRuntime,
+    provideService = true,
   ) {
     this.searchResultLimit = base.searchResultLimit
     const baseEntry: RuntimeEntry = {
@@ -167,9 +170,8 @@ export class SessionRuntimePool implements ISessions {
     this.currentScopeList = createSnapshotStore<SessionListState>(this.list.getSnapshot())
     this.subscribeEntry(baseEntry)
     this.rebuild()
-    rootCtx.reflect.provide('sessions', this, undefined)
     const stopTargets = baseConnection.registerSessionTargetResolver?.(
-      id => this.runtimeTargetFor(id), remoteSessionId,
+      id => this.runtimeTargetFor(id), (endpoint, args) => remoteSessionId(endpoint, args, rootCtx),
       id => this.wireSessionId(id),
       (endpoint, args, scopeWire) => {
         let runtime: string | undefined
@@ -180,7 +182,7 @@ export class SessionRuntimePool implements ISessions {
           if (runtime !== undefined && runtime !== key) throw new Error('Remote request spans different runtimes')
           runtime = key
           return this.wireSessionId(id)
-        }, scopeWire)
+        }, scopeWire, rootCtx)
       },
     )
     const stopRuntime = baseConnection.onRuntimeTarget?.((target) => { this.setBaseRuntimeTarget(target) })
@@ -193,8 +195,10 @@ export class SessionRuntimePool implements ISessions {
     }
     updateTimingAccount()
     const stopTimingAccount = timingPolicy?.subscribe(updateTimingAccount)
-    rootCtx.effect(() => () => {
-      this.lifetime.abort(new Error('Client runtime disposed'))
+    const stopPool = rootCtx.effect(() => () => {
+      this.accountInvalidated = true
+      const failure = new Error('Client runtime disposed')
+      this.lifetimeController.abort(failure)
       stopRuntime?.()
       stopTargets?.()
       stopTimingAccount?.()
@@ -202,12 +206,19 @@ export class SessionRuntimePool implements ISessions {
       this.readTimings.clear()
       for (const entry of this.entries.values()) {
         entry.stopListTiming?.()
-        this.cancelArchiveRead(entry, new Error('Client runtime disposed'))
+        entry.rejectReady?.(failure)
+        this.cancelArchiveRead(entry, failure)
         entry.stop?.()
         entry.stopSubscriptions?.()
         entry.stopResources?.()
       }
     }, 'runtime: session runtime pool')
+    const withdraw = provideService ? rootCtx.reflect.provide('sessions', this, undefined) : undefined
+    this.lifetime = rootCtx.effect(function* () {
+      yield base.lifetime
+      yield stopPool
+      if (withdraw !== undefined) yield withdraw
+    }, 'runtime: pooled sessions lifetime')
   }
 
   private observeListReads(entry: RuntimeEntry, description: HostDescription | undefined): void {
@@ -454,8 +465,8 @@ export class SessionRuntimePool implements ISessions {
 
   /** Lazily start and list one target project runtime. */
   private async runtimeForTarget(target: SessionRuntimeTarget,
-    signal = this.lifetime.signal, prepared = false): Promise<RuntimeEntry | undefined> {
-    signal = AbortSignal.any([signal, this.lifetime.signal])
+    signal = this.lifetimeController.signal, prepared = false): Promise<RuntimeEntry | undefined> {
+    signal = AbortSignal.any([signal, this.lifetimeController.signal])
     signal.throwIfAborted()
     if (this.accountInvalidated) throw new Error('Client account identity was invalidated')
     const metadata = this.directoryRows.find(row => row.runtime !== undefined && targetKey(row.runtime) === targetKey(target))?.runtime
@@ -674,7 +685,7 @@ export class SessionRuntimePool implements ISessions {
   }
 
   async usingRuntime<T>(target: SessionRuntimeTarget, signal: AbortSignal, operation: (signal: AbortSignal) => Promise<T>): Promise<T> {
-    const active = AbortSignal.any([signal, this.lifetime.signal])
+    const active = AbortSignal.any([signal, this.lifetimeController.signal])
     active.throwIfAborted()
     const key = targetKey(target)
     const owner = this.runtimeOperations.get(key) ?? { references: 0 }
@@ -700,7 +711,7 @@ export class SessionRuntimePool implements ISessions {
 
   /** Check whether a Session exists in the target runtime. */
   async ensureSession(target: SessionRuntimeTarget, id: SessionId, signal?: AbortSignal): Promise<boolean> {
-    const active = signal === undefined ? this.lifetime.signal : AbortSignal.any([signal, this.lifetime.signal])
+    const active = signal === undefined ? this.lifetimeController.signal : AbortSignal.any([signal, this.lifetimeController.signal])
     if (this.preparedOperationsAvailable(target)) {
       const response = await this.readPreparedHistory(target, id, active)
       active.throwIfAborted()
@@ -769,7 +780,7 @@ export class SessionRuntimePool implements ISessions {
       void read.completion.then(clear, clear)
     }
     read.waiters++
-    const active = AbortSignal.any([signal, read.controller.signal, this.lifetime.signal])
+    const active = AbortSignal.any([signal, read.controller.signal, this.lifetimeController.signal])
     let abort: (() => void) | undefined
     try {
       await new Promise<void>((resolve, reject) => {
@@ -794,9 +805,9 @@ export class SessionRuntimePool implements ISessions {
     if (entry.connection === undefined) throw new Error('Target runtime has no Workspace transport')
     const owner = this.workspaceManagers.get(entry.key)
     if (owner === undefined) {
-      const { result } = await entry.connection.api.workspace.list({}, AbortSignal.any([signal, this.lifetime.signal]))
+      const { result } = await entry.connection.api.workspace.list({}, AbortSignal.any([signal, this.lifetimeController.signal]))
       signal.throwIfAborted()
-      this.lifetime.signal.throwIfAborted()
+      this.lifetimeController.signal.throwIfAborted()
       if (this.entries.get(entry.key) !== entry) throw new Error('Target runtime was released during Workspace read')
       if (!result.ok) {
         if (result.error.code === 'collaboration-forbidden') throw new WorkspaceResourceError('access-revoked', result.error.message)
@@ -807,7 +818,7 @@ export class SessionRuntimePool implements ISessions {
     }
     const snapshot = await owner.manager.shareRefresh(signal)
     signal.throwIfAborted()
-    this.lifetime.signal.throwIfAborted()
+    this.lifetimeController.signal.throwIfAborted()
     if (this.entries.get(entry.key) !== entry) throw new Error('Target runtime was released during Workspace read')
     if (snapshot === undefined) {
       const failure = owner.manager.getSnapshot().error
@@ -859,7 +870,7 @@ export class SessionRuntimePool implements ISessions {
 
   async createPreparedSession(target: SessionRuntimeTarget, options: SessionCreateOptions, signal: AbortSignal) {
     if (!this.preparedOperationsAvailable(target)) throw new Error('Target Runtime preparation is unavailable')
-    const active = AbortSignal.any([signal, this.lifetime.signal])
+    const active = AbortSignal.any([signal, this.lifetimeController.signal])
     const scoped = { ...options, runtimeTarget: target }
     const ready = await this.rootCtx.waterfall('sessions/prepare-create', scoped, () => Promise.resolve(scoped))
     active.throwIfAborted()
@@ -891,7 +902,7 @@ export class SessionRuntimePool implements ISessions {
 
   /** Create a Session in the target runtime and index its owner. */
   async createSession(target: SessionRuntimeTarget, signal?: AbortSignal, options?: Parameters<Runtime['create']>[0]): Promise<SessionId> {
-    const active = signal === undefined ? this.lifetime.signal : AbortSignal.any([signal, this.lifetime.signal])
+    const active = signal === undefined ? this.lifetimeController.signal : AbortSignal.any([signal, this.lifetimeController.signal])
     const entry = await this.runtimeForTarget(target, active)
     if (entry === undefined) throw new Error('target runtime transport unavailable')
     const id = await entry.runtime.create(options)
@@ -913,7 +924,7 @@ export class SessionRuntimePool implements ISessions {
   ): Promise<SessionId> {
     if (opts.runtimeTarget !== undefined) {
       const target = opts.runtimeTarget
-      return this.usingRuntime(target, this.lifetime.signal, async (signal) => {
+      return this.usingRuntime(target, this.lifetimeController.signal, async (signal) => {
         const owner = await this.runtimeForTarget(target, signal)
         if (owner === undefined) throw new Error('Target Runtime is unavailable')
         const id = await owner.runtime.createOrReuse({ ...opts,
@@ -938,7 +949,7 @@ export class SessionRuntimePool implements ISessions {
   create(opts?: Parameters<Runtime['create']>[0]): Promise<SessionId> {
     const target = opts?.runtimeTarget
     if (target !== undefined) {
-      return this.usingRuntime(target, this.lifetime.signal,
+      return this.usingRuntime(target, this.lifetimeController.signal,
         signal => this.createSession(target, signal, opts))
     }
     const owner = [...this.entries.values()].find(entry => entry.runtime === this.base)
@@ -979,11 +990,12 @@ export class SessionRuntimePool implements ISessions {
     this.publishProvideRevision()
     this.beginNavigation()
     const invalidatedError = new Error('Client account identity was invalidated')
-    this.lifetime.abort(invalidatedError)
+    this.lifetimeController.abort(invalidatedError)
     this.archivedByTarget.clear()
     this.workspaceSnapshots.set([])
     for (const owner of this.workspaceManagers.values()) owner.manager.handleDisconnected()
     for (const entry of this.entries.values()) {
+      entry.rejectReady?.(invalidatedError)
       this.cancelArchiveRead(entry, invalidatedError)
       entry.stopSubscriptions?.()
       entry.runtime.clearWarmCache()
@@ -1064,7 +1076,7 @@ export class SessionRuntimePool implements ISessions {
     const generation = ++this.baseGeneration
     const key = entry?.key ?? 'personal'
     void workspaceBaseline?.then((snapshot) => {
-      if (snapshot === undefined || generation !== this.baseGeneration || this.lifetime.signal.aborted
+      if (snapshot === undefined || generation !== this.baseGeneration || this.lifetimeController.signal.aborted
         || entry !== undefined && entry.key !== key) return
       this.installBaseArchive(key, snapshot)
     }, (error: unknown) => { console.error('[web-runtime] shared Workspace baseline failed:', error) })
@@ -1195,7 +1207,6 @@ export class SessionRuntimePool implements ISessions {
     const baseEntry = [...this.entries.values()].find(entry => entry.runtime === this.base)
     if (baseEntry === undefined) return
     const established = this.baseTargetEstablished
-    this.baseTargetEstablished = true
     if (targetKey(baseEntry.target) === targetKey(target)) {
       // Host descriptions can omit the node. The account directory supplies the current location.
       if (target.nodeId === undefined && baseEntry.target.nodeId !== undefined) return
@@ -1208,7 +1219,12 @@ export class SessionRuntimePool implements ISessions {
       }
       return
     }
-    // The first declaration resolves the bootstrap placeholder; later changes supersede navigation.
+    // Boot-time target resolution is progressive: the bootstrap placeholder,
+    // the connection layer's resolution, and the handshake description can
+    // arrive as separate declarations before the first authority completes.
+    // None of them can invalidate a navigation — no Session opens before the
+    // first connection exists — so supersession arms only once handleConnected
+    // establishes the target; a genuine later change still supersedes.
     if (established) this.beginNavigation()
     this.cancelArchiveRead(baseEntry, new Error('Base runtime target changed'))
     this.baseGeneration++
@@ -1250,25 +1266,26 @@ export class SessionRuntimePool implements ISessions {
    * @returns a Gateway-source reference owned by the invocation.
    */
   retainAgentScope(id: SessionId): SessionReference {
-    const address = parseClientSessionKey(id)
-    const owner = address === undefined
-      ? this.ownerFor(id)
-      : this.entries.get(targetKey(address.runtime))
+    const owner = this.addressOwner(id)
     if (owner === undefined) throw new Error(`sessions.retainAgentScope: unknown session ${id}`)
-    return owner.runtime.retainAgentScope(address === undefined ? id : address.sessionId)
+    return this.retainInEntry(owner, () => owner.runtime.retainAgentScope(this.originalId(id, owner)), false)
   }
 
   retain(target: SessionTarget, options: SessionRetainOptions): SessionReference {
     const id = typeof target === 'string' ? target : target.childSessionId
     const owner = typeof target === 'string' ? this.ownerFor(id) : this.ownerFor(target.parentSessionId)
     if (owner === undefined) throw new Error(`sessions.retain: unknown session ${id}`)
+    return this.retainInEntry(owner, () => owner.runtime.retain(typeof target === 'string' ? this.originalId(target, owner) : {
+      ...target,
+      parentSessionId: this.originalId(target.parentSessionId, owner), childSessionId: this.originalId(target.childSessionId, owner),
+    }, options), true)
+  }
+
+  private retainInEntry(owner: RuntimeEntry, acquire: () => SessionReference, presentationKey: boolean): SessionReference {
     owner.references = (owner.references ?? 0) + 1
     let reference: SessionReference
     try {
-      reference = owner.runtime.retain(typeof target === 'string' ? this.originalId(target, owner) : {
-        ...target,
-        parentSessionId: this.originalId(target.parentSessionId, owner), childSessionId: this.originalId(target.childSessionId, owner),
-      }, options)
+      reference = acquire()
     } catch (error) {
       owner.references--
       this.releaseUnused(this.stagedIds)
@@ -1279,11 +1296,10 @@ export class SessionRuntimePool implements ISessions {
       if (released) return
       released = true
       owner.references = (owner.references ?? 1) - 1
-      reference.release()
-      this.releaseUnused(this.stagedIds)
+      try { reference.release() } finally { this.releaseUnused(this.stagedIds) }
     }
     const owned: SessionReference = {
-      sessionId: clientSessionKey(owner.target, reference.sessionId),
+      sessionId: presentationKey ? clientSessionKey(owner.target, reference.sessionId) : reference.sessionId,
       get binding() { return reference.binding },
       ready: reference.ready,
       release,
@@ -1334,8 +1350,8 @@ export class SessionRuntimePool implements ISessions {
     return source
   }
 
-  open(id: SessionId, options?: { activate?: boolean }): void {
-    this.beginNavigation()
+  open(id: SessionId, options?: { activate?: boolean; preserveNavigation?: boolean }): void {
+    if (options?.preserveNavigation !== true) this.beginNavigation()
     const owner = this.ownerFor(id)
     if (owner === undefined) throw new Error(`sessions.select: unknown session ${id}`)
     this.activeSession = clientSessionKey(owner.target, this.originalId(id, owner))
@@ -1518,6 +1534,7 @@ export class SessionRuntimePool implements ISessions {
   }
 
   observeJob(sessionId: SessionId | undefined, jobId: JobView['id']): () => void {
+    if (this.accountInvalidated) throw new Error('Client account identity was invalidated')
     // Unowned jobs answer on the base runtime; an owned job whose owner is not
     // yet indexed also resolves there — the fenced read then answers
     // job-not-found instead of dead-ending the observation.
@@ -1529,6 +1546,7 @@ export class SessionRuntimePool implements ISessions {
   }
 
   killJob(sessionId: SessionId, jobId: JobView['id']): Promise<boolean> {
+    if (this.accountInvalidated) return Promise.reject(new Error('Client account identity was invalidated'))
     const owner = this.sessionOwners.get(sessionId)
     if (owner === undefined) return this.base.killJob(sessionId, jobId)
     return owner.runtime.killJob(this.originalId(sessionId, owner), jobId)
@@ -1544,7 +1562,7 @@ export class SessionRuntimePool implements ISessions {
   async search(
     query: string, signal: AbortSignal, progress?: (value: SessionSearchProgress) => void,
   ): Promise<RpcResult<{ items: SessionSearchResultItem[]; hasMore: boolean }>> {
-    const active = AbortSignal.any([signal, this.lifetime.signal])
+    const active = AbortSignal.any([signal, this.lifetimeController.signal])
     active.throwIfAborted()
     const entries = [...this.entries.values()]
     const results = new Map<RuntimeEntry, Awaited<ReturnType<Runtime['search']>>>()

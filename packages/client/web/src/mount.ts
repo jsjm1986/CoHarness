@@ -26,21 +26,23 @@ export async function mountClient(ctx: Context, container: HTMLElement): Promise
     const entries = ctx.get('modules')?.entries
     if (entries !== undefined) {
       scope.effect(() => {
+        let active = true
         const start = (): void => {
+          if (!active) return
           void entries.startOptional().catch((error: unknown) => { ctx.logger.warn(error) })
-            .finally(() => { document.documentElement.dataset.dshOptionalSettled = '' })
+            .finally(() => { if (active) document.documentElement.dataset.dshOptionalSettled = '' })
         }
         const idle = (globalThis as {
           requestIdleCallback?: (cb: () => void, options?: { timeout: number }) => number
           cancelIdleCallback?: (handle: number) => void
         })
         if (typeof idle.requestIdleCallback === 'function' && typeof idle.cancelIdleCallback === 'function') {
-          const cancel = idle.cancelIdleCallback
+          const cancel = idle.cancelIdleCallback.bind(idle)
           const handle = idle.requestIdleCallback(start, { timeout: 400 })
-          return () => { cancel(handle) }
+          return () => { active = false; cancel(handle) }
         }
         const timer = setTimeout(start, 0)
-        return () => { clearTimeout(timer) }
+        return () => { active = false; clearTimeout(timer) }
       }, 'web boot: optional entries after renderer mount')
     }
   })

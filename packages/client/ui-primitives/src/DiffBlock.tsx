@@ -3,7 +3,7 @@
 import { useCallback, useMemo, useState } from 'react'
 import clsx from 'clsx'
 import { structuredPatch } from 'diff'
-import { writeClipboard } from './clipboard.ts'
+import { useCopyFeedback } from './use-copy-feedback.ts'
 import { CodeToolbar, type CodeToolbarLabels } from './CodeToolbar.tsx'
 import { languageForPath } from './code-highlighting.ts'
 import { ExpandButton } from './ExpandButton.tsx'
@@ -189,19 +189,11 @@ function copyText(rows: DiffRow[]): string {
 export function DiffBlock({ diffs, maxLines = DEFAULT_DIFF_MAX_LINES, className, labels: copy }: DiffBlockProps) {
   const { rows, added, removed, files } = useMemo(() => buildRows(diffs), [diffs])
   const [expanded, setExpanded] = useState(false)
-  const [copied, setCopied] = useState(false)
   const [wrapped, setWrapped] = useState(false)
   const firstLanguage = diffs[0] === undefined ? undefined : languageForPath(diffs[0].path)
   const language = diffs.every(diff => languageForPath(diff.path) === firstLanguage) ? firstLanguage : undefined
 
-  const onCopy = useCallback(() => {
-    if (copied) return
-    void writeClipboard(copyText(rows)).then((ok) => {
-      if (!ok) return
-      setCopied(true)
-      window.setTimeout(() => { setCopied(false) }, 1000)
-    })
-  }, [copied, rows])
+  const { copied, onCopy } = useCopyFeedback(() => copyText(rows))
 
   const onToggle = useCallback(() => { setExpanded(value => !value) }, [])
 

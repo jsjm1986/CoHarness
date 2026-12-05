@@ -458,3 +458,41 @@ describe('startUserRun', () => {
       .toEqual({ packageId: PACKAGE, reason: 'host-half-failed', ok: false, message: 'vm exploded' })
   })
 })
+
+it('waits for a late Host activation, settles it, and skips the Client mount after disposal', async () => {
+  const entered = Promise.withResolvers<undefined>(), finish = Promise.withResolvers<DynamicCordisHostHalfResult>()
+  const b = boot({ hostHalf: () => { entered.resolve(undefined); return finish.promise } })
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  ask(b)
+  const pending = b.orchestrator.approve(REQ, false)
+  try {
+    await entered.promise
+    let disposed = false
+    const closing = b.orchestrator.dispose().then(() => { disposed = true })
+    await Promise.resolve()
+    expect(disposed).toBe(false)
+    finish.resolve(HOST_OK)
+    await pending
+    await closing
+    expect(b.host.getClientCode).not.toHaveBeenCalled()
+    expect(b.load).not.toHaveBeenCalled()
+    expect(b.answers).toEqual([{ ok: false, reason: 'client-half-failed', pluginRunId: RUN,
+      startedHere: true, message: 'The Client runner is closing' }])
+  } finally { finish.resolve(HOST_OK); log.mockRestore() }
+})
+
+it('waits for the receipt of an already submitted decline', async () => {
+  const receipt = Promise.withResolvers<DynamicCordisResolveAck>()
+  const b = boot({ resolve: () => receipt.promise })
+  ask(b)
+  const declined = b.orchestrator.decline(REQ)
+  let disposed = false
+  const closing = b.orchestrator.dispose().then(() => { disposed = true })
+  try {
+    await Promise.resolve()
+    expect(disposed).toBe(false)
+    expect(b.answers).toEqual([{ ok: false, reason: 'rejected' }])
+    receipt.resolve({ accepted: true })
+    await Promise.all([declined, closing])
+  } finally { receipt.resolve({ accepted: true }) }
+})

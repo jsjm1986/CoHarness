@@ -3,8 +3,8 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { expect, it } from 'vitest'
-import { postgresTestDatabaseUrl } from './postgres-test-database.mjs'
+import { afterAll, expect, it } from 'vitest'
+import { postgresTestDatabaseUrl, provisionPostgresTestDatabase } from './postgres-test-database.mjs'
 import { createDeploymentCommands } from '../src/deployment-commands.ts'
 import { createPostgresPool, runMigrations, transaction } from '../src/postgres/database.ts'
 import { acquireDeploymentDataLock } from '../src/postgres/deployment-lock.ts'
@@ -12,7 +12,10 @@ import { PostgresMaintenanceService } from '../src/postgres/maintenance-service.
 import { resolvePostgresRuntimeContext } from '../src/postgres/runtime-context.ts'
 import { publishRecoveryProtocol } from '../src/peer-backup-recovery-access.ts'
 
-const databaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
+const baseDatabaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
+const isolatedDatabase = baseDatabaseUrl === undefined ? undefined : await provisionPostgresTestDatabase(baseDatabaseUrl)
+const databaseUrl = isolatedDatabase?.url
+afterAll(async () => { await isolatedDatabase?.drop() })
 function command(value: string | undefined, executable: string): string[] {
   if (value === undefined) return [executable]
   const parsed: unknown = JSON.parse(value)

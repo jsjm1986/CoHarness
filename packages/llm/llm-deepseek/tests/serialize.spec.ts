@@ -319,6 +319,12 @@ describe('Messages request conversion', () => {
     expect(request.output_config).toEqual(effort === 'off' ? undefined : { effort })
   })
 
+  it('serializes title requests without thinking on a reasoning route', () => {
+    const request = body([user()], { purpose: 'session-title', reasoningEffort: ReasoningEffortId('high') })
+    expect(request.thinking).toEqual({ type: 'disabled' })
+    expect(request.output_config).toBeUndefined()
+  })
+
   it('disables thinking for the off effort, passes temperature with thinking and refuses unsupported effort', () => {
     expect(body([user()], { reasoningEffort: ReasoningEffortId('off'), temperature: 0 }))
       .toMatchObject({ thinking: { type: 'disabled' }, temperature: 0 })

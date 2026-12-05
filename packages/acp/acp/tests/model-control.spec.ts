@@ -78,7 +78,7 @@ describe('ACP model configuration control', () => {
 
     const options = await control.options()
 
-    expect(listModels).toHaveBeenCalledWith('mock')
+    expect(listModels).toHaveBeenCalledWith('mock', undefined)
     expect(options[0]).toMatchObject({
       type: 'select',
       options: [{ group: 'mock', options: [{ name: 'mock' }] }],

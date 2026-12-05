@@ -30,6 +30,7 @@ export abstract class ZstdFrameDecoderBase implements ZstdFrameDecoder {
     source: Buffer,
     frames: readonly ZstdFrameRange[],
     maxOutputBytes?: number,
+    maxFirstFrameBytes?: number,
   ): Generator<Buffer, void, void>
 
   /** @inheritdoc */

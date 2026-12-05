@@ -1,5 +1,5 @@
-import { access, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { access, writeFile, symlink } from 'node:fs/promises'
+import { join, relative } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
@@ -27,7 +27,7 @@ import WorktreeService, { CREATED_RECORD, worktreeProjection } from '../src/inde
 import type { WorktreeCleanup } from '../src/index.ts'
 import * as removal from '../src/removal.ts'
 import { git, repository, UnusedSandbox } from './harness.ts'
-import { mkdtemp, realpath, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 
 /** Archive tests only use the query service's listing and observation APIs. */
@@ -64,7 +64,7 @@ function agentFor(ctx: Context, session: Session): Agent {
   return agent
 }
 
-async function fixture(options: { cache?: boolean; retainOnArchive?: boolean; maxOutputBytes?: number } = {}) {
+async function fixture(options: { cache?: boolean; retainOnArchive?: boolean; maxOutputBytes?: number; maxCleanupResults?: number } = {}) {
   const temporary = await realpath(await mkdtemp(join(tmpdir(), 'dsh-worktree-archive-')))
   cleanups.push(() => rm(temporary, { recursive: true, force: true }))
   const root = await repository(temporary)
@@ -123,7 +123,7 @@ async function persisted(f: Fixture, session: Session): Promise<void> {
 }
 
 /** A live Session whose store entry the test detaches itself, leaving only its persisted log. */
-function detachable(f: Fixture, id: string, meta: { cwd?: string }): { session: Session; detach: () => void } {
+function detachable(f: Fixture, id: string, meta: { cwd?: string }) {
   const session = f.ctx.sessions.prepare(SessionId(id), { meta })
   const detach = f.ctx.sessions.enter(session)
   f.ctx.sessions.announce(session)
@@ -131,6 +131,34 @@ function detachable(f: Fixture, id: string, meta: { cwd?: string }): { session: 
 }
 
 describe('archive-triggered worktree cleanup', { timeout: 30_000 }, () => {
+  it('retains active attempts and the latest completed results within the configured history', async () => {
+    const f = await fixture({ maxCleanupResults: 1 })
+    const entered = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    cleanups.push(async () => { release.resolve(undefined) })
+    removeCheckout.mockImplementation(async (_ctx, _directory, request) => {
+      if (request.path === f.worktree.path) {
+        entered.resolve(undefined)
+        await release.promise
+      }
+      return false
+    })
+    await f.ctx.workspaceRegistry.archiveSession(f.session.id)
+    await entered.promise
+    const pending = settled(f)
+    const other = f.ctx.sessions.create(SessionId('other-checkout'), { meta: { cwd: f.root } })
+    const otherAgent = agentFor(f.ctx, other)
+    await f.ctx.agents.register(otherAgent)
+    await f.ctx.worktrees.create(otherAgent, { name: 'other' })
+    await f.ctx.workspaceRegistry.archiveSession(other.id)
+    expect(await settled(f, other)).toMatchObject({ status: 'retained' })
+    expect(await f.ctx.worktrees.cleanupOf(f.session, null)).toMatchObject({ status: 'scheduled' })
+    release.resolve(undefined)
+    expect(await pending).toMatchObject({ status: 'retained' })
+    expect(await f.ctx.worktrees.cleanupOf(other, null)).toBeNull()
+    expect(await f.ctx.worktrees.cleanupOf(f.session, null)).toMatchObject({ status: 'retained' })
+  })
+
   it('removes the clean checkout the archived Session created and keeps its branch and commits', async () => {
     const f = await fixture()
     await writeFile(join(f.worktree.path, 'local.txt'), 'not pushed\n')
@@ -260,6 +288,86 @@ describe('archive-triggered worktree cleanup', { timeout: 30_000 }, () => {
     await access(f.worktree.path)
   })
 
+  it('retains a checkout borrowed through a directory alias and skips directories belonging to a different SSH target', async () => {
+    const f = await fixture()
+    const alias = join(f.temporary, 'borrowed-checkout')
+    await mkdir(join(f.worktree.path, 'nested'))
+    await symlink(f.worktree.path, alias, 'junction')
+    const local = f.ctx.sessions.create(SessionId('borrowed-alias'), { meta: { cwd: join(alias, 'nested') } })
+    const remote = '/remote-only/example'
+    f.ctx.sessions.create(SessionId('remote-directory'), { meta: { cwd: remote, sshTarget: 42 } })
+    const resolve = f.ctx.fs.resolve.bind(f.ctx.fs)
+    const reads = vi.spyOn(f.ctx.fs, 'resolve').mockImplementation(async (path, options) => {
+      if (path === remote) throw new Error('Foreign SSH path reached the local filesystem')
+      return resolve(path, options)
+    })
+    await f.ctx.workspaceRegistry.archiveSession(f.session.id)
+    expect(await settled(f)).toMatchObject({ status: 'retained' })
+    await access(f.worktree.path)
+    await f.ctx.workspaceRegistry.unarchiveSession(f.session.id)
+    await f.ctx.workspaceRegistry.archiveSession(local.id)
+    await f.ctx.workspaceRegistry.archiveSession(f.session.id)
+    expect(await settled(f)).toMatchObject({ status: 'removed' })
+    expect(reads.mock.calls.some(([path]) => path === remote)).toBe(false)
+  })
+
+  it('keeps the checkout when directory publication starts before cleanup and completes after admission', async () => {
+    const f = await fixture(), entered = Promise.withResolvers<undefined>(), publish = Promise.withResolvers<undefined>()
+    const other = f.ctx.sessions.create(SessionId('pending-borrower'), { meta: { cwd: f.root } })
+    const borrower = agentFor(f.ctx, other)
+    await f.ctx.agents.register(borrower)
+    const stat = f.ctx.fs.stat.bind(f.ctx.fs), checkout = await f.ctx.fs.resolve(f.worktree.path)
+    let held = false
+    vi.spyOn(f.ctx.fs, 'stat').mockImplementation(async (target, signal) => {
+      const info = await stat(target, signal)
+      if (!held && target.targetKey === checkout.targetKey) {
+        held = true
+        entered.resolve(undefined)
+        await publish.promise
+      }
+      return info
+    })
+    const entering = f.ctx.workingDirectory.set(borrower, f.worktree.path)
+    const joined = Promise.allSettled([entering])
+    try {
+      await entered.promise
+      await f.ctx.workspaceRegistry.archiveSession(f.session.id)
+      const removed = await settled(f)
+      publish.resolve(undefined)
+      expect(await entering).toBe(f.worktree.path)
+      expect(removed).toMatchObject({ status: 'retained' })
+      await access(f.worktree.path)
+    } finally { publish.resolve(undefined); await joined }
+  })
+
+  it('lets working-directory ensure retain its recorded directory on a provider transport failure during removal', async () => {
+    const f = await fixture(), entered = Promise.withResolvers<undefined>(), release = Promise.withResolvers<undefined>()
+    removeCheckout.mockImplementation(async (...args) => {
+      entered.resolve(undefined)
+      await release.promise
+      return actualRemoveCheckout(...args)
+    })
+    cleanups.push(async () => { release.resolve(undefined) })
+    await f.ctx.workingDirectory.set(f.agent, f.root)
+    await f.ctx.workspaceRegistry.archiveSession(f.session.id)
+    await entered.promise
+    const other = f.ctx.sessions.create(SessionId('degraded-reader'), { meta: { cwd: f.root } })
+    const observer = agentFor(f.ctx, other)
+    await f.ctx.agents.register(observer)
+    const resolve = f.ctx.fs.resolve.bind(f.ctx.fs), probed = Promise.withResolvers<undefined>()
+    vi.spyOn(f.ctx.fs, 'resolve').mockImplementation(async (path, options) => {
+      if (path === f.root) { probed.resolve(undefined); throw new Error('fixture provider disconnected') }
+      return resolve(path, options)
+    })
+    const pending = f.ctx.workingDirectory.ensure(observer)
+    const settledRead = Promise.allSettled([pending])
+    try {
+      await probed.promise
+      release.resolve(undefined)
+      expect(await pending).toBe(f.root)
+    } finally { release.resolve(undefined); await settledRead }
+  })
+
   it('treats a subagent child beneath the archived Session as archived', async () => {
     const f = await fixture()
     const child = f.ctx.sessions.create(SessionId('child'), {
@@ -295,8 +403,7 @@ describe('archive-triggered worktree cleanup', { timeout: 30_000 }, () => {
     await persisted(f, owner.session)
     await persisted(f, bystander.session)
     await registration()
-    owner.detach()
-    bystander.detach()
+    await Promise.all([owner.detach(), bystander.detach()])
     expect(f.ctx.sessions.get(owner.session.id)).toBeUndefined()
     const inspect = vi.spyOn(f.ctx.sessionQuery, 'inspectSession')
     await f.ctx.workspaceRegistry.archiveSession(owner.session.id)
@@ -328,7 +435,7 @@ describe('archive-triggered worktree cleanup', { timeout: 30_000 }, () => {
     const nowhere = detachable(f, 'cold-nowhere', {})
     await f.ctx.sessionProjectionCache.write(nowhere.session)
     await persisted(f, nowhere.session)
-    nowhere.detach()
+    await nowhere.detach()
     await f.ctx.workspaceRegistry.archiveSession(f.session.id)
     expect(await settled(f)).toMatchObject({ status: 'removed' })
   })
@@ -337,7 +444,7 @@ describe('archive-triggered worktree cleanup', { timeout: 30_000 }, () => {
     const f = await fixture()
     const borrower = detachable(f, 'cold-borrower', { cwd: f.worktree.path })
     await persisted(f, borrower.session)
-    borrower.detach()
+    await borrower.detach()
     expect(f.ctx.sessions.get(borrower.session.id)).toBeUndefined()
     await f.ctx.workspaceRegistry.archiveSession(f.session.id)
     expect(await settled(f)).toMatchObject({ status: 'retained' })
@@ -392,7 +499,7 @@ describe('archive-triggered worktree cleanup', { timeout: 30_000 }, () => {
     expect(await f.ctx.workingDirectory.ensure(f.agent)).toBe(f.worktree.path)
   })
 
-  it('holds directory entry into a checkout being removed and leaves other paths alone', async () => {
+  it.each(['absolute', 'relative', 'relative alias subdirectory'] as const)('holds %s directory entry into a checkout being removed and leaves other paths alone', async (spelling) => {
     const f = await fixture()
     const entered = Promise.withResolvers<undefined>()
     const release = Promise.withResolvers<undefined>()
@@ -410,9 +517,21 @@ describe('archive-triggered worktree cleanup', { timeout: 30_000 }, () => {
     await f.ctx.agents.register(otherAgent)
     expect(await f.ctx.workingDirectory.ensure(otherAgent)).toBe(f.root)
     let settledEntry = false
-    const entering = f.ctx.workingDirectory.set(otherAgent, f.worktree.path)
+    const target = spelling === 'absolute' ? f.worktree.path : spelling === 'relative' ? relative(f.root, f.worktree.path) : 'checkout-link/nested'
+    if (spelling === 'relative alias subdirectory') {
+      await mkdir(join(f.worktree.path, 'nested'))
+      await symlink(f.worktree.path, join(f.root, 'checkout-link'), 'junction')
+    }
+    const resolved = await f.ctx.fs.resolve(target, { cwd: f.root })
+    const compared = Promise.withResolvers<undefined>(), contains = f.ctx.fs.contains.bind(f.ctx.fs)
+    vi.spyOn(f.ctx.fs, 'contains').mockImplementation((parent, child) => {
+      const result = contains(parent, child)
+      if (result && child.targetKey === resolved.targetKey) compared.resolve(undefined)
+      return result
+    })
+    const entering = f.ctx.workingDirectory.set(otherAgent, target)
       .then(() => { settledEntry = true }, () => { settledEntry = true })
-    await new Promise(resolve => setTimeout(resolve, 20))
+    await Promise.race([compared.promise, entering])
     expect(settledEntry).toBe(false)
     release.resolve(undefined)
     await entering
@@ -425,7 +544,7 @@ describe('archive-triggered worktree cleanup', { timeout: 30_000 }, () => {
     const f = await fixture()
     const cold = detachable(f, 'cold-empty', { cwd: f.root })
     await persisted(f, cold.session)
-    cold.detach()
+    await cold.detach()
     await f.ctx.workspaceRegistry.archiveSession(cold.session.id)
     // A cold Session's creations are only known once its log or cache was read, so the placeholder settles to nothing.
     expect(await settled(f, cold.session)).toBeNull()

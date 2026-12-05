@@ -11,7 +11,7 @@ kind: "package-reference"
 
 ## 概述
 
-控制器在 Remote 传输上暴露 `status`、`attach`、`listGrants`、`grant`、`setLevel`、`revoke` 与 `audit`。会话作用域调用（`status`、`attach`）绑定被寻址会话用于授权匹配，principal 取自验证过的请求断言；管理调用额外要求管理员角色。独立部署中本地操作员同时具备两种角色。
+控制器在 Remote 传输上暴露 `status`、`confirm`、`attach`、`listGrants`、`grant`、`setLevel`、`revoke` 与 `audit`。会话作用域调用（`status`、`confirm`、`attach`）绑定被寻址会话用于授权匹配，principal 取自验证过的请求断言；管理调用额外要求管理员角色。独立部署中本地操作员同时具备两种角色。
 
 ## 目录
 

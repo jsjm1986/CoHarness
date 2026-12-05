@@ -78,6 +78,7 @@ export function createMemorySource(deps: MemorySourceDeps): MemoryInjected {
   }
   const listeners = new Set<() => void>()
   let epoch = 0
+  let entriesRequest = 0
   let disposers: readonly (() => void)[] = []
   const publish = (next: MemorySnapshot): void => {
     snapshot = next
@@ -87,13 +88,14 @@ export function createMemorySource(deps: MemorySourceDeps): MemoryInjected {
     snapshot.scopes.find(view => scopeKeyOf(view.scope) === key)?.scope
 
   const loadEntries = async (scope: MemoryScope, key: string, current: number): Promise<void> => {
+    const request = ++entriesRequest
     let result: RemoteResult<MemoryEntry[]>
     try {
       result = await deps.list(scope)
     } catch {
       result = { ok: false, error: undefined as never }
     }
-    if (current !== epoch || snapshot.selected !== key) return
+    if (current !== epoch || request !== entriesRequest || snapshot.selected !== key) return
     publish(result.ok
       ? { ...snapshot, entries: result.value, entriesFailed: false }
       : { ...snapshot, entries: undefined, entriesFailed: true })
@@ -139,7 +141,7 @@ export function createMemorySource(deps: MemorySourceDeps): MemoryInjected {
     const result = await run()
     // An acknowledged write re-reads everything rather than merging, so the
     // page mirrors the durable store the same way a changed-event refresh does.
-    if (result.ok && result.value.ok) void load()
+    if (result.ok && result.value.ok && listeners.size > 0) void load()
     return result
   }
 

@@ -10,9 +10,8 @@ import { isDeepStrictEqual } from 'node:util'
 import {
   CompactionId,
   ManualCompactionError,
+  ToolPairingIndex,
   compactCheckpointSource,
-  toolPairingBalancedAfter,
-  toolPairingBalancedBefore,
 } from '@deepseek-ai/dsh-compaction'
 import type { CompactionResult } from '@deepseek-ai/dsh-compaction'
 import type { CommandId } from '@deepseek-ai/dsh-commands/brand'
@@ -25,8 +24,9 @@ import { frameSummary } from './summarizer.ts'
 import type { SummarizationInput, SummaryResult } from './summarizer.ts'
 interface RegionDependencies {
   readonly meter: TokenMeter
-  summarize(input: SummarizationInput, agent: Agent, signal?: AbortSignal): Promise<SummaryResult>
-  recover(error: unknown, agent: Agent, sourceEventSeqs: readonly SessionSeq[], signal?: AbortSignal): boolean
+  readonly pairing: ToolPairingIndex
+  summarize(input: SummarizationInput, agent: Agent, signal: AbortSignal): Promise<SummaryResult>
+  recover(error: unknown, agent: Agent, sourceEventSeqs: readonly SessionSeq[], signal: AbortSignal): boolean
 }
 
 /** One validated inclusive span of current surface positions. */
@@ -112,12 +112,14 @@ function systemHead(session: Session, headSeq: SessionSeq): SessionEvent<'system
  * @param session - session supplying authoritative current surface positions.
  * @param measurement - unified pressure and surface measurement from the conversation meter.
  * @param retainTokens - minimum recent tail budget retained verbatim.
+ * @param pairing - cache owned by the compaction plugin, or a fresh index for an isolated selection.
  * @returns the inclusive positional seq range to compact, or `null`.
  */
 export function selectCompactableRange(
   session: Session,
   measurement: TokenMeasurement,
   retainTokens: number,
+  pairing = new ToolPairingIndex(),
 ): { start: SessionSeq; end: SessionSeq } | null {
   const pricedNodes = measurement.nodes
   if (pricedNodes.length === 0) return null
@@ -142,7 +144,7 @@ export function selectCompactableRange(
 
   while (keepFromIdx > firstIdx) {
     // oxlint-disable-next-line typescript/no-non-null-assertion
-    if (toolPairingBalancedBefore(session, surfaceNodes[keepFromIdx]!)) break
+    if (pairing.balanced(session, surfaceNodes[keepFromIdx]!, 0)) break
     keepFromIdx -= 1
   }
   if (keepFromIdx <= firstIdx) return null
@@ -167,7 +169,7 @@ export function selectCompactableRange(
  * @param end - inclusive last surface-node seq.
  * @param agent - agent used by the summarizer.
  * @param options - bracket owner, stability rule, and optional durability checkpoint.
- * @param signal - optional summarization cancellation signal.
+ * @param signal - provider and caller cancellation for the accepted compaction.
  * @returns the successful durable compaction result.
  */
 export async function compactSurfaceRegion(
@@ -177,10 +179,10 @@ export async function compactSurfaceRegion(
   end: SessionSeq,
   agent: Agent,
   options: CompactionTransactionOptions,
-  signal?: AbortSignal,
+  signal: AbortSignal,
 ): Promise<CompactionResult> {
-  if (options.owner === null) signal?.throwIfAborted()
-  const selection = validateSurfaceRegion(session, start, end)
+  signal.throwIfAborted()
+  const selection = validateSurfaceRegion(session, start, end, dependencies.pairing)
   const entryState = inspectCompactionEntryState(session)
   assertCompactionInactive(
     entryState.unmatchedCompactionStart,
@@ -217,6 +219,7 @@ export async function compactSurfaceRegion(
   let closed = false
   let closing = false
   let stage: TransactionFailure['stage'] = 'summary'
+  let unappliedSummary: SessionEvent<'compaction/summary'>['data'] | undefined
 
   try {
     const prepared = prepareCompaction(dependencies, session, selection)
@@ -229,10 +232,18 @@ export async function compactSurfaceRegion(
       assertStable,
       signal,
     )
-    if (options.owner === null) signal?.throwIfAborted()
+    unappliedSummary = compactionSummaryRecord(startEvent, summarized)
+    signal.throwIfAborted()
+    // The framed checkpoint uses the same text price for every resolved route.
+    const framedSummaryTokenCount = dependencies.meter.estimateMessage(summarized.checkpointMessage)
+    if (framedSummaryTokenCount >= summarized.shadowedRouteTokenCount) {
+      throw new Error(
+        `summary is not smaller than the shadowed content (${framedSummaryTokenCount} estimated framed tokens >= ${summarized.shadowedRouteTokenCount})`,
+      )
+    }
     assertStable(dependencies, session, summarized)
     stage = 'commit'
-    const pending = commitCompactionBody(session, startEvent, summarized)
+    const pending = commitCompactionBody(session, startEvent, unappliedSummary, summarized.checkpointMessage)
     closing = true
     const endEvent = session.append('compaction/end', lifecycle)
     closed = true
@@ -242,7 +253,10 @@ export async function compactSurfaceRegion(
     if (!closing) {
       closing = true
       try {
-        session.append('compaction/end', { ...lifecycle, error: errorChain(error) })
+        session.append('compaction/end', {
+          ...lifecycle, error: errorChain(error),
+          ...unappliedSummary === undefined ? {} : { unappliedSummary },
+        })
         closed = true
       } catch (closeError: unknown) {
         failure = { error: closeError, stage: 'commit' }
@@ -258,7 +272,7 @@ export async function compactSurfaceRegion(
     }
   }
 
-  if (options.owner === null) signal?.throwIfAborted()
+  if (options.owner === null) signal.throwIfAborted()
   if (failure !== undefined) {
     if (options.owner === null) throwManualFailure(failure)
     throw failure.error
@@ -334,23 +348,22 @@ export function assertNoActiveCompaction(session: Session, stage: string): void 
 }
 
 /** Validate one requested surface-position span before asynchronous work begins. */
-function validateSurfaceRegion(session: Session, start: SessionSeq, end: SessionSeq): SurfaceSelection {
+function validateSurfaceRegion(session: Session, start: SessionSeq, end: SessionSeq, pairing: ToolPairingIndex): SurfaceSelection {
   const nodes = session.surface.nodes
   const startIdx = nodes.indexOf(start)
   const endIdx = nodes.indexOf(end)
   if (startIdx === -1) throw new Error(`compactRegion: start seq ${start} not found in surface`)
   if (endIdx === -1) throw new Error(`compactRegion: end seq ${end} not found in surface`)
+  if (startIdx === 0 && systemHead(session, start) !== undefined) throw new Error('compactRegion: cannot replace the system prompt')
   if (startIdx > endIdx) {
     throw new Error(
       `compactRegion: start seq ${start} (position ${startIdx}) is after end seq ${end} (position ${endIdx}) on the surface`,
     )
   }
-  // oxlint-disable-next-line typescript/no-non-null-assertion
-  if (!toolPairingBalancedBefore(session, nodes[startIdx]!)) {
+  if (!pairing.balanced(session, start, 0)) {
     throw new Error(`compactRegion: start seq ${start} is not a balanced boundary (would split a step's tool-call/result pair)`)
   }
-  // oxlint-disable-next-line typescript/no-non-null-assertion
-  if (!toolPairingBalancedAfter(session, nodes[endIdx]!)) {
+  if (!pairing.balanced(session, end, 1)) {
     throw new Error(`compactRegion: end seq ${end} is not a balanced boundary (would split a step, or the step is still open)`)
   }
 
@@ -391,35 +404,26 @@ async function summarizeCompaction(
   compactionId: CompactionResult['compactionId'],
   sourceCommandId: CommandId | undefined,
   assertStable: StabilityCheck,
-  signal?: AbortSignal,
+  signal: AbortSignal,
 ): Promise<SummarizedCompaction> {
   let summaryResult: SummaryResult
   for (;;) {
-    signal?.throwIfAborted()
+    signal.throwIfAborted()
     try {
       summaryResult = await dependencies.summarize(prepared.input, agent, signal)
       break
     } catch (error: unknown) {
-      if (signal?.aborted === true) throw error
+      if (signal.aborted) throw error
       assertStable(dependencies, agent.session, prepared)
       if (!dependencies.recover(error, agent, prepared.shadowedSeqs, signal)) throw error
       prepared = prepareCompaction(dependencies, agent.session,
-        validateSurfaceRegion(agent.session, prepared.start, prepared.end))
+        validateSurfaceRegion(agent.session, prepared.start, prepared.end, dependencies.pairing))
     }
   }
   const checkpointMessage = createUserMessage({
     content: frameSummary(summaryResult.summary),
     source: compactCheckpointSource(compactionId, sourceCommandId),
   })
-  // The checkpoint is text-only, so its fixed-heuristic price IS its route
-  // price; comparing it against the span's route price asks the real
-  // question — does the replacement lower the next request's pressure.
-  const framedSummaryTokenCount = dependencies.meter.estimateMessage(checkpointMessage)
-  if (framedSummaryTokenCount >= prepared.shadowedRouteTokenCount) {
-    throw new Error(
-      `summary is not smaller than the shadowed content (${framedSummaryTokenCount} estimated framed tokens >= ${prepared.shadowedRouteTokenCount})`,
-    )
-  }
   return {
     ...prepared,
     ...summaryResult,
@@ -451,7 +455,7 @@ function assertSelectedSpanStable(
 ): void {
   let current: SurfaceSelection
   try {
-    current = validateSurfaceRegion(session, prepared.start, prepared.end)
+    current = validateSurfaceRegion(session, prepared.start, prepared.end, dependencies.pairing)
   } catch (error: unknown) {
     throw new SurfaceChangedError(
       'compaction: the selected span is no longer a valid replacement target',
@@ -467,12 +471,11 @@ function assertSelectedSpanStable(
   }
 }
 
-/** Append one completed summary record and replacement body without yielding. */
-function commitCompactionBody(
-  session: Session,
+/** Capture the completed model call even if its replacement cannot be published. */
+function compactionSummaryRecord(
   startEvent: SessionEvent<'compaction/start'>,
   summarized: SummarizedCompaction,
-): Omit<CompactionResult, 'endSeq'> {
+): SessionEvent<'compaction/summary'>['data'] {
   const {
     start,
     end,
@@ -483,12 +486,11 @@ function commitCompactionBody(
     model,
     maxTokens,
     usage,
-    checkpointMessage,
   } = summarized
   const callRecord = summarized.llmStreamCall === true
     ? { rawOutput: summarized.rawOutput, llmStreamCall: true as const }
     : summarized.rawOutput === undefined ? {} : { rawOutput: summarized.rawOutput }
-  const summaryEvent = session.append('compaction/summary', {
+  return {
     compactionId: startEvent.data.compactionId,
     ...startEvent.data.sourceCommandId === undefined
       ? {}
@@ -502,18 +504,31 @@ function commitCompactionBody(
     model,
     ...maxTokens === undefined ? {} : { maxTokens },
     ...usage === undefined ? {} : { usage },
-  })
-  session.append('user/message', checkpointMessage, {
-    surfaceOp: { op: 'replace', startSeq: start, endSeq: end },
-    sourceEventSeqs: [startEvent.seq, summaryEvent.seq, ...shadowedSeqs],
-  })
+  }
+}
+
+/** Publish the shadow price and the replacement in one validated Session batch. */
+function commitCompactionBody(
+  session: Session,
+  startEvent: SessionEvent<'compaction/start'>,
+  record: SessionEvent<'compaction/summary'>['data'],
+  checkpointMessage: UserMessage,
+): Omit<CompactionResult, 'endSeq'> {
+  const { compactionId, sourceCommandId, summary, shadowedRange, shadowedSeqs, shadowedTokenCount } = record
+  const { start, end } = shadowedRange
+  const summarySeq = SessionSeq(session.seq)
+  session.append([
+    ['compaction/summary', record],
+    ['user/message', checkpointMessage, {
+      surfaceOp: { op: 'replace', startSeq: start, endSeq: end },
+      sourceEventSeqs: [startEvent.seq, summarySeq, ...shadowedSeqs],
+    }],
+  ])
   return {
-    compactionId: startEvent.data.compactionId,
-    ...startEvent.data.sourceCommandId === undefined
-      ? {}
-      : { sourceCommandId: startEvent.data.sourceCommandId },
+    compactionId,
+    ...sourceCommandId === undefined ? {} : { sourceCommandId },
     startSeq: startEvent.seq,
-    summarySeq: summaryEvent.seq,
+    summarySeq,
     summary,
     shadowedRange: { start, end },
     shadowedSeqs: [...shadowedSeqs],

@@ -27,6 +27,7 @@ import {
   MAX_TOKENS_FIELDS,
   MODALITIES,
   PiAiCatalogError,
+  createCatalogProviders,
   resolveRouteModels,
   SUPPORTED_THINKING_FORMATS,
   THINKING_LEVELS,
@@ -386,12 +387,13 @@ export const Config: z<Config> = z.object({
  * edits to another provider. Removed profiles require no catalog validation.
  * @param config - the resolved section to check.
  * @param previous - current resolved section; omission checks every provider.
+ * @param installed - the owning adapter's catalog, or an isolated catalog for standalone callers.
  * @throws Error naming the route and configuration entry that cannot be served.
  */
-export function assertServiceable(config: Config, previous?: Config): void {
+export function assertServiceable(config: Config, previous?: Config, installed = createCatalogProviders()): void {
   const changed = Object.fromEntries(Object.entries(config.providers ?? {}).filter(([provider, profile]) =>
     !deepEqualJson(profile, previous?.providers?.[provider])))
-  resolveProfiles(changed)
+  resolveProfiles(changed, 'strict', installed)
 }
 
 /** Reject removed pre-release profile fields and name their replacements. */
@@ -432,11 +434,13 @@ function assertValidHeaders(provider: string, headers: Readonly<Record<string, s
  * routes. An omitted dict resolves to the empty, dormant route set.
  * @param providers - configured provider profiles keyed by route.
  * @param validation - writes require a complete catalog; stored reads retain catalog diagnostics.
+ * @param installed - the owning adapter's catalog, or an isolated catalog for standalone callers.
  * @returns validated profiles in configuration order.
  */
 export function resolveProfiles(
   providers: Readonly<Record<string, PiAiProviderProfile>> | undefined,
   validation: 'strict' | 'deferred' = 'strict',
+  installed = createCatalogProviders(),
 ): Map<string, ResolvedPiAiProviderProfile> {
   if (Array.isArray(providers)) {
     throw new Error('llm-pi-ai: providers is now a dict keyed by provider route, not an array of profiles')
@@ -446,9 +450,6 @@ export function resolveProfiles(
   for (const [provider, source] of entries) {
     rejectRemovedFields(provider, source)
     if (provider.length === 0) throw new Error('llm-pi-ai: provider names must be non-empty')
-    if (source.baseURL !== undefined && source.baseURL.length === 0) {
-      throw new Error(`llm-pi-ai: provider "${provider}" has an empty baseURL`)
-    }
     if (source.displayName !== undefined && source.displayName.length === 0) {
       throw new Error(`llm-pi-ai: provider "${provider}" has an empty displayName`)
     }
@@ -498,6 +499,11 @@ export function resolveProfiles(
     let piProvider: Provider | undefined
     let catalogError: string | undefined
     try {
+      if (source.baseURL === '') throw new PiAiCatalogError(`llm-pi-ai: provider "${provider}" has an empty baseURL`)
+      if (source.baseURL !== undefined
+        && (!URL.canParse(source.baseURL) || !/^https?:$/u.test(new URL(source.baseURL).protocol))) {
+        throw new PiAiCatalogError(`llm-pi-ai: provider "${provider}" requires an absolute HTTP(S) baseURL`)
+      }
       catalog = resolveRouteModels({
         provider,
         ...source.api === undefined ? {} : { api: source.api },
@@ -508,7 +514,7 @@ export function resolveProfiles(
         defaultInput,
         defaultContextWindow: source.defaultContextWindow ?? DEFAULT_CONTEXT_WINDOW,
         defaultMaxTokens: source.defaultMaxTokens ?? DEFAULT_MAX_TOKENS,
-      }, validation)
+      }, validation, installed)
       catalogError = catalog.modelErrors.values().next().value
       piProvider = buildProvider({
         provider,
@@ -517,7 +523,7 @@ export function resolveProfiles(
         ...source.baseURL === undefined ? {} : { baseURL: source.baseURL },
         models: catalog.models,
         namesCredential: source.apiKeyEnv !== undefined,
-      })
+      }, installed)
     } catch (error) {
       if (validation === 'strict' || !(error instanceof PiAiCatalogError)) throw error
       catalogError ??= error.message

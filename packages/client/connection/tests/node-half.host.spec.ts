@@ -8,6 +8,7 @@ import type { AddressInfo } from 'node:net'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { ApiProxy } from '@deepseek-ai/dsh-host-apiproxy/api'
 import type { AttachmentStore } from '@deepseek-ai/dsh-attachment'
+import { credentialKey } from '@deepseek-ai/dsh-credentials'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import { RpcId, type ClientRequest } from '@deepseek-ai/dsh-host-apiproxy/api'
 import { requestInteractions } from '@deepseek-ai/dsh-host-apiproxy/api/request-scope'
@@ -141,6 +142,30 @@ function browserCookie(connection: HostConnectionHandle, authority: string): str
 }
 
 describe('connection node half', () => {
+  it('keeps the root launch URL across Connection reload and cookie key rotation', async () => {
+    const installed = await mounted()
+    const { ctx } = installed
+    const host = '127.0.0.1:3080'
+    const base = 'http://' + host
+    try {
+      const issued = new URL(installed.connection.authenticatedUrl(base))
+      const firstCookie = browserCookie(installed.connection, host)
+      await installed.dispose()
+      await ctx.credentials.deleteRecord(credentialKey('client-connection', 'browser-session'))
+      await ctx.plugin({ inject: [...inject], apply }).await()
+      const reloaded = ctx.get('connection') as HostConnectionHandle
+      expect(reloaded.authenticatedUrl(base)).toBe(issued.href)
+      const declined = fakeResponse()
+      expect(reloaded.authorizeIndex(fakeRequest({ host, cookie: firstCookie }, '/'), declined.response)).toBe(false)
+      expect(declined.state.status).toBe(401)
+      const exchanged = fakeResponse()
+      expect(reloaded.authorizeIndex(fakeRequest({ host }, issued.pathname + issued.search), exchanged.response)).toBe(false)
+      expect(exchanged.state.status).toBe(303)
+      const renewed = browserCookie(reloaded, host)
+      expect(reloaded.authorizeIndex(fakeRequest({ host, cookie: renewed }, '/'), fakeResponse().response)).toBe(true)
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it.each([false, true])('publishes the project tail cache permission only on explicit opt-in (%s)', async (enabled) => {
     const host = await mounted(enabled ? { allowProjectLocalTailCache: true } : undefined)
     try {
@@ -658,7 +683,7 @@ describe('connection node half', () => {
     const routes: WebRoute[] = []
     provideBrowserCredentials(ctx)
     ctx.provide('webServer', fakeHttpServer(routes, []) as WebServer)
-    const fiber = ctx.plugin({ inject: [...inject], apply })
+    const fiber = ctx.plugin({ inject: [...inject], apply }, { maxRequestBodyBytes: 1024 })
     await fiber.await()
     expect(routes).toHaveLength(1)
     expect(routes[0]).toMatchObject({ kind: 'prefix', path: API_PATH })
@@ -688,6 +713,11 @@ describe('connection node half', () => {
       rpcId: 'rpc-dedicated',
       result: { ok: true, value: { accepted: true } },
     })
+    const oversized = fakeResponse()
+    await route!.handler(fakePost({
+      host: '127.0.0.1:3080', cookie: browserCookie(connection, '127.0.0.1:3080'),
+    }, '/rpc/goals/create', { ...request, payload: { text: 'x'.repeat(1024) } }), oversized.response)
+    expect(oversized.state.status).toBe(413)
     expect(calls).toEqual([{
       endpoint: 'goals/create',
       payload: { args: { agentId: 'agent-1' } },
@@ -1085,4 +1115,31 @@ describe('connection node half over a real HTTP server', () => {
       await dispose()
     }
   })
+})
+
+it('keeps the admitted interaction mode bound until ingress unregisters', async () => {
+  const ctx = new Context()
+  const routes: WebRoute[] = []
+  const observed: string[] = []
+  const observations: Promise<unknown>[] = []
+  const server = fakeHttpServer(routes, [])
+  const register = server.register
+  server.register = (route) => {
+    const off = register(route)
+    return () => {
+      observations.push(ctx.waterfall('connection/request', { kind: 'http', pathname: '/api/session.list', headers: {},
+        url: '/api/session.list?interactions=none' }, async () => { observed.push(requestInteractions()) }))
+      off()
+    }
+  }
+  provideBrowserCredentials(ctx)
+  ctx.provide('webServer', server as WebServer)
+  const fiber = ctx.plugin({ inject: [...inject], apply })
+  try {
+    await fiber.await()
+    await fiber.dispose()
+    await Promise.all(observations)
+    expect(observed).toEqual(['none'])
+    expect(routes).toHaveLength(0)
+  } finally { await ctx.fiber.dispose() }
 })

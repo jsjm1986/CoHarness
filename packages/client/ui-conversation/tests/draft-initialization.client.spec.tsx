@@ -76,6 +76,7 @@ describe('draft initialization', () => {
     // The composer shell materializes later and is born holding the text —
     // initialization precedes the first input-model read.
     expect(b.draft(OTHER)).toBe('seed text')
+    expect(b.runtime.sessions.retainInfo(OTHER).getSnapshot().retainedBy.composer).toBe(1)
     expect(b.prompt).not.toHaveBeenCalled()
     await b.runtime.dispose()
   })

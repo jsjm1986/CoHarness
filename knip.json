@@ -69,6 +69,7 @@
     },
     "examples": {
       "entry": [
+        "headless-agent/tests/fixtures/background-job-admission.ts",
         "headless-agent/tests/fixtures/cli-mock-llm.ts",
         "headless-agent/tests/fixtures/cold-preset-model.ts",
         "headless-agent/tests/fixtures/memory-mock-llm.ts",
@@ -87,6 +88,7 @@
         "acp-agent/tests/fixtures/child-question-tripwire.ts",
         "acp-agent/tests/fixtures/parent-sandbox-override.ts",
         "acp-agent/tests/fixtures/partial-landlock-sandbox.ts",
+        "acp-agent/tests/fixtures/pwsh-close-failure.ts",
         "acp-agent/tests/fixtures/missing-runner-completion-waiter.ts",
         "acp-agent/tests/fixtures/subagent-durability-failure.ts",
         "acp-agent/tests/fixtures/subagent-current-model.ts",
@@ -194,9 +196,6 @@
       "project": [
         "src/**/*.ts",
         "tests/**/*.ts"
-      ],
-      "ignoreDependencies": [
-        "zod"
       ]
     },
     "packages/client/ui-primitives": {

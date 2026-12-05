@@ -225,6 +225,11 @@ describe('StatsLine', () => {
       tokenUsageValue: tokenUsage(Number.MAX_SAFE_INTEGER - 1, 1),
       expected: 'Cache hit 99.99999999999999%',
     },
+    {
+      actual: 'one recorded miss smaller than the precision of the cumulative total',
+      tokenUsageValue: tokenUsage(Number.MAX_SAFE_INTEGER + 1, 1),
+      expected: 'Cache hit 99.99999999999999%',
+    },
     { actual: '100%', tokenUsageValue: tokenUsage(10_000, 0), expected: 'Cache hit 100%' },
   ])('formats an actual $actual cache-hit ratio as $expected', ({ tokenUsageValue, expected }) => {
     const { source } = makeSource({ nodes: [assistant(1, 1)] })

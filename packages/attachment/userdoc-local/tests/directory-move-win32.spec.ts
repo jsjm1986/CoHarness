@@ -10,9 +10,14 @@ const native = vi.hoisted(() => ({
   fail: '' as string, nativeCode: 183, failOpen: 2, badAttributes: false, badIdentity: false,
   closeFailure: false, unloadFailure: false, bindingFailure: false, callbackFailure: undefined as Error | string | undefined,
   asyncError: undefined as Error | string | undefined, asyncMoveResult: undefined as number | undefined,
+  placeholder: undefined as 'directory' | 'file' | undefined,
+  source: undefined as 'directory' | 'file' | undefined,
 }))
 
 vi.mock('node:fs/promises', () => ({ lstat: async (path: string) => {
+  if (native.placeholder !== undefined && path.endsWith(join('b', 'target'))) {
+    return { isFile: () => native.placeholder === 'file' }
+  }
   const selected = [...native.opened].find(([, opened]) => opened === toNamespacedPath(path))
   if (selected === undefined) throw new Error('The adapter inspected a directory without owning its handle.')
   return { isDirectory: () => true, isSymbolicLink: () => false, dev: 1n, ino: BigInt(selected[0] + (native.badIdentity ? 1 : 0)) }
@@ -41,7 +46,9 @@ vi.mock('koffi', () => ({ default: { load: () => ({
       if (name === 'GetFileInformationByHandle') {
         const info = args[1]
         if (!Buffer.isBuffer(info)) throw new Error('The adapter must retain a native file-information buffer.')
-        info.writeUInt32LE(native.badAttributes ? 0x410 : 0x10, 0)
+        const opened = native.opened.get(Number(args[0]))
+        const sourceFile = native.source === 'file' && opened !== undefined && opened.endsWith('source')
+        info.writeUInt32LE(native.badAttributes ? 0x410 : sourceFile ? 0x20 : 0x10, 0)
         info.writeUInt32LE(1, 28); info.writeUInt32LE(0, 44); info.writeUInt32LE(Number(args[0]), 48)
         return 1
       }
@@ -73,6 +80,7 @@ beforeEach(() => {
   native.badAttributes = false; native.badIdentity = false; native.closeFailure = false; native.unloadFailure = false
   native.bindingFailure = false; native.callbackFailure = undefined
   native.asyncError = undefined; native.asyncMoveResult = undefined
+  native.placeholder = undefined; native.source = undefined
 })
 
 function move<T>(operation: Parameters<typeof withWindowsDirectoryMove<T>>[3], expectedRoot?: { device: string; inode: string }) {
@@ -96,6 +104,36 @@ it('owns every non-reparse parent without delete sharing through write-through r
   expect(native.shares).toEqual([3, 3, 3])
   expect(native.moveFlags).toEqual([8])
   expectClosed()
+})
+
+it.each(['directory', 'file'] as const)('only replaces the private placeholder when it is a regular file: %s', async (type) => {
+  native.placeholder = type
+  native.source = 'file'
+  await move(async (scope) => {
+    if (type === 'file') await scope.replaceFile()
+    else await expect(scope.replaceFile()).rejects.toThrow('regular private move placeholder')
+    expect(scope.renamed).toBe(type === 'file')
+  })
+  expect(native.moveFlags).toEqual(type === 'file' ? [9] : [])
+  expectClosed()
+})
+
+it('refuses a replacing move whose source is not a regular file', async () => {
+  native.placeholder = 'file'
+  await move(async (scope) => {
+    await expect(scope.replaceFile()).rejects.toThrow('regular private move source')
+    expect(scope.renamed).toBe(false)
+  })
+  expect(native.moveFlags).toEqual([])
+  expectClosed()
+})
+
+it('transfers a source-handle close failure after a validated replacing move', async () => {
+  native.placeholder = 'file'
+  native.source = 'file'
+  native.closeFailure = true
+  await expect(move(scope => scope.replaceFile())).rejects.toThrow()
+  expect(native.moveFlags).toEqual([])
 })
 
 it.each([false, true])('pins an independent private root and validates its identity: stale=%s', async (stale) => {

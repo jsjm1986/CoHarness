@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/util/workspace-path/README.md
 document:
-  en: 083c59708f85007a2e9e541976528af5853cfeae
-  zh: dc4413d69182ec48b7264992acee596f1ee9dbd3
+  en: 03b84582803627730d90cf7b8a566a8fa6dce62e
+  zh: 2b085e641085c39e541825903a94fcb16afccb47
 /:
   en: e8d97ffa99a57ab7
   zh: 2d7247c47412c30a
@@ -18,8 +18,8 @@ document:
   en: e8236aa6cbcb7dca
   zh: 500e57982344c0fa
 /dsh-util-workspace-path/file-addresses:
-  en: adcb0157475b0c89
-  zh: 78518b30f1ec0ecc
+  en: 89193f7024866628
+  zh: 00c3712f2e79fb96
 /dsh-util-workspace-path/known-limitations-and-deferred-work:
   en: 1e6d448f4f0030c4
   zh: c050dd5e470fe47b

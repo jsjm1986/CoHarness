@@ -71,6 +71,17 @@ function inheritedApi(overrides: Partial<Win32ProcessBindings> = {}): {
 describe('spawnInheritedJobProcess', () => {
   const token = 70n as NativePtr
 
+  it('rejects a previously existing named Job and closes the returned handle before spawning', () => {
+    const { api, events, createProcessAsUserW } = inheritedApi({ getLastError: () => 183 })
+    const createJobObjectW = vi.spyOn(api, 'createJobObjectW')
+    expect(() => spawnInheritedJobProcess(api, {
+      command: 'node.exe', args: [], cwd: 'C:\\work', token, jobName: 'existing-session-job',
+    })).toThrow('Job name already exists')
+    expect(createJobObjectW).toHaveBeenCalledExactlyOnceWith(null, 'existing-session-job')
+    expect(createProcessAsUserW).not.toHaveBeenCalled()
+    expect(events).toEqual(['close:50'])
+  })
+
   it('inherits the control carrier into a restricted child before resume', () => {
     const descriptorHandle = vi.fn(() => 107n as NativePtr)
     const { api, events } = inheritedApi({ uvGetOsfhandle: descriptorHandle, getFileType: vi.fn(() => 3) })
@@ -225,7 +236,9 @@ describe('wait and pipe cleanup', () => {
     let nextPipe = 10n
     const terminateProcess = vi.fn(() => 1)
     const closeHandle = vi.fn(() => 1)
-    const api = {
+    const api: Partial<Win32ProcessBindings> = {
+      createJobObjectW: vi.fn(() => 50n as NativePtr),
+      setInformationJobObject: vi.fn(() => 1),
       createPipe: vi.fn((readSlot, writeSlot) => {
         koffi.encode(readSlot, PVOID, nextPipe++)
         koffi.encode(writeSlot, PVOID, nextPipe++)
@@ -243,8 +256,8 @@ describe('wait and pipe cleanup', () => {
       }),
       terminateProcess,
       closeHandle,
-    } as unknown as Win32ProcessBindings
-    expect(() => spawnPipedProcess(api, {
+    }
+    expect(() => spawnPipedProcess(api as Win32ProcessBindings, {
       command: 'cmd.exe',
       args: [],
       cwd: 'C:\\work',

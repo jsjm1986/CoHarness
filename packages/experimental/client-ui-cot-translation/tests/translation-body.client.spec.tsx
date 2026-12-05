@@ -16,7 +16,7 @@ afterEach(cleanup)
 function fixture() {
   const preferences = createSnapshotStore<CotTranslationPreferences>({ provider: 'google', targetLanguage: 'auto' })
   const locale = createSnapshotStore<LocaleSnapshot>({ active: 'zh', locales: [], revision: 0 })
-  const translationLimit = createSnapshotStore(4000)
+  const translationLimit = createSnapshotStore({ maxTextChars: 4000, maxFragments: 32, maxReasoningChars: 65_536 })
   const translate = vi.fn<TranslateText>(async request => `${request.provider}:${request.targetLanguage}:${request.text}`)
   const props = { text: 'Original paragraph', running: false, translate, renderFactorySlot, t: makeTranslate(en),
     usePreferences: bindSnapshotSelector(preferences), useTranslationLocale: bindSnapshotSelector(locale),
@@ -111,11 +111,22 @@ it('cancels the previous request and rechunks when the request limit changes', a
   b.translate.mockImplementationOnce(() => first.promise)
   const view = render(<TranslationBody {...b.props} text="abcdefghij" />)
   const firstSignal = b.translate.mock.calls[0]![1]
-  act(() => { b.translationLimit.set(4) })
+  act(() => { b.translationLimit.set({ ...b.translationLimit.getSnapshot(), maxTextChars: 4 }) })
   expect(firstSignal.aborted).toBe(true)
   await view.findByText('google:zh:abcdgoogle:zh:efghgoogle:zh:ij')
   expect(b.translate.mock.calls.slice(1).map(([request]) => request.text)).toEqual(['abcd', 'efgh', 'ij'])
   first.resolve('outdated long request')
   await act(async () => { await first.promise })
   expect(view.queryByText('outdated long request')).toBeNull()
+})
+
+it('announces the limit and renders the complete original reasoning without submitting a prefix', async () => {
+  const b = fixture(), text = 'First paragraph.\n\nLast paragraph.'
+  b.translationLimit.set({ maxTextChars: 8, maxFragments: 2, maxReasoningChars: 20 })
+  const view = render(<TranslationBody {...b.props} text={text} />)
+  expect((await view.findByRole('status')).textContent).toBe(en.limited)
+  expect(view.container.querySelector('[data-translation-state="limited"]')?.getAttribute('data-translation-view')).toBe('original')
+  expect(view.getByText('First paragraph.')).toBeDefined()
+  expect(view.getByText('Last paragraph.')).toBeDefined()
+  expect(b.translate).not.toHaveBeenCalled()
 })

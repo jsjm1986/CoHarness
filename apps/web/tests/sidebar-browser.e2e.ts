@@ -27,7 +27,7 @@ describe('web e2e: Session-owned Browser', () => {
       response.setHeader('content-type', 'text/html; charset=utf-8')
       response.end(request.url === '/second'
         ? '<h1>Second local page</h1>'
-        : '<h1>First local page</h1><a href="/second">Continue inside frame</a>')
+        : `<h1>First local page</h1><a href="/second">Continue inside frame</a><a href="${new URL('/manifest.webmanifest', scaffold!.baseUrl).href}">Application manifest</a>`)
     })
     await new Promise<void>((resolve, reject) => {
       server!.once('error', reject)
@@ -73,6 +73,23 @@ describe('web e2e: Session-owned Browser', () => {
       await page.getByRole('link', { name: 'Local preview', exact: true }).click()
       await page.frameLocator('[data-sidebar-browser-frame]').getByRole('heading', { name: 'First local page' }).waitFor()
       expect(page.context().pages()).toEqual([page])
+    } finally { await page.context().close() }
+  })
+
+  it.each([true, false])('keeps the application out of the browser pane with sandbox=%s', async (sandboxed) => {
+    if (scaffold === undefined) throw new Error('Web scaffold is unavailable')
+    const page = await browser!.newPage({ locale: 'en-US', viewport: { width: 1440, height: 1000 } })
+    try {
+      await page.goto(scaffold.authenticatedUrl)
+      const shell = await page.request.get(scaffold.baseUrl)
+      expect(shell.status()).toBe(200)
+      expect(shell.headers()['content-security-policy']).toContain("frame-ancestors 'none'")
+      await page.getByRole('link', { name: 'Local preview', exact: true }).click()
+      const frame = page.frameLocator('[data-sidebar-browser-frame]')
+      if (!sandboxed) await page.getByRole('button', { name: 'Disable sandbox restrictions' }).click()
+      await frame.getByRole('link', { name: 'Application manifest' }).click()
+      await page.getByRole('alert').filter({ hasText: 'The embedded browser cannot open the DSH application itself.' }).waitFor()
+      expect(await page.locator('[data-sidebar-browser-frame]').count()).toBe(0)
     } finally { await page.context().close() }
   })
 

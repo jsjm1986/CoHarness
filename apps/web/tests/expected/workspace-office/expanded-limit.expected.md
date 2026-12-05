@@ -1,0 +1,3 @@
+- alert:
+  - text: This workbook exceeds the preview size limit.
+  - button "Retry"

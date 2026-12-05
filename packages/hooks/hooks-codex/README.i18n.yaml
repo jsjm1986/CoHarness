@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/hooks/hooks-codex/README.md
 document:
-  en: 2e23d61884f9beef474690b28234085de265b299
-  zh: 5db61fa0ce4c89d5f0ba624f45b83fc34f03615c
+  en: e8fd97b7a4b79a4840dc99b7dcf4a3473ffca629
+  zh: 6f5158442356cf895b48b581dff4301244c1b198
 /:
   en: a5a29a7f0f69ed5a
   zh: 61495d48365178df
@@ -16,13 +16,13 @@ document:
   zh: 5de5f527d2182537
 /deepseek-ai-dsh-hooks-codex/table-of-contents:
   en: 93e4646f288f7b04
-  zh: 2ccbbcb65e14d93a
+  zh: 568e9d4d0be5a53e
 /deepseek-ai-dsh-hooks-codex/config:
-  en: e37a3aa48c0efabc
-  zh: f197179e3ca8754a
+  en: 0bff28cc66a95861
+  zh: 1d3b5b1a4daf3144
 /deepseek-ai-dsh-hooks-codex/hook-points-typed-decisions:
-  en: a12027e4ebef6bbc
-  zh: 02002b7950b0d528
+  en: 9465c90a86f62d98
+  zh: 7735b34e8ea60be5
 /deepseek-ai-dsh-hooks-codex/context-source:
   en: bf30692a2ebe3bfb
   zh: 04189a2e15f81ccd
@@ -54,8 +54,8 @@ document:
   en: f84fa6c0511cd113
   zh: 95234e2cda228032
 /deepseek-ai-dsh-hooks-codex/known-limitations-and-deferred-work:
-  en: e15632d75ca0ceb6
-  zh: 29573343e438bb1b
+  en: ae350902b5cad342
+  zh: bc67f5c484a09ae9
 /deepseek-ai-dsh-hooks-codex/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

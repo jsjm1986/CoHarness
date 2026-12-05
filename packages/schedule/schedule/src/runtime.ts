@@ -22,6 +22,8 @@ export class ScheduleRuntime {
   private running: Promise<void> | undefined
   private stopping = false
   private requested = false
+  /** Inbox deliveries with positive persistence proof whose task row still needs advancing. */
+  private readonly acknowledged = new WeakMap<ScheduleTask, ScheduleTask>()
 
   /**
    * @param ctx - Host services used to resume and enqueue.
@@ -77,6 +79,20 @@ export class ScheduleRuntime {
     await this.running?.catch(() => undefined)
   }
 
+  /**
+   * Commit the confirmed occurrence before another operation replaces its task row.
+   * Call inside the shared delivery and management queue.
+   * @param task - Current stored task.
+   * @returns The advanced task when there was a pending receipt.
+   */
+  async finishAcknowledged(task: ScheduleTask): Promise<ScheduleTask | undefined> {
+    const advanced = this.acknowledged.get(task)
+    if (advanced === undefined) return undefined
+    await this.commit(advanced)
+    this.acknowledged.delete(task)
+    return advanced
+  }
+
   private clearTimer(): void {
     if (this.timer !== undefined) clearTimeout(this.timer)
     this.timer = undefined
@@ -91,8 +107,19 @@ export class ScheduleRuntime {
     for (const task of due) {
       if (this.stopping) return
       if (handled.has(task.record.id)) continue
+      if (this.acknowledged.has(task)) {
+        handled.add(task.record.id)
+        try {
+          await this.finishAcknowledged(task)
+        } catch (error: unknown) {
+          failed.add(task.record.id)
+          this.ctx.logger.warn(`schedule: reminder ${JSON.stringify(task.record.id)} was not acknowledged: ${String(error)}`)
+        }
+        continue
+      }
       const group = isRecurringScheduleRecord(task.record)
-        ? due.filter(candidate => candidate.sessionId === task.sessionId && isRecurringScheduleRecord(candidate.record))
+        ? due.filter(candidate => candidate.sessionId === task.sessionId && isRecurringScheduleRecord(candidate.record)
+          && !this.acknowledged.has(candidate) && !handled.has(candidate.record.id))
         : [task]
       for (const member of group) handled.add(member.record.id)
       let admitted = group
@@ -126,20 +153,21 @@ export class ScheduleRuntime {
         const flushed = await this.ctx.sessions.flush(resolved.agent.session)
         if (!flushed) throw new Error('Session persistence did not acknowledge the reminder')
         const deliveredAt = new Date(Date.now()).toISOString()
-        if (!isRecurringScheduleRecord(task.record)) {
-          await this.commit({
-            ...task, status: 'inactive',
-            ...appendDelivery(task, { scheduledAt: task.record.scheduledAt, deliveredAt, messageId: message.id }, this.retention),
-          })
-          committed.add(task.record.id)
-        }
-        for (const { task: member, occurrence } of occurrences) {
-          await this.commit({
+        const records: readonly (readonly [ScheduleTask, ScheduleTask])[] = isRecurringScheduleRecord(task.record)
+          ? occurrences.map(({ task: member, occurrence }) => [member, {
             ...member,
             record: { ...member.record, scheduledAt: occurrence.nextScheduledAt ?? occurrence.occurrenceAt },
             status: occurrence.nextScheduledAt === undefined ? 'inactive' : 'active',
             ...appendDelivery(member, { scheduledAt: occurrence.occurrenceAt, deliveredAt, messageId: message.id }, this.retention),
-          })
+          }])
+          : [[task, {
+            ...task, status: 'inactive',
+            ...appendDelivery(task, { scheduledAt: task.record.scheduledAt, deliveredAt, messageId: message.id }, this.retention),
+          }]]
+        for (const [member, next] of records) this.acknowledged.set(member, next)
+        for (const [member, next] of records) {
+          await this.commit(next)
+          this.acknowledged.delete(member)
           committed.add(member.record.id)
         }
       } catch (error: unknown) {

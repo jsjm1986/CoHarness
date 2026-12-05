@@ -1,5 +1,5 @@
 /** Image rendering, format conversion, and recalculation read bounded engine output from private scratch files. */
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -260,6 +260,33 @@ it('waits for the deletion of a disposed Session\'s outputs before the provider 
   gate.resolve(undefined)
   await unloading
   await expect(access(output.path)).rejects.toMatchObject({ code: 'ENOENT' })
+})
+
+it('rejects a conversion for a Session released while the engine is still working', async () => {
+  const provider = await mount()
+  const entered = Promise.withResolvers<undefined>()
+  const finish = Promise.withResolvers<undefined>()
+  converter.convert.mockImplementationOnce(async ({ outputPath }) => {
+    entered.resolve(undefined)
+    await finish.promise
+    await writeFile(outputPath, PDF)
+    return { backend: 'native', missingFonts: [] }
+  })
+  const converting = provider.convertTo({ extension: 'docx', format: 'pdf', source: source(),
+    output: { owner: 'first', name: 'doc.pdf' } })
+  const rejected = expect(converting).rejects.toThrow('The output Session was released.')
+  await entered.promise
+  ctx.emit('session/disposed', { id: 'first' } as never)
+  finish.resolve(undefined)
+  await rejected
+  expect(await readdir(provider.outputDirectory)).toEqual([])
+})
+
+it('rejects an unnamed converted output before creating an output directory', async () => {
+  const provider = await mount()
+  await expect(provider.convertTo({ extension: 'docx', format: 'pdf', source: source(),
+    output: { owner: 'first', name: '' } })).rejects.toMatchObject({ code: 'invalid-request' })
+  expect(await readdir(provider.outputDirectory)).toEqual([])
 })
 
 it('rejects a saved output after cancellation and a relative output directory', async () => {

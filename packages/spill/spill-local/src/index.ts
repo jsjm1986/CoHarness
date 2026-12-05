@@ -17,7 +17,7 @@ import { SpillLocator, SpillStore } from '@deepseek-ai/dsh-spill'
 import type { SaveTextSpill, SpillRef } from '@deepseek-ai/dsh-spill'
 import { gatherSweepRoots, sweepSpillRoots } from './cleanup.ts'
 import type { SweepRoot, WarnFn } from './cleanup.ts'
-import { privateRoot, saveTextFile } from './store.ts'
+import { PrivateSpillRoot, saveTextFile } from './store.ts'
 
 export { discoverDefaultRoots, sweepSpillRoots } from './cleanup.ts'
 export type { SweepOptions, SweepRoot, WarnFn } from './cleanup.ts'
@@ -30,8 +30,8 @@ const MS_PER_DAY = 24 * 60 * 60 * 1000
 /** Plugin config (all optional — `static Config` supplies the defaults). */
 export interface Config {
   /**
-   * Root directory for spill files. Omitted uses a lazily-created private
-   * (0700) per-process directory under the OS temp dir — the safe default for
+   * Root directory for spill files. Omitted uses a private
+   * (0700) per-provider directory under the OS temp dir, the safe default for
    * a local deployment. Set it to keep spill files under a known location.
    */
   root?: string
@@ -73,6 +73,7 @@ export class LocalSpillStore extends SpillStore {
 
   /** Validated config (schemastery applied the `cleanupPeriodDays` default before construction). */
   readonly config: ResolvedConfig
+  private readonly ownedRoot?: PrivateSpillRoot
 
   /**
    * The in-flight (or settled) startup cleanup sweep. Held so disposal can await
@@ -85,7 +86,10 @@ export class LocalSpillStore extends SpillStore {
     // schemastery (static Config) has already filled `cleanupPeriodDays`; the
     // cast records that runtime fact for exactOptionalPropertyTypes.
     this.config = config as ResolvedConfig
-    this.root = config.root !== undefined ? resolve(config.root) : privateRoot()
+    if (config.root === undefined) {
+      this.ownedRoot = new PrivateSpillRoot()
+      this.root = this.ownedRoot.path
+    } else this.root = resolve(config.root)
 
     // One best-effort startup sweep, owned by the fiber. The generator body runs
     // at activation but does NOT await the sweep — it launches it and yields an
@@ -135,8 +139,7 @@ export class LocalSpillStore extends SpillStore {
   }
 
   /**
-   * The directory scanned for prior default `dsh-spill-*` roots — the OS tmpdir,
-   * where {@link privateRoot} creates them (accumulation only happens there). A
+   * The directory scanned for prior default `dsh-spill-*` roots in the OS tmpdir. A
    * test overrides this to point discovery at an isolated fixture instead of the
    * real tmpdir; it is a test seam, not a deployment knob.
    *
@@ -149,6 +152,7 @@ export class LocalSpillStore extends SpillStore {
   async saveText(input: SaveTextSpill): Promise<SpillRef> {
     const saved = await saveTextFile({
       root: this.root,
+      privateRoot: this.ownedRoot,
       sessionId: input.owner.sessionId,
       suggestedName: input.suggestedName,
       content: input.content,

@@ -206,7 +206,13 @@ describe('web e2e: startup auto-selection', () => {
 
     await page.waitForSelector(ROOT_PHASE, { timeout: 15_000 })
     expect(await page.locator(ROOT_PHASE).first().getAttribute('data-phase')).toBe('settling')
-    expect(await page.getByRole('status', { name: 'Loading workspace', exact: true }).count()).toBe(1)
+    const loadingCount = await page.getByRole('status', { name: 'Loading workspace', exact: true }).count()
+    if (loadingCount !== 1) {
+      const regions = await page.locator('[data-workspace], [class*="workspace"]').evaluateAll(nodes => nodes.length).catch(() => -1)
+      const bodyText = (await page.locator('body').innerText()).slice(0, 500)
+      console.error(`[startup evidence] loadingCount=${loadingCount} workspaceRegions=${regions} body=${JSON.stringify(bodyText)}`)
+    }
+    expect(loadingCount).toBe(1)
     expect(await page.locator('textarea').first().isVisible()).toBe(false)
     await page.evaluate(() => {
       ;(window as unknown as { __pendingComposer: Element | null }).__pendingComposer = document.querySelector('textarea')
@@ -546,7 +552,8 @@ describe('web e2e: startup auto-selection', () => {
     }
   })
 
-  it.each(['local', 'account', 'account pending', 'account scoped'] as const)('reads the saved history while the real list response is held, then presents the same opening: %s', async (composition) => {
+  it.each(['local', 'account', 'account pending', 'account scoped', 'notification'] as const)('reads the saved history while the real list response is held, then presents the same opening: %s', async (composition) => {
+    const scoped = composition === 'account scoped' || composition === 'notification'
     const accountScaffold = composition === 'local' ? undefined : await launchWebScaffold({ workbench: true })
     let accountPage: Page | undefined
     let targetPage = page
@@ -557,9 +564,9 @@ describe('web e2e: startup auto-selection', () => {
       if (accountScaffold !== undefined) targetPage = accountPage = await newEnglishPage(browser)
       const targetTripwire = accountScaffold === undefined ? tripwire : watchConsole(targetPage)
       const runtimeTarget = { kind: 'personal' as const,
-        ...(composition === 'account scoped' ? { runtimeId: '10000000-0000-4000-8000-000000000001' } : {}) }
+        ...(scoped ? { runtimeId: '10000000-0000-4000-8000-000000000001' } : {}) }
       if (accountScaffold !== undefined) {
-        if (composition === 'account scoped') {
+        if (scoped) {
           await targetPage.addInitScript(() => {
             Object.assign(globalThis, {
               __DSH_DOCUMENT_IDENTITY__: { version: 1, principalId: 1, runtimeTarget: { kind: 'personal', runtimeId: '10000000-0000-4000-8000-000000000001' } },
@@ -601,15 +608,15 @@ describe('web e2e: startup auto-selection', () => {
       const id = await seedSession(targetScaffold, savedHistory(), SAVED_ID)
       const workspace = await targetScaffold.ctx.workspaceRegistry.create(targetScaffold.workspaceCwd)
       await workspace.attachSession(id)
-      await targetPage.evaluate(({ sessionId, scoped }) => {
+      await targetPage.evaluate(({ sessionId, scoped, notification }) => {
         localStorage.setItem('dsh.sessions.current', JSON.stringify({ sessionId: scoped ? 'other-space' : sessionId }))
         if (scoped) {
-          sessionStorage.setItem('dsh.sessions.current.v3.1.10000000-0000-4000-8000-000000000001.personal', JSON.stringify({ sessionId }))
+          sessionStorage.setItem('dsh.sessions.current.v3.1.10000000-0000-4000-8000-000000000001.personal', JSON.stringify({ sessionId: notification ? 'other-saved-session' : sessionId }))
           localStorage.setItem('dsh.sessions.current.v2.1.personal', JSON.stringify({ sessionId: 'other-computer' }))
           localStorage.setItem('dsh.sessions.current.v2.1.project-42', JSON.stringify({ sessionId: 'other-project' }))
           localStorage.setItem('dsh.sessions.current.v2.2.personal', JSON.stringify({ sessionId: 'other-account' }))
         }
-      }, { sessionId: id, scoped: composition === 'account scoped' })
+      }, { sessionId: id, scoped, notification: composition === 'notification' })
       const listGate = Promise.withResolvers<undefined>()
       const listReady = Promise.withResolvers<undefined>()
       let historyCalls = 0
@@ -666,7 +673,12 @@ describe('web e2e: startup auto-selection', () => {
       const warningsBefore = targetTripwire.warnings.length
       try {
         holdContext = composition === 'account pending'
-        await targetPage.reload({ waitUntil: 'commit' })
+        if (composition === 'notification') {
+          const destination = new URL(targetPage.url())
+          destination.searchParams.set('dshRuntime', '10000000-0000-4000-8000-000000000001')
+          destination.hash = new URLSearchParams({ dshPushSession: id }).toString()
+          await targetPage.goto(destination.href, { waitUntil: 'commit' })
+        } else await targetPage.reload({ waitUntil: 'commit' })
         await listReady.promise
         await expect.poll(() => historyCalls).toBe(1)
         await expect.poll(() => historyResponse?.status()).toBe(200)
@@ -681,7 +693,8 @@ describe('web e2e: startup auto-selection', () => {
         listGate.resolve(undefined)
         await targetPage.getByText(SAVED_PROMPT, { exact: true }).waitFor()
         await targetPage.getByText('The saved conversation is ready.', { exact: true }).waitFor()
-        if (composition === 'account scoped') {
+        if (scoped) {
+          expect(new URL(targetPage.url()).hash).toBe('')
           const selections = await targetPage.evaluate(() => Object.fromEntries([
             'dsh.sessions.current', 'dsh.sessions.current.v2.1.personal',
             'dsh.sessions.current.v2.1.project-42', 'dsh.sessions.current.v2.2.personal',

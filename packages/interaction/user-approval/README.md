@@ -49,7 +49,7 @@ The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-a
 
 ### Requesting a decision
 
-`request(req)` names the agent, tool, optional call id and reason, and an abort signal. It requires an open turn: an idle or between-turn caller throws before auditing anything. Aborting withdraws the question — the request settles `cancelled` and a late answer is discarded. A failure that prevents either audit append from committing rejects instead of returning an unlogged decision.
+`request(req)` names the agent, tool, optional call id and reason, and an abort signal. It requires an open turn: an idle or between-turn caller throws before auditing anything. An answerer’s signal combines caller cancellation and service withdrawal. Cancelling either withdraws the question and settles the request as `cancelled`. A late answer is discarded. A failure that prevents either audit append from committing rejects instead of returning an unlogged decision.
 
 Cancellation is checked before each answerer, including after dispatch observers or a delayed middleware continuation. Service withdrawal cancels accepted requests and waits for their audit completion; late grants cannot dispatch the tool or open another answerer. References to a withdrawn service reject requests and policy writes before changing the Session, including after a replacement provider starts with a different default policy.
 

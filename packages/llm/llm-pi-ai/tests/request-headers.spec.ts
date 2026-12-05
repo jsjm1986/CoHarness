@@ -66,8 +66,8 @@ it('composes request-local headers, enforces attribution, and removes disposed l
   await assemble(ctx, { model: 'deepseek-flash', messages: [], sessionId: SessionId('one') })
   await assemble(ctx, { model: 'deepseek-flash', messages: [] })
   expect(seen).toEqual([
-    { provider: 'deepseek', model: 'deepseek-flash', baseURL: server.url, sessionId: 'one' },
-    { provider: 'deepseek', model: 'deepseek-flash', baseURL: server.url },
+    { provider: 'deepseek', model: 'deepseek-flash', baseURL: `${server.url}/`, sessionId: 'one' },
+    { provider: 'deepseek', model: 'deepseek-flash', baseURL: `${server.url}/` },
   ])
   expect(server.headers[0]).toMatchObject({
     'x-request-session': 'one', 'x-company': 'static', 'x-second-listener': 'yes', 'user-agent': userAgent(),
@@ -97,8 +97,8 @@ it('uses the prepared endpoint and isolates overlapping requests', async () => {
   await assemble(ctx, { provider: 'gateway', model: 'm', messages: [], sessionId: SessionId('second') })
   while (!(await iterator.next()).done) { /* Drain the first response after the second call settles. */ }
   expect(seen.map(({ provider, baseURL, sessionId }) => ({ provider, baseURL, sessionId }))).toEqual([
-    { provider: 'deepseek', baseURL: first.url, sessionId: 'first' },
-    { provider: 'gateway', baseURL: second.url, sessionId: 'second' },
+    { provider: 'deepseek', baseURL: `${first.url}/`, sessionId: 'first' },
+    { provider: 'gateway', baseURL: `${second.url}/`, sessionId: 'second' },
   ])
   expect(first.headers[0]?.['x-request-session']).toBe('first')
   expect(second.headers[0]?.['x-request-session']).toBe('second')

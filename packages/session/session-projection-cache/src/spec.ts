@@ -102,5 +102,8 @@ export const projectionCacheDomainSpec = defineDomain({
   compatibleVersions: [3, 4, 5, 6],
   invalidRecords: 'backup-and-skip',
   layout: 'per-record',
-  tables: { sessions: domainTable<SessionId, CheckpointRecord>(checkpointRecord) },
+  tables: {
+    sessions: domainTable<SessionId, CheckpointRecord>(checkpointRecord),
+    encoded_sessions: domainTable<SessionId, CheckpointRecord>(checkpointRecord),
+  },
 })

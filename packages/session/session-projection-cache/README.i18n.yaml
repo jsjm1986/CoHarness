@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/session/session-projection-cache/README.md
 document:
-  en: 3756ec2fb7d1dfebabe500858700168915020dbf
-  zh: 1123065d20c16c74025972388ea2debe6ba56190
+  en: 2c1adfe319ca67235cf2864cefd15b81030b68ce
+  zh: 21dbca22e31e8e708d9cb00370c53b1d6ea57d59
 /:
   en: 28998fd034337b27
   zh: 61495d48365178df
@@ -18,17 +18,17 @@ document:
   en: 3ebac8b64f3609b7
   zh: 008a8a2a96b25d20
 /deepseek-ai-dsh-session-projection-cache/write-policy:
-  en: f3a0d021dba98df3
-  zh: 6db9b65fe586424f
+  en: 9b34ec7452319030
+  zh: 2d3e13cb61062232
 /deepseek-ai-dsh-session-projection-cache/listing-read-cachedsnapshot-meta-inheritedeventcount-keys:
   en: 549a3722dc82d10f
   zh: 16a55a38ccd2d754
 /deepseek-ai-dsh-session-projection-cache/cold-read-coldsnapshot-meta-inheritedeventcount-events:
-  en: 76ed6b9205b4483b
-  zh: 122dcf6d155bacb8
+  en: 26f3470f04ecc318
+  zh: a70a32b3c62cd7fb
 /deepseek-ai-dsh-session-projection-cache/upgrade-compatibility:
-  en: 3f3d0a6355de87bc
-  zh: 812abb93dfb69bb1
+  en: fdb3b9c017959ec5
+  zh: 823438489b808a33
 /deepseek-ai-dsh-session-projection-cache/composition:
   en: 0de0aa2185ae836a
   zh: bfb3485b17f02423

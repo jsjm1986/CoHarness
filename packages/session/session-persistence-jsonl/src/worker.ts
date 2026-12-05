@@ -1,9 +1,11 @@
 /** Worker entry for current-generation physical and logical verification. */
 
 import { parentPort, workerData } from 'node:worker_threads'
+import { SessionPersistenceReadError } from '@deepseek-ai/dsh-session-persistence'
 import { verifyJsonlCurrentGeneration } from './generation.ts'
 import type { JsonlExpectedPrefix } from './generation.ts'
 import type { JsonlCompression } from './format.ts'
+import { MAX_JSONL_READ_BYTES } from './limits.ts'
 
 interface VerificationRequest {
   readonly path: string
@@ -12,6 +14,7 @@ interface VerificationRequest {
   readonly expectedEventCount: number
   readonly expectedPrefix?: JsonlExpectedPrefix
   readonly expectedVersion?: number
+  readonly maxReadBytes?: number
 }
 
 function parseRequest(value: unknown): VerificationRequest {
@@ -22,6 +25,8 @@ function parseRequest(value: unknown): VerificationRequest {
     || typeof request.expectedId !== 'string'
     || request.expectedVersion !== undefined
       && (!Number.isSafeInteger(request.expectedVersion) || request.expectedVersion < 0)
+    || request.maxReadBytes !== undefined
+      && (!Number.isSafeInteger(request.maxReadBytes) || request.maxReadBytes < 1 || request.maxReadBytes > MAX_JSONL_READ_BYTES)
     || !Number.isSafeInteger(request.expectedEventCount)
     || (request.expectedEventCount as number) < 0
     || request.expectedPrefix !== undefined
@@ -47,11 +52,14 @@ async function verify(): Promise<void> {
       request.expectedEventCount,
       request.expectedPrefix,
       request.expectedVersion,
+      request.maxReadBytes,
     )
     port.postMessage({ ok: true, result })
   } catch (error: unknown) {
     const failure = error instanceof Error ? error : new Error(String(error))
-    port.postMessage({ ok: false, message: failure.message, stack: failure.stack })
+    port.postMessage({ ok: false, message: failure.message, stack: failure.stack,
+      ...(failure instanceof SessionPersistenceReadError && failure.code === 'too-large' ? { tooLarge: true } : {}),
+    })
   } finally {
     port.close()
   }

@@ -138,6 +138,8 @@ export interface MaterializeInputs {
    * its tree root has none.
    */
   parent?: Agent
+  /** Live composition owner for a member restored through tree membership. */
+  compositionParent?: Agent
   /** Exact live subagent tree root owning this residency epoch and its pool. */
   root: Agent
   /** Verified durable creation ancestors, from subagent tree root to direct creator. */
@@ -264,21 +266,19 @@ export class ContinuableActivationRegistry {
     private readonly maxActiveSubagents: () => number,
   ) {
     // Ordinary Cordis owner effects unwind in reverse registration order, which
-    // cannot express the dynamic child graph. Register the private scope's
-    // structural disposer FIRST and the drain SECOND, so reverse unwind invokes
-    // the drain before releasing the scope; a cleanup effect on the same scope
-    // as the Agent handles would let structural handle disposal bypass
-    // child-first ordering.
+    // cannot express the dynamic child graph. The drain runs while the idle
+    // veto and the private scope are live, so structural handle disposal
+    // cannot bypass child-first ordering.
     const scope = ctx.plugin(function activationOwner() {})
     this.ownerCtx = scope.ctx
-    ctx.on('agent/idle-release-check', ({ agent }) => (this.pendingActivationsByParent.get(agent.id) ?? 0) > 0
-      || (this.activationsByParent.get(agent.id) ?? 0) > 0
-      || [...this.materializations].some(operation => operation.lineage.includes(agent)) ? 'busy' : undefined, { global: true })
     ctx.on('agent/disposed', ({ agent }) => {
       this.closingScopes.delete(agent)
     })
     ctx.effect(function* (this: ContinuableActivationRegistry) {
       yield scope.dispose
+      yield ctx.on('agent/idle-release-check', ({ agent }) => (this.pendingActivationsByParent.get(agent.id) ?? 0) > 0
+        || (this.activationsByParent.get(agent.id) ?? 0) > 0
+        || [...this.materializations].some(operation => operation.lineage.includes(agent)) ? 'busy' : undefined, { global: true })
       yield () => this.drain()
     }.bind(this), 'subagents.continuations()')
   }
@@ -592,9 +592,7 @@ export class ContinuableActivationRegistry {
   materialize(inputs: MaterializeInputs): Promise<Activation> {
     this.assertAdmitting(inputs.parent ?? inputs.root)
     inputs.signal.throwIfAborted()
-    const lineage = inputs.parent === undefined
-      ? this.liveLineage(inputs.root)
-      : this.liveLineage(inputs.parent)
+    const lineage = this.liveLineage(inputs.parent ?? inputs.compositionParent ?? inputs.root)
     // The tree root is never itself a resident Activation, so its identity
     // keys one shared capacity pool for the whole subagent tree.
     const pool = this.rootPool(inputs.root)
@@ -833,15 +831,21 @@ export class ContinuableActivationRegistry {
     releaseSlot: () => void,
   ): Promise<Activation> {
     const { childId, provider, parent, create } = inputs
+    const compositionParent = inputs.compositionParent ?? parent
     inputs.signal.throwIfAborted()
     let structured: StructuredAttachment | undefined
     const setup = async (childCtx: Context, child: Agent): Promise<void> => {
-      // An independently selected preset mounts and records its selection
-      // before the first own descriptor, so cold resume can tell an explicitly
-      // composed child from one that inherited the parent's composition.
-      if (inputs.composition.agentPreset !== undefined) {
-        await applyChildComposition(childCtx, parent, inputs.composition)
+      const target = child.session.header.sshTarget
+      const compose = () => applyChildComposition(childCtx, compositionParent, inputs.composition, target)
+      if (inputs.compositionParent !== undefined) {
+        this.assertAdmitting(inputs.compositionParent)
+        if (this.ctx.agents.get(inputs.compositionParent.id) !== inputs.compositionParent) {
+          throw new SubagentError(`subagent "${childId}" lost its live composition owner`, 'NOT_RESUMABLE')
+        }
       }
+      // An SSH child's working-directory admission needs its realm filesystem.
+      const composeBeforeDirectory = target !== undefined || inputs.composition.agentPreset !== undefined
+      if (composeBeforeDirectory) await compose()
       // Only fresh creation appends the descriptor and delegated policy after
       // the inherited marker; a cold resume replays those persisted events.
       if (create !== undefined) {
@@ -856,7 +860,7 @@ export class ContinuableActivationRegistry {
         }
         await workingDirectory.set(child, create.cwd, inputs.signal)
       }
-      if (inputs.composition.agentPreset === undefined) await applyChildComposition(childCtx, parent, inputs.composition)
+      if (!composeBeforeDirectory) await compose()
       if (inputs.outputSchema !== undefined) {
         structured = attachStructuredRuntime(childCtx, inputs.outputSchema, () =>
           this.resident.get(childId)?.ownedChildren.size === 0

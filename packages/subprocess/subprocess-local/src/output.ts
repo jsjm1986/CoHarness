@@ -25,30 +25,37 @@ export interface SpillOptions {
   onFailure: SpillFailureReporter
 }
 
-let spillCounter = 0
-let defaultSpillDir: string | undefined
-
 /**
- * The default spill location: a private (0700) per-process directory under
- * the OS tmpdir, created lazily. Predictable world-readable paths would let
- * other local users read command output or pre-create symlinks. The directory
- * is created once per process and never recreated: when an external
- * temporary-file cleaner removes it while empty, the next spill open fails and
- * the collector degrades to its in-memory tail. At a JavaScript-observable
- * process exit the directory is removed only when it holds no completed spill
- * file (spill files are retained as full-output recovery artifacts until an
- * external cleanup).
+ * Owns one private default spill directory and its host-exit cleanup.
+ * Disposal removes an empty directory and leaves retained files readable.
  */
-function privateSpillDir(): string {
-  if (defaultSpillDir === undefined) {
-    const directory = privateTemporaryDirectory('dsh-subprocess-')
-    defaultSpillDir = directory
-    /* v8 ignore next 3 -- Isolated Node process tests verify empty-directory removal and completed-file retention at exit. */
-    process.once('exit', () => {
-      try { rmdirSync(directory) } catch (_spillDirectoryNotEmptyOrUnavailable) { /* Exit cleanup must preserve the host's status. */ }
-    })
+export class DefaultSpillDirectory {
+  private directory: string | undefined
+  private retired = false
+
+  /**
+   * Create this owner's private spill directory on first use.
+   * @returns the directory available to its collectors.
+   * @throws when the owner has retired.
+   */
+  get(): string {
+    if (this.retired) throw new Error('The default subprocess spill directory owner is retired.')
+    if (this.directory === undefined) {
+      this.directory = privateTemporaryDirectory('dsh-subprocess-')
+      process.once('exit', this.dispose)
+    }
+    return this.directory
   }
-  return defaultSpillDir
+
+  /** Detach exit cleanup after the last collector has settled. */
+  readonly dispose = (): void => {
+    this.retired = true
+    const directory = this.directory
+    if (directory === undefined) return
+    this.directory = undefined
+    process.off('exit', this.dispose)
+    try { rmdirSync(directory) } catch (_spillDirectoryNotEmptyOrUnavailable) { /* Retained files survive disposal. */ }
+  }
 }
 
 /**
@@ -87,22 +94,30 @@ export interface ManagedProcessBinding {
   spillDir: string
   /** Receives a spill open or write failure. */
   onSpillFailure: SpillFailureReporter
+  /** Dispose launch-owned storage when abandoning the launch or after collection settles. */
+  releaseSpill?: () => void
 }
 
 /**
  * Prepare fallible output storage before starting a managed native process.
  * This is the explicit resolve step for spill inputs: the spill directory
- * defaults to the private per-process directory, and the failure reporter
- * defaults to a stderr line when the caller has no logger.
+ * defaults to private storage owned by the caller or this launch. The
+ * failure reporter defaults to a stderr line when the caller has no logger.
  * @param internals - optional caller-owned spill directory and failure reporter.
+ * @param owner - optional shared storage owned by the launching provider.
  * @returns binding inputs whose spill directory is ready for use.
  */
 export function prepareManagedProcessBinding(
   internals: { spillDir?: string; onSpillFailure?: SpillFailureReporter } = {},
+  owner?: DefaultSpillDirectory,
 ): ManagedProcessBinding {
+  const onSpillFailure = internals.onSpillFailure ?? reportSpillFailureToStderr
+  if (internals.spillDir !== undefined) return { spillDir: internals.spillDir, onSpillFailure }
+  const storage = owner ?? new DefaultSpillDirectory()
   return {
-    spillDir: internals.spillDir ?? privateSpillDir(),
-    onSpillFailure: internals.onSpillFailure ?? reportSpillFailureToStderr,
+    spillDir: storage.get(),
+    onSpillFailure,
+    ...owner === undefined ? { releaseSpill: storage.dispose } : {},
   }
 }
 
@@ -199,7 +214,7 @@ export class OutputCollector {
         // process did not create.
         const file = join(
           spill.dir,
-          `dsh-subprocess-${process.pid}-${++spillCounter}-${randomBytes(6).toString('hex')}-${this.label}.log`,
+          `dsh-subprocess-${process.pid}-${randomBytes(12).toString('hex')}-${this.label}.log`,
         )
         const fd = openSync(file, 'wx', 0o600)
         this.spillFile = file

@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/util/atomic-write/README.md
 document:
-  en: 4c122465ea1f592e82d9269c1e068b469458b746
-  zh: bc3f82428bc8af6a248880c685cfbdcdeaf2fd2c
+  en: 6c9189f5edc6be8d247a02fd0049725123edf4d9
+  zh: b14721e56fc6e0f3762f2538cd59cb83a8421783
 /:
   en: 1065a4fcafd0430d
   zh: 40bc911b6d01288b
@@ -24,8 +24,8 @@ document:
   en: 548c3437a706dd54
   zh: 596c82851ef09bf7
 /deepseek-ai-dsh-atomic-write/use-this-package/coordinating-writers:
-  en: 8432ee6c610da97d
-  zh: 03fd34b97d233030
+  en: 5399f587cae966e3
+  zh: cb31ce18a474bdab
 /deepseek-ai-dsh-atomic-write/use-this-package/failures-to-plan-for:
   en: 59308dc757e25273
   zh: 01113ed577a413cb
@@ -36,8 +36,8 @@ document:
   en: aee5320dc8746377
   zh: f35dbbf350f7b5cf
 /deepseek-ai-dsh-atomic-write/understand-the-implementation/write-path:
-  en: dd1627461c846e03
-  zh: a8213afdf86235f3
+  en: 7f1ea97b125778b9
+  zh: b7e0a5ef924975ee
 /deepseek-ai-dsh-atomic-write/understand-the-implementation/why-the-swap-stays-safe:
   en: 784e985c1fb3a25e
   zh: 4afda1b9bf5f29cc

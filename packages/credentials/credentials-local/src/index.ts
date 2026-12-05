@@ -40,7 +40,8 @@ import { registerManagedDataPath } from '@deepseek-ai/dsh-managed-data'
 import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { watch as chokidarWatch } from 'chokidar'
-import { mkdir, readFile, stat } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { mkdir, open } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { Document, isMap, isScalar, parseDocument, type YAMLError } from 'yaml'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
@@ -118,37 +119,33 @@ const GROUP_OTHER_BITS = 0o077
 const DOCUMENT_LOCK_WAIT_MS = 30_000
 
 /**
- * Reject a credentials document other OS users can read, before its contents
- * are read at all. The provider creates and replaces the file at `0600`, but a
- * hand-written or externally generated one carries whatever umask produced it,
- * and silently serving secrets out of a world-readable file would make the
- * mode the provider promises meaningless.
- *
- * POSIX only: Windows has no mode to inspect — its ACLs are not expressible
- * here — so the check is skipped rather than faked, and the file's protection
- * there is whatever the create and replace APIs express.
+ * Validate the opened credentials document before reading from its descriptor.
  * @param filename - absolute path of the document.
- * @throws when the path hierarchy is invalid or the file exists with group or other permission bits set.
+ * @returns UTF-8 contents or undefined for an absent document.
+ * @throws for a non-regular file, an invalid path hierarchy or non-owner mode bits on POSIX.
  */
-async function assertOwnerOnly(filename: string): Promise<void> {
-  let mode: number
+async function readCredentialsDocument(filename: string): Promise<string | undefined> {
+  let file: Awaited<ReturnType<typeof open>>
   try {
-    mode = (await stat(filename)).mode
+    file = await open(filename, constants.O_RDONLY | (process.platform === 'win32' ? 0 : constants.O_NONBLOCK))
   } catch (error) {
     if (!isENOENT(error)) throw error
     await canonicalizeWatchPath(filename)
-    return
+    return undefined
   }
-  /* v8 ignore next -- POSIX coverage cannot take the Windows peer; native Windows coverage does. */
-  if (process.platform === 'win32') return
-  /* v8 ignore start -- Windows has no POSIX mode enforcement; POSIX behavior tests enforce this peer. */
-  const offending = mode & GROUP_OTHER_BITS
-  if (offending === 0) return
-  throw new Error(
-    `credentials-local: ${filename} is readable beyond its owner (mode ${(mode & 0o777).toString(8)});`
-    + ` run "chmod 600 ${filename}" before starting again`,
-  )
-  /* v8 ignore stop */
+  try {
+    const entry = await file.stat()
+    if (!entry.isFile()) throw new Error(`credentials-local: expected a regular file at ${filename}`)
+    if (process.platform !== 'win32' && (entry.mode & GROUP_OTHER_BITS) !== 0) {
+      throw new Error(
+        `credentials-local: ${filename} is readable beyond its owner (mode ${(entry.mode & 0o777).toString(8)});`
+        + ` run "chmod 600 ${filename}" before starting again`,
+      )
+    }
+    return await file.readFile('utf8')
+  } finally {
+    await file.close()
+  }
 }
 
 /** Whether a filesystem error means absence; every non-ENOENT failure must surface. */
@@ -698,15 +695,12 @@ export class LocalCredentialProvider extends CredentialProvider {
   ): Promise<CredentialRecord | undefined> {
     if (this.isClosed()) throw new Error(`credentials-local is disposed: cannot modify "${key}"`)
     return this.enqueue(async () => {
-      if (this.isClosed()) {
-        throw new Error(`credentials-local was disposed before the queued "${key}" modify ran`)
-      }
       await mkdir(dirname(this.spec.filename), { recursive: true, mode: 0o700 })
       return withFileLock(this.spec.filename, async () => {
         // Read-modify-write: `mutate` must decide against the record as it
         // stands now, not as this process last saw it — another process may
         // have rotated it since.
-        await this.reconcileFromDisk()
+        await this.reconcileFromDisk('write')
         const current = this.records.get(key)
         const next = await mutate(current)
         if (next === undefined) return current
@@ -730,12 +724,9 @@ export class LocalCredentialProvider extends CredentialProvider {
   override async deleteRecord(key: CredentialKey): Promise<void> {
     if (this.isClosed()) throw new Error(`credentials-local is disposed: cannot delete "${key}"`)
     await this.enqueue(async () => {
-      if (this.isClosed()) {
-        throw new Error(`credentials-local was disposed before the queued "${key}" delete ran`)
-      }
       await mkdir(dirname(this.spec.filename), { recursive: true, mode: 0o700 })
       await withFileLock(this.spec.filename, async () => {
-        await this.reconcileFromDisk()
+        await this.reconcileFromDisk('write')
         if (!this.records.has(key)) return
         const nextText = renderRecord(this.text, key, undefined)
         await writeFileAtomic(this.spec.filename, nextText, { mode: 0o600, dirMode: 0o700 })
@@ -764,7 +755,7 @@ export class LocalCredentialProvider extends CredentialProvider {
   }
   /* jscpd:ignore-end */
 
-  /** Queue one line edit; entry checks reject early, the queue re-judges them at run time. */
+  /** Admit a line edit while the provider is open. An accepted edit drains on shutdown. */
   private async write(ref: CredentialRef, value: string | undefined): Promise<void> {
     const verb = value === undefined ? 'unset' : 'set'
     if (this.isClosed()) {
@@ -772,9 +763,6 @@ export class LocalCredentialProvider extends CredentialProvider {
     }
     this.assertUnshadowed(ref, verb)
     return this.enqueue(async () => {
-      if (this.isClosed()) {
-        throw new Error(`credentials-local was disposed before the queued "${ref}" ${verb} ran`)
-      }
       // Re-judged at run time: the environment may have changed while queued.
       this.assertUnshadowed(ref, verb)
       // The writer lock's exclusive create needs the parent to exist; 0700
@@ -785,7 +773,7 @@ export class LocalCredentialProvider extends CredentialProvider {
         // observed yet — an external edit still inside the watcher debounce
         // window, a change the watcher missed, or another process's write —
         // so the line edit below can never resurrect a stale document.
-        await this.reconcileFromDisk()
+        await this.reconcileFromDisk('write')
         const existing = this.values.get(ref)
         if (value === undefined && existing === undefined) return
         const nextText = renderRef(this.text, ref, value)
@@ -824,15 +812,10 @@ export class LocalCredentialProvider extends CredentialProvider {
    * the layout change without a hand edit.
    */
   private async loadInitial(): Promise<void> {
-    await assertOwnerOnly(this.spec.filename)
-    let text: string
-    try {
-      text = await readFile(this.spec.filename, 'utf8')
-    } catch (error) {
-      if (!isENOENT(error)) throw error
-      return
-    }
+    let text = await readCredentialsDocument(this.spec.filename)
+    if (text === undefined) return
     if (renderFlatLayoutMigration(text) !== undefined) text = await this.migrateFlatDocument()
+    if (text === undefined) return
     const document = parseCredentialsDocument(text, this.spec.filename)
     this.warnIgnoredKeys(document)
     this.values = document.refs
@@ -850,9 +833,10 @@ export class LocalCredentialProvider extends CredentialProvider {
    * first tagged release.
    * @returns the document text this boot should parse.
    */
-  private async migrateFlatDocument(): Promise<string> {
+  private async migrateFlatDocument(): Promise<string | undefined> {
     return withFileLock(this.spec.filename, async () => {
-      const current = await readFile(this.spec.filename, 'utf8')
+      const current = await readCredentialsDocument(this.spec.filename)
+      if (current === undefined) return undefined
       const migrated = renderFlatLayoutMigration(current)
       /* v8 ignore next 2 -- the losing side of the cross-process migration race:
          another boot rewrote the document between the unlocked recognize and
@@ -883,7 +867,7 @@ export class LocalCredentialProvider extends CredentialProvider {
   private async refresh(): Promise<void> {
     if (this.closed) return
     try {
-      await this.reconcileFromDisk()
+      await this.reconcileFromDisk('watch')
     } catch (error) {
       this.ctx.logger.warn('credentials-local: reload failed at %s; keeping the last good document', this.spec.filename)
       this.ctx.logger.warn(error)
@@ -897,18 +881,11 @@ export class LocalCredentialProvider extends CredentialProvider {
    * and keeps the last good snapshot, a write fails loud rather than
    * overwriting a document it could not understand.
    */
-  private async reconcileFromDisk(): Promise<void> {
+  private async reconcileFromDisk(source: 'watch' | 'write'): Promise<void> {
     // Re-checked on every reload and before every write: an external editor or
     // a restored backup can loosen the mode after boot.
-    await assertOwnerOnly(this.spec.filename)
-    let text: string | undefined
-    try {
-      text = await readFile(this.spec.filename, 'utf8')
-    } catch (error) {
-      if (!isENOENT(error)) throw error
-      text = undefined
-    }
-    if (text === this.text || this.isClosed()) return
+    const text = await readCredentialsDocument(this.spec.filename)
+    if (text === this.text || (source === 'watch' && this.isClosed())) return
     const next = text === undefined
       ? { refs: new Map<string, string>(), records: new Map<string, CredentialRecord>(), ignoredKeys: [] }
       : parseCredentialsDocument(text, this.spec.filename)

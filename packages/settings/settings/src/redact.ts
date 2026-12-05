@@ -54,7 +54,6 @@ interface SerializedSchemaNode {
 }
 
 interface SerializedSchemaEnvelope {
-  uid?: unknown
   refs?: Record<string, SerializedSchemaNode>
 }
 
@@ -63,7 +62,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function schemaReferenceIds(node: SerializedSchemaNode): number[] {
+function schemaReferenceIds(node: SerializedSchemaNode | undefined): number[] {
+  if (node === undefined) return []
   const ids: number[] = []
   const add = (value: unknown): void => {
     if (typeof value === 'number' && Number.isSafeInteger(value)) ids.push(value)
@@ -73,6 +73,30 @@ function schemaReferenceIds(node: SerializedSchemaNode): number[] {
   if (Array.isArray(node.list)) for (const value of node.list) add(value)
   if (isRecord(node.dict)) for (const value of Object.values(node.dict)) add(value)
   return ids
+}
+
+/** Mark every node that can reach a secret, including ancestors along cycles. */
+function secretAncestors<Node>(
+  roots: Iterable<Node>,
+  children: (node: Node) => Iterable<Node>,
+  isSecret: (node: Node) => boolean,
+): Set<Node> {
+  const pending = new Set(roots)
+  const parents = new Map<Node, Node[]>()
+  const marked = new Set<Node>()
+  for (const node of pending) {
+    if (isSecret(node)) marked.add(node)
+    for (const child of children(node)) {
+      const incoming = parents.get(child)
+      if (incoming === undefined) parents.set(child, [node])
+      else incoming.push(node)
+      pending.add(child)
+    }
+  }
+  for (const node of marked) {
+    for (const parent of parents.get(node) ?? []) marked.add(parent)
+  }
+  return marked
 }
 
 /**
@@ -85,29 +109,15 @@ export function redactSchemaDefaults(schema: unknown): unknown {
   const envelope = schema as SerializedSchemaEnvelope
   const refs = envelope.refs
   if (refs === undefined) return schema
-  const memo = new Map<number, boolean>()
-  const visiting = new Set<number>()
-  const containsSecret = (id: number): boolean => {
-    const known = memo.get(id)
-    if (known !== undefined) return known
-    const node = refs[String(id)]
-    if (node === undefined) return false
-    if (node.meta?.role === 'secret') {
-      memo.set(id, true)
-      return true
-    }
-    if (visiting.has(id)) return false
-    visiting.add(id)
-    const result = schemaReferenceIds(node).some(containsSecret)
-    visiting.delete(id)
-    memo.set(id, result)
-    return result
-  }
-  if (typeof envelope.uid === 'number') containsSecret(envelope.uid)
+  const marked = secretAncestors(
+    Object.keys(refs),
+    id => schemaReferenceIds(refs[id]).map(String).filter(child => Object.hasOwn(refs, child)),
+    id => refs[id]?.meta?.role === 'secret',
+  )
   const cloned = structuredClone(schema) as SerializedSchemaEnvelope
   if (!isRecord(cloned.refs)) return cloned
   for (const [id, node] of Object.entries(cloned.refs)) {
-    if (!containsSecret(Number(id)) || node.meta === undefined) continue
+    if (!marked.has(id) || node.meta === undefined) continue
     const { default: _default, ...safeMeta } = node.meta
     node.meta = safeMeta
   }
@@ -119,32 +129,11 @@ function redactOpaque(value: unknown, path: string[], secrets: RedactedSecret[])
   return undefined
 }
 
-/**
- * Determine whether a live schema node can reach a secret-role descendant.
- * Unions and transforms are kept intact when none of their branches contains a
- * secret; this avoids dropping ordinary enum settings merely because their
- * schema uses a non-object container. Once a secret is reachable, callers can
- * conservatively omit the opaque value without selecting a branch.
- */
-function schemaSecretAnalyzer(): (node: SchemaNode | undefined) => boolean {
-  const memo = new WeakMap<object, boolean>()
-  const visiting = new Set<object>()
-  const visit = (candidate: SchemaNode | undefined): boolean => {
-    if (candidate === undefined || (typeof candidate !== 'object' && typeof candidate !== 'function')) return false
-    if (candidate.meta?.role === 'secret') return true
-    const object = candidate as object
-    const known = memo.get(object)
-    if (known !== undefined) return known
-    if (visiting.has(object)) return false
-    visiting.add(object)
-    const result = (candidate.inner !== undefined && visit(candidate.inner))
-      || (candidate.list?.some(visit) ?? false)
-      || (candidate.dict !== undefined && Object.values(candidate.dict).some(visit))
-    visiting.delete(object)
-    memo.set(object, result)
-    return result
-  }
-  return visit
+/** Schema dependencies that can contribute a secret to a live value. */
+function* schemaChildren(node: SchemaNode): Iterable<SchemaNode> {
+  if (node.inner !== undefined) yield node.inner
+  if (node.list !== undefined) yield* node.list
+  if (node.dict !== undefined) yield* Object.values(node.dict)
 }
 
 function walk(
@@ -152,7 +141,7 @@ function walk(
   value: unknown,
   path: string[],
   secrets: RedactedSecret[],
-  containsSecret: (node: SchemaNode | undefined) => boolean,
+  containsSecret: (node: SchemaNode) => boolean,
 ): unknown {
   if (node === undefined) return value
   if (node.meta?.role === 'secret') {
@@ -171,7 +160,8 @@ function walk(
         }
       }
       for (const [key, child] of Object.entries(properties)) {
-        const stripped = walk(child, source?.[key], [...path, key], secrets, containsSecret)
+        const entry = source !== undefined && Object.hasOwn(source, key) ? source[key] : undefined
+        const stripped = walk(child, entry, [...path, key], secrets, containsSecret)
         if (stripped !== undefined) Object.defineProperty(rebuilt, key, {
           configurable: true, enumerable: true, value: stripped, writable: true,
         })
@@ -239,9 +229,9 @@ function walk(
  */
 export function redactSecrets(schema: z<never>, value: unknown): RedactedValue {
   const secrets: RedactedSecret[] = []
-  // Share one analyzer across the entire walk. Rebuilding its memo for every
-  // opaque union/transform node turns a wide schema into repeated traversals.
-  const containsSecret = schemaSecretAnalyzer()
+  let marked: Set<SchemaNode> | undefined
+  const containsSecret = (node: SchemaNode) =>
+    (marked ??= secretAncestors<SchemaNode>([schema], schemaChildren, child => child.meta?.role === 'secret')).has(node)
   const stripped = walk(schema, value, [], secrets, containsSecret)
   return { value: stripped, secrets }
 }

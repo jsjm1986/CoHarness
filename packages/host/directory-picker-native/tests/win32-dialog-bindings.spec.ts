@@ -40,6 +40,7 @@ interface ComWorld {
   posted: { hwnd: unknown; message: number }[]
   registered: number
   unregistered: number
+  unloaded: string[]
   uninitialized: number
   /** The synthesized keybd_event calls, in order. */
   keyEvents: { vk: number; flags: number }[]
@@ -53,7 +54,7 @@ function comWorld(overrides: Partial<ComWorld> = {}): ComWorld {
     hasThreadDpi: true, supportedDpiContexts: [-4], enumThrows: false,
     path: 'C:\\选中\\directory',
     titles: [], options: [], dpiContexts: [], freed: [], released: [], posted: [],
-    registered: 0, unregistered: 0, uninitialized: 0,
+    registered: 0, unregistered: 0, unloaded: [], uninitialized: 0,
     keyEvents: [], nativeOrder: [],
     ...overrides,
   }
@@ -97,6 +98,7 @@ function installFakeKoffi(world: ComWorld): void {
   vi.doMock('koffi', () => ({
     default: {
       load: (dll: string) => ({
+        unload: () => { world.unloaded.push(dll) },
         func: (_convention: string, name: string, _result: string, _args: string[]) => {
           switch (name) {
             case 'CoInitializeEx': return () => world.coInitHr
@@ -307,6 +309,7 @@ describe('closeThreadWindows over the fake COM world', () => {
     ])
     expect(world.registered).toBe(1)
     expect(world.unregistered).toBe(1)
+    expect(world.unloaded).toEqual(['user32.dll'])
   })
 
   it('unregisters the callback even when the enumeration itself throws', async () => {
@@ -315,6 +318,7 @@ describe('closeThreadWindows over the fake COM world', () => {
     const { closeThreadWindows } = await loadBindingsModule()
     await expect(closeThreadWindows(777, new AbortController().signal)).rejects.toThrow('EnumThreadWindows refused')
     expect(world.unregistered).toBe(1)
+    expect(world.unloaded).toEqual(['user32.dll'])
   })
 })
 

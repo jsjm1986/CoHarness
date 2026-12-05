@@ -1,6 +1,6 @@
 /** Trajectory view: compact summary over a turn-aware event ledger. */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { ConvViewProps, MessageImageLoader, RenderMessageImages } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { InjectFace, PropsLocale, PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
 import type {
@@ -31,7 +31,6 @@ import css from './views.module.css'
 
 const EMPTY_TURN_IDS: ReadonlySet<number> = new Set()
 const EMPTY_RECORD_IDS: ReadonlySet<string> = new Set()
-const SEARCH_INDEX_THROTTLE_MS = 3_000
 
 function lastCellIndex(turns: readonly TrajectoryTurnModel[]): number {
   let last = 0
@@ -141,10 +140,6 @@ export function TrajectoryView({
   const wrapLines = useWrap(value => value)
   const [actualTime, setActualTime] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
-  const [searchIndex] = useState(() => new TrajectorySearchIndex())
-  const [searchIndexRevision, setSearchIndexRevision] = useState(0)
-  const searchIndexTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const searchIndexInitialized = useRef(false)
   const [selectedTimelineIndex, setSelectedTimelineIndex] = useState<number | null>(null)
   const [timelineRecordSelection, setTimelineRecordSelection] = useState<{
     readonly index: number
@@ -313,55 +308,24 @@ export function TrajectoryView({
     () => appendTrajectoryPartialLayout([], partial, finalized.lastIndex, t),
     [finalized.lastIndex, partial, t],
   )
-  const searchLayouts = useMemo(
-    () => [finalized.turns, partialSearchTurns] as const,
-    [finalized, partialSearchTurns],
-  )
-  const latestSearchLayouts = useRef(searchLayouts)
-  latestSearchLayouts.current = searchLayouts
-  useEffect(() => {
-    if (!searchIndexInitialized.current) {
-      searchIndexInitialized.current = true
-      if (searchIndex.update(searchLayouts)) {
-        setSearchIndexRevision(revision => revision + 1)
-      }
-      return
-    }
-    if (searchIndexTimer.current !== null) return
-    searchIndexTimer.current = setTimeout(() => {
-      searchIndexTimer.current = null
-      if (searchIndex.update(latestSearchLayouts.current)) {
-        setSearchIndexRevision(revision => revision + 1)
-      }
-    }, SEARCH_INDEX_THROTTLE_MS)
-  }, [searchIndex, searchLayouts])
-  useEffect(() => () => {
-    if (searchIndexTimer.current !== null) clearTimeout(searchIndexTimer.current)
-  }, [])
   const streamingCells = useMemo(
     () => partialSearchTurns.flatMap(turn =>
       turn.groups.flatMap(group => group.cells),
     ),
     [partialSearchTurns],
   )
-  const searchMatchRecordIds = useMemo(
-    () => searchIndex.search(searchQuery),
-    [searchIndex, searchIndexRevision, searchQuery],
+  const searchTerms = useMemo(() => searchQuery.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean), [searchQuery])
+  const searching = searchTerms.length > 0
+  const indexes = useMemo(() => searching ? { history: new TrajectorySearchIndex(), live: new TrajectorySearchIndex() } : null, [searching])
+  const historyMatches = useMemo(
+    () => indexes?.history.search(finalized.turns, searchTerms) ?? null,
+    [indexes, finalized.turns, searchTerms],
   )
   const searchMatchIndexes = useMemo(() => {
-    if (searchMatchRecordIds === null) return null
-    const indexes = new Set<number>()
-    for (const turns of searchLayouts) {
-      for (const turn of turns) {
-        for (const group of turn.groups) {
-          for (const cell of group.cells) {
-            if (searchMatchRecordIds.has(trajectoryRecordId(cell))) indexes.add(cell.index)
-          }
-        }
-      }
-    }
-    return indexes
-  }, [searchLayouts, searchMatchRecordIds])
+    if (indexes === null || historyMatches === null) return null
+    const liveMatches = indexes.live.search(partialSearchTurns, searchTerms)
+    return liveMatches.size === 0 ? historyMatches : new Set([...historyMatches, ...liveMatches])
+  }, [historyMatches, indexes, partialSearchTurns, searchTerms])
   const timelineRange = timelineSelection
   const timelineFocusIndexes = useMemo(
     () => timelineRange === null

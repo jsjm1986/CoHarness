@@ -14,6 +14,7 @@ it('reports a parse Worker failure as plugin-market/fetch-failed', async () => {
   onTestFinished(() => ctx.fiber.dispose())
   class Manager extends Service {
     constructor(inner: Context) { super(inner, 'pluginManager') }
+    approvedMarketIndexes() { return undefined }
     listBundles() { return Promise.resolve([]) }
     listVersionExemptions() { return { exemptions: {}, warnings: [] } }
   }

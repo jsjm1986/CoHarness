@@ -397,6 +397,22 @@ describe('Linux process inspector', () => {
 })
 
 describe('macOS process inspector', () => {
+  it('matches the independent native start identity of the spawned root', () => {
+    const fake = fakeInternals()
+    let started: string | undefined = '500:125'
+    fake.internals.readMacChildStart = pid => pid === 10 ? started : undefined
+    const inspector = createProcessInspector(1000, 'darwin', 'arm64', fake.internals)
+    const verify = inspector.captureTerminalRoot?.(10)
+    expect(verify?.()).toBe(true)
+    started = '500:200'
+    expect(verify?.()).toBe(false)
+    started = undefined
+    expect(verify?.()).toBe(false)
+    expect(inspector.captureTerminalRoot?.(10)).toBeUndefined()
+    delete fake.internals.readMacChildStart
+    expect(inspector.captureTerminalRoot?.(10)).toBeUndefined()
+  })
+
   it('does not infer identity absence from an incomplete process table', () => {
     const fake = fakeInternals()
     fake.setPs(' 10 1 Mon Jul 21 10:00:00 2026\nunreadable row\n')

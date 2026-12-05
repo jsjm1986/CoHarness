@@ -289,6 +289,10 @@ describe('idleWatchdog', () => {
     await vi.advanceTimersByTimeAsync(100)
     expect(await outcome).toBe(watchdog.signal.reason)
     expect(timeoutOf(watchdog.signal, 'LLM_STREAM_IDLE_TIMEOUT')).toMatchObject({ timeoutMs: 100 })
+    const later = { next: vi.fn(() => new Promise<IteratorResult<number>>(() => {})) }
+    const retry = watchdog.next(later)
+    expect(later.next).not.toHaveBeenCalled()
+    await expect(retry).rejects.toBe(watchdog.signal.reason)
   })
 
   it('rejects invalid bounds and concurrent iterator demand', async () => {

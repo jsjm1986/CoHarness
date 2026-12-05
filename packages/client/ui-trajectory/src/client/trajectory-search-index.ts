@@ -3,11 +3,15 @@
 import type { TrajectoryTurnModel } from './layout.ts'
 import type { TrajectoryCellProps } from './trajectory-record.ts'
 import { trajectoryRecordId } from './trajectory-record.ts'
-import { trajectoryPreviewText } from './trajectory-preview.ts'
+import { TRAJECTORY_PREVIEW_SOURCE_CHARACTERS, trajectoryPreviewText } from './trajectory-preview.ts'
 
 interface SearchEntry {
+  readonly index: number
   readonly sources: readonly string[]
   readonly text: string
+  readonly cell: TrajectoryCellProps
+  preview?: string
+  literalSource?: string | null
 }
 
 function searchableJson(value: unknown): string {
@@ -72,40 +76,50 @@ function recordSources(
   ]
 }
 
+function previewMatches(entry: SearchEntry, term: string): boolean {
+  if (entry.preview !== undefined) return entry.preview.includes(term)
+  const { cell } = entry
+  if (cell.previewMarkdown === undefined && cell.resultPreviewMarkdown === undefined) return false
+  if (entry.literalSource === undefined) {
+    const source = [cell.previewMarkdown, cell.resultPreviewMarkdown]
+      .map(markdown => markdown?.slice(0, TRAJECTORY_PREVIEW_SOURCE_CHARACTERS)).join('\n')
+    // ASCII letters and digits in rendered Markdown retain their source order unless a character reference expands.
+    entry.literalSource = /^\p{ASCII}*$/u.test(source) && !source.includes('&') ? source.toLowerCase() : null
+  }
+  if (entry.literalSource !== null) {
+    let start = 0
+    for (const character of term) {
+      if (!/[a-z0-9]/.test(character)) continue
+      const found = entry.literalSource.indexOf(character, start)
+      if (found < 0) return false
+      start = found + 1
+    }
+  }
+  entry.preview = [markdownPreview(cell), resultPreview(cell)].join('\n').toLocaleLowerCase()
+  return entry.preview.includes(term)
+}
+
 /** Session-view-local index that reparses Markdown only when one record's source changes. */
 export class TrajectorySearchIndex {
   private readonly entries = new Map<string, SearchEntry>()
-  private layouts: readonly (readonly TrajectoryTurnModel[])[] | undefined
+  private turns: readonly TrajectoryTurnModel[] | undefined
 
-  /**
-   * Incrementally synchronize one or more current trajectory layout slices.
-   * @param layouts - Finalized and optional streaming layouts from the same view.
-   * @returns Whether the indexed layout version changed.
-   */
-  update(layouts: readonly (readonly TrajectoryTurnModel[])[]): boolean {
-    if (this.layouts === layouts) return false
-    this.layouts = layouts
+  private update(turns: readonly TrajectoryTurnModel[]): void {
+    if (this.turns === turns) return
     const seen = new Set<string>()
-    for (const turns of layouts) {
-      for (const turn of turns) {
-        for (const group of turn.groups) {
-          for (const cell of group.cells) {
-            if (cell.requestOnly === true) continue
-            const id = trajectoryRecordId(cell)
-            const sources = recordSources(turn.turn, group.title, cell)
-            const previous = this.entries.get(id)
-            const entry = previous !== undefined && sameSources(previous.sources, sources)
-              ? previous
-              : {
-                sources,
-                text: [
-                  ...sources,
-                  markdownPreview(cell),
-                  resultPreview(cell),
-                ].join('\n').toLocaleLowerCase(),
-              }
-            this.entries.set(id, entry)
-            seen.add(id)
+    for (const turn of turns) {
+      for (const group of turn.groups) {
+        for (const cell of group.cells) {
+          if (cell.requestOnly === true) continue
+          const id = trajectoryRecordId(cell)
+          seen.add(id)
+          const sources = recordSources(turn.turn, group.title, cell)
+          const previous = this.entries.get(id)
+          if (previous !== undefined && sameSources(previous.sources, sources)) {
+            if (previous.index !== cell.index) this.entries.set(id, { ...previous, index: cell.index })
+          } else {
+            const text = sources.join('\n').toLocaleLowerCase()
+            this.entries.set(id, { sources, text, index: cell.index, cell })
           }
         }
       }
@@ -113,20 +127,20 @@ export class TrajectorySearchIndex {
     for (const id of this.entries.keys()) {
       if (!seen.has(id)) this.entries.delete(id)
     }
-    return true
+    this.turns = turns
   }
 
   /**
-   * Match a query against the latest committed index version.
-   * @param query - Space-separated case-insensitive search terms.
-   * @returns Matching stable record identities, or `null` without a query.
+   * Match all terms against the visible rows in a finalized or streaming layout.
+   * @param turns - immutable layout slice for this view.
+   * @param terms - nonempty lowercase search terms.
+   * @returns current ledger indexes in which every term occurs.
    */
-  search(query: string): ReadonlySet<string> | null {
-    const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean)
-    if (terms.length === 0) return null
-    const matches = new Set<string>()
-    for (const [id, entry] of this.entries) {
-      if (terms.every(term => entry.text.includes(term))) matches.add(id)
+  search(turns: readonly TrajectoryTurnModel[], terms: readonly string[]): ReadonlySet<number> {
+    this.update(turns)
+    const matches = new Set<number>()
+    for (const entry of this.entries.values()) {
+      if (terms.every(term => entry.text.includes(term) || previewMatches(entry, term))) matches.add(entry.index)
     }
     return matches
   }

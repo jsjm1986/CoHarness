@@ -6,7 +6,10 @@
  * @module @deepseek-ai/dsh-hook-protocol/runner
  */
 
-import type { ShellExecutor } from '@deepseek-ai/dsh-shell'
+import type { ShellExecutor, ShellExecRequest, ShellRunResult } from '@deepseek-ai/dsh-shell'
+import type { Context } from '@deepseek-ai/cordis'
+import type { Session } from '@deepseek-ai/dsh-session'
+import type { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
 import { parseHookOutput } from './codec.ts'
 import type { CommandHook, HookOutput } from './types.ts'
 
@@ -19,6 +22,18 @@ import type { CommandHook, HookOutput } from './types.ts'
  */
 export const DEFAULT_HOOK_TIMEOUT_MS = 600_000
 
+/** Parse a numeric hook-specific timeout; other values leave the bridge default in effect.
+ * @param value - configured timeout in seconds.
+ * @returns a positive finite timeout in seconds, or undefined.
+ * @throws {SyntaxError} when a numeric timeout cannot represent at least one millisecond.
+ */
+export function parseHookTimeoutSeconds(value: unknown): number | undefined {
+  if (typeof value !== 'number') return undefined
+  const milliseconds = value * 1000
+  if (!Number.isFinite(milliseconds) || milliseconds < 1) throw new SyntaxError('Hook timeout must be at least one millisecond')
+  return value
+}
+
 /** Everything a single hook invocation needs beyond its command line. */
 export interface RunHookOptions {
   /** The JSON payload object written to the hook's stdin (the bridge builds it). */
@@ -27,6 +42,8 @@ export interface RunHookOptions {
   env?: Record<string, string>
   /** Working directory for the hook (defaults to the executor's own default when omitted). */
   cwd?: string
+  /** Owning context and Session for resolving the hook's shell sandbox policy. */
+  scope?: { readonly ctx: Context; readonly session: Session }
   /** Explicit owning-operation signal; firing it cancels the hook run. */
   readonly signal: AbortSignal
   /** Whether to append a trailing newline to the stdin payload (CC yes, Codex no). */
@@ -53,6 +70,14 @@ export interface RunHookResult {
   durationMs: number
 }
 
+function hookFailure(result: ShellRunResult): HookOutput['failure'] {
+  if (result.timedOut) return 'timed-out'
+  if (result.aborted) return 'cancelled'
+  if (result.stdout.truncated || result.stderr.truncated) return 'truncated'
+  if (result.exitCode !== 0 && result.exitCode !== 2) return 'execution-error'
+  return undefined
+}
+
 /**
  * Run `hook` with serialized stdin and decode its outcome. A hook-specific
  * timeout in seconds overrides the default; trusted environment entries merge
@@ -65,7 +90,7 @@ export interface RunHookResult {
  * @returns the decoded output plus the run's wall-clock duration.
  */
 export async function runHook(
-  bash: Pick<ShellExecutor, 'resolve' | 'execute'>,
+  bash: Pick<ShellExecutor, 'resolve' | 'execute'> & Partial<Pick<ShellExecutor, 'sandboxMode'>>,
   hook: CommandHook,
   options: RunHookOptions,
   now: () => number,
@@ -84,13 +109,26 @@ export async function runHook(
   }
 
   try {
-    const result = await (await bash.execute(bash.resolve(request))).result()
+    const scope = options.scope
+    let sandboxPolicy: ShellExecRequest['sandboxPolicy']
+    if (scope !== undefined && bash.sandboxMode !== undefined) {
+      const policy: SandboxPolicyService | undefined = scope.ctx.get('sandboxPolicy')
+      if (policy === undefined) throw new Error('Hook shell has no sandbox policy service')
+      sandboxPolicy = policy.resolve({ session: scope.session })
+    }
+    const result = await (await bash.execute(bash.resolve({
+      ...request,
+      ...sandboxPolicy === undefined ? {} : { sandboxPolicy },
+    }))).result()
     // ShellRunResult.exitCode is `number | null` (null = died by signal); the
     // protocol's exit-code contract is numeric, so a signal death maps to
     // `undefined` (a non-blocking error — no clean exit code to act on).
     const exitCode = result.exitCode ?? undefined
+    const failure = hookFailure(result)
     return {
-      output: parseHookOutput(exitCode, result.stdout.text, result.stderr.text, options.expectedEventName),
+      output: failure === undefined
+        ? parseHookOutput(exitCode, result.stdout.text, result.stderr.text, options.expectedEventName)
+        : { exitCode, stdout: '', stderr: result.stderr.text.trim(), failure },
       durationMs: now() - started,
     }
   } catch (error: unknown) {
@@ -99,7 +137,7 @@ export async function runHook(
     // code, the failure on stderr for the record. The turn proceeds.
     const message = error instanceof Error ? error.message : String(error)
     return {
-      output: parseHookOutput(undefined, '', message),
+      output: { ...parseHookOutput(undefined, '', message), failure: options.signal.aborted ? 'cancelled' : 'execution-error' },
       durationMs: now() - started,
     }
   }

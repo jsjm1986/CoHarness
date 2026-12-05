@@ -9,6 +9,7 @@ import {
 import {
   IconChevronDownOutline14, IconChevronRightOutline14, IconChevronsUpDownOutline16, IconRefreshOutline14,
   MobileSheetBackdrop, StateDot,
+  formatCompactTokens,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale, PropsRuntime, TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
 import { NS } from './locales.ts'
@@ -63,16 +64,6 @@ function treeItems(root: HTMLDivElement | null): HTMLElement[] {
   return root === null
     ? []
     : Array.from(root.querySelectorAll<HTMLElement>('[role="treeitem"]:not([aria-disabled="true"])'))
-}
-
-/** Compact token count shared in shape with the conversation stats strip. */
-function formatTokens(value: number): string {
-  const scaled = (next: number): string => next >= 100
-    ? String(Math.round(next))
-    : String(Math.round(next * 10) / 10)
-  if (value < 1_000) return String(value)
-  if (value < 1_000_000) return `${scaled(value / 1_000)}K`
-  return `${scaled(value / 1_000_000)}M`
 }
 
 /** Sum the four disjoint durable provider-usage buckets. */
@@ -294,7 +285,7 @@ function CatalogRows({
         )
         const tokenMetric = totalTokens === undefined
           ? undefined
-          : `${formatTokens(totalTokens)} tok`
+          : `${formatCompactTokens(totalTokens)} tok`
         const durationMetric = durationMs === undefined
           ? undefined
           : {

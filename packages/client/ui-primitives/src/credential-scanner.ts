@@ -103,6 +103,24 @@ export class CredentialScanner {
     this.literalPattern = Array.from(tables.literalRun, run => patterns.get(run)?.[1] ?? this.keyRun)
   }
 
+  /** Visit the credentials in one message and release its plaintext on return.
+   * @param text - original message.
+   * @param visit - receives each masked range in text order.
+   */
+  scan(text: string, visit: (range: SecretRange) => void): void {
+    try {
+      let from = 0
+      let range: SecretRange | undefined
+      while ((range = this.match(text, from)) !== undefined) {
+        visit(range)
+        from = range.end
+      }
+    } finally {
+      this.text = ''
+      this.memo.fill(-1)
+    }
+  }
+
   /**
    * The nearest credential at or after `from`. Overlapping candidates of any format join the earliest
    * one and take its mask, so no credential is drawn half masked. Candidates arrive in start order;

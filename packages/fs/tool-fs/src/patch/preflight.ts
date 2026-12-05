@@ -15,11 +15,13 @@ interface SimulatedFile {
   exists: boolean
   info: FsInfo | undefined
   content?: string
+  contentBytes: number
   touched: boolean
 }
 
 class Preflight {
   private failurePath = ''
+  private retainedBytes = 0
   private readonly states = new Map<FsTargetKey, SimulatedFile>()
 
   constructor(
@@ -31,7 +33,7 @@ class Preflight {
     const known = this.states.get(target.targetKey)
     if (known) return known
     const info = await this.ctx.fs.stat(target, this.exec.signal)
-    const state = { exists: info !== undefined, info, touched: false }
+    const state = { exists: info !== undefined, info, touched: false, contentBytes: 0 }
     this.states.set(target.targetKey, state)
     return state
   }
@@ -64,17 +66,34 @@ class Preflight {
 
   private async content(state: SimulatedFile, target: FsTarget): Promise<string> {
     if (state.content === undefined) {
-      const text = await this.ctx.fs.readText(target, this.exec.signal)
-      // readText samples only a prefix for NUL bytes; the mutation path rejects any NUL.
-      if (text.includes('\0')) throw new FsError(`cannot patch "${target.displayPath}": binary file`, 'FS_NOT_TEXT')
+      const remaining = this.ctx.fs.editMaxBytes - this.retainedBytes
+      const text = await this.ctx.fs.readEditText(target, this.exec.signal, remaining)
       state.content = text.replace(/\r\n/g, '\n')
+      state.contentBytes = Buffer.byteLength(state.content)
+      this.retainedBytes += state.contentBytes
     }
     return state.content
   }
 
-  private publish(target: FsTarget, content?: string): void {
-    this.states.set(target.targetKey, { exists: content !== undefined, info: undefined, touched: true,
+  private overBudget(target: FsTarget): FsError {
+    return new FsError(
+      `cannot patch "${target.displayPath}": retained text exceeds the ${this.ctx.fs.editMaxBytes}-byte patch limit`, 'FS_TOO_LARGE',
+    )
+  }
+
+  private publish(
+    target: FsTarget, previousBytes: number, content?: string, movedFrom?: { targetKey: FsTargetKey; contentBytes: number },
+  ): void {
+    const bytes = content === undefined ? 0 : Buffer.byteLength(content)
+    const moved = movedFrom?.contentBytes ?? 0
+    const retained = this.retainedBytes - previousBytes - moved + bytes
+    if (retained > this.ctx.fs.editMaxBytes) throw this.overBudget(target)
+    this.retainedBytes = retained
+    this.states.set(target.targetKey, { exists: content !== undefined, info: undefined, touched: true, contentBytes: bytes,
       ...(content === undefined ? {} : { content }) })
+    if (movedFrom !== undefined) {
+      this.states.set(movedFrom.targetKey, { exists: false, info: undefined, touched: true, contentBytes: 0 })
+    }
   }
 
   /** Simulate one operation; a filesystem refusal becomes the operation's failure. */
@@ -99,18 +118,20 @@ class Preflight {
     switch (operation.kind) {
       case 'add':
         await this.destination(state, operation.target)
-        this.publish(operation.target, operation.content)
+        this.publish(operation.target, state.contentBytes, operation.content)
         return
       case 'delete':
         await this.source(state, operation.target, 'delete')
-        this.publish(operation.target)
+        this.publish(operation.target, state.contentBytes)
         return
       case 'update':
       case 'move': {
         await this.source(state, operation.target, operation.kind === 'move' ? 'move' : 'edit')
+        let destination = state
         if (operation.kind === 'move') {
           this.failurePath = operation.destination.displayPath
-          await this.destination(await this.state(operation.destination), operation.destination)
+          destination = await this.state(operation.destination)
+          await this.destination(destination, operation.destination)
           this.failurePath = operation.target.displayPath
         }
         const result = applyHunks(await this.content(state, operation.target), operation.hunks)
@@ -122,9 +143,11 @@ class Preflight {
             message: `cannot patch "${operation.target.displayPath}": hunk at patch line ${result.failure.hunkLineNumber} (${result.failure.stage}) does not match — ${preview}` }
         }
         if (operation.kind === 'move') {
-          this.publish(operation.destination, result.after)
-          this.publish(operation.target)
-        } else this.publish(operation.target, result.after)
+          this.failurePath = operation.destination.displayPath
+          this.publish(operation.destination, destination.contentBytes, result.after, {
+            targetKey: operation.target.targetKey, contentBytes: state.contentBytes,
+          })
+        } else this.publish(operation.target, state.contentBytes, result.after)
         return
       }
       /* v8 ignore next -- Closed parsed-operation union; assertNever checks exhaustiveness at compile time. */

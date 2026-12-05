@@ -44,9 +44,9 @@ export class McpProcessOwner {
   private readonly lifetime = new AbortController()
   private readonly active = new Set<ManagedStdioTransport>()
   private runtime: Promise<SubprocessRuntime> | undefined
+  private disposeRuntime: (() => Promise<void>) | undefined
   private stopping: Promise<void> | undefined
   private readonly sessionId
-  private readonly cwd: string
   /** Validated deadlines retained across discovery and reconnects. */
   readonly limits: McpProcessLimits
 
@@ -63,38 +63,40 @@ export class McpProcessOwner {
    * @param ctx - Connection owner, including an optional exact Agent scope.
    * @param config - Local command and validated deployment settings.
    */
-  constructor(private readonly ctx: Context, private readonly config: StdioConfig) {
+  constructor(private readonly ctx: Context, config: StdioConfig) {
     this.limits = resolveMcpProcessLimits(config)
     const agents = ctx.get('agents')
     const live = agents?.list() ?? []
     const scoped = scopeChainOf(scopeOf(ctx)).map(key => live.find(agent => agent === key)).find(agent => agent !== undefined)
     this.sessionId = scoped?.id
-    this.cwd = resolve(config.cwd || '.')
   }
 
   private processRuntime(): Promise<SubprocessRuntime> {
     if (this.runtime !== undefined) return this.runtime
     const local = this.ctx.isolate('subprocess').plugin(LocalSubprocessRuntime)
     this.runtime = Promise.resolve(local).then(() => local.ctx.subprocess)
-    this.ctx.effect(() => [local.dispose, async () => {
-      try { await this.close() } finally { await local.dispose() }
+    this.disposeRuntime = this.ctx.effect(() => [local.dispose, async () => {
+      try { await this.stopRanges() } finally { await local.dispose() }
     }], 'mcp-client.local-processes')
     return this.runtime
   }
 
   /**
    * Create an unstarted transport retained until managed-range cleanup succeeds.
+   * @param config - this generation's credential-bound launch configuration.
    * @param probe - Whether this process may perform discovery only.
    * @returns A local transport using the maintained SDK frame codec.
    */
-  transport(probe = false): ManagedStdioTransport {
+  transport(config: StdioConfig, probe = false): ManagedStdioTransport {
     this.lifetime.signal.throwIfAborted()
+    const cwd = resolve(config.cwd || '.')
     const transport = new ManagedStdioTransport(async signal => (await this.processRuntime()).spawn({
-      argv: [this.config.command, ...this.config.args], cwd: this.cwd, env: this.config.env,
+      argv: [config.command, ...config.args], cwd, env: config.env,
       ...this.sessionId === undefined ? { resourceOrigin: 'infrastructure' as const } : { sessionId: this.sessionId },
       signal: AbortSignal.any([signal, this.lifetime.signal]), graceMs: this.limits.graceMs,
       stdio: { stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' },
-    }), this.limits, probe, () => { this.active.delete(transport) }, (error) => { this.ctx.logger.error(error) })
+    }), this.limits, probe, !probe && !config.expandTemplates,
+    () => { this.active.delete(transport) }, (error) => { this.ctx.logger.error(error) })
     this.active.add(transport)
     return transport
   }
@@ -103,12 +105,13 @@ export class McpProcessOwner {
    * Discover on a disposable process, drain it, then initialize a fresh serving process.
    * @param client - Serving SDK client and capability configuration.
    * @param transport - Fresh serving transport belonging to this owner.
+   * @param config - the same credential-bound configuration used by the serving transport.
    * @returns After protocol negotiation and the serving handshake complete.
    */
-  async connect(client: Client, transport: ManagedStdioTransport): Promise<void> {
+  async connect(client: Client, transport: ManagedStdioTransport, config: StdioConfig): Promise<void> {
     const { Client: McpClient, SdkError, SdkErrorCode, DEFAULT_REQUEST_TIMEOUT_MSEC } = await loadMcpSdk()
     const signal = AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(this.limits.startupTimeoutMs)])
-    const probe = this.transport(true)
+    const probe = this.transport(config, true)
     const abort = (): void => {
       void Promise.allSettled([probe.close(), transport.close()])
     }
@@ -135,8 +138,13 @@ export class McpProcessOwner {
     } finally { signal.removeEventListener('abort', abort) }
   }
 
-  /** Stop admission and join every retained probe or serving range; failed cleanup can be retried. */
-  close(): Promise<void> {
+  /** Stop admission, join retained ranges and release the private process provider. Failed range cleanup can be retried. */
+  async close(): Promise<void> {
+    await this.stopRanges()
+    await this.disposeRuntime?.()
+  }
+
+  private stopRanges(): Promise<void> {
     return this.stopping ??= (async () => {
       this.lifetime.abort(new Error('MCP process owner disposed'))
       const results = await Promise.allSettled([...this.active].map(transport => transport.close()))
@@ -171,6 +179,7 @@ class ManagedStdioTransport implements Transport {
     private readonly allocate: (signal: AbortSignal) => Promise<SubprocessHandle>,
     private readonly limits: McpProcessLimits,
     private readonly probe: boolean,
+    private readonly forwardStderr: boolean,
     private readonly released: () => void,
     private readonly report: (error: unknown) => void,
   ) {}
@@ -192,8 +201,8 @@ class ManagedStdioTransport implements Transport {
     }
     handle.stdin.on('error', (error) => { this.notifyError(error) })
     handle.stdout.on('error', (error) => { this.notifyError(error) })
-    if (this.probe) handle.stderr.resume()
-    else handle.stderr.pipe(process.stderr, { end: false })
+    if (this.forwardStderr) handle.stderr.pipe(process.stderr, { end: false })
+    else handle.stderr.resume()
     handle.stdout.on('data', (chunk: Buffer) => {
       if (this.closeRequested) return
       try {
@@ -219,6 +228,12 @@ class ManagedStdioTransport implements Transport {
     this.lifetime.signal.throwIfAborted()
   }
 
+  private reportClose(): void {
+    if (this.closeReported) return
+    this.closeReported = true
+    try { this.onclose?.() } catch (observerError) { this.report(observerError) }
+  }
+
   private notifyError(error: unknown): void {
     const failure = error instanceof Error ? error : new Error('MCP stdio failed', { cause: error })
     try { this.onerror?.(failure) } catch (observerError) { this.report(observerError) }
@@ -242,13 +257,12 @@ class ManagedStdioTransport implements Transport {
   close(): Promise<void> {
     this.closeRequested = true
     return this.closing ??= Promise.resolve().then(async () => {
-      if (!this.closeReported) {
-        this.closeReported = true
-        try { this.onclose?.() } catch (observerError) { this.report(observerError) }
-      }
       this.handle?.stdin?.end()
       this.lifetime.abort(new Error('MCP stdio transport closed'))
       await this.opening?.catch(() => {})
+      // Notify the SDK once the protocol can no longer deliver messages.
+      // The owner retains the process until range cleanup also succeeds.
+      this.reportClose()
       const handle = this.handle
       if (handle !== undefined) {
         handle.terminate()

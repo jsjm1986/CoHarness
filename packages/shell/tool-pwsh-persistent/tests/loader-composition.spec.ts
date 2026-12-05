@@ -240,6 +240,9 @@ describe.skipIf(!hasPwsh)('persistent pwsh through a real cordis.yml Loader comp
     expect(multiline).toBe("line one:it's fine")
     expect(multiline).not.toContain('DSH_PERSISTENT_PWSH')
 
+    const quoted = text(await execute('typographic-quotes', "$value = 'Draft “one”'\nWrite-Output $value"))
+    expect(quoted).toBe('Draft “one”')
+
     const hereString = text(await execute(
       'here-string',
       "$h = @'\nalpha\nbeta\n'@\nWrite-Output $h",
@@ -255,7 +258,7 @@ describe.skipIf(!hasPwsh)('persistent pwsh through a real cordis.yml Loader comp
     expect(exited).toContain('next pwsh call starts from the workspace')
     expect(text(await execute('after-exit', 'Write-Output "$PWD"'))).toBe(root)
 
-    // Six commands settle on the controlled prompt; no send may fall back to the
+    // Seven commands settle on the controlled prompt; no send may fall back to the
     // silence tier, which is the 3.3 s-per-call degradation this suite pins. The
     // counts alone do not say which tier settled which send, so every reason the
     // run recorded and the per-send timeline ride in the failure message (the
@@ -264,9 +267,9 @@ describe.skipIf(!hasPwsh)('persistent pwsh through a real cordis.yml Loader comp
     // message is built only when an assertion is about to fail: formatting runs
     // the host-facts shell probe, which a passing run must not pay for.
     const stdinReads = settleReasons.filter(reason => reason === 'stdin_read').length
-    const degraded = stdinReads < 6 || settleReasons.includes('inferred_idle')
+    const degraded = stdinReads < 7 || settleReasons.includes('inferred_idle')
     const failure = degraded ? `${JSON.stringify(settleReasons)}\n${timeline.format()}` : ''
-    expect(stdinReads, failure).toBeGreaterThanOrEqual(6)
+    expect(stdinReads, failure).toBeGreaterThanOrEqual(7)
     expect(settleReasons, failure).not.toContain('inferred_idle')
   }, 120_000)
 })

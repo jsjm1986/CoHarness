@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-08-12-open-ready-web-ui.md
 document:
-  en: 075082aff6c0b811de3c6750637cb823fe83be61
-  zh: de73ab0c8574ff924229b54c2aedf41899fedee8
+  en: fb50200802ae6f2c902661326a16587683d285b1
+  zh: 707646a27d5609a7e7b088ce2d755cab64504f68
 /agent-note-dsh-web-opens-its-ready-page:
   en: e1db1e9f5f2baa7d
   zh: 520e7b5fd65aa988
@@ -12,8 +12,8 @@ document:
   en: dc984e221cfbdb01
   zh: 5c00808443069ac1
 /agent-note-dsh-web-opens-its-ready-page/decision:
-  en: fd7b2f3d7dcbfaa3
-  zh: 62ea7d2fe610dd8c
+  en: f669a88c0c8c787e
+  zh: 3f7da16c6dcf271c
 /agent-note-dsh-web-opens-its-ready-page/alternatives-considered:
   en: ee3518823fe1d9b8
   zh: 471652a536d17d5a

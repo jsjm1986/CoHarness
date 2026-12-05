@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-11-15-sdk-run-commands-transcreation.md
 document:
-  en: eb6c4551120e983a87631a8a5061664f56999703
-  zh: 39df009888cc934d3ea53852561599016eceff7d
+  en: bfb80984be779a6dcba68661e1263881a89f401f
+  zh: 308e3cf73ad9baeba46f54ac1cf868ddb2b631d1
 /agent-note-sdk-run-commands-transcreation-onto-the-carrier-architecture:
   en: 421955b1e5835c40
   zh: 8a87eda2b328966d
@@ -12,8 +12,8 @@ document:
   en: e1df4ffe8606cb41
   zh: 83e3596f7f4b0294
 /agent-note-sdk-run-commands-transcreation-onto-the-carrier-architecture/decision:
-  en: 7b09d0ce8a6e31c8
-  zh: d90cc5c9fd67119b
+  en: 09e826992931742f
+  zh: 1e4d326e0b6366a8
 /agent-note-sdk-run-commands-transcreation-onto-the-carrier-architecture/alternatives-considered:
   en: 5ab7a6752bef94a0
   zh: 55225d9f3ac752b8
@@ -21,5 +21,5 @@ document:
   en: cce321d316c21455
   zh: e45861d14c1b127c
 /agent-note-sdk-run-commands-transcreation-onto-the-carrier-architecture/verification:
-  en: f543f209d7afcfee
-  zh: 1f4051afb1225d9f
+  en: 477486c153b36699
+  zh: b5f4b4cb984adacd

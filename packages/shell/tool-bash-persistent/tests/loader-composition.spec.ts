@@ -157,6 +157,9 @@ suite('persistent Bash through a real cordis.yml Loader composition', () => {
     expect(multiline).toBe("line one:it's fine\n[Command finished with exit code 0]")
     expect(multiline).not.toContain('DSH_PERSISTENT_BASH')
 
+    const literal = text(await execute('control-bytes', 'value=\'a\tb\x03c\'\nprintf "%s\\n" "${#value}"'))
+    expect(literal).toBe('5\n[Command finished with exit code 0]')
+
     const heredoc = text(await execute(
       'heredoc',
       "cat <<'EOF'\nalpha\nbeta\nEOF",

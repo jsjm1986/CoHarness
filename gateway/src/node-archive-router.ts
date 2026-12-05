@@ -9,6 +9,7 @@ import { transaction } from './postgres/database.ts'
 import { lockAdministrator } from './postgres/administrator-authority.ts'
 import { requireNodeContentRelations, type NodeContentCheckInput } from './node-content-publication.ts'
 import { ArchiveVolumeSession, type ArchiveProject } from './node-archive-session.ts'
+import type { ArchiveFileStaging } from './archive-file-staging.ts'
 import { verifyNodeArchiveFile,type PendingNodeArchiveFile,type NodeArchiveFileProof } from './node-archive-file-proof.ts'
 import { NodeContentUnavailable, type NodeContentStore } from './node-content-store.ts'
 import { ConversationArchiveService, type ConversationArchiveAdminFilter, type ConversationArchiveRow,
@@ -20,14 +21,15 @@ const noOwner = () => new NodeContentUnavailable('The selected archive has no av
 
 /** Personal and predecessor archives retain their existing Runtime reader; published project archives use the owning volume. */
 export class NodeArchiveRouter extends ConversationArchiveService {
-  constructor(private readonly owner:PostgresRuntimeContext, private readonly days:number, private readonly store:ArchiveStore) {
-    super(owner,days,undefined,true,async paths=>{
-      const volumes=await owner.pool.query('SELECT FROM harness.node_content_volumes WHERE organization_id=$1 AND node_id=$2 LIMIT 1',[owner.organizationId,owner.nodeId])
+  constructor(private readonly owner:PostgresRuntimeContext, private readonly days:number, private readonly store:ArchiveStore,
+    private readonly staging?:ArchiveFileStaging) {
+    super(owner,days,undefined,true,async (paths,client)=>{
+      const volumes=await client.query('SELECT FROM harness.node_content_volumes WHERE organization_id=$1 AND node_id=$2 LIMIT 1',[owner.organizationId,owner.nodeId])
       if (!volumes.rowCount) return new Set()
       const kept=await store.readVolume(async local=>(await local.query<{local_path:string}>(
         'SELECT DISTINCT local_path FROM node_content.content_files WHERE organization_id=$1 AND local_path=ANY($2::text[])',[owner.organizationId,paths])).rows)
       return new Set(kept.map(row=>row.local_path))
-    })
+    },undefined,staging)
   }
 
   /** @param input - exact prospective placement. @param domain - archive lifecycle or full-text reads served by this Gateway. */
@@ -61,7 +63,8 @@ export class NodeArchiveRouter extends ConversationArchiveService {
   }
 
   private async service(db:PoolClient, control:PoolClient, rows:ArchiveProject[],checked?:ReadonlyMap<string,NodeArchiveFileProof>):Promise<ConversationArchiveService>{
-    return new ConversationArchiveService(this.owner,this.days,await ArchiveVolumeSession.open(db,control,this.owner,rows,checked))
+    return new ConversationArchiveService(this.owner,this.days,await ArchiveVolumeSession.open(db,control,this.owner,rows,checked),
+      false,undefined,undefined,this.staging)
   }
 
   private shared(control:PoolClient):ConversationArchiveService {
@@ -216,11 +219,13 @@ export class NodeArchiveRouter extends ConversationArchiveService {
       if(!candidates.length)continue
       const checked=new Map<string,NodeArchiveFileProof>()
       for(const row of candidates)checked.set(row.id,await verifyNodeArchiveFile(row,row.root_path))
+      const acknowledged:(()=>Promise<void>)[]=[]
       completed+=await transaction(this.owner.pool,async control=>{
         const current=await this.placements(control,{runtime:b.runtimeId,volume:b.volumeId,epoch:b.writerEpoch})
         if(current.length!==1 || current[0]!.projectId!==b.projectId)return 0
-        return this.store.write(b,async local=>(await this.service(local,control,current,checked)).cleanupDue(checked.size))
+        return this.store.write(b,async local=>(await this.service(local,control,current,checked)).cleanupDue(checked.size,acknowledged))
       })
+      await Promise.allSettled(acknowledged.map(discard=>discard()))
     }
     return completed
   }

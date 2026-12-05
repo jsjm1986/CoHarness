@@ -27,6 +27,8 @@ This package gives an agent a `bash` tool whose cwd, exported variables, functio
 
 A new shell starts in the Session's current working directory. Once created, its directory and environment remain independent of later Session directory changes.
 
+The persistent Bash tool quotes control bytes for terminal transport and rejects a NUL byte before starting a command.
+
 Load this plugin in any composition where the agent should keep shell state between commands — for example long build sessions, activated environments, or scripts that export variables for later steps. It registers the `bash` tool and requires the `ctx.tools`, `ctx.terminals`, and `ctx.workingDirectory` services plus an owning agent session at execution time.
 
 ### When to choose it
@@ -71,6 +73,8 @@ A call without an owning agent session fails with `bash requires an owning agent
 This section explains the design decisions behind the tool and points at the code that realizes them; the observable behavior is fully covered in [Use this package](#use-this-package).
 
 ### Design philosophy
+
+The tool releases the cache cleanup effect from its Agent after a reset or plugin removal closes the owned shell.
 
 - **One shell per owner, nothing shared.** The shell registry keys every session by the calling `Agent`, so concurrent agents never share state, and commands for the same agent are serialized through a per-owner queue.
 - **Marker-anchored extraction.** Each command is wrapped with unique start/end markers carrying the exit status; the tool polls the PTY scrollback and extracts the span between the real markers, so prompts and echoed input never leak into results.

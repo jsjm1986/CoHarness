@@ -22,6 +22,8 @@ This policy supplements [current-profile management](2026-09-14-current-profile-
 
 Install and remove operations accept the calling Tool or Typert transport's cancellation signal and pass it to the owned package-manager process. Installation rechecks authorization after the process settles and before profile activation. Cancellation or lost authorization during installation restores the captured manifest and lockfile; downloaded files may remain. Cancellation after installation has committed but before activation leaves the package installed and inactive, and reports the partial change. Removal retains the manager's explicit partial-outcome rules rather than claiming to undo completed unloads.
 
+Managed package commands take node process permits through a private local subprocess provider. Admission identifies the Runtime's maintenance work and follows policy checks. The writer records pending managed ownership before dispatch and clears the record after the process range is confirmed empty. If confirmation fails, the manager keeps the record and leaves the profile files intact.
+
 ## Administrative workflow
 
 The [Admin page](../../../../gateway/admin-ui/src/pages/PluginsPage.tsx) uses the upstream alpha.2 manager controller, page and dictionaries through a transport adapter. Generated Remote codecs validate responses. Selection binds the current node, runtime owner and generation; reads do not start an idle instance. The dedicated signed purpose admits declared profile HTTP endpoints and cannot authorize terminal access or unrelated Remote calls. Its lifetime follows the server-owned operation deadline, while every authority check still reads current membership.

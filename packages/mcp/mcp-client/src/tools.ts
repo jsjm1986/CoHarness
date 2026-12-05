@@ -350,18 +350,14 @@ function createExecutor(
         ? { structuredContent: result.structuredContent as JsonValue }
         : {},
     }
-    if (containsImage(content)) {
+    const images = result.content.flatMap((block, index) => block.type === 'image' ? [{ block, index }] : [])
+    if (images.length > 0) {
       const fallback: ContentBlock[] = [{ type: 'text', text: extractText(content, rawName) }]
-      const projected = await prepareImageProjection(ctx, exec, content, rawName)
+      const projected = await prepareImageProjection(ctx, exec, content, rawName, images)
       projections.set(exec, { value, fallback, content: projected })
     }
     return value
   }
-}
-
-/** Whether an untrusted MCP content array contains a declared image block. */
-function containsImage(content: JsonValue[]): boolean {
-  return content.some(value => isRecord(value) && value.type === 'image')
 }
 
 /** Narrow one JSON value to a string-keyed object. */
@@ -434,15 +430,46 @@ async function prepareImageProjection(
   exec: ToolExecution,
   content: JsonValue[],
   toolName: string,
+  images: readonly { block: ImageContent; index: number }[],
 ): Promise<ContentBlock[]> {
+  let attachments: AttachmentStore
+  try {
+    attachments = await resolveImageAdmission(ctx, exec)
+  } catch (error: unknown) {
+    // resolveImageAdmission contains provider failures and throws Error only.
+    const reason = (error as Error).message
+    return projectContent(content, toolName, block => ({ type: 'text', text: imageDiagnostic(block, reason) }))
+  }
+
+  const limits = attachments.imageLimits
+  let totalBytes = 0
+  let limitFailure: string | undefined
+  if (images.length > limits.maxImagesPerMessage) {
+    limitFailure = `the result exceeds the ${limits.maxImagesPerMessage}-image limit`
+  } else {
+    for (const { block } of images) {
+      const bytes = Buffer.byteLength(block.data, 'base64')
+      if (bytes > limits.maxImageBytes) {
+        limitFailure = `an image exceeds the ${limits.maxImageBytes}-byte limit`
+        break
+      }
+      totalBytes += bytes
+      if (totalBytes > limits.maxMessageImageBytes) {
+        limitFailure = `images exceed the ${limits.maxMessageImageBytes}-byte batch limit`
+        break
+      }
+    }
+  }
+  if (limitFailure !== undefined) {
+    const reason = limitFailure
+    return projectContent(content, toolName, block => ({ type: 'text', text: imageDiagnostic(block, reason) }))
+  }
+
   const decoded: SaveImageAttachment[] = []
   const validationErrors = new Map<number, string>()
-  const imageIndexes: number[] = []
-  for (const [index, value] of content.entries()) {
-    if (!isRecord(value) || value.type !== 'image') continue
-    imageIndexes.push(index)
+  for (const { block, index } of images) {
     try {
-      decoded.push(decodeImage(value as unknown as ImageContent))
+      decoded.push(decodeImage(block))
     } catch (error: unknown) {
       // decodeImage owns every throw above and always produces Error.
       validationErrors.set(index, (error as Error).message)
@@ -458,18 +485,9 @@ async function prepareImageProjection(
     }))
   }
 
-  let attachments: AttachmentStore
-  try {
-    attachments = await resolveImageAdmission(ctx, exec)
-  } catch (error: unknown) {
-    // resolveImageAdmission contains provider failures and throws Error only.
-    const reason = (error as Error).message
-    return projectContent(content, toolName, block => ({ type: 'text', text: imageDiagnostic(block, reason) }))
-  }
-
   try {
     const refs = await attachments.saveImages(decoded)
-    const byIndex = new Map(imageIndexes.map((index, offset) => [index, refs[offset] as ImageAttachmentRef] as const))
+    const byIndex = new Map(images.map(({ index }, offset) => [index, refs[offset] as ImageAttachmentRef] as const))
     return projectContent(content, toolName, (_block, index) => ({
       type: 'image',
       attachment: byIndex.get(index) as ImageAttachmentRef,

@@ -41,11 +41,17 @@ kind: "package-reference"
 | `auditFile` | 仅追加 JSONL 审计路径；`':memory:'` 选择易失窗口。 |
 | `auditCapacity` | `audit()` 查询保留并从文件尾部重载的审计事件数；默认 `1024`。 |
 | `probeTimeoutMs` | `status` 端点探测超时；默认 `3000`。 |
+| `gatewayStore` | 通过本机 Gateway 读取端点和授权并保存审计。Systemd 启动配置启用此选项并注入 `gatewayRuntime`，默认 `false`。 |
+| `gatewayStoreTimeoutMs` | 单次 Gateway 存储请求的期限，单位为毫秒，默认 `10000`。 |
 
-提供方卸载时拒绝新操作，取消待连接令牌、拨号和握手，并等待所属流、录制及已排队的审计追加结束。取消后才返回的连接会先关闭，不会启动 RFB 转发。卸载前已准入的授权写入继续遵守原有提交与审计规则。
+提供方卸载时拒绝新操作，取消待连接令牌、拨号和握手，并等待所属流、录制及已排队的审计追加结束。取消后才返回的连接会先关闭，不会启动 RFB 转发。卸载前已准入的授权写入继续遵守原有提交与审计规则。RFB 传输在录制准备和握手期间持续处理连接错误。必需录制在转发前打开，向浏览器交付数据受录制写入进度约束。
+
+启用 `gatewayStore` 的 Systemd Runtime 经本机 Gateway 鉴权后读取端点和授权。Gateway 独占私有审计文件，并绑定到部署配置的组织。新记录归属当前账号 ID，该组织的管理员还可查看没有账号 ID 的旧记录。连接关闭时按同一 Runtime 代次记录原连接的断开，包含 Runtime 卸载期间。需录制时使用该 Runtime 的 `$DSH_HOME/remote-desktop/recordings`。
 
 <a id="attachment-flow"></a>
 ## 附件流程
+
+授权到期或低于连接所需级别时，提供方断开现有流。存在活动附件时，`grantRefreshIntervalMs` 限定检查外部授权文件变更的间隔，默认 1,000 毫秒。在 POSIX 上，新建审计和录制文件仅服务账户可访问。
 
 `confirm` 解析调用者授权，记录覆盖已解析授权集、达到请求级别的同意（一条 `consent` 审计事件），并返回 spec 让调用者获知录制标志。随后 `attach` 再次解析，要求存在覆盖同意（否则 `REMOTE_DESKTOP_CONSENT_REQUIRED`——授权集中新增授权、级别提升或重启都需重新 `confirm`），铸造一次性品牌化 token，返回 `{ path, token }`。传输挂载在 `path` 升级客户端 socket 并调用 `serveStream(token, socket)`；Provider 恰好消费一次 token，拨号到配置端点，泵至任一侧关闭。`detach` 与泵拆除共用一条提交路径，记录 `detach` 审计事件并发出 `remote-desktop/attached`。已消费的 token 在任何泵前失败（端点缺失、拨号不可达、录制器无法打开）时拆除其会话；未消费的 token 在 `attachTokenTtlMs` 后过期并进入同一条 detach 路径。`revoke` 与 `setLevel` 按剩余授权重估每个存活会话：已解析级别不再被授权的会话被拆除并记录审计。
 
@@ -59,7 +65,9 @@ kind: "package-reference"
 <a id="view-only-enforcement"></a>
 ## view-only 强制
 
-`RfbClientFilter` 解析客户端→服务端方向：版本前导、安全类型选择、认证响应与 `ClientInit` 全部放行，之后仅转发 `SetPixelFormat`、`SetEncodings` 与 `FramebufferUpdateRequest` 帧。`KeyEvent`、`PointerEvent` 与 `ClientCutText` 被消费并计数；未知消息类型与无法成帧的安全类型按失败关闭处理并拆除连接。
+提供方根据两端协商的版本和认证方式决定握手字段。只读附件支持 RFB 3.3、3.7 和 3.8 中已实现的认证方式。收到 ServerInit 后，过滤器转发显示请求，并按协议上限分段丢弃输入。只读路径从 SetEncodings 中移除 Fence、Continuous Updates 和 Extended Clipboard，服务端因此不会协商需要超出显示策略的客户端回复的扩展。
+
+遇到不支持的认证方式、无效帧格式或字段超限时，提供方关闭该流。
 
 消息编号遵循 [RFC 6143 §7.5](https://www.rfc-editor.org/rfc/rfc6143.html#section-7.5)：放行 `SetPixelFormat`（0）、`SetEncodings`（2）与 `FramebufferUpdateRequest`（3）；丢弃 `KeyEvent`（4）、`PointerEvent`（5）与 `ClientCutText`（6）。任意 socket 分块边界都保持相同的帧分类。
 
@@ -82,7 +90,7 @@ kind: "package-reference"
 - 同意是内存态：重启后每个授权集需一次新的 `confirm`；`auditFile` 使审计轨迹本身持久。
 - 录制捕获原始 RFB 流；回放/转码不在范围内。
 - 端点可达性经由受保护的 `dial` 缝；将其接入 remote-session 反向隧道是后续集成工作。
-- `':memory:'` 授权存储适用于测试与开发；生产部署必须设置 `grantsFile`。
+- 受管 Systemd Runtime 使用 `gatewayStore`，其他生产配置使用 `grantsFile` 保存授权。
 
 <a id="dev-note"></a>
 ### 开发备注

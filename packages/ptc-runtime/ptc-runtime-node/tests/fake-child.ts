@@ -46,6 +46,7 @@ export function fakeChild(ctx: Context, runtime: NodeRuntime, request: PtcRunReq
   })
   const waitForExit = vi.fn(async () => true)
   const handle: SubprocessHandle = {
+    pid: undefined,
     stdin: undefined,
     stdout,
     stderr,

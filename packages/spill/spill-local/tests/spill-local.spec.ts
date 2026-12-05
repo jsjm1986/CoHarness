@@ -11,7 +11,7 @@
 
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, normalize } from 'node:path'
@@ -129,10 +129,17 @@ describe('saveTextFile', () => {
 })
 
 describe('privateRoot', () => {
-  it('is a stable absolute directory under the temp dir', () => {
+  it('allocates distinct private directories with the live owner in the name', () => {
     const first = privateRoot()
-    expect(isAbsolute(first)).toBe(true)
-    expect(privateRoot()).toBe(first)
+    const second = privateRoot()
+    try {
+      expect(isAbsolute(first)).toBe(true)
+      expect(first).toContain(`${DEFAULT_ROOT_PREFIX}${process.pid}-`)
+      expect(second).not.toBe(first)
+    } finally {
+      rmSync(first, { recursive: true, force: true })
+      rmSync(second, { recursive: true, force: true })
+    }
   })
 })
 
@@ -158,7 +165,18 @@ describe('LocalSpillStore service', () => {
   it('falls back to the private root when none is configured', async () => {
     const ctx = new Context()
     await ctx.plugin(LocalSpillStore, { cleanupPeriodDays: 0 })
-    expect((ctx.spillStore as LocalSpillStore).root).toBe(privateRoot())
+    const store = ctx.spillStore as LocalSpillStore
+    try {
+      expect(store.root).toContain(`${DEFAULT_ROOT_PREFIX}${process.pid}-`)
+      expect((await store.saveText(request())).locator).toContain(store.root)
+      const moved = join(root, 'moved')
+      renameSync(store.root, moved)
+      mkdirSync(store.root)
+      await expect(store.saveText(request())).rejects.toThrow('no longer owned')
+    } finally {
+      await ctx.fiber.dispose()
+      rmSync(store.root, { recursive: true, force: true })
+    }
   })
 
   it('rejects when the root is not writable (missing parent, exclusive open)', async () => {
@@ -410,6 +428,7 @@ describe('startup cleanup sweep', () => {
     // only the tmpdir scan base, not gatherRoots itself.
     const fakeTmp = mkdtempSync(join(tmpdir(), 'dsh-faketmp-'))
     const priorDefault = mkdtempSync(join(fakeTmp, DEFAULT_ROOT_PREFIX))
+    const live = mkdtempSync(join(fakeTmp, `${DEFAULT_ROOT_PREFIX}${process.pid}-`))
     const priorDir = sessionDir(priorDefault, 'old-sess')
     mkdirSync(priorDir, { recursive: true })
     const priorOld = join(priorDir, 'old.txt'); writeAged(priorOld, 'x', 40)
@@ -425,8 +444,8 @@ describe('startup cleanup sweep', () => {
       await fiber.dispose()
       expect(existsSync(priorOld)).toBe(false)
       expect(existsSync(cfgOld)).toBe(false)
-      // The discovered prior-default root is pruned; the configured root is kept.
-      expect(existsSync(priorDefault)).toBe(false)
+      expect(existsSync(priorDefault)).toBe(true)
+      expect(existsSync(live)).toBe(true)
       expect(existsSync(root)).toBe(true)
     } finally {
       rmSync(fakeTmp, { recursive: true, force: true })

@@ -2,17 +2,20 @@
 import { createHash,randomBytes,randomUUID } from 'node:crypto'
 import { realpath,rm,writeFile } from 'node:fs/promises'
 import { join,resolve } from 'node:path'
-import { expect,it,vi } from 'vitest'
+import { afterAll, expect,it,vi } from 'vitest'
 import { createPostgresPool,runMigrations } from '../src/postgres/database.ts'
 import { resolvePostgresRuntimeContext } from '../src/postgres/runtime-context.ts'
 import { PeerBackupGovernance } from '../src/peer-backup-governance.ts'
 import { publishRecoveryProtocol } from '../src/peer-backup-recovery-access.ts'
 import { PeerProjectRecovery } from '../src/peer-backup-takeover.ts'
 import { disasterRecoveryFixture } from './peer-backup-disaster-fixture.ts'
-import { postgresTestDatabaseUrl } from './postgres-test-database.mjs'
+import { postgresTestDatabaseUrl, provisionPostgresTestDatabase } from './postgres-test-database.mjs'
 import { createPeerBackupGateway } from '../src/peer-backup-gateway.ts'
 
-const url=postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
+const baseDatabaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
+const isolatedDatabase = baseDatabaseUrl === undefined ? undefined : await provisionPostgresTestDatabase(baseDatabaseUrl)
+const url = isolatedDatabase?.url
+afterAll(async () => { await isolatedDatabase?.drop() })
 const hash=(value:string)=>createHash('sha256').update(value).digest('hex')
 it.skipIf(!url)('retains source and repository identity while independently fencing third-node read approvals',async()=>{
   const pool=createPostgresPool(url!,{max:4}),roots:string[]=[]

@@ -54,6 +54,54 @@ describe('project activity account requests', () => {
     expect(fetcher).toHaveBeenCalledTimes(2)
   })
 
+  it('accepts anchored messages and unanchored answers and rejects malformed feed rows before navigation', async () => {
+    const row = { kind: 'message', sessionId: 'conversation', conversationTitle: null, actorUserId: 8, actorLabel: 'Zhou',
+      occurredAt: '2026-10-17T10:00:00Z', seq: 0, text: 'Update' }
+    const answer = { ...row, kind: 'answer', conversationTitle: 'Named', seq: null, questionText: 'Choose', outcome: { choice: 1 } }
+    const signal = new AbortController().signal
+    const fetcher = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({ items: [row, answer] }))
+    await expect(fetchActivity(undefined, signal, target)).resolves.toEqual({ items: [row, answer] })
+    for (const items of [[null], [{ ...row, kind: 'other' }], [{ ...row, sessionId: '' }], [{ ...row, sessionId: 1 }],
+      [{ ...row, actorLabel: 8 }], [{ ...row, actorUserId: 0 }], [{ ...row, actorUserId: 1.1 }], [{ ...row, actorUserId: '8' }],
+      [{ ...row, conversationTitle: {} }], [{ ...row, occurredAt: 'invalid' }], [{ ...row, seq: -1 }], [{ ...row, text: [] }],
+      [{ ...answer, questionText: {} }]]) {
+      fetcher.mockResolvedValueOnce(Response.json({ items }))
+      await expect(fetchActivity(undefined, signal, target)).rejects.toThrow('invalid page')
+    }
+    fetcher.mockResolvedValueOnce(Response.json(null))
+    await expect(fetchActivity(undefined, signal, target)).rejects.toThrow('invalid page')
+  })
+
+  it('validates journal status, dates, sections and source citations before publishing the page', async () => {
+    const date = '2026-10-17T10:00:00Z'
+    const citation = { text: 'Shipped', actor: 'Zhou', sessionId: 'conversation', sessionTitle: 'Work',
+      runtimeId: target.runtimeId, seq: 0 }
+    const sections = { decided: [], done: [citation], doing: [{ text: 'Preparing' }], blocked: [] }
+    const current = { id: 'summary', kind: 'current', generatedAt: date, activityCount: 3, content: { summary: 'Week', sections } }
+    const period = { ...current, id: 'week', kind: 'period', periodKey: '2026-W42', periodStart: date,
+      periodEnd: date, spansWeeks: true, model: 'digest', content: { sections } }
+    const status = { enabled: true, pending: 0, generating: false, canGenerate: true, lastRunAt: date, lastError: 'Recovered' }
+    const page = { enabled: true, current, periods: [period], status }
+    const signal = new AbortController().signal
+    const fetcher = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json(page))
+    await expect(fetchProgress(signal, target)).resolves.toEqual(page)
+    const invalidEntries = [null, { ...current, id: 2 }, { ...current, kind: 'other' }, { ...current, activityCount: -1 },
+      { ...current, generatedAt: false }, { ...current, periodStart: 0 }, { ...period, periodEnd: 'yesterday' },
+      { ...period, periodKey: 7 }, { ...period, model: [] }, { ...period, spansWeeks: 'yes' },
+      { ...current, content: null }, { ...current, content: { sections: null } },
+      { ...current, content: { summary: {}, sections } }, { ...current, content: { sections: { ...sections, blocked: null } } },
+      ...[null, { text: 3 }, { ...citation, seq: -1 }, { ...citation, actor: [] }, { ...citation, sessionId: 3 },
+        { ...citation, sessionTitle: {} }, { ...citation, runtimeId: 42 }, { ...citation, runtimeId: 'different-route' }]
+        .map(item => ({ ...current, content: { sections: { ...sections, done: [item] } } }))]
+    for (const body of [null, { ...page, enabled: 1 }, { ...page, current: null }, { ...page, periods: null },
+      { ...page, status: null }, ...invalidEntries.map(entry => ({ ...page, periods: [entry] })),
+      ...[{ enabled: 1 }, { pending: -1 }, { generating: 1 }, { canGenerate: 0 }, { lastError: {} }, { lastRunAt: 'missing' }]
+        .map(fields => ({ ...page, status: { ...status, ...fields } }))]) {
+      fetcher.mockResolvedValueOnce(Response.json(body))
+      await expect(fetchProgress(signal, target)).rejects.toThrow('invalid page')
+    }
+  })
+
   it.each([400, 404])('presents an unavailable journal for HTTP %s', async (status) => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status }))
     await expect(fetchProgress(new AbortController().signal, target)).resolves.toEqual({ enabled: false, periods: [],

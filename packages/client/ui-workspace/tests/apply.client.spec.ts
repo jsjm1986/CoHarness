@@ -618,7 +618,7 @@ describe('ui-workspace apply', () => {
     try {
       archive.archiveSession(sid('busy'))
       await vi.waitFor(() => {
-        expect(confirm.hooks.archiveRequest.getSnapshot()).toEqual({ sessionId: 'busy', displayTitle: 'Busy session', activity })
+        expect(confirm.hooks.archiveRequest.getSnapshot()).toEqual({ requestId: 1, sessionId: 'busy', displayTitle: 'Busy session', activity })
       })
       // The refusal is a question, not a diagnostic, and nothing is archived yet.
       expect(warn).not.toHaveBeenCalled()
@@ -626,7 +626,7 @@ describe('ui-workspace apply', () => {
       expect(archiveSession).toHaveBeenCalledWith('busy')
 
       // Cancelling settles the request; confirming asks the Host to stop the work.
-      confirm.settleSessionArchive()
+      confirm.settleSessionArchive(confirm.hooks.archiveRequest.getSnapshot()!.requestId)
       expect(confirm.hooks.archiveRequest.getSnapshot()).toBeNull()
       await confirm.stopAndArchiveSession(sid('busy'))
       expect(archiveSession).toHaveBeenLastCalledWith('busy', { stopActivity: true })
@@ -634,6 +634,74 @@ describe('ui-workspace apply', () => {
     } finally {
       warn.mockRestore()
     }
+  })
+
+  it('settles only the matching archive dialog even when requests for one Session finish out of order', async () => {
+    const b = await bench()
+    declare(b.slots, 'sidebar.workspaces', 'shell.overlay')
+    await b.ctx.plugin({ inject: [...inject], apply }).await()
+    const id = sid('busy')
+    const refusal = (label: string) => new WorkspaceArchiveError({ code: 'session-active', message: 'active', details: {
+      sessionId: id, activity: [{ kind: 'job', items: [{ id: label, label }] }],
+    } })
+    const early = Promise.withResolvers<undefined>()
+    const stop = Promise.withResolvers<undefined>()
+    const method = vi.spyOn(b.ctx.uiWorkspace, 'archiveSession')
+      .mockReturnValueOnce(early.promise).mockRejectedValueOnce(refusal('first'))
+      .mockReturnValueOnce(stop.promise).mockRejectedValueOnce(refusal('newer'))
+    const archive = faceOf(entry(b.slots, ROW_ACTION, 'archive')) as ArchiveSessionInjected
+    const confirm = faceOf(entry(b.slots, 'shell.overlay', 'workspace.session-archive')) as SessionArchiveConfirmInjected
+    archive.archiveSession(id)
+    archive.archiveSession(id)
+    await vi.waitFor(() => { expect(confirm.hooks.archiveRequest.getSnapshot()?.activity).toMatchObject([{ items: [{ label: 'first' }] }]) })
+    const first = confirm.hooks.archiveRequest.getSnapshot()!
+    const stopping = confirm.stopAndArchiveSession(id).then(() => { confirm.settleSessionArchive(first.requestId) })
+    archive.archiveSession(id)
+    await vi.waitFor(() => { expect(confirm.hooks.archiveRequest.getSnapshot()?.activity).toMatchObject([{ items: [{ label: 'newer' }] }]) })
+    const newer = confirm.hooks.archiveRequest.getSnapshot()!
+    stop.resolve(undefined)
+    await stopping
+    expect(method).toHaveBeenCalledWith(id, { stopActivity: true })
+    expect(confirm.hooks.archiveRequest.getSnapshot()).toBe(newer)
+    confirm.settleSessionArchive(newer.requestId)
+    early.reject(refusal('oldest'))
+    await early.promise.catch(() => {})
+    await Promise.resolve()
+    expect(confirm.hooks.archiveRequest.getSnapshot()).toBeNull()
+    await b.ctx.fiber.dispose()
+  })
+
+  it('a successful archive retires older refusals for that Session only', async () => {
+    const b = await bench()
+    declare(b.slots, 'sidebar.workspaces', 'shell.overlay')
+    await b.ctx.plugin({ inject: [...inject], apply }).await()
+    const id = sid('finishing')
+    const other = sid('still-running')
+    const refusal = (sessionId: SessionId) => new WorkspaceArchiveError({ code: 'session-active', message: 'active',
+      details: { sessionId, activity: [{ kind: 'turn' }] } })
+    const late = Promise.withResolvers<undefined>()
+    const elsewhere = Promise.withResolvers<undefined>()
+    vi.spyOn(b.ctx.uiWorkspace, 'archiveSession')
+      .mockRejectedValueOnce(refusal(id)).mockReturnValueOnce(late.promise).mockResolvedValueOnce(undefined)
+      .mockReturnValueOnce(elsewhere.promise).mockResolvedValueOnce(undefined)
+    const archive = faceOf(entry(b.slots, ROW_ACTION, 'archive')) as ArchiveSessionInjected
+    const confirm = faceOf(entry(b.slots, 'shell.overlay', 'workspace.session-archive')) as SessionArchiveConfirmInjected
+    const toast = faceOf(entry(b.slots, 'shell.overlay', 'workspace.row-toast')) as RowToastInjected
+    archive.archiveSession(id)
+    await vi.waitFor(() => { expect(confirm.hooks.archiveRequest.getSnapshot()?.sessionId).toBe(id) })
+    archive.archiveSession(id)
+    archive.archiveSession(id)
+    await vi.waitFor(() => { expect(toast.hooks.toast.getSnapshot()?.kind).toBe('archived') })
+    expect(confirm.hooks.archiveRequest.getSnapshot()).toBeNull()
+    late.reject(refusal(id))
+    await late.promise.catch(() => {})
+    expect(confirm.hooks.archiveRequest.getSnapshot()).toBeNull()
+    archive.archiveSession(other)
+    archive.archiveSession(id)
+    await vi.waitFor(() => { expect(toast.hooks.toast.getSnapshot()?.seq).toBe(2) })
+    elsewhere.reject(refusal(other))
+    await vi.waitFor(() => { expect(confirm.hooks.archiveRequest.getSnapshot()?.sessionId).toBe(other) })
+    await b.ctx.fiber.dispose()
   })
 
   it('the notice share takes the notice down, undoes an archive, and shows the archived rows', async () => {
@@ -696,10 +764,16 @@ describe('ui-workspace apply', () => {
     const requested = vi.fn()
     const unsubscribeRequest = dialog.hooks.renameRequest.subscribe(requested)
     rename.requestSessionRename('session' as never, 'Old title')
-    expect(dialog.hooks.renameRequest.getSnapshot()).toEqual({ sessionId: 'session', currentTitle: 'Old title' })
+    expect(dialog.hooks.renameRequest.getSnapshot()).toEqual({ requestId: 1, sessionId: 'session', currentTitle: 'Old title' })
     expect(requested).toHaveBeenCalled()
     unsubscribeRequest()
-    dialog.settleSessionRename()
+    const first = dialog.hooks.renameRequest.getSnapshot()!
+    rename.requestSessionRename(first.sessionId, 'Newer title')
+    dialog.settleSessionRename(first.requestId)
+    const next = dialog.hooks.renameRequest.getSnapshot()!
+    expect(next.currentTitle).toBe('Newer title')
+    expect(next.requestId).not.toBe(first.requestId)
+    dialog.settleSessionRename(next.requestId)
     expect(dialog.hooks.renameRequest.getSnapshot()).toBeNull()
     // The dialog's rename hop reaches the Session face and rethrows a business error.
     await dialog.renameSession('session' as never, 'renamed session')
@@ -714,7 +788,7 @@ describe('ui-workspace apply', () => {
     // restores from its search results, and carries none of the row verbs itself.
     const browser = faceOf(b.slots.entries('sidebar.workspaces')[0]!) as WorkspaceBrowserInjected
     browser.requestSessionRename('session' as never, 'Row title')
-    expect(dialog.hooks.renameRequest.getSnapshot()).toEqual({ sessionId: 'session', currentTitle: 'Row title' })
+    expect(dialog.hooks.renameRequest.getSnapshot()).toEqual({ requestId: 3, sessionId: 'session', currentTitle: 'Row title' })
     for (const verb of ['forkSession', 'archiveSession', 'pinSession', 'unpinSession', 'renameSession', 'undoArchive', 'showArchived']) {
       expect(browser).not.toHaveProperty(verb)
     }

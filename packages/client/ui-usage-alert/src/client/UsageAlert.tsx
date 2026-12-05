@@ -13,9 +13,9 @@ export type UsageAlertProps =
 export function UsageAlert({ loadUsage, t }: UsageAlertProps) {
   const [view, setView] = useState<UsageView | null>(null)
   useEffect(() => {
-    let active = true
-    void loadUsage().then((next) => { if (active) setView(next) })
-    return () => { active = false }
+    const lifetime = new AbortController()
+    void loadUsage(lifetime.signal).then((next) => { if (!lifetime.signal.aborted) setView(next) })
+    return () => { lifetime.abort() }
   }, [loadUsage])
   if (view === null || view.alerts.length === 0) return null
   return <div className={css.stack} aria-live="polite">

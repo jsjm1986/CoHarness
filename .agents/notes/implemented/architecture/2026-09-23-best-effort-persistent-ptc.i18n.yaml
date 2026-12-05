@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-09-23-best-effort-persistent-ptc.md
 document:
-  en: 153a63b87ebe13393dd423843fa828f4e68360ed
-  zh: a4c4a528286280e00eb68f8fbbb00e2781746f89
+  en: 31d3dcd65c178c8ef0f6cd7d8f31ff2dea73dc0f
+  zh: 457881e62fec1b698892b75d9fd8bf3a91da4428
 /agent-note-node-ptc-execution-modes-and-in-memory-state:
   en: 078a89753b06cd6a
   zh: 4004e5e4bb42f2cc
@@ -12,8 +12,8 @@ document:
   en: e42db40b879fdbf4
   zh: 6017da9c4da17835
 /agent-note-node-ptc-execution-modes-and-in-memory-state/decision:
-  en: d2d08c54c6520f02
-  zh: 520a9b3421ff5c65
+  en: 2030583238bee325
+  zh: aaec63c4118a0e5d
 /agent-note-node-ptc-execution-modes-and-in-memory-state/alternatives-considered:
   en: 396157a9fc293198
   zh: a061f05b4423e26f

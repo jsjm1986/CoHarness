@@ -225,6 +225,11 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return proto === Object.prototype || proto === null
 }
 
+/** Read a stored namespace independently of the document's prototype. */
+function ownSection(document: Record<string, unknown>, ns: SettingsNamespace): unknown {
+  return Object.hasOwn(document, ns) ? document[ns] : undefined
+}
+
 /**
  * One path-addressed edit to a namespace's user section. Path mutation exists
  * for a caller holding an INCOMPLETE view of the section — a configuration UI
@@ -250,10 +255,11 @@ function applyPathOp(section: Record<string, unknown>, op: SettingsPathOp): Reco
   }
   if (rest.length === 0) {
     if (op.op === 'set') return { ...section, [head]: op.value }
+    if (!Object.hasOwn(section, head)) return section
     const { [head]: _removed, ...kept } = section
     return kept
   }
-  const child = section[head]
+  const child = Object.hasOwn(section, head) ? section[head] : undefined
   if (!isPlainObject(child)) {
     // Unsetting through an absent path is already satisfied; setting through
     // one creates the intermediate objects it needs.
@@ -442,7 +448,10 @@ interface SettingsRegistration {
  * the base class owns namespace registration, resolution, validation, change
  * detection, and the `settings/updated` commit event.
  */
-export abstract class SettingsProvider extends Service {
+export abstract class SettingsProvider {
+  /** Keep registrations attached to the calling Cordis context. */
+  readonly [Service.tracker]: { associate: 'settings'; property: 'ctx' } = { associate: 'settings', property: 'ctx' }
+
   private readonly registrations = new Map<SettingsNamespace, SettingsRegistration>()
   /** Latest published raw document; empty until the provider's first publish. */
   private document: Record<string, unknown> = {}
@@ -452,33 +461,36 @@ export abstract class SettingsProvider extends Service {
   private readonly pendingTails = new Set<Promise<void>>()
   /** Set at service dispose: refuse new writes while queued ones drain. */
   private stopped = false
+  private readonly providerContext: Context
 
-  /** Opaque read of {@link stopped}: control flow cannot narrow it across awaits. */
-  private isStopped(): boolean {
-    return this.stopped
+  /** Whether the provider is unloading or has finished its teardown. */
+  protected isStopped(): boolean {
+    return this.stopped || this.providerContext.fiber.uid === null || isUnloading(this.providerContext)
   }
 
-  constructor(ctx: Context) {
-    super(ctx, 'settings')
+  constructor(protected ctx: Context) {
+    this.providerContext = ctx
   }
 
-  /**
-   * Load the provider's document once and publish it before the service
-   * becomes injectable, and register the write-drain teardown. Providers with
-   * their own init (watchers, connections) delegate here first via
-   * `yield* super[Service.init]()`; their disposers then run before the drain.
-   */
-  async* [Service.init](): AsyncGenerator<() => Promise<void> | void, void, void> {
-    yield async () => {
-      // Teardown: refuse new writes and new watcher starts, then wait until
-      // every queued write chain and every started watcher invocation settles
-      // so disposal completes only once storage and observers are quiescent.
-      // Invocations queued but not yet started skip via the stopped check.
-      this.stopped = true
-      const tails = [...this.registrations.values()].flatMap(registration => this.deactivate(registration))
-      await Promise.allSettled([...this.writeQueues.values(), ...this.pendingTails, ...tails])
-    }
+  /** Publish only after storage opens. Withdrawal precedes draining and closing storage. */
+  async [Service.init](): Promise<void> {
+    await this.ctx.effect(() => this.mount(), 'settings provider')
+  }
+
+  private async* mount(): AsyncGenerator<() => void | Promise<void>, void, void> {
+    yield () => this.stop()
     this.publish(await this.load())
+    if (this.isStopped()) return
+    await this.start()
+    if (this.isStopped()) return
+    yield this.ctx.provide('settings', this)
+  }
+
+  private async stop(): Promise<void> {
+    this.stopped = true
+    const tails = [...this.registrations.values()].flatMap(registration => this.deactivate(registration))
+    await Promise.allSettled([...this.writeQueues.values(), ...this.pendingTails, ...tails])
+    await this.close()
   }
 
   /** Whether {@link update} may persist through this provider. */
@@ -511,8 +523,29 @@ export abstract class SettingsProvider extends Service {
    */
   protected abstract load(): Promise<Record<string, unknown>>
 
+  /** Open any provider resources after the initial document loads. */
+  protected start(): Promise<void> {
+    return Promise.resolve()
+  }
+
+  /** Release provider resources once writes and started watchers have drained. */
+  protected close(): Promise<void> {
+    return Promise.resolve()
+  }
+
   /**
-   * Durably store one namespace's merged user section.
+   * Run one read-modify-write phase against the latest raw document.
+   * Shared storage providers serialize the phase and publish any unseen document
+   * before invoking it. Asynchronous owner authorization takes place outside it.
+   * @param operation - derive, check, or commit one namespace under the storage transaction.
+   * @returns the result of the operation.
+   */
+  protected withWriteTransaction<T>(operation: () => T | Promise<T>): Promise<T> {
+    return Promise.resolve(operation())
+  }
+
+  /**
+   * Durably store one namespace's merged user section inside the write transaction.
    * @param ns - the namespace being written.
    * @param section - the complete merged user section to store.
    */
@@ -809,53 +842,59 @@ export abstract class SettingsProvider extends Service {
       if (this.registrations.get(ns) !== registration || !registration.active) {
         throw new Error(`settings namespace "${ns}" registration was disposed before the queued ${verb} ran`)
       }
-      // Every mode derives from the section as it stands NOW, at the front of
-      // the queue — never from whatever the caller last saw.
-      const current = this.section(ns) ?? {}
-      // The revision check belongs HERE, not at call time: the queue orders
-      // writes but cannot tell a fresh writer from one holding a snapshot
-      // that a predecessor already superseded.
-      if (expectedRevision !== undefined && expectedRevision !== registration.revision) {
-        throw new SettingsConflictError(ns, expectedRevision, registration.revision)
-      }
-      const section = mode === 'merge'
-        ? mergeLayers(current, snapshot) as Record<string, unknown>
-        : mode === 'replace'
-          ? snapshot
-          : (snapshot['ops'] as SettingsPathOp[]).reduce(applyPathOp, current)
-      const next = deepFreeze(this.resolve(registration.schema, registration.base, section, registration.validate))
-      if (registration.authorizeWrite !== undefined) {
-        const revision = registration.revision
-        await registration.authorizeWrite(next)
-        if (this.isStopped() || this.registrations.get(ns) !== registration || !this.registrations.get(ns)?.active) {
-          throw new Error(`settings namespace "${ns}" was disposed during write authorization`)
+      const isCurrent = () => registration.active && this.registrations.get(ns) === registration && !this.isStopped()
+      const checkRevision = (expected: number | undefined) => {
+        if (expected !== undefined && expected !== registration.revision) {
+          throw new SettingsConflictError(ns, expected, registration.revision)
         }
-        if (registration.revision !== revision) throw new SettingsConflictError(ns, revision, registration.revision)
       }
-      await this.persist(ns, section)
-      // The write reached storage either way; the cache must say so. Commit
-      // only when this registration is still the namespace owner — a fiber
-      // disposed (or replaced) mid-persist must not receive the notification.
-      this.document[ns] = section
-      const owner = this.registrations.get(ns)
-      if (owner === registration && !this.isStopped()) {
-        this.bumpRevision(registration, current, section)
-        this.commit(registration, next, 'update')
-      } else if (owner !== undefined && !this.isStopped()) {
-        // A replacement registration still tracks the persisted section:
-        // re-resolve it from what actually landed so an old in-flight write
-        // cannot leave the new owner stale.
-        let ownerNext: unknown
-        try {
-          ownerNext = deepFreeze(this.resolve(owner.schema, owner.base, section, owner.validate))
-        } catch (error) {
-          this.ctx.logger.warn('settings: keeping last good "%s" after invalid stored section', owner.ns)
-          this.ctx.logger.warn(error)
-          return
+      const prepare = () => {
+        if (!isCurrent()) {
+          throw new Error(`settings namespace "${ns}" was disposed before the queued ${verb} ran`)
+        }
+        checkRevision(expectedRevision)
+        const current = this.section(ns)
+        const section = mode === 'replace'
+          ? snapshot
+          : mode === 'merge'
+            ? mergeLayers(current, snapshot) as Record<string, unknown>
+            : (snapshot['ops'] as SettingsPathOp[]).reduce(applyPathOp, current ?? {})
+        const next = deepFreeze(this.resolve(registration.schema, registration.base, section, registration.validate))
+        return { current, section, next, revision: registration.revision }
+      }
+      const persist = async ({ current, section, next }: ReturnType<typeof prepare>) => {
+        await this.persist(ns, section)
+        this.document[ns] = section
+        const owner = this.registrations.get(ns)
+        if (owner === undefined || !owner.active || this.isStopped()) return
+        let ownerNext = next
+        if (owner !== registration) {
+          try {
+            ownerNext = deepFreeze(this.resolve(owner.schema, owner.base, section, owner.validate))
+          } catch (error) {
+            this.ctx.logger.warn('settings: keeping last good "%s" after invalid stored section', owner.ns)
+            this.ctx.logger.warn(error)
+            return
+          }
         }
         this.bumpRevision(owner, current, section)
         this.commit(owner, ownerNext, 'update')
       }
+      if (registration.authorizeWrite === undefined) {
+        await this.withWriteTransaction(() => persist(prepare()))
+        return
+      }
+      const candidate = await this.withWriteTransaction(prepare)
+      if (!isCurrent()) throw new Error(`settings namespace "${ns}" was disposed before write authorization`)
+      await registration.authorizeWrite(candidate.next)
+      if (!isCurrent()) throw new Error(`settings namespace "${ns}" was disposed during write authorization`)
+      await this.withWriteTransaction(() => {
+        if (!isCurrent()) {
+          throw new Error(`settings namespace "${ns}" was disposed during write authorization`)
+        }
+        checkRevision(candidate.revision)
+        return persist(candidate)
+      })
     })
     this.writeQueues.set(ns, run)
     return run
@@ -869,21 +908,12 @@ export abstract class SettingsProvider extends Service {
    * @param source - change origin; defaults to `provider`.
    */
   protected publish(doc: Record<string, unknown>, source: SettingsUpdateSource = 'provider'): void {
-    // Read every raw section BEFORE swapping the document, so the revision
-    // bump below compares what was stored with what now is — an external edit
-    // moves the revision exactly like an in-process write.
-    const before = new Map<SettingsNamespace, unknown>()
-    for (const registration of this.registrations.values()) {
-      try {
-        before.set(registration.ns, this.section(registration.ns))
-      } catch {
-        // A malformed stored section is not a readable "before"; treating it
-        // as absent still bumps against any well-formed replacement.
-        before.set(registration.ns, undefined)
-      }
-    }
+    const before = this.document
     this.document = doc
+    if (this.isStopped()) return
     for (const registration of this.registrations.values()) {
+      const ns = registration.ns
+      this.bumpRevision(registration, ownSection(before, ns), ownSection(doc, ns))
       let next: unknown
       try {
         next = deepFreeze(this.resolve(registration.schema, registration.base, this.section(registration.ns), registration.validate))
@@ -892,14 +922,13 @@ export abstract class SettingsProvider extends Service {
         this.ctx.logger.warn(error)
         continue
       }
-      this.bumpRevision(registration, before.get(registration.ns), this.section(registration.ns))
       this.commit(registration, next, source)
     }
   }
 
   /** Read one namespace's raw user section, rejecting non-object sections. */
   private section(ns: SettingsNamespace): Record<string, unknown> | undefined {
-    const section = this.document[ns]
+    const section = ownSection(this.document, ns)
     if (section === undefined) return undefined
     if (!isPlainObject(section)) {
       throw new TypeError(`settings section "${ns}" must be an object of keys`)

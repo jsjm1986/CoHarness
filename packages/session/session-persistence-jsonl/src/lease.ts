@@ -1,12 +1,11 @@
 /**
  * Cross-process write-ownership lock for one session, held for the whole life
  * of a write handle. The arbiter is the kernel: POSIX takes a non-blocking
- * `flock(2)` via native system support on a lock file under the root's
- * `.locks/` directory, and Windows holds a named kernel semaphore derived
- * from that path — never a file lock or handle, so readers, searches, and
- * directory removal proceed freely while the lock is held. Contention maps
+ * `flock(2)` via native system support on the session's lock file, and Windows
+ * denies competing writer opens on the same file. Readers do not take
+ * a lease, and removal takes the same lease as writers. Contention maps
  * to `SessionAlreadyOwnedError`; the kernel releases the lock when the
- * holder's descriptor or last object handle closes, including on any process
+ * holder's descriptor or file handle closes, including on any process
  * death, so a crashed holder never blocks a successor. A live but wedged
  * holder keeps the lock until its process exits: there is deliberately no
  * expiry that could expropriate a stalled writer whose resumed appends would
@@ -16,15 +15,15 @@
  * otherwise: an unlinked-and-recreated lock file carries a fresh inode, and
  * a lock on the orphaned one proves nothing. Removing a live session's lock
  * file therefore forfeits exclusion on POSIX (nothing in the harness does
- * so); Windows has no lock file at all. Readers never touch the lock.
- * The lock file also carries a `{pid}` record for one reason: the mechanism
+ * so). The Windows file handle denies deletion. Readers never touch the lock.
+ * The POSIX lock file also carries a `{pid, flock: true}` record: the mechanism
  * this replaced locked by creating that file and probing the recorded pid.
  * A file left by such a legacy holder is refused while its pid is alive and
  * taken over once it is dead — and a held lock rewrites the record so a
  * legacy contender still sees a live owner instead of a missing file. A
- * legacy file with a dead or unreadable record is safe to lock in place: a
- * kernel-lock holder always has a live pid, so a dead record can only be
- * legacy residue. New acquisitions write the record before publishing, and
+ * legacy file with a dead or unreadable record is safe to lock in place.
+ * The flock marker makes ownership independent of PID reuse for kernel-lock
+ * writers. New acquisitions write the record before publishing, and
  * release clears it: a released file's stale live pid would read as a held
  * lock to every later acquirer for the releaser's remaining uptime. Release
  * never removes the POSIX lock file: keeping it preserves the stable
@@ -43,7 +42,7 @@ import { acquireLockHandleWin32, releaseLockHandleWin32 } from './win32.ts'
 /** Base name of the kernel lock file inside a session's directory. */
 export const LEASE_FILENAME = 'session.lock'
 
-/** The held kernel lock: a POSIX descriptor or a Win32 semaphore handle. */
+/** The held kernel lock: a POSIX descriptor or a Windows file handle. */
 type HeldLock =
   | { readonly kind: 'posix'; readonly handle: FileHandle }
   | { readonly kind: 'win32'; readonly handle: number }
@@ -59,7 +58,8 @@ function isLockContention(error: unknown): boolean {
 /** The pid record a legacy create-and-probe lock file carries. */
 function legacyPidRecord(content: string): number | undefined {
   try {
-    const pid = (JSON.parse(content) as { pid?: unknown }).pid
+    const { pid, flock } = JSON.parse(content) as { pid?: unknown; flock?: unknown }
+    if (flock === true) return undefined
     return typeof pid === 'number' && Number.isSafeInteger(pid) && pid > 0 ? pid : undefined
   } catch {
     return undefined
@@ -127,15 +127,16 @@ export class SessionWriteLease {
         throw error
       })
       if (handle === undefined) {
-        // A live pid record names a holder that never flocks — a legacy
-        // create-and-probe writer — or a kernel-lock holder; either refuses
-        // this acquire. The record may also be residue this same process left
-        // on release, in which case only the flock below arbitrates.
+        // A live unmarked pid may be a legacy writer with no kernel lock.
         const legacyPid = legacyPidRecord(await readFile(path, 'utf8').catch(() => ''))
         if (legacyPid !== undefined && legacyPid !== process.pid && legacyPidAlive(legacyPid)) {
           throw new SessionAlreadyOwnedError(id)
         }
-        handle = await open(path, 'w')
+        handle = await open(path, 'r+').catch((error: unknown) => {
+          if ((error as NodeJS.ErrnoException | null)?.code === 'ENOENT') return undefined
+          throw error
+        })
+        if (handle === undefined) continue
       }
       try {
         try {
@@ -146,7 +147,8 @@ export class SessionWriteLease {
         }
         // Publish the holder pid so a legacy create-and-probe contender sees a
         // live owner instead of residue it might unlink under the flock.
-        await handle.writeFile(JSON.stringify({ pid: process.pid }))
+        await handle.truncate(0)
+        await handle.writeFile(JSON.stringify({ pid: process.pid, flock: true }))
         const held = await handle.stat({ bigint: true })
         const current = await stat(path, { bigint: true }).catch((error: unknown) => {
           if ((error as NodeJS.ErrnoException | null)?.code === 'ENOENT') return undefined

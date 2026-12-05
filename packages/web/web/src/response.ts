@@ -11,6 +11,19 @@ export const DEFAULT_WEB_RESPONSE_MAX_BYTES = 16 * 1024 * 1024
 /** Hard upper bound for a configured web-provider response budget. */
 export const MAX_WEB_RESPONSE_MAX_BYTES = 256 * 1024 * 1024
 
+/** The response fields shared by browser Fetch and the pinned Node transport. */
+interface WebResponseBody {
+  readonly headers: Pick<Headers, 'get'>
+  readonly body: {
+    cancel(): Promise<void>
+    getReader(): {
+      read(): Promise<{ done: true } | { done: false; value: Uint8Array }>
+      cancel(): Promise<void>
+      releaseLock(): void
+    }
+  } | null
+}
+
 /** Raised when a provider response is larger than the caller's byte budget. */
 export class WebResponseTooLargeError extends Error {
   /** @param limit - maximum accepted response bytes. */
@@ -37,7 +50,7 @@ function tooLarge(limit: number): WebResponseTooLargeError {
 /* jscpd:ignore-start -- the web package keeps this stream guard beside its
    public reader; gateway-runtime owns a separate transport package. */
 export async function readWebResponseBytes(
-  response: Response,
+  response: WebResponseBody,
   limit = DEFAULT_WEB_RESPONSE_MAX_BYTES,
 ): Promise<Uint8Array> {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_WEB_RESPONSE_MAX_BYTES) {
@@ -91,7 +104,7 @@ export async function readWebResponseBytes(
  * @returns the decoded JSON value.
  */
 export async function readWebResponseJson(
-  response: Response,
+  response: WebResponseBody,
   limit = DEFAULT_WEB_RESPONSE_MAX_BYTES,
 ): Promise<unknown> {
   // Fetch's concrete Response always has a stream. Keeping this narrow

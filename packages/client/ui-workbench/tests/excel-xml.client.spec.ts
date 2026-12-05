@@ -1,7 +1,7 @@
 /** XML decoding and OPC discovery preserve cells, metadata and preview notices. */
 import { createRequire } from 'node:module'
 import ExcelJS from 'exceljs'
-import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
+import { strFromU8, strToU8, unzipSync, Zip, ZipDeflate, zipSync } from 'fflate'
 import { describe, expect, it } from 'vitest'
 import { Config } from '../src/config.ts'
 import { convertExcel } from '../src/client/components/excel/convert.ts'
@@ -12,11 +12,26 @@ const require = createRequire(import.meta.url)
 const browserExcel = require('exceljs/dist/exceljs.js') as typeof ExcelJS
 const limits = Config({}).excel
 
+it('accepts a streamed ZIP whose entry size is finalized after the file data', () => {
+  const chunks: Uint8Array[] = []
+  const zip = new Zip((error, bytes) => {
+    if (error) throw error
+    chunks.push(bytes)
+  })
+  const entry = new ZipDeflate('summary.txt')
+  zip.add(entry)
+  entry.push(strToU8('first '))
+  entry.push(strToU8('second'), true)
+  zip.end()
+  const archive = new XlsxPreviewArchive(new Uint8Array(Buffer.concat(chunks)), 12)
+  expect(strFromU8(unzipSync(archive.withoutDrawings())['summary.txt']!)).toBe('first second')
+})
+
 describe.each([['Node', ExcelJS], ['browser bundle', browserExcel]] as const)('%s XML reader', (_name, parser) => {
   it.each(excelXmlCases)('preserves comments and Tables in %s', async (name) => {
     const source = await excelXmlFixture(name)
     const original = source.slice()
-    const archive = new XlsxPreviewArchive(source)
+    const archive = new XlsxPreviewArchive(source, limits.maxExpandedBytes)
     const retained = archive.withoutDrawings()
     const workbook = new parser.Workbook()
     await workbook.xlsx.load(retained.buffer, { ignoreNodes: ['drawing'] })
@@ -85,7 +100,7 @@ it('finds a drawing owned by a part at the package root', () => {
     '_rels/root.xml.rels': strToU8('<Relationships><Relationship Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="drawing.xml"/></Relationships>'),
     'drawing.xml': strToU8('<wsDr><chart/></wsDr>'),
     '_rels/drawing.xml.rels': strToU8('<Relationships/>'),
-  })))
+  })), limits.maxExpandedBytes)
   expect(Object.keys(unzipSync(archive.withoutDrawings()))).toEqual(['_rels/root.xml.rels'])
   expect([...archive.unsupportedFeatures]).toEqual(['charts'])
 })

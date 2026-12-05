@@ -4,10 +4,10 @@
  * @module @deepseek-ai/dsh-sandbox-local/profiles
  */
 
-import { existsSync, readdirSync } from 'node:fs'
-import { isAbsolute, join, normalize, relative, sep } from 'node:path'
+import { readdirSync, realpathSync, statSync } from 'node:fs'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { grantArgs as landlockGrantArgs } from '@deepseek-ai/node-addon-system/landlock-run'
-import { workspaceWritableRoots, writableRoots } from '@deepseek-ai/dsh-sandbox'
+import { canonicalPath, workspaceWritableRoots, writableRoots } from '@deepseek-ai/dsh-sandbox'
 import type { SandboxPolicy } from '@deepseek-ai/dsh-sandbox'
 
 /** systemd's system-manager credential root; `LoadCredential=` files live in per-unit directories below it. */
@@ -23,44 +23,40 @@ const SYSTEMD_CREDENTIALS_ROOT = '/run/credentials'
  */
 export function hiddenCredentialRoots(env: NodeJS.ProcessEnv = process.env, systemRoot: string = SYSTEMD_CREDENTIALS_ROOT): string[] {
   const candidates = [systemRoot, env.CREDENTIALS_DIRECTORY]
-    .filter((path): path is string => path !== undefined && isAbsolute(path))
-    .map(path => normalize(path))
-    .filter(path => path !== '/' && existsSync(path))
-  return [...new Set(candidates)].filter(path => !candidates.some(other => other !== path && within(other, path)))
+    .filter((path): path is string =>
+      path !== undefined && isAbsolute(path) && statSync(path, { throwIfNoEntry: false })?.isDirectory() === true)
+    .map(path => realpathSync.native(path))
+  return distinctHiddenRoots(candidates)
 }
 
 /** Whether `path` equals `root` or lies below it. */
 function within(root: string, path: string): boolean {
   const rel = relative(root, path)
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
+  return rel === '' || (rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel))
 }
 
-/**
- * Expand a read-only root into an allow-list that omits every hidden directory below it.
- * Landlock grants cannot be subtracted, so each ancestor of a hidden directory is replaced by
- * its other children.
- */
-function readableRoots(hidden: readonly string[]): string[] {
-  let roots = ['/']
-  for (const target of hidden) {
-    const next: string[] = []
-    for (const root of roots) {
-      if (!within(root, target)) {
-        next.push(root)
-        continue
+function distinctHiddenRoots(paths: readonly string[]): string[] {
+  const roots = [...new Set(paths.map(path => resolve(path)))]
+  if (roots.includes('/')) throw new Error('The filesystem root cannot be a service credential directory')
+  return roots.filter(path => !roots.some(other => other !== path && within(other, path)))
+}
+
+/** Landlock grants are additive. Grant the other branches when an ancestor contains a hidden directory. */
+function excludeHiddenRoots(roots: readonly string[], hidden: readonly string[]): string[] {
+  const admitted: string[] = []
+  function visit(root: string): void {
+    if (hidden.some(path => within(path, root))) return
+    if (hidden.some(path => within(root, path))) {
+      for (const entry of readdirSync(root, { withFileTypes: true })) {
+        // The launcher grants the resolved inode. A symlink here could regrant an excluded tree.
+        if (!entry.isSymbolicLink()) visit(join(root, entry.name))
       }
-      let current = root
-      while (current !== target) {
-        const [child = ''] = relative(current, target).split(sep)
-        for (const entry of readdirSync(current)) {
-          if (entry !== child) next.push(join(current, entry))
-        }
-        current = join(current, child)
-      }
+    } else {
+      admitted.push(root)
     }
-    roots = next
   }
-  return roots
+  for (const root of roots) visit(root)
+  return [...new Set(admitted)]
 }
 
 /**
@@ -70,18 +66,19 @@ function readableRoots(hidden: readonly string[]): string[] {
  * @returns profile arguments before the trailing separator and command argv.
  */
 export function bwrapProfileArgs(policy: SandboxPolicy, hidden: readonly string[] = hiddenCredentialRoots()): string[] {
-  const args = ['--ro-bind', '/', '/', ...hidden.flatMap(path => ['--tmpfs', path]), '--dev', '/dev', '--unshare-pid', '--proc', '/proc', '--die-with-parent']
+  const args = ['--ro-bind', '/', '/', '--dev', '/dev', '--unshare-pid', '--proc', '/proc', '--die-with-parent']
   if (policy.mode === 'workspace-write') {
     args.push('--tmpfs', '/tmp')
     for (const root of workspaceWritableRoots(policy)) args.push('--bind', root, root)
   }
+  for (const path of distinctHiddenRoots(hidden)) args.push('--tmpfs', path)
   return args
 }
 
 /**
  * Build the Landlock launcher grants for one file-effect policy.
  * @param policy - file-effect policy to express as Landlock allow-list grants.
- * @param hidden - directories excluded from the read allow-list; defaults to {@link hiddenCredentialRoots}
+ * @param hidden - directories excluded from both allow-lists; defaults to {@link hiddenCredentialRoots}
  *   when this process holds a systemd credential directory, otherwise none. Excluding a directory replaces
  *   the `/` grant with grants on its ancestors' other children, so confined commands cannot list `/` or the
  *   other ancestors.
@@ -92,10 +89,14 @@ export function landlockProfileArgs(
   hidden: readonly string[] = process.env.CREDENTIALS_DIRECTORY === undefined ? [] : hiddenCredentialRoots(),
 ): string[] {
   const readWrite = ['/dev/null']
+  const excluded = distinctHiddenRoots(hidden)
   if (policy.mode === 'workspace-write') {
-    readWrite.push('/tmp', ...workspaceWritableRoots(policy))
+    readWrite.push(excluded.length === 0 ? '/tmp' : canonicalPath('/tmp'), ...workspaceWritableRoots(policy))
   }
-  return landlockGrantArgs({ readOnly: readableRoots(hidden), readWrite })
+  return landlockGrantArgs({
+    readOnly: excludeHiddenRoots(['/'], excluded),
+    readWrite: excludeHiddenRoots(readWrite, excluded),
+  })
 }
 
 /** Quote one path as an SBPL string literal. */

@@ -56,7 +56,7 @@ function json(path: string): Record<string, unknown> {
 /** Resolve a declared output without permitting traversal or a symlinked parent. */
 function ownedPath(root: string, path: string): string {
   const child = relative(root, resolve(root, path)).split(sep).join('/')
-  if (child === '' || child.startsWith('../') || isAbsolute(child)
+  if (child === '' || child === '..' || child.startsWith('../') || isAbsolute(child)
     || child.split('/').some(part => part === 'node_modules' || part === '.git')
     // Projects rooted above src preserve that directory inside their emitted lib.
     || child.split('/').includes('src') && !COMPILER_OUTPUT_ROOT.test(child)) {

@@ -260,6 +260,68 @@ describe('direct Messages HTTP', () => {
     }
   })
 
+  it.each([false, true])('settles a caller cancellation after the first text delta (managed=%s)', async (managed) => {
+    const stopped = Promise.withResolvers<undefined>()
+    const http = await endpoint((response) => {
+      response.once('close', () => { stopped.resolve(undefined) })
+      response.write(sse(textEvents.slice(0, 3)))
+    })
+    const { ctx } = await context()
+    await ctx.plugin(LlmRuntime)
+    ctx.llm.registerAdapter(['deepseek-official'], adapter({ baseURL: http.url }))
+    const release = vi.fn(async () => {})
+    const uncertain = vi.fn(async () => {})
+    if (managed) ctx.provide('resourceBudget', {
+      acquire: async () => ({ signal: new AbortController().signal, release, uncertain }),
+    })
+    const controller = new AbortController()
+    const finishes: string[] = []
+    for await (const chunk of ctx.llm.stream(options({ signal: controller.signal }))) {
+      if (chunk.type === 'text-delta') controller.abort()
+      if (chunk.type === 'finish') finishes.push(chunk.reason.kind)
+    }
+    await stopped.promise
+    expect(http.requests).toHaveLength(1)
+    expect(finishes).toEqual(['aborted'])
+    expect(uncertain).not.toHaveBeenCalled()
+    expect(release).toHaveBeenCalledTimes(managed ? 1 : 0)
+  })
+
+  it('retains its model permit until the stalled Messages body ends', async () => {
+    const { ctx } = await context()
+    await ctx.plugin(LlmRuntime)
+    const llm = adapter({ streamIdleTimeoutMs: 30 })
+    ctx.llm.registerAdapter(['deepseek-official'], llm)
+    const bodyRead = Promise.withResolvers<undefined>()
+    const endedBody = Promise.withResolvers<undefined>()
+    const ended = Promise.withResolvers<undefined>()
+    const uncertain = vi.fn(async () => {})
+    const release = vi.fn(async () => { ended.resolve(undefined) })
+    ctx.provide('resourceBudget', { acquire: async () => ({ signal: new AbortController().signal, uncertain, release }) })
+    let cancelled = false
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) { void endedBody.promise.then(() => { if (!cancelled) controller.close() }) },
+      pull() { bodyRead.resolve(undefined) },
+      cancel() { cancelled = true },
+    }, { highWaterMark: 0 })
+    vi.stubGlobal('fetch', async () => new Response(body, { headers: { 'content-type': 'text/event-stream' } }))
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const outcome = chunks(ctx.llm.stream(options()))
+      await bodyRead.promise
+      await vi.advanceTimersByTimeAsync(30)
+      expect((await outcome).at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'error', failure: { code: 'TIMEOUT' } } })
+      expect(uncertain).toHaveBeenCalledOnce()
+      expect(release).not.toHaveBeenCalled()
+      endedBody.resolve(undefined)
+      await ended.promise
+      expect(release).toHaveBeenCalledOnce()
+    } finally {
+      endedBody.resolve(undefined)
+      vi.useRealTimers()
+    }
+  })
+
   it('classifies an already cancelled request without contacting the provider', async () => {
     const http = await endpoint()
     const controller = new AbortController(); controller.abort()
@@ -390,16 +452,17 @@ describe('Cordis provider composition', () => {
 
   it.each([
     JSON.stringify({ error: { type: 'authentication_error', message: 'API key is invalid' } }),
+    JSON.stringify({ error: { type: 'authentication_error', message: '' } }),
     JSON.stringify({ error: { message: 'Authentication Fails (invalid dsh token)' } }),
     'Unauthorized',
     '',
   ])('handles HTTP 401 independently of the response body ($body)', async (body) => {
     const { ctx } = await boot((response) => {
-      response.writeHead(401, { 'content-type': 'application/json' })
+      response.writeHead(401, { 'content-type': 'application/json', 'request-id': 'auth-fixture', 'retry-after': '3' })
       response.end(body)
     })
     expect((await chunks(ctx.llm.stream(options()))).at(-1)).toMatchObject({
-      type: 'finish', reason: { kind: 'error', failure: { code: 'AUTH' } },
+      type: 'finish', reason: { kind: 'error', failure: { code: 'AUTH', status: 401, requestId: 'auth-fixture', providerRetryAfterMs: 3000 } },
     })
   })
 

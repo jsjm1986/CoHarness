@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/remote-desktop/remote-desktop-stream/README.md
 document:
-  en: bd21319c88bc2b4ac29e7c5867dda6a80cbb2fef
-  zh: 2817cd7ae5bb2fc29a410f243d57a123a6c7ae8c
+  en: bd8fb24affd607e15b30cac047c34290962f03c0
+  zh: cb56e9aba9bca4fd58b42c58fdb7ae13f8551d01
 /:
   en: dd6e3f8b7140eed8
   zh: 4ac8752326d094b3
@@ -18,8 +18,8 @@ document:
   en: 16875f8b6b5b6579
   zh: 9d30b93cd02f5d0e
 /deepseek-ai-dsh-remote-desktop-stream/composition:
-  en: dda3e07bd13580d3
-  zh: 21ef40209009bb4f
+  en: 48262b49a120e094
+  zh: 0321ffece67b27e5
 /deepseek-ai-dsh-remote-desktop-stream/model-experience:
   en: 706202677533fc36
   zh: 11e6716fe9eb3c01

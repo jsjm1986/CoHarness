@@ -94,9 +94,11 @@ export interface SessionsPort extends Pick<ISessions, 'retain' | 'keyFor' | 'run
    * Select a session as current.
    * @param id - session id (must exist in the list store).
    * @param options - `activate: false` keeps the presented Session cold
-   *   (startup restore never publishes an Agent on its own).
+   *   (startup restore never publishes an Agent on its own);
+   *   `preserveNavigation: true` fills a vacuum without starting a navigation
+   *   epoch — reserved for ambient boot restoration, never user gestures.
    */
-  open(id: SessionId, options?: { activate?: boolean }): void
+  open(id: SessionId, options?: { activate?: boolean; preserveNavigation?: boolean }): void
   /**
    * Whether the Session was selected through an explicit open during this
    * connection lifetime; ambient restores use it to yield a selection the

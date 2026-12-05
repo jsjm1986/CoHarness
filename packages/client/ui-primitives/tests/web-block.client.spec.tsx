@@ -6,9 +6,10 @@
 // attributes on both kinds: an http(s) URL becomes an external anchor
 // (target/rel), any other URL renders as plain text with no href.
 
-import { afterEach, describe, expect, it } from 'vitest'
-import { cleanup, render } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render } from '@testing-library/react'
 import { WebBlock as LocalizedWebBlock } from '../src/index.ts'
+import { MarkdownDelegateProvider } from '../src/markdown/MarkdownDelegate.tsx'
 import type {
   WebFetchBlockProps, WebSearchBlockProps, WebSourceView,
 } from '../src/index.ts'
@@ -43,6 +44,26 @@ function sources(count: number): WebSourceView[] {
 }
 
 describe('WebBlock search card', () => {
+  it('routes ordinary citation clicks through the configured reader and preserves modified clicks', () => {
+    const open = vi.fn()
+    const view = render(<MarkdownDelegateProvider openExternalLink={open}>
+      <WebBlock kind="search" sources={sources(1)} truncated={false} />
+    </MarkdownDelegateProvider>)
+    const link = view.getByRole('link')
+    expect(fireEvent.click(link)).toBe(false)
+    expect(open).toHaveBeenCalledWith('https://site-0.example.com/page')
+    const browserDefault = vi.fn((event: MouseEvent) => {
+      expect(event.defaultPrevented).toBe(false)
+      event.preventDefault()
+    })
+    document.addEventListener('click', browserDefault, { once: true })
+    try {
+      fireEvent.click(link, { ctrlKey: true })
+      expect(browserDefault).toHaveBeenCalledOnce()
+      expect(open).toHaveBeenCalledTimes(1)
+    } finally { document.removeEventListener('click', browserDefault) }
+  })
+
   it('renders the answer above the citation list', () => {
     const view = render(<WebBlock kind="search" answer="**Answer** text" sources={sources(2)} truncated={false} />)
     expect(view.getByText('Answer')).toBeTruthy()

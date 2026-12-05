@@ -16,7 +16,7 @@ An agent without a preset scope-parent link cannot see that preset's contributio
 
 **An unjoined agent produces an advisory diagnostic.** When file preset roots are configured, the preset registry warns once for a published agent without a join. It does not veto creation or install a prompt-assembly rejection. Entry points that intend to use a preset must establish the join through the registry.
 
-Projection key presence is not a per-session capability signal; the [projection registry](../../../../packages/session/session-projection/README.md) owns that limitation. The [preset registry](../../../../packages/preset/agent-preset-registry/README.md) owns generation lifetime: superseded file-backed generations remain until Host disposal, while retired declarative generations are released after their last user leaves. Runtime inspection follows the [read-only Cordis tool contract](../../../../packages/extensions/tool-cordis/README.md).
+Projection key presence is not a per-session capability signal; the [projection registry](../../../../packages/session/session-projection/README.md) owns that limitation. The [preset registry](../../../../packages/preset/agent-preset-registry/README.md) owns generation lifetime and disposes a retired generation after its last user leaves. Runtime inspection follows the [read-only Cordis tool contract](../../../../packages/extensions/tool-cordis/README.md).
 
 ## Testing
 

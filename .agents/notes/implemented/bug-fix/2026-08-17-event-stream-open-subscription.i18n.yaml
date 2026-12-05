@@ -3,23 +3,23 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-08-17-event-stream-open-subscription.md
 document:
-  en: 4b9f2df3babf853982a2116f12ed09126e6b889f
-  zh: 129c7f2dcf02b7ea31cae2f9bce9e510f0159c34
+  en: 4f1da0e3f40febf4a21f34ca9001157d81204ce7
+  zh: 3c542803da999049cfb8edf5c497ef5cf8e5692c
 /agent-note-event-streams-subscribe-when-opened:
   en: 6641e122efb06e63
   zh: 91a67d0d6693d723
 /agent-note-event-streams-subscribe-when-opened/problem:
-  en: 4981300fb5ebd15c
-  zh: a41c988abf484180
+  en: b6988369da6b6ecc
+  zh: 6d44313e8cc76aae
 /agent-note-event-streams-subscribe-when-opened/decision:
-  en: e9aa2a2dc2561a3b
-  zh: 1a94c5a5685196d4
+  en: 689cbe97497fd042
+  zh: 20cbb6e969510447
 /agent-note-event-streams-subscribe-when-opened/verification:
-  en: f66b49b6b4608466
-  zh: af272c4a00bab3eb
+  en: 473e91e0a802e5ce
+  zh: 8e920813b25fe305
 /agent-note-event-streams-subscribe-when-opened/alternatives-considered:
-  en: c65f7387a50894a2
-  zh: aa2c354fe043c6b0
+  en: c86a311ab70fd557
+  zh: 3da4d7ae33e94479
 /agent-note-event-streams-subscribe-when-opened/consequences:
-  en: de985deefb06a9e1
-  zh: 3e76b7ccc77255af
+  en: f6e02c105a88af9c
+  zh: 13e9e8dc6a93ed53

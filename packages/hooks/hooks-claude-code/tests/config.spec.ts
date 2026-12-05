@@ -1,16 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseClaudeCodeConfig, substituteCommand } from '@deepseek-ai/dsh-hooks-claude-code/src/config.ts'
-
-describe('substituteCommand', () => {
-  it('replaces CLAUDE_PLUGIN_ROOT and CLAUDE_PROJECT_DIR (all occurrences)', () => {
-    expect(substituteCommand('${CLAUDE_PLUGIN_ROOT}/x.sh', { pluginRoot: '/p' })).toBe('/p/x.sh')
-    expect(substituteCommand('${CLAUDE_PROJECT_DIR}/a ${CLAUDE_PROJECT_DIR}/b', { projectDir: '/proj' })).toBe('/proj/a /proj/b')
-    expect(substituteCommand('${CLAUDE_PLUGIN_ROOT}-${CLAUDE_PROJECT_DIR}', { pluginRoot: '/p', projectDir: '/d' })).toBe('/p-/d')
-  })
-  it('leaves the command untouched when no vars are supplied', () => {
-    expect(substituteCommand('${CLAUDE_PLUGIN_ROOT}/x', {})).toBe('${CLAUDE_PLUGIN_ROOT}/x')
-  })
-})
+import { parseClaudeCodeConfig } from '@deepseek-ai/dsh-hooks-claude-code/src/config.ts'
 
 describe('parseClaudeCodeConfig', () => {
   it('parses a bare event map and a settings-style { hooks: … } wrapper identically', () => {
@@ -21,12 +10,16 @@ describe('parseClaudeCodeConfig', () => {
     expect(bare.config.PreToolUse).toEqual([{ matcher: 'Bash', hooks: [{ command: 'x.sh' }] }])
   })
 
-  it('carries timeout → timeoutSec and substitutes the command', () => {
+  it('keeps the command and its timeout', () => {
     const { config } = parseClaudeCodeConfig(
       { Stop: [{ hooks: [{ type: 'command', command: '${CLAUDE_PLUGIN_ROOT}/s.sh', timeout: 30 }] }] },
-      { pluginRoot: '/p' },
     )
-    expect(config.Stop).toEqual([{ hooks: [{ command: '/p/s.sh', timeoutSec: 30 }] }])
+    expect(config.Stop).toEqual([{ hooks: [{ command: '${CLAUDE_PLUGIN_ROOT}/s.sh', timeoutSec: 30 }] }])
+  })
+
+  it.each([0, -0.5, 0.0005, Infinity, NaN])('refuses an invalid per-hook timeout %s', (timeout) => {
+    expect(() => parseClaudeCodeConfig({ Stop: [{ hooks: [{ command: 'check.sh', timeout }] }] }))
+      .toThrow('Hook timeout')
   })
 
   it('skips non-command hooks (recorded) and keeps the command ones in the same group', () => {

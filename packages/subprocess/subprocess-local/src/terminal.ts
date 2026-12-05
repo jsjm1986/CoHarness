@@ -47,6 +47,10 @@ function signalName(number: number | undefined): NodeJS.Signals | null {
   return null
 }
 
+function isObservationTimeout(error: unknown): boolean {
+  return error instanceof Error && 'code' in error && error.code === 'ETIMEDOUT'
+}
+
 /**
  * A local terminal whose native managed range or fallback process-session
  * ownership stays below the PTY backend.
@@ -74,7 +78,9 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
   private quiescent = false
   private managedRangeEmpty = false
   /** The spawned shell's start identity; scans stop adopting members once the root pid no longer carries it. */
-  private readonly rootIdentity: ProcessIdentity | undefined
+  private rootIdentity: ProcessIdentity | undefined
+  private readonly verifiesTerminalRoot: (() => boolean) | undefined
+  private readonly initialRootFailure: { error: unknown } | undefined
 
   /**
    * @param terminal - allocated node-pty process.
@@ -94,8 +100,14 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
     private readonly observeShellExit = false,
   ) {
     this.pid = terminal.pid
+    try { this.verifiesTerminalRoot = inspector.captureTerminalRoot?.(this.pid) }
+    catch (_unavailableNativeRootIdentity) {
+      // The initial process table can still supply the root's identity.
+    }
     try { this.rootIdentity = inspector.snapshot().tree(this.pid).find(member => member.pid === this.pid) }
-    catch (_rootIdentityUnavailable) { this.rootIdentity = undefined }
+    catch (error) {
+      if (platform === 'darwin' && isObservationTimeout(error)) this.initialRootFailure = { error }
+    }
     this.done = this.outcome.promise
     const resume = (): void => {
       if (!this.outputPaused) return
@@ -136,6 +148,10 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
     return !this.exited
   }
 
+  get windowsConsole(): true | undefined {
+    return this.platform === 'win32' ? true : undefined
+  }
+
   // node-pty writes synchronously; the seam returns a promise for remote transports.
   // oxlint-disable-next-line typescript/require-await -- Preserve promise rejection semantics at the async provider contract.
   async write(data: string): Promise<void> {
@@ -154,6 +170,7 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
   // oxlint-disable-next-line typescript/require-await -- Preserve promise rejection semantics at the async provider contract.
   async inspectForeground(): Promise<SubprocessTerminalForeground | undefined> {
     this.descendants(this.inspector.snapshot())
+    if (this.windowsConsole) return undefined
     const processGroupId = this.inspector.foregroundPgid(this.pid)
     if (processGroupId === undefined) return undefined
     return {
@@ -195,25 +212,28 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
 
   async signalForeground(signal: SubprocessTerminalSignal): Promise<number> {
     this.shellActivity?.invalidate()
+    if (this.platform === 'win32') {
+      if (this.exited) throw new Error(`terminal console ${this.pid} has exited`)
+      if (signal === 'SIGINT') {
+        this.terminal.write('\x03')
+        return this.pid
+      }
+      if (signal === 'SIGTERM') {
+        if (this.rootIdentity === undefined || !this.inspector.isAlive(this.rootIdentity)) {
+          throw new Error(`cannot verify the Windows console root ${this.pid}`)
+        }
+        this.inspector.signalProcess(this.rootIdentity, signal)
+        return this.rootIdentity.pid
+      }
+      if (signal === 'SIGKILL') throw new Error('refusing to SIGKILL the terminal shell; terminate the terminal session instead')
+      throw new Error(`signal ${signal} is unsupported on Windows`)
+    }
     const foreground = await this.inspectForeground()
     if (foreground === undefined) {
       throw new Error(`cannot resolve foreground process group for terminal ${this.pid}`)
     }
     if (signal === 'SIGKILL' && foreground.processGroupId === this.pid) {
       throw new Error('refusing to SIGKILL the terminal shell; terminate the terminal session instead')
-    }
-    if (this.platform === 'win32') {
-      if (signal === 'SIGINT') {
-        // Windows has no process-group signalling: a `\x03` input write is the
-        // Ctrl-C delivery path the console host turns into a console-wide
-        // CTRL_C event for attached processes. node-pty's signal kills throw on Windows, so
-        // no signal ever reaches the inspector.
-        this.terminal.write('\x03')
-        return foreground.processGroupId
-      }
-      if (signal === 'SIGTSTP' || signal === 'SIGHUP') {
-        throw new Error(`signal ${signal} is unsupported on Windows; only SIGINT, SIGTERM, and SIGKILL are available`)
-      }
     }
     this.inspector.signalGroup(foreground.processGroupId, signal)
     return foreground.processGroupId
@@ -253,6 +273,7 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
       }
       return
     }
+    if (this.initialRootFailure !== undefined) return
     try {
       this.terminal.kill('SIGKILL')
     } catch (_unidentifiedShellExitedDuringHostExit) {
@@ -274,6 +295,9 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
     // members keep their own start identities, which every signal rechecks.
     const tree = observed.tree(this.pid)
     const root = tree.find(member => member.pid === this.pid)
+    if (this.rootIdentity === undefined && !this.exited && root !== undefined && this.verifiesTerminalRoot?.() === true) {
+      this.rootIdentity = root
+    }
     const rootVerified = this.rootIdentity !== undefined
       && root !== undefined
       && root.started === this.rootIdentity.started
@@ -284,13 +308,22 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
     return this.trackedDescendants
   }
 
+  /** A timed-out macOS helper has reaped only itself. Retry the observation once before failing cleanup. */
+  private readCleanupSnapshot(): ProcessSnapshot {
+    try { return this.inspector.snapshot() }
+    catch (error) {
+      if (this.platform !== 'darwin' || !isObservationTimeout(error)) throw error
+      return this.inspector.snapshot()
+    }
+  }
+
   private async waitForMembers(members: ProcessIdentity[]): Promise<ProcessIdentity[]> {
     if (members.length === 0) return []
     const until = performance.now() + this.graceMs
-    let survivors = this.survivors(members, this.inspector.snapshot())
+    let survivors = this.survivors(members, this.readCleanupSnapshot())
     while (survivors.length > 0 && performance.now() < until) {
       await delay(Math.min(25, Math.max(1, until - performance.now())))
-      survivors = this.survivors(members, this.inspector.snapshot())
+      survivors = this.survivors(members, this.readCleanupSnapshot())
     }
     return survivors
   }
@@ -332,18 +365,18 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
   }
 
   private async stopDescendants(): Promise<ProcessIdentity[]> {
-    const captured = this.descendants(this.inspector.snapshot())
+    const captured = this.descendants(this.readCleanupSnapshot())
     this.signalMembers(captured, 'SIGTERM')
     const capturedSurvivors = await this.waitForMembers(captured)
-    const members = this.unionMembers(capturedSurvivors, this.descendants(this.inspector.snapshot()))
+    const members = this.unionMembers(capturedSurvivors, this.descendants(this.readCleanupSnapshot()))
     this.signalMembers(members, 'SIGKILL')
     const survivors = await this.waitForMembers(members)
     const until = performance.now() + this.graceMs
-    let observed = this.inspector.snapshot()
+    let observed = this.readCleanupSnapshot()
     while (this.platform !== 'win32' && observed.complete !== true && performance.now() < until) {
       this.descendants(observed)
       await delay(Math.min(25, Math.max(1, until - performance.now())))
-      observed = this.inspector.snapshot()
+      observed = this.readCleanupSnapshot()
     }
     if (this.platform !== 'win32' && observed.complete !== true) throw new Error('terminal cleanup failed; process observation is incomplete')
     return this.survivors(this.unionMembers(survivors, this.descendants(observed)), observed)
@@ -360,7 +393,7 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
       } catch (_topLevelAlreadyExitedDuringTerm) {
         // The exit callback is authoritative.
       }
-      await Promise.race([this.done.then(() => undefined), delay(this.graceMs)])
+      await this.waitForShellExit()
     }
     if (!this.exited) {
       try {
@@ -368,7 +401,7 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
       } catch (_topLevelAlreadyExitedDuringKill) {
         // The exit callback is authoritative.
       }
-      await Promise.race([this.done.then(() => undefined), delay(this.graceMs)])
+      await this.waitForShellExit()
     }
     if (!this.exited) throw new Error(`terminal cleanup failed; surviving pid: ${this.pid}`)
   }
@@ -395,7 +428,7 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
       } catch (_topLevelAlreadyExitedDuringKill) {
         // The exit callback is authoritative.
       }
-      await Promise.race([this.done.then(() => undefined), delay(this.graceMs)])
+      await this.waitForShellExit()
     }
     if (!shellGone() && this.rootIdentity !== undefined) {
       this.inspector.signalProcess(this.rootIdentity, 'SIGKILL')
@@ -412,6 +445,11 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
     }
   }
 
+  private async waitForShellExit(): Promise<void> {
+    // A rejected outcome still comes from the native exit notification.
+    await raceWithDelay(this.done.then(() => undefined, () => undefined), this.graceMs, undefined)
+  }
+
   private async closeOnce(): Promise<void> {
     if (this.managedOwner !== undefined) {
       try {
@@ -426,6 +464,9 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
     let survivors = await this.stopDescendants()
     if (survivors.length > 0) {
       throw new Error(`terminal cleanup failed; surviving pids: ${survivors.map(member => member.pid).join(', ')}`)
+    }
+    if (this.rootIdentity === undefined && this.initialRootFailure !== undefined) {
+      throw new Error(`terminal cleanup failed; root process identity was not observed for pid ${this.pid}`, { cause: this.initialRootFailure.error })
     }
     await this.stopShell()
     survivors = await this.stopDescendants()
@@ -465,7 +506,7 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
       await observation
     }
     if (!this.exited) {
-      await raceWithDelay(this.done.then(() => undefined), this.graceMs, undefined)
+      await this.waitForShellExit()
     }
     if (!this.exited) throw new Error(`terminal cleanup failed; surviving pid: ${this.pid}`)
   }

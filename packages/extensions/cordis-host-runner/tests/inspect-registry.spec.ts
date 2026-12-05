@@ -1,9 +1,11 @@
 import { Context, Service } from '@deepseek-ai/cordis'
 import type { Fiber } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { ExecutionAuthority, ExecutionState } from '@deepseek-ai/dsh-execution-authority'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import DynamicCordisRunnerService from '../src/index.ts'
 import { CordisInspectRegistryService } from '../src/inspect-registry.ts'
-import type { CordisInspectProviderManifest, CordisInspectQueryRequest, CordisInspectRequestId } from '../src/types.ts'
+import type { CordisInspectDelivery, CordisInspectProviderManifest, CordisInspectQueryRequest, CordisInspectRequestId } from '../src/types.ts'
 import { AGENT_A, AGENT_B } from './helpers.ts'
 
 const manifest: CordisInspectProviderManifest = {
@@ -93,6 +95,52 @@ async function connectPage(): Promise<FakeApiProxy> {
 }
 
 describe('Client inspect completion', () => {
+  it('routes a project query to the executing member’s matching live pages', async () => {
+    ctx.provide('collaborationRequired', true)
+    ctx.provide('executionAuthority', {
+      authorize: (_capability: string, agent: Agent): Promise<ExecutionState> => {
+        const userId = agent.id === AGENT_A.id ? 7 : 8
+        return Promise.resolve({ revision: '1', inputs: [], actors: [{ userId }], primaryActorUserId: userId, unverifiedHistory: false })
+      },
+    } as ExecutionAuthority)
+    const delivered = Promise.withResolvers<CordisInspectQueryRequest>()
+    const first: CordisInspectDelivery[] = [], second: CordisInspectDelivery[] = [], other: CordisInspectDelivery[] = []
+    const a = ctx.cordisInspectStreams.openClient(7, (delivery) => { first.push(delivery) })
+    const b = ctx.cordisInspectStreams.openClient(7, (delivery) => {
+      second.push(delivery)
+      if (delivery.type === 'query') delivered.resolve(delivery.request)
+    })
+    const foreign = ctx.cordisInspectStreams.openClient(8, (delivery) => { other.push(delivery) })
+    disposers.push(a.close, b.close, foreign.close)
+    const ownManifest = { ...manifest, id: 'OwnClient' }
+    expect(registry.syncClientManifest([manifest], 7, a.id)).toBe(true)
+    expect(registry.syncClientManifest([manifest], 7, b.id)).toBe(true)
+    expect(registry.syncClientManifest([ownManifest], 8, foreign.id)).toBe(true)
+    expect(registry.syncClientManifest([], 8, a.id)).toBe(false)
+    expect(registry.syncClientManifest([], 7)).toBe(false)
+
+    const controller = new AbortController()
+    controllers.push(controller)
+    expect((await registry.listForAgent(AGENT_A, controller.signal)).map(provider => provider.id)).toEqual(['Service'])
+    expect((await registry.listForAgent(AGENT_B, controller.signal)).map(provider => provider.id)).toEqual(['OwnClient'])
+    const result = registry.query('client', 'Service', 'listService', { service: 'remote' }, AGENT_A, controller.signal)
+    results.push(result)
+    const request = await delivered.promise
+    expect(first[0]).toMatchObject({ type: 'query', request })
+    expect(other).toEqual([])
+    expect(requests).toEqual([])
+    const outcome = { ok: true, data: { name: 'theme' } } as const
+    expect(registry.resolveClientQuery(AGENT_A, request.requestId, outcome, 8, a.id)).toEqual({ accepted: false })
+    a.close()
+    expect(registry.resolveClientQuery(AGENT_A, request.requestId, outcome, 7, a.id)).toEqual({ accepted: false })
+    expect(registry.resolveClientQuery(AGENT_A, request.requestId, outcome, 7, b.id)).toEqual({ accepted: true })
+    expect(registry.resolveClientQuery(AGENT_A, request.requestId, outcome, 7, b.id)).toEqual({ accepted: false })
+    await expect(result).resolves.toEqual({ name: 'theme' })
+    expect(second.at(-1)).toEqual({ type: 'resolved', result: { requestId: request.requestId } })
+    b.close()
+    expect(await registry.listForAgent(AGENT_A, controller.signal)).toEqual([])
+  })
+
   it('returns a result when a Client page is connected', async () => {
     await connectPage()
     registry.syncClientManifest([manifest])

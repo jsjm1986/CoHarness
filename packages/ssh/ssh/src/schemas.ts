@@ -21,6 +21,16 @@ export const targetSchema = z.object({ targetKey: remotePath, displayPath: z.str
 export const infoSchema = z.object({ version: z.string(), type: z.enum(['file', 'directory', 'other']), size: z.number().nonnegative().optional() }).strict()
 /** Metadata that preserves a final symlink. */
 export const pathInfoSchema = infoSchema.extend({ type: z.enum(['file', 'directory', 'symlink', 'other']) })
+/** Inspect one relative path spelling and its already-resolved target in the helper. */
+export const pathInspectionRequestSchema = z.object({
+  target: targetSchema, cwd: remotePath,
+  path: z.string().min(1).max(4096).refine(value => !value.startsWith('/') && !value.includes('\0') && !value.split('/').includes('..')),
+}).strict()
+/** Fresh target metadata or the refusal reached while inspecting its relative path. */
+export const pathInspectionSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('found'), info: infoSchema }).strict(),
+  z.object({ kind: z.enum(['missing', 'symlink', 'not-directory']) }).strict(),
+])
 /** A resolved file-effect policy; the remote helper owns path canonicalization. */
 export const policySchema = z.object({
   mode: z.enum(['read-only', 'workspace-write', 'danger-full-access']),
@@ -89,9 +99,13 @@ export const helloSchema = z.object({
   kind: z.enum(['node-script', 'executable']), platform: z.enum(['linux', 'darwin']),
   nodeVersion: z.string(), executable: remotePath, root: remotePath, workspace: remotePath,
   bootstrapHash: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+  streamTransport: z.literal('tcp').optional(),
 }).strict()
-/** A prepared process publishes its sockets before target code may execute. */
-export const streamEndpointSchema = z.object({ path: remotePath, capability: z.string().regex(/^[0-9a-f]{64}$/) }).strict()
+/** A prepared stream has a helper-owned path and, for TCP transport, a loopback port. */
+export const streamEndpointSchema = z.object({
+  path: remotePath, capability: z.string().regex(/^[0-9a-f]{64}$/),
+  port: z.number().int().min(1).max(65535).optional(),
+}).strict()
 /** A stream capability reaches only the authenticated SSH client and its helper. */
 export type SshStreamEndpoint = z.infer<typeof streamEndpointSchema>
 /** Prepared process and its independently authenticated stream endpoints. */

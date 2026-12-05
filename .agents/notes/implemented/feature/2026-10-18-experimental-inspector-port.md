@@ -14,6 +14,8 @@ All three packages are ported into `packages/experimental/` under upstream names
 
 `inspector` keeps Host and Client compiler faces (`tsconfig.host.json`/`tsconfig.client.json` references); `session-inspector` and `inspector-profile` are Host-face packages. `inspector-profile` is registered in `OPTIONAL_BUNDLES` so the plugin-manager showcase toggles it, and in `apps/cli` dependencies; none enters a shipped default composition.
 
+A Session Inspector field page retains its iterator and one page of display values. Advancing through an object or Map can then continue with the next entry. Backward navigation can restart enumeration. Long field names stay available for inspection while their labels and cycle paths use a single text page.
+
 Browser source eligibility and preserved Host-only debugging follow the [Client origin admission decision](../bug-fix/2026-10-23-inspector-client-origin-admission.md).
 
 ## Alternatives considered

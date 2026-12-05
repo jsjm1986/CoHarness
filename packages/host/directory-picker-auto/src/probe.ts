@@ -6,7 +6,7 @@
  * @module @deepseek-ai/dsh-host-directory-picker-auto/probe
  */
 
-import { accessSync, constants } from 'node:fs'
+import { accessSync, constants, statSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 
 /** The chooser binaries the native backend can drive on Linux (zenity, KDialog fallback). */
@@ -20,11 +20,11 @@ const LINUX_CHOOSER_BINARIES = ['zenity', 'kdialog'] as const
 export function canExecute(candidate: string): boolean {
   try {
     accessSync(candidate, constants.X_OK)
+    return statSync(candidate).isFile()
   } catch {
-    // Absent or non-executable candidate — the only signals accessSync(X_OK) emits.
+    // PATH entries may disappear or become inaccessible during the probe.
     return false
   }
-  return true
 }
 
 /**

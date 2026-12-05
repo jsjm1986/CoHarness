@@ -15,7 +15,7 @@ import type { ClientRemote } from '@deepseek-ai/dsh-api-remotes/client'
 import type { ConnectionHandle, ConnectionRuntimeTarget, SessionId } from '@deepseek-ai/dsh-client-connection/client'
 import type { Config } from '../index.ts'
 import type {
-  ApprovalRequestId, CordisDynamicPluginId, DynamicCordisInvokeResult, JsonValue,
+  ApprovalRequestId, CordisDynamicPluginId, CordisInspectConnectionId, DynamicCordisInvokeResult, JsonValue,
   DynamicCordisInventoryRow,
 } from '@deepseek-ai/dsh-api-remotes/client'
 import type { ClientModuleSystem } from '@deepseek-ai/dsh-client-modules/client'
@@ -32,6 +32,10 @@ import { clientInspectProviders } from './providers.ts'
 import { provideClientTimer } from './timer.ts'
 import type { CordisRunActivity, CordisRunFailure, CordisRunRequest, CordisUserRunRequest } from './orchestrator.ts'
 import type { CordisObservable, DynamicCordisRenderFailure } from './runtime.ts'
+
+interface ScopedInspectHost extends ClientCordisInspectHost {
+  setConnection(id: CordisInspectConnectionId | undefined): void
+}
 
 export { CordisRunOrchestrator } from './orchestrator.ts'
 export { ClientCordisInspectRegistry } from './inspect-registry.ts'
@@ -225,17 +229,24 @@ export function apply(ctx: Context, config?: Config): void {
     subscribe: (listener) => { listeners.add(listener); return () => { listeners.delete(listener) } },
   }
   const changed = (): void => { pendingCache = undefined; for (const listener of listeners) listener() }
-  const inspectHostFor = (remote: ClientRemote, transport: ConnectionHandle): ClientCordisInspectHost => ({
-    sync: async (providers) => {
-      if (transport.state.getSnapshot() !== 'connected') return
-      const result = await remote.dynamicCordisRunner.syncInspectManifest(providers)
-      if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`)
-    },
-    resolve: async (sessionId, requestId, resolution) => {
-      const result = await remote.dynamicCordisRunner.resolveInspectQuery(sessionId, requestId, resolution)
-      if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`)
-    },
-  })
+  const inspectHostFor = (remote: ClientRemote, transport: ConnectionHandle): ScopedInspectHost => {
+    let id: CordisInspectConnectionId | undefined
+    const ready = () => transport.state.getSnapshot() === 'connected'
+      && (id !== undefined || transport.hostDescription.getSnapshot()?.runtimeTarget?.kind !== 'project')
+    return {
+      setConnection: (connectionId) => { id = connectionId },
+      sync: async (providers) => {
+        if (!ready()) return
+        const result = await remote.dynamicCordisRunner.syncInspectManifest(providers, id)
+        if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`)
+      },
+      resolve: async (sessionId, requestId, resolution) => {
+        if (!ready()) return
+        const result = await remote.dynamicCordisRunner.resolveInspectQuery(sessionId, requestId, resolution, id)
+        if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`)
+      },
+    }
+  }
   const baseRemote = ctx.remote.$forTarget()
   const baseHost = inspectHostFor(baseRemote, connection)
   const inspect = new ClientCordisInspectRegistry(baseHost)
@@ -264,6 +275,10 @@ export function apply(ctx: Context, config?: Config): void {
     changed()
     ctx.effect(() => transport.state.subscribe(() => {
       if (transport.state.getSnapshot() === 'connected') inspect.publish(host)
+      else {
+        host.setConnection(undefined)
+        inspect.cancelQueries(host)
+      }
     }), 'cordis-client-runner: Runtime inspect reconnect')
     return scope.face
   }
@@ -291,7 +306,7 @@ interface RuntimeRunnerOptions {
   readonly ctx: Context
   readonly remote: ClientRemote
   readonly inspect: ClientCordisInspectRegistry
-  readonly inspectHost: ClientCordisInspectHost
+  readonly inspectHost: ScopedInspectHost
   readonly forTarget: (target?: ConnectionRuntimeTarget) => CordisRunnerFace
   readonly forSession: (sessionId: SessionId) => CordisRunnerFace
   readonly pendingApprovals: CordisObservable<readonly CordisPendingApproval[]>
@@ -396,7 +411,10 @@ function createRuntimeRunner({ ctx, remote, inspect, inspectHost, forTarget, for
     getSnapshot: () => runner.getSnapshot(),
     isLoaded: id => runner.isLoaded(id),
   }
-  ctx.effect(() => async () => { await runner.dispose() }, 'cordis-client-runner: dynamic package runner')
+  ctx.effect(() => async () => {
+    const closing = orchestrator.dispose()
+    try { await runner.dispose() } finally { await closing }
+  }, 'cordis-client-runner: dynamic package runner')
 
   // Forwarded Host events: `$on` hands the listener the Host's own argument list,
   // so these read the request itself rather than a transport envelope.
@@ -404,6 +422,11 @@ function createRuntimeRunner({ ctx, remote, inspect, inspectHost, forTarget, for
   remote.$on('@deepseek-ai/cordis/request-run-resolved', (resolved) => { orchestrator.close(resolved.requestId) })
   remote.$on('@deepseek-ai/cordis/dynamic-retract', (retracted) => {
     runner.retract(retracted.pluginId, retracted.pluginRunId)
+  })
+  remote.$on('@deepseek-ai/cordis/inspect-connection', ({ connectionId }) => {
+    inspect.cancelQueries(inspectHost)
+    inspectHost.setConnection(connectionId)
+    inspect.publish(inspectHost)
   })
   remote.$on('@deepseek-ai/cordis/inspect-query', (request) => {
     void inspect.query(request, inspectHost).catch((error: unknown) => {

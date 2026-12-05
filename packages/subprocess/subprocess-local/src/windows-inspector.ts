@@ -6,17 +6,16 @@
  * The koffi bindings load lazily so
  * non-Windows processes never touch Win32 libraries; all decision logic takes
  * an injectable internals boundary so suites can pin it on any host.
- * Known limit: identity check and taskkill are separate calls, so a process
- * that exits and has its pid recycled between them could be hit by the kill;
- * the window is milliseconds and the Job-owner path never reaches this code.
+ * Identified signals hold the inspected process object through taskkill so
+ * Windows cannot recycle its PID during the helper call.
  * @module dsh-subprocess-local/windows-inspector
  */
 
-import { spawnSync } from 'node:child_process'
 import type { SubprocessTerminalSignal } from '@deepseek-ai/dsh-subprocess'
 import { createLazyRequire } from '@deepseek-ai/dsh-lazy-require'
 import { Win32Error } from '@deepseek-ai/dsh-win32-process'
 import type { ProcessIdentity, ProcessInspector, ProcessSnapshot } from './process-inspector.ts'
+import { signalWindowsTree } from './windows-taskkill.ts'
 
 type Koffi = typeof import('koffi')['default']
 type KoffiType = ReturnType<Koffi['pointer']>
@@ -41,8 +40,8 @@ export interface WindowsProcessState {
 export interface WindowsProcessInspectorInternals {
   /** Enumerate the current process table (pid/parent pairs). */
   snapshot(): ProcessEntry[]
-  /** Return one process's identity and wait state, or undefined if absent; unreadable state throws. */
-  processState(pid: number): WindowsProcessState | undefined
+  /** Read identity and wait state, invoking the observer while the process handle is held. */
+  processState(pid: number, observe?: (state: WindowsProcessState) => void): WindowsProcessState | undefined
   /** Terminate one process tree; `force` maps to taskkill `/F`. */
   taskkill(pid: number, force: boolean): void
 }
@@ -87,11 +86,8 @@ export function windowsProcessTree(
 }
 
 /**
- * Windows {@link ProcessInspector}. The shell pid stands in for a foreground
- * process group: it is a stable pseudo-group that lets the prompt-marker
- * readiness path compare foreground identities, while every actual signal
- * targets the console-wide tree through taskkill (SIGINT is delivered by the
- * terminal handle as a `\x03` input write and never reaches this layer).
+ * Windows {@link ProcessInspector}. Process-tree ownership supports teardown.
+ * A Windows console does not expose a POSIX foreground group or its input wait.
  */
 export class WindowsProcessInspector implements ProcessInspector {
   constructor(
@@ -99,8 +95,8 @@ export class WindowsProcessInspector implements ProcessInspector {
     private readonly internals: WindowsProcessInspectorInternals = defaultWindowsProcessInternals(commandTimeoutMs),
   ) {}
 
-  foregroundPgid(shellPid: number): number {
-    return shellPid
+  foregroundPgid(_shellPid: number): undefined {
+    return undefined
   }
 
   isStdinWaiting(_pgid: number, _shellPid: number): boolean {
@@ -134,7 +130,11 @@ export class WindowsProcessInspector implements ProcessInspector {
   }
 
   signalProcess(identity: ProcessIdentity, signal: 'SIGTERM' | 'SIGKILL'): void {
-    if (this.isAlive(identity)) this.internals.taskkill(identity.pid, signal === 'SIGKILL')
+    this.internals.processState(identity.pid, (state) => {
+      if (state.active && state.started === identity.started) {
+        this.internals.taskkill(identity.pid, signal === 'SIGKILL')
+      }
+    })
   }
 }
 /* jscpd:ignore-end */
@@ -150,19 +150,6 @@ export function createWindowsProcessInspector(
   internals: WindowsProcessInspectorInternals = defaultWindowsProcessInternals(commandTimeoutMs),
 ): WindowsProcessInspector {
   return new WindowsProcessInspector(commandTimeoutMs, internals)
-}
-
-/** Terminate one Windows process tree with taskkill, contained like POSIX group signalling. */
-function taskkillTree(pid: number, force: boolean, commandTimeoutMs: number): void {
-  if (pid <= 0) return
-  // Outcome deliberately unchecked: an already-absent tree, exit races, and a
-  // missing taskkill binary are as tolerable here as ESRCH is for POSIX.
-  spawnSync('taskkill', ['/PID', String(pid), '/T', ...(force ? ['/F'] : [])], {
-    stdio: 'ignore',
-    windowsHide: true,
-    timeout: Math.ceil(commandTimeoutMs),
-    killSignal: 'SIGKILL',
-  })
 }
 
 declare const nativePtr: unique symbol
@@ -334,7 +321,9 @@ function snapshotWindowsProcesses(bindings: Win32Bindings): ProcessEntry[] {
 }
 
 /** Read one process's creation identity and current wait state. */
-function windowsProcessState(bindings: Win32Bindings, pid: number): WindowsProcessState | undefined {
+function windowsProcessState(
+  bindings: Win32Bindings, pid: number, observe?: (state: WindowsProcessState) => void,
+): WindowsProcessState | undefined {
   const koffi = requireKoffi()
   const { FILETIME } = win32Structs()
   const handle = bindings.openProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, 0, pid)
@@ -360,10 +349,12 @@ function windowsProcessState(bindings: Win32Bindings, pid: number): WindowsProce
     if (wait !== WAIT_OBJECT_0 && wait !== WAIT_TIMEOUT) {
       throw new Win32Error('WaitForSingleObject', bindings.getLastError())
     }
-    return {
+    const state = {
       started: `${record.dwHighDateTime}:${record.dwLowDateTime}`,
       active: wait === WAIT_TIMEOUT,
     }
+    observe?.(state)
+    return state
   } finally {
     freeNative(creation)
     freeNative(exit)
@@ -377,7 +368,7 @@ function windowsProcessState(bindings: Win32Bindings, pid: number): WindowsProce
 function defaultWindowsProcessInternals(commandTimeoutMs: number): WindowsProcessInspectorInternals {
   return {
     snapshot: () => snapshotWindowsProcesses(win32Bindings()),
-    processState: pid => windowsProcessState(win32Bindings(), pid),
-    taskkill: (pid, force) => { taskkillTree(pid, force, commandTimeoutMs) },
+    processState: (pid, observe) => windowsProcessState(win32Bindings(), pid, observe),
+    taskkill: (pid, force) => { signalWindowsTree(pid, force, commandTimeoutMs) },
   }
 }

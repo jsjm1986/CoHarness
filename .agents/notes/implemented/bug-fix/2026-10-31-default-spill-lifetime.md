@@ -10,7 +10,7 @@ Importing subprocess output helpers registered a process-exit callback even when
 
 ## Decision
 
-The default-directory allocator registers its cleanup after successfully creating storage, once for that directory. The callback retains the allocated path. Import-only and caller-owned-directory use register no default cleanup. Empty default directories are removed at an observable process exit; completed files remain available for recovery. Failed initial creation registers nothing, and an externally removed directory is not recreated.
+Each local provider, SSH process owner, or bare fallback launch owns the directory it first allocates. The owner registers its exit callback after successful allocation and removes it after collection settles at retirement. Import and caller-owned storage register no default cleanup. Disposal removes an empty directory and preserves completed output. An external cleanup that removes a live owner’s directory causes later spills in that owner to retain only their in-memory tails.
 
 ## Alternatives considered
 
@@ -20,8 +20,8 @@ The default-directory allocator registers its cleanup after successfully creatin
 
 ## Consequences
 
-The process owns default storage through exit; a plugin unload cannot discard completed output. The published output API and spill limits remain unchanged. This owns directory lifetime, while the [complete-write note](2026-10-25-subprocess-complete-spill-writes.md) owns collector append semantics. Neither decision supersedes the other.
+A replacement service allocates its own directory. Retained output outlives the service that produced it and remains available from the published spill path until external cleanup. Spill limits and collector append semantics are defined by the [complete-write note](2026-10-25-subprocess-complete-spill-writes.md).
 
 ## Verification
 
-Isolated Node processes count callbacks before import, after selecting caller storage and after repeated default allocation. Import and caller storage add none; repeated default allocation adds one. Actual exit removes an empty directory and preserves a completed file. Source and built exports exercise both outcomes. Provider lifecycle tests also dispose the service-duplication fixture's root context and run without the listener warning.
+Isolated Node processes count callbacks at import, selection of caller storage, repeated allocation by one owner, and retirement. The exit and disposal cases remove empty directories and preserve completed files. The runtime replacement test reads the original spill after disposal, then verifies new storage and the absence of outgoing listeners. A staged pipe delivery verifies that native range exit precedes the last collection and that a direct observation failure also seals the spill before retirement. The bare launch test verifies listener removal after synchronous spawn failure.

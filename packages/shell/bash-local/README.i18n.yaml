@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/shell/bash-local/README.md
 document:
-  en: fdb601be8ab1fc8f4de59efeb989a63d296c4611
-  zh: 9373fd58e1d9659f7c2440ce0058d554dc24bca6
+  en: 0e90e376c21e16aad00a7938bbe8f593e8ed7468
+  zh: 82ecc7718fafbc55a30c9d4d4d9505c86828cef1
 /:
   en: f70a1e0bb1e0d56d
   zh: 927e75bc75573410
@@ -42,8 +42,8 @@ document:
   en: 762bafaf8fb721c2
   zh: cd5dd95212f7c270
 /deepseek-ai-dsh-bash-local/understand-the-implementation/main-flow:
-  en: d1fc2fea0227e8fc
-  zh: fb497e54344da313
+  en: fe55e2c3d268a92b
+  zh: 8d8f0472e2e248ee
 /deepseek-ai-dsh-bash-local/understand-the-implementation/invariants-and-ownership:
   en: dd0e8349896efbff
   zh: 15cd675f9806468e

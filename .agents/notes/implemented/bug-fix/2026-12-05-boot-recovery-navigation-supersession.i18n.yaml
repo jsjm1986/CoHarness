@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for 2026-12-05-boot-recovery-navigation-supersession.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-05-boot-recovery-navigation-supersession.md
+document:
+  en: fc3058b566d10fe82d491f8c409c2d9fdea53393
+  zh: 364773cf11507e718a526f08172bb7df5201f7d7
+/agent-note-boot-recovery-survives-vacuum-fill-navigation:
+  en: 0e4f013565277aa1
+  zh: 7f5a2d58ebab851b
+/agent-note-boot-recovery-survives-vacuum-fill-navigation/problem:
+  en: 0348b3655735e29f
+  zh: 7ebf8144ca77ecef
+/agent-note-boot-recovery-survives-vacuum-fill-navigation/decision:
+  en: d471565f58daac00
+  zh: 7964e9c1173dd8b2
+/agent-note-boot-recovery-survives-vacuum-fill-navigation/alternatives-considered:
+  en: 14c2199e7228694d
+  zh: 85f6ea729a064228
+/agent-note-boot-recovery-survives-vacuum-fill-navigation/consequences:
+  en: d7a423b40b6afcab
+  zh: 88d44d5f00552f1a
+/agent-note-boot-recovery-survives-vacuum-fill-navigation/verification:
+  en: c953294a2c0de95e
+  zh: 265cbf57e3b44213

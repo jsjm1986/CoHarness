@@ -143,6 +143,33 @@ describe('LspInstance server-request handling', () => {
     await expect(run(instance, 'goToDefinition')).resolves.toMatchObject({ kind: 'locations' })
   })
 
+  it('answers an empty workspace configuration request with an empty result', async () => {
+    const reply = Promise.withResolvers<unknown>()
+    const writer: ConnectionWriter = (stream, message, done) => {
+      if (typeof message === 'object' && message !== null && 'result' in message) reply.resolve(message.result)
+      stream.write(encodeMessage(message), done)
+    }
+    const instance = await makeInstance({ LSP_FAKE_ON_OPEN: 'empty-configuration', LSP_FAKE_DEF: locJson() }, {}, writer)
+    await expect(run(instance, 'goToDefinition')).resolves.toMatchObject({ kind: 'locations' })
+    await expect(reply.promise).resolves.toEqual([])
+  })
+
+  it('refuses a configuration response over the UTF-8 budget and keeps the same connection alive', async () => {
+    const replies: unknown[] = []
+    const writer: ConnectionWriter = (stream, message, done) => {
+      if (typeof message === 'object' && message !== null && 'error' in message) replies.push(message)
+      stream.write(encodeMessage(message), done)
+    }
+    const instance = await makeInstance({ LSP_FAKE_ON_OPEN: 'configuration', LSP_FAKE_DEF: 'null' }, {
+      configuration: { label: '界'.repeat(52) }, maxMessageBytes: 256,
+    }, writer)
+    await expect(run(instance, 'goToDefinition')).resolves.toMatchObject({ kind: 'locations' })
+    await expect.poll(() => replies).toMatchObject([{
+      jsonrpc: '2.0', error: { code: -32603, message: 'workspace/configuration result exceeds the message limit' },
+    }])
+    await expect(run(instance, 'goToDefinition')).resolves.toMatchObject({ kind: 'locations' })
+  })
+
   it('accepts a lifecycle client/registerCapability request', async () => {
     const instance = await makeInstance({ LSP_FAKE_ON_OPEN: 'lifecycle', LSP_FAKE_DEF: 'null' })
     await expect(run(instance, 'goToDefinition')).resolves.toEqual({ kind: 'locations', locations: [], resolvedWorkspaceUri: pathToFileURL(ws).href })

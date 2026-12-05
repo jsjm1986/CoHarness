@@ -13,13 +13,16 @@ import { PostgresUserService } from '../src/postgres/user-service.ts'
 import { createPeerBackupGateway } from '../src/peer-backup-gateway.ts'
 import { PeerProjectFileGate } from '../src/peer-backup-file-gate.ts'
 import { disasterRecoveryFixture,acceptSyntheticRecoveryCandidate } from './peer-backup-disaster-fixture.ts'
-import { postgresTestDatabaseUrl } from './postgres-test-database.mjs'
+import { postgresTestDatabaseUrl, provisionPostgresTestDatabase } from './postgres-test-database.mjs'
 import { testConfig } from './test-config.ts'
 import { PeerBackupGovernance } from '../src/peer-backup-governance.ts'
 import { publishRecoveryProtocol } from '../src/peer-backup-recovery-access.ts'
 import { resolvePostgresRuntimeContext } from '../src/postgres/runtime-context.ts'
 
-const databaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
+const baseDatabaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
+const isolatedDatabase = baseDatabaseUrl === undefined ? undefined : await provisionPostgresTestDatabase(baseDatabaseUrl)
+const databaseUrl = isolatedDatabase?.url
+afterAll(async () => { await isolatedDatabase?.drop() })
 const describeUi = databaseUrl && process.env.HGW_TEST_DISASTER_UI === '1' ? describe : describe.skip
 const snapshots = resolve(import.meta.dirname, 'snapshots/peer-backup-disaster')
 const artifactRoot = process.env.HGW_TEST_UI_ARTIFACTS
@@ -152,6 +155,7 @@ createRoot(document.getElementById('root')).render(React.createElement(PendingEd
     const pageErrors: string[] = []
     page.on('pageerror', (error) => pageErrors.push(error.message))
     const pointTime = '2026-01-01T00:00:00.000Z'
+    const drillTime = '2026-01-01T00:01:00.000Z'
     await pool.query('UPDATE harness.peer_backup_points SET protected_through=$2 WHERE id=$1', [f.point, pointTime])
     const project = (await pool.query<{ scope_id: string }>('SELECT scope_id FROM harness.peer_backup_policies WHERE id=$1', [f.policy])).rows[0]!.scope_id
     const normalize = (text: string) => text.replaceAll(f.policy, '[policy]').replaceAll(project, '[project]')
@@ -194,7 +198,13 @@ createRoot(document.getElementById('root')).render(React.createElement(PendingEd
       expect((await requestedDrill).status()).toBe(202)
       const replacementContext=await resolvePostgresRuntimeContext(pool,f.primary.organizationSlug,'replacement')
       const worker=new PeerBackupGovernance(replacementContext),job=await worker.claim()
-      expect(job?.kind).toBe('drill');await worker.finish(job!,{recoveryMs:1})
+      expect(job?.kind).toBe('drill')
+      await worker.finish(job!, { recoveryMs: 1 })
+      const finished = await pool.query(`UPDATE harness.peer_backup_work SET finished_at=$2
+        WHERE id=$1 AND organization_id=$3 AND status='confirmed'`, [job!.id, drillTime, f.org])
+      expect(finished.rowCount).toBe(1)
+      await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+      await page.getByText(/Latest rehearsal .* Verified/u).waitFor()
       await page.getByRole('combobox', { name: 'Recovery method', exact: true }).selectOption('disaster')
       await page.getByText('This restores data and quarantines the entire source computer', { exact: false }).waitFor()
       await capture('disaster-mode')
@@ -251,7 +261,7 @@ createRoot(document.getElementById('root')).render(React.createElement(PendingEd
       expect((await pool.query('SELECT FROM harness.node_recovery_quarantines WHERE organization_id=$1', [f.org])).rowCount).toBe(1)
       await page.emulateMedia({ colorScheme: 'light' })
       await page.goto(`${origin}/?access`)
-      const isolated = page.getByRole('row').filter({ has: page.getByRole('cell', { name: 'source', exact: true }) })
+      const isolated = page.getByRole('row').filter({ has: page.getByRole('rowheader', { name: 'source', exact: true }) })
       await isolated.getByText('Quarantined', { exact: true }).waitFor()
       expect(await isolated.getByRole('button').count()).toBe(0)
       await isolated.getByText('This computer is quarantined after disaster recovery and cannot enroll again.', { exact: true }).waitFor()

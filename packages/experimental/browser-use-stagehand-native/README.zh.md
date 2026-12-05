@@ -66,7 +66,7 @@ kind: "package-reference"
 | `processGraceMs` | `2000` | 自有 Chromium 进程范围的终止宽限期。 |
 | `processCloseTimeoutMs` | `5000` | 确认自有 Chromium 进程范围终止的等待上限。 |
 
-现有 Chromium 浏览器必须开放 CDP，并允许 Stagehand 扩展连接。已验证的本地配置使用 `--remote-debugging-port=0`、`--remote-allow-origins=*`、`--enable-unsafe-extension-debugging` 以及独立的 `--user-data-dir`。将 `cdpEndpoint` 设为 Chrome 报告的端点。
+`launch` 模式将 CDP 绑定到随机回环端口，放行随 SDK 安装的 Stagehand 扩展来源。本地 `attach` 使用独立浏览器配置目录。先加载匹配的 Stagehand 扩展，在 `chrome://extensions` 开启开发者模式并查看扩展 ID。用该配置目录启动 Chromium，传入 `--remote-debugging-address=127.0.0.1`、`--remote-debugging-port=0`、`--enable-unsafe-extension-debugging` 和 `--remote-allow-origins=chrome-extension://<extension-id>`，再将 `cdpEndpoint` 设为 Chrome 报告的端点。
 
 连接模式同时只允许一个确切的活动 Agent。其他 Session 会收到占用错误，直到所有者释放。连接由 profile 配置决定；工具参数不能切换端点或模型。释放连接运行时后，外部所有的浏览器继续运行。省略 `extensionId` 时，提供方通过 CDP 读取已安装扩展信息，并复用唯一启用的 Stagehand 扩展。仅在未安装时加载扩展；禁用或存在多个启用实例时拒绝附加。SDK 检查运行时兼容性。
 

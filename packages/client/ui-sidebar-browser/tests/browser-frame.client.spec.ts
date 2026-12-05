@@ -27,7 +27,7 @@ describe('IframeImpl', () => {
     frame.reportLoadFailed(4)
     expect(frame.getSnapshot().loadFailed).toBe(true)
     frame.reportLoaded(4)
-    expect(loaded).toHaveBeenCalledWith(4)
+    expect(loaded).toHaveBeenCalledWith(4, undefined)
     frame.setDocument({ ...document, revision: 5 })
     expect(frame.getSnapshot().loadFailed).toBe(false)
     frame.clearDocument()

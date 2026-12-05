@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { loadConfig } from '../src/config.ts'
 import { LocalLauncher, RuntimeLaunchCleanupError, type InstanceProc } from '../src/launcher.ts'
 import { LocalRuntimeOwnerLease, LocalRuntimeOwnerStore } from '../src/local-runtime-owner.ts'
-import { LocalRuntimeControl } from '../src/local-runtime-control.ts'
+import { LocalRuntimeControl, LocalRuntimeRebootRequiredError } from '../src/local-runtime-control.ts'
 import * as bootstrap from '../src/local-runtime-protocol.ts'
 import { RuntimeLaunchTiming } from '../src/runtime-launch-timing.ts'
 
@@ -300,9 +300,7 @@ describe.skipIf(process.platform === 'win32')('recoverable LocalLauncher', () =>
     await handle.terminate(0)
     await absent(runtime.pid)
     const record = (await f.store.read())!
-    // The scenario exercises process-group containment: strip the native slice
-    // claim so stop evidence cannot take the kernel-authoritative systemctl path.
-    await writeFile(f.store.recordPath, JSON.stringify({ ...record, nativeRange: undefined }))
+    await writeFile(f.store.recordPath, JSON.stringify({ ...record, nativeRange: undefined, posixGroupStop: true }))
     const recovered = new LocalRuntimeControl(f.store, 200)
     const original = process.kill
     let denied = 0
@@ -326,33 +324,52 @@ describe.skipIf(process.platform === 'win32')('recoverable LocalLauncher', () =>
     } finally { probe.mockRestore() }
   })
 
-  it('requires proof of exit after an orphan group signal is denied', async () => {
-    const f = await fixture(), handle = await start(f)
-    await ready(f.root)
-    const record = (await f.store.read())!
-    const group = record.groupPid!
-    // Denial here exercises process-group recovery without an independent Linux slice stop.
-    await writeFile(f.store.recordPath, JSON.stringify({ ...record, nativeRange: undefined, url: 'http://127.0.0.1:0/' }))
+  it('retains capacity while an owner-directed stop still observes the saved process group', async () => {
+    const f = await fixture(), handle = await start(f), runtime = await ready(f.root)
+    const published = (await f.store.read())!
+    await handle.terminate(0)
+    await absent(runtime.pid)
+    const stopped = (await f.store.read())!
+    const group = published.groupPid!
+    await writeFile(f.store.recordPath, JSON.stringify({ ...published, phase: 'stopping', nativeRange: undefined,
+      posixGroupStop: true, url: 'http://127.0.0.1:0/' }))
     const nativeKill = process.kill
-    let denied = 0
-    const signal = vi.spyOn(process, 'kill').mockImplementation((pid, op) => {
-      if (pid === group && op === 0) throw Object.assign(new Error('Leader exited'), { code: 'ESRCH' })
-      if (pid === -group && op === 'SIGKILL') {
-        denied++
-        throw Object.assign(new Error('Group signal denied'), { code: 'EPERM' })
-      }
+    const probe = vi.spyOn(process, 'kill').mockImplementation((pid, op) => {
+      if (pid === -group) return true
       return nativeKill(pid, op)
     })
     try {
       const recovered = new LocalRuntimeControl(f.store, 120)
       await expect(recovered.terminate(0)).rejects.toThrow('capacity remains occupied')
-      expect(denied).toBeGreaterThan(0)
+      expect(probe).toHaveBeenCalledWith(-group, 0)
+      expect(probe.mock.calls.filter(([pid]) => pid === -group).every(([, op]) => op === 0)).toBe(true)
       expect(recovered.hasExited()).toBe(false)
     } finally {
-      signal.mockRestore()
-      await writeFile(f.store.recordPath, JSON.stringify(record))
+      probe.mockRestore()
+      await writeFile(f.store.recordPath, JSON.stringify(stopped))
     }
+  })
+
+  it.each(['running', 'stopping', 'stopped'])('requires a new boot for a lost legacy group recorded as %s', async phase => {
+    const f = await fixture(), handle = await start(f), runtime = await ready(f.root)
     await handle.terminate(0)
+    await absent(runtime.pid)
+    const stopped = (await f.store.read())!
+    const legacy = { ...stopped, phase, nativeRange: undefined, posixGroupStop: undefined, url: 'http://127.0.0.1:0/' }
+    await writeFile(f.store.recordPath, JSON.stringify(legacy))
+    const probe = vi.spyOn(process, 'kill')
+    try {
+      const recovered = new LocalRuntimeControl(f.store, 200)
+      await expect(recovered.isAlive()).rejects.toBeInstanceOf(LocalRuntimeRebootRequiredError)
+      await expect(recovered.terminate(0)).rejects.toMatchObject({ code: 'LOCAL_RUNTIME_REBOOT_REQUIRED' })
+      await expect(recovered.assertQuiescent()).rejects.toBeInstanceOf(LocalRuntimeRebootRequiredError)
+      expect(recovered.hasExited()).toBe(false)
+      expect(await f.store.read()).toEqual(legacy)
+      expect(probe.mock.calls.some(([pid]) => Math.abs(pid) === stopped.groupPid)).toBe(false)
+    } finally {
+      probe.mockRestore()
+      await writeFile(f.store.recordPath, JSON.stringify(stopped))
+    }
   })
 
   it('fences a queued allocation when stop intent arrives before its admission resolves', async () => {

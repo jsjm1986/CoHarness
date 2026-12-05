@@ -146,6 +146,24 @@ describe.each(['none', 'zstd'] as const)('historical catalog publication (%s)', 
     await expect(f.ctx.sessionPersistence.open(SessionId('child'), 'read')).rejects.toBeInstanceOf(SessionPersistenceCorruptionError)
   })
 
+  it('keeps the original parent generation when a known child exceeds its read budget', async () => {
+    const f = await fixture()
+    const childPath = await f.write('child', [
+      { ...f.descriptor, data: { ...f.descriptor.data, label: 'Archived project progress summary. '.repeat(300) } },
+    ], true)
+    const original = await readFile(childPath)
+    const signal = new AbortController().signal
+    const header: SessionHeader = {
+      id: SessionId('child'), version: 7, createdAt: 2, isSeeded: false, delegationDepth: 1,
+      parentSession: f.parent, origin: 'subagent',
+    }
+    await expect(prepareCatalogFacts(f.parent, [{ header, path: childPath }], compression, signal, 1024))
+      .rejects.toMatchObject({ code: 'too-large' })
+    expect(await readFile(childPath)).toEqual(original)
+    await expect(readFile(generationLogPath(f.root, undefined, f.parent, 7, compression)))
+      .rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
   it.each(['read', 'write'] as const)('isolates malformed child JSON during parent %s access', async (access) => {
     const f = await fixture()
     const childPath = await f.write('child', [], true)

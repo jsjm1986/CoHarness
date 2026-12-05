@@ -50,6 +50,14 @@ const value: PermissionSelectValue = {
 afterEach(cleanup)
 
 describe('PermissionSelect mobile presentation', () => {
+  it('draws a named host preset without a built-in permission glyph', () => {
+    const custom: PermissionCatalog = { ...catalog, options: [...catalog.options,
+      { value: 'constructor', name: 'Custom policy', description: 'Host policy' }] }
+    render(<PermissionSelect availability="local" value={{ currentValue: 'constructor' }} catalog={custom}
+      locked={false} command={vi.fn()} t={t} presentation="section" />)
+    expect(screen.getByRole('menuitemradio', { name: /^Custom policy/u }).getAttribute('aria-checked')).toBe('true')
+  })
+
   it('returns focus after cancelling confirmation and blocks duplicate commands while submitting', async () => {
     const pending = Promise.withResolvers<boolean>()
     const command = vi.fn(() => pending.promise)

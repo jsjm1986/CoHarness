@@ -57,6 +57,7 @@ type HarnessOpts = {
   stderrSummaryMaxChars?: number
   modelFeedbackMaxChars?: number
   defaultTimeoutMs?: number
+  maxStopContinuations?: number
   sessionRoot?: string
 }
 async function harness(configPath: string, adapter: MockAdapter, opts: HarnessOpts = {}): Promise<Context> {
@@ -113,26 +114,27 @@ export function defineCoverageCases(group: CoverageGroup): void {
       expect((await capture()).payload.transcript_path).toBe('')
     }, 15_000) // Two real agent/hook subprocess loops need process startup and teardown headroom.
 
-    it('honors pluginRoot + projectDir substitution and warns on a skipped non-command hook', async () => {
+    it('passes pluginRoot and projectDir as path data and warns on a skipped non-command hook', async () => {
       const d = dir()
-      // ${CLAUDE_PLUGIN_ROOT} resolves to d; the script writes its own cwd-independent marker.
+      const pluginDir = join(d, 'shared plugin [notes]')
+      mkdirSync(pluginDir)
       const marker = join(d, 'ran')
-      sh(d, 'h.sh', `#!/usr/bin/env bash\ntouch "${marker}"\n`)
+      sh(pluginDir, 'h.sh', `#!/usr/bin/env bash\nprintf '%s' "$CLAUDE_PROJECT_DIR" > "${marker}"\n`)
       const path = hooks(d, {
         PreToolUse: [{ hooks: [
           { type: 'prompt', prompt: 'skipme' }, // skipped → warn loop
-          { type: 'command', command: '${CLAUDE_PLUGIN_ROOT}/h.sh' }, // substituted
+          { type: 'command', command: '"${CLAUDE_PLUGIN_ROOT}/h.sh"' },
         ] }],
       })
       const warn = vi.fn()
       const adapter = new MockAdapter([toolCallResponse('c1', 'echo', {}), textResponse('done')])
-      const ctx = await harness(path, adapter, { pluginRoot: d, projectDir: d })
+      const ctx = await harness(path, adapter, { pluginRoot: pluginDir, projectDir: pluginDir })
       ctx.logger.warn = warn as never
       ctx.tools.register(defineContentToolFixture({ name: 'echo', description: 'e', parameters: {}, async execute() { return [{ type: 'text', text: 'ok' }] } }))
       const agent = await ctx.agentLoop.create(SessionId('a1'), { provider: 'mock', model: 'mock' })
       agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
       await waitForIdle(ctx, agent)
-      expect(existsSync(marker)).toBe(true) // substituted command ran
+      expect(readFileSync(marker, 'utf8')).toBe(pluginDir)
     }, 15_000) // Real agent and hook subprocess startup can exceed Vitest's default under coverage concurrency.
 
     it('warns and honors updatedInput as a no-op (input rewrite deferred)', async () => {
@@ -261,18 +263,21 @@ export function defineCoverageCases(group: CoverageGroup): void {
   })
 
   if (group === 'stop') describe('hooks-claude-code coverage — Stop continuation + subagent inject/catch', () => {
-    it('a Stop hook that blocks (exit 2) forces the turn to continue (CC dialect)', async () => {
+    it('caps Stop continuation and reports when the turn has already been continued', async () => {
       const d = dir()
-      const marker = join(d, 'fired')
-      const s = sh(d, 'stop.sh', `#!/usr/bin/env bash\nif [ -e "${marker}" ]; then exit 0; fi\ntouch "${marker}"\necho "continue please" >&2\nexit 2\n`)
+      const captured = join(d, 'stop-inputs')
+      const s = sh(d, 'stop.sh', `#!/usr/bin/env bash\ncat >> "${captured}"\necho "continue please" >&2\nexit 2\n`)
       const path = hooks(d, { Stop: [{ hooks: [{ type: 'command', command: s }] }] })
       const adapter = new MockAdapter([textResponse('one'), textResponse('two')])
-      const ctx = await harness(path, adapter)
+      const ctx = await harness(path, adapter, { maxStopContinuations: 1 })
       const agent = await ctx.agentLoop.create(SessionId('a1'), { provider: 'mock', model: 'mock' })
       agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
       await waitForIdle(ctx, agent)
       expect(adapter.requests).toHaveLength(2)
       expect(JSON.stringify(adapter.requests[1]!.messages)).toContain('continue please')
+      const flags = readFileSync(captured, 'utf8').trim().split('\n')
+        .map(line => (JSON.parse(line) as { stop_hook_active: unknown }).stop_hook_active)
+      expect(flags).toEqual([false, true])
     })
 
     it('a Stop hook that blocks with EMPTY stderr still forces continuation (no reason required)', async () => {

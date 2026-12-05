@@ -22,15 +22,17 @@ import {
   JsonlGenerationTargetConflictError,
   JsonlGenerationUnsupportedMigrationError,
   prepareJsonlMigration,
+  readStableJsonlFile,
   verifyJsonlCurrentGeneration,
   type JsonlExpectedPrefix,
   type JsonlGenerationFormatAdapter,
   type PrepareJsonlMigrationOptions,
 } from '../src/generation.ts'
 import { createJsonlGenerationTestRuntime } from '../src/testing/generation.ts'
-import { compressZstdFrame, decompressZstdFrame, scanZstdFrames } from '../src/zstd.ts'
+import * as zstd from '../src/zstd.ts'
 import type { JsonlCompression } from '../src/format.ts'
 import { createSessionFormatCatalogWithChildren, sessionFormatCatalog } from '@deepseek-ai/dsh-session-format-catalog'
+import { SessionPersistenceReadError } from '@deepseek-ai/dsh-session-persistence'
 import type {
   SessionFormatArtifact,
   SessionFormatEvent,
@@ -39,6 +41,7 @@ import type {
 } from '@deepseek-ai/dsh-session-format'
 
 const roots: string[] = []
+const { compressZstdFrame, decompressZstdFrame, scanZstdFrames } = zstd
 
 async function tempRoot(): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), 'dsh-jsonl-generation-'))
@@ -1011,6 +1014,29 @@ describe('JSONL immutable generation publication', () => {
     expect(await decodeZstdJsonl(tornRequest.currentPath)).toBe(line(header(3)) + line(event0) + line(event1))
   })
 
+  it('refuses a directory where a regular generation file is required', async () => {
+    const root = await tempRoot()
+    await expect(readStableJsonlFile(root)).rejects.toThrow(/not a regular file/)
+  })
+
+  it.each([false, true])('checks read-budget refusals while recovering an interrupted append (%s)', async (overBudget) => {
+    const root = await tempRoot()
+    const request = options(root, 'zstd')
+    const headerFrame = await compressZstdFrame(line(header(0)))
+    const eventFrame = await compressZstdFrame(line(event0))
+    const interrupted = await compressZstdFrame(line(event1))
+    const source = Buffer.concat([headerFrame, eventFrame, interrupted.subarray(0, -3)])
+    await writeFile(request.sourcePath, source)
+    vi.spyOn(zstd, 'decompressZstdPrefix').mockRejectedValueOnce(overBudget
+      ? new SessionPersistenceReadError('too-large', 'decoded bytes exceed the read budget')
+      : new Error('interrupted append could not yield a complete record'))
+    const preparation = prepareJsonlMigration({ ...request, verifyCurrentFile: verifier() })
+    if (overBudget) await expect(preparation).rejects.toMatchObject({ code: 'too-large' })
+    else expect((await preparation).artifact.events).toEqual([event0])
+    expect(await readFile(request.sourcePath)).toEqual(source)
+    await expect(readFile(request.currentPath)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
   it('rejects header-less raw and Zstandard sources and a non-independent Zstandard header frame', async () => {
     const root = await tempRoot()
     const rawRoot = join(root, 'raw')
@@ -1380,7 +1406,7 @@ describe('JSONL immutable generation publication', () => {
 
     await expect(ensureWithOverrides(request, {
       fs: {
-        readFile: async (path, signal) => {
+        readFile: async (path, _bytes, signal) => {
           reads.push(path)
           return readFile(path, signal === undefined ? undefined : { signal })
         },
@@ -1551,7 +1577,7 @@ describe('JSONL immutable generation publication', () => {
       const root = await tempRoot()
       const request = options(root)
       await writeFile(request.sourcePath, line(header(0)) + line(event0))
-      const readFileForStage = async (path: string, signal?: AbortSignal) => {
+      const readFileForStage = async (path: string, _bytes: number, signal?: AbortSignal) => {
         const bytes = await readFile(path, signal === undefined ? undefined : { signal })
         if (!path.includes('.tmp')) return bytes
         if (mode === 'torn') return bytes.subarray(0, -1)

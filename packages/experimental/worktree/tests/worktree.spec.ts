@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { access, mkdir, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { access, mkdir, readdir, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { join, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { pluginRecordOf } from '@deepseek-ai/dsh-session'
@@ -54,6 +54,62 @@ describe('creating and entering retained worktrees', () => {
     await ctx.workingDirectory.set(agent, root)
     expect(await git(root, 'rev-parse', 'topic')).toBe(baseCommit)
     expect(await contents(join(result.path, 'tracked.txt'))).toBe('initial\n')
+  })
+
+  it.each(['pool', 'branch', 'inside', 'root'] as const)('requires a physical checkout directory when a %s component is redirected', async (part) => {
+    const root = await repo()
+    const outside = await repo()
+    const pool = join(root, 'pool')
+    const inside = join(root, 'other')
+    await mkdir(inside)
+    if (part === 'branch') {
+      await mkdir(pool)
+      await symlink(outside, join(pool, 'nested'), 'junction')
+    } else {
+      await symlink(part === 'inside' ? inside : part === 'root' ? root : outside, pool, 'junction')
+    }
+    ctx = await harness(root, { directory: 'pool' })
+    const agent = testAgent(ctx, root)
+    await expect(ctx.worktrees.create(agent, { name: 'nested/topic' })).rejects.toThrow(/pool|symbolic link/)
+    expect(await readdir(inside)).toEqual([])
+    expect(await git(outside, 'status', '--porcelain')).toBe('')
+    expect(await git(root, 'branch', '--list', 'nested/topic')).toBe('')
+    expect(ctx.workingDirectory.get(agent.session)).toBe(root)
+  })
+
+  it('refuses a pool remapped by the filesystem provider during admission', async () => {
+    const root = await repo()
+    ctx = await harness(root, { directory: 'pool' })
+    const agent = testAgent(ctx, root)
+    const resolve = ctx.fs.resolve.bind(ctx.fs)
+    vi.spyOn(ctx.fs, 'resolve').mockImplementation((name, options) => resolve(name === 'pool' ? root : name, options))
+    await expect(ctx.worktrees.create(agent, { name: 'topic' })).rejects.toThrow('worktree pool')
+    expect(await git(root, 'branch', '--list', 'topic')).toBe('')
+  })
+
+  it('verifies the allocated directory again before populating it', async () => {
+    const root = await repo()
+    ctx = await harness(root, { directory: 'pool' })
+    const agent = testAgent(ctx, root)
+    const target = join(root, 'pool', 'topic')
+    let exists = true
+    const stat = ctx.fs.stat.bind(ctx.fs)
+    vi.spyOn(ctx.fs, 'stat').mockImplementation((entry, signal) =>
+      !exists ? Promise.resolve(undefined) : stat(entry, signal))
+    await expect(ctx.worktrees.create(agent, { name: 'topic' }, undefined, (phase) => {
+      if (phase === 'checkout') exists = false
+    })).rejects.toThrow('worktree directory changed after allocation')
+    expect(await readdir(target)).toEqual(['.git'])
+    expect(ctx.workingDirectory.get(agent.session)).toBe(root)
+  })
+
+  it('allocates a nested branch only below physical pool directories', async () => {
+    const root = await repo()
+    ctx = await harness(root, { directory: 'private/checkouts' })
+    const agent = testAgent(ctx, root)
+    const checkout = await ctx.worktrees.create(agent, { name: 'group/topic' })
+    expect(checkout.path).toBe(join(root, 'private/checkouts/group/topic'))
+    expect(await git(checkout.path, 'branch', '--show-current')).toBe('group/topic')
   })
 
   it('reports the prepare stage, then the checkout stage, before each begins', async () => {
@@ -145,15 +201,15 @@ describe('creating and entering retained worktrees', () => {
       await writeFile(pool, 'retain this file\n')
     } else {
       const inspect = ctx.fs.lstat.bind(ctx.fs)
-      vi.spyOn(ctx.fs, 'lstat').mockImplementationOnce(async (...args) => {
+      vi.spyOn(ctx.fs, 'lstat').mockImplementation(async (...args) => {
         const found = await inspect(...args)
-        await writeFile(pool, 'retain this file\n')
+        if (args[0] === join(pool, 'blocked')) await writeFile(pool, 'retain this file\n')
         return found
       })
     }
 
     await expect(ctx.worktrees.create(agent, { name: 'blocked' })).rejects.toThrow(stage === 'preflight'
-      ? 'a parent path segment is not a directory' : 'EEXIST')
+      ? 'a parent path segment is not a directory' : 'non-directory')
 
     expect(await contents(pool)).toBe('retain this file\n')
     expect(await git(root, 'branch', '--list', 'blocked')).toBe('')
@@ -339,6 +395,83 @@ describe('creating and entering retained worktrees', () => {
     ctx = await harness(root)
     await expect(ctx.worktrees.create(testAgent(ctx, root), {}, AbortSignal.abort(new Error('cancelled')))).rejects.toThrow('cancelled')
     expect(await readdir(root)).toEqual(['.git', 'tracked.txt'])
+  })
+
+  it.each([
+    ['mtime change', true], ['new directory', true], ['mtime change', false], ['new directory', false],
+  ] as const)('validates the allocated directory after reset for %s with provider identity=%s', async (change, hasIdentity) => {
+    const root = await repo()
+    ctx = await harness(root)
+    const agent = testAgent(ctx, root), created = await ctx.worktrees.create(agent, { name: 'restored-identity' })
+    await ctx.workingDirectory.set(agent, root)
+    await git(root, 'worktree', 'remove', created.path)
+    if (!hasIdentity) {
+      const stat = ctx.fs.stat.bind(ctx.fs)
+      vi.spyOn(ctx.fs, 'stat').mockImplementation((target, signal) => stat(target, signal))
+    }
+    let resetStarted = false, inspected = false, identityProcesses = 0
+    const spawn = ctx.subprocess.spawn.bind(ctx.subprocess)
+    vi.spyOn(ctx.subprocess, 'spawn').mockImplementation((spec) => {
+      if (spec.argv.includes('reset')) resetStarted = true
+      if (spec.cwd === created.path && spec.argv.includes('--input-type=module')) identityProcesses++
+      return spawn(spec)
+    })
+    const resolve = ctx.fs.resolve.bind(ctx.fs), moved = join(root, 'retained-original')
+    vi.spyOn(ctx.fs, 'resolve').mockImplementation(async (path, options) => {
+      if (!inspected && resetStarted && path === created.path) {
+        inspected = true
+        if (change === 'mtime change') {
+          await utimes(path, 1, 1)
+        } else {
+          await rename(path, moved)
+          await mkdir(path)
+          await writeFile(join(path, 'preserved.txt'), 'independent directory')
+        }
+      }
+      return resolve(path, options)
+    })
+    const restoring = ctx.worktrees.restore(agent, created)
+    if (change === 'mtime change') {
+      expect(await restoring).toEqual({ path: created.path, branchRecreated: false })
+    } else {
+      await expect(restoring).rejects.toThrow('worktree directory changed after allocation')
+      expect(await readdir(created.path)).toEqual(['preserved.txt'])
+      await access(join(moved, 'tracked.txt'))
+    }
+    expect(inspected).toBe(true)
+    expect(identityProcesses).toBe(hasIdentity ? 0 : 3)
+    expect(ctx.workingDirectory.get(agent.session)).toBe(root)
+  })
+
+  it('serializes restorations of one missing directory and preserves a queued caller cancellation', async () => {
+    const root = await repo()
+    ctx = await harness(root)
+    const agent = testAgent(ctx, root), created = await ctx.worktrees.create(agent, { name: 'one-directory' })
+    await ctx.workingDirectory.set(agent, root)
+    await git(root, 'worktree', 'remove', created.path)
+    const entered = Promise.withResolvers<undefined>(), allow = Promise.withResolvers<undefined>()
+    const original = ctx.fs.resolve.bind(ctx.fs)
+    vi.spyOn(ctx.fs, 'resolve').mockImplementationOnce(async (...args) => {
+      entered.resolve(undefined)
+      await allow.promise
+      return original(...args)
+    })
+    const first = ctx.worktrees.restore(agent, created), controller = new AbortController()
+    const reason = new Error('closed while waiting')
+    await entered.promise
+    const phase = vi.fn()
+    const cancelled = ctx.worktrees.restore(agent, created, controller.signal, phase)
+    const duplicate = ctx.worktrees.restore(agent, created)
+    const pending = Promise.allSettled([first, cancelled, duplicate])
+    try {
+      controller.abort(reason)
+      allow.resolve(undefined)
+      await expect(first).resolves.toEqual({ path: created.path, branchRecreated: false })
+      await expect(cancelled).rejects.toBe(reason)
+      expect(phase).not.toHaveBeenCalled()
+      await expect(duplicate).rejects.toThrow('worktree path already exists')
+      await access(join(created.path, 'tracked.txt'))
+    } finally { allow.resolve(undefined); await pending }
   })
 
   it('refuses truncated Git metadata before allocating a checkout', async () => {

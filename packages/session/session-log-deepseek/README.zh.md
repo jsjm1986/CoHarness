@@ -38,9 +38,9 @@ kind: "package-reference"
 <a id="request-field"></a>
 ## 请求字段
 
-对于携带存活 `sessionId` 的请求，插件会折叠该确切会话格式代际的最大已接受水位，通过 `snapshotEvents()` 对会话日志取快照，并发送水位之后能装进 `maxBytes` 的最长连续前缀。进程内 fold 会让每条事件只被扫描一次并增量消费后续追加；重启与 HMR 会从持久日志重建它。版本 1 字段包含 `sessionFormatVersion`、兼容 v0 的原始会话 header（仅 seeded Session 携带 `seedLength`）、数值型 `afterSeq` 与 `throughSeq`，以及把完整权威事件翻译为原始数值 envelope 字段后的数组元素。水位同时记录已接受请求发送的会话 id 与格式代际，两者都匹配才生效，因此 fork 会话会忽略从父会话继承的水位。
+对于携带存活 `sessionId` 的请求，插件会折叠该确切会话格式代际的最大已接受水位，通过 `snapshotEvents()` 对会话日志取快照，并发送水位之后能装进 `maxBytes` 的最长连续前缀。每个已挂载的上传器扫描权威日志确定接受水位，然后增量处理后续追加。重启或热重载的上传器从持久日志重建水位。版本 1 字段包含 `sessionFormatVersion`、兼容 v0 的原始会话 header（仅 seeded Session 携带 `seedLength`）、数值型 `afterSeq` 与 `throughSeq`，以及把完整权威事件翻译为原始数值 envelope 字段后的数组元素。水位同时记录已接受请求发送的会话 id 与格式代际，两者都匹配才生效，因此 fork 会话会忽略从父会话继承的水位。
 
-`maxBytes` 约束完整序列化字段的 UTF-8 字节数，包含 header 与数值 envelope 字段。超过上限的积压会跨连续的已接受请求排空，每次从前一个 `throughSeq` 继续。当第一条待传事件单独就超过上限时，请求会省略 `dsh_session_log`，插件对每个阻塞事件记录一条警告，水位停留在该事件之前，直到 `maxBytes` 容纳它。完全无法序列化的事件按同样方式处理，且任何 `maxBytes` 值都无法容纳它。
+`maxBytes` 约束完整序列化字段的 UTF-8 字节数，包含 header 与数值 envelope 字段。超过上限的积压会跨连续的已接受请求排空，每次从前一个 `throughSeq` 继续。当第一条待传事件单独就超过上限时，请求会省略 `dsh_session_log`，每个已挂载的上传器对每个阻塞事件记录一条警告，水位停留在该事件之前，直到 `maxBytes` 容纳它。完全无法序列化的事件按同样方式处理，且任何 `maxBytes` 值都无法容纳它。
 
 <a id="acceptance-and-retry"></a>
 ## 接受与重试

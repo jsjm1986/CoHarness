@@ -133,6 +133,7 @@ export class OfficeKit extends TypertRemoteService {
   private readonly slots: Slot[] = []
   private readonly queue: ConversionQueue
   private readonly outputs: OutputStore
+  private readonly outputRequests = new Map<string, Set<AbortController>>()
   private readonly options: Omit<ConverterOptions, 'resolveEnginePackage'>
   private loadedKit?: Promise<LoadedKit>
   private readonly reportedKitFailures = new Set<string>()
@@ -163,7 +164,12 @@ export class OfficeKit extends TypertRemoteService {
     this.outputs = new OutputStore({ root: config.outputDirectory, retentionMs: config.outputRetentionMs,
       maxBytes: config.maxOutputStoreBytes }, ctx.logger.warn.bind(ctx.logger))
     // The output store records this release, and its disposal below waits for the release to settle.
-    ctx.on('session/disposed', (session) => { void this.outputs.release(session.id) })
+    ctx.on('session/disposed', (session) => {
+      for (const request of this.outputRequests.get(session.id) ?? []) {
+        request.abort(new OfficeKitError('unavailable', 'The output Session was released.'))
+      }
+      void this.outputs.release(session.id)
+    })
     ctx.effect(() => async () => {
       await this.queue.dispose()
       await this.outputs.dispose()
@@ -222,8 +228,8 @@ export class OfficeKit extends TypertRemoteService {
    */
   async convertTo(request: OfficeConversionRequest, signal?: AbortSignal): Promise<OfficeFileResult> {
     const { extension, source, format, sheet, output } = request
-    return this.saveFile(output, await this.queue.read({ extension, priority: 'foreground', source,
-      operation: { kind: 'convert', format, ...(sheet === undefined ? {} : { sheet }) } }, signal), signal)
+    return this.saveFile(output, signal, active => this.queue.read({ extension, priority: 'foreground', source,
+      operation: { kind: 'convert', format, ...(sheet === undefined ? {} : { sheet }) } }, active))
   }
 
   /**
@@ -237,17 +243,30 @@ export class OfficeKit extends TypertRemoteService {
    */
   async recalculate(request: OfficeRecalculationRequest, signal?: AbortSignal): Promise<OfficeFileResult> {
     const { extension, source, format, output } = request
-    return this.saveFile(output, await this.queue.read({ extension, priority: 'foreground', source, operation: { kind: 'recalculate', format } }, signal), signal)
+    return this.saveFile(output, signal, active => this.queue.read({ extension, priority: 'foreground', source,
+      operation: { kind: 'recalculate', format } }, active))
   }
 
   private async saveFile(
-    output: OfficeOutputTarget, result: Extract<OfficeOperationOutput, { kind: 'file' }>,
-    signal: AbortSignal | undefined,
+    output: OfficeOutputTarget, signal: AbortSignal | undefined,
+    convert: (active: AbortSignal) => Promise<Extract<OfficeOperationOutput, { kind: 'file' }>>,
   ): Promise<OfficeFileResult> {
-    signal?.throwIfAborted()
-    const path = await this.outputs.save(output.owner, output.name, result.data)
-    return { path, bytes: result.data.byteLength, ...(result.pageCount === undefined ? {} : { pageCount: result.pageCount }),
-      missingFonts: result.missingFonts }
+    const owner = new AbortController()
+    const active = signal === undefined ? owner.signal : AbortSignal.any([signal, owner.signal])
+    const requests = this.outputRequests.get(output.owner) ?? new Set<AbortController>()
+    this.outputRequests.set(output.owner, requests)
+    requests.add(owner)
+    try {
+      const result = await convert(active)
+      active.throwIfAborted()
+      const path = await this.outputs.save(output.owner, output.name, result.data)
+      active.throwIfAborted()
+      return { path, bytes: result.data.byteLength, ...(result.pageCount === undefined ? {} : { pageCount: result.pageCount }),
+        missingFonts: result.missingFonts }
+    } finally {
+      requests.delete(owner)
+      if (requests.size === 0) this.outputRequests.delete(output.owner)
+    }
   }
 
   /**

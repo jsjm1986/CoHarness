@@ -9,12 +9,20 @@ import { join } from 'node:path'
 import { settingsNamespace } from '@deepseek-ai/dsh-settings'
 import { FileSettingsProvider } from '../src/index.ts'
 
+interface FilePause {
+  file: string
+  entered: () => void
+  resume: Promise<void>
+}
+
 const state = vi.hoisted(() => ({
   failTempWrite: false,
   failDocumentCreate: false,
   holdDocumentCreate: false,
   documentCreateStarted: undefined as (() => void) | undefined,
   continueDocumentCreate: undefined as Promise<void> | undefined,
+  lock: undefined as FilePause | undefined,
+  temp: undefined as FilePause | undefined,
 }))
 
 vi.mock('node:fs/promises', async (importOriginal) => {
@@ -22,10 +30,22 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   return {
     ...actual,
     open: async (...args: Parameters<typeof actual.open>) => {
+      if (state.lock?.file === String(args[0])) {
+        const pause = state.lock
+        state.lock = undefined
+        pause.entered()
+        await pause.resume
+      }
       const handle = await actual.open(...args)
       if (String(args[0]).endsWith('.tmp')) {
         const write = handle.writeFile.bind(handle)
         vi.spyOn(handle, 'writeFile').mockImplementation(async (...input) => {
+          if (state.temp !== undefined && String(args[0]).startsWith(state.temp.file)) {
+            const pause = state.temp
+            state.temp = undefined
+            pause.entered()
+            await pause.resume
+          }
           if (state.failTempWrite) {
             state.failTempWrite = false
             await write('partial')
@@ -61,6 +81,8 @@ afterEach(async () => {
   state.holdDocumentCreate = false
   state.documentCreateStarted = undefined
   state.continueDocumentCreate = undefined
+  state.lock = undefined
+  state.temp = undefined
   while (cleanups.length > 0) await cleanups.pop()!()
   vi.restoreAllMocks()
 })
@@ -80,6 +102,85 @@ async function boot(config: ConstructorParameters<typeof FileSettingsProvider>[1
 }
 
 describe('writer-lock failure cleanup', () => {
+  it('preserves an external edit when the provider unloads before a waiting write enters storage', async () => {
+    const dir = await tempDir()
+    const path = join(dir, 'settings.yaml')
+    await writeFile(path, 'alpha:\n  value: 1\n')
+    const ctx = new Context()
+    const fiber = ctx.plugin(FileSettingsProvider, { path, watch: false })
+    cleanups.push(async () => { await fiber.dispose() })
+    await fiber
+    const scope = ctx.settings.register(settingsNamespace('alpha'), AlphaSchema)
+    const entered = Promise.withResolvers<undefined>()
+    const resume = Promise.withResolvers<undefined>()
+    state.lock = { file: `${path}.lock`, entered: () => { entered.resolve(undefined) }, resume: resume.promise }
+    const pending = scope.update({ value: 7 })
+    const rejected = expect(pending).rejects.toThrow(/disposed before the queued update ran/)
+    await entered.promise
+
+    const disposing = fiber.dispose()
+    try {
+      await writeFile(path, 'alpha:\n  value: 9\n')
+    } finally {
+      resume.resolve(undefined)
+    }
+    await rejected
+    await disposing
+    expect(await readFile(path, 'utf8')).toBe('alpha:\n  value: 9\n')
+  })
+
+  it('withdraws the service and waits for both dependent cleanup and accepted persistence before closing the file provider', async () => {
+    const dir = await tempDir()
+    const path = join(dir, 'settings.yaml')
+    const ctx = new Context()
+    const close = vi.fn()
+    class ObservedProvider extends FileSettingsProvider {
+      protected override async close(): Promise<void> {
+        close()
+        await super.close()
+      }
+    }
+    const fiber = ctx.plugin(ObservedProvider, { path, watch: false })
+    cleanups.push(async () => { await fiber.dispose() })
+    await fiber
+    const dependentStarted = Promise.withResolvers<undefined>()
+    const finishDependent = Promise.withResolvers<undefined>()
+    const dependent = ctx.inject(['settings'], (owner) => {
+      owner.settings.register(settingsNamespace('alpha'), AlphaSchema)
+      return async () => {
+        dependentStarted.resolve(undefined)
+        await finishDependent.promise
+      }
+    })
+    cleanups.push(async () => { await dependent.dispose() })
+    await dependent
+
+    const entered = Promise.withResolvers<undefined>()
+    const resume = Promise.withResolvers<undefined>()
+    state.temp = { file: dir, entered: () => { entered.resolve(undefined) }, resume: resume.promise }
+    const documents = vi.fn()
+    ctx.on('settings/document-updated', documents)
+    const writing = ctx.settings.update('alpha', { value: 5 })
+    await entered.promise
+    const disposing = fiber.dispose()
+    try {
+      await dependentStarted.promise
+      expect(ctx.get('settings')).toBeUndefined()
+      expect(close).not.toHaveBeenCalled()
+      finishDependent.resolve(undefined)
+      await dependent
+      expect(close).not.toHaveBeenCalled()
+    } finally {
+      finishDependent.resolve(undefined)
+      resume.resolve(undefined)
+    }
+    await writing
+    await disposing
+    expect(close).toHaveBeenCalledOnce()
+    expect(documents).not.toHaveBeenCalled()
+    expect(await readFile(path, 'utf8')).toContain('value: 5')
+  })
+
   it('skips publication when an in-flight document create completes during teardown', async () => {
     const dir = await tempDir()
     const path = join(dir, 'settings.yaml')
@@ -103,9 +204,7 @@ describe('writer-lock failure cleanup', () => {
     let disposed = false
     const disposing = fiber.dispose()
     void disposing.then(() => { disposed = true })
-    await vi.waitFor(() => {
-      expect((settings as unknown as { closed: boolean }).closed).toBe(true)
-    })
+    expect(ctx.get('settings')).toBeUndefined()
     expect(disposed).toBe(false)
     releaseCreate()
     await expect(preparing).resolves.toBe(path)

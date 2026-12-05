@@ -47,12 +47,10 @@ export interface StewardQueryResult {
 }
 
 /**
- * Functions denied on the read lane: every entry escapes the READ ONLY
- * wrapper — `set_config` and session-level advisory locks persist on the
- * pooled connection past COMMIT, signaling functions reach other backends,
- * file readers exfiltrate host files, `dblink`/`postgres_fdw` open side
- * channels, and `pg_sleep` burns pool slots. The write lane still permits
- * them through an approved statement; dry-run EXPLAIN never executes.
+ * The read lane excludes functions that alter session or server state, block
+ * other tenants, or run statements outside this lane's SQL screening. Plans
+ * use the same restricted login because PostgreSQL can evaluate expressions
+ * during planning.
  */
 const READ_LANE_DENY = new Set([
   'pg_terminate_backend', 'pg_cancel_backend', 'pg_signal_backend', 'pg_reload_conf',
@@ -60,13 +58,16 @@ const READ_LANE_DENY = new Set([
   'pg_advisory_lock', 'pg_advisory_lock_shared', 'pg_advisory_unlock',
   'pg_advisory_unlock_shared', 'pg_advisory_unlock_all',
   'pg_try_advisory_lock', 'pg_try_advisory_lock_shared',
+  'pg_advisory_xact_lock', 'pg_advisory_xact_lock_shared',
+  'pg_try_advisory_xact_lock', 'pg_try_advisory_xact_lock_shared',
   'pg_notify', 'pg_read_file', 'pg_read_binary_file', 'pg_stat_file',
   'pg_ls_dir', 'pg_ls_logdir', 'pg_ls_waldir', 'pg_ls_archive_statusdir', 'pg_ls_tmpdir',
   'lo_import', 'lo_export',
   'dblink', 'dblink_exec', 'dblink_send_query', 'dblink_cancel_query',
   'dblink_connect', 'dblink_connect_u',
   'postgres_fdw_disconnect', 'postgres_fdw_disconnect_all',
-  'pg_sleep',
+  'pg_sleep', 'pg_sleep_for', 'pg_sleep_until',
+  'query_to_xml', 'query_to_xmlschema', 'query_to_xml_and_xmlschema',
 ])
 
 /**
@@ -156,11 +157,11 @@ function boundedStatement(
  * serialized argument object the operator previewed. Any absence or malformed
  * payload returns null, which fails the approval closed.
  */
-function approvedArguments(callId: string | null, argumentsJson: string | null): { sql?: unknown } | null {
+function approvedArguments(callId: string | null, argumentsJson: string | null): { sql?: unknown; dry_run?: unknown } | null {
   if (callId === null || argumentsJson === null) return null
   try {
     const parsed: unknown = JSON.parse(argumentsJson)
-    return typeof parsed === 'object' && parsed !== null ? parsed as { sql?: unknown } : null
+    return typeof parsed === 'object' && parsed !== null ? parsed as { sql?: unknown; dry_run?: unknown } : null
   } catch {
     return null
   }
@@ -168,14 +169,14 @@ function approvedArguments(callId: string | null, argumentsJson: string | null):
 
 export class StewardQueryService {
   /**
-   * @param statements - dedicated statement pool. Statements run on their own
-   *   connections so a session-state leak can never reach the shared gateway
-   *   pool; journals and target checks still use `context.pool`.
+   * @param writes - dedicated pool for approved writes and their audit transaction.
+   * @param reader - connections authenticated as the organization's restricted reader.
    */
   constructor(
     private readonly context: PostgresRuntimeContext,
     private readonly enabled: boolean,
-    private readonly statements: Pool,
+    private readonly writes: Pool,
+    private readonly reader?: Pool,
   ) {}
 
   /**
@@ -209,7 +210,7 @@ export class StewardQueryService {
       throw new StewardQueryError(413, 'steward-statement-too-large', `statement exceeds ${MAX_STATEMENT_BYTES} bytes`)
     }
     const classification = classifyStewardStatement(statement)
-    if (classification === 'read' && hasStewardReadDeniedIdentifier(statement, READ_LANE_DENY)) {
+    if ((classification === 'read' || input.dryRun) && hasStewardReadDeniedIdentifier(statement, READ_LANE_DENY)) {
       await this.journal(subject, statement, classification, input.dryRun === true, 'denied', null, null, null, 'statement-forbidden', input.approvalId)
       throw new StewardQueryError(403, 'steward-statement-forbidden', 'the statement calls a function whose effects escape the read-only lane')
     }
@@ -221,12 +222,15 @@ export class StewardQueryService {
       throw new StewardQueryError(403, 'steward-approval-required', 'write statements require an approved in-session interaction')
     }
 
-    const client = await connectFromPool(this.statements)
+    const client = classification === 'read'
+      ? await this.connectReader(subject, input, classification)
+      : await connectFromPool(this.writes)
     let failure: Error | null = null
     let afterRelease: (() => Promise<void>) | undefined
     try {
       await client.query(classification === 'read' ? 'BEGIN READ ONLY' : 'BEGIN')
       await client.query(`SET LOCAL statement_timeout = ${STATEMENT_TIMEOUT_MS}`)
+      if (classification === 'read') await this.assertReader(client)
       let responderInternalId: string | null = null
       if (classification === 'write') {
         responderInternalId = await this.verifyApproval(client, input.approvalId!, subject.projectInternalId, subject.runtimeId, statement)
@@ -254,7 +258,7 @@ export class StewardQueryService {
         ])
         await client.query('COMMIT')
       } else {
-        await client.query('COMMIT')
+        await client.query('ROLLBACK')
         afterRelease = () => this.journal(subject, statement, classification, false, 'ok', null, rowCount, bytes, null, input.approvalId)
       }
       return output
@@ -284,18 +288,20 @@ export class StewardQueryService {
   }
 
   private async explain(subject: StewardQuerySubject, statement: string, classification: 'read' | 'write', approvalId: string | undefined, rowLimit: number): Promise<StewardQueryResult> {
-    const client = await connectFromPool(this.statements)
+    const client = await this.connectReader(subject, { sql: statement, dryRun: true, rowLimit,
+      ...approvalId === undefined ? {} : { approvalId } }, classification)
     let failure: Error | null = null
     let afterRelease: (() => Promise<void>) | undefined
     try {
       await client.query('BEGIN READ ONLY')
       await client.query(`SET LOCAL statement_timeout = ${STATEMENT_TIMEOUT_MS}`)
+      await this.assertReader(client)
       // An explicit ANALYZE OFF option list keeps a payload-led ANALYZE or
       // option parenthesization from re-enabling execution: once options are
       // closed the grammar requires an ExplainableStmt, so a leading ANALYZE
       // in the statement is a syntax error, and ANALYZE OFF is pinned anyway.
       const { output, bytes } = await boundedStatement(client, `EXPLAIN (ANALYZE OFF) ${statement}`, classification, true, rowLimit)
-      await client.query('COMMIT')
+      await client.query('ROLLBACK')
       afterRelease = () => this.journal(subject, statement, classification, true, 'ok', null, output.rowCount, bytes, null, approvalId)
       return output
     } catch (error) {
@@ -312,6 +318,38 @@ export class StewardQueryService {
       if (failure === null) client.release()
       else client.release(failure)
       await afterRelease?.()
+    }
+  }
+
+  private async connectReader(subject: StewardQuerySubject, input: StewardQueryInput, classification: 'read' | 'write'): Promise<PoolClient> {
+    if (this.reader !== undefined) {
+      try { return await connectFromPool(this.reader) }
+      catch (error) {
+        const code = (error as { code?: string }).code ?? 'connect-failed'
+        await this.journal(subject, input.sql, classification, input.dryRun, 'error', null, null, null, code, input.approvalId)
+        throw new StewardQueryError(503, 'steward-reader-unavailable', 'the Steward database reader is unavailable')
+      }
+    }
+    await this.journal(subject, input.sql, classification, input.dryRun, 'error', null, null, null, 'reader-not-configured', input.approvalId)
+    throw new StewardQueryError(503, 'steward-reader-unavailable', 'configure the organization Steward database reader')
+  }
+
+  private async assertReader(client: PoolClient): Promise<void> {
+    const identity = await client.query(`SELECT 1 FROM pg_catalog.pg_roles reader
+      WHERE reader.rolname=session_user AND current_user=session_user AND reader.rolname=$1
+        AND reader.rolcanlogin AND NOT (reader.rolsuper OR reader.rolbypassrls OR reader.rolcreaterole
+          OR reader.rolcreatedb OR reader.rolreplication)
+        AND NOT EXISTS (SELECT FROM pg_catalog.pg_roles other
+          WHERE other.oid<>reader.oid AND pg_catalog.pg_has_role(reader.oid,other.oid,'MEMBER'))
+        AND NOT pg_catalog.has_schema_privilege('harness','CREATE')
+        AND NOT EXISTS (SELECT FROM pg_catalog.pg_class relation
+          JOIN pg_catalog.pg_namespace namespace ON namespace.oid=relation.relnamespace
+          WHERE namespace.nspname='harness' AND relation.relkind IN ('r','p','v','m','f')
+            AND pg_catalog.has_any_column_privilege(relation.oid,'SELECT')
+            AND NOT pg_catalog.row_security_active(relation.oid))`,
+    [`hgw_steward_read_${this.context.organizationId}`])
+    if (identity.rows.length !== 1) {
+      throw new StewardQueryError(503, 'steward-reader-unavailable', 'the Steward database reader must use the restricted organization login')
     }
   }
 
@@ -338,10 +376,12 @@ export class StewardQueryService {
         SELECT e.event#>>'{data,arguments}' AS arguments
         FROM harness.conversation_events e
         JOIN harness.conversation_sessions es ON es.id=e.session_id
+          AND es.organization_id=e.organization_id AND es.runtime_namespace=e.runtime_namespace
           AND es.organization_id=r.organization_id AND es.runtime_namespace=r.runtime_namespace
           AND (es.id=r.conversation_id OR es.root_session_id=r.conversation_id)
         WHERE r.call_id IS NOT NULL AND e.event_type='tool/call'
           AND e.event->'data'->>'callId'=r.call_id
+          AND e.event->'data'->>'name'='steward_query'
         ORDER BY e.seq LIMIT 1
       ) call ON true
       JOIN harness.users u ON u.organization_id=r.organization_id AND u.id=r.responder_user_id AND u.status='active'
@@ -365,7 +405,7 @@ export class StewardQueryService {
     // the tool call's callId, whose durable tool/call event logged the exact
     // arguments. A different statement under the same approval id denies.
     const args = approvedArguments(row.callId, row.arguments)
-    if (args === null || args.sql !== statement) return null
+    if (args === null || args.sql !== statement || args.dry_run !== undefined && args.dry_run !== false) return null
     return row.responder
   }
 

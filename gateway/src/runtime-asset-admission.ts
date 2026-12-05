@@ -181,6 +181,7 @@ export class PostgresRuntimeAssetAdmission {
       issuer === undefined ? parameters : [...parameters, issuer.publicKey])
     if (result === undefined) throw new RuntimeAssetUnavailableError(403, 'access-revoked')
     const { initial, current, accepted } = result.admission
+    if (issuer !== undefined && initial === null) throw new RuntimeAssetUnavailableError(403, 'access-revoked')
     this.assertServing(initial ?? undefined)
     if (accepted === null) return null
     const row = current ?? undefined

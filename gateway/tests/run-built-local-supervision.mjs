@@ -12,6 +12,7 @@ import { LocalRuntimeControl } from '../lib/local-runtime-control.js'
 import { LocalRuntimeOwnerStore } from '../lib/local-runtime-owner.js'
 import { randomUUID } from 'node:crypto'
 import { collectDeploymentData } from '../lib/postgres/deployment-data.js'
+import { verifyLostLegacyGroup } from './fixtures/local-runtime-legacy-orphan.mjs'
 
 assert.ok(['darwin', 'linux'].includes(process.platform), 'local supervision acceptance requires POSIX flock')
 const root = await mkdtemp(join(tmpdir(), 'hgw-built-local-'))
@@ -67,6 +68,7 @@ try {
   assert.equal(await readFile(join(root, 'logs/runtime.log'), 'utf8'), 'runtime-ready\n')
   transcript.push('Confirmed stop joins the owned process range and retained runtime output.')
   const store = launcher.attach(runtime).store, record = await store.read(), nativeKill = process.kill
+  await writeFile(store.recordPath, JSON.stringify({ ...record, nativeRange: undefined, posixGroupStop: true }))
   let permanent = false, denied = 0
   process.kill = (pid, signal) => {
     if (pid === -record.groupPid && signal === 0 && (permanent || denied === 0)) {
@@ -87,7 +89,12 @@ try {
     await assert.rejects(uncertain.terminate(0), /capacity remains occupied/u)
     assert.equal(uncertain.hasExited(), false)
     transcript.push('Persistent denied group observations retain uncertain occupancy.')
-  } finally { process.kill = nativeKill }
+  } finally {
+    process.kill = nativeKill
+    await writeFile(store.recordPath, JSON.stringify(record))
+  }
+  await verifyLostLegacyGroup(root, store.identity)
+  transcript.push('The empty group of a lost legacy supervisor retains capacity while a detached descendant survives.')
   await assert.rejects(launcher.start({ ...runtime, gatewayCredential: '{}' }), /fenced/u)
   transcript.push('A stopped credential generation cannot allocate again.')
   const replacement = await launcher.start({ ...runtime, credentialHash: 'c'.repeat(64), gatewayCredential: '{}' }); handles.push(replacement)

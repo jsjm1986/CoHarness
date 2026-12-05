@@ -35,7 +35,7 @@ const fileRequest = (path: string): WorkspaceResourceOpenRequest => ({
 })
 const labels = {
   close: 'Close', reload: 'Reload', reconnecting: 'Reload · reconnecting', ...previewRecoveryLabels, previous: 'Previous', next: 'Next', loading: 'Loading',
-  changed: 'Changed; reload', binary: 'Binary (Base64)', openNative: 'Open in default app',
+  changed: 'Changed; reload', binary: 'Binary (Base64)', openNative: 'Open a copy in the default app', revealOriginal: 'Locate original in file manager',
   imageAlt: (name: string) => `Image preview: ${name}`, imageFailed: 'This image could not be displayed.',
 }
 const zoomLabels = {

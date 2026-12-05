@@ -6,7 +6,7 @@
 
 ## 层级
 
-- **Gateway 插件**（`pnpm run test:plugins`）：插件测试套件为 runtime CI 必需检查；插件变更触发 Gateway 集成检查（[详情](../.agents/notes/implemented/testing/2026-09-17-required-gateway-plugin-tests.zh.md)）。
+- **Gateway 插件测试**（`pnpm run test:plugins`）运行与 Runtime CI 相同的源码测试套件。插件变更也会触发 Gateway 集成检查（[详情](../.agents/notes/implemented/testing/2026-09-17-required-gateway-plugin-tests.zh.md)）。
 
 - **单元测试**（`pnpm run test`）：Vitest 运行位于所属代码旁的包／示例 `tests/**` 与 `scripts/**/*.spec.ts`。每个注册表需要 HMR（热模块替换）安全测试：释放贡献内容的 fiber 并断言清理完成。优先覆盖边界情况、失败、顺序、竞态与永久回归；见 `packages/core/agent-loop/tests/contract-regressions.spec.ts`。
 - **覆盖率门禁**（`pnpm run test:coverage`）：门禁级运行，对 `packages/*/*/src` 按文件 100% 覆盖。未覆盖的行可能是应删除的死代码。覆盖率是必要条件，但不能证明交付行为。`packages/shell/pwsh-local/src` 需要真实的 `pwsh`：无 `pwsh` 的主机上执行器套件自动跳过且 `vitest.config.ts` 豁免该文件；CI 自带 pwsh 并按完整标准执行门禁。
@@ -14,7 +14,9 @@
 - **快照**（`pnpm run test:snapshot`）：无密钥预期输出覆盖传输约定与呈现；持久化日志固定组装后的后端行为。ACP 启动自动化服务器示例、回放录制会话，并对归一化 JSON-RPC 与重新持久化的日志执行 diff（[ACP 快照 Agent Note](../.agents/notes/implemented/testing/2026-06-19-acp-snapshot-tests.zh.md)）；headless 场景通过未导出的 JSONL 测试 driver 启动各自显式的示例组装，`apps/cli` 负责产品 CLI（命令行界面）`dsh --profile headless` 的验收。transcript（文本记录）变化时使用 `test:snapshot:record`，回放输入仍有效时使用 `test:snapshot:refresh`；请审查每一处 JSONL 与预期差异。一个 ACP 场景（`text-turn`）固定完整的系统提示词与工具 schema 内容；其他 fixture（测试前置数据）将其 token 化，因此修改只会扰动一行（[pinned-header Agent Note](../.agents/notes/archived/testing/2026-07-06-pin-request-header-content-in-one-scenario.md)）。
 - **Web 浏览器快照**（`pnpm run test:web`；始终存在的 `web verification` PR 检查）：Chromium 将回放后的浏览器输出与 `apps/web/tests/snapshots/` 比较。CI 强制只读的 `DSH_SNAPSHOT=replay`，record/refresh 留在本地，每处 golden diff 都须评审（[web e2e 车道](../.agents/notes/implemented/testing/2026-07-24-web-gui-browser-e2e-lane.zh.md)、[CI 门禁决策](../.agents/notes/implemented/testing/2026-07-30-web-browser-snapshot-ci-gate.zh.md)、[分层验证决策](../.agents/notes/implemented/testing/2026-09-11-web-verification-tiering.zh.md)）。`scripts/ci-pr-scope.ts` 依据 `scripts/web-test-policy.json` 为每个 PR 选择 `skip`/`scoped`/`focused`/`full` 层级；无法分类的路径与未映射的浏览器渲染包回退到 `full`。`test:web` 会[先构建](../.agents/notes/implemented/bug-fix/2026-07-28-themed-scrollbars-and-reserved-gutter.zh.md)以交付插件 CSS。
 
-签入仓库的会话格式 JSONL 使用规范打包行布局；无密钥快照门禁通过 `session` header 发现每一份此类 fixture，[临时迁移器](../scripts/migrate-packed-session-fixtures.ts)改写旧版布局。
+已提交的 Session JSONL 使用规范的压缩行格式。无密钥快照根据 `session` 头识别夹具。[临时迁移工具](../scripts/migrate-packed-session-fixtures.ts) 可重写旧格式。
+
+`run-gates` 保留每个子进程标准输出和标准错误合计最后 64 KiB，并报告省略的字节数。`DSH_GATE_VERBOSE=1` 可实时输出完整日志。
 
 ## spec 如何执行
 

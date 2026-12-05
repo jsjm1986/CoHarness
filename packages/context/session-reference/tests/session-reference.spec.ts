@@ -405,7 +405,7 @@ describe('session reference spill outcomes', () => {
       expect(save.mock.calls.map(([input]) => input.suggestedName)).toEqual(['session-reference-1.txt', 'session-reference-3.txt'])
       const context = result.additionalContext!
       target.append('user/message', context, { surfaceOp: 'append' })
-      for (const detach of detachSources) detach()
+      for (const detach of detachSources) await detach()
       const replayed = Session.create(SessionId('replayed'), target.snapshotEvents()).deriveMessages()
       expect(replayed).toEqual(target.deriveMessages())
       expect(JSON.stringify(replayed)).toContain('memory:session-reference-1.txt')
@@ -1439,7 +1439,7 @@ describe('session reference discovery and preparation', () => {
         sourceEventSeqs: [original.seq, later.seq],
       },
     )
-    detachSource()
+    await detachSource()
 
     expect(ctx.sessions.get(source.id)).toBeUndefined()
     expect(target.deriveMessages()).toEqual(before)

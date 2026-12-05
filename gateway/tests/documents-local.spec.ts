@@ -1,5 +1,5 @@
 import { createHash, generateKeyPairSync } from 'node:crypto'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, type PathLike } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer } from 'node:http'
@@ -15,6 +15,15 @@ import type { DocumentCatalogProjectionBatch, DocumentCatalogProjectionChange } 
 import { testConfig } from './test-config.ts'
 import * as documentStorage from '../src/document-storage.ts'
 import type { AccessInvalidationSubject, GatewayAccessMonitor } from '../src/access-invalidation.ts'
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>()
+  return { ...actual, async statfs(path: PathLike) {
+    const info = await actual.statfs(path)
+    // Broker tests exercise upload behavior independently of the host's free space.
+    return { ...info, bavail: Math.ceil(1024 ** 3 / info.bsize) }
+  } }
+})
 
 const USER: UserRow = {
   id: 7,

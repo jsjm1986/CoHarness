@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/worktrees.md
 document:
-  en: 95232828645649f918d104a8a970ba510e0ccdb4
-  zh: 60167177a35f70a99a69d0f266bbc65463b7108c
+  en: ad5c22a2a1e9411aad3089118c743c29a19cafa5
+  zh: e125ab697b8ed08406b068203d697b347666df1d
 /git-worktrees:
   en: 21ec4a3b825d7e81
   zh: c841c5ca4b4e8959

@@ -809,6 +809,7 @@ describe('Python release workflows', () => {
     const build = workflowJob(workflow, 'build')
     const pythonCompat = workflowJob(workflow, 'python-compat')
     const validate = workflowJob(workflow, 'validate')
+    const publishCompanions = workflowJob(workflow, 'publish-runtime-companions')
     const publishRuntime = workflowJob(workflow, 'publish-runtime')
     const publishSdk = workflowJob(workflow, 'publish-sdk')
     if (!isRecord(dispatch.inputs)
@@ -833,7 +834,10 @@ describe('Python release workflows', () => {
     expect(pythonCompat.strategy).toMatchObject({ matrix: { python: ['3.10', '3.14'] } })
     const pythonCompatSteps = JSON.stringify(pythonCompat.steps)
     expect(pythonCompatSteps).toContain('dist/deepseek_harness_sdk-$VERSION-py3-none-any.whl')
-    expect(pythonCompatSteps).toContain('dist/deepseek_harness_runtime_bin-$VERSION-py3-none-manylinux_2_28_x86_64.whl')
+    expect(pythonCompat.steps.filter(isRecord)
+      .find(step => step.name === 'Install local release wheels and run the public entry path')?.run)
+      .toContain('dist/deepseek_harness_runtime_*-"$VERSION"-py3-none-manylinux_2_28_x86_64.whl')
+    expect(pythonCompatSteps).toContain('--installed-wheel --scenario sdk-mcp')
     expect(pythonCompatSteps).not.toContain('--find-links')
     const validateSteps = JSON.stringify(validate.steps)
     const authorize = validate.steps.filter(isRecord).find(step => step.name === 'Authorize publication request')
@@ -848,12 +852,22 @@ describe('Python release workflows', () => {
       },
     })
     expect(authorize.run).toContain('[ "$REPOSITORY" = "$PYPI_PUBLISHER_REPOSITORY" ]')
-    expect(validateSteps).toContain('100000000')
-    expect(publishRuntime).toMatchObject({
+    expect(validateSteps).toContain('python scripts/build-python-release.py --check-wheelhouse dist')
+    expect(publishCompanions).toMatchObject({
       if: "github.event_name == 'workflow_dispatch' && inputs.publish",
       needs: 'validate',
       environment: 'pypi-runtime',
       permissions: { contents: 'read', 'id-token': 'write' },
+      strategy: { 'fail-fast': false, matrix: { component: ['office', 'tools', 'python'] } },
+      env: { RUNTIME_COMPONENT: '${{ matrix.component }}' },
+      steps: publishRuntime.steps,
+    })
+    expect(publishRuntime).toMatchObject({
+      if: "github.event_name == 'workflow_dispatch' && inputs.publish",
+      needs: ['validate', 'publish-runtime-companions'],
+      environment: 'pypi-runtime',
+      permissions: { contents: 'read', 'id-token': 'write' },
+      env: { RUNTIME_COMPONENT: 'bin' },
     })
     expect(publishSdk).toMatchObject({
       if: "github.event_name == 'workflow_dispatch' && inputs.publish",
@@ -917,9 +931,10 @@ describe('Python release workflows', () => {
     expect(workflowJson).toContain('win_amd64')
     expect(workflowJson).toContain('deepseek-harness-sdk-runtime-win-x64.exe')
     expect(workflowJson).toContain('dist-python/$SDK_WHEEL')
-    expect(workflowJson).toContain('dist-python/$RUNTIME_WHEEL')
+    expect(workflowJson).toContain('dist-python/deepseek_harness_runtime_*.whl')
     expect(workflowJson).toContain('/work/dist-python/$SDK_WHEEL')
-    expect(workflowJson).toContain('/work/dist-python/$RUNTIME_WHEEL')
+    expect(workflowJson).toContain('/work/dist-python/deepseek_harness_runtime_*.whl')
+    expect(workflowJson).toContain('--check-wheelhouse dist-python')
     expect(workflowJson).not.toContain('--find-links dist-python')
     expect(workflowJson).not.toContain('--find-links /work/dist-python')
     expect(manylinuxAddon).toMatchObject({ if: "runner.os == 'Linux'" })
@@ -941,6 +956,7 @@ describe('Python release workflows', () => {
     expect(JSON.stringify(manylinuxAddon)).toContain('le 2.28')
     expect(macosCheck).toMatchObject({ if: "runner.os == 'macOS'" })
     expect(JSON.stringify(macosCheck)).toContain('scripts/check-macos-deployment-target.py')
+    expect(JSON.stringify(macosCheck)).toContain('--sea')
     expect(JSON.stringify(macosCheck)).toContain('$EXE-spawn-helper')
     expect(manylinuxSmoke).toMatchObject({ if: "runner.os == 'Linux'" })
     expect(JSON.stringify(manylinuxSmoke)).toContain('-e DSH_TELEMETRY_DISABLED')
@@ -961,7 +977,7 @@ describe('Python release workflows', () => {
     }
 
     expect(macosCheck).toContain('scripts/check-macos-deployment-target.py')
-    expect(macosCheck).toContain('"$EXE" "$EXE-rg" "$EXE-spawn-helper"')
+    expect(macosCheck).toContain('--platform "$PLATFORM" --sea "$EXE" "$EXE" "$EXE-rg" "$EXE-spawn-helper"')
   })
 })
 

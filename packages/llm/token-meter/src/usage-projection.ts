@@ -80,9 +80,12 @@ const pressureFrom = (usage: TokenUsage): number =>
 
 /** The usage one durable Assistant settlement reports for its attempt, if any. */
 function usageOf(event: SessionEvent): TokenUsage | undefined {
-  if (event.type === 'assistant/message' && event.data.usage !== undefined) return event.data.usage
   if (event.type !== 'assistant/message' && event.type !== 'assistant/attempt') return undefined
-  return lastAssistantStreamChunk(event.data.stream, 'usage')?.usage
+  const reported = event.type === 'assistant/message' ? event.data.usage : undefined
+  const usage = reported ?? lastAssistantStreamChunk(event.data.stream, 'usage')?.usage
+  if (usage === undefined || ![usage.inputTokens, usage.outputTokens, usage.cacheReadTokens ?? 0, usage.cacheWriteTokens ?? 0,
+    pressureFrom(usage)].every(count => Number.isSafeInteger(count) && count >= 0)) return undefined
+  return usage
 }
 
 declare module '@deepseek-ai/dsh-session-projection/types' {
@@ -116,7 +119,7 @@ type ContextPressureState = z.infer<typeof contextPressureStateSchema>
  */
 export const tokenUsageProjectionDefinition = {
   key: 'tokenUsage',
-  stateVersion: 2,
+  stateVersion: 3,
   stateSchema: tokenUsageStateSchema,
   init: () => ({ totals: zeroBuckets(), last: null }),
   apply: (state, event) => {
@@ -141,8 +144,10 @@ export const tokenUsageProjectionDefinition = {
       : undefined
     if (previous !== undefined && bucketsEqual(previous, buckets)) return state
 
+    const totals = addReplacing(state.totals, previous, buckets)
+    if (!Object.values(totals).every(Number.isSafeInteger)) return state
     return {
-      totals: addReplacing(state.totals, previous, buckets),
+      totals,
       last: { turn, step, buckets },
     }
   },
@@ -172,7 +177,7 @@ export const tokenUsageProjectionDefinition = {
  */
 export const contextPressureProjectionDefinition = {
   key: 'contextPressure',
-  stateVersion: 5,
+  stateVersion: 6,
   stateSchema: contextPressureStateSchema,
   init: () => ({ surfaceTokens: 0 }),
   apply: (state, event) => {
@@ -196,8 +201,9 @@ export const contextPressureProjectionDefinition = {
         next = { ...next, pressureTokens, sampledSurfaceTokens: next.surfaceTokens }
       }
     }
-    if (fold.deltaTokens !== 0) {
-      next = { ...next, surfaceTokens: next.surfaceTokens + fold.deltaTokens }
+    const surfaceTokens = Math.max(fold.replacementTokens ?? 0, next.surfaceTokens + fold.deltaTokens)
+    if (surfaceTokens !== next.surfaceTokens) {
+      next = { ...next, surfaceTokens }
     }
     // A defined fold.claim is always freshly built, so presence decides claim
     // bookkeeping: no claim before or after this event leaves `next` as is.
@@ -207,12 +213,14 @@ export const contextPressureProjectionDefinition = {
   },
   wire: {
     viewSchema: pressureSchema,
-    view: ({ contextWindow, pressureTokens, surfaceTokens, sampledSurfaceTokens }) => ({
-      ...contextWindow === undefined ? {} : { contextWindow },
-      ...pressureTokens === undefined ? {} : { pressureTokens },
-      ...pressureTokens === undefined || sampledSurfaceTokens === undefined
-        ? {}
-        : { projectedTokens: Math.max(0, pressureTokens + surfaceTokens - sampledSurfaceTokens) },
-    }),
+    view: ({ contextWindow, pressureTokens, surfaceTokens, sampledSurfaceTokens }) => {
+      const projected = pressureTokens === undefined || sampledSurfaceTokens === undefined ? undefined
+        : Math.max(0, pressureTokens + (surfaceTokens - sampledSurfaceTokens))
+      return {
+        ...contextWindow === undefined ? {} : { contextWindow },
+        ...pressureTokens === undefined ? {} : { pressureTokens },
+        ...projected !== undefined && Number.isSafeInteger(projected) ? { projectedTokens: projected } : {},
+      }
+    },
   },
 } satisfies ProjectionDefinition<'contextPressure', ContextPressureState>

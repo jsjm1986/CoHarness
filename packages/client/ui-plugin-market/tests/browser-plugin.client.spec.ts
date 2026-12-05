@@ -15,6 +15,7 @@ it('contributes Discover to the Plugins page, follows Host changes, and withdraw
   ctx.provide('locale', new LocaleRuntime(ctx))
   const market = {
     listIndexes: vi.fn(() => Promise.resolve({ ok: true as const, value: [] })),
+    indexOptions: vi.fn(() => Promise.resolve({ ok: true as const, value: null })),
     read: vi.fn(),
     setIndexes: vi.fn(),
   }

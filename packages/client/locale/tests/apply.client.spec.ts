@@ -159,10 +159,13 @@ describe('locale apply', () => {
     await b.ctx.plugin({ inject: [...inject], apply }).await()
     expect(b.slots.entries(SLOT)).toHaveLength(1)
 
-    // Collapse: the declarer dies, the cascade removes our entry while the
-    // apply closure still holds its (now stale) disposer.
+    const { instance } = faceOf(b.slots)
+    const oldState = instance.getSnapshot()
     host()
     expect(b.slots.entries(SLOT)).toHaveLength(0)
+    const locale = b.ctx.get('locale')!
+    locale.register('extra-copy', 'en', { sample: 'Sample' })
+    expect(instance.getSnapshot()).toBe(oldState)
 
     declareItems(b.slots)
     await Promise.resolve()

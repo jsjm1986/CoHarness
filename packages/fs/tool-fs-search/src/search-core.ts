@@ -20,8 +20,10 @@
  */
 
 import { existsSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { isAbsolute, join, parse, relative, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-fs'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { ItemRetainer, TextRetainer } from '@deepseek-ai/dsh-output-retention'
 import type { RetainedItems } from '@deepseek-ai/dsh-output-retention'
@@ -104,6 +106,8 @@ export interface RipgrepRun {
   noMatches: boolean
   /** The resolved working directory the command ran in (the display-relativization base). */
   workdir: string
+  /** Explicit root used for this invocation, when provided. */
+  searchPath?: string
 }
 
 /**
@@ -154,10 +158,25 @@ function completeStdout(toolName: string, stdout: SubprocessOutputRead, rawOutpu
   )
 }
 
+async function installedRgPath(): Promise<string> {
+  try { return (await import('@vscode/ripgrep')).rgPath }
+  catch (error) {
+    // Node retains a failed ESM evaluation. Resolve the dependency's native
+    // artifact afresh so a repaired installation can serve the next search.
+    try {
+      const require = createRequire(import.meta.url)
+      const native = createRequire(require.resolve('@vscode/ripgrep'))
+      const architecture = process.env.npm_config_arch || process.arch
+      const executable = process.platform === 'win32' ? 'rg.exe' : 'rg'
+      return native.resolve(`@vscode/ripgrep-${process.platform}-${architecture}/bin/${executable}`)
+    } catch { throw error }
+  }
+}
+
 let rgPathPromise: Promise<string> | undefined
 
 /**
- * The packaged ripgrep binary path, resolved lazily once per process.
+ * The packaged ripgrep binary path, cached after a successful lazy resolution.
  *
  * A single-file runtime uses the executable's `-rg` sidecar because a native
  * helper cannot be spawned from pkg's virtual filesystem. Node-mode builds
@@ -173,18 +192,21 @@ let rgPathPromise: Promise<string> | undefined
  *   when the platform package cannot be resolved.
  */
 export function resolveRgPath(): Promise<string> {
-  rgPathPromise ??= Promise.resolve().then(async () => {
+  if (rgPathPromise !== undefined) return rgPathPromise
+  const attempt = Promise.resolve().then(async () => {
     const executable = parse(process.execPath)
     const executableSidecar = process.platform === 'win32'
       ? join(executable.dir, `${executable.name}-rg.exe`)
       : `${process.execPath}-rg`
     if ('pkg' in process && existsSync(executableSidecar)) return executableSidecar
-    const dependency = (await import('@vscode/ripgrep')).rgPath
+    const dependency = await installedRgPath()
     return process.versions.electron === undefined
       ? dependency
       : dependency.replace(/\.asar(?=[\\/])/u, '.asar.unpacked')
   })
-  return rgPathPromise
+  rgPathPromise = attempt
+  void attempt.catch(() => { rgPathPromise = undefined })
+  return attempt
 }
 
 /**
@@ -216,31 +238,47 @@ export function resolveRgPath(): Promise<string> {
  * @param ctx - the plugin context; execution uses its `subprocess` service.
  * @param exec - the tool-execution context; supplies the owning Agent and the abort signal.
  * @param toolName - `glob` or `grep`, used in error messages.
- * @param argv - the ripgrep arguments (every model value an unquoted argv element; no shell layer exists).
+ * @param argv - builds the ripgrep arguments using the authorized search path as an argv element.
  * @param rawOutputMaxBytes - cap on the complete raw stdout the tool will parse.
  * @param graceMs - the seam's terminate-escalation grace period.
  * @param stderrMaxBytes - cap on the retained stderr diagnostic tail.
+ * @param path - explicit file or directory to search, relative to the Session working directory if needed.
  * @returns the complete stdout, the zero-result flag, and the resolved workdir.
  */
 export async function runRipgrep(
   ctx: Context,
   exec: ToolExecution,
   toolName: string,
-  argv: readonly string[],
+  argv: (path: string | undefined) => readonly string[],
   rawOutputMaxBytes: number,
   graceMs: number,
   stderrMaxBytes: number,
+  path?: string,
 ): Promise<RipgrepRun> {
   if (exec.signal.aborted) {
     throw new SearchError(`${toolName} was aborted before completion (tool timeout or caller cancellation)`, 'SEARCH_ABORTED')
   }
-  const workdir = exec.agent === undefined
+  let workdir = exec.agent === undefined
     ? process.cwd()
     : await ctx.workingDirectory.ensure(exec.agent, exec.signal)
+  const binary = await resolveRgPath().catch((error: unknown) => {
+    if (exec.signal.aborted) throw new SearchError(`${toolName} was aborted before completion (tool timeout or caller cancellation)`, 'SEARCH_ABORTED')
+    throw new SearchError(`${toolName} could not start its search command (ripgrep launch failed)`, 'SEARCH_FAILED', { cause: error })
+  })
+  const fs = ctx.get('fs')
+  let searchPath = path
+  if (fs !== undefined) {
+    const options = { cwd: workdir, signal: exec.signal }
+    const canonicalWorkdir = fs.processPath(await fs.resolve('.', options))
+    const canonical = path === undefined ? canonicalWorkdir : fs.processPath(await fs.resolve(path, options))
+    await ctx.serial('fs/authorize-target', canonical, 'read')
+    workdir = canonicalWorkdir
+    if (path !== undefined) searchPath = canonical
+  }
   let handle: SubprocessHandle
   try {
     handle = await ctx.subprocess.spawn({
-      argv: [await resolveRgPath(), '--no-config', ...argv],
+      argv: [binary, '--no-config', ...argv(searchPath)],
       cwd: workdir,
       stdio: {
         stdin: 'ignore',
@@ -286,7 +324,7 @@ export async function runRipgrep(
     throw classifyRunFailure(toolName, outcome.exitCode, stderr.text, stderr.lossy)
   }
   const text = completeStdout(toolName, stdout, rawOutputMaxBytes)
-  return { stdout: text, noMatches: outcome.exitCode === 1, workdir }
+  return { stdout: text, noMatches: outcome.exitCode === 1, workdir, ...searchPath === undefined ? {} : { searchPath } }
 }
 
 /**

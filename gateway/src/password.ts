@@ -1,6 +1,7 @@
 import argon2 from 'argon2'
 
 const OPTIONS = { type: argon2.argon2id, memoryCost: 19456, timeCost: 2, parallelism: 1 }
+const DUMMY_PASSWORD_HASH = '$argon2id$v=19$m=19456,t=2,p=1$jXVYi2qhgjpSj3RGmuYeVg$boG4Z6yJ9CoKKvdNf2rURS5weuV0ctWo01r8ITOdopM'
 export const MIN_PASSWORD_LENGTH = 8
 export const MAX_PASSWORD_LENGTH = 1024
 
@@ -26,4 +27,15 @@ export function verifyPassword(hash: string, password: string): Promise<boolean>
     return Promise.resolve(false)
   }
   return argon2.verify(hash, password).catch(() => false)
+}
+
+/**
+ * Give absent and ineligible accounts the same password verification cost.
+ * @param hash - active account's password hash, if any.
+ * @param password - submitted password.
+ * @returns whether the active account's password matches.
+ */
+export async function verifyLoginPassword(hash: string | undefined, password: string): Promise<boolean> {
+  const verified = await verifyPassword(hash ?? DUMMY_PASSWORD_HASH, password)
+  return hash !== undefined && verified
 }

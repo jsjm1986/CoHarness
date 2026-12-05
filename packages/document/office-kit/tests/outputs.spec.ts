@@ -8,6 +8,7 @@ import { OutputStore, type OutputStoreOptions } from '../src/outputs.ts'
 const io = vi.hoisted(() => ({
   rmFailure: undefined as Error | undefined, statFailure: undefined as Error | undefined, writeFailures: [] as Error[],
   rmGate: undefined as Promise<void> | undefined, rmBlocked: 0,
+  waitForWrite: undefined as (() => Promise<undefined>) | undefined,
 }))
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
@@ -20,6 +21,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
       return actual.rm(...args)
     },
     async writeFile(...args: Parameters<typeof actual.writeFile>) {
+      await io.waitForWrite?.()
       const failure = io.writeFailures.shift()
       if (failure !== undefined) throw failure
       return actual.writeFile(...args)
@@ -45,6 +47,7 @@ afterEach(async () => {
   io.writeFailures = []
   io.rmGate = undefined
   io.rmBlocked = 0
+  io.waitForWrite = undefined
   vi.useRealTimers()
   await rm(root, { recursive: true, force: true })
 })
@@ -93,6 +96,28 @@ it('deletes a file when its retention expires', async () => {
   await vi.waitFor(async () => { expect(await exists(path)).toBe(false) })
 })
 
+it('joins an output deletion already started by its retention timer', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const { outputs } = store({ retentionMs: 1000 })
+  const path = await outputs.save('a', 'one.pdf', new Uint8Array(8))
+  const deletion = Promise.withResolvers<undefined>()
+  io.rmGate = deletion.promise
+  try {
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(io.rmBlocked).toBe(1)
+    const releasing = outputs.release('a')
+    deletion.resolve(undefined)
+    await releasing
+    expect(io.rmBlocked).toBe(1)
+    expect(await exists(path)).toBe(false)
+    expect(await outputs.save('b', 'two.pdf', new Uint8Array(8))).toMatch(/two\.pdf$/u)
+    expect(await storedBytes(join(root, 'outputs'))).toBe(8)
+  } finally {
+    deletion.resolve(undefined)
+    io.rmGate = undefined
+  }
+})
+
 it('releases one owner and disposes the rest, refusing later saves', async () => {
   const { outputs } = store()
   const a = await outputs.save('a', 'a.pdf', Uint8Array.of(1))
@@ -107,9 +132,27 @@ it('releases one owner and disposes the rest, refusing later saves', async () =>
   await expect(outputs.save('a', 'late.pdf', Uint8Array.of(1))).rejects.toMatchObject({ code: 'unavailable' })
 })
 
+it('waits for a same-owner save already writing before releasing its output', async () => {
+  const { outputs } = store()
+  const entered = Promise.withResolvers<undefined>()
+  const finish = Promise.withResolvers<undefined>()
+  io.waitForWrite = () => {
+    entered.resolve(undefined)
+    return finish.promise
+  }
+  const saving = outputs.save('session', 'report.pdf', Uint8Array.of(1))
+  await entered.promise
+  const releasing = outputs.release('session')
+  finish.resolve(undefined)
+  const path = await saving
+  await releasing
+  expect(await exists(path)).toBe(false)
+})
+
 it('removes the private directory of a failed write and continues later saves', async () => {
   const { outputs } = store()
-  await expect(outputs.save('a', '', Uint8Array.of(1))).rejects.toThrow()
+  io.writeFailures = [busy()]
+  await expect(outputs.save('a', 'failed.pdf', Uint8Array.of(1))).rejects.toThrow()
   const owner = join(root, 'outputs', (await readdir(join(root, 'outputs')))[0]!)
   expect(await readdir(owner)).toEqual([])
   expect(await outputs.save('a', 'ok.pdf', Uint8Array.of(1))).toMatch(/ok\.pdf$/u)

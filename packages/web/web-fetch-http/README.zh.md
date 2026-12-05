@@ -13,7 +13,9 @@ kind: "package-reference"
 
 ## 概述
 
-有了 `dsh-web-fetch-http`，harness 可以通过 web 服务（`ctx.web`）抓取公共 HTTP(S) 页面，并在不发送凭据的情况下获得状态码与有界、解码后的内容。当组合需要 URL 校验、公开地址解析、连接固定、仅同源重定向、字节和字符上限及显式产品 `User-Agent` 时选择它。它把非 2xx 响应作为结果而非错误返回，并拒绝非公开目标、二进制数据与不受支持的内容类型。面向模型的 `web_fetch` 工具位于 `dsh-tool-web`，由它渲染本提供方的正文。
+通过 `ctx.web` 无凭据抓取公共 HTTP(S) 页面。提供方校验 URL，将连接固定到公开地址，允许同源重定向，限制响应字节数和字符数，并发送明确的 `User-Agent`。非 2xx 状态作为结果返回。非公开目标、二进制数据和不受支持的内容类型会被拒绝。`dsh-tool-web` 的 `web_fetch` 工具渲染正文。
+
+DNS64 探测失败时，直连可使用已经通过检查的 IPv4 候选。仅 IPv6 或通过代理的请求，如果本地解析包含 IPv6，仍须完成核验。
 
 ## 目录
 
@@ -42,10 +44,11 @@ kind: "package-reference"
 - 强制执行 URL 最大长度、响应字节上限（`WEB_FETCH_TOO_LARGE`）、解码主体字符上限、超时（`WEB_FETCH_TIMEOUT`）和重定向跳数上限。
 - 把调用方的中止信号（`WEB_ABORTED`）传播到网络请求与流式读取。
 - 只跟随**同源**重定向；跨源重定向以 `WEB_REDIRECT_BLOCKED` 失败，要求发起新的工具调用（沿用 Claude Code 的 WebFetch 模式）。
+- 无法解析重定向地址时，先取消响应体再释放连接。调用方收到 `WEB_PROVIDER_ERROR`。
 - 发送显式的产品 `User-Agent`，绝不伪装成浏览器。
 - 不受支持的内容类型（例如二进制）以 `WEB_UNSUPPORTED_CONTENT_TYPE` 拒绝。
 - 每次连接前解析主机名，拒绝 loopback、私有、链路本地、多播和其他非公网地址（`WEB_BLOCKED_URL`）。请求会固定经过校验的地址集合，避免 DNS rebinding 将连接切换到私有目标。
-- 遵循集中式出站代理策略（[`dsh-http-proxy`](../../util/http-proxy/README.zh.md)）：每一跳无论是否经由代理，都先在本地解析，只要任一结果为非公网地址即被拒绝（`WEB_BLOCKED_URL`），因此代理永远不会收到直连路径会拒绝的目的地。随后被策略代理的路由经由策略调度器建立隧道且不做地址固定，因为代理自行执行源站查询。
+- 遵循集中式出站代理策略（[`dsh-http-proxy`](../../util/http-proxy/README.zh.md)）。受管项目向已核验 IP 建立 CONNECT 隧道，保留原站 HTTP Host 和 TLS 身份。运维可批准具有目标校验能力的代理 origin 自行解析源站。个人和独立配置沿用所配置代理的目的地解析方式。
 
 <a id="config"></a>
 ## 配置
@@ -56,6 +59,7 @@ kind: "package-reference"
 | `maxResponseBytes` | `5_000_000` | 响应主体最大字节数。 |
 | `maxBodyChars` | `100_000` | 解码主体最大字符数。 |
 | `timeoutMs` | `30_000` | Node 定时器范围内的抓取超时：直接 `ctx.web.fetch()` 调用方的资源兜底，而非面向模型的工具调用预算（后者属于 `dsh-tool-call-timeout-policy`）。 |
+| `dns64DiscoveryTimeoutMs` | `1500` | 在请求总期限内，DNS64 前缀探测的独立毫秒期限。 |
 | `maxRedirects` | `5` | 同源重定向最大跳数（`0` 表示完全不跟随）。 |
 | `userAgent` | `deepseek-harness/…` | `User-Agent` 标头。 |
 
@@ -74,7 +78,7 @@ kind: "package-reference"
 ## 已知限制与暂缓事项
 
 - **公网策略有意保持严格**：解析到任何非公网地址的目标都会被拒绝，同源重定向的每一跳都会重新解析并校验。需要访问私有服务的部署应提供经过单独安全评审的提供方，不应放宽此策略。
-- **经由代理的一跳会校验但不固定地址**：代理会重复源站查询，因此在本地检查与代理查询之间变化的 DNS 应答仍可能把代理请求引向代理可达的私网地址。只有代理能解析的主机名在本地解析失败，无法抓取。
+- **受管代理兼容性**：未列入运维批准清单的代理必须支持向已核验的地址和端口发起 CONNECT。所有路由在代理前都需要通过本地 DNS 校验。隧道建立失败时，可在发送原站请求前尝试下一个已核验地址。
 - **只解码文本内容**：包括 html/xhtml 与 `text/*` 加 JSON/XML 家族；缺少 `Content-Type` 或任何二进制类型都会抛出 `WEB_UNSUPPORTED_CONTENT_TYPE`，可提取文本的 PDF 解码属于明确的暂缓工作。
 - **charset 只来自 `Content-Type` 标头**（默认为 UTF-8）：HTML `<meta charset>` 声明会被忽略；声明但无法识别的 charset 标签会抛出异常，而非回退。
 

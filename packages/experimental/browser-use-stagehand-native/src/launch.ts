@@ -9,6 +9,7 @@ import { Browser, ChromeReleaseChannel, CDP_WEBSOCKET_ENDPOINT_REGEX, computeSys
 import type { SubprocessHandle, SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { ResourceAcquisitionCleanupError } from '@deepseek-ai/dsh-experimental-browser-use-runtime'
+import { bundledStagehandOrigin } from './extension-origin.ts'
 
 /** Resolved startup and termination choices for an owned Chromium process. */
 export interface ChromiumLaunchConfig {
@@ -71,6 +72,7 @@ export async function launchChromium(
   try {
     const executablePath = config.executablePath
       ?? computeSystemExecutablePath({ browser: Browser.CHROME, channel: ChromeReleaseChannel.STABLE })
+    const extensionOrigin = await bundledStagehandOrigin()
     profile = await mkdtemp(join(tmpdir(), 'dsh-stagehand-chrome-'))
     acquisition.throwIfAborted()
     assertOwnership?.()
@@ -78,7 +80,8 @@ export async function launchChromium(
     handle = await subprocess.spawn({
       sessionId, cwd: profile, graceMs: config.processGraceMs, signal: lifetime.signal,
       argv: [executablePath,
-        '--remote-debugging-port=0', '--enable-unsafe-extension-debugging', '--remote-allow-origins=*',
+        '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0', '--enable-unsafe-extension-debugging',
+        `--remote-allow-origins=${extensionOrigin}`,
         '--no-first-run', '--no-default-browser-check', `--user-data-dir=${profile}`,
         ...config.headless ? ['--headless=new'] : [], 'about:blank',
       ],

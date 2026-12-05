@@ -1,7 +1,7 @@
 /** Project collaboration capability Service Definition. @module @deepseek-ai/dsh-collaboration */
 
 import { Context, Service } from '@deepseek-ai/cordis'
-import type { SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionId, UserMessage } from '@deepseek-ai/dsh-session'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import type {
   CollaborationAction,
@@ -112,6 +112,23 @@ export abstract class Collaboration extends Service {
    * @returns an authority with participant identity and collaboration operations.
    */
   abstract capture(): CollaborationAuthority
+
+  /**
+   * Resolve current read access for the author of a queued input.
+   * @param _sessionId - target Session owning the input.
+   * @param _message - original queued input before context rendering.
+   * @param _sessionIds - referenced Sessions to check.
+   * @param _signal - caller cancellation.
+   * @returns the readable subset. Providers without durable input authority deny it.
+   */
+  readableSessionIdsForInput(
+    _sessionId: SessionId,
+    _message: UserMessage,
+    _sessionIds: readonly SessionId[],
+    _signal?: AbortSignal,
+  ): Promise<ReadonlySet<SessionId>> {
+    return Promise.reject(new CollaborationError('forbidden'))
+  }
 
   /**
    * Return new-session metadata visible during the wrapped creation operation.

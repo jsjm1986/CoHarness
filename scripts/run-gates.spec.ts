@@ -16,7 +16,10 @@ import {
 } from './run-gates.ts'
 
 // Graph fixtures select their own browser pool instead of inheriting the CI host's pool.
-beforeEach(() => vi.stubEnv('DSH_WEB_SNAPSHOT_WORKERS', undefined))
+beforeEach(() => {
+  vi.stubEnv('DSH_WEB_SNAPSHOT_WORKERS', undefined)
+  vi.stubEnv('DSH_GATE_VERBOSE', undefined)
+})
 afterEach(() => vi.unstubAllEnvs())
 
 /**
@@ -237,6 +240,7 @@ describe('gate graph validation', () => {
     'ci-windows-blocking',
     'ci-windows-complete',
     'ci-windows-observational-ready',
+    'gateway-plugins',
     'node-compat',
     'check-all',
     'hygiene',
@@ -493,7 +497,7 @@ describe('gate graph validation', () => {
 
     expect(scripts['check:ci:windows-observational-ready']).toBe('tsx scripts/run-gates.ts ci-windows-observational-ready')
     expect(scripts).not.toHaveProperty('check:ci:windows-observational')
-    const completeOnly = new Set(['build', 'windows-site', 'native-system', 'coverage', 'coverage-exempt-heavy'])
+    const completeOnly = new Set(['build', 'windows-site', 'native-system', 'vendor-artifacts', 'coverage', 'coverage-exempt-heavy'])
     const shared = complete.filter(gate => !completeOnly.has(gate.id))
     expect(ready.map(gate => gate.id).sort()).toEqual([...shared.map(gate => gate.id), 'docs-site-build'].sort())
     expect(ready.some(gate => gate.id === 'build')).toBe(false)
@@ -558,16 +562,16 @@ describe('gate graph validation', () => {
     for (const budget of ['15000', undefined]) {
       const gates = withEnv('DSH_COVERAGE_TEST_TIMEOUT_MS', budget, () =>
         withPnpmEntrypoint(() => gatesForMode('ci-unit')))
-      expect(gates.map(gate => gate.id)).toEqual(['native-system', 'unit'])
+      expect(gates.map(gate => gate.id)).toEqual(['native-system', 'vendor-artifacts', 'unit'])
       expect(gates[0]).toMatchObject({ displayCommand: nativeBuild })
-      expect(gates[1]?.displayCommand).toBe(`pnpm exec ${unitRun}`)
-      expect(gates[1]).toMatchObject({
+      expect(gates[2]?.displayCommand).toBe(`pnpm exec ${unitRun}`)
+      expect(gates[2]).toMatchObject({
         label: 'test',
-        needs: ['native-system'],
+        needs: ['native-system', 'vendor-artifacts'],
         streamOutput: true,
         args: ['/private/pnpm.cjs', 'exec', 'vitest', 'run'],
       })
-      expect(gates[1]?.env ?? {}).not.toHaveProperty('DSH_COVERAGE_TEST_TIMEOUT_MS')
+      expect(gates[2]?.env ?? {}).not.toHaveProperty('DSH_COVERAGE_TEST_TIMEOUT_MS')
     }
   })
 
@@ -839,7 +843,7 @@ describe('Node 24 lane ownership', () => {
 })
 
 describe('plugin test gates', () => {
-  it.each(['ci-primary', 'ci-linux-primary', 'ci-consumers', 'ci-consumers-scoped', 'check-all'] as const)(
+  it.each(['gateway-plugins', 'ci-primary', 'ci-linux-primary', 'ci-consumers', 'ci-consumers-scoped', 'check-all'] as const)(
     'runs the source plugin suites as required gates in %s', (mode) => {
       const gates = withPnpmEntrypoint(() => gatesForMode(mode))
       for (const plugin of ['dsh-directory-guard', 'dsh-model-governance', 'dsh-steward-tools']) {
@@ -854,8 +858,7 @@ describe('plugin test gates', () => {
   )
 
   it.each(['dsh-directory-guard', 'dsh-model-governance', 'dsh-steward-tools'])('reports a failing %s process as a required failure', async (plugin) => {
-    const gates = withPnpmEntrypoint(() => gatesForMode('ci-consumers-scoped'))
-      .filter(item => item.id.startsWith('test-dsh-'))
+    const gates = withPnpmEntrypoint(() => gatesForMode('gateway-plugins'))
     expect(gates).toHaveLength(3)
     const results = await runGates(gates, 2, subject => runGate({
       ...subject,
@@ -966,6 +969,48 @@ describe('Linux primary graph', () => {
 })
 
 describe('gate process outcomes', () => {
+  it('bounds buffered diagnostics while preserving stream ownership and the final error', async () => {
+    const result = await runGate(gate('verbose diagnostic', { args: ['-e',
+      "process.stdout.write('before\\n' + 'x'.repeat(256 * 1024), () => process.stderr.write('错误终点\\n')); process.exitCode = 1",
+    ] }))
+    expect(result.status).toBe('failed')
+    const body = result.output.map(chunk => chunk.text).join('')
+    expect(Buffer.byteLength(body)).toBeLessThan(70 * 1024)
+    expect(body).toMatch(/bytes omitted/)
+    expect(body).not.toContain('before')
+    expect(result.output.at(-1)).toEqual({ stream: 'stderr', text: '错误终点\n' })
+  })
+
+  it('streams full verbose diagnostics without retaining them', async () => {
+    vi.stubEnv('DSH_GATE_VERBOSE', '1')
+    const initialDrainListeners = process.stdout.listenerCount('drain')
+    const drained = Promise.withResolvers<boolean>()
+    let bytes = 0
+    let waiting = false
+    let writesWhileWaiting = 0
+    const spy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+      const first = bytes === 0
+      bytes += Buffer.byteLength(chunk)
+      if (waiting) writesWhileWaiting++
+      if (!first) return true
+      waiting = true
+      setImmediate(() => {
+        drained.resolve(process.stdout.listenerCount('drain') > initialDrainListeners)
+        waiting = false
+        process.stdout.emit('drain')
+      })
+      return false
+    })
+    try {
+      const result = await runGate(gate('full verbose', { args: ['-e', "process.stdout.write('a'.repeat(1024 * 1024))"] }))
+      expect(result.status).toBe('passed')
+      expect(result.output).toEqual([])
+      expect(await drained.promise).toBe(true)
+      expect(writesWhileWaiting).toBe(0)
+      expect(bytes).toBe(1024 * 1024)
+    } finally { spy.mockRestore() }
+  })
+
   it('streams selected gate output without retaining it', async () => {
     const write = vi.spyOn(process.stdout, 'write').mockReturnValue(true)
     try {

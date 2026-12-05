@@ -32,7 +32,7 @@ Use this package to delegate a task to an ACP-compatible agent running in a fres
 
 `start(request)` resolves the child's working directory, then performs `spawn` → ACP `initialize` → `newSession` before it fulfills. Fulfillment therefore means a remote session is ready and ownership has transferred to the caller. A spawn, initialization, new-session, or pre-publication cancellation failure waits for subprocess cleanup before rejecting; cleanup failures remain in the rejection rather than claiming quiescence. A working-directory resolution failure rejects before anything is spawned.
 
-The working directory is the configured `cwd` override when set, else the delegating parent session's cwd — never the server process's own cwd, because one server process serves sessions from many workspaces. The parent-derived value must be an absolute path naming a directory the harness can enter (search permission — what a subprocess cwd needs), and the same resolved path becomes both the subprocess cwd and the ACP `session/new` workspace.
+One-shot runs use the delegation request’s `cwd` when supplied and the parent Session’s working directory otherwise. The subagent service resolves the directory before ACP starts. The resolved path becomes both the process working directory and the `session/new` workspace on the selected execution target.
 
 The returned run id is minted in the parent namespace. The child server's session id remains private to ACP wire calls because ACP guarantees it only within that fresh child process; using it as the parent lifecycle id could collide with another remote run or a local agent.
 
@@ -53,14 +53,14 @@ ACP advertises no start-time capabilities because this process cannot enforce th
 | `providerName` | `acp` | Registry name on `ctx.subagents`. |
 | `command` | required | Executable spawned for each run. |
 | `args` | `[]` | Command arguments. |
-| `cwd` | parent session cwd | Working-directory override for the child process and its ACP session; must be non-empty, a relative value resolves against the harness launch directory at load, and the result must name a directory the harness can enter. |
 | `permission` | `reject` | Auto-answer permission requests by rejecting or choosing the first `allow_once` or `allow_always` option. |
 | `env` | `{}` | Explicit child environment layered over a credential-scrubbed parent environment. |
 | `disposeEofGraceMs` | `6000` | Positive grace after stdin EOF before platform termination; it cannot exceed [`MAX_TIMER_DELAY_MS`](../../util/timeout/README.md). |
 | `disposeGraceMs` | `3000` | Positive POSIX grace after SIGTERM before SIGKILL (Windows force-terminates directly); it cannot exceed [`MAX_TIMER_DELAY_MS`](../../util/timeout/README.md). |
 | `resume` | `false` | Enable persistent members: the provider gains `prepareContinuable`, and member children run as in-process continuation-managed Agents whose model calls drive durable ACP sessions through `session/load`. Requires the `llm` service and an agent advertising `loadSession`. |
-| `stateDir` | `~/.dsh/external-members` | Directory holding the member binding store (`acp.jsonl`). Used only with `resume`. |
-| `memberCwd` | `cwd`, else member Session cwd | Workspace override for persistent members, validated on their execution target. |
+| `stateDir` | `~/.dsh/external-members` | Directory for member bindings. The default `acp` instance uses `acp.jsonl` and named instances use separate files. |
+| `legacyMemberRoute` | `false` | Use `acp-member` and `acp.jsonl` for an existing named provider. Only one provider can own that route. |
+| `memberCwd` | member Session cwd | Workspace override for persistent members, validated on their execution target. |
 
 ```yaml
 - id: subagent-acp
@@ -81,7 +81,7 @@ With `resume: true` the provider advertises `prepareContinuable`, so `ctx.subage
 
 `session/load` is optional, so member creation probes it before publishing the durable child. The binding store retains the child ↔ ACP session mapping, pending prompt, and consumed cursor. A live prompt completes only with `end_turn`; cancellation and other stop reasons fail. Loaded history has no request-correlated terminal result, so an interrupted prompt reports `EXTERNAL_TURN_OUTCOME_UNKNOWN` without resending. This preserves durable-session continuation without treating partial replayed text as success.
 
-With `resume` unset the provider stays one-shot only — no `prepareContinuable`, so continuable starts reject `UNSUPPORTED_CAPABILITY`.
+Persistent member calls cancel pending initialization, session creation, session loading, and prompting when the caller aborts. The caller waits for the managed process to close before the call settles. The member route follows the active `llm` service, including service replacement. With `resume` unset, continuable starts reject `UNSUPPORTED_CAPABILITY`.
 
 <a id="stop-reason-mapping"></a>
 ## Stop-reason mapping

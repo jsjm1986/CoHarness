@@ -22,12 +22,8 @@ const windowsAclSchema = z.object({
   sids: z.array(z.string().regex(/^S-1(?:-[0-9]+)+$/u)).max(64),
 }).strict()
 
-// IdentityReference translation yields language-independent SIDs; icacls accepts
-// the same SIDs through its `*SID` syntax on any display language. `-Command`
-// swallows every later token into the command text, so the script is wrapped in
-// `& { }` and the file path arrives as the script block's positional argument.
-// Privacy anchors on the file's owner SID rather than the reader's account so an
-// operator-written connection file stays readable to a SYSTEM-hosted agent.
+// SID translation keeps the owner check independent of display language and
+// allows a SYSTEM-hosted agent to read operator-owned files.
 function windowsPrivateProbe(requireReference:boolean):string {return '& { ' + [
   '$acl = if ([IO.Directory]::Exists($args[0])) { [IO.Directory]::GetAccessControl($args[0]) } else { [IO.File]::GetAccessControl($args[0]) }',
   '$sids = @(); $deny = 0',
@@ -35,6 +31,15 @@ function windowsPrivateProbe(requireReference:boolean):string {return '& { ' + [
   ...(requireReference?["$subject=$acl.GetOwner([Security.Principal.SecurityIdentifier]).Value", "$refAcl = if ([IO.Directory]::Exists($args[1])) { [IO.Directory]::GetAccessControl($args[1]) } else { [IO.File]::GetAccessControl($args[1]) }", "$reference=$refAcl.GetOwner([Security.Principal.SecurityIdentifier]).Value", "$service=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value", "if ($subject -ne $reference -and $subject -ne $service -and $subject -ne 'S-1-5-18' -and $subject -ne 'S-1-5-32-544') { $deny++ }", '$mapped=@(); foreach ($s in $sids) { $mapped += if ($s -eq $service) { $subject } else { $s } }; $sids=$mapped']:[]),
   "'{{\"owner\":\"{0}\",\"deny\":{1},\"sids\":[\"{2}\"]}}' -f $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value,$deny,($sids -join '\",\"')",
 ].join('; ') + ' }'}
+
+function aclArguments(script: string, ...paths: string[]): string[] {
+  const argumentsText = paths.map(path => {
+    const encoded = Buffer.from(path, 'utf16le').toString('base64')
+    return `([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${encoded}')))`
+  }).join(' ')
+  const command = Buffer.from(`$ErrorActionPreference = 'Stop'\n${script} ${argumentsText}`, 'utf16le').toString('base64')
+  return ['-NoProfile', '-NonInteractive', '-EncodedCommand', command]
+}
 
 // icacls `:r` replaces only the named trustee's grant, so the ACL is rebuilt
 // exactly: inheritance cut and dropped, every existing rule removed, then the
@@ -163,7 +168,9 @@ async function protectedObjectState(directory:string,mode:number,file:boolean,si
   if (link === undefined) return 'unreadable'
   if (link.isSymbolicLink()) return 'unprotected'
   const probe = await runWindowsShellProbe(
-    ['-NoProfile', '-NonInteractive', '-Command', windowsProtectionProbe(WINDOWS_MODIFY_RIGHTS_MASK|(file?6:0),ownerReference!==undefined,false), directory,...(ownerReference?[ownerReference]:[])], 30_000, signal, 4096).catch((e:unknown) => { console.warn('acl-probe-failed', e); return undefined })
+    aclArguments(windowsProtectionProbe(WINDOWS_MODIFY_RIGHTS_MASK | (file ? 6 : 0), ownerReference !== undefined, false),
+      directory, ...(ownerReference === undefined ? [] : [ownerReference])),
+    30_000, signal, 4096).catch((e:unknown) => { console.warn('acl-probe-failed', e); return undefined })
   let acl: z.infer<typeof windowsProtectionSchema> | undefined
   try { acl = probe === undefined ? undefined : windowsProtectionSchema.parse(JSON.parse(probe.stdout)) } catch { acl = undefined }
   if (acl === undefined || acl.deny !== 0) return 'unprotected'
@@ -208,7 +215,7 @@ async function windowsAclPrivate(file: string, signal: AbortSignal | undefined, 
  */
 export async function probeWindowsAclPrivate(file: string, signal?: AbortSignal): Promise<PrivateFileState> {
   const probe = await runWindowsShellProbe(
-    ['-NoProfile', '-NonInteractive', '-Command', windowsPrivateProbe(false), file], 30_000, signal, 4096).catch((e:unknown) => { console.warn('acl-probe-failed', e); return undefined })
+    aclArguments(windowsPrivateProbe(false), file), 30_000, signal, 4096).catch((e:unknown) => { console.warn('acl-probe-failed', e); return undefined })
   let acl: z.infer<typeof windowsAclSchema> | undefined
   try { acl = probe === undefined ? undefined : windowsAclSchema.parse(JSON.parse(probe.stdout)) } catch { acl = undefined }
   if (acl === undefined || acl.deny !== 0 || acl.sids.length === 0) return 'not-private'
@@ -223,8 +230,7 @@ export async function probeWindowsAclPrivate(file: string, signal?: AbortSignal)
  */
 export async function tightenPrivateFileAcl(file: string, signal?: AbortSignal): Promise<void> {
   if (process.platform !== 'win32') return
-  await runWindowsShellProbe(
-    ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_ACL_TIGHTEN, file], 30_000, signal, 4096)
+  await runWindowsShellProbe(aclArguments(WINDOWS_ACL_TIGHTEN, file), 30_000, signal, 4096)
 }
 
 /**

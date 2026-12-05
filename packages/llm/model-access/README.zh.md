@@ -12,6 +12,8 @@ kind: "package-reference"
 
 受管运行时在根上下文生命周期内发布 `modelAccessRequired`。模型调用在异步中间件前捕获已安装策略的所有者，跨等待时拒绝所有者撤下或替换，并在派发防护后执行其路由决定。缺少必需提供方以 `MODEL_POLICY_UNAVAILABLE` 失败；独立组合可省略策略。
 
+提供方可以发布 `lifetimeSignal`，在撤下时取消该提供方已接纳的模型请求。每个请求仍保有自己的取消信号。
+
 ## 概述
 
 使用 `dsh-model-access` 作为部署方自有、精确到 `(provider, model)` 路由的授权服务定义：目录、模型选择与执行共用同一个 `ctx.modelAccess` 决策；服务缺省即表示未挂载授权策略。

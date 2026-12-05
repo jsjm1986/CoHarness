@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { delimiter, dirname, isAbsolute, join } from 'node:path'
 import type { GatewayConfig } from './config.ts'
 import { readReleaseRuntimeDigest, runtimeDependencyDigest, runtimeTreeDigest } from './runtime-dependency-fingerprint.ts'
+import { readSystemdProjectSupervisor } from './systemd-project-supervisor.ts'
 
 const LAUNCH_STAMP_FORMAT = 2
 /** Administrator-guard patch living beside the member patch inside the guard package. */
@@ -241,9 +242,9 @@ ${historyLimit}    recovery:
     patchText += `- id: office-kit\n  config:\n    fontMetadataCacheDirectory: ${JSON.stringify(cfg.officeFontMetadataCacheDirectory)}\n`
   }
   patchText += "- insert:\n    - id: desktop-availability\n      name: '@deepseek-ai/dsh-gateway-execution/desktop-availability'\n"
-  // Remote-desktop providers share the gateway's administration files so
-  // grants and endpoints managed in /admin take effect in every runtime.
-  if (cfg.remoteDesktopEnabled) patchText += `- id: remote-desktop-vnc
+  if (cfg.remoteDesktopEnabled && cfg.launcher === 'systemd') {
+    patchText += '- id: remote-desktop-vnc\n  inject: [gatewayRuntime]\n  config:\n    gatewayStore: true\n'
+  } else if (cfg.remoteDesktopEnabled) patchText += `- id: remote-desktop-vnc
   config:
     endpointsFile: ${JSON.stringify(join(cfg.remoteDesktopDir, 'endpoints.json'))}
     grantsFile: ${JSON.stringify(join(cfg.remoteDesktopDir, 'grants.jsonl'))}
@@ -304,6 +305,7 @@ export function computeLaunchStamps(
       version: 1,
       principalPublicKey,
       streamPrincipalRenewal: cfg.streamPrincipalRenewal,
+      pluginInstallSources: cfg.pluginInstallSources,
     },
     defaultEnv: cfg.defaultEnvFile === '' ? '' : fileDigest(cfg.defaultEnvFile),
     governancePackage: policyPackageDigest(cfg.modelGovernancePackage),
@@ -314,14 +316,28 @@ export function computeLaunchStamps(
   const stamps = new Set<string>()
   const stamped = new Map<string, string>()
   const failures = new Map<string, unknown>()
+  let projectSupervisor: { bytes: Buffer } | { failure: unknown } | undefined
+  if (cfg.launcher === 'systemd') {
+    try { projectSupervisor = { bytes: readSystemdProjectSupervisor(cfg.systemdProjectSupervisor) } }
+    catch (error) { projectSupervisor = { failure: error } }
+  }
   for (const variant of LAUNCH_VARIANTS) {
     const key = variantKey(variant)
     try {
       const stamp = createHash('sha256').update(base).update('\0').update(JSON.stringify(variant))
         .update('\0').update(variant.steward ? JSON.stringify(policyPackageDigest(cfg.steward.toolsPackage)) : '')
-        .update('\0').update(policyPatchText(cfg, variant)).digest('hex')
-      stamps.add(stamp)
-      stamped.set(key, stamp)
+        .update('\0').update(policyPatchText(cfg, variant))
+      if (variant.kind === 'project') {
+        stamp.update('\0market-indexes\0').update(JSON.stringify(cfg.projectPluginMarketIndexes))
+          .update('\0web-proxies\0').update(JSON.stringify(cfg.trustedProjectWebProxyOrigins))
+      }
+      if (variant.kind === 'project' && projectSupervisor !== undefined) {
+        if ('failure' in projectSupervisor) throw projectSupervisor.failure
+        stamp.update('\0project-supervisor\0').update(projectSupervisor.bytes)
+      }
+      const digest = stamp.digest('hex')
+      stamps.add(digest)
+      stamped.set(key, digest)
     } catch (error) { failures.set(key, error) }
   }
   if (stamps.size === 0) {

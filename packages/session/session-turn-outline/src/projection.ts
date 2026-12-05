@@ -32,6 +32,11 @@ const RESPONSE_PREVIEW_LIMIT = 120
 
 type MessageContent = SessionEvent<'user/message'>['data']['content']
 
+function prefix(value: string, length: number): string {
+  const last = value.codePointAt(length - 1)
+  return value.slice(0, last !== undefined && last > 0xffff ? length - 1 : length)
+}
+
 /** Space-join text blocks, collapse whitespace, and cap at `limit` with a trailing ellipsis when clipped. */
 function preview(content: MessageContent, limit: number): string {
   let text = ''
@@ -46,7 +51,7 @@ function preview(content: MessageContent, limit: number): string {
     // multi-megabyte block must not be concatenated (and regex-normalized)
     // whole for a preview this short.
     const clipped = block.text.length > limit * 2
-    const chunk = clipped ? block.text.slice(0, limit * 2) : block.text
+    const chunk = clipped ? prefix(block.text, limit * 2) : block.text
     text += text === '' ? chunk : ` ${chunk}`
     if (clipped) {
       unread = true
@@ -54,7 +59,7 @@ function preview(content: MessageContent, limit: number): string {
     }
   }
   const normalized = text.replace(/\s+/g, ' ').trim()
-  if (normalized.length > limit - 1) return `${normalized.slice(0, limit - 1).trimEnd()}…`
+  if (normalized.length > limit - 1) return `${prefix(normalized, limit - 1).trimEnd()}…`
   return unread ? `${normalized}…` : normalized
 }
 

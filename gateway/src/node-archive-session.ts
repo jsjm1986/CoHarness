@@ -1,6 +1,6 @@
 /** Node-local archive queries share the project's content transaction and its current organization authorization. */
 import { createHash } from 'node:crypto'
-import { confirmNodeArchiveFile,type NodeArchiveFileProof,type PendingNodeArchiveFile } from './node-archive-file-proof.ts'
+import type { NodeArchiveFileProof, PendingNodeArchiveFile } from './node-archive-file-proof.ts'
 import type { PoolClient } from 'pg'
 import type { RuntimeId } from './runtime-catalog.ts'
 import type { ConversationArchiveRuntimeIdentity } from './postgres/conversation-archive-service.ts'
@@ -71,12 +71,12 @@ export class ArchiveVolumeSession {
     return new Set([...local.rows.map(r=>r.local_path),...shared.rows.flatMap(r=>hashes.has(r.hash)?[hashes.get(r.hash)!]:[])])
   }
 
-  /** @param entry - durable purge receipt. @returns whether the unreferenced file still matches the recorded project, path, and bytes. */
-  async matchesFile(entry:PendingNodeArchiveFile):Promise<'match'|'missing'|'unverified'>{
+  /** @param entry - durable purge receipt. @returns the current project workspace and its sampled file proof, when available. */
+  async fileProject(entry:PendingNodeArchiveFile):Promise<{root:string;proof:NodeArchiveFileProof|undefined}|undefined>{
     const root=(await this.database.query<{root_path:string}>(`SELECT s.root_path FROM node_content.spaces s JOIN node_content.conversation_archive_records a
       USING(organization_id,runtime_id) WHERE a.organization_id=$1 AND a.archive_id=$2 AND s.node_id=$3 AND a.state='purged'
       ${this.visibleRuntime('s.runtime_id')}`,[this.context.organizationId,entry.archive_id,this.context.nodeId])).rows[0]?.root_path
-    return root?confirmNodeArchiveFile(this.checked.get(entry.id),entry,root):'unverified'
+    return root?{root,proof:this.checked.get(entry.id)}:undefined
   }
 
   /** @param rows - the bounded local archive page before rendering account display names. */

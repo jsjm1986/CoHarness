@@ -11,7 +11,7 @@ JSON backend for the [storage hub](../storage/README.md): human-readable JSON un
 
 ## Summary
 
-`dsh-storage-json` stores domain data as readable JSON under a configured root and registers as backend `json`. Its default `single` layout keeps one complete `<unit>.json` file per unit; its `per-record` layout keeps one version-stamped document per record. Both layouts publish each changed file atomically, while the domain layer orders calls. Choose it when operators need inspectable files and the selected layout fits the write volume; choose SQLite for larger or highly concurrent data. The backend is host-side only and contributes no prompt, tool, or schema.
+`dsh-storage-json` stores domain data as readable JSON under a configured root and registers as backend `json`. Its default `single` layout keeps one complete `<unit>.json` file per unit; its `per-record` layout keeps one version-stamped document per record. Both layouts publish each changed file atomically, while the domain layer orders calls. Choose it when operators need inspectable files and the selected layout fits the write volume; choose SQLite for larger or highly concurrent data. The backend is host-side only and contributes no prompt, tool, or schema. Withdrawal waits for the consumers of this backend instance before closing its JSON units.
 
 ## Table of Contents
 
@@ -31,6 +31,7 @@ JSON backend for the [storage hub](../storage/README.md): human-readable JSON un
 - `per-record` reads accept documents stamped with the current version or a declared `compatibleVersions` entry; writes always stamp the current version. An empty per-record tree bootstraps from a legacy whole-unit `<unit>.json` only when its unit name and version are accepted. Before copying records and the global slot, `.legacy-bootstrap.json` stores the admitted source; interrupted copies resume from it before state is returned. A retained completion marker prevents deleted records from being imported again. Without migration metadata, an existing document suppresses legacy import. Invalid progress metadata fails closed; the legacy file remains unchanged.
 - `per-record` record keys must match `[a-zA-Z0-9_-]+` (a key becomes a path segment); an unsafe key rejects before any file operation. `single` keys stay opaque.
 - Write ordering across calls belongs to the caller (the domain layer's write chain); the rename commits each call's content atomically, and the post-commit directory fsync is best-effort — a failure there weakens crash durability without rejecting the write.
+- A failed `single` write restores its previous in-memory value, including when serialization fails before the temporary file is created.
 
 <a id="config"></a>
 ## Config

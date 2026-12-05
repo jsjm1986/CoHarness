@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MockInstance } from 'vitest'
+import type { Context } from '@deepseek-ai/cordis'
 import { SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { gatedScheduleBackend, harness, agentFor } from './harness.ts'
@@ -529,6 +530,24 @@ describe('Schedule activation and shutdown', () => {
       .rejects.toThrow('Schedule service is stopping')
   })
 
+  it('withdraws the idle veto when storage starts draining before startup finishes', async () => {
+    let ctx: Context | undefined
+    try {
+      await expect(harness({
+        onContext: (context) => { ctx = context },
+        beforeService: async (_context, facility) => {
+          const open = facility.open.bind(facility)
+          facility.open = async (spec, drainOwner) => {
+            const domain = await open(spec, drainOwner)
+            await drainOwner?.()
+            return domain
+          }
+        },
+      })).rejects.toThrow('Schedule service is stopping')
+      expect(ctx?.bail('runtime/idle-release-check')).toBeUndefined()
+    } finally { await ctx?.fiber.dispose() }
+  })
+
   it('rejects a missing creation selector at the shared service entry', async () => {
     const test = await setup()
     await expect(test.service.create(SessionId('caller'), { prompt: 'Missing schedule', title: 'Missing schedule' }))
@@ -536,6 +555,28 @@ describe('Schedule activation and shutdown', () => {
     await expect(test.service.create(SessionId('caller'), {
       prompt: 'Conflicting selectors', title: 'Conflicting selectors', after_seconds: 60, at: new Date(Date.now() + 60_000).toISOString(),
     })).rejects.toMatchObject({ code: 'invalid_selector', message: 'Exactly one reminder selector is required.' })
+  })
+
+  it.each(['daily', 'weekly'] as const)('stores an armed %s reminder through the service', async (kind) => {
+    const test = await setup()
+    const sessionId = SessionId('recurring-caller')
+    const rule = { time: '12:00:00', time_zone: 'UTC' }
+    const record = await test.service.create(sessionId, {
+      prompt: 'Check the schedule', title: 'Check',
+      ...kind === 'daily' ? { daily: rule } : { weekly: { ...rule, weekdays: [3] } },
+    })
+    expect(record).toMatchObject({ kind, time: '12:00:00.000', timeZone: 'UTC' })
+    expect(await test.service.list({ sessionId })).toEqual([record])
+  })
+
+  it('stores a cron reminder with its canonical expression and selected time zone', async () => {
+    const test = await setup()
+    const sessionId = SessionId('cron-caller')
+    const record = await test.service.create(sessionId, {
+      prompt: 'Check the schedule', title: 'Check', cron: { expression: '00 12 * * *', time_zone: 'UTC' },
+    })
+    expect(record).toMatchObject({ kind: 'cron', expression: '0 12 * * *', timeZone: 'UTC' })
+    expect(await test.service.list({ sessionId })).toEqual([record])
   })
 
   it('warns for loaded active legacy reminders but not completed history', async () => {

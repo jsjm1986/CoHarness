@@ -11,6 +11,7 @@ import type {} from '@deepseek-ai/dsh-workspace'
 import type {} from '@deepseek-ai/dsh-office-kit'
 import { realOfficeBytes } from './office-fixture.ts'
 import { pdfResourceFixture } from '../../../packages/client/ui-workbench/tests/pdf-resource-fixture.ts'
+import { numberedPdf } from '../../../packages/client/ui-workbench/tests/pdf-fixture.ts'
 import { launchWebScaffold, seedSession, watchConsole, captureStableAria, compareOrRefreshGolden, webSnapshotMode, type WebScaffold } from './scaffold.ts'
 import { expectPdfResolution, hideDocumentZoom, newEnglishPage, revealDocumentZoom, saveFailureShot } from './support.ts'
 import { auditResponsiveControls } from './responsive-controls.ts'
@@ -34,19 +35,28 @@ describe('web e2e: authorized Office preview', () => {
     await mkdir(metadata, { mode: 0o700 })
     await writeFile(join(metadata, 'font-metadata.json'), '{invalid', { flag: 'wx', mode: 0o600 })
     const overlay = join(metadataRoot, 'cordis.patch.yml')
-    await writeFile(overlay, `- id: office-kit\n  config:\n    fontMetadataCacheDirectory: ${JSON.stringify(metadata)}\n- id: connection\n  config:\n    serverTiming: true\n`,
+    const workbookParts = unzipSync(realOfficeBytes('xlsx'))
+    const expandedLimit = Object.values(workbookParts).reduce((sum, bytes) => sum + bytes.byteLength, 0)
+    await writeFile(overlay, `- id: office-kit\n  config:\n    fontMetadataCacheDirectory: ${JSON.stringify(metadata)}\n- id: connection\n  config:\n    serverTiming: true\n- id: ui-workbench\n  config:\n    excel:\n      maxExpandedBytes: ${expandedLimit}\n`,
       { flag: 'wx', mode: 0o600 })
     scaffold = await launchWebScaffold({ workbench: true, extraOverlayPath: overlay })
     expect(scaffold.ctx.get('officeKit')).toBeDefined()
     for (const extension of FORMATS) await writeFile(join(scaffold.workspaceCwd, `preview.${extension}`), realOfficeBytes(extension))
+    const sheetPath = 'xl/worksheets/sheet1.xml'
+    workbookParts[sheetPath] = strToU8(strFromU8(workbookParts[sheetPath]!) + '\n')
+    await writeFile(join(scaffold.workspaceCwd, 'over-limit.xlsx'), zipSync(workbookParts))
     for (const kind of PDF_RESOURCES) await writeFile(join(scaffold.workspaceCwd, `resource-${kind}.pdf`), pdfResourceFixture(kind))
+    await writeFile(join(scaffold.workspaceCwd, 'reader.pdf'), numberedPdf(96))
+    await writeFile(join(scaffold.workspaceCwd, 'mixed.pdf'), numberedPdf(96, true))
     await writeFile(join(scaffold.workspaceCwd, 'readonly.csv'), 'key,value\nAlpha,1\nBeta,2\n')
     await writeFile(join(scaffold.workspaceCwd, 'readonly.tsv'), 'key\tvalue\nAlpha\t1\nBeta\t2\n')
     await writeFile(join(scaffold.workspaceCwd, 'broken.docx'), 'This is not an Office archive.')
     const links = [
       ...FORMATS.map(extension => `[Preview ${extension}](preview.${extension})`),
       ...PDF_RESOURCES.map(kind => `[Resource ${kind}](resource-${kind}.pdf)`),
+      '[Read numbered pages](reader.pdf)', '[Read mixed-size pages](mixed.pdf)',
       '[Read-only spreadsheet](readonly.csv)', '[Tab-separated spreadsheet](readonly.tsv)', '[Broken document](broken.docx)',
+      '[Workbook above the limit](over-limit.xlsx)',
     ].join('\n\n')
     const source = (await readFile(SEED, 'utf8')).replace('"text":"DONE"', `"text":${JSON.stringify(links)}`)
     const history = await seedSession(scaffold, source, 'workspace-office-history')
@@ -96,6 +106,104 @@ describe('web e2e: authorized Office preview', () => {
     }
     expect(resourceRequests).toHaveLength(3)
     expect(tripwire.pageErrors).toEqual([])
+  })
+
+  it.each([['reader.pdf', 'Read numbered pages'], ['mixed.pdf', 'Read mixed-size pages']])(
+    'scrolls to distant numbered PDF pages in %s and restores the position and zoom after switching tabs', async (filename, link) => {
+      if (scaffold === undefined || browser === undefined) throw new Error('Web scaffold is unavailable')
+      const reader = await newEnglishPage(browser)
+      try {
+        await reader.goto(scaffold.authenticatedUrl)
+        await reader.getByRole('button', { name: link, exact: true }).click()
+        const preview = reader.getByRole('region', { name: filename, exact: true })
+        const pages = preview.locator('[data-pdf-page]')
+        const port = preview.locator('[data-document-zoom-scrollport]')
+        await preview.getByText('Reader page 1', { exact: true }).waitFor()
+        const firstCanvas = await preview.getByRole('img', { name: 'PDF page 1', exact: true }).elementHandle()
+        if (firstCanvas === null) throw new Error('First PDF page is unavailable')
+        expect(await pages.count()).toBeLessThanOrEqual(25)
+        await port.evaluate((node) => { node.scrollTop = node.scrollHeight })
+        const last = preview.locator('[data-pdf-page="96"]')
+        await last.getByText('Reader page 96', { exact: true }).waitFor()
+        expect(await firstCanvas.evaluate((element) => {
+          const canvas = element as HTMLCanvasElement
+          return [canvas.isConnected, canvas.width, canvas.height]
+        })).toEqual([false, 0, 0])
+        const expected = fileURLToPath(new URL('./snapshots/workspace-office/numbered-page.expected.md', import.meta.url))
+        await compareOrRefreshGolden(expected, await captureStableAria(reader, '[data-pdf-page="96"]', scaffold.workspaceCwd), webSnapshotMode())
+        const menu = await revealDocumentZoom(reader, preview)
+        await menu.click()
+        await reader.getByRole('menuitem', { name: '150%', exact: true }).click()
+        await port.evaluate((node) => { node.scrollTop = node.scrollHeight / 2 })
+        const reached = () => port.evaluate((node) => {
+          const top = node.getBoundingClientRect().top
+          const row = Array.from(node.querySelectorAll<HTMLElement>('[data-pdf-page]')).find((element) => {
+            const box = element.getBoundingClientRect()
+            return box.top <= top && box.bottom > top && element.querySelector('[data-pdf-text] span') !== null
+          })
+          if (row === undefined) return undefined
+          const box = row.getBoundingClientRect()
+          return { page: Number(row.dataset.pdfPage), offset: (top - box.top) / box.height }
+        })
+        await expect.poll(async () => (await reached())?.page).toBeGreaterThan(25)
+        const before = (await reached())!
+        expect(before.page).toBeLessThan(75)
+        await reader.getByRole('button', { name: 'Read-only spreadsheet', exact: true }).click()
+        await reader.getByRole('region', { name: 'readonly.csv', exact: true }).waitFor()
+        await reader.locator('[data-sidebar-right-panel]').getByRole('tab', { name: filename }).click()
+        await preview.getByText(`Reader page ${before.page}`, { exact: true }).waitFor()
+        await expect.poll(async () => (await reached())?.page).toBe(before.page)
+        await expect.poll(async () => (await reached())?.offset).toBeCloseTo(before.offset, 1)
+        expect(await (await revealDocumentZoom(reader, preview)).textContent()).toContain('150%')
+        expect(await pages.count()).toBeLessThanOrEqual(25)
+        await port.evaluate((node) => { node.scrollTop = 0 })
+        await preview.getByText('Reader page 1', { exact: true }).waitFor()
+        await preview.getByRole('button', { name: 'Close preview', exact: true }).click()
+        await reader.getByRole('button', { name: link, exact: true }).click()
+        await preview.getByText('Reader page 1', { exact: true }).waitFor()
+        expect(await preview.locator('[data-document-zoom-frame]').getAttribute('data-document-zoom-mode')).toBe('fit-width')
+      } finally { await reader.close() }
+    })
+
+  it.each(['acknowledged', 'pending'] as const)('reclaims the PDF Worker with %s document shutdown', async (shutdown) => {
+    if (scaffold === undefined || browser === undefined) throw new Error('Web scaffold is unavailable')
+    const reader = await newEnglishPage(browser)
+    try {
+      await reader.addInitScript((hold: boolean) => {
+        const tracked = new Set<string>()
+        const revoke = URL.revokeObjectURL.bind(URL)
+        URL.revokeObjectURL = (url) => {
+          revoke(url)
+          if (tracked.delete(url)) document.documentElement.dataset.pdfUrlReleased = 'yes'
+        }
+        window.Worker = class extends Worker {
+          constructor(url: string | URL, options?: WorkerOptions) {
+            super(url, options)
+            if (options?.name !== 'dsh-pdf') return
+            tracked.add(String(url))
+            const post = this.postMessage.bind(this)
+            this.postMessage = (message: unknown, ...delivery: [options?: Transferable[] | StructuredSerializeOptions]) => {
+              if (typeof message === 'object' && message !== null && 'action' in message && message.action === 'Terminate') {
+                document.documentElement.dataset.pdfShutdownRequested = 'yes'
+                if (hold) return
+              }
+              Reflect.apply(post, this, [message, ...delivery])
+            }
+            this.terminate = () => {
+              super.terminate()
+              document.documentElement.dataset.pdfTerminated = 'yes'
+            }
+          }
+        }
+      }, shutdown === 'pending')
+      await reader.goto(scaffold.authenticatedUrl)
+      await reader.getByRole('button', { name: 'Read numbered pages', exact: true }).click()
+      const preview = reader.getByRole('region', { name: 'reader.pdf', exact: true })
+      await preview.getByText('Reader page 1', { exact: true }).waitFor()
+      await preview.getByRole('button', { name: 'Close preview', exact: true }).click()
+      await reader.locator('html[data-pdf-shutdown-requested]').waitFor({ state: 'attached' })
+      await reader.locator('html[data-pdf-terminated][data-pdf-url-released]').waitFor({ state: 'attached', timeout: 5_000 })
+    } finally { await reader.close() }
   })
 
   it.each(['docx', 'xlsx'] as const)('prepares the selected %s preview while metadata is pending', async (extension) => {
@@ -303,6 +411,18 @@ describe('web e2e: authorized Office preview', () => {
     await expect.poll(() => preview.count()).toBe(0)
     expect(tripwire.pageErrors).toEqual([])
   }, 90_000)
+
+  it('shows the configured expanded-byte refusal for an otherwise readable workbook', async () => {
+    const localPage = await newEnglishPage(browser!)
+    try {
+      await localPage.goto(scaffold!.authenticatedUrl)
+      await localPage.getByRole('button', { name: 'Workbook above the limit', exact: true }).click()
+      const alert = localPage.getByRole('region', { name: 'over-limit.xlsx', exact: true }).getByRole('alert')
+      await alert.getByText('This workbook exceeds the preview size limit.', { exact: true }).waitFor()
+      const expected = fileURLToPath(new URL('./expected/workspace-office/expanded-limit.expected.md', import.meta.url))
+      await compareOrRefreshGolden(expected, await alert.ariaSnapshot(), webSnapshotMode())
+    } finally { await localPage.close() }
+  })
 
   it('blocks cell typing in read-only spreadsheet preview', async () => {
     if (scaffold === undefined) throw new Error('Web scaffold is unavailable')

@@ -134,7 +134,7 @@ describe.skipIf(skip)('physical project content PostgreSQL', () => {
       await verifyPersonalDocumentHistory(context,store,work)
       const token = randomUUID()
       await control.query("UPDATE harness.instances SET runtime_token_hash=$3,runtime_token_issued_at=now(),generation=1,desired_state='running',observed_state='ready' WHERE organization_id=$1 AND runtime_id=$2",[org,b.runtimeId,createHash('sha256').update(token).digest()])
-      await verifyPublishedArchive(context,content,store,b,owner,sessionId)
+      await verifyPublishedArchive(context,content,store,b,owner,sessionId,rootPath)
       const instances = new PostgresInstanceRepository(context,47300)
       expect((await instances.authenticateRuntimeToken(token))?.contentBinding).toEqual(b)
       const principals = new GatewayPrincipalSigner(generateKeyPairSync('ed25519').privateKey,slug,60000)
@@ -242,6 +242,12 @@ describe.skipIf(skip)('physical project content PostgreSQL', () => {
       expect(await invoke('register-session',{})).toMatchObject({registered:true})
       const messageId=randomUUID(), contentHash=createHash('sha256').update(words).digest('hex')
       const receipt=await invoke('input',{messageId,kind:'message',contentHash})
+      const queuedReferences = await fetch(new URL('../collaboration/readable-input', endpoint), {
+        method: 'POST', headers,
+        body: JSON.stringify({ sessionId, inputId: receipt.inputId, messageId, contentHash, sessionIds: [checkpointSession] }),
+      })
+      expect(queuedReferences.status).toBe(200)
+      expect(await queuedReferences.json()).toEqual({ sessionIds: [checkpointSession] })
       const captured=await invoke('enter',{messageId,inputId:receipt.inputId,contentHash,currentScopeId:null})
       expect(await invoke('authorize',{capability:'execute',scopeId:captured.scopeId})).toMatchObject({actors:[{userId:Number(owner.public_id)}]})
       const question={questionId:randomUUID(),answer:{answers:[{text:words}]},scopeId:captured.scopeId}

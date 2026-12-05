@@ -608,11 +608,13 @@ describe('pressure measurement and retention', () => {
     const resolveModelInfo = vi.spyOn(ctx.llm, 'resolveModelInfo')
     const compact = service(compactConfig, ctx)
     const session = conversation()
-    const signal = new AbortController().signal
+    const controller = new AbortController()
 
-    await expect(compact.compactIfNeeded(agent(session, MODEL), 'pressure', signal))
+    await expect(compact.compactIfNeeded(agent(session, MODEL), 'pressure', controller.signal))
       .resolves.not.toBeNull()
-    expect(resolveModelInfo).toHaveBeenCalledWith(MODEL, MODEL, signal)
+    expect(resolveModelInfo).toHaveBeenCalledWith(MODEL, MODEL, expect.any(AbortSignal))
+    controller.abort('turn closed')
+    expect(resolveModelInfo.mock.calls[0]?.[2]?.reason).toBe('turn closed')
   })
 
   it('re-resolves capacity after a same-model-id provider switch in one session', async () => {
@@ -1097,16 +1099,15 @@ describe('compaction region transaction', () => {
     expect(compact.calls[1]!.input.messages[0]).toMatchObject({ role: 'user' })
   })
 
-  it('surfaces the session rejection of a range that covers the system head', async () => {
+  it('refuses a range covering the system head before summarizing', async () => {
     const compact = service()
     const session = conversation(3, undefined, 'PROTECTED SYSTEM')
     const nodes = [...session.surface.nodes]
     await expect(compact.compactRegion(nodes[0]!, nodes[3]!, agent(session, MODEL), SIGNAL))
-      .rejects.toThrow(/node 0 holds the system prompt/)
+      .rejects.toThrow(/cannot replace the system prompt/)
 
     expect(session.surface.nodes).toEqual(nodes)
-    const end = session.snapshotEvents().findLast(event => event.type === 'compaction/end')
-    expect(end?.type === 'compaction/end' && end.data.error).toBeDefined()
+    expect(session.snapshotEvents().some(event => event.type === 'compaction/start')).toBe(false)
   })
 
   it.each([
@@ -1289,6 +1290,8 @@ describe('compaction region transaction', () => {
       agent(session, MODEL),
     )).rejects.toThrow(/summary is not smaller/)
     expect(session.snapshotEvents().some(event => event.type === 'compaction/summary')).toBe(false)
+    expect(session.snapshotEvents().findLast(event => event.type === 'compaction/end'))
+      .toMatchObject({ data: { unappliedSummary: { summary: compact.summary } } })
   })
 
   it('lets a model-independent custom summarizer compact without a conversation model', async () => {
@@ -2341,7 +2344,7 @@ describe('automatic listener and loader composition', () => {
     const generation = session.surface.replaceGeneration
 
     expect(await recover(ctx, agent(session, MODEL), overflow(), controller.signal)).toBe(false)
-    expect(session.surface.replaceGeneration).toBe(generation + 1)
+    expect(session.surface.replaceGeneration).toBe(generation)
   })
 
   it('maxOverflowRetries:0 disables recovery without disabling post-step pressure', async () => {

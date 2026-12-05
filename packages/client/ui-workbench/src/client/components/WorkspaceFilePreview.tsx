@@ -46,7 +46,7 @@ export function WorkspaceFilePreview({ request, read, readBytes, resource, close
    * The authorized native-open gesture for a file the preview cannot render;
    * absent when the serving Host cannot open native paths (remote/Gateway).
    */
-  nativeOpen?: (() => Promise<void>) | undefined
+  nativeOpen?: ((action: 'open' | 'reveal') => Promise<void>) | undefined
   labels: WorkspacePreviewActionLabels & {
     previous: string
     next: string
@@ -55,6 +55,7 @@ export function WorkspaceFilePreview({ request, read, readBytes, resource, close
     binary: string
     /** Accessible name of the binary-fallback "open in the default application" action. */
     openNative: string
+    revealOriginal: string
     /** Accessible name for the image preview of a decoded file name. */
     imageAlt: (name: string) => string
     /** Decode-failure copy for a supported image type. */
@@ -194,12 +195,12 @@ export function WorkspaceFilePreview({ request, read, readBytes, resource, close
         <>
           {nativeOpen !== undefined && (
             <div className={css.filePreviewActions}>
-              <Button size="sm" onClick={() => {
+              {(['open', 'reveal'] as const).map(action => <Button key={action} size="sm" onClick={() => {
                 setError(undefined)
-                void nativeOpen().catch((cause: unknown) => {
+                void nativeOpen(action).catch((cause: unknown) => {
                   setError(cause instanceof Error ? cause : new Error(String(cause)))
                 })
-              }}>{labels.openNative}</Button>
+              }}>{action === 'open' ? labels.openNative : labels.revealOriginal}</Button>)}
             </div>
           )}
           <pre className={css.filePreviewText} data-workspace-file-bytes>

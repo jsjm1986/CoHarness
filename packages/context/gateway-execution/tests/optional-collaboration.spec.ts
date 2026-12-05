@@ -19,6 +19,6 @@ it('keeps route composition available without the optional collaboration package
   try {
     registerWebhookDispatch(ctx as unknown as Context, new AbortController().signal)
     expect(injected).toHaveBeenCalledOnce()
-    expect(cleanup).toHaveLength(1)
+    expect(cleanup).toHaveLength(0)
   } finally { for (const dispose of cleanup) dispose() }
 })

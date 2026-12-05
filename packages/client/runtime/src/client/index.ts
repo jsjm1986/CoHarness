@@ -3,7 +3,7 @@ import { GatewayEntryRequests } from './entry-requests.ts'
 import { ConversationIntents } from './conversation-intents.ts'
 export type { ClientDeploymentContext, DeploymentContextSnapshot } from './deployment-context.ts'
 /** Browser runtime services for slots, sessions, workspaces, and connection-stream delivery. */
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import type { ConnectionHandle, SessionId } from '@deepseek-ai/dsh-api-remotes/client'
 // Type-only: the ctx.remote merge. Deliberately the gateway's Client half rather
 // than api-remotes': that face imports a Host-tsdown-generated artifact, and this
@@ -14,7 +14,7 @@ import { typertOwnedValue } from '@deepseek-ai/dsh-typert-protocol'
 import type { MaybeSnapshotSelectorHook, SnapshotSelectorHook } from '@deepseek-ai/dsh-client-ui-slots'
 import { managedSelectionStorageKey, type StartupDraft } from '@deepseek-ai/dsh-client-ui-slots'
 import { SlotRegistry } from './slots.ts'
-import { SessionRuntime } from './sessions/service.ts'
+import { SessionRuntime, takeNotificationSession } from './sessions/service.ts'
 import { SessionRuntimePool } from './sessions/pool.ts'
 import type { SessionListState } from './sessions/service.ts'
 import { WorkspaceManager } from './workspaces/manager.ts'
@@ -450,11 +450,12 @@ export function apply(ctx: Context): void {
   const baseSessions = new SessionRuntime(ctx, connection.wireApi ?? connection.api, ctx.remote, conversation, {
     provideService: false,
     hostDescription: connection.hostDescription,
+    initialSelection: takeNotificationSession(identity?.runtimeTarget.runtimeId),
     ...(identity === undefined ? {} : selectionPersistenceKey === undefined
       ? { persistSelection: false } : { selectionPersistenceKey }),
   })
   const sessions = new SessionRuntimePool(ctx, baseSessions, connection, ctx.remote,
-    api => new WorkspaceManager(api), conversation, projectUiPolicy)
+    api => new WorkspaceManager(api), conversation, projectUiPolicy, false)
   ctx.effect(() => {
     const stopAccount = ctx.projectUiPolicy.subscribe(() => {
       const id = ctx.projectUiPolicy.getSnapshot().verifiedAccountId
@@ -480,7 +481,22 @@ export function apply(ctx: Context): void {
       return typertOwnedValue(reference.binding.ctx, () => { reference.release() })
     },
   })
-  const workspaces = new WorkspaceRuntime(ctx, connection.api, sessions)
+  const workspaces = new WorkspaceRuntime(ctx, connection.api, sessions, false)
+  const withdrawSessions = ctx.provide('sessions', sessions)
+  const withdrawWorkspaces = ctx.provide('workspaces', workspaces)
+  const retiringConsumers = new Set<Promise<unknown>>()
+  const stopObservingConsumers = ctx.on('internal/plugin', (fiber) => {
+    if (fiber.uid !== null || fiber === ctx.fiber) return
+    const sharesService = (['sessions', 'workspaces'] as const).some(name =>
+      name in fiber.inject && fiber.ctx[Context.isolate][name] === ctx[Context.isolate][name])
+    if (!sharesService) return
+    // Cordis announces removal before installing the fiber's disposal promise.
+    const drain = Promise.resolve().then(() => fiber.await())
+    retiringConsumers.add(drain)
+    const settled = (): void => { retiringConsumers.delete(drain) }
+    void drain.then(settled, settled)
+  })
+
   const hydrationScope: LocalHydrationScope | undefined = identity?.runtimeTarget.runtimeId === undefined
     ? undefined
     : {
@@ -604,7 +620,17 @@ export function apply(ctx: Context): void {
       }
     },
   })
-  ctx.effect(() => () => { workspaces.handleDisconnected(); loop.stop() }, 'runtime: connection stream loop')
+  ctx.effect(function* () {
+    yield sessions.lifetime
+    yield workspaces.lifetime
+    yield () => { loop.stop(); workspaces.handleDisconnected() }
+    yield stopObservingConsumers
+    yield async () => {
+      while (retiringConsumers.size) await Promise.allSettled([...retiringConsumers])
+    }
+    yield withdrawSessions
+    yield withdrawWorkspaces
+  }, 'runtime: sessions, workspaces and connection loop')
 }
 
 /** Local Session owners; plugins extend this map for independent consumers. */

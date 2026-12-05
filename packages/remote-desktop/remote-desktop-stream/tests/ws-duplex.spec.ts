@@ -13,6 +13,7 @@ import { WebSocketDuplex } from '../src/ws-duplex.ts'
 
 interface Fixture {
   duplex: WebSocketDuplex
+  peer: WebSocket
   client: WebSocket
   wss: WebSocketServer
   server: Server
@@ -37,12 +38,12 @@ describe('WebSocketDuplex', () => {
     server.listen(0, '127.0.0.1')
     await once(server, 'listening')
     const { port } = server.address() as AddressInfo
-    const connected = new Promise<WebSocketDuplex>((resolve) => {
-      wss.once('connection', (ws) => { resolve(new WebSocketDuplex(ws)) })
+    const connected = new Promise<Pick<Fixture, 'duplex' | 'peer'>>((resolve) => {
+      wss.once('connection', (ws) => { resolve({ duplex: new WebSocketDuplex(ws, 1024 * 1024), peer: ws }) })
     })
     const client = new WebSocket(`ws://127.0.0.1:${port}`)
     await once(client, 'open')
-    const fixture: Fixture = { duplex: await connected, client, wss, server }
+    const fixture: Fixture = { ...await connected, client, wss, server }
     fixtures.push(fixture)
     return fixture
   }
@@ -73,6 +74,22 @@ describe('WebSocketDuplex', () => {
     const [code] = (await closed) as [number]
     expect(code).toBe(1003)
     await vi.waitFor(() => { expect(duplex.destroyed).toBe(true) })
+  })
+
+  it('pauses ingress under stream backpressure and resumes in order', async () => {
+    const { duplex, client, peer } = await spawn()
+    const first = Buffer.alloc(duplex.readableHighWaterMark, 1)
+    const second = Buffer.from([2, 3])
+    const paused = once(peer, 'message')
+    client.send(first)
+    await paused
+    expect(peer.isPaused).toBe(true)
+    expect(duplex.readableLength).toBe(first.length)
+    const collected: Buffer[] = []
+    duplex.on('data', (bytes: Buffer) => { collected.push(bytes) })
+    client.send(second)
+    await vi.waitFor(() => { expect(Buffer.concat(collected)).toEqual(Buffer.concat([first, second])) })
+    expect(peer.isPaused).toBe(false)
   })
 
   it('closes the socket when the stream is destroyed', async () => {

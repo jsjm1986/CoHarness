@@ -8,13 +8,13 @@
  */
 
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { LAUNCHER_FAILURE_EXIT } from '@deepseek-ai/node-addon-system/landlock-run'
-import { SANDBOX_UNAVAILABLE, SandboxUnavailableError } from '@deepseek-ai/dsh-sandbox'
+import { classifyRunnerFailure, SANDBOX_UNAVAILABLE, SandboxUnavailableError } from '@deepseek-ai/dsh-sandbox'
 import type { SandboxPolicy } from '@deepseek-ai/dsh-sandbox'
 import {
   LocalSandboxProvider,
@@ -124,12 +124,19 @@ describe('profile dialects', () => {
 
   it('bwrap hides service-credential directories behind empty tmpfs mounts', () => {
     expect(bwrapProfileArgs(RO, ['/run/credentials'])).toEqual([
-      '--ro-bind', '/', '/', '--tmpfs', '/run/credentials', '--dev', '/dev', '--unshare-pid', '--proc', '/proc', '--die-with-parent',
+      '--ro-bind', '/', '/', '--dev', '/dev', '--unshare-pid', '--proc', '/proc', '--die-with-parent', '--tmpfs', '/run/credentials',
+    ])
+    expect(bwrapProfileArgs(WW, ['/ws/credentials/']).slice(-5)).toEqual([
+      '--bind', '/ws', '/ws', '--tmpfs', '/ws/credentials',
     ])
   })
 
+  it.skipIf(process.platform === 'win32')('rejects mounting over the filesystem root as a credential directory', () => {
+    expect(() => bwrapProfileArgs(RO, ['/'])).toThrow('The filesystem root cannot be a service credential directory')
+  })
+
   it('landlock omits service-credential directories from the read allow-list', () => {
-    const root = mkdtempSync(join(tmpdir(), 'dsh-landlock-hidden-'))
+    const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'dsh-landlock-hidden-')))
     onTestFinished(() => { rmSync(root, { recursive: true, force: true }) })
     mkdirSync(join(root, 'credentials', 'unit'), { recursive: true })
     mkdirSync(join(root, 'state'))
@@ -142,7 +149,7 @@ describe('profile dialects', () => {
   })
 
   it('hiddenCredentialRoots keeps existing absolute credential directories without nested duplicates', () => {
-    const root = mkdtempSync(join(tmpdir(), 'dsh-credentials-'))
+    const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'dsh-credentials-')))
     onTestFinished(() => { rmSync(root, { recursive: true, force: true }) })
     const unit = join(root, 'unit')
     mkdirSync(unit)
@@ -154,7 +161,7 @@ describe('profile dialects', () => {
   })
 
   it('landlock keeps unrelated roots while expanding every hidden sibling', () => {
-    const root = mkdtempSync(join(tmpdir(), 'dsh-landlock-multi-'))
+    const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'dsh-landlock-multi-')))
     onTestFinished(() => { rmSync(root, { recursive: true, force: true }) })
     for (const name of ['a', 'b', 'c']) mkdirSync(join(root, name))
     const hidden = [join(root, 'a'), join(root, 'b')]
@@ -166,8 +173,33 @@ describe('profile dialects', () => {
     }
   })
 
+  it('excludes credentials from both Landlock grant sets inside a writable root', () => {
+    const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'dsh-landlock-write-')))
+    onTestFinished(() => { rmSync(root, { recursive: true, force: true }) })
+    const credentials = join(root, '..credentials')
+    const sibling = join(root, 'documents')
+    mkdirSync(credentials)
+    mkdirSync(sibling)
+    const args = landlockProfileArgs({ mode: 'workspace-write', workspaceRoot: root }, [credentials + '/'])
+    expect(args.some(path => path === root || path === credentials)).toBe(false)
+    expect(args.some((entry, i) => entry === '--rw' && args[i + 1] === sibling)).toBe(true)
+  })
+
+  it.skipIf(process.platform === 'win32')('resolves credential directory aliases without granting the links as siblings', () => {
+    const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'dsh-landlock-alias-')))
+    onTestFinished(() => { rmSync(root, { recursive: true, force: true }) })
+    const credentials = join(root, 'credentials')
+    const alias = join(root, 'current')
+    mkdirSync(credentials)
+    symlinkSync(credentials, alias, 'dir')
+    const hidden = hiddenCredentialRoots({ CREDENTIALS_DIRECTORY: alias + '/' }, join(root, 'unused'))
+    expect(hidden).toEqual([credentials])
+    const args = landlockProfileArgs(RO, hidden)
+    expect(args).not.toContain(alias)
+  })
+
   it('landlock defaults to hiding the process credential directory when systemd provides one', () => {
-    const root = mkdtempSync(join(tmpdir(), 'dsh-landlock-env-'))
+    const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'dsh-landlock-env-')))
     onTestFinished(() => { rmSync(root, { recursive: true, force: true }) })
     const unit = join(root, 'unit')
     mkdirSync(unit)
@@ -310,7 +342,7 @@ describe('the platform chains', () => {
     const confined = await sandbox.confine(['bash', '-c', 'echo hi'], RO)
     expect(confined).toEqual({
       argv: ['sandbox-exec', ...seatbeltProfileArgs(RO), '--', 'bash', '-c', 'echo hi'],
-      enforcement: 'full',
+      enforcement: 'partial',
       denialSignatures: ['operation not permitted'],
       runnerFailureRules: [{ fatalSignatures: ['sandbox-exec: '] }],
     })
@@ -360,7 +392,7 @@ describe('the platform chains', () => {
     const { sandbox } = await setup({}, { chain: ['bwrap', 'seatbelt'], probeBwrap, seatbeltExec: exec })
     const confined = await sandbox.confine(['true'], RO)
     expect(confined.argv[0]).toBe(exec)
-    expect(confined.enforcement).toBe('full')
+    expect(confined.enforcement).toBe('partial')
     expect(probeBwrap).toHaveBeenCalledTimes(1)
   })
 
@@ -475,7 +507,7 @@ describe('the default seatbelt probe (sandbox-exec contract)', () => {
     const confined = await sandbox.confine(['true'], RO)
     expect(confined).toEqual({
       argv: [exec, ...seatbeltProfileArgs(RO), '--', 'true'],
-      enforcement: 'full',
+      enforcement: 'partial',
       denialSignatures: ['operation not permitted'],
       runnerFailureRules: [{ fatalSignatures: ['sandbox-exec: '] }],
     })
@@ -500,9 +532,10 @@ describe('the windows-acl probe (runner invocation contract)', () => {
     writeFileSync(file, 'file')
     try {
       const original = await sandbox.confine(['true'], policy)
-      await expect(sandbox.confine(['true'], {
+      const withExtraRoots = await sandbox.confine(['true'], {
         ...policy, additionalWritableRoots: [extra, join(extra, 'missing'), file],
-      })).resolves.toEqual(original)
+      })
+      expect(withExtraRoots.argv.slice(4)).toEqual(original.argv.slice(4))
     } finally {
       await ctx.fiber.dispose()
     }
@@ -518,12 +551,14 @@ describe('the windows-acl probe (runner invocation contract)', () => {
       probeBwrap: () => false,
       windowsAclRunnerArgs: ['node', 'windows-acl-runner.js'],
     })
-    const confined = await sandbox.confine(['true'], RO)
+    const confined = await sandbox.confine(['true'], RO, undefined, { reportStartupFailure: true })
+    onTestFinished(() => { confined.releaseStartupFailureReport?.() })
     expect(probeWindowsAcl).toHaveBeenCalledTimes(1)
     expect(confined.argv.slice(-4)).toEqual(['--mode', 'read-only', '--', 'true'])
     expect(confined.enforcement).toBe('partial')
     expect(confined.denialSignatures).toEqual(['access is denied', 'access to the path', 'permission denied', 'operation not permitted'])
-    expect(confined.runnerFailureRules).toEqual([{ allowedExitCodes: [127], fatalSignatures: ['windows-acl-run: '] }])
+    expect(confined.runnerFailureRules).toMatchObject([{ allowedExitCodes: [127], fatalSignatures: [] }])
+    expect(confined.runnerFailureRules[0]?.readStartupFailure).toBeTypeOf('function')
   })
 
   it('reads a failing probe as unusable and walks to the next rung', async () => {
@@ -570,9 +605,12 @@ describe('the windows-acl probe (runner invocation contract)', () => {
       probeWindowsAcl: () => true,
       windowsAclRunnerEntry: absentRunnerEntry(),
     })
-    const { argv } = await sandbox.confine(['true'], RO)
     for (const ambientConfig of [undefined, join(cwd, 'absent-ambient-tsconfig.json')]) {
-      const result = spawnSync(argv[0]!, argv.slice(1, 4), {
+      const { argv, runnerFailureRules, releaseStartupFailureReport } = await sandbox.confine(['true'], RO, undefined, {
+        reportStartupFailure: true,
+      })
+      onTestFinished(() => { releaseStartupFailureReport?.() })
+      const result = spawnSync(argv[0]!, argv.slice(1, 6), {
         cwd,
         encoding: 'utf8',
         timeout: 5000,
@@ -582,6 +620,8 @@ describe('the windows-acl probe (runner invocation contract)', () => {
       expect(result.signal).toBeNull()
       expect(result.status, result.stderr).toBe(127)
       expect(result.stderr).toBe('windows-acl-run: missing --workspace\n')
+      expect(classifyRunnerFailure(result.status, result.stderr, runnerFailureRules))
+        .toEqual({ detail: 'windows-acl-run: missing --workspace' })
     }
   }, 10_000)
 

@@ -17,14 +17,14 @@
  */
 
 import { Context, Service } from '@deepseek-ai/cordis'
+import { createHash } from 'node:crypto'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-agent'
-import { isJsonValue, SessionLogOffset, snapshotJsonValue } from '@deepseek-ai/dsh-session'
+import { isJsonValue, SessionId, SessionLogOffset, snapshotJsonValue } from '@deepseek-ai/dsh-session'
 import type {
   Session,
   SessionEvent,
   SessionHeader,
-  SessionId,
 } from '@deepseek-ai/dsh-session'
 import type {
   ProjectionCheckpoint,
@@ -96,7 +96,10 @@ export class SessionProjectionCache extends Service {
 
   private readonly recordTokens = new WeakMap<CheckpointRecord, object>()
   private table?: KvTable<SessionId, CheckpointRecord>
+  private encodedTable?: KvTable<SessionId, CheckpointRecord>
   private readonly dirty = new Map<Session, DirtyState>()
+  private readonly pending = new Set<Promise<undefined>>()
+  private closing = false
   // Writes suspend inside `sessions.flush`, so two writes for one session can
   // be in flight at once (creation's write overlapping a turn/end write, for
   // example). The write chain orders puts by arrival, not by trigger, so an
@@ -111,9 +114,10 @@ export class SessionProjectionCache extends Service {
 
   /** Open the domain and install the write-behind listeners. */
   protected async [Service.init](): Promise<void> {
-    const domain = await this.ctx.storageDomain.open(projectionCacheDomainSpec)
+    const domain = await this.ctx.storageDomain.open(projectionCacheDomainSpec, () => this.drain())
     this.ctx.effect(() => () => domain.close(), 'sessionProjectionCache.domainClose')
     this.table = domain.table('sessions')
+    this.encodedTable = domain.table('encoded_sessions')
     this.installWritePath()
   }
 
@@ -124,7 +128,7 @@ export class SessionProjectionCache extends Service {
    * @returns an opaque identity scoped to this cache instance, or undefined for an absent checkpoint.
    */
   checkpointRevision(id: SessionId): object | undefined {
-    const record = this.requireTable().get(id)
+    const record = this.storedRecord(id)
     if (record === undefined) return undefined
     let token = this.recordTokens.get(record)
     if (token === undefined) {
@@ -147,7 +151,7 @@ export class SessionProjectionCache extends Service {
    * @returns the identity-matching record, or `undefined` (absent or unrelated).
    */
   private recordFor(id: SessionId, expected: CurrentCheckpointIdentity): CheckpointRecord | undefined {
-    const record = this.requireTable().get(id)
+    const record = this.storedRecord(id)
     if (record === undefined) return undefined
     return identityMatches(record.identity, expected) ? record : undefined
   }
@@ -201,7 +205,7 @@ export class SessionProjectionCache extends Service {
     inheritedEventCount: SessionLogOffset,
   ): ProjectionSnapshot | undefined {
     const expected = identityOf(meta, inheritedEventCount)
-    const record = this.requireTable().get(meta.id)
+    const record = this.storedRecord(meta.id)
     if (record === undefined || !predecessorIdentityMatches(record.identity, expected)) return undefined
     const title = this.viewRecord(record, [PREDECESSOR_TITLE_KEY])
     return title === undefined ? undefined : { ...title, asOfSeq: -1 }
@@ -269,7 +273,11 @@ export class SessionProjectionCache extends Service {
    * @param session - the live session to checkpoint.
    * @returns resolution after durability and event emission.
    */
-  async write(session: Session): Promise<void> {
+  write(session: Session): Promise<void> {
+    return this.trackWrite(() => this.writeCheckpoint(session))
+  }
+
+  private async writeCheckpoint(session: Session): Promise<void> {
     const epoch = (this.writeEpochs.get(session) ?? 0) + 1
     this.writeEpochs.set(session, epoch)
     const rows = this.ctx.sessionProjections.checkpoint(session)
@@ -312,16 +320,18 @@ export class SessionProjectionCache extends Service {
     events: readonly SessionEvent[],
   ): ProjectionSnapshot {
     const identity = identityOf(meta, inheritedEventCount)
-    const restored = this.ctx.sessionProjections.restore(
-      this.recordFor(meta.id, identity)?.rows ?? {},
-      events,
-      SessionLogOffset(0),
-      meta,
-      inheritedEventCount,
-    )
+    const record = this.recordFor(meta.id, identity)
+    const restore = (rows: ProjectionCheckpoint) =>
+      this.ctx.sessionProjections.restore(rows, events, SessionLogOffset(0), meta, inheritedEventCount)
+    let restored: ReturnType<typeof restore>
+    try { restored = restore(record?.rows ?? {}) }
+    catch (error: unknown) {
+      if (record === undefined) throw error
+      restored = restore({})
+    }
     // Refresh the row so the next cold read seeds from it; fail-soft and
     // fire-and-forget — a failed write-back only costs a longer tail replay.
-    void this.put(meta.id, identity, restored.checkpoint, 'borrowed').catch((error: unknown) => {
+    void this.trackWrite(() => this.put(meta.id, identity, restored.checkpoint, 'borrowed')).catch((error: unknown) => {
       this.ctx.logger.warn(`session projection cache: cold-read write-back for "${meta.id}" failed (cache stays stale): ${String(error)}`)
     })
     return restored.snapshot
@@ -335,6 +345,7 @@ export class SessionProjectionCache extends Service {
     // mandatory point (the durable value most reads want is the turn-final
     // one), count/interval throttle the in-turn stream.
     this.ctx.on('session/event', (session: Session, event: SessionEvent) => {
+      if (this.closing) return
       if (event.type === 'turn/end') {
         void this.flushSoft(session, 'turn/end')
         return
@@ -370,17 +381,27 @@ export class SessionProjectionCache extends Service {
       this.dirty.delete(session)
     })
 
-    // With the plugin (their sessions outlive the cache): clear pending
-    // timers and stop accepting new work. The domain-close effect registered
-    // in init runs after this disposer and drains already-queued writes, so
-    // a late flush can never land after disposal (it rejects `closed` into
-    // flushSoft's warning instead).
-    this.ctx.effect(() => () => {
-      for (const state of this.dirty.values()) {
-        if (state.timer !== undefined) clearTimeout(state.timer)
-      }
-      this.dirty.clear()
-    }, 'sessionProjectionCache.timers')
+  }
+
+  private async drain(): Promise<void> {
+    this.closing = true
+    for (const state of this.dirty.values()) {
+      if (state.timer !== undefined) clearTimeout(state.timer)
+    }
+    this.dirty.clear()
+    await Promise.allSettled(this.pending)
+  }
+
+  private trackWrite(start: () => Promise<void>): Promise<void> {
+    if (this.closing) return Promise.reject(new Error('session projection cache is closed'))
+    const task = Promise.withResolvers<undefined>()
+    this.pending.add(task.promise)
+    void (async () => {
+      try { await start(); task.resolve(undefined) }
+      catch (error: unknown) { task.reject(error) }
+      finally { this.pending.delete(task.promise) }
+    })()
+    return task.promise
   }
 
   /** Arm the interval write timer outside any active Agent initiator when the registry is open. */
@@ -436,13 +457,21 @@ export class SessionProjectionCache extends Service {
     if (detached === undefined) {
       throw new TypeError('projection checkpoint is not losslessly JSON-serializable (a unit state violates the plain-JSON contract)')
     }
-    await this.requireTable().put(id, { identity, rows: detached as CheckpointRecord['rows'] })
+    const slot = this.checkpointSlot(id)
+    await slot.table.put(slot.key, { identity, rows: detached as CheckpointRecord['rows'] })
   }
 
-  private requireTable(): KvTable<SessionId, CheckpointRecord> {
-    /* v8 ignore next -- Service.init assigns the table before the service becomes injectable */
-    if (this.table === undefined) throw new Error('session projection cache is not initialized')
-    return this.table
+  private storedRecord(id: SessionId): CheckpointRecord | undefined {
+    const slot = this.checkpointSlot(id)
+    return slot.table.get(slot.key)
+  }
+
+  private checkpointSlot(id: SessionId): { table: KvTable<SessionId, CheckpointRecord>; key: SessionId } {
+    /* v8 ignore next -- Service.init assigns both tables before publication. */
+    if (this.table === undefined || this.encodedTable === undefined) throw new Error('session projection cache is not initialized')
+    if (/^[a-zA-Z0-9_-]{1,240}$/u.test(id)) return { table: this.table, key: id }
+    const key = SessionId(createHash('sha256').update(JSON.stringify(id)).digest('hex'))
+    return { table: this.encodedTable, key }
   }
 }
 

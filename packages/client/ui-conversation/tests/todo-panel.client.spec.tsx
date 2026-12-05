@@ -36,6 +36,16 @@ const PARALLEL: TodoItem[] = [
 ]
 
 describe('TodoPanel', () => {
+  it('preserves independently updated rows with the same task label', () => {
+    const errors = vi.spyOn(console, 'error')
+    try {
+      const view = render(<TodoPanel todos={[{ content: 'Review', status: 'pending' }, { content: 'Review', status: 'in_progress' }]} t={t} />)
+      fireEvent.click(view.getByRole('button', { expanded: false }))
+      expect(view.getAllByRole('listitem').map(item => item.dataset.status)).toEqual(['pending', 'in_progress'])
+      expect(errors).not.toHaveBeenCalled()
+    } finally { errors.mockRestore() }
+  })
+
   it('renders nothing while the list is empty', () => {
     const { container } = render(<TodoPanel todos={[]} t={t} />)
     expect(container.innerHTML).toBe('')

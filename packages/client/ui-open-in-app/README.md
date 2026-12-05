@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-This package is the browser surface of open-in-app: a Session-header split button whose main action opens the session's workspace `cwd` in the remembered application and whose chevron lists every catalog application the host probed as installed. Availability, icons, and launches come from [`dsh-host-open-in-app`](../../host/open-in-app/README.md)'s routes; mount the pair together. A session without a workspace directory renders no button.
+The Session header opens the workspace folder in the remembered desktop application. Its menu lists installed applications from the Host catalog. Availability, icons, and launches come from [`dsh-host-open-in-app`](../../host/open-in-app/README.md)'s routes; mount the pair together. A session without a workspace directory renders no button.
 
 Mount this only when the Web Host is the user's desktop. In a cloud-hosted deployment the browser and Host are separated from the user's local applications, so the feature must remain disabled until a remote-workspace bridge is provided.
 

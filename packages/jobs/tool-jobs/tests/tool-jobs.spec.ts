@@ -1,5 +1,5 @@
 import type { ExecutionInheritance, ExecutionScopeId } from '@deepseek-ai/dsh-execution-authority'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -1141,7 +1141,16 @@ describe('completion notices', () => {
     const p = producer({ owner: owner.id, kind: 'subagent' })
     ctx.jobs.start(p.spec)
 
+    const registered = Promise.withResolvers<undefined>()
+    const wait = ctx.jobs.wait.bind(ctx.jobs)
+    const observer = vi.spyOn(ctx.jobs, 'wait').mockImplementation((...args) => {
+      const pending = wait(...args)
+      registered.resolve(undefined)
+      return pending
+    })
     const pending = call(ctx, 'job_output', { job_id: startedId(ctx, 'subagent-1'), wait: true }, owner)
+    await registered.promise
+    observer.mockRestore()
     p.settle({ status: 'completed', result: 'answer' })
     expect(text(await pending)).toContain('answer')
     await tick()
@@ -1387,7 +1396,8 @@ describe('completion notice output', () => {
   })
 
   it('leaves a large final result for job_output instead of inlining it', async () => {
-    const { ctx } = await setup()
+    const { ctx, toolsFiber } = await setup()
+    onTestFinished(async () => { await ctx.fiber.dispose() })
     const inject = vi.fn()
     const owner = await fakeAgent(ctx, 'sess-1', { inject })
     const p = producer({ owner: owner.id, kind: 'test-task', label: 'answer' })
@@ -1398,6 +1408,8 @@ describe('completion notice output', () => {
     expect(notice(inject).content[0].text).toBe(`background job ${id} (test-task: answer) finished [status: completed]. Read its output with job_output.`)
     // A logged pointer notice keeps the read: the model collects it through job_output.
     logged(ctx, owner, notice(inject))
+    await toolsFiber.dispose()
+    await ctx.plugin(ToolJobs)
     expect(text(await call(ctx, 'job_output', { job_id: id }, owner))).toBe(`${'r'.repeat(5_000)}\n[status: completed]`)
     expect(text(await call(ctx, 'job_output', { job_id: id }, owner))).toBe('(no new output)\n[status: completed]')
   })

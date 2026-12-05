@@ -18,8 +18,8 @@
     ".claude/**", // Harness-local state belongs to other checkouts, not this checkout's sources.
     "**/.doc-typecheck-*/**",
     "**/.node-next-types-*/**",
-    "**/.oxlint-contract-*/**", // Scratch files created by the executable lint-contract tests.
-    "**/oxlint-contract-*", // Flat probes use real TypeScript project include paths.
+    "**/.oxlint-contract-*/**", // Scratch directories left by earlier executable lint-contract runs.
+    "**/oxlint-contract-*", // Earlier lint-contract runs wrote flat probes beside project sources.
     "packages/typert/generator/tests/fixtures/type-model/**", // tsgolint rejects this fixture's preserved project shapes before rules run.
     "website/.generated/**",
     "vendor/**", // Vendored source keeps upstream style and idioms.

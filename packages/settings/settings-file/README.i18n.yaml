@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/settings/settings-file/README.md
 document:
-  en: 0fa44f538f2f9583b22445864aa4373be1297d71
-  zh: 2f1330311f8dfb7b18fb45befd9bf38bee5fb150
+  en: e3b5bc715ced60f6c66e5f3518618b0cbf75601a
+  zh: cd7e8c1835e924659dec163deff3834322606ba9
 /:
   en: c2e2d357b452c21c
   zh: 61495d48365178df
@@ -21,8 +21,8 @@ document:
   en: 769381e6b1102a10
   zh: ec6d2a1c5ac3f36a
 /deepseek-ai-dsh-settings-file/behavior:
-  en: 777a080e957fa04d
-  zh: a354f42ff8d1f298
+  en: 39a32a369b4202dc
+  zh: 995b7f1fd0cbe9e7
 /deepseek-ai-dsh-settings-file/model-experience:
   en: 6ff942f87d009dc5
   zh: f59d8c6248f0068c
@@ -30,8 +30,8 @@ document:
   en: 5eb7f0f7d44028f6
   zh: 434f2e22738908a6
 /deepseek-ai-dsh-settings-file/known-limitations-and-deferred-work:
-  en: 69b8a4fba9a7f897
-  zh: 133653d313e27b09
+  en: 375a56f9289656c5
+  zh: c83157d0bc836f6d
 /deepseek-ai-dsh-settings-file/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

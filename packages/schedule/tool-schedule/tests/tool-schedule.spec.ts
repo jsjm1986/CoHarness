@@ -44,6 +44,7 @@ describe('Schedule model tools', () => {
       expect(test.ctx.tools.get(name)).toBeUndefined()
       expect(test.ctx.tools.get(name, agentFor(test.ctx, `unrelated-${name}`))).toBeUndefined()
     }
+    expect(test.ctx.tools.get('schedule_create', test.agent)?.description).toContain('If delivery could not be confirmed, it may repeat.')
   })
 
   it('refuses a call dispatched without a caller Agent in every tool', async () => {
@@ -73,6 +74,7 @@ describe('Schedule model tools', () => {
       ['schedule_create', { prompt: 'Check', after_seconds: 60, title: 'Check' }],
       ['schedule_list', {}],
       ['schedule_delete', { id: 'task-1' }],
+      ['schedule_delete', { id: ' ' }],
       ['schedule_update', { id: 'task-1', title: 'Check' }],
     ] as const
     for (const [name, args] of cases) {

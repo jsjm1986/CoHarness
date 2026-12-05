@@ -35,7 +35,7 @@ Deployment consumers must verify runtime identity, stop writers, exclude project
 <details>
 <summary>Implementation internals</summary>
 
-Descriptor identity checks reject replacement files between validation and access. Reads remain bounded if the inventory grows concurrently; the 16 MiB limit applies to ownership metadata, not application files. Malformed, incomplete, oversized and link-shaped inventories fail. File flush and POSIX directory flush precede successful registration.
+Registration normalizes the inventory path and reads the winning inventory when a concurrent writer creates it first. Append opens the existing file without following its final link and checks descriptor identity before writing. Reads remain bounded if the inventory grows concurrently; the 16 MiB limit applies to ownership metadata, not application files. Malformed, incomplete, oversized and link-shaped inventories fail. File flush and POSIX directory flush precede successful registration.
 
 
 </details>

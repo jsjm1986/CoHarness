@@ -76,7 +76,7 @@ export class DeploymentContextRuntime {
 
   private schedule(elapsedMs = 0): void {
     clearTimeout(this.timer)
-    if (this.disposed || !this.managed || this.account === undefined || globalThis.document.visibilityState === 'hidden') return
+    if (this.disposed || !this.managed || this.account === undefined || (typeof globalThis.document !== 'undefined' && globalThis.document.visibilityState === 'hidden')) return
     const interval = this.store.getSnapshot().context?.refreshAfterMs ?? this.timing.retryAfterMs
     this.timer = setTimeout(() => { void this.refresh() }, Math.max(0, interval - elapsedMs))
   }

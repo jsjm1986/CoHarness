@@ -19,9 +19,19 @@ describe('storage helper failures', () => {
   it.each(stages)('classifies %s I/O failures before returning them to the consumer', async (stage) => {
     const b = await storageFixture(cleanups), original = await b.createSession(), storage = new TranslationStorage(b.ctx)
     let observed: unknown
+    let failRead = false
+    const open = b.ctx.sessionPersistence.open.bind(b.ctx.sessionPersistence)
+    vi.spyOn(b.ctx.sessionPersistence, 'open').mockImplementation(async (...args) => {
+      const handle = await open(...args), read = handle.read.bind(handle)
+      vi.spyOn(handle, 'read').mockImplementation(async (...readArgs) => {
+        if (failRead) throw new Error('private storage path or source')
+        return read(...readArgs)
+      })
+      return handle
+    })
     const outcome = await storage.run(original.id, identity, new AbortController().signal, async (log) => {
       const seq = stage === 'result' ? await log.request(identity) : SessionSeq(0)
-      vi.spyOn(b.ctx.sessionPersistence, 'open').mockRejectedValueOnce(new Error('private storage path or source'))
+      failRead = true
       try {
         if (stage === 'request') await log.request(identity)
         else await log.result(seq, 'complete')

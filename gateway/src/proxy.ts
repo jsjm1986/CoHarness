@@ -14,7 +14,7 @@ import {
 import type { UserRow, StreamSessionQualification } from './auth.ts'
 import type { GatewayConfig } from './config.ts'
 import type { EffectiveGrant } from './projects.ts'
-import { gateCopy, gateLanguage, stoppedPage, waitingPage, type GatePageLanguage } from './html.ts'
+import { gateCopy, gateLanguage, stoppedPage, TOP_LEVEL_FRAME_POLICY, waitingPage, type GatePageLanguage } from './html.ts'
 import { RuntimeLeaseUnavailableError, RuntimeStartBlockedError, runtimeTargetOf, type ProjectRuntime, type RuntimeTarget, type RuntimePreparationId } from './instances.ts'
 import { PRINCIPAL_HEADER, type GatewayPrincipalClaims, type GatewayPrincipalSigner, type PrincipalScope } from './principal.ts'
 import { isExplicitSessionRequest, isPreparedSessionRequest, isReadyRuntimeRead, isRuntimeAssetRequest, runtimeRequestPath } from './runtime-request-path.ts'
@@ -24,7 +24,8 @@ import { NODE_SERVICE_TARGET_HEADER } from './node-service-stream.ts'
 import type { ReadySessionOutcome } from './performance-observer.ts'
 import { ComputerAccessError } from './computer-access.ts'
 import { BOOTSTRAP_PRELOAD_HEADER, sendDeferredRuntimeBootstrap } from './deferred-runtime-bootstrap.ts'
-import { httpConnectionFields } from './http-connection-fields.ts'
+import { httpConnectionFields, scrubUpstreamBrowserState } from './http-connection-fields.ts'
+import { gatewayClientAddress } from './login-source.ts'
 import { RuntimeAssetUnavailableError, type PostgresRuntimeAssetAdmission } from './runtime-asset-admission.ts'
 import { parseCookies, SESSION_COOKIE, type GatewayAccessInvalidation, type GatewayDeps, type GatewayHandlers, type GatewayRequestContext, type ReadyEventHandler, type ReadySessionHandler, type ProxyHandler, type UpgradeHandler } from './server.ts'
 
@@ -111,6 +112,7 @@ export function createProxyHandlers(
   localStopGate?: GatewayHandlers['runtimePersonalExecutionStopGate'],
 ): { proxy: ProxyHandler; readySession: ReadySessionHandler; readyEvent: ReadyEventHandler; upgrade: UpgradeHandler; invalidateAccess: GatewayAccessInvalidation; streamPrincipals?: StreamPrincipalLeases; close(): void } {
   const { cfg, instances, audit, projects } = deps
+  const clientIp = gatewayClientAddress(cfg.trustedProxies)
   const server = httpProxy.createProxyServer({
     xfwd: true,
     // Bounds upstream connect and time to first byte only: STREAMING_MEDIA_TYPES
@@ -169,9 +171,10 @@ export function createProxyHandlers(
     qualify: (token, context) => qualifyStream(token, context, true),
   })
   server.on('proxyReqWs', upstream => {
-    if (deps.nodeServiceIdentity === undefined) return
+    upstream.prependOnceListener('response', (response: IncomingMessage) => scrubUpstreamBrowserState(response.headers))
     upstream.prependOnceListener('upgrade', (response: IncomingMessage) => {
-      response.headers[NODE_SERVICE_TARGET_HEADER] = deps.nodeServiceIdentity!.nodeId
+      scrubUpstreamBrowserState(response.headers)
+      if (deps.nodeServiceIdentity !== undefined) response.headers[NODE_SERVICE_TARGET_HEADER] = deps.nodeServiceIdentity.nodeId
     })
   })
   const invalidateAccess: GatewayAccessInvalidation = (subject) => {
@@ -224,6 +227,13 @@ export function createProxyHandlers(
   }
   server.on('proxyRes', (proxyResponse, req, res) => {
     for (const name of httpConnectionFields(proxyResponse.headers.connection)) delete proxyResponse.headers[name]
+    scrubUpstreamBrowserState(proxyResponse.headers)
+    const applicationCookies = proxyResponse.headers['set-cookie']
+    const gatewayCookies = res.getHeader('set-cookie')
+    if (applicationCookies !== undefined && gatewayCookies !== undefined) {
+      proxyResponse.headers['set-cookie'] = [...applicationCookies,
+        ...(Array.isArray(gatewayCookies) ? gatewayCookies : [String(gatewayCookies)])]
+    }
     // Runtime plugins cannot replace the Gateway's response identity or timing ID.
     delete proxyResponse.headers['x-dsh-runtime-id']
     delete proxyResponse.headers['x-dsh-operation-id']
@@ -257,12 +267,13 @@ export function createProxyHandlers(
     const { governance, pluginState } = deps
     const { dshHome, user, project } = runtime
     const retained = runtime.retainedData ? { existingHome: true as const } : undefined
+    const grantProjection = { ...retained, systemd: cfg.launcher === 'systemd' }
     const prepareGrants = async (): Promise<void> => {
       if (user !== undefined) {
-        writeRuntimeGrantsFile(dshHome, await runtimeDirectoryGrants(user, projects), cfg.usersRoot, retained)
+        writeRuntimeGrantsFile(dshHome, await runtimeDirectoryGrants(user, projects), cfg.usersRoot, grantProjection)
       } else {
         if (project === undefined) throw new Error(`runtime ${runtime.runtimeKey} has no owner facts`)
-        writeRuntimeGrantsFile(dshHome, projectRuntimeGrants(cfg, project), cfg.projectRuntimesRoot, retained)
+        writeRuntimeGrantsFile(dshHome, projectRuntimeGrants(cfg, project), cfg.projectRuntimesRoot, grantProjection)
       }
     }
     const prepareGovernance = async (): Promise<void> => {
@@ -306,7 +317,7 @@ export function createProxyHandlers(
   function refuseStopped(req: IncomingMessage, res: ServerResponse, context: GatewayRequestContext, lang: GatePageLanguage): void {
     res.setHeader('cache-control', 'no-store')
     if (wantsHtml(req)) {
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': TOP_LEVEL_FRAME_POLICY })
       const handoff = deps.projectDecisions !== undefined && context.scope.kind === 'project' && !context.scope.steward && context.environment !== undefined
         ? { projectId: context.scope.projectId, runtimeId: context.environment.id, nodeId: context.environment.nodeId, principalId: context.user.id } : undefined
       res.end(stoppedPage(targetFor(context), lang, handoff))
@@ -412,7 +423,7 @@ export function createProxyHandlers(
         await request.admission
         const retryHeaders = { 'cache-control': 'no-store', 'retry-after': '2' }
         if (wantsHtml(req)) {
-          res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', ...retryHeaders })
+          res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': TOP_LEVEL_FRAME_POLICY, ...retryHeaders })
           res.end(waitingPage(lang))
         } else {
           res.writeHead(503, { 'content-type': 'application/json', ...retryHeaders })
@@ -454,6 +465,7 @@ export function createProxyHandlers(
     const originalUrl = req.url
     const token = parseCookies(req.headers.cookie).get(SESSION_COOKIE)
     const lang = gateLanguage(req.headers.cookie)
+    const ip = clientIp(req)
     delete req.headers[PRINCIPAL_HEADER]
     scrubRuntimeHeaders(req)
     await synchronizeAccess(context.forwardedAccessRevision)
@@ -503,7 +515,7 @@ export function createProxyHandlers(
         }
         const retryHeaders = { 'cache-control': 'no-store', 'retry-after': '2' }
         if (wantsHtml(req)) {
-          res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', ...retryHeaders })
+          res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': TOP_LEVEL_FRAME_POLICY, ...retryHeaders })
           res.end(waitingPage(lang))
         } else {
           res.writeHead(503, { 'content-type': 'application/json', ...retryHeaders })
@@ -523,7 +535,7 @@ export function createProxyHandlers(
         return
       }
       if (res.destroyed) return
-      await forwardRuntime(req, res, context, ready)
+      await forwardRuntime(req, res, context, ready, ip)
     } finally {
       req.url = originalUrl
       if (operationLease) {
@@ -539,7 +551,7 @@ export function createProxyHandlers(
 
   async function forwardRuntime(req: IncomingMessage, res: ServerResponse,
     context: Pick<GatewayRequestContext, 'user' | 'scope' | 'environment'>,
-    ready: { port: number; generation: number; target: RuntimeTarget }, deadline?: number,
+    ready: { port: number; generation: number; target: RuntimeTarget }, ip: string, deadline?: number,
     personalDraft?: GatewayPrincipalClaims['personalDraft']): Promise<void> {
     const now = Date.now()
     if (deadline !== undefined && deadline <= now) throw new RuntimeAssetUnavailableError(409, 'RUNTIME_LEASE_UNAVAILABLE')
@@ -564,7 +576,7 @@ export function createProxyHandlers(
           action: 'api',
           methodPath: `${req.method} ${pathname}`,
           status: res.statusCode,
-          ip: req.socket.remoteAddress ?? '',
+          ip,
           ...(context.environment === undefined ? {} : { detail: JSON.stringify({
             runtimeId: context.environment.id, nodeId: context.environment.nodeId, generation: ready.generation,
           }) }),
@@ -628,7 +640,7 @@ export function createProxyHandlers(
     })
   }
 
-  const readySession: ReadySessionHandler = async (req, res, { actor, forwarded, managedPersonalRead, observe, ...selection }) => {
+  const readySession: ReadySessionHandler = async (req, res, { actor, sessionToken, forwarded, observe, ...selection }) => {
     const monitor = deps.accessMonitor
     const route = forwarded === undefined ? 'ordinary' : 'forwarded'
     if (sessionAdmission === undefined || principalSigner === undefined || instances.retainReadySession === undefined
@@ -658,25 +670,13 @@ export function createProxyHandlers(
     }
     try {
       const issuer = forwarded === undefined ? undefined : { nodeId: forwarded.claims.issuerNode, publicKey: forwarded.issuerPublicKey }
-      const approved = managedPersonalRead === true ? forwarded?.claims.context?.personalRead : undefined
-      const delegated = approved !== undefined && approved.expiresAt > Date.now()
-        && monitor.matchesRevision?.(BigInt(approved.accessRevision)) === true ? approved : undefined
       const projectRead = req.method === 'POST' && (runtimeRead
         || url.pathname === '/api/prepare/v1/session.history' && !url.searchParams.has('dshRestore'))
       const recordStartActivity = target.kind === 'project' ? !projectRead
         : !runtimeRead && !isPreparedSessionRequest(req.method, url.pathname)
       const retained = await timeOperation('admit', () => instances.retainReadySession!(target, async (generation) => {
         if (res.destroyed) return null
-        if (delegated === undefined) {
-          return sessionAdmission.admitSession({ ...selection, actorId: actor.id }, generation, issuer, recordStartActivity)
-        }
-        if (delegated.generation !== generation || !monitor.matchesRevision?.(BigInt(delegated.accessRevision))) {
-          return null
-        }
-        const { port, launchStamp, startedAt, ...authority } = delegated
-        operationPhase('nodePreparedRead')()
-        return { ...authority, user: actor, scope: { kind: 'personal' as const },
-          snapshot: { target, port, generation, launchStamp, startedAt, state: 'ready' } }
+        return sessionAdmission.admitSession({ ...selection, actorId: actor.id, sessionToken }, generation, issuer, recordStartActivity)
       }))
       release = retained?.release
       if (res.destroyed) { report('cancelled'); return true }
@@ -686,9 +686,7 @@ export function createProxyHandlers(
       if (scope.kind === 'personal' && (user.homePath !== actor.homePath || user.role !== actor.role)) {
         throw new RuntimeAssetUnavailableError(403, 'access-revoked')
       }
-      const authorityCurrent = delegated === undefined
-        ? await timeOperation('accessSync', () => monitor.synchronizeTo!(BigInt(accessRevision)))
-        : monitor.matchesRevision?.(BigInt(accessRevision)) === true
+      const authorityCurrent = await timeOperation('accessSync', () => monitor.synchronizeTo!(BigInt(accessRevision)))
       if (!authorityCurrent || expiresAt <= Date.now()) throw new RuntimeAssetUnavailableError(409, 'RUNTIME_LEASE_UNAVAILABLE')
       if (res.destroyed) { report('cancelled'); return true }
       const localVerdict = releaseDraftWriter === undefined ? undefined : localStopGate?.()
@@ -696,16 +694,17 @@ export function createProxyHandlers(
       if (forwarded !== undefined && !forwarded.consume()) throw new RuntimeAssetUnavailableError(409, 'RUNTIME_LEASE_UNAVAILABLE')
       expiry = setTimeout(cancel, Math.min(2_147_483_647, expiresAt - Date.now()))
       expiry.unref()
+      const ip = clientIp(req)
       delete req.headers[PRINCIPAL_HEADER]
       scrubRuntimeHeaders(req)
       res.setHeader('x-dsh-principal-id', String(user.id))
       res.setHeader('x-dsh-runtime-id', selection.runtimeId)
-      const personalDraft = scope.kind !== 'personal' || delegated !== undefined ? undefined
+      const personalDraft = scope.kind !== 'personal' ? undefined
         : releaseDraftWriter !== undefined ? 'prepare'
         : localStopGate !== undefined && req.method === 'POST' && url.pathname === '/api/admit/v1/session.prompt' ? 'admit-input' : undefined
-      report(delegated === undefined ? 'ready' : 'delegated')
+      report('ready')
       await forwardRuntime(req, res, { user, scope, environment: { id: selection.runtimeId, nodeId: selection.nodeId } },
-        snapshot, expiresAt, personalDraft)
+        snapshot, ip, expiresAt, personalDraft)
       return true
     } catch (error) {
       if (res.destroyed) { report('cancelled'); return true }

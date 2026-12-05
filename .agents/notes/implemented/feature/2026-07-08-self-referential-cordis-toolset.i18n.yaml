@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-07-08-self-referential-cordis-toolset.md
 document:
-  en: dde0f860bc8946b4b952bd194879fdd2b91b7c4d
-  zh: 03d6e8e6b0c7583772431a24691606dc70cf56fa
+  en: 985fe3d350cce4b5188ef68af608df4edb9cffbf
+  zh: 3007b7c835dcc3f24475fda4a85259788a4b0e9e
 /agent-note-the-self-referential-cordis-toolset:
   en: a40ef3a00d9b112a
   zh: 4dbb5717926cf838
@@ -21,8 +21,8 @@ document:
   en: 58290aeadf104400
   zh: fb4dff6ae17d864f
 /agent-note-the-self-referential-cordis-toolset/decision/the-internal-group-and-temporary-plugin-lifecycle:
-  en: fbc5cb61c6bb3f27
-  zh: 7843b0eb30a6eb19
+  en: 04c0a639031d1360
+  zh: 24ac9ea781251d64
 /agent-note-the-self-referential-cordis-toolset/decision/cross-mount-composition-via-provide-inject:
   en: c1b4b8f9ae167995
   zh: 9fedf440aafdf75d

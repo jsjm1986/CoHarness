@@ -29,6 +29,7 @@ function processFixture(options: { missingPipe?: boolean; writeError?: boolean }
   const state = { unconfirmed: false, observationError: undefined as Error | undefined }
   const terminate = vi.fn(() => { done.resolve({ exitCode: null, signal: 'SIGTERM' }) })
   const handle: SubprocessHandle = {
+    pid: undefined,
     stdin, stdout: options.missingPipe ? undefined : stdout, stderr, control: undefined, collected: {}, done: done.promise, terminate,
     async waitForExit() { if (state.observationError !== undefined) throw state.observationError; return !state.unconfirmed },
   }
@@ -48,7 +49,7 @@ function owned(options: Parameters<typeof processFixture>[0] = {}) {
       fixture.stdin.destroy(); fixture.stdout.destroy(); fixture.stderr.destroy(); logger.mockRestore()
     }
   })
-  return { ctx, owner, fixture, reported, transport: owner.transport() }
+  return { ctx, owner, fixture, reported, transport: owner.transport(config) }
 }
 
 it.each(['processGraceMs', 'processCloseTimeoutMs', 'startupTimeoutMs'] as const)('refuses invalid configured %s before allocating an owner', (name) => {
@@ -98,7 +99,7 @@ it('contains a malformed JSON-RPC message and closes its managed range', async (
   expect(test.fixture.terminate).toHaveBeenCalled()
 })
 
-it('contains a message consumer failure and a close observer failure after confirmed termination', async () => {
+it('contains a message consumer failure and a close observer failure while terminating', async () => {
   const test = owned()
   test.transport.onmessage = () => { throw new Error('message observer failed') }
   test.transport.onclose = () => { throw new Error('close observer failed') }
@@ -121,15 +122,39 @@ it('reports a process failure whose rejection does not contain an Error', async 
 
 it.each(['unconfirmed', 'observationError'] as const)('retains and retries a failed managed range observation: %s', async (failure) => {
   const test = owned()
+  const close = vi.fn()
+  test.transport.onclose = close
   await test.transport.start()
   if (failure === 'unconfirmed') test.fixture.state.unconfirmed = true
   else test.fixture.state.observationError = new Error('native range observation failed')
   await expect(test.owner.close()).rejects.toThrow('MCP managed process cleanup failed')
   expect(test.owner.owns(test.transport)).toBe(true)
+  expect(close).toHaveBeenCalledOnce()
   test.fixture.state.unconfirmed = false
   test.fixture.state.observationError = undefined
   await test.owner.close()
   expect(test.owner.owns(test.transport)).toBe(false)
+  expect(close).toHaveBeenCalledOnce()
+})
+
+it('reports remote protocol closure while retaining a failed range release for the owner', async () => {
+  const test = owned()
+  const close = vi.fn()
+  const reported = Promise.withResolvers<undefined>()
+  test.transport.onclose = () => { close(); reported.resolve(undefined) }
+  await test.transport.start()
+  test.fixture.state.observationError = new Error('completion report unavailable')
+  test.fixture.done.resolve({ exitCode: 1, signal: null })
+
+  await reported.promise
+  expect(close).toHaveBeenCalledOnce()
+  await expect(test.owner.close()).rejects.toThrow('MCP managed process cleanup failed')
+  expect(test.owner.owns(test.transport)).toBe(true)
+
+  test.fixture.state.observationError = undefined
+  await test.owner.close()
+  expect(test.owner.owns(test.transport)).toBe(false)
+  expect(close).toHaveBeenCalledOnce()
 })
 
 it('joins a process allocated concurrently with owner cancellation before publishing it', async () => {

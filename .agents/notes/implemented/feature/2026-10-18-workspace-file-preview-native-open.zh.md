@@ -10,9 +10,9 @@ Status: implemented
 
 ## Decision
 
-[`WorkspaceFilePreview`](../../../../packages/client/ui-workbench/src/client/components/WorkspaceFilePreview.tsx) 的二进制回退现在在字节窗口上方提供默认应用打开操作，但仅在服务端 Host 具备原生路径打开能力时出现。该操作调用 `workspaces.openPath`——与会话 `openFile` 使用的同一授权 RPC——并通过 `resolveWorkspacePath` 将工作区相对请求路径解析到会话 `cwd` 下。
+[`WorkspaceFilePreview`](../../../../packages/client/ui-workbench/src/client/components/WorkspaceFilePreview.tsx) 的二进制回退在 Host 提供本机桌面时，允许用默认应用打开经核验的私有副本，或在文件管理器定位工作区原文件。应用中的修改只写入副本。两项操作均调用 `workspaces.openPath`——与会话 `openFile` 使用的同一授权 RPC——并通过 `resolveWorkspacePath` 将工作区相对请求路径解析到会话 `cwd` 下。
 
-能力门与会话 `openFile` 的检查完全一致：`connection.isLoopback` 且会话 runtime 目标解析为 `base` 且 Host 描述声明 `executionAuthorityRequired === false` 与 `canOpenPath`。远程/Gateway 会话与项目 runtime 不显示该控件，操作在 RPC 之前即被拒绝。inject 面将门暴露为 `nativeOpenAvailable()`——与 `filesAvailable` 一样在渲染期求值，首个挂载后才到达的能力在下一次渲染出现——以及 `openNativePath(request)`，后者在解析路径前重新校验会话当前 runtime 仍持有该请求（与 `openResource` 相同的所有权围栏）。
+能力门与会话 `openFile` 的检查完全一致：`connection.isLoopback` 且会话 runtime 目标解析为 `base` 且 Host 描述声明 `executionAuthorityRequired === false` 与 `canOpenPath`。远程/Gateway 会话与项目 runtime 不显示该控件，操作在 RPC 之前即被拒绝。inject 面将门暴露为 `nativeOpenAvailable()`——与 `filesAvailable` 一样在渲染期求值，首个挂载后才到达的能力在下一次渲染出现——以及 `openNativePath(request, action)`，后者在解析路径前重新校验会话当前 runtime 仍持有该请求（与 `openResource` 相同的所有权围栏）。
 
 标签把该手势作为可选 `nativeOpen` prop 下传；缺省时回退界面只剩字节预览。打开失败经预览已有的 alert 行呈现，有界字节内容保持显示。
 

@@ -180,6 +180,20 @@ describe('ordinary Job process operations', () => {
     expect(caught).toMatchObject({ api: 'CreateProcessW', win32Code: 5 })
   })
 
+  it.each<Readonly<Record<string, string>>>([
+    { '': 'ordinary value' },
+    { 'APP=MODE': 'ordinary value' },
+    { 'APP\0MODE': 'ordinary value' },
+    { APP_MODE: 'ordinary\0value' },
+  ])('refuses a value that cannot be represented in the native environment block', (env) => {
+    const createProcessW = vi.fn()
+    const createJobObjectW = vi.fn()
+    const bindings = api({ createProcessW, createJobObjectW })
+    expect(() => spawnCurrentTokenJobProcess(bindings, options({ env }))).toThrow('Invalid Windows environment entry')
+    expect(createJobObjectW).not.toHaveBeenCalled()
+    expect(createProcessW).not.toHaveBeenCalled()
+  })
+
   it('resolves the target carrier descriptors and restores their handle flags', () => {
     let startup: Record<string, unknown> | undefined
     const setHandleInformation = vi.fn(() => 1)

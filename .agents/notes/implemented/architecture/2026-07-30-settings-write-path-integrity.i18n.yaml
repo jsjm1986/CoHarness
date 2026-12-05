@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-07-30-settings-write-path-integrity.md
 document:
-  en: eaeb85d15e94be6ddc1912929386365599ef4d21
-  zh: 27c52bd53dad2d5dede8ad054b193d342c20f78f
+  en: 63c7768b476b725d448c7e48fc53f3953947e8df
+  zh: 696d7a389957162e239484cdf47cd277b409d3c9
 /agent-note-settings-write-path-integrity-and-observer-lifecycle:
   en: 0178f54c15b312b1
   zh: cb108997ea3b0f23
@@ -12,11 +12,11 @@ document:
   en: 7d20d60f07db97ed
   zh: 134269fb32d59c30
 /agent-note-settings-write-path-integrity-and-observer-lifecycle/decision:
-  en: a854e60bac8cac0c
-  zh: 6ac3ae91dd1beb47
+  en: 3a3c316d6ca2bd33
+  zh: ebc4bc4b5f700d97
 /agent-note-settings-write-path-integrity-and-observer-lifecycle/alternatives-considered:
-  en: 1e37ea2b38b334fb
-  zh: 6b249ba2c2985b8a
+  en: 6b5f6a33cde95814
+  zh: b2002de747f307fd
 /agent-note-settings-write-path-integrity-and-observer-lifecycle/consequences:
-  en: 83fabec7158be534
-  zh: 0b4823cea23c11d9
+  en: f668777cd4aeda8f
+  zh: 9596dec6a34d7f3e

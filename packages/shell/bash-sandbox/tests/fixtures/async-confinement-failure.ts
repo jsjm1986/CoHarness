@@ -15,6 +15,13 @@ export const name = 'snapshot-async-confinement-failure'
 export async function apply(ctx: Context): Promise<void> {
   let confineCalls = 0
   let spawnCalls = 0
+  const observing = Promise.withResolvers<undefined>()
+  ctx.on('session/event', (_session, event) => {
+    if (event.type === 'tool/call' && event.data.callId === 'async-confinement-result') {
+      observing.resolve(undefined)
+    }
+  }, { global: true })
+  ctx.effect(() => () => { observing.resolve(undefined) })
   const audit = (): void => {
     writeFileSync(join(process.cwd(), 'confinement-audit.json'), JSON.stringify({ confineCalls, spawnCalls }) + '\n')
   }
@@ -36,6 +43,12 @@ export async function apply(ctx: Context): Promise<void> {
       signal?.throwIfAborted()
       confineCalls++
       audit()
+      if (confineCalls === 1) {
+        const release = (): void => { observing.resolve(undefined) }
+        signal?.addEventListener('abort', release, { once: true })
+        try { await observing.promise } finally { signal?.removeEventListener('abort', release) }
+      }
+      signal?.throwIfAborted()
       throw new SandboxUnavailableError(policy.mode, 'fixture asynchronous confinement refused')
     }
   }

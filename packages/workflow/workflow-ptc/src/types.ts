@@ -36,6 +36,8 @@ export interface WorkerInit {
 
 /** One `agent()` child request after the guest validates script options. */
 export interface ChildStartRequest {
+  /** The one-based ordinal assigned by the workflow's agent hook. */
+  seq: number
   /** The child's prompt text. */
   prompt: string
   /** The structured-output schema, if the call passed one (already subset-checked). */

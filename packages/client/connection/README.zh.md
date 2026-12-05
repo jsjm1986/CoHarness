@@ -61,12 +61,14 @@ Host 的 `rpcTimeoutMs` 配置浏览器有界 RPC 调用，默认值保留为 30
 
 共享的一元载体默认通过 16 MiB 字节预算读取成功 JSON 响应；`AbstractApiClient` 与 `InProcessApiClient` 接受正数覆盖值，以便部署选择更小的上限。有界 reader 接受可选的 `AbortSignal`，调用方断开时会取消 response body。超限响应会在 envelope 解析前被拒绝。
 
-通用 RPC 流在调用方中止时显式取消 response reader，包括正在等待下一帧的读取。结束时移除 abort 监听，并等待正文取消完成后再释放 reader；清理同时失败时保留原始读取错误或取消原因。
+通用 RPC 流在调用方中止时显式取消 response reader，包括正在等待下一帧的读取。结束时移除 abort 监听，并等待正文取消完成后再释放 reader；清理同时失败时保留原始读取错误或取消原因。独立的缓冲 RPC 通道使用配置的请求体上限。答复回执以及带 Session ID 的作业请求都发送至所属 Runtime。相对于文档的私有 URL 保留服务所在的挂载前缀。
 
 浏览器 connection 还会按需提供 Gateway 的账户偏好和项目 Provider 设置 transport。账户偏好请求使用同源、revision 校验和不含敏感值的响应，覆盖语言、外观与六项字体字段、忙碌 Enter、会话展示和链接打开偏好；项目模型请求覆盖项目 Provider 描述、加密凭据状态、端点发现和 mutation 应答，凭据值不会进入响应。不提供这些路由的 Host 会让 transport 保持缺失，调用方应显示明确的不可用状态，而不是回退到另一个账户的设置。
 
 <a id="api-browser-trust-fence"></a>
 ## /api 浏览器信任栅栏
+
+Host 应用根在内存中持有一个随机的浏览器直连启动令牌。同一根重载 Connection 后，原启动 URL 仍可使用，即使在重载前更换了 Cookie 签名密钥。新的 Host 根会签发新的启动 URL。Host 凭据提供方单独保管浏览器 Cookie 的签名密钥。更换该密钥后，原 Cookie 会在下次激活 Connection 时失效。
 
 node 半侧在桥接或 upgrade 前守卫 `/api` 下的每个入口（`src/api-request-trust.ts`）。每个请求——无论是否带浏览器标记——`Host` 都必须是回环地址权威、与监听器自身的 bind IP 字面量在任意端口上相等，或与某个 `trustedHosts` 条目匹配：带端口的 `host:port` 条目精确匹配，不带端口的条目匹配任意端口，两侧均按监听器自身的协议做 WHATWG 归一化后比较（DNS rebinding 防御）——不取转发头或 `Origin`。刻意不为无浏览器标记的 HTTP 请求开捷径：明文 HTTP 下浏览器的图片与导航读取既不带 `Origin` 也不带 Fetch-Metadata，因此无标记请求仍可能是被重绑页面发起的、响应可被读走的读取，而 Host 是重绑唯一伪造不了的请求头；WebSocket 浏览器握手会带 `Origin` 并通过同一道比较。非浏览器客户端经由回环地址、监听器的 bind IP 字面量或已声明的权威通过同一道栅栏。当标记存在时，如附带 HTTP(S) `Origin`，则它必须与 Host 权威一致，且 Host 按该 Origin 的协议解析，以支持经由 HTTP 上游的 HTTPS 代理；显式的 `sec-fetch-site: cross-site` 标记一律拒绝。不是纯的、规范形 `host[:port]` 权威的 `trustedHosts` 条目——即 WHATWG 解析读回后与原文不完全一致的——会让插件加载明确报错：否则解析会悄悄授权 `harness.internal/path` 这类笔误里的 hostname，或把悬空冒号、补零端口放大成任意端口授权。HTTP 失败在任何 RPC 分发之前以纯 403 应答，upgrade 失败在启动任何事件流前拒绝握手。非回环组合必须显式信任其服务权威：cordis.yml 中的 `trustedHosts` 与 CLI（命令行界面）的 `--trusted-host` flag 声明具名权威，监听器自身的 bind IP 则独立于该表单独放行。`allowsRemoteAuthorities` 报告 `trustedHosts` 是否放行非回环权威；接受 bind IP 不改变该表。通配的 `dsh web --host` 会在启动时因安全原因被拒绝。这道栅栏是可达性策略，而不是认证；认证运行在它之后。`connection.requestRejection` 随后先询问 `connection/authenticate` provider 监听器——第一个已定义的应答即生效：`'allow'` 无浏览器凭据即放行，`'deny'` 即使存在已签发的 Cookie 或存活启动令牌也拒绝，`undefined` 则先回退到以非 Cookie operator 凭据形式呈现的启动令牌本身——`Authorization: Bearer <token>` 或请求 URL 上的 `?token=`——再回退到 index 路由 `?token` 交换所签发的、按权威绑定的 Cookie。已呈现但错误的 operator 凭据在 Cookie 回退之前以 401 拒绝，而不是借其洗白。Operator 连接携带交互模式——`?interactions=` 或 `x-dsh-interactions` 负责声明，客户端的 `createOperatorTransport` 在每个 API、socket 与通用 RPC URL 上同时设置这两个参数，准入则把模式绑定到请求作用域：未声明的连接默认 `'none'`，收不到任何可回答、结算或转发的交互流量；声明 `'answer'` 则保留页面的完整参与能力。经 TLS 监听器签发的 Cookie 带 `Secure`，并把 `https:` 协议编入其名称与签名 audience，因此 HTTP Cookie 无法在同一权威上认证 TLS 监听器；只有挂载监听器自身的协议决定，而非 `publicUrl` 公告或转发头。同一顺序同时守护 `/api`、通用 RPC 通道、WebSocket upgrade，以及——经由 `connection.authorizeIndex`——在 `frontend-static` 提供之前的 index 本身。provider 放行仍须通过这道栅栏。已注册的 `loopback` 子树与 endpoint 以自身声明的机器栅栏作为全部准入，从不询问 provider。决策记录：[api 浏览器信任边界 Agent Note](../../../.agents/notes/implemented/architecture/2026-07-28-api-browser-trust-boundary.zh.md) 与 [浏览器会话认证 Agent Note](../../../.agents/notes/implemented/architecture/2026-10-01-browser-auth-web-transport.zh.md)。
 
@@ -82,6 +84,8 @@ Host 按 `websocketHeartbeatIntervalMs`（默认 30 秒）向每条打开的下�
 客户端结束连接代次时，WebSocket 读取器丢弃已排队的帧并请求关闭 socket。浏览器完成旧 socket 的关闭流程期间，新连接即可建立。
 
 已认证的浏览器重连时，Mux 打开且 `host.describe` 确认仍是原 Runtime 和所属电脑后，可以提前向对话提供 Mux 帧。消费者只接收现有视图能应用的帧。Host 元数据与其他帧在连接完整就绪后按原顺序交付，连接代次结束时取消其恢复读取。
+
+取消连接代次会立即结束其中的读取。控制器请求两个迭代器收尾，并丢弃晚到的帧和错误，因此自定义传输的清理延迟不会拖住新代次。底层资源仍由自定义传输关闭。
 
 `onFailure` 保留原始 `kind` 和 `error`，并为首次非预期终结附加可选 `diagnostic` 元数据：来源、固定原因分类、opening／connected 阶段、相对耗时，以及可取得的 WebSocket `closeCode`／`wasClean`。普通流 EOF 会报告不带 HTTP 状态的固定 transport error；正常 Client 取消不报告故障。重试 warning 只包含这份元数据，不包含 URL、query、关闭原因文本、错误文本、payload 或 Session ID。`clientGeneration` 仅统计当前 Controller 的连接尝试，不代表 Host 进程代次；关闭码本身不能定位 TLS、代理或服务端故障。首次故障归因的理由见[载体决策](../../../.agents/notes/implemented/architecture/2026-08-04-websocket-downlink-carrier.zh.md)。
 

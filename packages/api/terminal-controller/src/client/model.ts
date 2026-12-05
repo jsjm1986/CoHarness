@@ -202,7 +202,7 @@ export class TerminalView {
       if (!this.lifetime.signal.aborted) {
         this.adopt(info)
       }
-    })().catch((error: unknown) => { this.fail(error) }).finally(() => { this.creation = undefined })
+    })().catch((error: unknown) => { if (!this.stopped()) this.fail(error) }).finally(() => { this.creation = undefined })
     await this.creation
   }
 
@@ -385,7 +385,7 @@ export class TerminalView {
     this.lifetime.abort()
     this.state.set({ phase: 'closed', writable: false })
     this.detach()
-    await Promise.all(this.detaching)
+    await Promise.allSettled([...this.detaching, this.loading, this.creation, this.writes, this.closing])
   }
 
   private detach(): void {

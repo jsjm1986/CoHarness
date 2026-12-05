@@ -17,26 +17,33 @@ function toBuffer(data: RawData): Buffer {
 
 /** `ws` WebSocket presented as a `Duplex`; destroying either side ends both. */
 export class WebSocketDuplex extends Duplex {
-  constructor(private readonly socket: WebSocket) {
+  constructor(private readonly socket: WebSocket, maxMessageBytes: number) {
     super()
     socket.on('message', (data: RawData, isBinary: boolean) => {
+      if (this.destroyed || socket.readyState !== socket.OPEN) return
       if (!isBinary) {
-        this.socket.close(1003)
+        socket.close(1003)
         return
       }
-      this.push(toBuffer(data))
+      const bytes = toBuffer(data)
+      if (this.readableLength + bytes.byteLength > this.readableHighWaterMark + maxMessageBytes) {
+        socket.close(1009)
+        return
+      }
+      if (!this.push(bytes)) socket.pause()
     })
     socket.on('close', () => this.destroy())
     socket.on('error', (error: Error) => this.destroy(error))
   }
 
-  override _read(_size: number): void {}
+  override _read(_size: number): void { this.socket.resume() }
 
   override _write(chunk: Buffer, _encoding: BufferEncoding, callback: (error?: Error | null) => void): void {
     this.socket.send(chunk, { binary: true }, (error?: Error) => { callback(error ?? null) })
   }
 
   override _final(callback: (error?: Error | null) => void): void {
+    if (this.socket.readyState === this.socket.CLOSED) { callback(); return }
     this.socket.once('close', () => { callback() })
     this.socket.close()
   }

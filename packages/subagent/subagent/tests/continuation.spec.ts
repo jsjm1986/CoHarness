@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { readdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -80,7 +80,12 @@ class GatedAdapter extends LlmAdapter {
 const cleanups: Array<() => Promise<void>> = []
 afterEach(async () => {
   const errors: unknown[] = []
-  for (const cleanup of cleanups.splice(0)) {
+  // Teardown runs in reverse acquisition order: a cleanup registered later
+  // may depend on resources an earlier one removes — the cold-resume cases
+  // open a second context on the same persistence root after the root's own
+  // removal cleanup was registered, and Windows refuses to unlink files whose
+  // handles that context still holds open.
+  for (const cleanup of cleanups.splice(0).reverse()) {
     try { await cleanup() } catch (error) { errors.push(error) }
   }
   if (errors.length === 1) throw errors[0]
@@ -124,7 +129,19 @@ async function setupWith(
       // Disposing the whole fiber closes every session's write lease; a bare
       // persistence-fiber dispose would leave agent-owned handles to GC.
       await ctx.fiber.dispose()
-      rmSync(persistedRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+      try {
+        rmSync(persistedRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+      } catch (error) {
+        // Windows removal EPERM means a handle inside the tree is still open;
+        // name the survivors so the leak holder is identifiable from CI logs.
+        const survivors: string[] = []
+        try {
+          for (const entry of readdirSync(persistedRoot, { recursive: true, withFileTypes: true })) {
+            if (entry.isFile()) survivors.push(join(entry.parentPath, entry.name))
+          }
+        } catch { /* tree already gone */ }
+        throw new Error(`continuation cleanup failed; surviving files: ${survivors.join(', ') || '(none readable)'}`, { cause: error })
+      }
     })
   }
   await ctx.plugin(AgentLoop, { agents: [] })
@@ -3658,13 +3675,28 @@ describe('continuable errors', () => {
     await ctx.plugin(SubagentSpawn, { providerName: 'spawn' })
     ctx.llm.registerAdapter(['mock'], adapter)
     const parent = await ctx.agentLoop.create(SessionId('parent'), { provider: 'mock', model: 'mock' })
+    await parent.whenIdle()
     const started = await ctx.subagents.startContinuable(startSpec(parent))
     await vi.waitFor(() => { expect(ctx.agents.get(started.childId)).toBeDefined() })
 
-    // Manager unload uses the same drain, so no child outlives its runtime.
+    const activation = continuationActivations(ctx).get(started.childId)!
+    const finishing = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    const dispose = activation.handle.dispose.bind(activation.handle)
+    activation.handle.dispose = async () => {
+      finishing.resolve(undefined)
+      await release.promise
+      await dispose()
+    }
     const disposal = serviceFiber.dispose()
-    hold.resolve(undefined)
-    await disposal
+    try {
+      await finishing.promise
+      expect(ctx.bail(agentCarrier(parent), 'agent/idle-release-check', { agent: parent })).toBe('busy')
+    } finally {
+      hold.resolve(undefined)
+      release.resolve(undefined)
+      await disposal
+    }
     expect(ctx.agents.get(started.childId)).toBeUndefined()
   })
 })

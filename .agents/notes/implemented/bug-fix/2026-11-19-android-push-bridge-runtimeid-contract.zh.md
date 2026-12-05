@@ -10,11 +10,13 @@ Status: implemented
 
 ## Decision
 
-生产契约要求 runtimeId，测试现已对齐：`CoHarnessPushReceiver` 只会发出带 sessionId + UUID 校验 runtimeId 的 intent,web 侧（`apps/web/src/native-push.ts` 的 `openNotificationSession`）也会拒绝 runtimeId 不匹配 UUID 模式的负载。`NativePushBridgeTest` 中每个 intent 现在都携带 runtimeId,observed 负载在 sessionId、eventSeq 之外同时断言 runtimeId,cold-start 测试还验证投递后 runtimeId extra 被消费移除。`handleNotificationIntent` 另外拒收存在但为空的 runtimeId——此前只检查 null，空串会以空字段投递；守卫现在与 sessionId 对称。
+通知携带原始 Session ID 和所属 Runtime 的 UUID。接收器校验 UUID，原生桥只消费一次 intent。点击 FCM、JPush 或 UnifiedPush 通知会打开该 Runtime，并在文档 URL 的片段中携带 Session ID。经过认证的目标文档消费该片段，核对 Runtime ID，并将 Session 交给现有的选择恢复流程。Host 目录决定会话是否可见。WebView 禁用浏览器存储时也能打开有权访问的 Session。
+
+目标文档负责保存当前账户的会话选择。收到通知的文档可能属于另一个 Runtime，手上没有经过核验的目标作用域来构造存储键。
 
 ## Alternatives considered
 
-- **放宽插件容忍缺失 runtimeId**：否决——receiver、web 监听器与会话路由键（`dsh.sessions.current.v2.{runtimeId}`）都把 runtimeId 当必需；容忍 null 的插件会投递 web 侧立刻丢弃的负载，掩盖配置错误。
+- **允许通知省略 Runtime ID。** 不同 Runtime 中可能出现相同的 Session ID，各投递渠道都需要标识目标 Runtime。
 - **只改测试**：否决，因空 runtimeId 缺口——空串 extra 属于插件应丢弃而非转发的畸形输入；对称守卫只需一个条件。
 
 ## Consequences

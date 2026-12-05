@@ -30,6 +30,10 @@ Document-per-row: each unit table becomes a physical `"u_<unit>_<table>" (key TE
 
 Every write primitive is a single prepared statement — SQLite's per-statement atomicity satisfies the KV contract without explicit transactions, and write ordering stays the caller's responsibility (the domain layer's write chain). Missing directories and database files are created owner-only (`0o700`/`0o600`), matching the session-persistence SQLite backend.
 
+Withdrawal waits for the consumers of this backend instance before closing the SQLite connection.
+
+A file-backed database records its path in the managed-data inventory before schema writes when `DSH_MANAGED_DATA_MANIFEST` is configured. Back up the database after its writers have stopped and closed their connections.
+
 <a id="configuration-schemastery"></a>
 ## Configuration (schemastery)
 

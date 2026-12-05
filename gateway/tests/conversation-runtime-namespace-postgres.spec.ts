@@ -238,16 +238,16 @@ describePg('Runtime-qualified PostgreSQL Session storage', () => {
 
   it('retains a migration predecessor and changes only the selected Runtime generation and search', async () => {
     const [a, b] = owners, id = randomUUID(), batch = randomUUID()
-    for (const owner of [a!, b!]) await owner.repository.append(id, batch, body(owner), header(owner, id))
+    for (const owner of [a!, b!]) await owner.repository.append(id, batch, body(owner), header(owner, id, { agentPreset: 'code' }))
     const before = await a!.repository.load(id)
     const migrated = await a!.repository.migrate(id, 'same-migration-key', before!.revision, 2, (_header, events) => ({
-      sessionFormatVersion: 2, seedLength: null, events: events.map(event => event.seq === 1 ? { ...event, data: { scopeKey: '\u0000', source: { kind: 'user' }, content: [{ type: 'text', text: 'migrated\u0000body' }] } } : event),
+      sessionFormatVersion: 2, seedLength: null, agentPreset: 'ptc', events: events.map(event => event.seq === 1 ? { ...event, data: { scopeKey: '\u0000', source: { kind: 'user' }, content: [{ type: 'text', text: 'migrated\u0000body' }] } } : event),
     }))
     expect(migrated.status).toBe('committed')
-    expect((await a!.repository.load(id))?.header.sessionFormatVersion).toBe(2)
+    expect((await a!.repository.load(id))?.header).toMatchObject({ sessionFormatVersion: 2, agentPreset: 'ptc' })
     expect((await a!.repository.search(a!.organizationId, 'migrated\u0000body')).find(row => row.sessionId === id)?.content).toBe('migrated\u0000body')
     expect((await b!.repository.load(id))?.events).toEqual(body(b!))
-    expect((await b!.repository.load(id))?.header.sessionFormatVersion).toBe(1)
+    expect((await b!.repository.load(id))?.header).toMatchObject({ sessionFormatVersion: 1, agentPreset: 'code' })
     expect((await a!.repository.search(a!.organizationId, 'needle')).filter(row => row.sessionId === id)).toEqual([])
     expect((await b!.repository.search(b!.organizationId, 'needle')).find(row => row.sessionId === id)?.content).toBe(`needle ${b!.label}`)
     const retained = (await pool!.query<{ event: ConversationEvent }>('SELECT event FROM harness.conversation_migrated_events WHERE organization_id=$1 AND runtime_id=$2 AND session_id=$3 ORDER BY seq', [a!.organizationId, a!.runtimeId, id])).rows

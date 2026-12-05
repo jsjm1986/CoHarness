@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for 2026-12-03-exported-activity-push-intent-validation.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-03-exported-activity-push-intent-validation.md
+document:
+  en: 4ff3fe3ba2d9709eafb2e43800358d61b9bb54f0
+  zh: 33e4d4337af9fa29dd018161088e20b9beed08e3
+/agent-note-validate-push-identities-at-the-exported-activity-entry-point:
+  en: 94527b8f0543e3fb
+  zh: f6ef5a78c858d054
+/agent-note-validate-push-identities-at-the-exported-activity-entry-point/problem:
+  en: 061d98884529cb59
+  zh: 2d4b188aae6bc558
+/agent-note-validate-push-identities-at-the-exported-activity-entry-point/decision:
+  en: b9877f63e63e1a1c
+  zh: 72047a2d633d9398
+/agent-note-validate-push-identities-at-the-exported-activity-entry-point/alternatives-considered:
+  en: 345a1d88b0de5627
+  zh: 9cfec6ade2e66ca0
+/agent-note-validate-push-identities-at-the-exported-activity-entry-point/consequences:
+  en: bcbfa85c4f2113db
+  zh: 0693e6e1c73beeda
+/agent-note-validate-push-identities-at-the-exported-activity-entry-point/verification:
+  en: 9a6e37a32f9a5c10
+  zh: 549bfc7c8047db13

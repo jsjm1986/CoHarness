@@ -46,17 +46,26 @@ function assertConfig(config: Config): void {
 /** Register one signed GitHub endpoint on the injected WebServer. */
 export function apply(ctx: Context, config: Config): void {
   assertConfig(config)
-  const route = {
-    kind: 'exact' as const,
-    path: config.path,
-    handler: createGitHubWebhookHandler(ctx, {
+  ctx.effect(function* () {
+    const lifetime = new AbortController()
+    const active = new Set<Promise<void>>()
+    const handle = createGitHubWebhookHandler(ctx, {
       source: config.source,
       secretEnv: credentialRef(config.secretEnv),
       maxBodyBytes: config.maxBodyBytes,
-    }),
-  }
-  ctx.effect(
-    () => ctx.webServer.register(route),
-    `webhook-github: ${config.path}`,
-  )
+    }, lifetime.signal)
+    const dispose = ctx.webServer.register({
+      kind: 'exact',
+      path: config.path,
+      handler: async (request, response) => {
+        if (lifetime.signal.aborted) { request.destroy(); return }
+        const work = Promise.resolve(handle(request, response))
+        active.add(work)
+        try { await work } finally { active.delete(work) }
+      },
+    })
+    yield async () => { await Promise.allSettled(active) }
+    yield () => { lifetime.abort() }
+    yield dispose
+  }, `webhook-github: ${config.path}`)
 }

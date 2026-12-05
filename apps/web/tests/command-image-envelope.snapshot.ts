@@ -23,8 +23,10 @@ async function freshComposer(): Promise<HTMLTextAreaElement> {
 }
 
 /** Paste one tiny PNG into the composer and wait for its rail thumbnail. */
-async function pasteImage(textarea: HTMLTextAreaElement, name: string): Promise<void> {
-  const image = new File([new Uint8Array([137, 80, 78, 71])], name, { type: 'image/png' })
+async function pasteImage(
+  textarea: HTMLTextAreaElement, name: string,
+  image = new File([new Uint8Array([137, 80, 78, 71])], name, { type: 'image/png' }),
+): Promise<void> {
   fireEvent.paste(textarea, {
     clipboardData: {
       items: [{ kind: 'file', type: 'image/png', getAsFile: () => image }],
@@ -94,4 +96,27 @@ it('submits a bare /plan with an image as an image-only plan request', async () 
   }, { timeout: 5_000 })
   expect([...document.querySelectorAll('[role="alert"]')]
     .some(candidate => candidate.textContent?.includes('/plan') ?? false)).toBe(false)
+})
+
+it('reserves a command image while the file is being encoded', async () => {
+  mountAssembledApp()
+  const textarea = await freshComposer()
+  const read = Promise.withResolvers<ArrayBuffer>()
+  const image = new File(['png'], 'pending.png', { type: 'image/png' })
+  Object.defineProperty(image, 'arrayBuffer', { value: () => read.promise })
+  await pasteImage(textarea, image.name, image)
+  fireEvent.change(textarea, { target: { value: '/goal inspect image' } })
+  fireEvent.keyDown(textarea, { key: 'Enter' })
+  try {
+    const remove = screen.getByRole('button', { name: /remove.*pending.png/i })
+    await waitFor(() => { expect(remove.hasAttribute('disabled')).toBe(true) })
+    fireEvent.click(remove)
+    expect(screen.getByAltText(image.name)).toBeTruthy()
+  } finally {
+    read.resolve(new Uint8Array([137, 80, 78, 71]).buffer)
+  }
+  await waitFor(() => {
+    expect(textarea.value).toBe('')
+    expect(screen.queryByAltText(image.name)).toBeNull()
+  }, { timeout: 5_000 })
 })

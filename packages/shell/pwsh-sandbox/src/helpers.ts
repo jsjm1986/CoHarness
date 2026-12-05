@@ -9,7 +9,7 @@
 /* jscpd:ignore-start */
 import { accessSync, constants, statSync } from 'node:fs'
 import type { ShellRunResult } from '@deepseek-ai/dsh-shell'
-import type { RunnerFailureRule } from '@deepseek-ai/dsh-sandbox'
+export { classifyRunnerFailure } from '@deepseek-ai/dsh-sandbox'
 
 /** Node-local spawn codes proven to identify executable resolution or permission failure. */
 const EXECUTABLE_SPAWN_CODES = new Set(['EACCES', 'ENOENT'])
@@ -55,12 +55,6 @@ export function isRunnerSpawnFailure(
   return syscall === 'spawn' || syscall === exactSyscall
 }
 
-/** Fatal runner evidence retained for infrastructure-error detail. */
-interface RunnerFailureMatch {
-  /** The original stderr line that matched a fatal signature. */
-  detail: string
-}
-
 /**
  * Classify a failed run against the selected backend's denial dialect.
  * @param result - settled foreground run.
@@ -69,40 +63,6 @@ interface RunnerFailureMatch {
  */
 export function classifyDenial(result: ShellRunResult, signatures: readonly string[]): boolean {
   return matchesSignature(result.exitCode, result.stderr.text, signatures)
-}
-
-/**
- * Classify one settled process against the selected backend's structured
- * runner-failure rules. Each rule requires a nonzero exit, its optional
- * exit-code gate, and a fatal signature on one stderr line after exact
- * informational lines are excluded.
- * @param exitCode - process exit code; null means signal termination.
- * @param stderr - collected stderr text, left unchanged.
- * @param rules - structured runner-failure rules from the active wrap.
- * @returns the first matching fatal line, or undefined when evidence is insufficient.
- */
-export function classifyRunnerFailure(
-  exitCode: number | null,
-  stderr: string,
-  rules: readonly RunnerFailureRule[],
-): RunnerFailureMatch | undefined {
-  if (exitCode === null || exitCode === 0) return undefined
-  const lines = stderr.split(/\r?\n/)
-  for (const rule of rules) {
-    if (rule.allowedExitCodes !== undefined && !rule.allowedExitCodes.includes(exitCode)) continue
-    const informationalLines = new Set((rule.informationalLines ?? []).map(line => line.toLowerCase()))
-    // An empty or whitespace-only substring is not meaningful runner evidence.
-    // Ignore it while keeping any valid signatures beside it active.
-    const fatalSignatures = rule.fatalSignatures
-      .filter(signature => signature.trim().length > 0)
-      .map(signature => signature.toLowerCase())
-    for (const line of lines) {
-      const lowered = line.toLowerCase()
-      if (informationalLines.has(lowered)) continue
-      if (fatalSignatures.some(signature => lowered.includes(signature))) return { detail: line }
-    }
-  }
-  return undefined
 }
 
 /**

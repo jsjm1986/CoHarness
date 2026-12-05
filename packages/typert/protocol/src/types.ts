@@ -642,6 +642,8 @@ export interface TypertClientRemote extends TypertRemoteNamespaceMap {
 export interface TypertGatewayAuthorizationRequest {
   /** Absent before lookup; stream-item checks an already admitted domain stream. */
   readonly phase?: 'stream-item'
+  /** Present for a call whose result is consumed as a stream. */
+  readonly mode?: 'stream'
   /** Canonical `<namespace>/<method>` endpoint. */
   readonly endpoint: string
   /** Cordis Service key selected by the invocation descriptor. */
@@ -955,8 +957,30 @@ export interface TypertRegistryContract {
   readonly resources: TypertResourceRegistry
 }
 
+/**
+ * Authorization supplied by the Host for managed Remote dispatch.
+ * The gateway verifies that the same provider still owns an in-flight request.
+ */
+export interface TypertHostRequestPolicy {
+  /**
+   * Check a request before lookups or before emitting a stream item.
+   * @param request - decoded Remote request.
+   * @returns completion after the authorization check.
+   */
+  authorize(request: TypertGatewayAuthorizationRequest): void | Promise<void>
+  /**
+   * Invoke the resolved method with the selected request authority.
+   * @param request - authorized Remote request after lookups.
+   * @param next - continuation for the resolved invocation.
+   * @returns the result under the selected authority.
+   */
+  invoke(request: TypertGatewayAuthorizationRequest, next: () => Promise<unknown>): Promise<unknown>
+}
+
 declare module '@deepseek-ai/cordis' {
   interface Context {
+    /** Host authorization provider, withdrawn when its plugin unloads. */
+    typertHostRequestPolicy: TypertHostRequestPolicy
     typert: TypertRegistryContract
     /**
      * The Remote call this Context was derived for, or `undefined` on a

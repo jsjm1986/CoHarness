@@ -14,7 +14,7 @@ import { decideDeny, type ResolveTarget } from './guard.ts'
 import type { Grant } from './grants.ts'
 
 /**
- * Register the directory guard on `tools/pre-execute`. Denies fs tool calls that
+ * Check directory grants before approval and at the shared tool dispatch guard. Denies fs tool calls that
  * resolve outside the caller's grants; delegates every tool without a known path
  * argument (bash and other opaque tools stay bounded by the sandbox/kernel layer).
  * Relative paths use the Session working directory that the fs tools resolve
@@ -24,18 +24,20 @@ import type { Grant } from './grants.ts'
  * @returns the listener disposer (also unwound automatically on plugin unload).
  */
 export function registerGuard(ctx: Context, getGrants: () => readonly Grant[]): () => void {
+  const check = (exec: ToolExecution) => {
+    const cwd = () => exec.agent === undefined ? process.cwd() : ctx.workingDirectory.ensure(exec.agent, exec.signal)
+    const resolveTarget: ResolveTarget = async (path, base) =>
+      ctx.fs.processPath(await ctx.fs.resolve(path, { cwd: base, signal: exec.signal }))
+    return decideDeny(exec, getGrants(), cwd, resolveTarget)
+  }
   const stopTools = ctx.on(
     'tools/pre-execute',
     async (exec: ToolExecution, next: () => Promise<PreToolDecision>): Promise<PreToolDecision> => {
-      const cwd = exec.agent === undefined
-        ? process.cwd()
-        : await ctx.workingDirectory.ensure(exec.agent, exec.signal)
-      const resolveTarget: ResolveTarget = async (path, base) =>
-        ctx.fs.processPath(await ctx.fs.resolve(path, { cwd: base, signal: exec.signal }))
-      const reason = await decideDeny({ name: exec.name, arguments: exec.arguments }, getGrants(), cwd, resolveTarget)
+      const reason = await check(exec)
       return reason === null ? next() : { kind: 'deny', reason }
     },
   )
+  const stopDispatch = ctx.tools.guard(async exec => (await check(exec)) ?? undefined)
   const stopFiles = ctx.on('workspace-files/authorize', (_sessionId, path) => {
     if (classify(getGrants(), path) === 'none') throw new FsError('Workspace path is outside authorized directories', 'FS_PERMISSION_DENIED')
   })
@@ -45,5 +47,5 @@ export function registerGuard(ctx: Context, getGrants: () => readonly Grant[]): 
       throw new FsError('Tool path is outside the granted directories for this operation', 'FS_PERMISSION_DENIED')
     }
   })
-  return () => { stopTools(); stopFiles(); stopTargets() }
+  return () => { stopTools(); stopDispatch(); stopFiles(); stopTargets() }
 }

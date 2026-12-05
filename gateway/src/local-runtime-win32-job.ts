@@ -1,8 +1,7 @@
 /**
- * Kernel Job Object ownership for Windows runtime trees and process-creation fencing.
- * A kill-on-close Job ends every assigned process when its last handle closes, so a
- * supervisor death of any kind cannot orphan the runtime tree it owned. Process
- * creation times fence recorded PIDs against reuse before any kill decision.
+ * Kernel Job Object ownership for Windows Runtime generations.
+ * The supervisor joins the Job before spawning work. Recovery uses its private
+ * generation name to confirm that no members remain.
  */
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
@@ -10,28 +9,31 @@ import { join } from 'node:path'
 type NativePtr = unknown
 interface Kernel32 {
   openProcess(access: number, inherit: number, pid: number): NativePtr
-  getCurrentProcess(): NativePtr
-  getProcessTimes(process: NativePtr, creation: Buffer, exit: Buffer, kernel: Buffer, user: Buffer): number
-  createJobObjectW(attributes: null, name: null): NativePtr
+  createJobObjectW(attributes: null, name: string): NativePtr
+  openJobObjectW(access: number, inherit: number, name: string): NativePtr
+  queryInformationJobObject(job: NativePtr, cls: number, information: Buffer, length: number, returnedLength: null): number
   setInformationJobObject(job: NativePtr, cls: number, information: Buffer, length: number): number
   assignProcessToJobObject(job: NativePtr, process: NativePtr): number
   terminateJobObject(job: NativePtr, exitCode: number): number
   closeHandle(handle: NativePtr): number
   getLastError(): number
+  setLastError(code: number): void
 }
 type NativeLibrary = { func(abi: string, name: string, result: string, args: string[]): unknown }
 
-// AssignProcessToJobObject requires SET_QUOTA | TERMINATE on the process handle;
-// QUERY_LIMITED_INFORMATION covers GetProcessTimes and exit-code reads.
-const PROCESS_JOB_ACCESS = 0x0100 | 0x0001 | 0x1000
-const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+// AssignProcessToJobObject requires PROCESS_SET_QUOTA and PROCESS_TERMINATE.
+const PROCESS_JOB_ACCESS = 0x0100 | 0x0001
+const JOB_OBJECT_QUERY = 0x0004
+const JOB_OBJECT_TERMINATE = 0x0008
+const JobObjectBasicAccountingInformation = 1
 const JobObjectExtendedLimitInformation = 9
 const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
 const JOBOBJECT_EXTENDED_LIMIT_SIZE = 144
 const JOBOBJECT_EXTENDED_LIMIT_FLAGS_OFFSET = 16
-const FILETIME_EPOCH_OFFSET_100NS = 116_444_736_000_000_000n
-/** Creation-time equality window: recorded millisecond precision plus clock granularity. */
-const CREATION_TOLERANCE_MS = 4
+const JOBOBJECT_BASIC_ACCOUNTING_SIZE = 48
+const JOBOBJECT_ACTIVE_PROCESSES_OFFSET = 40
+const ERROR_FILE_NOT_FOUND = 2
+const ERROR_ALREADY_EXISTS = 183
 
 let kernel32: Kernel32 | undefined
 function bindings(): Kernel32 {
@@ -42,14 +44,15 @@ function bindings(): Kernel32 {
     const lib = ffi.load(join(system, 'System32', 'kernel32.dll'))
     kernel32 = {
       openProcess: lib.func('__stdcall', 'OpenProcess', 'void *', ['uint32', 'int', 'uint32']) as Kernel32['openProcess'],
-      getCurrentProcess: lib.func('__stdcall', 'GetCurrentProcess', 'void *', []) as Kernel32['getCurrentProcess'],
-      getProcessTimes: lib.func('__stdcall', 'GetProcessTimes', 'int', ['void *', 'void *', 'void *', 'void *', 'void *']) as Kernel32['getProcessTimes'],
-      createJobObjectW: lib.func('__stdcall', 'CreateJobObjectW', 'void *', ['void *', 'void *']) as Kernel32['createJobObjectW'],
+      createJobObjectW: lib.func('__stdcall', 'CreateJobObjectW', 'void *', ['void *', 'str16']) as Kernel32['createJobObjectW'],
+      openJobObjectW: lib.func('__stdcall', 'OpenJobObjectW', 'void *', ['uint32', 'int', 'str16']) as Kernel32['openJobObjectW'],
+      queryInformationJobObject: lib.func('__stdcall', 'QueryInformationJobObject', 'int', ['void *', 'int', 'void *', 'uint32', 'void *']) as Kernel32['queryInformationJobObject'],
       setInformationJobObject: lib.func('__stdcall', 'SetInformationJobObject', 'int', ['void *', 'int', 'void *', 'uint32']) as Kernel32['setInformationJobObject'],
       assignProcessToJobObject: lib.func('__stdcall', 'AssignProcessToJobObject', 'int', ['void *', 'void *']) as Kernel32['assignProcessToJobObject'],
       terminateJobObject: lib.func('__stdcall', 'TerminateJobObject', 'int', ['void *', 'uint32']) as Kernel32['terminateJobObject'],
       closeHandle: lib.func('__stdcall', 'CloseHandle', 'int', ['void *']) as Kernel32['closeHandle'],
       getLastError: lib.func('__stdcall', 'GetLastError', 'uint32', []) as Kernel32['getLastError'],
+      setLastError: lib.func('__stdcall', 'SetLastError', 'void', ['uint32']) as Kernel32['setLastError'],
     }
   }
   return kernel32
@@ -63,16 +66,10 @@ function win32Error(api: Kernel32, operation: string): Error {
   return new Error(`${operation} failed with Windows error ${api.getLastError()}`)
 }
 
-function filetimeMs(buffer: Buffer): number {
-  const ticks = buffer.readBigUInt64LE(0)
-  return Number((ticks - FILETIME_EPOCH_OFFSET_100NS) / 10_000n)
+function jobName(nonce: string): string {
+  return `Global\\hgw-runtime-${nonce}`
 }
 
-function creationMsOf(api: Kernel32, process: NativePtr): number {
-  const creation = Buffer.alloc(8), exit = Buffer.alloc(8), kernel = Buffer.alloc(8), user = Buffer.alloc(8)
-  if (api.getProcessTimes(process, creation, exit, kernel, user) === 0) throw win32Error(api, 'GetProcessTimes')
-  return filetimeMs(creation)
-}
 
 /** One kill-on-close Job handle; closing the last handle ends every assigned process. */
 export interface Win32RuntimeJob {
@@ -83,18 +80,25 @@ export interface Win32RuntimeJob {
 }
 
 /**
- * Assign a live child to a fresh kill-on-close Job owned by this process.
- * @param pid - live direct child's process id; its handle stays open while the caller holds it.
- * @returns the caller-owned Job; it must stay open until the runtime tree should die.
+ * Assign a live process to a new generation-specific kill-on-close Job.
+ * @param pid - supervised process to assign before it can start any Runtime work.
+ * @param nonce - private capability from the generation's durable reservation.
+ * @returns the caller-owned Job, retained while its generation may run.
  */
-export function assignRuntimeKillJob(pid: number): Win32RuntimeJob {
+export function assignRuntimeKillJob(pid: number, nonce: string): Win32RuntimeJob {
   const api = bindings()
   const process = api.openProcess(PROCESS_JOB_ACCESS, 0, pid)
   if (isNull(process)) throw win32Error(api, `OpenProcess (pid ${String(pid)})`)
-  const job = api.createJobObjectW(null, null)
+  api.setLastError(0)
+  const job = api.createJobObjectW(null, jobName(nonce))
   if (isNull(job)) {
     api.closeHandle(process)
     throw win32Error(api, 'CreateJobObjectW')
+  }
+  if (api.getLastError() === ERROR_ALREADY_EXISTS) {
+    api.closeHandle(job)
+    api.closeHandle(process)
+    throw new Error('Windows Runtime Job already exists for this generation')
   }
   const information = Buffer.alloc(JOBOBJECT_EXTENDED_LIMIT_SIZE)
   information.writeUInt32LE(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_FLAGS_OFFSET)
@@ -120,35 +124,28 @@ export function assignRuntimeKillJob(pid: number): Win32RuntimeJob {
 }
 
 /**
- * Kernel creation instant of one live process, in Unix epoch milliseconds.
- * @param pid - candidate process id.
- * @returns the creation timestamp, or undefined when no such process exists.
+ * Confirm a generation's named Job is gone or has no members.
+ * @param nonce - private capability from the generation's durable reservation.
+ * @param mode - optional termination of a currently occupied Job before its next observation.
+ * @returns whether the kernel confirms the Job is absent or empty.
  */
-export function win32ProcessCreationMs(pid: number): number | undefined {
+export function win32RuntimeJobEmpty(nonce: string, mode: 'observe' | 'terminate'): boolean {
   const api = bindings()
-  const process = api.openProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid)
-  if (isNull(process)) return undefined
-  try { return creationMsOf(api, process) } finally { api.closeHandle(process) }
-}
-
-/**
- * This process's own kernel creation instant, in Unix epoch milliseconds.
- * The supervisor records it beside `groupPid` so later kill paths can prove the
- * recorded PID still names the same process instead of a reused one.
- * @returns the calling process's kernel creation timestamp.
- */
-export function win32CurrentProcessCreationMs(): number {
-  const api = bindings()
-  return creationMsOf(api, api.getCurrentProcess())
-}
-
-/**
- * Whether a live process id still names the process recorded at launch.
- * @param pid - recorded `groupPid` candidate.
- * @param expectedMs - recorded creation timestamp in Unix epoch milliseconds.
- * @returns false when the PID is dead or was reused by a differently-aged process.
- */
-export function win32ProcessCreationMatches(pid: number, expectedMs: number): boolean {
-  const actual = win32ProcessCreationMs(pid)
-  return actual !== undefined && Math.abs(actual - expectedMs) <= CREATION_TOLERANCE_MS
+  const rights = JOB_OBJECT_QUERY | (mode === 'terminate' ? JOB_OBJECT_TERMINATE : 0)
+  const job = api.openJobObjectW(rights, 0, jobName(nonce))
+  if (isNull(job)) {
+    if (api.getLastError() === ERROR_FILE_NOT_FOUND) return true
+    throw win32Error(api, 'OpenJobObjectW')
+  }
+  try {
+    const accounting = Buffer.alloc(JOBOBJECT_BASIC_ACCOUNTING_SIZE)
+    if (api.queryInformationJobObject(job, JobObjectBasicAccountingInformation, accounting, accounting.length, null) === 0) {
+      throw win32Error(api, 'QueryInformationJobObject')
+    }
+    if (accounting.readUInt32LE(JOBOBJECT_ACTIVE_PROCESSES_OFFSET) === 0) return true
+    if (mode === 'terminate' && api.terminateJobObject(job, 1) === 0) throw win32Error(api, 'TerminateJobObject')
+    return false
+  } finally {
+    if (api.closeHandle(job) === 0) throw win32Error(api, 'CloseHandle (job)')
+  }
 }

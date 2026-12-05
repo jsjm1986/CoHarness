@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
+import { setImmediate } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -12,7 +13,7 @@ import { createHelperHarness } from './fixtures/helper.ts'
 import { runSshHelper } from '../src/helper.ts'
 import { RemoteProcesses } from '../src/helper-processes.ts'
 import { helloSchema, preparedSchema, targetSchema, writeResultSchema } from '../src/schemas.ts'
-import { SSH_MAX_TEXT_STREAMS } from '../src/protocol.ts'
+import { SSH_MAX_TEXT_STREAMS, SSH_PROTOCOL_VERSION } from '../src/protocol.ts'
 
 const entryPath = fileURLToPath(new URL('../src/helper-entry.ts', import.meta.url))
 const nextSchema = z.object({ done: z.boolean(), value: z.string() })
@@ -49,13 +50,13 @@ describe.skipIf(process.platform === 'win32')('SSH helper wire and lifecycle bou
     const test = await createHelperHarness(false)
     try {
       for (const params of [
-        { protocol: 2, workspace: test.root, leaseMs: 3000 },
-        { protocol: 3, workspace: 'relative', leaseMs: 3000 },
-        { protocol: 3, workspace: test.root, leaseMs: 2999 },
+        { protocol: 3, workspace: test.root, leaseMs: 3000 },
+        { protocol: SSH_PROTOCOL_VERSION, workspace: 'relative', leaseMs: 3000 },
+        { protocol: SSH_PROTOCOL_VERSION, workspace: test.root, leaseMs: 2999 },
       ]) await expect(test.client.request('hello', params, helloSchema)).rejects.toThrow()
       const bootstrapPath = `${test.root}/bootstrap.js`
       await writeFile(bootstrapPath, 'export const identity = "test"\n')
-      const facts = await test.client.request('hello', { protocol: 3, workspace: test.root, leaseMs: 3000, bootstrapPath }, helloSchema)
+      const facts = await test.client.request('hello', { protocol: SSH_PROTOCOL_VERSION, workspace: test.root, leaseMs: 3000, bootstrapPath }, helloSchema)
       expect(facts.bootstrapHash).toBe(createHash('sha256').update(await readFile(bootstrapPath)).digest('hex'))
     } finally { await test.close() }
   })
@@ -63,7 +64,7 @@ describe.skipIf(process.platform === 'win32')('SSH helper wire and lifecycle bou
   it('refuses an external bootstrap for an executable helper', async () => {
     const test = await createHelperHarness(false, 30_000, 'executable')
     try {
-      await expect(test.client.request('hello', { protocol: 3, workspace: test.root, leaseMs: 3000, bootstrapPath: '/external/process.js' }, helloSchema))
+      await expect(test.client.request('hello', { protocol: SSH_PROTOCOL_VERSION, workspace: test.root, leaseMs: 3000, bootstrapPath: '/external/process.js' }, helloSchema))
         .rejects.toThrow('embedded PTC bootstrap')
       expect((await test.hello()).kind).toBe('executable')
     } finally { await test.close() }
@@ -108,6 +109,30 @@ describe.skipIf(process.platform === 'win32')('SSH helper wire and lifecycle bou
       expect(next.value.length).toBeGreaterThan(0)
       await test.client.request('fs.streamClose', { id: stream }, z.null())
     } finally { await test.close() }
+  })
+
+  it('releases an unclaimed stream after its claim deadline even if provider cleanup fails', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const returned = vi.fn(async () => { throw new Error('provider stream closure failed') })
+    const spy = vi.spyOn(LocalFileSystem.prototype, 'streamText').mockResolvedValueOnce({
+      [Symbol.asyncIterator]: () => ({ next: async () => ({ done: true, value: undefined }), return: returned }),
+    })
+    let test: Awaited<ReturnType<typeof createHelperHarness>> | undefined
+    try {
+      test = await createHelperHarness(true, 3000)
+      const target = await test.client.request('fs.resolve', { path: 'unclaimed' }, targetSchema)
+      const id = await test.client.request('fs.stream', { target }, z.string())
+      await vi.advanceTimersByTimeAsync(1000)
+      await test.client.request('heartbeat', {}, z.null())
+      expect(returned).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(returned).toHaveBeenCalledOnce()
+      await expect(test.client.request('fs.next', { id }, nextSchema)).rejects.toThrow('Unknown SSH text stream')
+      await expect(test.client.request('heartbeat', {}, z.null())).resolves.toBeNull()
+    } finally {
+      spy.mockRestore()
+      try { await test?.close() } finally { vi.useRealTimers() }
+    }
   })
 
   it('enforces stream capacity before and after overlapping allocation', async () => {
@@ -169,6 +194,98 @@ describe.skipIf(process.platform === 'win32')('SSH helper wire and lifecycle bou
     } finally { release.resolve(stream); spy.mockRestore(); await test.close() }
   })
 
+  it('joins an admitted iterator close when the transport disconnects', async () => {
+    const test = await createHelperHarness()
+    const returning = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    const returned = vi.fn(async () => {
+      returning.resolve(undefined)
+      await release.promise
+      return { done: true as const, value: undefined }
+    })
+    const stream: AsyncIterable<string> = { [Symbol.asyncIterator]: () => ({
+      next: async () => ({ done: false, value: 'fixture line' }),
+      return: returned,
+    }) }
+    const provider = vi.spyOn(LocalFileSystem.prototype, 'streamText').mockResolvedValueOnce(stream)
+    const processClose = vi.spyOn(RemoteProcesses.prototype, 'close')
+    let closeRequest: Promise<PromiseSettledResult<null>[]> | undefined
+    try {
+      const target = await test.client.request('fs.resolve', { path: 'text' }, targetSchema)
+      const id = await test.client.request('fs.stream', { target }, z.string())
+      await expect(test.client.request('fs.next', { id }, nextSchema)).resolves.toEqual({ done: false, value: 'fixture line' })
+      closeRequest = Promise.allSettled([test.client.request('fs.streamClose', { id }, z.null())])
+      await returning.promise
+      await expect(test.client.request('fs.next', { id }, nextSchema)).rejects.toThrow('Unknown SSH text stream')
+      test.controller.abort()
+      // Run the disconnect cleanup's promise continuations while iterator.return is held.
+      await setImmediate()
+      expect(processClose).not.toHaveBeenCalled()
+      release.resolve(undefined)
+      await test.serving
+      expect(returned).toHaveBeenCalledTimes(1)
+      expect(processClose).toHaveBeenCalledTimes(1)
+    } finally {
+      release.resolve(undefined)
+      await closeRequest
+      try { await test.close() }
+      finally { processClose.mockRestore(); provider.mockRestore() }
+    }
+  })
+
+  it('acknowledges helper close after returning an iterator allocated during shutdown', async () => {
+    const test = await createHelperHarness()
+    const allocating = Promise.withResolvers<undefined>()
+    const stopping = Promise.withResolvers<undefined>()
+    const allocation = Promise.withResolvers<AsyncIterable<string>>()
+    const returning = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    const returned = vi.fn(async () => {
+      returning.resolve(undefined)
+      await release.promise
+      return { done: true as const, value: undefined }
+    })
+    const stream: AsyncIterable<string> = { [Symbol.asyncIterator]: () => ({
+      next: async () => ({ done: false, value: 'fixture line' }),
+      return: returned,
+    }) }
+    const provider = vi.spyOn(LocalFileSystem.prototype, 'streamText').mockImplementationOnce((_target, signal) => {
+      signal?.addEventListener('abort', () => { stopping.resolve(undefined) }, { once: true })
+      allocating.resolve(undefined)
+      return allocation.promise
+    })
+    const processClose = vi.spyOn(RemoteProcesses.prototype, 'close')
+    const requests: Promise<unknown>[] = []
+    try {
+      const target = await test.client.request('fs.resolve', { path: 'text' }, targetSchema)
+      const streamRequest = Promise.allSettled([test.client.request('fs.stream', { target }, z.string())])
+      requests.push(streamRequest)
+      await allocating.promise
+      const closeRequest = Promise.allSettled([test.client.request('close', {}, z.null())])
+      requests.push(closeRequest)
+      await stopping.promise
+      allocation.resolve(stream)
+      await returning.promise
+      await setImmediate()
+      expect(processClose).not.toHaveBeenCalled()
+      release.resolve(undefined)
+      expect(await streamRequest).toMatchObject([{ status: 'rejected', reason: { message: 'SSH helper is closing' } }])
+      expect(await closeRequest).toEqual([{ status: 'fulfilled', value: null }])
+      expect(returned).toHaveBeenCalledTimes(1)
+      expect(processClose).toHaveBeenCalledTimes(1)
+      await expect(stat(test.facts!.root)).rejects.toMatchObject({ code: 'ENOENT' })
+    } finally {
+      allocation.resolve(stream)
+      release.resolve(undefined)
+      try { await test.close() }
+      finally {
+        await Promise.all(requests)
+        processClose.mockRestore()
+        provider.mockRestore()
+      }
+    }
+  })
+
   it('removes failed text iterators and reports the underlying filesystem error', async () => {
     const test = await createHelperHarness()
     try {
@@ -179,7 +296,7 @@ describe.skipIf(process.platform === 'win32')('SSH helper wire and lifecycle bou
     } finally { await test.close() }
   })
 
-  it('cancels a pending iterator read and closes it before accepting another read', async () => {
+  it.each(['caller cancellation', 'explicit close'] as const)('closes a pending iterator read after %s', async (action) => {
     const test = await createHelperHarness()
     const entered = Promise.withResolvers<undefined>()
     const pending = Promise.withResolvers<IteratorResult<string>>()
@@ -201,9 +318,10 @@ describe.skipIf(process.platform === 'win32')('SSH helper wire and lifecycle bou
       const id = await test.client.request('fs.stream', { target }, z.string())
       expect(await test.client.request('fs.next', { id }, nextSchema)).toEqual({ done: false, value: 'before wait' })
       const request = test.client.request('fs.next', { id }, nextSchema, controller.signal)
-      const rejected = expect(request).rejects.toThrow('cancelled')
+      const rejected = expect(request).rejects.toThrow(action === 'caller cancellation' ? 'cancelled' : 'SSH text stream closed')
       await entered.promise
-      controller.abort()
+      if (action === 'caller cancellation') controller.abort()
+      else await expect(test.client.request('fs.streamClose', { id }, z.null())).resolves.toBeNull()
       await rejected
       await expect.poll(() => returned.mock.calls.length).toBe(1)
       await expect(test.client.request('fs.next', { id }, nextSchema)).rejects.toThrow('Unknown SSH text stream')

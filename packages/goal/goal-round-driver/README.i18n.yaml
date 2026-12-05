@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/goal/goal-round-driver/README.md
 document:
-  en: 43e4293a489ce39c8c8121da806a2c51478e743e
-  zh: 38eaebe3d3914f95c04966b830ac2784c538e361
+  en: 1c269d3036ed28c972abf3bf7f425b26124568f3
+  zh: 4ff2266df999d1ea028aaa8ae7c43a115ba485b1
 /:
   en: 11beef229412d456
   zh: 61495d48365178df
@@ -21,8 +21,8 @@ document:
   en: 7c6de570764e4f8f
   zh: 13851a10b39bed1e
 /deepseek-ai-dsh-goal-round-driver/round-contract:
-  en: 07f96a4397d2d341
-  zh: 98469b10ff3feffd
+  en: 60604b6ae72d8a72
+  zh: 426a34774cb56a2e
 /deepseek-ai-dsh-goal-round-driver/idle-checkpoint:
   en: f7494844dba18761
   zh: a8e56a632deb7646

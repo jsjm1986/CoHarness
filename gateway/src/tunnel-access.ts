@@ -68,6 +68,8 @@ export interface TunnelAccessDeps {
   startupTimeoutMs: number
   closeTimeoutMs: number
   probeIntervalMs: number
+  /** Current Gateway administrator authority for browser-originated work. */
+  authorizeAdministrator?: (actorUserId: number) => Promise<void>
   /** Explicit binary path override (HGW_CLOUDFLARED). */
   envBinaryPath?: string
   fetchImpl?: typeof fetch
@@ -76,6 +78,8 @@ export interface TunnelAccessDeps {
   spawnQuick?: (bin: string, target: string, options: TunnelLaunchOptions) => TunnelProc | Promise<TunnelProc>
   spawnNamed?: (bin: string, runToken: string, options: TunnelLaunchOptions) => TunnelProc
 }
+
+type TunnelStartAuthority = number | { readonly expectedIntentVersion: number }
 
 export class GatewayTunnelAccess {
   private proc: TunnelProc | null = null
@@ -118,21 +122,55 @@ export class GatewayTunnelAccess {
     if (this.closing) throw new TunnelAccessError(503, 'tunnel-shutting-down')
   }
 
-  private start(work: (signal: AbortSignal) => Promise<TunnelAccessView>): Promise<TunnelAccessView> {
+  private async authorizeAdministrator(actorUserId: number): Promise<void> {
+    if (this.deps.authorizeAdministrator === undefined) throw new TunnelAccessError(503, 'tunnel-administration-unavailable')
+    await this.deps.authorizeAdministrator(actorUserId)
+  }
+
+  private start(work: (signal: AbortSignal) => Promise<TunnelAccessView>, authority?: TunnelStartAuthority): Promise<TunnelAccessView> {
     this.assertOpen()
-    this.intentVersion++
     const caller = new AbortController()
     this.acceptedStarts.add(caller)
     const signal = AbortSignal.any([caller.signal, this.startupLifetime.signal])
     return this.serialize(async () => {
       this.assertOpen(); signal.throwIfAborted()
+      if (typeof authority === 'number') await this.authorizeAdministrator(authority)
+      if (typeof authority === 'object' && authority.expectedIntentVersion !== this.intentVersion) return this.view(signal)
+      this.assertOpen(); signal.throwIfAborted()
+      this.intentVersion++
       return this.cancellable(signal, () => work(signal))
     }).finally(() => { this.acceptedStarts.delete(caller) })
   }
 
-  private cancelStarts(): void {
+  private cancelStarts(starts: Iterable<AbortController> = this.acceptedStarts): void {
     this.intentVersion++
-    for (const caller of this.acceptedStarts) caller.abort(new TunnelAccessError(409, 'tunnel-start-cancelled'))
+    for (const caller of starts) caller.abort(new TunnelAccessError(409, 'tunnel-start-cancelled'))
+  }
+
+  private serializeStop<T>(work: () => Promise<T>, actorUserId?: number): Promise<T> {
+    this.assertOpen()
+    if (actorUserId === undefined) {
+      this.cancelStarts()
+      return this.serialize(work)
+    }
+    const earlier = [...this.acceptedStarts]
+    const preempted = earlier.length === 0 ? undefined : this.authorizeAdministrator(actorUserId).then(() => {
+      this.assertOpen()
+      const active = earlier.filter(start => this.acceptedStarts.has(start) && !start.signal.aborted)
+      if (active.length === 0) return false
+      this.cancelStarts(active)
+      return true
+    })
+    void preempted?.catch(() => { /* The queued stop observes the same authorization rejection. */ })
+    return this.serialize(async () => {
+      this.assertOpen()
+      if (await preempted !== true) {
+        await this.authorizeAdministrator(actorUserId)
+        this.assertOpen()
+        this.intentVersion++
+      }
+      return work()
+    })
   }
 
   private launchOptions(signal: AbortSignal): TunnelLaunchOptions {
@@ -198,10 +236,15 @@ export class GatewayTunnelAccess {
     }
   }
 
-  /** Download the pinned cloudflared release into the state directory. */
-  async install(): Promise<TunnelAccessView> {
+  /** Download the pinned cloudflared release into the state directory.
+   * @param actorUserId - browser administrator, or omitted for trusted maintenance.
+   * @returns the resulting tunnel state.
+   */
+  async install(actorUserId?: number): Promise<TunnelAccessView> {
     this.assertOpen()
     return this.serialize(async () => {
+      this.assertOpen()
+      if (actorUserId !== undefined) await this.authorizeAdministrator(actorUserId)
       this.assertOpen()
       const signal = this.startupLifetime.signal
       const install = this.deps.install ?? ((state: string, cancellation?: AbortSignal) => installCloudflared(state, this.fetch(cancellation), cancellation))
@@ -216,24 +259,26 @@ export class GatewayTunnelAccess {
     })
   }
 
-  /** Stop the running tunnel; the named configuration stays for the next start. */
-  async stop(): Promise<TunnelAccessView> {
-    this.assertOpen()
-    this.cancelStarts()
-    return this.serialize(async () => {
+  /** Stop the running tunnel and retain its configuration.
+   * @param actorUserId - browser administrator, or omitted for trusted maintenance.
+   * @returns the resulting tunnel state.
+   */
+  async stop(actorUserId?: number): Promise<TunnelAccessView> {
+    return this.serializeStop(async () => {
       this.assertOpen()
       await this.deps.store.update({ desired: 'stopped' })
       await this.stopProcess(5_000)
       await this.deps.store.update({ state: 'stopped', public_url: null })
       return this.view()
-    })
+    }, actorUserId)
   }
 
-  /** Remove the stored configuration, optionally deleting Cloudflare-side resources. */
-  async clear(): Promise<TunnelAccessView> {
-    this.assertOpen()
-    this.cancelStarts()
-    return this.serialize(() => this.cancellable(this.startupLifetime.signal, async () => {
+  /** Remove the stored configuration and any owned Cloudflare resources.
+   * @param actorUserId - browser administrator, or omitted for trusted maintenance.
+   * @returns the resulting tunnel state.
+   */
+  async clear(actorUserId?: number): Promise<TunnelAccessView> {
+    return this.serializeStop(() => this.cancellable(this.startupLifetime.signal, async () => {
       this.assertOpen()
       const row = await this.deps.store.get()
       await this.deps.store.update({ desired: 'stopped' })
@@ -256,7 +301,7 @@ export class GatewayTunnelAccess {
         run_token_cipher: null, last_error: null, started_at: null,
       })
       return this.view()
-    }))
+    }), actorUserId)
   }
 
   private watchProcess(proc: TunnelProc): void {
@@ -289,8 +334,11 @@ export class GatewayTunnelAccess {
     return binary
   }
 
-  /** Start a quick tunnel; the random `*.trycloudflare.com` URL changes on every start. */
-  async startQuick(): Promise<TunnelAccessView> {
+  /** Start a quick tunnel with a new `*.trycloudflare.com` URL.
+   * @param authority - browser administrator, saved intent version, or trusted maintenance when omitted.
+   * @returns the resulting tunnel state.
+   */
+  async startQuick(authority?: TunnelStartAuthority): Promise<TunnelAccessView> {
     return this.start(async signal => {
       const binary = await this.binaryOrMissing(signal)
       await this.stopProcess(5_000)
@@ -308,15 +356,18 @@ export class GatewayTunnelAccess {
       this.assertOpen()
       signal.throwIfAborted()
       return this.view(signal)
-    })
+    }, authority)
   }
 
   /**
    * Start a named tunnel on the administrator's own domain. The first call
    * creates the Cloudflare-side tunnel, pushes the ingress, and points the DNS
    * record; later starts reuse the stored run token.
+   * @param input - named tunnel hostname, optional zone and API token.
+   * @param authority - browser administrator, saved intent version, or trusted maintenance when omitted.
+   * @returns the resulting tunnel state.
    */
-  async startNamed(input: unknown): Promise<TunnelAccessView> {
+  async startNamed(input: unknown, authority?: TunnelStartAuthority): Promise<TunnelAccessView> {
     this.assertOpen()
     const parsed = namedInput.safeParse(input)
     if (!parsed.success) throw new TunnelAccessError(400, 'invalid-named-tunnel-input')
@@ -419,7 +470,7 @@ export class GatewayTunnelAccess {
       this.assertOpen()
       signal.throwIfAborted()
       return this.view(signal)
-    })
+    }, authority)
   }
 
   /** Re-launch the tunnel after a gateway restart when the administrator left it running. */
@@ -429,7 +480,8 @@ export class GatewayTunnelAccess {
     const row = await this.deps.store.get()
     if (this.closing || version !== this.intentVersion) return
     if (row.desired !== 'running' || row.mode === 'off') return
-    await (row.mode === 'quick' ? this.startQuick() : this.startNamed({ hostname: row.hostname ?? '' }))
+    const authority = { expectedIntentVersion: version }
+    await (row.mode === 'quick' ? this.startQuick(authority) : this.startNamed({ hostname: row.hostname ?? '' }, authority))
       .catch((error: unknown) => { console.error('[gateway] tunnel resume failed:', error) })
   }
 

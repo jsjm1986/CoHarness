@@ -51,3 +51,33 @@ it('releases a rejected version and fences the original writer when confirmation
   expect(() => ctx.sessions.sealForShutdown(session)).toThrow(unknown)
   expect(session.seq).toBe(1)
 })
+
+it('drains a durable confirmation before detach and refuses later publications', async () => {
+  const ctx = new Context()
+  onTestFinished(() => ctx.fiber.dispose())
+  await ctx.plugin(SessionStore)
+  const session = ctx.sessions.prepare(SessionId('confirmed-before-detach'))
+  const detach = ctx.sessions.enter(session)
+  ctx.sessions.announce(session)
+  const started = Promise.withResolvers<undefined>()
+  const release = Promise.withResolvers<undefined>()
+  const order: string[] = []
+  ctx.on('session/event', () => { order.push('confirmed') })
+  ctx.on('session/disposed', () => { order.push('detached') })
+  const publication = session.appendConfirmed(['turn/start', { turn: 1 }], async () => {
+    started.resolve(undefined)
+    await release.promise
+  })
+  await started.promise
+  const drained = detach()
+  try {
+    expect(drained).toBeDefined()
+    expect(detach()).toBe(drained)
+    expect(ctx.sessions.get(session.id)).toBe(session)
+    expect(() => session.append('turn/start', { turn: 2 })).toThrow('detaching')
+    expect(order).toEqual([])
+  } finally { release.resolve(undefined) }
+  await Promise.all([publication, drained])
+  expect(ctx.sessions.get(session.id)).toBeUndefined()
+  expect(order).toEqual(['confirmed', 'detached'])
+})

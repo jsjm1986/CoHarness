@@ -170,6 +170,89 @@ it('renames a foreign Workspace through its exact target and rejects a cross-Run
   } finally { await f.ctx.fiber.dispose() }
 })
 
+it('keeps a foreign draft through base replay and retires it on its own Runtime', async () => {
+  const raw = 'same-session' as SessionId
+  const projected = `dsh-workspace:${target(2).runtimeId}:${workspace.workspaceId}`
+  const reservation = { draftId: 'retained', sessionId: raw, workspacePath: workspace.path }
+  const key = 'dsh.workspace.drafts.v1'
+  const storage = new Map([[key, JSON.stringify({ [projected]: reservation })]])
+  vi.stubGlobal('localStorage', {
+    getItem: (name: string) => storage.get(name) ?? null,
+    setItem: (name: string, value: string) => { storage.set(name, value) },
+    removeItem: (name: string) => { storage.delete(name) },
+  })
+  const f = await fixture()
+  try {
+    const row = (n: number, blank: boolean) => ({ id: clientSessionKey(target(n), raw),
+      runtime: target(n), title: 'Draft', displayTitle: 'Draft', updatedAt: 1, running: false, blank })
+    f.sessions.installPersonalDirectory([row(1, false), row(2, true)], true)
+    f.workspaces.installPersonalDirectory([group(1), group(2)], target(1).runtimeId)
+    expect(JSON.parse(storage.get(key) ?? '{}')).toEqual({ [projected]: reservation })
+    f.sessions.installPersonalDirectory([row(2, false)], true)
+    expect(JSON.parse(storage.get(key) ?? '{}')).toEqual({})
+  } finally { await f.ctx.fiber.dispose() }
+})
+
+it('sends prepared Workspace mutations once with their owning Host identifiers', async () => {
+  const f = await fixture()
+  const prepare = vi.fn(async () => {})
+  f.ctx.provide('gatewayEntryRequests', { prepare } as never)
+  const anchor = { ...workspace, workspaceId: 'second' as WorkspaceView['workspaceId'] }
+  const member = 'member' as SessionId, next = 'next' as SessionId
+  const responseWorkspace = { ...workspace, sessionIds: [member, next] }
+  f.remoteApi.onWorkspaceRename = async () => ok({ workspace: { ...responseWorkspace, title: 'New title' } })
+  f.remoteApi.onWorkspaceInsertBefore = async () => ok({ workspaceIds: [workspace.workspaceId, anchor.workspaceId] })
+  f.remoteApi.onWorkspaceInsertSessionBefore = async () => ok({ workspace: responseWorkspace })
+  f.remoteApi.onWorkspaceDelete = async () => ok({ deleted: true })
+  try {
+    f.workspaces.installPersonalDirectory([group(1), { ...group(2), items: [workspace, anchor] }], target(1).runtimeId)
+    const [first, second] = f.workspaces.list.getSnapshot().items
+    const workspaceId = first!.workspaceId
+    await expect(f.workspaces.rename(workspaceId, 'New title')).resolves.toMatchObject({ workspaceId, title: 'New title' })
+    await f.workspaces.insertBefore(workspaceId, second!.workspaceId)
+    const qualify = (id: SessionId) => clientSessionKey(target(2), id)
+    await expect(f.workspaces.insertSessionBefore(workspaceId, qualify(member), qualify(next)))
+      .resolves.toMatchObject({ workspaceId, sessionIds: [qualify(member), qualify(next)] })
+    await f.workspaces.delete(workspaceId)
+    expect(prepare.mock.calls).toEqual(Array.from({ length: 4 }, () => [target(2), undefined]))
+    expect(f.remoteApi.callsOf('workspace.rename')).toEqual([{ workspaceId: workspace.workspaceId, title: 'New title' }])
+    expect(f.remoteApi.callsOf('workspace.insertBefore')).toEqual([{
+      workspaceId: workspace.workspaceId, beforeWorkspaceId: anchor.workspaceId,
+    }])
+    expect(f.remoteApi.callsOf('workspace.insertSessionBefore')).toEqual([{
+      workspaceId: workspace.workspaceId, sessionId: member, beforeSessionId: next,
+    }])
+    expect(f.remoteApi.callsOf('workspace.delete')).toEqual([{ workspaceId: workspace.workspaceId }])
+    await expect(f.workspaces.delete(workspaceId)).rejects.toThrow('withdrawn')
+    expect(f.api.callsOf('workspace.delete')).toEqual([])
+  } finally { await f.ctx.fiber.dispose() }
+})
+
+it.each(['rename', 'delete', 'insertBefore', 'insertSessionBefore'] as const)(
+  'prepares the owning Runtime before foreign workspace.%s and cancels a withdrawn target', async (operation) => {
+    const f = await fixture()
+    const gate = deferred<undefined>()
+    const prepare = vi.fn(() => gate.promise)
+    f.ctx.provide('gatewayEntryRequests', { prepare } as never)
+    try {
+      f.workspaces.installPersonalDirectory([group(1), group(2)], target(1).runtimeId)
+      const id = f.workspaces.list.getSnapshot().items[0]!.workspaceId
+      const pending = operation === 'rename' ? f.workspaces.rename(id, 'Edited')
+        : operation === 'delete' ? f.workspaces.delete(id)
+          : operation === 'insertBefore' ? f.workspaces.insertBefore(id)
+            : f.workspaces.insertSessionBefore(id, clientSessionKey(target(2), 'member' as SessionId))
+      const result = pending.then(() => undefined, (reason: unknown) => reason)
+      expect(prepare).toHaveBeenCalledWith(target(2), undefined)
+      expect(f.forTarget).not.toHaveBeenCalled()
+      f.workspaces.installPersonalDirectory([group(1)], target(1).runtimeId)
+      gate.resolve(undefined)
+      expect(await result).toBeInstanceOf(Error)
+      expect(f.remoteApi.callsOf(`workspace.${operation}`)).toEqual([])
+      expect(f.api.callsOf(`workspace.${operation}`)).toEqual([])
+    } finally { gate.resolve(undefined); await f.ctx.fiber.dispose() }
+  },
+)
+
 it('loads central directory metadata after account verification without waking a remote Runtime', async () => {
   const f = await fixture(), policy = new ProjectUiPolicyRuntime()
   ctxPolicy(f.ctx, policy)

@@ -105,6 +105,16 @@ describe('CoHarnessMascot', () => {
 })
 
 describe('BrandWordmark', () => {
+  it('keeps each wordmark clipping path local to its own SVG', () => {
+    const view = render(<><primitives.BrandWordmark /><primitives.BrandWordmark /></>)
+    const ids = [...view.container.querySelectorAll('clipPath')].map(clip => clip.id)
+    expect(new Set(ids).size).toBe(4)
+    for (const svg of view.container.querySelectorAll('svg')) {
+      const local = [...svg.querySelectorAll('clipPath')].map(clip => `url(#${clip.id})`)
+      expect([...svg.querySelectorAll('[clip-path]')].map(group => group.getAttribute('clip-path'))).toEqual(local)
+    }
+  })
+
   it('can render the name artwork with or without its leading mark', () => {
     const view = render(<primitives.BrandWordmark />)
     const svg = view.container.querySelector('svg')!

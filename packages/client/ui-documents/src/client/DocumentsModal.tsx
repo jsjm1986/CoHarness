@@ -2063,7 +2063,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
   const setPageCheckbox = (node: HTMLInputElement | null): void => {
     if (node !== null) node.indeterminate = headerState === 'some'
   }
-  const groups = sort.key === 'date' ? groupDocumentsByDate(pageDocs) : null
+  const groups = sort.key === 'date' ? groupDocumentsByDate(pageDocs, t('date.unknown')) : null
 
   useEffect(() => {
     if (page !== currentPage) setPage(currentPage)
@@ -3689,7 +3689,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
     >
       <div className={css.sheetEntity}>
         <strong>{mobileSheet.document.name}</strong>
-        <small>{formatBytes(mobileSheet.document.bytes)} · {getDateGroup(mobileSheet.document.modifiedAt)}</small>
+        <small>{formatBytes(mobileSheet.document.bytes)} · {getDateGroup(mobileSheet.document.modifiedAt, t('date.unknown'))}</small>
       </div>
       <div className={css.sheetActions} role="list">
         {(onAttachDocument !== undefined || mode === 'select') && <Button className={css.sheetAction} type="button" variant="soft" disabled={busy || onAttachDocument === undefined} icon={<IconPaperclipOutline16 size={18} />} onClick={() => { performMobileDocumentAction('attach', mobileSheet.document) }}>{attachLabel}</Button>}

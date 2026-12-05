@@ -5,7 +5,7 @@ import type { ExecutionScopeId } from '@deepseek-ai/dsh-execution-authority/type
 import { createUserMessage, MessageId, ToolCallId, type UserMessage } from '@deepseek-ai/dsh-llm'
 import SessionStore, { SessionId, SessionPublicationUncertainError, SessionSeq, type SessionEvent } from '@deepseek-ai/dsh-session'
 import { SessionPersistenceReadError } from '@deepseek-ai/dsh-session-persistence'
-import GatewaySessionPersistence from '@deepseek-ai/dsh-session-persistence-gateway'
+import gatewayPersistence, { GatewaySessionPersistence } from '@deepseek-ai/dsh-session-persistence-gateway'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import UserQuestions, { type ProjectDecisionId } from '@deepseek-ai/dsh-user-questions'
 import { expect, it, onTestFinished, vi } from 'vitest'
@@ -91,7 +91,7 @@ async function fixture(options: {
     identity: { kind: options.runtimeKind ?? 'project', id: 41, generation: 1 }, request,
   } satisfies Pick<Context['gatewayRuntime'], 'identity' | 'request'>)
   if (options.missingWriter === true) ctx.provide('sessionPersistence', {})
-  else await ctx.plugin(GatewaySessionPersistence)
+  else await ctx.plugin(gatewayPersistence)
   const confirm = options.missingWriter === true
     ? vi.fn<GatewaySessionPersistence['confirmProjectEvent']>()
     : vi.spyOn(ctx.sessionPersistence as GatewaySessionPersistence, 'confirmProjectEvent').mockResolvedValue(undefined)

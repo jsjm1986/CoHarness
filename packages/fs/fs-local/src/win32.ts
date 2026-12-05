@@ -41,19 +41,22 @@ const ERROR_FILE_NOT_FOUND = 2
 const ERROR_PATH_NOT_FOUND = 3
 const ERROR_ACCESS_DENIED = 5
 
-let bindings: Win32Bindings | undefined
+let bindings: Promise<Win32Bindings> | undefined
 
-async function win32(): Promise<Win32Bindings> {
-  if (bindings !== undefined) return bindings
-  const koffi = (await import('koffi')).default
-  const advapi32 = koffi.load('advapi32.dll')
-  const kernel32 = koffi.load('kernel32.dll')
-  bindings = {
-    getFileSecurityW: advapi32.func('int __stdcall GetFileSecurityW(const char16_t *path, uint32_t requested, void *descriptor, uint32_t length, _Out_ uint32_t *needed)') as GetFileSecurityW,
-    setFileSecurityW: advapi32.func('int __stdcall SetFileSecurityW(const char16_t *path, uint32_t information, const void *descriptor)') as SetFileSecurityW,
-    replaceFileW: kernel32.func('int __stdcall ReplaceFileW(const char16_t *replaced, const char16_t *replacement, const char16_t *backup, uint32_t flags, void *exclude, void *reserved)') as ReplaceFileW,
-    getLastError: kernel32.func('uint32_t __stdcall GetLastError()') as GetLastError,
-  }
+function win32(): Promise<Win32Bindings> {
+  bindings ??= import('koffi').then(({ default: koffi }) => {
+    const advapi32 = koffi.load('advapi32.dll')
+    const kernel32 = koffi.load('kernel32.dll')
+    return {
+      getFileSecurityW: advapi32.func('int __stdcall GetFileSecurityW(const char16_t *path, uint32_t requested, void *descriptor, uint32_t length, _Out_ uint32_t *needed)') as GetFileSecurityW,
+      setFileSecurityW: advapi32.func('int __stdcall SetFileSecurityW(const char16_t *path, uint32_t information, const void *descriptor)') as SetFileSecurityW,
+      replaceFileW: kernel32.func('int __stdcall ReplaceFileW(const char16_t *replaced, const char16_t *replacement, const char16_t *backup, uint32_t flags, void *exclude, void *reserved)') as ReplaceFileW,
+      getLastError: kernel32.func('uint32_t __stdcall GetLastError()') as GetLastError,
+    }
+  }).catch((error: unknown) => {
+    bindings = undefined
+    throw error
+  })
   return bindings
 }
 

@@ -10,7 +10,8 @@ export const inject = ['llm', 'agents', 'subagents', 'workflowEngine', 'tools']
 
 export async function apply(ctx) {
   const mode = process.env.DSH_FOREGROUND_WORKFLOW
-  assert.ok(['workflow', 'ralph'].includes(mode))
+  assert.ok(['workflow', 'ralph', 'workflow-shutdown'].includes(mode))
+  const tool = mode === 'ralph' ? 'ralph' : 'workflow'
   const transports = new Map(), runIds = [], ended = Promise.withResolvers()
   const ownedRuns = new Set(), engine = ctx.get('workflowEngine'), originalStart = engine.start
   engine.start = function (request) {
@@ -85,16 +86,27 @@ export async function apply(ctx) {
       await dispatchRequest(async () => {})
       const parent = ctx.agents.get(options.sessionId)
       assert.ok(parent)
-      const args = mode === 'workflow'
+      const args = tool === 'workflow'
         ? { script: "return await agent('owned child')", meta: { name: 'foreground-recovery', description: 'Preserve child cleanup ownership.' } }
         : { objective: 'Complete one bounded independent task.', maxRounds: 1 }
       const execute = () => ctx.tools.execute({
-        calls: [{ type: 'tool-call', id: ToolCallId(`foreground-call-${runIds.length + 1}`), name: mode,
+        calls: [{ type: 'tool-call', id: ToolCallId(`foreground-call-${runIds.length + 1}`), name: tool,
           arguments: JSON.stringify(args) }],
         signal: new AbortController().signal, agent: parent,
       }).then(batch => batch.results[0].result)
       const originalEnds = () => mode === 'ralph' ? null : parent.session.snapshotEvents()
         .filter(event => event.type === 'tool-workflow/run-end' && event.data.runId === runIds[0]).length
+      if (mode === 'workflow-shutdown') {
+        const first = await execute()
+        await writeFile(join(process.cwd(), 'foreground-workflow-proof.json'), JSON.stringify({
+          firstError: first.isError, allocations, openBeforeShutdown: !transports.get(1).closed,
+          originalEndsBeforeShutdown: originalEnds(),
+        }))
+        allowCleanup = true
+        yield { type: 'block-end', index: 0, block: { type: 'text', text: 'WORKFLOW_FOREGROUND_AWAITS_SHUTDOWN' } }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+        return
+      }
       try {
         const first = await execute()
         const second = await execute()

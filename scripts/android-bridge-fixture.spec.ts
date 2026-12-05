@@ -25,3 +25,18 @@ it('keeps independent observations and rejects malformed native payloads on a pr
     expect(await (await fetch(`${endpoint}/observed?session=two`)).json()).toEqual({ observed: null })
   } finally { await fixture.close() }
 })
+
+it('serves the packaged native-bridge runtime and a probe page that falls back to it', async () => {
+  const fixture = await startAndroidBridgeFixture()
+  const endpoint = `http://127.0.0.1:${String(fixture.port)}`
+  try {
+    const runtime = await fetch(`${endpoint}/capacitor.js`)
+    expect(runtime.headers.get('content-type')).toContain('javascript')
+    expect(await runtime.text()).toContain('nativeBridge')
+    const page = await (await fetch(`${endpoint}/`)).text()
+    // Injected-runtime WebViews register directly; older ones load the shipped runtime first.
+    expect(page).toContain('if(window.Capacitor&&window.Capacitor.addListener){register();return;}')
+    expect(page).toContain('script.src="/capacitor.js"')
+    expect(page).toContain('"NativePushStatus","notificationAction"')
+  } finally { await fixture.close() }
+})

@@ -1,4 +1,7 @@
 import { Context } from '@deepseek-ai/cordis'
+import { IncomingMessage, ServerResponse } from 'node:http'
+import { Socket } from 'node:net'
+import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { apply, type Config } from '../src/index.ts'
 
@@ -34,6 +37,19 @@ describe('GitHub webhook plugin config', () => {
     expect(test.register).toHaveBeenCalledWith(expect.objectContaining({ kind: 'exact', path: '/github' }))
     await test.ctx.fiber.dispose()
     expect(test.remove).toHaveBeenCalledOnce()
+  })
+
+  it('closes a request held by the dispatcher across unregistration', async () => {
+    const test = harness()
+    apply(test.ctx, valid)
+    const route = test.register.mock.calls[0]?.[0] as WebRoute | undefined
+    if (route === undefined) throw new Error('GitHub route was not registered')
+    await test.ctx.fiber.dispose()
+    const request = new IncomingMessage(new Socket())
+    const response = new ServerResponse(request)
+    await route.handler(request, response)
+    expect(request.destroyed).toBe(true)
+    expect(response.headersSent).toBe(false)
   })
 
   it.each([

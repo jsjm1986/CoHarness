@@ -55,6 +55,7 @@ import {
 import type {
   GenerateOptions,
   ImageAttachmentAccess,
+  LlmDeferCleanup,
   LlmModelInfo,
   LlmOperationDispatch,
   LlmProviderInfo,
@@ -67,8 +68,9 @@ import type {
 } from '@deepseek-ai/dsh-llm'
 import type { AttachmentStore, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { idleWatchdog, timeoutOf } from '@deepseek-ai/dsh-timeout'
-import { catalogProvider } from './catalog.ts'
+import { catalogProviderIds } from './catalog.ts'
 import type { ResolvedPiAiProviderProfile } from './config.ts'
+import { OpenAiResponseCleanup } from './response-cleanup.ts'
 import { toPiContext } from './context.ts'
 import { conversationUpdates, createModels, getSupportedThinkingLevels } from './models.ts'
 import { toStreamChunks } from './stream.ts'
@@ -112,7 +114,7 @@ export interface PiAiAdapterOptions {
    * credential at all, because a named reference that misses throws `LlmError`
    * `MISSING_CREDENTIAL` rather than falling back.
    */
-  resolveApiKey: (provider: string, profile: ResolvedPiAiProviderProfile) => Promise<
+  resolveApiKey: (provider: string, profile: ResolvedPiAiProviderProfile, signal?: AbortSignal) => Promise<
     string | { value: string; source: string } | undefined
   >
   /**
@@ -381,6 +383,7 @@ async function* observeEndpointEvents(
  * restart; model descriptors come from the collection those profiles built.
  */
 export class PiAiAdapter extends LlmAdapter {
+  override readonly reportsDispatchCredential = true
   private snapshot: PiAiSnapshot | undefined
   private readonly endpointCache: LlmEndpointResolutionCache
 
@@ -450,16 +453,18 @@ export class PiAiAdapter extends LlmAdapter {
     return this.current().profiles.get(provider)?.retryPolicy
   }
 
-  override listModels(provider: string): Promise<readonly LlmModelInfo[]> {
+  override listModels(provider: string, signal?: AbortSignal): Promise<readonly LlmModelInfo[]> {
     return Promise.resolve().then(async () => {
+      signal?.throwIfAborted()
       const snapshot = this.current()
       const profile = this.profileOf(snapshot, provider)
-      try { await this.config.resolveApiKey(provider, profile) }
+      try { await this.config.resolveApiKey(provider, profile, signal) }
       catch (error) {
         // A route whose named key does not resolve cannot serve a request, so it offers no models until the key is stored.
         if (error instanceof LlmError && error.code === 'MISSING_CREDENTIAL') return []
         throw error
       }
+      signal?.throwIfAborted()
       return snapshot.models.getModels(provider).map(model => ({
         provider,
         id: model.id,
@@ -509,19 +514,20 @@ export class PiAiAdapter extends LlmAdapter {
       ?? nativeStreamOperations(profile, resolvedModel, endpoint.candidates[0], this.config.resolveApiKey)
     return Promise.resolve({
       model: this.modelInfo(snapshot, provider, model),
-      stream: (options, dispatchRequest) => this.streamWithSnapshot(options, snapshot, dispatchRequest),
+      stream: (options, dispatchRequest, deferCleanup) => this.streamWithSnapshot(options, snapshot, dispatchRequest, deferCleanup),
       ...operations === undefined ? {} : { operations },
     })
   }
 
-  stream(options: GenerateOptions, dispatchRequest?: LlmOperationDispatch): AsyncIterable<StreamChunk> {
-    return this.streamWithSnapshot(options, this.current(), dispatchRequest)
+  stream(options: GenerateOptions, dispatchRequest?: LlmOperationDispatch, deferCleanup?: LlmDeferCleanup): AsyncIterable<StreamChunk> {
+    return this.streamWithSnapshot(options, this.current(), dispatchRequest, deferCleanup)
   }
 
   private async * streamWithSnapshot(
     options: GenerateOptions,
     snapshot: PiAiSnapshot,
     dispatchRequest: LlmOperationDispatch = request => request(),
+    deferCleanup?: LlmDeferCleanup,
   ): AsyncIterable<StreamChunk> {
     if (options.stop !== undefined) {
       throw new LlmError('llm-pi-ai does not support GenerateOptions.stop', 'UNSUPPORTED_OPTION')
@@ -558,7 +564,7 @@ export class PiAiAdapter extends LlmAdapter {
     // The static Completions provider uses the resolved key without provider auth I/O and
     // awaits onPayload before calling the SDK. Catalog-native auth may do I/O on stream startup.
     const payloadOwnsDispatch = profile.api === 'openai-completions' && model.api === 'openai-completions'
-      && apiKey !== undefined && catalogProvider(profile.provider) === undefined
+      && apiKey !== undefined && !catalogProviderIds().includes(profile.provider)
 
     const consumer = new AbortController()
     const upstream = options.signal === undefined
@@ -613,9 +619,14 @@ export class PiAiAdapter extends LlmAdapter {
         const attemptSignal = AbortSignal.any([watchdog.signal, attemptController.signal])
         let pathMismatch: EndpointPathMismatch | undefined
         let providerResponse: ProviderResponse | undefined
-        let iterator: AsyncIterator<StreamChunk> | undefined
+        let providerEvents: ReturnType<Models['streamSimple']> | undefined
+        let iterator: AsyncGenerator<StreamChunk> | undefined
         let exhausted = false
+        let abandonedRead = false
         let authorizationFailure: { error: unknown } | undefined
+        const responseCleanup = deferCleanup !== undefined && (model.api === 'openai-completions'
+          || model.api === 'openai-responses' || model.api === 'azure-openai-responses' || model.api === 'openai-codex-responses')
+          ? new OpenAiResponseCleanup() : undefined
 
         try {
           const requestModel = modelAtEndpoint(model, baseURL)
@@ -624,16 +635,17 @@ export class PiAiAdapter extends LlmAdapter {
             ...options.temperature === undefined ? {} : { temperature: options.temperature },
             ...options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens },
             ...options.sessionId === undefined ? {} : { sessionId: String(options.sessionId) },
+            ...responseCleanup === undefined ? {} : { fetch: responseCleanup.fetch },
             signal: attemptSignal,
             onPayload: async () => {
-              try { await dispatchRequest(() => Promise.resolve()) } catch (error) {
+              try { await dispatchRequest(() => Promise.resolve(), credentialSource) } catch (error) {
                 authorizationFailure = { error }
                 throw error
               }
             },
             // Profile headers are deployment-owned; attribution names are
             // Harness-owned and therefore win collisions.
-            headers: requestHeaders(profile.headers, options, endpoint.rawBaseURL, this.config.prepareHeaders),
+            headers: requestHeaders(profile.headers, options, baseURL, this.config.prepareHeaders),
             onResponse: (response) => {
               providerResponse = response
               if (hasAlternate && !watchdog.signal.aborted && isEndpointPathMismatch(response)) {
@@ -642,7 +654,8 @@ export class PiAiAdapter extends LlmAdapter {
               }
             },
           }))
-          const events = await (payloadOwnsDispatch ? startStream() : dispatchRequest(startStream))
+          const events = await (payloadOwnsDispatch ? startStream() : dispatchRequest(startStream, credentialSource))
+          providerEvents = events
           const observedEvents = observeEndpointEvents(events, (error) => {
             // The OpenAI SDK rejects non-2xx responses before pi-ai's
             // onResponse hook runs. Its terminal message retains the status,
@@ -661,7 +674,7 @@ export class PiAiAdapter extends LlmAdapter {
             options.signal,
             model.id,
             digest,
-          )[Symbol.asyncIterator]()
+          )
           iterator = activeIterator
           while (true) {
             const result = await watchdog.next(activeIterator)
@@ -693,6 +706,7 @@ export class PiAiAdapter extends LlmAdapter {
           }
           return
         } catch (error: unknown) {
+          abandonedRead = watchdog.signal.aborted
           /* v8 ignore next 4 -- pi-ai's Models wrapper turns provider failures
            * into terminal events; this handles an extension stream that rejects
            * directly after onResponse. */
@@ -702,14 +716,17 @@ export class PiAiAdapter extends LlmAdapter {
           }
           throw error
         } finally {
-          if (!exhausted) {
+          if (exhausted) {
+            const pendingResponseCleanup = responseCleanup?.pending()
+            if (pendingResponseCleanup !== undefined) deferCleanup?.(pendingResponseCleanup)
+          } else {
             attemptController.abort('pi-ai stream consumer stopped')
-            // A demand the deadline abandoned can stay pending forever, and this
-            // generator queues its return behind it; the abort above owns SDK termination.
-            /* v8 ignore next 3 -- pi-ai event streams provide return(); the optional guard contains
-               extension streams that do not, and the detached drain only rejects while unwinding. */
-            if (iterator?.return !== undefined) {
-              void iterator.return(undefined).catch(() => {})
+            if (providerEvents !== undefined) {
+              const closing = Promise.all([iterator?.return(undefined), providerEvents.result()])
+                .then(async () => { await responseCleanup?.pending() })
+              if (!abandonedRead) await closing
+              else if (deferCleanup !== undefined) deferCleanup(closing)
+              else void closing.catch(() => { /* direct adapter calls have no permit to settle */ })
             }
           }
         }

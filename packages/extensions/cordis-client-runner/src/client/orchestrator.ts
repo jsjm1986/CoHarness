@@ -122,6 +122,9 @@ export class CordisRunOrchestrator {
   private readonly requests = new Map<ApprovalRequestId, CordisRunRequest>()
   private readonly activity = new Map<CordisDynamicPluginId, CordisRunActivity>()
   private readonly failures = new Map<CordisDynamicPluginId, CordisRunFailure>()
+  private disposed = false
+  private disposal: Promise<void> | undefined
+  private readonly answers = new Set<Promise<void>>()
   private readonly inFlight = new Map<CordisDynamicPluginId, Promise<void>>()
   private readonly listeners = new Set<() => void>()
   private activityCache: ReadonlyMap<CordisDynamicPluginId, CordisRunActivity> | undefined
@@ -147,6 +150,7 @@ export class CordisRunOrchestrator {
    * @param request - forwarded approval and activation metadata.
    */
   open(request: CordisRunRequest): void {
+    if (this.disposed) return
     this.requests.set(request.requestId, request)
     if (!request.requiresApproval) {
       void this.orchestrate({
@@ -180,6 +184,7 @@ export class CordisRunOrchestrator {
    * @param rows - complete process-wide Plugin inventory.
    */
   reconcileApprovals(rows: readonly DynamicCordisInventoryRow[]): void {
+    if (this.disposed) return
     const expected = new Map<ApprovalRequestId, CordisRunRequest>()
     for (const row of rows) {
       const attempt = row.latestRun
@@ -280,14 +285,16 @@ export class CordisRunOrchestrator {
    * @param requestId - approval request to reject.
    */
   async decline(requestId: ApprovalRequestId): Promise<void> {
+    if (this.disposed) return
     const request = this.requests.get(requestId)
     if (request === undefined || !request.requiresApproval) return
     const current = this.activity.get(request.pluginId)
     if (current?.phase !== 'awaiting-approval' || current.requestId !== requestId) return
     this.requests.delete(requestId)
     this.activity.delete(request.pluginId)
+    const answered = this.answer(requestId, { ok: false, reason: 'rejected' })
     this.commit()
-    await this.answer(requestId, { ok: false, reason: 'rejected' })
+    await answered
   }
 
   /**
@@ -298,8 +305,24 @@ export class CordisRunOrchestrator {
     return this.orchestrate(request)
   }
 
+  /** Close admission and await every activation or answer already owned by the page. */
+  dispose(): Promise<void> {
+    this.disposed = true
+    this.disposal ??= this.drain()
+    return this.disposal
+  }
+
+  private async drain(): Promise<void> {
+    this.requests.clear()
+    this.listeners.clear()
+    await Promise.allSettled([...this.inFlight.values(), ...this.answers])
+    this.activity.clear()
+    this.failures.clear()
+    this.commit()
+  }
+
   private observe(fn: () => void): () => void {
-    this.listeners.add(fn)
+    if (!this.disposed) this.listeners.add(fn)
     return () => { this.listeners.delete(fn) }
   }
 
@@ -310,6 +333,7 @@ export class CordisRunOrchestrator {
   }
 
   private orchestrate(plan: RunPlan): Promise<void> {
+    if (this.disposed) return Promise.resolve()
     const running = this.inFlight.get(plan.pluginId)
     if (running !== undefined) return running
     this.activity.set(plan.pluginId, {
@@ -320,17 +344,25 @@ export class CordisRunOrchestrator {
     })
     this.failures.delete(plan.pluginId)
     if (plan.requestId !== undefined) this.requests.delete(plan.requestId)
-    this.commit()
-    const attempt = this.drive(plan).finally(() => {
+    const completion = Promise.withResolvers<void>()
+    const attempt = completion.promise.finally(() => {
       this.inFlight.delete(plan.pluginId)
       this.activity.delete(plan.pluginId)
       this.commit()
     })
     this.inFlight.set(plan.pluginId, attempt)
+    try {
+      this.commit()
+      void this.drive(plan).then(completion.resolve, completion.reject)
+    } catch (error) {
+      completion.reject(error)
+    }
     return attempt
   }
 
   private async drive(plan: RunPlan): Promise<void> {
+    const isDisposed = (): boolean => this.disposed
+    if (isDisposed()) return
     const started = await this.startHost(plan)
     if (!started.ok) {
       this.fail(plan, 'host-half-failed', started)
@@ -341,6 +373,8 @@ export class CordisRunOrchestrator {
     }
     if (!plan.hasClientHalf) return
 
+    const abandoned = () => this.finishClientFailure(plan, started.pluginRunId, started.startedHere, { message: 'The Client runner is closing' })
+    if (isDisposed()) return abandoned()
     let source: DynamicCordisClientSource
     try {
       source = await this.env.host.getClientCode(plan.agentId, plan.pluginId, started.pluginRunId)
@@ -348,6 +382,7 @@ export class CordisRunOrchestrator {
       await this.finishClientFailure(plan, started.pluginRunId, started.startedHere, errorDetails(error), error)
       return
     }
+    if (isDisposed()) return abandoned()
     const loaded = await this.env.runner.load({
       pluginId: source.pluginId,
       packageId: source.packageId,
@@ -356,6 +391,7 @@ export class CordisRunOrchestrator {
       name: source.name,
       code: source.code,
     }).catch((error: unknown) => ({ ok: false, cause: 'evaluate', ...errorDetails(error), error }) as const)
+    if (isDisposed()) return abandoned()
     if (!loaded.ok) {
       await this.finishClientFailure(
         plan,
@@ -429,10 +465,13 @@ export class CordisRunOrchestrator {
   }
 
   private async answer(requestId: ApprovalRequestId, resolution: DynamicCordisRunResolution): Promise<void> {
-    try {
-      await this.env.host.resolveRequestRun(requestId, resolution)
-    } catch (error) {
-      console.error(`[cordis-client-runner] answering run request ${requestId} failed:`, error)
+    const settlement = Promise.withResolvers<void>()
+    this.answers.add(settlement.promise)
+    try { await this.env.host.resolveRequestRun(requestId, resolution) }
+    catch (error) { console.error(`[cordis-client-runner] answering run request ${requestId} failed:`, error) }
+    finally {
+      this.answers.delete(settlement.promise)
+      settlement.resolve()
     }
   }
 
@@ -441,6 +480,7 @@ export class CordisRunOrchestrator {
     reason: CordisRunFailure['reason'],
     failure: CordisErrorDetails,
   ): void {
+    if (this.disposed) return
     this.failures.set(plan.pluginId, { packageId: plan.packageId, reason, ...failure })
     this.commit()
   }

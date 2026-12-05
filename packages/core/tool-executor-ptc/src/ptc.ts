@@ -403,7 +403,7 @@ export function createRunCodeTool(
           /** Ordered stage: append the start event, await prepare (pre-execute/guards), launch the body into `flight`. */
           start(): Promise<void>
           classify(): 'parallel' | 'exclusive'
-          abandon(): void
+          abandon(error?: CodeRunFailedError): void
           /** Ordered stage: post-execute + context deferral + settle event, in submission order. */
           commit(): Promise<void>
           /** The launched around-dispatch/body stage; resolved until start() replaces it. */
@@ -422,10 +422,17 @@ export function createRunCodeTool(
         let driving = false
         let driverRun: Promise<void> = Promise.resolve()
         let wake: (() => void) | undefined
+        let dispatchFailure: { error: unknown } | undefined
         const wakeup = (): void => {
           const release = wake
           wake = undefined
           release?.()
+        }
+        const failDispatches = (error: unknown): void => {
+          if (dispatchFailure !== undefined) return
+          dispatchFailure = { error }
+          runController.abort(error)
+          wakeup()
         }
         /**
          * The single ordered lane. Each pass commits the head-of-line settled
@@ -439,14 +446,14 @@ export function createRunCodeTool(
           driving = true
           driverRun = (async () => {
             try {
-              for (;;) {
+              while (dispatchFailure === undefined) {
                 // Create the wakeup promise before inspecting state so a settle or submission arriving
                 // between the checks and the await below cannot be lost.
                 const signal = new Promise<void>((resolve) => { wake = resolve })
                 const commitHead = commitQueue[0]
                 if (commitHead !== undefined && commitHead.settled) {
-                  commitQueue.shift()
                   await commitHead.commit()
+                  commitQueue.shift()
                   // The barrier covers post-execute: later starts wait for the
                   // exclusive call's full pipeline, as under the native loop.
                   if (commitHead.mode === 'exclusive') exclusiveActive = false
@@ -471,7 +478,7 @@ export function createRunCodeTool(
                     // order; nothing commits it until `settled` flips.
                     commitQueue.push(head)
                     await head.start()
-                    const flight: Promise<void> = head.flight.finally(() => {
+                    const flight: Promise<void> = head.flight.catch(failDispatches).finally(() => {
                       inFlight.delete(flight)
                       wakeup()
                     })
@@ -482,7 +489,14 @@ export function createRunCodeTool(
                 if (pendingQueue.length === 0 && commitQueue.length === 0 && inFlight.size === 0) return
                 await signal
               }
+            } catch (error: unknown) {
+              failDispatches(error)
             } finally {
+              if (dispatchFailure !== undefined) {
+                const abandoned = new CodeRunFailedError('nested tool dispatch failed')
+                for (const entry of pendingQueue.splice(0)) entry.abandon(abandoned)
+                for (const entry of commitQueue.splice(0)) entry.abandon(abandoned)
+              }
               driving = false
               wake = undefined
             }
@@ -495,9 +509,12 @@ export function createRunCodeTool(
           // entries, awaits the live pool, and drains the ordered commit lane —
           // including a commit already in progress when the program returned.
           await drive()
+          // A failed ordered stage closes admission before the parallel bodies leave.
+          await Promise.all(inFlight)
           // Every settle event is appended inside the open run_code turn
           // (tasks self-remove on settlement).
           while (logWork.size > 0) await Promise.allSettled([...logWork])
+          if (dispatchFailure !== undefined) throw dispatchFailure.error
         }
 
         // Read through a call, not a bare property: the abort state genuinely
@@ -541,8 +558,7 @@ export function createRunCodeTool(
               // example, a spill backend) must never delay the binding or occupy
               // a dispatch slot. The event append is tracked side work; the run's
               // settlement drains logWork so every settle event is still appended
-              // inside the open turn (shapeDispatchLog is contained, so this
-              // chain cannot reject).
+              // inside the open turn. A failed append closes dispatch admission.
               resolve(result.isError
                 ? { isError: true, message: result.error.message }
                 : { isError: false, value: result.value })
@@ -573,7 +589,7 @@ export function createRunCodeTool(
                   content: logged,
                   ...result.meta === undefined ? {} : { meta: result.meta },
                 })
-              })().finally(() => { logWork.delete(task) })
+              })().catch(failDispatches).finally(() => { logWork.delete(task) })
               logWork.add(task)
             }
             pendingQueue.push({
@@ -582,8 +598,8 @@ export function createRunCodeTool(
               // Re-read per driver pass against the same agent view the SDK
               // declared; fail-closed exclusive when undeclared/invalid.
               classify: () => executor.executionMode(input).kind,
-              abandon: () => {
-                reject(new Error(`run_code run is over (${String(runController.signal.reason)}); ${name} tool call abandoned`))
+              abandon: (error) => {
+                reject(error ?? new Error(`run_code run is over (${String(runController.signal.reason)}); ${name} tool call abandoned`))
               },
               async start(): Promise<void> {
                 exec.agent?.session.append('tool/ptc-dispatch-start', {
@@ -629,7 +645,7 @@ export function createRunCodeTool(
                   exec.concludeTurn()
                   const agent = exec.agent
                   if (agent !== undefined
-                    && ctx.bail(scopeTarget(ctx.tools, agent), 'tools/ptc-stop-program', { agent, subCallId }) === 'stop') {
+                    && ctx.bail(scopeTarget(tools, agent), 'tools/ptc-stop-program', { agent, subCallId }) === 'stop') {
                     stopped.value = result.value
                     runController.abort(CONCLUDING_BINDING)
                   }
@@ -751,9 +767,9 @@ export function createRunCodeTool(
           callSignal.removeEventListener('abort', onOuterAbort)
         }
       }
-      return exec.agent === undefined || (runtime.sandboxMode === undefined && !runtime.retainsState) ? run(exec.signal)
-        : calls.run(exec.agent.session.id, exec.signal,
-          () => runtime.sandboxMode === undefined ? undefined : resolveSandboxPolicy(ctx, exec).mode, run)
+      const sessionId = runtime.sandboxMode === undefined && !runtime.retainsState ? undefined : exec.agent?.session.id
+      return calls.run(sessionId, exec.signal,
+        () => sessionId === undefined || runtime.sandboxMode === undefined ? undefined : resolveSandboxPolicy(ctx, exec).mode, run)
     },
     // The model-authored description is the call's always-visible UI label
     // (the bash `description` precedent); the program itself rides rawInput.

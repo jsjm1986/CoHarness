@@ -9,8 +9,8 @@
  */
 
 import { createHash, randomBytes } from 'node:crypto'
-import { mkdtempSync } from 'node:fs'
-import { mkdir, open } from 'node:fs/promises'
+import { lstatSync, mkdtempSync } from 'node:fs'
+import { lstat, mkdir, open } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 
@@ -28,19 +28,29 @@ export function isErrno(error: unknown, code: string): boolean {
   return error instanceof Error && (error as NodeJS.ErrnoException).code === code
 }
 
-let defaultRoot: string | undefined
-
 /**
- * The default spill root: a private (0700) per-process directory under the OS
- * tmpdir, created lazily. Predictable world-readable paths would let other
- * local users read spilled tool output or pre-create symlinks; `mkdtemp` gives
- * an unpredictable suffix and 0700 semantics.
+ * Create one instance's private spill root. Its name identifies the owning
+ * process from the moment the directory exists.
  *
- * @returns The lazily-created private spill root.
+ * @returns The new private spill root.
  */
 export function privateRoot(): string {
-  defaultRoot ??= mkdtempSync(join(tmpdir(), DEFAULT_ROOT_PREFIX))
-  return defaultRoot
+  return mkdtempSync(join(tmpdir(), `${DEFAULT_ROOT_PREFIX}${process.pid}-`))
+}
+
+/** Identity captured when a private root was created. */
+export class PrivateSpillRoot {
+  /** Absolute path of this store's private directory. */
+  readonly path = privateRoot()
+  private readonly identity = lstatSync(this.path, { bigint: true })
+
+  /** Refuse to rebuild or write through a retired or replaced root. */
+  async verify(): Promise<void> {
+    const entry = await lstat(this.path, { bigint: true })
+    if (!entry.isDirectory() || entry.dev !== this.identity.dev || entry.ino !== this.identity.ino) {
+      throw new Error('The private spill directory is no longer owned by this store')
+    }
+  }
 }
 
 // Deliberately mirrors the JSONL path encoder, but keeps spill's empty-name
@@ -93,6 +103,8 @@ export function sessionDir(root: string, sessionId: string): string {
 export interface SaveTextOptions {
   /** The spill root directory (configured or the lazy private default). */
   root: string
+  /** Existing identity required when using a generated private root. */
+  privateRoot?: PrivateSpillRoot | undefined
   /** The owning session id (scopes the directory). */
   sessionId: string
   /** Caller-suggested base name; sanitized to one safe segment before use. */
@@ -125,7 +137,9 @@ export async function saveTextFile(options: SaveTextOptions): Promise<SavedText>
   const bytes = Buffer.byteLength(options.content, 'utf8')
   let handle
   for (;;) {
+    await options.privateRoot?.verify()
     await mkdir(dir, { recursive: true, mode: 0o700 })
+    await options.privateRoot?.verify()
     try {
       handle = await open(path, 'wx', 0o600)
       break

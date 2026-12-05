@@ -33,6 +33,8 @@ The store family (`defineStore` spec in / `StoreHandle<T, A>` out) types the sto
 
 ## Summary
 
+A persistent Store may declare `acceptsPersisted` to validate its versioned browser preferences during restoration.
+
 `dsh-client-ui-slots` lets web client plugins define and compose typed UI regions. Ordinary Slots provide parent-owned extension positions; Component Factories provide reusable assemblies with caller-selected local Components. Both APIs derive scoped state, injection, locale, and child-render props from declaration-merged types and report conflicting definitions during plugin loading. Pair this React-free package with `ui-renderer` when the client needs rendering.
 
 ## Table of Contents

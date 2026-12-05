@@ -34,6 +34,7 @@ def _load_platforms() -> dict[str, tuple[str, str]]:
 
 
 _PLATFORMS = _load_platforms()
+_LAYOUT = runpy.run_path(str(Path(__file__).with_name("wheel_layout.py")))
 
 
 def _host_platform_tag() -> str:
@@ -75,7 +76,20 @@ class RuntimeBuildHook(BuildHookInterface):
             )
         expected_executable = matches[0][1]
         target = next(name for name, value in _PLATFORMS.items() if value[0] == platform_tag)
-        runtime_dir = Path(self.root) / "src" / "deepseek_harness_runtime" / "runtime"
+        module = Path(self.root) / "src" / "deepseek_harness_runtime"
+        part = os.environ.get("DSH_RUNTIME_WHEEL_PART")
+        if part is None:
+            self.validate_development_runtime(module / "runtime", platform_tag, target, expected_executable)
+        else:
+            paths = _LAYOUT["wheel_layout"](target, expected_executable)[part]
+            _LAYOUT["validate_payload"](module / _LAYOUT["PAYLOAD_DIRECTORY"], paths)
+        build_data["pure_python"] = False
+        build_data["infer_tag"] = False
+        build_data["tag"] = f"py3-none-{platform_tag}"
+
+    def validate_development_runtime(self, runtime_dir: Path, platform_tag: str,
+                                     target: str, expected_executable: str) -> None:
+        """Validate a combined developer payload produced by the executable builder."""
         runtime_files = sorted(
             (path for path in runtime_dir.iterdir() if path.name != "node") if runtime_dir.is_dir() else []
         )
@@ -116,6 +130,3 @@ class RuntimeBuildHook(BuildHookInterface):
                 raise RuntimeError(f"runtime executable is not a file: {executable}")
             if platform_tag != "win_amd64" and executable.stat().st_mode & stat.S_IXUSR == 0:
                 raise RuntimeError(f"runtime executable is not executable: {executable}")
-        build_data["pure_python"] = False
-        build_data["infer_tag"] = False
-        build_data["tag"] = f"py3-none-{platform_tag}"

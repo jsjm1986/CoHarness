@@ -51,7 +51,7 @@ The `servers` record key is the stable provider id reserved on `ctx.lsp`; each v
 | `extensionToLanguage` | (required) | Lowercase leading-dot extension → LSP language id (e.g. `{ '.ts': 'typescript' }`). |
 | `initializationOptions` | `null` | Static `initialize` options forwarded to the server. |
 | `configuration` | `null` | Static answer to every `workspace/configuration` item. |
-| `maxMessageBytes` | `16000000` | Largest single framed message accepted from the server. |
+| `maxMessageBytes` | `16000000` | Largest single incoming framed message or response to a server request, measured in UTF-8 bytes. |
 | `maxStderrBytes` | `1000000` | Largest stderr tail retained for diagnostics. |
 | `maxDocumentBytes` | `4000000` | Largest source file this host will open. |
 | `shutdownTimeoutMs` | `5000` | Graceful `shutdown`/`exit` budget before escalation. |

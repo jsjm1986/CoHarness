@@ -16,6 +16,7 @@ import {
   type SessionLogOffset,
 } from '@deepseek-ai/dsh-session'
 import {
+  SessionAlreadyExistsError,
   SessionPersistenceRevision,
   sessionContentMetadata,
   type PersistenceBackend,
@@ -36,6 +37,7 @@ import {
   decodeEventRow,
   decodeSessionRow,
   decodeStoreIdentity,
+  createExpectedSchema,
   openDatabase,
   validateSchemaForMutation,
   rowToMeta,
@@ -59,10 +61,12 @@ export class SqliteStore implements PersistenceBackend<number> {
   private databaseConstructor!: typeof import('node:sqlite')['DatabaseSync']
   private storeIdentity!: string
   private verifiedSchema: ReturnType<typeof validateSchemaForMutation> | undefined
+  private expectedSchema!: ReturnType<typeof createExpectedSchema>
   private databasePath!: string
   private opened = false
   private pathReady: Promise<void> | undefined
   private ready: Promise<void> | undefined
+  private closing: Promise<void> | undefined
 
   constructor(private readonly options: SqliteStoreOptions) {}
 
@@ -71,6 +75,7 @@ export class SqliteStore implements PersistenceBackend<number> {
    * @returns settlement of the store's one path-validation operation.
    */
   validatePath(): Promise<void> {
+    if (this.closing !== undefined) return Promise.reject(new Error('SQLite Session store is closed'))
     this.pathReady ??= this.preparePath(this.options.path)
     return this.pathReady
   }
@@ -80,6 +85,7 @@ export class SqliteStore implements PersistenceBackend<number> {
    * @returns settlement of the store's one database-open operation.
    */
   open(): Promise<void> {
+    if (this.closing !== undefined) return Promise.reject(new Error('SQLite Session store is closed'))
     this.ready ??= this.openDb()
     return this.ready
   }
@@ -102,11 +108,13 @@ export class SqliteStore implements PersistenceBackend<number> {
     }
     const { DatabaseSync } = await loadNodeSqlite()
     this.databaseConstructor = DatabaseSync
+    this.expectedSchema = createExpectedSchema(DatabaseSync)
     this.db = await openDatabase(
       DatabaseSync,
       this.databasePath,
       this.options.journalMode,
       this.options.busyTimeoutMs,
+      this.expectedSchema,
     )
     try {
       const row = this.db.prepare(sql('select-store-id')).get()
@@ -174,8 +182,7 @@ export class SqliteStore implements PersistenceBackend<number> {
   /**
    * Publish the migrated generation in one transaction: event rows are
    * replaced with the migrated body, then the header row moves to the
-   * current-format metadata. A version-equal row means a concurrent
-   * publisher already committed the successor.
+   * current-format metadata. Returns the committed successor revision.
    */
   async migrateStored(
     sourceStorage: SessionStorageMetadata,
@@ -183,7 +190,7 @@ export class SqliteStore implements PersistenceBackend<number> {
     events: readonly SessionEvent[],
     sourceRevision: PersistenceRevision,
     signal?: AbortSignal,
-  ): Promise<void> {
+  ): Promise<PersistenceRevision> {
     signal?.throwIfAborted()
     await this.open()
     signal?.throwIfAborted()
@@ -198,7 +205,7 @@ export class SqliteStore implements PersistenceBackend<number> {
       }
       if (row.version === currentStorage.meta.version) {
         this.db.exec(sql('commit'))
-        return
+        return sqliteRevision(this.storeIdentity, row)
       }
       this.db.prepare(sql('delete-event-extensions-from')).run(id, 0)
       this.db.prepare(sql('delete-events-from')).run(id, 0)
@@ -206,7 +213,11 @@ export class SqliteStore implements PersistenceBackend<number> {
       for (const event of events) this.insertRecord(insert, id, bindRecord(event))
       this.writeRow(currentStorage)
       this.incrementRevision(id)
+      const successor = this.rowFor(id)
+      if (successor === undefined) throw new Error(`session ${id} migrated metadata row is missing`)
+      const revision = sqliteRevision(this.storeIdentity, successor)
       this.db.exec(sql('commit'))
+      return revision
     } catch (error: unknown) {
       this.rollback(error, 'format migration')
     }
@@ -223,6 +234,7 @@ export class SqliteStore implements PersistenceBackend<number> {
     this.db.exec(sql('begin-immediate'))
     try {
       this.verifyMutationSchema()
+      if (!isMaterialized && this.rowFor(meta.id) !== undefined) throw new SessionAlreadyExistsError(meta.id)
       const tailRows = this.tailRows(meta.id)
       const currentLast = this.logicalLastEvent(meta.id, tailRows)
       const expected = currentLast === undefined ? 0 : currentLast.seq + 1
@@ -365,7 +377,11 @@ export class SqliteStore implements PersistenceBackend<number> {
     return this.db.prepare(sql('select-events')).all(id).map(decodeEventRow)
   }
 
-  async close(): Promise<void> {
+  close(): Promise<void> {
+    return this.closing ??= this.closeDb()
+  }
+
+  private async closeDb(): Promise<void> {
     if (this.ready === undefined) {
       if (this.pathReady !== undefined) await Promise.allSettled([this.pathReady])
       return
@@ -377,7 +393,8 @@ export class SqliteStore implements PersistenceBackend<number> {
   }
 
   private verifyMutationSchema(): void {
-    this.verifiedSchema = validateSchemaForMutation(this.databaseConstructor, this.db, this.databasePath, this.verifiedSchema)
+    this.verifiedSchema = validateSchemaForMutation(this.databaseConstructor, this.db, this.databasePath,
+      this.verifiedSchema, this.expectedSchema)
   }
 
   private rowFor(id: SessionId): SessionRow | undefined {
@@ -542,40 +559,10 @@ async function validateDatabaseFileIfPresent(path: string): Promise<void> {
   }
 }
 
-let nodeSqlite: Promise<typeof import('node:sqlite')> | undefined
-
 /**
- * Load Node SQLite once so concurrent stores share one warning-filter lifetime.
- * @returns the memoized `node:sqlite` module promise.
+ * Load the Node SQLite module on demand through Node's module registry.
+ * @returns the `node:sqlite` import.
  */
 export function loadNodeSqlite(): Promise<typeof import('node:sqlite')> {
-  nodeSqlite ??= importNodeSqlite()
-  return nodeSqlite
-}
-
-/** Import Node 22's SQLite dependency without its process-wide experimental warning. */
-async function importNodeSqlite(): Promise<typeof import('node:sqlite')> {
-  const emitWarning = Reflect.get(process, 'emitWarning')
-  /* v8 ignore start -- Node 22 alone emits this warning; primary coverage runs on Node 24. */
-  const filteredEmitWarning = (warning: string | Error, ...args: unknown[]): void => {
-    const message = warning instanceof Error ? warning.message : warning
-    const first = args[0]
-    const type = warning instanceof Error
-      ? warning.name
-      : typeof first === 'string'
-        ? first
-        : typeof first === 'object' && first !== null && 'type' in first
-          ? first.type
-          : undefined
-    if (message === 'SQLite is an experimental feature and might change at any time'
-      && type === 'ExperimentalWarning') return
-    Reflect.apply(emitWarning, process, [warning, ...args])
-  }
-  Reflect.set(process, 'emitWarning', filteredEmitWarning)
-  try {
-    return await import('node:sqlite')
-  } finally {
-    Reflect.set(process, 'emitWarning', emitWarning)
-  }
-  /* v8 ignore stop */
+  return import('node:sqlite')
 }

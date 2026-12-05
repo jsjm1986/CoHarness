@@ -74,7 +74,10 @@ export class ClientAccessState {
     if (initial !== undefined) this.replace(initial)
   }
   private readonly listeners = new Set<() => void>()
-  private readonly sources = new Map<string, HostObservable<boolean>>()
+  private readonly sources = new Map<string, WeakRef<HostObservable<boolean>>>()
+  private readonly retired = new FinalizationRegistry<{ key: string; reference: WeakRef<HostObservable<boolean>> }>(
+    ({ key, reference }) => { if (this.sources.get(key) === reference) this.sources.delete(key) },
+  )
 
   /**
    * Answer for one action on the global resource.
@@ -155,7 +158,7 @@ export class ClientAccessState {
 
   private cached(kind: string, id: string, action: string): HostObservable<boolean> {
     const key = `${kind}\u0000${id}\u0000${action}`
-    let source = this.sources.get(key)
+    let source = this.sources.get(key)?.deref()
     if (source === undefined) {
       source = {
         getSnapshot: () => answer(this.snapshot, kind, id, action),
@@ -164,7 +167,9 @@ export class ClientAccessState {
           return () => { this.listeners.delete(listener) }
         },
       }
-      this.sources.set(key, source)
+      const reference = new WeakRef(source)
+      this.sources.set(key, reference)
+      this.retired.register(source, { key, reference })
     }
     return source
   }

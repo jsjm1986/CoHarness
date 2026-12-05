@@ -2,6 +2,12 @@
 
 English | [中文](CONTRIBUTING.zh.md)
 
+For changes to CoHarness, follow the [repository development guide](docs/development.md). The [CoHarness README](README.md) lists its issue tracker and support channels.
+
+## Upstream DeepSeek Harness
+
+The following contribution policy comes from the upstream DeepSeek Harness project.
+
 Thank you for your interest in contributing to DeepSeek Harness!
 
 We deeply believe in the power of open source communities, and that belief has shaped this project from the very beginning.

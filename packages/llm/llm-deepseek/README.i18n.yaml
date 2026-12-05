@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/llm/llm-deepseek/README.md
 document:
-  en: cc94256ba377431ca139e301ce3dc370c4a53d37
-  zh: bbd32612f09ed302e85b0a9eee9b25cac1380c71
+  en: fb368ac0c92657d832a73f2be5d3f6288e4f7f0d
+  zh: c7b1c81455ef2c92f14eca1cedad9776b5fd1e53
 /:
   en: c6924d7c0d7c82ff
   zh: 95fbf06db428f532
@@ -27,8 +27,8 @@ document:
   en: bb1c3c567beb8d58
   zh: 4499c901f953d18d
 /deepseek-ai-dsh-llm-deepseek/use-this-package/endpoint-and-wire-format:
-  en: a044a5c10f236f7c
-  zh: ce061e85818fbd8c
+  en: 0b67476d0a6f3217
+  zh: 0e154396aadb8419
 /deepseek-ai-dsh-llm-deepseek/use-this-package/api-key-credentials:
   en: fdd8643f976eef7e
   zh: 6e21b859b6ea5992
@@ -42,8 +42,8 @@ document:
   en: f863390198cc177c
   zh: 8856c62ba3fb36ca
 /deepseek-ai-dsh-llm-deepseek/use-this-package/failures-and-recovery:
-  en: a74917bc23f886a7
-  zh: 799377c98d3321df
+  en: 2887ad5f1d083664
+  zh: fbde874472baf6ca
 /deepseek-ai-dsh-llm-deepseek/understand-the-implementation:
   en: 7dee52c898ec1e9b
   zh: 57ede95f7bff54dd

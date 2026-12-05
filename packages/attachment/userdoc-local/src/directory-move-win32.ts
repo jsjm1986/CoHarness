@@ -10,6 +10,7 @@ const FILE_ATTRIBUTE_REPARSE_POINT = 0x400
 const FILE_FLAG_BACKUP_SEMANTICS = 0x02000000
 const FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000
 const MOVEFILE_WRITE_THROUGH = 8
+const MOVEFILE_REPLACE_EXISTING = 1
 
 function windowsError(syscall: string, nativeCode: number, path: string): NodeJS.ErrnoException {
   const code = ({ 2: 'ENOENT', 3: 'ENOENT', 5: 'EACCES', 17: 'EXDEV', 32: 'EBUSY', 80: 'EEXIST', 183: 'EEXIST' } as Record<number, string>)[nativeCode] ?? 'EIO'
@@ -98,29 +99,55 @@ export async function withWindowsDirectoryMove<T>(
     }
     let renamed = false
     await verify()
+    const move = async (flags: number): Promise<void> => {
+      await verify()
+      if ((flags & MOVEFILE_REPLACE_EXISTING) !== 0 && !(await lstat(target)).isFile()) {
+        throw new Error('A regular private move placeholder is required.')
+      }
+      if ((flags & MOVEFILE_REPLACE_EXISTING) !== 0) {
+        // Windows MoveFileExW may complete a directory-over-file replacement
+        // that POSIX rename refuses; the file-over-file contract is enforced
+        // here through an owned handle, not delegated to platform behavior.
+        // The handle closes before the rename so its sharing mode cannot
+        // interfere; the residual swap window matches the POSIX lstat check.
+        const sourceHandle = native(create,
+          [toNamespacedPath(source), 0, 7, null, 3, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, 0],
+          'CreateFileW', source, result => BigInt(result) === -1n)
+        let sourceAttributes: number
+        try {
+          const info = Buffer.alloc(52)
+          native(inspect, [sourceHandle, info], 'GetFileInformationByHandle', source, result => result === 0)
+          sourceAttributes = info.readUInt32LE(0)
+        } finally {
+          if (close(sourceHandle) === 0) throw windowsError('CloseHandle', lastError(), source)
+        }
+        if ((sourceAttributes & FILE_ATTRIBUTE_DIRECTORY) !== 0 || (sourceAttributes & FILE_ATTRIBUTE_REPARSE_POINT) !== 0) {
+          throw new Error('A regular private move source is required.')
+        }
+      }
+      const sourcePath = toNamespacedPath(source), targetPath = toNamespacedPath(target)
+      await new Promise<void>((accept, reject) => {
+        // Write-through completion is real I/O and stays off the JS thread, but
+        // its callback cannot read the worker's GetLastError: a failed result
+        // re-runs the atomic rename synchronously to classify the refusal. A
+        // retry that succeeds means the destination only then became free.
+        rename.async(sourcePath, targetPath, flags, (error: unknown, result: number) => {
+          if (error !== null) {
+            reject(error instanceof Error ? error : new Error('Windows directory rename failed.', { cause: error }))
+          } else if (result !== 0) accept()
+          else if (rename(sourcePath, targetPath, flags) === 0) {
+            reject(windowsError('MoveFileExW', lastError(), source))
+          } else accept()
+        })
+      })
+      renamed = true
+    }
     const value = await operation({
       get renamed() { return renamed }, verify,
       // MoveFileExW's write-through completion owns namespace durability on Windows.
       sync: () => verify(),
-      rename: async () => {
-        await verify()
-        const sourcePath = toNamespacedPath(source), targetPath = toNamespacedPath(target)
-        await new Promise<void>((accept, reject) => {
-          // Write-through completion is real I/O and stays off the JS thread, but
-          // its callback cannot read the worker's GetLastError: a failed result
-          // re-runs the atomic rename synchronously to classify the refusal. A
-          // retry that succeeds means the destination only then became free.
-          rename.async(sourcePath, targetPath, MOVEFILE_WRITE_THROUGH, (error: unknown, result: number) => {
-            if (error !== null) {
-              reject(error instanceof Error ? error : new Error('Windows directory rename failed.', { cause: error }))
-            } else if (result !== 0) accept()
-            else if (rename(sourcePath, targetPath, MOVEFILE_WRITE_THROUGH) === 0) {
-              reject(windowsError('MoveFileExW', lastError(), source))
-            } else accept()
-          })
-        })
-        renamed = true
-      },
+      rename: () => move(MOVEFILE_WRITE_THROUGH),
+      replaceFile: () => move(MOVEFILE_WRITE_THROUGH | MOVEFILE_REPLACE_EXISTING),
     })
     outcome = { ok: true, value }
   } catch (error) { outcome = { ok: false, error } }
@@ -149,7 +176,6 @@ export async function replaceRecoveredFileWindows(source: string, destination: s
   try {
     const move = library.func('__stdcall', 'MoveFileExW', 'int', ['str16', 'str16', 'uint']) as (from: string, to: string, flags: number) => number
     const lastError = library.func('__stdcall', 'GetLastError', 'uint', []) as () => number
-    const MOVEFILE_REPLACE_EXISTING = 1
     if (!move(toNamespacedPath(source), toNamespacedPath(destination), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
       throw windowsError('MoveFileExW', lastError(), destination)
     }

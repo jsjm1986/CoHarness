@@ -419,7 +419,10 @@ export async function publishDocPartial(
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
       const recovered = await existing()
       if (recovered !== undefined) {
-        await unlink(partialPath).catch(() => {})
+        await unlink(partialPath).catch((error: unknown) => {
+          // The existing document already matched this upload. The session sweep will retry removing its private partial.
+          void error
+        })
         return recovered
       }
       throw new UserDocError('Document target became occupied before publication.', DOCUMENT_TARGET_CONFLICT_CODE)

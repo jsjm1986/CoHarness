@@ -214,7 +214,7 @@ async function mockGateway(page: Page | BrowserContext, mode: ProjectMode, optio
       }],
     } })
   })
-  await page.route(/\/account\/api\/scope(?:\?.*)?$/, async (route) => {
+  await page.route(/\/account\/api\/scope(?:\/prepare)?(?:\?.*)?$/, async (route) => {
     if (options.scopeReady !== undefined) await options.scopeReady
     await route.fulfill({ status: 204, body: '', ...(options.runtimeDirectory ? { headers: { location: `/?dshRuntime=${navigationTarget(route).runtimeId}` } } : {}) })
   })
@@ -409,7 +409,9 @@ describe.skipIf(MODE === 'record')('web e2e: project collaboration controls', ()
       accepted = true
       await route.fulfill({ status: 204, body: '' })
     })
-    page.on('request', (request) => { if (new URL(request.url()).pathname === '/account/api/scope') scopeChanges += 1 })
+    page.on('request', (request) => {
+      if (/^\/account\/api\/scope(?:\/prepare)?$/.test(new URL(request.url()).pathname)) scopeChanges += 1
+    })
     await openSeededSession(page, scaffold)
     const originalUrl = page.url()
     await page.getByRole('button', { name: 'Switch personal or project scope' }).click()
@@ -626,6 +628,14 @@ describe.skipIf(MODE === 'record')('web e2e: project collaboration controls', ()
       const snapshot = await captureStableAria(page, '[role="dialog"][aria-label="Switching scope"]', scaffold.workspaceCwd)
       await compareWorkflowGolden(SWITCHING_EXPECTED, snapshot, MODE)
       await auditWorkflowState(page, 'collaboration', 'scope-starting', dialog)
+
+      await page.route(/\/account\/runtime\/start(?:\?.*)?$/, route => route.fulfill({ status: 204 }))
+      const navigation = page.waitForRequest(request => new URL(request.url()).pathname === '/account/runtime/start')
+      releaseScope()
+      const commit = await navigation
+      expect(commit.method()).toBe('POST')
+      expect(new URL(commit.url()).searchParams.get('dshPrincipal')).toBe('7')
+      expect(new URLSearchParams(commit.postData() ?? '').get('projectId')).toBe('10')
     } finally {
       releaseScope()
     }

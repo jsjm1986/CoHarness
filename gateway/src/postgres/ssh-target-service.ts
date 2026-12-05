@@ -2,9 +2,10 @@
 import { z } from 'zod'
 import { transaction } from './database.ts'
 import type { PoolClient } from 'pg'
-import { publicNumber, type PostgresRuntimeContext } from './runtime-context.ts'
+import type { PostgresRuntimeContext } from './runtime-context.ts'
 import { lockAdministrator } from './administrator-authority.ts'
 import { lockActiveAccount } from './account-authority.ts'
+import type { RuntimeTarget } from '../instances.ts'
 
 /** Public target view for administrators; carries no secret material because targets reference OpenSSH aliases. */
 export interface SshTargetView {
@@ -392,33 +393,45 @@ export class PostgresSshTargetService {
   async resolveForRuntime(input: {
     targetId: unknown
     actorPublicId: number
-    runtimeKind: 'user' | 'project'
-    runtimeId: number
+    runtime: RuntimeTarget
     projectInternalId: string | undefined
   }): Promise<{ userId: number; config: ResolvedSshTarget }> {
     const parsed = z.number().int().positive().safeParse(input.targetId)
     if (!parsed.success) throw new SshTargetError(400, 'invalid ssh target id')
     return this.run(async client => {
-      const actor = await client.query<{ id: string; public_id: string }>(`SELECT u.id,u.public_id::text
+      const organization = await client.query(
+        "SELECT 1 FROM harness.organizations WHERE id=$1 AND status='active' FOR SHARE", [this.context.organizationId])
+      if (organization.rowCount !== 1) throw new SshTargetError(403, 'ssh organization is unavailable')
+      const actor = await client.query<{ id: string; administrator: boolean }>(`SELECT u.id,m.role='admin' administrator
         FROM harness.users u JOIN harness.memberships m ON m.organization_id=u.organization_id AND m.user_id=u.id
-        JOIN harness.organizations o ON o.id=u.organization_id
         WHERE u.organization_id=$1 AND u.public_id=$2 AND u.status='active' AND u.deleted_at IS NULL
-          AND m.status='active' AND o.status='active' FOR SHARE OF u,m`,
+          AND m.status='active' FOR SHARE OF u,m`,
         [this.context.organizationId, input.actorPublicId])
       const actorRow = actor.rows[0]
       if (actorRow === undefined) throw new SshTargetError(403, 'ssh actor is unavailable')
-      if (input.runtimeKind === 'user') {
-        if (publicNumber(actorRow.public_id, 'ssh actor') !== input.runtimeId) {
+      const computer = await client.query(`SELECT 1 FROM harness.computer_use_permissions
+        WHERE organization_id=$1 AND user_id=$2 AND node_id=$3 AND enabled FOR SHARE`,
+      [this.context.organizationId, actorRow.id, this.context.nodeId])
+      if (computer.rowCount !== 1) throw new SshTargetError(403, 'ssh actor cannot use this computer')
+      if (input.runtime.kind === 'user') {
+        if (input.actorPublicId !== input.runtime.id) {
           throw new SshTargetError(403, 'personal execution cannot borrow another account')
         }
       } else {
-        const membership = await client.query<{ administrator: boolean }>(
-          `SELECT m.role='admin' administrator FROM harness.memberships m
-          WHERE m.organization_id=$1 AND m.user_id=$2 AND m.status='active' FOR SHARE`,
-        [this.context.organizationId, actorRow.id])
-        const grant = membership.rows[0]
-        if (grant === undefined) throw new SshTargetError(403, 'ssh actor cannot write in this project')
-        if (!grant.administrator) {
+        const project = await client.query<{ kind: 'standard' | 'steward' }>(`SELECT p.kind FROM harness.projects p
+          JOIN harness.instances i ON i.organization_id=p.organization_id AND i.project_id=p.id
+          WHERE p.organization_id=$1 AND p.id=$2 AND p.public_id=$3 AND p.status='active'
+            AND (p.kind='standard' OR p.steward_node_id=$4)
+            AND i.assigned_node_id=$4 AND ($5::uuid IS NULL OR i.runtime_id=$5) FOR SHARE OF p,i`,
+        [this.context.organizationId, input.projectInternalId, input.runtime.id, this.context.nodeId, input.runtime.runtimeId ?? null])
+        const current = project.rows[0]
+        if (project.rowCount !== 1 || current === undefined) throw new SshTargetError(403, 'ssh project runtime is unavailable')
+        if (current.kind === 'steward') {
+          const qualified = actorRow.administrator && (await client.query(`SELECT 1 FROM harness.steward_access_policies
+            WHERE organization_id=$1 AND user_id=$2 AND node_id=$3 AND enabled FOR SHARE`,
+          [this.context.organizationId, actorRow.id, this.context.nodeId])).rowCount === 1
+          if (!qualified) throw new SshTargetError(403, 'ssh actor cannot use this Steward runtime')
+        } else if (!actorRow.administrator) {
           const member = await client.query<{ access_mode: string }>(
             `SELECT access_mode FROM harness.project_members
             WHERE organization_id=$1 AND project_id=$2 AND user_id=$3 FOR SHARE`,
@@ -434,7 +447,7 @@ export class PostgresSshTargetService {
       if (!policies.rows.some(policy => policy.user_id === actorRow.id)) {
         throw new SshTargetError(403, 'an execution actor lacks ssh qualification')
       }
-      if (input.runtimeKind === 'project' && !policies.rows.some(policy => policy.user_id === null)) {
+      if (input.runtime.kind === 'project' && !policies.rows.some(policy => policy.user_id === null)) {
         throw new SshTargetError(403, 'ssh access is not enabled for this project')
       }
       const rows = await client.query<TargetRow>(
@@ -442,14 +455,14 @@ export class PostgresSshTargetService {
         [this.context.organizationId, parsed.data])
       const row = rows.rows[0]
       if (row === undefined || !row.enabled) throw new SshTargetError(404, 'ssh target not found')
-      if (input.projectInternalId !== undefined) {
+      if (input.runtime.kind === 'project') {
         const sharedRow = await client.query(
-          'SELECT 1 FROM harness.ssh_target_shares WHERE organization_id=$1 AND target_id=$2 AND project_id=$3',
+          'SELECT 1 FROM harness.ssh_target_shares WHERE organization_id=$1 AND target_id=$2 AND project_id=$3 FOR SHARE',
           [this.context.organizationId, row.id, input.projectInternalId])
         if (sharedRow.rowCount !== 1) throw new SshTargetError(403, 'ssh target is not shared with this project')
       }
       return {
-        userId: publicNumber(actorRow.public_id, 'ssh actor'),
+        userId: input.actorPublicId,
         config: {
           host: row.host, node: row.node, helper: row.helper, helperHash: row.helper_hash,
           workspace: row.workspace,

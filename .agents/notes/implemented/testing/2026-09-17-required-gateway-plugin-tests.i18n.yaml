@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/testing/2026-09-17-required-gateway-plugin-tests.md
 document:
-  en: baee86a09ac603f561c5d3193aa7f6387f3c57a8
-  zh: 9c154f9b7049b0a5a180307ba44ff24643d5500f
+  en: 8bac3d8b310086857710762be45ee4acad456b4a
+  zh: b76ef2b0192a73e077a447991b83c305a2576a2f
 /agent-note-required-gateway-plugin-tests:
   en: a843f18ed908fcc8
   zh: 1fa31f4ee5b9db9c
@@ -12,8 +12,8 @@ document:
   en: fb32ea7876a1bdb4
   zh: b659750d6e26db64
 /agent-note-required-gateway-plugin-tests/decision:
-  en: fee34c3c894ccd23
-  zh: d8fc3f72c455c3cd
+  en: 25839fed6ecc7bcc
+  zh: 4a5887523e694c70
 /agent-note-required-gateway-plugin-tests/alternatives-considered:
   en: b305fd1ae787f29e
   zh: 0abc2475f8b69133
@@ -21,5 +21,5 @@ document:
   en: 4ddd107ac8fd248e
   zh: 095d1d1075a33f44
 /agent-note-required-gateway-plugin-tests/testing:
-  en: 8d0ae3ca12c23541
-  zh: 145803437553d719
+  en: 77815e7ba0da5f4d
+  zh: dc3f80e74ac36b28

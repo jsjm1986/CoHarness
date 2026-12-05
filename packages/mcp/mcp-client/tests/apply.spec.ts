@@ -69,7 +69,7 @@ vi.mock('../src/transport.ts', () => ({
 
 // vi.mock is hoisted above static imports, so the module under test sees the
 // mocked SDK even through a static import.
-import { apply, name, inject, mountMcpClient, Config as ConfigSchema } from '@deepseek-ai/dsh-mcp-client/src/index.ts'
+import { apply, name, inject, connectionStatusOf, mountMcpClient, Config as ConfigSchema } from '@deepseek-ai/dsh-mcp-client/src/index.ts'
 import type { StdioConfig } from '@deepseek-ai/dsh-mcp-client/src/index.ts'
 
 // ---- Helpers ----
@@ -320,6 +320,60 @@ describe('apply (plugin lifecycle)', () => {
 
     expect(ctx.tools.get('mcp__srv__remote')).toBeDefined()
     expect(other.tools.get('mcp__srv__remote')).toBeDefined()
+  })
+
+  it('isolates name reservations between roots sharing the same registration key', async () => {
+    const other = await mountRegistry()
+    const key = {}
+    const first = createScope(ctx, key)
+    const second = createScope(other, key)
+    const plugin = { apply, name, inject }
+    const primary = first.ctx.plugin(plugin, stdioConfig)
+    const peer = second.ctx.plugin(plugin, stdioConfig)
+    await Promise.all([primary, peer])
+
+    const shared = createScope(ctx, key)
+    const duplicate = shared.ctx.plugin(plugin, stdioConfig)
+    await expect(duplicate.await()).rejects.toThrow('serverName "srv" is already in use')
+    expect(connectionStatusOf(duplicate)).toBeUndefined()
+    await duplicate.dispose()
+
+    const primaryStatus = connectionStatusOf(primary)
+    const peerStatus = connectionStatusOf(peer)
+    expect(primaryStatus?.current().state).toBe('connected')
+    expect(peerStatus?.current().state).toBe('connected')
+    expect(primaryStatus).not.toBe(peerStatus)
+    await primary.dispose()
+    expect(primaryStatus?.current().state).toBe('closed')
+
+    const replacement = await shared.ctx.plugin(plugin, stdioConfig)
+    expect(connectionStatusOf(replacement)?.current().state).toBe('connected')
+    expect(peerStatus?.current().state).toBe('connected')
+  })
+
+  it('releases a name on a later disposal after cleanup reporting throws', async () => {
+    const config = ConfigSchema({ transport: 'streamable-http', serverName: 'reported', url: 'https://fixture.invalid' })
+    const mounted = mountMcpClient(ctx, config)
+    await mounted.ready
+    const status = connectionStatusOf(ctx.fiber)
+    const reportFailure = new Error('cleanup diagnostic sink failed')
+    const error = vi.spyOn(ctx.logger, 'error').mockImplementationOnce(() => { throw reportFailure })
+    mockClose.mockImplementationOnce(function (this: { transport?: Transport }) {
+      this.transport?.onclose?.()
+      return Promise.reject(new Error('transport cleanup failed'))
+    })
+    try {
+      await expect(mounted.dispose()).rejects.toBe(reportFailure)
+      expect(status?.closure().cleanupError).toContain('transport cleanup failed')
+      await expect(apply(ctx, config)).rejects.toThrow('serverName "reported" is already in use')
+      await expect(mounted.dispose()).resolves.toBeUndefined()
+      const replacement = await ctx.plugin({ apply, name, inject }, config)
+      expect(connectionStatusOf(replacement)?.current().state).toBe('connected')
+      await replacement.dispose()
+    } finally {
+      error.mockRestore()
+      await mounted.dispose()
+    }
   })
 
   it('logs error and registers no tools when connect fails; dispose closes the client', async () => {

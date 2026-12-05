@@ -78,6 +78,8 @@ A partial point can recover the listed domains. Admin shows coverage gaps, wheth
 
 For personal files, `HGW_PEER_PERSONAL_SNAPSHOTS_FILE` selects an owner-private JSON file with `version: 1`, `organizationId`, `nodeId`, `provider: "btrfs"|"vss"` and a `runtimes` array. Each entry specifies `runtimeId`, `source`, `snapshotDirectory`, approved `workspaces` as `{id,path}` records and, for VSS, the volume GUID `volume`. Keep declared Runtime storage and the account’s three UserDoc roots inside the selected native snapshot. Restore materializes only into a fresh isolated directory. File coverage does not certify scheduled delivery or a shared database checkpoint. The default personal exporter remains partial. An approved scoped `snapshotExecutable` can instead cover a personal Runtime if its separate validator proves every required domain; installing that executable alone does not prove a complete recovery point.
 
+The [VSS scanner](../../deploy/node-content/vss-files.cs) validates every segment of each volume-relative path before looking it up. A valid path may refer to a protected directory that is absent from the snapshot.
+
 <a id="rotate"></a>
 
 ## Rotate a repository
@@ -160,7 +162,7 @@ After source isolation, approve the switch and wait for target publication. The 
 
 A `governance-rebuild-v1` point contains a column-reviewed management package. Unknown schema additions prevent complete capture. The exporter excludes business bodies and local paths, preserves account/Runtime/project identities and quota usage, and includes unchanged project-name equality keys. Older governance inventories 1–7 support isolated inspection only; they cannot authorize reconstruction.
 
-The current exporter requires migrations through 146. The replacement can import `governance-rebuild-v1` points from reviewed schemas 135 through 146 when their migration checksums match the installed prefix. Device registrations and delivery outcomes require fresh setup after reconstruction. Import keeps the database in `restoring` mode even when the source has never entered maintenance.
+The exporter requires the current migration version declared in the governance schema inventory. The replacement can import `governance-rebuild-v1` points from a reviewed source schema when their migration versions and checksums match the installed prefix. Device registrations and delivery outcomes require fresh setup after reconstruction. Import keeps the database in `restoring` mode even when the source has never entered maintenance. See the [current version and reviewed source schemas](../../src/peer-governance-rebuild-manifest.ts).
 
 Physically isolate the lost primary and retain the confirmation reference. On the replacement, first decrypt and verify the point with the offline rehearsal command. Run `node gateway/lib/governance-rebuild-main.js /private/governance-rebuild.json` against a fresh PostgreSQL database. The owner-private configuration contains `version: 1`, `action: "import"`, `databaseUrlFile`, `packageDirectory` from the rehearsal, `bootstrapPasswordFile`, `operationId`, a new `targetNodeId`, `targetNodeName`, the original administrator’s `bootstrapUserId`, `isolationMethod`, `evidenceReference`, `acknowledgeDataLoss: true`, `maxBytes`, `maxRows` and `timeoutMs`. Provide `projectNameKeyFile` when the point contains registered equality keys. Paths are absolute; secret values never enter command arguments. The command applies the installed migrations, refuses a populated database and starts no service.
 

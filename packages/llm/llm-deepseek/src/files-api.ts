@@ -5,6 +5,9 @@ import type { ImageMediaType } from '@deepseek-ai/dsh-attachment'
 import { DeepSeekFileId } from './file-id.ts'
 import type { DeepSeekFileId as DeepSeekFileIdType } from './file-id.ts'
 import { messagesApiRoot, MESSAGES_FILES_BETA } from './messages-api.ts'
+import { providerError, readProviderErrorBody, readResponseText } from './transport.ts'
+
+const MAX_FILE_METADATA_BYTES = 8 * 1024 * 1024
 
 /** Minimum provider-supported file lifetime. */
 export const MIN_FILE_EXPIRY_SECONDS = 3_600
@@ -44,15 +47,16 @@ export class DeepSeekFilesError extends LlmError {
    * @param message - user-readable provider failure.
    * @param status - HTTP status returned by the Files API.
    * @param detail - provider error fields joined for classification.
+   * @param headers - HTTP response metadata, when supplied by the transport.
    */
-  constructor(message: string, status: number, detail: string) {
+  constructor(message: string, status: number, detail: string, headers?: Headers) {
     super(message, status === 401 || status === 403
       ? 'AUTH'
       : status === 429
         ? 'RATE_LIMIT'
         : status >= 500
           ? 'SERVER'
-          : 'FILES_API', { status })
+          : 'FILES_API', { ...providerError(undefined, status, headers).failure })
     this.name = 'DeepSeekFilesError'
     this.detail = detail
   }
@@ -83,7 +87,8 @@ function invalidResponse(operation: string): LlmError {
 /** Decode successful Files JSON with operation context; body transport and abort failures retain their identity. */
 async function responseJson(response: Response, operation: string): Promise<unknown> {
   try {
-    return await response.json()
+    const payload: unknown = JSON.parse(await readResponseText(response, MAX_FILE_METADATA_BYTES))
+    return payload
   } catch (error: unknown) {
     if (!(error instanceof SyntaxError)) throw error
     throw new LlmError(`DeepSeek Files API returned invalid JSON for ${operation} (HTTP ${response.status}).`, 'INVALID_RESPONSE', {
@@ -119,7 +124,7 @@ function providerErrorDetail(value: unknown): { message?: string; detail: string
   const error = (value as { error?: unknown }).error
   if (error === null || typeof error !== 'object' || Array.isArray(error)) return { detail: '' }
   const fields = error as { message?: unknown; type?: unknown; code?: unknown }
-  const message = typeof fields.message === 'string' ? fields.message : undefined
+  const message = typeof fields.message === 'string' && fields.message.trim().length > 0 ? fields.message : undefined
   return {
     ...message === undefined ? {} : { message },
     detail: [fields.code, fields.type, fields.message]
@@ -164,17 +169,13 @@ export class DeepSeekFilesClient {
       throw new LlmError(`DeepSeek Files API request to ${this.baseURL} failed`, 'TRANSPORT', { cause: error })
     }
     if (response.ok) return response
-    let parsed: unknown
-    try {
-      parsed = await response.json()
-    } catch {
-      // A status remains sufficient to report the provider failure.
-    }
+    const { raw: parsed } = await readProviderErrorBody(response)
     const { message, detail } = providerErrorDetail(parsed)
     throw new DeepSeekFilesError(
       message ?? `DeepSeek Files API error (HTTP ${response.status})`,
       response.status,
       detail,
+      response.headers,
     )
   }
 

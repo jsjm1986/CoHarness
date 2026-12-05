@@ -21,6 +21,14 @@ export type ApprovalRequestId = Branded<'ApprovalRequestId'>
 /** Identity of one cross-page inspect query. */
 export type CordisInspectRequestId = Branded<'CordisInspectRequestId'>
 
+/** Host-issued identity for one authenticated Client event stream. */
+export type CordisInspectConnectionId = Branded<'CordisInspectConnectionId'>
+
+/** Private announcement delivered only to the event stream bound to this identity. */
+export interface CordisInspectConnectionReady {
+  connectionId: CordisInspectConnectionId
+}
+
 /** Runtime plane that owns an inspect provider. */
 export type CordisInspectPlatform = 'host' | 'client'
 
@@ -85,6 +93,22 @@ export interface CordisInspectQueryResolved {
 export interface CordisInspectResolveAck {
   /** True only for a valid success that settles the query; false for retained failures and unknown, expired, cancelled, or late answers. */
   accepted: boolean
+}
+
+/** Host-internal delivery retained by one Client inspect stream. */
+export type CordisInspectDelivery =
+  | { type: 'query'; request: CordisInspectQueryRequest; signal: AbortSignal }
+  | { type: 'resolved'; result: CordisInspectQueryResolved }
+
+/** Project event streams register a private reply path for read-only inspect queries. */
+export interface CordisInspectStreamRegistry {
+  /**
+   * Bind an authenticated project member and the actual event stream.
+   * @param userId - authenticated member from the stream's authority.
+   * @param send - sends a query or settlement only to this stream.
+   * @returns the ID announced to the Client and the stream's disposer.
+   */
+  openClient(userId: number, send: (delivery: CordisInspectDelivery) => void): { id: CordisInspectConnectionId; close: () => void }
 }
 
 /** Whether a package starts the current version or replaces it. */
@@ -358,6 +382,11 @@ export type DynamicCordisInvokeResult =
   | ({ ok: false; code: 'plugin-not-running' | 'stale-run' | 'method-not-found' | 'handler-error' } & CordisErrorDetails)
 
 declare module '@deepseek-ai/cordis' {
+  interface Context {
+    /** Direct delivery from the inspect registry to authenticated project event streams. */
+    cordisInspectStreams: CordisInspectStreamRegistry
+  }
+
   interface Events {
     /**
      * A Client-bearing activation needs a browser page, and may require a user decision.
@@ -431,5 +460,12 @@ declare module '@deepseek-ai/cordis' {
      * @mode emit
      */
     '@deepseek-ai/cordis/inspect-query-resolved'(resolved: CordisInspectQueryResolved): void
+    /**
+     * Announce the host-generated inspection identity to its owning stream.
+     * @param ready - the stream's private inspection identity.
+     * @mode emit
+     * @dshScopeScan unsupported
+     */
+    '@deepseek-ai/cordis/inspect-connection'(ready: CordisInspectConnectionReady): void
   }
 }

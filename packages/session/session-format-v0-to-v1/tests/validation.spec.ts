@@ -212,6 +212,10 @@ function replaceAtPath(value: SessionFormatJsonValue, path: string, replacement:
 }
 
 describe('released event and payload inventory', () => {
+  it('keeps the frozen event inventory independent of object prototypes', () => {
+    expect(Object.getPrototypeOf(RELEASED_V0_EVENT_DISPOSITIONS)).toBeNull()
+  })
+
   it('has an executable valid fixture for every frozen released-v0 event type', () => {
     expect(Object.keys(validPayloads).sort()).toEqual([...RELEASED_V0_EVENT_TYPES].sort())
     expect(RELEASED_V0_EVENT_TYPES).toHaveLength(51)

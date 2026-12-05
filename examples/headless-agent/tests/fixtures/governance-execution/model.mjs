@@ -5,20 +5,21 @@ import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { ExecutionAuthority } from '@deepseek-ai/dsh-execution-authority'
-import { LlmAdapter } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, LlmAdapter } from '@deepseek-ai/dsh-llm'
 
 export const inject = ['llm', 'agents', 'sessions', 'loader']
 
 /** Own deterministic transport and authorization while the shipped model and compaction plugins execute. */
 export async function apply(ctx) {
   const phase = process.env.DSH_GOVERNANCE_PHASE, change = process.env.DSH_GOVERNANCE_CHANGE
-  assert.ok(['preparation', 'grant', 'authorization', 'physical', 'none'].includes(phase))
-  assert.ok(['same', 'different', 'inputs', 'primary', 'none'].includes(change))
+  assert.ok(['preparation', 'grant', 'authorization', 'physical', 'response', 'none'].includes(phase))
+  assert.ok(['same', 'different', 'inputs', 'primary', 'surface', 'none'].includes(change))
   const active = new Set(), admissions = []
   let state = { revision: 'same-revision', inputs: ['10000000-0000-4000-8000-000000000007'],
     actors: [{ userId: 7 }, { userId: 8 }], primaryActorUserId: 7, unverifiedHistory: false }
   let generation = 0, paused = false, primary = 0, compactionEntries = 0, compactionPhysical = 0
   let summaries = 0, closed = 0, failed = 0, replacementsDuringCompaction = 0, seedSeq
+  let compactionSession, unapplied
   class Authority extends ExecutionAuthority {
     constructor(context) { super(context); this.generation = generation++ }
     current() { return undefined }
@@ -41,11 +42,26 @@ export async function apply(ctx) {
     if (change === 'different' || change === 'inputs') state = { ...state, inputs: ['10000000-0000-4000-8000-000000000008'] }
     if (change === 'different' || change === 'primary') state = { ...state, primaryActorUserId: 8 }
     if (change === 'same' || change === 'different') { await issuer.dispose(); await ctx.plugin(Authority) }
+    if (change === 'surface') {
+      assert.ok(compactionSession)
+      compactionSession.append('user/message', createUserMessage({
+        content: [{ type: 'text', text: 'Preserve the added project context.' }], source: { kind: 'user' },
+      }), { surfaceOp: 'append' })
+    }
   }
-  ctx.on('session/event', (_session, event) => {
-    if (event.type === 'compaction/start') active.add(_session.id)
+  ctx.on('session/event', (session, event) => {
+    if (event.type === 'compaction/start') { active.add(session.id); compactionSession = session }
     if (event.type === 'compaction/summary') summaries++
-    if (event.type === 'compaction/end') { active.delete(_session.id); closed++; if (event.data.error !== undefined) failed++ }
+    if (event.type === 'compaction/end') {
+      active.delete(session.id)
+      compactionSession = undefined
+      closed++
+      if (event.data.error !== undefined) failed++
+      if (event.data.unappliedSummary !== undefined) {
+        const { provider, model, summary, usage } = event.data.unappliedSummary
+        unapplied = { provider, model, summary, usage }
+      }
+    }
     if (event.type === 'user/message' && event.data.content.some(block => block.type === 'text' && block.text.startsWith('Preserve this project policy.'))) seedSeq = event.seq
   })
   ctx.provide('resourceBudgetRequired', true)
@@ -76,6 +92,7 @@ export async function apply(ctx) {
         if (phase === 'physical') await pause()
       }
       await dispatchRequest(async () => { if (auxiliary) compactionPhysical++ })
+      if (auxiliary && phase === 'response') await pause()
       const text = auxiliary ? 'Owned project policy preserved.' : ++primary === 1 ? 'GOVERNANCE_SEED_DONE' : 'GOVERNANCE_NEXT_DONE'
       yield { type: 'block-start', index: 0, blockType: 'text' }
       yield { type: 'text-delta', index: 0, text }
@@ -111,7 +128,7 @@ export async function apply(ctx) {
     await writeFile(join(process.cwd(), 'governance-observation.json'), JSON.stringify({ phase, change, primary,
       compactionEntries, compactionPhysical, summaries, closed, failed, replacementsDuringCompaction,
       seedRetained: agent.session.surface.nodes.includes(seedSeq), admissions: admissions.length,
-      released: admissions.filter(admission => admission.released).length, usage,
+      released: admissions.filter(admission => admission.released).length, usage, unapplied,
     }))
   })
   ctx.provide('governanceExecutionReady', true)

@@ -1,7 +1,7 @@
 /** Per-Session turn recorder: snapshots, captures around file-tool edits, the turn-end diff, and durable review publication. */
 import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join, relative, resolve } from 'node:path'
+import nativePath, { join, relative, resolve } from 'node:path'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import { captureFile, mutationPath, sameCapture, type Capture } from './capture.ts'
 import { compareText } from './compare.ts'
@@ -10,7 +10,7 @@ import {
   blobText, canSkipLocalGitDiscovery, diffTrees, gitlinkPaths, ignoredPaths, locateGitWorkspace, snapshotTree, treeBlob,
   type GitRunner, type GitWorkspace,
 } from './git.ts'
-import { canonicalPath, compareDisplay, displayPathOf, durablePathOf, isInside, isTemporaryPath, temporaryRoots, toPosix } from './paths.ts'
+import { canonicalPath, compareDisplay, displayPathOf, durablePathOf, isInside, isTemporaryPath, temporaryRoots, toPosix, type PathDialect } from './paths.ts'
 import type { WorkspaceChangedFile, WorkspaceChangesSummary, WorkspaceFileDiff, WorkspaceReviewId } from './types.ts'
 import { ReviewCapacityError, type ReviewStore } from './review-store.ts'
 
@@ -37,6 +37,7 @@ export interface RecorderEnvironment {
 
 /** Canonical paths every comparison and display uses, resolved once per Session. */
 interface Paths {
+  dialect: PathDialect
   /** Canonical working directory; git reports symlink-resolved paths, so every comparison uses that form. */
   cwd: string
   /** Canonical home directory abbreviated as `~` in display paths. */
@@ -147,10 +148,10 @@ export class TurnRecorder {
           /* v8 ignore else -- the POSIX execution world is exercised only by POSIX-gated suites. */
           if (this.env.execution === undefined) {
             this.paths = {
-              cwd: await realpath(this.cwd), home: await canonicalPath(homedir()),
+              dialect: nativePath, cwd: await realpath(this.cwd), home: await canonicalPath(homedir()),
               temporaryRoots: await temporaryRoots(), scratchRoot: this.env.tempRoot,
             }
-          } else this.paths = await this.env.execution.paths(signal)
+          } else this.paths = { ...await this.env.execution.paths(signal), dialect: this.env.execution.path }
         }
         const repository = await this.locate(this.paths, signal)
         if (repository === null) return
@@ -293,9 +294,13 @@ export class TurnRecorder {
     await this.chain
     try {
       /* v8 ignore next -- execution scratch exists only under POSIX-gated suites. */
-      if (this.executionScratch !== undefined) await this.executionScratch.storage.remove(await this.executionScratch.directory)
+      if (this.executionScratch !== undefined) {
+        const directory = await this.executionScratch.directory.catch(() => undefined)
+        if (directory !== undefined) await this.executionScratch.storage.remove(directory)
+      }
     } finally {
-      if (this.scratch !== undefined) await rm(await this.scratch, { recursive: true, force: true })
+      const directory = await this.scratch
+      if (directory !== undefined) await rm(directory, { recursive: true, force: true })
     }
   }
 
@@ -319,8 +324,11 @@ export class TurnRecorder {
 
   /** This Session's temporary directory, created on first use. */
   private scratchDir(): Promise<string> {
-    this.scratch ??= mkdtemp(join(this.env.tempRoot, 'dsh-workspace-changes-'))
-    return this.scratch
+    if (this.scratch !== undefined) return this.scratch
+    const directory = mkdtemp(join(this.env.tempRoot, 'dsh-workspace-changes-'))
+    this.scratch = directory
+    void directory.catch(() => { this.scratch = undefined })
+    return directory
   }
 
   private snapshotDir(scratchRoot: string, signal: AbortSignal): Promise<string> {
@@ -328,15 +336,19 @@ export class TurnRecorder {
     if (this.env.execution === undefined) {
       return this.scratchDir()
     } else {
-      this.executionScratch ??= { storage: this.env.execution, directory: this.env.execution.temporary(join(scratchRoot, 'dsh-workspace-changes-'), signal) }
-      return this.executionScratch.directory
+      if (this.executionScratch !== undefined) return this.executionScratch.directory
+      const storage = this.env.execution
+      const directory = storage.temporary(storage.path.join(scratchRoot, 'dsh-workspace-changes-'), signal)
+      this.executionScratch = { storage, directory }
+      void directory.catch(() => { this.executionScratch = undefined })
+      return directory
     }
   }
 
   private async captureFile(absolute: string, signal: AbortSignal): Promise<Capture | undefined> {
     const directory = join(await this.scratchDir(), 'captures')
     /* v8 ignore else -- the POSIX execution world is exercised only by POSIX-gated suites. */
-    if (this.env.execution === undefined) return captureFile(absolute, directory, this.env.maxFileBytes)
+    if (this.env.execution === undefined) return captureFile(absolute, directory, this.env.maxFileBytes, signal)
     else return this.env.execution.capture(absolute, directory, this.env.maxFileBytes, signal)
   }
 
@@ -382,6 +394,7 @@ export class TurnRecorder {
     state.attemptedAfterSeq = state.lastToolResultSeq
     // Without a snapshot the working directory itself bounds the workspace.
     const root = baseline?.workspace.root ?? paths.cwd
+    const { dialect } = paths
     const listed = new Map<string, Listed>()
     let snapshot: WorkspaceChangesSummary['snapshot']
     if (baseline !== null) {
@@ -389,7 +402,7 @@ export class TurnRecorder {
       snapshot = { before: baseline.tree, after }
       const repository: Repository = { git: baseline.git, workspace: baseline.workspace }
       for (const entry of await diffTrees(baseline.git, baseline.workspace, baseline.tree, after, signal)) {
-        const absolute = resolve(root, entry.path)
+        const absolute = dialect.resolve(root, entry.path)
         listed.set(absolute, {
           file: changedFile(paths, root, absolute, entry),
           sources: entry.binary ? { refusal: 'binary' } : {
@@ -401,12 +414,12 @@ export class TurnRecorder {
     }
     // Captured paths the snapshots do not cover are compared from their copies.
     const captured = [...state.captures.keys()].filter(absolute => !listed.has(absolute))
-    const workTreePath = (absolute: string): string => toPosix(relative(root, absolute))
-    let inWorkspace = captured.filter(absolute => isInside(root, absolute))
+    const workTreePath = (absolute: string): string => toPosix(dialect.relative(root, absolute), dialect)
+    let inWorkspace = captured.filter(absolute => isInside(root, absolute, dialect))
     if (baseline !== null && inWorkspace.length > 0) {
       // Nested repositories and submodules are gitlinks: their contents never enter the summary.
       const gitlinks = await gitlinkPaths(baseline.git, baseline.workspace, signal)
-      inWorkspace = inWorkspace.filter(absolute => ![...gitlinks].some(link => isInside(resolve(root, link), absolute)))
+      inWorkspace = inWorkspace.filter(absolute => ![...gitlinks].some(link => isInside(dialect.resolve(root, link), absolute, dialect)))
     }
     // A snapshot covers every workspace file except the ignored ones; without one, every file-tool edit counts.
     const uncoveredInWorkspace = baseline === null
@@ -414,9 +427,9 @@ export class TurnRecorder {
       : await ignoredPaths(baseline.git, baseline.workspace, inWorkspace.map(workTreePath), signal)
     for (const absolute of captured) {
       // Outside the workspace, scratch files under a temporary root stay out.
-      const uncovered = isInside(root, absolute)
+      const uncovered = isInside(root, absolute, dialect)
         ? uncoveredInWorkspace.has(workTreePath(absolute))
-        : !isTemporaryPath(absolute, paths.temporaryRoots)
+        : !isTemporaryPath(absolute, paths.temporaryRoots, dialect)
       if (!uncovered) continue
       const before = state.captures.get(absolute) as Capture
       const after = await this.captureFile(absolute, signal)
@@ -479,10 +492,10 @@ function isBinary(capture: Capture): boolean {
 
 interface Counts { added: number; deleted: number; binary: boolean; oversized?: boolean }
 
-function changedFile({ cwd, home }: Paths, root: string, absolute: string, counts: Counts): WorkspaceChangedFile {
+function changedFile({ cwd, home, dialect }: Paths, root: string, absolute: string, counts: Counts): WorkspaceChangedFile {
   return {
-    path: durablePathOf(absolute, cwd),
-    display: displayPathOf(absolute, cwd, root, home),
+    path: durablePathOf(absolute, cwd, dialect),
+    display: displayPathOf(absolute, cwd, root, home, dialect),
     added: counts.added,
     deleted: counts.deleted,
     ...counts.binary ? { binary: true as const } : {},

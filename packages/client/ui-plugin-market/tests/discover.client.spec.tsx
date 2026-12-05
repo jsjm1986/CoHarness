@@ -75,7 +75,8 @@ const LISTING: MarketSearchResult = {
 
 const READY: DiscoverState = {
   status: 'ready', indexes: [{ url: A, title: LISTING.title }, { url: B }], selected: A,
-  listing: { url: A, query: INITIAL_QUERY, status: 'ready', value: LISTING, answered: INITIAL_QUERY, failure: null }, editing: false, draft: '', saving: false, sourceFailure: null,
+  listing: { url: A, query: INITIAL_QUERY, status: 'ready', value: LISTING, answered: INITIAL_QUERY, failure: null },
+  editing: false, indexOptions: null, draft: '', saving: false, sourceFailure: null,
 }
 
 function renderTab(state: Partial<DiscoverState> = {}, dictionary: Record<PluginMarketLocaleKey, string> = en) {
@@ -418,6 +419,23 @@ describe('DiscoverSection', () => {
     expect(screen.getByRole('button', { name: 'Switch plugin market, currently b.example' })).toBeTruthy()
   })
 
+  it('allows a project manager to choose only an unused operator-approved source', () => {
+    const additional = 'https://approved.example/index.json'
+    const { actions, set } = renderTab({ editing: true, indexOptions: [A, additional] })
+    const dialog = within(screen.getByRole('dialog', { name: en.sourcesTitle }))
+    const select = dialog.getByRole('combobox', { name: en.chooseApprovedSource })
+    expect(dialog.queryByRole('textbox', { name: en.sourceUrl })).toBeNull()
+    expect(dialog.getAllByRole('option').map(option => (option as HTMLOptionElement).value)).toEqual(['', additional])
+    expect(dialog.getByRole('button', { name: en.addSource }).hasAttribute('disabled')).toBe(true)
+    fireEvent.change(select, { target: { value: additional } })
+    expect(actions.editDraft).toHaveBeenCalledWith(additional)
+    set({ draft: additional })
+    fireEvent.click(dialog.getByRole('button', { name: en.addSource }))
+    expect(actions.addSource).toHaveBeenCalledOnce()
+    set({ indexOptions: [A] })
+    expect(dialog.getByText(en.noApprovedSource)).toBeTruthy()
+  })
+
   it('manages sources in a dialog with the trust notice and each refusal', () => {
     const { actions, set } = renderTab({ editing: true, draft: 'https://c.example/index.json', indexes: [{ url: A, title: LISTING.title }, { url: B, error: 'HTTP 404' }] })
     const dialog = within(screen.getByRole('dialog', { name: en.sourcesTitle }))
@@ -433,7 +451,8 @@ describe('DiscoverSection', () => {
     expect(actions.addSource).toHaveBeenCalledOnce()
     for (const [failure, text] of [
       [{ kind: 'invalid' }, en.sourceInvalid], [{ kind: 'duplicate' }, en.sourceDuplicate],
-      [{ kind: 'unavailable' }, en.sourceUnavailable], [{ kind: 'other', reason: 'boom' }, en.sourceFailed],
+      [{ kind: 'unavailable' }, en.sourceUnavailable], [{ kind: 'not-approved' }, en.sourceNotApproved],
+      [{ kind: 'options' }, en.sourceOptionsFailed], [{ kind: 'other', reason: 'boom' }, en.sourceFailed],
     ] as const) {
       set({ sourceFailure: failure })
       expect(screen.getByRole('alert').textContent).toBe(text)
@@ -444,6 +463,17 @@ describe('DiscoverSection', () => {
     expect(actions.toggleSources).toHaveBeenCalledOnce()
     set({ indexes: [] })
     expect(screen.queryByRole('list', { name: en.sourcesLabel })).toBeNull()
+  })
+
+  it('shows a source-option failure without offering input while choices are unavailable', () => {
+    const { set } = renderTab({ editing: true, indexOptions: undefined })
+    const dialog = within(screen.getByRole('dialog', { name: en.sourcesTitle }))
+    expect(dialog.queryByRole('button', { name: en.addSource })).toBeNull()
+    expect(screen.getByRole('dialog', { name: en.sourcesTitle }).querySelector('[aria-busy="true"]')).not.toBeNull()
+    set({ sourceFailure: { kind: 'options' } })
+    expect(dialog.getByRole('alert').textContent).toBe(en.sourceOptionsFailed)
+    expect(screen.getByRole('dialog', { name: en.sourcesTitle }).querySelector('[aria-busy="true"]')).toBeNull()
+    expect(dialog.queryByRole('button', { name: en.addSource })).toBeNull()
   })
 
   it('renders the Chinese copy and dates', () => {

@@ -142,14 +142,17 @@ export class AcpModelControl {
 
   /** Build detached model choices and the dependent reasoning option. */
   private async state(signal?: AbortSignal): Promise<ConfigState> {
+    signal?.throwIfAborted()
     const selected = this.selected
     if (selected === undefined) return { choices: new Map(), options: [] }
     let resolved: ModelSelection
     let routeAvailable = true
     try {
       resolved = await this.resolveSelection(selected, signal)
+      signal?.throwIfAborted()
       this.hasResolvedState = true
     } catch (error: unknown) {
+      signal?.throwIfAborted()
       if (!this.hasResolvedState) throw error
       resolved = selected
       routeAvailable = false
@@ -157,7 +160,7 @@ export class AcpModelControl {
     const choices = new Map<SessionConfigValueId, ModelSelection>()
     const groups = await Promise.all(this.llm.listProviders().map(async (provider) => {
       try {
-        const models = await this.llm.listModels(provider.id)
+        const models = await this.llm.listModels(provider.id, signal)
         const entries = models.map((model) => {
           const choice: ModelChoice = {
             value: modelValue(provider.id, model.id),
@@ -175,6 +178,7 @@ export class AcpModelControl {
         return { group: provider.id, name: provider.name, options: [] }
       }
     }))
+    signal?.throwIfAborted()
     const currentValue = modelValue(resolved.provider, resolved.model)
     if (!choices.has(currentValue)) {
       choices.set(currentValue, { provider: resolved.provider, model: resolved.model })
@@ -196,6 +200,7 @@ export class AcpModelControl {
     const info = routeAvailable
       ? await this.llm.resolveModelInfo(resolved.provider, resolved.model, signal)
       : undefined
+    signal?.throwIfAborted()
     if (info?.reasoning !== undefined) {
       options.push({
         id: REASONING_CONFIG_ID,

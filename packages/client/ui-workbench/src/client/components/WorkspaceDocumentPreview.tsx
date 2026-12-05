@@ -7,7 +7,7 @@ import { InitialOfficeRead } from '../contract/office/initial-office-read.ts'
 import type {} from '../office/locales.ts'
 import type {} from '../pdf/locales.ts'
 import { ZoomViewport, zoomSurfaceClass } from '../contract/zoom/ZoomViewport.tsx'
-import type { ZoomPreference } from '../contract/zoom/types.ts'
+import type { PdfViewState } from '../contract/pdf-preview.ts'
 import { useWorkspacePreviewRead } from '../contract/preview/use-preview-read.ts'
 import { usePreviewViewer } from '../contract/preview/use-preview-viewer.ts'
 import { workspaceFileBytes } from '../contract/html/read-relative.ts'
@@ -41,7 +41,7 @@ export function WorkspaceDocumentPreview({ request, resource, read, pdfT, office
   pdfT: PropsLocale<'sidebarPdf'>['t']
   officeT: PropsLocale<'sidebarOffice'>['t']
   close: () => void
-  view: { page: number; zoom?: ZoomPreference }
+  view: PdfViewState
   labels: WorkspacePreviewActionLabels & { changed: string }
 }) {
   const office = !request.path.toLowerCase().endsWith('.pdf')

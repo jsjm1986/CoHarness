@@ -352,21 +352,30 @@ export const remoteNamespaces = ['terminal'] as const
  * @param ctx - Client root Context.
  */
 export async function apply(ctx: Context): Promise<void> {
-  if (ctx.get('remote.terminal') === undefined) {
-    const { default: terminalRemote } = await import('@deepseek-ai/dsh-api-terminal-controller/remote')
-    await ctx.remote.$mount(terminalRemote)
-  }
-  const connection = ctx.get('connection') as ConnectionHandle
-  new ClientTerminals(ctx, ctx.get('remote.terminal') as TerminalRemote, {
-    key: sessionId => sessionPersistenceKey(ctx.sessions, sessionId,
-      connection.hostDescription.getSnapshot()?.executionAuthorityRequired, ctx.projectUiPolicy.getSnapshot().verifiedAccountId),
-    subscribe: (listener) => {
-      const disposers = [ctx.sessions.list.subscribe(listener), connection.hostDescription.subscribe(listener),
-        ctx.projectUiPolicy.subscribe(listener)]
-      return () => { for (const dispose of disposers) dispose() }
-    },
-  }, target => openWebSocketTerminalInputChannel(
-    { ...target, sessionId: parseClientSessionKey(target.sessionId)?.sessionId ?? target.sessionId },
-    value => (connection.forSession?.(target.sessionId) ?? connection).privateResourceUrl?.(value) ?? value,
-  ))
+  const ready = Promise.withResolvers<void>()
+  ctx.effect(function* () {
+    const namespace = ctx.get('remote.terminal') === undefined ? ctx.inject(['remote'], async (scope) => {
+      const { default: terminalRemote } = await import('@deepseek-ai/dsh-api-terminal-controller/remote')
+      return await scope.remote.$mount(terminalRemote)
+    }) : undefined
+    if (namespace !== undefined) yield namespace.dispose
+    const views = ctx.inject(['remote.terminal'], (scope) => {
+      const connection = ctx.get('connection') as ConnectionHandle
+      new ClientTerminals(scope, scope.get('remote.terminal') as TerminalRemote, {
+        key: sessionId => sessionPersistenceKey(ctx.sessions, sessionId,
+          connection.hostDescription.getSnapshot()?.executionAuthorityRequired, ctx.projectUiPolicy.getSnapshot().verifiedAccountId),
+        subscribe: (listener) => {
+          const disposers = [ctx.sessions.list.subscribe(listener), connection.hostDescription.subscribe(listener),
+            ctx.projectUiPolicy.subscribe(listener)]
+          return () => { for (const dispose of disposers) dispose() }
+        },
+      }, target => openWebSocketTerminalInputChannel(
+        { ...target, sessionId: parseClientSessionKey(target.sessionId)?.sessionId ?? target.sessionId },
+        value => (connection.forSession?.(target.sessionId) ?? connection).privateResourceUrl?.(value) ?? value,
+      ))
+    })
+    yield views.dispose
+    ready.resolve(Promise.resolve(namespace?.await()).then(async () => { await views.await() }))
+  }, 'terminal-controller.client')
+  await ready.promise
 }

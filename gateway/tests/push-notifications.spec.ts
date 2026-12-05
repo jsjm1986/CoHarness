@@ -63,6 +63,9 @@ function poolFixture(plan: QueryPlan = {}): {
   const query = vi.fn(async <R extends QueryResultRow>(text: string, values?: readonly unknown[]) => {
     queries.push({ text, values })
     if (text === 'BEGIN' || text === 'COMMIT' || text === 'ROLLBACK') return { rows: [], rowCount: 0 } as { rows: R[]; rowCount: number }
+    if (text.startsWith('SELECT pg_advisory_xact_lock(')
+      || text.startsWith('SELECT id::text,user_id FROM harness.push_devices')
+      || text.startsWith('SELECT 1 FROM harness.push_devices')) return { rows: [], rowCount: 0 }
     if (text.includes("SELECT 1 FROM harness.organizations")) return { rows: [{}], rowCount: 1 } as unknown as { rows: R[]; rowCount: number }
     if (text.includes('SELECT u.id,u.username')) {
       return { rows: [{ id: INTERNAL_USER_ID, username: 'fixture' }], rowCount: 1 } as unknown as { rows: R[]; rowCount: number }

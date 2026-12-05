@@ -3,7 +3,8 @@
  * report through clientModuleHost.rebuilt, and everything dies with the fiber.
  */
 import { EventEmitter } from 'node:events'
-import type { ServerResponse, IncomingMessage } from 'node:http'
+import { ServerResponse, IncomingMessage } from 'node:http'
+import { Socket } from 'node:net'
 import { mkdtempSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -514,4 +515,31 @@ it('broadcasts the desired graph without waiting for Host activation or cleanup'
     await fiber.dispose()
     await ctx.fiber.dispose()
   }
+})
+
+it('closes a backpressured stream before queuing another graph update', async () => {
+  const routes: WebRoute[] = []
+  const host = fakeClientModuleHost(new Map())
+  const fiber = await mount(host, fakeHttpServer(routes), false)
+  const connect = async () => {
+    const socket = new Socket()
+    const request = new IncomingMessage(socket)
+    request.method = 'GET'
+    const response = new ServerResponse(request)
+    response.assignSocket(socket)
+    const write = vi.spyOn(response, 'write').mockReturnValue(true)
+    await routes[0]!.handler(request, response)
+    return { response, write }
+  }
+  try {
+    const slow = await connect()
+    const healthy = await connect()
+    vi.spyOn(slow.response, 'writableNeedDrain', 'get').mockReturnValue(true)
+    host.fireGraphChanged()
+    expect(slow.response.destroyed).toBe(true)
+    expect(slow.write).toHaveBeenCalledTimes(2)
+    expect(healthy.write).toHaveBeenCalledTimes(3)
+    host.fireGraphChanged()
+    expect(healthy.write).toHaveBeenCalledTimes(4)
+  } finally { await fiber.dispose() }
 })

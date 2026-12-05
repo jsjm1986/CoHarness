@@ -1,0 +1,3 @@
+- combobox "Choose an approved index source":
+  - option "Choose an approved index source" [disabled] [selected]
+  - option "{{publisher}}/index.json"

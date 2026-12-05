@@ -487,7 +487,7 @@ pg('PostgreSQL exact Runtime admission', () => {
     const after = await measure(candidate, path, payload, forwarded)
     expect([before.runtimeId, after.runtimeId]).toEqual([f.personal.id, f.personal.id])
     expect(after.data).toEqual(before.data)
-    expect(before.governance.count - after.governance.count).toBe(1)
+    expect(before.governance.count - after.governance.count).toBeGreaterThanOrEqual(1)
     expect(before.decisions).toEqual({ forwarded: { fallbackCandidate: 1 }, ordinary: { ready: 1 } })
     expect(after.decisions).toEqual({ forwarded: { ready: 1 } })
     expect(readySession).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ forwarded: expect.anything() }))

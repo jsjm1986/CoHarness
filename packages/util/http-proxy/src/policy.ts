@@ -261,8 +261,9 @@ export function isLoopbackHost(hostname: string): boolean {
   // An IPv4-mapped IPv6 address may keep its dotted tail or, once a URL has normalized it, carry
   // the same four bytes as two hex groups: `::ffff:127.0.0.1` and `::ffff:7f00:1` are one address.
   const mappedHigh = /^::ffff:([0-9a-f]{1,4}):[0-9a-f]{1,4}$/.exec(host)?.[1]
-  if (mappedHigh !== undefined) return Number.parseInt(mappedHigh, 16) >>> 8 === 127
-  return LOOPBACK_IPV4.test(host.startsWith('::ffff:') ? host.slice('::ffff:'.length) : host)
+  if (mappedHigh !== undefined) return Number.parseInt(mappedHigh, 16) >>> 8 === 127 || host === '::ffff:0:0'
+  const ipv4 = host.startsWith('::ffff:') ? host.slice('::ffff:'.length) : host
+  return ipv4 === '0.0.0.0' || LOOPBACK_IPV4.test(ipv4)
 }
 
 /**

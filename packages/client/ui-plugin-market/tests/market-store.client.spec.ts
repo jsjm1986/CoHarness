@@ -43,6 +43,7 @@ function setup(indexes: MarketIndexSummary[] = [{ url: A }, { url: B }]) {
   const state = { indexes }
   const market = {
     listIndexes: vi.fn(() => ok(state.indexes)),
+    indexOptions: vi.fn(() => ok<readonly string[] | null>(null)),
     search: vi.fn((url: string, _query: MarketQuery) => ok(listing(url, url === A ? 'A' : 'B', url === A ? 'Desc' : undefined))),
     setIndexes: vi.fn((urls: string[]) => { state.indexes = urls.map(url => ({ url: url.trim() })); return ok(undefined) }),
   }
@@ -55,6 +56,21 @@ function setup(indexes: MarketIndexSummary[] = [{ url: A }, { url: B }]) {
 }
 
 describe('DiscoverController', () => {
+  it('loads available sources on demand and keeps only the current editor response', async () => {
+    const { face, market, snapshot } = setup()
+    const old = Promise.withResolvers<Answer<readonly string[] | null>>()
+    market.indexOptions.mockImplementationOnce(() => old.promise)
+    face.toggleSources()
+    face.toggleSources()
+    market.indexOptions.mockImplementationOnce(() => ok([A]))
+    face.editDraft(B)
+    face.toggleSources()
+    await vi.waitFor(() => { expect(snapshot()).toMatchObject({ editing: true, indexOptions: [A], draft: '' }) })
+    old.resolve({ ok: true, value: null })
+    await Promise.resolve()
+    expect(snapshot().indexOptions).toEqual([A])
+  })
+
   it('reads sources on first render, selects the first, and reads its listing', async () => {
     const { face, market, snapshot } = setup()
     expect(snapshot().status).toBe('idle')
@@ -148,6 +164,7 @@ describe('DiscoverController', () => {
   it.each([
     ['plugin-market/invalid-index-url', { url: 'x', reason: 'scheme' }, { kind: 'invalid' }],
     ['plugin-market/invalid-index-url', { url: 'x', reason: 'duplicate' }, { kind: 'duplicate' }],
+    ['plugin-market/invalid-index-url', { url: 'x', reason: 'not-approved' }, { kind: 'not-approved' }],
     ['plugin-market/settings-unavailable', {}, { kind: 'unavailable' }],
     ['gateway/internal', {}, { kind: 'other', reason: 'broken' }],
   ])('words a refused source change %s', async (code, details, expected) => {
@@ -161,6 +178,15 @@ describe('DiscoverController', () => {
     expect(snapshot()).toMatchObject({ saving: false, draft: 'x' })
     face.editDraft('y')
     expect(snapshot().sourceFailure).toBeNull()
+  })
+
+  it('reports unavailable operator choices when opening the source editor', async () => {
+    const { face, market, snapshot } = setup()
+    market.indexOptions.mockImplementationOnce(() => fail('gateway/internal', 'down', {}))
+    face.toggleSources()
+    await vi.waitFor(() => {
+      expect(snapshot()).toMatchObject({ editing: true, indexOptions: undefined, sourceFailure: { kind: 'options' } })
+    })
   })
 
   it('reacts to Host changes only after the first render', async () => {

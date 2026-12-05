@@ -30,7 +30,7 @@ async function waitForFile(path: string): Promise<void> {
 const listenersBefore = new Set(process.listeners('exit'))
 const ctx = new Context()
 const fiber = await ctx.plugin(LocalSubprocessRuntime)
-const ownedListeners = process.listeners('exit').filter(listener => !listenersBefore.has(listener))
+const ownedListenersAfterLoad = process.listeners('exit').filter(listener => !listenersBefore.has(listener)).length
 // Independent process-lifetime listeners may be installed after this provider.
 const unrelatedListener = (): void => {}
 if (trigger === 'dispose') process.once('exit', unrelatedListener)
@@ -64,9 +64,12 @@ if (!Number.isSafeInteger(published.root) || !Number.isSafeInteger(published.des
 await waitForFile(proceed)
 
 if (trigger === 'dispose') {
+  const listeners = process.listeners('exit')
+  const ownedListeners = listeners.slice(0, listeners.indexOf(unrelatedListener)).filter(listener => !listenersBefore.has(listener))
   await fiber.dispose()
   await writeFile(join(root, 'dispose.json'), JSON.stringify({
-    ownedListenersAfterLoad: ownedListeners.length,
+    ownedListenersAfterLoad,
+    ownedListenersAfterLaunch: ownedListeners.length,
     ownedListenersAfterDispose: ownedListeners.filter(listener => process.listeners('exit').includes(listener)).length,
     unrelatedListenerPreserved: process.listeners('exit').includes(unrelatedListener),
   }))

@@ -32,7 +32,9 @@ async function harness() {
   const owner = new RemoteProcesses(ctx, root, 1, 5000)
   const sockets = new Set<Socket>()
   const connect = async (endpoint: SshStreamEndpoint) => {
-    const raw = createConnection({ path: endpoint.path, allowHalfOpen: true })
+    const raw = createConnection(endpoint.port === undefined
+      ? { path: endpoint.path, allowHalfOpen: true }
+      : { host: '127.0.0.1', port: endpoint.port, allowHalfOpen: true })
     sockets.add(raw)
     raw.on('error', () => {})
     await once(raw, 'connect')
@@ -64,6 +66,7 @@ function ordinary(control = false) {
   const terminate = vi.fn(finish)
   const waitForExit = vi.fn(async () => { await completion.promise; return true })
   const handle: SubprocessHandle = {
+    pid: undefined,
     stdin, stdout, stderr, control: channel, collected: {}, done: completion.promise, terminate, waitForExit,
   }
   return { handle, finish, completion, stdin, stdout, stderr, channel, terminate, waitForExit }
@@ -85,6 +88,45 @@ function terminal() {
 }
 
 describe.skipIf(process.platform === 'win32')('SSH helper process settlement', () => {
+  it('publishes loopback ports, authenticates both streams, and releases their listeners', async () => {
+    const test = await harness()
+    try {
+      const prepared = await test.owner.prepare(ordinaryRequest, 'tcp')
+      const output = prepared.streams.stdout!
+      const errors = prepared.streams.stderr!
+      expect(output.port).toBeGreaterThan(0)
+      expect(errors.port).toBeGreaterThan(0)
+      expect(output.port).not.toBe(errors.port)
+      const raw = createConnection({ host: '127.0.0.1', port: output.port!, allowHalfOpen: true })
+      const other = createConnection({ host: '127.0.0.1', port: errors.port!, allowHalfOpen: true })
+      const sockets = [raw, other]
+      try {
+        await Promise.all(sockets.map(socket => once(socket, 'connect')))
+        const [stdout, stderr] = await Promise.all([
+          authenticateStream(raw, output.capability, 5000), authenticateStream(other, errors.capability, 5000),
+        ])
+        sockets.push(stdout, stderr)
+        const child = ordinary()
+        test.spawn.mockReturnValueOnce(child.handle)
+        await test.owner.start(prepared.id)
+        const reading = once(stdout, 'data')
+        stdout.resume()
+        stderr.resume()
+        child.stdout.write(Buffer.from([1, 0, 255]))
+        expect((await reading)[0]).toEqual(Buffer.from([1, 0, 255]))
+        stdout.end()
+        stderr.end()
+        child.finish()
+        await test.owner.done(prepared.id)
+        expect(await test.owner.wait(prepared.id)).toBe(true)
+      } finally { for (const socket of sockets.reverse()) socket.destroy() }
+      await test.owner.close()
+      const stale = createConnection({ host: '127.0.0.1', port: output.port! })
+      await expect(once(stale, 'connect')).rejects.toMatchObject({ code: 'ECONNREFUSED' })
+      expect(await readdir(test.root)).toEqual([])
+    } finally { await test.close() }
+  })
+
   it('forwards terminal operations and retains a bounded completed-result cache', async () => {
     const test = await harness()
     const ids: SshProcessId[] = []

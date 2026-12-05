@@ -16,6 +16,17 @@ const detail = /^\/admin\/api\/runtimes\/([^/]+)$/u
 const generation = z.object({ generation: z.number().int().positive().max(Number.MAX_SAFE_INTEGER) }).strict()
 
 /**
+ * Read the generation an administrator reviewed before a Runtime control.
+ * @param input - decoded JSON body of a generation-bound operation.
+ * @returns the positive, exactly representable generation recorded in the confirmation.
+ */
+export function reviewedRuntimeGeneration(input: unknown): number {
+  const parsed = generation.safeParse(input)
+  if (!parsed.success) throw new RuntimeManagementError(400, 'runtime-management/invalid-request')
+  return parsed.data.generation
+}
+
+/**
  * Identify center-owned metadata requests before selecting a remote Gateway.
  * @param pathname - decoded HTTP path without query fields.
  * @param method - HTTP request method.
@@ -46,10 +57,11 @@ function userId(value: string | undefined): number | undefined {
  * @param pathname - path without query fields.
  * @param input - bounded request body already read by the Gateway.
  * @param reply - request-owned JSON publisher that rechecks current administrator read eligibility.
+ * @param ip - client address verified against the configured trusted proxies.
  * @returns true after handling a management route; unrelated Admin APIs retain their existing handlers.
  */
 export async function runtimeManagementApi(deps: Pick<GatewayDeps, 'runtimeManagement' | 'runtimeCatalog' | 'nodeServiceIdentity'
-  | 'instances' | 'users' | 'projects' | 'audit'>, req: IncomingMessage, res: ServerResponse, actor: UserRow, pathname: string, input: string, reply: AdministratorResponse): Promise<boolean> {
+  | 'instances' | 'users' | 'projects' | 'audit'>, req: IncomingMessage, res: ServerResponse, actor: UserRow, pathname: string, input: string, reply: AdministratorResponse, ip: string): Promise<boolean> {
   const selectedPolicy = policy.exec(pathname), selectedReceipt = receipt.exec(pathname), selectedOwner = personal.exec(pathname)
   const selectedControl = controls.exec(pathname), selectedDetail = detail.exec(pathname)
   if (selectedPolicy === null && selectedReceipt === null && selectedOwner === null && selectedControl === null && selectedDetail === null) return false
@@ -98,18 +110,18 @@ export async function runtimeManagementApi(deps: Pick<GatewayDeps, 'runtimeManag
   const record = (generation: number, stopped?: RuntimeStopReceipt) => deps.audit.write({ userId: actor.id, action: `admin.instances.${action}`,
     detail: JSON.stringify({ target, runtimeId: environment.id, nodeId: environment.node.id, generation,
       stoppedGeneration: stopped?.generation, shutdownOutcome: stopped?.shutdownOutcome }),
-    methodPath: `${method} ${pathname}`, status: 200, ip: req.socket.remoteAddress ?? '' })
+    methodPath: `${method} ${pathname}`, status: 200, ip })
   let stopped: RuntimeStopReceipt | undefined
   if (action !== 'start') {
-    const parsed = generation.safeParse(body(input))
-    if (!parsed.success || action === 'retire' && target.kind !== 'user') throw new RuntimeManagementError(400, 'runtime-management/invalid-request')
+    const expectedGeneration = reviewedRuntimeGeneration(body(input))
+    if (action === 'retire' && target.kind !== 'user') throw new RuntimeManagementError(400, 'runtime-management/invalid-request')
     stopped = await deps.instances.withStopped(target, async (lease, receipt) => {
       if (action === 'retire') {
         if (lease === undefined) throw new RuntimeManagementError(503, 'runtime-management/unavailable')
         await service.retire(actor, target.id, lease)
       }
       return receipt
-    }, actor.id, parsed.data.generation, action === 'retire' ? 'destructive' : 'control')
+    }, actor.id, expectedGeneration, action === 'retire' ? 'destructive' : 'control')
     if (action === 'retire') { await reply.json(200, { runtimeId: target.runtimeId, nodeId: environment.node.id, retired: true, dataRetained: true }); return true }
     if (action === 'stop') {
       await record(stopped.generation, stopped)

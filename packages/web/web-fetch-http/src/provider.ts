@@ -10,9 +10,8 @@ import { WebError } from '@deepseek-ai/dsh-web'
 import type { WebFetchBody, WebFetchProvider, WebFetchRequest, WebFetchResult } from '@deepseek-ai/dsh-web'
 import { deadline, timeoutOf } from '@deepseek-ai/dsh-timeout'
 import type { Response } from 'undici'
-import { proxyRouteFor } from '@deepseek-ai/dsh-http-proxy'
-import { publicHttpNetwork } from './network.ts'
-import type { PublicAddress } from './network.ts'
+import { publicHttpNetwork, requestPublicWeb } from './network.ts'
+import type { Dns64Verification, PublicAddress } from './network.ts'
 import { classifyContentType, decoderForCharset, isSameOrigin, parseCharset, validateFetchUrl } from './policy.ts'
 
 /** Resolved provider limits (the plugin's schemastery Config supplies defaults). */
@@ -25,6 +24,8 @@ export interface HttpFetchLimits {
   maxBodyChars: number
   /** Default fetch timeout in milliseconds. */
   timeoutMs: number
+  /** Additional timeout for DNS64 discovery. */
+  dns64DiscoveryTimeoutMs?: number
   /** Maximum number of (same-origin) redirect hops to follow. */
   maxRedirects: number
   /** `User-Agent` header sent on every request. */
@@ -32,7 +33,7 @@ export interface HttpFetchLimits {
 }
 
 /** Resolve one hostname to an already policy-validated address set. */
-export type HttpFetchResolver = (hostname: string, signal: AbortSignal) => Promise<PublicAddress[]>
+export type HttpFetchResolver = (hostname: string, signal: AbortSignal, verification?: Dns64Verification) => Promise<PublicAddress[]>
 
 /** Stable id this provider registers under. */
 export const LOCAL_FETCH_PROVIDER_ID = 'http'
@@ -44,10 +45,12 @@ export class HttpFetchProvider implements WebFetchProvider {
   /**
    * @param limits - resolved transport and response limits.
    * @param resolveAddresses - resolver that rejects non-public destinations before returning.
+   * @param trustedProxyOrigins - project proxy approvals. Standalone policy is absent.
    */
   constructor(
     private readonly limits: HttpFetchLimits,
     private readonly resolveAddresses: HttpFetchResolver = publicHttpNetwork.resolve,
+    private readonly trustedProxyOrigins?: () => readonly string[] | undefined,
   ) {}
 
   /** No credentials to check — an anonymous public fetcher is always usable. */
@@ -86,12 +89,12 @@ export class HttpFetchProvider implements WebFetchProvider {
             await response.body?.cancel()
             throw new WebError(`redirect response (HTTP ${response.status}) without a Location header`, 'WEB_PROVIDER_ERROR')
           }
-          const target = resolveRedirect(location, currentUrl)
           // Re-validate the target against the same transport hygiene a direct request gets: a
           // redirect must not be a back door to a credentialed, non-http(s), or over-long URL
           // that validateFetchUrl would reject.
           let validatedTarget: URL
           try {
+            const target = resolveRedirect(location, currentUrl)
             validatedTarget = validateFetchUrl(target.toString(), this.limits.maxUrlLength)
             if (!isSameOrigin(validatedTarget, currentUrl)) {
               throw new WebError(
@@ -122,19 +125,12 @@ export class HttpFetchProvider implements WebFetchProvider {
       'accept': 'text/html,application/xhtml+xml,text/*;q=0.9,application/json;q=0.8',
     }
     try {
-      // Every hop resolves locally and refuses a non-public answer before any transport is chosen, so a
-      // proxy never receives a destination the direct path would refuse. A proxied hop then tunnels
-      // through the policy dispatcher without pinning: the proxy performs its own origin lookup, and a
-      // connection pinned to the local answer would bypass the proxy.
-      //
-      // One route decides both the branch and the dispatcher, so a mount or disposal between two
-      // reads cannot return a direct, unpinned agent for a URL this branch cleared as proxied.
-      const addresses = await this.resolveAddresses(url.hostname, signal)
-      const route = proxyRouteFor(url)
-      if (route.proxied) {
-        return await publicHttpNetwork.requestVia(route.dispatcher, url, headers, signal)
-      }
-      return await publicHttpNetwork.request(url, addresses, headers, signal)
+      const trusted = this.trustedProxyOrigins?.()
+      return await requestPublicWeb(url, headers, signal, {
+        resolve: this.resolveAddresses,
+        ...trusted === undefined ? {} : { trustedProxyOrigins: trusted },
+        ...this.limits.dns64DiscoveryTimeoutMs === undefined ? {} : { dns64DiscoveryTimeoutMs: this.limits.dns64DiscoveryTimeoutMs },
+      })
     } catch (error: unknown) {
       if (error instanceof WebError) throw error
       throw translateAbortOrNetwork(error, signal)
@@ -256,8 +252,7 @@ function resolveRedirect(location: string, base: URL): URL {
   try {
     return new URL(location, base)
   } catch (error: unknown) {
-    /* v8 ignore next 2 -- URL resolution against a valid absolute base effectively never throws; defensive guard. */
-    throw new WebError(`invalid redirect Location "${location}"`, 'WEB_PROVIDER_ERROR', { cause: error })
+    throw new WebError('invalid redirect Location', 'WEB_PROVIDER_ERROR', { cause: error })
   }
 }
 

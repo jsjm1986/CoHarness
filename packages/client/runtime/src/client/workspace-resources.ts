@@ -124,17 +124,17 @@ export function workspaceResourceAddress(sessionId: SessionId, path: string): Wo
  * @returns relative path; outside paths throw.
  */
 export function workspacePathForResource(cwd: string | undefined, path: string): string {
-  const normalized = path.replaceAll('\\', '/')
-  if (!/^(?:\/|[A-Za-z]:)/u.test(normalized)) {
-    const parts = normalized.split('/').filter(part => part !== '' && part !== '.')
-    if (parts.some(part => part === '..')) throw new Error('The file is outside the Session workspace')
-    return parts.join('/') || '.'
+  let relative = path.replaceAll('\\', '/')
+  if (/^(?:\/|[A-Za-z]:)/u.test(relative)) {
+    if (!cwd) throw new Error('Workspace is unavailable for this file')
+    const root = cwd.replaceAll('\\', '/').replace(/\/+$/u, '')
+    if (relative === root) return '.'
+    if (!relative.startsWith(`${root}/`)) throw new Error('The file is outside the Session workspace')
+    relative = relative.slice(root.length + 1)
   }
-  if (cwd === undefined) throw new Error('Workspace is unavailable for this file')
-  const root = cwd.replaceAll('\\', '/').replace(/\/+$/u, '')
-  if (normalized === root) return '.'
-  if (!normalized.startsWith(`${root}/`)) throw new Error('The file is outside the Session workspace')
-  return normalized.slice(root.length + 1)
+  const parts = relative.split('/').filter(part => part !== '' && part !== '.')
+  if (parts.includes('..')) throw new Error('The file is outside the Session workspace')
+  return parts.join('/') || '.'
 }
 
 function targetKey(target: WorkspaceResourceTarget): string {

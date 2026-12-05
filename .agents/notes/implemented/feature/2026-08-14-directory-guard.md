@@ -20,7 +20,7 @@ For regular users, the check covers structured-path fs tools only. It does not p
 
 ## Alternatives considered
 
-- **Authentication/multi-tenancy as an in-process plugin replacing `connection`** — rejected: `events.mux`/`events.host` broadcast process-wide, `/api/respond` lets any connection answer any approval, and `$DSH_HOME` is a process-global singleton, so a single shared instance leaks across users regardless of an auth plugin. Process-per-user erases every leak at once and leaves this plugin one job (the platform design doc §14 owns the full survey).
+- **Authentication/multi-tenancy as an in-process plugin replacing `connection`** — rejected: `events.mux`/`events.host` broadcast process-wide, `/api/respond` lets any connection answer any approval, and `$DSH_HOME` is a process-global singleton, so a single shared instance leaks across users regardless of an auth plugin. Process-per-user erases every leak at once and leaves this plugin one job.
 - **Forking dsh to enforce grants in core** — rejected: the platform pins dsh from npm precisely to avoid a merge treadmill against a pre-release upstream that refuses compatibility shims.
 - **Mounting via launch argv `--patch`** — rejected after integration: the dsh launcher accepts its own flags only before app flags, and the production npm command has no patch flag; the home-level patch layer expresses the same bundle mount independent of argv shape.
 - **Live grant reload inside the instance** — rejected for now: the gateway restarts an instance on any grant change (seconds), so a file watcher would add lifecycle surface for no user-visible gain.

@@ -3,7 +3,7 @@
 import type { ManagementError, IncompatiblePlugin, Registry } from '../../../../packages/boot/plugin-manager/src/types.ts'
 import type { LocalizedText } from '../../../../packages/util/package-manifest/src/types.ts'
 
-import type { AdminLanguage } from '../language.ts'
+import { translateCopy, type AdminLanguage } from '../language.ts'
 import { en, zh, type PluginManagerLocaleKey } from './locales.ts'
 import type { FailedAction, ManagerNotice, PackageRow, PackageView } from './manager-store.ts'
 
@@ -16,8 +16,7 @@ export type Translate = (key: PluginManagerLocaleKey, parameters?: Record<string
  * @returns the translate seat for that dictionary.
  */
 export function translatePlugin(language: AdminLanguage): Translate {
-  const dictionary = language === 'en' ? en : zh
-  return (key, parameters) => Object.entries(parameters ?? {}).reduce((text, [name, value]) => text.replaceAll(`{${name}}`, value), dictionary[key])
+  return translateCopy(language, { en, zh })
 }
 
 /** The registries with a name of their own, by host. */

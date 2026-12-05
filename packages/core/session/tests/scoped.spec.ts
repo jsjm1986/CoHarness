@@ -73,7 +73,7 @@ describe('session dispatch carriers', () => {
     const session = owner.ctx.sessions.prepare()
     const detach = owner.ctx.sessions.enter(session)
     owner.ctx.sessions.announce(session)
-    detach()
+    await detach()
 
     expect(heard).toEqual([`global:${session.id}`, `owner:${session.id}`])
   })
@@ -184,7 +184,7 @@ describe('sessions.flush()', () => {
     await ctx.sessions.flush(session)
     expect(flushed.sort()).toEqual([`global:${session.id}`, `owner:${session.id}`])
 
-    detach()
+    await detach()
     await expect(ctx.sessions.flush(session)).rejects.toThrow(/not live/)
     expect(flushed).toHaveLength(2)
   })

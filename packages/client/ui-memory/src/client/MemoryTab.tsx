@@ -96,13 +96,16 @@ export function MemoryTab(props: MemoryTabProps) {
   const workspaces = useWorkspaces(state => state)
   const [search, setSearch] = useState('')
   const [expanded, setExpanded] = useState<string | undefined>(undefined)
-  const [editor, setEditor] = useState<Editor | undefined>(undefined)
+  const [editor, setEditor] = useState<(Editor & { requestId: number }) | undefined>(undefined)
+  const nextEditor = useRef(0)
   const [confirmKey, setConfirmKey] = useState<string | undefined>(undefined)
-  const [deletingKey, setDeletingKey] = useState<string | undefined>(undefined)
+  const [deletingEntry, setDeletingEntry] = useState<MemoryEntry | undefined>(undefined)
+  const pendingDelete = useRef<MemoryEntry | undefined>(undefined)
   const [deleteFailure, setDeleteFailure] = useState<{ key: string; message: string } | undefined>(undefined)
   const expandedToggle = useRef<HTMLButtonElement | null>(null)
 
   const view = snapshot.scopes.find(item => scopeKeyOf(item.scope) === snapshot.selected)
+  const deleting = deletingEntry !== undefined && scopeKeyOf(deletingEntry.scope) === snapshot.selected
   const sections = useMemo(
     () => groupEntriesByDay(filterEntries(snapshot.entries ?? [], search)),
     [snapshot.entries, search],
@@ -110,24 +113,29 @@ export function MemoryTab(props: MemoryTabProps) {
   const today = todayKey(new Date())
 
   const openEditor = (next: Editor | undefined): void => {
-    setEditor(next)
+    setEditor(next === undefined ? undefined : { ...next, requestId: ++nextEditor.current })
     setConfirmKey(undefined)
     setDeleteFailure(undefined)
   }
 
-  const removeEntry = async (entry: MemoryEntry): Promise<void> => {
+  const removeEntry = async (entry: MemoryEntry, rowKey: string): Promise<void> => {
     const key = String(entry.key)
-    setDeletingKey(key)
+    pendingDelete.current = entry
+    setDeletingEntry(entry)
     setDeleteFailure(undefined)
     try {
       const result = await remove({ scope: entry.scope, key, expectedRevision: entry.revision })
-      if (!result.ok) { setDeleteFailure({ key, message: t('editor.deleteFailed') }); return }
-      if (!result.value.ok) { setDeleteFailure({ key, message: t(REFUSAL_KEYS[result.value.code]) }); return }
-      setConfirmKey(current => current === key ? undefined : current)
+      if (pendingDelete.current !== entry) return
+      if (!result.ok) { setDeleteFailure({ key: rowKey, message: t('editor.deleteFailed') }); return }
+      if (!result.value.ok) { setDeleteFailure({ key: rowKey, message: t(REFUSAL_KEYS[result.value.code]) }); return }
+      setConfirmKey(current => current === rowKey ? undefined : current)
     } catch {
-      setDeleteFailure({ key, message: t('editor.deleteFailed') })
+      if (pendingDelete.current === entry) setDeleteFailure({ key: rowKey, message: t('editor.deleteFailed') })
     } finally {
-      setDeletingKey(undefined)
+      if (pendingDelete.current === entry) {
+        pendingDelete.current = undefined
+        setDeletingEntry(undefined)
+      }
     }
   }
 
@@ -139,14 +147,16 @@ export function MemoryTab(props: MemoryTabProps) {
   }
 
   let body: ReactNode
-  if (editor !== undefined && view?.writable === true) {
+  if (editor !== undefined && view?.writable === true
+    && scopeKeyOf(editor.mode === 'edit' ? editor.entry.scope : editor.scope) === snapshot.selected) {
     body = (
       <MemoryEditor
+        key={editor.requestId}
         editor={editor}
         t={t}
         onSave={save}
         onDelete={remove}
-        onClose={() => { openEditor(undefined) }}
+        onClose={() => { setEditor(current => current === editor ? undefined : current) }}
       />
     )
   } else if (snapshot.status === 'loading' && !snapshot.settled) {
@@ -167,13 +177,14 @@ export function MemoryTab(props: MemoryTabProps) {
             <h2 className={css.dayLabel}>{section.day === today ? t('day.today') : section.day}</h2>
             {section.rows.map((entry) => {
               const key = String(entry.key)
-              const open = expanded === key
+              const rowKey = `${scopeKeyOf(entry.scope)}/${key}`
+              const open = expanded === rowKey
               const sourceId = entry.updated.sessionId
               const link = sourceId === undefined ? 'unavailable' : sourceState(sourceId, sessions, workspaces)
               const srcClass = SOURCE_CLASS[entry.updated.source]
               return (
                 <article
-                  key={key}
+                  key={rowKey}
                   className={clsx(css.item, open && css.open)}
                 >
                   <span className={clsx(css.dot, srcClass)} aria-hidden />
@@ -181,7 +192,7 @@ export function MemoryTab(props: MemoryTabProps) {
                     <button type="button" className={css.entryToggle} aria-expanded={open}
                       ref={open ? expandedToggle : undefined}
                       onClick={() => {
-                        setExpanded(open ? undefined : key)
+                        setExpanded(open ? undefined : rowKey)
                         setConfirmKey(undefined)
                         setDeleteFailure(undefined)
                       }}>
@@ -205,7 +216,7 @@ export function MemoryTab(props: MemoryTabProps) {
                     ) : null}
                     {open ? <pre className={css.detail}>{entry.content}</pre> : null}
                     {open ? (
-                      <div className={css.actions} data-memory-delete-confirmation={confirmKey === key || undefined}>
+                      <div className={css.actions} data-memory-delete-confirmation={confirmKey === rowKey || undefined}>
                         {sourceId === undefined ? null : (
                           <button
                             type="button"
@@ -218,26 +229,26 @@ export function MemoryTab(props: MemoryTabProps) {
                         )}
                         {view?.writable === true ? (
                           <>
-                            <button type="button" className={css.linkButton} disabled={deletingKey !== undefined} onClick={() => { openEditor({ mode: 'edit', entry }) }}>
+                            <button type="button" className={css.linkButton} disabled={deleting} onClick={() => { openEditor({ mode: 'edit', entry }) }}>
                               {t('editor.edit')}
                             </button>
-                            {confirmKey === key ? (
+                            {confirmKey === rowKey ? (
                               <>
                                 <span className={css.confirmText}>{t('editor.confirmDelete')}</span>
                                 <span className={css.confirmActions}>
                                   <button
                                     type="button"
                                     className={clsx(css.linkButton, css.danger)}
-                                    disabled={deletingKey !== undefined}
-                                    aria-busy={deletingKey === key}
-                                    onClick={() => { void removeEntry(entry) }}
+                                    disabled={deleting}
+                                    aria-busy={deleting && deletingEntry.key === entry.key}
+                                    onClick={() => { void removeEntry(entry, rowKey) }}
                                   >
-                                    {t(deletingKey === key ? 'editor.deleting' : 'editor.confirmAction')}
+                                    {t(deleting && deletingEntry.key === entry.key ? 'editor.deleting' : 'editor.confirmAction')}
                                   </button>
                                   <button
                                     type="button"
                                     className={css.linkButton}
-                                    disabled={deletingKey !== undefined}
+                                    disabled={deleting}
                                     onClick={() => {
                                       setConfirmKey(undefined)
                                       setDeleteFailure(undefined)
@@ -252,8 +263,8 @@ export function MemoryTab(props: MemoryTabProps) {
                               <button
                                 type="button"
                                 className={clsx(css.linkButton, css.danger)}
-                                disabled={deletingKey !== undefined}
-                                onClick={() => { setConfirmKey(key); setDeleteFailure(undefined) }}
+                                disabled={deleting}
+                                onClick={() => { setConfirmKey(rowKey); setDeleteFailure(undefined) }}
                               >
                                 {t('editor.delete')}
                               </button>
@@ -262,7 +273,7 @@ export function MemoryTab(props: MemoryTabProps) {
                         ) : null}
                       </div>
                     ) : null}
-                    {deleteFailure?.key === key ? <div className={css.editorError} role="alert">{deleteFailure.message}</div> : null}
+                    {confirmKey === rowKey && deleteFailure?.key === rowKey ? <div className={css.editorError} role="alert">{deleteFailure.message}</div> : null}
                   </div>
                 </article>
               )
@@ -283,7 +294,13 @@ export function MemoryTab(props: MemoryTabProps) {
               className={css.scopeSelect}
               aria-label={t('scope.switch')}
               value={snapshot.selected}
-              onChange={(event) => { select(event.target.value); openEditor(undefined) }}
+              onChange={(event) => {
+                pendingDelete.current = undefined
+                setDeletingEntry(undefined)
+                setExpanded(undefined)
+                openEditor(undefined)
+                select(event.target.value)
+              }}
             >
               {snapshot.scopes.map(item => (
                 <option key={scopeKeyOf(item.scope)} value={scopeKeyOf(item.scope)}>
@@ -343,6 +360,7 @@ function MemoryEditor({ editor, t, onSave, onDelete, onClose }: {
   const [content, setContent] = useState(editing?.content ?? '')
   const [operation, setOperation] = useState<'save' | 'delete' | undefined>(undefined)
   const saving = operation !== undefined
+  const [deletePrompt, setDeletePrompt] = useState<'idle' | 'confirming' | 'cancelled'>('idle')
   const [failure, setFailure] = useState<string | undefined>(undefined)
 
   const submit = async (): Promise<void> => {
@@ -409,21 +427,30 @@ function MemoryEditor({ editor, t, onSave, onDelete, onClose }: {
         <textarea id={`${fieldId}-content`} className={css.contentArea} value={content} disabled={saving} onChange={(event) => { setContent(event.target.value) }} />
       </div>
       {failure === undefined ? null : <span className={css.editorError} role="alert">{failure}</span>}
-      <div className={css.editorActions}>
-        <Button variant="primary" disabled={saving} onClick={() => { void submit() }}>
-          {operation === 'save' ? t('editor.saving') : t('editor.save')}
-        </Button>
-        <Button variant="ghost" disabled={saving} onClick={onClose}>{t('editor.cancel')}</Button>
-        <span className={css.spacer} />
-        {editing === undefined ? null : (
-          <Button
-            variant="ghost"
-            disabled={saving}
-            aria-busy={operation === 'delete'}
-            onClick={() => { void remove() }}
-          >
-            {t(operation === 'delete' ? 'editor.deleting' : 'editor.delete')}
-          </Button>
+      <div className={css.editorActions} data-memory-editor-delete-confirmation={deletePrompt === 'confirming' || undefined}>
+        {deletePrompt === 'confirming' ? (
+          <>
+            <span id={`${fieldId}-confirm`} role="status" className={css.confirmText}>{t('editor.confirmDelete')}</span>
+            <span className={css.confirmActions}>
+              <Button variant="outline" disabled={saving} aria-describedby={`${fieldId}-confirm`} aria-busy={saving} onClick={() => { void remove() }}>
+                {t(saving ? 'editor.deleting' : 'editor.confirmAction')}
+              </Button>
+              <Button variant="ghost" autoFocus disabled={saving} aria-describedby={`${fieldId}-confirm`}
+                onClick={() => { setDeletePrompt('cancelled'); setFailure(undefined) }}>{t('editor.cancel')}</Button>
+            </span>
+          </>
+        ) : (
+          <>
+            <Button variant="primary" disabled={saving} onClick={() => { void submit() }}>
+              {operation === 'save' ? t('editor.saving') : t('editor.save')}
+            </Button>
+            <Button variant="ghost" disabled={saving} onClick={onClose}>{t('editor.cancel')}</Button>
+            <span className={css.spacer} />
+            {editing === undefined ? null : (
+              <Button variant="ghost" autoFocus={deletePrompt === 'cancelled'} disabled={saving}
+                onClick={() => { setDeletePrompt('confirming'); setFailure(undefined) }}>{t('editor.delete')}</Button>
+            )}
+          </>
         )}
       </div>
     </div>

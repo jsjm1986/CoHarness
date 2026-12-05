@@ -26,7 +26,7 @@ import {
   webSnapshotMode,
   type WebScaffold,
 } from './scaffold.ts'
-import { saveFailureShot } from './support.ts'
+import { saveFailureShot, waitForOptionalSettled } from './support.ts'
 
 const MODE = webSnapshotMode()
 const LIVE_HISTORY_EXPECTED = fileURLToPath(new URL('./snapshots/chat-scroll-contract/live-history.expected.md', import.meta.url))
@@ -184,6 +184,10 @@ async function launchScrollWorld(options: ScrollWorldOptions): Promise<ScrollWor
     // (the compact layout dropped group session counts; the Ungrouped bucket
     // row is the barrier).
     await page.getByText('Independent sessions', { exact: true }).waitFor({ timeout: 30_000 })
+    // Optional entries pop in after the renderer mounts; their chrome (the
+    // banner tab row) shifts transcript geometry, so position measurements
+    // must start only after their startup has fully settled.
+    await waitForOptionalSettled(page)
     return {
       assistantFrames,
       events,

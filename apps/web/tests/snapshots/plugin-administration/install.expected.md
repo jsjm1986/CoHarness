@@ -2,3 +2,5 @@
   - button "查看 @fixture/admin-install": "@fixture/admin-install"
   - text: 功能包 未启用 Administrative installation acceptance 当前
   - switch "启用 @fixture/admin-install"
+  - text: 启动时
+  - checkbox "启动时启用 @fixture/admin-install"

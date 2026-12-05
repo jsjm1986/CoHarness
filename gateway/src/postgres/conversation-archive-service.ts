@@ -3,8 +3,7 @@ import type { ConversationSessionIdentity } from '../session-identity.ts'
 import { escapeLiteral, type Pool, type PoolClient } from 'pg'
 import type { RuntimeId, RuntimeNodeId } from '../runtime-catalog.ts'
 import type { ConversationArchiveId } from '../archive-identity.ts'
-import { lstat, realpath, unlink } from 'node:fs/promises'
-import { dirname, parse } from 'node:path'
+import type { ArchiveFileCleanup, ArchiveFileStaging } from '../archive-file-staging.ts'
 import { transaction } from './database.ts'
 import { encodeSearchText, literalSearchParts } from './search-text.ts'
 import { literalLikePattern } from './literal-like-pattern.ts'
@@ -222,88 +221,6 @@ export interface ConversationArchiveRuntimeIdentity {
   readonly id: number
 }
 
-/** Outcome of one safe filesystem cleanup attempt. */
-type ContentFileCleanupResult =
-  | { readonly status: 'deleted' | 'missing' | 'retained' }
-  | { readonly status: 'deferred'; readonly error: string }
-
-/**
- * Remove one database-recorded content file without traversing a replaced
- * parent symlink. Content paths are legacy records, so the database service
- * cannot assume a single configured root; rejecting a non-canonical parent is
- * safer than attempting a recursive cleanup through an untrusted path.
- */
-async function unlinkContentFile(path: string): Promise<ContentFileCleanupResult> {
-  // Walk every ancestor, not only the immediate parent. A replaced grandparent
-  // can otherwise redirect an apparently ordinary child path outside the
-  // originally recorded tree. Refuse cleanup when any component is link-shaped
-  // or cannot be inspected; the durable archive purge remains authoritative and
-  // a later reconciler can retry the skipped file safely.
-  let parent = dirname(path)
-  const root = parse(parent).root
-  while (parent !== root) {
-    let parentEntry
-    try {
-      parentEntry = await lstat(parent)
-    } catch (error: unknown) {
-      return isMissingPathError(error)
-        ? { status: 'missing' }
-        : { status: 'deferred', error: errorMessage(error) }
-    }
-    if (parentEntry.isSymbolicLink()) {
-      // macOS exposes /var (and sometimes /tmp) as a root-level alias into
-      // /private. Those OS-owned aliases are not an archive-controlled
-      // component; permit only the exact /private/<alias> mapping and keep
-      // rejecting links below it.
-      const canonical = await realpath(parent).catch(() => undefined)
-      const rootAlias = parent.startsWith('/') && !parent.slice(1).includes('/')
-        && canonical === `/private${parent}`
-      if (!rootAlias) return { status: 'deferred', error: 'refused a symbolic-link parent' }
-    } else if (!parentEntry.isDirectory()) {
-      return { status: 'deferred', error: 'parent is not a directory' }
-    }
-    parent = dirname(parent)
-  }
-  let parentEntry
-  try {
-    parentEntry = await lstat(root)
-  } catch (error: unknown) {
-    return isMissingPathError(error)
-      ? { status: 'missing' }
-      : { status: 'deferred', error: errorMessage(error) }
-  }
-  if (!parentEntry.isDirectory() || parentEntry.isSymbolicLink()) {
-    return { status: 'deferred', error: 'filesystem root is not a real directory' }
-  }
-  let file
-  try {
-    file = await lstat(path)
-  } catch (error: unknown) {
-    return isMissingPathError(error)
-      ? { status: 'missing' }
-      : { status: 'deferred', error: errorMessage(error) }
-  }
-  if (!file.isFile() && !file.isSymbolicLink()) {
-    return { status: 'deferred', error: 'refused to remove a non-file path' }
-  }
-  try {
-    await unlink(path)
-    return { status: 'deleted' }
-  } catch (error: unknown) {
-    return isMissingPathError(error)
-      ? { status: 'missing' }
-      : { status: 'deferred', error: errorMessage(error) }
-  }
-}
-
-function isMissingPathError(error: unknown): boolean {
-  return error !== null && typeof error === 'object' && (error as { code?: unknown }).code === 'ENOENT'
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
-
 interface ArchiveDbRow {
   archive_id: ConversationArchiveId
   root_session_id: string
@@ -486,9 +403,10 @@ export class ConversationArchiveService {
 
   constructor(private readonly context: PostgresRuntimeContext, private readonly retentionDays = 30,
     private readonly local?: ArchiveVolumeSession, private readonly hidePublished = false,
-    private readonly retainedNodeFiles?:(paths:readonly string[])=>Promise<Set<string>>,
+    private readonly retainedNodeFiles?:(paths:readonly string[],client:PoolClient)=>Promise<Set<string>>,
     /** Shared archive operations join this caller-owned transaction without acquiring or releasing a connection. */
-    private readonly sharedTransaction?: PoolClient) {
+    private readonly sharedTransaction?: PoolClient,
+    private readonly fileStaging?: ArchiveFileStaging) {
     this.nodeSql = `${escapeLiteral(context.nodeId)}::uuid`
   }
 
@@ -532,7 +450,7 @@ export class ConversationArchiveService {
     this.runtimeReader = reader
   }
 
-  /** Queue one archive tree's filesystem paths inside its purge transaction. */
+  /** Queue an archive tree's filesystem paths and retain conflicting byte proofs for manual review. */
   private async enqueueFileCleanup(
     client: PoolClient,
     archiveId: ConversationArchiveId,
@@ -543,100 +461,87 @@ export class ConversationArchiveService {
     if (unique.some(path => path.length === 0 || path.length > 4_096)) {
       throw new Error('archive content path is outside the cleanup path limit')
     }
-    if (this.local) {
-      await client.query(`INSERT INTO node_content.conversation_archive_file_cleanup(node_id,organization_id,archive_id,local_path,expected_sha256,expected_bytes)
-        SELECT ${this.nodeSql},$1,$2,f.local_path,
-          CASE WHEN count(DISTINCT (f.sha256,f.byte_length))=1 THEN min(f.sha256::text) END,
-          CASE WHEN count(DISTINCT (f.sha256,f.byte_length))=1 THEN min(f.byte_length) END
-        FROM node_content.content_files f JOIN node_content.conversation_sessions s ON (s.organization_id,s.runtime_id,s.id)=(f.organization_id,f.runtime_id,f.session_id)
+    await client.query(`WITH proofs AS (
+        SELECT DISTINCT f.local_path,f.sha256::text AS sha256,f.byte_length
+        FROM ${this.schema}.content_files f JOIN ${this.schema}.conversation_sessions s
+          ON (s.organization_id,s.runtime_namespace,s.id)=(f.organization_id,f.runtime_namespace,f.session_id)
         JOIN ${this.nodeRows('conversation_archive_records')} a ON ${archiveSessionSql('s')}
-        WHERE f.organization_id=$1 AND a.archive_id=$2 AND f.local_path=ANY($3::text[]) GROUP BY f.local_path
-        ON CONFLICT(organization_id,archive_id,local_path) DO NOTHING`,[this.context.organizationId,archiveId,unique])
-      return
-    }
-    await client.query(`INSERT INTO ${this.schema}.conversation_archive_file_cleanup(node_id,
-        organization_id,archive_id,local_path
-      ) SELECT ${this.nodeSql},$1,$2,path FROM unnest($3::text[]) AS path
-      ON CONFLICT (organization_id,archive_id,local_path) DO NOTHING`, [
+        WHERE f.organization_id=$1 AND a.archive_id=$2 AND f.local_path=ANY($3::text[])
+      )
+      INSERT INTO ${this.schema}.conversation_archive_file_cleanup AS queued
+        (node_id,organization_id,archive_id,local_path,expected_sha256,expected_bytes,next_attempt_at,last_error)
+      SELECT ${this.nodeSql},$1,$2,local_path,
+        CASE WHEN count(*)=1 THEN min(sha256) END,
+        CASE WHEN count(*)=1 THEN min(byte_length) END,
+        CASE WHEN count(*)=1 THEN now() ELSE 'infinity'::timestamptz END,
+        CASE WHEN count(*)>1 THEN jsonb_build_object('reason','conflicting-attachment-proofs','proofs',
+          jsonb_agg(jsonb_build_object('sha256',sha256,'bytes',byte_length::text) ORDER BY sha256,byte_length))::text END
+      FROM proofs GROUP BY local_path
+      ON CONFLICT (organization_id,archive_id,local_path) DO UPDATE SET
+        expected_sha256=NULL,expected_bytes=NULL,next_attempt_at='infinity',lease_until=NULL,last_error=EXCLUDED.last_error
+      WHERE queued.node_id=EXCLUDED.node_id AND EXCLUDED.next_attempt_at='infinity'`, [
       this.context.organizationId, archiveId, unique,
     ])
   }
 
   /** Claim a bounded cleanup page with a lease so another Gateway cannot race it. */
-  private async claimFileCleanupRows(
-    archiveId: ConversationArchiveId | undefined,
-    limit = ARCHIVE_FILE_CLEANUP_BATCH_SIZE,
-  ): Promise<ArchiveFileCleanupDbRow[]> {
+  private async claimFileCleanupRows(client: PoolClient, limit: number): Promise<ArchiveFileCleanupDbRow[]> {
     const pageLimit = Math.min(Math.max(limit, 1), ARCHIVE_FILE_CLEANUP_BATCH_SIZE)
-    return await this.inTransaction(async client => {
-      const values: unknown[] = [this.context.organizationId]
-      const rootClause = archiveId === undefined ? '' : ' AND archive_id=$2'
-      if (archiveId !== undefined) values.push(archiveId)
-      const eligible=this.local?.checkedFiles
-      if(eligible?.length===0)return []
-      const verifiedClause=eligible?' AND id=ANY($'+values.push(eligible)+'::uuid[])':''
-      values.push(pageLimit)
-      const limitArg = `$${String(values.length)}`
-      const rows = await client.query<ArchiveFileCleanupDbRow>(`SELECT id::text,archive_id,local_path,attempts${this.local?',expected_sha256,expected_bytes::text':''}
+    const values: unknown[] = [this.context.organizationId]
+    const eligible=this.local?.checkedFiles
+    if(eligible?.length===0)return []
+    const verifiedClause=eligible?' AND id=ANY($'+values.push(eligible)+'::uuid[])':''
+    values.push(pageLimit)
+    const limitArg = `$${String(values.length)}`
+    const rows = await client.query<ArchiveFileCleanupDbRow>(`SELECT id::text,archive_id,local_path,attempts,expected_sha256,expected_bytes::text
         FROM ${this.nodeRows('conversation_archive_file_cleanup')} conversation_archive_file_cleanup
-        WHERE organization_id=$1${rootClause}${verifiedClause}
+        WHERE organization_id=$1${verifiedClause}
           AND next_attempt_at<=now() AND (lease_until IS NULL OR lease_until<=now())
         ORDER BY next_attempt_at,created_at,id
         LIMIT ${limitArg} FOR UPDATE SKIP LOCKED`, values)
-      if (rows.rows.length === 0) return []
-      const ids = rows.rows.map(row => row.id)
-      await client.query(`UPDATE ${this.schema}.conversation_archive_file_cleanup
+    if (rows.rows.length === 0) return []
+    const ids = rows.rows.map(row => row.id)
+    await client.query(`UPDATE ${this.schema}.conversation_archive_file_cleanup
         SET attempts=attempts+1,lease_until=now()+($2::bigint*interval '1 millisecond')
         WHERE node_id=${this.nodeSql} AND organization_id=$1 AND id=ANY($3::uuid[])`, [
-        this.context.organizationId, ARCHIVE_FILE_CLEANUP_LEASE_MS, ids,
-      ])
-      return rows.rows
-    })
+      this.context.organizationId, ARCHIVE_FILE_CLEANUP_LEASE_MS, ids,
+    ])
+    return rows.rows
   }
 
   /** Read remaining database references for a cleanup page in one indexed query. */
-  private async referencedContentPaths(paths: readonly string[]): Promise<Set<string> | undefined> {
+  private async referencedContentPaths(client: PoolClient, paths: readonly string[]): Promise<Set<string> | undefined> {
     if (paths.length === 0) return new Set()
     try {
       if (this.local) return await this.local.retainedPaths(paths)
-      const references = await this.database.query<{ local_path: string }>(`SELECT file.local_path
+      const references = await client.query<{ local_path: string }>(`SELECT file.local_path
         FROM ${this.schema}.content_files file JOIN ${this.schema}.conversation_sessions session ON session.id=file.session_id AND session.organization_id=file.organization_id AND session.runtime_namespace=file.runtime_namespace
         LEFT JOIN harness.runtime_environments runtime ON runtime.organization_id=session.organization_id AND runtime.id=session.runtime_id
         WHERE file.organization_id=$1 AND file.local_path=ANY($2::text[]) AND (runtime.node_id=$3 OR session.runtime_id IS NULL)`,
       [this.context.organizationId, paths, this.context.nodeId])
-      const extra = await this.retainedNodeFiles?.(paths)
+      const extra = await this.retainedNodeFiles?.(paths,client)
       return new Set([...references.rows.map(row => row.local_path),...extra??[]])
     } catch {
       return undefined
     }
   }
 
-  /** Check one path's remaining database references before unlinking it. */
-  private async cleanupFilePath(
-    path: string,
-    references?: ReadonlySet<string>,
-    receipt?: ArchiveFileCleanupDbRow,
-  ): Promise<ContentFileCleanupResult> {
-    const knownReferences = references ?? await this.referencedContentPaths([path])
-    if (knownReferences === undefined) {
-      return { status: 'deferred', error: 'content reference check failed' }
-    }
-    if (knownReferences.has(path)) return { status: 'retained' }
-    if (this.local) {
-      const matched=receipt ? await this.local.matchesFile(receipt) : 'unverified'
-      if (matched==='missing') return {status:'missing'}
-      if (matched!=='match') return {status:'deferred',error:'archive file identity requires verification'}
-    }
-    return await unlinkContentFile(path)
-  }
-
   /** Complete or reschedule a claimed task within its organization and computer. */
   private async finishFileCleanup(
+    client: PoolClient,
     row: ArchiveFileCleanupDbRow,
-    outcome: ContentFileCleanupResult,
+    outcome: ArchiveFileCleanup,
   ): Promise<void> {
+    if (outcome.status === 'quarantined') {
+      await client.query(`UPDATE ${this.schema}.conversation_archive_file_cleanup
+        SET lease_until=NULL,last_error=$3,next_attempt_at='infinity'
+        WHERE node_id=${this.nodeSql} AND organization_id=$1 AND id=$2`, [
+        this.context.organizationId, row.id, outcome.error,
+      ])
+      return
+    }
     if (outcome.status !== 'deferred') {
-      await this.database.query(`DELETE FROM ${this.schema}.conversation_archive_file_cleanup
+      await client.query(`DELETE FROM ${this.schema}.conversation_archive_file_cleanup
         WHERE node_id=${this.nodeSql} AND organization_id=$1 AND id=$2`, [this.context.organizationId, row.id])
       return
     }
@@ -645,7 +550,7 @@ export class ConversationArchiveService {
       ARCHIVE_FILE_CLEANUP_MAX_BACKOFF_MS,
       ARCHIVE_FILE_CLEANUP_INITIAL_BACKOFF_MS * 2 ** Math.min(attempts - 1, 16),
     )
-    await this.database.query(`UPDATE ${this.schema}.conversation_archive_file_cleanup
+    await client.query(`UPDATE ${this.schema}.conversation_archive_file_cleanup
       SET lease_until=NULL,last_error=$3,
           next_attempt_at=now()+($4::bigint*interval '1 millisecond')
       WHERE node_id=${this.nodeSql} AND organization_id=$1 AND id=$2`, [
@@ -653,24 +558,41 @@ export class ConversationArchiveService {
     ])
   }
 
-  /** Process a claimed page serially, limiting filesystem and database pressure. */
-  private async processFileCleanupRows(rows: readonly ArchiveFileCleanupDbRow[]): Promise<number> {
-    const references = await this.referencedContentPaths([...new Set(rows.map(row => row.local_path))])
+  private async cleanupPage(client: PoolClient, limit: number, acknowledged: (() => Promise<void>)[]): Promise<number> {
+    const rows = await this.claimFileCleanupRows(client, limit)
+    const references = await this.referencedContentPaths(client, [...new Set(rows.map(row => row.local_path))])
     let completed = 0
     for (const row of rows) {
-      const outcome = references === undefined
-        ? { status: 'deferred' as const, error: 'content reference check failed' }
-        : await this.cleanupFilePath(row.local_path, references,row)
-      await this.finishFileCleanup(row, outcome)
-      if (outcome.status !== 'deferred') completed += 1
+      const project = await this.local?.fileProject(row)
+      let outcome: ArchiveFileCleanup
+      if (references === undefined) outcome = { status: 'deferred', error: 'content reference check failed' }
+      else if (this.local && project === undefined) outcome = { status: 'deferred', error: 'the archive workspace could not be confirmed' }
+      else if (!this.fileStaging) outcome = { status: 'deferred', error: 'Gateway private archive staging is unavailable' }
+      else outcome = await this.fileStaging.clean(`${this.context.organizationId}/${this.context.nodeId}/${this.schema}`,
+        row, references.has(row.local_path), project, async () => {
+          const current = await this.referencedContentPaths(client, [row.local_path])
+          if (current === undefined) throw new Error('content reference recheck failed')
+          return !current.has(row.local_path)
+        })
+      await this.finishFileCleanup(client, row, outcome)
+      if (outcome.status === 'deleted' || outcome.status === 'missing' || outcome.status === 'retained') {
+        completed += 1
+        if (outcome.acknowledge) acknowledged.push(outcome.acknowledge)
+      }
     }
     return completed
   }
 
-  /** Retry due archive-file cleanup tasks left by a prior purge or failed worker. */
-  async cleanupDue(limit = ARCHIVE_FILE_CLEANUP_BATCH_SIZE): Promise<number> {
-    const rows = await this.claimFileCleanupRows(undefined, limit)
-    return await this.processFileCleanupRows(rows)
+  /** Retry due archive-file cleanup tasks left by a prior purge or failed worker.
+   * @param limit - maximum queue claims for this pass.
+   * @param afterCommit - receipt cleanup to run after the caller's retained transaction commits.
+   * @returns the number of tasks that can be removed from the queue.
+   */
+  async cleanupDue(limit = ARCHIVE_FILE_CLEANUP_BATCH_SIZE, afterCommit?: (() => Promise<void>)[]): Promise<number> {
+    const acknowledged = afterCommit ?? []
+    const completed = await this.inTransaction(client => this.cleanupPage(client, limit, acknowledged))
+    if (!this.local && !this.sharedTransaction) await Promise.allSettled(acknowledged.map(discard => discard()))
+    return completed
   }
 
   /**

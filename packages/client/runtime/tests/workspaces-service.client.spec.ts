@@ -24,6 +24,38 @@ function workspace(id: string, sessionIds: SessionId[] = [], createdAt = '2026-0
   }
 }
 
+it('keeps Workspace projection sources during dependent disposal and detaches them when it finishes', async () => {
+  const ctx = new Context()
+  const api = new FakeApiClient()
+  const sessions = new SessionRuntime(ctx, api, fakeRemote(api), undefined, { persistSelection: false })
+  const owner = ctx.plugin((scope) => { new WorkspaceRuntime(scope, api, sessions) })
+  await owner.await()
+  const workspaces = ctx.get('workspaces') as WorkspaceRuntime
+  const projected = vi.fn()
+  const stop = workspaces.list.subscribe(projected)
+  const gate = deferred<undefined>()
+  const draining = deferred<undefined>()
+  const consumer = ctx.inject(['workspaces'], (scope) => {
+    scope.effect(() => async () => { draining.resolve(undefined); await gate.promise })
+  })
+  try {
+    await consumer.await()
+    const disposal = owner.dispose()
+    await draining.promise
+    await workspaces.handleConnected()
+    expect(projected).toHaveBeenCalled()
+    projected.mockClear()
+    await sessions.refresh()
+    expect(projected).toHaveBeenCalled()
+    gate.resolve(undefined)
+    await disposal
+    projected.mockClear()
+    workspaces.handleDisconnected()
+    await sessions.refresh()
+    expect(projected).not.toHaveBeenCalled()
+  } finally { gate.resolve(undefined); stop(); await ctx.fiber.dispose() }
+})
+
 it.each(['plain', 'encoded-looking'] as const)('keeps %s draft reservations in wire identity through repeated pooled creates', async (kind) => {
   const raw = kind === 'plain' ? sid('private-draft') : clientSessionKey({ kind: 'project', projectId: 8 }, sid('private-draft'))
   const target = { kind: 'project' as const, projectId: 7 }
@@ -998,7 +1030,8 @@ describe('WorkspaceRuntime', () => {
     const sessions = new SessionRuntime(ctx, api, fakeRemote(api))
     const workspaces = new WorkspaceRuntime(ctx, api, sessions)
     await expect(workspaces.openPath('/w/alpha/a.ts')).resolves.toBeUndefined()
-    expect(api.callsOf('host.openPath')).toEqual([{ path: '/w/alpha/a.ts' }])
+    await workspaces.openPath('/w/alpha/a.ts', null, 'reveal')
+    expect(api.callsOf('host.openPath')).toEqual([{ path: '/w/alpha/a.ts' }, { path: '/w/alpha/a.ts', action: 'reveal' }])
     api.onOpenPath = () => Promise.resolve(err({ code: 'internal', message: 'boom', details: {} }))
     await expect(workspaces.openPath('/missing')).rejects.toThrow(/path open failed/)
   })
@@ -1608,6 +1641,31 @@ describe('startInitialSelection', () => {
       history.resolve(ok({ events: [], hasMore: false }))
       await vi.waitFor(() => { expect(b.sessions.list.getSnapshot().current).toBe('s-history') })
       expect(b.workspaces.list.getSnapshot().initialSelectionPending).not.toBe(true)
+    } finally {
+      stop()
+      history.resolve(ok({ events: [], hasMore: false }))
+      await b.ctx.fiber.dispose()
+    }
+  })
+
+  it('fills the startup vacuum without superseding the navigation a boot recovery shares', async () => {
+    const b = bench()
+    const history = deferred<Awaited<ReturnType<FakeApiClient['onHistory']>>>()
+    b.api.onWorkspaceList = () => Promise.resolve(ok({ items: [workspace('recent', [sid('s-history')])] as never[] }))
+    b.api.onList = () => Promise.resolve(ok({ items: [
+      { sessionId: sid('s-history'), updatedAt: 3, running: false, blank: false, cwd: '/w/recent' },
+    ] as never[] }))
+    b.api.onHistory = () => history.promise
+    const stop = b.workspaces.startInitialSelection()
+    try {
+      await b.workspaces.refresh()
+      await b.sessions.refresh()
+      await vi.waitFor(() => { expect(b.api.callsOf('session.history')).toHaveLength(1) })
+      const navigation = b.sessions.navigationSignal
+      expect(navigation.aborted).toBe(false)
+      history.resolve(ok({ events: [], hasMore: false }))
+      await vi.waitFor(() => { expect(b.sessions.list.getSnapshot().current).toBe('s-history') })
+      expect(navigation.aborted).toBe(false)
     } finally {
       stop()
       history.resolve(ok({ events: [], hasMore: false }))

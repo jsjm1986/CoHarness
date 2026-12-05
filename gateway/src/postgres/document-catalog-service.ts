@@ -1506,8 +1506,11 @@ export class PostgresDocumentCatalogService {
     }
   }
 
-  /** Return recent metadata operations for one authorized current scope. */
+  /** Return recent metadata operations for the actor's personal scope or an authorized project. */
   async history(actorUserId: number, scope: DocumentCatalogScope, limit = 200): Promise<readonly DocumentCatalogScopeHistoryRow[]> {
+    if (scope.kind === 'personal' && scope.userId !== actorUserId) {
+      throw new DocumentCatalogError('COLLABORATION_FORBIDDEN', 403, 'You cannot read this personal document history.')
+    }
     const published = await this.nodeDocuments?.authority.placement(scope)
     if (published && this.nodeDocuments) return this.nodeDocuments.history(published, actorUserId, limit)
     const actorId = await this.actorInternalId(this.context.pool, actorUserId)

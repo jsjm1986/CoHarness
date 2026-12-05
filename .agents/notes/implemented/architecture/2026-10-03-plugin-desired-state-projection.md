@@ -10,6 +10,8 @@ Profile files under `dshHome/profiles/web` were the only source of truth for plu
 
 ## Decision
 
+The manager owns registry inspection and the complete profile mutation through rollback or desired-state publication. Unload cancels registry work and acquisition of an unheld profile lock. Accepted mutations finish before the manager releases its services.
+
 - Migration [`049_plugin_states.sql`](../../../../gateway/deploy/postgres/migrations/049_plugin_states.sql) adds `harness.plugin_states` — one desired-state row per `(organization, user|project)` owner holding verbatim patch `entries`, the ordered `bundles` selection, and a CAS `revision`. An absent row means no desired state and nothing projects; the existing `instances.applied_policy_revision` column records the revision a spawn projected.
 - [`gateway/src/plugin-state.ts`](../../../../gateway/src/plugin-state.ts) owns the contract: `get`/`set` serve the admin editor with revision-guarded writes, `readForSubject` returns the stored snapshot joined with the instance's `applied_policy_revision` marker, `publishForSubject` accepts runtime write-back under base-revision CAS and answers 409 on a stale base, `project` materializes a row into the profile files, `observed` reads the files for the Admin online view, and `markApplied` stamps the projected revision.
 - Spawn projection runs inside `proxy.beforeStart` after `mountPolicyBundles`: a row newer than `applied_policy_revision` rewrites managed rows in `profiles/web/cordis.patch.yml` (keys limited to `{id, name, disabled}`) and `dsh.profile.bundles` in `package.json`, leaving dependencies untouched. An unresolvable bundle name warns and skips rather than blocking boot, because the database can hold a stale installation reference.
@@ -17,6 +19,8 @@ Profile files under `dshHome/profiles/web` were the only source of truth for plu
 - Authorization splits read/manage: `authorize('read')` is unconditional, so `listPlugins`, `listBundles`, `listVersionExemptions`, `registries`, `waitForInstall`, and `access` stay open, while `inspect` and every mutation pass `authorize('manage')`. The new `access` remote answers `{manage}` so the user page, the Settings inventory tab, and the API proxy gate controls directly; `plugin_access_policies` narrows from read+write to write authority.
 - The Admin Plugins page gains a fused composition matrix (`PluginMatrix`) that loads `GET /admin/api/plugins/state` for any target — running or stopped — and edits bundle selection and entry enablement in one table: the Current column mirrors the live inventory or the files' last observed state and its switches apply through the running instance, while the Startup column drafts the saved composition and saves through `POST` with the revision; a 409 reloads the newer state instead of overwriting. The user Plugins page keeps the full inventory visible for every viewer and drops to a read-only mode when `access` reports `manage: false`.
 - Both projections — gateway spawn and runtime write-back/reconcile — share one managed-row rule (`{id, name?, disabled:boolean}` keys only) implemented independently on each side, with `desired-state.ts` tests and `plugin-state.spec.ts` pinning the file protocol at both ends.
+
+Materialization changes managed scalar rows and retains handwritten expressions, YAML aliases and comments.
 
 ## Alternatives considered
 

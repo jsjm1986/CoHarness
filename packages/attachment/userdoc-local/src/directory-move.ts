@@ -15,6 +15,8 @@ export interface DocumentDirectoryMove {
   verify(): Promise<void>
   /** Move the source without replacing any existing destination. */
   rename(): Promise<void>
+  /** Move a leaf entry over a regular placeholder in a caller-owned, private destination directory. */
+  replaceFile(): Promise<void>
   /** Persist the opened parent directory entries before committing recovered metadata. */
   sync(): Promise<void>
 }
@@ -175,15 +177,19 @@ export async function withDocumentDirectoryMoveRoots<T>(
     const sync = async (): Promise<void> => {
       for (const parent of new Set([fromParent, toParent])) await syncDescriptor(parent.fd)
     }
-    const move = async (): Promise<void> => {
+    const move = async (exclusive: boolean): Promise<void> => {
       const fromPath = selected[0].path, toPath = selected[1].path
       await verify()
-      await renameAt([fromParent.fd, basename(fromPath), toParent.fd, basename(toPath), process.platform === 'darwin' ? 4 : 1], fromPath)
+      if (!exclusive && !(await lstat(toPath)).isFile()) throw new Error('A regular private move placeholder is required.')
+      const flags = exclusive ? (process.platform === 'darwin' ? 4 : 1) : 0
+      await renameAt([fromParent.fd, basename(fromPath), toParent.fd, basename(toPath), flags], fromPath)
       renamed = true
       await sync()
     }
     await verify()
-    const value = await operation({ get renamed() { return renamed }, verify, rename: move, sync })
+    const value = await operation({
+      get renamed() { return renamed }, verify, rename: () => move(true), replaceFile: () => move(false), sync,
+    })
     outcome = { ok: true, value }
   } catch (error) { outcome = { ok: false, error } }
   const failures: unknown[] = []

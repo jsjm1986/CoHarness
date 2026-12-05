@@ -13,16 +13,14 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { parseArgs } from 'node:util'
 import { resolveLinuxNodePtyAddon, resolveWindowsNodePtyAddons } from './executable-native-pty.ts'
-import { pnpmInvocation, restoreLegacyHoists } from './executable-packaging.ts'
-import { deduplicateStagedWorkspacePackages, materializeStagedLinks } from './build-exe-for-python-sdk-staging.ts'
+import { deployLockedPackage, pnpmInvocation, withIsolatedPkgInput } from './executable-packaging.ts'
 import { copyOfficeSidecar, OFFICE_ASSET_IGNORES } from './build-exe-for-python-sdk-office.ts'
+import { prepareMacosBuiltinAddon } from './build-exe-for-python-sdk-macos.ts'
 import { syncPythonRuntimeProduct } from './build-exe-for-python-sdk-resources.ts'
 import { preparePrimaryRuntime, smokePrimaryRuntime, type PrimaryRuntimeTarget } from './primary-runtime/prepare.ts'
 
 const root = resolve(import.meta.dirname, '..')
 
-/** The closure manifest whose dependencies define the executable. */
-const DEPLOY_ROOT_PACKAGE = 'dsh-python-runtime-closure'
 /** The sole executable entry inside the deployed closure. */
 const ENTRY_BIN = 'runtime-bootstrap.mjs'
 /** Python-visible executable basename. */
@@ -34,8 +32,6 @@ const OUT_DIR = 'dist-exe'
 const PYTHON_RUNTIME_DIR = 'python/sdk-runtime/src/deepseek_harness_runtime/runtime'
 /** The deployed closure doubles as the node-mode carrier. */
 const PYTHON_NODE_SUBDIR = 'node'
-/** Legacy deploy may hoist peer-specialized workspace packages back here. */
-const DEPLOY_SOURCE_NODE_MODULES = 'python/sdk-runtime/node_modules'
 /** Documentation excluded from the generated runtime directory. */
 const DEPLOY_ONLY_DOCS = ['README.md', 'README.zh.md', 'README.i18n.yaml']
 
@@ -55,7 +51,7 @@ const ASSET_GLOBS = [
   'node_modules/**/*.md',
   // Plugin display metadata resolves these package-owned images at runtime. The
   // shipped agent-preset root lives in the un-suffixed @deepseek-ai/dsh app
-  // package, and legacy deploy nests peer-specialized copies under dependents.
+  // package, including peer-specialized copies nested under dependents.
   'node_modules/**/@deepseek-ai/dsh/**/*.{svg,png,jpg,jpeg,webp}',
   'node_modules/**/@deepseek-ai/dsh-*/**/*.{svg,png,jpg,jpeg,webp}',
   'node_modules/**/*.dylib',
@@ -277,63 +273,15 @@ class SingleExeBuild {
     }
     if (this.cli.dryRun) console.log(`build-exe-for-python-sdk: [dry-run] rm -rf ${this.staging}`)
     else await rm(this.staging, { recursive: true, force: true })
-    await this.runPnpm('deploy', [
-      '--filter',
-      DEPLOY_ROOT_PACKAGE,
-      'deploy',
-      '--legacy',
-      '--prod',
-      // Production deployment omits workspace tooling such as Electron's patched signer.
-      '--config.allow-unused-patches=true',
-      '--config.node-linker=hoisted',
-      '--config.auto-install-peers=false',
-      '--config.link-workspace-packages=true',
-      '--config.hoist-workspace-packages=false',
-      this.staging,
-    ])
-    await this.restoreLegacyHoists()
-    await this.materializeStagedLinks()
+    await deployLockedPackage({
+      root, project: join(root, 'python/sdk-runtime'), staging: this.staging, dryRun: this.cli.dryRun,
+      run: args => this.runPnpm('deploy', args),
+    })
     if (this.cli.dryRun) {
       for (const name of DEPLOY_ONLY_DOCS) console.log(`build-exe-for-python-sdk: [dry-run] rm -f ${join(this.staging, name)}`)
     } else {
       await Promise.all(DEPLOY_ONLY_DOCS.map(name => rm(join(this.staging, name), { force: true })))
     }
-  }
-
-  /**
-   * Restore workspace devDependencies that `pnpm deploy --prod` removes through
-   * the shared lockfile's production install; the `pnpm exec pkg` step resolves
-   * pkg from the root devDependency bin.
-   */
-  async restoreDevDependencies(): Promise<void> {
-    await this.runPnpm('restore devDependencies', ['install'])
-  }
-
-  /**
-   * Restore direct packages that pnpm's legacy hoister places beside the deploy
-   * source instead of in the target. The runtime manifest supplies every peer,
-   * so package-local node_modules trees are omitted to preserve one flat Cordis
-   * instance and a symlink-free packaged payload.
-   */
-  private async restoreLegacyHoists(): Promise<void> {
-    if (this.cli.dryRun) {
-      console.log('build-exe-for-python-sdk: [dry-run] restore direct dependencies omitted by legacy deploy')
-      return
-    }
-    const restored = await restoreLegacyHoists(this.staging, resolve(root, DEPLOY_SOURCE_NODE_MODULES))
-    if (restored.length > 0) {
-      console.log(`build-exe-for-python-sdk: restored legacy deploy hoists: ${restored.join(', ')}`)
-    }
-  }
-
-  /** Replace deploy-time package links with files and reject any remaining link. */
-  private async materializeStagedLinks(): Promise<void> {
-    if (this.cli.dryRun) {
-      console.log('build-exe-for-python-sdk: [dry-run] materialize staged package links')
-      return
-    }
-    await materializeStagedLinks(this.staging)
-    await deduplicateStagedWorkspacePackages(this.staging, root)
   }
 
   /** Add the executable entry and pkg assets to the staged manifest. */
@@ -364,17 +312,20 @@ class SingleExeBuild {
     const productBase = join(this.outDir, `${OUTPUT_BASENAME}-${target.platform}-${target.arch}`)
     const product = target.platform === 'win' ? `${productBase}.exe` : productBase
     await this.prepareNativePty(target)
+    if (target.platform === 'macos' && !this.cli.dryRun) await prepareMacosBuiltinAddon(this.staging, target.arch)
     if (!this.cli.dryRun) await mkdir(this.outDir, { recursive: true })
-    await this.runPnpm(`pkg ${target.spec}`, [
+    const pack = (input: string) => this.runPnpm(`pkg ${target.spec}`, [
       'exec',
       'pkg',
-      this.staging,
+      input,
       '--sea',
       '--targets',
       target.spec,
       '--output',
       product,
     ])
+    if (this.cli.dryRun) await pack(join(tmpdir(), 'dsh-pkg-<temporary>', 'node'))
+    else await withIsolatedPkgInput(this.staging, tmpdir(), pack)
     if (!this.cli.dryRun && !existsSync(product)) {
       throw new Error(`build-exe-for-python-sdk: product ${product} is missing after the pkg run; inspect ${this.outDir}.`)
     }
@@ -576,7 +527,6 @@ async function main(): Promise<void> {
   await pipeline.verifyClosure()
   await pipeline.build()
   await pipeline.deployStaging()
-  await pipeline.restoreDevDependencies()
   await pipeline.injectPkgConfig()
   const products: string[] = []
   for (const target of cli.targets) products.push(...await pipeline.pack(target))

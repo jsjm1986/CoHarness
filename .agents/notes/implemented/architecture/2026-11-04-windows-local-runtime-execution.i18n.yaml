@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-11-04-windows-local-runtime-execution.md
 document:
-  en: 17ab63fe85810475d9c47c0b0c64de652c2b71a6
-  zh: 43f888e7109573d725374f431cb91fbd3d43475e
+  en: 7c1498422b7ca67d64c3585f46ebf05267b01e3c
+  zh: 68da3a1610c36a95c7c9a97fcf2b4204e7e7093a
 /agent-note-windows-local-runtime-execution:
   en: 3fe16f4a48f3b092
   zh: 3af329dd2505455d
@@ -12,8 +12,8 @@ document:
   en: 9ef4c6d57fc12863
   zh: 5b01e09baf8f8124
 /agent-note-windows-local-runtime-execution/decision:
-  en: 5ebc98abfdc72ef4
-  zh: 82fac8d651110214
+  en: 43409f34f024aeb4
+  zh: 54a4d1b9ef257961
 /agent-note-windows-local-runtime-execution/alternatives-considered:
   en: 7d1acffae3b33fd0
   zh: 0f6362849819813c

@@ -64,6 +64,8 @@ kind: "package-reference"
 | `saveDraftModelSelection(id, selection): Promise<void>` | 模型选择确认前，将未落盘项目草稿的选择写入已跟踪的预留。没有项目预留的提供方立即返回。 |
 | `heartbeatDraft(request): Promise<void>` / `releaseDraft(request): Promise<void>` | 续期或释放提供方拥有的草稿 lease。两个操作都是幂等的，绝不持久化 prompt 文本或凭据。 |
 
+后端可在读取句柄返回的事件切片中携带提供该切片的精确快照版本。投影可传入 `trackAppend: true` 请求追加证明。后续读取的 `appendedToRevision` 若等于先前版本，表示后端已确认先前所有事件仍构成当前前缀。提供方可以省略该证明。
+
 <a id="invariants-every-backend-must-honor"></a>
 ## 每个后端必须遵守的不变量
 
@@ -74,6 +76,10 @@ kind: "package-reference"
 
 <a id="the-write-coordinator"></a>
 ## 写入协调器
+
+未确认的批次按原顺序重试同一组事件。随后接收的事件排在该批次之后。SQLite 和 Gateway 保持事件及 flush 路由，待注入持久化服务的消费者清理完成后，再写完已接收的事件并关闭后端。
+
+冷读取可以使用提交返回的精确后继修订号保留迁移后的 preparation。活动会话接管历史前缀时会核对归一化的 seed，取得精确迁移回执后才追加新事件。
 
 `PersistenceCoordinator` 负责每 id 状态和串行化、每个活动会话各自的有界写入 controller、延迟实体化、崩溃尾部修复、会话接管和完全停稳的 dispose。浏览器草稿在内存中缓冲策略和边界事件。首次收到非空消息、带回执的入队事件或命令、目标、计划状态时，以原子方式实体化完整前缀。出现可见内容才提升草稿状态。未实体化草稿在释放时丢弃缓冲。第一方后端组合一个协调器，实现小型 `PersistenceBackend` 存储钩子接口，并委托其有状态方法。因此 JSONL 和 SQLite 共享生命周期正确性，同时保留不同存储原语；见[协调器 Agent Note](../../../.agents/notes/implemented/architecture/2026-06-18-shared-persistence-write-coordinator.zh.md)、[flush controller 简化](../../../.agents/notes/implemented/simplification/2026-07-23-collapse-persistence-flush-state.zh.md)和[有界批处理决策](../../../.agents/notes/implemented/architecture/2026-08-08-bounded-session-persistence-write-batching.zh.md)。
 

@@ -15,7 +15,7 @@
 
 import type { Context, Fiber } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { scopeOf } from '@deepseek-ai/dsh-scope'
+import { scopeOf, type ScopeKey } from '@deepseek-ai/dsh-scope'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import { DEFAULT_MAX_INSTRUCTION_BYTES, RECONNECT_DEFAULTS, resolveReconnectPolicy, startConnection } from './connection.ts'
 
@@ -25,6 +25,7 @@ import { registerServerContext } from './server-context.ts'
 import { connectionStatusIn, registerStatusCell } from './status.ts'
 import type { McpConnectionStatusHandle } from './status.ts'
 import { resolveMcpProcessLimits } from './managed-stdio.ts'
+import { DEFAULT_MAX_RESPONSE_BYTES } from './limits.ts'
 // Side-effect type import: declaration-merges `ctx.tools` onto Context.
 import type {} from '@deepseek-ai/dsh-tools'
 
@@ -58,12 +59,9 @@ const DEFAULT_TOOL_CALL_TIMEOUT_MS = 60_000
 /** Valid `serverName`, kept below the public tool-name budget. */
 export const SERVER_NAME_PATTERN = /^[A-Za-z0-9_-]{1,32}$/
 
-/**
- * Live `serverName` reservations per registration scope. Agent-scoped MCP
- * servers may reuse a namespace in another Agent, while global instances and
- * duplicates inside one Agent remain mutually exclusive.
- */
-const activeServerNames = new WeakMap<object, Set<string>>()
+/** Root-owned name reservations, with an `undefined` key for the unscoped namespace. */
+const serverNamesByScope = Symbol('mcp-client.serverNamesByScope')
+type McpRootContext = Context & { [serverNamesByScope]?: Map<ScopeKey | undefined, Set<string>> }
 
 // ---- Config ----
 
@@ -118,6 +116,8 @@ export interface StreamableHttpConfig {
   serverName: string
   /** MCP endpoint URL. */
   url: string
+  /** Maximum decoded HTTP response bytes or bytes per event on the open event stream (default 16 MiB). */
+  maxResponseBytes?: number
   /** Additional headers attached to MCP requests. */
   headers: Record<string, string>
   /** Timeout per tool call or resource request in milliseconds. */
@@ -181,6 +181,7 @@ export const Config: z<ConfigInput, Config> = z.union([
     transport: z.const('streamable-http'),
     serverName: z.string().required().pattern(SERVER_NAME_PATTERN),
     url: z.string().required(),
+    maxResponseBytes: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(DEFAULT_MAX_RESPONSE_BYTES),
     headers: z.dict(String).default({}),
     toolCallTimeoutMs: z.number().default(DEFAULT_TOOL_CALL_TIMEOUT_MS),
     startupTimeoutMs: z.number().min(1).max(MAX_TIMER_DELAY_MS),
@@ -224,11 +225,17 @@ export function mountMcpClient(ctx: Context, config: Config): McpClientHandle {
   // The status cell belongs to the actual Fiber and survives its reloads.
   let status!: ReturnType<typeof registerStatusCell>
   const releaseNamespace = ctx.effect(() => {
-    const owner = scopeOf(ctx) ?? ctx.root
-    let names = activeServerNames.get(owner)
-    if (!names) {
+    const root: McpRootContext = ctx.root
+    let scopes = root[serverNamesByScope]
+    if (scopes === undefined) {
+      scopes = new Map()
+      root[serverNamesByScope] = scopes
+    }
+    const scope = scopeOf(ctx)
+    let names = scopes.get(scope)
+    if (names === undefined) {
       names = new Set()
-      activeServerNames.set(owner, names)
+      scopes.set(scope, names)
     }
     if (names.has(config.serverName)) {
       throw new Error(
@@ -243,6 +250,7 @@ export function mountMcpClient(ctx: Context, config: Config): McpClientHandle {
     return () => {
       if (ctx.fiber.uid === null) status.detach()
       names.delete(config.serverName)
+      if (names.size === 0) scopes.delete(scope)
     }
   }, 'mcp-client.serverName')
 

@@ -6,7 +6,7 @@
 
 /** Transport closure and local cleanup are reported independently. */
 export interface McpCloseResult {
-  /** Transport closure is confirmed, or no transport was created; unfinished negotiation remains unconfirmed. */
+  /** Transport closure is confirmed, including the managed process range for stdio, or no transport was created. */
   closeConfirmed: boolean
   /** Cleanup failed or exceeded its budget, including after confirmed transport closure. */
   cleanupError?: string

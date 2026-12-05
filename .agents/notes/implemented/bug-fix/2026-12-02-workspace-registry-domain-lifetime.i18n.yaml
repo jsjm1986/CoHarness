@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for 2026-12-02-workspace-registry-domain-lifetime.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-02-workspace-registry-domain-lifetime.md
+document:
+  en: 6f1441a4bc70b17bbbc7bff7bc61fd7b7c0aad87
+  zh: 37da368dd123183044ced288f0cb575ac302b46d
+/agent-note-workspace-registry-domain-lifetime:
+  en: ed5198d3469a18ee
+  zh: 9cd97d4ee55283a7
+/agent-note-workspace-registry-domain-lifetime/problem:
+  en: 1365bcc9dd58094f
+  zh: 764403c7783ec28c
+/agent-note-workspace-registry-domain-lifetime/decision:
+  en: 59b985e87332061e
+  zh: 49e1f20404594df0
+/agent-note-workspace-registry-domain-lifetime/alternatives-considered:
+  en: 1ab535a7bf9cd32f
+  zh: 6f38d0b273b8df3c
+/agent-note-workspace-registry-domain-lifetime/consequences:
+  en: 2657a789f2513096
+  zh: 51e6291da288cbea
+/agent-note-workspace-registry-domain-lifetime/verification:
+  en: 809e77f51dc9f7c3
+  zh: e63470d10a435e3e

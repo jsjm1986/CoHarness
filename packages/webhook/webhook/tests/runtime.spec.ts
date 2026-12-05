@@ -180,8 +180,8 @@ describe('WebhookRuntime', () => {
     runtime.dispatch(delivery('after-dispose'))
     await draining
     await finished.promise
+    await Promise.resolve(dispose())
     expect(calls).toBe(1)
-    await expect(dispose()).resolves.toBeUndefined()
     expect(warnings).not.toHaveBeenCalled()
   })
 

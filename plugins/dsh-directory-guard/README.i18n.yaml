@@ -3,17 +3,17 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write plugins/dsh-directory-guard/README.md
 document:
-  en: 8e307be52b02707acdc0d396a3eca08b04399eb4
-  zh: f545085c90a535e34d41a4021c13513963c97779
+  en: 64073d6f18a1a43e151fcaff8694b9333b5f08e4
+  zh: 1d0b88710e439cd64a0eacc8c87689aade363c97
 /deepseek-ai-dsh-directory-guard:
   en: 05bdeb3ef1d96693
   zh: eb3ddbef5aed7d53
 /deepseek-ai-dsh-directory-guard/what-it-does:
-  en: c5ec7dec385fd639
-  zh: ccf3474da64ece53
+  en: 80c6c3e9b1ba129e
+  zh: cd35baeb735644a6
 /deepseek-ai-dsh-directory-guard/enforcement-rule:
-  en: 73fd74cac6ea5e36
-  zh: 857dc2398dbdf705
+  en: 15665069ac5c5adc
+  zh: 6192a7ba9e68fa90
 /deepseek-ai-dsh-directory-guard/boundary-honest-limits:
   en: efbc0c1c39701472
   zh: f38accbc80f808bd

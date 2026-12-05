@@ -10,10 +10,10 @@
 // turn's transcript tail. Think / tool-head-only nodes stay chrome-free.
 
 import { Fragment, memo, useMemo } from 'react'
-import { fileMediaUrl } from '@deepseek-ai/dsh-util-workspace-path'
+import { fileMediaUrl, isAbsoluteWorkspacePath } from '@deepseek-ai/dsh-util-workspace-path'
 import type { ReactNode } from 'react'
 import type { AssistantBlock } from '@deepseek-ai/dsh-client-runtime/client'
-import { JsonBlock, MarkdownText } from '@deepseek-ai/dsh-client-ui-primitives'
+import { JsonBlock, MarkdownText, useMarkdownDelegate } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { MarkdownFileMentions, MarkdownPathImages } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ChatNodeOwnerProps, ChatViewSlotProps, UseDisclosure } from '../contract/slots.ts'
@@ -28,14 +28,15 @@ import css from './AssistantMarkdown.module.css'
  * Resolve an authored absolute image path against the document's file API.
  * @param base - canonical `document.baseURI` at render time.
  * @param value - authored Markdown destination; URL escapes are decoded once.
+ * @param scoped - Session preview resolver when the transcript owns one.
  * @returns an absolute Web file-API URL, or undefined for unsupported
  * protocols and non-local paths.
  */
-export function localPathMediaUrl(base: string, value: string): string | undefined {
+export function localPathMediaUrl(base: string, value: string, scoped?: (path: string) => string | undefined): string | undefined {
   let path: string
   try { path = decodeURIComponent(value.split(/[?#]/u)[0] ?? '') }
   catch { return undefined } // Malformed URL escapes cannot identify a file.
-  return fileMediaUrl(base, path)
+  return scoped === undefined ? fileMediaUrl(base, path) : isAbsoluteWorkspacePath(path) ? scoped(path) : undefined
 }
 
 export interface AssistantMarkdownProps {
@@ -68,9 +69,10 @@ export const AssistantMarkdown = memo(function AssistantMarkdown({
   // per render would rebuild MarkdownText's component table every chunk.
   const labels = useMemo(() => markdownLabels(t), [t])
   // MarkdownText memoizes its vocabulary; keep its identity stable across renders.
+  const { fileImages } = useMarkdownDelegate()
   const pathImages = useMemo<MarkdownPathImages>(() => {
-    return { resolve: value => localPathMediaUrl(document.baseURI, value) }
-  }, [])
+    return { resolve: value => localPathMediaUrl(document.baseURI, value, fileImages?.resolve) }
+  }, [fileImages])
   const partVisible = (block: AssistantBlock): boolean =>
     groupPart === 'reasoning' ? block.kind === 'reasoning'
       : groupPart === 'response' ? block.kind !== 'reasoning' && block.kind !== 'tool-call'

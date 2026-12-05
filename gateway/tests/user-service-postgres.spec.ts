@@ -81,6 +81,17 @@ describePg('PostgreSQL current account administrator authority', () => {
     return { root, context, cfg, users, actor, actorId, target, snapshot, apply, revoke, applicationName }
   }
 
+  it('reserves this node’s project service account while creating personal accounts', async () => {
+    const f = await fixture()
+    f.cfg.launcher = 'systemd'
+    f.cfg.projectRuntimeUser = 'harness-project'
+    await expect(f.users.create({ username: 'project', password: 'fixture-password' }, f.actor.id))
+      .rejects.toThrow('reserved by the local systemd configuration')
+    expect(await f.users.getByUsername('project')).toBeNull()
+    expect(existsSync(join(f.cfg.usersRoot, 'project'))).toBe(false)
+    expect(await f.users.create({ username: 'regular', password: 'fixture-password' }, f.actor.id)).toMatchObject({ username: 'regular' })
+  })
+
   it.for(operations.flatMap(operation => revocations.map(revocation => ({ operation, revocation }))))(
     'refuses $operation after $revocation with no data or directory changes', async ({ operation, revocation }) => {
       const f = await fixture(), before = await f.snapshot()

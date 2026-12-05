@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/llm/llm-pi-ai/README.md
 document:
-  en: 0ddad9325592b037e463171fecf23bcb2b9e7994
-  zh: a06da79a4835744df9d1aa0d2b77689927def765
+  en: 4f7957b4356083c357d98e8f56961c9767dbf31b
+  zh: f65beb38b1a73d55c10706c08dac35f09f578cf0
 /:
   en: 5b95296b78f8bc9c
   zh: 61495d48365178df
@@ -30,11 +30,11 @@ document:
   en: 5101c25307565011
   zh: 204dcf70f727a0fc
 /deepseek-ai-dsh-llm-pi-ai/dynamic-configuration-settings-credentials:
-  en: 40e1532715b9edde
-  zh: 205c48d5aa5ce0ef
+  en: 39b93fe6edcc261f
+  zh: c66cc8d4b530a874
 /deepseek-ai-dsh-llm-pi-ai/endpoint-interrogation:
-  en: 911336d01350f28b
-  zh: ffc2e89bd8c9ab13
+  en: 7f578c1cf4e3d329
+  zh: 079a81829d70ad44
 /deepseek-ai-dsh-llm-pi-ai/provider-model-routing-and-replay:
   en: cdbb57e8ce513f3f
   zh: 51e2050994ed9055
@@ -48,8 +48,8 @@ document:
   en: 01a6a0d98b6b032c
   zh: 821337ea5f0ec058
 /deepseek-ai-dsh-llm-pi-ai/request-headers:
-  en: cfbe73ebf1671e91
-  zh: 7dfcfaae134123d4
+  en: 976e95e3043aa687
+  zh: 28f774e1828038d6
 /deepseek-ai-dsh-llm-pi-ai/dependency-weight:
   en: af3f8e1ab665a987
   zh: 91092dc5b7ebcf31

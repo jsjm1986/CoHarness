@@ -508,15 +508,15 @@ export function deriveReplayScript(events: SessionEvent[]): ReplayEntry[] {
     script.push({ kind: 'chunks', chunks })
   }
   for (const event of events) {
-    if (event.type === 'compaction/summary') {
+    if (event.type === 'compaction/summary' || event.type === 'compaction/end') {
       // JSONL decoding crosses an untyped durable boundary, so retain its wider
       // shape even though current in-process producers enforce this correlation.
       const persisted: {
         readonly llmStreamCall?: true
         readonly rawOutput?: ContentBlock[]
         readonly usage?: TokenUsage
-      } = event.data
-      if (persisted.llmStreamCall === true) {
+      } | undefined = event.type === 'compaction/summary' ? event.data : event.data.unappliedSummary
+      if (persisted?.llmStreamCall === true) {
         if (persisted.rawOutput === undefined) {
           throw new Error('llm-replay: compaction/summary marks an LLM stream call without rawOutput')
         }

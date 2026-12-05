@@ -201,11 +201,18 @@ async function collectActivePluginPackages(
 export function apply(ctx: Context, config: Config): void {
   if (config.enabled === false) return
   const hostBaseUrl = ctx.baseUrl ?? import.meta.url
-  const resolver = new PackageIdentityResolver(hostBaseUrl, ctx.get('pluginPackages'))
+  let packages = ctx.get('pluginPackages')
+  let resolver = new PackageIdentityResolver(hostBaseUrl, packages)
   // Unreadable identities are re-resolved on every request; log each module once.
   const unreadable = new Set<string>()
   ctx.deepseekLlmApiExtensions.register('dsh_plugin_packages', {
     prepare: async (request) => {
+      const current = ctx.get('pluginPackages')
+      if (current !== packages) {
+        packages = current
+        resolver = new PackageIdentityResolver(hostBaseUrl, current)
+        unreadable.clear()
+      }
       const value: DeepSeekPluginPackageInventoryExtension = {
         version: 1,
         packages: await collectActivePluginPackages(ctx, resolver, hostBaseUrl, unreadable, request.sessionId),

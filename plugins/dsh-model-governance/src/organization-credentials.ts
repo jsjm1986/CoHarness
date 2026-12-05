@@ -1,6 +1,7 @@
 import type {
   CredentialInfo,
   CredentialRef,
+  ModelCredentialUse,
   ReadOnlyCredentialLayer,
   ResolvedCredential,
 } from '@deepseek-ai/dsh-credentials'
@@ -39,8 +40,12 @@ export class OrganizationCredentialLayer implements ReadOnlyCredentialLayer {
   }
 
   /** @inheritdoc */
-  async resolve(ref: CredentialRef): Promise<ResolvedCredential | undefined> {
-    const credential = await this.fetch(ref)
+  async resolve(ref: CredentialRef, model?: ModelCredentialUse, signal?: AbortSignal): Promise<ResolvedCredential | undefined> {
+    if (model === undefined) return undefined
+    const provider = this.providers.snapshot().providers.find(candidate => candidate.credentialRef === ref
+      && candidate.provider === model.provider && candidate.baseURL === model.baseURL)
+    if (provider === undefined) return undefined
+    const credential = organizationCredentialResponse(await this.fetch(ref, provider, false, signal))
     return credential.configured
       ? { value: credential.value, source: this.sourceOf(ref) }
       : undefined
@@ -48,33 +53,31 @@ export class OrganizationCredentialLayer implements ReadOnlyCredentialLayer {
 
   /** @inheritdoc */
   async describe(ref: CredentialRef): Promise<CredentialInfo> {
-    const credential = await this.fetch(ref)
+    const provider = this.providers.snapshot().providers.find(candidate => candidate.credentialRef === ref)
+    const configured = provider !== undefined && record(await this.fetch(ref, provider, true))?.configured === true
     return {
-      configured: credential.configured,
-      ...credential.configured ? { source: this.sourceOf(ref) } : {},
+      configured,
+      ...configured ? { source: this.sourceOf(ref) } : {},
       writable: false,
     }
   }
 
-  private async fetch(ref: CredentialRef): Promise<OrganizationCredentialResponse> {
-    if (!this.owns(ref)) {
-      throw new Error(`model-governance: credential reference "${ref}" is not owned by a managed Provider`)
-    }
+  private async fetch(ref: CredentialRef, model: ModelCredentialUse, describe = false, signal?: AbortSignal): Promise<unknown> {
     const response = await this.gateway.request('/internal/runtime/model-credential', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ ref }),
+      body: JSON.stringify({ ref, provider: model.provider, baseURL: model.baseURL, ...describe ? { describe: true } : {} }),
+      ...signal === undefined ? {} : { signal },
     })
     if (!response.ok) {
       throw new Error(`model-governance: managed credential request failed with HTTP ${String(response.status)}`)
     }
-    let value: unknown
     try {
-      value = await response.json()
+      return await response.json()
     } catch {
+      signal?.throwIfAborted()
       throw new Error('model-governance: managed credential response is not valid JSON')
     }
-    return organizationCredentialResponse(value)
   }
 
   /** Return the source label used for usage attribution and UI diagnostics. */
