@@ -638,4 +638,41 @@ describe('archive-triggered worktree cleanup', { timeout: 30_000 }, () => {
     expect(await result).toBeNull()
     await access(f.worktree.path)
   })
+
+  it('reclaims every owned worktree a Session created and isolates per-worktree retention or failure', async () => {
+    const f = await fixture()
+    // Create nested worktrees (second inside first, third inside second) to verify newest-first reclamation.
+    const second = await f.ctx.worktrees.create(f.agent, { name: 'archive-second' })
+    const third = await f.ctx.worktrees.create(f.agent, { name: 'archive-third' })
+    // Leave the first checkout dirty so it is retained while the second and third clean checkouts are still removed.
+    await writeFile(join(f.worktree.path, 'dirty.txt'), 'uncommitted')
+    const events: Array<{ path: string; status: WorktreeCleanup['status'] }> = []
+    f.ctx.on('worktree/cleanup', ({ path, cleanup }) => { events.push({ path, status: cleanup.status }) })
+
+    await f.ctx.workspaceRegistry.archiveSession(f.session.id)
+    expect(await settled(f)).toMatchObject({ status: 'retained' })
+    await access(f.worktree.path)
+    await expect(access(second.path)).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(access(third.path)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(events.filter(e => e.status === 'removed').map(e => e.path)).toEqual([third.path, second.path])
+    expect(events.filter(e => e.status === 'retained').map(e => e.path)).toEqual([f.worktree.path])
+
+    // Also verify sibling failure isolation across multiple owned checkouts.
+    const f2 = await fixture()
+    await f2.ctx.workingDirectory.set(f2.agent, f2.root)
+    const extra = await f2.ctx.worktrees.create(f2.agent, { name: 'archive-extra' })
+    removeCheckout.mockImplementationOnce(async () => { throw new Error('simulated git failure') })
+    await f2.ctx.workspaceRegistry.archiveSession(f2.session.id)
+    expect(await settled(f2)).toMatchObject({ status: 'failed' })
+    await access(extra.path)
+    await expect(access(f2.worktree.path)).rejects.toMatchObject({ code: 'ENOENT' })
+
+    // Verify cold creation lookup failures report failed without unhandled rejections.
+    const cold = detachable(f2, 'cold-lookup-fail', { cwd: f2.root })
+    await persisted(f2, cold.session)
+    cold.detach()
+    vi.spyOn(f2.ctx.sessionQuery, 'inspectSession').mockRejectedValueOnce(new Error('cold read failed'))
+    await f2.ctx.workspaceRegistry.archiveSession(cold.session.id)
+    expect(await settled(f2, cold.session)).toMatchObject({ status: 'failed' })
+  })
 })

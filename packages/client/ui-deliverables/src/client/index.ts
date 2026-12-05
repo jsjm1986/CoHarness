@@ -73,7 +73,12 @@ export function apply(ctx: ClientContext): void {
   )
   // The prose side of the same vocabulary: the chat view reaches this face
   // via ctx.get, so its absence — this plugin composed out — is the off state.
-  const resources = new Map<SessionId, { summaries: ChangesSummaryStore; diffs: ChangesDiffStore; opener: PresentedOpenController }>()
+  const resources = new Map<SessionId, {
+    summaries: ChangesSummaryStore
+    diffs: ChangesDiffStore
+    opener: PresentedOpenController
+    detach: () => Promise<void>
+  }>()
   const forSession = (sessionId: SessionId) => {
     const found = resources.get(sessionId)
     if (found !== undefined) return found
@@ -117,19 +122,27 @@ export function apply(ctx: ClientContext): void {
       if (!result.result.ok) throw new Error(result.result.error.code)
       return result.result.value.applications
     })
-    scope.effect(() => transport.hostDescription.subscribe(() => { opener.resetHost() }), 'ui-deliverables: desktop capability')
-    const owned = { summaries, diffs, opener }
-    resources.set(sessionId, owned)
-    scope.effect(() => async () => {
-      if (resources.get(sessionId) === owned) resources.delete(sessionId)
-      await Promise.all([summaries.dispose(), diffs.dispose(), opener.dispose()])
+    const owned = {
+      summaries,
+      diffs,
+      opener,
+      detach: (): Promise<void> => Promise.resolve(detachScope()),
+    }
+    const detachScope = scope.effect(() => {
+      const unsubscribe = transport.hostDescription.subscribe(() => { opener.resetHost() })
+      return async () => {
+        unsubscribe()
+        if (resources.get(sessionId) === owned) resources.delete(sessionId)
+        await Promise.all([summaries.dispose(), diffs.dispose(), opener.dispose()])
+      }
     }, 'ui-deliverables: authorized Session reads')
+    resources.set(sessionId, owned)
     return owned
   }
   ctx.effect(() => async () => {
-    await Promise.all([...resources.values()].flatMap(({ summaries, diffs, opener }) =>
-      [summaries.dispose(), diffs.dispose(), opener.dispose()]))
+    const entries = [...resources.values()]
     resources.clear()
+    await Promise.all(entries.map(entry => entry.detach()))
   }, 'ui-deliverables: readers')
   ctx.on('connection/reset', () => {
     for (const { summaries, diffs, opener } of resources.values()) {

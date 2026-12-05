@@ -2994,15 +2994,14 @@ describe('JsonlSessionPersistence: edge cases', () => {
     const closeFailure = new Error('simulated close release failure')
     vi.spyOn(backend, 'acquireWriteLease').mockImplementationOnce(async (...args) => {
       const lease = await originalAcquire(...args)
-      return {
-        ...lease,
-        async release() {
-          entered.resolve(undefined)
-          await release.promise
-          await lease.release()
-          throw closeFailure
-        },
-      } as unknown as typeof lease
+      const originalRelease = lease.release.bind(lease)
+      vi.spyOn(lease, 'release').mockImplementationOnce(async () => {
+        entered.resolve(undefined)
+        await release.promise
+        await originalRelease()
+        throw closeFailure
+      })
+      return lease
     })
 
     const handle = await backend.create(header)
