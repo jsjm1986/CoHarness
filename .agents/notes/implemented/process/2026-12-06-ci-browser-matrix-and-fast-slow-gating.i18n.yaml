@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-06-ci-browser-matrix-and-fast-slow-gating.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/process/2026-12-06-ci-browser-matrix-and-fast-slow-gating.md
+document:
+  en: 2a20dfe1e9199d1616f30edb0c52f53dcf6abdeb
+  zh: c6701767876e0a2405d9c0951837d70fa413fa4f
+/agent-note-complete-ci-playwright-browser-matrix-focused-admin-ui-dependencies-and-static-first-proof-gating:
+  en: 61f31c29658e6e49
+  zh: 9b5b7198436145cc
+/agent-note-complete-ci-playwright-browser-matrix-focused-admin-ui-dependencies-and-static-first-proof-gating/problem:
+  en: f4b9e744dd3353c7
+  zh: bcbb8d73643133f9
+/agent-note-complete-ci-playwright-browser-matrix-focused-admin-ui-dependencies-and-static-first-proof-gating/decision:
+  en: 3decf9003aa6e25c
+  zh: 02a9479cfa8ea7aa
+/agent-note-complete-ci-playwright-browser-matrix-focused-admin-ui-dependencies-and-static-first-proof-gating/alternatives-considered:
+  en: 6f66142ba08f1c0b
+  zh: 463f693d457c9d8b
+/agent-note-complete-ci-playwright-browser-matrix-focused-admin-ui-dependencies-and-static-first-proof-gating/consequences:
+  en: 4f0beb8bf6668f7c
+  zh: 969bef722385bdb6

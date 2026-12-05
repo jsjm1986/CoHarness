@@ -764,9 +764,9 @@ jobs:
           || github.event.pull_request.user.login == 'dependabot[bot]')
         with:
           path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-${{ hashFiles('pnpm-lock.yaml') }}
+          key: ${{ runner.os }}-playwright-browsers-${{ hashFiles('pnpm-lock.yaml') }}
           restore-keys: |
-            ${{ runner.os }}-playwright-
+            ${{ runner.os }}-playwright-browsers-
 
       - name: Install dependencies and prepare bubblewrap
         if: needs.pr-scope.outputs.snapshot_mode == 'focused' || needs.pr-scope.outputs.snapshot_mode == 'full'
@@ -789,7 +789,12 @@ jobs:
         run: npm ci --prefix gateway
 
       - name: Install Admin browser dependencies
-        if: needs.pr-scope.outputs.snapshot_mode == 'full' || (needs.pr-scope.outputs.snapshot_mode == 'focused' && contains(needs.pr-scope.outputs.web_groups, 'settings'))
+        if: >-
+          needs.pr-scope.outputs.snapshot_mode == 'full'
+          || (needs.pr-scope.outputs.snapshot_mode == 'focused'
+            && (contains(needs.pr-scope.outputs.web_groups, 'settings')
+              || contains(needs.pr-scope.outputs.web_scenarios, 'admin-')
+              || contains(needs.pr-scope.outputs.web_scenarios, 'plugin-administration.e2e.ts')))
         run: npm ci --prefix gateway/admin-ui
 
       - uses: ./.github/actions/prepare-ci-apt
@@ -798,7 +803,7 @@ jobs:
           && (vars.DSH_CI_FAILOVER_LINUX != 'selfhosted'
           || github.event.pull_request.head.repo.full_name != github.repository
           || github.event.pull_request.user.login == 'dependabot[bot]')
-      - name: Install Playwright Chromium and hosted dependencies
+      - name: Install Playwright browsers and hosted dependencies
         if: >-
           (needs.pr-scope.outputs.snapshot_mode == 'focused' || needs.pr-scope.outputs.snapshot_mode == 'full')
           && (vars.DSH_CI_FAILOVER_LINUX != 'selfhosted'
@@ -809,7 +814,7 @@ jobs:
           # The Playwright CDN has stalled a healthy download past the old
           # five-minute cap; cap each attempt and retry on a fresh connection.
           for attempt in 1 2 3; do
-            if timeout -k 30 240 pnpm --filter @deepseek-ai/dsh-web-frontend exec playwright install --with-deps chromium webkit; then exit 0; fi
+            if timeout -k 30 240 pnpm --filter @deepseek-ai/dsh-web-frontend exec playwright install --with-deps chromium webkit firefox; then exit 0; fi
             echo "playwright install attempt $attempt failed; repairing dpkg state and retrying on a fresh connection"
             sudo dpkg --configure -a || true
             sudo apt-get install -f -y || true
@@ -819,13 +824,13 @@ jobs:
 
       # The persistent VM image owns Playwright's Linux system packages; do
       # not mutate the shared host with apt on every failover run.
-      - name: Install Playwright Chromium on the failover VM
+      - name: Install Playwright browsers on the failover VM
         if: >-
           (needs.pr-scope.outputs.snapshot_mode == 'focused' || needs.pr-scope.outputs.snapshot_mode == 'full')
           && (vars.DSH_CI_FAILOVER_LINUX == 'selfhosted'
           && github.event.pull_request.head.repo.full_name == github.repository
           && github.event.pull_request.user.login != 'dependabot[bot]')
-        run: pnpm --filter @deepseek-ai/dsh-web-frontend exec playwright install chromium webkit
+        run: pnpm --filter @deepseek-ai/dsh-web-frontend exec playwright install chromium webkit firefox
 
       # Focused verification caps the pool at two workers: the selection is a
       # business group plus the smoke set, which parallelizes poorly past that.
@@ -1257,6 +1262,10 @@ jobs:
       DSH_PUBLINT_CONCURRENCY: '1'
       DSH_SNAPSHOT_MAX_CONCURRENCY: '1'
       DSH_WEB_SNAPSHOT_WORKERS: '1'
+      # Hosted ubuntu-latest runs all three browser engines across the
+      # representative Admin viewport slice so serial per-file tests stay
+      # within the 180s per-test timeout.
+      DSH_ADMIN_VIEWPORTS: '320,390,768,1280'
     steps:
       - uses: actions/checkout@v7
         with:
@@ -1288,13 +1297,13 @@ jobs:
         run: node scripts/fetch-upstream-baseline.ts
 
       - uses: ./.github/actions/prepare-ci-apt
-      - name: Install Playwright Chromium and hosted dependencies
+      - name: Install Playwright browsers and hosted dependencies
         timeout-minutes: 20
         run: |
           # The Playwright CDN has stalled a healthy download past the old
           # five-minute cap; cap each attempt and retry on a fresh connection.
           for attempt in 1 2 3; do
-            if timeout -k 30 240 pnpm --filter @deepseek-ai/dsh-web-frontend exec playwright install --with-deps chromium; then exit 0; fi
+            if timeout -k 30 240 pnpm --filter @deepseek-ai/dsh-web-frontend exec playwright install --with-deps chromium webkit firefox; then exit 0; fi
             echo "playwright install attempt $attempt failed; repairing dpkg state and retrying on a fresh connection"
             sudo dpkg --configure -a || true
             sudo apt-get install -f -y || true
@@ -1348,6 +1357,10 @@ jobs:
       DSH_OXLINT_THREADS: '1'
       DSH_PUBLINT_CONCURRENCY: '1'
       DSH_SNAPSHOT_MAX_CONCURRENCY: '1'
+      # Hosted ubuntu-latest runs all three browser engines across the
+      # representative Admin viewport slice so serial per-file tests stay
+      # within the 180s per-test timeout.
+      DSH_ADMIN_VIEWPORTS: '320,390,768,1280'
     steps:
       - uses: actions/checkout@v7
         with:
@@ -1380,9 +1393,9 @@ jobs:
         id: browser-cache
         with:
           path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-${{ hashFiles('pnpm-lock.yaml') }}
+          key: ${{ runner.os }}-playwright-browsers-${{ hashFiles('pnpm-lock.yaml') }}
           restore-keys: |
-            ${{ runner.os }}-playwright-
+            ${{ runner.os }}-playwright-browsers-
 
       - name: Install (immutable)
         run: |
@@ -1405,13 +1418,13 @@ jobs:
         run: npm ci --prefix gateway/admin-ui
 
       - uses: ./.github/actions/prepare-ci-apt
-      - name: Install Playwright Chromium and hosted dependencies
+      - name: Install Playwright browsers and hosted dependencies
         timeout-minutes: 20
         run: |
           # The Playwright CDN has stalled a healthy download past the old
           # five-minute cap; cap each attempt and retry on a fresh connection.
           for attempt in 1 2 3; do
-            if timeout -k 30 240 pnpm --filter @deepseek-ai/dsh-web-frontend exec playwright install --with-deps chromium; then exit 0; fi
+            if timeout -k 30 240 pnpm --filter @deepseek-ai/dsh-web-frontend exec playwright install --with-deps chromium webkit firefox; then exit 0; fi
             echo "playwright install attempt $attempt failed; repairing dpkg state and retrying on a fresh connection"
             sudo dpkg --configure -a || true
             sudo apt-get install -f -y || true
@@ -1826,7 +1839,7 @@ jobs:
           status: ${{ job.status }}
 
   release-pack:
-    needs: pr-scope
+    needs: [pr-scope, node-24]
     if: github.event_name == 'pull_request' && needs.pr-scope.outputs.proof_release_pack == 'true'
     permissions:
       contents: read
@@ -1836,7 +1849,7 @@ jobs:
       required_proof: true
 
   vendor-pack:
-    needs: pr-scope
+    needs: [pr-scope, node-24]
     if: github.event_name == 'pull_request' && needs.pr-scope.outputs.proof_vendor_pack == 'true'
     permissions:
       contents: read
@@ -1846,21 +1859,21 @@ jobs:
       required_proof: true
 
   native-pack:
-    needs: pr-scope
+    needs: [pr-scope, node-24]
     if: github.event_name == 'pull_request' && needs.pr-scope.outputs.proof_native_pack == 'true'
     uses: ./.github/workflows/landlock-run.yml
     with:
       required_proof: true
 
   sandbox-proof:
-    needs: pr-scope
+    needs: [pr-scope, node-24]
     if: github.event_name == 'pull_request' && needs.pr-scope.outputs.proof_sandbox == 'true'
     uses: ./.github/workflows/sandbox.yml
     with:
       required_proof: true
 
   provider-proof:
-    needs: pr-scope
+    needs: [pr-scope, node-24]
     if: github.event_name == 'pull_request' && needs.pr-scope.outputs.proof_provider == 'true'
     uses: ./.github/workflows/e2e.yml
     with:
@@ -1868,7 +1881,7 @@ jobs:
     secrets: inherit
 
   pi-ai-proof:
-    needs: pr-scope
+    needs: [pr-scope, node-24]
     if: github.event_name == 'pull_request' && needs.pr-scope.outputs.proof_pi_ai == 'true'
     uses: ./.github/workflows/pi-ai-provider-e2e.yml
     with:

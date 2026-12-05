@@ -619,6 +619,44 @@ describe('CI workflow', () => {
     expect(config).not.toContain('packages/lsp/lsp-stdio/src/instance.ts')
   })
 
+  it('installs chromium, webkit, and firefox across every browser-matrix lane and installs Admin UI deps for focused admin scenarios', () => {
+    const workflow = loadWorkflow('.github/workflows/ci.yml')
+    const webVerification = workflowJob(workflow, 'web-verification')
+    const fullAudit = workflowJob(workflow, 'full-audit')
+    const sweep = workflowJob(workflow, 'web-snapshot-sweep')
+
+    for (const [name, job] of [
+      ['web-verification', webVerification],
+      ['full-audit', fullAudit],
+      ['web-snapshot-sweep', sweep],
+    ] as const) {
+      const steps = (job.steps as unknown[]).filter(isRecord)
+      const playwrightSteps = steps.filter(step => typeof step.name === 'string' && step.name.includes('Playwright'))
+      expect(playwrightSteps.length, name).toBeGreaterThan(0)
+      for (const step of playwrightSteps) {
+        expect(String(step.run), `${name}: ${String(step.name)}`).toContain('playwright install')
+        expect(String(step.run), `${name}: ${String(step.name)}`).toContain('chromium webkit firefox')
+      }
+    }
+
+    const adminInstall = (webVerification.steps as unknown[]).filter(isRecord)
+      .find(step => step.name === 'Install Admin browser dependencies')
+    expect(String(adminInstall?.if)).toContain("contains(needs.pr-scope.outputs.web_groups, 'settings')")
+    expect(String(adminInstall?.if)).toContain("contains(needs.pr-scope.outputs.web_scenarios, 'admin-')")
+    expect(String(adminInstall?.if)).toContain("contains(needs.pr-scope.outputs.web_scenarios, 'plugin-administration.e2e.ts')")
+
+    expect(isRecord(fullAudit.env) ? fullAudit.env.DSH_ADMIN_VIEWPORTS : undefined).toBe('320,390,768,1280')
+    expect(isRecord(sweep.env) ? sweep.env.DSH_ADMIN_VIEWPORTS : undefined).toBe('320,390,768,1280')
+  })
+
+  it('gates multi-OS packaging, sandbox, and credentialed provider proofs on node-24 static acceptance', () => {
+    const workflow = loadWorkflow('.github/workflows/ci.yml')
+    for (const id of ['release-pack', 'vendor-pack', 'native-pack', 'sandbox-proof', 'provider-proof', 'pi-ai-proof']) {
+      const job = workflowJob(workflow, id)
+      expect(job.needs, id).toEqual(['pr-scope', 'node-24'])
+    }
+  })
+
   it('keeps the post-merge consumer sweep bounded like the pull-request lane', () => {
     const workflow = loadWorkflow('.github/workflows/ci.yml')
     const sweep = workflowJob(workflow, 'web-snapshot-sweep')
