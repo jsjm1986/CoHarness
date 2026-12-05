@@ -345,7 +345,7 @@ describe('SessionRuntimePool', () => {
     },
   )
 
-  it('keeps the personal bootstrap intent and supersedes it on a later target change', async () => {
+  it('keeps the personal bootstrap intent through progressive boot resolution and supersedes it on a post-connect target change', async () => {
     const ctx = new Context()
     const api = new FakeApiClient()
     const base = new SessionRuntime(ctx, api, fakeRemote(), undefined, { provideService: false, persistSelection: false })
@@ -353,6 +353,15 @@ describe('SessionRuntimePool', () => {
     try {
       const initial = pool.beginNavigation()
       pool.setBaseRuntimeTarget({ kind: 'personal' })
+      expect(initial.aborted).toBe(false)
+      // Progressive boot resolution: the connection layer and the handshake
+      // can refine the target identity before the first authority completes.
+      // No Session can open without a connection, so these declarations have
+      // no navigation to protect and must not supersede the startup intent.
+      pool.setBaseRuntimeTarget({ kind: 'personal', runtimeId: '10000000-0000-4000-8000-000000000001' } as SessionRuntimeTarget)
+      expect(initial.aborted).toBe(false)
+      pool.handleConnected({ version: 'test', cwd: '/safe', home: '/home', attachedSessions: 0, canOpenPath: false,
+        executionAuthorityRequired: true, runtimeTarget: { kind: 'personal', runtimeId: '10000000-0000-4000-8000-000000000001' } as SessionRuntimeTarget })
       expect(initial.aborted).toBe(false)
       pool.setBaseRuntimeTarget({ kind: 'project', projectId: 7 })
       expect(initial.aborted).toBe(true)

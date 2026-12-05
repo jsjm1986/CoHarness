@@ -1207,7 +1207,6 @@ export class SessionRuntimePool implements ISessions {
     const baseEntry = [...this.entries.values()].find(entry => entry.runtime === this.base)
     if (baseEntry === undefined) return
     const established = this.baseTargetEstablished
-    this.baseTargetEstablished = true
     if (targetKey(baseEntry.target) === targetKey(target)) {
       // Host descriptions can omit the node. The account directory supplies the current location.
       if (target.nodeId === undefined && baseEntry.target.nodeId !== undefined) return
@@ -1220,7 +1219,12 @@ export class SessionRuntimePool implements ISessions {
       }
       return
     }
-    // The first declaration resolves the bootstrap placeholder; later changes supersede navigation.
+    // Boot-time target resolution is progressive: the bootstrap placeholder,
+    // the connection layer's resolution, and the handshake description can
+    // arrive as separate declarations before the first authority completes.
+    // None of them can invalidate a navigation — no Session opens before the
+    // first connection exists — so supersession arms only once handleConnected
+    // establishes the target; a genuine later change still supersedes.
     if (established) this.beginNavigation()
     this.cancelArchiveRead(baseEntry, new Error('Base runtime target changed'))
     this.baseGeneration++

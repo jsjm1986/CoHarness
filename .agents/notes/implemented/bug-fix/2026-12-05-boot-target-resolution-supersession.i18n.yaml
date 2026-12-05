@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for 2026-12-05-boot-target-resolution-supersession.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-05-boot-target-resolution-supersession.md
+document:
+  en: af6aca5f77a7c44b01104f60d4ab6288454a6b76
+  zh: cd81ccefb7ce8a18d3b19c1a1d8a20343caabc6f
+/agent-note-boot-target-resolution-must-not-supersede-pre-connection-navigation:
+  en: 200d96e369215bc8
+  zh: f3140eb8c5822e97
+/agent-note-boot-target-resolution-must-not-supersede-pre-connection-navigation/problem:
+  en: af60027efb0b5285
+  zh: a1fbdbe1303e5ada
+/agent-note-boot-target-resolution-must-not-supersede-pre-connection-navigation/decision:
+  en: 89435f75ad5ad488
+  zh: 6536fd9d1e8fb7f4
+/agent-note-boot-target-resolution-must-not-supersede-pre-connection-navigation/alternatives-considered:
+  en: bccff4aac8a785b5
+  zh: 53cb9d6cf9c76a7a
+/agent-note-boot-target-resolution-must-not-supersede-pre-connection-navigation/consequences:
+  en: 627da3a259e94de6
+  zh: 33cd000d0d62e88b
+/agent-note-boot-target-resolution-must-not-supersede-pre-connection-navigation/verification:
+  en: 6d280ca3cc4e04a6
+  zh: 5bf63646c06a3ac3

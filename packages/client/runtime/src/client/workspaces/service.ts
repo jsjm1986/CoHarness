@@ -717,9 +717,15 @@ export class WorkspaceRuntime implements IWorkspaces {
         console.warn('initial workspace selection failed:', reason)
       })
     }
+    // Sessions publish on their own channel: the target selection reads
+    // sessions.byId, so a Session baseline settling after the Workspace
+    // baseline must re-trigger evaluation or the history-first policy commits
+    // against an incomplete projection and never revisits it.
     const unsubscribe = this.list.subscribe(reconcile)
+    const unsubscribeSessions = this.sessions.list.subscribe(reconcile)
     const cancel = (): void => {
       unsubscribe()
+      unsubscribeSessions()
       setState('done')
     }
     navigation.addEventListener('abort', cancel, { once: true })
@@ -733,6 +739,7 @@ export class WorkspaceRuntime implements IWorkspaces {
       disposed = true
       navigation.removeEventListener('abort', cancel)
       unsubscribe()
+      unsubscribeSessions()
       lifetime.abort()
       setState('done')
     }
