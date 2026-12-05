@@ -128,7 +128,6 @@ export function resolveCoveragePolicy(platform: NodeJS.Platform, pwshAvailable: 
       'packages/attachment/userdoc-local/src/identity-storage.ts',
       'packages/credentials/credentials-local/src/index.ts',
       'packages/fs/fs-local/src/fsio.ts',
-      'packages/fs/tool-fs-search/src/search-core.ts',
       'packages/host/apiproxy/src/desktop-file.ts',
       'packages/host/apiproxy/src/workspace-files.ts',
       'packages/sandbox/sandbox-windows-acl/src/grant.ts',

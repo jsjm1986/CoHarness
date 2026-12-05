@@ -41,6 +41,14 @@ describe('lazy packaged-ripgrep resolution', () => {
     } finally { Object.defineProperty(process, 'platform', platform) }
   })
 
+  it('preserves the module failure when its POSIX fallback binary is missing', async () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+    Object.defineProperty(process, 'platform', { ...platform, value: 'linux' })
+    try {
+      await expect(resolveRgPath()).rejects.toThrow(/platform package/)
+    } finally { Object.defineProperty(process, 'platform', platform) }
+  })
+
   it('retries resolution after the native artifact becomes resolvable', async () => {
     await expect(resolveRgPath()).rejects.toThrow(/platform package/)
     vi.stubEnv('npm_config_arch', undefined)
