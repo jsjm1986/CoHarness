@@ -104,6 +104,7 @@ type StubMode =
   | 'paged-scrollback'
   | 'exit-after-send'
   | 'drain-completion'
+  | 'drain-echoed-end'
   | 'drain-torn'
   | 'drain-flood'
 
@@ -170,6 +171,20 @@ class StubPtySession implements TerminalBackendSession {
         const output = `${start ?? ''}\n`
         this.scrollback += output
         const completion = `torn output\n${end ?? ''}\n`
+        setTimeout(() => { this.scrollback += completion }, 5)
+        return this.operation(Promise.resolve(this.result(output, 'stdin_read')))
+      }
+      return this.operation(Promise.resolve(this.result('', 'stdin_read')))
+    }
+    if (this.mode === 'drain-echoed-end') {
+      // An echoed wrapper contains marker.end without exit digits; the drain
+      // loop must wait for a real status line rather than stopping on the echo.
+      if (request.text.length > 0) {
+        const start = /__DSH_PERSISTENT_BASH_START_[^_]+(?:-[^_]+)*__/.exec(request.text)?.[0]
+        const end = /__DSH_PERSISTENT_BASH_END_[^:]+:/.exec(request.text)?.[0]
+        const output = `${request.text}\n${start ?? ''}\n`
+        this.scrollback += output
+        const completion = `echoed output\n${end ?? ''}0\n${this.motd}`
         setTimeout(() => { this.scrollback += completion }, 5)
         return this.operation(Promise.resolve(this.result(output, 'stdin_read')))
       }
@@ -549,6 +564,14 @@ describe('tool-bash-persistent', () => {
     const result = text(await call(ctx, owner, 'flooding'))
     expect(result.startsWith('full output')).toBe(true)
     expect(result).not.toContain('beginning of this command output was dropped')
+  })
+
+  it('keeps draining past an echoed wrapper end marker until the real exit status arrives', async () => {
+    const { ctx, owner, stub } = await setup({ backendType: 'stub' })
+    await call(ctx, owner, 'warm up')
+    stub.sessions[0]!.mode = 'drain-echoed-end'
+    const result = text(await call(ctx, owner, 'echoed'))
+    expect(result).toBe('echoed output\n[Command finished with exit code 0]')
   })
 
   it('falls back to partial output when the drained end marker has no status digits', async () => {

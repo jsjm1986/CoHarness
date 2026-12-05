@@ -101,6 +101,7 @@ type StubMode =
   | 'send-error'
   | 'prompt-after-idle'
   | 'drain-completion'
+  | 'drain-echoed-end'
   | 'drain-torn'
   | 'drain-flood'
   | 'incremental-fallback'
@@ -248,6 +249,20 @@ class StubTerminalSession implements TerminalBackendSession {
         const output = `${start ?? ''}\n`
         this.scrollback += output
         const completion = `torn output\n${end ?? ''}\n`
+        setTimeout(() => { this.scrollback += completion }, 5)
+        return this.operation(Promise.resolve(this.result(output, 'stdin_read')))
+      }
+      return this.operation(Promise.resolve(this.result('', 'stdin_read')))
+    }
+    if (this.mode === 'drain-echoed-end') {
+      // PSReadLine echoes the full wrapper (containing marker.end without exit
+      // digits) before the command finishes printing the real completion marker.
+      if (request.text.length > 0) {
+        const start = START_PATTERN.exec(request.text)?.[0]
+        const end = END_PATTERN.exec(request.text)?.[0]
+        const output = `${request.text}\n${start ?? ''}\n`
+        this.scrollback += output
+        const completion = `echoed output\n${end ?? ''}0\n${this.motd}`
         setTimeout(() => { this.scrollback += completion }, 5)
         return this.operation(Promise.resolve(this.result(output, 'stdin_read')))
       }
@@ -644,6 +659,14 @@ describe('tool-pwsh-persistent', () => {
     const result = text(await call(ctx, owner, 'flooding'))
     expect(result).toBe('full output')
     expect(result).not.toContain('beginning of this command output was dropped')
+  })
+
+  it('keeps draining past an echoed wrapper end marker until the real exit status arrives', async () => {
+    const { ctx, owner, stub } = await setup({ backendType: 'stub' })
+    await call(ctx, owner, 'warm up')
+    stub.sessions[0]!.mode = 'drain-echoed-end'
+    const result = text(await call(ctx, owner, 'echoed'))
+    expect(result).toBe('echoed output')
   })
 
   it('falls back to partial output when the drained end marker has no status digits', async () => {
