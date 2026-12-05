@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for 2026-12-06-baseline-audit-remediation.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-06-baseline-audit-remediation.md
+document:
+  en: 0f04dcc31b090724af5a04572f2f5969f27faabf
+  zh: e895e17f90201f72b1ed9636760186fb87696391
+/agent-note-baseline-audit-defect-remediation-across-ci-gateway-persistence-runtimes-vendor-and-ui:
+  en: 0856dbe532c6afe5
+  zh: 46abbfbb614b4853
+/agent-note-baseline-audit-defect-remediation-across-ci-gateway-persistence-runtimes-vendor-and-ui/problem:
+  en: b93a9048f286806e
+  zh: 689763d050a76813
+/agent-note-baseline-audit-defect-remediation-across-ci-gateway-persistence-runtimes-vendor-and-ui/decision:
+  en: ef3e039664d651d5
+  zh: c1fab43467999d8b
+/agent-note-baseline-audit-defect-remediation-across-ci-gateway-persistence-runtimes-vendor-and-ui/alternatives-considered:
+  en: fdd55e42e55f1c6c
+  zh: 96cf3391464ad4ba
+/agent-note-baseline-audit-defect-remediation-across-ci-gateway-persistence-runtimes-vendor-and-ui/consequences:
+  en: a2ec936cd28ec672
+  zh: bcf433a5453b4ae2
+/agent-note-baseline-audit-defect-remediation-across-ci-gateway-persistence-runtimes-vendor-and-ui/verification:
+  en: 61ffb15b4d546aa0
+  zh: 220390c9b29f0dde
