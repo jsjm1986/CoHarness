@@ -117,10 +117,11 @@ function partialOutput(
   fallback: string,
   fallbackTruncated = false,
 ): CapturedOutput {
-  const startMarker = snapshot.text.lastIndexOf(marker.start)
+  const cleaned = snapshot.text.replaceAll(wrapper, '')
+  const startMarker = cleaned.lastIndexOf(marker.start)
   if (startMarker >= 0) {
     return {
-      text: trimTrailingNewline(snapshot.text.slice(startMarker + marker.start.length).replace(/^\r?\n/, '')),
+      text: trimTrailingNewline(cleaned.slice(startMarker + marker.start.length).replace(/^\r?\n/, '')),
       incomplete: false,
     }
   }
@@ -393,21 +394,25 @@ async function executeCommand(
       // that stays quiet across the drain reads is the interrupt, replaced
       // shell, or interactive child whose marker never comes.
       let snapshot = retainedScrollback(ctx, owner, id, latest)
+      let complete = commandOutput(snapshot, marker, wrapped)
       let quiet = 0
       // Read the signal through a function boundary: it can abort while the
       // drain awaits, past the narrowing the early exits established above.
       const expired = (): boolean => commandDeadline.signal.aborted
-      while (!snapshot.text.includes(marker.end) && quiet < IN_FLIGHT_DRAIN_POLLS) {
+      while (complete === undefined && quiet < IN_FLIGHT_DRAIN_POLLS) {
         if (expired()) break
         await pause()
         const page = ctx.terminals.read(owner, id, { offset: 0, count: SCROLLBACK_PAGE_LINES })
         const next = retainedScrollback(ctx, owner, id, page)
-        if (next.text.length > snapshot.text.length) { snapshot = next; quiet = 0 } else quiet += 1
+        if (next.text.length > snapshot.text.length) {
+          snapshot = next
+          complete = commandOutput(snapshot, marker, wrapped)
+          quiet = 0
+        } else {
+          quiet += 1
+        }
       }
-      if (snapshot.text.includes(marker.end)) {
-        const complete = commandOutput(snapshot, marker, wrapped)
-        if (complete !== undefined) return renderCaptured(complete, config.maxOutputChars)
-      }
+      if (complete !== undefined) return renderCaptured(complete, config.maxOutputChars)
       if (expired()) continue
       return renderCaptured(
         partialOutput(snapshot, marker, wrapped, fallback, fallbackTruncated),

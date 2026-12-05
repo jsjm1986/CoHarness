@@ -1491,6 +1491,55 @@ describe('LocalPtySession readiness and output', () => {
     expect((await operation.done).waitReason).toBe('stdin_read')
   })
 
+  it('blocks stdin-wait and prompt settlement while a hooked PowerShell editor has not accepted the line', async () => {
+    vi.useFakeTimers()
+    const terminal = new FakeTerminal()
+    const inspector = terminal.inspector
+    const nonce = 'a'.repeat(24)
+    const session = new LocalPtySession(terminal, config({ idleSilenceMs: 200, handoffGraceMs: 0, timeoutMs: 1_000 }), nonce)
+    const marker = (kind: 'B' | 'C', sequence: number) => `\x1b]133;${kind};${nonce};${sequence}\x07`
+    try {
+      const bootstrap = session.startSend({ text: 'setup', submit: true })
+      await vi.advanceTimersByTimeAsync(0)
+      terminal.emitData(`\x1b]133;D;0\x07dsh> ${marker('B', 1)}`)
+      await vi.advanceTimersByTimeAsync(20)
+      expect((await bootstrap.done).waitReason).toBe('stdin_read')
+
+      // Replay the exact Linux CI interleaving: PSReadLine is still echoing
+      // the 491-byte wrapped command while inputWaiting flips across two busy
+      // polls and back to waiting, before 133;C proves the editor accepted it.
+      inspector.waiting = true
+      const command = session.startSend({ text: 'Write-Output "cwd=$PWD"', submit: true })
+      let settled = false
+      void command.done.then(() => { settled = true })
+      await vi.advanceTimersByTimeAsync(0)
+      terminal.emitData('> Write-Output "cwd=$PW')
+      inspector.waiting = false
+      await vi.advanceTimersByTimeAsync(20)
+      await vi.advanceTimersByTimeAsync(20)
+      inspector.waiting = true
+      await vi.advanceTimersByTimeAsync(30)
+      expect(settled).toBe(false)
+
+      // Once 133;C arrives, the command runs and 133;B;2 settles cleanly.
+      terminal.emitData(`D"\r\n${marker('C', 1)}cwd=/tmp/nested\r\n\x1b]133;D;0\x07dsh> ${marker('B', 2)}`)
+      await vi.advanceTimersByTimeAsync(20)
+      expect((await command.done).waitReason).toBe('stdin_read')
+
+      // After 133;C, an interactive child on a new foreground group still settles
+      // immediately through stdin-wait probing.
+      const interactive = session.startSend({ text: 'cat', submit: true })
+      await vi.advanceTimersByTimeAsync(0)
+      terminal.emitData(`cat\r\n${marker('C', 2)}`)
+      inspector.pgid = 999
+      inspector.waiting = true
+      await vi.advanceTimersByTimeAsync(30)
+      expect((await interactive.done).waitReason).toBe('stdin_read')
+    } finally {
+      await session.close('test complete')
+    }
+  })
+
   it('arms on marker output embedded in a stty -echo wrapper', async () => {
     vi.useFakeTimers()
     const terminal = new FakeTerminal()
