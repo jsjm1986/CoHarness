@@ -230,6 +230,7 @@ export class Entry {
     } finally {
       this._initTask = undefined
     }
+    if (this.disabled || this.parent.tree.store[this.options.id] !== this || this.parent.ctx.fiber.uid === null) return
     const plugin = this.loader.unwrapExports(moduleNamespace)
     this._patchContext([])
     this.loader.showLog(this, 'apply')
