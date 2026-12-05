@@ -102,6 +102,18 @@ function observeCancellation(
   return settlement
 }
 
+it('keeps a bounded diagnostic tail from a completed npm subprocess', async () => {
+  const result = await runCommandWithTimeout(process.execPath,
+    ['-e', "process.stdout.write('first line\\n' + '界'.repeat(64 * 1024), () => process.stderr.write('last line'))"],
+    { cwd: process.cwd(), env: process.env, timeoutMs: NPM_TIMEOUT_MS })
+  expect(result.status).toBe(0)
+  expect(Buffer.byteLength(result.output)).toBeLessThan(70 * 1024)
+  expect(result.output).toMatch(/bytes omitted/)
+  expect(result.output).not.toContain('first line')
+  expect(result.output).not.toContain('�')
+  expect(result.output).toMatch(/last line$/)
+})
+
 describe('npm resolution benchmark', () => {
   it('parses repeat, timeout, threshold, and ref options', () => {
     expect(parseBenchmarkOptions([])).toEqual({ runs: 1, timeoutMs: 300_000 })

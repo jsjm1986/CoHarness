@@ -1,9 +1,9 @@
-import { logSpillFailure, OutputCollector, type SpillOptions } from '../src/output.ts'
+import { DefaultSpillDirectory, logSpillFailure, OutputCollector, type SpillOptions } from '../src/output.ts'
 import { spawn as nodeSpawn, spawnSync as nodeSpawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { afterAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   bindManagedProcess,
   childEnv,
@@ -768,6 +768,21 @@ describe('logSpillFailure', () => {
 })
 
 describe('spill failure reporting without an owner logger', () => {
+  it('releases a bare launch directory on synchronous spawn failure', () => {
+    const baseline = process.listeners('exit')
+    const failure = new Error('spawn failed before launch')
+    expect(() => spawnSubprocess(spec('true'), { spawn: () => { throw failure } })).toThrow(failure)
+    expect(process.listeners('exit')).toEqual(baseline)
+  })
+
+  it('does not allocate new storage for a retired owner', () => {
+    const baseline = process.listeners('exit')
+    const owner = new DefaultSpillDirectory()
+    owner.dispose()
+    expect(() => owner.get()).toThrow('spill directory owner is retired')
+    expect(process.listeners('exit')).toEqual(baseline)
+  })
+
   it('writes one stderr line for a bare spawn whose spill directory is gone', async () => {
     const removedDir = mkdtempSync(join(tmpdir(), 'dsh-subprocess-removed-'))
     rmSync(removedDir, { recursive: true, force: true })
@@ -1013,6 +1028,7 @@ describe('coverage seams', () => {
       graceMs: 1,
       stdio: { stdin: 'ignore', stdout: 'inherit', stderr: 'inherit' },
     }), {
+      pid: undefined,
       stdin: null,
       stdout: null,
       stderr: null,
@@ -1036,6 +1052,7 @@ describe('coverage seams', () => {
     const handle = bindManagedProcess(spec('true', {
       stdio: { stdin: 'ignore', stdout: 'inherit', stderr: 'inherit' },
     }), {
+      pid: undefined,
       stdin: null,
       stdout: null,
       stderr: null,
@@ -1068,6 +1085,7 @@ describe('coverage seams', () => {
     const handle = bindManagedProcess(spec('true', {
       stdio: { stdin: 'ignore', stdout: 'inherit', stderr: 'inherit' },
     }), {
+      pid: undefined,
       stdin: null,
       stdout: null,
       stderr: null,
@@ -1103,6 +1121,7 @@ describe('coverage seams', () => {
         graceMs: 10,
         stdio: { stdin: 'ignore', stdout: 'inherit', stderr: 'inherit' },
       }), {
+        pid: undefined,
         stdin: null,
         stdout: null,
         stderr: null,
@@ -1139,6 +1158,7 @@ describe('coverage seams', () => {
         graceMs: 10,
         stdio: { stdin: 'ignore', stdout: 'inherit', stderr: 'inherit' },
       }), {
+        pid: undefined,
         stdin: null,
         stdout: null,
         stderr: null,
@@ -1175,11 +1195,13 @@ describe('coverage seams', () => {
   })
 
   it('hides the taskkill helper window', () => {
+    vi.stubEnv('SystemRoot', 'R:\\Windows')
+    onTestFinished(() => { vi.unstubAllEnvs() })
     const taskkill = vi.mocked(nodeSpawnSync)
     taskkill.mockReturnValueOnce({} as never)
     taskkillProcessTree(77, 1000)
     expect(taskkill).toHaveBeenLastCalledWith(
-      'taskkill',
+      'R:\\Windows\\System32\\taskkill.exe',
       ['/PID', '77', '/T', '/F'],
       { stdio: 'ignore', windowsHide: true, timeout: 1000, killSignal: 'SIGKILL' },
     )
@@ -1528,12 +1550,13 @@ describe('environment and spill-file hardening', () => {
       { spillDir },
     ))
     const path = result.stdout.spillPath!
-    expect(path).toMatch(/dsh-subprocess-\d+-\d+-[0-9a-f]{12}-stdout\.log$/)
+    expect(path).toMatch(/dsh-subprocess-\d+-[0-9a-f]{24}-stdout\.log$/)
     const mode = statSync(path).mode & 0o777
     expect(mode).toBe(0o600)
   })
 
-  it.skipIf(process.platform === 'win32')('defaults spills into a private per-process directory', async () => {
+  it.skipIf(process.platform === 'win32')('keeps completed output after a bare launch releases private storage', async () => {
+    const baseline = process.listeners('exit')
     const result = await finish(spawnSubprocess(
       spec('for i in $(seq 1 200); do printf "line-%04d\\n" $i; done', { stdoutMaxBytes: 500, stderrMaxBytes: 500 }),
     ))
@@ -1542,6 +1565,8 @@ describe('environment and spill-file hardening', () => {
     expect(dir).toMatch(/dsh-subprocess-/)
     const mode = statSync(dir).mode & 0o777
     expect(mode).toBe(0o700)
+    expect(process.listeners('exit')).toEqual(baseline)
+    expect(readFileSync(result.stdout.spillPath!, 'utf8')).toContain('line-0001')
   })
 
   it('killGroup never throws, even for EPERM-style failures', () => {

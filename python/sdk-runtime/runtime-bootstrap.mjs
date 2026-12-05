@@ -18,6 +18,7 @@ if (isSea()) {
 
 const selectorName = 'DSH_SUBPROCESS_RUNNER'
 const selection = process.env[selectorName]
+if (selection !== undefined) Reflect.deleteProperty(process.env, selectorName)
 const aclRunner = process.platform === 'win32'
   ? fileURLToPath(import.meta.resolve('@deepseek-ai/dsh-sandbox-windows-acl/runner'))
   : undefined
@@ -37,7 +38,6 @@ if (aclRunner !== undefined && process.argv[2] === aclRunner) {
   const { runCli } = await import('@deepseek-ai/dsh/lib/bin.js')
   await runCli()
 } else {
-  Reflect.deleteProperty(process.env, selectorName)
   const { runSelectedSubprocessRunner } = await import('@deepseek-ai/dsh-subprocess-local/runner')
   await runSelectedSubprocessRunner(selection)
 }

@@ -68,6 +68,7 @@ export type TerminalErrorCode =
   | 'NO_SANDBOX'
   | 'NO_SESSION'
   | 'OWNER_NOT_LIVE'
+  | 'PROTOCOL_BUFFER_LIMIT'
   | 'SEND_ACTIVE'
   | 'SERVICE_DISPOSING'
   | 'SESSION_CLOSING'

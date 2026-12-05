@@ -117,7 +117,7 @@ export class WebhookRuntime extends Service {
       this.rules.set(rule.id, registration)
       return () => this.disposeRegistration(registration)
     }, `webhookRuntime.register(${rule.id})`)
-    return async () => { await disposeEffect() }
+    return disposeEffect
   }
 
   /**

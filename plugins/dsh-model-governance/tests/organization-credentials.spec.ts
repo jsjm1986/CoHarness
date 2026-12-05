@@ -19,6 +19,7 @@ import * as Governance from '../src/index.ts'
 
 const PRIMARY_REF = credentialRef('DSH_ORG_PRIMARY_API_KEY')
 const SECONDARY_REF = credentialRef('DSH_ORG_SECONDARY_API_KEY')
+const MANAGED_USE = { provider: 'org-primary', baseURL: 'https://models.example.test/v1' }
 const oldHome = process.env.DSH_HOME
 
 afterEach(() => {
@@ -99,7 +100,7 @@ function policy(credentialRef: CredentialRef, version = 1): Record<string, unkno
       displayName: 'Organization Primary',
       driver: 'pi-ai',
       protocol: 'openai-responses',
-      baseURL: 'https://models.example.test/v1',
+      baseURL: MANAGED_USE.baseURL,
       credentialRef,
       models: [{ id: 'chat', name: 'Chat' }],
     }],
@@ -116,7 +117,7 @@ function replacePolicy(home: string, body: Record<string, unknown>): void {
 }
 
 async function boot(
-  responseFor: (ref: string) => Response | Promise<Response>,
+  responseFor: (ref: string, signal: AbortSignal | null | undefined) => Response | Promise<Response>,
 ): Promise<{ ctx: Context; governance: Awaited<ReturnType<Context['plugin']>>; request: ReturnType<typeof vi.fn> }> {
   const home = mkdtempSync(join(tmpdir(), 'dsh-organization-credentials-'))
   process.env.DSH_HOME = home
@@ -129,7 +130,7 @@ async function boot(
   })
   const request = vi.fn(async (_path: string, init?: RequestInit) => {
     const payload = JSON.parse(String(init?.body)) as { ref: string }
-    return responseFor(payload.ref)
+    return responseFor(payload.ref, init?.signal)
   })
   ctx.provide('gatewayRuntime', { request } as unknown as GatewayRuntime)
   const governance = await ctx.plugin(Governance)
@@ -146,7 +147,7 @@ describe('organization Provider credential layer', () => {
     await expect(bench.ctx.credentials.unset(PRIMARY_REF)).rejects.toThrow(/read-only/)
     expect(bench.request).toHaveBeenCalledWith('/internal/runtime/model-credential', expect.objectContaining({
       method: 'POST',
-      body: JSON.stringify({ ref: PRIMARY_REF }),
+      body: JSON.stringify({ ref: PRIMARY_REF, ...MANAGED_USE, describe: true }),
     }))
 
     await bench.governance.dispose()
@@ -160,7 +161,11 @@ describe('organization Provider credential layer', () => {
   it('returns organization credentials and follows the active Provider snapshot after reload', async () => {
     const bench = await boot(ref => Response.json({ configured: true, value: `sk-org-${ref}` }))
 
-    expect(await bench.ctx.credentials.resolve(PRIMARY_REF)).toEqual({
+    expect(await bench.ctx.credentials.resolve(PRIMARY_REF)).toBeUndefined()
+    expect(await bench.ctx.credentials.resolve(PRIMARY_REF, { ...MANAGED_USE, provider: 'personal-route' })).toBeUndefined()
+    expect(await bench.ctx.credentials.resolve(PRIMARY_REF, { ...MANAGED_USE, baseURL: 'https://new-models.example.test/v1' })).toBeUndefined()
+    expect(bench.request).not.toHaveBeenCalled()
+    expect(await bench.ctx.credentials.resolve(PRIMARY_REF, MANAGED_USE)).toEqual({
       value: `sk-org-${PRIMARY_REF}`,
       source: 'organization',
     })
@@ -177,7 +182,7 @@ describe('organization Provider credential layer', () => {
       value: 'sk-personal-primary',
       source: 'memory',
     })
-    expect(await bench.ctx.credentials.resolve(SECONDARY_REF)).toEqual({
+    expect(await bench.ctx.credentials.resolve(SECONDARY_REF, MANAGED_USE)).toEqual({
       value: `sk-org-${SECONDARY_REF}`,
       source: 'organization',
     })
@@ -187,7 +192,30 @@ describe('organization Provider credential layer', () => {
   it('propagates Gateway failures without using a personal value for the claimed reference', async () => {
     const bench = await boot(() => new Response('{}', { status: 503 }))
 
-    await expect(bench.ctx.credentials.resolve(PRIMARY_REF)).rejects.toThrow(/HTTP 503/)
+    await expect(bench.ctx.credentials.resolve(PRIMARY_REF, MANAGED_USE)).rejects.toThrow(/HTTP 503/)
     await bench.ctx.fiber.dispose()
+  })
+
+  it('cancels the current Gateway read when credential resolution is aborted', async () => {
+    const entered = Promise.withResolvers<AbortSignal | null | undefined>()
+    const response = Promise.withResolvers<Response>()
+    const abort = new AbortController()
+    const reason = new Error('catalog read ended')
+    const bench = await boot((_ref, signal) => {
+      signal?.addEventListener('abort', () => response.reject(signal.reason), { once: true })
+      entered.resolve(signal)
+      return response.promise
+    })
+    const read = bench.ctx.credentials.resolve(PRIMARY_REF, MANAGED_USE, abort.signal)
+    const settled = read.catch((error: unknown) => error)
+    try {
+      expect(await entered.promise).toBe(abort.signal)
+      abort.abort(reason)
+      expect(await settled).toBe(reason)
+    } finally {
+      response.resolve(Response.json({ configured: false }))
+      await settled
+      await bench.ctx.fiber.dispose()
+    }
   })
 })

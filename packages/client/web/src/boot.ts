@@ -109,6 +109,8 @@ export class AppWebEntry {
   private manifest!: BootManifest
   private reusableDocument = false
   private switchWork: Promise<boolean> | undefined
+  private bootWork: Promise<void> | undefined
+  private disposal: Promise<void> | undefined
   private prepareSwitch: AbortController | undefined
   private navigationVersion = 0
   private popVersion = 0
@@ -135,7 +137,12 @@ export class AppWebEntry {
    * @param onFailure - Optional carrier-owned fatal presentation; keeps the boot page visible.
    * @returns Resolves after application mount or failure reporting.
    */
-  async run(onFailure?: (reason: unknown) => void): Promise<void> {
+  run(onFailure?: (reason: unknown) => void): Promise<void> {
+    if (this.isDisposed()) return Promise.resolve()
+    return this.bootWork ??= this.start(onFailure)
+  }
+
+  private async start(onFailure?: (reason: unknown) => void): Promise<void> {
     try {
       markBootStage('run-start')
       const remote = remoteEntrySelection()
@@ -154,7 +161,17 @@ export class AppWebEntry {
       // next microtask; an asynchronous bootstrap resolves it after its last
       // row, or rejects it into the failure rendering below. An absent global
       // means no bootstrap owns the document and there is nothing to wait for.
-      await (globalThis as { __DSH_BOOT_READY__?: { promise: Promise<void> } }).__DSH_BOOT_READY__?.promise
+      const gate = (globalThis as { __DSH_BOOT_READY__?: { promise: Promise<void> } }).__DSH_BOOT_READY__?.promise
+      if (gate !== undefined) {
+        const stopped = Promise.withResolvers<void>()
+        const stop = (): void => { stopped.resolve() }
+        this.lifetime.signal.addEventListener('abort', stop, { once: true })
+        try {
+          if (this.isDisposed()) return
+          await Promise.race([gate, stopped.promise])
+        } finally { this.lifetime.signal.removeEventListener('abort', stop) }
+      }
+      if (this.isDisposed()) return
       const win = globalThis as DshWindow
       if (remoteIndex !== undefined) this.reusableDocument = remoteIndex.reusable
       else {
@@ -353,6 +370,7 @@ export class AppWebEntry {
       await bootClient({ ctx: nextCtx, modules: this.modules, manifest: this.manifest })
       if (this.isDisposed()) return true
       await mountClient(nextCtx, this.container)
+      if (this.isDisposed()) return true
       markBootStage('soft-switch-mounted')
       if (measuredStart !== undefined) this.browserPerformance?.mount('switchMount', performance.now() - measuredStart)
       return true
@@ -368,8 +386,13 @@ export class AppWebEntry {
   }
 
   /** Dispose the client plugin tree and whichever page owns the mount point. */
-  async dispose(): Promise<void> {
+  dispose(): Promise<void> {
+    return this.disposal ??= this.stop()
+  }
+
+  private async stop(): Promise<void> {
     this.lifetime.abort()
+    this.modules?.dispose()
     this.browserPerformance?.dispose()
     this.earlyRemoteFetch?.abort()
     this.popstateStop?.()
@@ -377,9 +400,9 @@ export class AppWebEntry {
     const ctx = this.ctx
     this.ctx = undefined
     if (ctx !== undefined) await ctx.fiber.dispose()
+    await Promise.all([this.bootWork, this.switchWork])
     this.startupDraft?.dispose()
     this.page.dispose()
-    await this.switchWork
   }
 
   private isDisposed(): boolean {
@@ -456,7 +479,7 @@ export class AppWebEntry {
     if (modules === undefined) return
     await Promise.all(this.manifest.plugins
       .filter(row => row.immediately && row.optional !== true)
-      .map(row => modules.prefetch(row.id).catch((_prefetchError: unknown) => {
+      .map(row => modules.prefetch(row.id, this.lifetime.signal).catch((_prefetchError: unknown) => {
         // Prefetch only starts transport early; the Loader import retries and reports this bundle failure.
       })))
   }

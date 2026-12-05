@@ -21,6 +21,19 @@ export function detectEnvironment(document: Document, navigator: Navigator): {
 }
 
 /**
+ * Classify focus for browser and native keyboard dispatch.
+ * @param target - focused or event target in the product document.
+ * @returns shortcut region including inherited editable hosts.
+ */
+export function shortcutRegion(target: Element | null): ShortcutContext['region'] {
+  if (target?.closest('.xterm')) return 'terminal'
+  if (target?.closest('input, textarea, select')) return 'editable'
+  if (target instanceof HTMLElement && target.isContentEditable) return 'editable'
+  const editable = target?.closest('[contenteditable=""], [contenteditable="true" i], [contenteditable="false" i], [contenteditable="plaintext-only" i]')
+  return editable != null && editable.getAttribute('contenteditable')?.toLowerCase() !== 'false' ? 'editable' : 'page'
+}
+
+/**
  * Install document composition tracking, modal-cache invalidation, and dispatch after local handlers.
  * @param window - input window owned by the client plugin.
  * @param shortcuts - command registry for this window.
@@ -67,8 +80,7 @@ export function installKeyboard(window: Window, shortcuts: Pick<ShortcutRegistry
     pending = false
     const target = event.composedPath().find(value => value instanceof Element)
     const element = target instanceof Element ? target : document.activeElement
-    const region = element?.closest('.xterm') ? 'terminal'
-      : element?.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""]') ? 'editable' : 'page'
+    const region = shortcutRegion(element)
     // Local handlers can change modals before MutationObserver delivers its records.
     changedModals(observer.takeRecords())
     dialogs ??= document.querySelectorAll<HTMLElement>(modalSelector)

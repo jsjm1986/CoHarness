@@ -327,7 +327,7 @@ function TurnStatus({ startTime, t }: {
 export const ChatView = memo(function ChatView({
   useSession, useSessions, useStore, renderSlot, sessionId, openFile, openDetails, openExternalLink, loadOlder,
   loadHistoryUntil, loadImage, inspectCall, chatScroll, forkAt,
-  fileMentions, presentation, useRevealTarget, ackReveal, t,
+  fileMediaAddress, fileMentions, presentation, useRevealTarget, ackReveal, t,
 }: ChatViewSlotProps) {
   const order = useSession(s => s.chat.order)
   const entries = useSession(s => s.chat.entries)
@@ -340,12 +340,15 @@ export const ChatView = memo(function ChatView({
   // Workspace root off the session list row: path summaries display relative to it.
   const cwd = useSessions(s => s.byId[sessionId]?.cwd)
   const fileImages = useMemo(() => ({
-    resolve: (path: string) => fileMediaUrl(document.baseURI, resolveWorkspacePath(cwd, path)),
+    resolve: (path: string) => {
+      const url = fileMediaUrl(document.baseURI, resolveWorkspacePath(cwd, path))
+      return url === undefined || fileMediaAddress === undefined ? url : fileMediaAddress(url)
+    },
     labels: {
       open: t('image.open'), loading: t('image.loading'), failed: t('image.failed'),
       dialog: t('image.dialog'), close: t('image.close'),
     },
-  }), [cwd, t])
+  }), [cwd, fileMediaAddress, t])
   const running = useSession(s => s.running)
   const openState = useSession(s => s.openState)
   const openError = useSession(s => s.openError)
@@ -739,6 +742,15 @@ export const ChatView = memo(function ChatView({
       anchorRef.current = null
       const row = anchorElement(local, anchor.key)
       if (row !== null) el.scrollTop += flowTop(row, el) - anchor.top
+      // The one-shot correction compensates the prepend's own landing, but
+      // the rows above keep changing height afterwards — content-visibility
+      // placeholders materialize as they approach the viewport, and chrome
+      // rows come and go with the window mode. Native scroll anchoring used
+      // to absorb that drift; with it disabled (its un-ledgered writes are
+      // misread as reader input and disarm this very machinery), the resize
+      // correction must own the continuous case: hand the row over as a
+      // restored anchor, cleared only by real reader input.
+      if (row !== null) restoredAnchorRef.current = { key: anchor.key, top: flowTop(row, el) }
       observedTopRef.current = el.scrollTop
       firstSeqRef.current = firstSeq
       /* v8 ignore next -- ?? arm: a prepend adds nodes, so the flow list here is never empty. */

@@ -40,7 +40,7 @@ import {
 } from './content.ts'
 import type { FileAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { guardTextThinkingStream } from './text-thinking-guard.ts'
-import type { LlmOperationDefinition, LlmOperationDispatch, LlmOperationFactories, LlmOperationInput, LlmOperationParameters, LlmOperationRequest, LlmOperationResult } from './operations.ts'
+import type { LlmDeferCleanup, LlmOperationDefinition, LlmOperationDispatch, LlmOperationFactories, LlmOperationInput, LlmOperationParameters, LlmOperationRequest, LlmOperationResult } from './operations.ts'
 import type { NativeModelStreamParameters, NativeModelStreamRequest } from './native-stream.ts'
 import { assertPreparedOperationInput, createPreparedOperation } from './operation-call.ts'
 import { assertModelPolicy, authorizeModelPolicy, captureModelPolicy, type CapturedModelPolicy } from './model-policy.ts'
@@ -238,9 +238,10 @@ export interface PreparedAdapterCall {
    * @param options - assembled request with effective cancellation.
    * @param dispatchRequest - when present, rechecks authorization immediately before
    * each provider request after asynchronous preparation; absent uses direct adapter execution.
+   * @param deferCleanup - report outstanding owned transport cleanup before returning a deadline or cancellation.
    * @returns the owned provider stream.
    */
-  stream(options: GenerateOptions, dispatchRequest?: LlmOperationDispatch): AsyncIterable<StreamChunk>
+  stream(options: GenerateOptions, dispatchRequest?: LlmOperationDispatch, deferCleanup?: LlmDeferCleanup): AsyncIterable<StreamChunk>
 }
 
 /** One native model operation whose exact request is recorded before its once-only execution. */
@@ -267,6 +268,8 @@ export type LlmCallKind = 'model' | 'orchestration'
 export abstract class LlmAdapter {
   /** Registration-owned execution role, model by default; orchestrations govern each nested model request separately. */
   readonly callKind: LlmCallKind = 'model'
+  /** Whether every provider dispatch supplies the source of its resolved credential. */
+  readonly reportsDispatchCredential: boolean = false
   /**
    * Describe one provider route owned by this adapter.
    * @param provider - a route passed to `registerAdapter()` for this instance.
@@ -302,9 +305,11 @@ export abstract class LlmAdapter {
    * as the GUI may require membership. Adapters used there must advertise
    * their available models; the base empty catalog offers no GUI selection.
    * @param _provider - one provider route owned by this adapter.
+   * @param _signal - optional cancellation; asynchronous adapters observe it
+   * and settle only after their cleanup finishes.
    * @returns discoverable models in adapter-preferred order.
    */
-  listModels(_provider: string): Promise<readonly LlmModelInfo[]> {
+  listModels(_provider: string, _signal?: AbortSignal): Promise<readonly LlmModelInfo[]> {
     return Promise.resolve([])
   }
 
@@ -337,20 +342,24 @@ export abstract class LlmAdapter {
   async prepareCall(provider: string, model: string, signal?: AbortSignal): Promise<PreparedAdapterCall> {
     return {
       model: await this.resolveModel(provider, model, signal),
-      stream: (options, dispatchRequest) => this.stream(options, dispatchRequest),
+      stream: (options, dispatchRequest, deferCleanup) => this.stream(options, dispatchRequest, deferCleanup),
     }
   }
 
   /**
    * Stream one model call as raw chunks. The only required method.
-   * Iterator completion or rejection includes owned transport cleanup; early
-   * `return()` confirms quiescence only when its result has `done: true`.
+   * Iterator completion or rejection includes owned transport cleanup except
+   * for outstanding work reported through `deferCleanup` before settling.
+   * Early `return()` confirms iterator cleanup only with `done: true`.
    * @param options - the fully-assembled request; implementations must honor `options.signal`.
    * @param dispatchRequest - when present, must wrap each provider request after
    * asynchronous preparation; absent uses direct adapter execution without runtime policy.
+   * @param deferCleanup - report owned transport cleanup that outlives the iterator.
    * @returns the chunk stream, obeying the adapter contract documented on `StreamChunk`.
    */
-  abstract stream(options: GenerateOptions, dispatchRequest?: LlmOperationDispatch): AsyncIterable<StreamChunk>
+  abstract stream(
+    options: GenerateOptions, dispatchRequest?: LlmOperationDispatch, deferCleanup?: LlmDeferCleanup,
+  ): AsyncIterable<StreamChunk>
 }
 
 /**
@@ -493,21 +502,24 @@ export class LlmRuntime extends TypertRemoteService {
     // The routes this registration currently holds; `replace` rewrites it, and
     // the disposer releases whatever it holds at disposal time.
     const owned = new Set<string>()
+    const catalog: AdapterCatalog = { lifetime: new AbortController(), reads: new Set() }
     // The disposer has run: `owned` being empty cannot say so on its own,
     // because `replace([])` legally leaves a live registration holding none.
     let released = false
     const dispose = this.ctx.effect(function* (this: LlmRuntime) {
       if (providers.length === 0) throw new LlmError('an adapter must register at least one provider', 'INVALID_ADAPTER')
-      this.commitRoutes(owned, this.prepareRoutes(providers, adapter, owned))
-      yield () => {
+      this.commitRoutes(owned, this.prepareRoutes(providers, adapter, owned, catalog))
+      yield async () => {
         released = true
         for (const provider of owned) this.adapters.delete(provider)
         owned.clear()
+        catalog.lifetime.abort(new LlmError('The model catalog registration was disposed.', 'REGISTRATION_DISPOSED'))
         this.emitAdaptersUpdated()
+        await Promise.allSettled(catalog.reads)
       }
     }.bind(this), 'llm.registerAdapter()')
-    // ctx.effect's disposer returns Promise<void>; our disposer API is
-    // synchronous fire-and-forget — discard the (always-resolved) promise.
+    // The public handle starts withdrawal. Cordis awaits the registration's
+    // effect when it unloads the owning plugin.
     const handle = (() => void dispose()) as AdapterRegistrationHandle
     handle.replace = (next: string[]): void => {
       // Registering here would leak: the effect's disposer already ran, so
@@ -515,7 +527,7 @@ export class LlmRuntime extends TypertRemoteService {
       if (released) {
         throw new LlmError('a disposed adapter registration cannot replace its routes', 'REGISTRATION_DISPOSED')
       }
-      this.commitRoutes(owned, this.prepareRoutes(next, adapter, owned))
+      this.commitRoutes(owned, this.prepareRoutes(next, adapter, owned, catalog))
     }
     return handle
   }
@@ -525,7 +537,9 @@ export class LlmRuntime extends TypertRemoteService {
    * registration already holds as available. Nothing is mutated: a rejected
    * candidate leaves the registry exactly as it was.
    */
-  private prepareRoutes(providers: string[], adapter: LlmAdapter, owned: ReadonlySet<string>): AdapterRegistration[] {
+  private prepareRoutes(
+    providers: string[], adapter: LlmAdapter, owned: ReadonlySet<string>, catalog: AdapterCatalog,
+  ): AdapterRegistration[] {
     const unique = new Set<string>()
     const registrations: AdapterRegistration[] = []
     for (const provider of providers) {
@@ -545,6 +559,7 @@ export class LlmRuntime extends TypertRemoteService {
         callKind: adapter.callKind,
         provider: { id: info.id, name: info.name },
         retryPolicy,
+        catalog,
       })
     }
     return registrations
@@ -792,11 +807,26 @@ export class LlmRuntime extends TypertRemoteService {
    * does not constrain core routing. Catalog-driven entry points may restrict
    * selection and submission to the advertised models.
    * @param provider - registered provider route to inspect.
+   * @param signal - optional cancellation for this catalog read.
    * @returns detached model metadata in adapter-preferred order.
    */
-  async listModels(provider: string): Promise<LlmModelInfo[]> {
-    const adapter = this.registration(provider).adapter
-    const models = await adapter.listModels(provider)
+  async listModels(provider: string, signal?: AbortSignal): Promise<LlmModelInfo[]> {
+    signal?.throwIfAborted()
+    const { adapter, catalog } = this.registration(provider)
+    const readSignal = signal === undefined
+      ? catalog.lifetime.signal : AbortSignal.any([signal, catalog.lifetime.signal])
+    const read = Promise.resolve().then(() => {
+      readSignal.throwIfAborted()
+      return adapter.listModels(provider, readSignal)
+    })
+    catalog.reads.add(read)
+    let models: readonly LlmModelInfo[]
+    try {
+      models = await read
+      readSignal.throwIfAborted()
+    } finally {
+      catalog.reads.delete(read)
+    }
     const seen = new Set<string>()
     return models.map((model) => {
       if (
@@ -1030,7 +1060,8 @@ export class LlmRuntime extends TypertRemoteService {
    */
   async prepareCall(config: LlmCallConfig, signal?: AbortSignal): Promise<PreparedLlmCall> {
     const state = await this.prepareCallState(config, signal)
-    return this.bindPreparedCall(state, (options, dispatchRequest) => state.adapterCall.stream(options, dispatchRequest))
+    return this.bindPreparedCall(state,
+      (options, dispatchRequest, deferCleanup) => state.adapterCall.stream(options, dispatchRequest, deferCleanup))
   }
 
   /**
@@ -1199,6 +1230,7 @@ export class LlmRuntime extends TypertRemoteService {
   ): AsyncGenerator<StreamChunk> {
     let iterator: AsyncIterator<StreamChunk>
     let lease: ResourceLease | undefined
+    const cleanup: { pending?: Promise<void> } = {}
     let dispatched = false
     let signal = options.signal
     const timing = callKind === 'model' ? {
@@ -1237,7 +1269,7 @@ export class LlmRuntime extends TypertRemoteService {
         const adapterCall = await adapter.prepareCall(options.provider, options.model, options.signal)
         modelInfo = this.normalizeModelInfo(registration, options.model, adapterCall.model)
         resolvedConfig = this.resolveCallWithInfo(options, modelInfo).config
-        dispatch = (options, dispatchRequest) => adapterCall.stream(options, dispatchRequest)
+        dispatch = (options, dispatchRequest, deferCleanup) => adapterCall.stream(options, dispatchRequest, deferCleanup)
       } else {
         modelInfo = prepared.modelInfo
         resolvedConfig = prepared.config
@@ -1313,9 +1345,13 @@ export class LlmRuntime extends TypertRemoteService {
         timing.initialAuthorizationMs = timing.initialAuthorizationEnd - beforeAuthorization
       }
       if (callKind === 'model') assertResourceOwner(this.ctx, resource)
+      if (callKind === 'model' && !adapter.reportsDispatchCredential
+        && authorizeModelPolicy(this.ctx, policy, projectedOptions)) {
+        throw new LlmError('This route requires a verified personal credential.', 'MODEL_FORBIDDEN')
+      }
       prepared?.guard?.assertCurrent()
       dispatched = true
-      const dispatchRequest: LlmOperationDispatch = async (request) => {
+      const dispatchRequest: LlmOperationDispatch = async (request, credentialSource) => {
         const beforeDispatch = timing === undefined ? 0 : performance.now()
         if (timing !== undefined) {
           if (timing.adapterCallbacks === 0) timing.adapterDispatchPreparationMs = beforeDispatch - timing.initialAuthorizationEnd
@@ -1323,7 +1359,10 @@ export class LlmRuntime extends TypertRemoteService {
         }
         await authorize()
         if (callKind === 'model') {
-          authorizeModelPolicy(this.ctx, policy, projectedOptions)
+          if (authorizeModelPolicy(this.ctx, policy, projectedOptions)
+            && credentialSource !== 'file' && credentialSource !== 'project-env') {
+            throw new LlmError('This route requires a verified personal credential.', 'MODEL_FORBIDDEN')
+          }
           assertResourceOwner(this.ctx, resource)
         }
         if (signal?.aborted) throw abortError(signal)
@@ -1334,12 +1373,23 @@ export class LlmRuntime extends TypertRemoteService {
         }
         return request()
       }
-      const stream = dispatch(this.forAdapter(projectedOptions, adapter), dispatchRequest)
+      const deferCleanup: LlmDeferCleanup | undefined = lease === undefined ? undefined : (closed) => {
+        cleanup.pending = cleanup.pending === undefined ? closed : Promise.all([cleanup.pending, closed]).then(() => {})
+        // The iterator can still be delivering a terminal chunk when cleanup fails.
+        void cleanup.pending.catch(() => {})
+      }
+      const stream = dispatch(this.forAdapter(projectedOptions, adapter), dispatchRequest, deferCleanup)
       iterator = stream[Symbol.asyncIterator]()
     } catch (error: unknown) {
-      if (lease !== undefined) await (dispatched ? lease.uncertain() : lease.release())
+      const withdrawal = callKind === 'model' ? policy.owner?.lifetimeSignal : undefined
+      const withdrawn = withdrawal?.aborted === true && signal?.reason === withdrawal.reason
+      const failure = withdrawn ? adapterFailureChunk(withdrawal.reason) : adapterFailureChunk(error, signal)
+      if (lease !== undefined) {
+        if (dispatched) await this.retainUncertainPermit(lease, cleanup.pending?.then(() => true))
+        else await lease.release()
+      }
       publishTiming('closed')
-      yield adapterFailureChunk(error, signal)
+      yield failure
       return
     }
 
@@ -1353,10 +1403,7 @@ export class LlmRuntime extends TypertRemoteService {
             ? { done: true }
             : { done: false, value: next.value }
         } catch (error: unknown) {
-          // A transport/adapter rejection is its terminal outcome: do not even
-          // read a potentially hostile `return` getter after iteration fails.
-          // Caller cancellation is different — `nextWithSignal` may have won a
-          // race while the adapter still owns an outstanding read, so close it.
+          // A caller abort can win the race against next() before the iterator reports its cleanup.
           completed = signal?.aborted !== true
           yield adapterFailureChunk(error, signal)
           return
@@ -1372,40 +1419,44 @@ export class LlmRuntime extends TypertRemoteService {
       }
     } finally {
       publishTiming('closed')
-      let quiescent = completed
-      let closing: Promise<IteratorResult<StreamChunk> | void> | undefined
+      let quiescent = completed && cleanup.pending === undefined
+      let confirmation = completed ? cleanup.pending?.then(() => true) : undefined
       try {
         if (!completed) {
           const close = iterator.return?.bind(iterator)
           if (close) {
-            closing = Promise.resolve().then(close)
-            quiescent = await closeWithDeadline(closing, this.streamCloseTimeoutMs)
+            confirmation = Promise.resolve().then(close).then(async (result) => {
+              if (result.done !== true) return false
+              await cleanup.pending
+              return true
+            })
+            quiescent = await closeWithDeadline(confirmation, this.streamCloseTimeoutMs)
           }
         }
       } finally {
         if (lease !== undefined) {
           if (quiescent) {
             await lease.release(completed ? { deferAcknowledgement: true } : undefined)
-          } else {
-            const retained = lease
-            const uncertain = retained.uncertain()
-            // A close deadline ends the caller's wait. The original iterator
-            // can still prove quiescence for this exact permit afterwards.
-            if (closing !== undefined) {
-              const logger = this.ctx.logger
-              void closing.then(async (result) => {
-                if (result?.done !== true) return
-                await uncertain.catch(() => { /* confirmed quiescence can supersede an unacknowledged report */ })
-                await retained.release()
-              }, () => { /* a rejected iterator close leaves occupation uncertain */ }).catch(() => {
-                logger.warn('Model resource completion after adapter close could not be acknowledged.')
-              })
-            }
-            await uncertain
-          }
+          } else await this.retainUncertainPermit(lease, confirmation)
         }
       }
     }
+  }
+
+  /** Keep the exact permit occupied until its transport confirms shutdown. */
+  private async retainUncertainPermit(lease: ResourceLease, confirmation?: Promise<boolean>): Promise<void> {
+    const uncertain = lease.uncertain()
+    if (confirmation !== undefined) {
+      const logger = this.ctx.logger
+      void confirmation.then(async (closed) => {
+        if (!closed) return
+        await uncertain.catch(() => { /* confirmed quiescence can supersede an unacknowledged report */ })
+        await lease.release()
+      }, () => { /* a rejected close leaves occupation uncertain */ }).catch(() => {
+        logger.warn('Model resource completion after adapter close could not be acknowledged.')
+      })
+    }
+    await uncertain
   }
 
   /**
@@ -1433,14 +1484,22 @@ export class LlmRuntime extends TypertRemoteService {
     const policy = captureModelPolicy(this.ctx)
     const resource = captureResourceOwner(this.ctx)
     const callKind = prepared?.registration.callKind ?? this.adapters.get(options.provider)?.callKind ?? 'model'
+    const lifetime = callKind === 'model' ? policy.owner?.lifetimeSignal : undefined
+    const request = lifetime === undefined ? options : {
+      ...options, signal: options.signal === undefined ? lifetime : AbortSignal.any([options.signal, lifetime]),
+    }
+    if (request !== options) {
+      if (Object.isFrozen(options)) Object.freeze(request)
+      if (this.isAgentLoopRequest(options)) this.markAgentLoopRequest(request)
+    }
     return guardTextThinkingStream(
       this.ctx.waterfall(
         this,
         streamEvent(callKind, middleware),
-        options,
-        () => this.adapterStream(options, policy, resource, callKind, prepared),
+        request,
+        () => this.adapterStream(request, policy, resource, callKind, prepared),
       ),
-      { provider: options.provider, model: options.model },
+      { provider: options.provider, model: options.model, ...lifetime === undefined ? {} : { ownerSignal: lifetime } },
     )
   }
 }
@@ -1530,9 +1589,7 @@ async function nextWithSignal<T>(
 }
 
 /** Await iterator cleanup without allowing a broken adapter to hang disposal. */
-async function closeWithDeadline(
-  closing: Promise<IteratorResult<StreamChunk> | void>, timeoutMs: number,
-): Promise<boolean> {
+async function closeWithDeadline(closing: Promise<boolean>, timeoutMs: number): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const timeout = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => {
@@ -1540,12 +1597,16 @@ async function closeWithDeadline(
     }, timeoutMs)
   })
   try {
-    const result = await Promise.race([closing, timeout])
-    return result?.done === true
+    return await Promise.race([closing, timeout])
   } finally {
     /* v8 ignore next -- setTimeout always returns a timer handle in supported runtimes. */
     if (timer !== undefined) clearTimeout(timer)
   }
+}
+
+interface AdapterCatalog {
+  readonly lifetime: AbortController
+  readonly reads: Set<Promise<readonly LlmModelInfo[]>>
 }
 
 interface AdapterRegistration {
@@ -1553,13 +1614,16 @@ interface AdapterRegistration {
   readonly callKind: LlmCallKind
   readonly provider: LlmProviderInfo
   readonly retryPolicy: ResolvedRetryPolicy
+  readonly catalog: AdapterCatalog
 }
 
 interface PreparedDispatch {
   readonly registration: AdapterRegistration
   readonly config: LlmCallConfig
   readonly modelInfo: LlmResolvedModelInfo
-  readonly dispatch: (options: GenerateOptions, dispatchRequest: LlmOperationDispatch) => AsyncIterable<StreamChunk>
+  readonly dispatch: (
+    options: GenerateOptions, dispatchRequest: LlmOperationDispatch, deferCleanup?: LlmDeferCleanup,
+  ) => AsyncIterable<StreamChunk>
   readonly operation: LlmOperationInput | undefined
   readonly guard?: PreparedLlmCallGuard
 }

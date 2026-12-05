@@ -38,7 +38,7 @@ describe('loopback routing', () => {
   // at `127.0.0.53` — routed through a proxy that could then reach it on the caller's behalf.
   it.each([
     '127.0.0.1', '127.0.0.2', '127.0.0.53', '127.255.255.254',
-    'localhost', 'app.localhost', '[::1]', '[::ffff:127.0.0.1]', '0.0.0.0',
+    'localhost', 'app.localhost', '[::1]', '[::ffff:127.0.0.1]', '0.0.0.0', '[::ffff:0.0.0.0]',
   ])('never routes %s through a proxy', (host) => {
     expect(proxyForUrl(proxied, new URL(`http://${host}:8080/`))).toBeUndefined()
   })
@@ -60,6 +60,8 @@ describe('loopback routing', () => {
     // configuration value has the dotted form in hand, and both name the same address.
     expect(isLoopbackHost('::ffff:127.0.0.1')).toBe(true)
     expect(isLoopbackHost('::ffff:7f00:1')).toBe(true)
+    expect(isLoopbackHost('::ffff:0.0.0.0')).toBe(true)
+    expect(isLoopbackHost('::ffff:0:0')).toBe(true)
     expect(isLoopbackHost('::ffff:10.0.0.1')).toBe(false)
     expect(isLoopbackHost('::ffff:a00:1')).toBe(false)
   })

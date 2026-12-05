@@ -113,7 +113,7 @@ export class RemoteDesktopController extends TypertRemoteService {
   @Remote
   async status(agent: Agent, request: RemoteDesktopTargetView, signal: AbortSignal): Promise<RemoteDesktopStatusView> {
     const actor = this.access.actor(signal)
-    return await this.provider().status(actor, request, { sessionId: agent.id }).catch(translate)
+    return await this.provider().status(actor, request, { sessionId: agent.id }, signal).catch(translate)
   }
 
   /**
@@ -136,7 +136,7 @@ export class RemoteDesktopController extends TypertRemoteService {
       target: { nodeId: request.nodeId, ...(request.desktop === undefined ? {} : { desktop: request.desktop }) },
       sessionId: agent.id,
       level: request.level,
-    }).catch(translate)
+    }, signal).catch(translate)
     return { target: spec.target, level: spec.level, recording: spec.recording }
   }
 
@@ -159,7 +159,11 @@ export class RemoteDesktopController extends TypertRemoteService {
       target: { nodeId: request.nodeId, ...(request.desktop === undefined ? {} : { desktop: request.desktop }) },
       sessionId: agent.id,
       level: request.level,
-    }).catch(translate)
+    }, signal).catch(translate)
+    if (signal.aborted) {
+      await session.detach().catch(translate)
+      signal.throwIfAborted()
+    }
     return {
       id: String(session.id),
       spec: { target: session.spec.target, level: session.spec.level, recording: session.spec.recording },
@@ -191,7 +195,7 @@ export class RemoteDesktopController extends TypertRemoteService {
       ...(request.includeRevoked === undefined ? {} : { includeRevoked: request.includeRevoked }),
       ...(request.attachable === undefined ? {} : { attachable: request.attachable }),
       sessionId: agent.id,
-    }).catch(translate)
+    }, signal).catch(translate)
     return rows.map(grantView)
   }
 
@@ -272,7 +276,7 @@ export class RemoteDesktopController extends TypertRemoteService {
     const events = await this.provider().audit(actor, {
       ...(request.principal === undefined ? {} : { principal: request.principal }),
       ...(request.target === undefined ? {} : { target: request.target }),
-    }).catch(translate)
+    }, signal).catch(translate)
     return events.map(auditView)
   }
 

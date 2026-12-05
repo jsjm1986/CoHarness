@@ -22,6 +22,7 @@ export interface BoundProcessOwner {
 
 /** Platform launch facts consumed by the common stdio and result lifecycle. */
 export interface ManagedProcessLaunch {
+  pid: number | undefined
   stdin: Writable | null
   stdout: Readable | null
   stderr: Readable | null

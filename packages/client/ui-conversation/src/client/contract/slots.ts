@@ -45,6 +45,8 @@ export interface ComposerDocument extends DraftDocument {
 export interface ComposerAttachmentsOwnerProps {
   /** Browser-owned draft images in input order. */
   attachments: readonly ComposerAttachment[]
+  /** Draft images reserved for admission remain available to preview. */
+  lockedImageIds?: readonly DraftAttachmentId[] | undefined
   /** Whether a document-level file drop may add images now. */
   canAcceptDrop: boolean
   /** Whether this composer owns page-level drop gestures. */
@@ -1149,6 +1151,8 @@ export interface ChatScrollPosition {
  * outside the view (layout orchestration; the session object layer).
  */
 export interface ChatViewInjected {
+  /** Address a local file preview to the Runtime and Session that own the transcript. */
+  fileMediaAddress?: (url: string) => string | undefined
   /** Open an HTTP(S) link beside this Session; absent delegates preserve native navigation. */
   openExternalLink?: ((url: string) => void) | undefined
   /** Selection write + details panel opening in one gesture (store action + layout orchestration). */

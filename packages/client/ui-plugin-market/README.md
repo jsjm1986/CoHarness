@@ -9,9 +9,11 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Discover is the second tab of the **Plugins** page, after **Installed**. It lists the bundles that plugin market indexes offer; users manage index sources, switch between markets, search, filter by category and label, sort, open an entry's page, and install an entry after confirming it. The Host [`pluginMarket`](../../boot/plugin-market/README.md) service fetches and validates indexes; this package only presents them.
+Use **Discover** on the **Plugins** page to browse market bundles, switch markets, search, filter by category or label, sort, open entries and confirm installation. The Host [`pluginMarket`](../../boot/plugin-market/README.md) service fetches and validates indexes.
 
 Discover keeps the document’s bootstrap profile for installation and Host invalidations. Selecting a conversation on another computer does not change the profile being managed.
+
+**Index sources** presents an approved-source selector in managed projects. Personal and standalone profiles use the URL field. Approval choices load only when the editor opens.
 
 ## Table of Contents
 

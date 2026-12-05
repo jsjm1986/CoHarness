@@ -1,12 +1,12 @@
 /** Cross-Gateway login admission over the real PostgreSQL lock namespace. */
 import { postgresTestDatabaseUrl } from './postgres-test-database.mjs'
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import type { AddressInfo } from 'node:net'
 import type { Pool } from 'pg'
-import { afterAll, beforeAll, describe, expect, it, onTestFinished } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { PostgresAuthService } from '../src/postgres/auth-service.ts'
 import { createPostgresPool, runMigrations } from '../src/postgres/database.ts'
 import { resolvePostgresRuntimeContext } from '../src/postgres/runtime-context.ts'
@@ -20,6 +20,8 @@ import { createGatewayServer, type GatewayDeps } from '../src/server.ts'
 import { createAdminApiHandler } from '../src/admin-api.ts'
 import { barrier } from './barrier.ts'
 import { removeFixtureOrganization } from './postgres-fixture-cleanup.ts'
+import * as passwords from '../src/password.ts'
+import { writeBootstrapAdminPassword } from '../src/bootstrap-admin.ts'
 
 const databaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
 const describePg = databaseUrl === undefined ? describe.skip : describe
@@ -31,6 +33,146 @@ describePg('PostgreSQL login admission', () => {
     await runMigrations(pool, resolve(import.meta.dirname, '../deploy/postgres/migrations'))
   })
   afterAll(async () => { await pool?.end() })
+
+  async function boundedFixture(env: NodeJS.ProcessEnv = {}) {
+    const scope = randomUUID()
+    const root = await mkdtemp(join(tmpdir(), 'hgw-browser-authority-'))
+    onTestFinished(() => rm(root, { recursive: true, force: true }))
+    const slug = `browser-authority-${scope}`, applicationName = `browser-auth-${scope}`
+    const organizationId = (await pool.query<{ id: string }>(`INSERT INTO harness.organizations(slug,display_name)
+      VALUES($1,'Browser authority fixture') RETURNING id`, [slug])).rows[0]!.id
+    onTestFinished(() => removeFixtureOrganization(pool, organizationId))
+    await pool.query(`INSERT INTO harness.compute_nodes(organization_id,name) VALUES($1,'auth-node')`, [organizationId])
+    const cfg = testConfig(root, env)
+    const activePool = createPostgresPool(databaseUrl!, { max: 2, application_name: applicationName, lock_timeout: 6_000 })
+    onTestFinished(() => activePool.end())
+    const context = await resolvePostgresRuntimeContext(activePool, slug, 'auth-node')
+    const users = new PostgresUserService(context, cfg)
+    const actor = await users.create({ username: 'actor', password: 'fixture-password', role: 'admin' })
+    await users.changeOwnPassword(actor.id, 'fixture-password')
+    const auth = new PostgresAuthService(context, cfg)
+    const waitForLock = () => expect.poll(async () => {
+      const status = await pool.query<{ waiting: boolean }>(`SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+        WHERE application_name=$1 AND wait_event_type='Lock') waiting`, [applicationName])
+      return status.rows[0]!.waiting
+    }).toBe(true)
+    return { cfg, context, auth, users, actor, organizationId, waitForLock }
+  }
+
+  it('bounds admitted sign-ins before checking more database credentials', async () => {
+    const f = await boundedFixture({ HGW_LOGIN_MAX_ACTIVE: '1', HGW_LOGIN_MAX_QUEUED: '1' })
+    const instances = new InstanceManager(new PostgresInstanceRepository(f.context, f.cfg.instancePortBase), f.cfg)
+    const deps: GatewayDeps = { cfg: f.cfg, auth: f.auth, users: f.users, instances,
+      projects: new PostgresProjectService(f.context, f.cfg), audit: new PostgresAuditService(f.context) }
+    const server = createGatewayServer(deps)
+    onTestFinished(async () => {
+      server.closeAllConnections()
+      await Promise.all([instances.stopAll(), new Promise<void>((done, reject) => server.close(error => error ? reject(error) : done()))])
+    })
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    const { port } = server.address() as AddressInfo
+    const base = `http://127.0.0.1:${port}`
+    f.cfg.publicOrigins.push(base)
+    const lock = await pool.connect()
+    const pending: Array<ReturnType<PostgresAuthService['login']>> = []
+    const verify = vi.spyOn(passwords, 'verifyLoginPassword')
+    try {
+      await lock.query('BEGIN')
+      await lock.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`gateway-login:${f.organizationId}:actor`])
+      pending.push(f.auth.login('actor', 'fixture-password', '127.0.0.1', 'first'))
+      void pending[0]!.catch(() => {})
+      await f.waitForLock()
+      pending.push(f.auth.login('unknown', 'fixture-password', '127.0.0.1', 'queued'))
+      void pending[1]!.catch(() => {})
+      const response = await fetch(`${base}/login`, { method: 'POST', redirect: 'manual', headers: { origin: base },
+        body: new URLSearchParams({ username: 'actor', password: 'fixture-password' }) })
+      const page = await response.text()
+      expect(verify).toHaveBeenCalledTimes(1)
+      expect(response.status).toBe(503)
+      expect(response.headers.get('retry-after')).toBe('1')
+      expect(page).toContain('登录服务繁忙，请稍后重试')
+      expect((await pool.query('SELECT 1 FROM harness.login_attempts WHERE organization_id=$1', [f.organizationId])).rowCount).toBe(0)
+      await expect(['# Login capacity', '', `status=${response.status}`, `retryAfter=${response.headers.get('retry-after')}`,
+        `passwordVerifications=${verify.mock.calls.length}`, 'accountFailureRecorded=false', '',
+      ].join('\n')).toMatchFileSnapshot(join(import.meta.dirname, 'snapshots/auth/capacity.expected.md'))
+    } finally {
+      await lock.query('ROLLBACK')
+      lock.release()
+      await Promise.allSettled(pending)
+      verify.mockRestore()
+    }
+    expect(await pending[0]).toMatchObject({ user: { username: 'actor' } })
+    expect(await pending[1]).toBe('invalid')
+    expect(await f.auth.login('actor', 'fixture-password', '127.0.0.1', 'after')).toMatchObject({ user: { username: 'actor' } })
+  })
+
+  it.each(['revoked', 'expired', 'rotated'] as const)('checks live session and verified credential after a %s password-change wait', async (change) => {
+    const f = await boundedFixture()
+    const login = await f.auth.login('actor', 'fixture-password', '127.0.0.1', 'current')
+    const proof = await f.auth.confirmPassword('actor', 'fixture-password', '127.0.0.1')
+    if (typeof login === 'string' || typeof proof === 'string') throw new Error('fixture password was rejected')
+    expect((await pool.query('SELECT 1 FROM harness.auth_sessions WHERE organization_id=$1', [f.organizationId])).rowCount).toBe(1)
+    const token = createHash('sha256').update(login.token).digest()
+    const lock = await pool.connect()
+    let pending: Promise<boolean> | undefined
+    try {
+      await lock.query('BEGIN')
+      if (change === 'rotated') {
+        await lock.query(`SELECT 1 FROM harness.password_credentials c JOIN harness.users u ON u.id=c.user_id
+          WHERE organization_id=$1 AND public_id=$2 FOR UPDATE OF c`, [f.organizationId, f.actor.id])
+      } else {
+        await lock.query('SELECT 1 FROM harness.auth_sessions WHERE organization_id=$1 AND token_hash=$2 FOR UPDATE', [f.organizationId, token])
+      }
+      pending = f.users.changeBrowserPassword(f.actor.id, 'new-fixture-password', { token: login.token, verified: proof })
+      void pending.catch(() => {})
+      await f.waitForLock()
+      if (change === 'rotated') {
+        const resetHash = await passwords.hashPassword('reset-fixture-password')
+        await lock.query(`UPDATE harness.password_credentials c SET password_hash=$3,password_version=password_version+1
+          FROM harness.users u WHERE u.id=c.user_id AND u.organization_id=$1 AND u.public_id=$2`, [f.organizationId, f.actor.id, resetHash])
+      } else {
+        await lock.query(`UPDATE harness.auth_sessions SET ${change === 'revoked' ? 'revoked_at' : 'expires_at'}=clock_timestamp()
+          WHERE organization_id=$1 AND token_hash=$2`, [f.organizationId, token])
+      }
+      await lock.query('COMMIT')
+      expect(await pending).toBe(false)
+    } finally {
+      await lock.query('ROLLBACK')
+      lock.release()
+      await pending?.catch(() => {})
+    }
+    expect(await f.auth.confirmPassword('actor', 'new-fixture-password', '127.0.0.1')).toBe('invalid')
+    expect(await f.auth.confirmPassword('actor', change === 'rotated' ? 'reset-fixture-password' : 'fixture-password', '127.0.0.1'))
+      .toMatchObject({ userId: f.actor.id })
+  })
+
+  it('commits the replacement and retains only the initiating PostgreSQL session', async () => {
+    const f = await boundedFixture()
+    const primary = await f.auth.login('actor', 'fixture-password', '127.0.0.1', 'primary')
+    const secondary = await f.auth.login('actor', 'fixture-password', '127.0.0.1', 'secondary')
+    const proof = await f.auth.confirmPassword('actor', 'fixture-password', '127.0.0.1')
+    if (typeof primary === 'string' || typeof secondary === 'string' || typeof proof === 'string') throw new Error('fixture password was rejected')
+    await writeBootstrapAdminPassword(f.cfg.bootstrapAdminPasswordFile, 'bootstrap-fixture-password')
+    expect(await f.users.changeBrowserPassword(f.actor.id, 'new-fixture-password', { token: primary.token })).toBe(false)
+    const lock = await pool.connect()
+    try {
+      await lock.query('BEGIN')
+      await lock.query('SELECT id FROM harness.organizations WHERE id=$1 FOR SHARE', [f.organizationId])
+      expect(await f.users.changeBrowserPassword(f.actor.id, 'new-fixture-password', { token: primary.token, verified: proof })).toBe(false)
+    } finally {
+      await lock.query('ROLLBACK')
+      lock.release()
+    }
+    expect(await f.users.changeBrowserPassword(f.actor.id, 'new-fixture-password', { token: primary.token, verified: proof })).toBe(true)
+    expect(await f.auth.validate(primary.token)).toMatchObject({ id: f.actor.id, mustChangePassword: false })
+    expect(await f.auth.validate(secondary.token)).toBeNull()
+    expect(await readFile(f.cfg.bootstrapAdminPasswordFile, 'utf8')).toBe('bootstrap-fixture-password\n')
+    const admin = await f.users.create({ username: 'admin', password: 'bootstrap-fixture-password', role: 'admin' })
+    const initial = await f.auth.login('admin', 'bootstrap-fixture-password', '127.0.0.1', 'initial')
+    if (typeof initial === 'string') throw new Error('bootstrap fixture login failed')
+    expect(await f.users.changeBrowserPassword(admin.id, 'final-fixture-password', { token: initial.token })).toBe(true)
+    await expect(readFile(f.cfg.bootstrapAdminPasswordFile, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+  })
 
   it.each(['release', 'role', 'organization', 'membership', 'disabled', 'revoked', 'credential', 'idle', 'absolute'] as const)(
     'keeps browser authority current without holding the session lock during %s result delivery', async (change) => {

@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-07-30-web-result-card.md
 document:
-  en: 591471d219295019d28b9eeaf2e57f6d2115d380
-  zh: c850c148ba32ca782fd1d6d7e5c3bbfa758391c5
+  en: 040854e30a0eabf962ea08a760b9922b5bfb4dd5
+  zh: b13a8b179ebe97abd66e446b03a29c1a4adb48a0
 /agent-note-web-result-card-a-structured-render-intent-for-web-search-and-web-fetch:
   en: 66268f081ba84a91
   zh: 6ad8384db6c86e5d
@@ -12,8 +12,8 @@ document:
   en: a7410d492cf9ff99
   zh: 4be2b62a48c2f0eb
 /agent-note-web-result-card-a-structured-render-intent-for-web-search-and-web-fetch/decision:
-  en: 9f304b8f6be4d21b
-  zh: 1e5159823cce8b53
+  en: a8ebb280b9abfaa9
+  zh: e2510d946da2148f
 /agent-note-web-result-card-a-structured-render-intent-for-web-search-and-web-fetch/consequences:
   en: 48fee1fee97d236e
   zh: c8487ac6b3d0f745

@@ -215,6 +215,22 @@ describe('GoalService creation and replay', () => {
     expect(() => foldGoal(session.snapshotEvents())).not.toThrow()
   })
 
+  it('publishes activation to the remaining listeners when one fails', async () => {
+    const { ctx, agent } = await harness()
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+    const seen: string[] = []
+    ctx.on('goal/activation-changed', () => { throw new Error('sync listener failed') })
+    // oxlint-disable-next-line typescript/no-misused-promises -- A listener's rejected promise must not escape the notifier.
+    ctx.on('goal/activation-changed', async () => { throw new Error('async listener failed') })
+    ctx.on('goal/activation-changed', ({ goal }) => { if (goal !== undefined) seen.push(goal.activation) })
+    try {
+      expect(ctx.goals.create(agent, { objective: 'publish activation' }).activation).toBe('armed')
+      expect(ctx.goals.disarm(agent)?.activation).toBe('disarmed')
+      expect(seen).toEqual(['armed', 'disarmed'])
+      await vi.waitFor(() => { expect(warn).toHaveBeenCalledTimes(4) })
+    } finally { warn.mockRestore() }
+  })
+
   it('lets a lifecycle owner disarm without writing a durable revision', async () => {
     const { ctx, agent, session } = await harness()
     const goal = ctx.goals.create(agent, { objective: 'survive driver reload' })

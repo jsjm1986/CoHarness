@@ -48,6 +48,7 @@
     "apps/web/tests/account-preferences-startup.e2e.ts",
     "apps/web/tests/account-init-reconnect.e2e.ts",
     "apps/web/tests/conversation-preparation-error.e2e.ts",
+    "apps/web/tests/conversation-rendering-ownership.e2e.ts",
     "apps/web/tests/frontend-responsiveness.e2e.ts",
     "apps/web/tests/minimal-preset.snapshot.ts",
     "apps/web/tests/cold-inbox.snapshot.ts",

@@ -245,6 +245,17 @@ describe('proxyRouteFor', () => {
 })
 
 describe('proxyEnvironmentForChild', () => {
+  it('treats an exported blank proxy as absent when the policy inherits ALL_PROXY', async () => {
+    await withCleanProxyEnv(async () => {
+      process.env.http_proxy = '  '
+      process.env.ALL_PROXY = proxyUrl
+      const { dispose } = await install(env({ http_proxy: '  ', ALL_PROXY: proxyUrl }))
+      try {
+        expect(proxyEnvironmentForChild()).toMatchObject({ http_proxy: proxyUrl, HTTP_PROXY: proxyUrl, NODE_USE_ENV_PROXY: '1' })
+      } finally { await dispose() }
+    })
+  })
+
   it('is empty when no policy is installed', () => {
     expect(proxyEnvironmentForChild()).toEqual({})
   })

@@ -67,7 +67,7 @@ export interface LspLocalServerConfig {
   initializationOptions?: unknown
   /** Static answer to every `workspace/configuration` item. Default `null`. */
   configuration?: unknown
-  /** Largest single framed message accepted from the server (bytes). Default 16000000. */
+  /** Largest received message body or response to a server-initiated request (bytes). Default 16000000. */
   maxMessageBytes?: number
   /** Largest stderr tail retained for diagnostics (bytes). Default 1000000. */
   maxStderrBytes?: number

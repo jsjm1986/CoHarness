@@ -11,10 +11,12 @@ export async function apply(ctx, config) {
   const proofPath = join(process.cwd(), 'ordinary-model-proof.json')
   const inputPath = join(process.cwd(), 'ordinary-model-credential-state.txt')
   await writeFile(inputPath, 'revoke')
+  const personalOnly = config.credentialPolicy === 'personal'
   let allowed = true, endpoint
   const proof = { code: undefined, httpRequests: 0, credentialLookups: 0, acquired: 0, released: 0, uncertain: 0, usageChunks: 0 }
   ctx.provide('modelAccessRequired', true)
-  ctx.provide('modelAccess', { decide: () => allowed ? { allowed: true } : { allowed: false, reason: 'Fixture access revoked during credential lookup.' } })
+  ctx.provide('modelAccess', { decide: () => personalOnly ? { allowed: true, requiresPersonalCredential: true }
+    : allowed ? { allowed: true } : { allowed: false, reason: 'Fixture access revoked during credential lookup.' } })
   ctx.provide('resourceBudgetRequired', true)
   ctx.provide('resourceBudget', { async acquire(request) {
     assert.equal(request.kind, 'model')
@@ -34,7 +36,7 @@ export async function apply(ctx, config) {
       assert.equal(proof.acquired - proof.released, 1)
       assert.equal(await readFile(inputPath, 'utf8'), 'revoke')
       allowed = false
-      return { value: 'owned-fixture-key', source: 'fixture' }
+      return { value: 'owned-fixture-key', source: personalOnly ? 'env' : 'fixture' }
     },
   }))
   ctx.on('llm/stream', async function* (_options, next) {

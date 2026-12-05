@@ -1,9 +1,9 @@
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { FsVersion } from '@deepseek-ai/dsh-fs'
+import { FsError, FsVersion } from '@deepseek-ai/dsh-fs'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SESSION_FORMAT_VERSION, Session, SessionId } from '@deepseek-ai/dsh-session'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
@@ -68,7 +68,7 @@ function call(ctx: Context, owner: Agent | undefined, args: unknown) {
 
 async function setup(
   config: ToolStrReplaceEditor.Config = {},
-  options: { fsPolicy?: boolean; sandboxMode?: 'read-only' | 'workspace-write' | 'danger-full-access'; root?: string } = {},
+  options: { fsPolicy?: boolean; sandboxMode?: 'read-only' | 'workspace-write' | 'danger-full-access'; root?: string; editMaxBytes?: number } = {},
 ) {
   const root = options.root ?? await mkdtemp(join(tmpdir(), 'dsh-tool-str-replace-editor-'))
   if (options.root === undefined) roots.push(root)
@@ -80,7 +80,7 @@ async function setup(
   await ctx.plugin(NativeToolExecutor)
   await ctx.plugin(AgentRegistry)
   if (options.sandboxMode === undefined) {
-    await ctx.plugin(LocalFileSystem, { cwd: root })
+    await ctx.plugin(LocalFileSystem, { cwd: root, ...(options.editMaxBytes === undefined ? {} : { editMaxBytes: options.editMaxBytes }) })
   } else {
     await ctx.plugin(SandboxPolicy, { mode: options.sandboxMode, workspaceRoot: root })
     await ctx.plugin(SandboxedFileSystem, { cwd: root })
@@ -91,6 +91,51 @@ async function setup(
 }
 
 describe('tool-str-replace-editor', () => {
+  it('filters directory entries by final target permissions before descending', async () => {
+    const { ctx, root, owner } = await setup()
+    const active = join(root, 'active'), archive = join(root, 'archive')
+    await mkdir(active)
+    await mkdir(archive)
+    await writeFile(join(active, 'notes.txt'), 'notes')
+    await writeFile(join(archive, 'old.txt'), 'archived')
+    await symlink(archive, join(active, 'archived-links'), 'junction')
+    const allowed = await ctx.fs.resolve(active)
+    const archivePath = ctx.fs.processPath(await ctx.fs.resolve(archive))
+    ctx.on('fs/authorize-target', (path) => {
+      if (path === archivePath) throw new FsError('Archive grant expired', 'FS_PERMISSION_DENIED')
+    })
+    const listing = await call(ctx, owner, { command: 'view', path: allowed.displayPath })
+    expect(listing.isError).toBe(false)
+    expect(text(listing)).toContain('notes.txt')
+    expect(text(listing)).not.toContain('archived-links')
+    expect(text(listing)).not.toContain('old.txt')
+  })
+
+  it('checks the current write grant after preparing the write intent', async () => {
+    const { ctx, root, owner } = await setup()
+    const path = join(root, 'next.txt')
+    let writable = true
+    ctx.on('fs/write-intent', async (_target, _exec, next) => { writable = false; return next() })
+    ctx.on('fs/authorize-target', (_target, mode) => {
+      if (mode === 'write' && !writable) throw new FsError('Write grant expired', 'FS_PERMISSION_DENIED')
+    })
+    const result = await call(ctx, owner, { command: 'create', path, file_text: 'next' })
+    expect(result.isError).toBe(true)
+    expect(text(result)).toContain('Write grant expired')
+    await expect(readFile(path)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('reports a filesystem failure during authorization of a directory entry', async () => {
+    const { ctx, root, owner } = await setup()
+    const entry = join(root, 'candidate.txt')
+    await writeFile(entry, 'content')
+    const target = ctx.fs.processPath(await ctx.fs.resolve(entry))
+    ctx.on('fs/authorize-target', (path) => {
+      if (path === target) throw new FsError('Entry disappeared during authorization', 'FS_NOT_FOUND')
+    })
+    const result = await call(ctx, owner, { command: 'view', path: root })
+    expect(result.error).toMatchObject({ message: 'Entry disappeared during authorization', info: { code: 'FS_NOT_FOUND' } })
+  })
   it('registers the standalone schema and configurable description', async () => {
     const { ctx, fiber } = await setup({ description: 'custom editor description' })
     const schema = ctx.tools.schemas()[0]
@@ -629,10 +674,21 @@ describe('tool-str-replace-editor', () => {
       .rejects.toThrow('the mounted filesystem confines but ctx.sandboxPolicy is missing')
   })
 
-  it('reports a file created after the absence check as FS_ALREADY_EXISTS', async () => {
-    const { ctx, root, owner } = await setup()
+  it('rejects an edit of an oversized UTF-8 file and retains its contents', async () => {
+    const { ctx, root, owner } = await setup({}, { editMaxBytes: 8 })
+    const path = join(root, 'large.txt')
+    await writeFile(path, '界界界')
+    const result = await call(ctx, owner, { command: 'str_replace', path, old_str: '界界界', new_str: 'x' })
+    expect(result.isError).toBe(true)
+    expect(result.error?.info).toEqual({ name: 'FsError', code: 'FS_TOO_LARGE' })
+    expect(await readFile(path, 'utf8')).toBe('界界界')
+  })
+
+  it('reports a previously viewed file restored during creation as FS_ALREADY_EXISTS', async () => {
+    const { ctx, root, owner } = await setup({}, { fsPolicy: true })
     const path = join(root, 'raced.txt')
     await writeFile(path, 'concurrent')
+    expect((await call(ctx, owner, { command: 'view', path })).isError).not.toBe(true)
     const stat = ctx.fs.stat.bind(ctx.fs)
     let first = true
     ctx.fs.stat = async (target, signal) => {

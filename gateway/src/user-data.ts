@@ -4,6 +4,7 @@ import { isAbsolute, join, resolve } from 'node:path'
 import { registerManagedDataPath } from '@deepseek-ai/dsh-managed-data'
 import type { GatewayConfig } from './config.ts'
 import { personalRuntimeLayout, type PersonalRuntimeStorage } from './runtime-layout.ts'
+import { personalRuntimeSystemUser } from './user-name.ts'
 
 function directory(path: string, recursive = false, owner?: Pick<Stats, 'uid' | 'gid'>): void {
   const before = lstatSync(path, { throwIfNoEntry: false })
@@ -44,6 +45,7 @@ export function prepareRuntimeProfileDirectory(dshHome: string, profile: string,
  * @returns after inventory registration and directory creation; failures retain diagnostic files without deleting data.
  */
 export function prepareUserData(cfg: GatewayConfig, username: string, storage: PersonalRuntimeStorage = {}, homePath = join(cfg.usersRoot, username, 'home'), existingAccountHome = false): void {
+  personalRuntimeSystemUser(cfg, username)
   if (!isAbsolute(homePath)) throw new Error('User home must be an absolute local path')
   const requireHome = () => {
     const entry = lstatSync(homePath, { throwIfNoEntry: false })

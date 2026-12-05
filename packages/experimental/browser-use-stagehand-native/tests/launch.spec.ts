@@ -8,6 +8,7 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import type { SubprocessHandle, SubprocessOutcome, SubprocessSpawnSpec } from '@deepseek-ai/dsh-subprocess'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import { launchChromium } from '../src/launch.ts'
+import { bundledStagehandOrigin } from '../src/extension-origin.ts'
 import type { ChromiumLaunchConfig } from '../src/launch.ts'
 import { ResourceAcquisitionCleanupError } from '@deepseek-ai/dsh-experimental-browser-use-runtime'
 
@@ -37,6 +38,7 @@ async function owned(options: { missingStderr?: boolean } = {}) {
     done.resolve({ exitCode: 0, signal: null })
   })
   const handle: SubprocessHandle = {
+    pid: undefined,
     stdin: undefined, stdout: undefined, stderr: options.missingStderr ? undefined : stderr, control: undefined, collected: {},
     done: done.promise, terminate,
     async waitForExit() { if (range.error !== undefined) throw range.error; return range.confirmed },
@@ -71,6 +73,8 @@ it.each([true, false])('owns a profile and explicit Session through managed proc
   expect(spec.argv[0]).toBe(headless ? '/fixture/chrome' : '/custom/chrome')
   expect(spec.argv.includes('--headless=new')).toBe(headless)
   expect(spec.argv).toContain('--remote-debugging-port=0')
+  expect(spec.argv).toContain('--remote-debugging-address=127.0.0.1')
+  expect(spec.argv.filter(arg => arg.startsWith('--remote-allow-origins='))).toEqual([`--remote-allow-origins=${await bundledStagehandOrigin()}`])
   expect(spec.stdio).toEqual({ stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' })
   test.stderr.write('Chrome diagnostic\nDevTools listening on ws://localhost/browser/fixture\n')
   const browser = await opening

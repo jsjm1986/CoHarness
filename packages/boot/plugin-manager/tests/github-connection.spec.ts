@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { appendFileSync } from 'node:fs'
 import { createServer, type Socket } from 'node:net'
 import { createServer as createHttpServer } from 'node:http'
+import { PassThrough } from 'node:stream'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -11,6 +12,7 @@ import * as subprocess from 'execa'
 import { afterAll, beforeAll, expect, it, onTestFinished, vi } from 'vitest'
 import { checkGithubConnection } from '../src/github-connection.ts'
 import { parseInstallSpec } from '../src/install-spec.ts'
+import type { PackageProcessSpawn } from '../src/package-process.ts'
 import { isolateGitCommandLineConfig } from './git-environment.ts'
 
 vi.mock('execa', async (original) => {
@@ -143,6 +145,84 @@ it('bounds returned diagnostics while retaining Git stderr in the operation log'
   const result = await check('github:acme/plugin', 3000, 4)
   expect(result).toMatchObject({ output: '6789', truncated: true })
   expect(await readFile(result!.logPath, 'utf8')).toBe('0123456789')
+})
+
+it('writes managed Git diagnostics before releasing the request', async () => {
+  const { dir, env, controller } = await fixture()
+  const stdout = new PassThrough()
+  const stderr = new PassThrough()
+  stdout.end()
+  stderr.end('0123456789')
+  const waitForExit = vi.fn(async () => true)
+  const spawn = vi.fn<PackageProcessSpawn>(async () => ({
+    pid: undefined,
+    stdin: undefined, control: undefined, stdout, stderr, collected: {},
+    done: Promise.resolve({ exitCode: 128, signal: null }), terminate() {}, waitForExit,
+  }))
+  const result = await checkGithubConnection(parseInstallSpec('github:acme/plugin'), dir, {
+    env, timeoutMs: 3_000, outputBytes: 4, signal: controller.signal, spawn,
+  })
+  expect(result).toMatchObject({ exitCode: 128, truncated: true, output: '6789' })
+  expect(await readFile(result!.logPath, 'utf8')).toBe('0123456789')
+  expect(spawn).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    argv: ['git', '-c', 'credential.helper=', 'ls-remote', '--', 'https://github.com/acme/plugin', 'HEAD'],
+    resourceOrigin: 'infrastructure',
+  }))
+  expect(waitForExit).toHaveBeenCalledOnce()
+})
+
+it('reports a managed Git startup failure even when no streams were allocated', async () => {
+  const { dir, env, controller } = await fixture()
+  const cleaned = vi.fn(async () => true)
+  const result = await checkGithubConnection(parseInstallSpec('github:acme/plugin'), dir, {
+    env, timeoutMs: 3000, outputBytes: 400, signal: controller.signal,
+    spawn: async () => ({
+      pid: undefined,
+      stdin: undefined, stdout: undefined, stderr: undefined, control: undefined, collected: {},
+      done: Promise.resolve().then(() => { throw Object.assign(new Error('missing git'), { code: 'ENOENT' }) }),
+      terminate() {}, waitForExit: cleaned,
+    }),
+  })
+  expect(result?.exitCode).toBe(127)
+  expect(result?.output).toContain('missing git')
+  expect(cleaned).toHaveBeenCalledOnce()
+})
+
+it('reports a managed deadline even when Git exits normally after cancellation', async () => {
+  const { dir, env, controller } = await fixture()
+  const deadline = new AbortController()
+  const timer = vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(deadline.signal)
+  try {
+    const result = await checkGithubConnection(parseInstallSpec('github:acme/plugin'), dir, {
+      env, timeoutMs: 3000, outputBytes: 400, signal: controller.signal,
+      spawn: async () => {
+        deadline.abort()
+        return {
+          pid: undefined,
+          stdin: undefined, stdout: undefined, stderr: undefined, control: undefined, collected: {},
+          done: Promise.resolve({ exitCode: 0, signal: null }), terminate() {}, async waitForExit() { return true },
+        }
+      },
+    })
+    expect(result?.kind).toBe('timeout')
+    expect(result?.output).toContain('connection to github.com timed out after 3000ms')
+  } finally { timer.mockRestore() }
+})
+
+it('closes captured Git output when the managed range cannot be observed', async () => {
+  const { dir, env, controller } = await fixture()
+  const stderr = new PassThrough()
+  const terminate = vi.fn()
+  await expect(checkGithubConnection(parseInstallSpec('github:acme/plugin'), dir, {
+    env, timeoutMs: 3000, outputBytes: 400, signal: controller.signal,
+    spawn: async () => ({
+      pid: undefined,
+      stdin: undefined, stdout: undefined, stderr, control: undefined, collected: {},
+      done: Promise.resolve({ exitCode: 0, signal: null }), terminate, async waitForExit() { return false },
+    }),
+  })).rejects.toThrow('Package process exit could not be confirmed')
+  expect(stderr.destroyed).toBe(true)
+  expect(terminate).toHaveBeenCalledTimes(2)
 })
 
 it('reports a missing Git executable without classifying it as a network failure', async () => {

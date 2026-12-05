@@ -62,6 +62,21 @@ function sourceLabel(url: string, title: string | undefined): string {
   }
 }
 
+function literalInline(value: string): string {
+  return value.replace(/\s+/gu, ' ').trim().replace(/[\\`*_{}\[\]<>!~|]/gu, '\\$&')
+}
+
+function markdownDestination(value: string): string | undefined {
+  try {
+    const parsed = new URL(value)
+    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || parsed.username || parsed.password) return undefined
+    const destination = parsed.href === value + '/' ? value : parsed.href
+    return destination.replace(/[()]/gu, character => character === '(' ? '%28' : '%29')
+  } catch {
+    return undefined
+  }
+}
+
 /**
  * Format a search result as one model-facing text block.
  *
@@ -76,12 +91,13 @@ export function formatSearchOutput(result: WebSearchResult): string {
 
   if (result.sources.length > 0) {
     const lines = result.sources.map((source) => {
-      const label = sourceLabel(source.url, source.title)
+      const label = literalInline(sourceLabel(source.url, source.title))
+      const destination = markdownDestination(source.url)
       const meta: string[] = []
-      if (source.snippet !== undefined && source.snippet.length > 0) meta.push(source.snippet)
-      if (source.publishedAt !== undefined && source.publishedAt.length > 0) meta.push(`(${source.publishedAt})`)
+      if (source.snippet !== undefined && source.snippet.length > 0) meta.push(literalInline(source.snippet))
+      if (source.publishedAt !== undefined && source.publishedAt.length > 0) meta.push(`(${literalInline(source.publishedAt)})`)
       const suffix = meta.length > 0 ? ` — ${meta.join(' ')}` : ''
-      return `- [${label}](${source.url})${suffix}`
+      return destination === undefined ? `- ${label}${suffix}` : `- [${label}](${destination})${suffix}`
     })
     parts.push(`Sources:\n${lines.join('\n')}`)
   } else if (result.content === undefined || result.content.length === 0) {

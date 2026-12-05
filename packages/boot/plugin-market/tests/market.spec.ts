@@ -45,6 +45,7 @@ async function mount(config: Partial<{ indexes: string[]; fetchTimeoutMs: number
   onTestFinished(() => ctx.fiber.dispose())
   class Manager extends Service {
     constructor(inner: Context) { super(inner, 'pluginManager') }
+    approvedMarketIndexes() { return undefined }
     listBundles() { return Promise.resolve(options.bundles ?? []) }
     listVersionExemptions() { return { exemptions: options.exemptions ?? {}, warnings: [] } }
   }

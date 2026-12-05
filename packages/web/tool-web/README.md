@@ -13,7 +13,9 @@ Each tool is registered independently; a product that wants only one disables th
 
 ## Summary
 
-`dsh-tool-web` lets models search the web with `web_search` and retrieve pages with `web_fetch`. Choose it when an agent needs current information or full source text, and enable either tool independently through package configuration. Results label provider-controlled text as external and untrusted, while fetched HTML excludes active and hidden content. If a configured provider is missing or unavailable, the tool remains visible and returns a structured error the model can act on. Timeout and result-size limits are deployment settings rather than model arguments.
+Use `web_search` to find current information and `web_fetch` to retrieve full pages. Enable either independently in package configuration. Results mark provider text as untrusted, and fetched HTML excludes active and hidden content. A missing or unavailable provider leaves the tool visible and yields a structured error. Deployment settings control timeouts and result size.
+
+Search source titles and snippets render as literal inline text. Only HTTP(S) URLs without embedded credentials become citation links.
 
 ## Table of Contents
 

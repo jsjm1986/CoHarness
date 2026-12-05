@@ -6,10 +6,10 @@
 
 import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import LlmRuntime from '../src/index.ts'
+import LlmRuntime, { LlmAdapter } from '../src/index.ts'
 import { callConfigEquals, deepFreeze } from '../src/call-config.ts'
 import { ReasoningEffortId } from '../src/brand.ts'
-import type { GenerateOptions } from '../src/types.ts'
+import type { GenerateOptions, StreamChunk } from '../src/types.ts'
 
 describe('callConfigEquals', () => {
   it('compares every field, including the stop list element-wise', () => {
@@ -87,6 +87,33 @@ describe('deepFreeze', () => {
 })
 
 describe('agent-loop request identity', () => {
+  it('preserves the marked request origin when attaching managed cancellation', async () => {
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    try {
+      const owner = new AbortController()
+      ctx.provide('modelAccess', { decide: () => ({ allowed: true }), lifetimeSignal: owner.signal })
+      const runtime = ctx.llm
+      const inputs: GenerateOptions[] = []
+      ctx.on('llm/stream', (input, next) => { inputs.push(input); return next() })
+      class Adapter extends LlmAdapter {
+        async *stream(): AsyncIterable<StreamChunk> { yield { type: 'finish', reason: { kind: 'stop' } } }
+      }
+      runtime.registerAdapter(['mock'], new Adapter())
+      const input = Object.freeze({ provider: 'mock', model: 'model', messages: [], signal: new AbortController().signal })
+      for (const request of [runtime.markAgentLoopRequest(input), { ...input }]) {
+        for await (const chunk of runtime.stream(request)) expect(chunk.type).toBe('finish')
+      }
+      expect(inputs.map(request => runtime.isAgentLoopRequest(request))).toEqual([true, false])
+      expect(inputs[0]).not.toBe(input)
+      expect(Object.isFrozen(inputs[0])).toBe(true)
+      owner.abort()
+      expect(inputs[0]?.signal?.aborted).toBe(true)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('recognizes frozen requests only in their live owning service', async () => {
     const first = new Context(), second = new Context()
     await first.plugin(LlmRuntime)

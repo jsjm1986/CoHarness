@@ -80,7 +80,7 @@ A missing or unreadable local rollout leaves an issued prompt’s outcome unknow
 
 The default `codex` instance keeps its existing model route and `codex.jsonl` store. Other names receive separate deterministic routes and files derived from the full provider name. Names remain distinct on case-insensitive filesystems; removing one instance releases only its route. Renaming an instance changes its persistent identity and does not adopt another instance's bindings.
 
-When the `llm` service is mounted this provider also advertises `prepareContinuable`, so `ctx.subagents.startContinuable` accepts it — the Team roster's provider-selection channel included. A member child is an ordinary in-process Agent owned by the continuation manager (durable identity, inbox, persistence, restart); this package contributes only the model route: every member model call spawns `codex app-server --stdio`, attaches to the member's durable thread (`thread/resume` when bound, `thread/start` with `ephemeral: false` on the first turn), issues one turn, and disposes the process.
+This provider’s persistent member route follows the active `llm` service, including service replacement. `ctx.subagents.startContinuable` and the Team roster can start its members while the route is available. A member child is an ordinary in-process Agent owned by the continuation manager (durable identity, inbox, persistence, restart); this package contributes only the model route: every member model call spawns `codex app-server --stdio`, attaches to the member's durable thread (`thread/resume` when bound, `thread/start` with `ephemeral: false` on the first turn), issues one turn, and disposes the process.
 
 The binding store records the child ↔ thread mapping, pending prompt, acknowledged turn id, and consumed cursor. Recovery requires the exact prompt and successful terminal event for that id in the same rollout, with final text matching the terminal answer. Commentary, repeated prompt text, another turn, missing acknowledgments, failed turns, and corrupt or missing rollouts remain unknown and are never automatically resent. Healthy members still resume their durable thread. Without `llm`, continuable starts reject `UNSUPPORTED_CAPABILITY`.
 
@@ -177,7 +177,7 @@ Independent of the parent request cache. Reuse depends only on Codex's own provi
 
 #### What the model sees
 
-Through `dsh-tool-subagent`, a foreground call gives the parent the selected final Codex answer or an error containing the stop reason and optional safe diagnostic for a non-completed result. The diagnostic can distinguish a coarse action category, protocol stage, applicable numeric HTTP status, and observed process outcome without copying product prose or stderr. A background call first returns a Job id; the generic job controls later deliver a completion notice, expose the same final answer or failed status detail through `job_output`, and let `job_kill` request cancellation. Codex commentary, reasoning, tool activity, raw stderr, workspace diffs, usage, product ids, commands, paths, and protocol payloads are not copied into the parent Session.
+Through `dsh-tool-subagent`, a foreground call gives the parent the selected final Codex answer or an error containing the stop reason and optional safe diagnostic for a non-completed result. The diagnostic can distinguish a coarse action category, protocol stage, applicable numeric HTTP status, and observed process outcome without copying product prose or stderr. A background call first returns a Job id; the generic job controls later deliver a completion notice, expose the same final answer or failed status detail through `job_output`, and let `job_kill` request cancellation. Codex commentary, reasoning, tool activity, raw stderr, workspace diffs, usage, product ids, commands, paths, and protocol payloads stay outside the parent Session. The app-server uses stdout for JSON-RPC, and the one-shot provider forwards stderr to the Host’s diagnostic stream.
 
 #### Token effect
 
@@ -191,7 +191,7 @@ Append-only: foreground adds one result after the reusable parent prefix, while 
 
 - **Managed model control** — external starts and member turns follow the [shared parent-control restriction](../subagent/README.md#delegated-policy).
 
-- **One fresh process, thread, and turn per run** — there is no continuation, resume, pooling, progress stream, or product-session persistence.
+- **One fresh process per call**. One-shot runs use one ephemeral thread and return one final result. Persistent member calls reopen their durable thread in a fresh process.
 - **Static instance selection** — Profile rows fix provider names and tool bindings; calls cannot choose a provider dynamically, and every exposed tool needs a unique `toolName`.
 - **Authentication and account state remain native** — the Bundle supplies the CLI but does not create an account, log in, trust a project, or rewrite Codex settings; configuration and authentication failures surface with their lifecycle stage and the safe `unknown` fallback rather than a separate public taxonomy.
 - **The native platform payload is required at delegation time** — installs that omit optional dependencies, unsupported platforms, and missing or damaged payloads fail at the first run; there is no host-CLI fallback.

@@ -8,6 +8,7 @@ import type { SandboxExecutionPolicy } from '@deepseek-ai/dsh-sandbox'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type SubagentRuntime from '@deepseek-ai/dsh-subagent'
 import type { SubagentProvider, SubagentRun } from '@deepseek-ai/dsh-subagent'
+import { resolveChildDepth } from '@deepseek-ai/dsh-subagent'
 import { assertObjectJsonSchema } from '@deepseek-ai/dsh-tools'
 import type { ObjectJsonSchema } from '@deepseek-ai/dsh-tools'
 import { assertNever, snapshotJsonValue } from '@deepseek-ai/dsh-util-values'
@@ -22,6 +23,7 @@ import type { ChildStartRequest, WorkerInit } from './types.ts'
 interface ChildRecord {
   readonly callId: number
   readonly run: SubagentRun
+  reportedStart: boolean
   disposal?: Promise<void>
 }
 
@@ -56,6 +58,7 @@ function childRequest(value: unknown): ChildStartRequest {
     schema = candidate
   }
   return {
+    seq: agentSequence(request.seq),
     prompt,
     ...provider === undefined ? {} : { provider },
     ...model === undefined ? {} : { model },
@@ -63,11 +66,17 @@ function childRequest(value: unknown): ChildStartRequest {
   }
 }
 
+function agentSequence(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) {
+    throw new Error('workflow agent sequence must be a positive integer')
+  }
+  return value
+}
+
 function agentInfo(value: unknown): WorkflowAgentInfo {
   const info = object(value)
-  if (!Number.isSafeInteger(info.seq) || (info.seq as number) < 1) throw new Error('workflow agent sequence must be a positive integer')
   return {
-    seq: info.seq as number,
+    seq: agentSequence(info.seq),
     label: text(info.label, 'agent label'),
     childId: SessionId(text(info.childId, 'child id')),
     ...info.phase === undefined ? {} : { phase: text(info.phase, 'agent phase') },
@@ -117,10 +126,10 @@ export class PtcWorkflowRun implements WorkflowRun {
   readonly result: Promise<WorkflowResult>
   private readonly controller = new AbortController()
   private readonly executionScope: ExecutionInheritance | undefined
+  private readonly reservedSequences = new Set<number>()
   private readonly children = new Map<number, ChildRecord>()
   private readonly pending = new Set<Promise<unknown>>()
   private readonly liveAgents = new Map<number, WorkflowAgentInfo>()
-  private started = 0
   private terminal = false
   private cancelReason: string | undefined
   private disposed: Promise<void> | undefined
@@ -223,16 +232,23 @@ export class PtcWorkflowRun implements WorkflowRun {
 
   private async startChild(request: ChildStartRequest): Promise<PtcJsonValue> {
     this.requireActive()
-    const callId = ++this.started
+    const callId = request.seq
+    if (callId > this.init.limits.maxTotalAgents || this.reservedSequences.has(callId)) {
+      throw new Error('workflow child sequence is unavailable in this run')
+    }
+    this.reservedSequences.add(callId)
     const start = () => {
       this.requireActive()
       if (this.subagents.getProvider(this.provider.name) !== this.provider) {
         throw new WorkflowError(`subagent provider "${this.provider.name}" changed after workflow admission; start a new workflow`, 'AGENT_START')
       }
+      const maxDepth = this.subagents.resolveMaxDepth()
+      resolveChildDepth(this.parent, maxDepth)
       return this.subagents.start(this.provider.name, {
         prompt: [{ type: 'text', text: request.prompt }],
         parent: this.parent,
         signal: this.controller.signal,
+        ...this.provider.capabilities.depthLimit && maxDepth !== undefined ? { maxDepth } : {},
         ...request.schema === undefined ? {} : { outputSchema: request.schema },
         ...request.provider === undefined && request.model === undefined ? {} : {
           agentOptions: {
@@ -245,7 +261,7 @@ export class PtcWorkflowRun implements WorkflowRun {
     const authority = executionAuthorityOf(this.ctx)
     const run = await (authority === undefined || this.executionScope === undefined ? start()
       : authority.runCaptured(this.parent, this.executionScope, start))
-    const record: ChildRecord = { callId, run }
+    const record: ChildRecord = { callId, run, reportedStart: false }
     this.children.set(callId, record)
     // A provider can publish after the signal fired while startup was pending.
     if (this.controller.signal.aborted) {
@@ -297,14 +313,33 @@ export class PtcWorkflowRun implements WorkflowRun {
     switch (event.type) {
       case 'phase': this.observer.phase(event.title); break
       case 'log': this.observer.log(event.message); break
-      case 'agent-start':
-        this.liveAgents.set(event.info.seq, event.info)
-        this.observer.agentStart(event.info)
+      case 'agent-start': {
+        const child = this.progressChild(event.info)
+        if (child.reportedStart) throw new Error('workflow child start was already recorded')
+        child.reportedStart = true
+        const info = { ...event.info, childId: child.run.id }
+        this.liveAgents.set(info.seq, info)
+        this.observer.agentStart(info)
         break
-      case 'agent-end': this.endAgent(event.info); break
+      }
+      case 'agent-end': {
+        const child = this.progressChild(event.info)
+        if (!child.reportedStart) throw new Error('workflow child has no recorded start')
+        const info = this.liveAgents.get(event.info.seq)
+        if (info !== undefined) this.endAgent({ ...info, outcome: event.info.outcome })
+        break
+      }
       /* v8 ignore next -- progress() validates the closed message union before dispatch. */
       default: assertNever(event, 'workflow progress')
     }
+  }
+
+  private progressChild(info: WorkflowAgentInfo): ChildRecord {
+    const child = this.children.get(info.seq)
+    if (child === undefined || child.run.id !== info.childId) {
+      throw new Error('workflow child progress does not match an active child in this run')
+    }
+    return child
   }
 
   private endAgent(info: WorkflowAgentEndInfo): void {
@@ -313,7 +348,7 @@ export class PtcWorkflowRun implements WorkflowRun {
   }
 
   private cancelled(): WorkflowResult {
-    return { value: null, stopReason: 'cancelled', error: `workflow run cancelled: ${this.cancelReason}`, agentsStarted: this.started }
+    return { value: null, stopReason: 'cancelled', error: `workflow run cancelled: ${this.cancelReason}`, agentsStarted: this.reservedSequences.size }
   }
 
   private async drive(): Promise<WorkflowResult> {
@@ -338,12 +373,12 @@ export class PtcWorkflowRun implements WorkflowRun {
       }))
       this.terminal = true
       if (this.cancelReason !== undefined) result = this.cancelled()
-      else if (outcome.error !== undefined) result = { value: null, stopReason: 'error', error: `workflow execution failed (${outcome.error.kind}): ${outcome.error.message}`, agentsStarted: this.started }
+      else if (outcome.error !== undefined) result = { value: null, stopReason: 'error', error: `workflow execution failed (${outcome.error.kind}): ${outcome.error.message}`, agentsStarted: this.reservedSequences.size }
       else result = workflowResult(outcome.value)
     } catch (error: unknown) {
       this.terminal = true
       result = this.cancelReason === undefined
-        ? { value: null, stopReason: 'error', error: renderThrown(error), agentsStarted: this.started }
+        ? { value: null, stopReason: 'error', error: renderThrown(error), agentsStarted: this.reservedSequences.size }
         : this.cancelled()
     } finally {
       this.terminal = true

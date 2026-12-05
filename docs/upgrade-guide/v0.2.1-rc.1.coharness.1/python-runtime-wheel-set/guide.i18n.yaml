@@ -1,0 +1,19 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.1-rc.1.coharness.1/python-runtime-wheel-set/guide.md
+document:
+  en: 6fcf60caa47f4d3c1df43d13fc96385a37937d37
+  zh: 8a020b00b06f74a7ade9cc7c5c87675cd3822ee1
+/:
+  en: d65da78163510a02
+  zh: ea624b366d60c7b4
+/carry-the-python-runtime-wheel-set:
+  en: b4af47af31c981f9
+  zh: 2ad2a3509e0607e0
+/carry-the-python-runtime-wheel-set/change:
+  en: c40da29fb2985ca2
+  zh: fdcd1c902e07c359
+/carry-the-python-runtime-wheel-set/migration:
+  en: 91d527d9e6396fc1
+  zh: aa1ed988dc250d29

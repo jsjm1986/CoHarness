@@ -137,21 +137,23 @@ function uploadNetworkError(status: number): Error {
 export function createUserDocClient(requestUrl: (url: string) => string = url => url,
   location?: () => UserDocScope | undefined): UserDocClient {
   const address = (path: string): string => requestUrl(userDocLocationUrl(path, location?.()))
-  const scopedRequest = <T>(input: RequestInfo | URL, init?: RequestInit): Promise<T> => requestJson<T>(address(typeof input === 'string' ? input : 'href' in input ? input.href : input.url), init)
+  const scopedRequest = <T>(path: string, init?: RequestInit): Promise<T> => requestJson<T>(address(path), init)
   return {
-    list: signal => scopedRequest<UserDocListResponse>(address(ROOT), signal === undefined ? {} : { signal }),
+    list: signal => scopedRequest<UserDocListResponse>(ROOT, signal === undefined ? {} : { signal }),
     upload: (file, signal, onProgress) => {
-      const query = new URL(address(ROOT), 'http://dsh.internal').search
+      const owner = address(ROOT)
+      const root = owner.replace(/[?#].*$/u, '')
+      const query = new URL(owner, 'http://dsh.internal').search
       return resumableUpload(file, '' as UserDocDirectoryIdType, signal, onProgress, {
-        root: ROOT, query, resumeNamespace: query,
-        requestJson: scopedRequest,
+        root, query, resumeNamespace: root === ROOT ? query : root + query,
+        requestJson,
         networkError: uploadNetworkError,
         responseError: errorFrom,
       })
     },
     remove: async (docId, signal) => {
       try {
-        await scopedRequest<undefined>(address(`${ROOT}?id=${encodeURIComponent(docId)}`),
+        await scopedRequest<undefined>(`${ROOT}?id=${encodeURIComponent(docId)}`,
           signal === undefined ? { method: 'DELETE' } : { method: 'DELETE', signal })
       } catch (error) {
         if (error instanceof UserDocServiceUnavailableError) return
@@ -159,7 +161,7 @@ export function createUserDocClient(requestUrl: (url: string) => string = url =>
         throw error
       }
     },
-    transfer: (request, signal) => scopedRequest<UserDocTransferResponse>(address(TRANSFER_PATH), {
+    transfer: (request, signal) => scopedRequest<UserDocTransferResponse>(TRANSFER_PATH, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(request),

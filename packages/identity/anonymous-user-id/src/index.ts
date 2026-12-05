@@ -17,7 +17,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { closeSync, constants, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { Branded } from '@deepseek-ai/dsh-brand'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
@@ -42,25 +42,54 @@ export interface AnonymousUserIdOptions {
 /** Process-lifetime memo keyed by resolved file path, so distinct test homes never share an id. */
 const memo = new Map<string, { id: AnonymousUserId; inventory: string | undefined }>()
 
-/** Read a valid persisted id from the file, or `undefined` when absent/corrupt. */
-function readPersistedId(file: string): AnonymousUserId | undefined {
-  let text: string
+type PersistedId =
+  | { kind: 'present'; id: AnonymousUserId }
+  | { kind: 'corrupt'; dev: bigint; ino: bigint }
+  | { kind: 'missing' | 'unavailable' }
+
+/** The anonymous ID is read from an opened regular file with the observed identity. */
+function readPersistedId(file: string): PersistedId {
   try {
-    text = readFileSync(file, 'utf8')
+    const entry = lstatSync(file, { bigint: true, throwIfNoEntry: false })
+    if (entry === undefined) return { kind: 'missing' }
+    if (!entry.isFile()) return { kind: 'unavailable' }
+    const handle = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW)
+    try {
+      const opened = fstatSync(handle, { bigint: true })
+      if (!opened.isFile() || opened.dev !== entry.dev || opened.ino !== entry.ino) return { kind: 'unavailable' }
+      const value = readFileSync(handle, 'utf8').trim()
+      return UUID_PATTERN.test(value)
+        ? { kind: 'present', id: value as AnonymousUserId }
+        : { kind: 'corrupt', dev: opened.dev, ino: opened.ino }
+    } finally { closeSync(handle) }
   } catch {
-    // Absent or unreadable: the caller mints and persists a fresh id.
-    return undefined
+    // Unreadable files leave identity persistence best-effort for this run.
+    return { kind: 'unavailable' }
   }
-  const value = text.trim()
-  return UUID_PATTERN.test(value) ? (value as AnonymousUserId) : undefined
+}
+
+/** Publish a complete private UUID line or adopt the winner of first creation. */
+function persistId(file: string, created: AnonymousUserId): AnonymousUserId {
+  const temporary = `${file}.${randomUUID()}.tmp`
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
+  const handle = openSync(temporary, 'wx', 0o600)
+  try {
+    try { writeFileSync(handle, `${created}\n`, 'utf8') } finally { closeSync(handle) }
+    const current = readPersistedId(file)
+    if (current.kind === 'present') return current.id
+    if (current.kind === 'missing') linkSync(temporary, file)
+    if (current.kind === 'corrupt') {
+      const latest = lstatSync(file, { bigint: true })
+      if (latest.isFile() && latest.dev === current.dev && latest.ino === current.ino) renameSync(temporary, file)
+    }
+    return created
+  } finally { rmSync(temporary, { force: true }) }
 }
 
 /**
  * Return the harness home's anonymous user id, creating and persisting one on
- * first use. A concurrent first launch is settled by an exclusive-create
- * write: the loser rereads the winner's id. (A reread landing in the winner's
- * narrow create-to-write window can still yield two per-process ids for that
- * run; the next launch converges on the persisted one.) Persistence is
+ * first use. A concurrent first launch publishes a complete file, and the
+ * losing process reads the winner's ID. Persistence is
  * best-effort — a write failure (read-only home) still returns a usable id
  * for the current run so feedback and telemetry are never blocked. Managed
  * deployments record ownership on first lookup and when the explicitly
@@ -80,29 +109,18 @@ export function getOrCreateAnonymousUserId(options: AnonymousUserIdOptions = {})
     return cached.id
   }
 
-  let id = readPersistedId(file)
-  if (id === undefined) {
+  const persisted = readPersistedId(file)
+  let id: AnonymousUserId
+  if (persisted.kind === 'present') id = persisted.id
+  else {
     const generate = options.randomUUID ?? randomUUID
     const created = generate() as AnonymousUserId
     try {
-      mkdirSync(dirname(file), { recursive: true })
-      writeFileSync(file, `${created}\n`, { encoding: 'utf8', flag: 'wx' })
-      id = created
+      id = persisted.kind === 'unavailable' ? created : persistId(file, created)
     } catch {
-      // A wx refusal (EEXIST) covers both a concurrent winner and a
-      // pre-existing corrupt file: the reread adopts a valid winner, and an
-      // invalid reread falls through to the overwrite path. Non-EEXIST
-      // failures (read-only home) land there too, accepted best-effort below.
-      id = readPersistedId(file)
-      if (id === undefined) {
-        try {
-          writeFileSync(file, `${created}\n`, 'utf8')
-        } catch {
-          // Best-effort persistence: keep the fresh id in memory even when the
-          // home is unwritable, so this run still reports a consistent id.
-        }
-        id = created
-      }
+      // A concurrent publisher may already have committed; read its complete ID.
+      const winner = readPersistedId(file)
+      id = winner.kind === 'present' ? winner.id : created
     }
   }
   memo.set(file, { id, inventory })

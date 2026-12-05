@@ -1,5 +1,8 @@
 /** Linux cgroup ownership for one recoverable local Runtime generation. */
 import { randomUUID } from 'node:crypto'
+import { constants } from 'node:fs'
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { runGatewayChildCommand } from './child-command.ts'
 import type { LocalRuntimeOwnerRecord } from './local-runtime-owner.ts'
 
@@ -64,8 +67,12 @@ export function localLinuxRuntimeCommand(record: LocalRuntimeOwnerRecord, mode: 
  * @returns whether the manager confirms no remaining processes; query failures propagate.
  */
 export async function localLinuxRuntimeEmpty(record: LocalRuntimeOwnerRecord, timeoutMs: number): Promise<boolean> {
-  const { stdout } = await runGatewayChildCommand('systemctl', ['--user', 'show', localRuntimeSlice(record),
-    '--property=LoadState', '--property=ActiveState', '--property=TasksCurrent'], timeoutMs)
+  return (await observeSlice(localRuntimeSlice(record), timeoutMs)).empty
+}
+
+async function observeSlice(slice: string, timeoutMs: number): Promise<{ empty: boolean; controlGroup: string }> {
+  const { stdout } = await runGatewayChildCommand('systemctl', ['--user', 'show', slice,
+    '--property=LoadState', '--property=ActiveState', '--property=TasksCurrent', '--property=ControlGroup'], timeoutMs)
   const fields = new Map<string, string>()
   for (const line of stdout.trim().split(/\r?\n/u)) {
     const split = line.indexOf('=')
@@ -73,10 +80,11 @@ export async function localLinuxRuntimeEmpty(record: LocalRuntimeOwnerRecord, ti
     fields.set(line.slice(0, split), line.slice(split + 1))
   }
   const load = fields.get('LoadState'), active = fields.get('ActiveState'), tasks = fields.get('TasksCurrent')
-  if (fields.size !== 3 || !['loaded', 'not-found'].includes(load ?? '')
+  const controlGroup = fields.get('ControlGroup')
+  if (fields.size !== 4 || controlGroup === undefined || !['loaded', 'not-found'].includes(load ?? '')
     || !['active', 'activating', 'deactivating', 'inactive', 'failed'].includes(active ?? '')
     || tasks !== '[not set]' && !/^\d+$/u.test(tasks ?? '')) throw new Error('Invalid local Runtime slice observation')
-  return tasks === '0' || ['inactive', 'failed'].includes(active!) && tasks === '[not set]'
+  return { empty: tasks === '0' || ['inactive', 'failed'].includes(active!) && tasks === '[not set]', controlGroup }
 }
 
 /**
@@ -85,13 +93,23 @@ export async function localLinuxRuntimeEmpty(record: LocalRuntimeOwnerRecord, ti
  * @param timeoutMs - control-command deadline.
  */
 export async function stopLocalLinuxRuntime(record: LocalRuntimeOwnerRecord, timeoutMs: number): Promise<void> {
-  if (!await localLinuxRuntimeEmpty(record, timeoutMs)) {
+  const slice = localRuntimeSlice(record)
+  const { empty, controlGroup } = await observeSlice(slice, timeoutMs)
+  if (!empty && controlGroup !== '') {
+    const components = controlGroup.slice(1).split('/')
+    if (!controlGroup.startsWith('/') || components.at(-1) !== slice
+      || components.some(component => component === '' || component === '.' || component === '..' || component.includes('\0'))) {
+      throw new Error('Invalid local Runtime slice cgroup')
+    }
     try {
-      await runGatewayChildCommand('systemctl', ['--user', 'kill', '--kill-who=all', '--signal=SIGKILL', localRuntimeSlice(record)], timeoutMs)
+      await writeFile(join('/sys/fs/cgroup', ...components, 'cgroup.kill'), '1\n', {
+        flag: constants.O_WRONLY | constants.O_NOFOLLOW,
+      })
     } catch (error) {
-      if (!await localLinuxRuntimeEmpty(record, timeoutMs)) throw error
+      // An inaccessible cgroup kill file leaves subtree termination to the slice's systemd stop job.
+      if (!['ENOENT', 'EACCES', 'EPERM', 'EROFS'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
     }
   }
-  await runGatewayChildCommand('systemctl', ['--user', 'stop', localRuntimeSlice(record)], timeoutMs)
-  if (!await localLinuxRuntimeEmpty(record, timeoutMs)) throw new Error('Local Runtime descendant slice remains occupied')
+  await runGatewayChildCommand('systemctl', ['--user', 'stop', slice], timeoutMs)
+  if (!(await observeSlice(slice, timeoutMs)).empty) throw new Error('Local Runtime descendant slice remains occupied')
 }

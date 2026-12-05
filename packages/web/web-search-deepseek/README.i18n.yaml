@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/web/web-search-deepseek/README.md
 document:
-  en: cdf6b9b779c7f4a8a32374b89a03e767da9a3f11
-  zh: e00ae2ba7c0e3d0e9125da299a1865472bc23c1c
+  en: ccfe6a8fc838a6bf90da8cccbd4cf09235277576
+  zh: 78b473721dd08bd9660499d60943fdc45ac17613
 /:
   en: d3ed4f8639422b9d
   zh: 35c2ac10b0158bd3
@@ -36,8 +36,8 @@ document:
   en: 04f68918bbb03d18
   zh: 75a5bd71dfd93986
 /deepseek-ai-dsh-web-search-deepseek/use-this-package/failures-and-recovery:
-  en: e1b52ccdc7a9de60
-  zh: 7d5567185472e8a1
+  en: 71c8d85dd8493069
+  zh: 39189cb532f5fc40
 /deepseek-ai-dsh-web-search-deepseek/understand-the-implementation:
   en: 9842c69ad3636bb3
   zh: 3cdc3f816cbdd0cb

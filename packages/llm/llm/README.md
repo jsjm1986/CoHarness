@@ -27,6 +27,8 @@ Use `@deepseek-ai/dsh-llm` to stream model calls through configured provider ada
 
 `listModels` describes models offered by catalog-driven interfaces. Core resolution and streaming can still accept unlisted ids. The GUI requires catalog membership for selection and submission; adapters intended for GUI use must implement `listModels` and advertise their available models. The base implementation returns an empty list and therefore offers no GUI models.
 
+Adapters doing asynchronous catalog work must observe the `listModels` signal and settle after their cleanup finishes. Unloading an adapter registration cancels its catalog reads and waits for their settlement.
+
 Any composition that calls a model provider — an agent loop, a session-title generator, a compaction summarizer — streams its requests through this service. Mount it together with at least one provider adapter. `streamCloseTimeoutMs` bounds adapter iterator cleanup and defaults to 1,000 ms; provider wire configuration belongs to adapter plugins.
 
 ### When to choose it
@@ -118,11 +120,11 @@ Each `LlmRuntime` records the exact requests its loops assemble. The loop record
 
 ### Main flow
 
-Actual model adapter dispatch awaits a model permit; replay or middleware that supplies its own stream consumes none. The `llm/pre-dispatch` waterfall rechecks current authorization after admission, before calling the pinned adapter generation. `resourceOrigin` selects execution, interactive, or infrastructure ownership and is removed before adapter delivery. Cancellation combines caller and lease signals. Normal completion, rejection, or a successful terminal iterator return confirms cleanup; missing, failed, timed-out, or nonterminal cleanup retains uncertain accounting.
+Actual model adapter dispatch awaits a model permit; replay or middleware that supplies its own stream consumes none. The `llm/pre-dispatch` waterfall rechecks current authorization after admission, before calling the pinned adapter generation. `resourceOrigin` selects execution, interactive, or infrastructure ownership and is removed before adapter delivery. Cancellation combines caller and lease signals.
 
 A physical model stream retains its resource provider and managed requirement before middleware starts. Preparation, admission and final request dispatch require the same live provider; withdrawal, replacement or a newly required missing provider returns `RESOURCE_BUDGET_UNAVAILABLE` without sending the request. An acquired permit returns to its original provider. Retry with a new stream after restoring admission. Orchestration turns reserve no model capacity; their nested model requests capture their own current provider.
 
-If adapter iterator cleanup exceeds `streamCloseTimeoutMs`, the original permit remains occupied while cleanup is uncertain. A later terminal acknowledgement from the same iterator releases that permit. Missing, rejected, or nonterminal acknowledgements leave it occupied. A completed stream awaits lease release. Providers may acknowledge the handoff once they own completion through teardown.
+The original model permit remains occupied when adapter iterator cleanup exceeds `streamCloseTimeoutMs` or the adapter reports pending transport cleanup. A reported timeout keeps its normal failure code and returns before that transport settles. The runtime releases the permit once the same iterator and all reported transport cleanup confirm shutdown. Missing, rejected, or nonterminal acknowledgements retain uncertain occupation. A confirmed stream awaits lease release, and permit providers may acknowledge after taking ownership of the delivery through their own teardown.
 
 `LlmAdapter.callKind` defaults to `model`. Registration captures `orchestration` for an adapter whose turn drives separately governed model requests. Its outer call uses `llm/orchestration`, retains required policy-owner checks and prepared generation, and consumes no model permit, route authorization or model-metering middleware. Each nested request must use an ordinary or delegated model operation with its own authorization, permit and actual usage. Native operation factories reject orchestration routes; mutable middleware cannot reroute a call across execution kinds.
 

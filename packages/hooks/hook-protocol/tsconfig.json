@@ -9,6 +9,9 @@
   ],
   "references": [
     {
+      "path": "../../sandbox/sandbox-policy"
+    },
+    {
       "path": "../../core/session"
     },
     {

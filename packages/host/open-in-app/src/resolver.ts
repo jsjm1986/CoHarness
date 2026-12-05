@@ -47,6 +47,7 @@ export type OpenInAppLauncher = (
   args: readonly string[],
   options: {
     readonly watchMs: number
+    readonly signal?: AbortSignal | undefined
     readonly env?: Readonly<Record<string, string>> | undefined
     readonly windowsHide?: boolean | undefined
   },
@@ -73,6 +74,7 @@ export type OpenInAppLaunchOutcome = 'launched' | 'missing' | 'failed' | 'refuse
  */
 export const launchDetachedApp: OpenInAppLauncher = (command, args, options) =>
   new Promise((resolve, reject) => {
+    options.signal?.throwIfAborted()
     const child = spawn(command, [...args], {
       detached: true,
       stdio: 'ignore',
@@ -84,10 +86,13 @@ export const launchDetachedApp: OpenInAppLauncher = (command, args, options) =>
       if (settled) return
       settled = true
       clearTimeout(watch)
+      options.signal?.removeEventListener('abort', abort)
       child.unref()
       outcome()
     }
     const watch = setTimeout(() => { settle(resolve) }, options.watchMs)
+    const abort = (): void => { settle(() => { reject(new Error('Application launch observation cancelled', { cause: options.signal?.reason })) }) }
+    options.signal?.addEventListener('abort', abort, { once: true })
     child.on('error', (error) => { settle(() => { reject(error) }) })
     child.on('exit', (code, signalName) => {
       if (code === 0) settle(resolve)
@@ -97,6 +102,8 @@ export const launchDetachedApp: OpenInAppLauncher = (command, args, options) =>
 
 /** Injectable platform facts for deterministic tests. */
 export interface OpenInAppInternals {
+  /** Lifetime for catalog probes and the launch observer. */
+  signal?: AbortSignal
   platform?: NodeJS.Platform
   /** SSH launch fact from the inherited process layer, independent of `.env` values. */
   ssh?: boolean
@@ -114,6 +121,7 @@ export interface OpenInAppInternals {
 
 /** Platform facts after the one explicit defaulting step at each public entry. */
 export interface ResolvedInternals {
+  signal?: AbortSignal | undefined
   platform: NodeJS.Platform
   ssh: boolean
   applicationRoots: readonly string[]
@@ -139,6 +147,7 @@ export function resolveInternals(internals: OpenInAppInternals): ResolvedInterna
     throw new Error('open-in-app: internals.resolveExecutable is required (the subprocess capability provides it)')
   }
   return {
+    signal: internals.signal,
     platform: internals.platform ?? osPlatform(),
     ssh: internals.ssh ?? false,
     applicationRoots: internals.applicationRoots ?? ['/Applications', join(home, 'Applications')],
@@ -168,7 +177,9 @@ export async function output(
   command: string, args: readonly string[], timeoutMs: number, internals: ResolvedInternals,
 ): Promise<string | null> {
   try {
-    const { stdout } = await internals.run(command, args, AbortSignal.timeout(timeoutMs), 'hidden')
+    const timeout = AbortSignal.timeout(timeoutMs)
+    const signal = internals.signal === undefined ? timeout : AbortSignal.any([internals.signal, timeout])
+    const { stdout } = await internals.run(command, args, signal, 'hidden')
     return stdout
   } catch {
     // Swallows spawn, non-zero-exit, and timeout-abort failures alike: a
@@ -686,7 +697,7 @@ function isMissingExecutable(error: unknown): boolean {
 function runShellOpen(
   path: string, watchMs: number, internals: ResolvedInternals,
 ): Promise<OpenInAppLaunchOutcome> {
-  const opening = openNativePath(path, new AbortController().signal, {
+  const opening = openNativePath(path, internals.signal ?? new AbortController().signal, {
     platform: internals.platform, run: internals.run, env: internals.env,
   })
   return new Promise((resolve) => {
@@ -720,6 +731,7 @@ async function runLaunch(
       try {
         await internals.launch(launch.command, launchArgs(launch.args, path), {
           watchMs,
+          signal: internals.signal,
           ...(launch.env === undefined ? {} : { env: launch.env }),
           ...(launch.windowsHide === undefined ? {} : { windowsHide: launch.windowsHide }),
         })

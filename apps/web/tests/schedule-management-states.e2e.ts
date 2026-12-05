@@ -326,9 +326,27 @@ describe.skipIf(webSnapshotMode() === 'record')('web e2e: Schedule environment a
         await disclosure.press('Enter')
         expect(await disclosure.getAttribute('aria-expanded')).toBe('false')
       }
-      expect(await world.ctx.schedule.catalog()).toHaveLength(1)
+      const tasks = await world.ctx.schedule.catalog()
+      expect(tasks).toHaveLength(1)
       await page.getByRole('button', { name: 'Open task details: Read the long release checklist', exact: true }).click()
       await auditWorkflowState(page, 'schedule', 'tool-created-task-detail', page.getByRole('complementary', { name: 'Task details' }))
+      const when = tasks[0]!.scheduledAt
+      const [english, chinese] = await page.evaluate(timestamp => (['en', 'zh-CN'] as const).map(locale =>
+        new Intl.DateTimeFormat(locale, {
+          year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', timeZoneName: 'short',
+        }).format(new Date(timestamp))) as [string, string], when)
+      const disclosure = pending.locator('[data-disclosure-row][role="button"]').first()
+      await disclosure.click()
+      await pending.getByText(english, { exact: true }).waitFor()
+      await pending.getByRole('button', { name: 'Open details in sidebar', exact: true }).click()
+      const panel = page.locator('[data-sidebar-right-panel]')
+      await panel.getByText(english, { exact: true }).waitFor()
+      await page.getByRole('button', { name: 'Settings', exact: true }).click()
+      await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'English' }).click()
+      await page.getByRole('menuitem', { name: '中文' }).click()
+      await page.getByRole('dialog', { name: '设置' }).getByRole('button', { name: '关闭' }).click()
+      await pending.getByText(chinese, { exact: true }).waitFor()
+      await panel.getByText(chinese, { exact: true }).waitFor()
     } finally {
       release.resolve(undefined); stop()
       try { await browser?.close() }

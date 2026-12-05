@@ -27,14 +27,7 @@ export function defineReleasedPayloadDisposition(
 
 const disposition = defineReleasedPayloadDisposition
 
-/**
- * Frozen released-v0 event and payload-member inventory.
- * Every listed member is preserved by the identity edge. Members in `opaque`
- * remain lossless JSON without nested Session-sequence interpretation. Nested
- * merge-extensible discriminants validate known variants and preserve
- * unknown variants as owner-opaque JSON.
- */
-export const RELEASED_V0_EVENT_DISPOSITIONS: Readonly<Record<string, ReleasedV0PayloadDisposition>> = Object.freeze({
+const releasedV0Dispositions: Record<string, ReleasedV0PayloadDisposition> = {
   'agent-preset/selected': disposition(['agentPreset']),
   'agent/inbox/spliced': disposition(
     ['target', 'start', 'inserted'],
@@ -123,7 +116,18 @@ export const RELEASED_V0_EVENT_DISPOSITIONS: Readonly<Record<string, ReleasedV0P
   'turn/start': disposition(['turn']),
   'user/message': disposition(['role', 'id', 'content', 'source']),
   'web/deepseek-search-llm-request': disposition(['endpoint', 'apiVersion', 'body']),
-})
+}
+
+/**
+ * Frozen released-v0 event and payload-member inventory.
+ * Every listed member is preserved by the identity edge. Members in `opaque`
+ * remain lossless JSON without nested Session-sequence interpretation. Nested
+ * merge-extensible discriminants validate known variants and preserve
+ * unknown variants as owner-opaque JSON.
+ */
+export const RELEASED_V0_EVENT_DISPOSITIONS = Object.freeze(Object.assign(
+  Object.create(null) as Record<string, ReleasedV0PayloadDisposition>, releasedV0Dispositions,
+))
 
 /** Stable sorted released-v0 event inventory. */
 export const RELEASED_V0_EVENT_TYPES: readonly string[] = Object.freeze(

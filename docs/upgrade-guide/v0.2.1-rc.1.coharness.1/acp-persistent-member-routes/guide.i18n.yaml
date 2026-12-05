@@ -1,0 +1,19 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.1-rc.1.coharness.1/acp-persistent-member-routes/guide.md
+document:
+  en: 20d24297e8bd9ff3cc1dabfdf4f5174eb9e8d292
+  zh: a0515c22f559dfd8a175ef9923ef9593343613bf
+/:
+  en: 33d0ee652cecb5d0
+  zh: 89b460b064768159
+/persistent-members-of-named-acp-providers:
+  en: 0cc210ee0a225f0b
+  zh: d436022f1fcd9da4
+/persistent-members-of-named-acp-providers/change:
+  en: bcb8a5eff0fc49c5
+  zh: 8ccf3ea979a928ac
+/persistent-members-of-named-acp-providers/migration:
+  en: 5026388b8aec5a8b
+  zh: 64b08858dcab151c

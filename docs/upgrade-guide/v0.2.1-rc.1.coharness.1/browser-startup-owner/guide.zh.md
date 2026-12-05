@@ -21,3 +21,4 @@ Worker 构造与不确定性报告同时失败时，保留两项原因和原报�
 2. 恢复准入后，以新的浏览器操作重试被拒绝的启动。不要复用或转移旧额度。
 3. 直接调用 `openBrowserWorker` 且保留可变化提供方的调用者，可以传入 `admission.assertOwnership`。`admission.budget` 为 undefined 时，在该检查下允许独立分配。直接调用 `launchChromium` 可以传入可选的第五个所有者检查参数。省略时保留传入的提供方。参见[提供方参考](../../../../packages/experimental/browser-use-stagehand-native/README.zh.md)。
 4. 直接调用 Worker 的代码必须保留 `ResourceAcquisitionCleanupError.cleanup`，在记账恢复后重试；原报告未获确认期间不要丢弃其占用。
+5. `launch` 模式由提供方自动设置 Chromium 调试来源。本地自管的 `attach` 浏览器需要把 `--remote-allow-origins` 的通配符换成已安装 Stagehand 扩展的 `chrome-extension://<extension-id>`，并把调试端口绑定到回环地址。

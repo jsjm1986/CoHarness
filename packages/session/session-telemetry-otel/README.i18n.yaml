@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/session/session-telemetry-otel/README.md
 document:
-  en: dd6b5d0040c9ea8200b6038488baa7af31dafc49
-  zh: a0e46e6041cceff2e76e44d0038b81890c56d4f3
+  en: 8b3d422ea5872a824dfa3fce646e084bb761d0a8
+  zh: 2d14a8e84addffb51707625d02a5573e27a8256e
 /:
   en: 255ab2e2d7cdf5b7
   zh: 61495d48365178df
 /deepseek-ai-dsh-session-telemetry-otel:
-  en: 2adfae09b048346d
-  zh: d66e3e6c661fd7aa
+  en: b8b0545ad18aea42
+  zh: 259927a51d0b6991
 /deepseek-ai-dsh-session-telemetry-otel/summary:
   en: 6b5e57117bbe75a1
   zh: 7e45ce6130eac0fc
@@ -18,14 +18,14 @@ document:
   en: 07b0c23ae611283e
   zh: a9eaf3f3ca02632c
 /deepseek-ai-dsh-session-telemetry-otel/config:
-  en: 651291bc4a3eb127
-  zh: a62ad83cd936d405
+  en: ebb4530748085a4a
+  zh: 3d31f109008457a8
 /deepseek-ai-dsh-session-telemetry-otel/what-leaves-the-machine:
-  en: b16ca55cdd42b153
-  zh: c1aab273173ccd0c
+  en: bf94dde708032750
+  zh: ffba6b5ff3d8fbf6
 /deepseek-ai-dsh-session-telemetry-otel/field-mapping:
-  en: 307379a7628108c1
-  zh: d47f18bf0dbed9e8
+  en: d7c49f1d5c877a83
+  zh: 16eb5efe7374bdb0
 /deepseek-ai-dsh-session-telemetry-otel/model-experience:
   en: a5a1c890ddacd9a9
   zh: 019c0d113e141853

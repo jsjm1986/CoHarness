@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for 2026-12-01-archive-attachment-staging.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-01-archive-attachment-staging.md
+document:
+  en: 14755b62005860215d6a73a6f2bc1bd5309978f1
+  zh: 9e9b15217c53eade794b9baec2c5b00e6ff8f7a3
+/agent-note-stage-archive-attachments-before-physical-cleanup:
+  en: 0b890fdfde831061
+  zh: dec58853b921bc15
+/agent-note-stage-archive-attachments-before-physical-cleanup/problem:
+  en: b88104e5f971c6c2
+  zh: f0ea88093199a17f
+/agent-note-stage-archive-attachments-before-physical-cleanup/decision:
+  en: d4816f26ceb8ecce
+  zh: b3f0e67897be7180
+/agent-note-stage-archive-attachments-before-physical-cleanup/alternatives-considered:
+  en: 0630db8c2f964015
+  zh: e7e5b57bb6360f29
+/agent-note-stage-archive-attachments-before-physical-cleanup/consequences:
+  en: b66717fddc9efaea
+  zh: c062a08d94c33948
+/agent-note-stage-archive-attachments-before-physical-cleanup/evidence:
+  en: 052301e763068703
+  zh: 4b633a837bc764a0

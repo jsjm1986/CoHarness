@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-01-session-storage-read-and-withdrawal.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-01-session-storage-read-and-withdrawal.md
+document:
+  en: 61c92e336bf3fd51b9f9d646baaf65942793bc77
+  zh: 5d6dbb056aa98aa8bb3a947f9b6a25c5f2ecccf2
+/agent-note-bound-session-reads-and-drain-checkpoint-writes:
+  en: 3179849404225b75
+  zh: c97107e240e641af
+/agent-note-bound-session-reads-and-drain-checkpoint-writes/problem:
+  en: bea31c518e53e949
+  zh: ced9b6f61ce55aa6
+/agent-note-bound-session-reads-and-drain-checkpoint-writes/decision:
+  en: 247a01e2b5b511a8
+  zh: ec97005313dc481f
+/agent-note-bound-session-reads-and-drain-checkpoint-writes/alternatives-considered:
+  en: 244fc0addbb745e6
+  zh: fead736c0ab87cbf
+/agent-note-bound-session-reads-and-drain-checkpoint-writes/consequences:
+  en: 12c0268a2d036272
+  zh: ef8681b9bd33e5c1

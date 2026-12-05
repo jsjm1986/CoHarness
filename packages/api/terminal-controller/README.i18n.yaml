@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/api/terminal-controller/README.md
 document:
-  en: 14f8f6449bf91f1a4edcebea4123c8fe1d308a46
-  zh: ba675dafbde42d448f33008a723df2dbd791a9d0
+  en: 59e9d97dd630ffaba624a361941c5a4dbd3545ca
+  zh: cd3388c63ed5020ca9cfd92ba7442a7618cf7205
 /:
   en: 6a19f6d3fdfe0db2
   zh: a361afe6b8cd3010
@@ -18,8 +18,8 @@ document:
   en: d152484eb41ac6b4
   zh: 1fa9a72d1ee045cc
 /deepseek-ai-dsh-api-terminal-controller/use-this-package:
-  en: 2d8fe460e6b02575
-  zh: c242b8c184d85533
+  en: df67b559818b378f
+  zh: 193bb3c93757fd9a
 /deepseek-ai-dsh-api-terminal-controller/understand-the-implementation:
   en: e972e3591a31fe28
   zh: 7ac00483e3d33ce7
@@ -33,8 +33,8 @@ document:
   en: 507d3b3b80596fdc
   zh: 4659007c4671afdc
 /deepseek-ai-dsh-api-terminal-controller/known-limitations-and-deferred-work:
-  en: 6af6663b852441db
-  zh: 244ed7729cae8d81
+  en: ad2a8b7f2065a05a
+  zh: 3342c5c36d9ab5be
 /deepseek-ai-dsh-api-terminal-controller/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 7aeea62eda52b83b

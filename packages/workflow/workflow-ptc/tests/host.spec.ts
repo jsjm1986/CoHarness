@@ -66,7 +66,7 @@ describe('workflow host callback validation', () => {
   it('confirms retained child cleanup through the original subagent service', async () => {
     let allowCleanup = false
     const f = await setup(async (bindings) => {
-      await bindings.startChild!({ prompt: 'owned child' })
+      await bindings.startChild!({ seq: 1, prompt: 'owned child' })
       return completed
     })
     f.removeProvider()
@@ -99,7 +99,7 @@ describe('workflow host callback validation', () => {
     const f = await setup(async (bindings) => {
       entered.resolve(undefined)
       await proceed.promise
-      await bindings.startChild!({ prompt: 'fresh child' })
+      await bindings.startChild!({ seq: 1, prompt: 'fresh child' })
       return completed
     })
     const selected = f.ctx.subagents.getProvider('stub')!
@@ -126,12 +126,12 @@ describe('workflow host callback validation', () => {
   it.each(['inheriting', 'fresh', 'removed'] as const)('finishes an owned child but refuses the next on a %s provider change', async (change) => {
     const entered = Promise.withResolvers<undefined>(), proceed = Promise.withResolvers<undefined>()
     const f = await setup(async (bindings) => {
-      await bindings.startChild!({ prompt: 'admitted child' })
+      await bindings.startChild!({ seq: 1, prompt: 'admitted child' })
       entered.resolve(undefined)
       await proceed.promise
       await bindings.childResult!({ callId: 1 })
       await bindings.disposeChild!({ callId: 1 })
-      await bindings.startChild!({ prompt: 'next child' })
+      await bindings.startChild!({ seq: 2, prompt: 'next child' })
       return completed
     })
     const selected = f.ctx.subagents.getProvider('stub')!
@@ -152,7 +152,7 @@ describe('workflow host callback validation', () => {
       await run.dispose()
       if (change === 'removed') f.ctx.subagents.registerProvider(replacement)
       f.runtime.execute = async (spec) => {
-        await spec.bindings[0]!.functions.startChild!({ prompt: 'new workflow child' })
+        await spec.bindings[0]!.functions.startChild!({ seq: 1, prompt: 'new workflow child' })
         return completed
       }
       const freshRun = f.start()
@@ -175,7 +175,7 @@ describe('workflow host callback validation', () => {
       active = false
     })
     const f = await setup(async (bindings) => {
-      await bindings.startChild!({ prompt: 'owned child' })
+      await bindings.startChild!({ seq: 1, prompt: 'owned child' })
       await bindings.disposeChild!({ callId: 1 })
       return completed
     })
@@ -205,7 +205,7 @@ describe('workflow host callback validation', () => {
 
   it('retains failed child cleanup for shared disposal retries', async () => {
     const f = await setup(async (bindings) => {
-      await bindings.startChild!({ prompt: 'owned child' })
+      await bindings.startChild!({ seq: 1, prompt: 'owned child' })
       return completed
     })
     let allowCleanup = false, active = true
@@ -244,7 +244,7 @@ describe('workflow host callback validation', () => {
       active = false
     })
     const f = await setup(async (bindings) => {
-      await bindings.startChild!({ prompt: 'owned child' })
+      await bindings.startChild!({ seq: 1, prompt: 'owned child' })
       await expect(bindings.disposeChild!({ callId: 1 })).rejects.toThrow('child cleanup remains unconfirmed')
       expect(active).toBe(true)
       allowCleanup = true
@@ -306,7 +306,7 @@ describe('workflow host callback validation', () => {
       launched = spec
       entered.resolve(undefined)
       await release.promise
-      await bindings.startChild!({ prompt: 'child' })
+      await bindings.startChild!({ seq: 1, prompt: 'child' })
       return completed
     })
     const initial = `${process.cwd()}/selected`
@@ -335,7 +335,7 @@ describe('workflow host callback validation', () => {
     const f = await setup(async (bindings) => {
       entered.resolve(undefined)
       await resume.promise
-      await bindings.startChild!({ prompt: 'delegated after another human request' })
+      await bindings.startChild!({ seq: 1, prompt: 'delegated after another human request' })
       return completed
     })
     const original: ExecutionInheritance = { parentSessionId: f.parent.id,
@@ -383,8 +383,9 @@ describe('workflow host callback validation', () => {
   })
 
   it('does not emit duplicate agent-end notifications', async () => {
-    const info = { seq: 1, label: 'child', childId: 'host-child' }
     const { ctx, start } = await setup(async (bindings) => {
+      const child = await bindings.startChild!({ seq: 1, prompt: 'child' })
+      const info = { seq: 1, label: 'child', childId: (child as { childId: string }).childId }
       await bindings.progress!([{ type: 'agent-start', info }])
       await bindings.progress!([{ type: 'agent-end', info: { ...info, outcome: 'failed' } }])
       await bindings.progress!([{ type: 'agent-end', info: { ...info, outcome: 'cancelled' } }])
@@ -397,6 +398,47 @@ describe('workflow host callback validation', () => {
       expect((await handle.result).stopReason).toBe('completed')
       expect(ended).toHaveBeenCalledOnce()
     } finally { await handle.dispose() }
+  })
+
+  it('requires a started child for progress and keeps the admitted child record stable', async () => {
+    const { ctx, start } = await setup(async (bindings) => {
+      const child = await bindings.startChild!({ seq: 1, prompt: 'child' })
+      const info = { seq: 1, label: 'child', childId: (child as { childId: string }).childId }
+      await expect(async () => bindings.progress!([{ type: 'agent-end', info: { ...info, outcome: 'completed' } }]))
+        .rejects.toThrow('no recorded start')
+      await expect(async () => bindings.progress!([{ type: 'agent-start', info: { ...info, childId: 'unknown' } }]))
+        .rejects.toThrow('does not match an active child')
+      await bindings.progress!([{ type: 'agent-start', info }])
+      await expect(async () => bindings.progress!([{ type: 'agent-start', info }])).rejects.toThrow('already recorded')
+      await bindings.progress!([{ type: 'agent-end', info: { ...info, label: 'ignored', outcome: 'completed' } }])
+      return completed
+    })
+    const started = vi.fn(), ended = vi.fn()
+    ctx.on('workflow/agent-start', started)
+    ctx.on('workflow/agent-end', ended)
+    const run = start()
+    try {
+      expect((await run.result).stopReason).toBe('completed')
+      expect(started).toHaveBeenCalledOnce()
+      expect(ended).toHaveBeenCalledOnce()
+      expect(ended.mock.calls[0]?.[1]).toMatchObject({ label: 'child', outcome: 'completed' })
+    } finally { await run.dispose() }
+  })
+
+  it('applies the deployment depth limit before admitting a workflow child', async () => {
+    const { ctx, start } = await setup(async (bindings) => {
+      await bindings.startChild!({ seq: 1, prompt: 'owned child' })
+      return completed
+    })
+    vi.spyOn(ctx.subagents, 'resolveMaxDepth').mockReturnValue(0)
+    const child = vi.spyOn(ctx.subagents.getProvider('stub')!, 'start')
+    const run = start()
+    try {
+      const result = await run.result
+      expect(result.stopReason).toBe('error')
+      expect(result.error).toContain('subagent depth 1 exceeds maxDepth 0')
+      expect(child).not.toHaveBeenCalled()
+    } finally { await run.dispose() }
   })
 
   it.each([true, false])('carries Session cwd and an unlimited deadline with confinement capability %s', async (confined) => {
@@ -461,7 +503,7 @@ describe('workflow runtime outcomes', () => {
     const disposed = vi.fn(() => Promise.resolve())
     let outputWait: Promise<unknown> | undefined
     const { ctx, start } = await setup(async (bindings) => {
-      const child = await bindings.startChild!({ prompt: 'child' })
+      const child = await bindings.startChild!({ seq: 1, prompt: 'child' })
       outputWait = bindings.childResult!(child)
       void outputWait.catch(() => {})
       return completed

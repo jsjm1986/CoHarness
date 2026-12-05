@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import LlmRuntime, { LlmAdapter } from '@deepseek-ai/dsh-llm'
-import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
+import type { GenerateOptions, LlmOperationDispatch, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { SettingsProvider, settingsNamespace } from '@deepseek-ai/dsh-settings'
 import type { SettingsNamespace } from '@deepseek-ai/dsh-settings'
 import z from '@deepseek-ai/schemastery'
@@ -39,10 +39,12 @@ class MemorySettings extends SettingsProvider {
 }
 
 class Adapter extends LlmAdapter {
+  override readonly reportsDispatchCredential = true
+  credentialSource = 'file'
   calls = 0
-  async *stream(_options: GenerateOptions): AsyncIterable<StreamChunk> {
-    this.calls++
-    yield { type: 'usage', usage: { inputTokens: 1, outputTokens: 1 }, credentialSource: 'file' }
+  async *stream(_options: GenerateOptions, dispatch: LlmOperationDispatch): AsyncIterable<StreamChunk> {
+    await dispatch(() => { this.calls++; return Promise.resolve() }, this.credentialSource)
+    yield { type: 'usage', usage: { inputTokens: 1, outputTokens: 1 }, credentialSource: this.credentialSource }
     yield { type: 'finish', reason: { kind: 'stop' } }
   }
 }
@@ -129,6 +131,25 @@ describe('user-declared route authorization', { timeout: 15_000 }, () => {
     expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: { failure: { code: 'MODEL_FORBIDDEN' } } })
     expect(bench.adapter.calls).toBe(0)
     await bench.ctx.fiber.dispose()
+  })
+
+  it('requires the credential used at dispatch to belong to the personal Runtime', async () => {
+    const bench = await boot({ userDeclaredAllowed: true,
+      catalog: [{ provider: 'company', model: 'm1', allowed: true }] })
+    try {
+      const request = { provider: 'own', model: 'm1', messages: [] }
+      for (const source of ['env', 'user-env', 'organization', 'unknown']) {
+        bench.adapter.credentialSource = source
+        const chunks = await drain(bench.ctx.llm.stream(request))
+        expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: { failure: { code: 'MODEL_FORBIDDEN' } } })
+      }
+      expect(bench.adapter.calls).toBe(0)
+      bench.adapter.credentialSource = 'project-env'
+      expect((await drain(bench.ctx.llm.stream(request))).at(-1)).toMatchObject({ reason: { kind: 'stop' } })
+      bench.adapter.credentialSource = 'env'
+      expect((await drain(bench.ctx.llm.stream({ ...request, provider: 'company' }))).at(-1)).toMatchObject({ reason: { kind: 'stop' } })
+      expect(bench.adapter.calls).toBe(2)
+    } finally { await bench.ctx.fiber.dispose() }
   })
 
   it('lets a catalog denial override the user-layer declaration', async () => {

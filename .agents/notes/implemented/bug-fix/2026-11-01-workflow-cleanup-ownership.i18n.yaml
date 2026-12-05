@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-11-01-workflow-cleanup-ownership.md
 document:
-  en: 95872b8d8dfe711ad5129970bc6d9f454ee366db
-  zh: 40cb554014ab97f372efad21e3418377991bca5c
+  en: a682897da69e4aedbc75f96fab95709185e7d9c3
+  zh: 4c558cfe85e6519307a0f6320649a9a490c874e2
 /agent-note-failed-workflow-cleanup-retains-its-owner:
   en: 4a8dc6ede94497c5
   zh: f0e36dc94eb39482
@@ -12,8 +12,8 @@ document:
   en: 45b2353418e5e57a
   zh: fd296002d4ef4262
 /agent-note-failed-workflow-cleanup-retains-its-owner/decision:
-  en: b5af633568efdb3a
-  zh: 55b6e639e4cb9593
+  en: 86705b437432d91e
+  zh: a2c0ab23948bf448
 /agent-note-failed-workflow-cleanup-retains-its-owner/alternatives-considered:
   en: b41940bd67fa9642
   zh: e025f92f6fbb2df0

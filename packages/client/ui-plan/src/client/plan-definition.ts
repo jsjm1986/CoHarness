@@ -7,7 +7,7 @@ import type { ChatNode } from '@deepseek-ai/dsh-client-ui-conversation/client'
 // Type-only: pulls the dsh-tools SessionEventMap merge (`tool/ptc-dispatch*`).
 import type {} from '@deepseek-ai/dsh-tool-executor-ptc/client'
 import type {
-  ChatSnapshot, ConversationNodeDefinition, ConversationSnapshot, ObservableSnapshot,
+  ChatSnapshot, ConversationNodeDefinition,
 } from '@deepseek-ai/dsh-client-runtime/client'
 import { submittedPlan, type SubmittedPlan } from './plan.ts'
 
@@ -34,32 +34,6 @@ export function plansForTurn(chat: ChatSnapshot, turn: number): readonly Submitt
     if (owner === turn) plans.push({ seq: node.anchorSeq, plan: (node as ChatNode<'submitted-plan'>).data })
   }
   return plans.sort((left, right) => left.seq - right.seq).map(({ plan }) => plan)
-}
-
-/**
- * Observe one Turn's submitted plans through the owning Session's Chat
- * window. The derived source forwards the Session's commit cadence and
- * republishes its value only when the Turn's plan list changes, so
- * streaming flushes do not churn card subscribers.
- * @param session - bound Session snapshot face.
- * @param turn - Turn number owning the plans.
- * @returns stable plans collection for the keyed Hook binding.
- */
-export function plansSourceFor(
-  session: ObservableSnapshot<ConversationSnapshot>,
-  turn: number,
-): ObservableSnapshot<readonly SubmittedPlan[]> {
-  let cached: readonly SubmittedPlan[] | undefined
-  return {
-    getSnapshot: () => {
-      const plans = plansForTurn(session.getSnapshot().chat, turn)
-      const stable = cached !== undefined && cached.length === plans.length
-        && cached.every((plan, index) => plan === plans[index])
-      if (!stable) cached = plans
-      return cached as readonly SubmittedPlan[]
-    },
-    subscribe: listener => session.subscribe(listener),
-  }
 }
 
 /** One card per invocation; a later PTC settlement retains the original card position. */

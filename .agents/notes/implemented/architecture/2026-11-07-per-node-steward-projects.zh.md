@@ -16,6 +16,8 @@ steward 改为按节点的项目。[迁移](../../../../gateway/deploy/postgres/
 
 `ensureSteward` 只为本节点播种：`stewardProject()` 按 `p.steward_node_id` 过滤，插入以本节点 id 写入 `steward_node_id`，显示名变为 `<name>·<nodeName>` 以保持组织级名称唯一键可满足。`prepareStewardWorktree` 对工作区执行 `documentRuntimeAccess(runtimeUser, sharedProject=true)`，使受管 Linux 节点获得 `root:<runtime-gid>` 2770 属组写权；非受管主机不做任何调整。
 
+首次创建项目与启动运行时均可使用本节点确切配置的 Steward 工作区。项目导入和 Steward 根目录下的其他路径仍受保留目录规则约束。
+
 配套两处服务层加固：`recoverSteward` 以复活绑定行回应 `projects_steward_per_node` 冲突（在 `project_mounts_pkey` 上 UPSERT 恢复 `status='active'`；实例行仅在缺失时补插），因为 `insert()` 把 23505 包成普通 `Error`，约束名只存留在消息文本中；steward 插入豁免组织名称策略——[迁移 125](../../../../gateway/deploy/postgres/migrations/125_steward_name_claim_exemption.sql) 令 `require_project_name_claims` 对 `kind='steward'` 提前返回，`insert()` 对保留 kind 跳过 `nameAuthority` 要求，因为各节点播种时没有浏览器操作者，不可能存在主站签发的名称证明。`reindexNames` 仍会在 `activateProjectNameKey` 接纳待定密钥前为 steward 行补凭据，策略覆盖因此保持完整。
 
 ## 备选方案
@@ -32,5 +34,6 @@ steward 改为按节点的项目。[迁移](../../../../gateway/deploy/postgres/
 
 - `runtime-management-postgres.spec.ts` 以双节点上下文断言两个绑定项目、活跃挂载与每节点实例分配，覆盖重复播种幂等性与丢挂载后的冲突恢复路径（随套件 13/13 通过）。
 - `steward.spec.ts` 与 `steward-worktree-postgres.spec.ts` 保持通过（23 + 1 + 11 个 steward-worktree 用例）。
+- `project-service-postgres.spec.ts` 验证确切配置的工作区可首次创建 Steward 项目，普通导入和同级路径依旧受保留目录规则约束。`runtime-start-shutdown-postgres.spec.ts` 在完整 Gateway 启动过程中验证 Steward 工作区初始化，并检查关停时取消因节点压力排队的运行时启动。
 - 生产：迁移已应用；`维护中枢·mac-mini`（代 256）、`维护中枢·ubuntu-101-36-115-219`（代 2）与 `维护中枢·windows-vps-47`（代 6，端口 42001）均 `ready`；ubuntu steward 通过公网站点执行了真实任务（`hostname` 返回该节点名、工作区文件以 `harness-node-project` 落盘、`/var/log` 只读根可服务），windows steward 经同一公网会话路径完成了 `pwsh` 版 `hostname` 与工作区文件写入。
 - Windows 在 `local` 启动器下运行 steward：默认 `harness-project` 运行时用户名可通过 `HGW_STEWARD=on` 启动校验，并仅作为启动元数据记录——本地监督器不创建受限 OS 账号；`HGW_STEWARD_READ_ROOTS` 接受正斜杠路径（`["C:/releases","C:/harness-gateway"]`）。

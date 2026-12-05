@@ -6,9 +6,7 @@ import {
   lstat,
   mkdir,
   open,
-  readFile,
   readdir,
-  rename,
   rm,
   statfs,
   type FileHandle,
@@ -172,17 +170,6 @@ const NOFOLLOW = constants.O_NOFOLLOW ?? 0
 /* v8 ignore next -- platforms without POSIX named pipes can omit O_NONBLOCK. */
 // oxlint-disable-next-line typescript/no-unnecessary-condition -- some supported platforms omit O_NONBLOCK.
 const NONBLOCK = constants.O_NONBLOCK ?? 0
-
-/** Only ESRCH proves that a recorded owner no longer exists. */
-function processMayOwnLock(pid: number): boolean {
-  if (!Number.isSafeInteger(pid) || pid <= 0) return true
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== 'ESRCH'
-  }
-}
 
 function manifestPath(root: string, uploadId: string): string {
   if (!ID_PATTERN.test(uploadId)) {
@@ -378,38 +365,6 @@ function admissionLockPath(root: string): string {
   return join(sessionRoot(root), ADMISSION_LOCK_NAME)
 }
 
-async function orphanedAdmissionOwner(lockPath: string): Promise<number | undefined> {
-  let owner: number
-  try {
-    const content = (await readFile(lockPath, 'utf8')).trim()
-    if (!/^\d+$/u.test(content)) return
-    owner = Number(content)
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
-    throw error
-  }
-  return processMayOwnLock(owner) ? undefined : owner
-}
-
-/** Serialize recovery and re-read ownership before moving the actual writer lock. */
-async function recoverOrphanedAdmissionLock(root: string): Promise<void> {
-  const lockPath = `${admissionLockPath(root)}.lock`
-  if (await orphanedAdmissionOwner(lockPath) === undefined) return
-  await withFileLock(`${lockPath}.recovery`, async () => {
-    const owner = await orphanedAdmissionOwner(lockPath)
-    if (owner === undefined) return
-    const quarantine = `${lockPath}.${process.pid}.${randomUUID()}.stale`
-    try {
-      await rename(lockPath, quarantine)
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
-      throw error
-    }
-    await rm(quarantine, { force: true })
-    console.warn(`[userdoc-local] recovered orphaned document admission lock ownerPid=${String(owner)}`)
-  }, { waitMs: LOCK_WAIT_MS })
-}
-
 function hashBytes(bytes: Uint8Array): string {
   return createHash('sha256').update(bytes).digest('hex')
 }
@@ -551,7 +506,6 @@ export class LocalUploadManager {
    */
   async cleanupExpired(now = Date.now()): Promise<void> {
     await this.ensureSessionRoot(true)
-    await recoverOrphanedAdmissionLock(this.controlRoot)
     await withFileLock(admissionLockPath(this.controlRoot), async () => {
       await this.ensureSessionRoot(false)
       await this.sweepExpired(now)
@@ -567,7 +521,7 @@ export class LocalUploadManager {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
       throw error
     }
-    const candidates = entries.filter(entry => entry.isDirectory())
+    const candidates = entries.filter(entry => entry.isDirectory() && ID_PATTERN.test(entry.name))
     let cursor = 0
     const sweepOne = async (): Promise<void> => {
       for (;;) {

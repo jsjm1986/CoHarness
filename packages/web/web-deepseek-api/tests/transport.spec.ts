@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { WebError } from '@deepseek-ai/dsh-web'
+import { DEFAULT_WEB_RESPONSE_MAX_BYTES, WebError } from '@deepseek-ai/dsh-web'
 import { dispatchDeepSeekWeb, type DeepSeekWebAuth } from '../src/transport.ts'
 const options = { apiKey: 'ds-key', baseURL: 'https://api.deepseek.test/anthropic/v1' }
 function searchProvider(auth: DeepSeekWebAuth & { baseURL: string; recordRequest?: (endpoint: string) => void }) {
@@ -18,6 +18,23 @@ async function rejectedWebError(operation: Promise<unknown>): Promise<WebError> 
   throw new Error('expected request to reject')
 }
 afterEach(() => vi.unstubAllGlobals())
+
+it.each([200, 429])('cancels a streamed DeepSeek API response outside the byte budget (%i)', async (status) => {
+  const megabyte = new Uint8Array(1024 * 1024)
+  let remaining = DEFAULT_WEB_RESPONSE_MAX_BYTES / megabyte.length + 2
+  const cancel = vi.fn()
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (remaining-- > 0) controller.enqueue(megabyte)
+      else controller.close()
+    },
+    cancel,
+  })
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(body, { status })))
+  const error = await rejectedWebError(searchProvider(options).search({ query: 'q' }))
+  expect(error.message).toContain(status === 200 ? `${DEFAULT_WEB_RESPONSE_MAX_BYTES}-byte limit` : 'HTTP 429')
+  expect(cancel).toHaveBeenCalledOnce()
+})
 
 describe('DeepSeek web account authentication', () => {
   /** Stub fetch and read back the endpoint and headers of its first call. */
@@ -287,18 +304,11 @@ describe('DeepSeek web cancellation and failures', () => {
       .rejects.toThrow(expect.objectContaining({ code: 'WEB_PROVIDER_ERROR' }))
   })
 
-  it('surfaces an abort during success-body parse as WEB_ABORTED', async () => {
-    const body = new Response('', { status: 200 })
-    vi.spyOn(body, 'json').mockRejectedValue(new DOMException('aborted', 'AbortError'))
-    vi.stubGlobal('fetch', vi.fn(async () => body))
-    await expect(searchProvider(options).search({ query: 'q' }))
-      .rejects.toThrow(expect.objectContaining({ code: 'WEB_ABORTED' }))
-  })
-
-  it('surfaces an abort during error-body parse as WEB_ABORTED', async () => {
-    const body = new Response('', { status: 500 })
-    vi.spyOn(body, 'json').mockRejectedValue(new DOMException('aborted', 'AbortError'))
-    vi.stubGlobal('fetch', vi.fn(async () => body))
+  it.each([200, 500])('surfaces an aborted response stream as WEB_ABORTED (%i)', async (status) => {
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) { controller.error(new DOMException('aborted', 'AbortError')) },
+    })
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(body, { status })))
     await expect(searchProvider(options).search({ query: 'q' }))
       .rejects.toThrow(expect.objectContaining({ code: 'WEB_ABORTED' }))
   })

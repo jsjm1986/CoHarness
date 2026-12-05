@@ -32,7 +32,7 @@ ACP（Agent Client Protocol）提供方会在全新的子进程中运行每个 s
 
 `start(request)` 先解析子 agent 的工作目录，再依次执行 `spawn` → ACP `initialize` → `newSession`，然后才兑现。因此，兑现表示远程会话已就绪，所有权也已转移给调用方。spawn 失败、初始化失败、新建会话失败或因发布前取消而失败时，会等待子进程清理后再拒绝；清理失败会保留在拒绝结果中，而不会声称进程已完全停稳。工作目录解析失败则会在尚未 spawn 任何进程时拒绝。
 
-工作目录优先使用已配置的 `cwd` 覆盖值，否则使用执行委派的父会话 cwd，绝不使用服务器进程自身的 cwd，因为同一个服务器进程会服务来自多个工作区的会话。从父级取得的值必须是绝对路径，指向 harness 可以进入的目录（具备搜索权限，这是子进程 cwd 的要求）；解析后的同一路径同时作为子进程 cwd 和 ACP `session/new` 工作区。
+一次性运行使用委派请求的 `cwd`，省略时使用父会话的工作目录。子 Agent 服务在 ACP 启动前解析目录，并在所选执行目标上使用同一个解析路径作为进程工作目录与 `session/new` 工作区。
 
 返回的运行 id 在父级命名空间中生成。子服务器的会话 id 只用于 ACP 协议调用，因为 ACP 只保证它在该全新子进程中唯一；若将其用作父级生命周期 id，可能与另一个远程运行或本地 agent 冲突。
 
@@ -53,14 +53,14 @@ ACP 不声明任何启动时能力，因为当前进程无法强制执行远程�
 | `providerName` | `acp` | `ctx.subagents` 上的注册表名称。 |
 | `command` | 必填 | 每次运行时 spawn 的可执行文件。 |
 | `args` | `[]` | 命令参数。 |
-| `cwd` | 父会话 cwd | 子进程及其 ACP 会话的工作目录覆盖值；不得为空。相对值会在加载时以 harness 启动目录为基准解析，结果必须指向 harness 可以进入的目录。 |
 | `permission` | `reject` | 自动回答权限请求：拒绝，或选择第一个 `allow_once` 或 `allow_always` 选项。 |
 | `env` | `{}` | 显式子进程环境，叠加到已清理凭据的父进程环境之上。 |
 | `disposeEofGraceMs` | `6000` | stdin EOF 之后、平台终止之前的宽限时间须为正值，且不得大于 [`MAX_TIMER_DELAY_MS`](../../util/timeout/README.zh.md)。 |
 | `disposeGraceMs` | `3000` | POSIX 在 SIGTERM 后、SIGKILL 前的宽限时间（Windows 直接强制终止），须为正值且不得大于 [`MAX_TIMER_DELAY_MS`](../../util/timeout/README.zh.md)。 |
 | `resume` | `false` | 启用持续成员：提供方获得 `prepareContinuable`，成员子级以进程内 continuation 管理的 Agent 运行，其模型调用经 `session/load` 驱动耐用 ACP 会话。要求 `llm` 服务与声明 `loadSession` 的 agent。 |
-| `stateDir` | `~/.dsh/external-members` | 成员绑定存储（`acp.jsonl`）所在目录。仅随 `resume` 使用。 |
-| `memberCwd` | `cwd`，否则为成员 Session cwd | 持续成员的工作区覆盖值，在其执行目标上验证。 |
+| `stateDir` | `~/.dsh/external-members` | 成员绑定目录。默认 `acp` 实例使用 `acp.jsonl`，命名实例使用各自的文件。 |
+| `legacyMemberRoute` | `false` | 允许已有的命名提供方使用 `acp-member` 与 `acp.jsonl`。该路由只能由一个提供方持有。 |
+| `memberCwd` | 成员会话工作目录 | 持续成员的工作区覆盖值，在其执行目标上验证。 |
 
 ```yaml
 - id: subagent-acp
@@ -81,7 +81,7 @@ ACP 不声明任何启动时能力，因为当前进程无法强制执行远程�
 
 `session/load` 是可选能力，成员创建会在发布耐用子级之前探测它。绑定存储保留子会话 ↔ ACP 会话映射、待决提示词和已消费游标。实时提示词只有收到 `end_turn` 才算完成；取消和其他停止原因均失败。加载的历史没有可关联到准确请求的终止结果，因此中断的提示词报告 `EXTERNAL_TURN_OUTCOME_UNKNOWN` 且不重发。耐用会话仍能续接，但部分重放文本不算成功。
 
-未设置 `resume` 时提供方保持仅一次性能力——没有 `prepareContinuable`，可继续启动以 `UNSUPPORTED_CAPABILITY` 拒绝。
+调用方取消时，持续成员调用会取消等待中的初始化、会话新建、会话加载和提示词请求。调用会在受管进程完成清理后结算。成员路由随活动的 `llm` 服务注册，服务重新挂载时也会恢复。未设置 `resume` 时，可继续启动以 `UNSUPPORTED_CAPABILITY` 拒绝。
 
 <a id="stop-reason-mapping"></a>
 ## 结束原因映射

@@ -4,6 +4,7 @@ import type { KvTable } from '@deepseek-ai/dsh-storage-domain'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { MessageId } from '@deepseek-ai/dsh-llm/brand'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { MemoryStorageBackend } from '../../../storage/storage-domain/tests/helpers/memory-backend.ts'
 import { createDailyScheduleRecord, createEveryScheduleRecord, ScheduleId } from '../src/domain.ts'
 import { scheduleDomain, type ScheduleTask } from '../src/storage.ts'
 import type { ScheduleRecord, ScheduleTimingChange, ScheduleUpdateContent } from '../src/types.ts'
@@ -47,6 +48,65 @@ function gatePut(test: Awaited<ReturnType<typeof setup>>) {
   })
   return { entered: entered.promise, release: () => { release.resolve(undefined) }, spy }
 }
+
+it('commits a confirmed delivery before an edit compares the still-current record', async () => {
+  const test = await setup()
+  const agent = agentFor(test.ctx, sessionId)
+  test.resolve.mockResolvedValue({ agent })
+  const before = await test.service.create(sessionId, {
+    prompt: 'Original instruction', title: 'Original title', every_seconds: 300,
+  })
+  vi.spyOn(table(test), 'put').mockRejectedValueOnce(new Error('task row was unavailable'))
+  await vi.advanceTimersByTimeAsync(300_000)
+  expect(agent.followup).toHaveBeenCalledOnce()
+  expect(table(test).get(before.id)?.lastDelivery).toBeUndefined()
+
+  await expect(test.service.update(contentRequest(before, { title: 'New title' })))
+    .resolves.toMatchObject({ id: before.id, updated: false, code: 'schedule_conflict' })
+  expect(table(test).get(before.id)?.lastDelivery?.messageId).toBe(agent.followup.mock.calls[0]![0].id)
+  expect(agent.followup).toHaveBeenCalledOnce()
+  await vi.advanceTimersByTimeAsync(300_000)
+  expect(agent.followup).toHaveBeenCalledTimes(2)
+})
+
+it('finishes admitted reads and refuses reads through a withdrawn Schedule service', async () => {
+  const test = await setup()
+  const admitted = test.service.catalog()
+  await test.fiber.dispose()
+  await expect(admitted).resolves.toEqual([])
+  await expect(test.service.catalog()).rejects.toThrow('Schedule service is stopping')
+})
+
+it('settles initialization if the storage facility withdraws during open', async () => {
+  const backend = new MemoryStorageBackend()
+  const open = backend.kv.open.bind(backend.kv)
+  const entering = Promise.withResolvers<undefined>()
+  const release = Promise.withResolvers<undefined>()
+  const withdraw = Promise.withResolvers<() => Promise<void>>()
+  const closed = vi.fn()
+  releases.push(() => { release.resolve(undefined) })
+  vi.spyOn(backend.kv, 'open').mockImplementationOnce(async (descriptor) => {
+    entering.resolve(undefined)
+    await release.promise
+    const unit = await open(descriptor)
+    const close = unit.close.bind(unit)
+    vi.spyOn(unit, 'close').mockImplementation(async () => {
+      await close()
+      closed()
+    })
+    return unit
+  })
+  const mounting = setup({ backend, direct: true, beforeService: async (_ctx, facility) => {
+    withdraw.resolve(() => facility.closeAll())
+  } })
+  await entering.promise
+  const close = await withdraw.promise
+  const closing = close()
+  release.resolve(undefined)
+  await expect(mounting).rejects.toMatchObject({ code: 'closed' })
+  await closing
+  expect(closed).toHaveBeenCalledOnce()
+})
 
 it('updates daily timing in one task write while preserving Session, exact prompt, and all historical receipts', async () => {
   const record = createDailyScheduleRecord(ScheduleId('retained-daily'), 'Exact prompt\n"quoted"', {

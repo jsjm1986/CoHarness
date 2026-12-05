@@ -49,12 +49,14 @@ export interface PinnedDirectory {
  * @param target - Canonical path at or below that root, selected by the caller's grant check.
  * @param batchEntries - Entries per asynchronous POSIX read, validated by the plugin configuration.
  * @param signal - Caller lifetime; pending syscalls retain their handles, and subsequent work stops after abort.
+ * @param inspect - optional policy check for each retained ancestor, including the target.
  * @returns An owned directory; close queues behind every operation using its handles.
  */
 export async function openPinnedDirectory(
   root: DirectoryRoot, target: string, batchEntries: number, signal?: AbortSignal,
+  inspect?: (identity: DirectoryObjectIdentity) => void,
 ): Promise<PinnedDirectory> {
-  if (process.platform === 'win32') return openWindowsDirectory(root, target, signal)
+  if (process.platform === 'win32') return openWindowsDirectory(root, target, signal, inspect)
   const handles: { path: string; handle: DirectoryHandle }[] = []
   const close = async (): Promise<void> => {
     const failures: unknown[] = []
@@ -67,7 +69,11 @@ export async function openPinnedDirectory(
     signal?.throwIfAborted()
     let handle = await DirectoryHandle.open(sep)
     let path: string = sep
-    handles.push({ path, handle })
+    const retain = (): void => {
+      handles.push({ path, handle })
+      if (inspect !== undefined) inspect({ device: String(handle.identity.device), inode: String(handle.identity.inode) })
+    }
+    retain()
     const verifyRoot = (): void => {
       if (String(handle.identity.device) !== root.identity.device || String(handle.identity.inode) !== root.identity.inode) {
         throw new Error('Authorized directory root was replaced')
@@ -77,14 +83,14 @@ export async function openPinnedDirectory(
       signal?.throwIfAborted()
       handle = await handle.openChild(part)
       path = join(path, part)
-      handles.push({ path, handle })
+      retain()
     }
     verifyRoot()
     for (const part of relative(root.path, target).split(sep).filter(Boolean)) {
       signal?.throwIfAborted()
       handle = await handle.openChild(part)
       path = join(path, part)
-      handles.push({ path, handle })
+      retain()
     }
     const directory = handle
     signal?.throwIfAborted()

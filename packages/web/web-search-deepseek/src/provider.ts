@@ -6,7 +6,7 @@
  * @module @deepseek-ai/dsh-web-search-deepseek/provider
  */
 
-import { WebError, resolveModelSearchCredential } from '@deepseek-ai/dsh-web'
+import { readWebResponseJson, WebError, resolveModelSearchCredential } from '@deepseek-ai/dsh-web'
 import { attributionHeaders, deepFreeze, type TokenUsage } from '@deepseek-ai/dsh-llm'
 import { nativeSearchUsage } from './usage.ts'
 import type {
@@ -318,7 +318,7 @@ export class DeepSeekSearchProvider implements WebSearchProvider {
       const status = response.status
       let message = `DeepSeek API error (HTTP ${status})`
       try {
-        const parsed = await response.json() as AnthropicError
+        const parsed = await readWebResponseJson(response) as AnthropicError
         const detail = typeof parsed.error === 'string' ? parsed.error : parsed.error?.message ?? parsed.message
         if (detail !== undefined && detail.length > 0) message += `: ${detail}`
       } catch (error: unknown) {
@@ -337,7 +337,7 @@ export class DeepSeekSearchProvider implements WebSearchProvider {
     }
 
     try {
-      const payload = await response.json() as AnthropicResponse
+      const payload = await readWebResponseJson(response) as AnthropicResponse
       const usage = nativeSearchUsage(payload.usage)
       if (usage !== undefined) onUsage?.(usage)
       return mapAnthropicResponse(payload)

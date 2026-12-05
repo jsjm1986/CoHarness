@@ -7,10 +7,10 @@
  * state.
  *
  * The `plan` projection folds the session log, so resume and fork restore the
- * state. User selections remain pending until the next accepted in-turn
- * pre-step. The service includes the selected state in the proposed step
- * assembly, then appends `plan/mode` from `agent/pre-step` only when the step
- * is accepted. Same-step request retries reuse their assembly.
+ * state. User selections append `plan/mode` immediately between turns. During
+ * a turn, the service includes the pending selection in the proposed request
+ * and appends it from `agent/pre-step` once the step is accepted. Same-step
+ * request retries reuse their assembly.
  *
  * The exit tool remains registered while plan mode is inactive, so entering
  * or leaving plan mode changes only the prompt section, not the request tool
@@ -198,12 +198,13 @@ export class PlanModeController extends Service {
     // A failed append remains pending for a later accepted in-turn pre-step,
     // and policy cannot block the step.
     ctx.on('agent/pre-step', async (
-      { agent, signal },
+      { agent, fromHistory, signal, step },
       next,
     ): Promise<PreStepDecision> => {
       const decision = await next()
       const pending = this.pendingIntents.get(agent.session)
       if (decision.kind === 'reject' || signal.aborted || pending === undefined) return decision
+      if (step === 1 && fromHistory !== true && decision.messages.length === 0) return decision
       const narration = this.narration(agent.session, pending.active)
       try {
         this.onBoundary(agent.session)
@@ -455,15 +456,13 @@ export class PlanModeController extends Service {
     const pending = this.pendingIntents.get(session)
     const target = pending?.active ?? this.loggedActive(session)
     if (active === target) return 'noop'
-    if (this.hasOpenTurn(session)) {
-      this.pendingIntents.set(session, { active, narrate: true })
-      return this.loggedActive(session) === active ? 'cancelled' : 'queued'
-    }
-    // No open turn: commit now. Delete only after append succeeds so a
-    // failed durable write leaves the selection retryable, not dropped.
     if (active === this.loggedActive(session)) {
       this.pendingIntents.delete(session)
       return 'cancelled'
+    }
+    if (this.hasOpenTurn(session)) {
+      this.pendingIntents.set(session, { active, narrate: true })
+      return 'queued'
     }
     session.append('plan/mode', { active })
     this.pendingIntents.delete(session)

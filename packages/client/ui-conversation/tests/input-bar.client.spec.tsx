@@ -514,6 +514,13 @@ describe('image draft rail', () => {
 })
 
 describe('document draft rail', () => {
+  it('disables the document browser when the composer cannot receive a selected document', () => {
+    const { view, props } = bench()
+    view.rerender(<InputBar {...props} addDocuments={undefined} />)
+    const choose = view.getByRole('button', { name: '从文档库选择' })
+    expect(choose.hasAttribute('disabled')).toBe(true)
+  })
+
   it('shows upload progress and blocks submission until the upload settles', () => {
     const document = documentDraft({ status: 'uploading', progress: 0.42 })
     const { view, textarea, sink, removeDocument } = bench({ documents: [document], draft: '带文档' })
@@ -546,6 +553,60 @@ describe('document draft rail', () => {
     expect((view.getByRole('button', { name: '发送消息' }) as HTMLButtonElement).disabled).toBe(false)
     fireEvent.keyDown(textarea, { key: 'Enter' })
     expect(sink).toHaveBeenCalledWith('请阅读', [], ['document-1'], 'queue', expect.any(AbortSignal))
+  })
+
+  it.each([{ draft: '请阅读', kind: 'text' }, { draft: '', kind: 'document only' }])(
+    'disables removing a document during $kind submission and re-enables it on failure',
+    async ({ draft }) => {
+      const pending = Promise.withResolvers<SubmitOutcome>()
+      const { view, textarea, removeDocument, shell, sink } = bench({ documents: [documentDraft()], draft })
+      sink.mockReturnValueOnce(pending.promise)
+      const remove = view.getByRole('button', { name: '移除文档 notes.md' })
+      if (!(remove instanceof HTMLButtonElement)) throw new Error('expected a native Remove button')
+      expect(remove.disabled).toBe(false)
+      await act(async () => { fireEvent.keyDown(textarea, { key: 'Enter' }) })
+      expect(sink).toHaveBeenCalledOnce()
+      expect(remove.disabled).toBe(true)
+      fireEvent.click(remove)
+      expect(removeDocument).not.toHaveBeenCalled()
+
+      await act(async () => { pending.resolve({ kind: 'error' }) })
+      expect(shell.snapshot.draft).toBe(draft)
+      expect(remove.disabled).toBe(false)
+      fireEvent.click(remove)
+      expect(removeDocument).toHaveBeenCalledWith('document-1')
+    },
+  )
+
+  it('sends new text without reusing the document already reserved by an attachment-only submission', async () => {
+    const attachment = Promise.withResolvers<SubmitOutcome>()
+    const text = Promise.withResolvers<SubmitOutcome>()
+    const { sink, textarea, shell } = bench({ documents: [documentDraft()] })
+    sink.mockReturnValueOnce(attachment.promise).mockReturnValueOnce(text.promise)
+    await act(async () => { fireEvent.keyDown(textarea, { key: 'Enter' }) })
+    expect(sink).toHaveBeenNthCalledWith(1, '', [], ['document-1'], 'queue', expect.any(AbortSignal))
+
+    fireEvent.change(textarea, { target: { value: '下一条消息' } })
+    await act(async () => { fireEvent.keyDown(textarea, { key: 'Enter' }) })
+    expect(sink).toHaveBeenNthCalledWith(2, '下一条消息', [], [], 'queue', expect.any(AbortSignal))
+
+    await act(async () => { attachment.resolve({ kind: 'success' }) })
+    expect(shell.snapshot.documentIds).toEqual([])
+    await act(async () => { text.resolve({ kind: 'error' }) })
+    expect(textarea.value).toBe('下一条消息')
+  })
+
+  it('preserves the next draft when a pending document-only send succeeds', async () => {
+    const attachment = Promise.withResolvers<SubmitOutcome>()
+    const { sink, textarea, shell } = bench({ documents: [documentDraft()] })
+    sink.mockReturnValueOnce(attachment.promise)
+    await act(async () => { fireEvent.keyDown(textarea, { key: 'Enter' }) })
+    expect(sink).toHaveBeenCalledOnce()
+    fireEvent.change(textarea, { target: { value: '下一条草稿' } })
+
+    await act(async () => { attachment.resolve({ kind: 'success' }) })
+    expect(shell.snapshot.documentIds).toEqual([])
+    expect(textarea.value).toBe('下一条草稿')
   })
 })
 
@@ -723,6 +784,39 @@ describe('Enter semantics', () => {
     expect(shell.snapshot.draft).not.toBe('first second')
     fireEvent.keyDown(textarea, { key: 'z', ctrlKey: true, shiftKey: true })
     expect(shell.snapshot.draft).toBe('first second')
+  })
+
+  it('cancels a closing IME cycle on composition restart and on composer unmount', () => {
+    vi.useFakeTimers()
+    try {
+      const timer = vi.spyOn(globalThis, 'setTimeout')
+      const cancel = vi.spyOn(globalThis, 'clearTimeout')
+      const { view, textarea, sink } = bench({ draft: 'typing' })
+      fireEvent.compositionStart(textarea)
+      fireEvent.compositionEnd(textarea)
+      fireEvent.compositionStart(textarea)
+      act(() => { vi.advanceTimersByTime(15) })
+      fireEvent.keyDown(textarea, { key: 'Enter' })
+      expect(sink).not.toHaveBeenCalled()
+      fireEvent.compositionEnd(textarea)
+      const pending: unknown = timer.mock.results.at(-1)?.value
+      expect(pending).toBeDefined()
+      view.unmount()
+      expect(cancel).toHaveBeenCalledWith(pending)
+    } finally { vi.restoreAllMocks(); vi.useRealTimers() }
+  })
+
+  it('cancels a pasted selection restore when its composer unmounts', () => {
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] })
+    try {
+      const { view, textarea } = bench()
+      const selection = vi.spyOn(textarea, 'setSelectionRange')
+      fireEvent.paste(textarea, { clipboardData: { items: [], getData: () => 'normal paste' } })
+      view.unmount()
+      selection.mockClear()
+      act(() => { vi.advanceTimersByTime(35) })
+      expect(selection).not.toHaveBeenCalled()
+    } finally { vi.restoreAllMocks(); vi.useRealTimers() }
   })
 
   it('composition Enter never sends: ref guard, isComposing, and keyCode 229 paths', () => {

@@ -7,6 +7,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { initProfile } from '@deepseek-ai/dsh-app-boot'
 import { runProfilePnpm, type PackageOperationOptions } from '../src/operations.ts'
+import { PackageProcessCleanupError } from '../src/package-process.ts'
 
 /** Holds the inherited pipes until its stop file appears, and ends on its own after a minute. */
 const HOLDER_SCRIPT = `
@@ -139,6 +140,40 @@ describe.skipIf(process.platform === 'win32')('a run with descendants', () => {
     await sleep(2_000)
     expect(existsSync(lateFile)).toBe(false)
   })
+})
+
+it.each([true, false])('settles a managed writer only after its range is confirmed (%s)', async (confirmed) => {
+  const { context, options } = fixture('', '')
+  const dir = join(context.home, 'profiles', context.profile)
+  const record = join(dir, '.plugin-manager', 'run.json')
+  const observing = Promise.withResolvers<undefined>()
+  const observation = Promise.withResolvers<boolean>()
+  let calls = 0
+  const managed = { ...options, async spawn() {
+    calls++
+    expect(JSON.parse(readFileSync(record, 'utf8'))).toEqual({ managed: true })
+    return {
+      pid: undefined,
+      stdin: undefined, stdout: undefined, stderr: undefined, control: undefined, collected: {},
+      done: Promise.resolve({ exitCode: 0, signal: null }),
+      terminate() {},
+      waitForExit() { observing.resolve(undefined); return observation.promise },
+    }
+  } }
+  const run = runProfilePnpm(context, ['install'], managed)
+  try {
+    await observing.promise
+    expect(existsSync(record)).toBe(true)
+  } finally { observation.resolve(confirmed) }
+  if (confirmed) {
+    await expect(run).resolves.toMatchObject({ exitCode: 0 })
+    expect(existsSync(record)).toBe(false)
+  } else {
+    await expect(run).rejects.toBeInstanceOf(PackageProcessCleanupError)
+    await expect(runProfilePnpm(context, ['install'], managed)).rejects.toThrow('Confirm the earlier managed package process range')
+    expect(existsSync(record)).toBe(true)
+    expect(calls).toBe(1)
+  }
 })
 
 it('waits for a run recorded by an exited operation before starting its own', async () => {

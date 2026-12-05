@@ -1051,7 +1051,8 @@ describe('memory recall', () => {
     })
     const calls = fakeLlm(h.ctx, ['{"keys": ["release-freeze"]}'])
     await save(h, h.agent, 'release-freeze')
-    await step1(h, [human('when is the deploy frozen?')])
+    const question = 'when is the deploy frozen? The notes show a formula $$x+1$$.'
+    await step1(h, [human(question)])
     await vi.waitFor(() => { expect(h.inject).toHaveBeenCalledTimes(1) })
     const message = h.inject.mock.calls[0]![0]
     expect(message.source.kind).toBe('memory-recall')
@@ -1064,6 +1065,8 @@ describe('memory recall', () => {
     const { sessionId: _session, signal: _signal, purpose: _purpose, resourceOrigin: _origin, ...request } = calls[0]!
     expect(recorded).toHaveLength(1)
     expect(recorded[0]).toEqual({ request })
+    const selectorInput = request.messages[0]?.content[0]
+    expect(selectorInput?.type === 'text' ? selectorInput.text : undefined).toContain(question)
     await h.ctx.fiber.dispose()
   })
 

@@ -12,12 +12,12 @@
  */
 
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { SESSION_FORMAT_VERSION, SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
+import Sessions, { SESSION_FORMAT_VERSION, SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { SessionHeader } from '@deepseek-ai/dsh-session'
 import {
   SessionAlreadyExistsError,
@@ -165,6 +165,70 @@ const EVENTS = [
 ] as const
 
 describe('cross-process write lock', () => {
+  it.each(['commit', 'reject', 'provider withdrawal'] as const)('drains an admitted confirmation on close (%s)', async (outcome) => {
+    const root = await freshRoot()
+    const ctx = new Context()
+    contexts.push(ctx)
+    await ctx.plugin(Sessions)
+    const provider = await ctx.plugin(JsonlSessionPersistence, { root, compression: 'none' })
+    const second = await mount(root)
+    const session = ctx.sessions.create(SessionId('confirmed-close'))
+    const writer = await ctx.sessionPersistence.create(session.header)
+    await writer.flush()
+
+    const admitted = Promise.withResolvers<undefined>()
+    const decision = Promise.withResolvers<undefined>()
+    const confirmation = session.appendConfirmed(['turn/start', { turn: 1 }], async () => {
+      admitted.resolve(undefined)
+      await decision.promise
+    })
+    const observed = confirmation.then(event => event.seq, (error: unknown) => error)
+    await admitted.promise
+    const closing = Promise.withResolvers<undefined>()
+    const close = writer.close.bind(writer)
+    const observe = vi.spyOn(writer, 'close').mockImplementation(() => {
+      const result = close()
+      closing.resolve(undefined)
+      return result
+    })
+    const closed = outcome === 'provider withdrawal' ? provider.dispose() : writer.close()
+    const refusal = new Error('confirmation refused')
+    try {
+      await closing.promise
+      await expect(second.open(session.id, 'write')).rejects.toBeInstanceOf(SessionAlreadyOwnedError)
+    } finally {
+      observe.mockRestore()
+      if (outcome === 'reject') decision.reject(refusal)
+      else decision.resolve(undefined)
+    }
+    expect(await observed).toBe(outcome === 'reject' ? refusal : 0)
+    await closed
+    const next = await second.open(session.id, 'write')
+    expect((await next.read()).events.map(event => event.seq)).toEqual(outcome === 'reject' ? [] : [0])
+    await next.close()
+  })
+
+  it('refuses removal until the other writer closes and can then recreate the session', async () => {
+    const root = await freshRoot()
+    const first = await mount(root)
+    const second = await mount(root)
+    const header = meta('purged')
+    const writer = await first.create(header)
+    await writer.append([...EVENTS])
+
+    await expect(first.remove(header.id)).rejects.toBeInstanceOf(SessionAlreadyOwnedError)
+    await expect(second.remove(header.id)).rejects.toBeInstanceOf(SessionAlreadyOwnedError)
+    expect((await writer.read()).events).toHaveLength(2)
+
+    await writer.close()
+    await second.remove(header.id)
+    await expect(first.open(header.id, 'read')).rejects.toBeInstanceOf(SessionPersistenceNotFoundError)
+    const recreated = await first.create(header)
+    await recreated.append([EVENTS[0]])
+    expect((await recreated.read()).events).toHaveLength(1)
+    await recreated.close()
+  })
+
   it('excludes a second instance while the holder is live, and admits it after close', async () => {
     const root = await freshRoot()
     const first = await mount(root)
@@ -474,6 +538,15 @@ describe('cross-process write lock', () => {
     await writeFile(lock, JSON.stringify({ pid: process.pid }))
     await (await acquire()).release()
 
+    // A marked record has no ownership after the kernel lock is released.
+    await writeFile(lock, JSON.stringify({ pid: process.ppid, flock: true }))
+    const acquired = await acquire()
+    try {
+      await expect(acquire()).rejects.toBeInstanceOf(SessionAlreadyOwnedError)
+    } finally {
+      await acquired.release()
+    }
+
     // An unreadable record degrades to kernel-lock arbitration.
     refuse.lockRead = true
     await (await acquire()).release()
@@ -483,5 +556,21 @@ describe('cross-process write lock', () => {
       await writeFile(lock, content)
       await (await acquire()).release()
     }
+  })
+
+  it.runIf(process.platform === 'win32')('arbitrates writers through a Windows directory junction', async () => {
+    const root = await freshRoot()
+    const dir = join(root, 'directory')
+    const alias = join(root, 'junction')
+    await mkdir(dir)
+    await symlink(dir, alias, 'junction')
+    const id = SessionId('junction-lease')
+    const held = await SessionWriteLease.acquire(dir, id)
+    try {
+      await expect(SessionWriteLease.acquire(alias, id)).rejects.toBeInstanceOf(SessionAlreadyOwnedError)
+    } finally {
+      await held.release()
+    }
+    await (await SessionWriteLease.acquire(alias, id)).release()
   })
 })

@@ -44,6 +44,7 @@ Use `ctx.shell` to run foreground shell commands with bounded output or prepare 
 | `sandboxMode` | The capability fact for the tool layer: the default mode a SANDBOXING executor confines under (`undefined` in the base class — "this executor does not sandbox"). `dsh-tool-bash` reads it at registration to advertise the escalation fields only when the composition honors them. |
 | `ShellProcess.readOutput()` | **Incremental** output read — consecutive reads never re-deliver. Reads that lost data to buffer bounds flag `lossy` and point at full-stream spill files. |
 | `ShellProcess.kill()` | Kill the process group. Returns `false` when it already finished. |
+| `ShellProcess.waitForRangeExit()` | Optional confirmation that the provider's managed range is empty. Background cancellation waits for it when available. |
 
 Implementations subclass `ShellExecutor` and implement the abstract methods. Disposal must kill every running process and await its exit.
 

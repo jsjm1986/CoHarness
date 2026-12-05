@@ -5,14 +5,13 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import type { Writable } from 'node:stream'
-import { runGatewayChildCommand } from './child-command.ts'
 import { LocalRuntimeOwnerLease, LocalRuntimeOwnerStore } from './local-runtime-owner.ts'
 import {
   LOCAL_BOOTSTRAP_BYTES, localBootstrapByteLength, localBootstrapSchema, localKernelBootId, type LocalSupervisorStages,
 } from './local-runtime-protocol.ts'
 import { RuntimeLog } from './runtime-log.ts'
 import { localLinuxRuntimeCommand, stopLocalLinuxRuntime } from './local-runtime-linux.ts'
-import { assignRuntimeKillJob, win32CurrentProcessCreationMs, type Win32RuntimeJob } from './local-runtime-win32-job.ts'
+import { assignRuntimeKillJob, type Win32RuntimeJob } from './local-runtime-win32-job.ts'
 import { runtimeCheckpointOutcome, signalShutdownOutcome, type RuntimeCheckpointOutcome } from './runtime-shutdown.ts'
 
 const CONTROL_BYTES = 4096
@@ -51,7 +50,8 @@ async function supervise(input: unknown): Promise<void> {
   mark('bootIdStarted')
   if (record.bootId !== await localKernelBootId()) throw new Error('Local runtime reservation belongs to another kernel boot')
   mark('bootIdVerified')
-  if ((record.nativeRange === 'linux-slice') !== (spec.linuxScopeMode !== undefined)) {
+  if ((record.nativeRange === 'linux-slice') !== (spec.linuxScopeMode !== undefined)
+    || (record.nativeRange === 'windows-job') !== (process.platform === 'win32')) {
     throw new Error('Local runtime native ownership does not match its reservation')
   }
   let child: ChildProcess | undefined
@@ -94,13 +94,13 @@ async function supervise(input: unknown): Promise<void> {
       }
       if (record.nativeRange === 'linux-slice') await stopLocalLinuxRuntime(record, spec.controlTimeoutMs)
       if (process.platform === 'win32') {
-        // The kill-on-close Job ends the whole tree atomically; taskkill /T
-        // remains only for a child spawned before Job assignment finished.
-        if (killJob !== undefined) killJob.terminate(1)
-        else if (child?.pid !== undefined) {
-          await runGatewayChildCommand('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], spec.controlTimeoutMs).catch(() => {})
-        }
+        killJob?.terminate(1)
         process.exit(0)
+      }
+      if (record.nativeRange === undefined && record.groupPid !== undefined) {
+        try { record = await lease.recordPosixGroupStop() } catch (error) {
+          console.error('[gateway] local Runtime POSIX group stop evidence unavailable', { generation: record.identity.generation, error })
+        }
       }
       // This process is the live group leader, so this PID cannot refer to a reused group.
       process.kill(-process.pid, 'SIGKILL')
@@ -182,13 +182,19 @@ async function supervise(input: unknown): Promise<void> {
     mark('controlListening')
     const address = server.address()
     if (address === null || typeof address === 'string') throw new Error('Local runtime owner endpoint is unavailable')
+    if (record.nativeRange === 'windows-job') {
+      try {
+        killJob = assignRuntimeKillJob(process.pid, record.nonce)
+      } catch (error) {
+        if (process.connected) await new Promise<void>(resolve => {
+          process.send!({ kind: 'windows-job-unavailable', nonce: record.nonce }, () => resolve())
+        })
+        throw error
+      }
+      mark('jobAssignmentFinished')
+    }
     record = await lease.publish({
       ...record, phase: 'starting', groupPid: process.pid, url: `http://127.0.0.1:${address.port}/`,
-      // The recorded creation instant fences later kill paths against PID reuse;
-      // records without it keep the documented boot-identity fallback.
-      ...(process.platform === 'win32'
-        ? (() => { try { return { groupStartedAt: win32CurrentProcessCreationMs() } } catch { return {} } })()
-        : {}),
     })
     mark('startingRecordWritten')
     if (stopping || await store.cancelled()) throw new Error('Local runtime startup is cancelled')
@@ -216,17 +222,7 @@ async function supervise(input: unknown): Promise<void> {
     })
     const spawned = child
     const spawnReady = new Promise<void>((resolve, reject) => { spawned.once('spawn', resolve); spawned.once('error', reject) })
-      .then(() => {
-        mark('runtimeSpawned')
-        if (process.platform === 'win32') {
-          if (spawned.pid === undefined) throw new Error('Local runtime child spawned without a process id')
-          // A supervisor running inside an outer Job (Task Scheduler services
-          // run under one) cannot nest the child; the Job then degrades to the
-          // same taskkill /T + creation-fenced sweep that owns the tree anyway.
-          try { killJob = assignRuntimeKillJob(spawned.pid) } catch { killJob = undefined }
-          mark('jobAssignmentFinished')
-        }
-      })
+      .then(() => { mark('runtimeSpawned') })
     const credential = child.stdio[3] as Writable
     const delivered = new Promise<void>((resolve, reject) => {
       credential.once('error', reject)

@@ -11,7 +11,7 @@ kind: "package-reference"
 
 ## 概述
 
-本包是 open-in-app 的浏览器表面：会话头部的一个分体按钮，主按钮在记住的应用中打开会话的 workspace `cwd`，下拉箭头列出主机探测到已安装的全部目录应用。可用性、图标与启动均来自 [`dsh-host-open-in-app`](../../host/open-in-app/README.zh.md) 的路由；两个包应一起挂载。没有 workspace 目录的会话不渲染按钮。
+会话头部的主按钮使用记住的桌面应用打开工作区文件夹，菜单列出 Host 探测到已安装的目录应用。可用性、图标与启动均来自 [`dsh-host-open-in-app`](../../host/open-in-app/README.zh.md) 的路由；两个包应一起挂载。没有 workspace 目录的会话不渲染按钮。
 
 ## 目录
 

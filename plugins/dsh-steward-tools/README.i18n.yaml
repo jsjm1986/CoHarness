@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write plugins/dsh-steward-tools/README.md
 document:
-  en: 6bc59ed9d3c72b13976a3d3161068ceb10a729a0
-  zh: 0fd70395154547262720e0b98b5b1b18782f38b6
+  en: f4b74a466e411109b9c3f8c22a99db9c9ee77f0d
+  zh: f28e50fc212172379d19d46d47dca50eb963f186
 /deepseek-ai-dsh-steward-tools:
   en: 40a36e0e6c0af9d3
   zh: 50bb5c8842abf71a
@@ -12,8 +12,8 @@ document:
   en: 41976fce2a6c0200
   zh: 1c9b76a2c08cca85
 /deepseek-ai-dsh-steward-tools/boundary-honest-limits:
-  en: 94067156bb4e1aa1
-  zh: 35ba0ded1925d2d0
+  en: e63a7e1fa7ab4910
+  zh: 5cec1c5eb54d9e77
 /deepseek-ai-dsh-steward-tools/tests:
-  en: 2458f9598ae2505f
+  en: 8424e5707b08d633
   zh: 2d39524738a65fcb

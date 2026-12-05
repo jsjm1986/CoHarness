@@ -241,9 +241,9 @@ describe('BrowseDirectoryPicker grant roots', () => {
   let previousHome: string | undefined
 
   beforeAll(async () => {
-    grantsRoot = await mkdtemp(join(tmpdir(), 'dsh-browse-grants-'))
-    alpha = await mkdir(join(grantsRoot, 'alpha')).then(() => realpathSync(join(grantsRoot, 'alpha')))
-    beta = await mkdir(join(grantsRoot, 'beta')).then(() => realpathSync(join(grantsRoot, 'beta')))
+    grantsRoot = realpathSync.native(await mkdtemp(join(tmpdir(), 'dsh-browse-grants-')))
+    alpha = await mkdir(join(grantsRoot, 'alpha')).then(() => realpathSync.native(join(grantsRoot, 'alpha')))
+    beta = await mkdir(join(grantsRoot, 'beta')).then(() => realpathSync.native(join(grantsRoot, 'beta')))
     const grantsFile = join(grantsRoot, 'directory-grants.json')
     await writeFile(grantsFile, JSON.stringify([
       { path: alpha, mode: 'rw', label: 'Alpha Project' },
@@ -321,7 +321,7 @@ describe('BrowseDirectoryPicker grant roots', () => {
 
 describe('BrowseDirectoryPicker grant file fallbacks', () => {
   it('lists OS home when the grants file is not a JSON array', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'dsh-browse-bad-grants-'))
+    const dir = realpathSync.native(await mkdtemp(join(tmpdir(), 'dsh-browse-bad-grants-')))
     const file = join(dir, 'directory-grants.json')
     await writeFile(file, JSON.stringify({ path: dir, mode: 'rw' }))
     const previous = process.env.DSH_DIRECTORY_GRANTS
@@ -346,7 +346,7 @@ describe('BrowseDirectoryPicker grant file fallbacks', () => {
   })
 
   it('reads $DSH_HOME/directory-grants.json when DSH_DIRECTORY_GRANTS is unset', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'dsh-browse-home-grants-'))
+    const dir = realpathSync.native(await mkdtemp(join(tmpdir(), 'dsh-browse-home-grants-')))
     const project = realpathSync(await mkdir(join(dir, 'proj')).then(() => join(dir, 'proj')))
     await writeFile(join(dir, 'directory-grants.json'), JSON.stringify([
       { path: project, mode: 'rw', label: 'Home Project' },

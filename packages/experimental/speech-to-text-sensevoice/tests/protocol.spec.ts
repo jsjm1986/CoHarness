@@ -8,7 +8,7 @@ import { readReady, readTranscript } from '../src/recognizer.ts'
 function child() {
   const stdout = new PassThrough()
   const done = Promise.withResolvers<{ exitCode: number; signal: null }>()
-  const handle: SubprocessHandle = { stdout, stdin: undefined, stderr: undefined, control: undefined,
+  const handle: SubprocessHandle = { pid: undefined, stdout, stdin: undefined, stderr: undefined, control: undefined,
     done: done.promise, collected: {}, terminate: () => {}, waitForExit: async () => true }
   return { stdout, done, handle }
 }

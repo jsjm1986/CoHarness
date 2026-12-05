@@ -72,7 +72,7 @@ export interface IdleWatchdog {
    * @param iterator - iterator whose next value represents provider progress.
    * @returns the iterator's next result.
    * @throws The {@link TimeoutReason} of this watchdog when the idle interval
-   *   elapses first. Only that deadline settles the demand: an upstream
+   *   elapses first or an earlier demand expired. Only that deadline settles the demand: an upstream
    *   cancellation reaches the iterator through {@link IdleWatchdog.signal} and
    *   never shortens the wait. The abandoned demand stays the caller's to release
    *   through that signal; an async generator queues its own return behind it, so
@@ -163,6 +163,7 @@ export function idleWatchdog(
     async next<T>(iterator: AsyncIterator<T>): Promise<IteratorResult<T>> {
       if (disposed) throw new Error('idleWatchdog is disposed')
       if (outstanding) throw new Error('idleWatchdog next is already outstanding')
+      timeout.signal.throwIfAborted()
       outstanding = true
       arm()
       const expired = Promise.withResolvers<never>()
@@ -171,11 +172,9 @@ export function idleWatchdog(
       try {
         // Both reactions end with this demand: a deadline promise kept for the
         // watchdog's lifetime would retain every value the settled races produced.
-        return await Promise.race([
-          iterator.next().finally(() => { timeout.signal.removeEventListener('abort', onAbort) }),
-          expired.promise,
-        ])
+        return await Promise.race([iterator.next(), expired.promise])
       } finally {
+        timeout.signal.removeEventListener('abort', onAbort)
         clearTimeout(timer)
         timer = undefined
         outstanding = false

@@ -9,6 +9,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import { mkdir, open } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
+import { registerManagedDataPath } from '@deepseek-ai/dsh-managed-data'
 import { StorageError } from '@deepseek-ai/dsh-storage'
 
 /**
@@ -18,6 +19,7 @@ import { StorageError } from '@deepseek-ai/dsh-storage'
  * stamped version rejects — this unreleased format has no migrations.
  */
 export const STORAGE_SQLITE_SCHEMA_VERSION = 1
+const SQLITE_NOTADB = 26
 
 /**
  * Journal modes the backend will run under. `wal` is the default; the
@@ -70,14 +72,14 @@ export async function openDatabase(path: string, journalMode: JournalMode): Prom
     return db
   } catch (error: unknown) {
     db.close()
+    if (error instanceof Error && 'errcode' in error && error.errcode === SQLITE_NOTADB) {
+      throw new StorageError('malformed-medium', `storage database at "${actual}" is not a SQLite database`, { cause: error })
+    }
     throw error
   }
 }
 
 function configureDatabase(db: DatabaseSync, path: string, journalMode: JournalMode): void {
-  db.exec('PRAGMA foreign_keys = ON')
-  // The validated union is safe to interpolate into a non-bindable PRAGMA.
-  db.exec(`PRAGMA journal_mode = ${journalMode.toUpperCase()}`)
   // `PRAGMA user_version` always returns exactly one row { user_version }.
   const { user_version: onDisk } = db.prepare('PRAGMA user_version').get() as { user_version: number }
   if (onDisk !== 0 && onDisk !== STORAGE_SQLITE_SCHEMA_VERSION) {
@@ -86,6 +88,12 @@ function configureDatabase(db: DatabaseSync, path: string, journalMode: JournalM
       `storage database at "${path}" has schema version ${onDisk}, incompatible with this build (${STORAGE_SQLITE_SCHEMA_VERSION})`,
     )
   }
+  if (path !== ':memory:') {
+    registerManagedDataPath({ owner: '@deepseek-ai/dsh-storage-sqlite', kind: 'file', path }, process.env.DSH_MANAGED_DATA_MANIFEST)
+  }
+  db.exec('PRAGMA foreign_keys = ON')
+  // The validated union is safe to interpolate into a non-bindable PRAGMA.
+  db.exec(`PRAGMA journal_mode = ${journalMode.toUpperCase()}`)
   /* jscpd:ignore-end */
   db.exec(`
     CREATE TABLE IF NOT EXISTS units (

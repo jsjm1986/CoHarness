@@ -221,7 +221,7 @@ try {
         if (action !== 'start') await manager.ensureRunning(controlledSubject, 'explicit')
         const generation = await manager.generationOf(controlledTarget)
         pending = fetch(`${base}/admin/api/${scope === 'user' ? 'users' : 'projects'}/${controlledTarget.id}/instance/${action}`, {
-          method: 'POST', headers: { cookie, origin: base, 'content-type': 'application/json' }, body: JSON.stringify({ actorUserId: target.id }),
+          method: 'POST', headers: { cookie, origin: base },
         }).then(async response => {
           const text = await response.text(), body = text === '' ? {} : JSON.parse(text)
           return { status: response.status, code: body.code ?? body.error ?? null }

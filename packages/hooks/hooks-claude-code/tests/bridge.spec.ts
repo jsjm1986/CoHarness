@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { Script } from 'node:vm'
 import { installRecoveryPolicy, recoveryHookConnection } from '@deepseek-ai/dsh-app-boot'
 import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { provideWorkingDirectoryFixture, mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
@@ -29,7 +30,11 @@ import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent
  */
 
 const dirs: string[] = []
-afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }) })
+const contexts: Context[] = []
+afterEach(async () => {
+  try { await Promise.all(contexts.splice(0).map(ctx => ctx.fiber.dispose())) }
+  finally { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }) }
+})
 
 function subagentCarrier(ctx: Context) {
   return scopeTarget(ctx as unknown as SubagentRuntime, undefined)
@@ -59,6 +64,7 @@ async function harnessWithFiber(
   beforeHooks?: (ctx: Context) => void,
 ): Promise<{ ctx: Context; hooks: Fiber }> {
   const ctx = new Context()
+  contexts.push(ctx)
   provideWorkingDirectoryFixture(ctx)
   await mountAgentLoopTestDependencies(ctx)
   await ctx.plugin(AgentLoop, { agents: [] })
@@ -123,6 +129,27 @@ describe('unmatched hooks and directory recovery', () => {
 })
 
 describe('hooks-claude-code bridge — UserPromptSubmit', () => {
+  it('joins an active prompt hook when its bridge unloads and lets the turn continue', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-hooks-claude-'))
+    dirs.push(dir)
+    const marker = join(dir, 'ready'), pidFile = join(dir, 'hook-pid'), hook = join(dir, 'prompt.sh')
+    writeFileSync(hook, `#!/usr/bin/env bash\necho $$ > "${pidFile}"\ntouch "${marker}"\nsleep 30\n`, { mode: 0o755 })
+    writeFileSync(join(dir, 'hooks.json'), JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [{ type: 'command', command: hook }] }] } }))
+    const adapter = new MockAdapter([textResponse('ok')])
+    const { ctx, hooks } = await harnessWithFiber(dir, adapter)
+    try {
+      const agent = await ctx.agentLoop.create(SessionId('claude-hook-unload'), { provider: 'mock', model: 'mock' })
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
+      await waitFor(() => existsSync(marker))
+      const pid = Number(readFileSync(pidFile, 'utf8').trim())
+      await hooks.dispose()
+      expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }))
+      await agent.whenIdle()
+      expect(adapter.requests).toHaveLength(1)
+      expect(events(agent).find(event => event.type === 'hook/result')).toMatchObject({ data: { decision: 'cancelled' } })
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it('a UserPromptSubmit hook that exits 2 closes a blocked turn without a step', async () => {
     // UserPromptSubmit ignores its malformed matcher field, then exit 2 blocks
     // with the reason on stderr.
@@ -189,6 +216,31 @@ describe('hooks-claude-code bridge — PreToolUse', () => {
     const result = events(agent).find(e => e.type === 'tool/result')
     expect(result?.type === 'tool/result' && result.data.message.isError).toBe(true)
     expect(result?.type === 'tool/result' && result.data.message.content.some(b => b.type === 'text' && b.text.includes('danger tool blocked'))).toBe(true)
+  })
+
+  it.each(['PreToolUse', 'PostToolUse'])('records a %s regex deadline before running its hook command', async (point) => {
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-hooks-claude-'))
+    dirs.push(dir)
+    const hooks = { [point]: [{ matcher: '^fixture_tool$', hooks: [{ type: 'command', command: 'exit 2' }] }] }
+    writeFileSync(join(dir, 'hooks.json'), JSON.stringify({ hooks }))
+    const adapter = new MockAdapter([toolCallResponse('c1', 'fixture_tool', {}), textResponse('done')])
+    const ctx = await harness(dir, adapter)
+    const run = vi.fn(async () => [{ type: 'text' as const, text: 'tool ran' }])
+    ctx.tools.register(defineContentToolFixture({ name: 'fixture_tool', description: 'fixture', parameters: {}, execute: run }))
+    const agent = await ctx.agentLoop.create(SessionId('matcher-fixture'), { provider: 'mock', model: 'mock' })
+    const evaluate = vi.spyOn(Script.prototype, 'runInContext').mockImplementationOnce(() => {
+      throw Object.assign(new Error('fixture VM deadline'), { code: 'ERR_SCRIPT_EXECUTION_TIMEOUT' })
+    })
+    try {
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: 'run fixture' }], source: { kind: 'user' } }))
+      await waitForIdle(ctx, agent)
+    } finally { evaluate.mockRestore() }
+    expect(run).toHaveBeenCalledTimes(point === 'PreToolUse' ? 0 : 1)
+    const invocation = events(agent).find(event => event.type === 'hook/invoked')
+    expect(invocation).toMatchObject({ data: { dialect: 'claude-code', point, matcher: '^fixture_tool$' } })
+    expect(events(agent).find(event => event.type === 'hook/result')).toMatchObject({
+      data: { point, decision: 'matcher-timed-out', handlerId: invocation?.data.handlerId },
+    })
   })
 
   it('a PreToolUse hook whose matcher does NOT match leaves the tool alone', async () => {
@@ -387,6 +439,7 @@ describe('hooks-claude-code bridge — load resilience', () => {
   it('a missing config file registers no hooks and does not crash the loop', async () => {
     const adapter = new MockAdapter([textResponse('fine')])
     const ctx = new Context()
+    contexts.push(ctx)
     provideWorkingDirectoryFixture(ctx)
     await mountAgentLoopTestDependencies(ctx)
     await ctx.plugin(AgentLoop, { agents: [] })
@@ -448,6 +501,7 @@ describe('hooks-claude-code bridge — load resilience', () => {
     const dir = writeConfig({ UserPromptSubmit: [{ hooks: [{ type: 'command', command: 'exit 2' }] }] })
     const adapter = new MockAdapter([textResponse('ok')])
     const ctx = new Context()
+    contexts.push(ctx)
     provideWorkingDirectoryFixture(ctx)
     await mountAgentLoopTestDependencies(ctx)
     await ctx.plugin(AgentLoop, { agents: [] })

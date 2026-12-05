@@ -782,6 +782,7 @@ describe('PluginManagerPage', () => {
     const descriptor = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView')
     Object.defineProperty(Element.prototype, 'scrollIntoView', { value: scrollIntoView, configurable: true })
     try {
+      const otherPanel = renderTab({ packages: [pkg()] })
       const { actions, set } = renderTab({ packages: [pkg()] })
       // A package the list does not show has nothing to scroll to; the mark still times out.
       set({ highlight: 'missing' })
@@ -789,12 +790,16 @@ describe('PluginManagerPage', () => {
       act(() => { vi.advanceTimersByTime(2_400) })
       expect(actions.clearHighlight).toHaveBeenCalledTimes(1)
       set({ highlight: 'dsh-better-sidebar' })
-      expect(document.querySelector('[data-plugin-package="dsh-better-sidebar"]')?.hasAttribute('data-plugin-highlight')).toBe(true)
+      const selected = document.querySelector('[data-plugin-highlight]')
+      expect(selected?.getAttribute('data-plugin-package')).toBe('dsh-better-sidebar')
+      expect(scrollIntoView.mock.contexts).toEqual([selected])
       expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center', behavior: 'smooth' })
       act(() => { vi.advanceTimersByTime(2_400) })
       expect(actions.clearHighlight).toHaveBeenCalledTimes(2)
       set({ highlight: null })
-      expect(document.querySelector('[data-plugin-package="dsh-better-sidebar"]')?.hasAttribute('data-plugin-highlight')).toBe(false)
+      expect(document.querySelector('[data-plugin-highlight]')).toBeNull()
+      otherPanel.set({ highlight: 'café "édition"' })
+      expect(scrollIntoView).toHaveBeenCalledTimes(1)
     } finally {
       if (descriptor === undefined) delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView
       else Object.defineProperty(Element.prototype, 'scrollIntoView', descriptor)

@@ -47,7 +47,7 @@ try {
   const organization: string = (await pool.query("INSERT INTO harness.organizations(slug,display_name) VALUES($1,'Settings start fixture') RETURNING id", [slug])).rows[0].id
   await pool.query("INSERT INTO harness.compute_nodes(organization_id,name) VALUES($1,'settings-start-node')", [organization])
   const context = await resolvePostgresRuntimeContext(pool, slug, 'settings-start-node')
-  const cfg = testConfig(root, { HGW_DSH_REPO_ROOT: repositoryRoot,
+  const cfg = testConfig(root, { HGW_DSH_REPO_ROOT: repositoryRoot, HGW_PERFORMANCE_ENABLED: 'false',
     HGW_ORGANIZATION_SLUG: slug, HGW_COMPUTE_NODE_NAME: 'settings-start-node', HGW_GUARD_PATCH: 'off', HGW_READINESS_TIMEOUT_MS: '10000' })
   const users = new PostgresUserService(context, cfg), projects = new PostgresProjectService(context, cfg)
   const actor = await users.create({ username: 'initial-admin', password: 'synthetic-password', role: 'admin' })

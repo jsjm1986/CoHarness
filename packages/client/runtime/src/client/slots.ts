@@ -231,13 +231,14 @@ export class SlotRegistry extends Service {
    */
   inject(key: keyof SlotMap & string, callback: () => SlotInjectionEffect): () => void {
     const ctx = this.ctx
-    const disposeController = ctx.effect(() => {
-      let active: (() => void) | undefined
+    // oxlint-disable-next-line typescript/no-misused-promises -- Cordis needs the original disposer to order yielded registrations
+    return ctx.effect(() => {
+      let active: (() => void | Promise<void>) | undefined
       let activeEpoch: number | undefined
       let stopped = false
       let unsubscribe = (): void => {}
 
-      const stop = (): void => {
+      const stop = (): void | Promise<void> => {
         if (stopped) return
         // Failure callers retire the injection permanently: a delayed setup
         // failure never retries on a later declaration.
@@ -246,7 +247,7 @@ export class SlotRegistry extends Service {
         const dispose = active
         active = undefined
         activeEpoch = undefined
-        dispose?.()
+        return dispose?.()
       }
 
       const reconcile = (): void => {
@@ -257,13 +258,12 @@ export class SlotRegistry extends Service {
         const dispose = active
         active = undefined
         activeEpoch = undefined
-        dispose?.()
+        void dispose?.()
         if (spec === undefined) return
         // A declaration lifetime is a nested Cordis effect. This gives
         // generator callbacks the same transactional setup, reverse teardown,
         // diagnostics tree, and idempotence as every other plugin effect.
-        const disposeEffect = ctx.effect(callback, `slots.inject(${JSON.stringify(key)}): declaration`)
-        active = () => { void disposeEffect() }
+        active = ctx.effect(callback, `slots.inject(${JSON.stringify(key)}): declaration`, { unload: 'after-effects' })
         activeEpoch = epoch
       }
 
@@ -272,10 +272,10 @@ export class SlotRegistry extends Service {
           reconcile()
         } catch (error) {
           if ((error as { code?: unknown } | null)?.code === 'INACTIVE_EFFECT') {
-            stop()
+            void stop()
             return
           }
-          stop()
+          void stop()
           const failure = error instanceof Error ? error : new Error(String(error))
           queueMicrotask(() => { throw failure })
         }
@@ -285,12 +285,11 @@ export class SlotRegistry extends Service {
       try {
         reconcile()
       } catch (error) {
-        stop()
+        void stop()
         throw error
       }
       return stop
-    }, `slots.inject(${JSON.stringify(key)})`)
-    return () => { void disposeController() }
+    }, `slots.inject(${JSON.stringify(key)})`, { unload: 'after-effects' })
   }
 
   /**
@@ -338,7 +337,8 @@ export class SlotRegistry extends Service {
    * @returns disposer owned by the caller's Cordis fiber.
    */
   provideRoot(contribution: RootStandardSourceContribution): () => void {
-    const dispose = this.ctx.effect(() => {
+    // oxlint-disable-next-line typescript/no-misused-promises -- root roster removal is synchronous and keeps its Cordis effect identity
+    return this.ctx.effect(() => {
       this._rootContributions.push(contribution)
       try {
         this._rebuildRootSnapshot()
@@ -353,7 +353,6 @@ export class SlotRegistry extends Service {
         this._rebuildRootSnapshot()
       }
     }, 'slots.provideRoot()')
-    return () => { void dispose() }
   }
 
   /**

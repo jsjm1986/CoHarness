@@ -14,13 +14,13 @@ export class DispatchRefusal extends LlmError {
  * @returns a dispatcher that distinguishes refusal from provider failures.
  */
 export function guardDispatch(dispatch: LlmOperationDispatch): LlmOperationDispatch {
-  return async (request) => {
+  return async (request, credentialSource) => {
     const attempt = { started: false }
     try {
       return await dispatch(() => {
         attempt.started = true
         return request()
-      })
+      }, credentialSource)
     } catch (error) {
       if (!attempt.started) throw new DispatchRefusal(error)
       throw error

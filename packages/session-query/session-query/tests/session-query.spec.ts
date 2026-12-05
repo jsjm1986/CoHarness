@@ -11,6 +11,7 @@ import SessionStore, {
 import type { SessionEvent, SessionHeader, SessionId as SessionIdType } from '@deepseek-ai/dsh-session'
 import SessionPersistence, { SessionPersistenceCorruptionError, SessionPersistenceRevision } from '@deepseek-ai/dsh-session-persistence'
 import type { SessionEventSuffix, SessionInspection , SessionStorageMetadata } from '@deepseek-ai/dsh-session-persistence'
+import { currentSessionMessageProjections } from '@deepseek-ai/dsh-session-format-catalog/message-projections'
 import SessionQueryEngine, {
   SESSION_QUERY_DEFAULT_PERSISTED_INSPECT_CONCURRENCY,
   type SessionEventSurface,
@@ -454,6 +455,38 @@ describe.each(cancellableExactReads.filter(read => read.inspects))(
 )
 
 describe('session-query exact reads', () => {
+  it.each(['unmounted', 'mounted'] as const)('reads a released cold image selection with its projection %s', async (state) => {
+    const meta = header('cold-image-selection')
+    const event: SessionEvent<'user/message'> = {
+      type: 'user/message', seq: SessionSeq(0), time: 10, surfaceOp: 'append',
+      data: createUserMessage({
+        content: [{
+          type: 'image',
+          attachment: { attachmentId: `sha256:${'a'.repeat(64)}` as never, mediaType: 'image/png', bytes: 1, width: 1, height: 1 },
+        }],
+        source: { kind: 'user' },
+      }),
+    }
+    const selection: SessionEvent<'image/offload'> = {
+      type: 'image/offload', seq: SessionSeq(1), time: 11,
+      data: { targets: [{ seq: event.seq, imageIndexes: [0] }] },
+    }
+    TestPersistence.reset([{ meta, events: [event, selection] }])
+    const ctx = await liveContext()
+    await ctx.plugin(TestPersistence)
+    if (state === 'mounted') {
+      for (const projection of currentSessionMessageProjections) ctx.sessions.registerMessageProjection(projection)
+      await expect(ctx.sessionQuery.inspectSession(meta.id, session => session.deriveMessages()))
+        .resolves.toMatchObject([{ content: [{ type: 'image', offloaded: true }] }])
+    }
+
+    await expect(ctx.sessionQuery.readSession(meta.id)).resolves.toMatchObject({ events: [event, selection] })
+    await expect(ctx.sessionQuery.readSurface(meta.id)).resolves.toMatchObject({ events: [event] })
+    await expect(ctx.sessionQuery.listEvents(meta.id)).resolves.toHaveLength(2)
+    await expect(ctx.sessionQuery.traceEvent({ sessionId: meta.id, seq: event.seq }))
+      .resolves.toMatchObject({ target: { seq: event.seq } })
+  })
+
   it('returns a detached replay-valid full log and rejects a corrupt persisted seed', async () => {
     const valid = header('valid-log', 2)
     const corrupt = header('corrupt-log', 1)

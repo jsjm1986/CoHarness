@@ -116,9 +116,11 @@ export class SessionInputShell implements SessionInput {
   private noticeSeq = 0
   private imageIds: readonly DraftAttachmentId[] = []
   private documentIds: readonly DraftDocumentId[] = []
-  /** One attachment-only send at a time: Enter during the Host round-trip is a no-op. */
-  private attachmentSendInFlight = false
-  private attachmentSendController: AbortController | undefined
+  private attachmentSend: {
+    readonly controller: AbortController
+    readonly imageIds: readonly DraftAttachmentId[]
+    readonly documentIds: readonly DraftDocumentId[]
+  } | undefined
   private disposed = false
   /** Last shell-reported caret (track()); undefined until the composer binds. */
   private lastCaret: number | undefined
@@ -156,24 +158,53 @@ export class SessionInputShell implements SessionInput {
 
   /** Append ordered image ids unless an admission transaction is locked. */
   addImages(ids: readonly DraftAttachmentId[]): boolean {
-    if (this.snapshot.phase === 'adjudicating' || this.snapshot.phase === 'submitting') return false
+    if (!this.attachmentsEditable) return false
     if (ids.length === 0) return true
     this.imageIds = [...this.imageIds, ...ids]
     this.publish()
     return true
   }
 
+  /** Whether navigation or a user action may change this draft's unreserved attachments. */
+  get attachmentsEditable(): boolean {
+    return !this.disposed && guardOf(this.core.state.phase) !== 'frozen'
+  }
+
   /**
-   * Remove one image id from this draft. Busy admission phases refuse, like
-   * {@link addImages}: a removal landing while a command submit serializes
-   * would otherwise vanish from the rail yet still ride the in-flight send.
+   * Remove an unreserved image from this draft before releasing its browser resource.
+   * @param id - local draft image id.
+   * @returns whether this draft owned and removed the image.
    */
-  removeImage(id: DraftAttachmentId): void {
-    if (this.snapshot.phase === 'adjudicating' || this.snapshot.phase === 'submitting') return
+  removeImage(id: DraftAttachmentId): boolean {
+    if (!this.attachmentsEditable || this.attachmentSend?.imageIds.includes(id) === true) return false
     const next = this.imageIds.filter(candidate => candidate !== id)
-    if (next.length === this.imageIds.length) return
+    if (next.length === this.imageIds.length) return false
     this.imageIds = next
     this.publish()
+    return true
+  }
+
+  /**
+   * Move unreserved image ownership before either shell publishes the change.
+   * @param target - the opened Session in the same Runtime.
+   * @returns whether both drafts accept a transfer.
+   */
+  transferImagesTo(target: SessionInputShell): boolean {
+    if (!this.attachmentsEditable || !target.attachmentsEditable) return false
+    const moved = this.availableImages()
+    if (moved.length > 0) {
+      this.imageIds = this.imageIds.filter(id => this.attachmentSend?.imageIds.includes(id) === true)
+      target.imageIds = [...target.imageIds, ...moved]
+      target.publish()
+      this.publish()
+    }
+    return true
+  }
+
+  private availableImages(): readonly DraftAttachmentId[] {
+    const reserved = this.attachmentSend?.imageIds
+    return reserved === undefined || reserved.length === 0
+      ? this.imageIds : this.imageIds.filter(id => !reserved.includes(id))
   }
 
   /**
@@ -190,19 +221,25 @@ export class SessionInputShell implements SessionInput {
 
   /** Append ordered document ids unless an admission transaction is locked. */
   addDocuments(ids: readonly DraftDocumentId[]): boolean {
-    if (this.snapshot.phase === 'adjudicating' || this.snapshot.phase === 'submitting') return false
+    if (!this.attachmentsEditable) return false
     if (ids.length === 0) return true
     this.documentIds = [...this.documentIds, ...ids]
     this.publish()
     return true
   }
 
-  /** Remove one document id from this draft. */
-  removeDocument(id: DraftDocumentId): void {
+  /**
+   * Remove one draft id before its caller releases the browser-owned document.
+   * @param id - draft document id to remove.
+   * @returns true when the id was attached and no pending submission owned it.
+   */
+  removeDocument(id: DraftDocumentId): boolean {
+    if (this.snapshot.lockedDocumentIds?.includes(id) === true) return false
     const next = this.documentIds.filter(candidate => candidate !== id)
-    if (next.length === this.documentIds.length) return
+    if (next.length === this.documentIds.length) return false
     this.documentIds = next
     this.publish()
+    return true
   }
 
   /**
@@ -228,18 +265,15 @@ export class SessionInputShell implements SessionInput {
   }
 
   /**
-   * Clear the draft as a successful-send commit: no undo unit is recorded and
-   * the undo history is cut, so Ctrl/Cmd-Z cannot resurrect sent content
-   * (the command path gets the same discipline from submit-settled success).
-   * @param imageIds - admitted image ids to remove from this draft.
-   * @param documentIds - admitted document ids to remove from this draft.
+   * Retire admitted attachments and clear the draft only if it was untouched during this send.
    */
-  commitSend(imageIds: readonly DraftAttachmentId[], documentIds: readonly DraftDocumentId[] = []): void {
+  private commitSend(imageIds: readonly DraftAttachmentId[], documentIds: readonly DraftDocumentId[], draftRev: number): void {
     const submitted = new Set(imageIds)
     this.imageIds = this.imageIds.filter(id => !submitted.has(id))
     const submittedDocuments = new Set(documentIds)
     this.documentIds = this.documentIds.filter(id => !submittedDocuments.has(id))
-    this.run(this.core.dispatch({ type: 'send-committed' }))
+    if (this.snapshot.draftRev === draftRev) this.run(this.core.dispatch({ type: 'send-committed' }))
+    else this.publish()
   }
 
   /** Undo the latest transaction (InputBar intercepts the platform chord). */
@@ -286,24 +320,7 @@ export class SessionInputShell implements SessionInput {
       return
     }
     if (this.snapshot.draft.trim() === '' && (this.imageIds.length > 0 || this.documentIds.length > 0)) {
-      if (this.snapshot.phase === 'plain' && !this.attachmentSendInFlight) {
-        const imageIds = [...this.imageIds]
-        const documentIds = [...this.documentIds]
-        this.attachmentSendInFlight = true
-        const controller = new AbortController()
-        this.attachmentSendController = controller
-        void this.deps.defaultSink('', imageIds, documentIds, mode, controller.signal).then((outcome) => {
-          this.attachmentSendInFlight = false
-          if (this.attachmentSendController === controller) this.attachmentSendController = undefined
-          if (this.disposed) return
-          if (outcome.kind === 'success') this.commitSend(imageIds, documentIds)
-          else if (outcome.text !== undefined) this.notify('error', outcome.text)
-        }, (error: unknown) => {
-          this.attachmentSendInFlight = false
-          if (this.attachmentSendController === controller) this.attachmentSendController = undefined
-          if (!this.disposed) this.notify('error', error instanceof Error ? error.message : String(error))
-        })
-      }
+      if (this.snapshot.phase === 'plain' && this.attachmentSend === undefined) void this.sendAttachments(mode)
       return
     }
     // Claimed pre-gate: a claim that does not declare image acceptance never
@@ -311,7 +328,7 @@ export class SessionInputShell implements SessionInput {
     // Enter-time adjudication applies the same policy for unclaimed lines
     // inside the command source itself.
     const before = this.snapshot
-    if (before.phase === 'claimed' && this.imageIds.length > 0 && before.claim?.images !== true) {
+    if (before.phase === 'claimed' && this.availableImages().length > 0 && before.claim?.images !== true) {
       this.notify('error', this.deps.commandImages.unsupportedNotice(before.claim?.token ?? before.draft))
       return
     }
@@ -320,6 +337,27 @@ export class SessionInputShell implements SessionInput {
     if (phase === 'adjudicating' || phase === 'submitting') {
       this.deps.popup?.()?.dismiss()
       this.deps.inputTriggers?.()?.track(this.snapshot.draft, 0, { tier: 'frozen' }, this.snapshot.draftRev)
+    }
+  }
+
+  private async sendAttachments(mode: InputSubmitMode): Promise<void> {
+    const { imageIds, documentIds } = this
+    const { draftRev } = this.snapshot
+    const controller = new AbortController()
+    this.attachmentSend = { controller, imageIds, documentIds }
+    this.publish()
+    let outcome: SubmitOutcome
+    try {
+      outcome = await this.deps.defaultSink('', imageIds, documentIds, mode, controller.signal)
+    } catch (error: unknown) {
+      outcome = { kind: 'error', text: error instanceof Error ? error.message : String(error) }
+    }
+    if (controller.signal.aborted) return
+    this.attachmentSend = undefined
+    if (outcome.kind === 'success') this.commitSend(imageIds, documentIds, draftRev)
+    else {
+      this.publish()
+      if (outcome.text !== undefined) this.notify('error', outcome.text)
     }
   }
 
@@ -481,8 +519,8 @@ export class SessionInputShell implements SessionInput {
     this.queueUnsubscribe = undefined
     unsubscribe?.()
     this.disposed = true
-    this.attachmentSendController?.abort(new Error('session input disposed'))
-    this.attachmentSendController = undefined
+    this.attachmentSend?.controller.abort(new Error('session input disposed'))
+    this.attachmentSend = undefined
     this.run(this.core.dispatch({ type: 'release' }))
   }
 
@@ -554,8 +592,8 @@ export class SessionInputShell implements SessionInput {
    * the clipboard text. Chip-free drafts skip the async detour.
    */
   private sinkSerialized(attempt: SubmitAttempt, draft: string, mode: InputSubmitMode): void {
-    const imageIds = [...this.imageIds]
-    const documentIds = [...this.documentIds]
+    const imageIds = this.availableImages()
+    const documentIds = this.documentIds.filter(id => this.attachmentSend?.documentIds.includes(id) !== true)
     const occurrences = this.core.state.occurrences
     if (occurrences.length === 0) {
       this.settleSubmit(
@@ -578,7 +616,7 @@ export class SessionInputShell implements SessionInput {
       }
     })).then(
       (parts) => {
-        if (this.disposed) return
+        if (this.dead(attempt)) return
         // Splice model forms over their display ranges (offsets are draft-time;
         // parts arrive offset-sorted since the table is).
         let out = ''
@@ -649,7 +687,7 @@ export class SessionInputShell implements SessionInput {
       this.run(this.core.dispatch({ type: 'adjudicated', attempt, outcome: undefined }))
       return
     }
-    inputTriggers.adjudicate(draft.trim(), attempt.signal, { images: this.imageIds.length }).then(
+    inputTriggers.adjudicate(draft.trim(), attempt.signal, { images: this.availableImages().length }).then(
       (outcome: PickOutcome) => {
         if (this.dead(attempt)) return
         this.run(this.core.dispatch({ type: 'adjudicated', attempt, outcome }))
@@ -670,7 +708,7 @@ export class SessionInputShell implements SessionInput {
    * for correction.
    */
   private beginSubmit(attempt: SubmitAttempt, claim: CommandClaim, args: string): void {
-    const imageIds = claim.images === true ? [...this.imageIds] : []
+    const imageIds = claim.images === true ? this.availableImages() : []
     Promise.resolve()
       .then(async () => {
         const images = imageIds.length > 0
@@ -709,10 +747,15 @@ export class SessionInputShell implements SessionInput {
 
   private compose(): InputState {
     const core = this.core.state
+    const frozen = guardOf(core.phase) === 'frozen'
+    const lockedImageIds = frozen ? this.imageIds : this.attachmentSend?.imageIds
+    const lockedDocumentIds = frozen ? this.documentIds : this.attachmentSend?.documentIds
     return {
       ...core,
       imageIds: this.imageIds,
       documentIds: this.documentIds,
+      ...(lockedImageIds !== undefined && lockedImageIds.length > 0 ? { lockedImageIds } : {}),
+      ...(lockedDocumentIds !== undefined && lockedDocumentIds.length > 0 ? { lockedDocumentIds } : {}),
       queue: this.deps.queue?.getSnapshot() ?? EMPTY_QUEUE,
     }
   }
@@ -760,6 +803,8 @@ function sameInputState(a: InputState, b: InputState): boolean {
     && a.paste === b.paste
     && a.imageIds === b.imageIds
     && a.documentIds === b.documentIds
+    && a.lockedImageIds === b.lockedImageIds
+    && a.lockedDocumentIds === b.lockedDocumentIds
     && a.queue === b.queue
   )) return false
   const claim = a.claim

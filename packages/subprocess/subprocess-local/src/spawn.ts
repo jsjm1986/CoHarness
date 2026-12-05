@@ -8,7 +8,7 @@
  * @module dsh-subprocess-local/spawn
  */
 
-import { type ChildProcess, type SpawnOptions, spawn, spawnSync } from 'node:child_process'
+import { type ChildProcess, type SpawnOptions, spawn } from 'node:child_process'
 import type { Readable } from 'node:stream'
 import { setTimeout as sleepMs } from 'node:timers/promises'
 import { scrubbedParentEnv, SubprocessError } from '@deepseek-ai/dsh-subprocess'
@@ -25,7 +25,9 @@ import { waitWithAbort } from './managed-owner.ts'
 import { controlEnvironment, controlPipe } from './control-spawn.ts'
 import { SUBPROCESS_CONTROL_FD } from '@deepseek-ai/dsh-subprocess/control'
 import { linuxProcessGroupLiveMember } from './process-inspector.ts'
-import { OutputCollector, prepareManagedProcessBinding, type SpillFailureReporter } from './output.ts'
+import { signalWindowsTree } from './windows-taskkill.ts'
+import { OutputCollector, prepareManagedProcessBinding } from './output.ts'
+import type { DefaultSpillDirectory, ManagedProcessBinding, SpillFailureReporter } from './output.ts'
 
 type SpawnProcess = (
   program: string,
@@ -57,7 +59,7 @@ export function childEnv(extra?: Readonly<NodeJS.ProcessEnv>): NodeJS.ProcessEnv
 export interface SpawnInternals {
   /** Process spawner (defaults to `node:child_process` `spawn`). */
   spawn?: SpawnProcess
-  /** Directory for spill files (defaults to the OS temp dir). */
+  /** Caller-owned directory for spill files (defaults to private storage under the OS temp dir). */
   spillDir?: string
   /** Receives spill open/write failures; the runtime supplies its plugin logger, bare callers get a stderr line. */
   onSpillFailure?: SpillFailureReporter
@@ -114,16 +116,7 @@ export function killGroup(pid: number | undefined, sig: NodeJS.Signals): void {
  * @param commandTimeoutMs - owning spawn's grace period, bounding this native helper.
  */
 export function taskkillProcessTree(pid: number | undefined, commandTimeoutMs: number): void {
-  if (pid === undefined || pid <= 0) return
-  // Outcome deliberately unchecked: an already-absent tree (status 128), exit
-  // races, and a missing taskkill binary (spawnSync reports, never throws) are
-  // as tolerable here as ESRCH is for a POSIX group signal.
-  spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
-    stdio: 'ignore',
-    windowsHide: true,
-    timeout: Math.ceil(commandTimeoutMs),
-    killSignal: 'SIGKILL',
-  })
+  signalWindowsTree(pid, true, commandTimeoutMs)
 }
 
 /**
@@ -272,15 +265,15 @@ function fallbackOwner(
  * Bind platform launch facts to the existing stdio, outcome, abort, and termination lifecycle.
  * @param spec - fully resolved argv, cwd, stdio, grace, cancellation, environment.
  * @param launch - platform streams, direct outcome, and managed-range owner.
- * @param internals - spill-directory override and spill failure reporter.
+ * @param binding - prepared binding, or launch-owned default storage.
  * @returns live subprocess handle.
  */
 export function bindManagedProcess(
   spec: SubprocessSpawnSpec,
   launch: ManagedProcessLaunch,
-  internals: Pick<SpawnInternals, 'spillDir' | 'onSpillFailure'> = {},
+  binding: ManagedProcessBinding = prepareManagedProcessBinding(),
 ): LocalSubprocessHandle {
-  const { spillDir, onSpillFailure } = prepareManagedProcessBinding(internals)
+  const { spillDir, onSpillFailure } = binding
   const { stdin, stdout, stderr } = launch
 
   const isCollect = (mode: SubprocessOutputMode): mode is SubprocessCollect =>
@@ -323,6 +316,7 @@ export function bindManagedProcess(
     if (stderrCollector !== undefined) stderr?.destroy()
     stdoutCollector?.seal()
     stderrCollector?.seal()
+    binding.releaseSpill?.()
   }
 
   let graceTimer: ReturnType<typeof setTimeout> | undefined
@@ -438,6 +432,7 @@ export function bindManagedProcess(
   }
 
   return {
+    pid: launch.pid,
     /* v8 ignore start -- pipe-mode streams exist on every conforming launch;
        the null-coalesces guard an internal adapter defect only. */
     stdin: stdinMode === 'pipe' ? stdin ?? undefined : undefined,
@@ -459,11 +454,14 @@ export function bindManagedProcess(
 /**
  * Spawn one detached PGID/taskkill fallback and bind the common lifecycle.
  * @param spec - fully resolved argv, cwd, stdio, grace, cancellation, environment.
- * @param internals - test-only spill-directory, platform, and taskkill overrides.
+ * @param internals - optional spill-directory, platform, and taskkill overrides.
+ * @param spillOwner - optional provider-owned default storage.
  * @returns live subprocess handle.
  */
-export function spawnSubprocess(spec: SubprocessSpawnSpec, internals: SpawnInternals = {}): LocalSubprocessHandle {
-  const binding = prepareManagedProcessBinding(internals)
+export function spawnSubprocess(
+  spec: SubprocessSpawnSpec, internals: SpawnInternals = {}, spillOwner?: DefaultSpillDirectory,
+): LocalSubprocessHandle {
+  const binding = prepareManagedProcessBinding(internals, spillOwner)
   const platform = internals.platform ?? process.platform
   const [program, ...args] = spec.argv
   const stdio: import('node:child_process').StdioOptions = [
@@ -475,13 +473,19 @@ export function spawnSubprocess(spec: SubprocessSpawnSpec, internals: SpawnInter
     while (stdio.length < SUBPROCESS_CONTROL_FD) stdio.push('ignore')
     stdio.push('overlapped')
   }
-  const child = (internals.spawn ?? spawn)(program as string, args, {
-    cwd: spec.cwd,
-    env: controlEnvironment(childEnv(spec.env), spec.stdio.control),
-    stdio,
-    detached: platform !== 'win32',
-    windowsHide: platform === 'win32',
-  })
+  let child: ChildProcess
+  try {
+    child = (internals.spawn ?? spawn)(program as string, args, {
+      cwd: spec.cwd,
+      env: controlEnvironment(childEnv(spec.env), spec.stdio.control),
+      stdio,
+      detached: platform !== 'win32',
+      windowsHide: platform === 'win32',
+    })
+  } catch (error) {
+    binding.releaseSpill?.()
+    throw error
+  }
   const direct = directChildResult(child)
   const pid = child.pid
   const owner = fallbackOwner(
@@ -493,6 +497,7 @@ export function spawnSubprocess(spec: SubprocessSpawnSpec, internals: SpawnInter
     direct,
   )
   return bindManagedProcess(spec, {
+    pid,
     stdin: child.stdin,
     stdout: child.stdout,
     stderr: child.stderr,

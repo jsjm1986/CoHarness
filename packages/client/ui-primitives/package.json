@@ -23,6 +23,8 @@
   },
   "license": "Apache-2.0",
   "dependencies": {
+    "@deepseek-ai/dsh-util-code-language": "workspace:*",
+    "@deepseek-ai/dsh-util-workspace-path": "workspace:*",
     "@shikijs/langs": "^4.4.3",
     "anser": "^2.3.5",
     "clsx": "^2.0.0",
@@ -45,8 +47,6 @@
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
-    "@deepseek-ai/dsh-util-code-language": "workspace:*",
-    "@deepseek-ai/dsh-util-workspace-path": "workspace:*",
     "@types/mdast": "^4.0.4",
     "@types/react": "~19.2.7",
     "@types/react-dom": "~19.2.4",

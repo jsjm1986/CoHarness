@@ -18,6 +18,7 @@ import type {
   ConversationSnapshot, SessionId, SessionListState, StartedToolCall, ToolResultNode, WorkspaceListState,
 } from '@deepseek-ai/dsh-client-runtime/client'
 import type { ToolResultView } from '@deepseek-ai/dsh-api-remotes/client'
+import { toolEventViewSchema } from '@deepseek-ai/dsh-host-apiproxy/api/sessions.schema'
 import { bindSnapshotSelector } from '@deepseek-ai/dsh-client-test-runtime'
 import type { SelectionTarget } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { ToolCallOwnerProps } from '@deepseek-ai/dsh-client-ui-tool/client'
@@ -122,8 +123,22 @@ describe('webCardModel', () => {
     expect(webCardModel(settledSearch({ resultView: future }))).toBeNull()
     // A web card whose kind this UI version does not know (a newer host's
     // value) also takes the generic path, not a malformed fetch.
-    const futureKind = { card: 'web', kind: 'timeline' } as unknown as ToolResultView
-    expect(webCardModel(settledSearch({ resultView: futureKind }))).toBeNull()
+    const wire = toolEventViewSchema.parse({ for: 'result', view: { card: 'web', kind: 'timeline', truncated: false } })
+    expect(webCardModel(settledSearch({ resultView: wire.for === 'result' ? wire.view : null }))).toBeNull()
+  })
+
+  it.each([
+    ['an unknown truncation state', { truncated: null }],
+    ['an answer with no text', { answer: null }],
+    ['an unknown source', { sources: [null] }],
+    ['a source title with no text', { sources: [{ url: 'https://example.com', title: null }] }],
+    ['a source excerpt with no text', { sources: [{ url: 'https://example.com', snippet: null }] }],
+    ['a source date with no text', { sources: [{ url: 'https://example.com', publishedAt: null }] }],
+    ['a fetch with no URL', { kind: 'fetch', statusCode: 200 }],
+    ['a fetch with a fractional status', { kind: 'fetch', url: 'https://example.com', statusCode: 200.5 }],
+  ])('declines a web view with %s', (_description, fields) => {
+    const wire = toolEventViewSchema.parse({ for: 'result', view: { ...resultSearch(), ...fields } })
+    expect(webCardModel(settledSearch({ resultView: wire.for === 'result' ? wire.view : null }))).toBeNull()
   })
 })
 
@@ -308,9 +323,15 @@ describe('DetailsPanel web Output section', () => {
     expect(output?.querySelector('pre')?.textContent).toContain('fetch body')
   })
 
-  it('a non-web result keeps the flattened pre form', () => {
+  it.each([
+    ['no presentation', null],
+    ['an incomplete search view', { card: 'web', kind: 'search', truncated: false }],
+    ['an incomplete source', { card: 'web', kind: 'search', truncated: false, sources: [{ title: 'Example' }] }],
+    ['an incomplete fetch view', { card: 'web', kind: 'fetch', truncated: false, url: 'https://example.com' }],
+  ])('keeps the flattened result with %s', (_description, viewFields) => {
+    const wire = viewFields === null ? null : toolEventViewSchema.parse({ for: 'result', view: viewFields })
     const view = mount(snapshot({
-      nodes: [settledSearch({ callView: null, resultView: null })],
+      nodes: [settledSearch({ callView: null, resultView: wire?.for === 'result' ? wire.view : null })],
     }), { turnSeq: 10, callId: 'c1', toolName: 'web_search' })
     expect(view.container.querySelector('[data-web]')).toBeNull()
     const output = view.getByText('输出').closest('section')

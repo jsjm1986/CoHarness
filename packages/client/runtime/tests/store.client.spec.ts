@@ -214,6 +214,13 @@ describe('defineStore', () => {
     }).create()
     expect(() => { inst.clearPersisted() }).not.toThrow()
   })
+
+  it('can dispose a persisted view after the browser denies access to localStorage itself', () => {
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} })
+    const instance = defineStore({ init: () => false, persist: 'spec.denied', actions: {} }).create()
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, get() { throw new DOMException('Storage denied', 'SecurityError') } })
+    expect(() => { instance.clearPersisted() }).not.toThrow()
+  })
 })
 
 describe('shallowEqual', () => {

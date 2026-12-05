@@ -1,5 +1,10 @@
 {
   "reply": "WORKFLOW_FOREGROUND_RECOVERY_OK",
   "workflow": { "mode": "workflow", "firstError": true, "secondError": true, "allocationsBeforeRecovery": 1, "oldOpenWhileRefused": true, "originalEndsBeforeRecovery": 0, "thirdSucceeded": true, "allocationsAfterRecovery": 2, "oldClosedBeforeNew": true, "allClosedAfterRecovery": true, "originalEndsAfterRecovery": 1 },
-  "ralph": { "mode": "ralph", "firstError": true, "secondError": true, "allocationsBeforeRecovery": 1, "oldOpenWhileRefused": true, "originalEndsBeforeRecovery": null, "thirdSucceeded": true, "allocationsAfterRecovery": 2, "oldClosedBeforeNew": true, "allClosedAfterRecovery": true, "originalEndsAfterRecovery": null }
+  "ralph": { "mode": "ralph", "firstError": true, "secondError": true, "allocationsBeforeRecovery": 1, "oldOpenWhileRefused": true, "originalEndsBeforeRecovery": null, "thirdSucceeded": true, "allocationsAfterRecovery": 2, "oldClosedBeforeNew": true, "allClosedAfterRecovery": true, "originalEndsAfterRecovery": null },
+  "workflow-shutdown": {
+    "reply": "WORKFLOW_FOREGROUND_AWAITS_SHUTDOWN",
+    "proof": { "firstError": true, "allocations": 1, "openBeforeShutdown": true, "originalEndsBeforeShutdown": 0 },
+    "recordTypes": ["tool-workflow/run-start", "tool-workflow/agent-start", "tool-workflow/agent-end", "tool-workflow/run-end"]
+  }
 }

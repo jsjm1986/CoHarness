@@ -768,6 +768,31 @@ describe('InstanceManager', () => {
     expect(stop).not.toHaveBeenCalled()
   })
 
+  it.skipIf(process.platform !== 'linux')('prepares a systemd personal profile and privately rotates the seeded environment', async () => {
+    const { db, cfg, root, alice } = await setup()
+    cfg.launcher = 'systemd'
+    cfg.defaultEnvFile = join(root, 'default.env')
+    const dshHome = join(cfg.usersRoot, alice.username, 'dsh')
+    const legacy = join(dshHome, 'profiles', 'node_modules', '@deepseek-ai', 'dsh-model-governance')
+    mkdirSync(legacy, { recursive: true })
+    writeFileSync(join(legacy, 'previous.js'), 'retained older release')
+    const start = vi.fn(async () => { throw new Error('offline profile must not allocate a process') })
+    const local = new InstanceManager(db, cfg, { instancesOutliveGateway: false, start })
+    manager = local
+    const target = { kind: 'user' as const, id: alice.id }
+    writeFileSync(cfg.defaultEnvFile, 'EXAMPLE=first\n')
+    await local.prepareRecoveryProfile(target)
+    const policy = join(dshHome, 'profiles', 'web', 'node_modules', '@deepseek-ai', 'dsh-model-governance', 'lib', 'index.js')
+    expect(readFileSync(policy, 'utf8')).toContain('governance:')
+    expect(existsSync(legacy)).toBe(false)
+    writeFileSync(cfg.defaultEnvFile, 'EXAMPLE=replaced\n')
+    await local.prepareRecoveryProfile(target)
+    const seeded = join(dshHome, '.env')
+    expect(readFileSync(seeded, 'utf8')).toBe('EXAMPLE=replaced\n')
+    expect(lstatSync(seeded).mode & 0o777).toBe(0o600)
+    expect(start).not.toHaveBeenCalled()
+  })
+
   it('passes the recovery policy to the launcher after normal policy projection and refuses an unapproved start', async () => {
     const { root, cfg } = await setup()
     const path = join(root, 'recovered-project'); mkdirSync(path)
@@ -1116,6 +1141,18 @@ describe('InstanceManager', () => {
         expect(lines[0]).not.toContain('fixture-private-policy')
       }
     } finally { info.mockRestore() }
+  })
+
+  it('delivers package-source policy in the private launch credential', async () => {
+    const sources = 'registry:registry.example.org,tarball:packages.example.org'
+    const { alice, cfg, db } = await setup({ HGW_PLUGIN_INSTALL_SOURCES: sources })
+    const launcher = new LocalLauncher(cfg)
+    const start = vi.fn((runtime: Parameters<LocalLauncher['start']>[0]) => launcher.start(runtime))
+    manager = new InstanceManager(db, cfg, { instancesOutliveGateway: false, start })
+    await manager.ensureRunning(alice, 'explicit')
+    expect(start).toHaveBeenCalledOnce()
+    const credential = start.mock.calls[0]?.[0].gatewayCredential
+    expect(JSON.parse(credential ?? '{}')).toMatchObject({ pluginInstallSources: sources, runtime: { kind: 'user' } })
   })
 
   it('cancels before local allocation even when node admission resolves after stop', async () => {
@@ -1781,6 +1818,13 @@ describe('InstanceManager', () => {
       expect(lstatSync(join(root, 'plugins', name, 'lib')).mode & 0o777).toBe(0o770)
     }
     expect(lstatSync(dshHome).mode & 0o077).toBe(0)
+  })
+
+  it('injects managed desktop storage without sharing Gateway paths with Systemd runtimes', async () => {
+    const { cfg } = await setup()
+    const patch = launchStamp.policyPatchText({ ...cfg, launcher: 'systemd' }, { kind: 'user', admin: false, steward: false })
+    expect(patch).toContain('- id: remote-desktop-vnc\n  inject: [gatewayRuntime]\n  config:\n    gatewayStore: true\n')
+    expect(patch).not.toContain(cfg.remoteDesktopDir)
   })
 
   it('materializes policy packages so profile peers resolve from the compiled runtime', async () => {

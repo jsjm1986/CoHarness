@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-08-14-directory-guard.md
 document:
-  en: bcf9b78fc1be7731aa5ba92bd906c26fac24d2c2
-  zh: bcde896496c06deb8b4b1f11909adc9625660bf1
+  en: 0ca40c81550d153648dd32ae8c583fc44b24badd
+  zh: bec209305c24e26ed1b2034bb88964a539c91ba6
 /agent-note-dsh-directory-guard-in-instance-directory-permission-gate:
   en: 5c74062001353601
   zh: 4c109cc48b84e04b
@@ -18,8 +18,8 @@ document:
   en: 3eec144a0ea76fa5
   zh: 8d2360179e45a1c7
 /agent-note-dsh-directory-guard-in-instance-directory-permission-gate/alternatives-considered:
-  en: c8f1287d97c90c37
-  zh: 216f2dfc91acd29c
+  en: 378cc0ec7b33f54f
+  zh: 280f8667163c0d96
 /agent-note-dsh-directory-guard-in-instance-directory-permission-gate/consequences:
   en: d42d643cde28ed01
   zh: f5e39dccf9355450

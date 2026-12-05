@@ -18,6 +18,7 @@ import type { ExcelLimits } from './excel/model.ts'
 import type {} from './excel/locales.ts'
 import type { NS } from '../locales.ts'
 import type { ZoomLabels, ZoomPreference } from '../contract/zoom/types.ts'
+import type { PdfViewState } from '../contract/pdf-preview.ts'
 
 /** Readers and metadata belong to the existing authorized workspace service. */
 export interface WorkspaceFileTabInjected {
@@ -26,6 +27,8 @@ export interface WorkspaceFileTabInjected {
     workspaceResource: (address: string) => WorkspaceResourceSource | undefined
   }
   runtimeTarget: () => WorkspaceResourceTarget
+  /** Retain the PDF position for this open tab, address, and Runtime. */
+  pdfViewFor: (lifetime: AbortSignal, request: WorkspaceResourceOpenRequest) => PdfViewState
   /** Reload the request's metadata; false leaves the failed source and its retained value visible. */
   reloadResource: (request: WorkspaceResourceOpenRequest) => Promise<boolean>
   /** Discard retained metadata and reads after an access failure. */
@@ -37,8 +40,8 @@ export interface WorkspaceFileTabInjected {
    * on the next render pass.
    */
   nativeOpenAvailable: () => boolean
-  /** Open the request's file in the operating system's default application through `host.openPath`. */
-  openNativePath: (request: WorkspaceResourceOpenRequest) => Promise<void>
+  /** Open a copy in the default application or locate the original through `host.openPath`. */
+  openNativePath: (request: WorkspaceResourceOpenRequest, action: 'open' | 'reveal') => Promise<void>
   readDocument: ReadWorkspaceDocument
   pdfT: PropsLocale<'sidebarPdf'>['t']
   officeT: PropsLocale<'sidebarOffice'>['t']
@@ -112,7 +115,6 @@ export function WorkspaceFileTab(props:
     reload,
     revoke,
   }), [metadata, reload, revoke])
-  const pdfView = useMemo((): { page: number; zoom?: ZoomPreference } => ({ page: 1 }), [request])
   const fileView = useMemo((): { zoom?: ZoomPreference } => ({}), [request])
   const zoomLabels = useMemo((): ZoomLabels => ({
     controls: t('zoomControls'), menu: t('zoomMenu'), out: t('zoomOut'), into: t('zoomIn'),
@@ -130,7 +132,7 @@ export function WorkspaceFileTab(props:
     close={() => { tab.actions.close() }} labels={actions} />
   if (isWorkspaceDocument(request.path)) return <WorkspaceDocumentPreview
     key={key} request={request} resource={resource}
-    read={readDocument} view={pdfView} pdfT={pdfT} officeT={officeT} close={() => { tab.actions.close() }}
+    read={readDocument} view={props.pdfViewFor(tab.signal, request)} pdfT={pdfT} officeT={officeT} close={() => { tab.actions.close() }}
     labels={actions} />
   if (isWorkspaceHtml(request.path)) return <WorkspaceHtmlPreview
     key={key} request={request} resource={resource} read={readFileBytes} renderHtml={renderHtml} htmlT={htmlT}
@@ -140,7 +142,7 @@ export function WorkspaceFileTab(props:
     close={() => { tab.actions.close() }} labels={{ ...actions, loading: t('previewLoading') }} />
   return <WorkspaceFilePreview key={key} request={request} initialLine={line} read={readPreview} readBytes={readBytesPreview}
     resource={resource} close={() => { tab.actions.close() }} zoomLabels={zoomLabels} view={fileView}
-    nativeOpen={nativeOpenAvailable() ? () => openNativePath(request) : undefined}
+    nativeOpen={nativeOpenAvailable() ? action => openNativePath(request, action) : undefined}
     labels={{ ...actions, previous: t('previewPrevious'), next: t('previewNext'), loading: t('previewLoading'), binary: t('previewBinary'),
-      openNative: t('previewOpenNative'), imageAlt: name => t('previewImage', { name }), imageFailed: t('previewImageFailed') }} />
+      openNative: t('previewOpenNative'), revealOriginal: t('previewLocateOriginal'), imageAlt: name => t('previewImage', { name }), imageFailed: t('previewImageFailed') }} />
 }

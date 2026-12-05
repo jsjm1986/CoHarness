@@ -37,7 +37,7 @@ kind: "package-reference"
 <a id="source-and-index-lifecycle"></a>
 ## 来源与索引生命周期
 
-该服务需要 `ctx.sessions`，并动态观察可选的 `ctx.sessionPersistence`。每次搜索串行比较持久化快照修订，只检查新增或变更的日志，以事务方式更新索引后运行查询。日志检查为只读，并受配置的并发上限约束。搜索失败或取消时，正在读取的任务全部结束后才释放搜索队列。索引只在来源保持稳定时提交更新。同一存储未发生变化时，重新打开可复用持久化索引。来源或事务失败会保留已有索引，并在下一次搜索时重试。
+该服务需要 `ctx.sessions`，并动态观察可选的 `ctx.sessionPersistence`。每次搜索串行比较持久化修订，检查有变更的日志，在事务中更新索引后再查询。`searchEvents` 只观察目标会话。`searchSessions` 更新语料库索引，遇到无法读取的日志正文会报搜索失败。替换持久化提供方会使该提供方的持久化索引行失效，包括被实时会话覆盖的行。日志检查为只读，并受配置的并发上限约束。搜索失败或取消时，正在读取的任务全部结束后才释放搜索队列。索引只在来源保持稳定时提交更新。同一存储未发生变化时，重新打开可复用持久化索引。来源或事务失败会保留已有索引，并在下一次搜索时重试。
 
 `openAt: startup` 是默认值：服务激活会导入 `node:sqlite` 并打开句柄；如果索引无效，则会在服务发布前失败。`openAt: first-search` 会将服务以 ACTIVE 状态发布，同时不导入 SQLite 模块也不打开句柄；首批并发搜索共享同一个就绪 promise，在任何搜索前 dispose（资源释放）服务时也不会导入模块或打开句柄。此模式通过把 SQLite 的实验性警告推迟到首次实际搜索，支持需要干净 Node 22 启动输出的组合；它不会抑制届时的警告。无效数据库同样会使首次搜索失败，而不是服务激活失败。`openAt: never` 为该部署关闭全文搜索：`searchSessions` 和 `searchEvents` 在任何请求规范化之前就以 `SESSION_QUERY_SEARCH_DISABLED` 失败，node:sqlite 绝不会被导入或打开，也不运行任何来源观察或对账，而 `ctx.sessionQuery` 上继承的全部精确读取、过滤和跟踪保持可用。
 
@@ -58,6 +58,7 @@ kind: "package-reference"
 | `snippetChars` | `240` | 按 Unicode 码点计算的最大 snippet 长度。 |
 | `readWindowMax` | `50` | `before` 或 `after` 的最大原始事件数，用于继承的 `readEvent()`。 |
 | `persistedReadConcurrency` | `4` | 单次搜索或继承批量读取的最大并发持久化日志检查数。接受正安全整数。 |
+| `preparedSessionCacheSize` | `5` | 为继承的 `observeSession` 读取保留的冷会话数量。接受正安全整数。 |
 
 <a id="tokenizer-and-limits"></a>
 ## 分词器与限制

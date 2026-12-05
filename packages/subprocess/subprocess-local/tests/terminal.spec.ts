@@ -57,6 +57,7 @@ class FakePty {
 }
 
 class FakeInspector implements ProcessInspector {
+  captureTerminalRoot?: NonNullable<ProcessInspector['captureTerminalRoot']>
   pgid: number | undefined = 456
   waiting = false
   /** The shell's own row, present like the real /proc- and ps-backed scans; tests recycle or drop it. */
@@ -403,6 +404,7 @@ describe('LocalTerminalHandle', () => {
   })
 
   it('rejects managed outcome conversion and cleans through its owner exactly once', async () => {
+    vi.useFakeTimers()
     const pty = new FakePty()
     const failure = new Error('invalid bootstrap outcome')
     const cleanup = vi.fn()
@@ -421,11 +423,30 @@ describe('LocalTerminalHandle', () => {
       () => { throw failure },
     )
 
+    const nativeOutcome = expect(handle.done).rejects.toBe(failure)
+    const closing = expect(handle.terminate()).resolves.toBeUndefined()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(vi.getTimerCount()).toBe(1)
     pty.emitExit()
-    await expect(handle.done).rejects.toBe(failure)
+    await nativeOutcome
+    await closing
+    expect(vi.getTimerCount()).toBe(0)
     await expect(handle.terminate()).resolves.toBeUndefined()
-    await expect(handle.terminate()).resolves.toBeUndefined()
-    await vi.waitFor(() => { expect(cleanup).toHaveBeenCalledOnce() })
+    expect(cleanup).toHaveBeenCalledOnce()
+  })
+
+  it('releases the fallback exit deadline when a shell exits during TERM', async () => {
+    vi.useFakeTimers()
+    const pty = new FakePty()
+    pty.autoExitOnKill = false
+    const handle = new LocalTerminalHandle(pty.asPty(), new FakeInspector(), 5_000, 'darwin')
+    const closing = handle.terminate()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(pty.kills).toEqual(['SIGTERM'])
+    expect(vi.getTimerCount()).toBe(1)
+    pty.emitExit()
+    await closing
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it('runs owner cleanup once after repeated failed managed termination attempts', async () => {
@@ -823,7 +844,8 @@ describe('LocalTerminalHandle on Windows', () => {
     const pty = new FakePty()
     const inspector = new FakeInspector()
     const handle = new LocalTerminalHandle(pty.asPty(), inspector, 10, win32)
-    await expect(handle.signalForeground('SIGINT')).resolves.toBe(456)
+    await expect(handle.inspectForeground()).resolves.toBeUndefined()
+    await expect(handle.signalForeground('SIGINT')).resolves.toBe(123)
     expect(pty.writes).toEqual(['\x03'])
     expect(inspector.groups).toEqual([])
   })
@@ -834,13 +856,34 @@ describe('LocalTerminalHandle on Windows', () => {
     await expect(handle.signalForeground('SIGHUP')).rejects.toThrow('unsupported on Windows')
   })
 
-  it('routes SIGTERM through the inspector tree with the pseudo foreground group', async () => {
+  it('routes SIGTERM to the console root tree', async () => {
     const pty = new FakePty()
     const inspector = new FakeInspector()
+    inspector.members = [{ pid: pty.pid, started: 'root' }]
+    inspector.alive.add(pty.pid)
     const handle = new LocalTerminalHandle(pty.asPty(), inspector, 10, win32)
-    await expect(handle.signalForeground('SIGTERM')).resolves.toBe(456)
-    expect(inspector.groups).toEqual([[456, 'SIGTERM']])
+    await expect(handle.signalForeground('SIGTERM')).resolves.toBe(123)
+    expect(inspector.processes).toEqual([[123, 'SIGTERM']])
     expect(pty.writes).toEqual([])
+  })
+
+  it('rejects foreground signals after a Windows console exits', async () => {
+    const pty = new FakePty()
+    const handle = new LocalTerminalHandle(pty.asPty(), new FakeInspector(), 10, win32)
+    pty.emitExit()
+    await expect(handle.signalForeground('SIGINT')).rejects.toThrow('console 123 has exited')
+    expect(pty.writes).toEqual([])
+  })
+
+  it('refuses to terminate a Windows console whose root identity is no longer alive', async () => {
+    const pty = new FakePty()
+    const inspector = new FakeInspector()
+    inspector.members = [{ pid: pty.pid, started: 'root' }]
+    inspector.alive.add(pty.pid)
+    const handle = new LocalTerminalHandle(pty.asPty(), inspector, 10, win32)
+    inspector.alive.delete(pty.pid)
+    await expect(handle.signalForeground('SIGTERM')).rejects.toThrow('cannot verify the Windows console root')
+    expect(inspector.processes).toEqual([])
   })
 
   it('still refuses to SIGKILL the terminal shell on Windows', async () => {
@@ -1038,6 +1081,66 @@ it('keeps unverified root identities unknown without leaking a failed PTY alloca
   inspector.readTree = read
   try { expect((await handle.inspectActivity()).state).toBe('unknown') }
   finally { await handle.terminate() }
+})
+
+it('keeps ownership of a macOS child discovered after the initial process table times out', async () => {
+  const pty = new FakePty(), inspector = new FakeInspector(), released = vi.fn()
+  inspector.captureTerminalRoot = () => () => true
+  vi.spyOn(inspector, 'snapshot').mockImplementationOnce(() => {
+    throw Object.assign(new Error('initial process observation timed out'), { code: 'ETIMEDOUT' })
+  })
+  const handle = new LocalTerminalHandle(pty.asPty(), inspector, 10, 'darwin', undefined, undefined, undefined, released)
+  const child = { pid: 124, started: 'descendant' }
+  inspector.members = [child]
+  inspector.alive.add(child.pid)
+  await handle.inspectForeground()
+  pty.emitExit()
+  inspector.root = undefined
+  inspector.members = []
+
+  await handle.terminate()
+
+  expect(inspector.processes).toEqual([[child.pid, 'SIGTERM']])
+  expect(inspector.alive.has(child.pid)).toBe(false)
+  expect(released).toHaveBeenCalledOnce()
+})
+
+it('does not adopt a reused macOS PID after the initial process table times out', async () => {
+  const pty = new FakePty(), inspector = new FakeInspector(), released = vi.fn()
+  const timeout = Object.assign(new Error('initial process observation timed out'), { code: 'ETIMEDOUT' })
+  inspector.captureTerminalRoot = () => () => false
+  vi.spyOn(inspector, 'snapshot').mockImplementationOnce(() => { throw timeout })
+  const handle = new LocalTerminalHandle(pty.asPty(), inspector, 10, 'darwin', undefined, undefined, undefined, released)
+  inspector.root = { pid: pty.pid, started: 'replacement' }
+  inspector.members = [{ pid: 124, started: 'unrelated' }]
+  inspector.alive.add(124)
+
+  await expect(handle.terminate()).rejects.toMatchObject({ cause: timeout })
+  handle.terminateForHostExit()
+
+  expect(pty.kills).toEqual([])
+  expect(inspector.processes).toEqual([])
+  expect(released).not.toHaveBeenCalled()
+  pty.emitExit()
+  await handle.done
+})
+
+it('retries only one macOS process observation before leaving cleanup to its owner', async () => {
+  const pty = new FakePty(), inspector = new FakeInspector(), released = vi.fn()
+  const capture = vi.spyOn(inspector, 'snapshot')
+  inspector.captureTerminalRoot = () => { throw new Error('native child identity unavailable') }
+  const handle = new LocalTerminalHandle(pty.asPty(), inspector, 10, 'darwin', undefined, undefined, undefined, released)
+  const timeout = Object.assign(new Error('process observation timed out'), { code: 'ETIMEDOUT' })
+  const unavailable = (): never => { throw timeout }
+  capture.mockClear().mockImplementationOnce(unavailable).mockImplementationOnce(unavailable)
+
+  await expect(handle.terminate()).rejects.toBe(timeout)
+  expect(capture).toHaveBeenCalledTimes(2)
+  expect(pty.kills).toEqual([])
+  expect(released).not.toHaveBeenCalled()
+
+  await handle.terminate()
+  expect(released).toHaveBeenCalledOnce()
 })
 
 it.each(['darwin', 'linux'] as const)('retains root-exited work and respects %s session observability', async (platform) => {

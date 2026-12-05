@@ -2,7 +2,7 @@
 import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import fs from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, expect, it, vi } from 'vitest'
 import { readManagedDataPaths, registerManagedDataPath, type ManagedDataPath } from '../src/index.ts'
@@ -18,6 +18,48 @@ function fixture() {
   roots.push(root)
   return { root, file: join(root, 'private', 'managed-data.jsonl') }
 }
+
+it('normalizes an absolute inventory path before creating and flushing its directories', () => {
+  const { root, file } = fixture()
+  const aliased = [root, 'other', '..', 'private', 'managed-data.jsonl'].join(sep)
+  const entry: ManagedDataPath = { owner: 'settings', kind: 'file', path: join(root, 'settings.yaml') }
+  registerManagedDataPath(entry, aliased)
+  expect(readManagedDataPaths(file)).toEqual([entry])
+})
+
+it('keeps both claims when another writer creates the inventory first', () => {
+  const { root, file } = fixture()
+  const first: ManagedDataPath = { owner: 'first', kind: 'file', path: join(root, 'first') }
+  const second: ManagedDataPath = { owner: 'second', kind: 'file', path: join(root, 'second') }
+  const open = fs.openSync
+  vi.spyOn(fs, 'openSync').mockImplementation((path, flags, mode) => {
+    if (path === file && typeof flags === 'number' && (flags & fs.constants.O_EXCL) !== 0) {
+      writeFileSync(file, JSON.stringify({ version: 1, ...first }) + '\n')
+    }
+    return open(path, flags, mode)
+  })
+  syncBuiltinESMExports()
+  registerManagedDataPath(second, file)
+  expect(readManagedDataPaths(file)).toEqual([first, second])
+})
+
+it('propagates an inventory creation failure and permits a later registration', () => {
+  const { root, file } = fixture()
+  const entry: ManagedDataPath = { owner: 'settings', kind: 'file', path: join(root, 'settings.yaml') }
+  const failure = Object.assign(new Error('inventory creation denied'), { code: 'EACCES' })
+  const open = fs.openSync
+  const attempt = vi.spyOn(fs, 'openSync').mockImplementation((path, flags, mode) => {
+    if (path === file && typeof flags === 'number' && (flags & fs.constants.O_EXCL) !== 0) throw failure
+    return open(path, flags, mode)
+  })
+  syncBuiltinESMExports()
+  expect(() => { registerManagedDataPath(entry, file) }).toThrow(failure)
+  expect(fs.existsSync(file)).toBe(false)
+  attempt.mockRestore()
+  syncBuiltinESMExports()
+  registerManagedDataPath(entry, file)
+  expect(readManagedDataPaths(file)).toEqual([entry])
+})
 
 it('keeps old and new storage roots without growing on unchanged registration', () => {
   const { root, file } = fixture()
@@ -75,7 +117,7 @@ it('does not append into a replacement file swapped in after inventory validatio
   registerManagedDataPath({ owner: 'old', kind: 'file', path: join(root, 'old') }, file)
   const original = readFileSync(file, 'utf8'), open = fs.openSync
   vi.spyOn(fs, 'openSync').mockImplementation((path, flags, mode) => {
-    if (path === file && flags === 'a') {
+    if (path === file && typeof flags === 'number' && (flags & fs.constants.O_APPEND) !== 0) {
       fs.renameSync(file, file + '.original')
       writeFileSync(file, original)
     }

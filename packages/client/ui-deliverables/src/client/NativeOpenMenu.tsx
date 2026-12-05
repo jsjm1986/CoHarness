@@ -56,7 +56,7 @@ export function NativeOpenMenu({ open, anchor, apps, host, align = 'end', classN
       ...(apps?.applications.map(app => ({
         id: `app:${app.id}`,
         icon: <ApplicationIcon source={app.icon} />,
-        label: app.default ? t('presented.appDefault', { app: app.name }) : app.name,
+        label: t(app.default ? 'presented.appDefault' : 'presented.application', { app: app.name }),
       })) ?? []),
     ]}
     footer={[{ id: 'reveal', icon: <IconFolderOpenOutline16 />, label: t(`presented.${reveal}`) }]}

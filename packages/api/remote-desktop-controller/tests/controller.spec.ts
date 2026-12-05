@@ -8,7 +8,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
 import { RemoteDesktopError } from '@deepseek-ai/dsh-remote-desktop'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { RemoteDesktopController } from '../src/index.ts'
 import type { GatewayPrincipalClaims } from '@deepseek-ai/dsh-gateway-runtime'
 
@@ -25,7 +25,7 @@ function agent(ctx: Context): Agent {
  * Standalone mode (no `executionAuthorityRequired`) resolves the local
  * administrator actor, so method calls reach the mocked capability directly.
  */
-function fixture(capability: Record<string, () => Promise<never>>) {
+function fixture(capability: Record<string, unknown>) {
   const ctx = new Context()
   roots.push(ctx)
   ctx.provide('remoteDesktop', capability as never)
@@ -43,6 +43,27 @@ async function wireCode(call: Promise<unknown>): Promise<string | undefined> {
 
 describe('RemoteDesktopController error translation', () => {
   const capabilityError = new RemoteDesktopError('grant row is gone', 'REMOTE_DESKTOP_GRANT_NOT_FOUND')
+
+  it('detaches an attachment that finishes after its caller cancels', async () => {
+    const started = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    const detach = vi.fn(async () => {})
+    const abort = new AbortController()
+    const attach = vi.fn(async (_request, signal: AbortSignal) => {
+      expect(signal).toBe(abort.signal)
+      started.resolve(undefined)
+      await release.promise
+      return { detach }
+    })
+    const h = fixture({ attach })
+    const result = h.controller.attach(agent(h.ctx), { nodeId: 'fixture', level: 'view' }, abort.signal)
+    const refusal = expect(result).rejects.toThrow('caller left')
+    await started.promise
+    abort.abort(new Error('caller left'))
+    release.resolve(undefined)
+    await refusal
+    expect(detach).toHaveBeenCalledOnce()
+  })
 
   it('translates listGrants capability rejections into the wire failure code', async () => {
     const h = fixture({ listGrants: async () => { throw capabilityError } })

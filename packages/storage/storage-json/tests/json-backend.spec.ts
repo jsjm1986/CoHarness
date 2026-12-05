@@ -14,6 +14,7 @@ const state = vi.hoisted(() => ({
   failDirectorySync: '',
   failPublication: '',
   failTreeRead: '',
+  holdPublication: undefined as { target: string; entered: () => void; resume: Promise<undefined> } | undefined,
 }))
 
 vi.mock('node:fs/promises', async (importOriginal) => {
@@ -31,6 +32,11 @@ vi.mock('node:fs/promises', async (importOriginal) => {
       if (target === state.failPublication) {
         state.failPublication = ''
         throw Object.assign(new Error('ENOSPC: injected publication failure'), { code: 'ENOSPC' })
+      }
+      const hold = state.holdPublication
+      if (target === hold?.target) {
+        hold.entered()
+        await hold.resume
       }
       return actual.rename(source, target)
     }) as typeof actual.rename,
@@ -160,6 +166,25 @@ describe('json backend specifics', () => {
     const snapshot = await unit.loadAll()
     expect(snapshot.tables['t']).toEqual({ k: { v: 'committed' } })
     await backend.close()
+  })
+
+  it('rolls back a value that cannot be encoded before the next publish', async () => {
+    const root = await freshRoot()
+    const backend = new JsonStorageBackend(root)
+    try {
+      const unit = await backend.kv.open(descriptor)
+      await unit.putRecord('t', 'existing', { value: 'kept' })
+      await unit.setGlobal({ selected: 'existing' })
+      const unsupported = { value: 1n }
+      await expect(unit.putRecord('t', 'existing', unsupported)).rejects.toThrow(TypeError)
+      await expect(unit.putRecord('t', 'new', unsupported)).rejects.toThrow(TypeError)
+      await expect(unit.setGlobal(unsupported)).rejects.toThrow(TypeError)
+      await unit.putRecord('t', 'following', { value: 'persisted' })
+      expect(await unit.loadAll()).toEqual({
+        global: { selected: 'existing' },
+        tables: { t: { existing: { value: 'kept' }, following: { value: 'persisted' } } },
+      })
+    } finally { await backend.close() }
   })
 
   it('rejects undeclared table and global access as caller errors', async () => {
@@ -432,6 +457,34 @@ describe('per-record layout', () => {
     const unit2 = await backend.kv.open(descriptor)
     expect(await unit2.loadAll()).toEqual({ tables: { t: { old1: { v: 1 }, old2: { v: 2 } } }, global: null })
     await backend.close()
+  })
+
+  it('keeps the unit reserved while a legacy load is publishing records', async () => {
+    const root = await freshRoot()
+    await writeFile(join(root, 'recs.json'), JSON.stringify({
+      unit: { name: 'recs', version: descriptor.version }, global: null, tables: { t: { record: { v: 1 } } },
+    }))
+    const entered = Promise.withResolvers<undefined>()
+    const resume = Promise.withResolvers<undefined>()
+    const backend = new JsonStorageBackend(root)
+    try {
+      const unit = await backend.kv.open(descriptor)
+      state.holdPublication = {
+        target: recordPath(root, 'record'), entered: () => { entered.resolve(undefined) }, resume: resume.promise,
+      }
+      const loading = unit.loadAll()
+      await entered.promise
+      const closed = unit.close()
+      await expect(backend.kv.open(descriptor)).rejects.toThrow(/already open/)
+      resume.resolve(undefined)
+      await Promise.all([closed, loading])
+      const reopened = await backend.kv.open(descriptor)
+      expect((await reopened.loadAll()).tables).toEqual({ t: { record: { v: 1 } } })
+    } finally {
+      resume.resolve(undefined)
+      state.holdPublication = undefined
+      await backend.close()
+    }
   })
 
   it('resumes an interrupted bootstrap before exposing any partial migrated state', async () => {

@@ -1,0 +1,3 @@
+- row "USER, CHAT_SCROLL_TRAJECTORY_VIRTUAL_USER_001 Review the long-running conversation state for turn 1. Keep the visible message stable while history, tools, and new output change around it.":
+  - cell "Turn 1 USER": USER
+  - cell "CHAT_SCROLL_TRAJECTORY_VIRTUAL_USER_001 Review the long-running conversation state for turn 1. Keep the visible message stable while history, tools, and new output change around it."

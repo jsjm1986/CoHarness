@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-The adjacent V6 → V7 Session migration and the released V7 codec. V7 rewrites producer-source declarations and lifts tool results onto first-class tool messages in place. Every event coordinate carries over: `seq`, `surfaceOp`, and `sourceEventSeqs` keep their values and no event is inserted, removed, or renumbered.
+The adjacent V6 → V7 Session migration and the released V7 codec. V7 rewrites producer-source declarations and lifts tool results onto first-class tool messages in place. Stored events keep their `seq`, `surfaceOp`, and `sourceEventSeqs`. Missing `subagent/catalog` entries are appended from recorded child references and available direct-child evidence.
 
 ## Table of Contents
 

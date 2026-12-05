@@ -1,0 +1,19 @@
+- id: llm-deepseek
+  disabled: true
+
+- id: filesystem
+  config:
+    editMaxBytes: 8
+
+- id: tool-fs
+  config:
+    applyPatch: true
+
+- id: sdk-jsonrpc-server
+  inject: [sdkAppStartup, loader, boundedFileToolsReady]
+
+- insert:
+    - id: tool-str-replace-editor
+      name: '@deepseek-ai/dsh-tool-str-replace-editor'
+    - id: bounded-file-tools-fixture
+      name: './plugin.mjs'

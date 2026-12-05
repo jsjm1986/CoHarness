@@ -67,7 +67,7 @@ describe.skipIf(!seatbeltUsable)('bash-sandbox: real Seatbelt confinement throug
     const bash = await sandboxedBash(workdir, 'read-only')
     const result = await run(bash, bash.resolve({ command: `echo hi > ${workdir}/denied.txt` }))
     expect(result.exitCode).not.toBe(0)
-    expect(result.sandbox).toEqual({ mode: 'read-only', denied: true, enforcement: 'full' })
+    expect(result.sandbox).toEqual({ mode: 'read-only', denied: true, enforcement: 'partial' })
     expect(existsSync(join(workdir, 'denied.txt'))).toBe(false)
   })
 
@@ -81,12 +81,12 @@ describe.skipIf(!seatbeltUsable)('bash-sandbox: real Seatbelt confinement throug
 
     const inside = await run(bash, bash.resolve({ command: `printf seatbelt-ok > ${workdir}/allowed.txt` }))
     expect(inside.exitCode).toBe(0)
-    expect(inside.sandbox).toEqual({ mode: 'workspace-write', denied: false, enforcement: 'full' })
+    expect(inside.sandbox).toEqual({ mode: 'workspace-write', denied: false, enforcement: 'partial' })
     expect(readFileSync(join(workdir, 'allowed.txt'), 'utf8')).toBe('seatbelt-ok')
 
     const denied = await run(bash, bash.resolve({ command: `echo hi > ${outside}/denied.txt` }))
     expect(denied.exitCode).not.toBe(0)
-    expect(denied.sandbox).toEqual({ mode: 'workspace-write', denied: true, enforcement: 'full' })
+    expect(denied.sandbox).toEqual({ mode: 'workspace-write', denied: true, enforcement: 'partial' })
     expect(existsSync(join(outside, 'denied.txt'))).toBe(false)
   })
 
@@ -121,7 +121,7 @@ describe.skipIf(!seatbeltUsable)('bash-sandbox: real Seatbelt confinement throug
     const bash = await sandboxedBash(workdir, 'read-only')
     const task = (await start(bash, bash.resolve({ command: `echo hi > ${workdir}/bg-denied.txt` })))
     await task.done
-    expect(task.sandbox).toEqual({ mode: 'read-only', denied: true, enforcement: 'full' })
+    expect(task.sandbox).toEqual({ mode: 'read-only', denied: true, enforcement: 'partial' })
     expect(existsSync(join(workdir, 'bg-denied.txt'))).toBe(false)
   })
 
@@ -131,11 +131,11 @@ describe.skipIf(!seatbeltUsable)('bash-sandbox: real Seatbelt confinement throug
     const command = `printf escalated > ${workdir}/escalated.txt`
     const strict = await run(bash, bash.resolve({ command }))
     expect(strict.exitCode).not.toBe(0)
-    expect(strict.sandbox).toEqual({ mode: 'read-only', denied: true, enforcement: 'full' })
+    expect(strict.sandbox).toEqual({ mode: 'read-only', denied: true, enforcement: 'partial' })
     expect(existsSync(join(workdir, 'escalated.txt'))).toBe(false)
     const retried = await run(bash, bash.resolve({ command, sandboxPolicy: { mode: 'workspace-write', workspaceRoot: workdir } }))
     expect(retried.exitCode).toBe(0)
-    expect(retried.sandbox).toEqual({ mode: 'workspace-write', denied: false, enforcement: 'full' })
+    expect(retried.sandbox).toEqual({ mode: 'workspace-write', denied: false, enforcement: 'partial' })
     expect(readFileSync(join(workdir, 'escalated.txt'), 'utf8')).toBe('escalated')
   })
 })

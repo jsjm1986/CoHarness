@@ -401,6 +401,89 @@ describe('declaration injection', () => {
     expect(setup).not.toHaveBeenCalled()
   })
 
+  it.each([false, true])('keeps an active declaration and root contribution while a yielded consumer drains (late=%s)', async (late) => {
+    const bench = await boot()
+    const host = captureHost(bench, { 't.rows': { kind: 'list', scope: 'root' } })
+    const declare = () => bench.erased.register({ name: 't.rows', id: 'declarer', children: { 't.host': { kind: 'single', scope: 'root' } } }, C)
+    if (!late) declare()
+    const gate = Promise.withResolvers<undefined>()
+    const draining = Promise.withResolvers<undefined>()
+    const remove = vi.fn()
+    const feature = bench.ctx.inject(['slots'], (owner) => {
+      owner.effect(function* () {
+        yield owner.slots.provideRoot({ props: { retained: true } })
+        yield owner.slots.inject('t.host', () => remove)
+        yield async () => { draining.resolve(undefined); await gate.promise }
+      })
+    })
+    try {
+      await feature.await()
+      if (late) declare()
+      const disposal = feature.dispose()
+      await draining.promise
+      expect(remove).not.toHaveBeenCalled()
+      expect(host.rootSources().props).toEqual({ retained: true })
+      gate.resolve(undefined)
+      await disposal
+      expect(remove).toHaveBeenCalledOnce()
+      expect(host.rootSources().props).toEqual({})
+    } finally { gate.resolve(undefined); await bench.ctx.fiber.dispose() }
+  })
+
+  it('awaits cleanup of a late declaration before releasing earlier yielded registrations', async () => {
+    const bench = await boot()
+    const host = captureHost(bench, { 't.rows': { kind: 'list', scope: 'root' } })
+    const consumer = Promise.withResolvers<undefined>()
+    const consumerDraining = Promise.withResolvers<undefined>()
+    const declaration = Promise.withResolvers<undefined>()
+    const declarationDraining = Promise.withResolvers<undefined>()
+    const feature = bench.ctx.inject(['slots'], (owner) => {
+      owner.effect(function* () {
+        yield owner.slots.provideRoot({ props: { retained: true } })
+        yield owner.slots.inject('t.host', function* () {
+          yield owner.effect(() => async () => { declarationDraining.resolve(undefined); await declaration.promise })
+        })
+        yield async () => { consumerDraining.resolve(undefined); await consumer.promise }
+      })
+    })
+    try {
+      await feature.await()
+      bench.erased.register({ name: 't.rows', id: 'declarer', children: { 't.host': { kind: 'single', scope: 'root' } } }, C)
+      const disposal = feature.dispose()
+      await consumerDraining.promise
+      consumer.resolve(undefined)
+      await declarationDraining.promise
+      expect(host.rootSources().props).toEqual({ retained: true })
+      declaration.resolve(undefined)
+      await disposal
+      expect(host.rootSources().props).toEqual({})
+    } finally { consumer.resolve(undefined); declaration.resolve(undefined); await bench.ctx.fiber.dispose() }
+  })
+
+  it('finishes caller unload when a later consumer cleanup fails', async () => {
+    const bench = await boot()
+    captureHost(bench, { 't.rows': { kind: 'list', scope: 'root' } })
+    const failed = Promise.withResolvers<undefined>()
+    const remove = vi.fn()
+    let stop = (): void => {}
+    const feature = bench.ctx.inject(['slots'], (owner) => {
+      owner.effect(function* () {
+        stop = owner.slots.inject('t.host', () => remove)
+        yield stop
+        yield () => { failed.resolve(undefined); throw new Error('consumer teardown failed') }
+      })
+    })
+    try {
+      await feature.await()
+      bench.erased.register({ name: 't.rows', id: 'declarer', children: { 't.host': { kind: 'single', scope: 'root' } } }, C)
+      const disposal = feature.dispose().then(() => true)
+      await failed.promise
+      const settled = await Promise.race([disposal, new Promise<boolean>(resolve => setImmediate(() => { resolve(false) }))])
+      expect(settled).toBe(true)
+      expect(remove).toHaveBeenCalledOnce()
+    } finally { stop(); await bench.ctx.fiber.dispose() }
+  })
+
   it('rolls back earlier yielded registrations when generator setup fails', async () => {
     const bench = await boot()
     bench.erased.register({

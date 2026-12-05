@@ -7,8 +7,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import LlmRuntime, { LlmAdapter } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, LlmOperationDispatch, StreamChunk } from '@deepseek-ai/dsh-llm'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import * as Governance from '../src/index.ts'
-import { UsageOutbox } from '../src/outbox.ts'
+import { UsageOutbox, type UsageRecord } from '../src/outbox.ts'
 import * as ModelPolicy from '../src/policy.ts'
 import * as Reload from '../src/reload.ts'
 
@@ -430,4 +431,132 @@ it('meters a Session-isolated LLM service with the runtime governance owner', as
       usage: { inputTokens: 3, outputTokens: 2 },
     })
   } finally { await ctx.fiber.dispose(); rmSync(home, { recursive: true, force: true }) }
+})
+
+it('ends the active model request and commits its usage before closing the outbox', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'dsh-gov-stream-close-'))
+  process.env.DSH_HOME = home
+  policy(home, true)
+  const ctx = new Context()
+  const started = Promise.withResolvers<AbortSignal>()
+  const cleaning = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const closeOutbox = vi.spyOn(UsageOutbox.prototype, 'close')
+  class WaitingAdapter extends LlmAdapter {
+    async *stream({ signal }: GenerateOptions): AsyncIterable<StreamChunk> {
+      if (signal === undefined) throw new Error('Model lifecycle signal is missing')
+      yield { type: 'usage', usage: { inputTokens: 3, outputTokens: 2 }, credentialSource: 'file' }
+      try {
+        const cancelled = Promise.withResolvers<void>()
+        signal.addEventListener('abort', () => cancelled.resolve(), { once: true })
+        started.resolve(signal)
+        await cancelled.promise
+        signal.throwIfAborted()
+      } finally {
+        cleaning.resolve()
+        await release.promise
+      }
+    }
+  }
+
+  let pending: Promise<StreamChunk[]> | undefined
+  let stopping: Promise<unknown> | undefined
+  try {
+    await ctx.plugin(LlmRuntime)
+    ctx.effect(() => ctx.llm.registerAdapter(['p'], new WaitingAdapter()))
+    const governance = await ctx.plugin(Governance)
+    pending = drain(ctx.llm.stream({ provider: 'p', model: 'm', messages: [] }))
+    const signal = await started.promise
+    stopping = governance.dispose()
+    await cleaning.promise
+    expect(signal.aborted).toBe(true)
+    expect(closeOutbox).not.toHaveBeenCalled()
+    release.resolve()
+    await pending
+    await stopping
+    expect(closeOutbox).toHaveBeenCalledOnce()
+    const dir = join(home, 'model-governance-outbox')
+    const files = readdirSync(dir).filter(name => name.endsWith('.json'))
+    expect(files).toHaveLength(1)
+    expect(JSON.parse(readFileSync(join(dir, files[0]!), 'utf8'))).toMatchObject({
+      status: 'cancelled', usage: { inputTokens: 3, outputTokens: 2 },
+    })
+  } finally {
+    release.resolve()
+    await ctx.fiber.dispose()
+    await Promise.allSettled([pending, stopping])
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+it('settles durable usage even when a consumer stops requesting stream chunks', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'dsh-gov-paused-stream-'))
+  process.env.DSH_HOME = home
+  policy(home, true)
+  const ctx = new Context()
+  try {
+    await ctx.plugin(LlmRuntime)
+    ctx.effect(() => ctx.llm.registerAdapter(['p'], new Adapter()))
+    const governance = await ctx.plugin(Governance)
+    const iterator = ctx.llm.stream({ provider: 'p', model: 'm', messages: [] })[Symbol.asyncIterator]()
+    await expect(iterator.next()).resolves.toMatchObject({ done: false, value: { type: 'usage' } })
+    await governance.dispose()
+    await expect(iterator.next()).resolves.toMatchObject({
+      done: false, value: { type: 'finish', reason: { kind: 'aborted', failure: { code: 'ABORTED' } } },
+    })
+    await expect(iterator.next()).resolves.toMatchObject({ done: true })
+    const dir = join(home, 'model-governance-outbox')
+    const files = readdirSync(dir).filter(name => name.endsWith('.json'))
+    expect(files).toHaveLength(1)
+    expect(JSON.parse(readFileSync(join(dir, files[0]!), 'utf8'))).toMatchObject({
+      status: 'cancelled', usage: { inputTokens: 3, outputTokens: 2 },
+    })
+  } finally {
+    await ctx.fiber.dispose()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+it('settles a paused request on unload after another consumer closes its stream', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'dsh-gov-sibling-stream-'))
+  process.env.DSH_HOME = home
+  policy(home, true)
+  const ctx = new Context()
+  try {
+    await ctx.plugin(LlmRuntime)
+    const adapter = new Adapter()
+    ctx.effect(() => ctx.llm.registerAdapter(['p'], adapter))
+    const governance = await ctx.plugin(Governance)
+    const stream = (id: string) => ctx.llm.stream({ provider: 'p', model: 'm', messages: [], sessionId: SessionId(id) })
+    const paused = stream('paused')[Symbol.asyncIterator]()
+    const unopened = stream('unopened')
+    const dir = join(home, 'model-governance-outbox')
+    const records = () => readdirSync(dir).filter(name => name.endsWith('.json'))
+      .map(name => JSON.parse(readFileSync(join(dir, name), 'utf8')) as UsageRecord)
+    const cancelled = { status: 'cancelled', usage: { inputTokens: 3, outputTokens: 2 } }
+    try {
+      await expect(paused.next()).resolves.toMatchObject({ done: false, value: { type: 'usage' } })
+      for await (const chunk of stream('closed')) {
+        expect(chunk.type).toBe('usage')
+        break
+      }
+      expect(records()).toMatchObject([{ sessionId: 'closed', ...cancelled }])
+
+      await governance.dispose()
+      expect(records()).toHaveLength(2)
+      expect(records()).toEqual(expect.arrayContaining([
+        expect.objectContaining({ sessionId: 'closed', ...cancelled }),
+        expect.objectContaining({ sessionId: 'paused', ...cancelled }),
+      ]))
+      expect(await drain(unopened)).toMatchObject([
+        { type: 'finish', reason: { kind: 'error', failure: { code: 'MODEL_POLICY_UNAVAILABLE' } } },
+      ])
+      expect(adapter.calls).toBe(2)
+    } finally {
+      await paused.return?.()
+    }
+  } finally {
+    await ctx.fiber.dispose()
+    rmSync(home, { recursive: true, force: true })
+  }
 })

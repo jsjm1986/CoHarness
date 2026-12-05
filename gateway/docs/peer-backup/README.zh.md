@@ -78,6 +78,8 @@ node -e "for (const f of process.argv.slice(1)) console.log(f, require('node:cry
 
 个人文件通过 `HGW_PEER_PERSONAL_SNAPSHOTS_FILE` 指向仅所有者可读的 JSON，保存 `version: 1`、`organizationId`、`nodeId`、`provider: "btrfs"|"vss"` 及 `runtimes` 数组。每项声明 `runtimeId`、`source`、`snapshotDirectory`、以 `{id,path}` 记录的获准工作区 `workspaces`；VSS 另需卷 GUID `volume`。声明的 Runtime 存储与账号的三个 UserDoc 根目录需在所选原生快照内。恢复只写入新的隔离目录。文件覆盖不能证明定时投递或跨数据库检查点已一致。默认个人导出器仍为部分覆盖。获准的 `snapshotExecutable` 可改为提供个人 Runtime 的一致快照，但必须由独立验证操作证明全部必检数据域；仅安装该程序不能证明恢复点完整。
 
+[VSS 扫描器](../../deploy/node-content/vss-files.cs)先校验相对卷路径的每个分段，再查询快照。格式有效的路径可以指向快照内缺失的受保护目录。
+
 <a id="rotate"></a>
 
 ## 轮换仓库
@@ -160,7 +162,7 @@ node lib/peer-backup-rehearse-main.js /escrow/selected-point.json
 
 `governance-rebuild-v1` 恢复点包含逐列审核的管理数据包。未知的表或列会阻止完整捕获。导出器排除业务正文和本地路径，保留账号、Runtime、项目身份及配额用量，并包含原有项目名称查重密钥。旧版本 1–7 治理清单只支持隔离检查，不能授权重建。
 
-当前导出需要应用至迁移 146。替换电脑可以导入审核过的 Schema 135 至 146 所生成的 `governance-rebuild-v1` 恢复点，迁移校验值须与已安装序列的对应部分一致。重建后设备需要重新注册，投递结果从新通知开始记录。即使源库从未进入维护，导入也会将目标库保持在 `restoring` 模式。
+导出要求应用治理 Schema 清单声明的当前迁移版本。替换电脑可以导入审核过的源 Schema 生成的 `governance-rebuild-v1` 恢复点，迁移版本及校验值须与目标库已安装序列的对应前缀一致。重建后设备需要重新注册，投递结果从新通知开始记录。即使源库从未进入维护，导入也会将目标库保持在 `restoring` 模式。参见[当前版本与已审核的源 Schema](../../src/peer-governance-rebuild-manifest.ts)。
 
 物理隔离损坏的主入口并保留确认凭据。在替换电脑上先使用离线演练命令解密并验证恢复点。针对全新的 PostgreSQL 数据库运行 `node gateway/lib/governance-rebuild-main.js /private/governance-rebuild.json`。仅所有者可读的配置包含 `version: 1`、`action: "import"`、`databaseUrlFile`、演练返回的 `packageDirectory`、`bootstrapPasswordFile`、`operationId`、新的 `targetNodeId`、`targetNodeName`、原管理员的 `bootstrapUserId`、`isolationMethod`、`evidenceReference`、`acknowledgeDataLoss: true`、`maxBytes`、`maxRows` 和 `timeoutMs`。恢复点包含已登记查重密钥时还需提供 `projectNameKeyFile`。路径使用绝对路径，秘密值不进入命令参数。命令应用已安装的迁移，拒绝非空数据库，不启动任何服务。
 

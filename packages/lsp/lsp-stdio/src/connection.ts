@@ -28,7 +28,7 @@ export interface ConnectionSpec {
   readonly cwd: string
   /** Explicit child environment overrides; the subprocess provider owns its ambient scrub. */
   readonly env: Record<string, string>
-  /** Largest single framed message accepted from the server. */
+  /** Largest body accepted from the server or returned to a server-initiated request. */
   readonly maxMessageBytes: number
   /** Largest stderr tail retained for diagnostics. */
   readonly maxStderrBytes: number
@@ -71,6 +71,7 @@ const writeConnectionMessage: ConnectionWriter = (stdin, message, done) => {
 export class LspConnection {
   private readonly stdin: Writable
   private readonly decoder: MessageDecoder
+  private readonly maxMessageBytes: number
   private readonly pending = new Map<number, Pending>()
   private nextId = 1
   private closeReason: Error | undefined
@@ -90,7 +91,7 @@ export class LspConnection {
   static async create(
     spec: ConnectionSpec,
     spawner: ConnectionSpawner,
-    onServerRequest: (method: string, params: unknown) => Promise<unknown>,
+    onServerRequest: (method: string, params: unknown, id: number | string) => Promise<unknown>,
     writer: ConnectionWriter = writeConnectionMessage,
   ): Promise<LspConnection> {
     // stdin/stdout are piped protocol streams this endpoint frames itself;
@@ -122,10 +123,11 @@ export class LspConnection {
   private constructor(
     spec: ConnectionSpec,
     private readonly handle: SubprocessHandle,
-    private readonly onServerRequest: (method: string, params: unknown) => Promise<unknown>,
+    private readonly onServerRequest: (method: string, params: unknown, id: number | string) => Promise<unknown>,
     private readonly writer: ConnectionWriter = writeConnectionMessage,
   ) {
     this.decoder = new MessageDecoder(spec.maxMessageBytes)
+    this.maxMessageBytes = spec.maxMessageBytes
     /* v8 ignore start -- 'pipe' dispositions expose both streams by the seam contract; defensive. */
     if (this.handle.stdin === undefined || this.handle.stdout === undefined) {
       throw new Error('lsp-stdio: subprocess implementation dropped a piped protocol stream')
@@ -288,12 +290,19 @@ export class LspConnection {
   }
 
   private async handleServerRequest(id: number | string, method: string, params: unknown): Promise<void> {
+    let payload: { result: unknown } | { error: { code: number; message: string } }
     try {
-      const result = await this.onServerRequest(method, params)
-      await this.write({ jsonrpc: '2.0', id, result })
+      payload = { result: await this.onServerRequest(method, params, id) }
     } catch (error) {
-      await this.write({ jsonrpc: '2.0', id, error: { code: -32601, message: asError(error).message } })
+      payload = { error: { code: error instanceof LspError ? -32603 : -32601, message: asError(error).message } }
     }
+    const response = { jsonrpc: '2.0', id, ...payload }
+    if (Buffer.byteLength(JSON.stringify(response)) > this.maxMessageBytes) {
+      this.fail(new LspError('LSP server-request response exceeds the message limit', 'LSP_MESSAGE_TOO_LARGE'))
+      this.handle.terminate()
+      return
+    }
+    await this.write(response)
   }
 
   private handleResponse(id: number, frame: Record<string, unknown>): void {

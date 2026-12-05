@@ -4,7 +4,7 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import { clientSessionKey, type SessionRuntimeTarget } from '@deepseek-ai/dsh-client-runtime/client'
 import {
   CollaborationClient, CollaborationRequestError, createBrowserCollaborationTransport,
-  parseCollaborationContext, parseConversationDetail, type CollaborationContext,
+  menuVisibility, parseCollaborationContext, parseConversationDetail, type CollaborationContext,
   type CollaborationTransport, type ConversationDetail, type CollaborationEnvironmentPage,
 } from '../src/client/collaboration-client.ts'
 
@@ -253,7 +253,7 @@ describe('browser transport', () => {
     expect(fetcher).toHaveBeenNthCalledWith(1, '/account/api/context', {
       credentials: 'same-origin', signal,
     })
-    expect(fetcher).toHaveBeenNthCalledWith(2, '/account/api/scope', {
+    expect(fetcher).toHaveBeenNthCalledWith(2, '/account/api/scope/prepare', {
       credentials: 'same-origin', method: 'POST', signal,
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ kind: 'project', projectId: 9 }),
@@ -268,6 +268,22 @@ describe('browser transport', () => {
     })
     expect(reload).toHaveBeenCalledOnce()
   })
+
+  it.each<SessionRuntimeTarget>([{ kind: 'personal' }, { kind: 'project', projectId: 9 }])(
+    'submits a native scope form with the verified account for $kind', (scope) => {
+      const submit = vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(function (this: HTMLFormElement) {
+        const action = new URL(this.action)
+        expect(this.method).toBe('post')
+        expect(action.pathname).toBe('/account/runtime/start')
+        expect(action.searchParams.get('dshPrincipal')).toBe('7')
+        const fields = new FormData(this)
+        expect(fields.get('kind')).toBe(scope.kind)
+        expect(fields.get('projectId')).toBe(scope.kind === 'project' ? String(scope.projectId) : null)
+      })
+      createBrowserCollaborationTransport().commitLegacyScope?.(scope, 7)
+      expect(submit).toHaveBeenCalledOnce()
+    },
+  )
 
   it('uses the account project and invitation routes', async () => {
     const invitation = {
@@ -399,6 +415,85 @@ describe('browser transport', () => {
 })
 
 describe('CollaborationClient', () => {
+  it('maps only the two visibility commands shared by the scope and conversation menus', () => {
+    expect(menuVisibility('visibility:project')).toBe('project')
+    expect(menuVisibility('visibility:private')).toBe('private')
+    expect(menuVisibility('visibility:unknown')).toBeUndefined()
+    expect(menuVisibility('project:settings')).toBeUndefined()
+  })
+
+  it('appends once from the refreshed continuation when more is requested during refresh', async () => {
+    const refresh = deferred<CollaborationEnvironmentPage>()
+    const loadEnvironments = vi.fn<NonNullable<CollaborationTransport['loadEnvironments']>>().mockResolvedValueOnce({ items: [], nextCursor: 'old' })
+      .mockReturnValueOnce(refresh.promise).mockResolvedValueOnce({ items: [], nextCursor: null })
+    const client = new CollaborationClient(transport({ loadEnvironments }))
+    try {
+      await client.load()
+      await client.loadEnvironments()
+      const replacing = client.loadEnvironments()
+      const more = client.loadEnvironments('old')
+      const duplicate = client.loadEnvironments('old')
+      refresh.resolve({ items: [], nextCursor: 'new' })
+      await Promise.all([replacing, more, duplicate])
+      expect(loadEnvironments.mock.calls.map(([cursor]) => cursor)).toEqual([undefined, undefined, 'new'])
+      expect(client.getSnapshot().environmentsCursor).toBe('new')
+    } finally { client.dispose() }
+  })
+
+  it('runs a requested first-page refresh after an in-flight continuation', async () => {
+    const append = deferred<CollaborationEnvironmentPage>()
+    const loadEnvironments = vi.fn<NonNullable<CollaborationTransport['loadEnvironments']>>().mockReturnValueOnce(append.promise)
+      .mockResolvedValueOnce({ items: [], nextCursor: 'fresh' })
+    const client = new CollaborationClient(transport({ loadEnvironments }))
+    try {
+      await client.load()
+      const appending = client.loadEnvironments('more')
+      const refreshing = client.loadEnvironments()
+      append.resolve({ items: [], nextCursor: null })
+      await Promise.all([appending, refreshing])
+      expect(loadEnvironments.mock.calls.map(([cursor]) => cursor)).toEqual(['more', undefined])
+      expect(client.getSnapshot().environments?.nextCursor).toBe('fresh')
+    } finally { client.dispose() }
+  })
+
+  it('shares first-page completion while a continuation can proceed before favorite metadata arrives', async () => {
+    const id = '10000000-0000-4000-8000-000000000009'
+    localStorage.setItem(`dsh.spaces.favorite.v1.account:7.runtime:${id}`, '1')
+    const preferred = deferred<[]>()
+    const loadEnvironments = vi.fn().mockResolvedValueOnce({ items: [], nextCursor: 'next' })
+      .mockResolvedValueOnce({ items: [], nextCursor: null })
+    const client = new CollaborationClient(transport({ loadEnvironments, loadPreferredEnvironments: () => preferred.promise }))
+    try {
+      await client.load()
+      const initial = client.loadEnvironments()
+      expect(client.loadEnvironments()).toBe(initial)
+      await client.loadEnvironments('next')
+      expect(loadEnvironments).toHaveBeenCalledTimes(2)
+      expect(client.getSnapshot().preferredEnvironments).toBeUndefined()
+      preferred.resolve([])
+      await initial
+      expect(client.getSnapshot().preferredEnvironments).toEqual([])
+    } finally { preferred.resolve([]); client.dispose() }
+  })
+
+  it.each(['invalidate', 'end', 'error'] as const)('drops queued pagination on %s', async (outcome) => {
+    const refresh = deferred<CollaborationEnvironmentPage>()
+    const loadEnvironments = vi.fn().mockResolvedValueOnce({ items: [], nextCursor: 'old' })
+      .mockReturnValueOnce(refresh.promise)
+    const client = new CollaborationClient(transport({ loadEnvironments }))
+    try {
+      await client.load()
+      await client.loadEnvironments()
+      const replacing = client.loadEnvironments()
+      const more = client.loadEnvironments('old')
+      if (outcome === 'invalidate') client.invalidateContext()
+      if (outcome === 'error') refresh.reject(new Error('offline'))
+      else refresh.resolve({ items: [], nextCursor: outcome === 'invalidate' ? 'new' : null })
+      await Promise.all([replacing, more])
+      expect(loadEnvironments).toHaveBeenCalledTimes(2)
+    } finally { client.dispose() }
+  })
+
   it('retains loaded destinations across pages and resets them on an explicit refresh', async () => {
     const first = { target: { kind: 'personal' as const, runtimeId: '10000000-0000-4000-8000-000000000001' as never }, name: 'Lin', nodeName: 'A', observedState: 'ready' }
     const second = { ...first, target: { kind: 'personal' as const, runtimeId: '10000000-0000-4000-8000-000000000002' as never }, nodeName: 'B' }
@@ -413,6 +508,51 @@ describe('CollaborationClient', () => {
     await client.loadEnvironments()
     expect(client.getSnapshot().environments?.items).toEqual([second])
     client.dispose()
+  })
+
+  it('accepts only the continuation of the directory already displayed after a refresh or account change', async () => {
+    const loadContext = vi.fn().mockResolvedValueOnce(personalContext)
+      .mockResolvedValueOnce({ ...personalContext, user: { ...personalContext.user, id: 8 } })
+    const loadEnvironments = vi.fn<NonNullable<CollaborationTransport['loadEnvironments']>>()
+      .mockResolvedValueOnce({ items: [], nextCursor: 'old' }).mockResolvedValueOnce({ items: [], nextCursor: 'new' })
+      .mockResolvedValueOnce({ items: [], nextCursor: 'other' })
+      .mockResolvedValue({ items: [], nextCursor: null })
+    const client = new CollaborationClient(transport({ loadContext, loadEnvironments }))
+    try {
+      await client.load()
+      await client.loadEnvironments()
+      await client.loadEnvironments()
+      await client.loadEnvironments('old')
+      expect(client.getSnapshot().environments?.nextCursor).toBe('new')
+      await client.load(true)
+      await client.loadEnvironments()
+      await client.loadEnvironments('new')
+      await client.loadEnvironments('other')
+      await client.loadEnvironments('other')
+      expect(loadEnvironments.mock.calls.map(([cursor]) => cursor)).toEqual([undefined, undefined, undefined, 'other'])
+    } finally { client.dispose() }
+  })
+
+  it.each(['pending', 'reverified', 'rejected'] as const)('discards previous directory results while context is %s', async (status) => {
+    const refresh = deferred<CollaborationContext>()
+    const page = deferred<CollaborationEnvironmentPage>()
+    const client = new CollaborationClient(transport({
+      loadContext: vi.fn().mockResolvedValueOnce(personalContext).mockReturnValueOnce(refresh.promise),
+      loadEnvironments: vi.fn().mockResolvedValueOnce({ items: [], nextCursor: 'old' }).mockReturnValueOnce(page.promise),
+    }))
+    try {
+      await client.load()
+      await client.loadEnvironments()
+      const more = client.loadEnvironments('old')
+      const verifying = client.load(true)
+      if (status === 'reverified') { refresh.resolve(personalContext); await verifying }
+      if (status === 'rejected') { refresh.reject(new Error('Context unavailable')); await verifying }
+      page.resolve({ items: [], nextCursor: 'obsolete' })
+      await more
+      expect(client.getSnapshot().environments).toEqual({ items: [], nextCursor: 'old' })
+      refresh.resolve(personalContext)
+      await verifying
+    } finally { client.dispose() }
   })
 
   it('resolves a favorite beyond the first page and drops its metadata when access is withdrawn', async () => {
@@ -469,6 +609,44 @@ describe('CollaborationClient', () => {
       await client.switchScope({ kind: 'personal' })
       expect(client.getSnapshot()).toMatchObject({ scopeBusy: false, scopeError: reason, scopeFailedTarget: { kind: 'personal' } })
     } finally { client.dispose() }
+  })
+
+  it('refuses a legacy scope switch with an unsaved draft before contacting the Gateway', async () => {
+    const link = transport({ canNavigate: () => false })
+    const client = new CollaborationClient(link)
+    try {
+      await client.load()
+      await client.switchScope({ kind: 'personal' })
+      expect(link.switchScope).not.toHaveBeenCalled()
+      expect(link.reload).not.toHaveBeenCalled()
+      expect(client.getSnapshot()).toMatchObject({ scopeBusy: false, scopeError: 'draft-unsaved' })
+    } finally { client.dispose() }
+  })
+
+  it('commits the legacy scope only when input is still safe after preparation', async () => {
+    const preparation = deferred<undefined>()
+    let canNavigate = true
+    const commit = vi.fn()
+    const link = transport({
+      canNavigate: () => canNavigate,
+      switchScope: vi.fn().mockReturnValueOnce(preparation.promise).mockResolvedValueOnce(undefined),
+      commitLegacyScope: commit,
+    })
+    const client = new CollaborationClient(link)
+    try {
+      await client.load()
+      const pending = client.switchScope({ kind: 'personal' })
+      expect(link.switchScope).toHaveBeenCalledOnce()
+      canNavigate = false
+      preparation.resolve(undefined)
+      await pending
+      expect(commit).not.toHaveBeenCalled()
+      expect(client.getSnapshot().scopeError).toBe('draft-unsaved')
+      canNavigate = true
+      await client.switchScope({ kind: 'personal' })
+      expect(commit).toHaveBeenCalledWith({ kind: 'personal' }, personalContext.user.id)
+      expect(link.reload).not.toHaveBeenCalled()
+    } finally { preparation.resolve(undefined); client.dispose() }
   })
 
   it('prepares the destination while preserving transient input in the source tab', async () => {

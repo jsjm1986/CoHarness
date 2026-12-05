@@ -9,11 +9,11 @@
 
 import { currentSessionMessageProjections } from '@deepseek-ai/dsh-session-format-catalog/message-projections'
 import { createHash, randomBytes } from 'node:crypto'
+import { constants as fsConstants } from 'node:fs'
 import {
   link as fsLink,
   lstat as fsLstat,
   open as fsOpen,
-  readFile as fsReadFile,
   readdir as fsReaddir,
   rm as fsRm,
   stat as fsStat,
@@ -34,9 +34,10 @@ import type {
   SessionFormatRestore,
 } from '@deepseek-ai/dsh-session-format'
 import { SessionFormatError } from '@deepseek-ai/dsh-session-format'
-import { validateStoredEvents } from '@deepseek-ai/dsh-session-persistence'
+import { SessionPersistenceReadError, validateStoredEvents } from '@deepseek-ai/dsh-session-persistence'
 import type { JsonlCompression } from './format.ts'
 import { generationLogFilename, logSuffix, SessionLogScanner } from './format.ts'
+import { assertJsonlReadSize, DEFAULT_JSONL_READ_BYTES, MAX_JSONL_HEADER_BYTES } from './limits.ts'
 import { publishNewFileWin32 } from './win32.ts'
 import {
   compressZstdFrame,
@@ -78,6 +79,8 @@ export interface PrepareJsonlMigrationOptions {
   /** Canonical filename for `format.currentVersion` in the same Session directory. */
   readonly currentPath: string
   readonly compression: JsonlCompression
+  /** Physical and plaintext byte budget for the source artifact. */
+  readonly maxReadBytes?: number
   readonly format: JsonlGenerationFormatAdapter
   /** Validate one selected historical header's identity before any migration write. */
   readonly validateHistoricalHeader?: (
@@ -176,7 +179,7 @@ export interface StablePhysicalFile {
 
 interface GenerationFileSystem {
   open(path: string, flags: string, mode?: number): Promise<FileHandle>
-  readFile(path: string, signal?: AbortSignal): Promise<Buffer>
+  readFile(path: string, bytes: number, signal?: AbortSignal): Promise<Buffer>
   readdir(path: string): Promise<string[]>
   stat(path: string): Promise<JsonlPhysicalIdentity>
   lstat(path: string): Promise<{ isFile(): boolean; isSymbolicLink(): boolean }>
@@ -203,7 +206,7 @@ export type JsonlGenerationRuntimeOverrides = Partial<Omit<JsonlGenerationIntern
 
 /** Bound generation operations used by production defaults and deterministic tests. */
 export interface JsonlGenerationRuntime {
-  readStable(path: string, signal?: AbortSignal): Promise<StablePhysicalFile>
+  readStable(path: string, signal?: AbortSignal, maxReadBytes?: number): Promise<StablePhysicalFile>
   prepare(options: PrepareJsonlMigrationOptions): Promise<PreparedJsonlMigration>
   verify(
     path: string,
@@ -212,12 +215,27 @@ export interface JsonlGenerationRuntime {
     expectedEventCount: number,
     expectedPrefix?: JsonlExpectedPrefix,
     expectedVersion?: number,
+    maxReadBytes?: number,
   ): Promise<JsonlVerifiedGeneration>
 }
 
 const defaultFileSystem: GenerationFileSystem = {
   open: (path, flags, mode) => fsOpen(path, flags, mode),
-  readFile: (path, signal) => fsReadFile(path, signal === undefined ? undefined : { signal }),
+  async readFile(path, bytes, signal) {
+    const file = await fsOpen(path, fsConstants.O_RDONLY | fsConstants.O_NONBLOCK)
+    try {
+      if (!(await file.stat()).isFile()) throw new Error(`JSONL artifact is not a regular file: ${path}`)
+      const result = Buffer.allocUnsafe(bytes)
+      let offset = 0
+      while (offset < bytes) {
+        signal?.throwIfAborted()
+        const { bytesRead } = await file.read(result, offset, bytes - offset, offset)
+        if (bytesRead === 0) break
+        offset += bytesRead
+      }
+      return result.subarray(0, offset)
+    } finally { await file.close() }
+  },
   readdir: path => fsReaddir(path),
   stat: path => fsStat(path, { bigint: true }),
   lstat: path => fsLstat(path),
@@ -252,24 +270,28 @@ function identity(value: JsonlPhysicalIdentity): string {
  * instead of starving behind a continuous writer.
  * @param path - the generation file to read.
  * @param signal - optional cancellation for the stat/read work.
+ * @param maxReadBytes - physical byte budget for each observed revision.
  * @returns the stable bytes (or the committed prefix) and their stat identity.
  */
 export async function readStableJsonlFile(
   path: string,
   signal?: AbortSignal,
+  maxReadBytes = DEFAULT_JSONL_READ_BYTES,
 ): Promise<StablePhysicalFile> {
-  return defaultGenerationRuntime.readStable(path, signal)
+  return defaultGenerationRuntime.readStable(path, signal, maxReadBytes)
 }
 
 async function readStableSnapshot(
   path: string,
   signal: AbortSignal | undefined,
   fs: GenerationFileSystem,
+  maxReadBytes = DEFAULT_JSONL_READ_BYTES,
 ): Promise<StablePhysicalFile> {
   signal?.throwIfAborted()
   let before = await fs.stat(path)
   for (let attempt = 0; ; attempt += 1) {
-    const bytes = await fs.readFile(path, signal)
+    assertJsonlReadSize(before.size, maxReadBytes, 'JSONL artifact')
+    const bytes = await fs.readFile(path, Number(before.size), signal)
     signal?.throwIfAborted()
     const after = await fs.stat(path)
     if (identity(before) === identity(after)) {
@@ -417,11 +439,13 @@ async function decodeStreamingMigration(
   format: Pick<JsonlGenerationFormatAdapter, 'createRestore'>,
   validateHistoricalHeader: PrepareJsonlMigrationOptions['validateHistoricalHeader'],
   signal?: AbortSignal,
+  maxReadBytes = DEFAULT_JSONL_READ_BYTES,
 ): Promise<SessionFormatArtifact> {
   signal?.throwIfAborted()
   if (compression === 'none') {
     const headerEnd = bytes.indexOf(0x0A)
     if (headerEnd === -1) throw new Error('empty or header-less session log')
+    assertJsonlReadSize(headerEnd + 1, MAX_JSONL_HEADER_BYTES, 'JSONL header')
     const stream = await startMigrationStream(
       bytes.subarray(0, headerEnd + 1),
       sourceVersion,
@@ -444,7 +468,7 @@ async function decodeStreamingMigration(
   if (frames.length === 0) throw new Error('empty or header-less Zstandard session log')
   const decoder = createZstdFrameDecoder()
   try {
-    const decoded = decoder.decode(bytes, frames)
+    const decoded = decoder.decode(bytes, frames, maxReadBytes, MAX_JSONL_HEADER_BYTES)
     const first = decoded.next()
     /* v8 ignore next -- a non-empty structural frame list yields once or throws. */
     if (first.done) throw new Error('empty or header-less Zstandard session log')
@@ -456,13 +480,23 @@ async function decodeStreamingMigration(
       validateHistoricalHeader,
     )
     signal?.throwIfAborted()
-    await consumeMigrationBytes(stream.parser, decoded, signal)
+    let decodedBytes = first.value.length
+    function* countDecoded(): Generator<Buffer> {
+      for (const chunk of decoded) {
+        decodedBytes += chunk.length
+        yield chunk
+      }
+    }
+    await consumeMigrationBytes(stream.parser, countDecoded(), signal)
     stream.parser.assertCompleteFramesEndOnRecord()
     if (tornStart !== undefined) {
       let recovered: Buffer = Buffer.alloc(0)
       try {
-        recovered = await decompressZstdPrefix(bytes.subarray(tornStart))
-      } catch {
+        const remaining = maxReadBytes - decodedBytes
+        assertJsonlReadSize(1, remaining, 'JSONL recovery tail')
+        recovered = await decompressZstdPrefix(bytes.subarray(tornStart), remaining)
+      } catch (error: unknown) {
+        if (error instanceof SessionPersistenceReadError) throw error
         /* v8 ignore next -- decoder failure plus concurrent abort is timing-dependent. */
         if (signal?.aborted) signal.throwIfAborted()
       }
@@ -490,6 +524,7 @@ async function decodeStreamingMigration(
  * @param expectedEventCount - exact logical event count expected after decoding.
  * @param expectedPrefix - verified migration prefix; an append tail may be present and is not validated.
  * @param expectedVersion - format version the file must declare; defaults to the catalog's current version.
+ * @param maxReadBytes - physical and plaintext byte budget.
  * @returns stable physical identity and digest for publication comparison.
  */
 export async function verifyJsonlCurrentGeneration(
@@ -499,8 +534,9 @@ export async function verifyJsonlCurrentGeneration(
   expectedEventCount: number,
   expectedPrefix?: JsonlExpectedPrefix,
   expectedVersion?: number,
+  maxReadBytes = DEFAULT_JSONL_READ_BYTES,
 ): Promise<JsonlVerifiedGeneration> {
-  return defaultGenerationRuntime.verify(path, compression, expectedId, expectedEventCount, expectedPrefix, expectedVersion)
+  return defaultGenerationRuntime.verify(path, compression, expectedId, expectedEventCount, expectedPrefix, expectedVersion, maxReadBytes)
 }
 
 async function verifyCurrentGeneration(
@@ -511,9 +547,12 @@ async function verifyCurrentGeneration(
   fs: GenerationFileSystem,
   expectedPrefix?: JsonlExpectedPrefix,
   expectedVersion?: number,
+  maxReadBytes = DEFAULT_JSONL_READ_BYTES,
 ): Promise<JsonlVerifiedGeneration> {
   const before = await fs.stat(path)
-  const bytes = await fs.readFile(path)
+  const bytesToVerify = expectedPrefix?.bytes ?? before.size
+  assertJsonlReadSize(bytesToVerify, maxReadBytes, 'JSONL generation verification')
+  const bytes = await fs.readFile(path, Number(bytesToVerify))
   const after = await fs.stat(path)
   if (expectedPrefix !== undefined) {
     if (bytes.length < expectedPrefix.bytes) {
@@ -529,7 +568,7 @@ async function verifyCurrentGeneration(
     throw new Error('current session generation changed during verification')
   }
   const snapshot = { bytes, identity: after }
-  const generation = decodeCurrentGeneration(snapshot.bytes, compression, expectedVersion)
+  const generation = decodeCurrentGeneration(snapshot.bytes, compression, expectedVersion, maxReadBytes)
   validateStoredEvents(generation.meta, generation.events, { kind: 'jsonl', path })
   if (generation.meta.id !== expectedId) {
     throw new Error(`current session generation contains id "${generation.meta.id}", expected "${expectedId}"`)
@@ -585,10 +624,12 @@ function decodeCurrentGeneration(
   bytes: Buffer,
   compression: JsonlCompression,
   expectedVersion?: number,
+  maxReadBytes = DEFAULT_JSONL_READ_BYTES,
 ): ReturnType<SessionLogScanner['finish']> {
   if (compression === 'none') {
     const headerEnd = bytes.indexOf(0x0A)
     if (headerEnd === -1) throw new Error('empty or header-less session log')
+    assertJsonlReadSize(headerEnd + 1, MAX_JSONL_HEADER_BYTES, 'JSONL header')
     const scanner = new SessionLogScanner(bytes.subarray(0, headerEnd + 1), 'strict', expectedVersion)
     scanner.write(bytes.subarray(headerEnd + 1))
     return finishCurrentGenerationScan(scanner)
@@ -598,7 +639,7 @@ function decodeCurrentGeneration(
   if (tornStart !== undefined) throw new Error('current session generation has a torn physical tail')
   const decoder = createZstdFrameDecoder()
   try {
-    const plaintext = decoder.decode(bytes, frames)
+    const plaintext = decoder.decode(bytes, frames, maxReadBytes, MAX_JSONL_HEADER_BYTES)
     const header = plaintext.next()
     /* v8 ignore next -- a non-empty structural frame list yields once or throws. */
     if (header.done) throw new Error('empty or header-less Zstandard session log')
@@ -969,7 +1010,7 @@ async function prepareMigration(
   if (sourceVersion >= format.currentVersion) {
     throw new Error(`migration preparation requires a historical source, got v${sourceVersion}`)
   }
-  const source = await readStableSnapshot(sourcePath, signal, internals.fs)
+  const source = await readStableSnapshot(sourcePath, signal, internals.fs, options.maxReadBytes)
   let artifact: SessionFormatArtifact
   try {
     artifact = await decodeStreamingMigration(
@@ -979,6 +1020,7 @@ async function prepareMigration(
       format,
       options.validateHistoricalHeader,
       signal,
+      options.maxReadBytes,
     )
   } catch (error: unknown) {
     if (format.isUnsupportedMigrationError?.(error) === true) {
@@ -1031,10 +1073,10 @@ export function createJsonlGenerationRuntime(
 ): JsonlGenerationRuntime {
   const internals = withOverrides(overrides)
   return {
-    readStable: (path, signal) => readStableSnapshot(path, signal, internals.fs),
+    readStable: (path, signal, maxReadBytes) => readStableSnapshot(path, signal, internals.fs, maxReadBytes),
     prepare: options => prepareMigration(options, internals),
-    verify: (path, compression, expectedId, expectedEventCount, expectedPrefix, expectedVersion) => verifyCurrentGeneration(
-      path, compression, expectedId, expectedEventCount, internals.fs, expectedPrefix, expectedVersion,
+    verify: (path, compression, expectedId, expectedEventCount, expectedPrefix, expectedVersion, maxReadBytes) => verifyCurrentGeneration(
+      path, compression, expectedId, expectedEventCount, internals.fs, expectedPrefix, expectedVersion, maxReadBytes,
     ),
   }
 }
@@ -1048,6 +1090,7 @@ const defaultGenerationRuntime = createJsonlGenerationRuntime()
  * @param compression - configured source encoding.
  * @param format - codec/restore factory, independent of current-generation publication.
  * @param signal - cancellation observed during source reads and decode yields.
+ * @param maxReadBytes - physical and plaintext byte budget.
  * @returns decoded artifact and physical source identity for later revalidation.
  * @throws SessionFormatError for physical decoding failures; storage, cancellation, and unsupported migration errors retain their category.
  */
@@ -1057,13 +1100,14 @@ export async function readDecodedJsonlSource(
   compression: JsonlCompression,
   format: Pick<JsonlGenerationFormatAdapter, 'createRestore'>,
   signal?: AbortSignal,
+  maxReadBytes = DEFAULT_JSONL_READ_BYTES,
 ): Promise<{ artifact: SessionFormatArtifact; identity: JsonlPhysicalIdentity }> {
-  const source = await readStableJsonlFile(path, signal)
+  const source = await readStableJsonlFile(path, signal, maxReadBytes)
   let artifact: SessionFormatArtifact
   try {
-    artifact = await decodeStreamingMigration(source.bytes, compression, version, format, undefined, signal)
+    artifact = await decodeStreamingMigration(source.bytes, compression, version, format, undefined, signal, maxReadBytes)
   } catch (error: unknown) {
-    if (signal?.aborted || error instanceof SessionFormatError) throw error
+    if (signal?.aborted || error instanceof SessionFormatError || error instanceof SessionPersistenceReadError) throw error
     throw new SessionFormatError(String(error), { cause: error })
   }
   return { artifact, identity: source.identity }

@@ -102,3 +102,38 @@ describe('due delivery during Agent creation', () => {
     }
   })
 })
+
+it('persists accepted reminder writes when the Domain and JSON backend withdraw together', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-schedule-drain-'))
+  roots.push(root)
+  async function storage() {
+    const ctx = new Context()
+    contexts.push(ctx)
+    await ctx.plugin(Storage)
+    await ctx.plugin(StorageJson, { root })
+    await ctx.plugin(StorageDomain, { backend: 'json' })
+    return ctx
+  }
+  const ctx = await storage()
+  const draining = Promise.withResolvers<undefined>()
+  const release = Promise.withResolvers<undefined>()
+  const sessionId = SessionId('shutdown-drain')
+  const id = ScheduleId('pending')
+  const record = createAfterScheduleRecord(id, 'Due reminder', 1, Date.now(), 'Due reminder')
+  const domain = await ctx.storageDomain.open(scheduleDomain, async () => {
+    draining.resolve(undefined)
+    await release.promise
+    await domain.table('tasks').put(id, { sessionId, record, status: 'active' })
+  })
+  const shutdown = ctx.fiber.dispose()
+  try {
+    await draining.promise
+    await setImmediate()
+  } finally {
+    release.resolve(undefined)
+    await shutdown
+  }
+  const restarted = await storage()
+  const reopened = await restarted.storageDomain.open(scheduleDomain)
+  expect(reopened.table('tasks').get(id)).toMatchObject({ sessionId, record, status: 'active' })
+})

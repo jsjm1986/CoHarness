@@ -49,3 +49,7 @@
 
 - id: tool-pwsh-persistent
   name: '@deepseek-ai/dsh-tool-pwsh-persistent'
+
+- id: pwsh-close-failure
+  name: './fixtures/pwsh-close-failure.ts'
+  disabled: !!js process.env.DSH_SNAPSHOT_FAIL_PWSH_CLOSE !== '1'

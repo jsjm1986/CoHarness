@@ -84,6 +84,7 @@ it.skipIf(mode === 'record')('retains a restored history draft and sends only fr
   expect(newId).not.toBe(oldId)
   await page.getByText(reply, { exact: true }).waitFor()
   await auditWorkflowState(page, 'conversation', 'restored-new-executable', page.locator('[class*="centerCol"]'), [fresh])
+  await page.locator('[data-conversation-region="composer"]').getByRole('button', { name: /of context used/u }).waitFor()
   await compareWorkflowGolden(join(expected, 'new-conversation.expected.md'),
     await captureStableAria(page, '[data-conversation-region="composer"]', host.workspaceCwd), mode)
   if (artifacts) await page.screenshot({ path: join(artifacts, 'user-recovery-new-conversation.png'), fullPage: true })

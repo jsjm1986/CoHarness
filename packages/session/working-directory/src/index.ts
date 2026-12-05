@@ -9,6 +9,7 @@ import z from '@deepseek-ai/schemastery'
 import { z as zod } from 'zod'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { environmentForAgent } from '@deepseek-ai/dsh-agent-preset-registry'
+import { FsError } from '@deepseek-ai/dsh-fs'
 import type { FileSystem } from '@deepseek-ai/dsh-fs'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { Session } from '@deepseek-ai/dsh-session'
@@ -77,6 +78,11 @@ export interface Config {
 
 /** A domain answer the service itself produced, distinct from a provider transport failure. */
 class WorkingDirectoryError extends Error {}
+
+/** A definite filesystem reply. SSH uses FS_IO_ERROR when the peer could not answer. */
+function directoryRefusal(error: unknown): error is FsError {
+  return error instanceof FsError && error.code !== 'FS_IO_ERROR'
+}
 
 /** One owner for each Session's effective directory and its model-visible changes. */
 export class WorkingDirectoryService extends Service {
@@ -149,10 +155,10 @@ export class WorkingDirectoryService extends Service {
    * @param agent - live or unpublished Agent owning the Session.
    * @param signal - cancellation for filesystem inspection.
    * @returns the existing directory; recovery is committed before fulfillment.
-   * A notice failure is warned without reverting the committed state. A provider
-   * transport failure returns the recorded directory without committing anything
-   * and warns once per Session until a later validation succeeds.
-   * @throws when the original project is also unavailable.
+   * A notice failure is warned without reverting the committed state. An
+   * unanswered filesystem request keeps the recorded directory and warns once
+   * per Session until validation succeeds.
+   * @throws for a definite filesystem refusal or when recovery has no existing directory.
    */
   ensure(agent: Agent, signal?: AbortSignal): Promise<string> {
     return this.serialize(agent, signal, control => this.ctx.waterfall('working-directory/access', { agent, path: null, signal: control }, async () => {
@@ -166,11 +172,12 @@ export class WorkingDirectoryService extends Service {
         info = await fs.stat(target, control)
       } catch (error) {
         if (control.aborted) throw error
-        return this.degraded(agent, error, current)
+        if (!directoryRefusal(error)) return this.degraded(agent, error, current)
+        if (error.code !== 'FS_NOT_FOUND' && error.code !== 'FS_NOT_DIRECTORY') throw error
       }
       control.throwIfAborted()
       agent.ctx.fiber.assertActive()
-      if (info?.type === 'directory') {
+      if (target !== undefined && info?.type === 'directory') {
         // A recorded directory must sit inside the project root; logs written
         // without containment, or forked and imported logs, can carry one
         // that does not. A record equal to the root is trivially contained —
@@ -181,7 +188,7 @@ export class WorkingDirectoryService extends Service {
           try {
             root = await fs.resolve(original, { signal: control })
           } catch (error) {
-            if (control.aborted) throw error
+            if (control.aborted || directoryRefusal(error)) throw error
             return this.degraded(agent, error, current)
           }
           control.throwIfAborted()
@@ -199,7 +206,7 @@ export class WorkingDirectoryService extends Service {
       try {
         restored = await this.resolveCanonical(agent, original, original, control)
       } catch (error) {
-        if (control.aborted || error instanceof WorkingDirectoryError) throw error
+        if (control.aborted || error instanceof WorkingDirectoryError || directoryRefusal(error)) throw error
         return this.degraded(agent, error, current)
       }
       this.transportWarned.delete(agent.session)

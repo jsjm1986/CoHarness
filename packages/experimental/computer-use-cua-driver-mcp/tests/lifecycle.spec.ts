@@ -4,12 +4,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import ComputerUse from '@deepseek-ai/dsh-computer-use'
 import { ComputerUseProviderName } from '@deepseek-ai/dsh-computer-use/brand'
+import type { McpCloseResult, McpConnectionStatusHandle } from '@deepseek-ai/dsh-mcp-client'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 
 const fake = vi.hoisted(() => ({
   start: vi.fn<() => Promise<void>>(),
   close: vi.fn<() => Promise<void>>(),
+  closeResult: vi.fn<() => McpCloseResult | undefined>(),
   configurations: [] as unknown[],
 }))
 
@@ -21,6 +23,14 @@ vi.mock('@deepseek-ai/dsh-mcp-client', async (importOriginal) => {
       fake.configurations.push(config)
       ctx.effect(() => () => fake.close())
       await fake.start()
+    },
+    connectionStatusOf(): McpConnectionStatusHandle | undefined {
+      const result = fake.closeResult()
+      return result === undefined ? undefined : {
+        closure: () => result,
+        current: () => ({ state: 'closed', result }),
+        onChange: () => () => {},
+      }
     },
   }
 })
@@ -113,6 +123,20 @@ describe('installed Cua Driver ownership', () => {
     expect(ctx.computerUse.providerName).toBeUndefined()
     await ctx.plugin(Provider, { desktopMode: 'enabled' })
     expect(ctx.computerUse.providerName).toBe('cua-driver-mcp')
+  })
+
+  it.each<McpCloseResult>([
+    { closeConfirmed: false },
+    { closeConfirmed: true, cleanupError: 'process completion could not be recorded' },
+  ])('retains ownership when the child settles with incomplete cleanup: %j', async (result) => {
+    const ctx = await context()
+    const first = await ctx.plugin(Provider, { desktopMode: 'enabled' })
+    fake.close.mockImplementationOnce(async () => { fake.closeResult.mockReturnValue(result) })
+    await first.dispose()
+    expect(fake.close).toHaveBeenCalledOnce()
+    expect(ctx.computerUse.providerName).toBe('cua-driver-mcp')
+    await expect(ctx.plugin(Provider, { desktopMode: 'enabled' })).rejects.toThrow('already registered')
+    expect(fake.start).toHaveBeenCalledOnce()
   })
 
   it('rejects invalid executable and connection options before acquiring a driver', async () => {

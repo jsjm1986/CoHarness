@@ -539,6 +539,32 @@ describe('tool execution', () => {
     expect(textAt(result.content, 2)).toContain('not canonical base64')
   })
 
+  it.each([
+    { sizes: [1025], reason: '1024-byte limit' },
+    { sizes: [900, 900, 300], reason: '2048-byte batch limit' },
+    { sizes: [1, 1, 1, 1, 1], reason: '4-image limit' },
+  ])('applies $reason before decoding any MCP image', async ({ sizes, reason }) => {
+    const rich = await mountRichRegistry()
+    const blocks = sizes.map((size, index) => ({
+      type: 'image', mimeType: 'image/png', data: Buffer.alloc(size, index + 7).toString('base64'),
+    }))
+    const client = createMockClient([{ name: 'img', inputSchema: { type: 'object' } }], { content: blocks })
+    await syncTools(client as never, rich.ctx, defaultOpts, new Map())
+    const decode = vi.spyOn(Buffer, 'from')
+    try {
+      const result = await executeToolFixture(rich.ctx, {
+        signal: testToolSignal, callId: ToolCallId('bounded-images'), name: 'mcp__srv__img',
+        arguments: {}, agent: agentOn() as never,
+      })
+      expect(result.isError).not.toBe(true)
+      expect(textAt(result.content)).toContain(reason)
+      expect(rich.attachments.saved).toEqual([])
+      expect(decode.mock.calls.some(([input]) => blocks.some(block => block.data === input))).toBe(false)
+    } finally {
+      decode.mockRestore()
+    }
+  })
+
   it('does not admit images for a route without declared image input', async () => {
     const rich = await mountRichRegistry()
     const client = createMockClient(
@@ -1155,17 +1181,19 @@ describe('createTransport', () => {
     vi.stubEnv('AUTH_TOKEN', 'hidden')
     vi.stubEnv('MY_SECRET', 'hidden')
     const ctx = new Context()
-    const owner = new McpProcessOwner(ctx, {
+    const config = Config({
       transport: 'stdio', serverName: 'environment', command: process.execPath,
       args: ['-e', 'console.log(JSON.stringify({jsonrpc:"2.0",method:"test/env",params:{safe:process.env.SAFE_VAR,key:process.env.API_KEY??null,token:process.env.AUTH_TOKEN??null,secret:process.env.MY_SECRET,extra:process.env.EXTRA}}));setInterval(()=>{},1000)'],
       env: { EXTRA: 'injected', MY_SECRET: 'explicit' }, cwd: process.cwd(),
       toolCallTimeoutMs: 5_000, failOnStartupError: true, processGraceMs: 50,
       closeTimeoutMs: 5_000, expandTemplates: false,
     })
+    if (config.transport !== 'stdio') throw new Error('Expected a stdio fixture')
+    const owner = new McpProcessOwner(ctx, config)
     onTestFinished(async () => {
       try { await owner.close() } finally { await ctx.fiber.dispose(); vi.unstubAllEnvs() }
     })
-    const transport = owner.transport(), received = Promise.withResolvers<unknown>()
+    const transport = owner.transport(config), received = Promise.withResolvers<unknown>()
     transport.onmessage = (message) => { received.resolve(message) }
     await transport.start()
     expect(await received.promise).toMatchObject({

@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-10-24-hmr-pending-watch-ownership.md
 document:
-  en: ddbda1752529e20b1bdff4c983c95e97bd5ef1a9
-  zh: d03f9233c0ee7ec265ac0426cc4b34224a2bae24
+  en: f6a14458d8dbf3dad653d529faeeb8df970d95b3
+  zh: 6855157d969648e1e65102dad0dd70baf827ec51
 /agent-note-hmr-owns-configuration-watches-before-readiness:
   en: b6f2c536103347d9
   zh: f07331ec1727774f
@@ -12,8 +12,8 @@ document:
   en: b820fed9debcca74
   zh: f250cd470e8f36e8
 /agent-note-hmr-owns-configuration-watches-before-readiness/decision:
-  en: 09c4c1002aeb8201
-  zh: 6ab9b03afcf76df7
+  en: 1de4ab342ccdcff7
+  zh: 0fc15a4dcd476821
 /agent-note-hmr-owns-configuration-watches-before-readiness/consequences:
   en: 88df0a05d64dcecb
   zh: 18924b095b167343

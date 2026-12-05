@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for 2026-12-04-pwsh-in-flight-drain-before-partial.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-04-pwsh-in-flight-drain-before-partial.md
+document:
+  en: 509c80c0016ed1d3813b76807a01e2fc503582ab
+  zh: ddb94b90fd0c16109c848cf5620664db081f5d5c
+/agent-note-drain-in-flight-pwsh-output-before-accepting-a-partial-capture:
+  en: 6cb23cd98c27441d
+  zh: 446ea12dbf79bcb9
+/agent-note-drain-in-flight-pwsh-output-before-accepting-a-partial-capture/problem:
+  en: 83886a36fdddb574
+  zh: ec3e4acb7a8fc3a7
+/agent-note-drain-in-flight-pwsh-output-before-accepting-a-partial-capture/decision:
+  en: ab9b4095d09809b5
+  zh: 1126a12e3fb10e5c
+/agent-note-drain-in-flight-pwsh-output-before-accepting-a-partial-capture/alternatives-considered:
+  en: a309916ab433d711
+  zh: 4d6100dc44fd0ee8
+/agent-note-drain-in-flight-pwsh-output-before-accepting-a-partial-capture/consequences:
+  en: 21539ead1ed42fac
+  zh: f47aecd3fd1b5434
+/agent-note-drain-in-flight-pwsh-output-before-accepting-a-partial-capture/verification:
+  en: 21f0eb7840b58464
+  zh: 454b29c90879b78b

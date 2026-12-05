@@ -2,13 +2,13 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { chmod, mkdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { Socket } from 'node:net'
+import type { AddressInfo, Socket } from 'node:net'
 import { createServer, type Server } from 'node:tls'
 import type { Duplex, Readable, Writable } from 'node:stream'
 import { finished, pipeline } from 'node:stream/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import type { SubprocessHandle, SubprocessSpawnSpec, SubprocessTerminalHandle } from '@deepseek-ai/dsh-subprocess'
-import { logSpillFailure, OutputCollector, prepareManagedProcessBinding, type SpillFailureReporter } from '@deepseek-ai/dsh-subprocess-local/output'
+import { DefaultSpillDirectory, logSpillFailure, OutputCollector, type SpillFailureReporter } from '@deepseek-ai/dsh-subprocess-local/output'
 import { doneSchema, outputSnapshotFrameLimit, spawnSchema, type SshProcessId, type SshStreamEndpoint } from './schemas.ts'
 import { z } from 'zod'
 import { SSH_STREAM_TLS_OPTIONS } from './stream-security.ts'
@@ -92,6 +92,7 @@ export class RemoteProcesses {
   // Settled promises preserve the original rejection for late done requests.
   private readonly completed = new Map<SshProcessId, Promise<Completion>>()
   private readonly cleanups = new Set<() => Promise<void>>()
+  private readonly spillStorage = new DefaultSpillDirectory()
   private closing = false
   private closure: Promise<void> | undefined
 
@@ -108,9 +109,10 @@ export class RemoteProcesses {
   /**
    * Allocate private stream listeners; no target executes until start().
    * @param raw - untrusted process request received over SSH.
+   * @param transport - loopback TCP if negotiated by the client, otherwise Unix sockets.
    * @returns the reservation id and authenticated stream coordinates.
    */
-  async prepare(raw: unknown): Promise<{ id: SshProcessId; streams: Partial<Record<Channel, SshStreamEndpoint>> }> {
+  async prepare(raw: unknown, transport?: 'tcp'): Promise<{ id: SshProcessId; streams: Partial<Record<Channel, SshStreamEndpoint>> }> {
     if (this.closing || this.records.size >= this.limit) throw new Error('SSH process capacity unavailable')
     const request = spawnSchema.parse(raw)
     const id = randomUUID() as SshProcessId
@@ -128,7 +130,7 @@ export class RemoteProcesses {
           ? ['stdout', 'stderr', ...(request.stdio?.stdin === 'pipe' ? ['stdin' as const] : []), ...(request.stdio?.control === 'pipe' ? ['control' as const] : [])]
           : ['terminal']
         for (const name of names) {
-          record.endpoints[name] = await this.endpoint(join(directory, name))
+          record.endpoints[name] = await this.endpoint(join(directory, name), transport)
           record.controller.signal.throwIfAborted()
         }
       })()
@@ -136,7 +138,8 @@ export class RemoteProcesses {
       return {
         id,
         streams: Object.fromEntries(Object.entries(record.endpoints).map(([name, endpoint]) =>
-          [name, { path: endpoint.path, capability: endpoint.capability }])),
+          [name, { path: endpoint.path, capability: endpoint.capability,
+            ...endpoint.port === undefined ? {} : { port: endpoint.port } }])),
       }
     } catch (error) {
       await this.release(id)
@@ -223,9 +226,8 @@ export class RemoteProcesses {
       const mode = stdio[name]
       const socket = await (record.endpoints[name] as Endpoint).connected
       if (typeof mode === 'object') {
-        const binding = prepareManagedProcessBinding({ onSpillFailure: this.reportSpillFailure })
         const collector = new OutputCollector(mode.maxBytes, name, mode.spill === undefined ? undefined : {
-          maxBytes: mode.spill.maxBytes, dir: binding.spillDir, onFailure: binding.onSpillFailure,
+          maxBytes: mode.spill.maxBytes, dir: this.spillStorage.get(), onFailure: this.reportSpillFailure,
         })
         collectors[name] = collector
         const forwarder = new CollectedOutputForwarder(socket, collector, mode.maxBytes)
@@ -375,6 +377,7 @@ export class RemoteProcesses {
     const outcomes = await Promise.allSettled([...releases, ...[...this.cleanups].map(close => close())])
     const errors = [...new Set(outcomes.flatMap(result => result.status === 'rejected' ? [result.reason as unknown] : []))]
     if (errors.length > 0) throw new AggregateError(errors, 'SSH remote process cleanup failed')
+    this.spillStorage.dispose()
   }
 
   private async release(id: SshProcessId): Promise<void> {
@@ -386,7 +389,10 @@ export class RemoteProcesses {
       await Promise.all(Object.values(record.endpoints).map(closeEndpoint))
       await record.start?.catch(() => {})
       record.ordinary?.terminate()
-      if (record.ordinary !== undefined) await record.ordinary.waitForExit()
+      if (record.ordinary !== undefined) {
+        await record.ordinary.waitForExit()
+        await record.done?.catch(() => {})
+      }
       if (record.terminal !== undefined) await record.terminal.terminate()
       await rm(record.directory, { recursive: true, force: true })
       this.records.delete(id)
@@ -430,7 +436,7 @@ export class RemoteProcesses {
     return close
   }
 
-  private async endpoint(path: string): Promise<Endpoint> {
+  private async endpoint(path: string, transport: 'tcp' | undefined): Promise<Endpoint> {
     const connected = Promise.withResolvers<Socket>()
     const capability = randomBytes(32)
     const server = createServer({
@@ -457,8 +463,13 @@ export class RemoteProcesses {
     server.on('error', (error) => { connected.reject(error) })
     server.on('close', () => { if (endpoint.socket === undefined) connected.reject(new Error('SSH stream reservation closed')) })
     try {
-      await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(path, resolve) })
-      await chmod(path, 0o600)
+      await new Promise<void>((resolve, reject) => {
+        server.once('error', reject)
+        if (transport === 'tcp') server.listen({ host: '127.0.0.1', port: 0 }, resolve)
+        else server.listen(path, resolve)
+      })
+      if (transport === 'tcp') endpoint.port = (server.address() as AddressInfo).port
+      else await chmod(path, 0o600)
       return endpoint
     } catch (error) {
       await closeEndpoint(endpoint)

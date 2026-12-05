@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { link, mkdtemp, readFile, rm, stat, unlink, writeFile } from 'node:fs/promises'
+import { link, mkdir, mkdtemp, readFile, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -405,7 +405,7 @@ describe('resumable local document uploads', () => {
     await expect(readFile(lockPath)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
-  it.each([String(process.pid), 'not-a-pid', '0', '9007199254740991'])(
+  it.each([String(process.pid), 'not-a-pid', '0', '9007199254740991', 'unfinished record'])(
     'preserves an admission lock whose owner cannot be proved dead: %s',
     async (owner) => {
       const root = await mkdtemp(join(tmpdir(), 'dsh-userdoc-upload-held-lock-'))
@@ -413,7 +413,10 @@ describe('resumable local document uploads', () => {
       await store(root)
       const admission = join(root, '.upload-sessions', 'v1', '.admission')
       const lockPath = `${admission}.lock`
-      await writeFile(lockPath, owner + '\n', { mode: 0o600 })
+      const record = owner === 'unfinished record'
+        ? (await promisify(execFile)(process.execPath, ['-p', 'process.pid'])).stdout.trimEnd()
+        : owner + '\n'
+      await writeFile(lockPath, record, { mode: 0o600 })
       const acquisition = Promise.withResolvers<undefined>()
       const proceed = Promise.withResolvers<undefined>()
       const withFileLock = atomicWrite.withFileLock
@@ -429,7 +432,7 @@ describe('resumable local document uploads', () => {
         await Promise.race([acquisition.promise, opening.then(() => {
           throw new Error('startup bypassed document admission')
         })])
-        expect(await readFile(lockPath, 'utf8')).toBe(owner + '\n')
+        expect(await readFile(lockPath, 'utf8')).toBe(record)
       } finally {
         await rm(lockPath, { force: true })
         proceed.resolve(undefined)
@@ -438,7 +441,7 @@ describe('resumable local document uploads', () => {
     },
   )
 
-  it('rechecks a replacement owner when two startups observed the same orphan', async () => {
+  it('serializes concurrent startup sweeps after a stopped owner left an admission lock', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-userdoc-upload-recovery-race-'))
     roots.push(root)
     await store(root)
@@ -446,31 +449,23 @@ describe('resumable local document uploads', () => {
     const lockPath = `${admission}.lock`
     const exited = await promisify(execFile)(process.execPath, ['-p', 'process.pid'])
     await writeFile(lockPath, exited.stdout, { mode: 0o600 })
-    const bothRecovering = Promise.withResolvers<undefined>()
     const firstAdmission = Promise.withResolvers<undefined>()
     const secondAdmission = Promise.withResolvers<undefined>()
     const releaseAdmission = Promise.withResolvers<undefined>()
-    let recoveries = 0
     let admissions = 0
     let active = 0
     let maxActive = 0
     const withFileLock = atomicWrite.withFileLock
     vi.spyOn(atomicWrite, 'withFileLock').mockImplementation(async (filename, operation, options) => {
-      if (filename === `${lockPath}.recovery`) {
-        if (++recoveries === 1) await bothRecovering.promise
-        else {
-          bothRecovering.resolve(undefined)
-          await firstAdmission.promise
-        }
-      }
       if (filename !== admission) return withFileLock(filename, operation, options)
       const ordinal = ++admissions
       if (ordinal === 2) secondAdmission.resolve(undefined)
       return withFileLock(filename, async () => {
+        const first = active === 0 && maxActive === 0
         active += 1
         maxActive = Math.max(maxActive, active)
         try {
-          if (ordinal === 1) {
+          if (first) {
             firstAdmission.resolve(undefined)
             await releaseAdmission.promise
           }
@@ -489,12 +484,10 @@ describe('resumable local document uploads', () => {
       expect([retained.dev, retained.ino]).toEqual([original.dev, original.ino])
       expect(await readFile(lockPath, 'utf8')).toBe(String(process.pid) + '\n')
     } finally {
-      bothRecovering.resolve(undefined)
-      firstAdmission.resolve(undefined)
       releaseAdmission.resolve(undefined)
       await opening
     }
-    expect(recoveries).toBe(2)
+    expect(admissions).toBe(2)
     expect(maxActive).toBe(1)
   })
 
@@ -518,6 +511,20 @@ describe('resumable local document uploads', () => {
     await expect(store(root, { uploadManifestMaxBytes: 1024 })).rejects.toMatchObject({ code: DOCUMENT_UPLOAD_NOT_FOUND_CODE })
     expect(JSON.parse(await readFile(manifestPath, 'utf8'))).toEqual(manifest)
     expect(await readFile(join(directory, 'data.part'))).toEqual(Buffer.from('A'))
+  })
+
+  it('leaves unrelated private directories outside resumable upload maintenance', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-userdoc-upload-maintenance-'))
+    roots.push(root)
+    await store(root)
+    const privateDirectory = join(root, '.upload-sessions', 'v1', 'maintenance')
+    await mkdir(privateDirectory)
+    const checkpoint = join(privateDirectory, 'manifest.json')
+    await writeFile(checkpoint, 'maintenance checkpoint')
+    const restarted = await store(root)
+    await expect(restarted.beginUpload({ name: 'next.txt', directoryId: UserDocDirectoryId(''), bytes: 1, fingerprint: 'next' }))
+      .resolves.toMatchObject({ name: 'next.txt' })
+    await expect(readFile(checkpoint, 'utf8')).resolves.toBe('maintenance checkpoint')
   })
 
   it('reports missing sessions as not found on complete and cancel', async () => {

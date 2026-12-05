@@ -13,6 +13,27 @@ afterEach(() => {
 })
 
 describe('SessionLogDownloadController', () => {
+  it('sends HEAD and native download to the same pinned document-relative endpoint', async () => {
+    vi.stubGlobal('location', { origin: 'https://example.test' })
+    vi.stubGlobal('document', { baseURI: 'https://example.test/harness/' })
+    const fetcher = vi.fn(async (_input: string | URL, _init?: RequestInit) => new Response())
+    const save = vi.fn()
+    const controller = new SessionLogDownloadController(fetcher, save, (value) => {
+      const target = new URL(value)
+      target.searchParams.set('dshPrincipal', '7')
+      return target.toString()
+    })
+
+    await controller.download(SID)
+
+    const value = fetcher.mock.calls[0]?.[0]
+    expect(value).toBeInstanceOf(URL)
+    const target = new URL(String(value))
+    expect(target.pathname).toBe('/harness/api/session.export')
+    expect(target.searchParams.get('dshPrincipal')).toBe('7')
+    expect(save).toHaveBeenCalledExactlyOnceWith(target.toString(), sessionLogZipFilename(SID))
+  })
+
   it('downloads the host ZIP and publishes one shared success state', async () => {
     const fetcher = vi.fn(async () => new Response('zip', { status: 200 }))
     const save = vi.fn()

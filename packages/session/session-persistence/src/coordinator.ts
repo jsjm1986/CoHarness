@@ -6,6 +6,7 @@
  */
 
 import { Context } from '@deepseek-ai/cordis'
+import type { Fiber } from '@deepseek-ai/cordis'
 import {
   adoptSessionEvent,
   hasConversationContent,
@@ -29,7 +30,7 @@ import type {
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import { SessionFormatError, SessionFormatUnsupportedMigrationError } from '@deepseek-ai/dsh-session-format'
 import type { SessionFormatEvent, SessionFormatHeader } from '@deepseek-ai/dsh-session-format'
-import { sessionLogicalFormatCatalog as sessionFormatCatalog } from '@deepseek-ai/dsh-session-format-catalog'
+import { logicalSessionAgentPreset, sessionLogicalFormatCatalog as sessionFormatCatalog } from '@deepseek-ai/dsh-session-format-catalog'
 import type {
   SessionEventSuffix,
   SessionHandleInspection,
@@ -109,6 +110,34 @@ export interface PersistenceCoordinatorOptions {
   readonly maxPendingEvents?: number
   /** Maximum UTF-8 JSON bytes retained in one live session's pending write queue. */
   readonly maxPendingBytes?: number
+}
+
+/**
+ * Mount a persistence service whose consumers unload before its write path.
+ * @param ctx - context owning the provider and its resources.
+ * @param name - provider label for the service and resource fibers.
+ * @param initialize - construct the service and install write routing on its resource context.
+ * @returns after the service is initialized.
+ */
+export async function mountPersistenceProvider(
+  ctx: Context,
+  name: string,
+  initialize: (service: Context, resources: Context) => void | Promise<void>,
+): Promise<void> {
+  let service!: Fiber
+  ctx.effect(function* () {
+    const resources = ctx.plugin({ name: `${name}-resources`, apply: () => undefined })
+    yield resources.dispose
+    service = ctx.plugin({
+      name: `${name}-service`,
+      async apply(serviceCtx: Context) {
+        await resources.await()
+        await initialize(serviceCtx, resources.ctx)
+      },
+    })
+    yield service.dispose
+  }, `${name} service and resources`)
+  await service.await()
 }
 
 /**
@@ -203,6 +232,8 @@ export interface PersistenceBackend<TornMarker = unknown> {
    * @param events - validated source event prefix to encode in the successor.
    * @param sourceRevision - revision observed before conversion.
    * @param signal - optional cancellation before successor publication.
+   * @returns the successor revision if this operation committed exactly the
+   * supplied prefix, or no revision when the provider cannot attest to it.
    */
   migrateStored?(
     sourceStorage: SessionStorageMetadata,
@@ -210,7 +241,7 @@ export interface PersistenceBackend<TornMarker = unknown> {
     events: readonly SessionEvent[],
     sourceRevision: SessionPersistenceRevision,
     signal?: AbortSignal,
-  ): Promise<void>
+  ): Promise<SessionPersistenceRevision | void>
 
   /** Set when migrateStored persists transformed event bodies in a new generation. */
   readonly supportsBodyMigration?: boolean
@@ -703,7 +734,9 @@ function migrateLegacyPtcSources(event: SessionEvent): SessionEvent {
 
 /** Rename the pre-PTC preset id on one stored header. */
 function migrateLegacyPtcMeta(meta: SessionHeader): SessionHeader {
-  return meta.agentPreset === 'code' ? { ...meta, agentPreset: 'ptc' } : meta
+  if (meta.agentPreset === undefined) return meta
+  const agentPreset = logicalSessionAgentPreset(meta.agentPreset)
+  return agentPreset === meta.agentPreset ? meta : { ...meta, agentPreset }
 }
 
 /** Read the identified message carried by one validated current event. */
@@ -1333,7 +1366,7 @@ export class PersistenceCoordinator<TornMarker = unknown> {
         throw error
       }
       signal?.throwIfAborted()
-      if (suffix === undefined) throw new Error(`session "${id}" not found`)
+      if (suffix === undefined) throw new SessionPersistenceNotFoundError(id)
       this.assertStoredId(id, suffix.meta)
       const currentMeta = this.assertVersion(suffix.meta)
       if ((suffix.meta.version as number) !== currentMeta.version || suffix.events.some(needsLegacyPrefix)) {
@@ -1372,7 +1405,7 @@ export class PersistenceCoordinator<TornMarker = unknown> {
     signal?.throwIfAborted()
     const stored = await this.backend.loadStored(id, signal)
     signal?.throwIfAborted()
-    if (stored === undefined) throw new Error(`session "${id}" not found`)
+    if (stored === undefined) throw new SessionPersistenceNotFoundError(id)
     this.assertStoredId(id, stored.meta)
     const currentMeta = this.assertVersion(stored.meta)
     let events = normalizeStoredEvents(stored.events, id)
@@ -1404,9 +1437,10 @@ export class PersistenceCoordinator<TornMarker = unknown> {
   /** Read, repair in memory, validate, and freeze one cold source once. */
   private async prepareCore(id: SessionId): Promise<PreparedSessionSource<TornMarker>> {
     const stored = await this.backend.loadStored(id)
-    if (stored === undefined) throw new Error(`session "${id}" not found`)
+    if (stored === undefined) throw new SessionPersistenceNotFoundError(id)
     try {
-      const { meta, inheritedEventCount, events, revision, tornMarker } = stored
+      const { meta, inheritedEventCount, events } = stored
+      let { revision, tornMarker } = stored
       this.assertStoredId(id, meta)
       const currentMeta = this.assertVersion(meta)
       let storedEvents = normalizeStoredEvents(events, id)
@@ -1415,12 +1449,16 @@ export class PersistenceCoordinator<TornMarker = unknown> {
         const migrated = migrateFormatEvents(meta, inheritedEventCount, storedEvents)
         if (this.backend.migrateStored !== undefined
           && (this.backend.supportsBodyMigration === true || canPublishMetadataOnlyMigration(storedEvents, migrated.events))) {
-          await this.backend.migrateStored(
+          const committed = await this.backend.migrateStored(
             { meta, inheritedEventCount },
             { meta: migrated.header, inheritedEventCount: migrated.inheritedEventCount },
             migrated.events,
             revision,
           )
+          if (committed !== undefined) {
+            revision = committed
+            tornMarker = undefined
+          }
         }
         storedEvents = migrated.events
         currentInheritedEventCount = migrated.inheritedEventCount
@@ -1525,7 +1563,7 @@ export class PersistenceCoordinator<TornMarker = unknown> {
     const state = this.states.get(session.id)
     /* v8 ignore next -- successful flush always publishes this live session's durable state */
     if (state === undefined) throw new Error(`session "${session.id}" lost persistence state during load`)
-    if (events.length === 0 && !state.materialized) throw new Error(`session "${session.id}" not found`)
+    if (events.length === 0 && !state.materialized) throw new SessionPersistenceNotFoundError(session.id)
     if (interruptedTurnClosers(events).length > 0) {
       throw new Error(`cannot load session "${session.id}" while its live turn is open; use the live Session or wait for the turn to close`)
     }
@@ -1605,7 +1643,7 @@ export class PersistenceCoordinator<TornMarker = unknown> {
     if (version === sessionFormatCatalog.currentVersion) return migrateLegacyPtcMeta(meta)
     if (version >= 0 && version < sessionFormatCatalog.currentVersion) {
       const migrated = sessionFormatCatalog.migrateHeader(meta as unknown as SessionFormatHeader) as unknown as SessionHeader
-      return migrateLegacyPtcMeta(migrated)
+      return migrated
     }
     throw this.unsupported(meta, sessionFormatVersionRefusal(meta.id, meta.version))
   }
@@ -1647,11 +1685,7 @@ export class PersistenceCoordinator<TornMarker = unknown> {
 
   private installWritePath(): void {
     const ctx = this.ctx
-
-    // Register the disposer BEFORE the listeners. Cordis tears effects down in
-    // reverse registration order, so event admission closes before this final
-    // drain reaches quiescence and closes the backend.
-    ctx.effect(() => async () => {
+    const close = async () => {
       let disposeError: unknown
       try {
         const errors = await settledErrors([...this.live.keys()].map(session => this.flush(session)))
@@ -1674,29 +1708,20 @@ export class PersistenceCoordinator<TornMarker = unknown> {
           /* v8 ignore stop */
         }
       }
-    }, `${this.backend.name} write path`)
+    }
 
-    // Capture the header on creation and persist a fork's seed once.
-    ctx.on('session/created', (session) => {
-      void this.initFor(session)
-    })
-
-    // The Session publishes deeply frozen events, so the write queue can borrow them.
-    ctx.on('session/event', (session, event) => {
-      if (this.confirmed.delete(event)) return
-      const live = this.initFor(session)
-      live.writes.enqueue(event)
-    })
-
-    // Callers use flush as the immediate durability barrier for buffered writes.
-    ctx.on('session/flush', session => this.flush(session))
-
-    // Session disposal is observe-only, so retirement contains its own failure.
-    ctx.on('session/disposed', (session) => { this.retire(session) })
-
-    // HMR: a hot reload does not replay session/created, so seed existing live
-    // sessions added before this plugin mounted.
-    for (const session of ctx.sessions.list()) void this.initFor(session)
+    ctx.effect(function* (this: PersistenceCoordinator<TornMarker>) {
+      yield close
+      yield ctx.on('session/created', (session) => { void this.initFor(session) })
+      // The Session publishes deeply frozen events, so the write queue can borrow them.
+      yield ctx.on('session/event', (session, event) => {
+        if (this.confirmed.delete(event)) return
+        this.initFor(session).writes.enqueue(event)
+      })
+      yield ctx.on('session/flush', session => this.flush(session))
+      yield ctx.on('session/disposed', (session) => { this.retire(session) })
+      for (const session of ctx.sessions.list()) void this.initFor(session)
+    }.bind(this), `${this.backend.name} write path`)
   }
 
   /** Start and observe one disposed session's final drain. */
@@ -1889,28 +1914,45 @@ export class PersistenceCoordinator<TornMarker = unknown> {
     if (meta.cwd !== session.header.cwd) {
       throw new Error(`session "${session.header.id}" is already persisted at a different cwd (persisted: ${String(meta.cwd)}, live: ${String(session.header.cwd)}) (id collision)`)
     }
-    if (inheritedEventCount !== session.inheritedEventCount) {
+    const currentMeta = this.assertVersion(meta)
+    const storedEvents = snapshotStoredEvents(events, session.header.id)
+    const migration = (meta.version as number) === currentMeta.version
+      ? undefined : migrateFormatEvents(meta, inheritedEventCount, storedEvents)
+    const currentInheritedEventCount = migration?.inheritedEventCount ?? inheritedEventCount
+    if (currentInheritedEventCount !== session.inheritedEventCount) {
       throw new Error(`session "${session.header.id}" is already persisted with a different inherited event count (id collision)`)
     }
-    this.assertVersion(meta)
-    const storedEvents = snapshotStoredEvents(events, session.header.id)
-    this.assertEventsSupported(meta, storedEvents)
-    if (!seedCoversPrefix(seed, storedEvents)) {
+    const migratedEvents = migration === undefined ? storedEvents : snapshotStoredEvents(migration.events, session.header.id)
+    this.assertEventsSupported(currentMeta, migratedEvents)
+    if (!seedCoversPrefix(seed, migratedEvents)) {
       throw new Error(`session "${session.header.id}" already has a persisted log on disk that does not match this live session (id collision)`)
     }
-    // Truncate-only repair (no closers): the open turn is NOT closed here.
-    if (tornMarker !== undefined) await this.backend.commitRepair(stored, tornMarker, [])
+    const currentStorage = { meta: currentMeta, inheritedEventCount: currentInheritedEventCount }
+    if (migration !== undefined) {
+      const committed = this.backend.migrateStored !== undefined
+        && (this.backend.supportsBodyMigration === true || canPublishMetadataOnlyMigration(storedEvents, migratedEvents))
+        ? await this.backend.migrateStored(stored, currentStorage, migration.events, stored.revision)
+        : undefined
+      if (committed === undefined) {
+        // A different writer may have already published the successor.
+        const successor = await this.backend.loadStored(session.id)
+        if (successor?.meta.version !== currentMeta.version) {
+          throw new SessionPersistenceReadError('dependency', `session "${session.id}" requires a committed format migration before live adoption`)
+        }
+        return this.adoptLivePrefix(session, seed, successor)
+      }
+    } else if (tornMarker !== undefined) {
+      // The live Session owns the open turn and can supply its actual ending.
+      await this.backend.commitRepair(stored, tornMarker, [])
+    }
     this.states.set(session.header.id, {
-      storage: {
-        meta: { ...meta },
-        inheritedEventCount,
-      },
-      cursor: SessionLogOffset(storedEvents.length),
+      storage: currentStorage,
+      cursor: SessionLogOffset(migratedEvents.length),
       materialized: true,
       pendingEvents: [],
       owner: session,
     })
-    const suffix = seed.slice(storedEvents.length)
+    const suffix = seed.slice(migratedEvents.length)
     if (suffix.length > 0) await this.appendCore(session.header.id, suffix)
   }
 

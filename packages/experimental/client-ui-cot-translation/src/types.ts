@@ -10,10 +10,18 @@ export interface CotTranslationPreferences {
   targetLanguage: string
 }
 
-/** Authoritative Host metadata read before any reasoning is submitted. */
-export interface CotTranslationSnapshot {
+/** Accepted input limits for one expanded reasoning block. */
+export interface CotTranslationLimits {
   /** Maximum UTF-16 text length accepted by one translation request. */
   maxTextChars: number
+  /** Maximum UTF-16 length of the complete reasoning block. */
+  maxReasoningChars: number
+  /** Maximum non-empty fragments or translation attempts per expanded block. */
+  maxFragments: number
+}
+
+/** Authoritative Host metadata read before any reasoning is submitted. */
+export interface CotTranslationSnapshot extends CotTranslationLimits {
   /** Current accepted provider and target-language preferences. */
   preferences: CotTranslationPreferences
   /** Anonymous endpoints and native paid routes currently eligible for translation. */

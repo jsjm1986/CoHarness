@@ -18,7 +18,7 @@ import type { TerminalAttachmentId, WebTerminalId } from '../src/types.ts'
 
 const roots: Context[] = []
 afterEach(async () => { await Promise.all(roots.splice(0).map(ctx => ctx.fiber.dispose())) })
-const config: Config = { shellCandidates: ['zsh', 'bash', 'sh'], shell: { path: '/bin/bash', name: 'bash', args: ['--noprofile', '--norc', '-i'] }, maxTerminals: 2, maxCols: 200, maxRows: 100, scrollback: 100, maxBufferedBytes: 100_000, maxInputBytes: 1000, disposeGraceMs: 100, unattendedTimeoutMs: 7_200_000, activityPollIntervalMs: 30_000, cleanupRetryMs: 60_000 }
+const config: Config = { shellCandidates: ['zsh', 'bash', 'sh'], shell: { path: '/bin/bash', name: 'bash', args: ['--noprofile', '--norc', '-i'] }, maxTerminals: 2, maxTerminalIds: 8192, maxCols: 200, maxRows: 100, scrollback: 100, maxBufferedBytes: 100_000, maxInputBytes: 1000, disposeGraceMs: 100, unattendedTimeoutMs: 7_200_000, activityPollIntervalMs: 30_000, cleanupRetryMs: 60_000 }
 const id = 'test-terminal' as WebTerminalId
 const request = { id, cols: 80, rows: 24 }
 const signal = (): AbortSignal => new AbortController().signal
@@ -42,7 +42,7 @@ function fixture(overrides: Partial<Config> = {}) {
     inspectForeground: async () => undefined, signalForeground: async () => 123,
     terminate: vi.fn(async () => { output.end(); done.resolve({ exitCode: 0, signal: null }) }) }
   const checked: SubprocessTerminalHandle = handle
-  const subprocess = { terminalEnvironment: vi.fn(async (): Promise<SubprocessTerminalEnvironment> => ({ platform: 'posix', defaultShell: '/bin/bash' })), resolveExecutable: vi.fn(async (path: string) => path), spawnTerminal: vi.fn(async () => checked) }
+  const subprocess = { terminalEnvironment: vi.fn(async (): Promise<SubprocessTerminalEnvironment> => ({ platform: 'posix', defaultShell: '/bin/bash' })), resolveExecutable: vi.fn(async (path: string) => path), spawnTerminal: vi.fn<SubprocessRuntime['spawnTerminal']>(async () => checked) }
   ctx.provide('subprocess', subprocess as never)
   const controller = new TerminalController(ctx, { ...config, ...overrides })
   const disposeEffect = (label: string): Promise<void> => {
@@ -55,6 +55,112 @@ function fixture(overrides: Partial<Config> = {}) {
 }
 
 describe('TerminalController', () => {
+  it('bounds reservations while preserving a closed identity and letting an active terminal close', async () => {
+    const h = fixture({ maxTerminalIds: 2 })
+    const early = 'early-close' as WebTerminalId
+    await h.controller.create(h.agent, request, signal())
+    await h.controller.close(h.agent, early)
+    await h.controller.close(h.agent, early)
+    await expect(h.controller.create(h.agent, { ...request, id: early }, signal())).rejects.toMatchObject({ code: 'terminal/unavailable' })
+    await expect(h.controller.close(h.agent, 'additional' as WebTerminalId)).rejects.toMatchObject({ code: 'terminal/limit-reached' })
+    await h.controller.close(h.agent, id)
+    expect(h.handle.terminate).toHaveBeenCalledOnce()
+  })
+
+  it('does not allocate a process if the Agent cannot own its cleanup', async () => {
+    const h = fixture()
+    const unavailable = vi.spyOn(h.agent.ctx, 'effect').mockImplementationOnce(() => { throw new Error('owner left') })
+    try {
+      await expect(h.controller.create(h.agent, request, signal())).rejects.toThrow('owner left')
+      expect(h.subprocess.spawnTerminal).not.toHaveBeenCalled()
+    } finally { unavailable.mockRestore() }
+    await expect(h.controller.create(h.agent, request, signal())).resolves.toMatchObject({ id })
+    await h.controller.close(h.agent, id)
+  })
+
+  it('releases the owner reservation if authority ends during retention', async () => {
+    const h = fixture()
+    const revoked = new AbortController()
+    const release = vi.fn()
+    const retain = vi.fn(() => {
+      revoked.abort()
+      return { [Symbol.dispose]: release }
+    })
+    const creator = 'reviewer' as import('../src/authorization.ts').TerminalCreatorId
+    const renewed = new AbortController()
+    const replacement = { creator, signal: renewed.signal, retain: vi.fn(() => ({ [Symbol.dispose]: vi.fn() })), [Symbol.dispose]() {} }
+    const authorize = vi.fn(async () => replacement)
+      .mockResolvedValueOnce({ creator, signal: revoked.signal, retain, [Symbol.dispose]() {} })
+    h.ctx.provide('userTerminalAuthorization', { authorize })
+    await expect(h.controller.create(h.agent, request, signal())).rejects.toThrow('Terminal Session owner disposed')
+    await h.controller.drainRevoked()
+    expect(h.subprocess.spawnTerminal).not.toHaveBeenCalled()
+    expect(release).toHaveBeenCalledOnce()
+
+    await expect(h.controller.create(h.agent, request, signal())).resolves.toMatchObject({ id })
+    await h.controller.close(h.agent, id)
+  })
+
+  it('cancels pending creation authorization and joins its cleanup on controller disposal', async () => {
+    const h = fixture()
+    const authorizing = Promise.withResolvers<AbortSignal>()
+    const release = Promise.withResolvers<undefined>()
+    const retained = vi.fn()
+    const disposed = vi.fn()
+    h.ctx.provide('userTerminalAuthorization', {
+      authorize: async (_sessionId, requestSignal) => {
+        authorizing.resolve(requestSignal)
+        await release.promise
+        return {
+          creator: 'reviewer' as import('../src/authorization.ts').TerminalCreatorId,
+          signal: new AbortController().signal,
+          retain: retained,
+          [Symbol.dispose]: disposed,
+        }
+      },
+    })
+    const creation = h.controller.create(h.agent, request, signal())
+    const rejected = expect(creation).rejects.toThrow('Terminal controller disposed')
+    const authoritySignal = await authorizing.promise
+    const cancelled = new Promise<void>((resolve) => { authoritySignal.addEventListener('abort', () => { resolve() }, { once: true }) })
+    let finished = false
+    const closing = h.disposeEffect('terminal-controller.processes').then(() => { finished = true })
+    try {
+      await cancelled
+      expect(finished).toBe(false)
+      release.resolve(undefined)
+      await Promise.all([closing, rejected])
+      expect(h.subprocess.spawnTerminal).not.toHaveBeenCalled()
+      expect(retained).not.toHaveBeenCalled()
+      expect(disposed).toHaveBeenCalledOnce()
+    } finally {
+      release.resolve(undefined)
+      await closing
+      await rejected
+    }
+  })
+
+  it('joins terminal cleanup started by an immediate provider abort notification', async () => {
+    const h = fixture()
+    const revoked = new AbortController()
+    const release = vi.fn()
+    h.ctx.provide('userTerminalAuthorization', { authorize: async () => ({
+      creator: 'reviewer' as import('../src/authorization.ts').TerminalCreatorId,
+      signal: revoked.signal, retain: () => ({ [Symbol.dispose]: release }), [Symbol.dispose]() {},
+    }) })
+    const reentered = Promise.withResolvers<Promise<void>>()
+    h.subprocess.spawnTerminal.mockImplementationOnce(async ({ signal: ownerSignal }) => {
+      ownerSignal?.addEventListener('abort', () => { reentered.resolve(h.controller.drainRevoked()) }, { once: true })
+      return h.handle
+    })
+    await h.controller.create(h.agent, request, signal())
+    revoked.abort()
+    await Promise.all([reentered.promise, h.controller.drainRevoked()])
+    expect(h.handle.terminate).toHaveBeenCalledOnce()
+    expect(release).toHaveBeenCalledOnce()
+    expect(await h.controller.adminList(signal())).toEqual([])
+  })
+
   it('refuses a remote Session without its execution realm instead of allocating on the Host', async () => {
     const h = fixture()
     const remote = owner(h.ctx, 'remote-session')
@@ -271,10 +377,12 @@ describe('TerminalController', () => {
   it('lets close reclaim an allocation whose request failed while close was waiting', async () => {
     const { controller, agent, subprocess, handle } = fixture()
     const allocation = Promise.withResolvers<SubprocessTerminalHandle>()
+    const spawning = Promise.withResolvers<undefined>()
     const abort = new AbortController()
-    subprocess.spawnTerminal.mockImplementationOnce(() => allocation.promise)
+    subprocess.spawnTerminal.mockImplementationOnce(() => { spawning.resolve(undefined); return allocation.promise })
     const creating = controller.create(agent, request, abort.signal)
     const rejected = expect(creating).rejects.toThrow('cancelled')
+    await spawning.promise
     const closing = controller.close(agent, id)
     abort.abort(new Error('cancelled'))
     allocation.resolve(handle)

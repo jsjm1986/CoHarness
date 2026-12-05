@@ -46,10 +46,33 @@ function activityUrl(path: string, target: SessionRuntimeTarget | undefined): st
   return url.pathname + url.search
 }
 
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
+
+function count(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+}
+
+function timestamp(value: unknown): value is string {
+  return typeof value === 'string' && Number.isFinite(Date.parse(value))
+}
+
+function optionalText(value: unknown): boolean {
+  return value === undefined || typeof value === 'string'
+}
+
+function isActivityItem(value: unknown): value is ActivityItem {
+  return record(value) && (value.kind === 'message' || value.kind === 'answer')
+    && typeof value.sessionId === 'string' && value.sessionId.length > 0
+    && (value.conversationTitle === null || typeof value.conversationTitle === 'string')
+    && count(value.actorUserId) && value.actorUserId > 0 && typeof value.actorLabel === 'string'
+    && timestamp(value.occurredAt) && (value.seq === null || count(value.seq))
+    && typeof value.text === 'string' && optionalText(value.questionText)
+}
+
 function isActivityMember(value: unknown): value is ActivityMember {
-  if (typeof value !== 'object' || value === null) return false
-  const member = value as Partial<ActivityMember>
-  return typeof member.userId === 'number' && Number.isSafeInteger(member.userId) && member.userId > 0 && typeof member.label === 'string'
+  return record(value) && count(value.userId) && value.userId > 0 && typeof value.label === 'string'
 }
 
 /**
@@ -68,12 +91,14 @@ export async function fetchActivity(
   if (member !== null) params.set('member', String(member))
   const response = await fetch(activityUrl(`/account/api/activity?${params.toString()}`, target), { credentials: 'same-origin', signal })
   if (!response.ok) throw new ActivityRequestError(response.status, 'activity request')
-  const body = await response.json() as { items?: unknown; nextBefore?: unknown; members?: unknown }
-  if (!Array.isArray(body.items)) throw new TypeError('project activity returned an invalid page')
+  const body: unknown = await response.json()
+  if (!record(body) || !Array.isArray(body.items) || !body.items.every(isActivityItem)) {
+    throw new TypeError('project activity returned an invalid page')
+  }
   const roster = body.members
   if (roster !== undefined && (!Array.isArray(roster) || !roster.every(isActivityMember))) throw new TypeError('project activity returned an invalid roster')
   return {
-    items: body.items as readonly ActivityItem[],
+    items: body.items,
     ...(typeof body.nextBefore === 'string' ? { nextBefore: body.nextBefore } : {}),
     ...(roster === undefined ? {} : { members: roster }),
   }
@@ -134,6 +159,40 @@ export interface ProgressPage {
   readonly status: ProgressStatus
 }
 
+function isProgressItem(value: unknown): value is ProgressItem {
+  return record(value) && typeof value.text === 'string' && optionalText(value.actor)
+    && optionalText(value.sessionId) && optionalText(value.sessionTitle)
+    && (value.runtimeId === undefined || (typeof value.runtimeId === 'string'
+      && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(value.runtimeId)))
+    && (value.seq === undefined || count(value.seq))
+}
+
+function isProgressSection(value: unknown): value is ProgressItem[] {
+  return Array.isArray(value) && value.every(isProgressItem)
+}
+
+function isProgressEntry(value: unknown): value is ProgressEntry {
+  if (!record(value) || !record(value.content) || !record(value.content.sections)) return false
+  const { sections } = value.content
+  return (value.kind === 'current' || value.kind === 'period') && typeof value.id === 'string'
+    && count(value.activityCount) && timestamp(value.generatedAt)
+    && (value.periodStart === undefined || timestamp(value.periodStart))
+    && (value.periodEnd === undefined || timestamp(value.periodEnd))
+    && optionalText(value.periodKey) && optionalText(value.model)
+    && (value.spansWeeks === undefined || value.spansWeeks === true)
+    && optionalText(value.content.summary) && ['decided', 'done', 'doing', 'blocked'].every(name => isProgressSection(sections[name]))
+}
+
+function isProgressPage(value: unknown): value is ProgressPage {
+  if (!record(value) || !record(value.status)) return false
+  const { status } = value
+  return typeof value.enabled === 'boolean' && (value.current === undefined || isProgressEntry(value.current))
+    && Array.isArray(value.periods) && value.periods.every(isProgressEntry)
+    && typeof status.enabled === 'boolean' && count(status.pending) && typeof status.generating === 'boolean'
+    && typeof status.canGenerate === 'boolean' && optionalText(status.lastError)
+    && (status.lastRunAt === undefined || timestamp(status.lastRunAt))
+}
+
 /**
  * Test whether the page can act as the panel's initial reading view.
  * @param page - the loaded project journal.
@@ -160,7 +219,9 @@ export async function fetchProgress(signal: AbortSignal, target: SessionRuntimeT
     }
   }
   if (!response.ok) throw new ActivityRequestError(response.status, 'progress request')
-  return await response.json() as ProgressPage
+  const body: unknown = await response.json()
+  if (!isProgressPage(body)) throw new TypeError('project progress returned an invalid page')
+  return body
 }
 
 /** Result of a member-forced digest request. */

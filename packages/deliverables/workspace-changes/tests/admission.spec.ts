@@ -118,6 +118,36 @@ it.each([false, true])('waits for both first-turn review checks before model inp
   }
 })
 
+it('drains the admitted storage probe before unloading the review plugin', async () => {
+  const { ctx, root } = await setup()
+  const cwd = join(root, 'workspace')
+  await mkdir(cwd)
+  const fiber = await ctx.plugin(WorkspaceChanges, { storageRoot: join(root, '.reviews') } as WorkspaceChanges.Config)
+  const session = ctx.sessions.create(SessionId('review-probe-unload'), { meta: { cwd } })
+  const entered = Promise.withResolvers<undefined>()
+  const release = Promise.withResolvers<undefined>()
+  vi.spyOn(ReviewStore.prototype, 'probe').mockImplementation(async () => {
+    entered.resolve(undefined)
+    await release.promise
+  })
+  startTurn(session, 1)
+  const next = vi.fn(() => Promise.resolve({ kind: 'enter', messages: [] }))
+  const request = Promise.resolve(ctx.waterfall('agent/pre-step', {
+    agent: { id: session.id, session }, turn: 1, step: 1, messages: [], signal: new AbortController().signal,
+  } as never, next as never))
+  const rejected = expect(request).rejects.toMatchObject({ name: 'AbortError' })
+  await entered.promise
+  let unloaded = false
+  const disposal = fiber.dispose().then(() => { unloaded = true })
+  try {
+    await new Promise(resolve => setImmediate(resolve))
+    expect(unloaded).toBe(false)
+  } finally { release.resolve(undefined) }
+  await disposal
+  await rejected
+  expect(next).not.toHaveBeenCalled()
+})
+
 it('captures file-tool edits without a Git process until an ancestor becomes a repository', async () => {
   for (const key of Object.keys(process.env)) {
     if (key.toUpperCase().startsWith('GIT_')) vi.stubEnv(key, undefined)

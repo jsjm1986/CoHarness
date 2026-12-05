@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/util/values/README.md
 document:
-  en: 989eebed2c10e478e1e79fd9396e543aacf9fed4
-  zh: 80972b5db9b01498a372e7c1984bc9158763aa39
+  en: a37199a20e94f6698414df4ab4743d4dd4f1308e
+  zh: 9433682b7cc1939a032a3a042b203a9c04d4db9a
 /:
   en: 6b543e93639271ad
   zh: 397ce501111fc943
@@ -23,9 +23,9 @@ document:
 /deepseek-ai-dsh-util-values/use-this-package/validate-or-snapshot-json-data:
   en: dc6de9f27cc98557
   zh: 9c2bac179e536147
-/deepseek-ai-dsh-util-values/use-this-package/publish-compare-or-retain-keyed-values:
-  en: 4767bce6e4f7486e
-  zh: c1b13f86d325accc
+/deepseek-ai-dsh-util-values/use-this-package/freeze-and-compare-values:
+  en: 9de342549966538a
+  zh: 453b0da4ea1aa944
 /deepseek-ai-dsh-util-values/use-this-package/render-a-caught-failure:
   en: b8ecbed3b9a13236
   zh: 197246e1b5e65e97
@@ -33,17 +33,17 @@ document:
   en: f21b7bd8040a72eb
   zh: 19548d3e537c0b5b
 /deepseek-ai-dsh-util-values/understand-the-implementation:
-  en: 36866610a9a7f898
-  zh: aa2f0e4c3cc12335
+  en: 0a2ab0608373cddf
+  zh: 308ac9463415270e
 /deepseek-ai-dsh-util-values/understand-the-implementation/source-map:
-  en: ac05d5b0dfbf5471
-  zh: b81d399f2a7e884b
+  en: c26b7106c3a541a0
+  zh: 28685dd516cb53f5
 /deepseek-ai-dsh-util-values/further-exploration:
   en: 350dace45e83dc0a
   zh: a493e7054d1884bd
 /deepseek-ai-dsh-util-values/known-limitations-and-deferred-work:
-  en: dc3626bb369e1230
-  zh: e292836d13ee512c
+  en: be5150755346256b
+  zh: 26444c6375248c70
 /deepseek-ai-dsh-util-values/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

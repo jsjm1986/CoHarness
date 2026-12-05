@@ -1,5 +1,5 @@
 import { composeError, Context } from '@deepseek-ai/cordis'
-import { isNonNullable, type Dict } from '@deepseek-ai/cosmokit'
+import type { Dict } from '@deepseek-ai/cosmokit'
 import { Entry, type EntryOptions } from './entry.ts'
 import { EntryGroup } from './group.ts'
 
@@ -11,6 +11,8 @@ export abstract class EntryTree {
   public enableLogs?: boolean
   public root: EntryGroup
   public store: Dict<Entry> = Object.create(null)
+  /** Last admitted file or overlay update, included when a caller waits for the tree to settle. */
+  protected pendingUpdate?: Promise<void> | undefined
 
   constructor(ctx: Context) {
     this.ctx = ctx.extend({ baseUrl: ctx.baseUrl })
@@ -32,17 +34,22 @@ export abstract class EntryTree {
     }
   }
 
-  /** Return pending import and lifecycle tasks owned by this tree. */
-  getTasks() {
-    return [...this.entries()]
-      .map(entry => entry._initTask || entry.fiber?.inertia)
-      .filter(isNonNullable)
+  /** Return pending imports and fiber lifecycles. Explicit tree settlement also includes file and overlay updates. */
+  getTasks(includeTreeUpdates = false) {
+    const tasks: Promise<void>[] = []
+    if (includeTreeUpdates && this.pendingUpdate) tasks.push(this.pendingUpdate)
+    for (const entry of this.entries()) {
+      const task = entry._initTask || entry.fiber?.inertia
+      if (task) tasks.push(task)
+      if (includeTreeUpdates && entry.subtree?.pendingUpdate) tasks.push(entry.subtree.pendingUpdate)
+    }
+    return tasks
   }
 
   /** Wait until this tree has no pending import or lifecycle tasks. */
   async await() {
     while (true) {
-      const tasks = this.getTasks()
+      const tasks = this.getTasks(true)
       if (!tasks.length) return
       await Promise.allSettled(tasks)
     }

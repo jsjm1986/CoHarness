@@ -10,7 +10,7 @@ A retained authorization service can start another credential flow after disposa
 
 ## Decision
 
-The [service](../../../../packages/credentials/authorization/src/index.ts) closes admission when its fiber starts stopping, withdraws active attempts and waits for their complete flow and commit tails. Every attempt retains its original credential provider for mutation and confirmation. Disposal preserves [already-admitted writes](2026-10-01-authorization-session-scoped-commit.md); active cancellation cannot transfer a write to a replacement provider.
+The [service](../../../../packages/credentials/authorization/src/index.ts) closes admission when its fiber starts stopping, withdraws active attempts and waits for their complete flow and commit tails. Every attempt retains its original credential provider for mutation and confirmation. Disposal preserves [already-admitted writes](2026-10-01-authorization-session-scoped-commit.md); active cancellation cannot transfer a write to a replacement provider. A registration disposer waits for that flow’s attempt to release its key.
 
 Retired callbacks publish no notices and reject questions or new commits with `WITHDRAWN`. Questions receive both attempt and question cancellation and refuse a late answer. Synchronous flow failures enter the same settlement handling as rejected flow promises.
 

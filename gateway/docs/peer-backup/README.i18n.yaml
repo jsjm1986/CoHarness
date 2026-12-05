@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write gateway/docs/peer-backup/README.md
 document:
-  en: 309d07362f32bec22105f27775162641cbd385e2
-  zh: 5ed80672ef7b49f99cdf499ba726e7c84a738abd
+  en: 9c7655280efe63c6ba319d538f566c5723b573e8
+  zh: 1c09fb1c21fad583296dc9caf96fd0d839e2e140
 /:
   en: e768d8cac8185627
   zh: 9f7dd5a651d67f36
@@ -21,8 +21,8 @@ document:
   en: f13ce4a861ff8c33
   zh: 7418bd752d4a3f01
 /encrypted-computer-backups/read-protection-status:
-  en: c6927be701f3d2c4
-  zh: ade2c5e9a9843f8b
+  en: de9f76d79dec5106
+  zh: 430754ad7dc5aa1d
 /encrypted-computer-backups/rotate-a-repository:
   en: fddb12fee0d71a53
   zh: 3e10b83a03c74499
@@ -39,8 +39,8 @@ document:
   en: 3431e223fb4afeb3
   zh: c163f50fed98df40
 /encrypted-computer-backups/rebuild-organization-governance:
-  en: f7de51747360652d
-  zh: 863d705bf90e3f42
+  en: 9ba7a473a82db734
+  zh: cb22c430f0d17308
 /encrypted-computer-backups/snapshot-providers:
   en: 3280287c812459bd
   zh: 6f65b3791bf36f83

@@ -7,7 +7,7 @@ kind: "package-reference"
 
 English | [中文](README.zh.md)
 
-Domain data form for the DeepSeek Harness storage hub: exposes the injectable `ctx.storageDomain` service and the matching `ctx.storage.domain` projection after every configured backend is registered. A domain is declared once with `defineDomain` (zod record schemas, `z.infer`-derived types), opened through `DomainFacility.open`, and served from authoritative in-memory state — reads are synchronous, writes serialize on one per-domain chain, reach durability on the routed backend first, then update memory and emit `domain/changed`. The opening consumer owns the handle's lifecycle and releases it with `Domain.close()` (idempotent; typically its own `ctx.effect` disposer); domains still open when the plugin unmounts are closed by the facility.
+Domain data form for the DeepSeek Harness storage hub: exposes the injectable `ctx.storageDomain` service and the matching `ctx.storage.domain` projection after every configured backend is registered. A domain is declared once with `defineDomain` (zod record schemas, `z.infer`-derived types), opened through `DomainFacility.open`, and served from authoritative in-memory state — reads are synchronous, writes serialize on one per-domain chain, reach durability on the routed backend first, then update memory and emit `domain/changed`. The opening consumer owns the handle's lifecycle and releases it with `Domain.close()` (idempotent; typically its own `ctx.effect` disposer); domains still open when the plugin unmounts are closed by the facility. An owner may supply a drain callback to `open`. When the facility or consumer closes the domain, the callback stops admission and joins work that still needs storage before the unit closes.
 
 Beyond name, version, and table schemas, a spec may declare a storage `layout` (`single` default, or `per-record` when the routed backend supports it), a `compatibleVersions` set naming older stored versions the current schemas still accept, and an `invalidRecords` policy — the default is fail-loud, while `backup-and-skip` moves a schema-failing record aside via the backend's `backupRecord` and continues the open without it.
 
@@ -33,6 +33,8 @@ Use this package to declare schema-validated key-value domains and open them thr
 | --- | --- |
 | `backend` | Default backend name for every domain (required; no universally correct medium exists). |
 | `routes` | Per-domain overrides: domain name → backend name. |
+
+Facility withdrawal closes any unit that finishes opening during shutdown. A failure to release that unit is reported to both the opener and the shutdown caller.
 
 <a id="model-experience"></a>
 ## Model Experience

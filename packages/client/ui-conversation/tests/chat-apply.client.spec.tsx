@@ -142,6 +142,44 @@ describe('apply wiring', () => {
     await b.runtime.dispose()
   })
 
+  it('releases Session-local stores while other Sessions continue using their own projections', async () => {
+    const { runtime } = await bench()
+    try {
+      const conversation = runtime.ctx.get('conversation') as import('../src/client/service.ts').ConversationController
+      const viewport = runtime.ctx.get('conversationViewport')!
+      conversation.input.for(runtime.sessions.scope(ROOT)!)
+      conversation.input.for(runtime.sessions.scope(CHILD)!)
+      const oldBlock = conversation.blocks.storeFor(ROOT)
+      const oldDocuments = conversation.documentStore(ROOT)
+      const oldReveal = viewport.revealTarget(ROOT)
+      const otherDocuments = conversation.documentStore(CHILD)
+      await runtime.sessions.remove(ROOT)
+      expect(conversation.blocks.storeFor(ROOT)).not.toBe(oldBlock)
+      expect(conversation.documentStore(ROOT)).not.toBe(oldDocuments)
+      expect(viewport.revealTarget(ROOT)).not.toBe(oldReveal)
+      expect(conversation.documentStore(CHILD)).toBe(otherDocuments)
+    } finally { await runtime.dispose() }
+  })
+
+  it('awaits the viewport consumer before releasing staged windows', async () => {
+    const b = await bench()
+    const viewport = b.runtime.ctx.get('conversationViewport')!
+    const dispose = vi.spyOn(viewport as import('../src/client/viewport.ts').ConversationViewportController, 'dispose')
+    const started = Promise.withResolvers<undefined>()
+    const released = Promise.withResolvers<undefined>()
+    const consumer = b.runtime.ctx.inject(['conversationViewport'], inner => inner.effect(() => async () => {
+      started.resolve(undefined)
+      await released.promise
+    }))
+    await consumer.await()
+    const closing = b.feature.dispose()
+    try {
+      await started.promise
+      expect(dispose).not.toHaveBeenCalled()
+    } finally { released.resolve(undefined); await closing; await b.runtime.dispose() }
+    expect(dispose).toHaveBeenCalledOnce()
+  })
+
   it('plugin fiber disposal collects every registration (unload cascade, ring and hole included)', async () => {
     const b = await bench()
     await b.feature.dispose()

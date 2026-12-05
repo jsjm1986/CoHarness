@@ -12,6 +12,7 @@ import type {} from '@deepseek-ai/dsh-token-meter/client'
 import { MobileSheetBackdrop, Tooltip, useAnchoredPosition, useDismissOnOutsidePointer, useMediaQuery } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ComposerBarProps } from '../contract/slots.ts'
 import { contextOccupancy } from '../stats.ts'
+import { formatTokens } from '../contract/token-format.ts'
 import css from './ContextMeter.module.css'
 
 /** Ring geometry: 14px viewBox, 2px stroke. */
@@ -31,21 +32,6 @@ const ROWS = [
   { key: 'toolsTokens', label: 'context.tools', color: css.colorTools },
   { key: 'messageTokens', label: 'context.messages', color: css.colorMessages },
 ] as const
-
-/**
- * Format a token count for the compact context panel.
- * @param value - token count.
- * @param t - Conversation locale seat with shared compact-number templates.
- * @returns Compact localized count using K or M when needed.
- */
-function formatTokens(value: number, t: ComposerBarProps['t']): string {
-  const scaled = (candidate: number): string => candidate >= 100
-    ? String(Math.round(candidate))
-    : String(Math.round(candidate * 10) / 10)
-  if (value < 1_000) return String(value)
-  if (value < 1_000_000) return t('number.thousand', { value: scaled(value / 1_000) })
-  return t('number.million', { value: scaled(value / 1_000_000) })
-}
 
 export interface ContextMeterProps {
   useProjection: UseProjection

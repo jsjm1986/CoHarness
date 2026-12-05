@@ -11,6 +11,7 @@
 
 import type {} from '@deepseek-ai/dsh-working-directory'
 import type { Context } from '@deepseek-ai/cordis'
+import { addAbortListener } from 'node:events'
 import { isDeepStrictEqual } from 'node:util'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
@@ -91,12 +92,14 @@ export function apply(ctx: Context, config: Config): void {
     excludedScopes: ReadonlySet<string>
   }>()
   const projectionLifecycle = new AbortController()
+  const activeProjections = new Set<Promise<void>>()
   type ProjectionTouch = { agent: Agent; path: string }
   const executionTouches = new Map<ToolExecutionToken, ProjectionTouch[]>()
   ctx.effect(
-    () => () => {
+    () => async () => {
       projectionLifecycle.abort(new Error('agent-instructions disposed'))
       executionTouches.clear()
+      await Promise.allSettled(activeProjections)
     },
     'agent-instructions.projectionLifecycle',
   )
@@ -286,20 +289,30 @@ export function apply(ctx: Context, config: Config): void {
     agent: Agent,
     touchedPath: string,
   ): void => {
+    if (projectionLifecycle.signal.aborted) return
     const previous = projectionTails.get(agent) ?? Promise.resolve()
     const current = previous.then(() => composeAndSync(agent, projectionLifecycle.signal, [], [touchedPath]))
       .catch((error: unknown) => {
         if (!projectionLifecycle.signal.aborted) ctx.logger.warn('workspace instruction refresh failed: %o', error)
       })
     projectionTails.set(agent, current)
+    activeProjections.add(current)
     void current.then(() => {
+      activeProjections.delete(current)
       if (projectionTails.get(agent) === current) projectionTails.delete(agent)
     })
   }
 
-  const waitForProjections = async (agent: Agent): Promise<void> => {
-    let projection: Promise<void> | undefined
-    while ((projection = projectionTails.get(agent)) !== undefined) await projection
+  const waitForProjections = async (agent: Agent, signal: AbortSignal): Promise<void> => {
+    let projection = projectionTails.get(agent)
+    if (projection === undefined) return
+    signal.throwIfAborted()
+    const cancelled = Promise.withResolvers<never>()
+    using _onAbort = addAbortListener(signal, () => { cancelled.reject(signal.reason) })
+    do {
+      await Promise.race([projection, cancelled.promise])
+      projection = projectionTails.get(agent)
+    } while (projection !== undefined)
   }
 
   const stepIsOpen = (session: Session): boolean => {
@@ -336,7 +349,7 @@ export function apply(ctx: Context, config: Config): void {
     next,
   ): Promise<PreStepDecision> => {
     const decision = await next()
-    await waitForProjections(agent)
+    await waitForProjections(agent, AbortSignal.any([signal, projectionLifecycle.signal]))
     const pending = agent.inbox.nextStep.filter(isAgentInstructionsMessage)
     const desired = await compose(agent, signal, messages, pending)
     signal.throwIfAborted()

@@ -16,7 +16,7 @@ Each package entry labels its data with three identifiers: `inject` lists the se
 
 - `inject`: `agents` · `llm` · `sessionPersistence` · `sessions`
 - `refs`: `Stream` (`@agentclientprotocol/sdk`)
-- `source`: [`packages/acp/acp/src/index.ts:73`](../packages/acp/acp/src/index.ts)
+- `source`: [`packages/acp/acp/src/index.ts:77`](../packages/acp/acp/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config: the provider/model selection used for each ACP-created agent. */
@@ -148,7 +148,7 @@ export interface Config {
 
 - `inject`: `agents` · `sessions` · `llm` · `tools` · `systemPrompt` · `sessionProjections`
 - `refs`: [`AgentOptions`](subsystems/core.md) · [`SessionId`](subsystems/core.md)
-- `source`: [`packages/core/agent-loop/src/index.ts:351`](../packages/core/agent-loop/src/index.ts)
+- `source`: [`packages/core/agent-loop/src/index.ts:352`](../packages/core/agent-loop/src/index.ts)
 
 ```ts config-catalog
 /** Agent-loop plugin configuration. */
@@ -391,6 +391,8 @@ export interface Config {
   readonly shellCandidates: string[]
   /** Maximum retained terminals and pending allocations per Session. */
   readonly maxTerminals: number
+  /** Maximum distinct terminal identities retained for one Session owner. */
+  readonly maxTerminalIds: number
   /** Maximum terminal width in columns. */
   readonly maxCols: number
   /** Maximum terminal height in rows. */
@@ -435,7 +437,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-attachment-local`
 
-- `source`: [`packages/attachment/attachment-local/src/index.ts:66`](../packages/attachment/attachment-local/src/index.ts)
+- `source`: [`packages/attachment/attachment-local/src/index.ts:69`](../packages/attachment/attachment-local/src/index.ts)
 
 ```ts config-catalog
 /** Local attachment backend configuration. */
@@ -463,6 +465,14 @@ export interface Config {
   normalizedImageMaxBytes?: number
   /** Maximum simultaneous normalization or request-image transformations in this service instance. */
   imageCompressionConcurrency?: number
+  /** Maximum persisted bytes in the derived request-image cache. */
+  requestImageCacheMaxBytes?: number
+  /** Maximum number of persisted variants in the derived request-image cache. */
+  requestImageCacheMaxEntries?: number
+  /** Maximum idle age in milliseconds for a saved variant. */
+  requestImageCacheTtlMs?: number
+  /** Interval in milliseconds for idle cache cleanup. */
+  requestImageCacheSweepIntervalMs?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-attachment-local -->
@@ -522,7 +532,7 @@ export type Config = LocalConfig
 ## `@deepseek-ai/dsh-client-connection`
 
 - `inject`: `credentials`
-- `source`: [`packages/client/connection/src/index.ts:120`](../packages/client/connection/src/index.ts)
+- `source`: [`packages/client/connection/src/index.ts:121`](../packages/client/connection/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config: the deployment's non-loopback serving authorities. */
@@ -676,6 +686,8 @@ export interface Config {
   excel: {
     /** Maximum source file bytes. */
     maxBytes: number
+    /** Maximum combined bytes of the unpacked XLSX parts. */
+    maxExpandedBytes: number
     /** Maximum combined rectangular cell area across worksheets. */
     maxCells: number
     /** Maximum parser Worker lifetime in milliseconds. */
@@ -793,7 +805,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-credentials-local`
 
-- `source`: [`packages/credentials/credentials-local/src/index.ts:66`](../packages/credentials/credentials-local/src/index.ts)
+- `source`: [`packages/credentials/credentials-local/src/index.ts:67`](../packages/credentials/credentials-local/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config: file location and hot-reload behavior. */
@@ -818,7 +830,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-experimental-agent-team`
 
 - `inject`: `agents` · `sessions` · `sessionPersistence` · `sessionProjections` · `subagents`
-- `source`: [`packages/experimental/agent-team/src/types.ts:165`](../packages/experimental/agent-team/src/types.ts)
+- `source`: [`packages/experimental/agent-team/src/types.ts:168`](../packages/experimental/agent-team/src/types.ts)
 
 ```ts config-catalog
 /** Team-service defaults and deployment limits. */
@@ -931,7 +943,7 @@ export interface StagehandModelConfig {
 ## `@deepseek-ai/dsh-experimental-claude-code-mods`
 
 - `inject`: `workingDirectory`
-- `source`: [`packages/experimental/claude-code-mods/src/index.ts:53`](../packages/experimental/claude-code-mods/src/index.ts)
+- `source`: [`packages/experimental/claude-code-mods/src/index.ts:54`](../packages/experimental/claude-code-mods/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config: the limits mod hooks run under. */
@@ -942,6 +954,8 @@ export interface Config {
   catchTimeoutMs?: number
   /** Default `$.process.run` and `$.http.fetch` timeout in milliseconds (Claude Code: 30 seconds). */
   processTimeoutMs?: number
+  /** Largest timeout a mod may request for a process or HTTP operation, in milliseconds. */
+  maxProcessTimeoutMs?: number
   /** Claude Code tool name → harness tool name entries added to the built-in alias table. */
   toolAliases?: Record<string, string>
   /** Columns the band above the prompt reports to `ui.render` as `bodyColumns` and `viewport.columns`. */
@@ -968,6 +982,12 @@ export interface Config {
   provider: Volatile<CotTranslationPreferences['provider']>
   /** Target language code; auto follows the browser UI locale. */
   targetLanguage: Volatile<string>
+  /** Maximum UTF-16 code units submitted automatically by one expanded block. */
+  maxReasoningChars: number
+  /** Maximum fragments and attempts for one expanded block. */
+  maxFragments: number
+  /** Maximum simultaneous fragment requests across all readers, with the same number of waiting slots. */
+  maxConcurrentTranslations: number
 }
 
 /** Translation choices; auto targets the active browser UI language. */
@@ -1451,6 +1471,8 @@ export interface Config {
   timeoutMs: number
   /** Maximum UTF-16 code units per request; at least two to admit one supplementary-plane character. */
   maxTextChars: number
+  /** Maximum retained UTF-16 code units of translation identities and results per indexed Session. */
+  maxIndexChars: number
   /** Maximum anonymous JSON-body bytes or paid assembled UTF-8 translation bytes. */
   maxResponseBytes: number
   /** Deadline for native admission and complete translation output, in milliseconds. */
@@ -1484,6 +1506,8 @@ export type PaidTranslationProvider = 'deepseek-account' | 'deepseek-official'
 export interface Config {
   /** Keep every checkout when its Session is archived; editable live from the Plugins page. */
   retainOnArchive: Volatile<boolean>
+  /** Number of completed archive results available to late observers. Pending attempts always remain available. */
+  maxCleanupResults?: number
   /** Relative checkout pool inside the source repository. */
   directory?: string
   /** Prefix for automatically generated branch and checkout names. */
@@ -1544,6 +1568,8 @@ export interface Config {
    * runtime's safe allocation/decode maximum. Defaults to 10 MiB.
    */
   diffBasisMaxBytes?: number
+  /** Inclusive UTF-8 byte budget for one edit or the retained text of a patch. Defaults to 16 MiB. */
+  editMaxBytes?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-fs-local -->
@@ -1599,7 +1625,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-gateway-runtime`
 
 - `inject`: `connection`
-- `source`: [`packages/context/gateway-runtime/src/index.ts:565`](../packages/context/gateway-runtime/src/index.ts)
+- `source`: [`packages/context/gateway-runtime/src/index.ts:593`](../packages/context/gateway-runtime/src/index.ts)
 
 ```ts config-catalog
 /** Managed readiness and Workspace metadata publication settings. */
@@ -1622,7 +1648,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-goal`
 
 - `inject`: `agents`
-- `source`: [`packages/goal/goal/src/index.ts:174`](../packages/goal/goal/src/index.ts)
+- `source`: [`packages/goal/goal/src/index.ts:172`](../packages/goal/goal/src/index.ts)
 
 ```ts config-catalog
 /** Deployment defaults for goal creation. */
@@ -1690,10 +1716,10 @@ export interface HmrConfig extends ChokidarOptions {
 ## `@deepseek-ai/dsh-hooks-claude-code`
 
 - `inject`: `shell` · `sessionProjections` · `workingDirectory`
-- `source`: [`packages/hooks/hooks-claude-code/src/index.ts:57`](../packages/hooks/hooks-claude-code/src/index.ts)
+- `source`: [`packages/hooks/hooks-claude-code/src/index.ts:61`](../packages/hooks/hooks-claude-code/src/index.ts)
 
 ```ts config-catalog
-/** Plugin config: where the CC hook config lives + substitution roots. */
+/** Plugin config: where the CC hook config lives and its process environment. */
 export interface Config {
   /**
    * Path to a `hooks.json` or a settings file whose `hooks` key holds the config.
@@ -1704,12 +1730,11 @@ export interface Config {
    */
   configPath: string
   /**
-   * Replaces `${CLAUDE_PLUGIN_ROOT}` in command strings (the plugin's root dir).
+   * Exported as `CLAUDE_PLUGIN_ROOT` in the hook environment.
    */
   pluginRoot?: string
   /**
-   * Replaces `${CLAUDE_PROJECT_DIR}` in command strings AND is exported as the
-   * `CLAUDE_PROJECT_DIR` env var for hook processes. When omitted, the env var
+   * Exported as `CLAUDE_PROJECT_DIR` in the hook environment. When omitted, the env var
    * defaults per-run to the agent's current directory (the
    * same dir the hook runs in) — Claude Code always exports this var, and common
    * unmodified hooks reference `$CLAUDE_PROJECT_DIR` for project-relative paths.
@@ -1726,6 +1751,10 @@ export interface Config {
    * flooding a request.
    */
   modelFeedbackMaxChars?: number
+  /** Maximum forced Stop continuations within one Agent turn. */
+  maxStopContinuations?: number
+  /** Shared time budget for regex matchers at one hook point. */
+  maxMatcherTimeMs?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-hooks-claude-code -->
@@ -1736,7 +1765,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-hooks-codex`
 
 - `inject`: `shell` · `sessionProjections` · `workingDirectory`
-- `source`: [`packages/hooks/hooks-codex/src/index.ts:56`](../packages/hooks/hooks-codex/src/index.ts)
+- `source`: [`packages/hooks/hooks-codex/src/index.ts:60`](../packages/hooks/hooks-codex/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config: where the Codex hooks.json lives + the model name for payloads. */
@@ -1761,6 +1790,10 @@ export interface Config {
    * flooding a request.
    */
   modelFeedbackMaxChars?: number
+  /** Maximum forced Stop continuations within one Agent turn. */
+  maxStopContinuations?: number
+  /** Shared time budget for regex matchers at one hook point. */
+  maxMatcherTimeMs?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-hooks-codex -->
@@ -1771,7 +1804,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-host-apiproxy`
 
 - `inject`: `agentDefaultModel` · `agents` · `attachments` · `directoryPicker` · `llm` · `sessions` · `subagents` · `sessionQuery` · `tools` · `userQuestions` · `workspaceRegistry`
-- `source`: [`packages/host/apiproxy/src/index.ts:61`](../packages/host/apiproxy/src/index.ts)
+- `source`: [`packages/host/apiproxy/src/index.ts:63`](../packages/host/apiproxy/src/index.ts)
 
 ```ts config-catalog
 /** Gateway plugin configuration. */
@@ -1802,8 +1835,14 @@ export interface Config {
   coldSummaryCacheMaxBytes?: number
   /** Maximum bytes retained by one remote Workspace file operation. */
   workspaceFileMaxBytes?: number
+  /** Total disk reservation for local desktop document copies, in bytes. */
+  desktopCopyMaxBytes?: number
+  /** Maximum number of active and retained local desktop document copies. */
+  desktopCopyMaxFiles?: number
   /** Maximum lines returned by one remote Workspace text page. */
   workspaceFileMaxLines?: number
+  /** Maximum Host time to scan archived input receipts, in milliseconds. */
+  promptReceiptLookupTimeoutMs?: number
   /** Maximum direct children returned by one remote Workspace listing. */
   workspaceFileMaxEntries?: number
   /** Maximum concurrent metadata reads for one directory listing. */
@@ -1819,7 +1858,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-host-directory-picker-browse`
 
-- `source`: [`packages/host/directory-picker-browse/src/index.ts:323`](../packages/host/directory-picker-browse/src/index.ts)
+- `source`: [`packages/host/directory-picker-browse/src/index.ts:319`](../packages/host/directory-picker-browse/src/index.ts)
 
 ```ts config-catalog
 /** Validated plugin configuration. */
@@ -1855,7 +1894,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-host-open-in-app`
 
 - `inject`: `webServer` · `subprocess` · `connection`
-- `source`: [`packages/host/open-in-app/src/index.ts:49`](../packages/host/open-in-app/src/index.ts)
+- `source`: [`packages/host/open-in-app/src/index.ts:48`](../packages/host/open-in-app/src/index.ts)
 
 ```ts config-catalog
 /** Open-in-app host configuration. */
@@ -1972,7 +2011,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-llm`
 
-- `source`: [`packages/llm/llm/src/index.ts:402`](../packages/llm/llm/src/index.ts)
+- `source`: [`packages/llm/llm/src/index.ts:411`](../packages/llm/llm/src/index.ts)
 
 ```ts config-catalog
 /** Runtime controls for bounded adapter-stream teardown. */
@@ -2008,7 +2047,7 @@ export interface Config extends ProtocolConfig {
 
 - `inject`: `llm`
 - `refs`: `Api` (`@earendil-works/pi-ai`) · `CacheRetention` (`@earendil-works/pi-ai`) · `Model` (`@earendil-works/pi-ai`) · `ModelThinkingLevel` (`@earendil-works/pi-ai`) · `OpenAICompletionsCompat` (`@earendil-works/pi-ai`) · [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts) · `ThinkingBudgets` (`@earendil-works/pi-ai`) · `Transport` (`@earendil-works/pi-ai`)
-- `source`: [`packages/llm/llm-pi-ai/src/config.ts:250`](../packages/llm/llm-pi-ai/src/config.ts)
+- `source`: [`packages/llm/llm-pi-ai/src/config.ts:251`](../packages/llm/llm-pi-ai/src/config.ts)
 
 ```ts config-catalog
 /** Plugin configuration: the provider routes this instance owns. */
@@ -2412,7 +2451,7 @@ export interface LspLocalServerConfig {
   initializationOptions?: unknown
   /** Static answer to every `workspace/configuration` item. Default `null`. */
   configuration?: unknown
-  /** Largest single framed message accepted from the server (bytes). Default 16000000. */
+  /** Largest received message body or response to a server-initiated request (bytes). Default 16000000. */
   maxMessageBytes?: number
   /** Largest stderr tail retained for diagnostics (bytes). Default 1000000. */
   maxStderrBytes?: number
@@ -2489,6 +2528,8 @@ export interface StreamableHttpConfig {
   serverName: string
   /** MCP endpoint URL. */
   url: string
+  /** Maximum decoded HTTP response bytes or bytes per event on the open event stream (default 16 MiB). */
+  maxResponseBytes?: number
   /** Additional headers attached to MCP requests. */
   headers: Record<string, string>
   /** Timeout per tool call or resource request in milliseconds. */
@@ -2578,7 +2619,7 @@ export interface McpManagedServerEntry {
 ## `@deepseek-ai/dsh-memory`
 
 - `inject`: `storageDomain`
-- `source`: [`packages/memory/memory/src/index.ts:104`](../packages/memory/memory/src/index.ts)
+- `source`: [`packages/memory/memory/src/index.ts:106`](../packages/memory/memory/src/index.ts)
 
 ```ts config-catalog
 /** Validated service configuration; field docs are the model-facing meaning. */
@@ -2814,7 +2855,7 @@ export interface PlanModeConfig {
 ## `@deepseek-ai/dsh-plugin-manager`
 
 - `inject`: `loader` · `profileContext`
-- `source`: [`packages/boot/plugin-manager/src/index.ts:44`](../packages/boot/plugin-manager/src/index.ts)
+- `source`: [`packages/boot/plugin-manager/src/index.ts:47`](../packages/boot/plugin-manager/src/index.ts)
 
 ```ts config-catalog
 /** The pnpm executable, registries, and limits for diagnostics, lookups and connection checks. */
@@ -3026,16 +3067,18 @@ export type Config = LocalConfig
 
 ## `@deepseek-ai/dsh-remote-desktop-stream`
 
-- `source`: [`packages/remote-desktop/remote-desktop-stream/src/index.ts:32`](../packages/remote-desktop/remote-desktop-stream/src/index.ts)
+- `source`: [`packages/remote-desktop/remote-desktop-stream/src/index.ts:35`](../packages/remote-desktop/remote-desktop-stream/src/index.ts)
 
 ```ts config-catalog
 /** Complete config after schemastery applies every field default. */
 type ResolvedConfig = Required<Config>
 
-/** Plugin config: the mounted pathname. */
+/** Upgrade pathname and inbound WebSocket message limit. */
 export interface Config {
   /** Exact pathname the stream upgrade route serves; clients append `?token=`. */
   streamPath?: string
+  /** Maximum bytes in one binary message sent by the browser. */
+  maxMessageBytes?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-remote-desktop-stream -->
@@ -3045,7 +3088,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-remote-desktop-vnc`
 
-- `source`: [`packages/remote-desktop/remote-desktop-vnc/src/index.ts:102`](../packages/remote-desktop/remote-desktop-vnc/src/index.ts)
+- `source`: [`packages/remote-desktop/remote-desktop-vnc/src/index.ts:109`](../packages/remote-desktop/remote-desktop-vnc/src/index.ts)
 
 ```ts config-catalog
 type ResolvedConfig = Required<Config>
@@ -3101,8 +3144,14 @@ export interface Config {
   auditCapacity?: number
   /** Milliseconds `status` allows for the endpoint reachability probe. */
   probeTimeoutMs?: number
-  /** Milliseconds a credential-managed RFB handshake may take before failing. */
+  /** Milliseconds a negotiated RFB handshake may take before failing. */
   handshakeTimeoutMs?: number
+  /** Store Systemd Runtime configuration and audit through the authenticated Gateway. */
+  gatewayStore?: boolean
+  /** Milliseconds allowed for one Gateway storage request. */
+  gatewayStoreTimeoutMs?: number
+  /** Maximum interval between checks for grant edits from another process while attached. */
+  grantRefreshIntervalMs?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-remote-desktop-vnc -->
@@ -3221,7 +3270,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-schedule`
 
 - `inject`: `agents` · `sessions` · `storageDomain` · `sessionController` · `sessionPersistence`
-- `source`: [`packages/schedule/schedule/src/index.ts:73`](../packages/schedule/schedule/src/index.ts)
+- `source`: [`packages/schedule/schedule/src/index.ts:74`](../packages/schedule/schedule/src/index.ts)
 
 ```ts config-catalog
 /** Configuration for the Host Schedule domain. */
@@ -3325,37 +3374,12 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-session-log-deepseek -->
 
-<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-session-persistence-gateway -->
-<a id="deepseek-aidsh-session-persistence-gateway"></a>
-
-## `@deepseek-ai/dsh-session-persistence-gateway`
-
-- `inject`: `sessions` · `gatewayRuntime`
-- `source`: [`packages/session/session-persistence-gateway/src/index.ts:95`](../packages/session/session-persistence-gateway/src/index.ts)
-
-```ts config-catalog
-/** Provider tunables for coordinator caching, write coalescing, and loopback requests. */
-export interface Config {
-  /** Maximum number of cold prepared sessions retained for a later resume. */
-  preparedSessionCacheSize?: number
-  /** Maximum delay before one live event batch is flushed. */
-  writeBatchMaxDelayMs?: number
-  /** Maximum events retained in one live session's pending write queue. */
-  maxPendingEvents?: number
-  /** Maximum UTF-8 JSON bytes retained in one live session's pending write queue. */
-  maxPendingBytes?: number
-  /** Deadline for one internal Gateway HTTP request. */
-  requestTimeoutMs?: number
-}
-```
-<!-- END GENERATED config-catalog:@deepseek-ai/dsh-session-persistence-gateway -->
-
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-session-persistence-jsonl -->
 <a id="deepseek-aidsh-session-persistence-jsonl"></a>
 
 ## `@deepseek-ai/dsh-session-persistence-jsonl`
 
-- `source`: [`packages/session/session-persistence-jsonl/src/index.ts:101`](../packages/session/session-persistence-jsonl/src/index.ts)
+- `source`: [`packages/session/session-persistence-jsonl/src/index.ts:105`](../packages/session/session-persistence-jsonl/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config for the JSONL backend's root and physical encoding. */
@@ -3376,6 +3400,8 @@ export interface Config extends JsonlRetentionLimits {
   verificationConcurrency?: number
   /** Maximum queued verification requests owned by this backend; defaults to 128. */
   maxQueuedVerifications?: number
+  /** Maximum physical and decoded bytes for a full log read, default 512 MiB. */
+  maxReadBytes?: number
 }
 
 /** Deployment limits shared by every write handle belonging to one JSONL provider. */
@@ -3390,38 +3416,6 @@ export interface JsonlRetentionLimits {
 export type JsonlCompression = 'zstd' | 'none'
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-session-persistence-jsonl -->
-
-<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-session-persistence-sqlite -->
-<a id="deepseek-aidsh-session-persistence-sqlite"></a>
-
-## `@deepseek-ai/dsh-session-persistence-sqlite`
-
-- `inject`: `sessions`
-- `source`: [`packages/session/session-persistence-sqlite/src/index.ts:43`](../packages/session/session-persistence-sqlite/src/index.ts)
-
-```ts config-catalog
-/** Plugin configuration. */
-export interface Config {
-  /** SQLite database path, or `:memory:` for an in-process database. */
-  path: string
-  /** Durable SQLite journal mode; defaults to `wal`. */
-  journalMode?: JournalMode
-  /** Maximum wait for another SQLite connection's lock; defaults to 5,000 ms. */
-  busyTimeoutMs?: number
-  /** Maximum cold Session preparations retained for history-to-resume reuse. */
-  preparedSessionCacheSize?: number
-  /** Fixed live-event coalescing window; not a backend completion deadline. */
-  writeBatchMaxDelayMs?: number
-  /** Maximum events retained in one live session's pending write queue. */
-  maxPendingEvents?: number
-  /** Maximum UTF-8 JSON bytes retained in one live session's pending write queue. */
-  maxPendingBytes?: number
-}
-
-/** Durable journal modes accepted by the backend. */
-export type JournalMode = 'wal' | 'delete' | 'truncate' | 'persist'
-```
-<!-- END GENERATED config-catalog:@deepseek-ai/dsh-session-persistence-sqlite -->
 
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-session-projection-cache -->
 <a id="deepseek-aidsh-session-projection-cache"></a>
@@ -3455,7 +3449,7 @@ export interface Config {
 
 - `inject`: `sessions`
 - `refs`: [`SessionQueryConfig`](../packages/session-query/session-query/src/index.ts)
-- `source`: [`packages/session-query/session-query-sqlite/src/index.ts:95`](../packages/session-query/session-query-sqlite/src/index.ts)
+- `source`: [`packages/session-query/session-query-sqlite/src/index.ts:96`](../packages/session-query/session-query-sqlite/src/index.ts)
 
 ```ts config-catalog
 /** Combined session-query configuration backed by SQLite full-text search. */
@@ -3701,7 +3695,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-skill-filesystem`
 
 - `inject`: `skills`
-- `source`: [`packages/skill/skill-filesystem/src/index.ts:50`](../packages/skill/skill-filesystem/src/index.ts)
+- `source`: [`packages/skill/skill-filesystem/src/index.ts:52`](../packages/skill/skill-filesystem/src/index.ts)
 
 ```ts config-catalog
 /** Local filesystem skill provider configuration. */
@@ -3730,6 +3724,8 @@ export interface Config {
   watchFollowSymlinks?: boolean
   /** Bundled skill root; defaults to `$DSH_BUNDLED_SKILL_DIR` when default roots are included, otherwise mounts none. */
   bundledSkillDir?: string
+  /** Maximum bytes accepted from a skill Markdown file. */
+  maxSkillBytes?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-skill-filesystem -->
@@ -3766,8 +3762,8 @@ export interface Config {
 /** Plugin config (all optional — `static Config` supplies the defaults). */
 export interface Config {
   /**
-   * Root directory for spill files. Omitted uses a lazily-created private
-   * (0700) per-process directory under the OS temp dir — the safe default for
+   * Root directory for spill files. Omitted uses a private
+   * (0700) per-provider directory under the OS temp dir, the safe default for
    * a local deployment. Set it to keep spill files under a known location.
    */
   root?: string
@@ -3808,13 +3804,17 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-ssh`
 
-- `source`: [`packages/ssh/ssh/src/index.ts:35`](../packages/ssh/ssh/src/index.ts)
+- `source`: [`packages/ssh/ssh/src/index.ts:39`](../packages/ssh/ssh/src/index.ts)
 
 ```ts config-catalog
 /** Deployment-owned SSH identity and installed helper; no model argument selects these values. */
 export interface Config {
   /** OpenSSH host alias, including its existing user, key and known-host configuration. */
   host: string
+  /** Absolute local OpenSSH configuration file. Omit to use OpenSSH's default files. */
+  sshConfigFile?: string
+  /** Absolute local OpenSSH executable. Windows defaults to the client shipped with Git for Windows. */
+  sshExecutable?: string
   /** Explicit script or self-contained executable invocation. */
   launch: HelperLaunch
   /** Absolute path to the installed, bundled helper entry. */
@@ -3973,7 +3973,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-subagent-acp`
 
 - `inject`: `subagents` · `subprocess`
-- `source`: [`packages/subagent/subagent-acp/src/index.ts:38`](../packages/subagent/subagent-acp/src/index.ts)
+- `source`: [`packages/subagent/subagent-acp/src/index.ts:39`](../packages/subagent/subagent-acp/src/index.ts)
 
 ```ts config-catalog
 /** Config: how to spawn and drive the child ACP agent process. */
@@ -4017,11 +4017,13 @@ export interface Config {
    */
   resume?: boolean
   /**
-   * Directory holding the member binding store (`<stateDir>/acp.jsonl`),
+   * Directory holding the member binding store,
    * mapping each durable child session to its ACP session id and pending
    * prompt. Used only when {@link resume} is enabled; defaults under `~/.dsh`.
    */
   stateDir?: string
+  /** Retain the historical shared route and binding filename for one existing named provider. */
+  legacyMemberRoute?: boolean
   /**
    * Workspace override for persistent ACP members; omitted uses the member
    * Session's working directory. Used only with {@link resume}.
@@ -4309,6 +4311,8 @@ export interface Config {
   scrollbackMaxBytes?: number
   /** Maximum bytes returned by one read or settled viewport. */
   maxReadBytes?: number
+  /** Maximum pending UTF-8 bytes in each terminal protocol direction. */
+  maxProtocolBufferBytes?: number
   /** Readiness polling interval. */
   pollIntervalMs?: number
   /** Delay before Linux exact syscall probes. */
@@ -4444,7 +4448,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-bash-persistent`
 
 - `inject`: `tools` · `terminals` · `workingDirectory`
-- `source`: [`packages/shell/tool-bash-persistent/src/index.ts:448`](../packages/shell/tool-bash-persistent/src/index.ts)
+- `source`: [`packages/shell/tool-bash-persistent/src/index.ts:479`](../packages/shell/tool-bash-persistent/src/index.ts)
 
 ```ts config-catalog
 /** Configuration for the persistent Bash tool. */
@@ -4709,7 +4713,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-pwsh-persistent`
 
 - `inject`: `tools` · `terminals` · `workingDirectory`
-- `source`: [`packages/shell/tool-pwsh-persistent/src/index.ts:458`](../packages/shell/tool-pwsh-persistent/src/index.ts)
+- `source`: [`packages/shell/tool-pwsh-persistent/src/index.ts:473`](../packages/shell/tool-pwsh-persistent/src/index.ts)
 
 ```ts config-catalog
 /** Configuration for the persistent pwsh tool. */
@@ -4799,7 +4803,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-str-replace-editor`
 
 - `inject`: `tools` · `fs`
-- `source`: [`packages/fs/tool-str-replace-editor/src/index.ts:511`](../packages/fs/tool-str-replace-editor/src/index.ts)
+- `source`: [`packages/fs/tool-str-replace-editor/src/index.ts:518`](../packages/fs/tool-str-replace-editor/src/index.ts)
 
 ```ts config-catalog
 /** Configuration for the string-replacement editor tool. */
@@ -5150,7 +5154,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-web`
 
 - `refs`: `Volatile` (`@deepseek-ai/cordis`)
-- `source`: [`packages/web/web/src/index.ts:66`](../packages/web/web/src/index.ts)
+- `source`: [`packages/web/web/src/index.ts:68`](../packages/web/web/src/index.ts)
 
 ```ts config-catalog
 /**
@@ -5209,7 +5213,7 @@ export interface Config {
 
 - `inject`: `web`
 - `refs`: `Volatile` (`@deepseek-ai/cordis`)
-- `source`: [`packages/web/web-deepseek-api/src/index.ts:35`](../packages/web/web-deepseek-api/src/index.ts)
+- `source`: [`packages/web/web-deepseek-api/src/index.ts:36`](../packages/web/web-deepseek-api/src/index.ts)
 
 ```ts config-catalog
 /** Settings read by the next search or fetch without re-registering either provider. */
@@ -5234,7 +5238,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-web-fetch-http`
 
 - `inject`: `web`
-- `source`: [`packages/web/web-fetch-http/src/index.ts:34`](../packages/web/web-fetch-http/src/index.ts)
+- `source`: [`packages/web/web-fetch-http/src/index.ts:36`](../packages/web/web-fetch-http/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config: the provider's transport and size limits plus its `User-Agent` (all defaulted). */
@@ -5247,6 +5251,8 @@ export interface Config {
   maxBodyChars?: number
   /** Default fetch timeout in milliseconds, within Node's timer range. */
   timeoutMs?: number
+  /** Additional DNS64 discovery deadline in milliseconds. */
+  dns64DiscoveryTimeoutMs?: number
   /** Maximum number of same-origin redirect hops to follow. */
   maxRedirects?: number
   /** `User-Agent` header sent on every request. */
@@ -5398,7 +5404,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-working-directory`
 
 - `inject`: `fs` · `sessionProjections` · `systemPrompt`
-- `source`: [`packages/session/working-directory/src/index.ts:73`](../packages/session/working-directory/src/index.ts)
+- `source`: [`packages/session/working-directory/src/index.ts:74`](../packages/session/working-directory/src/index.ts)
 
 ```ts config-catalog
 /** Deployment default for Sessions without an original project directory. */
@@ -5673,6 +5679,8 @@ Imported as libraries by other packages; a `cordis.yml` cannot load them.
 | `@deepseek-ai/dsh-session-format-v4-to-v5` | — | [`packages/session/session-format-v4-to-v5/src/index.ts`](../packages/session/session-format-v4-to-v5/src/index.ts) |
 | `@deepseek-ai/dsh-session-format-v5-to-v6` | — | [`packages/session/session-format-v5-to-v6/src/index.ts`](../packages/session/session-format-v5-to-v6/src/index.ts) |
 | `@deepseek-ai/dsh-session-format-v6-to-v7` | — | [`packages/session/session-format-v6-to-v7/src/index.ts`](../packages/session/session-format-v6-to-v7/src/index.ts) |
+| `@deepseek-ai/dsh-session-persistence-gateway` | — | [`packages/session/session-persistence-gateway/src/index.ts`](../packages/session/session-persistence-gateway/src/index.ts) |
+| `@deepseek-ai/dsh-session-persistence-sqlite` | — | [`packages/session/session-persistence-sqlite/src/index.ts`](../packages/session/session-persistence-sqlite/src/index.ts) |
 | `@deepseek-ai/dsh-session-snapshot` | — | [`packages/test-support/session-snapshot/src/index.ts`](../packages/test-support/session-snapshot/src/index.ts) |
 | `@deepseek-ai/dsh-session-telemetry` | — | [`packages/session/session-telemetry/src/index.ts`](../packages/session/session-telemetry/src/index.ts) |
 | `@deepseek-ai/dsh-session-title-llm` | — | [`packages/session/session-title-llm/src/index.ts`](../packages/session/session-title-llm/src/index.ts) |

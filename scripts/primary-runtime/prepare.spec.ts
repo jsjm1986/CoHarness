@@ -1,10 +1,10 @@
 import { readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { zipSync } from 'fflate'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { downloadPrimaryRuntimeAsset, prepareOfficeSkillAssets, primaryRuntimePayloadDigest, smokePrimaryRuntime, unpackPrimaryRuntimeWheel } from './prepare.ts'
 import { declareRuntimeLockContract } from './lock-contract.ts'
 import lock from './lock.json' with { type: 'json' }
@@ -65,6 +65,120 @@ it('extracts a hash-verified cached library without a Python installer or networ
     await writeFile(archive, 'corrupt archive')
     await expect(downloadPrimaryRuntimeAsset('https://unused.invalid/library.whl', hash, root)).rejects.toThrow('checksum mismatch')
   } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it('validates the digest before using its cache name', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'runtime-digest-'))
+  const untouched = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected download'))
+  try {
+    for (const digest of ['short', 'b'.repeat(127)]) {
+      await expect(downloadPrimaryRuntimeAsset('https://example.invalid/asset', digest, root, 'sha512')).rejects.toThrow(/SHA-512.*hexadecimal/i)
+    }
+    expect(untouched).not.toHaveBeenCalled()
+    expect(await readdir(root)).toEqual([])
+  } finally {
+    untouched.mockRestore()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it('streams a SHA-512 download once for overlapping cache requests', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'runtime-stream-'))
+  const bytes = Buffer.from('pinned archive from the release fixture')
+  const digest = createHash('sha512').update(bytes).digest('hex')
+  const requested = Promise.withResolvers<undefined>()
+  const resume = Promise.withResolvers<undefined>()
+  const fetched = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+    requested.resolve(undefined)
+    await resume.promise
+    const response = new Response(new ReadableStream<Uint8Array>({ start(controller) {
+      controller.enqueue(bytes.subarray(0, 9))
+      controller.enqueue(bytes.subarray(9))
+      controller.close()
+    } }))
+    vi.spyOn(response, 'arrayBuffer').mockRejectedValue(new Error('expected streaming response'))
+    return response
+  })
+  const first = downloadPrimaryRuntimeAsset('https://example.invalid/asset', digest, root, 'sha512')
+  const settled = Promise.allSettled([first])
+  try {
+    await requested.promise
+    const second = downloadPrimaryRuntimeAsset('https://example.invalid/asset', digest, root, 'sha512')
+    const both = Promise.all([first, second])
+    resume.resolve(undefined)
+    expect(await both).toEqual([join(root, digest), join(root, digest)])
+    expect(fetched).toHaveBeenCalledTimes(1)
+    expect(await readFile(join(root, digest))).toEqual(bytes)
+    expect(await readdir(root)).toEqual([digest])
+  } finally {
+    resume.resolve(undefined)
+    await settled
+    fetched.mockRestore()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it('enforces the archive byte limit on chunked responses and cached files', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'runtime-limit-'))
+  const bytes = Buffer.from('ordinary but larger than the fixture limit')
+  const digest = createHash('sha256').update(bytes).digest('hex')
+  vi.stubEnv('DSH_RESOURCE_DOWNLOAD_MAX_BYTES', '8')
+  const download = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(bytes))
+  try {
+    await expect(downloadPrimaryRuntimeAsset('https://example.invalid/asset', digest, root)).rejects.toThrow(/byte limit/i)
+    expect(await readdir(root)).toEqual([])
+    await writeFile(join(root, digest), bytes)
+    await expect(downloadPrimaryRuntimeAsset('https://example.invalid/asset', digest, root)).rejects.toThrow(/byte limit/i)
+    expect(download).toHaveBeenCalledTimes(1)
+    expect(await readFile(join(root, digest))).toEqual(bytes)
+  } finally {
+    download.mockRestore()
+    vi.unstubAllEnvs()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it('cancels a response whose declared length exceeds the archive limit', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'runtime-length-'))
+  const cancel = vi.fn()
+  const body = new ReadableStream<Uint8Array>({ cancel })
+  const download = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(body, { headers: { 'Content-Length': '10' } }))
+  vi.stubEnv('DSH_RESOURCE_DOWNLOAD_MAX_BYTES', '8')
+  try {
+    await expect(downloadPrimaryRuntimeAsset('https://example.invalid/asset', '0'.repeat(64), root)).rejects.toThrow(/byte limit/i)
+    expect(cancel).toHaveBeenCalledOnce()
+    expect(await readdir(root)).toEqual([])
+  } finally {
+    download.mockRestore()
+    vi.unstubAllEnvs()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it('discards interrupted downloads and stale partial files before a retry', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'runtime-retry-'))
+  const bytes = Buffer.from('complete archive')
+  const digest = createHash('sha256').update(bytes).digest('hex')
+  const request = vi.spyOn(globalThis, 'fetch')
+  try {
+    await writeFile(join(root, digest + '.partial'), 'previous interrupted download')
+    request.mockResolvedValueOnce(new Response(new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(bytes.subarray(0, 3)) },
+      pull(controller) { controller.error(new Error('connection interrupted')) },
+    })))
+    await expect(downloadPrimaryRuntimeAsset('https://example.invalid/asset', digest, root)).rejects.toThrow('connection interrupted')
+    expect(await readdir(root)).toEqual([])
+    request.mockResolvedValueOnce(new Response('different content'))
+    await expect(downloadPrimaryRuntimeAsset('https://example.invalid/asset', digest, root)).rejects.toThrow('checksum mismatch')
+    expect(await readdir(root)).toEqual([])
+    request.mockResolvedValueOnce(new Response(bytes))
+    await downloadPrimaryRuntimeAsset('https://example.invalid/asset', digest, root)
+    expect(await readFile(join(root, digest))).toEqual(bytes)
+    expect(await readdir(root)).toEqual([digest])
+  } finally {
+    request.mockRestore()
     await rm(root, { recursive: true, force: true })
   }
 })

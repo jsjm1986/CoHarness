@@ -3,11 +3,11 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-08-23-client-derived-tool-presentation.md
 document:
-  en: 8bce0df671b78599c9148bf2fd55346b8d38ba4e
-  zh: e1c67b6fa0ba19d0cd2620fcbe4891ccf3b99d66
+  en: 265c4c65a69611d0f83a34bc6140abe62f1f739a
+  zh: 442f765cf23f09fa1a997c97b1c06a9ad05140a1
 /agent-note-client-derived-presentation-from-raw-session-tool-events:
-  en: de8d02e979715600
-  zh: 1db4d0364c30a7e3
+  en: a2823fbc5554f781
+  zh: 0be69d5695d20b3b
 /agent-note-client-derived-presentation-from-raw-session-tool-events/problem:
   en: 9f34c53e647c69ca
   zh: 551776c7cc9618b5

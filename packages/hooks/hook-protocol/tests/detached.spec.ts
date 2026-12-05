@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createDetachedRuns } from '@deepseek-ai/dsh-hook-protocol'
 
 /** A promise settled from outside, so a test controls exactly when a tracked run finishes. */
@@ -20,6 +20,24 @@ describe('createDetachedRuns', () => {
 
   it('drain with nothing tracked resolves immediately', async () => {
     await expect(createDetachedRuns().drain()).resolves.toBeUndefined()
+  })
+
+  it('returns the withdrawn outcome when a hook starts after drainage', async () => {
+    const detached = createDetachedRuns()
+    const operation = vi.fn(async () => 'executed')
+    await detached.drain()
+    await expect(detached.run(new AbortController().signal, () => 'withdrawn', operation)).resolves.toBe('withdrawn')
+    expect(operation).not.toHaveBeenCalled()
+  })
+
+  it('returns the withdrawn outcome when disposal makes an active hook reject', async () => {
+    const detached = createDetachedRuns()
+    const outcome = detached.run(new AbortController().signal, () => 'withdrawn', signal =>
+      new Promise<string>((_resolve, reject) => {
+        signal.addEventListener('abort', () => { reject(new Error('hook aborted', { cause: signal.reason })) }, { once: true })
+      }))
+    await detached.drain()
+    await expect(outcome).resolves.toBe('withdrawn')
   })
 
   it('drain waits for a tracked run to settle', async () => {

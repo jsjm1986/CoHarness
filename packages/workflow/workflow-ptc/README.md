@@ -52,7 +52,7 @@ The Node PTC provider's `maxPendingCalls` also limits workflow concurrency: chil
 
 ### Results and failures
 
-The script runs with top-level `await`; `meta` and `args` arrive as JSON data. Every `agent()` call uses the provider instance selected at workflow admission and the run's fixed parent. Removing or replacing that provider fails subsequent child starts; start a new workflow to select its replacement. Already admitted children retain their result and cleanup handles. The final lossless-JSON return value becomes the run result; an ordinary child failure resolves `agent()` to `null`.
+The script runs with top-level `await`; `meta` and `args` arrive as JSON data. Every `agent()` call uses the provider instance selected at workflow admission and the run's fixed parent. Removing or replacing that provider fails subsequent child starts; start a new workflow to select its replacement. Already admitted children retain their result and cleanup handles. The final lossless-JSON return value becomes the run result; an ordinary child failure resolves `agent()` to `null`. Starting a child requires capacity under both the per-run cap and the configured Subagent delegation depth for the parent. The host accepts child progress for the admitted run and applies it once in order for that child.
 
 Invalid metadata, an unparseable body, an unavailable provider route or a per-run cap above the ceiling is rejected before a run is published. During execution, hook misuse and tripped cooperative caps fail the workflow. Process failures, unavailable required confinement and PTC output or control limits also fail the run.
 

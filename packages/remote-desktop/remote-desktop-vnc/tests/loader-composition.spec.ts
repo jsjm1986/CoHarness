@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createServer, type Server, type Socket } from 'node:net'
 import { Duplex } from 'node:stream'
+import { once } from 'node:events'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
@@ -20,7 +21,9 @@ import VncRemoteDesktop from '../src/index.ts'
 import { VncGrantStore } from '../src/grants.ts'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 
-const HANDSHAKE = Buffer.concat([Buffer.from('RFB 003.008\n', 'latin1'), Buffer.from([1, 1])])
+const VERSION = Buffer.from('RFB 003.008\n', 'latin1')
+const HANDSHAKE = Buffer.concat([VERSION, Buffer.from([1, 1])])
+const FB_UPDATE_REQUEST = Buffer.from([3, 0, 0, 0, 0, 0, 4, 0, 3, 0])
 const KEY_EVENT = Buffer.from([4, 1, 0, 0, 0, 0, 0, 0x61])
 
 class Loopback extends Duplex {
@@ -64,11 +67,20 @@ afterEach(async () => {
 })
 
 /** A real TCP listener standing in for a VNC endpoint; returns its port and received-byte log. */
-async function fakeVnc(): Promise<{ port: number; received: Buffer[] }> {
+async function fakeVnc(handshake = false): Promise<{ port: number; received: Buffer[] }> {
   const received: Buffer[] = []
   const server = createServer((socket) => {
     sockets.push(socket)
-    socket.on('data', (chunk: Buffer) => received.push(chunk))
+    let stage = 0
+    if (handshake) socket.write(VERSION)
+    socket.on('data', (chunk: Buffer) => {
+      received.push(chunk)
+      if (!handshake) return
+      if (stage === 0) socket.write(Buffer.from([1, 1]))
+      else if (stage === 1) socket.write(Buffer.alloc(4))
+      else if (stage === 2) socket.write(Buffer.alloc(24))
+      stage += 1
+    })
   })
   servers.push(server)
   await new Promise<void>((resolve, reject) => {
@@ -258,7 +270,7 @@ describe('remote-desktop-vnc real composition', () => {
 
     // An external endpoints.json rewrite converges the same way: resolve for
     // the newly published target dials its freshly configured endpoint.
-    const second = await fakeVnc()
+    const second = await fakeVnc(true)
     await writeFile(endpointsFile, JSON.stringify({ endpoints: [
       { nodeId: 'n1', host: '127.0.0.1', port: upstream.port },
       { nodeId: 'n2', host: '127.0.0.1', port: second.port },
@@ -272,8 +284,18 @@ describe('remote-desktop-vnc real composition', () => {
     const session = await svc.attach(request)
     const [browserEnd, clientEnd] = duplexPair()
     const done = svc.serveStream(session.stream.token, clientEnd)
-    browserEnd.write(Buffer.concat([HANDSHAKE, KEY_EVENT]))
-    await vi.waitFor(() => { expect(Buffer.concat(second.received).length).toBeGreaterThanOrEqual(HANDSHAKE.length) }, { timeout: 2_000 })
+    expect((await once(browserEnd, 'data'))[0]).toEqual(VERSION)
+    const send = async (value: Buffer, expected: Buffer): Promise<void> => {
+      const next = once(browserEnd, 'data')
+      browserEnd.write(value)
+      expect((await next)[0]).toEqual(expected)
+    }
+    await send(VERSION, Buffer.from([1, 1]))
+    await send(Buffer.from([1]), Buffer.alloc(4))
+    await send(Buffer.from([1]), Buffer.alloc(24))
+    browserEnd.write(Buffer.concat([KEY_EVENT, FB_UPDATE_REQUEST]))
+    const expected = Buffer.concat([HANDSHAKE, FB_UPDATE_REQUEST])
+    await vi.waitFor(() => { expect(Buffer.concat(second.received)).toEqual(expected) }, { timeout: 2_000 })
     browserEnd.destroy()
     await done
     const received = Buffer.concat(second.received)

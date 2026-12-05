@@ -15,6 +15,9 @@
       "path": "../hmr"
     },
     {
+      "path": "../../context/resource-budget"
+    },
+    {
       "path": "../../core/agent"
     },
     {
@@ -37,6 +40,9 @@
     },
     {
       "path": "../../subprocess/subprocess"
+    },
+    {
+      "path": "../../subprocess/subprocess-local"
     },
     {
       "path": "../../typert/protocol"

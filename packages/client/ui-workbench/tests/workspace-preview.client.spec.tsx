@@ -24,7 +24,7 @@ const extensionlessRequest: WorkspaceResourceOpenRequest = {
 }
 const labels = {
   close: 'Close', reload: 'Reload', reconnecting: 'Reload · reconnecting', ...previewRecoveryLabels, previous: 'Previous', next: 'Next', loading: 'Loading',
-  changed: 'Changed; reload', binary: 'Binary (Base64)', openNative: 'Open in default app',
+  changed: 'Changed; reload', binary: 'Binary (Base64)', openNative: 'Open a copy in the default app', revealOriginal: 'Locate original in file manager',
   imageAlt: (name: string) => `Image preview: ${name}`, imageFailed: 'This image could not be displayed.',
 }
 const zoomLabels = {
@@ -211,13 +211,15 @@ describe('WorkspaceFilePreview', () => {
         resource={resource} close={vi.fn()} labels={labels} zoomLabels={zoomLabels} view={view} />
     }</PreviewResourceBinding>)
     await waitFor(() => { expect(rendered.getByText(/AAEC/)).toBeTruthy() })
-    fireEvent.click(rendered.getByRole('button', { name: 'Open in default app' }))
-    await waitFor(() => { expect(nativeOpen).toHaveBeenCalledOnce() })
+    fireEvent.click(rendered.getByRole('button', { name: 'Open a copy in the default app' }))
+    fireEvent.click(rendered.getByRole('button', { name: labels.revealOriginal }))
+    expect(nativeOpen.mock.calls).toEqual([['open'], ['reveal']])
     // Without the injected gesture the fallback degrades to the bytes preview alone.
     rendered.unmount()
     const plain = renderPreview(read, { readBytes })
     await waitFor(() => { expect(plain.getByText(/AAEC/)).toBeTruthy() })
-    expect(plain.queryByRole('button', { name: 'Open in default app' })).toBeNull()
+    expect(plain.queryByRole('button', { name: labels.openNative })).toBeNull()
+    expect(plain.queryByRole('button', { name: labels.revealOriginal })).toBeNull()
   })
 
   it('surfaces a native-open failure as the preview alert', async () => {
@@ -231,7 +233,7 @@ describe('WorkspaceFilePreview', () => {
         resource={resource} close={vi.fn()} labels={labels} zoomLabels={zoomLabels} view={view} />
     }</PreviewResourceBinding>)
     await waitFor(() => { expect(rendered.getByText(/AAEC/)).toBeTruthy() })
-    fireEvent.click(rendered.getByRole('button', { name: 'Open in default app' }))
+    fireEvent.click(rendered.getByRole('button', { name: 'Open a copy in the default app' }))
     await waitFor(() => { expect(rendered.getByRole('alert').textContent).toBe('path open failed: no handler') })
     // The bounded bytes preview stays up beside the failure.
     expect(rendered.getByText(/AAEC/)).toBeTruthy()

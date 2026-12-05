@@ -47,9 +47,11 @@ kind: "package-reference"
 | `processPath(target)` | 返回该提供方执行世界中的子进程可以打开的规范化绝对路径。该路径有意与不透明的 `targetKey` 分离。 |
 | `fileUrl(target)` | 返回采用执行世界平台语法的规范化 `file:` URI。编码由后端而非宿主进程负责。 |
 | `contains(parent, child)` | 在不公开或解析目标 key 的情况下，检查规范化身份相等或后代包含关系。两个目标都来自该提供方。 |
-| `stat(target, signal?)` | 返回 `FsInfo` 元数据（`version`、`type`、可选 `size`）；目标不存在时返回 `undefined`。绝不返回内容。 |
+| `stat(target, signal?, options?)` | 返回 `FsInfo` 元数据（`version`、`type`、可选 `size`）；目标不存在时返回 `undefined`。绝不返回内容。 若指定 `directoryIdentity: true`，支持的提供方可返回目录的十进制设备号和 inode，供同一执行环境内比较。 |
 | `lstat(path, opts?, signal?)` | 当最后一个路径组件是符号链接时，不跟随该组件，返回 `FsPathInfo` 元数据。该方法采用路径形态，使消费方能在 `resolve` 跟随仓库所有的符号链接进入目标前拒绝它。 |
+| `inspectPath(target, path, cwd, signal?)` | 调用方为已解析的 `target` 授权后，在提供方中检查原始相对路径。返回目标的最新元数据，或报告缺失的路径组件、符号链接、非目录祖先。 |
 | `readText(target, signal?)` | 把整个普通文本文件读取为一个解码后的字符串。负责普通文件检查、UTF-8 解码和二进制/NUL 拒绝（`FS_NOT_TEXT`）。 |
+| `readEditText(target, signal?, maxBytes?)` | 在提供方的 `editMaxBytes`（默认 16 MiB）及调用方更小的限额内读取完整 UTF-8 文本，用于修改预检。文件超限返回 `FS_TOO_LARGE`。 |
 | `streamText(target, signal?)` | 为大文件按解码后的分片流式读取相同文本（跨分片 UTF-8 解码仍由此处负责）；需要字节上限的消费方在消费流时执行该上限。 |
 | `readBytes(target, signal, maxBytes)` | 把完整普通文件按原始字节读出，不做解码或二进制拒绝。`maxBytes` 为必填，在该 seam 上限制完整内容：已知或读取中发现的超限以 `FS_TOO_LARGE` 失败，而不是截断或无界缓冲。 |
 | `readByteRange(target, range, signal?)` | 读取从零开始计数的有界原始字节窗口，不缓存请求范围之外的字节；offset 位于或超过 EOF 时返回空数组。 |

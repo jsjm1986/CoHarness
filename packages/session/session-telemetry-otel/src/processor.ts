@@ -185,7 +185,11 @@ export class ByteBoundedLogProcessor implements LogRecordProcessor {
         this.bytes -= bytes
         await this.send(records)
         // The export callback precedes removal from the SDK concurrency queue.
-        await this.exporter.forceFlush()
+        try {
+          await this.exporter.forceFlush()
+        } catch (error: unknown) {
+          this.warn('Session telemetry exporter flush failed', error instanceof Error ? error : new Error(String(error)))
+        }
       }
     } finally { this.active = undefined }
   }

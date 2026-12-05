@@ -512,3 +512,24 @@ describe('parseAnsiLines: runs spanning lines', () => {
     ]])
   })
 })
+
+it('retains the latest styled prefix, later writes, and the wide glyph at its edge', () => {
+  const text = '\x1b[31mA界B\b\b\b\x1b[42m\x1b[1K\r\x1b[0mx'
+  const spans = parseAnsiLines(text)[0]!
+  expect(spans.map(span => span.text).join('')).toBe('x  B')
+  expect(spans[1]?.style?.backgroundColor).toBeDefined()
+  const partial = parseAnsiLines('abcde\x1b[1K\rxy\x1b[1K\b\x1b[K\t!')[0]!
+  expect(partial.map(span => span.text).join('')).toBe('        !')
+})
+
+it('keeps supported SGR attributes and ignores unrelated terminal modes on redraw', () => {
+  expect(parseAnsiLines('\x1b[1;53;65;73mA\rB\x1b[0m')).toEqual(parseAnsiLines('\x1b[1mA\rB\x1b[0m'))
+})
+
+it('retains characters skipped by a tab and truncates a partially redrawn line', () => {
+  const visible = (input: string) => parseAnsiLines(input)[0]?.map(span => span.text).join('')
+  expect(visible('abcdefghij\r\tX')).toBe('abcdefghXj')
+  expect(visible('abcd\b\x1b[K')).toBe('abc')
+  expect(visible('abc\x1b[1K\x1b[1KX')).toBe('   X')
+  expect(visible('abcd\x1b[1K\b\x1b[1K\b\x1b[1K\b\x1b[K\r\t!')).toBe('        !')
+})

@@ -184,6 +184,8 @@ async function taggedThinkingServer(): Promise<TaggedThinkingServer> {
         'data: {"choices":[{"delta":{"role":"assistant","content":""}}]}',
         'data: {"choices":[{"delta":{"content":"<thinking>"}}]}',
         'data: {"choices":[{"delta":{"content":"plan</thinking>answer"}}]}',
+        'data: {"choices":[{"delta":{"content":" <analysis>"}}]}',
+        'data: {"choices":[{"delta":{"content":" is a literal tag."}}]}',
         'data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":3}}',
         'data: [DONE]',
         '',
@@ -461,6 +463,43 @@ describe('headless stream-json snapshots', () => {
     })
     expect(result.stderr).toBe('')
     await expect(result.stdout).toMatchFileSnapshot(join(snapshotsDir, 'headless-profile', 'startup-hook.expected.txt'))
+  }, LOADER_SMOKE_TEST_TIMEOUT_MS)
+
+  it.each(['claude-code', 'codex'])('records a %s PreToolUse matcher deadline in the product headless profile', async (dialect) => {
+    const overlay = fileURLToPath(new URL('./fixtures/headless-tool-matcher.cordis.yml', import.meta.url))
+    const injectDeadline = new URL('./fixtures/force-hook-matcher-timeout.mjs', import.meta.url).href
+    const result = await runLoaderSmoke({
+      label: `headless ${dialect} matcher deadline snapshot`,
+      tempDirPrefix: 'headless-snapshot-matcher-',
+      binScript: dshBinScript,
+      configPath: overlay,
+      binArgs: ['--profile', 'headless', '--patch', overlay, 'Run the configured tool.'],
+      tsconfigPath,
+      env: {
+        DSH_FIXTURE_HOOK_DIALECT: dialect,
+        DSH_PERMISSION_MODE: 'danger-full-access',
+        DSH_TELEMETRY_DISABLED: '1',
+        NODE_OPTIONS: [process.env.NODE_OPTIONS, `--import=${injectDeadline}`].filter(Boolean).join(' '),
+      },
+      prepare: async (cwd) => {
+        await prepareCliMockFixture(cwd)
+        await writeFile(join(cwd, 'matcher-hooks.json'), JSON.stringify({ hooks: {
+          PreToolUse: [{ matcher: '^bash$', hooks: [{ type: 'command', command: 'printf HOOK_SHOULD_NOT_RUN' }] }],
+        } }))
+      },
+      inspect: async (cwd) => {
+        const [log] = await persistedLogs(cwd, join(cwd, '.dsh', 'sessions'))
+        if (log === undefined) throw new Error('the headless profile did not persist its Session')
+        const audit = parseJsonl(log.content).filter(event => event.type === 'hook/invoked' || event.type === 'hook/result')
+        expect(audit.map(event => event.type)).toEqual(['hook/invoked', 'hook/result'])
+        const [invoked, ended] = audit.map(event => event.data as JsonObject)
+        expect(invoked).toMatchObject({ dialect, point: 'PreToolUse', matcher: '^bash$' })
+        expect(ended).toMatchObject({ point: 'PreToolUse', decision: 'matcher-timed-out' })
+        expect(ended?.handlerId).toBe(invoked?.handlerId)
+        expect(ended).not.toHaveProperty('exitCode')
+      },
+    })
+    await expect(result.stdout).toMatchFileSnapshot(join(snapshotsDir, 'headless-profile', `matcher-timeout-${dialect}.expected.txt`))
   }, LOADER_SMOKE_TEST_TIMEOUT_MS)
 
   it('rejects publication without starting queued input through the product headless profile', async () => {
@@ -811,7 +850,7 @@ describe('headless stream-json snapshots', () => {
           const message = final?.message as JsonObject | undefined
           expect(message?.content).toEqual([
             { type: 'reasoning', text: 'plan' },
-            { type: 'text', text: 'answer' },
+            { type: 'text', text: 'answer <analysis> is a literal tag.' },
           ])
 
           const context = contextFromLogs([actual.content])
@@ -832,7 +871,7 @@ describe('headless stream-json snapshots', () => {
       if (refreshing) await writeFile(taggedThinkingStreamExpected, normalized)
       expect(normalized).toBe(await readFile(taggedThinkingStreamExpected, 'utf8'))
       expect(normalized).toContain('"type":"reasoning","text":"plan"')
-      expect(normalized).toContain('"type":"text","text":"answer"')
+      expect(normalized).toContain('"type":"text","text":"answer <analysis> is a literal tag."')
     } finally {
       await server.close()
     }

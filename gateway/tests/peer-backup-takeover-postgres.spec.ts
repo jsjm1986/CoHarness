@@ -40,6 +40,7 @@ import { GatewayModelBudget } from '../src/gateway-model-budget.ts'
 import { InstanceManager } from '../src/instances.ts'
 import type { RuntimeId } from '../src/runtime-catalog.ts'
 import { testConfig } from './test-config.ts'
+import { createTestContentVolume } from './postgres-content-volume.ts'
 import { postgresTestDatabaseUrl } from './postgres-test-database.mjs'
 import { installLegacyRecoverySchema, upgradeLegacyIsolatedRecovery } from './peer-backup-legacy-isolation-fixture.ts'
 
@@ -57,12 +58,12 @@ describe.skipIf(!controlUrl || !contentUrl || !pgdata || !restic)('operator-appr
   it(
     disasterMode ? 'restores encrypted files after source loss, preserves unavailable source evidence and holds execution for review' : 'restores a real UserDoc and the allocated workspace, fences a genuinely stopped writer, preserves scheduled receipts and resumes only the new epoch',
     async () => {
+      await using sourceVolume = await createTestContentVolume(contentUrl!)
+      await using replacementVolume = await createTestContentVolume(contentUrl!)
       const root = await realpath(await mkdtemp(join(tmpdir(), 'hgw-peer-takeover-')))
-      const targetUrl = new URL(contentUrl!)
-      targetUrl.pathname = '/hgw_replacement_content_test'
       const control = createPostgresPool(controlUrl!, { max: 8 }),
-        source = createPostgresPool(contentUrl!, { max: 3 }),
-        replacement = createPostgresPool(targetUrl.href, { max: 3 })
+        source = createPostgresPool(sourceVolume.url, { max: 3 }),
+        replacement = createPostgresPool(replacementVolume.url, { max: 3 })
       const cfg = testConfig(root, crossDirectory ? { HGW_NODE_AGENT_LEASE_MS: '600000' } : {})
       const signal = AbortSignal.timeout(crossDirectory ? 1050000 : process.env.HGW_TEST_RECOVERY_PLANNED_TRANSFER==='1' ? 120000 : 75000),
         limits = { maxBytes: 32 << 20, maxRows: 5000, reserveBytes: 1 << 20 }

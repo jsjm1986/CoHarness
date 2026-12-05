@@ -12,8 +12,10 @@ import { registerWebhookDispatch } from '../src/webhook.ts'
 const disposers: Array<() => Promise<void>> = []
 afterEach(async () => { for (const dispose of disposers.splice(0)) await dispose() })
 
+type DispatchHandler = (req: IncomingMessage, res: ServerResponse) => void | Promise<void>
+
 interface Fixture {
-  handler: (req: IncomingMessage, res: ServerResponse) => void
+  handler: DispatchHandler
   respond(res: FakeResponse, body: unknown): Promise<{ status: number; json: unknown }>
   principal(value: GatewayRequestPrincipal | undefined): void
   failSession(error: unknown): void
@@ -22,19 +24,21 @@ interface Fixture {
 
 type FakeResponse = ServerResponse & { body: string }
 
-function fixture(options: { withRoute?: boolean; failSession?: unknown } = {}): Fixture {
+function fixture(options: { withRoute?: boolean; failSession?: unknown; signal?: AbortSignal } = {}): Fixture {
+  const owner = new Context()
+  disposers.push(async () => { await owner.fiber.dispose() })
   let principal: GatewayRequestPrincipal | undefined = {
     claims: { purpose: 'webhook-dispatch', expiresAt: Date.now() + 60_000, user: { id: 12 }, scope: { kind: 'personal' } },
   } as GatewayRequestPrincipal
   const sessionCalls: string[] = []
-  let handler: ((req: IncomingMessage, res: ServerResponse) => void) | undefined
+  let handler: DispatchHandler | undefined
   const ctx = {
     inject(_dependencies: readonly string[], callback: (ctx: Context) => void): void { callback(ctx as unknown as Context) },
     get(name: string) {
       if (name === 'connection') {
         return options.withRoute === false ? undefined : {
           http: {
-            handlePrefix(_path: string, route: (req: IncomingMessage, res: ServerResponse) => void) {
+            handlePrefix(_path: string, route: DispatchHandler) {
               handler = route
               return async () => {}
             },
@@ -63,14 +67,10 @@ function fixture(options: { withRoute?: boolean; failSession?: unknown } = {}): 
       },
     },
     sessionTitle: { rename: () => {} },
-    effect(fn: () => () => void | Promise<void>) {
-      const dispose = fn()
-      disposers.push(async () => { await dispose() })
-      return dispose
-    },
+    effect: owner.effect.bind(owner),
     logger: { warn: vi.fn() },
   }
-  registerWebhookDispatch(ctx as unknown as Context, new AbortController().signal)
+  registerWebhookDispatch(ctx as unknown as Context, options.signal ?? new AbortController().signal)
   if (handler === undefined) throw new Error('dispatch route was not registered')
   const route = handler
   return {
@@ -81,7 +81,7 @@ function fixture(options: { withRoute?: boolean; failSession?: unknown } = {}): 
     respond(res, body) {
       const req = postRequest()
       const raw = typeof body === 'string' ? body : JSON.stringify(body)
-      route(req, res)
+      void route(req, res)
       req.push(Buffer.from(raw))
       req.push(null)
       return new Promise((resolve) => {
@@ -187,8 +187,15 @@ it.each([
   pending.push(Buffer.from(JSON.stringify(body)))
   pending.push(null)
   await resolving.promise
-  await presets.dispose()
-  resume.resolve(undefined)
+  let withdrawn = false
+  const withdrawal = presets.dispose().then(() => { withdrawn = true })
+  try {
+    await new Promise(resolve => setImmediate(resolve))
+    expect(withdrawn).toBe(false)
+  } finally {
+    resume.resolve(undefined)
+    await withdrawal
+  }
   await vi.waitFor(() => { expect(removed).toHaveBeenCalledOnce() })
   expect(handler).toBeUndefined()
   await vi.waitFor(() => { expect(cancelled.writableEnded).toBe(true) })
@@ -215,8 +222,9 @@ it.each([undefined,
   const res = fakeResponse()
   const req = new EventEmitter() as IncomingMessage
   req.method = 'POST'
-  f.handler(req, res)
+  const pending = f.handler(req, res)
   req.emit('end')
+  await pending
   await vi.waitFor(() => { expect(res.writableEnded).toBe(true) })
   expect(res.statusCode).toBe(403)
   expect(JSON.parse(res.body)).toEqual({ error: 'webhook-dispatch-required' })
@@ -228,7 +236,7 @@ it('rejects non-POST methods before reading the body', async () => {
   const res = fakeResponse()
   const req = new EventEmitter() as IncomingMessage
   req.method = 'GET'
-  f.handler(req, res)
+  await f.handler(req, res)
   await vi.waitFor(() => { expect(res.writableEnded).toBe(true) })
   expect(res.statusCode).toBe(403)
 })
@@ -249,7 +257,7 @@ it('rejects invalid JSON and schema violations', async () => {
 
 it('rejects oversized bodies while preserving the response channel', async () => {
   const f = fixture()
-  const server = createServer(f.handler)
+  const server = createServer((req, res) => { void f.handler(req, res) })
   disposers.push(() => new Promise<void>((resolve) => { server.close(() => { resolve() }) }))
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject)
@@ -269,6 +277,27 @@ it('admits one Session per valid delivery', async () => {
   expect(result.status).toBe(200)
   expect((result.json as { sessionId: string }).sessionId).toMatch(/^webhook-/)
   expect(f.sessionCalls).toEqual(['permission-set', 'followup'])
+})
+
+it('cancels a pending body read when the HTTP peer disconnects', async () => {
+  const f = fixture()
+  const req = postRequest()
+  const res = fakeResponse()
+  const pending = f.handler(req, res)
+  res.destroy()
+  res.emit('close')
+  await pending
+  expect(req.destroyed).toBe(true)
+  expect(res.writableEnded).toBe(false)
+  expect(f.sessionCalls).toEqual([])
+})
+
+it('refuses requests arriving after the route owner cancels', async () => {
+  const owner = new AbortController()
+  const f = fixture({ signal: owner.signal })
+  owner.abort()
+  await expect(f.respond(fakeResponse(), validBody)).resolves.toEqual({ status: 503, json: { error: 'dispatch-unavailable' } })
+  expect(f.sessionCalls).toEqual([])
 })
 
 it('refuses a project delivery when the collaboration provider is absent', async () => {

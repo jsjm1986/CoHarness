@@ -10,9 +10,9 @@ A Workspace file the sidebar preview cannot render falls back to a bounded read-
 
 ## Decision
 
-The binary fallback in [`WorkspaceFilePreview`](../../../../packages/client/ui-workbench/src/client/components/WorkspaceFilePreview.tsx) now renders an open-in-default-app action above the bytes window, but only when the serving Host can actually open native paths. The action calls `workspaces.openPath` — the same authorized RPC the conversation's `openFile` uses — with the workspace-relative request path resolved against the session's `cwd` via `resolveWorkspacePath`.
+The binary fallback in [`WorkspaceFilePreview`](../../../../packages/client/ui-workbench/src/client/components/WorkspaceFilePreview.tsx) offers the serving desktop’s default application for a verified private copy and its file manager for the Workspace original. Editing the application’s copy leaves the Workspace original unchanged. Both actions call `workspaces.openPath` — the same authorized RPC the conversation's `openFile` uses — with the workspace-relative request path resolved against the session's `cwd` via `resolveWorkspacePath`.
 
-The capability gate mirrors the conversation's `openFile` check exactly: `connection.isLoopback` AND the session's runtime target resolving to `base` AND the host description declaring `executionAuthorityRequired === false` and `canOpenPath`. Remote/Gateway sessions and project runtimes hide the control and the action refuses before the RPC. The inject face exposes the gate as `nativeOpenAvailable()` — evaluated at render time like `filesAvailable`, so a capability arriving after first mount appears on the next render — plus `openNativePath(request)`, which re-validates that the session's current runtime still owns the request before resolving the path (the same ownership fence `openResource` applies).
+The capability gate mirrors the conversation's `openFile` check exactly: `connection.isLoopback` AND the session's runtime target resolving to `base` AND the host description declaring `executionAuthorityRequired === false` and `canOpenPath`. Remote/Gateway sessions and project runtimes hide the control and the action refuses before the RPC. The inject face exposes the gate as `nativeOpenAvailable()` — evaluated at render time like `filesAvailable`, so a capability arriving after first mount appears on the next render — plus `openNativePath(request, action)`, which re-validates that the session's current runtime still owns the request before resolving the path (the same ownership fence `openResource` applies).
 
 The tab passes the gesture down as an optional `nativeOpen` prop; when it is absent the fallback degrades to the bytes preview alone. A rejected open surfaces through the preview's existing alert line while the bounded bytes stay up.
 
@@ -29,7 +29,7 @@ The chooser variant (default app plus registered handlers plus file-manager reve
 
 ## Consequences
 
-- The button appears only in the binary-fallback empty state; image, text, and document previews are unchanged.
+- Both actions appear only in the binary-fallback empty state; image, text, and document previews are unchanged.
 - Capability visibility is render-time evaluated, not reactive: a `canOpenPath` flip between renders shows or hides the control on the next paint, and the action itself rechecks before invoking.
 - No wire, session-log, or Host contract changes; `host.openPath` and `resolveWorkspacePath` are existing authorized paths.
 - The [workspace file-links](../feature/2026-07-31-web-workspace-file-links.md) note still owns the `openPath` rationale and the non-local-client scope this fallback inherits.

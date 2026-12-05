@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/subagent/subagent-in-process-driver/README.md
 document:
-  en: e2480847256d81c13de75e3d5d457cfca78d34e9
-  zh: 2c70fa949dc466a3ab1a0933a9092972ed083345
+  en: f1438f1753751fed8d9d92196c033834e3c077f4
+  zh: 08e54f61f6c41f268c2a34d80b15370be7f9a498
 /:
   en: ffaca00adf3101a2
   zh: 0a51af1cad6486b4
@@ -21,8 +21,8 @@ document:
   en: 7a5cd0230aa2cffe
   zh: 21bb92050ef25dfa
 /deepseek-ai-dsh-subagent-in-process-driver/cancellation-and-ownership:
-  en: b7b2ddfec9730097
-  zh: 4f9fceb1e5f55a1b
+  en: f2c1a9a1a520e8d2
+  zh: 454ab440b27c1b67
 /deepseek-ai-dsh-subagent-in-process-driver/spawn-and-fork-inputs:
   en: 64c5c498b34e25ed
   zh: 3645f9b7e8c03d7c

@@ -198,6 +198,50 @@ describe('standing realms', () => {
     expect(probeMarkers()).toEqual(['realm-a-g1', 'realm-a-g2'])
   })
 
+  it.each(['file', 'declared'] as const)('refuses new inherited bindings under an invalidated %s realm', async (kind) => {
+    const preset = kind === 'file' ? 'probe' : 'declared-remote'
+    if (kind === 'declared') {
+      const unregister = await ctx.agentPresets.register({ id: preset, plugins: [] })
+      ctx.effect(() => unregister)
+    }
+    let generation = 0
+    const realm = 'ssh-inherited'
+    ctx.agentPresets.registerRealm(realm, (scope) => { shadowFs(scope, `joined-${String(++generation)}`) })
+    const parent = await agentOn(ctx, 'before-invalidation', preset, realm)
+    const inherit = (agent: Agent, id: string) => ctx.agents.create({
+      sessionId: SessionId(id), setup: (scope) => { ctx.agentPresets.composeFrom(scope, agent.ctx) },
+    })
+    const existing = await inherit(parent, 'existing-child')
+    ctx.agentPresets.invalidateRealm(realm)
+
+    await expect(inherit(parent, 'new-child')).rejects.toThrow('standing realm was invalidated')
+    expect(environmentForAgent(ctx, existing.agent, 'fs')).toEqual({ marker: 'joined-1' })
+    const replacement = await agentOn(ctx, 'after-invalidation', preset, realm)
+    const joined = await inherit(replacement, 'replacement-child')
+    expect(environmentForAgent(ctx, joined.agent, 'fs')).toEqual({ marker: 'joined-2' })
+    expect(environmentForAgent(ctx, existing.agent, 'fs')).toEqual({ marker: 'joined-1' })
+    await existing.dispose()
+    await joined.dispose()
+  })
+
+  it.each(['file', 'declared'] as const)('joins an independently selected %s preset in the parent realm', async (kind) => {
+    const realm = 'independent-ssh', presetId = kind === 'file' ? 'probe' : 'independent'
+    if (kind === 'declared') {
+      const unregister = await ctx.agentPresets.register({ id: presetId, plugins: [] })
+      ctx.effect(() => unregister)
+    }
+    const hook = vi.fn((scope: Context) => { shadowFs(scope, `independent-${String(hook.mock.calls.length)}`) })
+    ctx.agentPresets.registerRealm(realm, hook)
+    const parent = await agentOn(ctx, 'independent-parent', 'probe', realm)
+    const selected = kind === 'file' ? parent : await agentOn(ctx, 'independent-seed', presetId, realm)
+    const child = await ctx.agents.create({ sessionId: SessionId('independent-child'), setup: async (agentCtx) => {
+      await ctx.agentPresets.composeInParentRealm(agentCtx, parent.ctx, presetId)
+    } })
+    expect(ctx.agentPresets.composedPreset(child.agent.ctx)).toBe(presetId)
+    expect(environmentForAgent(ctx, child.agent, 'fs')).toBe(environmentForAgent(ctx, selected, 'fs'))
+    expect(hook).toHaveBeenCalledTimes(kind === 'file' ? 1 : 2)
+  })
+
   it('does not retire other realms when one is invalidated', async () => {
     const hooks = { a: 0, b: 0 }
     ctx.agentPresets.registerRealm('ssh-a', async (scopeCtx) => { hooks.a += 1; shadowFs(scopeCtx, 'a') })
@@ -269,6 +313,55 @@ describe('standing realms', () => {
     const remote = await agentOn(ctx, 'declared-session', 'declared-remote', 'declared-ssh')
     expect(environmentForAgent(ctx, remote, 'fs')).toEqual({ marker: 'declared-remote' })
     expect(environmentForAgent(ctx, remote, 'subprocess')).toBeUndefined()
+  })
+
+  it('shares an activating declared realm and replaces its retired generation for new joins', async () => {
+    const unregister = await ctx.agentPresets.register({ id: 'declared-remote', plugins: [] })
+    ctx.effect(() => unregister)
+    const started = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    const hook = vi.fn(async (scope: Context) => {
+      const generation = hook.mock.calls.length
+      if (generation === 1) { started.resolve(undefined); await release.promise }
+      shadowFs(scope, `declared-${String(generation)}`)
+    })
+    ctx.agentPresets.registerRealm('declared-ssh', hook)
+    const first = agentOn(ctx, 'declared-first', 'declared-remote', 'declared-ssh')
+    await started.promise
+    const second = agentOn(ctx, 'declared-second', 'declared-remote', 'declared-ssh')
+    release.resolve(undefined)
+    const existing = await Promise.all([first, second])
+    expect(hook).toHaveBeenCalledTimes(1)
+    ctx.agentPresets.invalidateRealm('declared-ssh')
+    const third = await agentOn(ctx, 'declared-third', 'declared-remote', 'declared-ssh')
+    expect(hook).toHaveBeenCalledTimes(2)
+    for (const agent of existing) expect(environmentForAgent(ctx, agent, 'fs')).toEqual({ marker: 'declared-1' })
+    expect(environmentForAgent(ctx, third, 'fs')).toEqual({ marker: 'declared-2' })
+  })
+
+  it('waits for an activating realm to release its effects when the declaration retires', async () => {
+    const unregister = await ctx.agentPresets.register({ id: 'declared-remote', plugins: [] })
+    const started = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    const collected = vi.fn()
+    ctx.agentPresets.registerRealm('declared-ssh', async (scope) => {
+      scope.effect(() => collected)
+      started.resolve(undefined)
+      await release.promise
+    })
+    const join = agentOn(ctx, 'declared-retiring', 'declared-remote', 'declared-ssh')
+    const refused = expect(join).rejects.toThrow('the declared composition is unavailable')
+    await started.promise
+    const completed = vi.fn()
+    const retirement = unregister().then(completed)
+    try {
+      await Promise.resolve()
+      expect(completed).not.toHaveBeenCalled()
+    } finally { release.resolve(undefined) }
+    await refused
+    await retirement
+    expect(collected).toHaveBeenCalledOnce()
+    expect(completed).toHaveBeenCalledOnce()
   })
 
   it('exposes the realm-installed environment through environmentForAgent', async () => {

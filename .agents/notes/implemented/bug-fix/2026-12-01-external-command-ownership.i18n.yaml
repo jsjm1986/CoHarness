@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-01-external-command-ownership.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-01-external-command-ownership.md
+document:
+  en: 40a7f71d5431486c9d8f74a3334b03e098574411
+  zh: ea3aa951aad9e72131edede14f9ed160c6d4c3cf
+/agent-note-bind-external-command-executions-to-their-owners:
+  en: 70e9084a146244bd
+  zh: df9376f0f4c125ae
+/agent-note-bind-external-command-executions-to-their-owners/problem:
+  en: 6cbe4cddb8eb1bc9
+  zh: ea8b9b24302aaffb
+/agent-note-bind-external-command-executions-to-their-owners/decision:
+  en: 0886f5a663384294
+  zh: 8142853f5293b0ab
+/agent-note-bind-external-command-executions-to-their-owners/alternatives-considered:
+  en: 65d5d107881d5655
+  zh: 0cd0a81b7fc432ad
+/agent-note-bind-external-command-executions-to-their-owners/consequences:
+  en: 2f86ee46df0ed711
+  zh: b28f5af77f682973

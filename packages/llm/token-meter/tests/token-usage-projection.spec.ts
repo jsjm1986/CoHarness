@@ -207,6 +207,16 @@ describe('tokenUsage session projection', () => {
     })
   })
 
+  it('keeps the last representable totals when individually valid samples would overflow', async () => {
+    const { ctx, session } = await harness()
+    startStep(session, 1, 1)
+    finalUsage(session, { inputTokens: Number.MAX_SAFE_INTEGER, outputTokens: 0 }, 1, 1)
+    startStep(session, 1, 2)
+    finalUsage(session, { inputTokens: 1, outputTokens: 1 }, 1, 2)
+    expect(projected(ctx, session)).toEqual({ ...ZERO, uncachedInputTokens: Number.MAX_SAFE_INTEGER })
+    await ctx.fiber.dispose()
+  })
+
   it('retains a usage chunk when the request produces no final assistant message', async () => {
     const { ctx, session } = await harness()
     startStep(session, 1, 1)
@@ -468,7 +478,7 @@ describe('contextPressure session projection', () => {
     const checkpoint = JSON.parse(JSON.stringify(
       ctx.sessionProjections.checkpoint(session),
     )) as ReturnType<typeof ctx.sessionProjections.checkpoint>
-    expect(checkpoint.contextPressure?.ver).toBe(5)
+    expect(checkpoint.contextPressure?.ver).toBe(6)
 
     await meterFiber.dispose()
     expect(ctx.sessionProjections.snapshot(session).values).not.toHaveProperty('contextPressure')

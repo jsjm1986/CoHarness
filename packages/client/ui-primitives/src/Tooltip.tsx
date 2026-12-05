@@ -132,6 +132,16 @@ export function Tooltip({ label, shortcutKeys, side = 'right', align = 'center',
       el.dataset.side = placement
       el.style.visibility = 'visible'
     }
+    if (typeof ResizeObserver === 'undefined') {
+      const measure = (): void => {
+        const { width, height } = el.getBoundingClientRect()
+        size = { inlineSize: width, blockSize: height }
+        fit()
+      }
+      measure()
+      window.addEventListener('resize', measure)
+      return () => { window.removeEventListener('resize', measure) }
+    }
     const observer = new ResizeObserver((entries) => {
       size = entries[0]?.borderBoxSize[0]
       fit()

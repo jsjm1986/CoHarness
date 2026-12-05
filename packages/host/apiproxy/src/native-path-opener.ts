@@ -6,6 +6,7 @@ export {
   openNativeAssociatedPath,
   openNativeFileApplication,
   openNativePath,
+  openNativeDirectory,
   openNativeTextFile,
   revealNativePath,
 } from '@deepseek-ai/dsh-native-command'

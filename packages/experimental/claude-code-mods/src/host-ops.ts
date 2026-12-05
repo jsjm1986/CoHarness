@@ -86,6 +86,8 @@ export interface HostOpsOptions {
   readonly aliases: ToolNameAliases
   /** Default `$.process.run` timeout in milliseconds. */
   readonly processTimeoutMs: number
+  /** Deployment ceiling for a mod-provided process or HTTP timeout. */
+  readonly maxProcessTimeoutMs: number
   /**
    * Disposers of registrations mods made, keyed by the session they were scoped to
    * (`''` for global ones), so bridge disposal undoes them and a disposed agent's
@@ -166,6 +168,13 @@ function sizeOf(info: { size?: number } | undefined): number {
  * @returns engine behaviors by event name.
  */
 export function createHostOps(options: HostOpsOptions): OpTable<AgentBinding> {
+  function timeoutFor(value: unknown): number {
+    if (value === undefined) return options.processTimeoutMs
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0 || value > options.maxProcessTimeoutMs) {
+      throw new TypeError(`timeoutMs must be an integer between 1 and ${options.maxProcessTimeoutMs}`)
+    }
+    return value
+  }
   const { ctx, aliases } = options
   let storeDomain: Promise<Domain<typeof storeDomainSpec>> | undefined
 
@@ -505,7 +514,7 @@ export function createHostOps(options: HostOpsOptions): OpTable<AgentBinding> {
         throw new TypeError('$.process.run needs a non-empty argv list of strings')
       }
       const settings = record(init)
-      const timeoutMs = typeof settings.timeoutMs === 'number' ? settings.timeoutMs : options.processTimeoutMs
+      const timeoutMs = timeoutFor(settings.timeoutMs)
       const cwd = typeof settings.cwd === 'string' ? settings.cwd : await currentDirectory(context.binding.agent, context.signal) ?? process.cwd()
       const env = typeof settings.env === 'object' && settings.env !== null ? settings.env as Record<string, string> : undefined
       const deadline = AbortSignal.any([context.signal, AbortSignal.timeout(timeoutMs)])
@@ -517,22 +526,28 @@ export function createHostOps(options: HostOpsOptions): OpTable<AgentBinding> {
         signal: deadline,
         ...env === undefined ? {} : { env },
       })
-      const outcome = await handle.done
-      if (deadline.aborted) throw new Error(`$.process.run: ${argv[0]} did not exit within ${timeoutMs} ms`)
-      /* v8 ignore next -- a Windows child reports an exit code even when terminated; POSIX coverage owns this branch */
-      if (outcome.exitCode === null) throw new Error(`$.process.run: ${argv[0]} was terminated by signal ${String(outcome.signal)}`)
-      return {
-        exitCode: outcome.exitCode,
-        stdout: readOutput(handle.collected.stdout),
-        stderr: readOutput(handle.collected.stderr),
-      } satisfies ProcessRunResult
+      try {
+        const outcome = await handle.done
+        context.signal.throwIfAborted()
+        if (deadline.aborted) throw new Error(`$.process.run: ${argv[0]} did not exit within ${timeoutMs} ms`)
+        /* v8 ignore next -- a Windows child reports an exit code even when terminated; POSIX coverage owns this branch */
+        if (outcome.exitCode === null) throw new Error(`$.process.run: ${argv[0]} was terminated by signal ${String(outcome.signal)}`)
+        return {
+          exitCode: outcome.exitCode,
+          stdout: readOutput(handle.collected.stdout),
+          stderr: readOutput(handle.collected.stderr),
+        } satisfies ProcessRunResult
+      } finally {
+        handle.terminate()
+        await handle.waitForExit()
+      }
     },
 
     // ---- network ----
     'http.fetch': async (input, context) => {
       const { url, init } = record(input)
       const settings = record(init)
-      const timeoutMs = typeof settings.timeoutMs === 'number' ? settings.timeoutMs : options.processTimeoutMs
+      const timeoutMs = timeoutFor(settings.timeoutMs)
       const response = await fetch(requireString(url, '$.http.fetch url'), {
         ...typeof settings.method === 'string' ? { method: settings.method } : {},
         ...typeof settings.headers === 'object' && settings.headers !== null ? { headers: settings.headers as Record<string, string> } : {},

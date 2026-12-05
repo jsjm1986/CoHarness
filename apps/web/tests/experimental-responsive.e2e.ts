@@ -20,12 +20,15 @@ describe('web e2e: opt-in plugin responsive pages', () => {
   let browser: Browser
   let scratch: string
   let translationServer: Server
+  const longReasoning = 'Consider each part of the task carefully. '.repeat(7) + 'End of the full reasoning. '
+  let translations = 0
   let translationFailure = false
   let translationGate: Promise<void> | undefined
   beforeAll(async () => {
     scratch = await mkdtemp(join(tmpdir(), 'dsh-experimental-responsive-'))
     const overlay = join(scratch, 'plugins.patch.yml')
     translationServer = createServer((request, response) => {
+      translations++
       request.resume()
       const reply = () => {
         response.writeHead(translationFailure ? 503 : 200, { 'content-type': 'application/json' })
@@ -43,7 +46,7 @@ describe('web e2e: opt-in plugin responsive pages', () => {
     const plugins = ['forge', 'forge-session', 'worktree', 'client-ui-forge', 'session-inspector']
     await writeFile(overlay, '- insert:\n' + plugins.map(name =>
       `    - id: responsive-${name}\n      name: '@deepseek-ai/dsh-experimental-${name}'\n`).join('')
-      + `- id: translator\n  config:\n    googleEndpoint: '${translationOrigin}/google'\n    bingEndpoint: '${translationOrigin}/bing'\n`)
+      + `- id: translator\n  config:\n    googleEndpoint: '${translationOrigin}/google'\n    bingEndpoint: '${translationOrigin}/bing'\n- id: cot-translation\n  config:\n    maxReasoningChars: 256\n`)
     const bundles = ['agent-team-profile', 'cot-translation-bundle']
     scaffold = await launchWebScaffold({
       workbench: true,
@@ -56,7 +59,7 @@ describe('web e2e: opt-in plugin responsive pages', () => {
     await writeFile(join(scaffold.workspaceCwd, 'responsive-preview.txt'), 'A local change that remains readable on every viewport.\n')
     await seedSession(scaffold, await readFile(await selectedSessionFixture(
       fileURLToPath(new URL('../../../snapshots/web/fresh-round-trip/session.v7.jsonl', import.meta.url)),
-    ), 'utf8'), 'experimental-responsive')
+    ), 'utf8').then(text => text.replace('"type":"reasoning","text":"', '"type":"reasoning","text":"' + longReasoning)), 'experimental-responsive')
     browser = await responsiveBrowser.launch()
   }, 120_000)
   afterAll(async () => {
@@ -131,7 +134,13 @@ describe('web e2e: opt-in plugin responsive pages', () => {
       await language.fill('zh')
       await save.click()
       const failure = detail.getByText('The deployment did not accept these values; they were left for you to correct.', { exact: true })
-      await failure.waitFor()
+      try {
+        await failure.waitFor()
+      } catch (error) {
+        const detailText = (await detail.innerText()).slice(0, 600)
+        console.error(`[responsive evidence] detail=${JSON.stringify(detailText)}`)
+        throw error
+      }
       expect(await language.inputValue()).toBe('zh')
       for (const viewport of responsiveViewports) {
         await page.setViewportSize(viewport)
@@ -148,6 +157,23 @@ describe('web e2e: opt-in plugin responsive pages', () => {
       await saveFailureShot(page, `experimental-responsive-${responsiveBrowserName}`)
       console.log(await page.locator('body').ariaSnapshot())
       throw error
+    } finally { await page.close() }
+  })
+
+  it('renders the complete over-budget original without a translation request', async () => {
+    const page = await open()
+    try {
+      await expandTurnProcesses(page)
+      for (const title of await page.locator('[data-step-process] [data-process-activity][aria-expanded="false"]').all()) await title.click()
+      const before = translations
+      await page.getByRole('button', { name: /^Thinking / }).first().click()
+      const body = page.locator('[data-cot-translation][data-translation-state="limited"]')
+      await body.waitFor()
+      expect(await body.textContent()).toContain(longReasoning.trim())
+      expect(await body.getAttribute('data-translation-view')).toBe('original')
+      expect(translations).toBe(before)
+      await compareOrRefreshGolden(join(REPO_ROOT, 'apps/web/tests/expected/experimental-responsive/translation-limit.expected.md'),
+        await captureStableAria(page, '[data-translation-state="limited"] [role="status"]', scaffold.workspaceCwd), webSnapshotMode())
     } finally { await page.close() }
   })
 

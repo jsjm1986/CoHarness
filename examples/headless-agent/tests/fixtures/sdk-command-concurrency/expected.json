@@ -1,0 +1,12 @@
+[
+  {
+    "command": "compact",
+    "finishReason": "completed",
+    "finalResponse": "Turn summarized."
+  },
+  {
+    "command": "plan",
+    "finishReason": "completed",
+    "finalResponse": "Plan state updated."
+  }
+]

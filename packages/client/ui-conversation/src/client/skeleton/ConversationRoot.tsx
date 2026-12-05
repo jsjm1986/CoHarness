@@ -327,6 +327,10 @@ export function ConversationContent({
     const scroller = seat?.parentElement ?? null
     seatScroller.current = scroller
     if (seat === null || scroller === null) return
+    if (typeof ResizeObserver === 'undefined') {
+      scroller.setAttribute('data-composer-flow', '')
+      return
+    }
     let height: number | undefined
     let available: number | undefined
     seatObserver.current = new ResizeObserver((entries) => {
@@ -606,19 +610,30 @@ export function ConversationContent({
       root.style.setProperty('--dsh-chat-user-width', value)
     }
   }, [])
-  const rootObserver = useRef<ResizeObserver | null>(null)
+  const stopRootResize = useRef<(() => void) | undefined>(undefined)
   const rootResizeRef = useCallback((root: HTMLDivElement | null): void => {
-    rootObserver.current?.disconnect()
-    rootObserver.current = null
+    stopRootResize.current?.()
+    stopRootResize.current = undefined
     rootRef.current = root
     observedWidth.current = undefined
     if (root === null) return
-    rootObserver.current = new ResizeObserver(([entry]) => {
+    if (typeof ResizeObserver === 'undefined') {
+      const measure = (): void => {
+        observedWidth.current = root.getBoundingClientRect().width
+        publishCommittedWidth(root, observedWidth.current)
+      }
+      measure()
+      window.addEventListener('resize', measure)
+      stopRootResize.current = () => { window.removeEventListener('resize', measure) }
+      return
+    }
+    const observer = new ResizeObserver(([entry]) => {
       if (entry === undefined) return
       observedWidth.current = entry.borderBoxSize[0]?.inlineSize ?? entry.contentRect.width
       publishCommittedWidth(root, observedWidth.current)
     })
-    rootObserver.current.observe(root, { box: 'border-box' })
+    observer.observe(root, { box: 'border-box' })
+    stopRootResize.current = () => { observer.disconnect() }
   }, [publishCommittedWidth])
   useEffect(() => {
     const root = rootRef.current
@@ -763,16 +778,22 @@ export function ConversationRoot(props: ConversationRootProps) {
     const node = root.current
     if (node === null) return
     let frame: number | undefined
-    const observer = new ResizeObserver(() => {
+    const schedule = (): void => {
       if (frame !== undefined) return
       frame = requestAnimationFrame(() => {
         frame = undefined
         const next = node.getBoundingClientRect().width
         if (next > 0) setWidth(next)
       })
-    })
-    observer.observe(node)
-    return () => { observer.disconnect(); if (frame !== undefined) cancelAnimationFrame(frame) }
+    }
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(schedule)
+    if (observer === undefined) { schedule(); window.addEventListener('resize', schedule) }
+    else observer.observe(node)
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', schedule)
+      if (frame !== undefined) cancelAnimationFrame(frame)
+    }
   }, [workbench])
   const drag = useRef<{ pointerId: number; index: number; x: number; width: number; total: number; ratios: number[] } | null>(null)
   // Esc mid-drag abandons the gesture: the live ratios roll back to the

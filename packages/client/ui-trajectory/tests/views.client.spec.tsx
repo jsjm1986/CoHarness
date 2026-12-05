@@ -40,6 +40,8 @@ import {
   TrajectoryView, type TrajectoryViewInjected,
 } from '../src/client/TrajectoryView.tsx'
 import { createTrajectoryDurationStore } from '../src/client/duration-store.ts'
+import { createTrajectoryWrapStore } from '../src/client/wrap-store.ts'
+import { TrajectorySearchIndex } from '../src/client/trajectory-search-index.ts'
 import type { TrajectorySnapshot } from '../src/client/trajectory-contract.ts'
 import { deriveTrajectoryTimeline } from '../src/client/timeline.ts'
 import { t as tTrajectory, tZh } from './locale.client.ts'
@@ -231,11 +233,12 @@ async function bench(snapshot = historySnapshot(NODES)) {
     resolveImage: () => Promise.resolve('blob:stub'),
     peekImage: () => undefined,
   } as never)
-  ctx.provide('settingsScope', { bind: () => stubSettingsScope().scope, developerTools: stubDeveloperTools().preference } as never)
+  const settings = stubSettingsScope()
+  ctx.provide('settingsScope', { bind: () => settings.scope, developerTools: stubDeveloperTools().preference } as never)
   ctx.plugin({ inject: [...localeInject], apply: localeApply })
   const fiber = ctx.plugin({ inject: [...inject], apply })
   await fiber.await()
-  return { ctx, slots, fiber, loadOlder, sessionStore }
+  return { ctx, slots, fiber, loadOlder, sessionStore, settings }
 }
 
 /** Tab projection twin of apply's viewTabs (the render-side consumption path). */
@@ -462,6 +465,10 @@ describe('tab switching in ConversationRoot', () => {
     const labelOf = () => tabsOf(b.slots).find(tab => tab.id === 'trajectory')?.label
     expect(labelOf()).toBe('Trajectory')
     const locale = b.ctx.get('locale') as { setLocale(id: string): void }
+    locale.setLocale('zh')
+    expect(b.settings.set).not.toHaveBeenCalled()
+    expect(labelOf()).toBe('Trajectory')
+    b.settings.publish({ status: 'ready', writable: true })
     locale.setLocale('zh')
     expect(labelOf()).toBe('轨迹')
     locale.setLocale('en')
@@ -1232,6 +1239,54 @@ describe('TrajectoryView state', () => {
     expect(within(screen.getByRole('tabpanel')).getByText(status)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '助手消息' }))
     expect(within(screen.getByRole('tabpanel')).getByText(status)).toBeTruthy()
+  })
+
+  it('filters new stream text immediately while indexing settled history only on demand', () => {
+    const index = vi.spyOn(TrajectorySearchIndex.prototype, 'search')
+    const initial = historySnapshot(NODES)
+    const trajectory = initial.views.get('trajectory')!
+    const read = (text: string) => historySnapshot(NODES, {
+      ...trajectory, partial: { turn: 3, step: 1, blocks: [{ kind: 'text', text }] },
+    })
+    const store = createSnapshotStore(read('waiting'))
+    try {
+      render(<TrajectoryView
+        {...standaloneProps([])} {...standalonePreferences()}
+        useSession={bindSnapshotSelector(store)}
+        loadOlder={() => Promise.resolve(false)} ensureHistoryDetail={() => Promise.resolve()}
+      />)
+      act(() => { store.set(read('partial')) })
+      expect(index).not.toHaveBeenCalled()
+      const search = screen.getByRole('searchbox')
+      fireEvent.change(search, { target: { value: 'NEEDLE' } })
+      expect(index).toHaveBeenCalledTimes(2)
+      expect(screen.queryByRole('row', { name: /needle/i })).toBeNull()
+      index.mockClear()
+      act(() => { store.set(read('partial needle')) })
+      expect(screen.getByRole('row', { name: /partial needle/i })).toBeTruthy()
+      expect(index).toHaveBeenCalledTimes(1)
+      expect(index.mock.calls[0]?.[0].map(turn => turn.turn)).toEqual([3])
+      act(() => { store.set(read('stream replaced')) })
+      expect(screen.queryByRole('row', { name: /needle/i })).toBeNull()
+      fireEvent.change(search, { target: { value: '' } })
+      index.mockClear()
+      act(() => { store.set(read('unfiltered')) })
+      expect(index).not.toHaveBeenCalled()
+    } finally {
+      index.mockRestore()
+    }
+  })
+
+  it.each([
+    ['dsh.trajectory.duration', createTrajectoryDurationStore],
+    ['dsh.trajectory.wrap', createTrajectoryWrapStore],
+  ] as const)('restores only boolean values for %s', (key, create) => {
+    for (const value of ['false', null, {}]) {
+      localStorage.setItem(key, JSON.stringify(value))
+      expect(create().getSnapshot()).toBe(false)
+    }
+    create().set(true)
+    expect(create().getSnapshot()).toBe(true)
   })
 
   it('persists the duration preference through the runtime snapshot-store seam', () => {

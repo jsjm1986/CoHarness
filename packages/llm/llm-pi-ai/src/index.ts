@@ -55,7 +55,7 @@
  * @module @deepseek-ai/dsh-llm-pi-ai
  */
 
-import type { Context } from '@deepseek-ai/cordis'
+import { FiberState, type Context } from '@deepseek-ai/cordis'
 import { authContextFrom, credentialStoreFrom } from './auth.ts'
 import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
 import { assertUsableApiKey, LlmEndpointResolutionCache, LlmError, resolveImageAttachmentAccess } from '@deepseek-ai/dsh-llm'
@@ -70,7 +70,7 @@ import type {
 import { installSettingsSection, settingsNamespace } from '@deepseek-ai/dsh-settings'
 import { deepEqualJson } from '@deepseek-ai/dsh-util-values'
 import { PiAiAdapter } from './adapter.ts'
-import { catalogProvider, catalogProviderIds, SUPPORTED_THINKING_FORMATS } from './catalog.ts'
+import { createCatalogProviders, SUPPORTED_THINKING_FORMATS } from './catalog.ts'
 import { providerDefaultsOf } from './provider-data.ts'
 import { assertServiceable, Config, resolveProfiles } from './config.ts'
 import type {
@@ -158,10 +158,10 @@ function managedModel(model: ManagedModelProfile): PiAiModelProfile {
 }
 
 function managedProfiles(snapshot: ModelProviderConfigSnapshot | undefined): Record<string, PiAiProviderProfile> {
-  return Object.fromEntries((snapshot?.providers ?? []).map((provider: ManagedModelProviderProfile) => [
-    provider.provider,
-    {
-      ...(provider.profile as Partial<PiAiProviderProfile> | undefined),
+  return Object.fromEntries((snapshot?.providers ?? []).map((provider: ManagedModelProviderProfile) => {
+    const { apiKeyEnv: _legacyRef, ...profile } = (provider.profile ?? {}) as Partial<PiAiProviderProfile>
+    const registered: PiAiProviderProfile = {
+      ...profile,
       ...provider.defaultContextWindow === undefined ? {} : { defaultContextWindow: provider.defaultContextWindow },
       ...provider.defaultMaxTokens === undefined ? {} : { defaultMaxTokens: provider.defaultMaxTokens },
       ...provider.defaultInput === undefined ? {} : { defaultInput: [...provider.defaultInput] },
@@ -179,19 +179,9 @@ function managedProfiles(snapshot: ModelProviderConfigSnapshot | undefined): Rec
       baseURL: provider.baseURL,
       ...provider.credentialRef === undefined ? {} : { apiKeyEnv: provider.credentialRef },
       models: provider.models.map(managedModel),
-    },
-  ]))
-}
-
-/** Return ownership metadata for a managed route without leaking it into pi-ai config. */
-function managedProviderMeta(snapshot: ModelProviderConfigSnapshot | undefined): ReadonlyMap<string, {
-  management: 'organization' | 'project'
-  projectId?: number
-}> {
-  return new Map((snapshot?.providers ?? []).map(provider => [provider.provider, {
-    management: provider.scope === 'project' ? 'project' : 'organization',
-    ...provider.projectId === undefined ? {} : { projectId: provider.projectId },
-  }]))
+    }
+    return [provider.provider, registered]
+  }))
 }
 
 function assertReservedRoutes(config: Config): void {
@@ -201,7 +191,7 @@ function assertReservedRoutes(config: Config): void {
     throw new Error(`llm-pi-ai: provider route "${reserved}" is reserved for organization configuration or managed project configuration`)
   }
   const reservedCredential = Object.entries(config.providers ?? {}).find(([, profile]) =>
-    profile.apiKeyEnv?.startsWith(ORGANIZATION_CREDENTIAL_PREFIX) === true)
+    profile.apiKeyEnv?.toUpperCase().startsWith(ORGANIZATION_CREDENTIAL_PREFIX) === true)
   if (reservedCredential !== undefined) {
     throw new Error(
       `llm-pi-ai: credential reference "${reservedCredential[1].apiKeyEnv}" is reserved for organization configuration`,
@@ -209,9 +199,9 @@ function assertReservedRoutes(config: Config): void {
   }
 }
 
-function assertPersonalProfiles(config: Config, previous?: Config): void {
+function assertPersonalProfiles(config: Config, previous: Config, installed: ReturnType<typeof createCatalogProviders>): void {
   assertReservedRoutes(config)
-  assertServiceable(config, previous)
+  assertServiceable(config, previous, installed)
 }
 
 /**
@@ -243,17 +233,16 @@ function registrationFacts(profiles: ReadonlyMap<string, ResolvedPiAiProviderPro
  * stored against a withheld provider editable and deletable rather than
  * stranded in the settings document with nothing on the page to remove it.
  * @param profiles - the currently resolved provider profiles.
+ * @param installed - the adapter's installed providers.
  * @returns the directory entries in catalog order, declared routes last.
  */
 function directoryEntries(
   profiles: ReadonlyMap<string, ResolvedPiAiProviderProfile>,
-  managed: ModelProviderConfigSnapshot | undefined,
+  installed: ReturnType<typeof createCatalogProviders>,
 ): LlmConfigurableProvider[] {
-  const catalog = new Set(catalogProviderIds())
   const entries = new Map<string, LlmConfigurableProvider>()
-  const managedMeta = managedProviderMeta(managed)
   const declare = (provider: string, displayName: string, error?: string): void => {
-    const metadata = managedMeta.get(provider)
+    const catalog = installed.get(provider)
     entries.set(provider, {
       provider,
       displayName,
@@ -262,21 +251,14 @@ function directoryEntries(
       // Membership of the installed catalog, not of the settings document:
       // narrowing a shipped provider's models stores a profile too, and that
       // route is still one pi-ai knows.
-      declared: !catalog.has(provider),
-      ...(() => {
-        const installed = catalogProvider(provider)
-        return installed === undefined ? {} : providerDefaultsOf(installed)
-      })(),
-      ...metadata === undefined ? {} : {
-        management: metadata.management,
-        ...metadata.projectId === undefined ? {} : { projectId: metadata.projectId },
-      },
+      declared: catalog === undefined,
+      ...catalog === undefined ? {} : providerDefaultsOf(catalog),
       ...error === undefined ? {} : { error },
     })
   }
-  for (const provider of catalog) declare(provider, provider)
+  for (const provider of installed.keys()) declare(provider, provider)
   for (const [provider, profile] of profiles) {
-    if (!provider.startsWith(ORGANIZATION_PROVIDER_PREFIX)) {
+    if (!provider.startsWith(ORGANIZATION_PROVIDER_PREFIX) && !provider.startsWith(PROJECT_PROVIDER_PREFIX)) {
       declare(provider, profile.displayName, profile.catalogError)
     }
   }
@@ -285,6 +267,10 @@ function directoryEntries(
 
 /** Register one generic pi-ai adapter for all configured provider routes. */
 export function apply(ctx: Context, config: Config): void {
+  assertReservedRoutes(config)
+  const installed = createCatalogProviders()
+  const initialManaged = ctx.get('modelProviderConfig')
+  let readManaged = (): ModelProviderConfigSnapshot | undefined => initialManaged?.snapshot()
   let current: () => Config = () => config
   let lastRaw: Config | undefined
   let lastManaged: ModelProviderConfigSnapshot | undefined
@@ -303,13 +289,13 @@ export function apply(ctx: Context, config: Config): void {
    */
   const profiles = (): ReadonlyMap<string, ResolvedPiAiProviderProfile> => {
     const raw = current()
-    const managed = ctx.get('modelProviderConfig')?.snapshot()
+    const managed = readManaged()
     if (raw === lastRaw && managed === lastManaged && memoized !== undefined) return memoized
     // Deferred resolution keeps catalog drift a per-route diagnostic the
     // directory can show instead of a resolution failure that strands every
     // route in the namespace; managed profiles never pass section validation,
     // so this is also the only posture their errors can take.
-    const next = resolveProfiles({ ...raw.providers, ...managedProfiles(managed) }, 'deferred')
+    const next = resolveProfiles({ ...raw.providers, ...managedProfiles(managed) }, 'deferred', installed)
     endpointCache.clear()
     lastRaw = raw
     lastManaged = managed
@@ -321,6 +307,7 @@ export function apply(ctx: Context, config: Config): void {
   const resolveApiKey = async (
     provider: string,
     profile: ResolvedPiAiProviderProfile,
+    signal?: AbortSignal,
   ): Promise<{ value: string; source: string } | undefined> => {
     const ref = profile.apiKeyEnv
     // Only a profile that names no credential at all defers to pi-ai's
@@ -330,11 +317,14 @@ export function apply(ctx: Context, config: Config): void {
     // deployment meant to authenticate differently.
     if (ref === undefined) return undefined
     const credentials = ctx.get('credentials')
+    const managed = provider.startsWith(ORGANIZATION_PROVIDER_PREFIX) || provider.startsWith(PROJECT_PROVIDER_PREFIX)
+    const model = managed && profile.baseURL !== undefined ? { provider, baseURL: profile.baseURL } : undefined
     const resolved = credentials !== undefined
-      ? await credentials.resolve(ref)
+      ? await credentials.resolve(ref, model, signal)
       // Without the seam the environment is the whole credential plane.
       : launchEnvironmentOf(ctx).get(ref)
-    if (resolved !== undefined && resolved.value.length > 0) return {
+    if (resolved !== undefined && resolved.value.length > 0
+      && (!managed || resolved.source === 'organization' || resolved.source === 'project')) return {
       value: assertUsableApiKey(resolved.value, 'llm-pi-ai', ref),
       source: resolved.source,
     }
@@ -377,7 +367,7 @@ export function apply(ctx: Context, config: Config): void {
   let directory: DirectoryRegistrationHandle | undefined
   let directoryFacts: unknown
   const ensureDirectory = (): void => {
-    const entries = directoryEntries(profiles(), ctx.get('modelProviderConfig')?.snapshot())
+    const entries = directoryEntries(profiles(), installed)
     if (deepEqualJson(entries, directoryFacts)) return
     // Atomic replace, never dispose-then-register: a route another adapter
     // family already declares (a profile keyed `deepseek-official`) would
@@ -395,14 +385,18 @@ export function apply(ctx: Context, config: Config): void {
   /** Host-owned request inputs for discovery of one configured route. */
   const storedDiscoveryProfile = (
     provider: string | undefined,
+    signal?: AbortSignal,
   ): StoredModelDiscoveryProfile | undefined => {
     if (provider === undefined) return undefined
     const profile = profiles().get(provider)
     if (profile === undefined) return undefined
     return {
+      baseURL: profile.baseURL,
+      api: profile.api,
+      managed: provider.startsWith(ORGANIZATION_PROVIDER_PREFIX) || provider.startsWith(PROJECT_PROVIDER_PREFIX),
       headers: profile.headers,
       resolveApiKey: async () => {
-        const resolved = await resolveApiKey(provider, profile)
+        const resolved = await resolveApiKey(provider, profile, signal)
         return typeof resolved === 'object' ? resolved.value : resolved
       },
     }
@@ -415,7 +409,7 @@ export function apply(ctx: Context, config: Config): void {
   // Host rather than widening the discovery request.
   ctx.llm.registerModelDiscovery(NS, (request, signal) => discoverModels(
     { ...request, ...signal === undefined ? {} : { signal } },
-    () => storedDiscoveryProfile(request.provider),
+    () => storedDiscoveryProfile(request.provider, signal),
     endpointCache,
   ))
   // Route effects bind to this apply fiber via the stable `ctx` reference,
@@ -465,6 +459,15 @@ export function apply(ctx: Context, config: Config): void {
   }
 
   ctx.inject(['modelProviderConfig'], (mctx) => {
+    const source = mctx.modelProviderConfig
+    const read = (): ModelProviderConfigSnapshot => source.snapshot()
+    readManaged = read
+    mctx.effect(() => () => {
+      if (readManaged !== read) return
+      readManaged = () => undefined
+      const state = ctx.fiber.state
+      if (state !== FiberState.UNLOADING && state !== FiberState.DISPOSED && state !== FiberState.FAILED) applyProfileChange()
+    }, 'Withdraw managed model routes')
     mctx.on('model-provider-config/updated', () => {
       applyProfileChange()
     })
@@ -482,9 +485,9 @@ export function apply(ctx: Context, config: Config): void {
       // this namespace.
       if (registering) {
         assertReservedRoutes(value)
-        resolveProfiles(value.providers, 'deferred')
+        resolveProfiles(value.providers, 'deferred', installed)
       } else {
-        assertPersonalProfiles(value, current())
+        assertPersonalProfiles(value, current(), installed)
       }
     },
     setSource: (source) => {

@@ -335,7 +335,8 @@ A `ToolGuard` is scope-aware final pre-dispatch policy. Its return type delibera
  * @param execution - the identity-protected call after extensible pre-execute policy completed.
  * @returns a final denial reason, a denial with structured error identity, or `undefined` to leave the call allowed.
  */
-type ToolGuard = (execution: Readonly<ToolExecution>) => string | ToolGuardDenial | undefined
+type ToolGuard = (execution: Readonly<ToolExecution>) =>
+  string | ToolGuardDenial | undefined | Promise<string | ToolGuardDenial | undefined>
 ```
 
 ```ts type-equiv
@@ -591,6 +592,7 @@ describe(scope?: ScopeKey, toolSet?: ResolvedToolSet): ToolModelInput
  * Rendering any executor-owned section requires the viewing scope's selection to remain available.
  * @param executor - initialized provider owned by the contributing plugin.
  * @returns the effect disposer. Unloading leaves the selection unavailable until it is replaced.
+ * @throws when an executor contributes prompt sections without access to `systemPrompt`.
  */
 setExecutor(executor: ToolExecutor): Disposable<Promise<void>>
 
@@ -614,7 +616,7 @@ guard(guard: ToolGuard): () => void
  * @param exec - invocation whose guards are checked before dispatch.
  * @returns the first denial with its optional structured identity, or undefined when no guard denies.
  */
-checkGuards(exec: ToolExecution): ToolGuardDenial | undefined
+async checkGuards(exec: ToolExecution): Promise<ToolGuardDenial | undefined>
 ```
 
 Types: [ScopeKey](scope.md)
@@ -767,11 +769,13 @@ Source: [`packages/core/tool-executor-ptc/src/runtime-types.ts`](../../packages/
 
 #### `tools/result` — emit
 
-Observe the frozen, lossless-JSON final outcome. Listener failures are contained. Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): keyed by `exec.agent`.
+Observe the frozen, lossless-JSON outcome of a call admitted to the pipeline. Batch entries cancelled before admission still settle in the batch result and Session log. Listener failures are contained. Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): keyed by `exec.agent`.
 
 ```ts cordis-catalog
 /**
- * Observe the frozen, lossless-JSON final outcome. Listener failures are contained.
+ * Observe the frozen, lossless-JSON outcome of a call admitted to the pipeline.
+ * Batch entries cancelled before admission still settle in the batch result and Session log.
+ * Listener failures are contained.
  * Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): keyed by `exec.agent`.
  * @param exec - the execution object that traversed the pipeline.
  * @param result - a deep-frozen snapshot of the final returned result.

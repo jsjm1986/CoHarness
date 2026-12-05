@@ -45,10 +45,12 @@ export function downloadUrl(url: string, filename: string): void {
   anchor.click()
 }
 
-/** Resolve the browser's Host base with the connection carrier's null-origin fallback. */
+/** Resolve the document-relative Host on the browser's own origin. */
 function hostBase(): string {
   const origin = (globalThis as { location?: { origin?: string } }).location?.origin
-  return origin !== undefined && origin !== 'null' ? origin : 'http://dsh.internal'
+  if (origin === undefined || origin === 'null') return 'http://dsh.internal'
+  const base = (globalThis as { document?: { baseURI?: string } }).document?.baseURI
+  return base !== undefined && new URL(base).origin === origin ? base : origin
 }
 
 function messageOf(error: unknown): string {

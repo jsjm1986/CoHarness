@@ -329,6 +329,8 @@ describe('web e2e: Markdown image rendering', () => {
     const workspaceImage = page.getByRole('img', { name: WORKSPACE_ALT })
     await expect.poll(() => mediaResponses.get(join(scaffold.workspaceCwd, 'valid.png'))).toBe(200)
     await expect.poll(() => workspaceImage.evaluate(element => (element as HTMLImageElement).naturalWidth)).toBe(1)
+    const previewUrl = await workspaceImage.evaluate(element => (element as HTMLImageElement).src)
+    expect(new URL(previewUrl).searchParams.get('sessionId')).toBe(SEED_ID)
     const outsideImage = page.getByRole('img', { name: 'Outside workspace image' })
     await expect.poll(() => outsideImage.evaluate(element => (element as HTMLImageElement).naturalWidth)).toBe(1)
     for (const alt of ['Oversized image', 'Missing image']) {

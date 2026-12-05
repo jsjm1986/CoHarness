@@ -2,17 +2,17 @@
 import { spawn, execFileSync } from 'node:child_process'
 import { existsSync, globSync } from 'node:fs'
 import { chmod, copyFile, cp, lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { build } from 'tsdown'
 import { create as createTar } from 'tar'
 import { verifyRuntimeClosure } from './verify-runtime-closure.ts'
-import { pnpmInvocation, restoreLegacyHoists } from './executable-packaging.ts'
-import { materializeStagedLinks, deduplicateStagedWorkspacePackages } from './build-exe-for-python-sdk-staging.ts'
+import { deployLockedPackage, pnpmInvocation, withIsolatedPkgInput } from './executable-packaging.ts'
 import { resolveLinuxNodePtyAddon } from './executable-native-pty.ts'
 import { artifactManifestSchema, fileDigest, payloadFiles, SSH_HELPER_TARGETS, verifyPayload, type SshHelperTarget } from './ssh-helper/artifact.ts'
 import { probeHelper } from './ssh-helper/probe.ts'
-import { verifyNativePayload } from './ssh-helper/native.ts'
+import { omitHostLoaderAddon, verifyNativePayload } from './ssh-helper/native.ts'
 
 const root = resolve(import.meta.dirname, '..')
 const closureDirectory = 'packages/ssh/ssh-helper-runtime'
@@ -129,15 +129,8 @@ export async function buildSshHelper(argv: string[]): Promise<void> {
     const staging = join(temporary, 'staging')
     const product = join(temporary, 'dsh-ssh-helper')
     await mkdir(product)
-    try {
-      await pnpm('--filter', closureName, 'deploy', '--legacy', '--prod', '--config.allow-unused-patches=true', '--config.node-linker=hoisted', '--config.auto-install-peers=false', '--config.link-workspace-packages=true', '--config.hoist-workspace-packages=false', staging)
-    } finally {
-      // Legacy deploy records production-only workspace state; pnpm's next exec otherwise prunes build tools.
-      await pnpm('install', '--offline', '--frozen-lockfile', '--prod=false', '--ignore-scripts')
-    }
-    await restoreLegacyHoists(staging, join(root, closureDirectory, 'node_modules'))
-    await materializeStagedLinks(staging)
-    await deduplicateStagedWorkspacePackages(staging, root)
+    await deployLockedPackage({ root, project: join(root, closureDirectory), staging, run: args => pnpm(...args) })
+    await omitHostLoaderAddon(staging)
     await prepareNative(staging, product, process.platform, process.arch as 'x64' | 'arm64')
     await verifyNativePayload(join(staging, 'node_modules'), target)
     const stagedManifest = await manifest(join(staging, 'package.json'))
@@ -146,7 +139,8 @@ export async function buildSshHelper(argv: string[]): Promise<void> {
       bin: 'runtime-bootstrap.mjs', pkg: { assets, ignore: ['node_modules/@deepseek-ai/node-addon-system-*/**/*'] },
     }, null, 2)}\n`)
     const executable = join(product, 'dsh-ssh-helper')
-    await pnpm('exec', 'pkg', staging, '--sea', '--targets', target, '--output', executable)
+    await withIsolatedPkgInput(staging, tmpdir(), input =>
+      pnpm('exec', 'pkg', input, '--sea', '--targets', target, '--output', executable))
     await chmod(executable, 0o755)
     await verifyNativePayload(product, target)
     await copyLicenses(staging, product)

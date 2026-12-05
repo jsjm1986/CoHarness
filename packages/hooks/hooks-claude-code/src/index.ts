@@ -34,13 +34,17 @@ import {
   appendHookResult,
   capModelFeedback,
   createDetachedRuns,
+  trackHookPoints,
   DEFAULT_HOOK_TIMEOUT_MS,
   DEFAULT_MODEL_FEEDBACK_MAX_CHARS,
   DEFAULT_STDERR_SUMMARY_MAX_CHARS,
   mergeHookOutputs,
   runHook,
-  selectHookGroups,
+  createHookGroupSelector,
+  DEFAULT_MAX_MATCHER_TIME_MS,
+  selectHookPoint,
   type HookOutput,
+  type CommandHook,
   type MergedHookOutcome,
 } from '@deepseek-ai/dsh-hook-protocol'
 // Pulls in the declaration-merged subagent events and the identity pairing their
@@ -53,7 +57,7 @@ export const name = 'hooks-claude-code'
 // are read opportunistically via ctx.get so a deployment can omit them.
 export const inject = ['shell', 'sessionProjections', 'workingDirectory']
 
-/** Plugin config: where the CC hook config lives + substitution roots. */
+/** Plugin config: where the CC hook config lives and its process environment. */
 export interface Config {
   /**
    * Path to a `hooks.json` or a settings file whose `hooks` key holds the config.
@@ -64,12 +68,11 @@ export interface Config {
    */
   configPath: string
   /**
-   * Replaces `${CLAUDE_PLUGIN_ROOT}` in command strings (the plugin's root dir).
+   * Exported as `CLAUDE_PLUGIN_ROOT` in the hook environment.
    */
   pluginRoot?: string
   /**
-   * Replaces `${CLAUDE_PROJECT_DIR}` in command strings AND is exported as the
-   * `CLAUDE_PROJECT_DIR` env var for hook processes. When omitted, the env var
+   * Exported as `CLAUDE_PROJECT_DIR` in the hook environment. When omitted, the env var
    * defaults per-run to the agent's current directory (the
    * same dir the hook runs in) — Claude Code always exports this var, and common
    * unmodified hooks reference `$CLAUDE_PROJECT_DIR` for project-relative paths.
@@ -86,6 +89,10 @@ export interface Config {
    * flooding a request.
    */
   modelFeedbackMaxChars?: number
+  /** Maximum forced Stop continuations within one Agent turn. */
+  maxStopContinuations?: number
+  /** Shared time budget for regex matchers at one hook point. */
+  maxMatcherTimeMs?: number
 }
 
 export const Config: z<Config> = z.object({
@@ -95,6 +102,8 @@ export const Config: z<Config> = z.object({
   defaultTimeoutMs: z.number().default(DEFAULT_HOOK_TIMEOUT_MS),
   stderrSummaryMaxChars: z.number().default(DEFAULT_STDERR_SUMMARY_MAX_CHARS),
   modelFeedbackMaxChars: z.number().default(DEFAULT_MODEL_FEEDBACK_MAX_CHARS),
+  maxStopContinuations: z.number().step(1).min(0).default(3),
+  maxMatcherTimeMs: z.number().step(1).min(1).max(1_000).default(DEFAULT_MAX_MATCHER_TIME_MS),
 })
 
 /** A stable per-handler id so an invoked/result pair correlates in the log. */
@@ -134,10 +143,7 @@ export function apply(ctx: Context, config: Config): void {
     const bytes = readFileSync(configPath)
     configSha256 = createHash('sha256').update(bytes).digest('hex')
     const raw: unknown = JSON.parse(bytes.toString('utf8'))
-    const result = parseClaudeCodeConfig(raw, {
-      ...config.pluginRoot !== undefined ? { pluginRoot: config.pluginRoot } : {},
-      ...config.projectDir !== undefined ? { projectDir: config.projectDir } : {},
-    })
+    const result = parseClaudeCodeConfig(raw)
     parsed = result.config
     for (const s of result.skipped) {
       ctx.logger.warn(`hooks-claude-code: skipping unsupported "${s.type}" hook on ${s.event} (only command hooks run)`)
@@ -147,15 +153,18 @@ export function apply(ctx: Context, config: Config): void {
     return
   }
 
-  // Emit-shaped points run detached, so track their chains; disposal aborts
-  // active hooks and drains continuations before resolving.
+  const selectGroups = createHookGroupSelector('claude-code', config.maxMatcherTimeMs ?? DEFAULT_MAX_MATCHER_TIME_MS)
+  const maxStopContinuations = config.maxStopContinuations ?? 3
+  const stopContinuations = new WeakMap<Agent, { turn: number; count: number }>()
   const detached = createDetachedRuns()
   // Only the start edge guarantees registry access. Retain each local child
   // through its paired end so stop hooks keep the session workspace after the
   // handle unregisters the agent. Every retained entry relies on that paired
   // end; a producer that can omit it must provide another release edge.
   const subagentChildren = new Map<SubagentRunId, Agent>()
-  ctx.effect(() => () => detached.drain(), 'hooks-claude-code: drain detached hook runs')
+  ctx.effect(() => () => detached.drain(), 'hooks-claude-code: drain hook runs')
+
+  type HookPointOptions = { agent?: Agent; turn?: number; directory?: 'committed'; readonly signal: AbortSignal }
 
   /**
    * Run every command hook configured for `point` whose matcher selects
@@ -166,14 +175,14 @@ export function apply(ctx: Context, config: Config): void {
    * decision. `matchQuery` is the event's matcher subject (tool name, session
    * source, …); `''` for events that ignore matchers.
    */
-  async function runPoint(
-    point: string,
-    matchQuery: string,
-    payload: Record<string, unknown>,
-    opts: { agent?: Agent; turn?: number; directory?: 'committed'; readonly signal: AbortSignal },
-  ): Promise<MergedHookOutcome> {
-    const groups = selectHookGroups(parsed[point], matchQuery, 'claude-code').map(group => ({ ...group, hooks: group.hooks.filter(hook =>
-      recoveryHookPermitted(ctx, { dialect: 'claude-code', configPath, point, command: hook.command, configSha256 })) })).filter(group => group.hooks.length > 0)
+  const runPoint = trackHookPoints<HookPointOptions>(detached, async (point, matchQuery, payload, opts) => {
+    const permits = (hook: CommandHook): boolean =>
+      recoveryHookPermitted(ctx, { dialect: 'claude-code', configPath, point, command: hook.command, configSha256 })
+    const selection = selectHookPoint(() => selectGroups(parsed[point], matchQuery, permits), {
+      dialect: 'claude-code', point, session: opts.agent?.session, turn: opts.turn, signal: opts.signal, nextHandlerId, stderrSummaryMaxChars,
+    })
+    if ('denied' in selection) return selection.denied
+    const { groups } = selection
     if (groups.length === 0) return mergeHookOutputs([])
     const outputs: HookOutput[] = []
     const workdir = opts.agent === undefined ? undefined
@@ -182,10 +191,14 @@ export function apply(ctx: Context, config: Config): void {
     // CLAUDE_PROJECT_DIR: an explicit config value wins; otherwise default it to the session
     // workspace (the same dir the hook runs in).
     const projectDir = config.projectDir ?? workdir
-    const hookEnv = projectDir !== undefined ? { CLAUDE_PROJECT_DIR: projectDir } : undefined
+    const hookEnv = {
+      ...projectDir === undefined ? {} : { CLAUDE_PROJECT_DIR: projectDir },
+      ...config.pluginRoot === undefined ? {} : { CLAUDE_PLUGIN_ROOT: config.pluginRoot },
+    }
     for (const group of groups) {
       for (const hook of group.hooks) {
-        if (!recoveryHookPermitted(ctx, { dialect: 'claude-code', configPath, point, command: hook.command, configSha256 })) continue
+        if (detached.signal.aborted) return mergeHookOutputs([])
+        if (!permits(hook)) continue
         const handlerId = nextHandlerId(point)
         const session = opts.agent?.session
         if (session && opts.turn !== undefined) {
@@ -197,8 +210,9 @@ export function apply(ctx: Context, config: Config): void {
         const { output, durationMs } = await runHook(ctx.shell, hook, {
           payload: { ...payload, cwd: workdir ?? process.cwd() },
           defaultTimeoutMs,
-          ...hookEnv ? { env: hookEnv } : {},
+          env: hookEnv,
           ...workdir !== undefined ? { cwd: workdir } : {},
+          ...session === undefined ? {} : { scope: { ctx, session } },
           signal: opts.signal,
           trailingNewline: true,
           // Discard a `hookSpecificOutput` block whose `hookEventName` names a
@@ -218,7 +232,7 @@ export function apply(ctx: Context, config: Config): void {
       }
     }
     return mergeHookOutputs(outputs)
-  }
+  })
 
   // TODO(hook-continue-false): `merged.stop` is logged but needs a run-level halt mechanism.
 
@@ -235,7 +249,7 @@ export function apply(ctx: Context, config: Config): void {
   }
 
   ctx.on('agent/created', async ({ agent, source, signal }) => {
-    const ownerSignal = signal === undefined ? detached.signal : AbortSignal.any([signal, detached.signal])
+    const ownerSignal = signal ?? detached.signal
     const run = runPoint('SessionStart', source, sessionStartPayload(ctx, agent, source), { agent, signal: ownerSignal })
       .then((merged) => {
         const context = contextFrom(merged)
@@ -298,12 +312,12 @@ export function apply(ctx: Context, config: Config): void {
     }
   })
 
-  // A blocking Stop hook steers at the stopping boundary, which makes the
-  // machine observe pending input and run another step.
-  // TODO(stop-loop-guard): cap consecutive forced continuations; hooks must self-limit meanwhile.
   ctx.on('agent/turn-stopping', async ({ agent, turn, signal }): Promise<void> => {
-    const merged = await runPoint('Stop', '', stopPayload(ctx, agent), { agent, turn, signal })
-    if (merged.decision === 'deny') {
+    const retained = stopContinuations.get(agent)
+    const count = retained?.turn === turn ? retained.count : 0
+    const merged = await runPoint('Stop', '', stopPayload(ctx, agent, count > 0), { agent, turn, signal })
+    if (merged.decision === 'deny' && count < maxStopContinuations) {
+      stopContinuations.set(agent, { turn, count: count + 1 })
       // A blocking Stop hook forces continuation.
       const text = cap(merged.reason ?? 'continue: blocked by Stop hook')
       agent.steer(createUserMessage({ content: [{ type: 'text', text }], source: CONTEXT_SOURCE }))
@@ -376,8 +390,8 @@ function preToolPayload(ctx: Context, exec: ToolExecution): Record<string, unkno
 function postToolPayload(ctx: Context, exec: ToolExecution, result: ToolExecutionResult): Record<string, unknown> {
   return { ...base(ctx, exec.agent, 'PostToolUse'), tool_name: exec.name, tool_input: exec.arguments, tool_use_id: exec.callId, tool_response: blocksToText(result.content) }
 }
-function stopPayload(ctx: Context, agent: Agent): Record<string, unknown> {
-  return { ...base(ctx, agent, 'Stop'), stop_hook_active: false }
+function stopPayload(ctx: Context, agent: Agent, continuing: boolean): Record<string, unknown> {
+  return { ...base(ctx, agent, 'Stop'), stop_hook_active: continuing }
 }
 /**
  * Build a SubagentStart/SubagentStop payload from the CC base (the child's

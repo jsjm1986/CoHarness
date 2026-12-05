@@ -3,7 +3,7 @@
  * from native `tool/call`, PTC dispatch start, and PTC settlement events;
  * saved resource addresses round-trip Session and direct-subagent identity.
  */
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import type {
   ChatSnapshot, ConversationEventInput, ConversationNodeDefinition, ConversationViewDefinition,
 } from '@deepseek-ai/dsh-client-runtime/client'
@@ -13,7 +13,7 @@ import type { ToolCallId } from '@deepseek-ai/dsh-llm/brand'
 import { chatViewDefinition } from '@deepseek-ai/dsh-client-ui-conversation/src/client/conversation-nodes/chat-snapshot-builder.ts'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { planAddress, parsePlanAddress, submittedPlan, type SubmittedPlan } from '../src/client/plan.ts'
-import { plansForTurn, plansSourceFor, submittedPlanDefinition } from '../src/client/plan-definition.ts'
+import { plansForTurn, submittedPlanDefinition } from '../src/client/plan-definition.ts'
 import { isReviewPreviewAddress, parseReviewPreviewAddress, reviewPreviewAddress } from '../src/client/review-preview.ts'
 import { planFailureLine } from '../src/client/failure-line.ts'
 import { zh } from '../src/client/locales.ts'
@@ -235,36 +235,6 @@ describe('submittedPlanDefinition view', () => {
     const fromStart = buildViewNode({ ...base, matches: [match], start: match, state: undefined })
     expect(fromStart?.data).toMatchObject({ callId: 'c-1', title: 'Match' })
     expect(buildViewNode({ ...base, matches: [], start: undefined, state: undefined })).toBeNull()
-  })
-})
-
-describe('plansSourceFor', () => {
-  it('republishes only when the Turn plan list changes', () => {
-    const snapshot = assemble([
-      at(1, 'turn/start', { turn: 1 }),
-      at(2, 'tool/call', { turn: 1, step: 1, callId: 'c-1', name: 'exit_plan_mode', arguments: planEvent() }),
-      at(3, 'turn/end', { turn: 1, reason: { kind: 'completed' } }),
-    ])
-    const session = {
-      getSnapshot: () => ({ chat: snapshot }),
-      subscribe: () => () => {},
-    }
-    const source = plansSourceFor(session as never, 1)
-    const first = source.getSnapshot()
-    expect(first.map(plan => plan.callId)).toEqual(['c-1'])
-    expect(source.getSnapshot()).toBe(first)
-  })
-
-  it('forwards its subscription to the owning Session', () => {
-    const unsubscribe = vi.fn()
-    const session = {
-      getSnapshot: () => ({ chat: undefined }),
-      subscribe: vi.fn((_listener: () => void) => unsubscribe),
-    }
-    const source = plansSourceFor(session as never, 1)
-    const listener = vi.fn()
-    expect(source.subscribe(listener)).toBe(unsubscribe)
-    expect(session.subscribe).toHaveBeenCalledWith(listener)
   })
 })
 

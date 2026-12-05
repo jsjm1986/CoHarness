@@ -8,6 +8,6 @@ import {
  */
 export function createTrajectoryWrapStore(): SnapshotStore<boolean> {
   return createSnapshotStore(false, {
-    persist: { name: 'dsh.trajectory.wrap' },
+    persist: { name: 'dsh.trajectory.wrap', acceptsPersisted: value => typeof value === 'boolean' },
   })
 }

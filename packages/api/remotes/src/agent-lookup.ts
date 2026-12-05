@@ -4,7 +4,11 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, AgentHandle, AgentOptions, AgentSetup } from '@deepseek-ai/dsh-agent'
 import { AgentExecutionRestrictedError } from '@deepseek-ai/dsh-agent'
 import type { Session, SessionEvent, SessionHeader, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
-import type {} from '@deepseek-ai/dsh-session-persistence'
+import {
+  SessionFormatUnsupportedError,
+  SessionPersistenceCorruptionError,
+  SessionPersistenceReadError,
+} from '@deepseek-ai/dsh-session-persistence'
 import { TypertLookupFailure, remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@deepseek-ai/dsh-typert-registry'
 import type { ApiRemoteLookupError, ApiRemoteAgentResult } from './session-controller.ts'
@@ -96,7 +100,7 @@ export function apiRemoteSubagentOwnershipError(sessionId: SessionId): ApiRemote
  * Inspect one cold served session without repairing, resuming, or publishing it.
  * @param ctx - Host Context carrying the optional persistence provider.
  * @param sessionId - durable identity to inspect.
- * @param signal - optional cancellation for listing and inspection work.
+ * @param signal - optional cancellation for header lookup and inspection.
  * @returns detached metadata, its exact inherited cut, and events for a servable session.
  * @throws {@link ApiRemoteSessionNotFound} when the identity has no project-backed session.
  */
@@ -110,8 +114,15 @@ export async function inspectApiRemoteSession(
   if (persistence === undefined) {
     throw new Error('session persistence is not configured (load a dsh-session-persistence backend)')
   }
-  const listed = await persistence.list(signal === undefined ? undefined : { signal })
-  const meta = listed.find(candidate => candidate.header.id === sessionId)?.header
+  const meta = await (persistence.isPending(sessionId)
+    ? persistence.stat(sessionId, signal === undefined ? undefined : { signal }).then(snapshot => snapshot?.header)
+    : persistence.readHeader(sessionId, signal)).catch((error: unknown) => {
+    signal?.throwIfAborted()
+    if (error instanceof SessionFormatUnsupportedError
+      || error instanceof SessionPersistenceCorruptionError
+      || error instanceof SessionPersistenceReadError && error.code === 'too-large') return undefined
+    throw error
+  })
   if (meta === undefined || meta.cwd === undefined) {
     throw new ApiRemoteSessionNotFound(`session "${sessionId}" not found`)
   }
@@ -203,11 +214,9 @@ export function createApiRemoteAgentResolver(
       resumes.set(sessionId, resume)
     }
     try {
-      const agent = await resume
-      // A shared resume can publish an identity that subagent routing adopts
-      // before every waiter observes it; apply the live ownership policy again.
+      await resume
       const published = await fencedLiveAgent(sessionId)
-      return published ?? { agent }
+      return published ?? { error: { code: 'session-not-found', message: 'Session is no longer active.', details: { sessionId } } }
     } catch (error: unknown) {
       if (error instanceof ApiRemoteSessionNotFound) {
         return { error: { code: 'session-not-found', message: error.message, details: { sessionId } } }

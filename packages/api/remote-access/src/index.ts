@@ -206,7 +206,8 @@ export class RemoteAccessService extends TypertRemoteService {
     if (entry === undefined) return NO_ALLOW
     const bindings = this.bindingsOf(entry, principal, action)
     if (bindings === undefined) return POLICY_FAILED
-    for (const resource of request.resources) {
+    const resources: readonly RemoteAccessResource[] = request.resources.length === 0 ? [{ kind: 'global' }] : request.resources
+    for (const resource of resources) {
       const evaluation = this.evaluate(entry, bindings, action, resource, request.args)
       switch (evaluation.kind) {
         case 'allow':

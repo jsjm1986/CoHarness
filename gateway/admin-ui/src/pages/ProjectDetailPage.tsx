@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { useNavigate, useParams } from 'react-router-dom'
 import { AdminLink, useAdminPath } from '../admin-navigation.tsx'
 import {
+  AdminRequestError,
   controlProjectInstance,
   deleteProject,
   getProjectModelAccess,
@@ -109,7 +110,7 @@ function ProjectDetail({ projectId }: { projectId: number }) {
   const runtimeTarget = useRef<AdminStartTarget | undefined>(undefined)
   const runtimeLifetime = useRef<AbortController | null>(null)
   const [checkingStart, setCheckingStart] = useState(false)
-  const [runtimeNeedsRefresh, setRuntimeNeedsRefresh] = useState(false)
+  const [runtimeNeedsRefresh, setRuntimeNeedsRefresh] = useState<'start' | 'selection'>()
   const [runtimeNotice, setRuntimeNotice] = useState('')
   const [runtimeError, setRuntimeError] = useState('')
   const runtimeCopy = useMemo(() => translateCopy(adminLanguage(), { zh: runtimeZh, en: runtimeEn }), [])
@@ -126,7 +127,7 @@ function ProjectDetail({ projectId }: { projectId: number }) {
       const [nextProject, nextUsers] = await Promise.all([getProject(projectId, 'members', controller.signal), listUsers()])
       if (controller.signal.aborted) return
       setProject(nextProject)
-      setRuntimeNeedsRefresh(false)
+      setRuntimeNeedsRefresh(undefined)
       setUsers(nextUsers)
       setError('')
       setLoading(false)
@@ -397,19 +398,25 @@ function ProjectDetail({ projectId }: { projectId: number }) {
           scope.signal, () => setCheckingStart(true))
         if (!scope.signal.aborted && result === 'observed') setRuntimeNotice(runtimeCopy('startObserved'))
       } else {
-        await controlProjectInstance(projectId, action)
+        if (target === undefined) await controlProjectInstance(projectId, action)
+        else await controlProjectInstance(projectId, action, target)
       }
       if (!scope.signal.aborted) { setRuntimeAction(null); await reload() }
     } catch (cause) {
       if (!scope.signal.aborted) {
-        setRuntimeError(messageFrom(cause))
-        if (action === 'start') setRuntimeNeedsRefresh(true)
+        const changed = cause instanceof AdminRequestError && cause.code === 'INSTANCE_GENERATION_CHANGED'
+        setRuntimeError(changed ? runtimeCopy('startSelectionChanged') : messageFrom(cause))
+        if (changed) setRuntimeNeedsRefresh('selection')
+        else if (action === 'start') setRuntimeNeedsRefresh('start')
       }
     } finally {
       if (!scope.signal.aborted) { setPending(''); setCheckingStart(false) }
     }
   }
 
+  const summary = project?.configurationSummary
+  const reviewUnavailable = summary?.runtimeSelectionUnavailable === true
+    || project?.metadataOnNode === true && (summary?.runtimeId === undefined || summary.nodeId === undefined)
   return (
     <div className="page projectDetailPage">
       <AdminLink className="breadcrumb" to="/projects"><ArrowLeft aria-hidden="true" />{t('backToProjects')}</AdminLink>
@@ -455,8 +462,8 @@ function ProjectDetail({ projectId }: { projectId: number }) {
                   : `${project.configurationSummary.runtimeState} · generation ${String(project.configurationSummary.runtimeGeneration)}`}</span>
                 <div className="formActions" aria-label={t('runtimeActionsAria')}>
                   {(['start', 'stop', 'restart'] as const).map(action => (
-                    <Button key={action} disabled={pending !== '' || action === 'start' && runtimeNeedsRefresh} onClick={() => {
-                      const summary = project.configurationSummary
+                    <Button key={action} disabled={pending !== '' || runtimeNeedsRefresh === 'selection'
+                      || (action === 'start' ? runtimeNeedsRefresh === 'start' : reviewUnavailable)} onClick={() => {
                       runtimeTarget.current = summary?.runtimeId === undefined || summary.nodeId === undefined ? undefined : {
                         id: summary.runtimeId, node: { id: summary.nodeId }, owner: { kind: 'project', id: projectId },
                         generation: summary.runtimeGeneration, observedState: summary.runtimeState,
@@ -763,7 +770,7 @@ function ProjectDetail({ projectId }: { projectId: number }) {
         onClose={() => { if (pending !== 'runtime') setRuntimeAction(null) }}
         footer={<>
           <Button disabled={pending === 'runtime'} onClick={() => { setRuntimeAction(null) }}>{t('cancel')}</Button>
-          {runtimeAction === 'start' && runtimeError !== '' ? (
+          {(runtimeAction === 'start' || runtimeNeedsRefresh === 'selection') && runtimeError !== '' ? (
             <Button variant="primary" onClick={() => { setRuntimeAction(null); void reload(true) }}>{runtimeCopy('refresh')}</Button>
           ) : <Button variant="primary" loading={pending === 'runtime'} onClick={() => void confirmRuntime()}>{t('confirmExecute')}</Button>}
         </>}

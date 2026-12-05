@@ -1,12 +1,29 @@
 import { Context } from '@deepseek-ai/cordis'
-import { resolve } from 'node:path'
+import { access, chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { basename, dirname, join } from 'node:path'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import SessionStore from '@deepseek-ai/dsh-session'
 import UserQuestionService from '@deepseek-ai/dsh-user-questions'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiProxy } from '../src/api-proxy.ts'
 import { nativeFileManager } from '../src/native-path-opener.ts'
 import { RpcId } from '../src/api/rpc.ts'
+
+import * as native from '../src/native-path-opener.ts'
+import { verifyDesktopPath } from '../src/desktop-file.ts'
+
+let root: string
+let workspace: string
+let documentPath: string
+beforeEach(async () => {
+  root = await realpath(await mkdtemp(join(tmpdir(), 'dsh-desktop-')))
+  workspace = join(root, 'workspace')
+  await mkdir(workspace)
+  documentPath = join(workspace, 'file.txt')
+  await writeFile(documentPath, 'document')
+})
+afterEach(async () => { await rm(root, { recursive: true, force: true }) })
 
 describe('native opening deployment policy', () => {
   it.each(['disabled', 'managed'] as const)('does not execute an opener in a %s deployment', async (policy) => {
@@ -17,9 +34,9 @@ describe('native opening deployment policy', () => {
       capture: () => ({ participant: { scope: { kind: 'personal' } } }),
     } as never)
     const open = vi.fn(async () => {})
-    const api = createApiProxy(ctx, { cwd: '/work', defaultModelSelection: () => ({ provider: 'p', model: 'm' }), canOpenPath: () => policy === 'managed', openPath: open })
+    const api = createApiProxy(ctx, { cwd: workspace, defaultModelSelection: () => ({ provider: 'p', model: 'm' }), canOpenPath: () => policy === 'managed', openPath: open })
     try {
-      const response = await api.host.openPath({ rpcId: RpcId('native-policy'), payload: { path: '/work/file.txt' } }, new AbortController().signal)
+      const response = await api.host.openPath({ rpcId: RpcId('native-policy'), payload: { path: documentPath } }, new AbortController().signal)
       expect(response.result.ok).toBe(false)
       expect(open).not.toHaveBeenCalled()
     } finally { await ctx.fiber.dispose() }
@@ -30,12 +47,39 @@ describe('native opening deployment policy', () => {
     await ctx.plugin(SessionStore)
     await ctx.plugin(UserQuestionService)
     const open = vi.fn(async () => {})
-    const api = createApiProxy(ctx, { cwd: '/work', defaultModelSelection: () => ({ provider: 'p', model: 'm' }), canOpenPath: () => true, openPath: open })
+    const api = createApiProxy(ctx, { cwd: workspace, defaultModelSelection: () => ({ provider: 'p', model: 'm' }), canOpenPath: () => true, openPath: open })
     try {
-      const response = await api.host.openPath({ rpcId: RpcId('native-desktop'), payload: { path: '/work/file.txt' } }, new AbortController().signal)
+      const response = await api.host.openPath({ rpcId: RpcId('native-desktop'), payload: { path: documentPath } }, new AbortController().signal)
       expect(response.result).toEqual({ ok: true, value: { opened: true } })
       expect(open).toHaveBeenCalledOnce()
     } finally { await ctx.fiber.dispose() }
+  })
+
+  it('keeps a delayed desktop read and save independent of a replaced workspace document', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(UserQuestionService)
+    let copy = ''
+    const api = createApiProxy(ctx, {
+      cwd: workspace, defaultModelSelection: () => ({ provider: 'p', model: 'm' }),
+      openPath: async (path) => { copy = path },
+    })
+    try {
+      const response = await api.host.openPath({ rpcId: RpcId('native-late-read'), payload: { path: documentPath } }, new AbortController().signal)
+      expect(response.result.ok).toBe(true)
+      await rename(documentPath, join(workspace, 'prior.txt'))
+      await writeFile(documentPath, 'replacement')
+      expect(await readFile(copy, 'utf8')).toBe('document')
+      expect(basename(copy)).toBe('file.txt')
+      if (process.platform !== 'win32') {
+        expect((await stat(dirname(copy))).mode & 0o077).toBe(0)
+        expect((await stat(copy)).mode & 0o177).toBe(0)
+      }
+      await writeFile(copy, 'application edit')
+      expect(await readFile(documentPath, 'utf8')).toBe('replacement')
+      expect(await readFile(join(workspace, 'prior.txt'), 'utf8')).toBe('document')
+    } finally { await ctx.fiber.dispose() }
+    await expect(access(copy)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('routes reveal and explicit-application gestures to their own openers', async () => {
@@ -44,22 +88,27 @@ describe('native opening deployment policy', () => {
     await ctx.plugin(UserQuestionService)
     const open = vi.fn(async () => {})
     const reveal = vi.fn(async () => {})
-    const openApplication = vi.fn(async () => {})
+    let copy = ''
+    const openApplication = vi.fn(async (path: string, _application: string, _signal: AbortSignal) => { copy = path })
     const api = createApiProxy(ctx, {
-      cwd: '/work', defaultModelSelection: () => ({ provider: 'p', model: 'm' }), canOpenPath: () => true,
+      cwd: workspace, defaultModelSelection: () => ({ provider: 'p', model: 'm' }), canOpenPath: () => true,
       openPath: open, revealPath: reveal, openFileApplication: openApplication,
     })
     try {
-      const revealed = await api.host.openPath({ rpcId: RpcId('native-reveal'), payload: { path: '/work/file.txt', action: 'reveal' } }, new AbortController().signal)
+      const revealed = await api.host.openPath({ rpcId: RpcId('native-reveal'), payload: { path: documentPath, action: 'reveal' } }, new AbortController().signal)
       expect(revealed.result).toEqual({ ok: true, value: { opened: true } })
       expect(reveal).toHaveBeenCalledOnce()
       expect(open).not.toHaveBeenCalled()
-      const chosen = await api.host.openPath({ rpcId: RpcId('native-app'), payload: { path: '/work/file.txt', application: 'com.editor.zed' } }, new AbortController().signal)
+      const chosen = await api.host.openPath({ rpcId: RpcId('native-app'), payload: { path: documentPath, application: 'com.editor.zed' } }, new AbortController().signal)
       expect(chosen.result).toEqual({ ok: true, value: { opened: true } })
-      expect(openApplication).toHaveBeenCalledWith(resolve('/work/file.txt'), 'com.editor.zed', expect.any(AbortSignal))
+      expect(copy).not.toBe(documentPath)
+      expect(basename(copy)).toBe('file.txt')
+      expect(await readFile(copy, 'utf8')).toBe('document')
+      expect(openApplication).toHaveBeenCalledWith(copy, 'com.editor.zed', expect.any(AbortSignal))
+      expect(reveal).toHaveBeenCalledWith(documentPath, expect.any(AbortSignal))
       expect(open).not.toHaveBeenCalled()
       openApplication.mockRejectedValueOnce(new Error('application no longer handles this file'))
-      const stale = await api.host.openPath({ rpcId: RpcId('native-stale'), payload: { path: '/work/file.txt', application: 'com.editor.gone' } }, new AbortController().signal)
+      const stale = await api.host.openPath({ rpcId: RpcId('native-stale'), payload: { path: documentPath, application: 'com.editor.gone' } }, new AbortController().signal)
       expect(stale.result.ok).toBe(false)
     } finally { await ctx.fiber.dispose() }
   })
@@ -71,17 +120,17 @@ describe('native opening deployment policy', () => {
     const applications = vi.fn(async () => [{ id: 'com.editor.zed', name: 'Zed', default: true, icon: null }])
     ctx.provide('agents', { list: () => [] } as never)
     const api = createApiProxy(ctx, {
-      cwd: '/work', defaultModelSelection: () => ({ provider: 'p', model: 'm' }), canOpenPath: () => true,
+      cwd: workspace, defaultModelSelection: () => ({ provider: 'p', model: 'm' }), canOpenPath: () => true,
       fileApplications: applications,
     })
     try {
       const described = await api.host.describe({ rpcId: RpcId('native-describe'), payload: {} })
       expect(described.result).toMatchObject({ ok: true, value: { canOpenPath: true, fileManager: nativeFileManager() } })
-      const served = await api.host.fileApplications({ rpcId: RpcId('native-apps'), payload: { path: '/work/file.txt' } }, new AbortController().signal)
+      const served = await api.host.fileApplications({ rpcId: RpcId('native-apps'), payload: { path: documentPath } }, new AbortController().signal)
       expect(served.result).toEqual({ ok: true, value: { applications: [{ id: 'com.editor.zed', name: 'Zed', default: true, icon: null }] } })
-      expect(applications).toHaveBeenCalledWith(resolve('/work/file.txt'), expect.any(AbortSignal))
+      expect(applications).toHaveBeenCalledWith(documentPath, expect.any(AbortSignal))
       applications.mockRejectedValueOnce(new Error('launch services offline'))
-      const failed = await api.host.fileApplications({ rpcId: RpcId('native-apps-fail'), payload: { path: '/work/file.txt' } }, new AbortController().signal)
+      const failed = await api.host.fileApplications({ rpcId: RpcId('native-apps-fail'), payload: { path: documentPath } }, new AbortController().signal)
       expect(failed.result.ok).toBe(false)
     } finally { await ctx.fiber.dispose() }
   })
@@ -92,11 +141,11 @@ describe('native opening deployment policy', () => {
     await ctx.plugin(UserQuestionService)
     const applications = vi.fn(async () => [{ id: 'com.editor.zed', name: 'Zed', default: true, icon: null }])
     const api = createApiProxy(ctx, {
-      cwd: '/work', defaultModelSelection: () => ({ provider: 'p', model: 'm' }), canOpenPath: () => false,
+      cwd: workspace, defaultModelSelection: () => ({ provider: 'p', model: 'm' }), canOpenPath: () => false,
       fileApplications: applications,
     })
     try {
-      const served = await api.host.fileApplications({ rpcId: RpcId('native-apps-empty'), payload: { path: '/work/file.txt' } }, new AbortController().signal)
+      const served = await api.host.fileApplications({ rpcId: RpcId('native-apps-empty'), payload: { path: documentPath } }, new AbortController().signal)
       expect(served.result).toEqual({ ok: true, value: { applications: [] } })
       expect(applications).not.toHaveBeenCalled()
     } finally { await ctx.fiber.dispose() }
@@ -111,15 +160,21 @@ describe('desktop path verification', () => {
     await ctx.plugin(LocalFileSystem)
     const open = vi.fn(async (_path: string) => {})
     const api = createApiProxy(ctx, {
-      cwd: '/work', defaultModelSelection: () => ({ provider: 'p', model: 'm' }), canOpenPath: () => true, openPath: open,
+      cwd: workspace, defaultModelSelection: () => ({ provider: 'p', model: 'm' }), canOpenPath: () => true, openPath: open,
     })
     try {
       const signal = new AbortController().signal
-      const absolute = await api.host.openPath({ rpcId: RpcId('native-verified-abs'), payload: { path: '/work/file.txt' } }, signal)
+      const absolute = await api.host.openPath({ rpcId: RpcId('native-verified-abs'), payload: { path: documentPath } }, signal)
       const relative = await api.host.openPath({ rpcId: RpcId('native-verified-rel'), payload: { path: 'file.txt' } }, signal)
       expect(absolute.result).toEqual({ ok: true, value: { opened: true } })
       expect(relative.result).toEqual({ ok: true, value: { opened: true } })
-      expect(open.mock.calls.map(call => call[0])).toEqual([resolve('/work/file.txt'), resolve('file.txt')])
+      const copies = open.mock.calls.map(([path]) => path)
+      expect(new Set(copies).size).toBe(2)
+      for (const copy of copies) {
+        expect(copy).not.toBe(documentPath)
+        expect(basename(copy)).toBe('file.txt')
+        expect(await readFile(copy, 'utf8')).toBe('document')
+      }
     } finally { await ctx.fiber.dispose() }
   })
 
@@ -131,11 +186,12 @@ describe('desktop path verification', () => {
     const mapping = vi.spyOn(ctx.fs, 'processPathFromHostPath').mockReturnValue(undefined)
     const open = vi.fn(async () => {})
     const api = createApiProxy(ctx, {
-      cwd: '/work', defaultModelSelection: () => ({ provider: 'p', model: 'm' }), canOpenPath: () => true, openPath: open,
+      cwd: workspace, defaultModelSelection: () => ({ provider: 'p', model: 'm' }), canOpenPath: () => true, openPath: open, revealPath: open,
     })
     try {
-      const response = await api.host.openPath({ rpcId: RpcId(`native-unmapped-${action}`), payload: { path: '/remote/file.txt', ...(action === 'reveal' ? { action: 'reveal' as const } : {}) } }, new AbortController().signal)
-      expect(response.result).toMatchObject({ ok: false, error: { code: 'bad-request' } })
+      const response = await api.host.openPath({ rpcId: RpcId(`native-unmapped-${action}`), payload: { path: documentPath, action } }, new AbortController().signal)
+      expect(mapping).toHaveBeenCalledWith(documentPath)
+      expect(response.result).toMatchObject({ ok: false, error: { code: 'bad-request', message: 'path has no verified Host mapping through the filesystem' } })
       expect(open).not.toHaveBeenCalled()
     } finally { mapping.mockRestore(); await ctx.fiber.dispose() }
   })
@@ -148,11 +204,12 @@ describe('desktop path verification', () => {
     const mapping = vi.spyOn(ctx.fs, 'processPath').mockReturnValue('/different/report.html')
     const open = vi.fn(async () => {})
     const api = createApiProxy(ctx, {
-      cwd: '/work', defaultModelSelection: () => ({ provider: 'p', model: 'm' }), canOpenPath: () => true, openPath: open,
+      cwd: workspace, defaultModelSelection: () => ({ provider: 'p', model: 'm' }), canOpenPath: () => true, openPath: open,
     })
     try {
-      const response = await api.host.openPath({ rpcId: RpcId('native-remapped'), payload: { path: '/work/report.html' } }, new AbortController().signal)
-      expect(response.result).toMatchObject({ ok: false, error: { code: 'bad-request' } })
+      const response = await api.host.openPath({ rpcId: RpcId('native-remapped'), payload: { path: documentPath } }, new AbortController().signal)
+      expect(mapping).toHaveBeenCalled()
+      expect(response.result).toMatchObject({ ok: false, error: { code: 'bad-request', message: 'path has no verified Host mapping through the filesystem' } })
       expect(open).not.toHaveBeenCalled()
     } finally { mapping.mockRestore(); await ctx.fiber.dispose() }
   })
@@ -164,17 +221,119 @@ describe('desktop path verification', () => {
     await ctx.plugin(LocalFileSystem)
     const open = vi.fn(async () => {})
     const api = createApiProxy(ctx, {
-      cwd: '/work', defaultModelSelection: () => ({ provider: 'p', model: 'm' }), canOpenPath: () => true, openPath: open,
+      cwd: workspace, defaultModelSelection: () => ({ provider: 'p', model: 'm' }), canOpenPath: () => true, openPath: open,
     })
     const resolving = vi.spyOn(ctx.fs, 'resolve')
     try {
       const empty = await api.host.openPath({ rpcId: RpcId('native-empty'), payload: { path: '' } }, new AbortController().signal)
       expect(empty.result).toMatchObject({ ok: false, error: { code: 'bad-request' } })
       resolving.mockRejectedValue(new Error('provider unavailable'))
-      const failed = await api.host.openPath({ rpcId: RpcId('native-fs-error'), payload: { path: '/work/file.txt' } }, new AbortController().signal)
+      const failed = await api.host.openPath({ rpcId: RpcId('native-fs-error'), payload: { path: documentPath } }, new AbortController().signal)
       expect(failed.result).toMatchObject({ ok: false, error: { code: 'internal' } })
+      resolving.mockRejectedValueOnce('filesystem unavailable')
+      const reason = await api.host.openPath({ rpcId: RpcId('native-provider-reason'), payload: { path: documentPath } }, new AbortController().signal)
+      expect(reason.result).toMatchObject({ ok: false, error: { code: 'internal', message: 'path verification failed: filesystem unavailable' } })
       expect(open).not.toHaveBeenCalled()
     } finally { resolving.mockRestore(); await ctx.fiber.dispose() }
+  })
+
+  it('bounds all desktop actions to admitted roots and keeps runnable items in the file manager', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(UserQuestionService)
+    await ctx.plugin(LocalFileSystem)
+    const open = vi.fn(async () => {}), reveal = vi.fn(async () => {}), folder = vi.fn(async () => {})
+    const chosen = vi.fn(async () => {}), handlers = vi.fn(async () => [])
+    const second = join(root, 'registered'), outside = join(root, 'other.txt')
+    await mkdir(second)
+    await writeFile(join(second, 'readme.md'), 'registered')
+    await writeFile(outside, 'other')
+    ctx.provide('workspaceRegistry', { list: () => [{ path: second }] } as never)
+    const api = createApiProxy(ctx, { cwd: workspace, defaultModelSelection: () => ({ provider: 'p', model: 'm' }), canOpenPath: () => true,
+      openPath: open, revealPath: reveal, openDirectory: folder, openFileApplication: chosen, fileApplications: handlers })
+    const rpcId = RpcId('desktop-gestures'), signal = new AbortController().signal
+    const submit = (path: string, action: 'open' | 'reveal' = 'open', application?: string) =>
+      api.host.openPath({ rpcId, payload: { path, action, ...application === undefined ? {} : { application } } }, signal)
+    try {
+      await mkdir(join(workspace, 'Package.app'))
+      await writeFile(join(workspace, 'sample.command'), 'fixture')
+      for (const path of ['Package.app', 'sample.command']) {
+        expect((await submit(path)).result).toMatchObject({ ok: false })
+        expect((await submit(path, 'open', 'fixture.app')).result).toMatchObject({ ok: false })
+        expect((await api.host.fileApplications({ rpcId, payload: { path } }, signal)).result).toMatchObject({ ok: false })
+        expect((await submit(path, 'reveal')).result.ok).toBe(true)
+      }
+      expect((await submit('../other.txt')).result.ok).toBe(false)
+      expect((await submit(outside, 'reveal')).result.ok).toBe(false)
+      await symlink(root, join(workspace, 'alias'), process.platform === 'win32' ? 'junction' : 'dir')
+      expect((await submit(join(workspace, 'alias', 'other.txt'))).result.ok).toBe(false)
+      expect((await submit('absent.txt')).result.ok).toBe(false)
+      if (nativeFileManager() !== 'explorer') {
+        await chmod(documentPath, 0o700)
+        expect((await submit(documentPath)).result.ok).toBe(false)
+      }
+      expect(open).not.toHaveBeenCalled()
+      expect(chosen).not.toHaveBeenCalled()
+      expect(handlers).not.toHaveBeenCalled()
+      expect(reveal).toHaveBeenCalledTimes(2)
+      expect((await submit(second)).result.ok).toBe(true)
+      expect(folder).toHaveBeenCalledWith(second, signal)
+      const ordinary = join(workspace, 'docs.v2')
+      await mkdir(ordinary)
+      expect((await submit(ordinary)).result.ok).toBe(true)
+      expect(folder).toHaveBeenCalledWith(ordinary, signal)
+      expect((await submit(join(second, 'readme.md'))).result.ok).toBe(true)
+      expect(open).toHaveBeenCalledOnce()
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it('uses Explorer document permissions on Windows mounts and rejects named file streams', async () => {
+    const ctx = new Context()
+    const desktop = vi.spyOn(native, 'nativeFileManager').mockReturnValue('explorer')
+    const signal = new AbortController().signal
+    try {
+      await chmod(documentPath, 0o755)
+      await expect(verifyDesktopPath(ctx, workspace, documentPath, false, signal)).resolves.toMatchObject({ verified: documentPath })
+      await expect(verifyDesktopPath(ctx, workspace, 'file.txt:other.txt', true, signal)).resolves.toMatchObject({ error: { code: 'bad-request' } })
+      await expect(verifyDesktopPath(ctx, workspace, workspace, false, signal)).resolves.toMatchObject({ directory: true })
+    } finally { desktop.mockRestore(); await ctx.fiber.dispose() }
+  })
+
+  it('checks physical paths without an fs provider and rechecks a registered root before handoff', async () => {
+    const ctx = new Context()
+    const signal = new AbortController().signal
+    try {
+      await expect(verifyDesktopPath(ctx, workspace, root, true, signal)).resolves.toMatchObject({ error: { code: 'bad-request' } })
+      const alias = join(workspace, 'alias')
+      await symlink(root, alias, process.platform === 'win32' ? 'junction' : 'dir')
+      await expect(verifyDesktopPath(ctx, workspace, alias, true, signal)).resolves.toMatchObject({ error: { code: 'bad-request' } })
+      const list = vi.fn().mockReturnValueOnce([{ path: root }]).mockReturnValue([])
+      ctx.provide('workspaceRegistry', { list } as never)
+      await expect(verifyDesktopPath(ctx, workspace, root, true, signal)).resolves.toMatchObject({ error: { code: 'bad-request' } })
+      expect(list).toHaveBeenCalledTimes(2)
+      await expect(verifyDesktopPath(ctx, workspace, documentPath, true, AbortSignal.abort())).resolves.toMatchObject({ error: { code: 'cancelled' } })
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it('recognizes Finder package metadata and reports unreadable directory metadata', async () => {
+    const ctx = new Context()
+    const signal = new AbortController().signal
+    const finder = vi.spyOn(native, 'nativeFileManager').mockReturnValue('finder')
+    const contents = join(workspace, 'Contents')
+    try {
+      await writeFile(contents, 'ordinary file')
+      await expect(verifyDesktopPath(ctx, workspace, workspace, false, signal)).resolves.toMatchObject({ directory: true })
+      await expect(verifyDesktopPath(ctx, workspace, join(contents, 'missing'), false, signal)).resolves.toMatchObject({ error: { code: 'bad-request' } })
+      await rm(contents)
+      await mkdir(contents)
+      await writeFile(join(contents, 'Info.plist'), 'package metadata fixture')
+      await expect(verifyDesktopPath(ctx, workspace, workspace, false, signal)).resolves.toMatchObject({ error: { code: 'bad-request' } })
+      await rm(join(contents, 'Info.plist'))
+      if (process.platform !== 'win32') {
+        await symlink('Info.plist', join(contents, 'Info.plist'))
+        await expect(verifyDesktopPath(ctx, workspace, workspace, false, signal)).resolves.toMatchObject({ error: { code: 'internal' } })
+      }
+    } finally { finder.mockRestore(); await ctx.fiber.dispose() }
   })
 
   it('uses the same path verification for handler queries', async () => {
@@ -184,16 +343,17 @@ describe('desktop path verification', () => {
     await ctx.plugin(LocalFileSystem)
     const applications = vi.fn(async () => [{ id: 'com.editor.zed', name: 'Zed', default: true, icon: null }])
     const api = createApiProxy(ctx, {
-      cwd: '/work', defaultModelSelection: () => ({ provider: 'p', model: 'm' }), canOpenPath: () => true, fileApplications: applications,
+      cwd: workspace, defaultModelSelection: () => ({ provider: 'p', model: 'm' }), canOpenPath: () => true, fileApplications: applications,
     })
     const mapping = vi.spyOn(ctx.fs, 'processPathFromHostPath')
     try {
       const signal = new AbortController().signal
-      const served = await api.host.fileApplications({ rpcId: RpcId('native-apps-verified'), payload: { path: '/work/file.txt' } }, signal)
+      const served = await api.host.fileApplications({ rpcId: RpcId('native-apps-verified'), payload: { path: documentPath } }, signal)
       expect(served.result).toMatchObject({ ok: true, value: { applications: [{ id: 'com.editor.zed' }] } })
       mapping.mockReturnValue(undefined)
-      const refused = await api.host.fileApplications({ rpcId: RpcId('native-apps-unmapped'), payload: { path: '/remote/file.txt' } }, signal)
-      expect(refused.result).toMatchObject({ ok: false, error: { code: 'bad-request' } })
+      const refused = await api.host.fileApplications({ rpcId: RpcId('native-apps-unmapped'), payload: { path: documentPath } }, signal)
+      expect(mapping).toHaveBeenCalledWith(documentPath)
+      expect(refused.result).toMatchObject({ ok: false, error: { code: 'bad-request', message: 'path has no verified Host mapping through the filesystem' } })
       expect(applications).toHaveBeenCalledOnce()
     } finally { mapping.mockRestore(); await ctx.fiber.dispose() }
   })

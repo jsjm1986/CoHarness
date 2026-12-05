@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/experimental/browser-use-stagehand-native/README.md
 document:
-  en: 0b96b871d0f693b27124deb077f873538a990196
-  zh: 68773130760823716f21643771c759d638e70075
+  en: bc959afe30b696b9f76283026db0e2711082cc29
+  zh: 8e2066e4de7f6d8b9ec39865fbd25a6380177883
 /:
   en: 3f9127c3981e9453
   zh: b4fcc1468319b9b2
@@ -21,8 +21,8 @@ document:
   en: fc08f1e43d39252e
   zh: 9fcc5ccc6a2d6d1b
 /deepseek-ai-dsh-experimental-browser-use-stagehand-native/use-this-package/minimal-configuration:
-  en: ba65b41e7ba069be
-  zh: 89a0c0c0201a6ad3
+  en: 5b8be4397e635f04
+  zh: 856b080f4a143e48
 /deepseek-ai-dsh-experimental-browser-use-stagehand-native/use-this-package/verification:
   en: f608260b9ca02e5f
   zh: 9c67e6fff0ad835b

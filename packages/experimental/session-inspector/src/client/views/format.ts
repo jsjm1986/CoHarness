@@ -13,13 +13,24 @@ function preview(value: unknown, depth: number, hiddenRootFields: readonly strin
   if (value === null || typeof value !== 'object') return String(value)
   if (depth > 1) return Array.isArray(value) ? `[${value.length}]` : '{…}'
   const fields = 'type' in value && typeof value.type === 'string' ? DELTA_PREVIEW_FIELDS.get(value.type) : undefined
-  const entries = Object.entries(value)
-    .filter(([key]) => !(depth === 0 && (key.toLowerCase() === 'time' || hiddenRootFields.includes(key))) && (fields === undefined
-      ? !['type', 'seq', 'sequence'].includes(key.toLowerCase())
-      : fields.includes(key)))
+  const entries: [string, unknown][] = []
+  const record = value as Record<string, unknown>
+  if (fields === undefined) {
+    for (const key in record) {
+      if (!Object.hasOwn(record, key)) continue
+      const lower = key.length <= 8 ? key.toLowerCase() : key
+      if (['type', 'seq', 'sequence'].includes(lower) || depth === 0 && (lower === 'time' || hiddenRootFields.includes(key))) continue
+      entries.push([key.slice(0, INSPECTOR_PREVIEW_LIMIT), record[key]])
+      if (entries.length === 5) break
+    }
+  } else {
+    for (const key of fields) {
+      if (Object.hasOwn(record, key) && (depth !== 0 || !hiddenRootFields.includes(key))) entries.push([key, record[key]])
+    }
+  }
   const [first, second] = entries
   if (first !== undefined && second === undefined) return preview(first[1], depth + 1, hiddenRootFields)
-  return entries.slice(0, 5).map(([key, item]) => `${key}: ${preview(item, depth + 1, hiddenRootFields)}`).join(' · ').slice(0, INSPECTOR_PREVIEW_LIMIT)
+  return entries.map(([key, item]) => `${key}: ${preview(item, depth + 1, hiddenRootFields)}`).join(' · ').slice(0, INSPECTOR_PREVIEW_LIMIT)
 }
 
 /**

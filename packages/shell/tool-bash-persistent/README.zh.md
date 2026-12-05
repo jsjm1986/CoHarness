@@ -27,6 +27,8 @@ kind: "package-reference"
 
 新 shell 从 Session 的当前工作目录启动。创建后，shell 的目录与环境独立保留，不受后续 Session 目录切换影响。
 
+持久 Bash 工具在传入终端前转义控制字节，并在执行命令前拒绝 NUL 字节。
+
 在 agent 需要在命令之间保持 shell 状态的任何组合中加载本插件——例如长时间构建会话、已激活的环境，或为后续步骤导出变量的脚本。它注册 `bash` 工具，需要 `ctx.tools`、`ctx.terminals` 与 `ctx.workingDirectory` 服务，并在执行时需要拥有者 agent 会话。
 
 ### 何时选择
@@ -71,6 +73,8 @@ kind: "package-reference"
 本节解释工具背后的设计决策，并指出实现它们的代码位置；可观察行为已在[使用本包](#use-this-package)中完整说明。
 
 ### 设计理念
+
+重置或卸载关闭持久 Shell 后，工具释放登记在其 Agent 上的缓存清理 effect。
 
 - **每个 owner 一个 shell，互不共享。** shell 注册表按调用方 `Agent` 为每个会话建键，因此并发 agent 永不共享状态，同一 agent 的命令通过按 owner 的队列串行化。
 - **标记锚定提取。** 每条命令都用携带退出状态的唯一起止标记包装；工具轮询 PTY scrollback 并提取真实标记之间的区间，因此提示符与回显输入永不泄漏进结果。

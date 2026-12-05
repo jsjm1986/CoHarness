@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/simplification/2026-09-03-minimal-profiles-persistent-shell-only.md
 document:
-  en: 07e88128a1b5300238e3daeba6b1da3492badc87
-  zh: 11122545d563db3b3cfb91917e8e6061b582f49f
+  en: 9d2af114a06317144db53982c5238e31522e78fd
+  zh: c94eba537fec82fced88fd641900472dc5828691
 /agent-note-minimal-profiles-expose-only-a-persistent-shell:
   en: d48e78dc2040921c
   zh: 70122e09d8c78e77
@@ -12,8 +12,8 @@ document:
   en: a5d116f8ba3ed48b
   zh: d60d307237a69573
 /agent-note-minimal-profiles-expose-only-a-persistent-shell/decision:
-  en: 0b4b0aa5a2a675f5
-  zh: 48d4b8d09d607ece
+  en: 3ff7f97348b10cc6
+  zh: f34f6ed652276fcc
 /agent-note-minimal-profiles-expose-only-a-persistent-shell/alternatives-considered:
   en: 55fc282c31b7d4e8
   zh: 6daa72fb5527fcca

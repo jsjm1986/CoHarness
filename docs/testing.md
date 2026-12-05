@@ -6,7 +6,7 @@ Testing tiers and evidence requirements. Commands: [AGENTS.md](../AGENTS.md); ra
 
 ## Tiers
 
-- **Gateway plugins** (`pnpm run test:plugins`): plugin suites are required runtime CI checks; plugin changes trigger Gateway integration checks ([details](../.agents/notes/implemented/testing/2026-09-17-required-gateway-plugin-tests.md)).
+- **Gateway plugin tests** (`pnpm run test:plugins`) run the same source suites as runtime CI. Plugin changes also trigger Gateway integration checks ([details](../.agents/notes/implemented/testing/2026-09-17-required-gateway-plugin-tests.md)).
 
 - **Unit** (`pnpm run test`): Vitest runs package/example `tests/**` and `scripts/**/*.spec.ts` beside their owners. Every registry needs an HMR-safety test: dispose its contributing fiber and assert cleanup. Prioritize edge cases, failures, ordering, races and permanent regressions; see `packages/core/agent-loop/tests/contract-regressions.spec.ts`.
 - **Coverage gate** (`pnpm run test:coverage`): the gating run, per-file 100% on `packages/*/*/src`. Uncovered lines may be dead code to delete. Coverage is necessary but cannot prove shipped behavior. `packages/shell/pwsh-local/src` needs a real `pwsh`: executor suites self-skip on pwsh-less hosts where `vitest.config.ts` exempts the file; CI ships pwsh and enforces the bar.
@@ -14,7 +14,9 @@ Testing tiers and evidence requirements. Commands: [AGENTS.md](../AGENTS.md); ra
 - **Snapshot** (`pnpm run test:snapshot`): keyless expected outputs cover transport contracts and presentation; persisted logs pin assembled backend behavior. ACP boots the automation-server example, replays a recorded session, and diffs normalized JSON-RPC plus the re-persisted log ([ACP snapshot Agent Note](../.agents/notes/implemented/testing/2026-06-19-acp-snapshot-tests.md)); headless scenarios boot their explicit example composition through an unexported JSONL test driver; `apps/cli` owns product `dsh --profile headless` acceptance. Use `test:snapshot:record` for transcript changes, `test:snapshot:refresh` for still-valid replays; review every JSONL and expected diff. One ACP scenario (`text-turn`) pins full system-prompt/tool-schema content; other fixtures tokenize it so an edit churns one line ([pinned-header Agent Note](../.agents/notes/archived/testing/2026-07-06-pin-request-header-content-in-one-scenario.md)).
 - **Web browser snapshot** (`pnpm run test:web`; the always-present `web verification` PR check): Chromium compares replayed browser output with `apps/web/tests/snapshots/`; CI forces read-only `DSH_SNAPSHOT=replay`, record/refresh stay local, and every golden diff is reviewed ([web e2e lane](../.agents/notes/implemented/testing/2026-07-24-web-gui-browser-e2e-lane.md), [CI gate decision](../.agents/notes/implemented/testing/2026-07-30-web-browser-snapshot-ci-gate.md), [tiering decision](../.agents/notes/implemented/testing/2026-09-11-web-verification-tiering.md)). `scripts/ci-pr-scope.ts` picks a `skip`/`scoped`/`focused`/`full` tier per PR from `scripts/web-test-policy.json`; unclassified paths and unmapped browser packages fall back to `full`. `test:web` [builds first](../.agents/notes/implemented/bug-fix/2026-07-28-themed-scrollbars-and-reserved-gutter.md) for plugin CSS.
 
-Committed session-format JSONL uses the canonical packed-row layout; the keyless snapshot gate discovers every such fixture by its `session` header, and the [temporary migrator](../scripts/migrate-packed-session-fixtures.ts) rewrites older layouts.
+Committed Session JSONL uses canonical packed rows. Keyless snapshots discover fixtures by their `session` header. The [temporary migrator](../scripts/migrate-packed-session-fixtures.ts) rewrites older layouts.
+
+`run-gates` retains each child's last 64 KiB of stdout/stderr and counts omitted bytes. `DSH_GATE_VERBOSE=1` streams complete logs.
 
 ## How specs execute
 

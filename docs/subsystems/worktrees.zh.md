@@ -91,7 +91,7 @@ async restore( agent: Agent, request: RestoreWorktreeRequest, signal?: AbortSign
  * starts one. Absent without the Workspace and query providers.
  * @param session - archived Session whose cleanup is read.
  * @param revision - null reads at once; a matching revision waits for that attempt to settle.
- * @returns the attempt state, or null when none exists, the revision was superseded, or the service is stopping.
+ * @returns the attempt state, or null when no result is retained, the revision was superseded, or the service is stopping.
  */
 async cleanupOf(session: Session, revision: number | null): Promise<WorktreeCleanup | null>
 ```

@@ -28,6 +28,25 @@ export interface CheckoutIdentity {
 }
 
 /**
+ * Check the configured pool in its execution world. Every existing component must be a directory.
+ * @param ctx - execution-world filesystem.
+ * @param directory - validated relative pool.
+ * @param root - canonical repository root.
+ * @param signal - operation lifetime.
+ * @returns the strictly contained pool or null for a redirected path.
+ */
+export async function checkoutPool(ctx: Context, directory: string, root: CheckoutIdentity['root'], signal: AbortSignal): Promise<CheckoutIdentity['root'] | null> {
+  const cwd = ctx.fs.processPath(root)
+  let prefix = ''
+  for (const part of directory.split('/')) {
+    prefix = prefix ? `${prefix}/${part}` : part
+    if ((await ctx.fs.lstat(prefix, { cwd }, signal))?.type === 'symlink') return null
+  }
+  const pool = await ctx.fs.resolve(directory, { cwd, signal })
+  return root.targetKey !== pool.targetKey && ctx.fs.contains(root, pool) ? pool : null
+}
+
+/**
  * Confirm that a recorded checkout names a canonical directory inside the
  * configured pool of the source checkout it claims, and that the source is
  * still that repository's top level.
@@ -43,10 +62,10 @@ export async function checkoutIdentity(
 ): Promise<CheckoutIdentity | null> {
   const { path, repositoryRoot } = request
   const root = await ctx.fs.resolve(repositoryRoot, { signal })
-  const pool = await ctx.fs.resolve(directory, { cwd: repositoryRoot, signal })
+  const pool = await checkoutPool(ctx, directory, root, signal)
   const target = await ctx.fs.resolve(path, { cwd: repositoryRoot, signal })
   if (ctx.fs.processPath(root) !== repositoryRoot || ctx.fs.processPath(target) !== path
-    || !ctx.fs.contains(root, pool) || !ctx.fs.contains(pool, target) || pool.targetKey === target.targetKey) return null
+    || pool === null || !ctx.fs.contains(pool, target) || pool.targetKey === target.targetKey) return null
   const top = await run(repositoryRoot, ['rev-parse', '--show-toplevel'])
   const actualRoot = await ctx.fs.resolve(top.stdout.replace(/\r?\n$/, ''), { cwd: repositoryRoot, signal })
   if (actualRoot.targetKey !== root.targetKey) return null

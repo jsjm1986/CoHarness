@@ -52,7 +52,7 @@ A project decision continuation verifies its exact adopted Session event and ope
 
 Only a live, unrestricted HTTP principal can attest a human message or question answer. Attestation binds the exact input to the Gateway's immutable record. Entering that input checks its original content digest even when trusted context plugins subsequently render references. Queue edits preserve earlier editors; a claimed question answer adds its responder. Display participants and ordinary approval responses do not create authority.
 
-An authenticated prepared creation can show a fresh empty personal draft before its execution root exists. The first prepared prompt registers that root together with its immutable input receipt. Other operations that need the root register it through the ordinary path. Draft text and Session materialization retain their own storage and recovery rules.
+An authenticated prepared creation can show a fresh empty personal draft before its execution root exists. The first prepared prompt registers that root together with its immutable input receipt. Other operations that need the root register it through the ordinary path. Signed draft assertions admit only their assigned preparation or input endpoint. Draft text and Session materialization retain their own storage and recovery rules.
 
 The provider records immutable execution scopes in `gateway/execution` events. A new root turn starts from its admitted input; edits retain all editors, and owned child input retains its actual inherited chain. Goal rounds, background-job results, Team messages, and PTC callbacks carry the scope captured at their origin. Late results cannot replace a newer request’s identity. Historical witnesses remain available for audit and delayed billing. The [Service Definition](../execution-authority/README.md) owns consumer obligations.
 
@@ -62,6 +62,8 @@ With [managed model timings](../gateway-runtime/README.md#resource-admission) en
 
 This provider owns `pluginManagementAuthorization` and `permissionPresetAuthorization`. Interactive profile operations require a current Gateway administrator or an explicit plugin-management grant. The profile manager protects active deployment components for sandboxing, approvals, document authority, and steward tools. Agent-initiated operations use the Agent's full participant set. Missing authorization does not fall back to an earlier HTTP request or browser role. [Profile management authorization](../../../.agents/notes/implemented/architecture/2026-09-22-gateway-profile-management-authority.md) defines the protected operations and cancellation behavior.
 
+The launch credential carries the Gateway’s `HGW_PLUGIN_INSTALL_SOURCES` policy to personal and project Runtimes. The provider checks the package spec and the registry selected for inspection or installation.
+
 <a id="revocation-and-cancellation"></a>
 ## Revocation and cancellation
 
@@ -69,7 +71,7 @@ Authorization requires a ready Gateway update stream. A participant invalidation
 
 An idle Agent's owned running or stopping jobs retain their required qualifications until they settle. When its last owned job settles, the provider clears cached qualifications for that idle Agent. Revocation stops those jobs through the existing Jobs service and waits within `jobStopTimeoutMs`; a job that remains active produces a cleanup failure, not a successful-stop result.
 
-Provider disposal aborts its transport lifetime and drains owned checks. Operation signals bound individual authorization and relay requests, including waits for Session registration and inheritance restoration. Cancelling one caller's wait preserves the shared registration needed by another caller. Message entry also cancels its own inheritance restoration. The owning executor remains responsible for terminating and draining its work after cancellation.
+Provider disposal aborts its transport lifetime and drains owned checks. Webhook admission uses its verified dispatch identity only for the dispatch operation. Route withdrawal cancels and drains accepted dispatch and rollback. Operation signals bound individual authorization and relay requests, including waits for Session registration and inheritance restoration. Cancelling one caller's wait preserves the shared registration needed by another caller. Message entry also cancels its own inheritance restoration. The owning executor remains responsible for terminating and draining its work after cancellation.
 
 Denied Gateway replies and invalid update streams request response cancellation without waiting for its acknowledgement. Response cleanup cannot postpone revocation or replace the permission failure. Terminal revocation still waits for its process owner to confirm cleanup. See the [response and revocation decision](../../../.agents/notes/implemented/bug-fix/2026-11-01-gateway-revocation-response.md).
 

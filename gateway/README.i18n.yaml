@@ -3,56 +3,56 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write gateway/README.md
 document:
-  en: d5b33dcaf4211ebe4d57dceb28f3603de8240c42
-  zh: 4208aaac6c1e50b0d18e28b56f63228e8f5a1ca2
+  en: 4564fc0d1fffb61bb9c992fa1f6a52925afd58b6
+  zh: 64f6ec8632a5d2341a39f85c7e04a21d163ea5b5
 /harness-gateway:
   en: d06b73ef2a831bb8
   zh: 8a3e3f0d5c13677e
 /harness-gateway/toolchain:
-  en: 62572b7cb2e88f26
-  zh: a6b439c368a66a96
+  en: 8e1872d32b7ad4de
+  zh: da7f579bb79e0a39
 /harness-gateway/configuration-environment-variables-see-src-config-ts:
-  en: dbc23829d47a282f
-  zh: 8bc5202c1903d3b2
+  en: e29a1ea4f18c16c2
+  zh: f8b024c07f7694a6
 /harness-gateway/performance-and-runtime-admission:
-  en: f72507121a59747f
-  zh: 4f4c93e9ef8c1a6b
+  en: ec7c5716b117271a
+  zh: 7dbfe5389e714d26
 /harness-gateway/public-access-tunnel:
   en: cb899eb32564dc68
   zh: c6d16f6215cb0aa8
 /harness-gateway/admin-console-and-project-grants:
-  en: ae1b791c00ad3de5
-  zh: 0e9c2f28842c74af
+  en: 60b64e93684562cb
+  zh: d870ac285d1f3d76
 /harness-gateway/admin-console-and-project-grants/project-progress:
-  en: cdb75148dd5d3a1f
-  zh: 43cbdf834e1c0018
+  en: 2311393694d0060e
+  zh: 4c45009b9338236c
 /harness-gateway/plugin-management:
-  en: 2ed55c2170def308
-  zh: 67152de95779fbad
+  en: 1fd51e66d8b49076
+  zh: f891b7e885f63634
 /harness-gateway/steward-maintenance-space:
-  en: 70ff1f2e23a128d2
-  zh: 0978c42d651ff3ea
+  en: 800e6b9e5cd19b04
+  zh: 89ea7db962bd125a
 /harness-gateway/user-terminals:
   en: ae20bf6b23f64cca
   zh: 06c32c6ef4c1a08b
 /harness-gateway/android-shell-and-completion-notifications:
-  en: ecf12b6ced71a730
-  zh: 4d39a9e54e9a3f3c
+  en: aad3a1fad785f83c
+  zh: ef2bf6eec585d874
 /harness-gateway/project-collaborative-conversations:
   en: 2b0676a46b121499
   zh: 2ee34581b3385aa9
 /harness-gateway/model-governance-and-usage-accounting:
-  en: 08548b49f980dc48
-  zh: 32e023645062c27f
+  en: 8e4f8da8f0719837
+  zh: cc2580b3b051b82f
 /harness-gateway/postgresql-control-plane:
-  en: c27f5b4776762617
-  zh: fbaeb983a8ff22b4
+  en: d4d6b5d5acfa4e7e
+  zh: f4decf82016f97f7
 /harness-gateway/deployment-maintenance-and-coordinated-restore:
-  en: 535d94c5e95177d3
-  zh: 307b3f992ccaaf4c
+  en: 0fb37d728a343dd9
+  zh: 62bef2216b25b431
 /harness-gateway/access-revocation-across-gateways:
   en: 579b7e4a7ee376cc
   zh: b621a6771c3e5b95
 /harness-gateway/layered-directory-enforcement:
-  en: ab52b7ae0a8333a8
-  zh: 72608aa76089e7d7
+  en: 68cd509f04ed857d
+  zh: 710093383f3ea233

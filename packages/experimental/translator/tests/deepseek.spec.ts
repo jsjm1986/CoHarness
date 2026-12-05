@@ -1,6 +1,6 @@
 /** Paid selection, independent native requests, audit-before-I/O and cancellation. */
 import { Context, FiberState } from '@deepseek-ai/cordis'
-import { ReasoningEffortId, createUserMessage, createAssistantMessage, type PreparedLlmCall } from '@deepseek-ai/dsh-llm'
+import { BlockAssembler, ReasoningEffortId, createUserMessage, createAssistantMessage, type PreparedLlmCall } from '@deepseek-ai/dsh-llm'
 import { Config as AccountConfig } from './account-adapter.ts'
 import { Config as OfficialConfig } from '@deepseek-ai/dsh-llm-deepseek-api-key'
 import { pluginRecordOf, SessionId } from '@deepseek-ai/dsh-session'
@@ -390,6 +390,43 @@ describe('native Flash translation', () => {
       reply: (response) => { response.end(sse(replyEvents('中'))) } })
     await expect(short.translate('deepseek-official')).rejects.toMatchObject({ code: 'TRANSLATION_RESPONSE_LIMIT' })
   })
+
+  it('materializes one translation after many small deltas', async () => {
+    const b = await paidFixture(cleanups)
+    const prepared = await b.ctx.llm.prepareCall({ provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: ReasoningEffortId('off') })
+    vi.spyOn(b.ctx.llm, 'prepareCall').mockResolvedValueOnce({ ...prepared, async *stream() {
+      for (let index = 0; index < 4096; index++) yield { type: 'text-delta', index: 0, text: 'a' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    } })
+    const blocks = vi.spyOn(BlockAssembler.prototype, 'blocks')
+    try {
+      expect(await b.translate('deepseek-official')).toBe('a'.repeat(4096))
+      expect(blocks).toHaveBeenCalledTimes(1)
+    } finally { blocks.mockRestore() }
+  })
+
+  it.each(['split-delta', 'split-block', 'same-length-replacement', 'over-limit'] as const)(
+    'counts complete UTF-8 text with authoritative block ends for %s', async (kind) => {
+      const b = await paidFixture(cleanups, { translator: { maxResponseBytes: 4 } })
+      const prepared = await b.ctx.llm.prepareCall({ provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: ReasoningEffortId('off') })
+      vi.spyOn(b.ctx.llm, 'prepareCall').mockResolvedValueOnce({ ...prepared, async *stream() {
+        yield { type: 'block-start', index: 4, blockType: 'text' }
+        yield { type: 'block-start', index: 9, blockType: 'text' }
+        yield { type: 'text-delta', index: 4, text: '' }
+        yield { type: 'text-delta', index: 4, text: '\ud83d' }
+        yield { type: 'text-delta', index: kind === 'split-delta' ? 4 : 1, text: '\ude00' }
+        if (kind === 'same-length-replacement') {
+          yield { type: 'block-end', index: 4, block: { type: 'text', text: 'A' } }
+          yield { type: 'text-delta', index: 4, text: 'ignored after close' }
+          yield { type: 'block-end', index: 4, block: { type: 'text', text: 'later close ignored' } }
+        }
+        if (kind === 'over-limit') yield { type: 'text-delta', index: 4, text: 'x' }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      } })
+      const translation = b.translate('deepseek-official')
+      if (kind === 'over-limit') await expect(translation).rejects.toMatchObject({ code: 'TRANSLATION_RESPONSE_LIMIT' })
+      else expect(await translation).toBe(kind === 'same-length-replacement' ? 'A\ude00' : '😀')
+    })
 
   it.each(['models', 'apiKeyEnv'] as const)('rejects an effective Settings %s change during model admission', async (field) => {
     const b = await paidFixture(cleanups, { withSettings: true })

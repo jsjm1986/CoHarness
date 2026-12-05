@@ -1,6 +1,6 @@
 import { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { SchemaNode } from '../src/client/schema.ts'
 import { SettingsSchemaService } from '../src/client/schema.ts'
 
@@ -12,6 +12,45 @@ describe('SettingsSchemaService validation', () => {
     const root = service.rehydrate(wire(Schema.object({ name: Schema.string().required() })))
     expect(service.validate(root, { name: 'ok' })).toBeUndefined()
     expect(service.validate(root, { name: 42 })).toContain('name')
+  })
+
+  it('retains input checks and recursive references while keeping transforms on the Host', () => {
+    const field = Schema.transform(Schema.string().required(), (value: string) => value.toUpperCase())
+    const tree: Schema = Schema.object({ callback: field, refs: field })
+    const branch = Schema.object({ leaves: Schema.array(Schema.lazy(() => tree)) })
+    tree.set('branch', Schema.lazy(() => branch))
+    const root = service.rehydrate(wire(tree))
+    expect(field('mixed')).toBe('MIXED')
+    expect(root.dict?.callback).toBe(root.dict?.refs)
+    expect(root.dict?.branch?.inner?.dict?.leaves?.inner?.inner).toBe(root)
+    const value = { callback: 'mixed', refs: 'a', branch: { leaves: [{ callback: 'lower', refs: 'b' }] } }
+    expect(root(structuredClone(value))).toMatchObject(value)
+    expect(service.validate(root, { ...value, branch: { leaves: [{ callback: 1, refs: 'b' }] } })).toContain('callback')
+  })
+
+  it('reads fields, including unused graph nodes, without compiling callback text', () => {
+    const compiler = vi.spyOn(globalThis, 'Function')
+    try {
+      const root = service.rehydrate({ uid: 0, refs: {
+        0: { type: 'dict', inner: 1, sKey: 1 },
+        1: { type: 'string', callback: 'value => value', meta: { description: 'Values' } },
+        2: { type: 'string', refs: { unused: { callback: 'value => value' } } },
+      } })
+      expect(root({ field: 'kept' })).toEqual({ field: 'kept' })
+      expect(root.inner?.meta.description).toBe('Values')
+      expect(compiler).not.toHaveBeenCalled()
+    } finally {
+      compiler.mockRestore()
+    }
+  })
+
+  it.each([
+    null, { uid: 1, refs: {} }, { uid: '0', refs: {} }, { uid: 0, refs: { 0: null } },
+    { uid: 0, refs: { 0: { type: 'array', inner: 2 } } },
+    { uid: 0, refs: { 0: { type: 'union', list: {} } } },
+    { uid: 0, refs: { 0: { type: 'object', dict: [] } } },
+  ])('rejects an invalid namespace graph at the settings interface %#', (wire) => {
+    expect(() => service.rehydrate(wire)).toThrow(/Invalid settings schema/)
   })
 
   it('stringifies non-Error validation throws', () => {

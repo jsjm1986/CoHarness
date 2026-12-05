@@ -36,6 +36,8 @@ kind: "package-reference"
 <a id="tools-and-authority"></a>
 ## Tools and authority
 
+任务创建和编辑的参数说明列出[写入范围上限](../agent-team/README.zh.md)。已有任务修订保留先前保存的前缀。
+
 生成的[工具目录](../../../docs/tool-catalog.zh.md#deepseek-aidsh-experimental-tool-agent-team)拥有精确 schema。适配器提供 `team_task_create`、`team_task_list`、`team_task_get` 与 `team_task_update`；每项注册都以 `ctx.agentTeams.isEnabled(caller)` 为条件，因此工具发现与策略节只在 Team 会话中出现。
 
 `team_task_update` 是 compare-and-set：`expected_revision` 必须与板面当前修订一致，否则调用以 `TEAM_TASK_STALE_REVISION` 失败——并发成员以此避免互相覆盖。`owner` 参数是经 `ctx.subagents.resolveName` 解析的 agent 名称——`subagent` 返回、`list_agents` 展示的持久名称，含根相对路径。reassign 仅 root 可用；root 可指定自己或任何可延续后代。其他成员只能 claim 就绪的无主任务并管理自己拥有的任务。任务结果会把内部 owner Session id 替换为成员的 agent 名称。

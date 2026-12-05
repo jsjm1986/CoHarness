@@ -2,12 +2,12 @@
 import { fileURLToPath } from 'node:url'
 import type { Browser, WebSocketRoute } from 'playwright'
 import { expect, it } from 'vitest'
-import { createUserMessage, LlmAdapter, type StreamChunk } from '@deepseek-ai/dsh-llm'
-import { SessionId } from '@deepseek-ai/dsh-session'
+import { createAssistantMessage, createUserMessage, LlmAdapter, type StreamChunk } from '@deepseek-ai/dsh-llm'
+import { SESSION_FORMAT_VERSION, Session, SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-workspace'
 import { launchPersonalComputersFixture, personalTargets } from './personal-computers-fixture.ts'
 import { responsiveBrowser } from './responsive-browser.ts'
-import { compareOrRefreshGolden, launchWebScaffold, webSnapshotMode } from './scaffold.ts'
+import { compareOrRefreshGolden, launchWebScaffold, seedSession, webSnapshotMode } from './scaffold.ts'
 import { completionBarrier, newEnglishPage, saveFailureShot } from './support.ts'
 
 const MODE = webSnapshotMode()
@@ -23,7 +23,9 @@ class PausedReply extends LlmAdapter {
   readonly resume = completionBarrier()
   private calls = 0
 
-  constructor(private readonly prime = true, private readonly holdIntermediate = false) { super() }
+  constructor(
+    private readonly prime = true, private readonly holdIntermediate = false, private readonly suffix = SUFFIX,
+  ) { super() }
 
   get attempts(): number { return this.calls }
 
@@ -38,9 +40,9 @@ class PausedReply extends LlmAdapter {
         yield { type: 'text-delta', index: 0, text: INTERMEDIATE }
       }
       await this.resume.promise
-      yield { type: 'text-delta', index: 0, text: this.holdIntermediate ? LAST_CHUNK : SUFFIX }
+      yield { type: 'text-delta', index: 0, text: this.holdIntermediate ? LAST_CHUNK : this.suffix }
     }
-    yield { type: 'block-end', index: 0, block: { type: 'text', text: priming ? first : first + SUFFIX } }
+    yield { type: 'block-end', index: 0, block: { type: 'text', text: priming ? first : first + this.suffix } }
     yield { type: 'finish', reason: { kind: 'stop' } }
   }
 }
@@ -135,6 +137,116 @@ it.skipIf(MODE === 'record').each([false, true])('shows the reply with reconnect
   } finally {
     allowReconnect.resolve()
     releaseHistory.resolve()
+    adapter.resume.resolve()
+    try { await browser?.close() } finally { await host.close() }
+  }
+}, 60_000)
+
+it.skipIf(MODE === 'record')('keeps manually expanded history across a disjoint reconnect tail', async () => {
+  const host = await launchWebScaffold()
+  const allowReconnect = completionBarrier()
+  const answer = PREFIX + SUFFIX
+  // One reply group exceeds the Host history byte target without a long outage.
+  const adapter = new PausedReply(false, false, `\n\n${'stable filler '.repeat(11_000)}\n\n${answer}`)
+  let browser: Browser | undefined
+  try {
+    host.ctx.effect(() => host.ctx.llm.registerAdapter([PROVIDER], adapter), 'expanded history reconnect adapter')
+    const sessionId = SessionId('expanded-history-reconnect'), savedTurns = 54
+    const fixture = Session.create(sessionId)
+    fixture.append('model/selection', { provider: PROVIDER, model: 'fixture' })
+    for (let turn = 1; turn <= savedTurns; turn++) {
+      fixture.append('turn/start', { turn })
+      fixture.append('user/message', createUserMessage({
+        content: [{ type: 'text', text: `Earlier prompt ${turn}.` }], source: { kind: 'user' },
+      }), { surfaceOp: 'append' })
+      fixture.append('step/start', { turn, step: 1 })
+      fixture.append('assistant/message', {
+        turn, step: 1, stream: [], message: createAssistantMessage({
+          content: [{ type: 'text', text: `Earlier reply ${turn}.` }], source: { provider: PROVIDER, model: 'fixture' },
+        }),
+      }, { surfaceOp: 'append' })
+      fixture.append('step/end', { turn, step: 1 })
+      fixture.append('turn/end', { turn, reason: { kind: 'completed' } })
+    }
+    await seedSession(host, [JSON.stringify({ type: 'session', version: SESSION_FORMAT_VERSION, id: '{{sessionId}}',
+      createdAt: 0, cwd: '{{cwd}}', isSeeded: false, delegationDepth: 0 }),
+    ...fixture.snapshotEvents().map(event => JSON.stringify(event)), ''].join('\n'), sessionId)
+    expect(host.ctx.agents.get(sessionId) === undefined).toBe(true)
+    const workspace = await host.ctx.workspaceRegistry.create(host.workspaceCwd)
+    await workspace.attachSession(sessionId)
+    browser = await responsiveBrowser.launch()
+    const page = await newEnglishPage(browser)
+    const origin = new URL(host.authenticatedUrl).origin
+    const sockets: { client: WebSocketRoute; server: WebSocketRoute }[] = []
+    let recovering = false
+    await page.routeWebSocket(url => url.origin.replace(/^ws/, 'http') === origin && url.pathname === '/api/events.mux', async (client) => {
+      if (recovering) await allowReconnect.promise
+      const server = client.connectToServer()
+      sockets.push({ client, server })
+    })
+    await page.goto(host.authenticatedUrl, { waitUntil: 'load' })
+    const chat = page.locator(`[data-conversation-session*="${sessionId}"]`)
+    const workspaceRow = page.getByRole('treeitem').first()
+    await workspaceRow.waitFor()
+    if (await workspaceRow.getAttribute('aria-expanded') !== 'true') await workspaceRow.click()
+    if (!(await chat.isVisible())) await page.locator(`[data-row-key^="session:"][data-row-key*="${sessionId}"]`).click()
+    await chat.getByText(`Earlier reply ${savedTurns}.`, { exact: true }).waitFor()
+    const oldest = chat.getByText('Earlier reply 1.', { exact: true })
+    const turns = chat.locator('[data-chat-flow-key^="9:turn-tail"]')
+    const earlier = page.getByRole('button', { name: 'Load earlier', exact: true })
+    expect(await oldest.count()).toBe(0)
+    for (let loaded = await turns.count(); loaded < savedTurns; loaded = await turns.count()) {
+      await earlier.click({ timeout: 10_000 })
+      await expect.poll(() => turns.count()).toBeGreaterThan(loaded)
+    }
+    expect(await turns.count()).toBe(savedTurns)
+    expect(await oldest.count()).toBe(1)
+    const oldTail = (host.ctx.sessions.get(sessionId)?.seq ?? fixture.seq) - 1
+
+    const initial = sockets.at(-1)
+    if (initial === undefined) throw new Error('No browser event stream was established')
+    recovering = true
+    await initial.client.close({ code: 1012, reason: 'Expanded history reconnect fixture' })
+    await initial.server.close({ code: 1012, reason: 'Expanded history reconnect fixture' })
+    const settled = host.whenTurnSettled()
+    const prompt = await host.hostFetch('/api/session.prompt', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
+        type: 'client-request', rpcId: 'expanded-history-offline-prompt', method: 'session.prompt',
+        payload: { sessionId, mode: 'queue', content: [{ type: 'text', text: 'Continue the saved conversation.' }] },
+      }),
+    })
+    expect(await prompt.json()).toMatchObject({ result: { ok: true, value: { accepted: true } } })
+    adapter.resume.resolve()
+    expect(await settled).toBe(sessionId)
+    const repair = page.waitForResponse((response) => {
+      if (new URL(response.url()).pathname !== '/api/session.history') return false
+      const body = response.request().postDataJSON() as { payload: { sessionId: string; beforeSeq?: number } }
+      return body.payload.sessionId === sessionId && body.payload.beforeSeq === undefined
+    })
+    allowReconnect.resolve()
+    const repaired = await (await repair).json() as { result: {
+      ok: boolean
+      value?: {
+        hasMore: boolean
+        records: readonly { event?: { seq: number } }[]
+        omittedSpans?: readonly { startSeq: number }[]
+      }
+    } }
+    expect(repaired.result).toMatchObject({ ok: true, value: { hasMore: true } })
+    const value = repaired.result.value!
+    const repairBase = Math.min(value.records[0]?.event?.seq ?? Infinity, value.omittedSpans?.[0]?.startSeq ?? Infinity)
+    expect(Number.isFinite(repairBase)).toBe(true)
+    expect(repairBase).toBeGreaterThan(oldTail + 1)
+    const reply = chat.getByText(answer, { exact: true })
+    await reply.waitFor({ timeout: 15_000 })
+    await expect.poll(() => turns.count(), { timeout: 10_000 }).toBe(savedTurns + 1)
+    expect(await oldest.count()).toBe(1)
+    expect(await chat.getByText('Continue the saved conversation.', { exact: true }).count()).toBe(1)
+    expect(await reply.count()).toBe(1)
+    await compareOrRefreshGolden(GOLDEN, await reply.ariaSnapshot(), MODE)
+    expect(adapter.attempts).toBe(1)
+  } finally {
+    allowReconnect.resolve()
     adapter.resume.resolve()
     try { await browser?.close() } finally { await host.close() }
   }

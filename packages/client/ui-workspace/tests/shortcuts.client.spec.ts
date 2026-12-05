@@ -130,7 +130,7 @@ describe('workspace shortcut ownership', () => {
       expect(resolution.status).toBe('handled')
       if (resolution.status === 'handled') resolution.run()
     }
-    expect(b.controls.state.getSnapshot().renameTarget).toEqual({ sessionId: 'a', currentTitle: 'a' })
+    expect(b.controls.state.getSnapshot().renameTarget).toEqual({ requestId: 1, sessionId: 'a', currentTitle: 'a' })
     expect(b.archiveSession).toHaveBeenCalledWith('a')
   })
 
@@ -174,6 +174,6 @@ describe('workspace shortcut ownership', () => {
     const command = b.commands.get('session.rename')!.resolve(context)
     expect(command.status).toBe('handled')
     if (command.status === 'handled') command.run()
-    expect(b.controls.state.getSnapshot().renameTarget).toEqual({ sessionId: 'a', currentTitle: '' })
+    expect(b.controls.state.getSnapshot().renameTarget).toEqual({ requestId: 1, sessionId: 'a', currentTitle: '' })
   })
 })

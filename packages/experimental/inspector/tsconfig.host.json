@@ -90,6 +90,7 @@
     "src/shared/web.ts",
     "src/worker/bridge/endpoint.ts",
     "src/worker/bridge/hub.ts",
+    "src/worker/bridge/request-admission.ts",
     "src/worker/bridge/runtime-rpc.ts",
     "src/worker/bridge/session.ts",
     "src/worker/bridge/source-rpc.ts",

@@ -1,6 +1,6 @@
 /** Audit-log durability: the tail reload tolerates crash-truncated rows instead of failing the capability at load. */
 
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -15,6 +15,15 @@ afterEach(async () => {
 const logger = () => ({ warn: vi.fn() })
 
 describe('VncAuditLog', () => {
+  it.skipIf(process.platform === 'win32')('creates audit records without group or other access', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'dsh-remote-desktop-audit-'))
+    const file = join(dir, 'audit.jsonl')
+    const log = await VncAuditLog.open(file, 20, logger())
+    log.record({ kind: 'consent', at: 1, principal: 'operator', target: { nodeId: 'fixture' }, level: 'view', grants: [] })
+    await log.drain()
+    expect((await stat(file)).mode & 0o077).toBe(0)
+  })
+
   it('skips a crash-truncated tail row instead of failing the capability at load', async () => {
     dir = await mkdtemp(join(tmpdir(), 'dsh-remote-desktop-audit-'))
     const file = join(dir, 'audit.jsonl')

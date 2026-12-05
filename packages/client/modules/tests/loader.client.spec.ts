@@ -1113,3 +1113,32 @@ it('rejects a wire request with no dynamic row or platform supplier at materiali
   const b = bench([row('a', { external: ['missing'] })], { a: loadModule => ({ value: loadModule('missing') }) })
   await expect(b.loader.import('a', '', {})).rejects.toThrow('missed the module table')
 })
+
+it.each([0, 1])('cancels only waiter %s while the other prefetch shares its bundle', async (cancelIndex) => {
+  const b = bench([row('a')], { a: () => ({ version: 1 }) }, { gated: [APPLICATION_URL] })
+  const first = new AbortController()
+  const second = new AbortController()
+  const loads = [b.loader.prefetch('a', first.signal), b.loader.prefetch('a', second.signal)]
+  const failed = expect(loads[cancelIndex]).rejects.toThrow('withdrawn')
+  ;[first, second][cancelIndex]!.abort(new Error('withdrawn'))
+  try { await failed }
+  finally { b.gates.get(APPLICATION_URL)?.() }
+  await loads[1 - cancelIndex]
+  expect(b.fetched).toEqual([APPLICATION_URL])
+  await expect(b.loader.import('a', '', {})).resolves.toEqual({ version: 1 })
+})
+
+it('claims the style inventory of its exact graph owner', async () => {
+  const id = 'a\nb'
+  const b = bench([row(id)], { [id]: () => {
+    const owned = document.createElement('style')
+    owned.setAttribute('data-plugin', id)
+    owned.setAttribute('data-plugin-css', 'entry.css')
+    const other = document.createElement('style')
+    other.setAttribute('data-plugin', 'anb')
+    document.head.append(owned, other)
+    return {}
+  } })
+  await b.loader.import(id, '', {})
+  expect(b.loader.loadCache.get(id)?.styles).toEqual(['entry.css'])
+})

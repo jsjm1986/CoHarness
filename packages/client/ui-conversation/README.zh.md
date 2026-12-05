@@ -7,7 +7,7 @@ kind: "package-reference"
 
 [English](README.md) | 中文
 
-会话领域：骨架（标题栏／标签页／编辑器／空状态）、聊天视图（分组步骤摘要流、流式尾部隔离与轮次状态）、编辑器 dock（与输入区一同 sticky 的会话统计行）、输入区 dock（队列行加 todo 计划条）、详情壳层，以及按 scope 寻址的 ConversationController。工具展示属于 [`ui-tool`](../ui-tool/README.zh.md)。
+会话领域：骨架（标题栏／标签页／编辑器／空状态）、聊天视图（分组步骤摘要流、流式尾部隔离与轮次状态）、编辑器 dock（与输入区一同 sticky 的会话统计行）、输入区 dock（队列行加 todo 计划条）、详情壳层，以及按 scope 寻址的 ConversationController。工具展示属于 [`ui-tool`](../ui-tool/README.zh.md)。 每个输入框由会话作用域和对话插件共同持有。任一方卸载时会移除输入监听并释放草稿租约。视口会等待依赖插件清理完毕，再释放暂存窗格。
 
 打开聊天时先显示最近一页历史。向上滚到已加载历史的开头会请求更早一页，加载完成后保留原阅读位置。最近消息未占满视口时，也可以使用「加载更早」。
 
@@ -101,7 +101,7 @@ Chat 的事件定义通过持久的 inbox splice 链和当前领取集合识别 
 
 Host 带 placement 的 `session/queue` 快照也会携带待处理 steering。QueueDock 会将其过滤掉，ChatView 则把它投影为会话流末尾带复制操作的用户样式气泡——`rpcId` 仍匹配存活本地 steering 回显的行除外，这些位置继续渲染本地气泡本身。非用户来源的 next-step 项（注入上下文）改以 `context` placement 广播，领取前不在任何界面渲染。本地 transcript 与 steering 回显会经历队列接受与领取全程保持挂载，直到携带同一 `rpcId` 的持久节点渲染；当 Chat 以一条不属于任何可见输入的 open Turn 控件结尾时，第一条 transcript 回显置于该控件之前，其余回显仍在流末尾。与所有用户样式气泡一样，这里不显示 fork。Host 会等携带该 steering 的持久 `user/message` 进入 mux 流之后再退役 steering。客户端运行时接纳该实时事件时，会在发布快照前退役第一个匹配的当前 steering 单次入队项；历史事件无法隐藏后来复用同一 `MessageId` 的单次入队项。气泡交接时因而不会产生空档或重复，会立即从持久节点恢复复制操作与时钟——steering 气泡与 user 气泡一样不带分支操作（[决策](../../../.agents/notes/implemented/simplification/2026-08-06-user-bubbles-drop-the-branch-action.zh.md)）——并能在重连后从同一权威恢复。
 
-所有输入框提交都会等待目标 Session 的队列或持久输入回执，再报告成功，包括纯文字和仅文档的消息。HTTP 接收确认本身不会清空草稿。录入前失败会保留文字和文档引用供重试；成功录入只释放本次提交的引用。
+所有输入框提交都会等待目标 Session 的队列或持久输入回执，再报告成功，包括纯文字和仅文档的消息。HTTP 接收确认本身不会清空草稿。等待录入期间，本次提交占用的文档不能移除或带入其他消息。录入前失败后可再次移除这些文档，文字和文档引用也会保留供重试。成功录入只释放本次提交的引用，用户在仅附件发送期间输入的文字会保留。
 
 Composer 消息提交会根据所寻址会话的运行状态和 steering 能力解析投递方式。空闲时，Enter 和 Cmd/Ctrl+Enter 都执行普通 Queue 发送。主会话运行期间，由 Host settings 支撑的 `ui-conversation.busyEnter` General Settings 偏好会把普通 Enter 和发送按钮分配为 `Queue`（默认值）或 `Steer`，Cmd/Ctrl+Enter 则执行另一种行为；本地 settings 提供方将其存入 `$DSH_HOME/settings.yaml`，因此该选择会跟随同一个用户 home 跨越 Web 端口。Shift+Enter 仍然换行。草稿为空时，Cmd/Ctrl+Enter 改为按 FIFO 顺序把仍在排队的消息全部插话进运行中的轮次（把 dock 的逐条严格 steer 操作应用于整个队列）；空草稿 + 普通 Enter 仍是无操作。这个整队列手势可用时，文本框 placeholder 会提示该手势；owner 提供的 placeholder 仍然优先。可继续 subagent 在父会话可用时遵循同一投递偏好；one-shot 子会话保持只读。运行中的发送按钮会把可操作的普通消息草稿标记为「排队发送」或「插话发送」；命令、不可用输入和待完成上传仍使用普通「发送消息」标签。`InputActions.submit()` 的其他消费者继续使用 Queue 投递。Composer Steer 复用现有尽力而为的 `session.prompt(mode: 'steer')` 约定：如果当前 next-step 窗口在接纳前关闭，AgentLoop 会把消息接纳为下一条唤醒 Queue 轮次，不显示失败，也不会丢失草稿事务。该持久化边界由[Host settings 支撑的偏好决策](../../../.agents/notes/implemented/bug-fix/2026-08-06-host-backed-web-preferences.zh.md)拥有。
 
@@ -109,7 +109,7 @@ Composer 消息提交会根据所寻址会话的运行状态和 steering 能力�
 
 在聚焦的 Chat 或 Composer 内连续两次独立按下 Escape 可停止当前运行中的 turn，并保留排队消息。间隔来自 shortcuts 服务的 `stopSequenceMs` 配置（默认 500 ms）。菜单、审批、modal、terminal、嵌入网页、输入法组合、重复按键、输入区域变化、Session 或 turn 切换都会中断该序列。该快捷键使用与 Stop 按钮相同的会话作用域取消路径。本插件将 Stop 以及不可编辑的 send／newline／queue／steer、斜杠菜单与引用菜单手势注册为 `input` 展示组的固定动作；该注册为可编辑快捷键保留独占的纯 Escape，并向 Stop 按钮的悬停与键盘聚焦 tooltip 提供 `Esc Esc` 序列展示。
 
-逐会话 UI 状态中的选择与活跃视图位于已声明的聊天 store（`stores.ts` `createChatStore`）中；InputHub 拥有输入区状态机，并将草稿镜像到该 store 以便持久化。New Session 流程会发出根级 `conversation/draft-initialize` 事件，可携带 `prompt` 与 `clearPreviousDraft`；input hub 将其应用到所寻址 Session 的 shell——已存在时立即应用，否则在 shell 创建时应用——而聊天 store 仍是草稿的持久 owner，因此初始化后的草稿能跨重新挂载与刷新保留，正在提交的会话则拒绝该变更。已验证账号或 Runtime 归属变化时，也会按该归属的存储记录恢复已经挂载的输入框。apply 将同一个 store handle 传给严格限定于会话的子树和聊天视图注册，因此每个会话内共享一个实例，框架拥有其生命周期。工具详情从辅助标签所有者接收明确的调用地址。组件保持纯粹：框架标准工具包提供 `useSession`／`sessionId`、全局 `useSessions`／`useWorkspaces`，以及输入状态机的 `useInput`／`inputActions`；store 表层与 inject factory 提供其余状态和回调。
+逐会话 UI 状态中的选择与活跃视图位于已声明的聊天 store（`stores.ts` `createChatStore`）中；InputHub 拥有输入区状态机，并将草稿镜像到该 store 以便持久化。New Session 流程会发出根级 `conversation/draft-initialize` 事件，可携带 `prompt` 与 `clearPreviousDraft`；input hub 将其应用到所寻址 Session 的 shell——已存在时立即应用，否则在 shell 创建时应用——而聊天 store 仍是草稿的持久 owner，因此初始化后的草稿能跨重新挂载与刷新保留，正在提交的会话则拒绝该变更。首次打开会话后，非空预填草稿会保留输入实例，切换会话后仍可继续编辑，直到清空草稿。已验证账号或 Runtime 归属变化时，也会按该归属的存储记录恢复已经挂载的输入框。apply 将同一个 store handle 传给严格限定于会话的子树和聊天视图注册，因此每个会话内共享一个实例，框架拥有其生命周期。工具详情从辅助标签所有者接收明确的调用地址。组件保持纯粹：框架标准工具包提供 `useSession`／`sessionId`、全局 `useSessions`／`useWorkspaces`，以及输入状态机的 `useInput`／`inputActions`；store 表层与 inject factory 提供其余状态和回调。
 
 Chat 在内存中为每个 Session 保留跨视图切换的语义阅读位置。重新挂载后，保存的行在后续布局变化中保持原有视口偏移，包括尚未结束的侧栏动画。读者滚动、回合导航或返回底部会释放恢复锚点。刷新页面后从底部开始。固定在底部的阅读位置同时跟随内容增长和滚动区域可用高度变化。输入区占满该高度时，自动跟随和「返回底部」会对齐输入区开头，并通过外层滚动区域显露已聚焦的草稿框；读者可继续滚动至下方控件，并保持底部跟随状态。内容区域不高于 320px 时，输入区在正常文档流中滚动，「返回底部」保持在滚动区域边缘。空会话输入组仅在完整内容能够容纳时居中；更高的附件和输入组可从开头滚动阅读。
 
@@ -119,7 +119,7 @@ Chat 在内存中为每个 Session 保留跨视图切换的语义阅读位置。
 
 各标签页优先恢复同步的 session storage 镜像，再考虑共用持久副本，因此刷新一页不会用另一页的文字替换其草稿。切换部署模式时，入口电脑上由同一已验证账号、Runtime 和 Session 拥有的当前草稿在各自标签页继续保留。`SessionInputResolver.hasUnsavedDrafts()` 也覆盖保留的非当前输入：图片、文档引用、正在提交、待初始化草稿或没有已验证保存副本的文字会阻止销毁输入的空间导航。现有导航界面提供在另一标签页打开目标的操作，保留原输入和运行中的任务。
 
-图片经粘贴与整页拖放进入：输入栏绑定 document 级拖拽监听（composer-bar slot 为 `kind: 'single'`，同一时刻至多一个 bar 绑定），文件拖拽悬停窗口时显示 `DropOverlay` 原子组件——纯文本拖拽不受影响，锁定或忙碌的 composer 显示禁用遮罩并拒绝 drop。同一道门按寻址会话限定入口范围：可继续子会话只接受粘贴或拖入的图片——含有普通文件或文件夹的批次被整批拒收并弹出格式不受支持的横幅，其文件选择器与文档库触发器保持禁用——一次性子会话或父会话离线的子会话则完全拒绝附件进入。两种手势共用一条对宿主 `imageLimits` 投影的加入预检（数量、单图字节、总字节）：会突破上限的加入整批拒收，立刻弹出点名上限的横幅，完全不进入附件栏。仍然到达的宿主侧拒绝按 `attachment-error` 原因映射为产品文案（`image-labels.ts` 的 `attachmentErrorText`）；用户无法解决的原因折叠为一条带原因码的发送失败文案，非附件错误码保留开发者可读的原文加错误码。已附加的图片在每条发送路径上都是提交信封的一部分：斜杠命令提交要么消费它们（声明 `images` 的 claim 经 hub 的 `commandImages` 管道序列化图片，尝试信号会取消已放弃的编码，再传给 `claim.submit`，仅在成功 outcome 后清除并释放），要么以 `command.imagesUnsupported` 通知拒绝整个提交，草稿与图片原样保留——命令不可能消费了文字却把图片留在原地。
+图片经粘贴与整页拖放进入：输入栏绑定 document 级拖拽监听（composer-bar slot 为 `kind: 'single'`，同一时刻至多一个 bar 绑定），文件拖拽悬停窗口时显示 `DropOverlay` 原子组件——纯文本拖拽不受影响，锁定或忙碌的 composer 显示禁用遮罩并拒绝 drop。同一道门按寻址会话限定入口范围：可继续子会话只接受粘贴或拖入的图片——含有普通文件或文件夹的批次被整批拒收并弹出格式不受支持的横幅，其文件选择器与文档库触发器保持禁用——一次性子会话或父会话离线的子会话则完全拒绝附件进入。两种手势共用一条对宿主 `imageLimits` 投影的加入预检（数量、单图字节、总字节）：会突破上限的加入整批拒收，立刻弹出点名上限的横幅，完全不进入附件栏。仍然到达的宿主侧拒绝按 `attachment-error` 原因映射为产品文案（`image-labels.ts` 的 `attachmentErrorText`）；用户无法解决的原因折叠为一条带原因码的发送失败文案，非附件错误码保留开发者可读的原文加错误码。已附加的图片在每条发送路径上都是提交信封的一部分：斜杠命令提交要么消费它们（声明 `images` 的 claim 经 hub 的 `commandImages` 管道序列化图片，尝试信号会取消已放弃的编码，再传给 `claim.submit`，仅在成功 outcome 后清除并释放），要么以 `command.imagesUnsupported` 通知拒绝整个提交，草稿与图片原样保留——命令不可能消费了文字却把图片留在原地。仅发送附件时，原会话保留本次发送的图片，直到收到回执。随后输入的文字和新图片可以另行提交。切换工作区时只携带未提交的图片，显式丢弃草稿也会保留正在等待回执的附件。
 
 文档草稿存储也接受文档管理器返回的安全目标引用。这些引用指向已经复制完成的文件，因此移除 composer 草稿只释放浏览器元数据，不会删除持久目标文档；发送仍通过普通 `userdoc` 提示路径准入目标 id。
 
@@ -160,6 +160,8 @@ Access 控件还会根据会话所属连接应用[当前账户资格规则](../u
 
 <a id="settings-authority"></a>
 ## 设置权限
+
+工作台预览所属会话工作区中的文件。本地桌面的后备打开方式会打开经核验的私有副本。需要编辑原文件时，可在工作区文件夹中定位。
 
 忙碌状态下的 Enter 偏好以及对话显示、工作步骤密度、性能详情、链接打开方式偏好都属于账户级 settings 字段。即使处于项目作用域，它们的设置行也会使用账户 transport；在取得可写视图前拒绝变更，提供方限制以内联状态显示，最新写入失败时采用恢复后的值。通用设置的宽度滑块和填满复选框各有独立标签，并保留 44px 触控区域。宽度和字号写入使用数值，并与 Enter 偏好共用同一个账户 revision 栅栏，因此一个字段不会污染另一个字段的写入状态。工作步骤密度经 presentation-policy 表解析为已完成 turn 折叠、思考预览、过程细节三处开关，由 Chat 视图各消费点读取；性能详情开关控制已完成 turn 的用量面板与 composer 统计细节；链接打开方式在内置 Browser 标签页（没有 Browser 消费方认领 `web/browser-open` bail 时回落新标签页）与普通新标签页之间选择，且当装配未注册 Browser 标签类型时该行整体隐藏。policy 与显示控制器会随 conversation 插件释放自己的 scope 订阅，因此 HMR 与销毁不会留下设置监听器。显示设置行的紧凑变体填充工作台侧栏面板声明的 `conversation.workbench.display` 孔位，并绑定同一控制器与账户作用域。
 

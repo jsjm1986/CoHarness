@@ -74,6 +74,8 @@ shell 在整个生命周期内运行在有效的沙箱边界之下。当所有�
 
 打开会返回会话 id 与有界启动消息。发送以四种等待原因之一与一个会话状态结算；`session_exit` 表示顶层 shell 已退出。设置失败会拒绝打开：受限模式下缺少沙箱提供方、shell 在启动期间退出、shell 未能在启动超时前达到就绪，或调用方取消。清理失败会拒绝关闭，而不是声称成功。
 
+启动取消时等待终端关闭和就绪任务结束。每个终端协议方向的待处理字节由 `maxProtocolBufferBytes` 限制。积压时会暂停读取。超限时关闭对应终端并报告 `PROTOCOL_BUFFER_LIMIT`。
+
 -----
 
 <a id="understand-the-implementation"></a>
@@ -86,7 +88,7 @@ shell 在整个生命周期内运行在有效的沙箱边界之下。当所有�
 
 ### 设计理念
 
-一个后端服务两种方言：bash 与 pwsh 共享同一套会话机制——清理器、有界缓冲区、就绪轮询、取消与关闭——只在 argv、环境与提示符安装方式上不同。bash 通过 `PS1` 加 `PROMPT_COMMAND` 接收私有标记。pwsh 会写入提示符函数、固定 UTF-8 控制台编码，并只在后端报告 `stdin_read` 后发布启动；回显的设置文本不能发布 shell。一个不保留 scrollback 的 `@xterm/headless` 实例会消费原始 PTY 数据，并通过同一句柄返回终端协议响应；逐行 sanitizer 仍是唯一输出投影。
+bash 和 PowerShell 共用清理器、有界缓冲区、就绪轮询、取消与关闭。bash 通过 `PS1` 和 `PROMPT_COMMAND` 接收受控标记。PowerShell 安装提示符并固定 UTF-8 控制台编码。在 Windows 上，顶层 PSReadLine 的进入与命令受理报告当前 shell 的序号。没有该编辑器时，控制台仍可确认启动提示符，后续等待按 `inferred_idle` 报告。无滚动缓冲区的 `@xterm/headless` 实例通过子进程句柄处理协议响应。逐行 sanitizer 负责输出投影。
 
 Scrollback 和尚未读取的发送输出保留独立拥有的字符串，并增量维护字节数与换行符数，因此清理后的切片不会保留已丢弃的控制序列。追加与淘汰文本的摊还耗时与输入文本量成正比；读取时才拼接保留的分片。保留策略维持码点边界，并将末尾换行符之后的空行计入行数。[保留策略决策](../../../.agents/notes/implemented/bug-fix/2026-09-11-incremental-terminal-retention.zh.md)记录复杂度与测量依据。
 
@@ -168,7 +170,7 @@ Scrollback 和尚未读取的发送输出保留独立拥有的字符串，并增
 这些限制说明后端何时不合适或需要特别的运维注意。它们是当前包约束，不是通用 shell 对比或任务积压。
 
 - **仅逐行输出**——headless xterm 只为终端协议响应维护控制序列状态。返回输出仍按行规范化；不支持全屏备用缓冲区交互。
-- **没有精确档时，就绪是启发式的**——精确 stdin 等待检测取决于已挂载的子进程提供方；无法证明该状态的提供方（macOS、Windows）按提示符标记与静默／超时就绪结算。
+- **输入就绪需要受支持的观测。** Linux 可以核对前台 stdin 等待。Windows PowerShell 报告进入其顶层行编辑器。运行中的 `Read-Host` 使用静默档，直至控制权返回该编辑器。
 - **受限沙箱中的 pwsh 引导**——提示符函数与 UTF-8 编码固定操作通过 `[Console]::` 写入，Windows ACL 沙箱的只读模式可能拒绝。若因此无法获得标记就绪状态，启动会在 `timeoutMs` 到期时拒绝，而不会发布不完整的 shell。
 - **清理保证属于提供方**——进程树清理是 `SubprocessTerminalHandle` 的约定，而不是此后端的。
 - **会话不随进程退出存活**——harness 重启会销毁所有会话。

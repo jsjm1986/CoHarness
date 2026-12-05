@@ -21,6 +21,7 @@ const urlCodec = pathToFileURL(createRequire(import.meta.url).resolve('punycode/
  */
 export function installExternalBrowserHooks() {
   const compiled = new Map(), origins = new Map()
+  const sdkFixtureHash = '#stagehand-sdk-fixture'
   const fixture = (url) => {
     let target = compiled.get(url)
     if (target === undefined) {
@@ -57,9 +58,13 @@ export class LocalSubprocessRuntime extends Base {
         const result = nextResolve(specifier, context)
         return [sdkFixture, chromiumFixture, cdpFixture].includes(result.url) ? fixture(result.url) : result
       }
-      const actual = nextResolve(specifier, context).url
-      const proxy = `export * from ${JSON.stringify(sdkFixture)}; export { ClientLLMSchema } from ${JSON.stringify(actual)};`
-      return { url: `data:text/javascript,${encodeURIComponent(proxy)}`, shortCircuit: true }
+      return { url: nextResolve(specifier, context).url + sdkFixtureHash, shortCircuit: true }
+    },
+    load(url, context, nextLoad) {
+      if (!url.endsWith(sdkFixtureHash)) return nextLoad(url, context)
+      const actual = url.slice(0, -sdkFixtureHash.length)
+      const source = `export * from ${JSON.stringify(sdkFixture)}; export { ClientLLMSchema } from ${JSON.stringify(actual)};`
+      return { format: 'module', source, shortCircuit: true }
     },
   })
   return () => { hooks.deregister(); compiled.clear(); origins.clear() }

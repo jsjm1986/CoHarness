@@ -3,6 +3,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { expect, it, vi } from 'vitest'
 import { createPostgresPool, transaction } from '../src/postgres/database.ts'
 import { postgresTestDatabaseUrl } from './postgres-test-database.mjs'
+import { createTestContentVolume } from './postgres-content-volume.ts'
 import { reservedDraftFixture, reservedDraftTranscript } from './node-reserved-draft-fixture.ts'
 import type { NodeDraftKey } from '../src/node-drafts.ts'
 
@@ -94,7 +95,8 @@ async function verifyProjectDraftRecovery(f: Awaited<ReturnType<typeof reservedD
 }
 
 it.skipIf(!governance||!contentUrl||!pgdata)('keeps unmaterialized drafts private, rejects cancelled authority, and preserves both tabs through first append',async()=>{
-  const control=createPostgresPool(governance!,{max:3}),content=createPostgresPool(contentUrl!,{max:3})
+  await using volume = await createTestContentVolume(contentUrl!)
+  const control=createPostgresPool(governance!,{max:3}),content=createPostgresPool(volume.url,{max:3})
   try{
     await using f=await reservedDraftFixture(control,content,pgdata!)
     await verifyProjectDraftRecovery(f)

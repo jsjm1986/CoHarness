@@ -144,9 +144,13 @@ export interface ISessions {
    * live Agent on the Host; automatic selection paths (startup restore,
    * retained panes) pass `activate: false` so their presentations stay cold.
    * @param id - session id (must exist in the list; unknown ids fail loud).
-   * @param options - `activate: false` keeps the presented Session cold.
+   * @param options - `activate: false` keeps the presented Session cold;
+   * `preserveNavigation: true` fills a vacuum without starting a navigation
+   * epoch, so an in-flight startup recovery survives a fallback open it would
+   * otherwise supersede — reserved for ambient boot restoration, never user
+   * gestures.
    */
-  open(id: SessionId, options?: { activate?: boolean }): void
+  open(id: SessionId, options?: { activate?: boolean; preserveNavigation?: boolean }): void
   /**
    * Open a healthy catalog child through its exact direct-parent address.
    * @param address - catalog-derived parent and child ids.

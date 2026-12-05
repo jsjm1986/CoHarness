@@ -206,7 +206,7 @@ describe('SessionWriteBehind', () => {
     await vi.advanceTimersByTimeAsync(199)
     expect(batches).toEqual([[0]])
     await vi.advanceTimersByTimeAsync(1)
-    expect(batches).toEqual([[0], [0, 1]])
+    expect(batches).toEqual([[0], [0], [1]])
     await controller.flush()
   })
 
@@ -261,7 +261,7 @@ describe('SessionWriteBehind', () => {
 
     controller.enqueue(event(SessionSeq(1)))
     await vi.advanceTimersByTimeAsync(200)
-    expect(batches).toEqual([[0], [0, 1]])
+    expect(batches).toEqual([[0], [0], [1]])
     await controller.flush()
   })
 
@@ -362,6 +362,6 @@ describe('SessionWriteBehind', () => {
     gate.resolve(undefined)
     await vi.advanceTimersByTimeAsync(0)
     await expect(controller.flush()).rejects.toThrow(/pending-(event|byte) limit exceeded/)
-    expect(batches).toEqual([[0], [0, 1]])
+    expect(batches).toEqual([[0], [0], [1]])
   })
 })

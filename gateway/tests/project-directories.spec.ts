@@ -175,4 +175,41 @@ describe('administrator project directory browser', () => {
     expect(() => assertProjectImportPathAllowed(cfg, realpathSync(browse))).not.toThrow()
     expect(() => assertProjectImportPathAllowed(cfg, realpathSync(usersRoot))).toThrow('project-path-reserved')
   })
+
+  it('protects isolated state, backups, and maintenance paths when their parent is browsable', () => {
+    const { root, browse, cfg } = localFixture()
+    onTestFinished(() => rmSync(root, { recursive: true, force: true }))
+    cfg.stateRoot = join(browse, 'state')
+    cfg.backupDir = join(browse, 'backup')
+    cfg.tunnelStateDir = join(browse, 'tunnel')
+    cfg.steward.root = join(browse, 'maintenance')
+    cfg.steward.workspacePath = join(cfg.steward.root, 'workspace')
+    const regular = join(browse, 'project')
+    for (const path of [cfg.stateRoot, cfg.backupDir, cfg.tunnelStateDir, cfg.steward.root]) {
+      mkdirSync(join(path, 'data'), { recursive: true })
+      expect(() => assertProjectImportPathAllowed(cfg, realpathSync(path))).toThrow('project-path-reserved')
+      expect(() => assertProjectImportPathAllowed(cfg, realpathSync(join(path, 'data')))).toThrow('project-path-reserved')
+    }
+    mkdirSync(regular)
+    mkdirSync(cfg.steward.workspacePath)
+    expect(listProjectDirectories(cfg, browse).entries.map(entry => entry.name)).toEqual(['project'])
+    expect(() => assertProjectImportPathAllowed(cfg, realpathSync(browse))).toThrow('project-path-reserved')
+    cfg.launcher = 'systemd'
+    cfg.projectPathRoots = [realpathSync(browse)]
+    expect(validateProjectRuntimePath(cfg, cfg.steward.workspacePath, 'admin', 'steward')).toBe(realpathSync(cfg.steward.workspacePath))
+    expect(() => validateProjectRuntimePath(cfg, cfg.steward.workspacePath)).toThrow('project-path-reserved')
+    expect(() => validateProjectRuntimePath(cfg, join(cfg.steward.root, 'data'), 'admin', 'steward')).toThrow('project-path-reserved')
+  })
+
+  it('admits a user project beneath the state directory and still protects a dedicated backup location there', () => {
+    const { root, cfg } = localFixture()
+    onTestFinished(() => rmSync(root, { recursive: true, force: true }))
+    cfg.userProjectsRoot = join(cfg.stateRoot, 'user-projects')
+    cfg.backupDir = join(cfg.userProjectsRoot, 'backup')
+    const regular = join(cfg.userProjectsRoot, 'project')
+    mkdirSync(regular, { recursive: true })
+    mkdirSync(cfg.backupDir)
+    expect(() => assertProjectImportPathAllowed(cfg, realpathSync(regular), { allowUserProjectsRoot: true })).not.toThrow()
+    expect(() => assertProjectImportPathAllowed(cfg, realpathSync(cfg.backupDir), { allowUserProjectsRoot: true })).toThrow('project-path-reserved')
+  })
 })

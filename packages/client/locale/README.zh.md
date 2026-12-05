@@ -48,7 +48,7 @@ export function apply(ctx) {
 <a id="settings-authority"></a>
 ## 设置权限
 
-Language 行跟随绑定的账户级 settings scope；首次视图仍在 loading、scope 不可用或提供方只读时，选择器会禁用。项目运行时不会接管账户偏好，认证成员的选择通过账户 transport 保存，只有账户路由明确不支持时才回退到 Host。`LocaleRuntime.setLocale` 也执行相同的可写视图检查，因此程序化调用无法绕过禁用行发起 mutation；写入失败时会从恢复后的值重新采用状态。
+Language 行跟随绑定的账户级 settings scope；首次视图仍在 loading、scope 不可用或提供方只读时，选择器会禁用。项目运行时不会接管账户偏好，认证成员的选择通过账户 transport 保存，只有账户路由明确不支持时才回退到 Host。`LocaleRuntime.setLocale` 也执行相同的可写视图检查，因此程序化调用无法绕过禁用行发起 mutation；写入失败时会从恢复后的值重新采用状态。字典查询和参数插值仅读取传入对象自身的键。
 
 <a id="model-experience"></a>
 ## 模型体验

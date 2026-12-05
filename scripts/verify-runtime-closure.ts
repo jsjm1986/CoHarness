@@ -4,9 +4,9 @@
  * graph. With auto peer installation disabled, either omission can otherwise
  * fail only when Cordis loads the packaged plugin.
  */
-import { globSync } from 'node:fs'
+import { existsSync, globSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
-import { basename, dirname, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { isCordisGroupEntry, loadCordisYaml } from './cordis-yaml.ts'
 
@@ -97,6 +97,45 @@ export async function verifyRuntimeClosure(
     failures,
     presetCount: presetPaths.length,
     workspacePackageCount: queue.length,
+  }
+}
+
+/**
+ * Verify every installed package's runtime dependencies and required peers within
+ * a relocatable deployment. Available optional packages participate in the walk.
+ * @param staging - physical path to the hoisted carrier installation.
+ */
+export async function verifyInstalledRuntimeClosure(staging: string): Promise<void> {
+  const root = resolve(staging)
+  const visited = new Set<string>()
+  const remaining = [root]
+  for (const directory of remaining) {
+    if (visited.has(directory)) continue
+    visited.add(directory)
+    const manifest = await loadManifest(resolve(directory, 'package.json'))
+    const required = manifest.dependencies ?? {}
+    const optional = manifest.optionalDependencies ?? {}
+    const names = new Set([
+      ...Object.keys(required), ...Object.keys(manifest.peerDependencies ?? {}), ...Object.keys(optional),
+    ])
+    for (const name of names) {
+      let scope = directory
+      while (true) {
+        const candidate = join(scope, 'node_modules', name)
+        if (existsSync(join(candidate, 'package.json'))) {
+          remaining.push(candidate)
+          break
+        }
+        if (scope === root) {
+          const optionalPeer = !Object.hasOwn(required, name) && manifest.peerDependenciesMeta?.[name]?.optional === true
+          if (!Object.hasOwn(optional, name) && !optionalPeer) {
+            throw new Error(`executable-packaging: ${manifest.name} requires missing runtime dependency ${name}.`)
+          }
+          break
+        }
+        scope = dirname(scope)
+      }
+    }
   }
 }
 

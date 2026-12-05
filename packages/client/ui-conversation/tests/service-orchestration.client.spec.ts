@@ -186,6 +186,59 @@ describe('ConversationController', () => {
     await b.runtime.dispose()
   })
 
+  it.each([{ text: 'Read the notes', kind: 'text' }, { text: '', kind: 'document only' }])(
+    'keeps the uploaded document through a pending $kind submission',
+    async ({ text }) => {
+      const b = await bench()
+      const prompt = Promise.withResolvers<Awaited<ReturnType<typeof b.prompt>>>()
+      b.prompt.mockReturnValueOnce(prompt.promise)
+      const ref = { docId: 'submitted-notes', name: 'notes.txt', bytes: 1, mediaType: 'text/plain', modifiedAt: 1, path: '' }
+      const request = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) =>
+        new Response(init?.method === 'DELETE' ? '' : JSON.stringify({
+          uploadId: '00000000-0000-4000-8000-000000000042', name: ref.name, directoryId: '', bytes: 1,
+          fingerprint: 'fingerprint', chunkBytes: 65536, receivedBytes: 1, expiresAt: Date.now() + 1000, state: 'complete', ref,
+        })))
+      Object.assign(b.runtime.sessions, { runtimeIdentityFor: () => ({ kind: 'personal' }) })
+      b.runtime.ctx.reflect.provide('connection', {
+        privateResourceUrl: (path: string) => {
+          const url = new URL(path, 'http://fixture')
+          url.searchParams.set('dshPrincipal', '7')
+          return `${url.pathname}${url.search}`
+        },
+      })
+      vi.stubGlobal('fetch', request)
+      try {
+        const sessionId = b.session.sessionId
+        const [initial] = b.root.createDraftDocuments(sessionId, [new File(['x'], ref.name)])
+        if (initial === undefined) throw new Error('document draft missing')
+        const store = b.root.documentStore(sessionId)
+        await vi.waitFor(() => { expect(store.getSnapshot()[0]).toMatchObject({ status: 'ready', docId: ref.docId }) })
+        expect(b.shell.addDocuments([initial.id])).toBe(true)
+        b.shell.setDraft(text)
+        b.shell.submit()
+        await vi.waitFor(() => { expect(b.prompt).toHaveBeenCalledOnce() })
+        expect(b.prompt).toHaveBeenCalledWith(expect.arrayContaining([
+          { type: 'document', docId: ref.docId },
+        ]), 'queue', expect.any(AbortSignal))
+
+        expect(b.shell.removeDocument(initial.id)).toBe(false)
+        b.root.removeDraftDocument(sessionId, initial.id)
+        expect(b.shell.snapshot.documentIds).toEqual([initial.id])
+        expect(store.getSnapshot()[0]?.docId).toBe(ref.docId)
+        expect(request.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(false)
+
+        prompt.resolve({ ok: true, value: { accepted: true } })
+        await vi.waitFor(() => { expect(b.shell.snapshot.documentIds).toEqual([]) })
+        expect(store.getSnapshot()).toEqual([])
+        expect(request.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(false)
+      } finally {
+        prompt.resolve({ ok: true, value: { accepted: true } })
+        await b.runtime.dispose()
+        vi.unstubAllGlobals()
+      }
+    },
+  )
+
   it.each([
     { kind: 'project', projectId: 41 },
     { kind: 'personal', runtimeId: '10000000-0000-4000-8000-000000000041' },
@@ -612,6 +665,29 @@ describe('ConversationController', () => {
       vi.unstubAllGlobals()
     }
     await b.runtime.dispose()
+  })
+
+  it('keeps the replacement image load when its previous scope finishes late', async () => {
+    type Read = Awaited<ReturnType<SessionFace['readAttachment']>>
+    const old = Promise.withResolvers<Read>(), current = Promise.withResolvers<Read>()
+    let reads = 0
+    const b = await bench(() => ++reads === 1 ? old.promise : current.promise)
+    const created = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:replacement')
+    const revoked = vi.spyOn(URL, 'revokeObjectURL').mockReturnValue(undefined)
+    try {
+      const sessionId = 's1' as never
+      const attachment = { attachmentId: AttachmentId('portrait'), mediaType: 'image/png' as const, bytes: 1, width: 1, height: 1 }
+      const oldImage = b.root.resolveImage(sessionId, attachment)
+      b.root.releaseSessionImages(sessionId)
+      const replacement = b.root.resolveImage(sessionId, attachment)
+      const result = { ok: true as const, value: { attachment, data: Uint8Array.of(1) } }
+      old.resolve(result)
+      await expect(oldImage).rejects.toThrow('historical image scope was released')
+      expect(b.root.resolveImage(sessionId, attachment)).toBe(replacement)
+      current.resolve(result)
+      await expect(replacement).resolves.toBe('blob:replacement')
+      expect(reads).toBe(2)
+    } finally { await b.runtime.dispose(); created.mockRestore(); revoked.mockRestore() }
   })
 
   it('revokes a seeded preview immediately when the session image scope is released', async () => {

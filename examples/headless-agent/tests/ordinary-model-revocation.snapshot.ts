@@ -7,7 +7,8 @@ import { withAuxiliaryModelHarness } from './auxiliary-model-fixture.ts'
 it.each([
   { name: 'deepseek', directory: 'ordinary-model-revocation', provider: 'deepseek-official', model: 'deepseek-v4-flash' },
   { name: 'pi', directory: 'ordinary-pi-revocation', provider: 'ordinary-pi', model: 'm' },
-])('projects ordinary $name credential-time revocation without inference or retained permits', ({ directory, provider, model }) => {
+  { name: 'personal BYOK', directory: 'ordinary-pi-byok', provider: 'ordinary-pi', model: 'm' },
+])('projects ordinary $name dispatch refusal without inference or retained permits', ({ directory, provider, model }) => {
   const fixture = new URL(`./fixtures/${directory}/`, import.meta.url)
   return withAuxiliaryModelHarness(fixture, { provider, model }, async (harness, options) => {
     const result = await harness.run('Run an authorized request.', { sessionId: 'ordinary-revocation-owner' })

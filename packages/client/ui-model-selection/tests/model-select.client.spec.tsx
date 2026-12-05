@@ -6,9 +6,18 @@ import { createSnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
 import { InProcessApiClient } from '@deepseek-ai/dsh-host-apiproxy/client'
 import type { ComponentProps } from 'react'
 import { ModelDirectory, type ModelDirectoryState } from '../src/client/directory.ts'
-import { ModelSelect } from '../src/client/ModelSelect.tsx'
+import { ModelSelect as ModelSelectSeat } from '../src/client/ModelSelect.tsx'
+import { bindSnapshotSelector } from '@deepseek-ai/dsh-client-test-runtime'
+import { useMemo } from 'react'
+import type { SnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
 import { zh } from '../src/client/locales.ts'
 import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
+
+function ModelSelect({ directory, ...props }: Omit<ComponentProps<typeof ModelSelectSeat>, 'useModelDirectory' | 'selectionError'>
+  & { directory: SnapshotStore<ModelDirectoryState> }) {
+  const useModelDirectory = useMemo(() => bindSnapshotSelector(directory), [directory])
+  return <ModelSelectSeat {...props} useModelDirectory={useModelDirectory} selectionError={() => directory.getSnapshot().error} />
+}
 
 // The seat's key domain is model ∪ common; the stub mirrors the real lookup
 // chain: package dictionary, then common vocabulary, then the key.

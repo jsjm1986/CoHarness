@@ -20,6 +20,7 @@ function rejectDoneOnTerminate(ctx: Context): void {
     const handle = await spawn(spec)
     let cancelled: Promise<never> | undefined
     return {
+      get pid() { return handle.pid },
       get stdin() { return handle.stdin },
       get stdout() { return handle.stdout },
       get stderr() { return handle.stderr },

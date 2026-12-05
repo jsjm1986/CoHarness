@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/cordis-primer.md
 document:
-  en: 2a3afe180623d89b006dfa3e73aba5567c15bbe9
-  zh: 999073673a2daf3343cf02a1dffc01e90de3b755
+  en: 2b715152c99c069906c8c56141acf1b916873cca
+  zh: a57546072005f313c534c20540d5f110d7eb6841
 /cordis-primer:
   en: 065178153a059ae3
   zh: d1c5c429a8c35ac2
@@ -21,5 +21,5 @@ document:
   en: affe2b40ba1aa67d
   zh: 34ed011226c6488b
 /cordis-primer/practical-rules:
-  en: 94846dacd018f8a1
-  zh: 2bae19522ab2e33f
+  en: 6c8dfa367c60a7e2
+  zh: c2ec47d5b17e4948

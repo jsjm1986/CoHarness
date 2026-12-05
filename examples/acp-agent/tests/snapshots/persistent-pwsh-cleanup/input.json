@@ -1,0 +1,14 @@
+{
+  "steps": [
+    {
+      "op": "initialize"
+    },
+    {
+      "op": "newSession"
+    },
+    {
+      "op": "prompt",
+      "text": "Exit the persistent PowerShell shell with code 9. Make a second call with [Console]::Out.Write('BLOCKED'), then a third with [Console]::Out.Write('RECOVERED'). Reply DONE."
+    }
+  ]
+}

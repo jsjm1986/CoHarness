@@ -39,7 +39,7 @@ Mount this function plugin in an Agent preset that already exposes `ctx.userDocs
 
 Both tools require an owning Agent session. A Gateway project runtime refuses the personal-only consumer with `USERDOC_PERSONAL_SCOPE_UNAVAILABLE`; project sessions must use an explicit future Gateway document-source provider instead of inheriting a user's private store.
 
-Provider and stream failures are reduced to stable tool errors before they reach the model, so filesystem diagnostics and host paths are not copied into a result.
+Provider and stream failures reach the model as stable tool errors. A cancelled read closes its document stream before settling, including a stream returned while cancellation is underway.
 
 The package exports `USERDOC_NOT_TEXT_CODE`, `USERDOC_PERSONAL_SCOPE_UNAVAILABLE_CODE`, `USERDOC_TOOL_NO_AGENT_CODE`, and `USERDOC_TOOL_FAILED_CODE` for callers that need to route failures without parsing messages.
 

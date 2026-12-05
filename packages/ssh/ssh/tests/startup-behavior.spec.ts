@@ -4,12 +4,13 @@ import { Duplex, PassThrough } from 'node:stream'
 import { Context, Service } from '@deepseek-ai/cordis'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { z } from 'zod'
-import { SshRpcPeer } from '../src/protocol.ts'
+import { SshRpcPeer, SSH_PROTOCOL_VERSION } from '../src/protocol.ts'
 import { SshConnection } from '../src/index.ts'
 import type { Config } from '../src/index.ts'
 import type ResourceBudget from '@deepseek-ai/dsh-resource-budget'
 import { SshSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-ssh'
 import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
+import { SubprocessExecutableNotFoundError } from '@deepseek-ai/dsh-subprocess'
 
 const transport = vi.hoisted(() => ({ spawn: vi.fn(), exec: vi.fn(), connect: vi.fn(), tls: vi.fn(), directory: vi.fn(), remove: vi.fn() }))
 vi.mock('@deepseek-ai/dsh-subprocess-local', async () => import('./fixtures/local-transport.ts'))
@@ -60,7 +61,7 @@ const config: Config = {
   requestTimeoutMs: 1000, maxFrameBytes: 4096, maxPending: 8, leaseMs: 30_000,
 }
 const hello = {
-  protocol: 3, hash: 'a'.repeat(64), platform: 'linux', nodeVersion: 'v24.19.0',
+  protocol: SSH_PROTOCOL_VERSION, hash: 'a'.repeat(64), platform: 'linux', nodeVersion: 'v24.19.0',
   kind: 'node-script', executable: '/canonical/node', root: '/tmp/remote-helper', workspace: '/canonical/workspace',
 }
 
@@ -458,16 +459,165 @@ describe.skipIf(process.platform === 'win32')('SSH connection startup', () => {
     { launch: { kind: 'node-script', node: '/remote/node', bootstrapPath: '/remote/bootstrap.js' } }, { launch: { kind: 'node-script', node: '/remote/node', bootstrapHash: 'b'.repeat(64) } },
     { requestTimeoutMs: 0 }, { requestTimeoutMs: 2_147_483_648 },
     { maxFrameBytes: 64 * 1024 * 1024 + 1 }, { maxPending: 129 }, { leaseMs: 2999 },
+    { sshConfigFile: 'relative/config' }, { sshExecutable: 'relative/ssh' },
   ] satisfies Partial<Config>[])('rejects invalid deployment configuration before SSH starts: %j', (invalid) => {
     expect(() => setup({ config: invalid })).toThrow()
     expect(transport.spawn).not.toHaveBeenCalled()
   })
 
-  it('rejects a non-POSIX client before starting SSH', () => {
-    const platform = vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
-    try { expect(() => setup()).toThrow('POSIX client') }
+  it('rejects an unsupported client before starting SSH', () => {
+    const platform = vi.spyOn(process, 'platform', 'get').mockReturnValue('aix')
+    try { expect(() => setup()).toThrow('requires a Linux, macOS or Windows client') }
     finally { platform.mockRestore() }
     expect(transport.spawn).not.toHaveBeenCalled()
+  })
+
+  it('negotiates Windows loopback streams and waits for the owned forwarding process on cancellation', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
+    const git = 'C:\\Program Files\\Git\\mingw64\\bin\\git.exe'
+    const executable = 'C:\\Program Files\\Git\\usr\\bin\\ssh.exe'
+    const configFile = 'C:\\SSH configs\\runtime.conf'
+    vi.spyOn(LocalSubprocessRuntime.prototype, 'resolveExecutable').mockImplementation(async (command) => {
+      if (command === 'git') return git
+      if (command === executable) return executable
+      throw new SubprocessExecutableNotFoundError(command)
+    })
+    const test = setup({ config: { sshConfigFile: configFile }, hello: { streamTransport: 'tcp' } })
+    await test.service.ready
+    const [file, args] = transport.spawn.mock.calls[0] as [string, string[]]
+    expect(file).toBe(executable)
+    expect(args.slice(0, 5)).toEqual(['-F', configFile, '-T', '-S', 'none'])
+    expect(args).not.toContain('-M')
+    expect(test.calls[0]?.params).toMatchObject({ streamTransport: 'tcp' })
+    const endpoint = { path: '/tmp/remote-helper/stdout', capability: '0'.repeat(64) }
+    await expect(test.service.connectStream(endpoint)).rejects.toThrow('did not publish a loopback')
+    await expect(test.service.forwardLoopback(31011, async () => {})).rejects.toThrow('Linux or macOS')
+
+    const streamChild = new Child()
+    streamChild.ignoreTerm = true
+    const cancellation = new AbortController()
+    transport.spawn.mockReturnValueOnce(streamChild)
+    const connectTls = transport.tls.getMockImplementation()!
+    transport.tls.mockImplementationOnce((options: { socket: Duplex }) => {
+      options.socket.on('error', () => {})
+      const socket = connectTls(options) as Stream
+      socket.once('close', () => { options.socket.destroy() })
+      return socket
+    })
+    const connected = await test.service.connectStream({ ...endpoint, port: 32111 }, cancellation.signal)
+    expect(connected).toBe(test.secure)
+    const [forwardingFile, forwardingArgs] = transport.spawn.mock.calls[1] as [string, string[]]
+    expect(forwardingFile).toBe(executable)
+    expect(forwardingArgs.slice(-3)).toEqual(['-W', '127.0.0.1:32111', config.host])
+    expect(forwardingArgs).toContain('StrictHostKeyChecking=yes')
+    expect(transport.connect).not.toHaveBeenCalled()
+    cancellation.abort()
+    await streamChild.terminating.promise
+    try {
+      const disposing = test.service.dispose()
+      expect(streamChild.closed).toBe(false)
+      expect(test.calls.some(call => call.method === 'close')).toBe(false)
+      streamChild.kill('SIGKILL')
+      await disposing
+      expect(test.calls.some(call => call.method === 'close')).toBe(true)
+    } finally { streamChild.kill('SIGKILL') }
+  })
+
+  it('fails before starting when Windows password authentication is configured', () => {
+    const platform = vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
+    try { expect(() => setup({ config: { passwordRef: 'REVIEW_SSH_PASSWORD' } })).toThrow('Windows SSH requires OpenSSH key authentication') }
+    finally { platform.mockRestore() }
+    expect(transport.spawn).not.toHaveBeenCalled()
+  })
+
+  it('rejects Windows readiness when the verified helper does not negotiate TCP', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
+    const test = setup({ config: { sshExecutable: 'C:\\Git\\usr\\bin\\ssh.exe' } })
+    await expect(test.service.ready).rejects.toThrow('stream transport differs')
+  })
+
+  it('refuses a loopback stream on a POSIX client', async () => {
+    const test = setup()
+    await expect(test.service.connectStream({ path: '/tmp/remote-helper/stdout', capability: '0'.repeat(64), port: 32111 }))
+      .rejects.toThrow('unexpected loopback stream port')
+    expect(transport.connect).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])('reports missing Windows OpenSSH discovery (local lookup failure: %s)', async (lookupFailure) => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
+    vi.spyOn(LocalSubprocessRuntime.prototype, 'resolveExecutable').mockImplementation(async (command) => {
+      if (command === 'git') return 'C:\\tools\\Git\\cmd\\git.exe'
+      if (lookupFailure) throw new Error('local executable lookup failed')
+      throw new SubprocessExecutableNotFoundError(command)
+    })
+    const test = setup()
+    await expect(test.service.ready).rejects.toThrow('Windows SSH requires Git for Windows on PATH or an absolute sshExecutable')
+    expect(transport.spawn).not.toHaveBeenCalled()
+  })
+
+  it.each([true, false])('retains Windows stream cleanup failures (before authentication: %s)', async (missingInput) => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
+    const local = LocalSubprocessRuntime.prototype
+    // oxlint-disable-next-line typescript/unbound-method -- Call the original with the isolated provider instance.
+    const original = local.spawn
+    vi.spyOn(local, 'spawn').mockImplementation(async function (this: LocalSubprocessRuntime, spec) {
+      const handle = await original.call(this, spec)
+      if (!spec.argv.includes('-W')) return handle
+      return { ...handle, stdin: missingInput ? undefined : handle.stdin, async waitForExit() {
+        await handle.waitForExit()
+        return false
+      } }
+    })
+    const disposal: { reason?: unknown } = {}
+    const test = setup({
+      config: { sshExecutable: 'C:\\Git\\usr\\bin\\ssh.exe' }, hello: { streamTransport: 'tcp' },
+      retainedFailure: () => disposal.reason,
+    })
+    test.ctx.logger.error = (() => {}) as typeof test.ctx.logger.error
+    await test.service.ready
+    const child = new Child()
+    transport.spawn.mockReturnValueOnce(child)
+    const connectTls = transport.tls.getMockImplementation()!
+    transport.tls.mockImplementationOnce((options: { socket: Duplex }) => {
+      options.socket.on('error', () => {})
+      return connectTls(options) as Stream
+    })
+    const connecting = test.service.connectStream({ path: '/tmp/remote-helper/stdout', capability: '0'.repeat(64), port: 32111 })
+    if (missingInput) {
+      await expect(connecting).rejects.toMatchObject({ errors: [
+        expect.objectContaining({ message: 'SSH stream requires piped standard streams' }),
+        expect.objectContaining({ message: 'SSH stream process cleanup failed' }),
+      ] })
+    } else {
+      const socket = await connecting
+      socket.destroy()
+      await child.terminating.promise
+    }
+    disposal.reason = await test.service.dispose().then(() => undefined, (error: unknown) => error)
+    expect(disposal.reason).toMatchObject({ message: 'SSH stream process exit could not be confirmed' })
+    expect(child.closed).toBe(true)
+  })
+
+  it('reaps a failed Windows stream and keeps the administrative connection usable', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
+    const test = setup({ config: { sshExecutable: 'C:\\Git\\usr\\bin\\ssh.exe' }, hello: { streamTransport: 'tcp' } })
+    await test.service.ready
+    const child = new Child()
+    transport.spawn.mockReturnValueOnce(child)
+    const disconnected = new Error('SSH forward closed before authentication')
+    transport.tls.mockImplementationOnce((options: { socket: Duplex }) => {
+      options.socket.on('error', () => {})
+      test.secure.once('close', () => { options.socket.destroy() })
+      queueMicrotask(() => {
+        child.emit('error', disconnected)
+        test.secure.destroy(disconnected)
+      })
+      return test.secure
+    })
+    await expect(test.service.connectStream({ path: '/tmp/remote-helper/stdout', capability: '0'.repeat(64), port: 32111 }))
+      .rejects.toBe(disconnected)
+    expect(child.closed).toBe(true)
+    expect(await test.service.request('echo', 'administrative RPC', z.string())).toBe('administrative RPC')
   })
 
   it('publishes only verified remote coordinates and quotes the configured executable paths', async () => {
@@ -481,7 +631,7 @@ describe.skipIf(process.platform === 'win32')('SSH connection startup', () => {
     expect(argv).toContain('StrictHostKeyChecking=yes')
     expect(argv).toContain('ForwardAgent=no')
     expect(argv.at(-1)).toBe("'/remote/node' '--disable-sigusr1' '/remote/helper'\\''s file.js'")
-    expect(test.calls[0]?.params).toEqual({ protocol: 3, workspace: '/remote/workspace', leaseMs: 30_000, bootstrapPath: '/remote/process.js' })
+    expect(test.calls[0]?.params).toEqual({ protocol: SSH_PROTOCOL_VERSION, workspace: '/remote/workspace', leaseMs: 30_000, bootstrapPath: '/remote/process.js' })
   })
 
   it('permits filesystem-only deployments and refuses an unconfigured PTC bootstrap getter', async () => {
@@ -500,13 +650,13 @@ describe.skipIf(process.platform === 'win32')('SSH connection startup', () => {
     expect(test.service.ptcLaunch).toEqual({ kind: 'embedded', executable: '/canonical/dsh-ssh-helper' })
     const argv = transport.spawn.mock.calls[0]?.[1] as string[]
     expect(argv.at(-1)).toBe("NODE_OPTIONS='--disable-sigusr1' '/remote/helper with spaces'")
-    expect(test.calls[0]?.params).toEqual({ protocol: 3, workspace: '/remote/workspace', leaseMs: 30_000 })
+    expect(test.calls[0]?.params).toEqual({ protocol: SSH_PROTOCOL_VERSION, workspace: '/remote/workspace', leaseMs: 30_000 })
   })
 
   it.each([
     { hello: { hash: 'c'.repeat(64) }, error: 'helper digest' },
     { hello: { bootstrapHash: 'c'.repeat(64) }, error: 'bootstrap digest' },
-    { hello: { protocol: 2 }, error: 'Invalid' },
+    { hello: { protocol: 3 }, error: 'Invalid' },
     { hello: { kind: 'executable' }, error: 'launch kind' },
   ])('refuses a mismatched helper identity before readiness: $error', async ({ hello, error }) => {
     const test = setup({ hello })

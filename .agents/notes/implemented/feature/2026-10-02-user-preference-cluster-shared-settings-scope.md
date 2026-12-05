@@ -19,6 +19,8 @@ Keep `SettingsScope` as the preference carrier and port the preferences, not the
 - `developerTools` gates the trajectory `conversation.view` tab, the `AgentPresetSeat` switcher (its `apply` still stages but refuses to mount while disabled, matching upstream), and the deliverables code-diff card — three read sites, one observable each.
 - Link opening dispatches through the `web/browser-open` bail in sidebar mode and falls back to `window.open` when no consumer claims it; the conversation package detects Browser availability through `ctx.reflect.get('sidebarRightTabs')` narrowed to a local structural type, because a typed dependency would create a project-reference cycle (`ui-sidebar-right` already consumes `ui-conversation`).
 
+A settings description carries data across the Host-to-browser RPC. The shared schema service reconstructs field metadata and reference links, including cycles. Drafts apply the declared input constraints of transforms. The Host owns the callbacks and the output type, so the browser accepts a resolved transform value directly. The standalone Admin editor uses the same data reader.
+
 ## Alternatives considered
 
 **Port `ctx.configForms` as a second preference service.** Rejected: `SettingsScope` already implements tail-ordered writes, pending-revision fencing, and memory fallback; a parallel service would split the settings authority the README documents.

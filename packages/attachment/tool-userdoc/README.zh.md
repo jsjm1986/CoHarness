@@ -39,7 +39,7 @@ kind: "package-reference"
 
 两个工具都要求真实的 Agent 会话。Gateway 项目运行时会以 `USERDOC_PERSONAL_SCOPE_UNAVAILABLE` 拒绝此个人专用消费方；项目会话必须使用未来单独的 Gateway 文档来源提供方，不能继承用户私有存储。
 
-提供方和流读取失败在返回模型前会被转换为稳定的工具错误，因此文件系统诊断信息和主机路径不会复制到结果中。
+提供方和流读取失败以稳定的工具错误返回模型。读取取消时会先关闭文档流再结束，包括取消期间才返回的流。
 
 该包导出 `USERDOC_NOT_TEXT_CODE`、`USERDOC_PERSONAL_SCOPE_UNAVAILABLE_CODE`、`USERDOC_TOOL_NO_AGENT_CODE` 和 `USERDOC_TOOL_FAILED_CODE`，调用方可以据此路由错误而无需解析消息。
 

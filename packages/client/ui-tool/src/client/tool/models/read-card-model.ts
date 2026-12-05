@@ -17,6 +17,7 @@ import { abbreviateHomePath } from '@deepseek-ai/dsh-client-runtime/client'
 import type { ReadBlockLine, ReadBlockProps } from '@deepseek-ai/dsh-client-ui-primitives'
 import { relativizeToCwd, type ToolCallBlock } from './tool-call-model.ts'
 import { parsedToolCall } from './raw-tool-call.ts'
+import { detailRecord } from './detail-model-shared.ts'
 
 /**
  * Content lines the chat row's resident read body shows before collapsing the
@@ -81,8 +82,9 @@ export function readCallLine(block: ToolCallBlock): number | undefined {
  *   call time.
  * - A settled call whose result view is not a read card — including a `card`
  *   value this UI version does not know, which arrives over the wire and cannot
- *   be trusted to be one of the compiled variants, and the read tool's own
- *   generic fallback for an error result or a non-envelope body.
+ *   be trusted to be one of the compiled variants, a read view with invalid
+ *   display fields, and the read tool's own generic fallback for an error
+ *   result or a non-envelope body.
  *
  * The label is the read view's `title` when the tool supplied one (the
  * presentation contract's replacement-title rule), otherwise the file path
@@ -97,15 +99,22 @@ export function readCallLine(block: ToolCallBlock): number | undefined {
 export function readCardModel(block: ToolCallBlock, sessionCwd?: string, home?: string): ReadCardModel | null {
   // Running has no result view; a read carries no content until execute returns.
   if (!('kind' in block)) return null
-  const result = block.resultView?.card === 'read' ? block.resultView : null
-  if (result === null) return null
-  // Lines arrive frozen off the snapshot; copy into the primitive's own line
-  // shape so the card never holds a reference into the runtime's cache.
-  const lines: ReadBlockLine[] = result.lines.map(line => ({ number: line.number, text: line.text }))
+  const result: unknown = block.resultView
+  if (!detailRecord(result) || result.card !== 'read') return null
+  const { path, title, lang, totalLines, lines: entries } = result
+  if (typeof path !== 'string' || (title !== undefined && typeof title !== 'string')
+    || (lang !== undefined && typeof lang !== 'string') || typeof totalLines !== 'number'
+    || !Number.isInteger(totalLines) || totalLines < 0 || !Array.isArray(entries)) return null
+  const candidates: readonly unknown[] = entries
+  const lines: ReadBlockLine[] = []
+  for (const line of candidates) {
+    if (!detailRecord(line) || !positiveInteger(line.number) || typeof line.text !== 'string') return null
+    lines.push({ number: line.number, text: line.text })
+  }
   return {
-    label: result.title ?? abbreviateHomePath(relativizeToCwd(result.path, sessionCwd), home),
+    label: title ?? abbreviateHomePath(relativizeToCwd(path, sessionCwd), home),
     lines,
-    totalLines: result.totalLines,
-    lang: result.lang,
+    totalLines,
+    lang,
   }
 }

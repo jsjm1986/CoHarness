@@ -27,3 +27,7 @@
         trust: system
 - id: fixture
   name: ./cold-preset-model.ts
+- id: subagents
+  name: '@deepseek-ai/dsh-subagent'
+- id: spawn
+  name: '@deepseek-ai/dsh-subagent-spawn-in-process'

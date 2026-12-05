@@ -14,7 +14,7 @@ import { DocumentMutationExecutor } from '../src/mutation.ts'
 import { DocumentIdentityStorage } from '../src/identity-storage.ts'
 import { withDirectoryRenameInterleave } from './fixtures/directory-native-interleave.mjs'
 
-async function fixture() {
+async function fixture(admit?: ConstructorParameters<typeof DocumentMutationExecutor>[2]) {
   const base = await mkdtemp(join(tmpdir(), 'dsh-document-mutation-')), root = join(base, 'documents')
   await mkdir(root)
   let db: DatabaseSync | undefined
@@ -26,7 +26,7 @@ async function fixture() {
     db?.close()
     db = new DatabaseSync(filename)
     const store = new DocumentIdentityStore(root, db)
-    return { store, executor: new DocumentMutationExecutor(storage, store) }
+    return { store, executor: new DocumentMutationExecutor(storage, store, admit) }
   }
   let current = open()
   await current.executor.recover()
@@ -53,6 +53,29 @@ async function fixture() {
     },
     reopen() { current = open(); return current } }
 }
+
+it('keeps current domain reads available during maintenance and admits legacy marker upgrades', async () => {
+  const maintenance = new Error('Document writes are frozen for maintenance.')
+  let frozen = false
+  const f = await fixture(async (operation) => {
+    if (frozen) throw maintenance
+    await operation()
+  })
+  const readRoot = () => f.executor.inspect(access => Promise.resolve(access.records.rootId))
+  const path = join(f.storage.locations.filesRoot, 'domain.json')
+  const current = JSON.parse(await readFile(path, 'utf8')) as Record<string, unknown>
+  frozen = true
+  await expect(readRoot()).resolves.toBe(f.store.rootId)
+
+  const legacy = JSON.stringify({ ...current, version: 1 })
+  await writeFile(path, legacy)
+  await expect(readRoot()).rejects.toBe(maintenance)
+  await expect(readFile(path, 'utf8')).resolves.toBe(legacy)
+
+  frozen = false
+  await expect(readRoot()).resolves.toBe(f.store.rootId)
+  await expect(f.storage.domainMarker()).resolves.toMatchObject({ rootId: f.store.rootId, version: 2 })
+})
 
 it('retains multiple trash actions alongside a same-name active upload with its own creator', async () => {
   const f = await fixture()

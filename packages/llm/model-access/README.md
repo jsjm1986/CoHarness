@@ -12,6 +12,8 @@ Service Definition for deployment-owned authorization of exact `(provider, model
 
 Managed runtimes publish `modelAccessRequired` on their root lifetime. Model calls capture the installed policy owner before asynchronous middleware, refuse owner withdrawal or replacement across waits, and enforce its route decision after dispatch guards. An absent required provider fails with `MODEL_POLICY_UNAVAILABLE`; standalone compositions may omit the policy.
 
+A provider can expose `lifetimeSignal` to cancel its admitted model requests when it is withdrawn. This signal does not replace per-request cancellation.
+
 ## Summary
 
 Use `dsh-model-access` as the Service Definition for deployment-owned authorization of exact `(provider, model)` routes: catalogs, model selection, and execution consult the same `ctx.modelAccess` decision, and an absent service means no authorization policy is mounted.

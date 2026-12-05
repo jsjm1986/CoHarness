@@ -67,12 +67,14 @@ function domToReact(node: ChildNode, key: number): ReactNode {
  * parse (colored with KaTeX's stock `errorColor`, matching rehype-katex).
  */
 function renderTexToReact(katex: KatexApi, value: string, displayMode: boolean): ReactNode {
+  // Cap author-specified dimensions in em; ordinary formula layout remains proportional.
+  const options = { displayMode, maxSize: 20 }
   let html: string
   try {
-    html = katex.renderToString(value, { displayMode, throwOnError: true })
+    html = katex.renderToString(value, { ...options, throwOnError: true })
   } catch (error) {
     try {
-      html = katex.renderToString(value, { displayMode, strict: 'ignore', throwOnError: false })
+      html = katex.renderToString(value, { ...options, strict: 'ignore', throwOnError: false })
     } catch {
       // KaTeX renders ParseErrors itself under throwOnError: false; only its
       // internal errors reach here, so mirror rehype-katex's manual span.

@@ -8,13 +8,15 @@ File patches and Office tools authorize the canonical paths selected by their fi
 
 ## What it does
 
-- Registers a `tools/pre-execute` listener (the documented "permission gate" extension point — no change to the agent loop) that **denies** filesystem tool calls resolving outside the caller's granted directories.
+- Checks known tool paths before approval and again at the final tool guard. Structured file tools authorize the resolved target immediately before file access.
 - Re-states the regular-user `permission` preset table **without `danger-full-access`** (`cordis.patch.yml`). Gateway-managed administrators append `cordis.admin.patch.yml`, which restores the shipped Full access preset after the restricted table.
 - Disables `directory-picker-auto` and mounts the browse host/client pair, so a public-domain browser gets the in-app Select Workspace Directory dialog instead of an OS chooser on the host display.
 
 ## Enforcement rule
 
 Grants are `{ path, mode: 'ro' | 'rw' }` entries and may also carry a `label` (display name for the browse root list). Enforcement reads only `path` and `mode`; extra fields are ignored. A regular user's home is always `rw`; a gateway-managed administrator receives one `rw` grant for the filesystem root. For each tool call with a known path argument:
+
+The local filesystem and grant loader use the host filesystem’s canonical path spelling. The most specific grant applies to a path. Directory views omit entries whose resolved targets fall outside the grants.
 
 | Tool | Path arg | Operation |
 |---|---|---|

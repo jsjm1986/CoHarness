@@ -1,5 +1,5 @@
 /** Maintenance windows, writer convergence, restore fencing, node status, and the operation ledger. @module */
-import { postgresTestDatabaseUrl } from './postgres-test-database.mjs'
+import { postgresTestDatabaseUrl, provisionPostgresTestDatabase } from './postgres-test-database.mjs'
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -10,7 +10,10 @@ import { PostgresBackupService } from '../src/postgres/backup-service.ts'
 import { acquireDeploymentDataLock } from '../src/postgres/deployment-lock.ts'
 import { createExecutionFixture } from './execution-fixture.ts'
 
-const databaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
+const baseDatabaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
+const isolatedDatabase = baseDatabaseUrl === undefined ? undefined : await provisionPostgresTestDatabase(baseDatabaseUrl)
+const databaseUrl = isolatedDatabase?.url
+afterAll(async () => { await isolatedDatabase?.drop() })
 const describePg = databaseUrl === undefined ? describe.skip : describe
 let pool: Pool
 let cleanup: Array<() => Promise<unknown> | void> = []

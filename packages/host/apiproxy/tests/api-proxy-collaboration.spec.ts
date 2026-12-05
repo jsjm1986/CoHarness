@@ -5,6 +5,7 @@ import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { collaborationCapabilities, CollaborationError, type CollaborationAuthority } from '@deepseek-ai/dsh-collaboration'
+import type { CordisInspectConnectionId, CordisInspectDelivery, CordisInspectRequestId } from '@deepseek-ai/dsh-cordis-host-runner/types'
 import SessionStore, { SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
@@ -497,6 +498,50 @@ describe('project collaboration streams', () => {
     } finally {
       abort.abort()
       await stream.return?.()
+    }
+  })
+
+  it('binds Cordis inspect publication and cleanup to each authenticated Host stream', async () => {
+    const firstAuthority = controlledAuthority().authority
+    firstAuthority.readableSessionIds = ids => Promise.resolve(new Set(ids))
+    const secondAuthority = { ...firstAuthority, participant: { ...firstAuthority.participant, userId: 8 } }
+    const { ctx, api, withdrawCollaboration } = await harness(firstAuthority)
+    withdrawCollaboration()
+    let authority = firstAuthority
+    ctx.provide('collaboration', { capture: () => authority } as never)
+    const pages = new Map<number, { send(delivery: CordisInspectDelivery): void; close: () => void }>()
+    ctx.provide('cordisInspectStreams', {
+      openClient(userId, send) {
+        const close = vi.fn()
+        pages.set(userId, { send, close })
+        return { id: `page-${String(userId)}` as CordisInspectConnectionId, close }
+      },
+    })
+    const stopFirst = new AbortController(), stopSecond = new AbortController()
+    const first = api.events.host(request({}), stopFirst.signal)[Symbol.asyncIterator]()
+    authority = secondAuthority
+    const second = api.events.host(request({}), stopSecond.signal)[Symbol.asyncIterator]()
+    try {
+      await expect(first.next()).resolves.toMatchObject({ value: { payload: { type: 'host/remote-event',
+        event: '@deepseek-ai/cordis/inspect-connection', args: [{ connectionId: 'page-7' }] } } })
+      await expect(second.next()).resolves.toMatchObject({ value: { payload: { type: 'host/remote-event',
+        event: '@deepseek-ai/cordis/inspect-connection', args: [{ connectionId: 'page-8' }] } } })
+      const inspect = { requestId: 'inspect-context' as CordisInspectRequestId, provider: 'UI', method: 'list', agentId: SessionId('test-session') }
+      const pending = new AbortController()
+      pages.get(7)!.send({ type: 'query', request: inspect, signal: pending.signal })
+      await expect(first.next()).resolves.toMatchObject({ value: { payload: { type: 'host/remote-event',
+        event: '@deepseek-ai/cordis/inspect-query', args: [inspect] } } })
+      pages.get(8)!.send({ type: 'resolved', result: { requestId: inspect.requestId } })
+      await expect(second.next()).resolves.toMatchObject({ value: { payload: { type: 'host/remote-event',
+        event: '@deepseek-ai/cordis/inspect-query-resolved' } } })
+      stopFirst.abort()
+      expect(pages.get(7)?.close).toHaveBeenCalled()
+      expect(pages.get(8)?.close).not.toHaveBeenCalled()
+    } finally {
+      stopFirst.abort()
+      stopSecond.abort()
+      await Promise.allSettled([first.return?.(), second.return?.()])
+      await ctx.fiber.dispose()
     }
   })
 

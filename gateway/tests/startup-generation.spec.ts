@@ -1,5 +1,5 @@
 /** A Gateway starting across data restoration must not publish stale cached dependencies as current. */
-import { postgresTestDatabaseUrl } from './postgres-test-database.mjs'
+import { postgresTestDatabaseUrl, provisionPostgresTestDatabase } from './postgres-test-database.mjs'
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
@@ -8,7 +8,7 @@ import { createServer, type AddressInfo, type Server } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
-import { expect, it } from 'vitest'
+import { afterAll, expect, it } from 'vitest'
 import { testConfig, testEnvironment } from './test-config.ts'
 import { createDeploymentCommands } from '../src/deployment-commands.ts'
 import { NodeConfigurationStore } from '../src/node-config-store.ts'
@@ -20,7 +20,10 @@ import { nodeConfigurationAuthority } from '../src/postgres/node-configuration-a
 import { resolvePostgresRuntimeContext } from '../src/postgres/runtime-context.ts'
 import { PostgresUserService } from '../src/postgres/user-service.ts'
 
-const databaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
+const baseDatabaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
+const isolatedDatabase = baseDatabaseUrl === undefined ? undefined : await provisionPostgresTestDatabase(baseDatabaseUrl)
+const databaseUrl = isolatedDatabase?.url
+afterAll(async () => { await isolatedDatabase?.drop() })
 const execute = promisify(execFile)
 const gateway = resolve(import.meta.dirname, '..')
 

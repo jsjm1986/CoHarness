@@ -12,7 +12,7 @@
 import { responsiveBrowser } from './responsive-browser.ts'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import type { Browser, Page } from 'playwright'
+import type { Browser, Page, Route } from 'playwright'
 
 import { afterAll, beforeAll, describe, expect, it, onTestFailed, vi } from 'vitest'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
@@ -175,6 +175,7 @@ describe('web e2e: file upload through the real assembly', () => {
 
   beforeAll(async () => {
     scaffold = await launchWebScaffold({
+      documentUploadMinFreeBytes: 1 << 20,
       // The override rescripts the recorded read arguments with a
       // `{{fromRequest:…}}` placeholder: the saved-copy path differs per run,
       // and the live handle line in the request carries the current one.
@@ -249,7 +250,20 @@ describe('web e2e: file upload through the real assembly', () => {
     await expect.poll(() => send.isEnabled(), { timeout: 15_000 }).toBe(true)
     await auditWorkflowState(page, 'attachments', 'ready-to-send', page.locator('[class*="centerCol"]'))
     const settled = scaffold.whenTurnSettled(60_000)
-    await send.click()
+    const remove = documentRail.getByRole('button', { name: `Remove document ${FILE_NAME}`, exact: true })
+    expect(await remove.isEnabled()).toBe(true)
+    const isPrompt = (url: URL): boolean => url.pathname === '/api/session.prompt'
+      || url.pathname === '/api/admit/v1/session.prompt'
+    let admission: Route | undefined
+    await page.route(isPrompt, (route) => { admission = route }, { times: 1 })
+    try {
+      await Promise.all([page.waitForRequest(request => isPrompt(new URL(request.url())), { timeout: 10_000 }), send.click()])
+      await expect.poll(() => admission !== undefined, { timeout: 3000 }).toBe(true)
+      await expect.poll(() => remove.isDisabled({ timeout: 3000 }), { timeout: 3000 }).toBe(true)
+    } finally {
+      await admission?.continue()
+      await page.unroute(isPrompt)
+    }
     const sessionId = await settled
     // Each rail clears when the Host admission resolves: images at the
     // optimistic echo's retirement, the document rail at `prompt` return —

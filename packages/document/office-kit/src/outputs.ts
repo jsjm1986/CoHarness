@@ -64,6 +64,7 @@ export class OutputStore {
   private disposed = false
   private readonly sweep: Promise<void>
   private saving: Promise<unknown> = Promise.resolve()
+  private readonly ownerOperations = new Map<string, Promise<void>>()
   /** Deletions and releases in progress, awaited by disposal. */
   private readonly pending = new Set<Promise<unknown>>()
 
@@ -85,15 +86,23 @@ export class OutputStore {
    * disposal or when retained files whose deletion failed leave too little of the budget.
    */
   save(owner: string, name: string, data: Uint8Array): Promise<string> {
-    const saved = this.saving.then(() => this.saveNow(owner, name, data))
+    const earlier = this.ownerOperations.get(owner)
+    const saved = this.saving.then(async () => {
+      await earlier
+      return this.saveNow(owner, name, data)
+    })
     this.saving = saved.catch((_failedSave: unknown) => undefined)
-    return saved
+    return this.trackOwner(owner, saved)
   }
 
   /** Saves run one at a time so the byte budget covers every retained file. */
   private async saveNow(owner: string, name: string, data: Uint8Array): Promise<string> {
     await this.sweep
     if (this.disposed) throw new OfficeKitError('unavailable', 'The document converter is unavailable.')
+    const leaf = basename(name)
+    if (leaf === '' || leaf === '.' || leaf === '..' || leaf.includes('\0')) {
+      throw new OfficeKitError('invalid-request', 'An output file name is required.')
+    }
     if (data.byteLength > this.options.maxBytes) {
       throw new OfficeKitError('output-too-large', `The output exceeds the ${this.options.maxBytes}-byte output store limit.`)
     }
@@ -105,7 +114,7 @@ export class OutputStore {
       throw new OfficeKitError('unavailable', 'Earlier outputs could not be deleted to make room for this output.')
     }
     const directory = join(this.options.root, ownerDirectory(owner), randomUUID())
-    const path = join(directory, basename(name))
+    const path = join(directory, leaf)
     await writeOutput(directory, path, data).catch((error: unknown) => {
       if (!isMissingPath(error)) throw error
       // A concurrent release, or another process's sweep, removed the empty owner directory before the write.
@@ -125,7 +134,17 @@ export class OutputStore {
    * @returns completion after deletion settles; failed deletions are reported and retained for retry.
    */
   release(owner: string): Promise<void> {
-    return this.track(this.releaseNow(owner))
+    const earlier = this.ownerOperations.get(owner) ?? Promise.resolve()
+    return this.track(this.trackOwner(owner, earlier.then(() => this.releaseNow(owner))))
+  }
+
+  private trackOwner<T>(owner: string, operation: Promise<T>): Promise<T> {
+    const done = operation.then(() => undefined, () => undefined)
+    this.ownerOperations.set(owner, done)
+    void done.then(() => {
+      if (this.ownerOperations.get(owner) === done) this.ownerOperations.delete(owner)
+    })
+    return operation
   }
 
   private async releaseNow(owner: string): Promise<void> {

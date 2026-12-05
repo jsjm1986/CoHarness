@@ -8,6 +8,7 @@ import type {
 } from 'react'
 import { IconCheckOutline16, IconChevronDownOutline14, IconCopyOutline16 } from './icons/index.tsx'
 import { focusWithoutRing } from './focus.ts'
+import { writeClipboard } from './clipboard.ts'
 import { Menu } from './Menu.tsx'
 import type { MenuEntry } from './Menu.tsx'
 import css from './JsonTree.module.css'
@@ -402,8 +403,11 @@ function formattedPath(path: JsonPath): string {
 
 function copyText(target: CopyTarget, mode: 'json' | 'path' | 'prettyJson' | 'value'): string {
   if (mode === 'path') return formattedPath(target.path)
-  if (mode === 'prettyJson') return JSON.stringify(target.value, null, 2)
-  if (mode === 'json') return JSON.stringify(target.value)
+  if (mode === 'prettyJson' || mode === 'json') {
+    // JSON.stringify also returns undefined for values without a JSON representation.
+    const encoded: unknown = JSON.stringify(target.value, undefined, mode === 'prettyJson' ? 2 : undefined)
+    return typeof encoded === 'string' ? encoded : 'undefined'
+  }
   if (typeof target.value === 'string') return target.value
   if (typeof target.value === 'undefined') return 'undefined'
   if (typeof target.value === 'bigint') return target.value.toString()
@@ -568,8 +572,9 @@ export function JsonTree({
     /* v8 ignore next -- copy controls only render while their target exists. */
     if (copyTarget === undefined) return
     try {
-      await navigator.clipboard.writeText(copyText(copyTarget, mode))
-      setCopyState('copied')
+      const copied = await writeClipboard(copyText(copyTarget, mode))
+      if (rootRef.current === null) return
+      setCopyState(copied ? 'copied' : 'failed')
     } catch {
       setCopyState('failed')
     }

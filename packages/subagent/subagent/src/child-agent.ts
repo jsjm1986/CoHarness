@@ -184,20 +184,31 @@ export const SUBAGENT_DELEGATION_CONTEXT
  * Compose a child before publication and restore historical descriptor overrides.
  * Explicit selection mounts the named preset; omission synchronously joins the
  * parent's current generation. Registrations belong to the child's scope.
- * A member resumed without its live creator keeps its recorded composition and
- * joins no preset generation.
  * @param childCtx - the child agent's scoped creation context.
- * @param parent - the delegating parent used when no preset is selected.
+ * @param parent - the live composition owner used for inheritance and SSH realm selection.
  * @param composition - independent preset and any overrides read from a historical descriptor.
- * @returns A promise when mounting an independent preset; otherwise completes synchronously.
+ * @param sshTarget - durable execution target of the child or absence for Host-local execution.
+ * @returns A promise for an independent mount or SSH join, otherwise synchronous completion.
  */
 export function applyChildComposition(
   childCtx: Context,
   parent: Agent | undefined,
   composition: ChildComposition,
+  sshTarget: number | undefined,
 ): void | Promise<void> {
+  if (parent?.session.header.sshTarget !== sshTarget) {
+    throw new SubagentError('child composition requires a live owner on its recorded execution target', 'PRESET_UNAVAILABLE')
+  }
+  const presets = childCtx.get('agentPresets')
+  if (sshTarget !== undefined) {
+    if (presets === undefined || parent === undefined) {
+      throw new SubagentError('restoring an SSH child requires a live composition for its execution target', 'PRESET_UNAVAILABLE')
+    }
+    return presets.composeInParentRealm(childCtx, parent.ctx, composition.agentPreset).then(() => {
+      applyChildOverrides(childCtx, composition)
+    })
+  }
   if (composition.agentPreset !== undefined) {
-    const presets = childCtx.get('agentPresets')
     if (presets === undefined) {
       throw new SubagentError('selecting a child agent preset requires the agent-presets service', 'PRESET_UNAVAILABLE')
     }
@@ -205,7 +216,7 @@ export function applyChildComposition(
       applyChildOverrides(childCtx, composition)
     })
   }
-  if (parent !== undefined) childCtx.get('agentPresets')?.composeFrom(childCtx, parent.ctx)
+  if (parent !== undefined) presets?.composeFrom(childCtx, parent.ctx)
   applyChildOverrides(childCtx, composition)
 }
 

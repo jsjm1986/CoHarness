@@ -1,9 +1,12 @@
 import { readFile } from 'node:fs/promises'
+import { IncomingMessage, ServerResponse } from 'node:http'
+import { Socket } from 'node:net'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import { Context } from '@deepseek-ai/cordis'
 import type { ToolExecution, ToolExecutionToken } from '@deepseek-ai/dsh-tools'
 import { GoalId, type GoalView } from '@deepseek-ai/dsh-goal'
-import type { Agent } from '@deepseek-ai/dsh-agent'
+import { agentEvents, type Agent } from '@deepseek-ai/dsh-agent'
+import type { ConnectionHttpHandler } from '@deepseek-ai/dsh-client-connection'
 import UserQuestions, { type ProjectDecisionId } from '@deepseek-ai/dsh-user-questions'
 import type { GatewayRequestPrincipal, GatewayRuntimeRequestInit } from '@deepseek-ai/dsh-gateway-runtime'
 import type { ExecutionInputId, ExecutionQuestionId, ExecutionScopeId, ExecutionState } from '@deepseek-ai/dsh-execution-authority'
@@ -32,7 +35,7 @@ afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) awai
 
 type JobNotice = { type: 'settled'; job: { owner: SessionId } } | { type: 'output'; owner?: SessionId }
 
-async function fixture(options: { kind?: 'user' | 'project'; config?: Config; watchCancel?: () => Promise<undefined>; modelTimings?: boolean } = {}) {
+async function fixture(options: { kind?: 'user' | 'project'; config?: Config; watchCancel?: () => Promise<undefined>; modelTimings?: boolean; webhook?: boolean } = {}) {
   const ctx = new Context()
   const sessions = ctx.plugin(SessionStore)
   const projections = ctx.plugin(SessionProjectionRegistry)
@@ -41,13 +44,31 @@ async function fixture(options: { kind?: 'user' | 'project'; config?: Config; wa
   let initiator: Agent | undefined
   let preset = 'workspace-write'
   let sandboxMode = 'workspace-write'
+  let webhookHandler: ConnectionHttpHandler | undefined
   ctx.provide('agents', { get: (id: SessionId) => agents.get(id), list: () => [...agents.values()],
     roots: () => [...agents.values()].filter(agent => !owners.has(agent.id)),
-    isOwnedBy: (id: SessionId, owner: Agent) => owners.get(id) === owner, currentInitiator: () => initiator } as never)
+    isOwnedBy: (id: SessionId, owner: Agent) => owners.get(id) === owner, currentInitiator: () => initiator,
+    create: async ({ setup }: { setup: (scope: Context) => Promise<void> }) => {
+      await setup(ctx)
+      return { agent, dispose: async () => {} }
+    } } as never)
   const observeSession = vi.fn<SessionQueryEngine['observeSession']>()
   ctx.provide('sessionQuery', { observeSession } as never)
-  ctx.provide('permissionPresets', { current: () => preset } as never)
+  ctx.provide('permissionPresets', { current: () => preset, resolve: () => ({}), set: () => {} } as never)
   ctx.provide('sandboxPolicy', { resolve: () => ({ mode: sandboxMode }) } as never)
+  if (options.webhook === true) {
+    ctx.provide('connection', { http: { handlePrefix(_path: string, handler: ConnectionHttpHandler) {
+      webhookHandler = handler
+      return async () => { webhookHandler = undefined }
+    } } } as never)
+    ctx.provide('agentDefaultModel', { currentSelection: () => ({ provider: 'fixture', model: 'fixture' }) } as never)
+    ctx.provide('agentPresets', { resolve: async () => ({ id: 'standard' }),
+      standingKeyFor: async () => ({}), mount: async () => ({}) } as never)
+    ctx.provide('workspaceRegistry', { create: async () => ({
+      path: '/workspace', attachSession: async () => {}, detachSession: async () => {},
+    }) } as never)
+    ctx.provide('sessionTitle', { rename: () => {} } as never)
+  }
   let stream!: ReadableStreamDefaultController<Uint8Array>
   let current = state()
   let principal: GatewayRequestPrincipal | undefined
@@ -87,6 +108,19 @@ async function fixture(options: { kind?: 'user' | 'project'; config?: Config; wa
   agents.set(agent.id, agent)
   await vi.waitFor(async () => { expect(await ctx.executionAuthority.authorize('execute', agent)).toEqual(current) })
   return { ctx, agent, agents, owners, requests, request, stream, responses, observeSession, fiber, cancel,
+    async dispatchWebhook(permissionPreset = 'read-only') {
+      if (webhookHandler === undefined) throw new Error('Webhook route not installed')
+      const req = Object.assign(new IncomingMessage(new Socket()), { method: 'POST' })
+      const res = new ServerResponse(req)
+      const dispatch = webhookHandler(req, res)
+      req.push(Buffer.from(JSON.stringify({
+        ruleId: 'fixture', delivery: { kind: 'github', source: 'fixture', deliveryId: 'fixture', receivedAt: 1, event: {} },
+        request: { workspacePath: '/workspace', title: 'Fixture', prompt: 'Fixture', agentPreset: 'standard', permissionPreset },
+      })))
+      req.push(null)
+      await dispatch
+      return res.statusCode
+    },
     setPrincipal(value: GatewayRequestPrincipal | undefined) { principal = value },
     setRequestPrincipal(value: GatewayRequestPrincipal | undefined) { requestPrincipal = value },
     setState(value: ExecutionState) { current = value },
@@ -758,24 +792,35 @@ describe('managed execution identity', () => {
   })
 
   it('stamps a managed webhook dispatch admission through its purpose-bound assertion', async () => {
-    const f = await fixture()
+    const f = await fixture({ webhook: true })
     const caller = dispatch()
     f.setRequestPrincipal(caller)
     f.responses.set('/input', async () => Response.json({ inputId: B }))
-    const message = createUserMessage({ content: [{ type: 'text', text: 'dispatch' }], source: webhookSource() })
-    const stamped = await f.ctx.executionAuthority.stamp(f.agent.session, message)
-    expect(stamped.source).toMatchObject({ gatewayExecutionInput: B })
+    const followup = vi.fn<Agent['followup']>()
+    f.agent.followup = followup
+    expect(await f.dispatchWebhook()).toBe(200)
+    expect(followup).toHaveBeenCalledOnce()
+    expect(followup.mock.calls[0]?.[0].source).toMatchObject({ gatewayExecutionInput: B })
     const call = f.request.mock.calls.at(-1)!
     expect(call[0]).toBe('/internal/runtime/execution/input')
     expect(call[1]).toMatchObject({ principal: caller })
-    expect(JSON.parse(call[1]?.body as string)).toMatchObject({ messageId: message.id, kind: 'message' })
+    expect(JSON.parse(call[1]?.body as string)).toMatchObject({ kind: 'message' })
   })
 
   it('selects a privileged preset under the managed dispatch assertion', async () => {
-    const f = await fixture()
+    const f = await fixture({ webhook: true })
     const caller = dispatch()
     f.setRequestPrincipal(caller)
-    await f.ctx.executionAuthority.authorizeSelection(f.agent, 'auto')
+    f.responses.set('/input', async () => Response.json({ inputId: B }))
+    const checked = Promise.withResolvers<undefined>()
+    f.agent.followup = () => {
+      void agentEvents(f.ctx, f.agent).waterfall('agent/background', {}, async () => {
+        const input = createUserMessage({ content: [{ type: 'text', text: 'unattested' }], source: webhookSource() })
+        await expect(f.ctx.executionAuthority.stamp(f.agent.session, input)).rejects.toThrow(/interactive caller/)
+      }).then(() => { checked.resolve(undefined) }, checked.reject)
+    }
+    expect(await f.dispatchWebhook('auto')).toBe(200)
+    await checked.promise
     expect(f.request).toHaveBeenLastCalledWith('/internal/runtime/execution/selection',
       expect.objectContaining({ principal: caller }))
   })
@@ -1256,6 +1301,18 @@ describe('managed execution identity', () => {
     })
   })
 
+  it('starts a cold fork capture from its own execution history', async () => {
+    const f = await fixture()
+    const fork = f.ctx.sessions.prepare(SessionId('cold-fork'))
+    const inherited = fork.append('gateway/execution', { kind: 'accepted', state: state() })
+    const observed = observation({ ...fork.header, isSeeded: true }, [inherited])
+    f.observeSession.mockResolvedValueOnce({ ...observed, inheritedEventCount: SessionLogOffset(1) })
+    await f.ctx.executionAuthority.captureSession(fork.id)
+    expect(f.requests.at(-1)).toMatchObject({ path: '/internal/runtime/execution/capture', body: { sessionId: fork.id } })
+    expect(f.requests.at(-1)?.body).not.toHaveProperty('scopeId')
+    expect(observed[Symbol.dispose]).toHaveBeenCalledOnce()
+  })
+
   it('registers a shared cold ancestor once before admitting concurrent children', async () => {
     const f = await fixture()
     const parent = f.ctx.sessions.prepare(SessionId('cold-ancestor'))
@@ -1571,7 +1628,7 @@ describe('immutable current execution', () => {
     f.agents.set(child.id, child)
     f.owners.set(child.id, parent)
     const detach = f.ctx.sessions.enter(session)
-    cleanups.push(async () => { detach() })
+    cleanups.push(async () => { await detach() })
     f.ctx.sessions.announce(session)
     await f.ctx.serial('agent/created', { agent: parent } as never)
     await f.ctx.serial('agent/created', { agent: child } as never)

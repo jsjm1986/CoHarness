@@ -18,7 +18,7 @@ describe.each([['Node', ExcelJS], ['browser bundle', browserExcel]] as const)('%
   it.each(excelOpcCases)('opens %s without changing source bytes', async (name) => {
     const source = await excelOpcFixture(name)
     const before = source.slice()
-    const archive = new XlsxPreviewArchive(source)
+    const archive = new XlsxPreviewArchive(source, limits.maxExpandedBytes)
     const input = archive.withoutDrawings()
     const workbook = new parser.Workbook()
     await workbook.xlsx.load(input.buffer, { ignoreNodes: ['drawing'] })
@@ -36,7 +36,7 @@ describe.each([['Node', ExcelJS], ['browser bundle', browserExcel]] as const)('%
 
   it('binds comment VML independently of relationship order and ZIP entry order', async () => {
     const source = await excelOpcFixture('combined')
-    const files = unzipSync(new XlsxPreviewArchive(source).withoutDrawings())
+    const files = unzipSync(new XlsxPreviewArchive(source, limits.maxExpandedBytes).withoutDrawings())
     const comments = 'xl/comments/comment1.xml'
     files[comments] = strToU8(strFromU8(files[comments]!).replace('<text><t>', '<text><r><rPr><b/></rPr><t>').replace('</t></text>', '</t></r></text>'))
     const vml = 'xl/drawings/commentsDrawing1.vml'
@@ -64,7 +64,7 @@ it('retains styles, formulas, hidden sheets and notices in the combined workbook
   expect(sheet.frozen).toMatchObject({ type: 'rangeBoth', range: { row_focus: 0, column_focus: 0 } })
   expect(result.unsupportedFeatures).toEqual(['charts', 'conditionalFormatting'])
   const workbook = new ExcelJS.Workbook()
-  await workbook.xlsx.load(new XlsxPreviewArchive(source).withoutDrawings().buffer, { ignoreNodes: ['drawing'] })
+  await workbook.xlsx.load(new XlsxPreviewArchive(source, limits.maxExpandedBytes).withoutDrawings().buffer, { ignoreNodes: ['drawing'] })
   expect(workbook.getWorksheet('数据')!.getCell('A2').hyperlink).toBe('https://example.com/?a=1&b=2')
 })
 

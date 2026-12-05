@@ -120,3 +120,12 @@ it('closes an idle native HTTP stream before completing HMR disposal and unregis
   expect(fixture.warnings).not.toHaveBeenCalled()
   expect(fixture.errors).not.toHaveBeenCalled()
 })
+
+it('answers a HEAD probe without retaining an event stream or a heartbeat', async () => {
+  const fixture = await composition()
+  const response = await fetch(`${fixture.ctx.webServer.getOrigin()}${Hmr.EVENTS_ENDPOINT}`, { method: 'HEAD' })
+  expect(response.status).toBe(200)
+  expect(response.headers.get('content-type')).toBe('text/event-stream')
+  expect(await response.text()).toBe('')
+  expect(vi.getTimerCount()).toBe(0)
+})

@@ -10,10 +10,10 @@ import z from '@deepseek-ai/schemastery'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import { mkdir, readFile } from 'node:fs/promises'
-import { createWriteStream, type WriteStream } from 'node:fs'
+import { mkdir, open, readFile } from 'node:fs/promises'
+import type { WriteStream } from 'node:fs'
 import { connect } from 'node:net'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import type { Duplex } from 'node:stream'
 import { finished } from 'node:stream/promises'
 import {
@@ -37,10 +37,11 @@ import type {
   RemoteDesktopTarget,
   RemoteDesktopTargetStatus,
 } from '@deepseek-ai/dsh-remote-desktop'
-import { pumpRfb, type RfbPump } from './bridge.ts'
-import { managedHandshake } from './managed.ts'
+import { pumpRfb, recordRfb, type RfbPump } from './bridge.ts'
+import { managedHandshake, viewHandshake } from './managed.ts'
 import { matchingGrants, remoteDesktopFileRevision, VncGrantStore } from './grants.ts'
 import { VncAuditLog } from './audit.ts'
+import { GatewayVncStore } from './gateway-store.ts'
 import { credentialRef, isCredentialRefName } from '@deepseek-ai/dsh-credentials'
 import type { CredentialProvider } from '@deepseek-ai/dsh-credentials'
 
@@ -95,8 +96,14 @@ export interface Config {
   auditCapacity?: number
   /** Milliseconds `status` allows for the endpoint reachability probe. */
   probeTimeoutMs?: number
-  /** Milliseconds a credential-managed RFB handshake may take before failing. */
+  /** Milliseconds a negotiated RFB handshake may take before failing. */
   handshakeTimeoutMs?: number
+  /** Store Systemd Runtime configuration and audit through the authenticated Gateway. */
+  gatewayStore?: boolean
+  /** Milliseconds allowed for one Gateway storage request. */
+  gatewayStoreTimeoutMs?: number
+  /** Maximum interval between checks for grant edits from another process while attached. */
+  grantRefreshIntervalMs?: number
 }
 
 type ResolvedConfig = Required<Config>
@@ -118,6 +125,7 @@ interface LiveSession {
   /** The caller's Session address; re-matches session-scoped grants on mutations. */
   readonly sessionId?: SessionId
   closeTransport?: () => void
+  readonly token: RemoteDesktopToken
 }
 
 /** One recorded consent: covers `grants` for `principal` on `targetKey` at `level`. */
@@ -196,6 +204,9 @@ export class VncRemoteDesktop extends RemoteDesktop {
     auditCapacity: z.number().step(1).min(1).default(1024),
     probeTimeoutMs: z.number().step(1).min(1).default(3_000),
     handshakeTimeoutMs: z.number().step(1).min(1).default(15_000),
+    gatewayStore: z.boolean().default(false),
+    gatewayStoreTimeoutMs: z.number().step(1).min(1).max(2_147_483_647).default(10_000),
+    grantRefreshIntervalMs: z.number().step(1).min(1).max(2_147_483_647).default(1_000),
   })
 
   private readonly endpoints = new Map<string, VncEndpoint>()
@@ -206,12 +217,29 @@ export class VncRemoteDesktop extends RemoteDesktop {
   private readonly browsers = new Set<Duplex>()
   private readonly lifetime = new AbortController()
   private consents: ConsentRecord[] = []
+  private grantReview: NodeJS.Timeout | undefined
+  private reviewingGrants = false
   private auditLog: VncAuditLog | undefined
   private store!: VncGrantStore
+  private readonly gatewayStore: GatewayVncStore | undefined
+  private readonly recordingDir: string
+  private gatewayCommands = Promise.resolve()
+  private gatewayRefresh: Promise<void> | undefined
+  private gatewaySnapshot: { endpoints: string; grants: string } | undefined
   private readonly ready: Promise<void>
 
   constructor(ctx: Context, private readonly config: ResolvedConfig) {
     super(ctx)
+    this.recordingDir = config.recordingDir
+    if (config.gatewayStore) {
+      const runtime = ctx.get('gatewayRuntime') as ConstructorParameters<typeof GatewayVncStore>[0] | undefined
+      const home = process.env.DSH_HOME
+      if (runtime === undefined || home === undefined || !isAbsolute(home)) {
+        throw new RemoteDesktopError('Gateway desktop storage requires the Runtime service and an absolute DSH_HOME', 'REMOTE_DESKTOP_TRANSPORT')
+      }
+      this.gatewayStore = new GatewayVncStore(runtime, config.gatewayStoreTimeoutMs)
+      this.recordingDir = join(home, 'remote-desktop', 'recordings')
+    }
     for (const endpoint of config.endpoints) {
       const key = endpointKey(endpoint)
       if (this.endpoints.has(key)) {
@@ -222,6 +250,7 @@ export class VncRemoteDesktop extends RemoteDesktop {
     this.ready = this.init()
     ctx.effect(() => async () => {
       this.lifetime.abort()
+      clearTimeout(this.grantReview)
       for (const token of this.pending.keys()) this.dropPending(token)
       for (const id of this.live.keys()) this.finishDetach(id)
       for (const browser of this.browsers) browser.destroy()
@@ -251,12 +280,60 @@ export class VncRemoteDesktop extends RemoteDesktop {
   }
 
   private async init(): Promise<void> {
+    const gateway = this.gatewayStore
+    if (gateway !== undefined) {
+      this.store = await VncGrantStore.open(':memory:')
+      this.auditLog = await VncAuditLog.open(':memory:', this.config.auditCapacity, this.ctx.logger, event => gateway.append(event))
+      await this.refreshGatewayState(gateway)
+      return
+    }
     this.store = await VncGrantStore.open(this.config.grantsFile)
     this.auditLog = await VncAuditLog.open(this.config.auditFile, this.config.auditCapacity, this.ctx.logger)
     if (this.config.endpointsFile !== '') {
       this.endpoints.clear()
       await this.syncEndpoints()
     }
+  }
+
+  private runGatewayCommand<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.gatewayCommands.then(operation)
+    this.gatewayCommands = result.then(() => {}, () => {})
+    return result
+  }
+
+  private refreshGatewayState(gateway: GatewayVncStore): Promise<void> {
+    if (this.gatewayRefresh !== undefined) return this.gatewayRefresh
+    this.gatewayRefresh = this.runGatewayCommand(async () => {
+      const snapshot = await gateway.configuration(this.lifetime.signal)
+      const endpoints = snapshot.endpoints === this.gatewaySnapshot?.endpoints ? undefined
+        : snapshot.endpoints.trim() === '' ? new Map<string, VncEndpoint>()
+          : parseEndpointsFile(snapshot.endpoints, 'Gateway desktop endpoints')
+      if (snapshot.grants !== this.gatewaySnapshot?.grants) this.store.replaceSnapshot(snapshot.grants)
+      if (endpoints !== undefined) {
+        this.endpoints.clear()
+        for (const [key, endpoint] of endpoints) this.endpoints.set(key, endpoint)
+      }
+      this.gatewaySnapshot = snapshot
+    }).finally(() => { this.gatewayRefresh = undefined })
+    return this.gatewayRefresh
+  }
+
+  private async refreshConfiguration(): Promise<void> {
+    await this.refreshGrants()
+    if (this.gatewayStore === undefined) await this.syncEndpoints()
+  }
+
+  private refreshGrants(): Promise<void> {
+    return this.gatewayStore === undefined ? this.store.refresh() : this.refreshGatewayState(this.gatewayStore)
+  }
+
+  private publishGatewayGrant(operation: () => Promise<RemoteDesktopGrant>): Promise<RemoteDesktopGrant> {
+    return this.runGatewayCommand(async () => {
+      const grant = await operation()
+      this.gatewaySnapshot = undefined
+      await this.store.insert(grant)
+      return grant
+    })
   }
 
   /**
@@ -286,12 +363,14 @@ export class VncRemoteDesktop extends RemoteDesktop {
     this.endpointsRevision = revision
   }
 
-  override resolve(request: RemoteDesktopAttachRequest): Promise<RemoteDesktopSpec> {
-    return this.run(() => this.resolveGrants(request))
+  override resolve(request: RemoteDesktopAttachRequest, signal?: AbortSignal): Promise<RemoteDesktopSpec> {
+    return this.run(() => this.resolveGrants(request, signal))
   }
 
-  private async resolveGrants(request: RemoteDesktopAttachRequest): Promise<RemoteDesktopSpec> {
-    await this.store.refresh()
+  private async resolveGrants(request: RemoteDesktopAttachRequest, signal?: AbortSignal): Promise<RemoteDesktopSpec> {
+    signal?.throwIfAborted()
+    await this.refreshGrants()
+    signal?.throwIfAborted()
     const grants = matchingGrants(this.store.all(), request.principal, request.target, request.sessionId, Date.now())
     if (grants.length === 0) {
       throw new RemoteDesktopError(
@@ -314,13 +393,14 @@ export class VncRemoteDesktop extends RemoteDesktop {
     }
   }
 
-  override confirm(request: RemoteDesktopAttachRequest): Promise<RemoteDesktopSpec> {
-    return this.run(() => this.recordConsent(request))
+  override confirm(request: RemoteDesktopAttachRequest, signal?: AbortSignal): Promise<RemoteDesktopSpec> {
+    return this.run(() => this.recordConsent(request, signal))
   }
 
-  private async recordConsent(request: RemoteDesktopAttachRequest): Promise<RemoteDesktopSpec> {
-    const spec = await this.resolveGrants(request)
+  private async recordConsent(request: RemoteDesktopAttachRequest, signal?: AbortSignal): Promise<RemoteDesktopSpec> {
+    const spec = await this.resolveGrants(request, signal)
     this.requireRunning()
+    signal?.throwIfAborted()
     const consent: ConsentRecord = {
       principal: request.principal,
       targetKey: endpointKey(spec.target),
@@ -342,13 +422,14 @@ export class VncRemoteDesktop extends RemoteDesktop {
     return spec
   }
 
-  override attach(request: RemoteDesktopAttachRequest): Promise<RemoteDesktopSession> {
-    return this.run(() => this.createAttachment(request))
+  override attach(request: RemoteDesktopAttachRequest, signal?: AbortSignal): Promise<RemoteDesktopSession> {
+    return this.run(() => this.createAttachment(request, signal))
   }
 
-  private async createAttachment(request: RemoteDesktopAttachRequest): Promise<RemoteDesktopSession> {
-    const spec = await this.resolveGrants(request)
+  private async createAttachment(request: RemoteDesktopAttachRequest, signal?: AbortSignal): Promise<RemoteDesktopSession> {
+    const spec = await this.resolveGrants(request, signal)
     this.requireRunning()
+    signal?.throwIfAborted()
     this.requireConsent(spec, request.principal)
     const id = RemoteDesktopSessionId(randomUUID())
     const token = RemoteDesktopToken(randomBytes(32).toString('base64url'))
@@ -375,26 +456,28 @@ export class VncRemoteDesktop extends RemoteDesktop {
       },
     }
     this.live.set(id, {
-      id, session, spec, principal: request.principal,
+      id, session, spec, token, principal: request.principal,
       ...(request.sessionId === undefined ? {} : { sessionId: request.sessionId }),
     })
     this.record({ kind: 'attach', session: id, spec, principal: request.principal, at: Date.now() })
     this.ctx.emit('remote-desktop/attached', session, true)
+    this.scheduleGrantReview()
     return session
   }
 
-  override async serveStream(token: RemoteDesktopToken, socket: Duplex): Promise<void> {
+  override async serveStream(token: RemoteDesktopToken, socket: Duplex, signal?: AbortSignal): Promise<void> {
     this.browsers.add(socket)
-    try { await this.run(() => this.openStream(token, socket)) }
+    try { await this.run(() => this.openStream(token, socket, signal)) }
     finally {
       this.browsers.delete(socket)
       socket.destroy()
     }
   }
 
-  private async openStream(token: RemoteDesktopToken, socket: Duplex): Promise<void> {
-    await this.syncEndpoints()
+  private async openStream(token: RemoteDesktopToken, socket: Duplex, signal?: AbortSignal): Promise<void> {
+    await this.refreshConfiguration()
     this.requireRunning()
+    this.enforceLiveSessions()
     const entry = this.pending.get(token)
     this.dropPending(token)
     if (!entry || entry.expiresAt <= Date.now()) {
@@ -413,54 +496,86 @@ export class VncRemoteDesktop extends RemoteDesktop {
     const connection = new AbortController()
     const aborted = () => connection.signal.aborted
     let upstream: Duplex | undefined
+    let transport: Duplex | undefined
     let pump: RfbPump | undefined
     let recorder: WriteStream | undefined
     let recordingDone: Promise<void> | undefined
-    const writeRecording = (chunk: Buffer): void => { recorder?.write(chunk) }
+    let transportFailure: RemoteDesktopError | undefined
     const close = (): void => {
       connection.abort()
       pump?.close()
+      transport?.destroy()
       upstream?.destroy()
       socket.destroy()
     }
+    const failTransport = (error: unknown): void => {
+      if (!aborted()) {
+        transportFailure = new RemoteDesktopError('VNC stream transport failed', 'REMOTE_DESKTOP_TRANSPORT', { cause: error })
+      }
+      close()
+    }
+    const observe = (peer: Duplex): void => {
+      peer.on('error', failTransport)
+      peer.once('close', () => {
+        peer.off('error', failTransport)
+        close()
+      })
+    }
     session.closeTransport = close
+    signal?.addEventListener('abort', close, { once: true })
+    observe(socket)
     try {
-      upstream = await this.dial(endpoint, undefined, connection.signal).catch((error: unknown) => {
+      if (signal?.aborted === true || socket.destroyed) {
+        close()
+        return
+      }
+      upstream = await this.dial(endpoint, this.config.probeTimeoutMs, connection.signal).catch((error: unknown) => {
         throw new RemoteDesktopError(
           `cannot reach VNC endpoint for "${endpointKey(entry.spec.target)}": ${(error as Error).message}`,
           'REMOTE_DESKTOP_TARGET_UNAVAILABLE',
         )
       })
       if (aborted()) return
+      observe(upstream)
+      if (upstream.destroyed) {
+        throw new RemoteDesktopError('VNC endpoint closed during connection setup', 'REMOTE_DESKTOP_TARGET_UNAVAILABLE')
+      }
+      upstream.pause()
       recorder = await this.openRecorder(entry)
+      transport = upstream
       if (recorder !== undefined) {
-        recordingDone = finished(recorder, { cleanup: true })
-        void recordingDone.catch(close)
+        recordingDone = finished(recorder, { cleanup: true }).catch((error: unknown) => {
+          transportFailure ??= new RemoteDesktopError('VNC recording failed', 'REMOTE_DESKTOP_TRANSPORT', { cause: error })
+          close()
+        })
+        connection.signal.throwIfAborted()
+        transport = recordRfb(upstream, recorder)
+        observe(transport)
       }
-      if (aborted()) return
-      if (recorder !== undefined) upstream.on('data', writeRecording)
+      connection.signal.throwIfAborted()
       const passwordRef = endpoint.passwordRef
-      const residuals: { client?: Buffer; upstream?: Buffer } = passwordRef === undefined
-        ? {}
-        : await this.managedStreamHandshake(socket, upstream, { username: endpoint.username, passwordRef }, connection.signal)
-      if (aborted()) return
-      if (residuals.upstream !== undefined && residuals.upstream.length > 0) socket.write(residuals.upstream)
-      pump = pumpRfb(socket, upstream, entry.spec.level, {
-        ...(passwordRef === undefined ? {} : { frameOnly: true }),
-        ...(residuals.client === undefined ? {} : { clientResidual: residuals.client }),
+      const handshake = passwordRef !== undefined
+        ? await this.managedStreamHandshake(socket, transport, { username: endpoint.username, passwordRef }, connection.signal)
+        : entry.spec.level === 'view'
+          ? await viewHandshake(socket, transport, this.config.handshakeTimeoutMs, connection.signal)
+          : undefined
+      connection.signal.throwIfAborted()
+      pump = pumpRfb(socket, transport, entry.spec.level, handshake === undefined ? undefined : {
+        clientResidual: handshake.clientResidual, upstreamResidual: handshake.upstreamResidual,
       })
-      if (passwordRef !== undefined) {
-        socket.resume()
-        upstream.resume()
-      }
       await pump.done
+      connection.signal.throwIfAborted()
+    } catch (error: unknown) {
+      if (transportFailure !== undefined) throw transportFailure
+      if (!aborted()) throw error
     } finally {
-      upstream?.removeListener('data', writeRecording)
+      signal?.removeEventListener('abort', close)
       close()
       this.finishDetach(entry.sessionId)
       recorder?.end()
       await recordingDone
     }
+    if (transportFailure !== undefined) throw transportFailure
   }
 
   /**
@@ -477,31 +592,33 @@ export class VncRemoteDesktop extends RemoteDesktop {
     upstream: Duplex,
     endpoint: { username?: string | undefined; passwordRef: string },
     signal: AbortSignal,
-  ): Promise<{ client: Buffer; upstream: Buffer }> {
+  ): ReturnType<typeof managedHandshake> {
     const credentials: CredentialProvider | undefined = this.ctx.get('credentials')
     if (credentials === undefined) {
       throw new RemoteDesktopError('endpoint declares passwordRef but no credentials provider is mounted', 'REMOTE_DESKTOP_TRANSPORT')
     }
-    const resolved = await credentials.resolve(credentialRef(endpoint.passwordRef))
+    const resolved = await credentials.resolve(credentialRef(endpoint.passwordRef), undefined, signal)
     signal.throwIfAborted()
     if (resolved === undefined) {
       throw new RemoteDesktopError(`endpoint credential "${endpoint.passwordRef}" resolves to nothing`, 'REMOTE_DESKTOP_TRANSPORT')
     }
-    const handshake = await managedHandshake(socket, upstream, {
+    return managedHandshake(socket, upstream, {
       ...(endpoint.username === undefined ? {} : { username: endpoint.username }),
       password: resolved.value,
-    }, this.config.handshakeTimeoutMs)
-    return { client: handshake.clientResidual, upstream: handshake.upstreamResidual }
+    }, this.config.handshakeTimeoutMs, signal)
   }
 
   override status(
     actor: RemoteDesktopActor,
     target: RemoteDesktopTarget,
     options?: { sessionId?: SessionId },
+    signal?: AbortSignal,
   ): Promise<RemoteDesktopTargetStatus> {
+    const probeSignal = signal === undefined ? this.lifetime.signal : AbortSignal.any([signal, this.lifetime.signal])
     return this.run(async () => {
-      await this.store.refresh()
-      await this.syncEndpoints()
+      probeSignal.throwIfAborted()
+      await this.refreshConfiguration()
+      probeSignal.throwIfAborted()
       const grants = matchingGrants(this.store.all(), actor.principal, target, options?.sessionId, Date.now())
       if (grants.length === 0) {
         throw new RemoteDesktopError(
@@ -513,13 +630,15 @@ export class VncRemoteDesktop extends RemoteDesktop {
       let available = false
       if (endpoint) {
         try {
-          const probe = await this.dial(endpoint, this.config.probeTimeoutMs, this.lifetime.signal)
+          const probe = await this.dial(endpoint, this.config.probeTimeoutMs, probeSignal)
           probe.destroy()
           available = true
         } catch {
+          // Connection errors mean the endpoint is unavailable.
           available = false
         }
       }
+      probeSignal.throwIfAborted()
       const attachments = [...this.live.values()].filter(
         s => endpointKey(s.spec.target) === endpointKey(target),
       ).length
@@ -535,9 +654,11 @@ export class VncRemoteDesktop extends RemoteDesktop {
     })
   }
 
-  override listGrants(actor: RemoteDesktopActor, filter?: RemoteDesktopGrantFilter): Promise<RemoteDesktopGrant[]> {
+  override listGrants(actor: RemoteDesktopActor, filter?: RemoteDesktopGrantFilter, signal?: AbortSignal): Promise<RemoteDesktopGrant[]> {
     return this.run(async () => {
-      await this.store.refresh()
+      signal?.throwIfAborted()
+      await this.refreshGrants()
+      signal?.throwIfAborted()
       const principal = actor.admin ? filter?.principal : actor.principal
       const rows = this.store.all().filter(g =>
         (principal === undefined || g.principal === principal)
@@ -545,7 +666,8 @@ export class VncRemoteDesktop extends RemoteDesktop {
         && (filter?.target === undefined
           || (g.target.nodeId === filter.target.nodeId && (g.target.desktop ?? '') === (filter.target.desktop ?? ''))))
       if (filter?.attachable !== true) return rows
-      await this.syncEndpoints()
+      if (this.gatewayStore === undefined) await this.syncEndpoints()
+      signal?.throwIfAborted()
       const now = Date.now()
       return rows.filter(g =>
         this.endpoints.has(endpointKey(g.target))
@@ -555,8 +677,15 @@ export class VncRemoteDesktop extends RemoteDesktop {
 
   override grant(input: RemoteDesktopGrantInput, actor: RemoteDesktopActor): Promise<RemoteDesktopGrant> {
     return this.run(async () => {
-      await this.store.refresh()
       this.requireAdmin(actor)
+      const gateway = this.gatewayStore
+      if (gateway !== undefined) {
+        const { grantedBy: _grantedBy, ...request } = input
+        const grant = await this.publishGatewayGrant(gateway.mutate({ kind: 'grant', input: request }))
+        this.ctx.emit('remote-desktop/grants-changed')
+        return grant
+      }
+      await this.refreshGrants()
       const grant: RemoteDesktopGrant = { ...input, id: RemoteDesktopGrantId(randomUUID()), createdAt: Date.now() }
       await this.store.insert(grant)
       this.record({ kind: 'grant', grant, actor, at: Date.now() })
@@ -566,41 +695,48 @@ export class VncRemoteDesktop extends RemoteDesktop {
   }
 
   override setLevel(id: RemoteDesktopGrantId, level: RemoteDesktopLevel, actor: RemoteDesktopActor): Promise<RemoteDesktopGrant> {
-    return this.run(async () => {
-      await this.store.refresh()
-      this.requireAdmin(actor)
-      const updated = await this.store.update(id, { level })
-      this.record({ kind: 'set-level', grant: updated, actor, at: Date.now() })
-      for (const session of this.live.values()) {
-        if (session.spec.grants.some(g => g.id === id) && levelRank(level) > levelRank(session.spec.level)) {
-          this.record({ kind: 'level-escalate', session: session.id, from: session.spec.level, to: level, principal: session.principal, at: Date.now() })
-        }
-      }
-      this.enforceLiveSessions()
-      this.ctx.emit('remote-desktop/grants-changed')
-      return updated
-    })
+    return this.changeGrant({ kind: 'set-level', id, level }, actor)
   }
 
   override revoke(id: RemoteDesktopGrantId, actor: RemoteDesktopActor): Promise<RemoteDesktopGrant> {
+    return this.changeGrant({ kind: 'revoke', id }, actor)
+  }
+
+  private changeGrant(
+    mutation: { kind: 'set-level'; id: RemoteDesktopGrantId; level: RemoteDesktopLevel } | { kind: 'revoke'; id: RemoteDesktopGrantId },
+    actor: RemoteDesktopActor,
+  ): Promise<RemoteDesktopGrant> {
     return this.run(async () => {
-      await this.store.refresh()
       this.requireAdmin(actor)
-      const updated = await this.store.update(id, { revokedAt: Date.now() })
-      this.record({ kind: 'revoke', grant: updated, actor, at: Date.now() })
+      const gateway = this.gatewayStore
+      let grant: RemoteDesktopGrant
+      if (gateway !== undefined) {
+        grant = await this.publishGatewayGrant(gateway.mutate(mutation))
+      } else {
+        await this.refreshGrants()
+        grant = await this.store.update(mutation.id, mutation.kind === 'set-level' ? { level: mutation.level } : { revokedAt: Date.now() })
+        this.record({ kind: mutation.kind, grant, actor, at: Date.now() })
+      }
       this.enforceLiveSessions()
       this.ctx.emit('remote-desktop/grants-changed')
-      return updated
+      return grant
     })
   }
 
   override audit(
     actor: RemoteDesktopActor,
     filter?: { target?: RemoteDesktopTarget; principal?: string },
+    signal?: AbortSignal,
   ): Promise<RemoteDesktopAuditEvent[]> {
-    return this.run(() => {
+    return this.run(async () => {
+      signal?.throwIfAborted()
       const principal = actor.admin ? filter?.principal : actor.principal
-      return this.readyAuditLog().all().filter((event) => {
+      const log = this.readyAuditLog()
+      if (this.gatewayStore !== undefined) {
+        await log.drain()
+        return this.gatewayStore.audit({ ...filter, ...(principal === undefined ? {} : { principal }) }, signal)
+      }
+      return log.all().filter((event) => {
         const touched = eventPrincipal(event)
         if (principal !== undefined && touched !== principal) return false
         const target = eventTarget(event)
@@ -642,9 +778,11 @@ export class VncRemoteDesktop extends RemoteDesktop {
     const session = this.live.get(id)
     if (!session) return
     this.live.delete(id)
+    this.dropPending(session.token)
     session.closeTransport?.()
     this.record({ kind: 'detach', session: id, spec: session.spec, principal: session.principal, at: Date.now() })
     this.ctx.emit('remote-desktop/attached', session.session, false)
+    if (this.live.size === 0) clearTimeout(this.grantReview)
   }
 
   private readyAuditLog(): VncAuditLog {
@@ -667,8 +805,39 @@ export class VncRemoteDesktop extends RemoteDesktop {
     for (const session of [...this.live.values()]) {
       const remaining = matchingGrants(grants, session.principal, session.spec.target, session.sessionId, now)
       const authorized = remaining.length === 0 ? -1 : Math.max(...remaining.map(g => levelRank(g.level)))
-      if (levelRank(session.spec.level) > authorized) this.finishDetach(session.id)
+      if (levelRank(session.spec.level) > authorized || !session.spec.recording && remaining.some(grant => grant.recording)) {
+        this.finishDetach(session.id)
+      }
     }
+    this.scheduleGrantReview()
+  }
+
+  private scheduleGrantReview(): void {
+    clearTimeout(this.grantReview)
+    if (this.live.size === 0 || this.lifetime.signal.aborted || this.reviewingGrants) return
+    const now = Date.now()
+    let delay = this.gatewayStore === undefined && this.config.grantsFile === ':memory:' ? Number.POSITIVE_INFINITY : this.config.grantRefreshIntervalMs
+    for (const grant of this.store.all()) {
+      if (grant.scope.kind === 'session' && grant.revokedAt === undefined && grant.scope.expiresAt > now) {
+        delay = Math.min(delay, grant.scope.expiresAt - now)
+      }
+    }
+    if (!Number.isFinite(delay)) return
+    this.grantReview = setTimeout(() => {
+      this.reviewingGrants = true
+      void this.run(async () => {
+        await this.refreshGrants()
+        if (!this.lifetime.signal.aborted) this.enforceLiveSessions()
+      }).catch((error: unknown) => {
+        if (this.lifetime.signal.aborted) return
+        for (const id of this.live.keys()) this.finishDetach(id)
+        this.ctx.logger.warn('Remote-desktop attachment grants could not be verified', error)
+      }).finally(() => {
+        this.reviewingGrants = false
+        this.scheduleGrantReview()
+      })
+    }, Math.min(delay, 2_147_483_647))
+    this.grantReview.unref()
   }
 
   private dropPending(token: RemoteDesktopToken): void {
@@ -687,11 +856,17 @@ export class VncRemoteDesktop extends RemoteDesktop {
 
   private async openRecorder(entry: PendingAttach): Promise<WriteStream | undefined> {
     if (!entry.spec.recording) return undefined
-    if (this.config.recordingDir === '') {
+    if (this.recordingDir === '') {
       throw new RemoteDesktopError('grant requires recording but no recordingDir is configured', 'REMOTE_DESKTOP_TRANSPORT')
     }
-    await mkdir(this.config.recordingDir, { recursive: true })
-    return createWriteStream(join(this.config.recordingDir, `${entry.sessionId}.rfb`))
+    let file: Awaited<ReturnType<typeof open>>
+    try {
+      await mkdir(this.recordingDir, { recursive: true, mode: 0o700 })
+      file = await open(join(this.recordingDir, `${entry.sessionId}.rfb`), 'wx', 0o600)
+    } catch (error: unknown) {
+      throw new RemoteDesktopError('could not open the required VNC recording', 'REMOTE_DESKTOP_TRANSPORT', { cause: error })
+    }
+    return file.createWriteStream()
   }
 
   /**
@@ -705,26 +880,31 @@ export class VncRemoteDesktop extends RemoteDesktop {
     return new Promise((resolve, reject) => {
       signal?.throwIfAborted()
       const socket = connect(endpoint.port, endpoint.host)
-      const cleanup = (): void => {
+      let dialing = true
+      const finishDial = (): boolean => {
+        if (!dialing) return false
+        dialing = false
         signal?.removeEventListener('abort', cancel)
         socket.removeListener('connect', connected)
-        socket.removeListener('error', fail)
         socket.removeListener('timeout', timedOut)
         if (timeoutMs !== undefined) socket.setTimeout(0)
+        return true
       }
       const fail = (error: Error): void => {
-        cleanup()
+        if (finishDial()) reject(error)
         socket.destroy()
-        reject(error)
       }
       const cancel = (): void => { fail(new RemoteDesktopError('VNC connection cancelled', 'REMOTE_DESKTOP_TARGET_UNAVAILABLE')) }
       const timedOut = (): void => { fail(new RemoteDesktopError('VNC endpoint probe timed out', 'REMOTE_DESKTOP_TARGET_UNAVAILABLE')) }
       const connected = (): void => {
-        cleanup()
-        resolve(socket)
+        if (finishDial()) resolve(socket)
       }
       socket.once('connect', connected)
-      socket.once('error', fail)
+      socket.on('error', fail)
+      socket.once('close', () => {
+        socket.off('error', fail)
+        if (finishDial()) reject(new RemoteDesktopError('VNC endpoint closed while connecting', 'REMOTE_DESKTOP_TARGET_UNAVAILABLE'))
+      })
       signal?.addEventListener('abort', cancel, { once: true })
       if (timeoutMs !== undefined) socket.setTimeout(timeoutMs, timedOut)
     })

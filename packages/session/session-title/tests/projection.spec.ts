@@ -65,12 +65,28 @@ describe('title projection unit', () => {
     expect(snapshot.asOfSeq).toBe(session.seq - 1)
   })
 
-  it('reads the version-1 string checkpoint format used by existing title caches', async () => {
+  it('accepts filtered title checkpoints and discards earlier unfiltered state', async () => {
     const { ctx } = await harness(true)
 
     expect(ctx.sessionProjections.viewCheckpoint({
       title: { ver: 1, seq: SessionSeq(8), val: 'Cached title' },
+    })).toEqual({})
+    expect(ctx.sessionProjections.viewCheckpoint({
+      title: { ver: 2, seq: SessionSeq(8), val: { title: 'Cached title', injectedMessageSeqs: [4] } },
     })).toEqual({ title: 'Cached title' })
+  })
+
+  it('keeps the existing title when a legacy candidate cites injected text', async () => {
+    const { ctx, session } = await harness(true)
+    appendTitle(session, 'Human conversation')
+    const injected = session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'Detached context' }], source: { kind: 'fixture' },
+    }), { surfaceOp: 'append' })
+    session.append('session/title', {
+      title: 'Automatic context title', messageSeqs: [injected.seq], source: { kind: 'fallback' },
+    })
+    expect(ctx.sessionProjections.snapshot(session).values.title).toBe('Human conversation')
+    expect(ctx.sessionTitle.get(session)?.title).toBe('Human conversation')
   })
 
   it('folds titles already in the log when the service mounts late (lazy cell build)', async () => {

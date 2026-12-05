@@ -47,6 +47,7 @@ Requires `ctx.skills` (`inject: ['skills']`).
 | `watchPollIntervalMs` | `100` | Chokidar polling/stability interval and missing-path probe interval. |
 | `watchMaxProjects` | `128` | Maximum distinct project roots retained in the watcher LRU. |
 | `watchFollowSymlinks` | `true` | Follow symbolic links while watching existing roots. |
+| `maxSkillBytes` | `1048576` | Byte limit for one skill file. Maximum 16777216. |
 
 <a id="discovery"></a>
 ## Discovery
@@ -63,7 +64,7 @@ Default roots are resolved in this provider's rank order:
 
 The project root is the nearest ancestor containing `.git`; without one, the current cwd is used. The user DSH root skips its `.system` child so system-owned directories are not treated as normal user skills. `includeDefaultRoots: false` omits the project and user rows and the `$DSH_BUNDLED_SKILL_DIR` environment default while retaining explicitly configured custom and bundled roots, allowing several uniquely named isolated providers to see only their own roots. This provider supplies project and user skills; another provider may supply built-in system skills.
 
-When `ctx.fs` is available, discovery lists roots through `ctx.fs.listDir`, reads skill files through `ctx.fs.readText`, and probes `.git` through the filesystem service. Discovery and full skill loads pass the lookup abort signal to filesystem operations. A root scan reads up to four skill files concurrently and applies results in filename order. Without a filesystem service, the provider falls back to abortable Node filesystem I/O so minimal local contexts can still load skills. Confirmed missing paths are valid empty state, malformed or non-text entries warn and skip, and unexpected discovery/read failures make the registry snapshot incomplete rather than replacing a last-good model catalog with a misleading deletion.
+When `ctx.fs` is available, discovery lists roots through `ctx.fs.listDir`, reads skill files through `ctx.fs.readBytes`, and probes `.git` through the filesystem service. Discovery and full skill loads pass the lookup abort signal to filesystem operations. A root scan reads up to four skill files concurrently and applies results in filename order. Without a filesystem service, the provider falls back to abortable Node filesystem I/O so minimal local contexts can still load skills. Confirmed missing paths are valid empty state, malformed or non-text entries warn and skip, and unexpected discovery/read failures make the registry snapshot incomplete rather than replacing a last-good model catalog with a misleading deletion. Project skills in a collaborative Runtime require the mounted filesystem service. An oversized file is skipped individually.
 
 <a id="catalog-change-detection"></a>
 ## Catalog Change Detection

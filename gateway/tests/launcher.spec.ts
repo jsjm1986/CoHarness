@@ -57,6 +57,22 @@ function systemdOptions(unitDir: string, calls: string[][]): SystemdLauncherOpti
 }
 
 describe('SystemdLauncher', () => {
+  it('rejects a missing project supervisor before writing units or private credentials', async () => {
+    const unitDir = temporary('missing-project-supervisor-'), calls: string[][] = []
+    const options = systemdOptions(unitDir, calls)
+    options.systemd.projectSupervisor = '/nonexistent-dsh-project-supervisor'
+    const verifyAccount = vi.fn(async () => {})
+    options.verifySystemUser = verifyAccount
+    await expect(new SystemdLauncher(options).start({
+      kind: 'project', ownerId: 1, username: 'team', runtimeKey: 'team', systemUser: 'harness-project',
+      port: 42001, homePath: '/data/team', dshHome: '/srv/harness/project-runtimes/team', generation: 2,
+      credentialHash: CREDENTIAL_HASH, gatewayCredential: '{}',
+    })).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(verifyAccount).not.toHaveBeenCalled()
+    expect(calls).toEqual([])
+    expect(existsSync(options.credentialDir)).toBe(false)
+  })
+
   it('checks every retained unit process range without stopping or rewriting units',async()=>{
     const unitDir=temporary('readonly-quiescence-'),calls:string[][]=[],options=systemdOptions(unitDir,calls)
     const unit=`harness-alice@9-${CREDENTIAL_HASH}.service`
@@ -67,6 +83,10 @@ describe('SystemdLauncher', () => {
     await launcher.assertQuiescent(identity)
     expect(queries).toHaveLength(1);expect(calls).toEqual([])
     expect(readFileSync(join(unitDir,unit),'utf8')).toBe('owned-unit')
+    options.query=async()=> 'ActiveState=failed\nSubState=failed\nLoadState=masked\nResult=exit-code\nExecMainCode=1\nExecMainStatus=80\nControlGroup=\nMainPID=0\nControlPID=0\n'
+    await expect(launcher.assertQuiescent(identity)).resolves.toBeUndefined()
+    options.query=async()=> 'ActiveState=failed\nSubState=failed\nLoadState=loaded\nResult=exit-code\nExecMainCode=1\nExecMainStatus=80\nControlGroup=\nMainPID=0\nControlPID=0\n'
+    await expect(launcher.assertQuiescent(identity)).rejects.toThrow('active or unknown')
     options.query=async()=> 'ActiveState=failed\nSubState=failed\nControlGroup=/occupied\nMainPID=0\nControlPID=0\n'
     await expect(launcher.assertQuiescent(identity)).rejects.toThrow('active or unknown')
     expect(calls).toEqual([])
@@ -275,7 +295,7 @@ describe('SystemdLauncher', () => {
     const launcher = new SystemdLauncher(options)
     await launcher.start(runtime)
     const unit = readFileSync(join(unitDir, `harness-alice@2-${CREDENTIAL_HASH}.service`), 'utf8')
-    expect(unit).toContain('Environment="DSH_GATEWAY_SHUTDOWN_RECEIPT=' + receipt + '"')
+    expect(unit).toMatch(new RegExp('^Environment="?DSH_GATEWAY_SHUTDOWN_RECEIPT=' + receipt.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&') + '"?$', 'mu'))
     expect(unit).toContain('KillMode=mixed')
     await expect(launcher.attach(runtime).terminate(5000)).resolves.toBe(expected)
     if (expected !== 'unconfirmed') expect(existsSync(receipt)).toBe(false)

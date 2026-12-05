@@ -1,10 +1,11 @@
-import { cp, lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { chmod, cp, lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { create as createTar } from 'tar'
 import { expect, it, onTestFinished } from 'vitest'
 import { artifactManifestSchema, fileDigest, payloadFiles, SSH_HELPER_TARGETS, verifyPayload } from './artifact.ts'
-import { macosDeploymentVersions } from './native.ts'
+import { macosDeploymentVersions, omitHostLoaderAddon } from './native.ts'
 import { extractHelper } from '../verify-ssh-helper-artifact.ts'
 import { prepareSshRelease } from './release.ts'
 
@@ -32,6 +33,29 @@ it('validates the exact unpacked inventory and rejects altered bytes', async () 
   expect(await verifyPayload(test.payload)).toEqual(test.metadata)
   await writeFile(join(test.payload, 'dsh-ssh-helper'), 'changed executable')
   await expect(verifyPayload(test.payload)).rejects.toThrow('digest differs')
+})
+
+it('keeps required SSH packages and omits the optional Host loader addon at every installation depth', async () => {
+  const { root } = await fixture()
+  const staging = join(root, 'staging')
+  const addons = ['node-addon-require-builtin', 'node-addon-require-builtin-darwin-arm64', 'node-addon-require-builtin-linux-x64-gnu']
+  const loader = join(staging, 'node_modules', 'loader')
+  for (const location of [staging, loader]) {
+    for (const name of addons) {
+      const directory = join(location, 'node_modules', name)
+      await mkdir(directory, { recursive: true })
+      await writeFile(join(directory, 'package.json'), JSON.stringify({ name }))
+    }
+  }
+  await writeFile(join(staging, 'package.json'), JSON.stringify({ name: 'helper', dependencies: { loader: '1' } }))
+  const addon = 'node-addon-require-builtin'
+  await writeFile(join(loader, 'package.json'), JSON.stringify({
+    name: 'loader', peerDependencies: { [addon]: '1' }, peerDependenciesMeta: { [addon]: { optional: true } },
+  }))
+  await omitHostLoaderAddon(staging)
+  expect(await payloadFiles(staging)).toEqual(['node_modules/loader/package.json', 'package.json'])
+  await writeFile(join(loader, 'package.json'), JSON.stringify({ name: 'loader', dependencies: { [addon]: '1' } }))
+  await expect(omitHostLoaderAddon(staging)).rejects.toThrow(`loader requires missing runtime dependency ${addon}`)
 })
 
 it('rejects missing, undeclared and duplicate payload files', async () => {
@@ -62,6 +86,24 @@ it.skipIf(process.platform === 'win32')('rejects links before extracting an arch
   const extracted = join(test.root, 'unpack')
   await mkdir(extracted)
   await expect(extractHelper(archive, extracted)).rejects.toThrow('Invalid SSH helper archive entry')
+})
+
+it.skipIf(process.platform === 'win32')('preserves ordinary archive modes under a private umask and rejects special mode bits', async () => {
+  const { root, payload } = await fixture()
+  const executable = join(payload, 'dsh-ssh-helper')
+  await chmod(executable, 0o751)
+  const archive = join(root, 'mode.tar.gz')
+  const destination = join(root, 'extract')
+  await mkdir(destination)
+  await createTar({ cwd: root, file: archive, gzip: true }, ['dsh-ssh-helper'])
+  const module = new URL('../verify-ssh-helper-artifact.ts', import.meta.url).href
+  execFileSync(process.execPath, ['--import', 'tsx/esm', '--input-type=module', '-e',
+    'process.umask(0o077); const [module, archive, destination] = process.argv.slice(1); await (await import(module)).extractHelper(archive, destination)',
+    module, archive, destination])
+  expect((await lstat(join(destination, 'dsh-ssh-helper', 'dsh-ssh-helper'))).mode & 0o777).toBe(0o751)
+  await chmod(executable, 0o1751)
+  await createTar({ cwd: root, file: archive, gzip: true }, ['dsh-ssh-helper'])
+  await expect(extractHelper(archive, destination)).rejects.toThrow('Invalid SSH helper archive entry')
 })
 
 it('extracts and verifies a portable archive in a new directory', async () => {

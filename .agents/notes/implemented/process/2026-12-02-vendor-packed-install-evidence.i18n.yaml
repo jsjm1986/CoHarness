@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-02-vendor-packed-install-evidence.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/process/2026-12-02-vendor-packed-install-evidence.md
+document:
+  en: be546e5360708d8a0e852dd6d18d53c9d92d6709
+  zh: 1f16dd36533e2c5fc4e962450ef030f392a29a57
+/agent-note-vendor-evidence-requires-installed-library-imports:
+  en: 33a43c3c02fac075
+  zh: 07deb6f767474ce3
+/agent-note-vendor-evidence-requires-installed-library-imports/problem:
+  en: 1c797d80543e77a7
+  zh: d9051b905ae2fea9
+/agent-note-vendor-evidence-requires-installed-library-imports/decision:
+  en: 347ecbc06f405ca4
+  zh: c80439251248aeb9
+/agent-note-vendor-evidence-requires-installed-library-imports/alternatives-considered:
+  en: 533492a47c187a97
+  zh: 8d1d3da7e78b86ac
+/agent-note-vendor-evidence-requires-installed-library-imports/consequences:
+  en: 182d1154d4189f89
+  zh: 690e2124833f4527

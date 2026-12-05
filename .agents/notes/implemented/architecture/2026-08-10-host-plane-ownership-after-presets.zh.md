@@ -16,7 +16,7 @@ Status: implemented
 
 **未加入的 agent 产生提示性诊断。** 配置了文件 preset 根目录时，preset 注册表为已发布但未加入的 agent 警告一次。它不否决创建，也不安装提示词组装拒绝检查。需要使用 preset 的入口必须通过注册表建立加入关系。
 
-投影 key 的存在不是逐 Session 的能力信号；该限制由[投影注册表](../../../../packages/session/session-projection/README.zh.md)维护。[Preset 注册表](../../../../packages/preset/agent-preset-registry/README.zh.md)拥有代际生命周期：被替代的文件代际保留到 Host 释放，而已退役的声明式代际在最后一个使用者离开后释放。运行时检查遵循[只读 Cordis 工具契约](../../../../packages/extensions/tool-cordis/README.zh.md)。
+投影 key 的存在不是逐 Session 的能力信号；该限制由[投影注册表](../../../../packages/session/session-projection/README.zh.md)维护。[Preset 注册表](../../../../packages/preset/agent-preset-registry/README.zh.md)负责代际生命周期，在最后一个使用者离开后释放已退役的代际。运行时检查遵循[只读 Cordis 工具契约](../../../../packages/extensions/tool-cordis/README.zh.md)。
 
 ## 测试
 

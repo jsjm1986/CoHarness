@@ -279,14 +279,14 @@ const EXACT_EDITS: readonly ExactEdit[] = [
     id: 'vendor-readme-preamble',
     file: 'vendor/README.md',
     find: 'All vendored packages keep their **original npm names** and are marked `private: true` — they are never published from this repo. `pnpm-workspace.yaml#linkWorkspacePackages` makes matching upstream semver ranges resolve these pinned workspaces, including imports from built `lib/`; disabling it substitutes npm copies behind the same names.',
-    replace: 'All vendored packages are **renamed into the `@deepseek-ai` scope** (`cordis` → `@deepseek-ai/cordis`, `@cordisjs/plugin-<x>` → `@deepseek-ai/cordis-plugin-<x>`): every harness package declares `cordis` as a peer dependency, so publishing the harness publishes this framework layer too, and a publication under the upstream names would squat them on the registry. The manifest records the version in each vendored package and the upstream source commit. Fork releases can advance package versions independently of the source pins. `pnpm-workspace.yaml#linkWorkspacePackages` makes those preserved semver ranges resolve these pinned workspaces, including imports from built `lib/`.',
+    replace: 'Vendored packages publish publicly under [rescoped `@deepseek-ai` names](../docs/rescope.md) through the independent [Vendor release workflow](../.github/workflows/release-vendor.yml). Harness packages declare the rescoped Cordis package as a peer dependency. The manifest records each package version and its pinned upstream commit. Vendor releases can advance package versions independently of the source pins.',
     expect: 1,
   },
   {
     id: 'vendor-readme-schemastery-note',
     file: 'vendor/README.md',
-    find: 'whose lazy `require(\'cosmokit\')` can race',
-    replace: 'whose lazy `require(\'@deepseek-ai/cosmokit\')` can race',
+    find: '`require(\'cosmokit\')`',
+    replace: '`require(\'@deepseek-ai/cosmokit\')`',
     expect: 1,
   },
   {
@@ -312,11 +312,10 @@ const EXACT_EDITS: readonly ExactEdit[] = [
     expect: 1,
   },
   {
-    // The root contract claimed vendored packages keep their upstream names.
     id: 'root-agents-vendored-name-contract',
     file: 'AGENTS.md',
     find: 'vendored packages keep upstream names and are `private: true`. `cordis` is a peerDependency (+ dev) of every harness package.',
-    replace: 'vendored packages are rescoped ([mapping](docs/rescope.md)) and `private: true`. `@deepseek-ai/cordis` is a peerDependency (+ dev) of every harness package.',
+    replace: '[Rescoped Cordis packages](docs/rescope.md) publish publicly through the [Vendor release workflow](.github/workflows/release-vendor.yml). `@deepseek-ai/cordis` is a peerDependency (+ dev) of every harness package.',
     expect: 1,
   },
   {

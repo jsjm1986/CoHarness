@@ -37,8 +37,7 @@ export function RenameSessionMenuItem({
 
 /**
  * The `shell.overlay` entry: nothing while no rename is requested, otherwise
- * one dialog per request (keyed by the Session, so a new request starts a
- * fresh draft). Sessions have no client-side name-conflict rule (the host
+ * one dialog per request, each with its own draft. Sessions have no client-side name-conflict rule (the host
  * normalizes), and unlike Workspace rename an unchanged title is NOT
  * blocked. An unnamed Session starts with an empty draft and requires a name.
  * @param props - the request hook, its settlement, the rename hop, and the locale seat.
@@ -49,10 +48,10 @@ export function SessionRenameDialog({ useRenameRequest, settleSessionRename, ren
   if (request === null) return null
   return (
     <RenameForm
-      key={request.sessionId}
+      key={request.requestId}
       request={request}
       renameSession={renameSession}
-      onSettle={settleSessionRename}
+      onSettle={() => { settleSessionRename(request.requestId) }}
       t={t}
     />
   )

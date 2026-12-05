@@ -248,6 +248,10 @@ async function handleUnary<K extends keyof RpcMethodMap>(
   if (!payload.success) {
     return errorResponse(message.rpcId, { code: 'bad-request', message: `invalid payload for ${method}`, details: { issues: payload.error.issues } })
   }
+  const cancelled = (): boolean => signal.aborted
+  if (cancelled()) {
+    return errorResponse(message.rpcId, { code: 'cancelled', message: 'Request cancelled before dispatch.', details: {} })
+  }
   const preparation = options?.preparation
   const timings = preparation?.timings
   const creation = preparation !== undefined && method === 'session.create' ? payload.data as RequestPayload<'session.create'> : undefined
@@ -281,9 +285,9 @@ async function handleUnary<K extends keyof RpcMethodMap>(
       ))
     }
     return fullResponse(response)
-  } catch (error: unknown) {
-    // The impl never throws business errors; reaching here means the implementation itself crashed — 500, carrier layer.
-    return new Response(`handler failure: ${String(error)}`, { status: 500 })
+  } catch {
+    if (cancelled()) return errorResponse(message.rpcId, { code: 'cancelled', message: 'Request cancelled.', details: {} })
+    return new Response('Host request failed.', { status: 500 })
   }
 }
 
@@ -306,11 +310,11 @@ function sseResponse(
         for await (const narrow of frames) {
           controller.enqueue(encoder.encode(`data: ${serverRequestJson(narrow)}\n\n`))
         }
-      } catch (error: unknown) {
+      } catch {
         // Mid-stream impl failure → one stream/error frame, then close: the client must see
         // the failure instead of a silent end (which reads as a normal disconnect). A fresh
         // rpcId is minted — this is a server-initiated push like any other frame.
-        const failure: MuxFrame | HostFrame = { type: 'stream/error', error: { code: 'internal', message: String(error), details: {} } }
+        const failure: MuxFrame | HostFrame = { type: 'stream/error', error: { code: 'internal', message: 'Host event stream failed.', details: {} } }
         try {
           controller.enqueue(encoder.encode(`data: ${serverRequestJson({ rpcId: RpcId(randomUUID()), payload: failure })}\n\n`))
         } catch {
@@ -501,10 +505,15 @@ export function toFetchHandler(
         if (!parsed.success) {
           return new Response('missing or invalid sessionId query parameter', { status: 400 })
         }
-        const response = await api.downloads.sessionLog(parsed.data, req.signal)
-        if (req.method === 'GET') return response
-        await response.body?.cancel()
-        return new Response(null, { status: response.status, headers: response.headers })
+        try {
+          req.signal.throwIfAborted()
+          const response = await api.downloads.sessionLog(parsed.data, req.signal)
+          if (req.method === 'GET') return response
+          await response.body?.cancel()
+          return new Response(null, { status: response.status, headers: response.headers })
+        } catch {
+          return new Response(req.method === 'HEAD' ? null : 'Session export failed.', { status: req.signal.aborted ? 499 : 500 })
+        }
       }
 
       if (req.method !== 'POST' || !path.startsWith('/api/')) {
@@ -544,7 +553,9 @@ export function toFetchHandler(
       if (path === '/api/respond') {
         const parsed = clientResponseSchema.safeParse(body)
         if (!parsed.success) return Response.json({ accepted: false, reason: 'bad-response' })
-        return Response.json(await api.respond(parsed.data))
+        if (req.signal.aborted) return new Response('request was cancelled', { status: 499 })
+        try { return Response.json(await api.respond(parsed.data)) }
+        catch { return new Response('Host interaction response failed.', { status: 500 }) }
       }
 
       const method = methodFor(path.slice('/api/'.length))

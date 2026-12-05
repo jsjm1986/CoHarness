@@ -77,7 +77,7 @@ For an initiating Session, `web/deepseek-search-llm-request` records the exact e
 
 ### Failures and recovery
 
-Failures throw `WebError`: missing standalone credentials use `WEB_PROVIDER_CREDENTIAL_MISSING`, cancellation uses `WEB_ABORTED`, and model policy, provider or transport failures use `WEB_PROVIDER_ERROR`. The original model failure remains the cause for programmatic inspection. Redirects are rejected before contacting their target. Post-dispatch failures name the exact endpoint and direct the user to its owning model route settings for governed search, or the independent Web search settings for standalone search. The model must not choose or change an endpoint. The `web_search` Consumer owns the error wrapper.
+Failures throw `WebError`: missing standalone credentials use `WEB_PROVIDER_CREDENTIAL_MISSING`, cancellation uses `WEB_ABORTED`, and model policy, provider or transport failures use `WEB_PROVIDER_ERROR`. The original model failure remains the cause for programmatic inspection. Redirects are rejected before contacting their target. Post-dispatch failures name the exact endpoint and direct the user to its owning model route settings for governed search, or the independent Web search settings for standalone search. The model must not choose or change an endpoint. The `web_search` Consumer owns the error wrapper. The transport caps both successful and error response bodies at 16 MiB.
 
 -----
 

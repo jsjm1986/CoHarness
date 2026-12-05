@@ -3,7 +3,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { Include } from '@deepseek-ai/cordis-plugin-include'
 import { boot } from '../src/index.ts'
@@ -38,6 +38,98 @@ async function bootTree(configBody: string, files: Record<string, string> = {}):
 function entryConfig(ctx: Context, id: string): unknown {
   return [...ctx.loader.entries()].find(entry => entry.options.id === id)?.options.config
 }
+
+it('orders a file refresh before a later patch and includes both in Loader settlement', async () => {
+  const { ctx, dir, include } = await bootTree('[]\n')
+  const entered = Promise.withResolvers<undefined>(), release = Promise.withResolvers<undefined>()
+  const update = include.root.update.bind(include.root)
+  const updates = vi.spyOn(include.root, 'update').mockImplementationOnce(async (rows) => {
+    entered.resolve(undefined)
+    await release.promise
+    await update(rows)
+  })
+  try {
+    writeFileSync(join(dir, 'cordis.yml'), '- id: row\n  name: ./noop.mjs\n  config: { value: file }\n')
+    const refresh = include.refresh()
+    await entered.promise
+    const entry = include.ctx.fiber.entry!
+    await entry.update({ config: { ...include.config, patches: [{ id: 'row', config: { value: 'patch' } }] } })
+    let settled = false
+    const settlement = ctx.loader.await().then(() => { settled = true })
+    let includeSettled = false
+    const included = include.await().then(() => { includeSettled = true })
+    await Promise.resolve()
+    expect(settled).toBe(false)
+    expect(includeSettled).toBe(false)
+    expect(updates).toHaveBeenCalledTimes(1)
+    release.resolve(undefined)
+    await Promise.all([refresh, settlement, included])
+    expect(entryConfig(ctx, 'row')).toEqual({ value: 'patch' })
+  } finally {
+    release.resolve(undefined)
+    await ctx.fiber.dispose()
+  }
+})
+
+it('drains accepted child mutations on stop and closes the tree to subsequent refreshes', async () => {
+  const { ctx, dir, include } = await bootTree('[]\n')
+  const entered = Promise.withResolvers<undefined>(), release = Promise.withResolvers<undefined>()
+  const update = include.root.update.bind(include.root)
+  vi.spyOn(include.root, 'update').mockImplementationOnce(async (rows) => {
+    entered.resolve(undefined)
+    await release.promise
+    await update(rows)
+  })
+  try {
+    writeFileSync(join(dir, 'cordis.yml'), '- id: accepted\n  name: ./noop.mjs\n')
+    const accepted = include.refresh()
+    await entered.promise
+    const stopped = include.stop()
+    writeFileSync(join(dir, 'cordis.yml'), '- id: late\n  name: ./noop.mjs\n')
+    const late = include.refresh()
+    release.resolve(undefined)
+    await Promise.all([accepted, stopped, late])
+    expect([...include.entries()]).toHaveLength(0)
+  } finally {
+    release.resolve(undefined)
+    await ctx.fiber.dispose()
+  }
+})
+
+it('keeps the queued refresh usable after a file error and shares repeated stop completion', async () => {
+  const { ctx, dir, include } = await bootTree('[]\n')
+  try {
+    writeFileSync(join(dir, 'cordis.yml'), 'not-an-entry-list\n')
+    await include.refresh()
+    writeFileSync(join(dir, 'cordis.yml'), '- id: amended\n  name: ./noop.mjs\n')
+    await include.refresh()
+    expect([...include.entries()].map(row => row.options.id)).toEqual(['amended'])
+    const stopped = include.stop()
+    expect(include.stop()).toBe(stopped)
+    await stopped
+  } finally {
+    await ctx.fiber.dispose()
+  }
+})
+
+it('accepts subsequent overlay updates after one child-tree reconciliation fails', async () => {
+  const { ctx, include } = await bootTree('- id: row\n  name: ./noop.mjs\n')
+  const entry = include.ctx.fiber.entry!
+  const refused = new Error('child-tree update failed')
+  vi.spyOn(include.root, 'update').mockRejectedValueOnce(refused)
+  const warn = vi.spyOn(include.ctx.logger, 'warn')
+  try {
+    await entry.update({ config: { ...include.config, patches: [{ id: 'row', config: { value: 'first' } }] } })
+    await include.await()
+    expect(warn).toHaveBeenCalledWith(refused)
+    await entry.update({ config: { ...include.config, patches: [{ id: 'row', config: { value: 'second' } }] } })
+    await include.await()
+    expect(include.resolve('row').options.config).toEqual({ value: 'second' })
+  } finally {
+    warn.mockRestore()
+    await ctx.fiber.dispose()
+  }
+})
 
 describe('include refresh with an invalid file', () => {
   it('writes and activates initial entries when an included file is missing', async () => {

@@ -15,26 +15,28 @@
           - columnheader "Actions"
       - rowgroup:
         - row "source Quarantined Awaiting node report No connection recorded This computer is quarantined after disaster recovery and cannot enroll again.":
-          - cell "source"
+          - rowheader "source"
           - cell "Quarantined"
           - cell "Awaiting node report"
           - cell "No connection recorded"
           - cell "This computer is quarantined after disaster recovery and cannot enroll again."
-        - row "target Connected Linux · x64 No connection recorded Reissue Detach Revoke access":
-          - cell "target"
+        - row "target Connected Linux · x64 No connection recorded Reissue Detach Revoke access Remove computer target":
+          - rowheader "target"
           - cell "Connected"
           - cell "Linux · x64"
           - cell "No connection recorded"
-          - cell "Reissue Detach Revoke access":
+          - cell "Reissue Detach Revoke access Remove computer target":
             - button "Reissue"
             - button "Detach"
             - button "Revoke access"
-        - row "replacement Connected Linux · x64 No connection recorded Reissue Detach Revoke access":
-          - cell "replacement"
+            - button "Remove computer target": Remove computer
+        - row "replacement Connected Linux · x64 No connection recorded Reissue Detach Revoke access Remove computer replacement":
+          - rowheader "replacement"
           - cell "Connected"
           - cell "Linux · x64"
           - cell "No connection recorded"
-          - cell "Reissue Detach Revoke access":
+          - cell "Reissue Detach Revoke access Remove computer replacement":
             - button "Reissue"
             - button "Detach"
             - button "Revoke access"
+            - button "Remove computer replacement": Remove computer

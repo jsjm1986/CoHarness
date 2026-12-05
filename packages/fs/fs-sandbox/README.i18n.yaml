@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/fs/fs-sandbox/README.md
 document:
-  en: b5c89fb6e1e0f1a6c584978de84ef9dd880204c6
-  zh: 705905f70fe882273b0cb6041733ea9cf04b6062
+  en: 9ed37b143738bb2cb92b6d4a02949b761a427aa8
+  zh: 6640b7569f34c5af7cbc03ea971a6a2d78100661
 /:
   en: 0cf4426e6bc1ff89
   zh: 61495d48365178df
 /dsh-fs-sandbox-the-sandbox-enforcing-filesystem-backend:
-  en: 99469386a47e3ff4
-  zh: f883f090e943b5a8
+  en: 1ab92715079dbdd1
+  zh: 64e72614271fb81e
 /dsh-fs-sandbox-the-sandbox-enforcing-filesystem-backend/summary:
   en: 3fa6d9a13393ed2d
   zh: d91675872102ae2a
@@ -18,8 +18,8 @@ document:
   en: 009aaba4f905e49d
   zh: 9ecfc625703a8dc8
 /dsh-fs-sandbox-the-sandbox-enforcing-filesystem-backend/the-fence:
-  en: b5a2282e9ce07bfa
-  zh: 8ac8dc98fff423ed
+  en: 4722ca7545153d4b
+  zh: 69641e6d691db94a
 /dsh-fs-sandbox-the-sandbox-enforcing-filesystem-backend/threat-model-a-policy-fence-not-a-kernel-boundary:
   en: 57b08a7880ee93a6
   zh: 9974d8767e0c0662

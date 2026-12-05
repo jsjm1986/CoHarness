@@ -1,4 +1,5 @@
 /** Session addresses shared by this application's Remote routing and Host authorization. */
+import type { Context } from '@deepseek-ai/cordis'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 
 /** A Remote operation's Session address, access check, and explicit execution attribution owner. */
@@ -43,7 +44,7 @@ export const REMOTE_SESSION_POLICIES: Readonly<Record<string, RemoteSessionPolic
   'claudeCodeMods/watchBand': { action: 'read', path: ['agentId'] },
   'claudeCodeMods/pressBand': { action: 'write', path: ['agentId'], execution: 'operation' },
   'userQuestions/answer': { action: 'write', path: ['agentId'], execution: 'operation' },
-  'userQuestions/attachWait': { action: 'read', path: ['agentId'] },
+  'userQuestions/attachWait': { action: 'write', path: ['agentId'], execution: 'none' },
   // Uploads stage bytes under the receiving Session only; no execution origin.
   'fileUploads/upload': { action: 'write', path: ['agentId'], execution: 'none' },
   // Translation is a session-bound provider call when the Client supplies one; it starts no execution.
@@ -92,40 +93,57 @@ export const REMOTE_SESSION_POLICIES: Readonly<Record<string, RemoteSessionPolic
   'forgePanel/continueInProject': { action: 'write', path: ['sessionId'], execution: 'none' },
 })
 
-const REGISTERED_SESSION_POLICIES = new Map<string, RemoteSessionPolicy>()
-
-/**
- * Declare a Session-scoped ACL for one Remote endpoint owned by a Host
- * extension. Built-in names and already-registered endpoints reject a second
- * declaration: an endpoint's access class has exactly one owner.
- * @param endpoint - exact `namespace/method` Remote endpoint.
- * @param policy - Session address path, access class, and execution attribution.
- * @returns nothing; declarations are composition-time facts.
- */
-export function registerRemoteSessionPolicy(endpoint: string, policy: RemoteSessionPolicy): void {
-  if (Object.hasOwn(REMOTE_SESSION_POLICIES, endpoint) || REGISTERED_SESSION_POLICIES.has(endpoint)) {
-    throw new Error(`remote-session-routing: ${endpoint} already has a Session policy`)
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    /** Session routing contributions owned by this Host or Client composition. */
+    remoteSessionPolicies: Map<string, RemoteSessionPolicy>
   }
-  REGISTERED_SESSION_POLICIES.set(endpoint, policy)
 }
 
 /**
- * Resolve one endpoint's Session policy across built-in and registered owners.
+ * Declare one Session routing policy until the calling plugin unloads.
+ * Register matching policies in the Host and Client compositions that carry the endpoint.
+ * @param ctx - owning plugin context.
+ * @param endpoint - exact `namespace/method` Remote endpoint.
+ * @param policy - Session address path, access class, and execution attribution.
+ * @returns the disposer withdrawing this declaration.
+ */
+export function registerRemoteSessionPolicy(ctx: Context, endpoint: string, policy: RemoteSessionPolicy): () => Promise<void> {
+  const existing = ctx.root.get('remoteSessionPolicies')
+  if (Object.hasOwn(REMOTE_SESSION_POLICIES, endpoint) || existing?.has(endpoint) === true) {
+    throw new Error(`remote-session-routing: ${endpoint} already has a Session policy`)
+  }
+  const policies = existing ?? new Map<string, RemoteSessionPolicy>()
+  if (existing === undefined) ctx.root.effect(() => ctx.root.provide('remoteSessionPolicies', policies), 'Remote Session policies')
+  return ctx.effect(() => {
+    const owned = { ...policy, path: [...policy.path] }
+    policies.set(endpoint, owned)
+    return () => {
+      if (policies.get(endpoint) === owned) policies.delete(endpoint)
+    }
+  }, `Remote Session policy: ${endpoint}`)
+}
+
+/**
+ * Resolve one endpoint's Session policy.
  * @param endpoint - exact Remote namespace and method.
+ * @param ctx - optional Host or Client composition containing extension policies.
  * @returns the owning policy, or undefined when the endpoint is not Session-scoped.
  */
-export function lookupRemoteSessionPolicy(endpoint: string): RemoteSessionPolicy | undefined {
-  return REMOTE_SESSION_POLICIES[endpoint] ?? REGISTERED_SESSION_POLICIES.get(endpoint)
+export function lookupRemoteSessionPolicy(endpoint: string, ctx?: Context): RemoteSessionPolicy | undefined {
+  return Object.hasOwn(REMOTE_SESSION_POLICIES, endpoint)
+    ? REMOTE_SESSION_POLICIES[endpoint] : ctx?.root.get('remoteSessionPolicies')?.get(endpoint)
 }
 
 /**
  * Read one declared Session address without interpreting arbitrary request content.
  * @param endpoint - exact Remote namespace and method.
  * @param args - wire arguments, which the Host still validates and authorizes.
+ * @param ctx - optional composition containing extension policies.
  * @returns the primary Session identity, or absence for unscoped/invalid requests.
  */
-export function remoteSessionId(endpoint: string, args: Readonly<Record<string, unknown>>): SessionId | undefined {
-  const policy = lookupRemoteSessionPolicy(endpoint)
+export function remoteSessionId(endpoint: string, args: Readonly<Record<string, unknown>>, ctx?: Context): SessionId | undefined {
+  const policy = lookupRemoteSessionPolicy(endpoint, ctx)
   if (policy === undefined) return undefined
   let value: unknown = args
   for (const field of policy.path) {
@@ -140,6 +158,7 @@ export function remoteSessionId(endpoint: string, args: Readonly<Record<string, 
  * @param args - original arguments; content and unrelated strings remain untouched.
  * @param map - map each declared Session ID to its wire identity.
  * @param scopeWire - generated Agent lookup field, when this Remote is scoped.
+ * @param ctx - optional Client composition containing extension policies.
  * @returns original object when no declared address changed, otherwise a detached path copy.
  */
 export function mapRemoteSessionIds(
@@ -147,8 +166,9 @@ export function mapRemoteSessionIds(
   args: Readonly<Record<string, unknown>>,
   map: (id: SessionId) => SessionId,
   scopeWire?: string,
+  ctx?: Context,
 ): Readonly<Record<string, unknown>> {
-  const policy = lookupRemoteSessionPolicy(endpoint)
+  const policy = lookupRemoteSessionPolicy(endpoint, ctx)
   const paths: readonly (readonly string[])[] = [
     ...(policy === undefined ? [] : [policy.path]),
     ...(scopeWire === undefined ? [] : [[scopeWire]]),

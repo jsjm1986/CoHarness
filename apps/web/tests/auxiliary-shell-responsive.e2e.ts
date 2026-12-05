@@ -127,7 +127,7 @@ describe('web e2e: auxiliary shell contributions', () => {
     try {
       const choose = page.getByRole('button', { name: 'Choose an app to open in', exact: true })
       const split = choose.locator('..')
-      await page.getByRole('button', { name: 'Open workspace in VS Code', exact: true }).waitFor()
+      await page.getByRole('button', { name: 'Open workspace folder in VS Code', exact: true }).waitFor()
       await auditWorkflowState(page, 'open-in-app', 'available-fallback', split, [], undefined, async () => {
         for (const control of await split.getByRole('button').all()) {
           const box = await control.boundingBox()
@@ -146,7 +146,7 @@ describe('web e2e: auxiliary shell contributions', () => {
       await auditWorkflowState(page, 'open-in-app', 'application-menu', menu)
       await compareWorkflowGolden(join(REPO_ROOT, 'apps/web/tests/expected/auxiliary-shell/apps.expected.md'), await menu.ariaSnapshot(), webSnapshotMode())
       await activate(menu.getByRole('menuitem', { name: 'Cursor', exact: true }))
-      const current = page.getByRole('button', { name: 'Open workspace in Cursor', exact: true })
+      const current = page.getByRole('button', { name: 'Open workspace folder in Cursor', exact: true })
       await current.waitFor()
       expect(launches.at(-1)).toEqual({ app: 'cursor', path: scaffold.workspaceCwd })
       await page.reload({ waitUntil: 'domcontentloaded' })

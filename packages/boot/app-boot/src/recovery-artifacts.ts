@@ -20,6 +20,8 @@ function packageRoot(filename: string): string {
   return root
 }
 
+const ARTIFACT_LIMIT = 256 * 1024 * 1024
+
 /** Create one inspection's shared cache; no artifact is trusted across inspections or remounts.
  * @returns A digest function covering package files and the installed runtime dependency closure.
  */
@@ -32,9 +34,12 @@ export function recoveryArtifactHasher(): (filename: string, dependencyClosure?:
     if (failures.has(key)) throw failures.get(key)
     let bytes = 0, files = 0
     const digest = createHash('sha256')
+    digest.update('recovery-package-files-v2\0')
+    const buffer = Buffer.allocUnsafe(64 * 1024)
     const walk = (dir: string): void => {
       for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
-        if (entry.name === 'node_modules' || entry.name === '.git' || /(?:\.map|\.tsbuildinfo|\.d\.[cm]?ts)$/.test(entry.name)) continue
+        if (!dependencyClosure && (entry.name === 'node_modules' || entry.name === '.git')) continue
+        if (/(?:\.map|\.tsbuildinfo|\.d\.[cm]?ts)$/.test(entry.name)) continue
         if (gatewayPolicyProjection && dir === root && !['package.json', 'lib', 'locale', 'cordis.patch.yml', 'cordis.admin.patch.yml'].includes(entry.name)) continue
         const path = join(dir, entry.name)
         if (entry.isDirectory()) walk(path)
@@ -42,16 +47,20 @@ export function recoveryArtifactHasher(): (filename: string, dependencyClosure?:
           files += 1
           const fd = openSync(path, 'r')
           try {
-            if (bytes + fstatSync(fd).size > 256 * 1024 * 1024 || files > 32_768) throw new Error('Recovery artifact inspection exceeds its sealed-package limit')
-            digest.update(path.slice(root.length))
-            const buffer = Buffer.allocUnsafe(64 * 1024)
+            const info = fstatSync(fd)
+            if (!info.isFile()) throw new Error('Recovery package artifacts must be regular files')
+            if (bytes + info.size > ARTIFACT_LIMIT || files > 32_768) throw new Error('Recovery artifact inspection exceeds its sealed-package limit')
+            const fileHash = createHash('sha256')
+            let fileBytes = 0
             for (;;) {
               const count = readSync(fd, buffer, 0, buffer.length, null)
               if (count === 0) break
               bytes += count
-              if (bytes > 256 * 1024 * 1024) throw new Error('Recovery artifact inspection exceeds its sealed-package limit')
-              digest.update(buffer.subarray(0, count))
+              fileBytes += count
+              if (bytes > ARTIFACT_LIMIT) throw new Error('Recovery artifact inspection exceeds its sealed-package limit')
+              fileHash.update(buffer.subarray(0, count))
             }
+            digest.update(recoveryCanonical(['file', path.slice(root.length), fileBytes, fileHash.digest('hex')])).update('\0')
           } finally { closeSync(fd) }
         }
         else throw new Error('Recovery package artifacts must be regular files')
@@ -78,7 +87,7 @@ export function recoveryArtifactHasher(): (filename: string, dependencyClosure?:
           failures.set(key, error)
           throw error
         }
-        digest.update(`absent-optional:${name}`)
+        digest.update(recoveryCanonical(['absent-optional', name])).update('\0')
       }
     }
     const item = { digest: digest.digest('hex'), bytes, files, dependencies }
@@ -96,7 +105,7 @@ export function recoveryArtifactHasher(): (filename: string, dependencyClosure?:
       if (closure.size >= 1024) throw new Error('Recovery dependency closure exceeds its package limit')
       const item = inspect(root, dependencyClosure, gatewayPolicyProjection)
       bytes += item.bytes; files += item.files
-      if (bytes > 256 * 1024 * 1024 || files > 32_768) throw new Error('Recovery dependency closure exceeds its sealed-package limit')
+      if (bytes > ARTIFACT_LIMIT || files > 32_768) throw new Error('Recovery dependency closure exceeds its sealed-package limit')
       closure.set(root, item.digest)
       pending.push(...item.dependencies.map(item => item.root))
     }

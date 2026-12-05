@@ -12,7 +12,7 @@ The memory provider opens its storage domain asynchronously. Its setup effect re
 
 The original setup effect returns the domain's cleanup closure directly. Cordis waits for pending setup and invokes that returned cleanup during disposal, including when the domain arrives after unloading starts. Cleanup does not require registering another effect on an inactive context. The domain facility remains the resource owner until the domain closes and releases its name.
 
-This change covers the memory provider's pending acquisition. It does not establish resource ordering for unrelated providers or enclosing-owner shutdown. Committed mutation semantics remain in the [memory outcomes decision](2026-10-23-memory-mutation-outcomes.md).
+The domain also owns a callback that stops admission and joins the service write chain before shutdown. That callback runs whether Memory requests the close or the storage facility closes first. Keeping it at the domain guarantees that an admitted operation still waiting on authorization can commit before the unit is released. Committed mutation semantics remain in the [memory outcomes decision](2026-10-23-memory-mutation-outcomes.md).
 
 ## Alternatives considered
 

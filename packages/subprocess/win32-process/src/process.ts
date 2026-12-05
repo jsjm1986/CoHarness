@@ -1,5 +1,6 @@
 /** Typed Win32 process operations over the shared binding table. */
 
+import { setTimeout as delay } from 'node:timers/promises'
 import * as abi from './abi.ts'
 import { inheritedControlStdio } from './control-stdio.ts'
 import {
@@ -65,7 +66,12 @@ function compareWindowsEnvironmentKeys(
 
 function encodeWindowsEnvironment(env: Readonly<Record<string, string>>): Buffer {
   const entries = Object.entries(env).sort(compareWindowsEnvironmentKeys)
-  const strings = entries.map(([key, value]) => `${key}=${value}`)
+  const strings = entries.map(([key, value]) => {
+    if (key.length === 0 || key.includes('\0') || key.includes('=') && !/^=[A-Za-z]:$/u.test(key) || value.includes('\0')) {
+      throw Object.assign(new TypeError('Invalid Windows environment entry'), { code: 'ERR_INVALID_ARG_VALUE' })
+    }
+    return `${key}=${value}`
+  })
   return Buffer.from(`${strings.join('\0')}\0\0`, 'utf16le')
 }
 
@@ -82,7 +88,7 @@ interface ProcessSpawnOptions {
 export interface CurrentTokenProcessSpawnOptions extends ProcessSpawnOptions {
   /** Resolved executable path passed separately from the preserved argv entry. */
   applicationName: string
-  /** Complete target environment passed without mutating the runner. */
+  /** Complete target environment with ordinary names or Windows drive-directory entries. */
   env: Readonly<Record<string, string>>
   /** Runner CRT descriptors carrying target stdin, stdout, and stderr. */
   stdio: CurrentTokenStdioFileDescriptors
@@ -103,14 +109,12 @@ export interface RestrictedProcessSpawnOptions extends ProcessSpawnOptions {
   token: NativePtr
   /** Optional control pipe inherited at the same descriptor in the payload. */
   controlFileDescriptor?: 7
+  /** Private name used by a local grant owner to observe or drain this exact Job. */
+  jobName?: string
 }
 
-/** Piped child resources whose process and read handles remain caller-owned. */
-export interface SpawnedPipedProcess {
-  /** Direct child process id. */
-  pid: number
-  /** Process handle closed by waitForProcessExit. */
-  process: NativePtr
+/** Piped Job with two caller-owned read ends. */
+export interface SpawnedPipedProcess extends SpawnedJobProcess {
   /** Stdout pipe read end closed by drainPipe. */
   stdoutRead: NativePtr
   /** Stderr pipe read end closed by drainPipe. */
@@ -162,12 +166,6 @@ function createPipe(api: Win32ProcessBindings, owned: Set<NativePtr>): PipePair 
   }
 }
 
-function closeOwned(api: Win32ProcessBindings, owned: Set<NativePtr>, handle: NativePtr): void {
-  /* v8 ignore next -- each successfully decoded pipe end is uniquely owned. */
-  if (!owned.delete(handle)) return
-  api.closeHandle(handle)
-}
-
 function closeAllOwned(api: Win32ProcessBindings, owned: Set<NativePtr>): void {
   for (const handle of owned) api.closeHandle(handle)
   owned.clear()
@@ -200,120 +198,144 @@ function createRestrictedProcess(
 }
 
 /**
- * Spawn a process with anonymous-pipe stdout/stderr and immediate stdin EOF.
- * New console windows start hidden without changing console inheritance.
+ * Spawn a restricted child in a kill-on-close Job with captured stdout and stderr.
  * @param api - active binding table.
  * @param options - command, cwd, args, and restricted primary token.
- * @returns caller-owned process and pipe read handles.
+ * @returns caller-owned Job, process and pipe read handles. Stdin is closed.
  */
 export function spawnPipedProcess(
   api: Win32ProcessBindings,
   options: RestrictedProcessSpawnOptions,
 ): SpawnedPipedProcess {
   const owned = new Set<NativePtr>()
-  let startupInfo: NativePtr | undefined
-  let processInfo: NativePtr | undefined
   try {
     const stdIn = createPipe(api, owned)
     const stdOut = createPipe(api, owned)
     const stdErr = createPipe(api, owned)
-    for (const [handle, label] of [
-      [stdIn.read, 'stdin read end'],
-      [stdOut.write, 'stdout write end'],
-      [stdErr.write, 'stderr write end'],
-    ] as const) {
-      if (api.setHandleInformation(handle, abi.HANDLE_FLAG_INHERIT, abi.HANDLE_FLAG_INHERIT) === 0) {
-        throwLastError(api, 'SetHandleInformation', label)
-      }
-    }
-    startupInfo = allocStartupInfo()
-    encodeStartupInfo(startupInfo, {
-      cb: abi.STARTUPINFOW_SIZE,
-      dwFlags: abi.STARTF_USESTDHANDLES | abi.STARTF_USESHOWWINDOW,
-      wShowWindow: abi.SW_HIDE,
-      hStdInput: stdIn.read,
-      hStdOutput: stdOut.write,
-      hStdError: stdErr.write,
-    })
-    processInfo = allocProcessInfo()
-    const created = createRestrictedProcess(
-      api,
-      options,
-      buildCommandLine(options.command, options.args),
-      0,
-      startupInfo,
-      processInfo,
-    )
-    if (created === 0) {
-      const win32Code = api.getLastError()
-      throwWin32(api, 'CreateProcessAsUserW', win32Code, `command: ${options.command}, cwd: ${options.cwd}`)
-    }
-    const info = decodeProcessInfo(processInfo)
-    if (info.hProcess === null || info.hThread === null) {
-      if (info.hProcess !== null) api.terminateProcess(info.hProcess, 1)
-      closeBestEffort(api, info.hThread)
-      closeBestEffort(api, info.hProcess)
-      throw new Error(`CreateProcessAsUserW succeeded but returned null process/thread handles (pid ${info.dwProcessId})`)
-    }
-    closeOwned(api, owned, stdIn.read)
-    closeOwned(api, owned, stdIn.write)
-    closeOwned(api, owned, stdOut.write)
-    closeOwned(api, owned, stdErr.write)
-    closeBestEffort(api, info.hThread)
+    const commandLine = buildCommandLine(options.command, options.args)
+    const jobProcess = spawnJobProcess(api, options,
+      () => ({ stdin: stdIn.read, stdout: stdOut.write, stderr: stdErr.write }),
+      'CreateProcessAsUserW', (startupInfo, processInfo) =>
+        createRestrictedProcess(api, options, commandLine, abi.CREATE_SUSPENDED, startupInfo, processInfo))
     owned.delete(stdOut.read)
     owned.delete(stdErr.read)
-    return {
-      pid: info.dwProcessId,
-      process: info.hProcess,
-      stdoutRead: stdOut.read,
-      stderrRead: stdErr.read,
-    }
-  } catch (error) {
-    closeAllOwned(api, owned)
-    throw error
+    return { ...jobProcess, stdoutRead: stdOut.read, stderrRead: stdErr.read }
   } finally {
-    freeNative(processInfo)
-    freeNative(startupInfo)
+    closeAllOwned(api, owned)
   }
 }
 
+const DEFAULT_PIPE_MAX_BYTES = 16 * 1024 * 1024
+const PIPE_READ_BYTES = 64 * 1024
+
 /**
- * Drain one anonymous pipe until the writer closes it.
+ * Drain one anonymous pipe within its output budget.
  * @param api - active binding table.
  * @param handle - caller-owned pipe read end.
+ * @param options - capture byte limit and cancellation signal.
  * @returns complete bytes read before EOF; the handle is always closed.
- * @throws when a Win32 pipe operation fails.
  */
 export async function drainPipe(
   api: Win32ProcessBindings,
   handle: NativePtr,
+  options: { maxBytes?: number; signal?: AbortSignal } = {},
 ): Promise<Buffer> {
-  const chunks: Buffer[] = []
+  const maxBytes = options.maxBytes ?? DEFAULT_PIPE_MAX_BYTES
+  let output = Buffer.alloc(0), bytes = 0
   let countSlot: NativePtr | undefined
   try {
     countSlot = allocUint32()
     for (;;) {
-      const peeked = api.peekNamedPipe(handle, null, 0, null, countSlot, null)
-      if (peeked === 0) {
+      options.signal?.throwIfAborted()
+      if (api.peekNamedPipe(handle, null, 0, null, countSlot, null) === 0) {
         const win32Code = api.getLastError()
-        if (win32Code === abi.ERROR_BROKEN_PIPE || win32Code === abi.ERROR_NO_DATA) break
-        throwLastError(api, 'PeekNamedPipe', `drain failure after ${chunks.length} chunk(s)`)
+        if (win32Code === abi.ERROR_BROKEN_PIPE || win32Code === abi.ERROR_NO_DATA) return output.subarray(0, bytes)
+        throwLastError(api, 'PeekNamedPipe', `drain failure after ${bytes} bytes`)
       }
       const available = decodeUint32(countSlot)
+      if (available > maxBytes - bytes) throw new RangeError(`Windows process output exceeds ${maxBytes} bytes per stream`)
       if (available > 0) {
-        const chunk = Buffer.alloc(available)
-        if (api.readFile(handle, chunk, chunk.length, countSlot, null) === 0) {
-          throwLastError(api, 'ReadFile', `drain failure after ${chunks.length} chunk(s)`)
+        const end = bytes + Math.min(available, PIPE_READ_BYTES)
+        if (end > output.length) {
+          const expanded = Buffer.allocUnsafe(Math.min(maxBytes, Math.max(end, output.length * 2, 4096)))
+          output.copy(expanded, 0, 0, bytes)
+          output = expanded
         }
-        chunks.push(chunk.subarray(0, decodeUint32(countSlot)))
+        const chunk = output.subarray(bytes, end)
+        if (api.readFile(handle, chunk, chunk.length, countSlot, null) === 0) {
+          throwLastError(api, 'ReadFile', `drain failure after ${bytes} bytes`)
+        }
+        bytes += decodeUint32(countSlot)
       }
-      await new Promise<void>(resolve => setTimeout(resolve, 1))
+      await delay(1)
     }
-    return Buffer.concat(chunks)
   } finally {
     freeNative(countSlot)
     api.closeHandle(handle)
   }
+}
+
+/** Stop and join an owned Job with admission already closed.
+ * @param api - active Win32 bindings.
+ * @param job - the caller's retained Job handle.
+ */
+export async function drainJob(api: Win32ProcessBindings, job: NativePtr): Promise<void> {
+  if (isJobEmpty(api, job)) return
+  terminateJob(api, job, 1)
+  const observation = AbortSignal.timeout(5_000)
+  while (!isJobEmpty(api, job)) await delay(10, undefined, { signal: observation })
+}
+
+async function waitForDirectExit(api: Win32ProcessBindings, process: NativePtr, signal: AbortSignal): Promise<number> {
+  for (;;) {
+    signal.throwIfAborted()
+    const exitCode = pollProcessExit(api, process)
+    if (exitCode !== undefined) return exitCode
+    await delay(10)
+  }
+}
+
+/**
+ * Own both readers, the process and its Job until capture settles.
+ * @param api - active binding table.
+ * @param child - resources from spawnPipedProcess, transferred to this wait.
+ * @param maxBytes - maximum bytes captured separately from stdout and stderr.
+ * @returns direct exit and complete output, after any surviving descendants are stopped.
+ */
+export async function waitForPipedProcess(
+  api: Win32ProcessBindings,
+  child: SpawnedPipedProcess,
+  maxBytes?: number,
+): Promise<{ stdout: Buffer; stderr: Buffer; exitCode: number }> {
+  const cancellation = new AbortController()
+  const options = { ...maxBytes === undefined ? {} : { maxBytes }, signal: cancellation.signal }
+  const settlement = [
+    drainPipe(api, child.stdoutRead, options),
+    drainPipe(api, child.stderrRead, options),
+    waitForDirectExit(api, child.process, cancellation.signal).then(async (exitCode) => {
+      await drainJob(api, child.job)
+      return exitCode
+    }),
+  ] as const
+  let result: { stdout: Buffer; stderr: Buffer; exitCode: number } | undefined
+  const failures: unknown[] = []
+  try {
+    const [stdout, stderr, exitCode] = await Promise.all(settlement)
+    result = { stdout, stderr, exitCode }
+  } catch (error) {
+    failures.push(error)
+    cancellation.abort(error)
+    await Promise.allSettled(settlement)
+    try { await drainJob(api, child.job) }
+    catch (cleanup) { failures.push(cleanup) }
+  }
+  for (const [handle, label] of [[child.process, 'piped process'], [child.job, 'piped process Job']] as const) {
+    try { closeHandleChecked(api, handle, label) }
+    catch (error) { failures.push(error) }
+  }
+  if (result !== undefined && failures.length === 0) return result
+  if (failures.length === 1) throw failures[0]
+  throw new AggregateError(failures, 'Windows process capture failed')
 }
 
 /**
@@ -337,9 +359,13 @@ export function waitForProcessExit(api: Win32ProcessBindings, process: NativePtr
   }
 }
 
-function createKillOnCloseJob(api: Win32ProcessBindings): NativePtr {
-  const job = api.createJobObjectW(null, null)
+function createKillOnCloseJob(api: Win32ProcessBindings, name: string | null = null): NativePtr {
+  const job = api.createJobObjectW(null, name)
   if (isNullPtr(job)) throwLastError(api, 'CreateJobObjectW')
+  if (name !== null && api.getLastError() === 183) {
+    closeHandleChecked(api, job, 'existing Job name')
+    throwWin32(api, 'CreateJobObjectW', 183, 'Job name already exists')
+  }
   const information = Buffer.alloc(abi.JOBOBJECT_EXTENDED_LIMIT_SIZE)
   information.writeUInt32LE(
     abi.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
@@ -418,8 +444,9 @@ function spawnJobProcess(
   resolveStdio: () => ProcessStandardHandles,
   createName: 'CreateProcessAsUserW' | 'CreateProcessW',
   create: (startupInfo: NativePtr, processInfo: NativePtr) => number,
+  jobName?: string,
 ): SpawnedJobProcess {
-  const job = createKillOnCloseJob(api)
+  const job = createKillOnCloseJob(api, jobName ?? null)
   const enabled: NativePtr[] = []
   let startupInfo: NativePtr | undefined
   let processInfo: NativePtr | undefined
@@ -542,7 +569,7 @@ export function spawnInheritedJobProcess(
       abi.CREATE_SUSPENDED,
       startupInfo,
       processInfo,
-    ))
+    ), options.jobName)
 }
 
 /**

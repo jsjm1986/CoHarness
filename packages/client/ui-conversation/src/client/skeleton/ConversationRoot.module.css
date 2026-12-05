@@ -478,6 +478,13 @@
   flex: 1;
   flex-direction: column;
   min-height: 0;
+  /* ChatView implements the conversation's semantic scroll anchor itself —
+     stable row identity plus exact pixel offset, corrected through late
+     reflow by its ResizeObserver. Native scroll anchoring competes with that
+     machinery: its adjustments fire scroll events without entering the
+     observed-top ledger, are misread as reader input, and permanently disarm
+     the correction they interrupt. */
+  overflow-anchor: none;
   overflow-y: auto;
   /* The column scrolls on ONE axis. Stating `hidden` rather than leaving the
      initial `visible` is what removes the horizontal bar: a box that scrolls in

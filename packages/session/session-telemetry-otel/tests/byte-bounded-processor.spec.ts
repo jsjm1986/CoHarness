@@ -94,6 +94,23 @@ describe('resolveTelemetryLimits', () => {
 })
 
 describe('ByteBoundedLogProcessor', () => {
+  it.each([new Error('flush acknowledgement failed'), 'flush acknowledgement failed'])(
+    'contains rejected flush acknowledgement %s and continues queued delivery',
+    async (reason) => {
+      const { exporter, requests } = captureExporter()
+      exporter.forceFlush = vi.fn<NonNullable<LogRecordExporter['forceFlush']>>()
+        .mockRejectedValueOnce(reason).mockResolvedValue(undefined)
+      const { emit, warn, provider } = harness(exporter, { processor: { maxExportBatchSize: 1 } })
+      emit('first record')
+      emit('second record')
+
+      await provider.forceFlush()
+
+      expect(requests.flat().map(record => record.body)).toEqual(['first record', 'second record'])
+      expect(warn).toHaveBeenCalledExactlyOnceWith('Session telemetry exporter flush failed', new Error('flush acknowledgement failed'))
+    },
+  )
+
   it('packs requests greedily under the byte limit and preserves order', async () => {
     const { exporter, requests } = captureExporter()
     const { emit, warn } = harness(exporter, { limit: 2_000, processor: { scheduledDelayMillis: 5 } })

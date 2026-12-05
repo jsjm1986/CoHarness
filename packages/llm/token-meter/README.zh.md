@@ -55,7 +55,7 @@ fold 跟踪完整请求标头快照、步骤边界、表层追加与替换、成
 
 `contextPressure` 携带可选的 `pressureTokens`（提供方报告的最新提示词规模，为未缓存输入加缓存读取与写入之和）、可选的 `projectedTokens`，以及来自最新一条 `request/context` 记录的可选 `contextWindow`。提供方报告用量前两个数字都保持缺失；路由适配器未公布容量时容量也保持缺失。输出不计入其中，因此轮次流式输出期间 `pressureTokens` 保持不动，等到下一个请求报告用量时才前进。
 
-`projectedTokens` 估算下一个请求的提示词规模：在该样本之上，加上自取样以来表层增减部分的固定启发式价格，下界钳制为零。其有界投影通过 `surface-projection.ts` 消费持久追加与遮蔽价格记录，不解析请求时文件路径或图片价格。只有增量部分是估算的，因此这个数字既锚定在提供方读数上，又能在内容落地或压缩遮蔽区间时做出反应。压缩通过直连的 `ctx.llm.stream()` 调用生成摘要，自身不追加任何用量，所以仅凭 `pressureTokens` 会一直报告压缩前的提示词规模，直到再完成一轮为止。占用率展示读取 `projectedTokens`。
+`projectedTokens` 估算下一个请求的提示词规模：在该样本之上，加上自取样以来表层增减部分的固定启发式价格，下界钳制为零。其有界投影通过 `surface-projection.ts` 消费持久追加与遮蔽价格记录，不解析请求时文件路径或图片价格。只有增量部分是估算的，因此这个数字既锚定在提供方读数上，又能在内容落地或压缩遮蔽区间时做出反应。压缩通过直连的 `ctx.llm.stream()` 调用生成摘要，自身不追加任何用量，所以仅凭 `pressureTokens` 会一直报告压缩前的提示词规模，直到再完成一轮为止。占用率展示读取 `projectedTokens`。 未计价的历史修改让估算偏低时，后续有计价的替换会恢复其新节点已知的最低价格。格式错误的用量样本不会替换已测值。
 
 `contextBreakdown` 携带固定启发式的 `systemTokens`、`toolsTokens` 与 `messageTokens`，描述上下文的组成而非提供方计费规模。envelope 数字在每条 `request/header` 上按后者胜重新计价；消息价格遵循持久表层追加与遮蔽计数。附件引用保留结构价格，因此这些数字可以不同于解析当前文件句柄和路由图片价格的 `measure().surfaceTokens`。三个数字均为估算值，合计不必等于 `projectedTokens`；每个 token 按四个字符估算可能低估 CJK 文本和 JSON schema。请把它们当作近似的组成呈现，而不是总量。
 

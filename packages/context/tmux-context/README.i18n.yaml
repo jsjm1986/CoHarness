@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/context/tmux-context/README.md
 document:
-  en: cbe0b38f224f1f7935f7dfd826b37e3105a58c87
-  zh: e0f61596aff7a7dd128b1a85556e1ac4bc5c0d8f
+  en: a131a0c24abb04de1d413fbf58b156c528873158
+  zh: ff91b3f9923fcd7177992c812d2d2e6215a65d0d
 /:
   en: 719f54f022818400
   zh: 61495d48365178df
@@ -24,8 +24,8 @@ document:
   en: 1c151598a372c856
   zh: 7ffd43ff3cb2c6f3
 /deepseek-ai-dsh-tmux-context/timing-semantics:
-  en: beabe3d43f417c1a
-  zh: 12da2f34f4b1637a
+  en: a7aaed5e8b96098a
+  zh: 60452c6eb16110b6
 /deepseek-ai-dsh-tmux-context/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90

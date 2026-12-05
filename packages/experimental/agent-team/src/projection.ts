@@ -184,9 +184,6 @@ const teamProjectionSchema = z.object({
   failure: z.string().optional(),
 }).strict() as z.ZodType<TeamProjection>
 
-/** Client views keyed by their task collection and checked against the saved mode. */
-const teamProjectionViews = new WeakMap<readonly TeamTaskSnapshot[], TeamProjection>()
-
 function buildTeamProjection(state: TeamProjectionState): TeamProjection {
   return {
     enabled: state.enabled === true,
@@ -198,31 +195,27 @@ function buildTeamProjection(state: TeamProjectionState): TeamProjection {
 }
 
 /**
- * Durable client view of one Team state, reused while tasks and mode remain unchanged.
- * A task-board failure retains the last valid tasks; mode selections still apply.
- * @param state - current Team state.
- * @returns the saved selection and non-deleted task board, plus any projection failure.
+ * Register one Team projection whose cached task views belong to this plugin instance.
+ * @returns the durable Team fold and its memoized client view.
  */
-export function teamProjectionView(state: TeamProjectionState): TeamProjection {
-  if (state.failure !== undefined) return buildTeamProjection(state)
-  let view = teamProjectionViews.get(state.tasks)
-  if (view === undefined || view.enabled !== (state.enabled === true)) {
-    view = buildTeamProjection(state)
-    teamProjectionViews.set(state.tasks, view)
+export function createTeamProjectionDefinition(): Required<ProjectionDefinition<'agentTeam'>> {
+  const views = new WeakMap<readonly TeamTaskSnapshot[], TeamProjection>()
+  return {
+    key: 'agentTeam',
+    stateVersion: 1,
+    stateSchema: teamProjectionEntrySchema,
+    init: (header, inheritedEventCount: SessionLogOffset) => emptyTeamState(header.id, inheritedEventCount),
+    apply: applyProjectionEvent,
+    wire: {
+      viewSchema: teamProjectionSchema,
+      view(state: TeamProjectionState): TeamProjection {
+        if (state.failure !== undefined) return buildTeamProjection(state)
+        const saved = views.get(state.tasks)
+        if (saved !== undefined && saved.enabled === (state.enabled === true)) return saved
+        const view = buildTeamProjection(state)
+        views.set(state.tasks, view)
+        return view
+      },
+    },
   }
-  return view
 }
-
-/**
- * Team projection selected by the projected Session identity; the wire view
- * carries the selection and task board. Current subagents are
- * supplied separately by the existing `subagentCatalog` projection.
- */
-export const teamProjectionDefinition = {
-  key: 'agentTeam',
-  stateVersion: 1,
-  stateSchema: teamProjectionEntrySchema,
-  init: (header, inheritedEventCount: SessionLogOffset) => emptyTeamState(header.id, inheritedEventCount),
-  apply: applyProjectionEvent,
-  wire: { viewSchema: teamProjectionSchema, view: teamProjectionView },
-} satisfies ProjectionDefinition<'agentTeam', TeamProjectionState>

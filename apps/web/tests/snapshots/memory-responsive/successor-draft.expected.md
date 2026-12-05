@@ -1,0 +1,1 @@
+- textbox "Content": Keep the new draft after the first receipt.

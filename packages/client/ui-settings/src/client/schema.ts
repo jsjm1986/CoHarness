@@ -16,7 +16,7 @@ export class SettingsSchemaService extends Service {
   }
 
   /**
-   * Rehydrate one serialized `schema.toJSON()` envelope.
+   * Rehydrate the data and input constraints of a remote settings schema.
    * @param serialized - serialized Schemastery node.
    * @returns live schema node.
    */
@@ -28,10 +28,11 @@ export class SettingsSchemaService extends Service {
    * Validate a settings draft.
    * @param schema - live schema node.
    * @param draft - candidate settings value.
+   * @param source - a Host-resolved value has already passed its transforms.
    * @returns validation failure text, or `undefined` when valid.
    */
-  validate(schema: SchemaNode, draft: unknown): string | undefined {
-    return settingsSchemaOperations.validate(schema, draft)
+  validate(schema: SchemaNode, draft: unknown, source: 'draft' | 'resolved' = 'draft'): string | undefined {
+    return settingsSchemaOperations.validate(schema, draft, source)
   }
 
   /**

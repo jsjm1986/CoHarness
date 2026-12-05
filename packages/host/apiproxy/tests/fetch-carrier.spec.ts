@@ -431,7 +431,7 @@ describe('optional unary server timing', () => {
     }
   })
 
-  it('keeps crash status and text while reporting unary processing time', async () => {
+  it('reports unary processing time without exposing a Host crash diagnostic', async () => {
     const response = await toFetchHandler(fakeApi({ crashOn: 'session.list' }), { serverTiming: true }).fetch(
       new Request('http://x/api/session.list', {
         method: 'POST', headers: { 'content-type': 'application/json' },
@@ -439,7 +439,7 @@ describe('optional unary server timing', () => {
       }),
     )
     expect(response.status).toBe(500)
-    expect(await response.text()).toBe('handler failure: Error: impl crashed')
+    expect(await response.text()).toBe('Host request failed.')
     expect(response.headers.get('server-timing')).toMatch(/^dsh_rpc;dur=\d+\.\d{2}$/)
   })
 
@@ -867,6 +867,21 @@ describe('unary round trip (handler ⇄ client, no network)', () => {
     expect(handlerSignal.aborted).toBe(true)
   })
 
+  it('returns a correlated cancellation before an unadmitted unary call reaches the Host', async () => {
+    const api = fakeApi()
+    const list = vi.spyOn(api.sessions, 'list')
+    const controller = new AbortController()
+    const response = toFetchHandler(api).fetch(new Request('http://x/api/session.list', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, signal: controller.signal,
+      body: JSON.stringify({ type: 'client-request', rpcId: 'cancelled-list', method: 'session.list', payload: {} }),
+    }))
+    controller.abort()
+    expect(await (await response).json()).toMatchObject({
+      rpcId: 'cancelled-list', result: { ok: false, error: { code: 'cancelled' } },
+    })
+    expect(list).not.toHaveBeenCalled()
+  })
+
   it('propagates the carrier Request signal into session.search', async () => {
     const handler = toFetchHandler(fakeApi())
     const controller = new AbortController()
@@ -958,7 +973,7 @@ describe('handler carrier-layer statuses', () => {
     const body = JSON.stringify({ type: 'client-request', rpcId: 'r-11', method: 'session.list', payload: {} })
     const response = await crashing.fetch(new Request('http://x/api/session.list', { method: 'POST', headers: { 'content-type': 'application/json' }, body }))
     expect(response.status).toBe(500)
-    expect(await response.text()).toContain('impl crashed')
+    expect(await response.text()).toBe('Host request failed.')
   })
 
   it('routes /api/respond, rejecting malformed client-responses as a receipt', async () => {

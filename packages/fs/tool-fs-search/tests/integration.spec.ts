@@ -11,11 +11,13 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { FsError } from '@deepseek-ai/dsh-fs'
+import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { TOOL_ABORTED_BEFORE_DISPATCH } from '@deepseek-ai/dsh-tools'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
@@ -73,7 +75,27 @@ describe('search tools over the real subprocess service + the packaged rg', () =
   })
 
   afterEach(async () => {
+    await ctx?.fiber.dispose()
     await rm(dir, { recursive: true, force: true })
+  })
+
+  it('runs both tools against the approved canonical search root', async () => {
+    await ctx.plugin(LocalFileSystem, { cwd: dir })
+    await symlink(join(dir, 'src'), join(dir, 'linked'), 'junction')
+    const root = ctx.fs.processPath(await ctx.fs.resolve(join(dir, 'src')))
+    let allowed: string | undefined = root
+    ctx.on('fs/authorize-target', (target, access) => {
+      expect(access).toBe('read')
+      if (target !== allowed) throw new FsError('Search directory permission was withdrawn', 'FS_PERMISSION_DENIED')
+    })
+    expect(text(await call('glob', { pattern: '*.ts', path: 'linked' }, agent()))).toContain(join('src', 'alpha.ts'))
+    expect(text(await call('grep', { pattern: 'refit alpha', path: 'linked' }, agent()))).toContain('refit alpha')
+    allowed = ctx.fs.processPath(await ctx.fs.resolve(dir))
+    expect(text(await call('glob', { pattern: '*.ts' }, agent()))).toContain(join('src', 'alpha.ts'))
+    allowed = undefined
+    const failed = await call('glob', { pattern: '*.ts', path: 'src' }, agent())
+    expect(failed.isError).toBe(true)
+    expect(text(failed)).toContain('permission was withdrawn')
   })
 
   describe('glob', () => {

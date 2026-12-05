@@ -95,8 +95,9 @@ describe('forgeSession discovery', () => {
     const session = ctx.sessions.prepare()
     const detach = ctx.sessions.enter(session)
     ctx.sessions.announce(session)
+    const detachments: Promise<void>[] = []
     ctx.on('session/event', (changed, event) => {
-      if (changed === session && pluginRecordOf(event)?.type === 'plugin:forge-session/binding') detach()
+      if (changed === session && pluginRecordOf(event)?.type === 'plugin:forge-session/binding') detachments.push(Promise.resolve(detach()))
     })
     provider.heads.set('feat', [pull(7), pull(8)])
     try {
@@ -105,7 +106,8 @@ describe('forgeSession discovery', () => {
       expect(records(session)).toEqual([{ action: 'discover', url: pullUrl(7) }])
       expect(ctx.sessions.get(session.id)).toBeUndefined()
     } finally {
-      detach()
+      if (detachments.length === 0) await detach()
+      else await Promise.all(detachments)
     }
   })
 

@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/hmr/README.md
 document:
-  en: c41995d31450a19716f58998489d67689ac28124
-  zh: 999467fa1c3de7a67fbb03c2bff6bc108a493cf3
+  en: e072a25fe5a6f39b330fa4fd48779cb9efa9610d
+  zh: bc8e8252b80adf2a116429dbcd63a2c7cd8390bd
 /:
   en: dbe480205dbca85a
   zh: 850b3210c588960c
@@ -24,8 +24,8 @@ document:
   en: fb4d26d48dab2bd8
   zh: 8ab56cafb92b17fd
 /deepseek-ai-dsh-client-hmr/use-this-package/what-a-reload-does:
-  en: 8835f00e568d077b
-  zh: 8bae850c66684ecf
+  en: f08fe8e04eb947f5
+  zh: 7e9190e72b10da4b
 /deepseek-ai-dsh-client-hmr/use-this-package/configuration:
   en: 9ae9152490d52873
   zh: aad48b8c0db163dd

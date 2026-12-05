@@ -21,6 +21,8 @@ kind: "package-reference"
 
 对于每条可到达本地根 Agent 或可继续子 Agent 的提示词，运行时都会采样浏览器当前的 `Intl.DateTimeFormat().resolvedOptions().timeZone`，并只把该值附加到这一次 Session 或 subagent 提示词 RPC。该值既不缓存，也不包含在 Session 创建或 fork 状态中，因此旅行与并发标签页都能保留消息本地的来源信息。浏览器若无法提供非空时区，会在本地拒绝该提示词，而不会悄然使用部署状态代替。
 
+提供 `acceptsPersisted` 的快照存储会在发布前校验从浏览器存储解码的值。无效值会保留初始状态，用户仍可正常编辑。清理期间即使浏览器拒绝访问本地存储，会话也能释放视图。
+
 设置所有者共用本包定义的不依赖 React 的 `SettingsScopeSpec`、`SettingsScope` 与快照类型。`settingsFieldControlState(scope, field)` 解析存储该字段的来源；复合 scope 提供 `getFieldControlState`，单一来源的 scope 使用命名空间快照。ui-settings 拥有 `ctx.settingsScope.bind(spec)`、对应的 Host 传输、schema 校验与生命周期；详见[该包的约定](../ui-settings/README.zh.md)。
 
 `SlotRegistry.bindStore(handle, sessionId?)` 解析已注册 handle 对应的框架实例。服务消费方与渲染入口共享该实例，并通过已声明的 actions 写入；未注册的 handle 或缺失的 Session 作用域会抛错。
@@ -83,7 +85,7 @@ Session 权限目录要求存在当前所有者。撤下 runtime 时，先移除
 <a id="workspace-file-resources"></a>
 ## Workspace 文件资源
 
-`WorkspaceResourceRegistry` 按明确的 runtime 目标和 Session 相对资源地址保留元数据。启动连接使用独立的 `base` 身份；各项目连接在 Host 握手声明支持文件后，以自己的 API client 注册 `workspaceResourceProvider(api)`。文件请求不从当前焦点面板推导目标。Host 的 `workspaceFileMaxResources` 配置限制每个 runtime 保留的记录数；空闲记录按使用顺序淘汰，全部记录活跃时拒绝超限接入。
+`WorkspaceResourceRegistry` 按明确的 runtime 目标和 Session 相对资源地址保留元数据。启动连接使用独立的 `base` 身份；各项目连接在 Host 握手声明支持文件后，以自己的 API client 注册 `workspaceResourceProvider(api)`。文件请求不从当前焦点面板推导目标。Host 的 `workspaceFileMaxResources` 配置限制每个 runtime 保留的记录数；空闲记录按使用顺序淘汰，全部记录活跃时拒绝超限接入。在本机用系统应用打开文件时，调用方明确指定启动连接，即使界面已切到另一台电脑。
 
 订阅与 pin 共用元数据读取，最后一个持有者释放时取消未完成读取。文件变化由现有 Host 流交付，打开更多文件不会增加流。重连取消旧代次请求并复核活跃元数据；空闲资源若保留连接不可用的失败，在连接恢复后再次被订阅或 pin 时复核。版本不同则标记 changed，直到显式重新加载。临时失败保留元数据，权限拒绝、provider 移除或 runtime 移除会清除它。权限失败使用稳定错误代码，包括 HTTP 401/403 对应的 `access-revoked`；未收到 HTTP 响应的请求不能授权另一次读取。预览内容只保存在视图中，通过有界且带版本保护的 RPC 读取。
 
@@ -103,6 +105,8 @@ Session 权限目录要求存在当前所有者。撤下 runtime 时，先移除
 
 `binding()`、`scope()` 和 `provideInfoFor()` 只借用仍被持有的代次。`retainInfo(id)` 观察不可变的来源计数，不创建 scope 或读取历史；同 ID 重建后，观察源身份仍稳定。会话选择与 Workbench 适配器共用这一分配器。输入草稿和正在提交的操作分别持有引用，使切换视图不会丢失输入。目录移除不释放这些所有者；明确撤权仍必须销毁所属运行时。
 
+Gateway 调用会保留目标 Runtime，直到最后一个调用释放它，包括当前列表之外的 Session。撤回账号后立即停止访问这些作用域和作业。每个展示中的 Session 都从所属 Runtime 读取持久提交能力。
+
 `provideInfoRevision` 通知 provide bundle 的安装、退役或重建，也覆盖运行时池中的非当前 Session。其数字快照不含历史或绑定对象。显式渲染选择器随该数据源变化解析自身 bundle；`currentProvideInfo` 保持由当前选择确定的身份。
 
 私有浏览器呈现记录的所有者通过 `sessionPersistenceKey` 区分已验证主体、运行时和原始 Session id。读取要求会话当前在目录中可见。按代次发布的 Host 元数据重新连接时，文档已确认的 Gateway 账号保留私有键；账号失效时撤销该归属。明确的 `forget` 意图允许在目录撤下后，以当前主体清理已退役记录；它不恢复读取权限，也不允许未验证账号删除数据。
@@ -119,6 +123,8 @@ Session 权限目录要求存在当前所有者。撤下 runtime 时，先移除
 
 <a id="workspace-and-session-lists"></a>
 ## Workspace 与 Session 列表
+
+修改远端 Workspace 时，客户端先准备所属 Runtime，再使用原始 Workspace ID 提交。只有来自同一 Runtime 的非空 Session 摘要能清除该草稿。
 
 已认证的 Web 客户端按账户、运行时和作用域保存侧栏预览，有效期为 24 小时。Host 的实时会话列表确认成员资格后，客户端才会打开已保存的会话正文。仅已获 Host 确认的工作区改动和归档状态会写入侧栏缓存。退出或切换账户时，浏览器会清除两层存储。
 
@@ -193,7 +199,7 @@ Sessions Pool 保存当前账号下已连接且已核验的 Runtime 和电脑组
 <a id="conversation-assembly"></a>
 ## Conversation 组装
 
-每个 `Session` 都把连续事件窗口交给 `ConversationNodeAssembler`。`open()` 与 `loadOlder()` 在该会话尚未补全时请求 `detail: 'conversation'`；`ensureHistoryDetail()` 拉取 `detail: 'full'` 并按 seq 合并。窗口的 `baseSeq` 与尾部包含 `omittedSpans`，因此 conversation 档空洞不是 mux 缺口（[两档会话历史传输](../../../.agents/notes/implemented/architecture/2026-08-18-conversation-history-tier.zh.md)）。处于舞台的会话从 `historyWindowMode: 'tail'` 开始；接受 prompt 或观察到 `running` 后在后台最多补齐 `LIVE_HISTORY_RETAINED_PAGES` 页更早页面（[有界活动窗口](../../../.agents/notes/implemented/bug-fix/2026-09-03-bounded-live-window-and-incremental-reconnect.zh.md)），空闲且处于舞台的阅读器接近顶部时会自动请求一页更早历史。较早历史控件在自动分页失败或触及上限时保留为无障碍重试入口。释放最后一个引用会销毁浏览器窗口；再次获取引用时重新读取尾页。模型请求和实时事件流不等待补齐。普通会话在第一页完成后还会异步请求有界的 `session.historyIndex`；索引只包含轮次范围和简短预览，尚未驻留的标记会先读取所需的更早页面再跳转。插件注册业务 Definition，把单个事件映射为稳定的 `{kind, id}`，在唯一 start 事件处创建 State，折叠有关联的 update，再为已注册的视图目标构造最终节点。Assembler 负责 Context 索引、只读前序 Context 查询，以及引用稳定的 Turn/Step Location 索引。实时 append 只对每个 Definition 求值一次，并且只更新命中的 Context；加载更早分页时保留已有 Context 与节点身份，只匹配新 prepend 的事件，并重放前序依赖或 Location 事实发生变化的 Context。完整替换仅用于首次打开、舞台重进、对仍在加载的窗口的重连，以及恢复的尾页不再与窗口相接的情况；对已打开窗口的重连和其余缺口修复都会把恢复的尾页合并进现有窗口，不会丢弃已显示历史。
+每个 `Session` 都把连续事件窗口交给 `ConversationNodeAssembler`。`open()` 与 `loadOlder()` 在该会话尚未补全时请求 `detail: 'conversation'`；`ensureHistoryDetail()` 拉取 `detail: 'full'` 并按 seq 合并。窗口的 `baseSeq` 与尾部包含 `omittedSpans`，因此 conversation 档空洞不是 mux 缺口（[两档会话历史传输](../../../.agents/notes/implemented/architecture/2026-08-18-conversation-history-tier.zh.md)）。处于舞台的会话从 `historyWindowMode: 'tail'` 开始；接受 prompt 或观察到 `running` 后在后台最多补齐 `LIVE_HISTORY_RETAINED_PAGES` 页更早页面（[有界活动窗口](../../../.agents/notes/implemented/bug-fix/2026-09-03-bounded-live-window-and-incremental-reconnect.zh.md)），空闲且处于舞台的阅读器接近顶部时会自动请求一页更早历史。较早历史控件在自动分页失败或触及上限时保留为无障碍重试入口。释放最后一个引用会销毁浏览器窗口；再次获取引用时重新读取尾页。模型请求和实时事件流不等待补齐。普通会话在第一页完成后还会异步请求有界的 `session.historyIndex`；索引只包含轮次范围和简短预览，尚未驻留的标记会先读取所需的更早页面再跳转。插件注册业务 Definition，把单个事件映射为稳定的 `{kind, id}`，在唯一 start 事件处创建 State，折叠有关联的 update，再为已注册的视图目标构造最终节点。Assembler 负责 Context 索引、只读前序 Context 查询，以及引用稳定的 Turn/Step Location 索引。实时 append 只对每个 Definition 求值一次，并且只更新命中的 Context；加载更早分页时保留已有 Context 与节点身份，只匹配新 prepend 的事件，并重放前序依赖或 Location 事实发生变化的 Context。恢复尾页的序号与已打开窗口相接时，重连会将尾页合并进窗口。两者不相接时，处于舞台的会话最多向前读取三页，只有这些页连续接上已加载窗口才一起合并。读取的页面无法在上限内接上窗口，或会话不在舞台上时，恢复会安装已读到的尾页。
 
 `IncrementalAssistantBlocks` 用追加的 chunk 片段维护助手输出。文本、推理和工具参数前缀只在消费方请求快照时拼接并清理，因此长流不会在每个 chunk 上复制完整前缀。
 
@@ -203,7 +209,7 @@ Assistant 尝试退役时会移除其瞬时匹配，仅重放受影响的 Contex
 
 已打开的 Session 在后台修复历史期间继续显示序号连续的实时事件。本地历史覆盖重连基线的持久游标后，恢复当前回复的流式前缀。后续为同一水位发出的请求复用正在读取的历史。遇到真实缺口时，先补齐缺失区间，再显示后续事件。
 
-多电脑受管连接恢复时，已打开的根对话收到已验证的 Mux 订阅后即可继续显示。当前窗口已覆盖游标时无需读取历史。缺少的事件通过原账号、Runtime 和所属电脑的一次预备尾页读取补齐。历史页和对话保持事件顺序，新的 Host 元数据和交互请求等到状态流打开后再交付。
+多电脑受管连接恢复时，已打开的根对话收到已验证的 Mux 订阅后即可继续显示。当前窗口已覆盖游标时无需读取历史。缺少的事件通过原账号、Runtime 和所属电脑的预备历史读取补齐。历史页和对话保持事件顺序，新的 Host 元数据和交互请求等到状态流打开后再交付。
 
 Definition 作者只根据当前事件完成匹配，为每条关联事件提供稳定业务 id，并保证 update 能按日志 `seq` 回放；renderer 只消费最终 Node data 与受限 Location value，不扫描 Session 或 Chat 集合。完整注册和分页路径见 [Conversation Node 实操手册](../../../docs/cookbook/adding-a-conversation-node.zh.md)。
 

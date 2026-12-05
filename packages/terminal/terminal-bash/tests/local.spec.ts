@@ -321,6 +321,20 @@ const hasPwsh = spawnSync(
 ).status === 0
 
 describe.skipIf(!hasPwsh)('terminal-bash pwsh real shell', () => {
+  it.skipIf(process.platform !== 'win32')('distinguishes the Windows line editor from Read-Host input and background work', async () => {
+    const { ctx, root, agent } = await harness('danger-full-access', { idleSilenceMs: 500, timeoutMs: 8_000 }, 'pwsh')
+    const terminal = await ctx.terminals.spawn(agent, { type: 'shell', name: 'console', cwd: root })
+    const send = (text: string) => ctx.terminals.startSend(agent, terminal.sessionId, { text, submit: true }).done
+    expect((await send("$answer=Read-Host ('windows-'+'input'); Write-Output ('received '+$answer)")).waitReason).toBe('inferred_idle')
+    const resumed = await send('hello')
+    expect(resumed.waitReason).toBe('stdin_read')
+    expect(resumed.viewport).toContain('received hello')
+    const background = await send('$job = Start-Job { Start-Sleep -Seconds 20 }')
+    expect(background.waitReason).toBe('stdin_read')
+    expect((await send('$job | Stop-Job; $job | Remove-Job')).waitReason).toBe('stdin_read')
+    await ctx.terminals.kill(agent, terminal.sessionId)
+  }, 30_000)
+
   it.each([false, true])('bootstraps a persistent pwsh, persists state, and scrubs secrets (hold command: %s)', async (holdCommand) => {
     const previous = process.env.DSH_TEST_SECRET
     process.env.DSH_TEST_SECRET = 'must-not-leak'

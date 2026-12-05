@@ -14,7 +14,7 @@ import type { CompactionResult } from './types.ts'
 
 export type { CompactionResult } from './types.ts'
 export { CompactionId } from './brand.ts'
-export { toolPairingBalancedAfter, toolPairingBalancedBefore } from './tool-pairing.ts'
+export { ToolPairingIndex, toolPairingBalancedAfter, toolPairingBalancedBefore } from './tool-pairing.ts'
 // The checkpoint source constructor and predicate are declared on the cordis-free
 // `./checkpoint` leaf so client and wire programs can name them without this
 // root's Context merge; the root stays the host-side entry point for both.

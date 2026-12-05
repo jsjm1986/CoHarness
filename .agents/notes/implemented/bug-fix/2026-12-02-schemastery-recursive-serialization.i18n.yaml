@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-02-schemastery-recursive-serialization.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-02-schemastery-recursive-serialization.md
+document:
+  en: 93e1e7f738dc19e6e8db4c5ffcb9aa31f1e9d1f1
+  zh: 365a43fbdf4f2893fb870f38385ac80086c5f276
+/agent-note-serialize-nested-recursive-schemastery-schemas:
+  en: 68a16c88888bfe45
+  zh: c6e656581486edaf
+/agent-note-serialize-nested-recursive-schemastery-schemas/problem:
+  en: 34e0235ee16719ac
+  zh: 0708ac1e414aefe4
+/agent-note-serialize-nested-recursive-schemastery-schemas/decision:
+  en: ede6a8a883456f2f
+  zh: 57db366f58d0fb29
+/agent-note-serialize-nested-recursive-schemastery-schemas/alternatives-considered:
+  en: 10e4d55c3bc527a9
+  zh: 80d7e7f04a21d2c7
+/agent-note-serialize-nested-recursive-schemastery-schemas/consequences:
+  en: aabd4943845c7fb9
+  zh: bb992e5c6a51e104

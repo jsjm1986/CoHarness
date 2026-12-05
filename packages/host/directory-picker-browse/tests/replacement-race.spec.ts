@@ -16,18 +16,19 @@ const fault = vi.hoisted(() => ({
 
 vi.mock('node:fs', async (original) => {
   const actual = await original<typeof import('node:fs')>()
-  const resolvePath = (...args: Parameters<typeof actual.realpathSync>) => {
-    const path = actual.realpathSync(...args)
-    if (args[0] === fault.path && fault.swap !== undefined) {
-      const swap = fault.swap
-      fault.swap = undefined
-      fault.attempted = true
-      swap()
-      fault.swapped = true
-    }
-    return path
+  const resolvePath = (path: string, callback: (error: NodeJS.ErrnoException | null, resolved: string) => void): void => {
+    actual.realpath.native(path, (error, resolved) => {
+      if (error === null && path === fault.path && fault.swap !== undefined) {
+        const swap = fault.swap
+        fault.swap = undefined
+        fault.attempted = true
+        swap()
+        fault.swapped = true
+      }
+      callback(error, resolved)
+    })
   }
-  return { ...actual, realpathSync: Object.assign(resolvePath, { native: actual.realpathSync.native }) }
+  return { ...actual, realpath: Object.assign(vi.fn(actual.realpath), { native: resolvePath }) }
 })
 
 let root: string, owned: string, foreign: string, context: Context

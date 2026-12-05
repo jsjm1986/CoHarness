@@ -311,11 +311,23 @@ describe('connection status surface', () => {
       await reloading
       expect(mockConnect).toHaveBeenCalledTimes(1)
       expect(connectionStatusOf(fiber)).toBe(handle)
-      expect(handle.closure()).toEqual({
+      const blockedClosure = handle.closure()
+      expect(blockedClosure).toEqual({
         closeConfirmed: mode === 'cleanup-error',
         cleanupError: mode === 'cleanup-error' ? 'Error: transport cleanup failed' : 'Error: MCP cleanup did not settle',
       })
       expect(ctx.tools.schemas()).toEqual([])
+
+      mockClose.mockImplementation(function (this: { transport?: Transport }) {
+        this.transport?.onclose?.()
+        return Promise.resolve()
+      })
+      const replacement = await ctx.plugin(McpClient, config)
+      const replacementStatus = connectionStatusOf(replacement)
+      expect(replacementStatus?.current().state).toBe('connected')
+      expect(replacementStatus).not.toBe(handle)
+      expect(handle.closure()).toEqual(blockedClosure)
+      await replacement.dispose()
     } finally {
       vi.useRealTimers()
     }

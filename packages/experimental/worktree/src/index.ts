@@ -13,12 +13,12 @@ import type {} from '@deepseek-ai/dsh-working-directory'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import { installSettingsSection, settingsNamespace } from '@deepseek-ai/dsh-settings'
 import { WorktreeReclamation } from './archive.ts'
-import { PREPARE_DIRECTORY } from './directory.ts'
+import { CHECK_DIRECTORY, PREPARE_DIRECTORY } from './directory.ts'
 import { generatedWorktreeName } from './name.ts'
 import { runCommand, scanCommand } from './process.ts'
 import type { ProcessConfig } from './process.ts'
 import { CREATED_RECORD, worktreeProjection } from './projection.ts'
-import { checkoutIdentity, registration, removeCheckout } from './removal.ts'
+import { checkoutIdentity, checkoutPool, registration, removeCheckout } from './removal.ts'
 import type { GitScan } from './removal.ts'
 import type {
   CreatedWorktree, CreateWorktreePhase, CreateWorktreeRequest, RestoredWorktree, RestoreWorktreeRequest, WorktreeCleanup,
@@ -35,6 +35,8 @@ export type { WorktreeProjectionState } from './projection.ts'
 export interface Config {
   /** Keep every checkout when its Session is archived; editable live from the Plugins page. */
   retainOnArchive: Volatile<boolean>
+  /** Number of completed archive results available to late observers. Pending attempts always remain available. */
+  maxCleanupResults?: number
   /** Relative checkout pool inside the source repository. */
   directory?: string
   /** Prefix for automatically generated branch and checkout names. */
@@ -87,6 +89,7 @@ export class WorktreeService extends Service {
 
   static Config = z.object({
     retainOnArchive: z.boolean().default(false).volatile(),
+    maxCleanupResults: z.number().min(1).step(1).default(256),
     directory: z.string().default('.agents/worktrees'),
     namePrefix: z.string().default('dsh-'),
     gitCommand: z.string().default('git'),
@@ -140,10 +143,10 @@ export class WorktreeService extends Service {
     this.ctx.inject(['workspaceRegistry', 'sessionQuery', 'sessions', 'workingDirectory', 'sandboxPolicy'], (scope) => {
       const reclamation = new WorktreeReclamation(scope, {
         retainOnArchive: () => this.retainOnArchive(),
-        exclusiveCheckout: (path, body) => this.exclusiveCheckout(path, body),
+        exclusiveCheckout: (path, sshTarget, body) => this.exclusiveCheckout(path, sshTarget, body),
         removeCheckout: (session, request, signal, admit) => this.removeCheckout(session, request, signal, admit),
         projectionState: session => this.ctx.sessionProjections.stateOf(session, 'worktree'),
-      })
+      }, this.config.maxCleanupResults)
       this.reclamation = reclamation
       scope.effect(() => () => { this.reclamation = undefined })
     })
@@ -201,7 +204,8 @@ export class WorktreeService extends Service {
   ): Promise<RestoredWorktree> {
     const operationSignal = signal === undefined ? this.lifetime.signal : AbortSignal.any([this.lifetime.signal, signal])
     operationSignal.throwIfAborted()
-    const operation = this.exclusiveCheckout(request.path, () => this.restoreCheckout(agent, request, operationSignal, onPhase))
+    const operation = this.exclusiveCheckout(request.path, agent.session.header.sshTarget,
+      () => this.restoreCheckout(agent, request, operationSignal, onPhase))
     this.pending.add(operation)
     try {
       return await operation
@@ -215,7 +219,7 @@ export class WorktreeService extends Service {
    * starts one. Absent without the Workspace and query providers.
    * @param session - archived Session whose cleanup is read.
    * @param revision - null reads at once; a matching revision waits for that attempt to settle.
-   * @returns the attempt state, or null when none exists, the revision was superseded, or the service is stopping.
+   * @returns the attempt state, or null when no result is retained, the revision was superseded, or the service is stopping.
    */
   async cleanupOf(session: Session, revision: number | null): Promise<WorktreeCleanup | null> {
     return await this.reclamation?.cleanupOf(session, revision) ?? null
@@ -238,11 +242,12 @@ export class WorktreeService extends Service {
     try { return await operation } finally { this.pending.delete(operation) }
   }
 
-  private exclusiveCheckout<T>(path: string, body: () => Promise<T>): Promise<T> {
-    const operation = (this.checkouts.get(path) ?? Promise.resolve()).then(body)
+  private exclusiveCheckout<T>(path: string, sshTarget: number | undefined, body: () => Promise<T>): Promise<T> {
+    const key = JSON.stringify([sshTarget, path])
+    const operation = (this.checkouts.get(key) ?? Promise.resolve()).then(body)
     const tail = operation.then(() => {}, () => {})
-    this.checkouts.set(path, tail)
-    void tail.then(() => { if (this.checkouts.get(path) === tail) this.checkouts.delete(path) })
+    this.checkouts.set(key, tail)
+    void tail.then(() => { if (this.checkouts.get(key) === tail) this.checkouts.delete(key) })
     return operation
   }
 
@@ -272,17 +277,22 @@ export class WorktreeService extends Service {
     const baseCommit = base.stdout.trim()
     const existing = await run(repositoryRoot, ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`], [0, 1])
     if (existing.exitCode === 0) throw new Error(`worktree branch already exists: ${branch}`)
-    const pool = await this.ctx.fs.resolve(this.config.directory, { cwd: repositoryRoot, signal })
+    const pool = await checkoutPool(this.ctx, this.config.directory, rootTarget, signal)
+    if (pool === null) throw new Error('worktree pool must be a directory inside the source repository without symbolic links')
     const poolPath = this.ctx.fs.processPath(pool)
     const destination = await this.ctx.fs.resolve(branch, { cwd: poolPath, signal })
+    if (pool.targetKey === destination.targetKey || !this.ctx.fs.contains(pool, destination)) throw new Error('worktree path must be inside the configured pool')
     const path = this.ctx.fs.processPath(destination)
     if (await this.ctx.fs.lstat(path, undefined, signal) !== undefined) throw new Error(`worktree path already exists: ${path}`)
     try {
-      await this.prepareDirectory(policy, repositoryRoot, poolPath, path, signal)
+      const allocated = await this.prepareDirectory(policy, repositoryRoot, path, branch, signal)
+      await this.verifyAllocatedDirectory(policy, path, allocated, signal)
       await run(repositoryRoot, ['--work-tree', repositoryRoot, 'worktree', 'add', '--no-checkout', '-b', branch, '--', path, baseCommit])
       const overrides = await filterOverrides(run, path)
       onPhase?.('checkout')
-      await run(path, ['--work-tree', path, 'reset', '--hard', '--no-recurse-submodules', baseCommit], undefined, overrides)
+      await this.verifyAllocatedDirectory(policy, path, allocated, signal)
+      await run(path, ['--work-tree', '.', 'reset', '--hard', '--no-recurse-submodules', baseCommit], undefined, overrides)
+      await this.verifyAllocatedDirectory(policy, path, allocated, signal)
       const canonicalPath = await this.ctx.workingDirectory.set(agent, path, signal)
       const created: CreatedWorktree = { path: canonicalPath, branch, baseCommit, repositoryRoot }
       appendPluginRecord(agent.session, CREATED_RECORD, created)
@@ -298,6 +308,7 @@ export class WorktreeService extends Service {
     signal: AbortSignal,
     onPhase: ((phase: CreateWorktreePhase) => void) | undefined,
   ): Promise<RestoredWorktree> {
+    signal.throwIfAborted()
     onPhase?.('prepare')
     const policy = this.ctx.sandboxPolicy.resolve({ session: agent.session })
     const run = this.gitRunner(policy, signal)
@@ -318,15 +329,17 @@ export class WorktreeService extends Service {
     const existing = await run(repositoryRoot, ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`], [0, 1])
     const branchRecreated = existing.exitCode !== 0
     try {
-      const pool = await this.ctx.fs.resolve(this.config.directory, { cwd: repositoryRoot, signal })
-      await this.prepareDirectory(policy, repositoryRoot, this.ctx.fs.processPath(pool), path, signal)
+      const allocated = await this.prepareDirectory(policy, repositoryRoot, path, undefined, signal)
+      await this.verifyAllocatedDirectory(policy, path, allocated, signal)
       await run(repositoryRoot, [
         '--work-tree', repositoryRoot, 'worktree', 'add', '--no-checkout',
         ...branchRecreated ? ['-b', branch, '--', path, baseCommit] : ['--', path, branch],
       ])
       const overrides = await filterOverrides(run, path)
       onPhase?.('checkout')
-      await run(path, ['--work-tree', path, 'reset', '--hard', '--no-recurse-submodules', 'HEAD'], undefined, overrides)
+      await this.verifyAllocatedDirectory(policy, path, allocated, signal)
+      await run(path, ['--work-tree', '.', 'reset', '--hard', '--no-recurse-submodules', 'HEAD'], undefined, overrides)
+      await this.verifyAllocatedDirectory(policy, path, allocated, signal)
       return { path, branchRecreated }
     } catch (error) {
       throw new Error(`Could not restore worktree ${branch} at ${path}. Any created checkout and branch are retained. ${error instanceof Error ? error.message : String(error)}`, { cause: error })
@@ -350,16 +363,31 @@ export class WorktreeService extends Service {
     return [this.config.gitCommand, '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', ...args]
   }
 
+  private async verifyAllocatedDirectory(
+    policy: SandboxExecutionPolicy, path: string, allocated: string, signal: AbortSignal,
+  ): Promise<void> {
+    const actual = await this.ctx.fs.resolve(path, { signal })
+    const info = await this.ctx.fs.stat(actual, signal, { directoryIdentity: true })
+    if (this.ctx.fs.processPath(actual) !== path || info?.type !== 'directory'
+      || (info.directoryIdentity !== undefined && info.directoryIdentity.join(':') !== allocated)) {
+      throw new Error('worktree directory changed after allocation')
+    }
+    if (info.directoryIdentity !== undefined) return
+    await runCommand(this.ctx, this.config, policy, path,
+      [this.config.nodeCommand, '--input-type=module', '-e', CHECK_DIRECTORY, allocated], signal)
+  }
+
   /** Allocate the checkout directory exclusively inside the pool, creating a self-ignoring pool when it is new. */
   private async prepareDirectory(
     policy: SandboxExecutionPolicy,
     repositoryRoot: string,
-    poolPath: string,
     path: string,
+    branch: string | undefined,
     signal: AbortSignal,
-  ): Promise<void> {
-    await runCommand(this.ctx, this.config, policy, repositoryRoot,
-      [this.config.nodeCommand, '--input-type=module', '-e', PREPARE_DIRECTORY, poolPath, path], signal)
+  ): Promise<string> {
+    const { stdout } = await runCommand(this.ctx, this.config, policy, repositoryRoot,
+      [this.config.nodeCommand, '--input-type=module', '-e', PREPARE_DIRECTORY, this.config.directory, path, ...branch === undefined ? [] : [branch]], signal)
+    return stdout
   }
 }
 

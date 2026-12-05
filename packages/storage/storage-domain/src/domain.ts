@@ -108,8 +108,8 @@ export interface Domain<S extends DomainSpec> {
   table<N extends keyof S['tables'] & string>(name: N): KvTable<TableKeyOf<S, N>, TableValueOf<S, N>>
 
   /**
-   * Close this domain: reject new writes immediately, drain already-queued
-   * writes (their events still emit), release the backend unit, then free
+   * Close this domain: drain the registered owner, reject new writes, drain
+   * queued writes (their events still emit), release the backend unit, then free
    * the domain name for a later open. Idempotent — repeated calls share one
    * teardown. The consumer owns this call (typically as its own `ctx.effect`
    * disposer); the facility closes any domain left open when it unmounts.
@@ -147,7 +147,7 @@ export class DomainImpl {
 
   /** Tail of the write chain; every link settles (rejections are observed by the caller's slice). */
   private chain: Promise<void> = Promise.resolve()
-  /** Set when close begins: new writes reject while already-queued writes drain. */
+  /** Set after the owner drain: new writes reject while queued writes drain. */
   private disposing = false
   /** Set when close finishes (chain drained, unit closed): reads reject from here on. */
   private closed = false
@@ -164,6 +164,7 @@ export class DomainImpl {
    * when the medium held none; `undefined` when the spec declares no global.
    * @param onClosed - Facility hook run once after teardown completes; frees
    * the domain name for a later open.
+   * @param drainOwner - Optional owner drain that can still write to the unit.
    */
   constructor(
     private readonly ctx: Context,
@@ -172,6 +173,7 @@ export class DomainImpl {
     records: Map<string, Map<string, unknown>>,
     globalValue: unknown,
     private readonly onClosed: () => void,
+    private readonly drainOwner?: () => Promise<void>,
   ) {
     this.name = spec.name
     const host: TableHost = {
@@ -223,8 +225,7 @@ export class DomainImpl {
   }
 
   /**
-   * Close this domain: reject new writes immediately, drain already-queued
-   * writes (their events still emit), close the unit, then free the name via
+   * Drain the registered owner and queued writes, close the unit, then free the name via
    * the facility hook. Idempotent — repeated calls share one teardown.
    * @returns resolution after the unit is released.
    */
@@ -234,13 +235,19 @@ export class DomainImpl {
   }
 
   private async runClose(): Promise<void> {
+    const failures: unknown[] = []
+    try { if (this.drainOwner !== undefined) await this.drainOwner() }
+    catch (error: unknown) { failures.push(error) }
     this.disposing = true
-    // Chain links never reject (each is settled via then(noop, noop)), so
-    // this await is a pure drain barrier.
     await this.chain
-    await this.unit.close()
-    this.closed = true
-    this.onClosed()
+    try { await this.unit.close() }
+    catch (error: unknown) { failures.push(error) }
+    finally {
+      this.closed = true
+      this.onClosed()
+    }
+    if (failures.length === 1) throw failures[0]
+    if (failures.length > 1) throw new AggregateError(failures, `domain '${this.name}' failed to close`)
   }
 
   /**

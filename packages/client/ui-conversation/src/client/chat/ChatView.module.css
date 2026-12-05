@@ -17,6 +17,9 @@
   --chat-jump-gap: var(--dsw-space-1);
   flex: 1 1 auto;
   min-height: 0;
+  /* Disabled on every scroller ChatView may restore against — see
+     ConversationRoot's scrollBody for the full rationale. */
+  overflow-anchor: none;
   overflow-y: auto;
   /* The end inset holds the jump button beside the transcript, including when
      message actions reach the edge of a narrow pane. */

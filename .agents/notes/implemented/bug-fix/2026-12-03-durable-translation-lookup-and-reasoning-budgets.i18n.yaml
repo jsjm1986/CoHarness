@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for 2026-12-03-durable-translation-lookup-and-reasoning-budgets.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-03-durable-translation-lookup-and-reasoning-budgets.md
+document:
+  en: 29c9b812d06f4a9404567aa6c8a9bef9b956f5bb
+  zh: 3217e3227c6c670b98f33add828e92ebfcd970eb
+/agent-note-keep-translation-admission-tied-to-committed-session-data:
+  en: c6d382fb0d729a51
+  zh: 8c1c35efe3585c52
+/agent-note-keep-translation-admission-tied-to-committed-session-data/problem:
+  en: 7289671afd1166a7
+  zh: 4074552b2890ab4b
+/agent-note-keep-translation-admission-tied-to-committed-session-data/decision:
+  en: 0652a43fc160d8f6
+  zh: 5b567ad704eafbb1
+/agent-note-keep-translation-admission-tied-to-committed-session-data/alternatives-considered:
+  en: 07b36342201973a3
+  zh: f10c63129627bc15
+/agent-note-keep-translation-admission-tied-to-committed-session-data/consequences:
+  en: 341a8de28e6739dc
+  zh: 3cbc6f0d674ef986
+/agent-note-keep-translation-admission-tied-to-committed-session-data/verification:
+  en: 66736f8de280079c
+  zh: 8d065062d5688024

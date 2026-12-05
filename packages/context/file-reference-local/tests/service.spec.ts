@@ -103,6 +103,44 @@ describe('LocalFileReferenceService', () => {
     expect(renderPrompt(await ctx.systemPrompt.assemble())).not.toContain(FILE_REFERENCE_PROMPT)
   })
 
+  it('does not establish a new index when directory resolution outlives withdrawal', async () => {
+    const ctx = await harness()
+    const { agent } = await stubAgent(ctx)
+    const fiber = await ctx.plugin(LocalFileReferenceService)
+    const directory = Promise.withResolvers<string>()
+    const ensure = vi.spyOn(ctx.workingDirectory, 'ensure').mockReturnValue(directory.promise)
+    const suggest = vi.spyOn(WorkspaceFileSearch.prototype, 'list')
+    try {
+      const pending = ctx.fileReferences.list(agent, 'README', new AbortController().signal)
+      const refused = expect(pending).rejects.toThrow('file reference service disposed')
+      await fiber.dispose()
+      directory.resolve(agent.session.header.cwd!)
+      await refused
+      expect(ensure).toHaveBeenCalledOnce()
+      expect(suggest).not.toHaveBeenCalled()
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it('discards suggestions when the Agent retires during directory lookup', async () => {
+    const ctx = await harness()
+    const { agent, dispose } = await stubAgent(ctx)
+    const directory = Promise.withResolvers<string>()
+    const ensure = vi.spyOn(ctx.workingDirectory, 'ensure').mockReturnValue(directory.promise)
+    const list = vi.spyOn(WorkspaceFileSearch.prototype, 'list')
+    try {
+      await ctx.plugin(LocalFileReferenceService)
+      const pending = ctx.fileReferences.list(agent, 'README', new AbortController().signal)
+      expect(ensure).toHaveBeenCalledOnce()
+      await dispose()
+      directory.resolve(agent.session.header.cwd!)
+      await expect(pending).resolves.toEqual([])
+      expect(list).not.toHaveBeenCalled()
+    } finally {
+      directory.resolve(agent.session.header.cwd!)
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('rebuilds completion from the current directory after a Session directory change', async () => {
     const ctx = await harness()
     try {

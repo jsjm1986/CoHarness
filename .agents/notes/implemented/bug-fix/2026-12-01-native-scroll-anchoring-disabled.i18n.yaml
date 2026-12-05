@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-01-native-scroll-anchoring-disabled.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-01-native-scroll-anchoring-disabled.md
+document:
+  en: 0549c257de0ef3a5eb86991022dc5f5e33216259
+  zh: 452fb40c4b56aa41c884dacd9e5d54bbf5c3e539
+/agent-note-native-scroll-anchoring-disabled-on-conversation-scrollers:
+  en: bea04dd398160ff5
+  zh: 88b18e7c674563d1
+/agent-note-native-scroll-anchoring-disabled-on-conversation-scrollers/problem:
+  en: 2aab33d000adb6d4
+  zh: 8a831fc366e0504a
+/agent-note-native-scroll-anchoring-disabled-on-conversation-scrollers/decision:
+  en: 8026555757eba026
+  zh: 721082fc613efef7
+/agent-note-native-scroll-anchoring-disabled-on-conversation-scrollers/alternatives-considered:
+  en: 8d57bc8a8ca63f49
+  zh: 819851e6dc88c9fb
+/agent-note-native-scroll-anchoring-disabled-on-conversation-scrollers/consequences:
+  en: 90f5ebd1cb836111
+  zh: c9690b6d1766129f

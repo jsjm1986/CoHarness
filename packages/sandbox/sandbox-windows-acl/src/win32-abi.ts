@@ -105,6 +105,16 @@ export const FILE_SHARE_WRITE = 0x00000002
 export const FILE_SHARE_DELETE = 0x00000004
 /** CreateFile disposition that opens or creates the file. */
 export const OPEN_ALWAYS = 4
+/** Access the final file object even when it is a reparse point. */
+export const FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000
+/** File attribute for a directory. */
+export const FILE_ATTRIBUTE_DIRECTORY = 0x00000010
+/** File attribute for a reparse point. */
+export const FILE_ATTRIBUTE_REPARSE_POINT = 0x00000400
+/** FILE_INFO_BY_HANDLE_CLASS selector for FILE_ATTRIBUTE_TAG_INFO. */
+export const FileAttributeTagInfo = 9
+/** FILE_ATTRIBUTE_TAG_INFO byte length. */
+export const FILE_ATTRIBUTE_TAG_INFO_SIZE = 8
 /** LockFileEx exclusive-lock flag. */
 export const LOCKFILE_EXCLUSIVE_LOCK = 0x2
 /** LockFileEx immediate-failure flag. */

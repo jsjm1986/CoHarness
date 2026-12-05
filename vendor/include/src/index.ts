@@ -179,6 +179,7 @@ export class Include extends EntryTree {
   private writeTask?: NodeJS.Timeout | undefined
   private pendingWrite?: EntryOptions[]
   private writeQueue: Promise<void> = Promise.resolve()
+  private stopping?: Promise<void>
 
   constructor(ctx: Context, public config: Include.Config) {
     super(ctx)
@@ -198,12 +199,26 @@ export class Include extends EntryTree {
       // config ourselves — `Fiber.update` only assigns `this.config` behind
       // `next()`, and a stale `this.config.patches` would make the next
       // `refresh()` re-apply the old overlay.
-      this.config = config
-      this.root.update(this.applyPatches(this.data!, config.patches)).catch((error) => {
+      this.mutate(async () => {
+        this.config = config
+        await this.root.update(this.applyPatches(this.data!))
+      }).catch((error) => {
         this.ctx.logger.warn('config update at %C failed', this.filename)
         this.ctx.logger.warn(error)
       })
     })
+  }
+
+  private mutate(operation: () => Promise<void>): Promise<void> {
+    if (this.stopping) return Promise.resolve()
+    const prior = this.pendingUpdate ?? Promise.resolve()
+    const task = prior.then(operation)
+    const settled = (): void => {
+      if (this.pendingUpdate === tail) this.pendingUpdate = undefined
+    }
+    const tail = task.then(settled, settled)
+    this.pendingUpdate = tail
+    return task
   }
 
   private async checkAccess() {
@@ -248,6 +263,11 @@ export class Include extends EntryTree {
   }
 
   async* [Service.init]() {
+    yield () => this.stop()
+    await this.mutate(() => this.initialize())
+  }
+
+  private async initialize() {
     try {
       await this.read()
     } catch (error) {
@@ -263,11 +283,15 @@ export class Include extends EntryTree {
       }
     }
 
-    yield () => this.stop()
     await this.root.update(this.applyPatches(this.data!))
   }
 
-  async stop() {
+  stop() {
+    return this.stopping ??= this.drainAndStop()
+  }
+
+  private async drainAndStop() {
+    await this.pendingUpdate
     try {
       await this.flushWrite()
     } finally {
@@ -283,8 +307,9 @@ export class Include extends EntryTree {
    */
   async refresh() {
     try {
-      if (!await this.read()) return
-      await this.root.update(this.applyPatches(this.data!))
+      await this.mutate(async () => {
+        if (await this.read()) await this.root.update(this.applyPatches(this.data!))
+      })
     } catch (error) {
       this.ctx.logger.warn('config reload at %C failed; keeping the running tree', this.filename)
       this.ctx.logger.warn(error)

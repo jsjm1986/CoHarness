@@ -2,6 +2,7 @@ import { readFileSync, realpathSync, statSync } from 'node:fs'
 import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from 'node:http'
 import { extname, join, resolve, sep } from 'node:path'
 import Negotiator from 'negotiator'
+import { TOP_LEVEL_FRAME_POLICY } from './html.ts'
 
 const gatewayRoot = resolve(import.meta.dirname, '..')
 
@@ -91,6 +92,7 @@ export function serveAdmin(
   // `private` keeps the authenticated bundle out of shared caches.
   const cache = spa ? 'no-store' : 'private, max-age=31536000, immutable'
   const headers: OutgoingHttpHeaders = { 'content-type': type, 'cache-control': cache }
+  if (spa) headers['content-security-policy'] = TOP_LEVEL_FRAME_POLICY
   let selectedFile = fileReal
   if (ext === '.js' || ext === '.css') {
     headers.vary = 'accept-encoding'

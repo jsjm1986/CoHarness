@@ -1,4 +1,5 @@
 import type { CollaborationComputer, CollaborationComputerId } from './collaboration-client.ts'
+import { menuVisibility } from './collaboration-client.ts'
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import {
@@ -142,6 +143,11 @@ export function ScopeControl({
   const pageRef = useRef<HTMLDivElement>(null)
   const backRef = useRef<HTMLButtonElement>(null)
   const phone = useMediaQuery('(max-width: 767px)')
+  useEffect(() => {
+    if (open && state.contextVerified && state.environments === undefined && !state.environmentsLoading && !state.environmentsError) {
+      void loadEnvironments?.()
+    }
+  }, [open, state.contextVerified, state.environments, state.environmentsLoading, state.environmentsError, loadEnvironments])
   useLayoutEffect(() => {
     if (!open || !wide) return
     backRef.current?.focus({ preventScroll: true })
@@ -583,7 +589,7 @@ export function ScopeControl({
       title={scopeTitle}
       disabled={state.scopeBusy}
       onClick={() => {
-        if (!open && state.environments === undefined && !state.environmentsLoading) void loadEnvironments?.()
+        if (!open && state.environments === undefined && state.environmentsError && !state.environmentsLoading) void loadEnvironments?.()
         setOpen(value => !value)
       }}
     >
@@ -934,7 +940,8 @@ export function ScopeControl({
               setProjectSettingsOpen(true)
               return
             }
-            stageVisibility(id.slice('visibility:'.length) as CollaborationVisibility)
+            const visibility = menuVisibility(id)
+            if (visibility !== undefined) stageVisibility(visibility)
           }}
           side="top"
           align="start"

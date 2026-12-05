@@ -15,6 +15,7 @@ it.each(['replaced', 'withdrawn'] as const)('refuses a market parser provider %s
   const withdraw = ctx.provide('resourceBudget', budget)
   class Manager extends Service {
     constructor(inner: Context) { super(inner, 'pluginManager') }
+    approvedMarketIndexes() { return undefined }
     listBundles() { return Promise.resolve([]) }
     listVersionExemptions() { return { exemptions: {}, warnings: [] } }
   }
@@ -66,6 +67,7 @@ it('keeps a market search pending through process admission and confirmed resour
   }
   class Manager extends Service {
     constructor(inner: Context) { super(inner, 'pluginManager') }
+    approvedMarketIndexes() { return undefined }
     listBundles() { return Promise.resolve([]) }
     listVersionExemptions() { return { exemptions: {}, warnings: [] } }
   }
@@ -103,6 +105,7 @@ it('refuses managed parsing when its resource provider has been withdrawn', asyn
   ctx.provide('resourceBudgetRequired', true)
   class Manager extends Service {
     constructor(inner: Context) { super(inner, 'pluginManager') }
+    approvedMarketIndexes() { return undefined }
     listBundles() { return Promise.resolve([]) }
     listVersionExemptions() { return { exemptions: {}, warnings: [] } }
   }

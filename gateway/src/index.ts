@@ -31,6 +31,9 @@ import { DOCUMENT_STORE_UNAVAILABLE_CODE, UserDocError } from '@deepseek-ai/dsh-
 import { prepareStewardWorktree } from './steward-worktree.ts'
 import type { Server } from 'node:http'
 import { join } from 'node:path'
+import { constants } from 'node:fs'
+import { open } from 'node:fs/promises'
+import { privateFileState } from './node-private-file.ts'
 import { createAdminApiHandler } from './admin-api.ts'
 import { PostgresAccountPreferencesService } from './postgres/account-preferences-service.ts'
 import { closeModelGovernanceRefresh, scheduleModelGovernanceRefresh } from './apply-model-governance.ts'
@@ -62,6 +65,7 @@ import {
 import { PostgresConversationStore } from './postgres/conversation-repository.ts'
 import { DesktopCoordinator } from './desktop-coordinator.ts'
 import { NodeArchiveRouter } from './node-archive-router.ts'
+import { ArchiveFileStaging } from './archive-file-staging.ts'
 import { createArchiveRuntimeReader } from './archive-runtime-reader.ts'
 import { PostgresDesktopCoordinatorRepository } from './postgres/desktop-coordinator-repository.ts'
 import { PostgresInstanceRepository } from './postgres/instance-repository.ts'
@@ -92,7 +96,7 @@ import { NodePrincipalDirectory } from './postgres/node-principal-directory.ts'
 import { PostgresAccessMonitor, scopeAccessMonitor } from './access-invalidation.ts'
 import { createPostgresPushService } from './push-notifications.ts'
 import { createRuntimeApiHandler, runtimeBearerToken } from './runtime-api.ts'
-import { isRuntimeResourceCompletionRequest, isRuntimeStreamControlRequest } from './runtime-request-path.ts'
+import { isRuntimeDesktopDetachRequest, isRuntimeResourceCompletionRequest, isRuntimeStreamControlRequest } from './runtime-request-path.ts'
 import { isRuntimeShutdownStorageRequest, type RuntimeDrain, type RuntimeDrainReport } from './runtime-shutdown.ts'
 import { GovernanceRebuildAdmission } from './governance-rebuild-admission.ts'
 import { GovernanceRebuildGateway } from './governance-rebuild-gateway.ts'
@@ -143,7 +147,7 @@ import { ReleaseAssets } from './release-assets.ts'
 import { releaseComboReader } from './release-combos.ts'
 import { GatewayPerformanceObserver } from './performance-observer.ts'
 import { createUsageIntakeServer } from './usage-intake.ts'
-import { removeBootstrapAdminPassword, writeBootstrapAdminPassword } from './bootstrap-admin.ts'
+import { BOOTSTRAP_ADMIN_USERNAME, removeBootstrapAdminPassword, writeBootstrapAdminPassword } from './bootstrap-admin.ts'
 import type { GatewayModelGovernanceService } from './services.ts'
 
 
@@ -335,6 +339,7 @@ const launcher = selectLauncher(cfg, () => ({
     projectRuntimesRoot: cfg.projectRuntimesRoot,
     projectPathRoots: cfg.projectPathRoots,
     execStart: cfg.dshCommand,
+    projectSupervisor: cfg.systemdProjectSupervisor,
     gatewayDir: cfg.gatewayDir,
     inaccessiblePaths: [
       cfg.runtimeCredentialDir,
@@ -343,6 +348,7 @@ const launcher = selectLauncher(cfg, () => ({
       cfg.webhookSecretKeyFile,
       cfg.tunnelCredentialKeyFile,
       cfg.bootstrapAdminPasswordFile,
+      ...(cfg.steward.readerDatabaseUrlFile === undefined ? [] : [cfg.steward.readerDatabaseUrlFile]),
     ],
     memoryMax: cfg.memoryMax,
     cpuQuota: cfg.cpuQuota,
@@ -390,7 +396,7 @@ const instances = new InstanceManager(instanceRepository, cfg, launcher, {
 instances.prepareRecovery = async () => { throw new RuntimeStartBlockedError('unavailable') }
 const desktops = new DesktopCoordinator(new PostgresDesktopCoordinatorRepository(context), instances, cfg.desktop, audit)
 await desktops.initialize()
-const archives = new NodeArchiveRouter(context, cfg.archiveRetentionDays,contentVolume)
+const archives = new NodeArchiveRouter(context, cfg.archiveRetentionDays,contentVolume,new ArchiveFileStaging(cfg.stateRoot))
 archives.setRuntimeReader(createArchiveRuntimeReader({ cfg, users, projects, instances, principals: principalKeys.signer,
   authorizeAdministrator: id => instanceRepository.authorizeAdministrator(id) }))
 
@@ -491,21 +497,42 @@ const tunnelAccess = new GatewayTunnelAccess({
   startupTimeoutMs: cfg.tunnelStartupTimeoutMs,
   closeTimeoutMs: cfg.tunnelCloseTimeoutMs,
   probeIntervalMs: cfg.tunnelProbeIntervalMs,
+  authorizeAdministrator: actorUserId => instanceRepository.authorizeAdministrator(actorUserId),
   envBinaryPath: cfg.cloudflaredBin,
 })
 const pluginState = new PostgresPluginState(context, contentVolume, nodeFiles)
 const pluginInventory = new PostgresPluginInventory(context, contentVolume)
-// Statements run on their own small pool: a session-state escape (deny-listed
-// functions, advisory locks, listeners) can then never reach a connection the
-// rest of the Gateway shares; journals still write through the main pool.
 const stewardStatementPool = createPostgresPool(databaseUrl, {
   max: 4,
   maxCheckoutQueue: cfg.databaseMaxCheckoutQueue,
   connectionTimeoutMillis: cfg.databaseConnectionTimeoutMs,
-  application_name: 'dsh-steward-query',
+  application_name: 'dsh-steward-write',
 })
 gatewayPools.add(stewardStatementPool)
-const stewardQuery = new StewardQueryService(context, cfg.steward.enabled, stewardStatementPool)
+async function stewardDatabaseReader(file: string | undefined) {
+  if (!cfg.steward.enabled) return undefined
+  if (file === undefined) {
+    console.warn('[gateway] Steward reads and previews require HGW_STEWARD_READ_DATABASE_URL_FILE')
+    return undefined
+  }
+  const handle = await open(file, constants.O_RDONLY | (process.platform === 'win32' ? 0 : constants.O_NOFOLLOW))
+  try {
+    if (await privateFileState(file, await handle.stat(), 8192) !== 'private') {
+      throw new Error('HGW_STEWARD_READ_DATABASE_URL_FILE must be a private regular file')
+    }
+    const url = (await handle.readFile('utf8')).trim()
+    if (url === '') throw new Error('HGW_STEWARD_READ_DATABASE_URL_FILE is empty')
+    return createPostgresPool(url, {
+      max: 4,
+      maxCheckoutQueue: cfg.databaseMaxCheckoutQueue,
+      connectionTimeoutMillis: cfg.databaseConnectionTimeoutMs,
+      application_name: 'dsh-steward-read',
+    })
+  } finally { await handle.close() }
+}
+const stewardReader = await stewardDatabaseReader(cfg.steward.readerDatabaseUrlFile)
+if (stewardReader !== undefined) gatewayPools.add(stewardReader)
+const stewardQuery = new StewardQueryService(context, cfg.steward.enabled, stewardStatementPool, stewardReader)
 const performanceObserver = new GatewayPerformanceObserver({
   enabled: cfg.performanceEnabled,
   eventLoopResolutionMs: cfg.performanceEventLoopResolutionMs,
@@ -562,6 +589,9 @@ const poolUsage = (source: typeof pool) => ({
   maximum: source.options.max ?? null, admission: poolAdmissionSnapshot(source),
 })
 const releaseAssets = ReleaseAssets.forConfig(cfg)
+const remoteDesktop = new RemoteDesktopService(cfg.remoteDesktopDir, remoteDesktopAdministration(context), undefined, context.organizationId)
+const managedRemoteDesktop = cfg.launcher === 'systemd' && cfg.remoteDesktopEnabled ? remoteDesktop : undefined
+await managedRemoteDesktop?.prepareRuntimeStore()
 const deps: GatewayDeps = {
   revalidateOnComputer:token=>auth.validateOnComputer(token),
   qualifyStreamOnComputer: token => auth.qualifyForStreamOnComputer(token, pool),
@@ -631,7 +661,7 @@ const deps: GatewayDeps = {
     return nodeAccess.maintainConnection(operation, token, input, baselineWriteEpoch)
   },
   backups,
-  remoteDesktop: new RemoteDesktopService(cfg.remoteDesktopDir, remoteDesktopAdministration(context)),
+  remoteDesktop,
   backupWork: new PostgresDeploymentBackups(context, cfg, databaseUrl, deploymentCommands, effectiveEnvironment),
   migrationPlan: () => migrationPlan(pool, cfg.deployMigrationsDir),
   maintenanceGate,
@@ -657,7 +687,7 @@ try {
       const password = randomBytes(12).toString('base64url')
       await writeBootstrapAdminPassword(cfg.bootstrapAdminPasswordFile, password)
       try {
-        await deps.users.create({ username: 'admin', password, role: 'admin' })
+        await deps.users.create({ username: BOOTSTRAP_ADMIN_USERNAME, password, role: 'admin' })
       } catch (error: unknown) {
         await removeBootstrapAdminPassword(cfg.bootstrapAdminPasswordFile).catch(() => {
           // Preserve the user-creation failure; a stale file is surfaced on the
@@ -792,7 +822,7 @@ const server = createGatewayServer(deps, {
     if (isRuntimeStreamControlRequest(pathname, req.method)) {
       return await authenticateRuntimeControlToken(token) ?? false
     }
-    if (isRuntimeResourceCompletionRequest(pathname, req.method)) {
+    if (isRuntimeResourceCompletionRequest(pathname, req.method) || isRuntimeDesktopDetachRequest(pathname, req.method)) {
       return await instanceRepository.authenticateRuntimeCleanupToken(token) ?? false
     }
     try {
@@ -853,6 +883,7 @@ const server = createGatewayServer(deps, {
   }),
   admin: createAdminApiHandler(deps, documentAdmin, invalidateAccess),
   runtime: createRuntimeApiHandler({
+    remoteDesktop: managedRemoteDesktop,
     executionIdentity,
     executionWriteEpoch: baselineWriteEpoch,
     resourceStatusWaitMs: cfg.runtimeRequestTimeoutMs >= 2 * cfg.resourceBudget.sampleMs ? cfg.resourceBudget.sampleMs : 0,

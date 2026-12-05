@@ -1,5 +1,6 @@
 /** Input normalization shared by Team roster and task commands. */
 
+import { TEAM_WRITE_SCOPE_LIMITS } from './types.ts'
 import { TeamError } from './error.ts'
 
 /**
@@ -23,7 +24,10 @@ export function requiredText(value: string, field: string, maxLength: number): s
  * @param value - user-authored path prefix.
  * @returns normalized slash-separated prefix.
  */
-export function writeScope(value: string): string {
+function writeScope(value: string): string {
+  if (value.length > TEAM_WRITE_SCOPE_LIMITS.prefixBytes || Buffer.byteLength(value) > TEAM_WRITE_SCOPE_LIMITS.prefixBytes) {
+    throw new TeamError(`a write scope exceeds ${TEAM_WRITE_SCOPE_LIMITS.prefixBytes} UTF-8 bytes`, 'TEAM_INVALID_WRITE_SCOPE')
+  }
   const normalized = value.replaceAll('\\', '/').replace(/^\.\//u, '').replace(/\/+$/u, '')
   const segments = normalized.split('/')
   if (normalized.length === 0 || normalized.startsWith('/') || /^[a-z]:/iu.test(normalized)
@@ -31,4 +35,27 @@ export function writeScope(value: string): string {
     throw new TeamError(`invalid workspace-relative write scope ${JSON.stringify(value)}`, 'TEAM_INVALID_WRITE_SCOPE')
   }
   return normalized
+}
+
+/**
+ * Validate the advisory prefixes admitted to a new durable task snapshot.
+ * @param values - raw write scopes, before normalization and deduplication.
+ * @returns distinct normalized prefixes in submission order.
+ */
+export function writeScopes(values: readonly string[]): string[] {
+  if (values.length > TEAM_WRITE_SCOPE_LIMITS.count) {
+    throw new TeamError(`a task accepts at most ${TEAM_WRITE_SCOPE_LIMITS.count} write scopes`, 'TEAM_INVALID_WRITE_SCOPE')
+  }
+  const scopes = new Set<string>()
+  let bytes = 2 // JSON array brackets.
+  for (const value of values) {
+    const scope = writeScope(value)
+    if (scopes.has(scope)) continue
+    bytes += Buffer.byteLength(JSON.stringify(scope)) + (scopes.size === 0 ? 0 : 1)
+    if (bytes > TEAM_WRITE_SCOPE_LIMITS.totalBytes) {
+      throw new TeamError(`write scopes exceed ${TEAM_WRITE_SCOPE_LIMITS.totalBytes} serialized UTF-8 bytes`, 'TEAM_INVALID_WRITE_SCOPE')
+    }
+    scopes.add(scope)
+  }
+  return [...scopes]
 }

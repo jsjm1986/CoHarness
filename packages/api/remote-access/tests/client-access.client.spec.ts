@@ -30,6 +30,37 @@ const GRANTED: Extract<RemoteAccessFrame, { type: 'baseline' }> = {
 }
 
 describe('ClientAccessState', () => {
+  it('retires unused permission sources and preserves replacements during delayed finalization', () => {
+    type Entry = { key: string; reference: WeakRef<HostObservable<boolean>> }
+    const entries: { reference: Entry['reference']; retire: () => void }[] = []
+    vi.stubGlobal('FinalizationRegistry', class {
+      constructor(private readonly cleanup: (entry: Entry) => void) {}
+      register(_source: object, entry: Entry): void {
+        entries.push({ reference: entry.reference, retire: () => { this.cleanup(entry) } })
+      }
+    })
+    try {
+      const state = new ClientAccessState(GRANTED)
+      state.global('session/list')
+      const first = entries[0]
+      if (first === undefined) throw new Error('Missing permission source registration')
+      const collected = vi.spyOn(first.reference, 'deref').mockReturnValue(undefined)
+      first.retire()
+      state.global('session/list')
+      expect(collected).not.toHaveBeenCalled()
+
+      const second = entries[1]
+      if (second === undefined) throw new Error('Missing replacement source registration')
+      vi.spyOn(second.reference, 'deref').mockReturnValue(undefined)
+      const current = state.global('session/list')
+      second.retire()
+      expect(state.global('session/list')).toBe(current)
+      expect(current.getSnapshot()).toBe(true)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('answers false without a baseline and after a non-owner stream fails, and true for the owner', () => {
     const state = new ClientAccessState()
     expect(state.global('session/create').getSnapshot()).toBe(false)

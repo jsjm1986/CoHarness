@@ -143,6 +143,41 @@ it('opens cyclic raw nodes, contains formatter errors, and permits closing and r
   expect(reopened.getByText('$:').closest('ul')!.textContent).toContain('[Circular]')
 })
 
+it('pages oversized raw fields, long text and deep paths from the selected table row', () => {
+  const rows = createSnapshotStore<readonly InspectorRow[]>([{ key: 'raw', depth: 0 }])
+  let chain: unknown = 'end of chain'
+  for (let level = 0; level < 60; level++) chain = { next: chain }
+  const names = Object.fromEntries(Array.from({ length: 80 }, (_, i) => [`field-${i}`, i]))
+  const value = { array: Array.from({ length: 120 }, (_, i) => i), names, chain, text: 'a'.repeat(511) + '💡tail' }
+  const ui = render(<InspectorTable title="Session Log" flash={false} showTime useRows={bindSnapshotSelector(rows)}
+    useRecord={() => ({ type: 'sample', location: '', identity: 'sample', value })}
+    typeOf={() => 'sample'} t={makeTranslate(en)} loadOlder={async () => {}}
+    useSession={bindSnapshotSelector(createSnapshotStore(conversationSnapshot('bounded-raw' as SessionId)))} />)
+  fireEvent.click(ui.getByRole('button', { name: 'sample' }))
+  const open = (name: string) => fireEvent.click(ui.getByRole('button', { name: `Inspect ${name}` }))
+  const click = (name: string) => fireEvent.click(ui.getByRole('button', { name }))
+  for (const name of ['array', 'names']) {
+    open(name)
+    expect(ui.getAllByRole('listitem')).toHaveLength(50)
+    click('Show more')
+    expect(ui.getAllByRole('listitem')).toHaveLength(name === 'array' ? 50 : 30)
+    expect(ui.getByText(name === 'array' ? '50:' : 'field-50:')).toBeTruthy()
+    click('Previous page')
+    expect(ui.getByText(name === 'array' ? '0:' : 'field-0:')).toBeTruthy()
+    click('Back to parent')
+  }
+  open('text')
+  expect(ui.container.textContent).toContain('a'.repeat(511) + '💡')
+  click('Show more')
+  expect(ui.container.textContent).toContain('"tail"')
+  click('Back to parent')
+  open('chain')
+  for (let level = 1; level < 60; level++) open('next')
+  expect(ui.container.textContent).toContain('"end of chain"')
+  expect(ui.getAllByRole('listitem')).toHaveLength(1)
+  expect(ui.container.querySelectorAll('details')).toHaveLength(0)
+})
+
 it('shows the complete row identity in a tooltip outside the table clipping area', async () => {
   vi.stubGlobal('ResizeObserver', class {
     observe() {}

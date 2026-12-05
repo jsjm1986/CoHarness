@@ -700,7 +700,12 @@ describe.skipIf(MODE === 'record')('web e2e: conversational reminders', () => {
       `Browser time zone for this request: ${AT_BROWSER_ZONE}. `
       + 'Interpret otherwise-unqualified dates and times in this zone.',
     )
-    expect(firstRequest.tools?.some(tool => tool.name === 'schedule_create')).toBe(true)
+    const catalog = JSON.parse(await readFile(join(CATALOG_SNAPSHOT_DIR, 'tool-schemas.expected.json'), 'utf8')) as {
+      initial: Array<{ name: string; description: string }>
+    }
+    const recordedCreate = catalog.initial.find(tool => tool.name === 'schedule_create')
+    if (recordedCreate === undefined) throw new Error('the Schedule fixture has no create-tool description')
+    expect(firstRequest.tools?.find(tool => tool.name === 'schedule_create')?.description).toBe(recordedCreate.description)
     const selectedAt = atAdapter.selectedAt
     const scheduledAt = atAdapter.scheduledAt
     if (selectedAt === undefined || scheduledAt === undefined) {

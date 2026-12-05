@@ -55,7 +55,8 @@ export class ComposerBlockRegistry implements ComposerBlocks {
 
   /** @inheritdoc */
   set(sessionId: SessionId, block: ComposerBlock | undefined): void {
-    const store = this.storeFor(sessionId)
+    const store = block === undefined ? this.stores.get(sessionId) : this.storeFor(sessionId)
+    if (store === undefined) return
     const current = store.getSnapshot()
     if (current?.reason === block?.reason) return
     store.set(block)

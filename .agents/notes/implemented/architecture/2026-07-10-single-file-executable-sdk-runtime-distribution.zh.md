@@ -12,7 +12,9 @@ Python SDK 需要无需另行安装 Node.js 的平台运行时。其可执行文
 
 ### 增强 SEA 与配置所有权
 
-可执行文件使用 `@yao-pkg/pkg@6.21.0` 的 `--sea` 模式，目标为 Node 24。增强 SEA 层提供 `/snapshot` 虚拟文件系统与模块 hook，同时保留 ESM 和顶层 await。每次调用构建一个目标。该 VFS 与仓库的回放快照无关。
+可执行文件使用 `@yao-pkg/pkg@6.21.0` 的 `--sea` 模式，目标为 Node 24。安装生产依赖后，打包器的静态模块解析仍会向上级目录查找，因此它读取的临时副本的上级目录都不能包含 `node_modules`。增强 SEA 层提供 `/snapshot` 虚拟文件系统与模块 hook，同时保留 ESM 和顶层 await。每次调用构建一个目标。该 VFS 与仓库的回放快照无关。
+
+Python Host 解析 profile 包时需要原生 Node 加载器。0.1.6 的 npm 二进制要求 macOS 15。macOS 构建使用发布包声明的最低系统版本，从固定摘要的同版本上游源码和 N-API 头文件编译，并保留上游 MIT 许可。可执行程序和内嵌原生模块都要核验该最低版本。
 
 已记录的 macOS arm64、Node 24 验证确认了 VFS 内的裸包名 ESM 导入、CJS 互操作、`node:sqlite`、共享 Cordis 实例、缺失打包名称时报错、磁盘 ESM 导入、保持不变的 `file:///snapshot/...` 模块 URL，以及 ad-hoc 签名。这些观察不能替代其他平台或后续产物的验收。
 
@@ -26,7 +28,7 @@ CLI 的 [profile loader](../../../../packages/boot/app-boot/README.zh.md)根据�
 
 [`python/sdk-runtime/package.json`](../../../../python/sdk-runtime/package.json)是独立、私有的部署清单。应用 bin 声明其运行时导入；carrier 声明所分发的插件闭包。[闭包校验](../../../../scripts/verify-runtime-closure.ts)按平台矩阵检查所分发预设，并遍历必需 workspace peer。校验时，无法解释的平台表达式仍视为激活，避免隐藏缺失依赖。
 
-构建器使用 `pnpm deploy --legacy --prod`，采用 hoisted 布局，禁用自动 peer 安装，并启用 workspace linking。Legacy deploy 支持本仓库配置；hoisting 提供单一包身份；禁用 peer 自动安装使闭包保持显式；workspace linking 选择本地依赖。构建器恢复遗漏的直接包、将包链接物化、移除 `.bin` 链接，并拒绝剩余符号链接或缺失依赖。Workspace overrides 保持 vendored 依赖来自本地。包的 `files` 声明必须包含生成的共享 chunk。
+构建器从工作区锁文件提取生产依赖，在独立目录中按冻结的锁文件安装，采用 hoisted 布局。已审核的工作区构建脚本在该目录中仍按精确文件身份匹配。构建器检查声明的依赖，将包链接物化，并清除包含构建机路径的 pnpm 元数据。包的 `files` 声明必须包含生成的共享 chunk。
 
 [构建器](../../../../scripts/build-exe-for-python-sdk.ts)打包声明的运行时资产，包括插件图标，并输出可执行文件、原生 ripgrep、Office 依赖、平台资源，以及适用时的 macOS spawn helper。资源清单归构建器与[平台清单](../../../../python/sdk-runtime/platforms.json)所有。开发 carrier 同步保留资源的相对符号链接与可执行权限，使复制树重定位后不依赖构建目录。共享 pkg 补丁通过临时文件重命名发布解包的原生文件，避免暴露只写入一部分的缓存文件。
 
@@ -36,7 +38,7 @@ MCP client 可连接配置的外部服务器；运行时不捆绑这些服务器
 
 Python 自动解析选择可执行 carrier。`DSH_RUNTIME_MODE=node` 显式用系统 Node.js 运行开发闭包中的 `runtime-bootstrap.mjs`，并要求 Node.js 位于[仓库支持的 engine 范围](../../../../package.json)；wheel 不包含这个 carrier。
 
-[平台清单](../../../../python/sdk-runtime/platforms.json)声明 Linux x64/arm64、macOS arm64/x64 与 Windows x64；可执行文件名以 `deepseek-harness-sdk-runtime-` 开头，Windows 带 `.exe` 后缀。[发布构建器](../../../../scripts/build-python-release.py)从根仓库版本派生两个 Python 包版本，将预发布版本转换为 PEP 440，并让 SDK 精确依赖同版本运行时。提供的 `python-v` tag 必须一致；开发哨兵版本不能决定发布版本。构建器携带许可与运行时 notices，构建平台无关的 SDK wheel 和带平台 tag 的运行时 wheel，并校验可执行文件、sidecar 与资源。运行时包拒绝 sdist、universal tag、不支持的平台，以及混合或不完整载荷。
+[平台清单](../../../../python/sdk-runtime/platforms.json)声明 Linux x64/arm64、macOS arm64/x64 与 Windows x64；可执行文件名以 `deepseek-harness-sdk-runtime-` 开头，Windows 带 `.exe` 后缀。[发布构建器](../../../../scripts/build-python-release.py)从根仓库版本派生 SDK 与 Runtime 各分发包的版本，将预发布版本转换为 PEP 440，并让 SDK 精确依赖同版本运行时。四个带平台标签的 wheel 共用安装目录 `payload/`。可执行程序 wheel 精确锁定 Office、工具、Python 三个配套包的版本。每个文件只归一个 wheel 所有，路径区别于旧单一 wheel 的 `runtime/` 文件，因此升级时 pip 可以先安装配套包，再卸载旧 wheel。提供的 `python-v` tag 必须一致；开发哨兵版本不能决定发布版本。构建器携带许可与运行时 notices，构建平台无关的 SDK wheel 和带平台 tag 的运行时 wheel，并校验可执行文件、sidecar 与资源。运行时包拒绝 sdist、universal tag、不支持的平台，以及混合或不完整载荷。
 
 [GitHub 工作流](../../../../.github/workflows/build-exe-for-python-sdk.yml)负责所选目标的原生构建与 wheel 安装验证，包括 Linux ABI 检查与 macOS deployment target 检查。必需 PR 验证与发布各自由所属工作流选择矩阵。[GitLab 发布](../../../../.gitlab-ci.yml)负责其配置的构建子集与串行 registry 发布。配置了 job 不代表该 job 已通过。
 

@@ -16,7 +16,7 @@ PREPARATION = ROOT / 'packages' / 'test-support' / 'session-snapshot' / 'lib' / 
 
 
 @pytest.mark.skipif(not CLI.exists() or not PREPARATION.exists(), reason='requires built CLI and fixture preparation')
-@pytest.mark.parametrize('mode', ['workflow', 'ralph'])
+@pytest.mark.parametrize('mode', ['workflow', 'ralph', 'workflow-shutdown'])
 def test_workflow_foreground_recovery_expected(tmp_path: Path, mode: str) -> None:
     prepared = json.loads(subprocess.run(
         ['node', str(FIXTURE / 'prepare.mjs'), str(tmp_path.resolve())],
@@ -31,5 +31,17 @@ def test_workflow_foreground_recovery_expected(tmp_path: Path, mode: str) -> Non
              'DSH_FOREGROUND_WORKFLOW': mode},
     ) as harness:
         result = harness.run('Verify foreground workflow cleanup recovery.', session_id='foreground-workflow')
-        assert result.final_response == expected['reply']
-        assert json.loads((tmp_path / 'foreground-workflow-proof.json').read_text()) == expected[mode]
+        proof = json.loads((tmp_path / 'foreground-workflow-proof.json').read_text())
+        if mode == 'workflow-shutdown':
+            assert result.final_response == expected[mode]['reply']
+            assert proof == expected[mode]['proof']
+        else:
+            assert result.final_response == expected['reply']
+            assert proof == expected[mode]
+    if mode == 'workflow-shutdown':
+        logs = list((tmp_path / '.dsh' / 'sessions').glob('*/foreground-workflow/*.jsonl'))
+        assert len(logs) == 1
+        events = [json.loads(line) for line in logs[0].read_text().splitlines()]
+        records = [event for event in events if event.get('type', '').startswith('tool-workflow/')]
+        assert [event['type'] for event in records] == expected[mode]['recordTypes']
+        assert len({event['data']['runId'] for event in records}) == 1

@@ -45,3 +45,5 @@
             models:
               - id: deepseek-v4-flash
               - id: deepseek-v4-pro
+    - id: background-job-admission
+      name: '../../../examples/headless-agent/tests/fixtures/background-job-admission.ts'

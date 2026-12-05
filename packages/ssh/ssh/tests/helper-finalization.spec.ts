@@ -30,6 +30,7 @@ function nativeProcess() {
   const terminate = vi.fn(finish)
   const waitForExit = vi.fn(async () => { await completion.promise; return true })
   const handle: SubprocessHandle = {
+    pid: undefined,
     stdin: undefined, stdout, stderr, control, collected: {}, done: completion.promise,
     terminate, waitForExit,
   }

@@ -32,7 +32,7 @@ Status: implemented
 
 ### 主机传输与提示准入
 
-`packages/host/userdoc-http` 通过 Host Connection 注册流式 `/api/documents` 子树。既有的 Host／Origin 信任围栏会先于子树处理器运行；可续传上传分片不会进入有缓冲的 JSON bridge。`POST /api/documents/uploads` 创建或恢复会话，分片与完成路由校验字节范围和摘要，只有最终校验完成后才返回已发布引用。`GET` 列举引用、目录和限额；文件夹与移动路由修改工作区；`GET`／`HEAD` 流式返回文档内容并带 `nosniff` 与附件 disposition；删除文档会进入提供方回收站生命周期。跨作用域转发、游标分页和恢复语义由[文档索引分页与可恢复回收站](../architecture/2026-08-27-document-index-pagination-and-trash-lifecycle.zh.md)负责。错误响应只公开稳定的文档错误码，不包含路径或字节。
+`packages/host/userdoc-http` 通过 Host Connection 注册流式 `/api/documents` 子树。既有的 Host／Origin 信任围栏会先于子树处理器运行；可续传上传分片不会进入有缓冲的 JSON bridge。`POST /api/documents/uploads` 创建或恢复会话，分片与完成路由校验字节范围和摘要，只有最终校验完成后才返回已发布引用。`GET` 列举引用、目录和限额；文件夹与移动路由修改工作区；`GET`／`HEAD` 流式返回文档内容并带 `nosniff` 与附件 disposition；删除文档会进入提供方回收站生命周期。跨作用域转发、游标分页和恢复语义由[文档索引分页与可恢复回收站](../architecture/2026-08-27-document-index-pagination-and-trash-lifecycle.zh.md)负责。错误响应只公开稳定的文档错误码，不包含路径或字节。文档提供方关闭资源前，HTTP 消费方等待已接收请求和延迟的目录索引写入结束。HTTP 插件已开始卸载时，提供方仍持有这些任务。
 
 提示 API 接受与文本、图片并列的文档标识符。准入只在出现对应内容项时解析相应存储：纯文本提示不需要任一存储缝，纯文档提示也不依赖图片附件存储。`prepareUserDocAttachments` 在提交任何提示前解析全部标识符，强制每条消息的数量与总字节限额，并为每个文档冻结一种表示：不超过 `maxInlineTextBytes` 且能以严格 UTF-8 解码的内容内联，其余文件只以存储路径表示。主机把两种表示都渲染成文本块，并将主机准入后的快照复制进用户消息 source；客户端提交的路径或内联文本从不被信任。web bundle 同时组合本地存储、提示上下文插件与流式 HTTP Consumer。
 

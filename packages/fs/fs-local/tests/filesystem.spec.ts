@@ -8,7 +8,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { constants as bufferConstants } from 'node:buffer'
-import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, parse, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -51,6 +51,22 @@ async function remountWithDiffLimit(diffBasisMaxBytes: number): Promise<void> {
 }
 
 describe('registration', () => {
+  it('reports a requested directory identity across child writes and distinguishes a replacement', async () => {
+    const path = join(dir, 'checkout'), moved = join(dir, 'moved'), child = join(path, 'child')
+    await mkdir(path)
+    const target = await fs.resolve(path), options = { directoryIdentity: true }
+    const physical = await stat(path, { bigint: true })
+    const id = [String(physical.dev), String(physical.ino)]
+    expect((await fs.stat(target))?.directoryIdentity).toBeUndefined()
+    expect((await fs.stat(target, undefined, options))?.directoryIdentity).toEqual(id)
+    await writeFile(child, 'contents')
+    expect((await fs.stat(target, undefined, options))?.directoryIdentity).toEqual(id)
+    expect((await fs.stat(await fs.resolve(child), undefined, options))?.directoryIdentity).toBeUndefined()
+    await rename(path, moved)
+    await mkdir(path)
+    expect((await fs.stat(target, undefined, options))?.directoryIdentity).not.toEqual(id)
+  })
+
   it('registers LocalFileSystem as ctx.fs with a default cwd', async () => {
     const bare = new Context()
     const bareFiber = await bare.plugin(LocalFileSystem)
@@ -412,6 +428,15 @@ describe('guarded file reads', () => {
         break
       }
     }).rejects.toMatchObject({ code: 'FS_STALE_VERSION' })
+  })
+
+  it('maps a failed guarded stream open to the typed read errors', async () => {
+    await writeFile(join(dir, 'guarded'), 'content')
+    const target = await fs.resolve('guarded')
+    const expectedVersion = await versionOf(target)
+    const content = await fs.streamText(target, undefined, expectedVersion)
+    await unlink(join(dir, 'guarded'))
+    await expect(content[Symbol.asyncIterator]().next()).rejects.toMatchObject({ code: 'FS_NOT_FOUND', name: 'FsError' })
   })
 
   it('refuses a symlink swapped into a previously resolved target', async () => {

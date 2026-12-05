@@ -1470,8 +1470,8 @@ describe('SessionStore', () => {
     ctx.sessions.announce(session)
     expect(created).toEqual([session])
     // The detach disposer removes the entry + stops notification.
-    detach()
-    detach() // idempotent: cannot disturb a later same-id lifecycle
+    await detach()
+    await detach()
     expect(ctx.sessions.get(SessionId('lifecycle'))).toBeUndefined()
   })
 
@@ -1486,11 +1486,11 @@ describe('SessionStore', () => {
     expect(() => secondCtx.sessions.enter(session)).toThrow(/already attached to a store/)
     expect(firstCtx.sessions.get(SessionId('owned-key'))).toBe(session)
 
-    detachFirst()
+    await detachFirst()
     expect(firstCtx.sessions.get(SessionId('owned-key'))).toBeUndefined()
     const detachSecond = secondCtx.sessions.enter(session)
     expect(secondCtx.sessions.get(SessionId('owned-key'))).toBe(session)
-    detachSecond()
+    await detachSecond()
 
   })
 
@@ -1515,7 +1515,7 @@ describe('SessionStore', () => {
     ctx.sessions.announce(session)
     expect(reentrantError).toMatch(/already announced/)
     expect(() => { ctx.sessions.announce(session) }).toThrow(/already announced/)
-    detach()
+    await detach()
     expect({ created, disposed }).toEqual({ created: 1, disposed: 1 })
   })
 
@@ -1525,10 +1525,11 @@ describe('SessionStore', () => {
     const order: string[] = []
     const session = ctx.sessions.prepare(SessionId('reentrant-detach'))
     const detach = ctx.sessions.enter(session)
+    const detachments: Promise<void>[] = []
 
     ctx.on('session/created', (created) => {
       order.push('created:first')
-      detach()
+      detachments.push(Promise.resolve(detach()))
       expect(ctx.sessions.get(created.id)).toBe(created)
     })
     ctx.on('session/created', (created) => {
@@ -1544,7 +1545,8 @@ describe('SessionStore', () => {
 
     expect(order).toEqual(['created:first', 'created:second', 'disposed'])
     expect(ctx.sessions.get(session.id)).toBeUndefined()
-    detach()
+    await Promise.all(detachments)
+    await detach()
   })
 
   it('rolls back create when its owner unloads from session/created', async () => {
@@ -1854,11 +1856,12 @@ describe('SessionStore', () => {
     const order: string[] = []
     const session = ctx.sessions.prepare(SessionId('detach-during-append'))
     const detach = ctx.sessions.enter(session)
+    const detachments: Promise<void>[] = []
     ctx.on('internal/dispatch', (_mode, name, args) => {
       if (name !== 'session/event') return
       const session = args[0] as Session
       order.push(`resolve:${ctx.sessions.get(session.id) === session ? 'live' : 'detached'}`)
-      detach()
+      detachments.push(Promise.resolve(detach()))
     })
     ctx.on('session/event', (session) => {
       order.push(`observe:${ctx.sessions.get(session.id) === session ? 'live' : 'detached'}`)
@@ -1875,6 +1878,7 @@ describe('SessionStore', () => {
     expect(session.snapshotEvents()).toEqual([appended])
     expect(order).toEqual(['resolve:live', 'observe:live', 'dispose:detached'])
     expect(ctx.sessions.get(session.id)).toBeUndefined()
+    await Promise.all(detachments)
   })
 
   it.each(['ordinary', 'unrenderable'] as const)('observes async session/created rejection without rolling back or starving peers (%s)', async (kind) => {
@@ -1914,15 +1918,13 @@ describe('SessionStore', () => {
 
     const unannounced = ctx.sessions.prepare(SessionId('never-announced'))
     const detachUnannounced = ctx.sessions.enter(unannounced)
-    detachUnannounced()
+    await detachUnannounced()
     expect(heard).toEqual([])
 
     const announced = ctx.sessions.prepare(SessionId('contained-disposal'))
     const detach = ctx.sessions.enter(announced)
     ctx.sessions.announce(announced)
-    expect(() => { detach() }).not.toThrow()
-    await Promise.resolve()
-    await Promise.resolve()
+    await detach()
 
     expect(heard).toEqual(['contained-disposal'])
     expect(warnings).toEqual([
@@ -1946,7 +1948,7 @@ describe('SessionStore', () => {
     const detach = ctx.sessions.enter(session)
     ctx.sessions.announce(session)
 
-    expect(() => { detach() }).not.toThrow()
+    await detach()
     expect(ctx.sessions.get(session.id)).toBeUndefined()
     expect(heard).toEqual([])
     expect(warnings).toEqual([
@@ -1966,7 +1968,7 @@ describe('SessionStore', () => {
     const detach = ctx.sessions.enter(session)
     ctx.sessions.announce(session)
 
-    detach()
+    await detach()
 
     expect(heard).toEqual([session])
   })

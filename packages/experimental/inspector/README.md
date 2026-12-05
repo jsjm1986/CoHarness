@@ -156,7 +156,7 @@ The Host plugin requires an independent local runtime. An installed execution-au
 
 Client selection limits one DevTools connection's realm sessions, DOM projection and diagnostic queries; it does not stop collection or change the shared observation API. It is a display filter, not authorization: a trusted debugging user can open an unfiltered connection, and Host evaluation retains its existing authority.
 
-The CDP target grants arbitrary code execution in both Host and connected Client realms through `Runtime.evaluate`; Host Debugger operations provide additional control. Full fetch capture includes secrets. The Worker therefore accepts only a `127.0.0.1` bind address. Client ingest additionally requires a random WebSocket subprotocol token injected by the Host and rejects non-loopback origins unless explicitly configured. The CDP socket itself has no token; loopback binding is its only access control.
+The CDP target grants code execution in the Host and connected Clients, and full fetch capture includes secrets. The Worker binds to `127.0.0.1`. Requests must name `127.0.0.1` or `localhost` at the bound port. Discovery and direct CDP accept native clients without an Origin, Chrome’s bundled DevTools, and the Worker’s own HTTP origin. Use the authenticated Host relay for a web-hosted DevTools frontend. Client ingest requires the injected token and its own browser-origin policy.
 
 <a id="model-experience"></a>
 ## Model Experience

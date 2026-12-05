@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for 2026-12-01-windows-temp-grant-jobs.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-01-windows-temp-grant-jobs.md
+document:
+  en: 45bc8031bda3da0b1399e589ac38bd6dbbfddbb6
+  zh: 939a5d85ab973811bb530b34771209b1c0addf7c
+/agent-note-retain-windows-sandbox-temp-grants-through-job-settlement:
+  en: 3b65dbc567a41d26
+  zh: bf64d3122f27d8b9
+/agent-note-retain-windows-sandbox-temp-grants-through-job-settlement/problem:
+  en: de45feff4dfcfa4f
+  zh: 2bf7f33c93c7c31e
+/agent-note-retain-windows-sandbox-temp-grants-through-job-settlement/decision:
+  en: 6f572d059966b626
+  zh: e95e1af6f878bf4a
+/agent-note-retain-windows-sandbox-temp-grants-through-job-settlement/alternatives-considered:
+  en: 636a200841190b14
+  zh: 0b6cf0c065eec734
+/agent-note-retain-windows-sandbox-temp-grants-through-job-settlement/consequences:
+  en: 39db34ba603a6838
+  zh: 955d6cf55c3162a8
+/agent-note-retain-windows-sandbox-temp-grants-through-job-settlement/verification:
+  en: 2d10ab71046e1c7b
+  zh: f0ef654f203cbfab

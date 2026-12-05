@@ -375,6 +375,8 @@ Schema.extend('trimmed', (data, schema, options) => {
 
 ## Serializability
 
+The serialized `{ uid, refs }` object preserves shared nodes and recursive schema references, including cycles beneath another schema. A failed schema traversal releases its reference table before the next serialization.
+
 ```js
 const schema1 = Schema.object({
   foo: Schema.string(),

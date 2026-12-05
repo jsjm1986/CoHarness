@@ -40,11 +40,19 @@ function stringValue(value: unknown): string | undefined {
 }
 
 async function registerToken(token: string, provider: PushProvider): Promise<void> {
+  const storageKey = `${DEVICE_ID_KEY}.${provider}`
+  let previousRegistrationId: string | undefined
+  try {
+    const existing = localStorage.getItem(storageKey)
+    if (existing !== null && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu.test(existing)) previousRegistrationId = existing
+  } catch {
+    // Storage may be unavailable in this WebView. Initial registration can still proceed.
+  }
   const response = await fetch('/account/api/push-devices', {
     method: 'POST',
     credentials: 'include',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ token, platform: 'android', provider }),
+    body: JSON.stringify({ token, platform: 'android', provider, previousRegistrationId }),
   })
   if (!response.ok) throw new Error(`push device registration failed: HTTP ${String(response.status)}`)
   const body: unknown = await response.json()
@@ -53,7 +61,9 @@ async function registerToken(token: string, provider: PushProvider): Promise<voi
   }
   const id = stringValue((body as { id?: unknown }).id)
   if (id === undefined) throw new Error('push device registration returned no id')
-  localStorage.setItem(`${DEVICE_ID_KEY}.${provider}`, id)
+  try { localStorage.setItem(storageKey, id) } catch {
+    // The Gateway already registered the device even if this WebView cannot remember it.
+  }
 }
 
 function openNotificationSession(data: unknown): void {
@@ -61,9 +71,9 @@ function openNotificationSession(data: unknown): void {
   const sessionId = stringValue((data as { sessionId?: unknown }).sessionId)
   const runtimeId = stringValue((data as { runtimeId?: unknown }).runtimeId)
   if (sessionId === undefined || runtimeId === undefined
-    || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(runtimeId)) return
-  sessionStorage.setItem(`dsh.sessions.current.v2.${runtimeId}`, JSON.stringify({ sessionId }))
-  window.location.assign(`/?dshRuntime=${encodeURIComponent(runtimeId)}`)
+    || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(runtimeId)) return
+  const selection = new URLSearchParams({ dshPushSession: sessionId })
+  window.location.assign(`/?dshRuntime=${runtimeId.toLowerCase()}#${selection}`)
 }
 
 function wait(milliseconds: number): Promise<void> {
@@ -166,7 +176,7 @@ export async function setupNativePush(): Promise<void> {
       openNotificationSession(action.notification.data)
     })
   }
-  if (jpushAvailable && jpushConfigured) {
+  if (jpushAvailable && (jpushConfigured || unifiedpushCapable)) {
     await NativePushStatus.addListener('notificationAction', (action: NativeNotificationAction) => {
       openNotificationSession(action)
     })

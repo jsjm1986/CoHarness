@@ -88,6 +88,14 @@ function trackValues(scope: SettingsScope<UiTestSettings>): Array<UiTestSettings
 }
 
 describe('SettingsScopeController', () => {
+  it('accepts the Host value without applying its transformation a second time', async () => {
+    const schema = z.object({ preference: z.transform(z.number(), (value: number) => value === 0 ? 'light' : 'dark') })
+    const value = schema({ preference: 0 })
+    const response = ok({ writable: true, hasDocument: true, namespaces: [{ ...view(value), schema: schema.toJSON() }] })
+    const { mirror, scope } = derivedScope({ describe: vi.fn().mockResolvedValue(response) })
+    await mirror.ensure()
+    expect(scope.getSnapshot()).toMatchObject({ status: 'ready', value: { preference: 'light' } })
+  })
   it('sends coupled fields in one mutation fenced by the draft revision', async () => {
     const mutate = vi.fn().mockResolvedValue(ok(view({ preference: 'dark' }, 5)))
     const { mirror, scope } = derivedScope({ describe: vi.fn().mockResolvedValue(described({ preference: 'light' }, 4)), mutate })

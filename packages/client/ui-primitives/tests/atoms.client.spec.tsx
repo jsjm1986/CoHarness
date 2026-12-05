@@ -566,6 +566,11 @@ describe('SegmentedTabs', () => {
     expect(first.tabIndex).toBe(0)
     expect(second.tabIndex).toBe(-1)
     expect(first.getAttribute('aria-controls')).toBe('switch-panel')
+    const modifiers = [{ isComposing: true }, { keyCode: 229 }, { ctrlKey: true }, { metaKey: true }, { altKey: true }, { shiftKey: true }]
+    for (const modifier of modifiers) {
+      fireEvent.keyDown(first, { key: 'ArrowRight', ...modifier })
+    }
+    expect(onChange).not.toHaveBeenCalled()
     fireEvent.keyDown(first, { key: 'ArrowRight' })
     expect(onChange).toHaveBeenLastCalledWith('manage')
     expect(document.activeElement).toBe(second)

@@ -73,9 +73,9 @@ SSH 使用目标机器预装的 `remoteCommand`。子进程只接收显式配置
 
 默认 `claude-code` 实例保留既有模型路由及 `claude-code.jsonl` 存储。其他名称根据完整提供方名称生成独立、确定的路由和文件，在大小写不敏感的文件系统上仍保持隔离；卸载一个实例只释放其路由。重命名实例会改变其持久身份，不会收养其他实例的绑定。
 
-挂载 `llm` 服务时本提供方同时声明 `prepareContinuable`，`ctx.subagents.startContinuable` 即可接受它——包括 Team roster 的提供方选择通道。成员子级是由 continuation 管理器拥有的普通进程内 Agent（耐用身份、inbox、持久化、重启）；本包只提供模型路由：每次成员模型调用在成员的耐用 Claude 会话上运行一次 Agent SDK `query`（已绑定时 `resume`，带 `persistSession`），然后释放 SDK 进程。
+本提供方的持续成员路由随活动的 `llm` 服务注册，服务重新挂载时也会恢复。路由可用时，`ctx.subagents.startContinuable` 和 Team 成员名册均可启动其成员。成员子级是由 continuation 管理器拥有的普通进程内 Agent（耐用身份、inbox、持久化、重启）；本包只提供模型路由：每次成员模型调用在成员的耐用 Claude 会话上运行一次 Agent SDK `query`（已绑定时 `resume`，带 `persistSession`），然后释放 SDK 进程。
 
-绑定存储记录子会话 ↔ Claude 会话映射、待决提示词和已消费游标。实时轮次必须收到 SDK 成功结果才能完成。中断后，transcript 文本无法证明某次准确请求已完成或从未送达：待决请求报告 `EXTERNAL_TURN_OUTCOME_UNKNOWN`，不再次查询。耐用成员仍可接收新的明确提示词。未挂载 `llm` 时，持续成员启动以 `UNSUPPORTED_CAPABILITY` 拒绝。
+绑定存储记录子会话 ↔ Claude 会话映射、待决提示词和已消费游标。实时轮次必须收到 SDK 成功结果才能完成。SDK 失败返回固定诊断，释放成员时会解绑取消监听器。中断后，transcript 文本无法证明某次准确请求已完成或从未送达：待决请求报告 `EXTERNAL_TURN_OUTCOME_UNKNOWN`，不再次查询。耐用成员仍可接收新的明确提示词。未挂载 `llm` 时，持续成员启动以 `UNSUPPORTED_CAPABILITY` 拒绝。
 
 | `permissionMode` 值 | 原生行为 |
 |---|---|

@@ -276,7 +276,7 @@ export class SettingsScopeController<T> implements SettingsMutationScope<T> {
     if (typeof view.value !== 'object' || view.value === null || Array.isArray(view.value)) return undefined
     let failure: string | undefined
     try {
-      failure = this.schema.validate(this.schema.rehydrate(view.schema), view.value)
+      failure = this.schema.validate(this.schema.rehydrate(view.schema), view.value, 'resolved')
     } catch (_malformedSchemaEnvelope) {
       // A schema envelope this client cannot rehydrate vouches for no section;
       // the value is treated exactly like a schema-invalid one.

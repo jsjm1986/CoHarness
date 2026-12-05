@@ -38,7 +38,7 @@ function pathArgument(value: unknown): string | null {
  * `null` when the tool DOES take a path but an argument is missing or
  * malformed, so the guard fails closed rather than passing an unresolved call.
  */
-function targetsOf(exec: GuardExecution, cwd: string): PathTarget[] | null {
+function targetsOf(exec: GuardExecution): PathTarget[] | null {
   const args = (typeof exec.arguments === 'object' && exec.arguments !== null)
     ? exec.arguments as Record<string, unknown>
     : {}
@@ -54,7 +54,7 @@ function targetsOf(exec: GuardExecution, cwd: string): PathTarget[] | null {
     // These search tools are reads whose pattern/include args flow to the
     // search engine's own --glob filters; the guard constrains the traversal
     // root only. An absent path searches the session cwd.
-    if (!Object.hasOwn(args, 'path')) return [{ path: cwd, isWrite: false }]
+    if (!Object.hasOwn(args, 'path')) return [{ path: '.', isWrite: false }]
     const p = pathArgument(args.path)
     return p === null ? null : [{ path: p, isWrite: false }]
   }
@@ -62,7 +62,7 @@ function targetsOf(exec: GuardExecution, cwd: string): PathTarget[] | null {
     // The language server indexes the whole workspace and answers with
     // locations and hover text from any file in it.
     const p = pathArgument(args.file_path)
-    return p === null ? null : [{ path: cwd, isWrite: false }, { path: p, isWrite: false }]
+    return p === null ? null : [{ path: '.', isWrite: false }, { path: p, isWrite: false }]
   }
   if (exec.name === 'present') {
     if (!Array.isArray(args.files)) return null
@@ -97,16 +97,18 @@ function targetsOf(exec: GuardExecution, cwd: string): PathTarget[] | null {
 export async function decideDeny(
   exec: GuardExecution,
   grants: readonly Grant[],
-  cwd: string,
+  cwd: string | (() => string | Promise<string>),
   resolveTarget: ResolveTarget,
 ): Promise<string | null> {
-  const targets = targetsOf(exec, cwd)
+  const targets = targetsOf(exec)
   if (targets === null) return `${exec.name}: missing or invalid path argument`
+  if (targets.length === 0) return null
+  const base = typeof cwd === 'string' ? cwd : await cwd()
 
   for (const target of targets) {
     let absolute: string
     try {
-      absolute = await resolveTarget(target.path, cwd)
+      absolute = await resolveTarget(target.path, base)
     } catch {
       // An unresolvable path (for example `..` across a missing directory) has
       // no canonical identity to classify; the call is refused below.

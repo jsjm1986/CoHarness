@@ -91,12 +91,15 @@ async function resolveTarget(
   ctx: Context,
   path: string,
   signal: AbortSignal,
+  access: 'read' | 'write',
 ): Promise<FsTarget> {
   if (path.trim().length === 0) throw new ToolArgsError(['path must be a non-empty string'])
   if (!isAbsolute(path)) {
     throw new ToolArgsError([`The path ${path} is not an absolute path, it should start with \`/\`. Maybe you meant /${path}?`])
   }
-  return ctx.fs.resolve(path, { signal })
+  const target = await ctx.fs.resolve(path, { signal })
+  await ctx.serial('fs/authorize-target', ctx.fs.processPath(target), access)
+  return target
 }
 
 async function statExisting(
@@ -197,6 +200,11 @@ async function listDirectory(
       !candidate.name.startsWith('.')
       && candidate.name !== 'node_modules'
       && candidate.name !== '__pycache__')) {
+      try { await ctx.serial('fs/authorize-target', ctx.fs.processPath(entry.target), 'read') }
+      catch (error) {
+        if (error instanceof FsError && error.code === 'FS_PERMISSION_DENIED') continue
+        throw error
+      }
       const type = entry.type === 'directory' ? 'd' : entry.type === 'file' ? 'f' : '?'
       rows.push(`${type}\t${entry.target.displayPath}`)
       if (entry.type === 'directory' && depth < 2) {
@@ -222,7 +230,7 @@ async function viewPath(
   maxOutputChars: number,
   exec: ToolRunContext,
 ): Promise<string> {
-  const target = await resolveTarget(ctx, path, exec.signal)
+  const target = await resolveTarget(ctx, path, exec.signal, 'read')
   const info = await statExisting(ctx, target, 'view', exec)
   if (info.type === 'directory') {
     if (viewRange !== undefined) {
@@ -247,25 +255,22 @@ async function createFile(
 ): Promise<string> {
   const content = requiredForCommand(fileText, 'file_text', 'create')
   const sandboxPolicy = policy.resolve(exec)
-  const target = await resolveTarget(ctx, path, exec.signal)
+  const target = await resolveTarget(ctx, path, exec.signal, 'write')
   const alreadyExists = (cause?: FsError) => new FsError(
     `File already exists at: ${target.displayPath}. Cannot overwrite files using command \`create\`.`,
     'FS_ALREADY_EXISTS',
     cause === undefined ? undefined : { cause },
   )
   if (await ctx.fs.stat(target, exec.signal) !== undefined) throw alreadyExists()
-  const intent = await ctx.waterfall(
-    'fs/write-intent',
-    target,
-    exec,
-    () => ({ kind: 'createIfAbsent' } as const),
-  )
   let outcome
   try {
+    // Intent listeners retain their admission checks. The create command always uses no-replace publication.
+    await ctx.waterfall('fs/write-intent', target, exec, () => ({ kind: 'createIfAbsent' } as const))
+    await ctx.serial('fs/authorize-target', ctx.fs.processPath(target), 'write')
     outcome = await ctx.fs.writeText(
       target,
       content,
-      intent,
+      { kind: 'createIfAbsent' },
       exec.signal,
       sandboxPolicy,
     )
@@ -290,7 +295,7 @@ async function replaceInFile(
     throw new ToolArgsError(['Parameter `new_str` must be omitted or contain a string for command: str_replace'])
   }
   const sandboxPolicy = policy.resolve(exec)
-  const target = await resolveTarget(ctx, path, exec.signal)
+  const target = await resolveTarget(ctx, path, exec.signal, 'write')
   const intent = await ctx.waterfall('fs/edit-intent', target, exec, () => undefined)
   const oldValue = requiredForCommand(oldStr, 'old_str', 'str_replace', false)
   const newValue = newStr ?? ''
@@ -298,7 +303,7 @@ async function replaceInFile(
   if (info.type !== 'file') {
     throw new FsError(`cannot edit "${target.displayPath}": not a regular file`, 'FS_NOT_REGULAR_FILE')
   }
-  const before = await ctx.fs.readText(target, exec.signal)
+  const before = await ctx.fs.readEditText(target, exec.signal)
   const offsets = matchOffsets(before, oldValue)
   const offset = offsets[0]
   if (offset === undefined) {
@@ -316,6 +321,7 @@ async function replaceInFile(
   }
   let outcome
   try {
+    await ctx.serial('fs/authorize-target', ctx.fs.processPath(target), 'write')
     outcome = await ctx.fs.writeText(
       target,
       before.slice(0, offset) + newValue + before.slice(offset + oldValue.length),
@@ -343,13 +349,13 @@ async function insertInFile(
   if (insertLine === undefined) throw new ToolArgsError(['Parameter `insert_line` is required for command: insert'])
   const value = requiredForCommand(newStr, 'new_str', 'insert')
   const sandboxPolicy = policy.resolve(exec)
-  const target = await resolveTarget(ctx, path, exec.signal)
+  const target = await resolveTarget(ctx, path, exec.signal, 'write')
   const intent = await ctx.waterfall('fs/edit-intent', target, exec, () => undefined)
   const info = await statExisting(ctx, target, 'insert', exec)
   if (info.type !== 'file') {
     throw new FsError(`cannot insert into "${target.displayPath}": not a regular file`, 'FS_NOT_REGULAR_FILE')
   }
-  const before = await ctx.fs.readText(target, exec.signal)
+  const before = await ctx.fs.readEditText(target, exec.signal)
   const lines = before.split('\n')
   if (!Number.isInteger(insertLine) || insertLine < 0 || insertLine > lines.length) {
     throw new ToolArgsError([
@@ -366,6 +372,7 @@ async function insertInFile(
     : { kind: 'replaceIfVersion', version: intent.version }
   let outcome
   try {
+    await ctx.serial('fs/authorize-target', ctx.fs.processPath(target), 'write')
     outcome = await ctx.fs.writeText(target, after, expected, exec.signal, sandboxPolicy)
   } catch (error: unknown) {
     throw policy.mapError(error, sandboxPolicy)

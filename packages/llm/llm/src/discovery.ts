@@ -29,6 +29,7 @@ const MAX_ERROR_DETAIL_CHARS = 240
 const ANTHROPIC_MODEL_LIMIT = 1000
 /** Match Fetch's redirect bound while retaining credentials only on the configured origin. */
 const MODEL_LISTING_REDIRECT_LIMIT = 20
+const MAX_CACHED_ENDPOINTS = 256
 const MODEL_LISTING_REDIRECT_STATUSES: readonly number[] = [301, 302, 303, 307, 308]
 
 /** Response facts used to decide whether an endpoint path is mismatched. */
@@ -66,7 +67,14 @@ export class LlmEndpointResolutionCache {
    * @param resolvedBaseURL - candidate base URL that answered successfully.
    */
   set(api: string, baseURL: string, resolvedBaseURL: string): void {
-    this.entries.set(endpointCacheKey(api, baseURL), resolvedBaseURL)
+    const key = endpointCacheKey(api, baseURL)
+    if (this.entries.size >= MAX_CACHED_ENDPOINTS && !this.entries.has(key)) {
+      for (const oldest of this.entries.keys()) {
+        this.entries.delete(oldest)
+        break
+      }
+    }
+    this.entries.set(key, resolvedBaseURL)
   }
 
   /**

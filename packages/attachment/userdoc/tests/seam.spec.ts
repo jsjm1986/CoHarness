@@ -8,7 +8,9 @@ import {
   UserDocError,
   UserDocId,
   UserDocStore,
+  userDocLocationUrl,
   type BeginUserDocUpload,
+  type UserDocComputerId,
 } from '../src/index.ts'
 import type {
   ResolveUserDocTarget,
@@ -196,6 +198,15 @@ function streamOf(text: string): ReadableStream<Uint8Array> {
 }
 
 describe('user-document seam', () => {
+  it('binds a computer only on complete document route segments', () => {
+    const scope = { kind: 'personal' as const, nodeId: 'desktop' as UserDocComputerId }
+    expect(userDocLocationUrl('/api/documents-tools?view=summary', scope)).toBe('/api/documents-tools?view=summary')
+    expect(userDocLocationUrl('/api/documents/folders?directory=reports', scope))
+      .toBe('/api/documents/scope/folders?directory=reports&scope=personal&dshNode=desktop')
+    expect(userDocLocationUrl('/api/documents/transfer/uploads/active', scope))
+      .toBe('/api/documents/transfer/uploads/active?scope=personal&dshNode=desktop')
+  })
+
   it('registers under ctx.userDocs so consumers inject one declared key', async () => {
     const ctx = new Context()
     await ctx.plugin(MemoryUserDocStore)

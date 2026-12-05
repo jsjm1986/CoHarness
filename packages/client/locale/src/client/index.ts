@@ -178,6 +178,7 @@ export class LocaleRuntime {
   private provisional: LocaleId
   /** Last explicit selection, including one awaiting an external registration. */
   private preference: LocaleId | undefined
+  private active = true
 
   /**
    * @param ctx - owning context (change events are emitted on it; the scope
@@ -193,7 +194,10 @@ export class LocaleRuntime {
     this.provisional = resolveInitialLocale(locales)
     this.snapshot = Object.freeze({ active: this.provisional, locales, revision: 0 })
     if (host !== undefined) {
-      ctx.effect(() => host.subscribe(() => { this.adopt(host) }), 'locale: settings scope adoption')
+      ctx.effect(() => {
+        const stop = host.subscribe(() => { this.adopt(host) })
+        return () => { this.active = false; stop() }
+      }, 'locale: settings scope adoption')
       this.adopt(host)
     }
   }
@@ -243,13 +247,14 @@ export class LocaleRuntime {
     const match = this.catalog.get(localeKey(id))
     if (match === undefined) throw new Error(`locale "${id}" is not registered`)
     const settings = this.host?.getSnapshot()
-    if (settings?.status === 'ready' && !settings.writable) return
+    if (!this.active || settings !== undefined && (settings.status !== 'ready' || !settings.writable)) return
     this.preference = match.id
     if (this.snapshot.active !== match.id) this.publish(match.id, true)
     const host = this.host
     if (host === undefined) return
     const write = host.set(LOCALE_PREFERENCE_FIELD, match.id)
     void write.then(() => {
+      if (!this.active) return
       const settled = host.getSnapshot()
       if (settled.write.status === 'blocked' || settled.write.status === 'error') this.adopt(host)
     })
@@ -476,14 +481,14 @@ export class LocaleRuntime {
       ?? key
     if (!params) return template
     return template.replace(/\{(\w+)\}/g, (match, name: string) =>
-      name in params ? String(params[name]) : match)
+      Object.hasOwn(params, name) ? String(params[name]) : match)
   }
 
   private lookup(ns: string, key: string, chain: readonly LocaleId[]): string | undefined {
     const locales = this.dicts.get(ns)
     for (const locale of chain) {
-      const value = locales?.get(localeKey(locale))?.[key]
-      if (value !== undefined) return value
+      const dictionary = locales?.get(localeKey(locale))
+      if (dictionary !== undefined && Object.hasOwn(dictionary, key)) return dictionary[key]
     }
     return undefined
   }
@@ -599,12 +604,15 @@ export function apply(ctx: ClientContext): void {
       setLocale: (id) => { locale.setLocale(id) },
     }
   }
-  ctx.slots.inject('settings.general.item', () => ctx.slots.register({
-    name: 'settings.general.item',
-    id: 'language',
-    order: 0,
-    store,
-    locale: SETTINGS_NS,
-    inject: injected,
-  }, LanguageRow))
+  ctx.slots.inject('settings.general.item', function* () {
+    yield () => { bound = undefined }
+    yield ctx.slots.register({
+      name: 'settings.general.item',
+      id: 'language',
+      order: 0,
+      store,
+      locale: SETTINGS_NS,
+      inject: injected,
+    }, LanguageRow)
+  })
 }

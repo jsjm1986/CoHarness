@@ -14,6 +14,7 @@ import { UserService } from '../../../gateway/src/users.ts'
 import { ProjectService } from '../../../gateway/src/projects.ts'
 import { AuditService } from '../../../gateway/src/audit.ts'
 import { InstanceManager } from '../../../gateway/src/instances.ts'
+import { requireSqliteAdministrator } from '../../../gateway/src/administrator-authority.ts'
 import { RuntimeAccountError } from '../../../gateway/src/launcher.ts'
 import { ModelGovernanceService, type OrganizationModelSettingsView } from '../../../gateway/src/model-governance.ts'
 import { organizationModelSettingsSchema } from '../../../gateway/src/organization-model-settings.ts'
@@ -84,7 +85,7 @@ it('preserves stored values through built forms and keeps every mobile destinati
     }
     const admin = await deps.users.create({ username: 'admin', password: 'fixture-password', role: 'admin' })
     await deps.users.changeOwnPassword(admin.id, 'fixture-password')
-    const project = await deps.projects.create({ name: 'Form fixture', createdBy: admin.id })
+    const project = await deps.projects.create({ name: 'Planning $& Research', createdBy: admin.id })
     await deps.projects.create({ name: 'Taken', createdBy: admin.id })
     const quota = { source: 'independent' as const, tokenLimit: 12_345, companyCostMicrosLimit: 8_500_000 }
     const quotaWrites: unknown[] = []
@@ -278,7 +279,7 @@ it('preserves stored values through built forms and keeps every mobile destinati
     await renameDialog.getByRole('button', { name: '保存名称', exact: true }).click()
     await renameDialog.getByRole('alert').waitFor({ state: 'visible' })
     expect(await renameDialog.getByLabel('项目名称', { exact: true }).inputValue()).toBe('Taken')
-    expect((await deps.projects.getById(project.id))?.name).toBe('Form fixture')
+    expect((await deps.projects.getById(project.id))?.name).toBe('Planning $& Research')
     if (!matrix) await compareOrRefreshGolden(join(DIRECTORY, 'project-rename-error.expected.md'), await renameDialog.ariaSnapshot(), webSnapshotMode())
     await auditAdminState(page, 'form-project-rename-error', renameDialog)
     await renameDialog.getByLabel('项目名称', { exact: true }).fill('Renamed fixture')
@@ -603,6 +604,7 @@ it('cancels an unregistered connector through the built Admin and reports clipbo
     let binaryAvailable = false, failedDownloadCancelled = false
     const tunnel = new GatewayTunnelAccess({ store, cipher: new TunnelCredentialCipher(randomBytes(32)),
       organizationId: 'browser-fixture', nodeId: 'browser-node', target: 'http://127.0.0.1:1', stateDir: join(root, 'tunnel'),
+      authorizeAdministrator: async (id) => { requireSqliteAdministrator(db, id) },
       startupTimeoutMs: 30_000, closeTimeoutMs: 5000, probeIntervalMs: 25,
       resolveBinary: async () => binaryAvailable ? { path: binary, version: 'fixture', source: 'env' } : null,
       install: (state, signal) => installCloudflared(state, async () => new Response(new ReadableStream<Uint8Array>({

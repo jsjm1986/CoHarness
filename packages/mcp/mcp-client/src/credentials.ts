@@ -10,7 +10,7 @@ import type { Config } from './index.ts'
 export class McpTemplateBinding {
   /** Enabled credential references from raw configuration, including currently unconfigured references. */
   readonly refs: ReadonlySet<string>
-  /** Resolved values and their URL-encoded forms, retained for the instance lifetime. */
+  /** Resolved values retained for the instance lifetime. */
   private readonly secrets = new Set<string>()
 
   constructor(private readonly ctx: Context, private readonly config: Config) {
@@ -62,7 +62,7 @@ export class McpTemplateBinding {
         const provider = this.ctx.get('credentials')
         if (provider === undefined) throw new McpLocalError('MCP credential templates require a credentials provider')
         value = provider.resolve(ref as CredentialRef).then((result) => {
-          if (result !== undefined && result.value !== '') this.secrets.add(result.value).add(encodeURIComponent(result.value))
+          if (result !== undefined && result.value !== '') this.secrets.add(result.value)
           return result?.value
         })
         values.set(ref, value)

@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/ssh/ssh/README.md
 document:
-  en: abecd4a52099b9608f98fcab2d4a7989b79cdbca
-  zh: 87fb63251ff1c7e7bbe3c285efa94c981e5ea0fb
+  en: 086e7be76bd0f61459990e2b90b38a4297aa4da3
+  zh: 50b84592a35ff9d5c7b343337a39f46c569e15e7
 /:
   en: e8056e7ebc59ace5
   zh: 69512c6dc08b162f
@@ -12,8 +12,8 @@ document:
   en: aa72983e0421a4ab
   zh: 5a916f668fa9be67
 /deepseek-ai-dsh-ssh/summary:
-  en: e502352c9360fce5
-  zh: c61e21f82e4743d5
+  en: 6d4e6ee1a0fcfb9b
+  zh: cc84e3f09c5a63df
 /deepseek-ai-dsh-ssh/table-of-contents:
   en: d152484eb41ac6b4
   zh: 725b47765ee8f30b
@@ -21,11 +21,11 @@ document:
   en: 8fbb876fefb42f3c
   zh: ddd38f747088e032
 /deepseek-ai-dsh-ssh/use-this-package/deployment-prerequisites:
-  en: 8e76de087d59f2c1
-  zh: 45ab73aa6225cf93
+  en: 645d86d5e083dcc3
+  zh: f9e6111ae8bccf05
 /deepseek-ai-dsh-ssh/understand-the-implementation:
-  en: 5c3400e8e0c561d0
-  zh: f5a21ba9fc54eb0e
+  en: d47461e1bb1fcbb9
+  zh: 4df9241dfaa939c3
 /deepseek-ai-dsh-ssh/further-exploration:
   en: 1d179b90a32af26b
   zh: 683cf3c0085147e1
@@ -36,8 +36,8 @@ document:
   en: 21f304c66e5ba98b
   zh: 18185d5b164f8216
 /deepseek-ai-dsh-ssh/known-limitations-and-deferred-work:
-  en: c173949c197e6deb
-  zh: a951c8cfeca150ab
+  en: 33c28081c8a16c50
+  zh: 7d737a0e9bc69b86
 /deepseek-ai-dsh-ssh/known-limitations-and-deferred-work/dev-note:
   en: f57d5fcd5b2e8a44
   zh: 8ec3e73528ddb1a6

@@ -20,7 +20,7 @@ Status: implemented
 
 ## Alternatives considered
 
-- **以进程内插件替换 `connection` 实现认证/多租户**——被拒：`events.mux`/`events.host` 是全进程广播，`/api/respond` 允许任意连接应答任何审批，`$DSH_HOME` 是进程级单例，共享单实例无论加什么认证插件都会跨用户泄漏。每用户一进程一次性消除全部泄漏面，并让本插件只做一件事（完整调研归平台设计文档 §14 所有）。
+- **以进程内插件替换 `connection` 实现认证/多租户**——被拒：`events.mux`/`events.host` 是全进程广播，`/api/respond` 允许任意连接应答任何审批，`$DSH_HOME` 是进程级单例，共享单实例无论加什么认证插件都会跨用户泄漏。每用户一进程一次性消除全部泄漏面，并让本插件只做一件事。
 - **fork dsh 在核心里强制授权**——被拒：平台以 npm 钉死 dsh 正是为了避免对拒绝兼容垫片的预发布上游持续合并。
 - **经启动 argv `--patch` 挂载**——联调后被拒：dsh launcher 只在应用 flag 之前接受自己的 flag，且生产 npm 命令没有补丁 flag；home 级补丁层以与 argv 形态无关的方式表达同一 bundle 挂载。
 - **实例内授权热重载**——暂拒：授权变更时网关直接重启实例（秒级），文件监听只会增加生命周期面而无用户可见收益。

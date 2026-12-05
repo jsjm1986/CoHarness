@@ -1,0 +1,19 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.1-rc.1.coharness.1/macos-seatbelt-enforcement/guide.md
+document:
+  en: 0f02fc419df78db82a9315d777de273d007f20f2
+  zh: 7372deb615a86ff60d2abfff7697a88d0f72719e
+/:
+  en: 37ed30eddd0cafa2
+  zh: a57bc507df637b99
+/macos-seatbelt-enforcement:
+  en: 1c86ca0026f08194
+  zh: 3437c451b52782ff
+/macos-seatbelt-enforcement/change:
+  en: 4f295874e3dd26f6
+  zh: 06259bd9aa97a236
+/macos-seatbelt-enforcement/migration:
+  en: b92880f7c14e2d42
+  zh: d1aedd2f3c292ffb

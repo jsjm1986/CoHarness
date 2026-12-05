@@ -27,7 +27,7 @@ kind: "package-reference"
 ## 持久化约定
 
 - 项目运行时组合会停用 `session-persistence-jsonl` 并挂载此提供方。个人运行时保留普通持久化提供方。
-- 创建新根对话会捕获请求 principal，以及 `dsh-collaboration` 提供的 `project` 或 `private` 可见性；首次物化 append 会把两者连同会话 header 发出。Gateway repository 会把后代登记到已存储的根对话下。
+- 创建新根对话会捕获请求 principal，以及 `dsh-collaboration` 提供的 `project` 或 `private` 可见性。并发调用者共享授权请求。准备失败后可使用原输入重试，由 Gateway 校验。首次实体化追加会把授权和 Session 头部一起发出。Gateway repository 会把后代登记到已存储的根对话下。
 - append 与 repair 批次 id 是操作类型、会话 id 和载荷的确定性哈希。Gateway/PostgreSQL 去重使重试保持幂等，同时不会抑制不同批次。
 - 每份响应进入 Session store 前都会验证。此提供方通过共享 coordinator 支持完整加载、非变更 inspect、revision 检查、尾部读取、snapshot、批量 append、flush 和恢复。
 - 冷会话句柄首次从偏移 0 读取时，可以复用打开时已验证并深度冻结的事件。Gateway 会再次校验读取权限和存储版本。如果版本已变化，句柄会重新读取正文，取得已提交的修复。临时生成的恢复事件不计入已提交前缀。
@@ -38,7 +38,9 @@ kind: "package-reference"
 - `stat(id)` 优先返回本地尚未实体化的会话，否则在当前已认证 Runtime 的目录范围内按 ID 读取一行。Gateway 同时返回会话头、修订号和可用的内容摘要。若旧版 Gateway 返回原有的会话头与修订号响应，提供方从该 Gateway 的目录获取完整条目。会话缺失、取消、响应格式错误和访问失败沿用各自的处理方式。
 - `readHeader(id, signal?)` 和 `readRevision(id, signal?)` 使用带索引的元数据 endpoint。`readPage(id, request, signal?)` 使用 PostgreSQL 的 `(session_id, seq)` keyset 查询，每页最多返回 512 KiB／2,000 个事件／50 个组，并把续传 cursor 绑定到源 revision。`readHistoryIndex(id, maxItems?, signal?)` 只读取轮次边界和有界搜索预览，不选择事件正文。提供方保留有类型的分页失败，Gateway page 路径不会传输完整 detached 历史。
 - `readCommittedEvent(id, seq, signal?)` 提供用于核验回执的精确序号对应的已提交事件。Gateway 在所属 Runtime 的范围内用一次索引查询读取头部和事件，并在内部响应大小限制内返回完整事件。
-- 读取旧 v0/v1 body 时，会可选地 POST `/internal/runtime/session/migrate`，携带 `sessionId`、`sourceRevision`、`targetHeader` 和幂等 `migrationId`。已部署的服务端必须校验源 revision 并在事务中更新元数据；旧 Gateway 返回 404 时，客户端保留内存归一化回退。
+- 读取历史正文时，会可选地 POST `/internal/runtime/session/migrate`，携带源修订号和幂等迁移 ID。发布成功会返回已提交的修订号。旧 Gateway 返回 404 时，客户端保留内存归一化回退，分页续读也使用该视图。当前格式的索引分页会拒绝不支持的格式和未知的必需记录。
+
+追加提交后会尽力释放草稿预留。清理失败时，Gateway 按原有期限使预留过期。提供方卸载会取消未完成的创建请求，等待其结束，并清除本地登记。
 
 处理已登记的项目提问时，原根会话的写入器先写入此前的事件，再提交具有固定批次 ID 的单条条件事件。回执丢失时，写入器用完全相同的序列化批次重试。答复版本被拒绝后，本地消息历史仍与提交前一致。
 

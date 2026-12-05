@@ -20,7 +20,7 @@
  * in-menu strip with Retry remains the catalog-load surface.
  */
 import {
-  useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
+  useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
   type KeyboardEvent, type FocusEvent,
 } from 'react'
 import { createPortal } from 'react-dom'
@@ -31,7 +31,7 @@ import {
   IconChevronLeftOutline14, IconCloseFill14, Input, MenuGroup, MenuSurface,
   MobileSheetBackdrop, IconWarningOutline16, observeStickyMenuGroups, rankByName, StateDot, Toast, useMediaQuery,
 } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ModelSelectInjected } from './slots.ts'
 import { modelInputCapability } from './capabilities.ts'
 import { orderModelProviders } from './provider-order.ts'
@@ -66,20 +66,17 @@ const MOUNT_LOAD_RETRY_DELAYS = [1_000, 3_000, 8_000] as const
  */
 export function ModelSelect(
   {
-    locked, available, directory, load, select, t,
+    locked, available, useModelDirectory, selectionError, load, select, t,
     presentation = 'trigger', settingsSection = 'model', onOpenSettings,
   }:
-  ModelSelectInjected & {
+  InjectFace<ModelSelectInjected> & {
     locked: boolean
     presentation?: Presentation
     settingsSection?: 'model' | 'reasoning' | 'permission'
     onOpenSettings?: (section: 'model' | 'reasoning' | 'permission') => void
   } & PropsLocale<'model'>,
 ) {
-  const state = useSyncExternalStore(
-    fn => directory.subscribe(fn),
-    () => directory.getSnapshot(),
-  )
+  const state = useModelDirectory(value => value)
   const [open, setOpen] = useState(false)
   const [pane, setPane] = useState<Pane>('root')
   // The in-menu error strip serves catalog loads (its Retry re-runs the
@@ -410,7 +407,7 @@ export function ModelSelect(
       if (presentation === 'trigger' && rootRef.current !== null) closeAfterSelection()
       return
     }
-    const message = directory.getSnapshot().error
+    const message = selectionError()
     if (message !== null) {
       toastSeq.current += 1
       setToast({ seq: toastSeq.current, text: t('error.action', { message }) })

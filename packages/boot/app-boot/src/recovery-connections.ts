@@ -140,12 +140,7 @@ export function inspectRecoveryConnections(
           for (const hook of group.hooks) {
             if (!record(hook) || typeof hook.command !== 'string' || typeof hook.type === 'string' && hook.type !== 'command'
               || dialect === 'codex' && hook.async === true) continue
-            let command = hook.command
-            if (dialect === 'claude-code') {
-              if (typeof row.config.pluginRoot === 'string') command = command.split('${CLAUDE_PLUGIN_ROOT}').join(row.config.pluginRoot)
-              if (typeof row.config.projectDir === 'string') command = command.split('${CLAUDE_PROJECT_DIR}').join(row.config.projectDir)
-            }
-            add(recoveryHookConnection({ dialect, configPath, point, command, configSha256 }), point)
+            add(recoveryHookConnection({ dialect, configPath, point, command: hook.command, configSha256 }), point)
           }
         }
       }

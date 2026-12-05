@@ -91,8 +91,10 @@ async function baseContext(
   ctx.provide('connection', { api: { settings: {} }, isLoopback: false,
     hostDescription: { getSnapshot: () => ({ executionAuthorityRequired: false }), subscribe: () => () => {} },
   } as never)
+  const settings = stubSettingsScope()
+  settings.publish({ status: 'ready', writable: true })
   ctx.provide('settingsScope', {
-    bind: () => stubSettingsScope().scope,
+    bind: () => settings.scope,
     developerTools: stubDeveloperTools().preference,
   } as never)
   // `RemoteStub` registers the `remote` service itself, so this harness must not also

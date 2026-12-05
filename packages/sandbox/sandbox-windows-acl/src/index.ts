@@ -45,17 +45,18 @@
 
 import { existsSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { Win32Error } from '@deepseek-ai/dsh-win32-process'
+import { Win32Error, closeHandleChecked, drainJob } from '@deepseek-ai/dsh-win32-process'
 
 import { grantWrite, revokeWrite } from './acl.ts'
-import { allocPtrSlot, decodePtr, isNullPtr, throwLastError, win32 } from './ffi.ts'
+import { freeAllocatedMemory, isNullPtr, throwLastError, win32 } from './ffi.ts'
 import type { NativePtr, Win32Bindings } from './ffi.ts'
 import { assertPrivateTempDisjoint } from './path-boundary.ts'
-import { drainPipe, spawnSandboxed, spawnSandboxedInherited, waitForExit } from './spawn.ts'
-import { createRestrictedToken, findLogonSid, makeWellKnownSid, openCurrentProcessToken, restrictTokenIntegrity, setTokenDefaultDaclGrant } from './token.ts'
+import { spawnSandboxed, spawnSandboxedInherited, waitForExit, waitForPipedProcess } from './spawn.ts'
+import { createRestrictedToken, findLogonSid, makeWellKnownSid, openCurrentProcessToken, parseStringSid, restrictTokenIntegrity, setTokenDefaultDaclGrant } from './token.ts'
 import * as abi from './win32-abi.ts'
 
 export { AclWriteGrant } from './grant.ts'
+export { retireAclJobs } from './grant-jobs.ts'
 export { assertTempRootOutsideWorkspace, isTempRootInsideWorkspace } from './path-boundary.ts'
 export { tempWriteSid, workspaceWriteSid } from './workspace-sid.ts'
 export { ACL_DIAGNOSIS_SKILL, registerAclDiagnosisSkill } from './acl-skill.ts'
@@ -116,8 +117,12 @@ export interface AclSandboxSpawnOptions {
    * child dies with the caller; stdout/stderr in the result are empty.
    */
   stdio?: 'pipe' | 'inherit'
+  /** Maximum captured bytes per stream in piped mode. Defaults to 16 MiB. */
+  maxOutputBytes?: number
   /** Control pipe forwarded to the same payload descriptor in inherited-stdio mode. */
   controlFileDescriptor?: 7
+  /** Name registered by the managed runner before starting an inherited-stdio Job. */
+  jobName?: string
 }
 
 /** A settled confined child: captured stdio and the exit code. */
@@ -229,17 +234,8 @@ export class AclSandbox {
     let currentTokenOpen = true
     let restrictedToken: NativePtr | undefined
     try {
-      const parseSid = (sid: string): NativePtr => {
-        const sidSlot = allocPtrSlot()
-        if (api.convertStringSidToSidW(sid, sidSlot) === 0) {
-          throwLastError(api, 'ConvertStringSidToSidW', sid)
-        }
-        const parsedSid = decodePtr(sidSlot)
-        if (parsedSid === null) throw new Win32Error('ConvertStringSidToSidW', api.getLastError(), sid)
-        return parsedSid
-      }
-      this.writeSidPtr = this.writeSid === undefined ? undefined : parseSid(this.writeSid)
-      this.tempWriteSidPtr = this.tempWriteSid === undefined ? undefined : parseSid(this.tempWriteSid)
+      this.writeSidPtr = this.writeSid === undefined ? undefined : parseStringSid(api, this.writeSid)
+      this.tempWriteSidPtr = this.tempWriteSid === undefined ? undefined : parseStringSid(api, this.tempWriteSid)
 
       const tempDir = this.mode === 'read-only' || this.tempDirOption === null ? null : this.tempDirOption
       /* v8 ignore next -- constructor validation requires workspace-write to supply
@@ -262,8 +258,9 @@ export class AclSandbox {
       // deleted; the ambient temp root is never granted).
       // The Low label SID and the world SID the grants deny and label with.
       const lowLabelSid = makeWellKnownSid(api, abi.WinLowLabelSid)
+      this.sidAllocations.push(lowLabelSid)
       const worldSid = makeWellKnownSid(api, abi.WinWorldSid)
-      this.sidAllocations.push(lowLabelSid, worldSid)
+      this.sidAllocations.push(worldSid)
 
       if (this.manageDacls) {
         if (this.writeSidPtr !== undefined) {
@@ -295,13 +292,13 @@ export class AclSandbox {
       // its DACL from that default, so the write pass-2 check would deny
       // pipe creation (ERROR_ACCESS_DENIED; Node EPERM) and break every
       // piped-stdio grandchild spawn. Merge a full-access ACE for a
-      // restricting SID (the PRIVATE temp SID when present, otherwise the
-      // workspace SID, or Everyone under read-only): new-object creation
+      // restricting SID (the private temp SID when present, otherwise the
+      // workspace or current logon SID): new-object creation
       // stays gated by the parent object's DACL, while the new object's own
       // DACL passes pass-2. Choosing the temp SID prevents default-DACL
       // objects in one session's temp tree from acquiring the shared
       // workspace capability.
-      setTokenDefaultDaclGrant(api, restrictedToken, this.tempWriteSidPtr ?? this.writeSidPtr ?? worldSid)
+      setTokenDefaultDaclGrant(api, restrictedToken, this.tempWriteSidPtr ?? this.writeSidPtr ?? logonSid)
       if (api.closeHandle(currentToken) === 0) throwLastError(api, 'CloseHandle', 'current process token')
       currentTokenOpen = false
       this.api = api
@@ -327,9 +324,7 @@ export class AclSandbox {
       for (const [label, sidPtr] of [['workspace write SID', this.writeSidPtr], ['temp write SID', this.tempWriteSidPtr]] as const) {
         freeSidBestEffort(api, sidPtr, label, cleanupFailures)
       }
-      for (const sidPtr of this.sidAllocations.splice(0)) {
-        freeSidBestEffort(api, sidPtr, 'init SID allocation', cleanupFailures)
-      }
+      this.freeCopiedSids(cleanupFailures)
       this.token = undefined
       this.writeSidPtr = undefined
       this.tempWriteSidPtr = undefined
@@ -347,11 +342,9 @@ export class AclSandbox {
 
   /**
    * Spawn a process under the restricted token. Fails closed: throws on every
-   * Win32 failure; the child is never created unrestricted. With
-   * `stdio: 'inherit'` the child shares the caller's stdio directly and is
-   * placed in a kill-on-close job (dies with the caller). Call dispose() only
-   * after all children have exited — revoking grants under a live child
-   * removes its remaining write allowance.
+   * Win32 failure. Both stdio modes assign the child to a kill-on-close Job.
+   * Inherited stdio is forwarded without a capture limit. Call dispose()
+   * after the children have settled, so their temporary grants remain usable.
    * @param options - the program, argv/cwd, and stdio shape.
    * @returns the running child.
    */
@@ -369,36 +362,28 @@ export class AclSandbox {
       const native = spawnSandboxedInherited(api, token, {
         command: options.command, args, cwd,
         ...options.controlFileDescriptor === undefined ? {} : { controlFileDescriptor: options.controlFileDescriptor },
+        ...options.jobName === undefined ? {} : { jobName: options.jobName },
       })
-      let exitCodePromise: Promise<number> | undefined
+      let settled: Promise<AclSandboxChildResult> | undefined
       return {
         pid: native.pid,
-        wait: async () => {
-          exitCodePromise ??= Promise.resolve(waitForExit(api, native.process))
-          const exitCode = await exitCodePromise
-          if (api.closeHandle(native.job) === 0) throwLastError(api, 'CloseHandle', 'kill-on-close job')
-          return { stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), exitCode }
-        },
+        wait: () => settled ??= Promise.resolve().then(async () => {
+          try {
+            const exitCode = waitForExit(api, native.process)
+            await drainJob(api, native.job)
+            return { stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), exitCode }
+          }
+          finally { closeHandleChecked(api, native.job, 'inherited process Job') }
+        }),
       }
     }
 
     const native = spawnSandboxed(api, token, { command: options.command, args, cwd })
-    const stdout = drainPipe(api, native.stdoutRead)
-    const stderr = drainPipe(api, native.stderrRead)
-    // waitForExit is deliberately NOT started here: WaitForSingleObject blocks
-    // the thread and would starve the drains while the child is still running
-    // (pipe-buffer deadlock). The drains resolve only after the child closed
-    // its pipe ends — by then the wait returns immediately.
-    let exitCodePromise: Promise<number> | undefined
-    return {
-      pid: native.pid,
-      wait: async () => {
-        const stdoutBuffer = await stdout
-        const stderrBuffer = await stderr
-        exitCodePromise ??= Promise.resolve(waitForExit(api, native.process))
-        return { stdout: stdoutBuffer, stderr: stderrBuffer, exitCode: await exitCodePromise }
-      },
-    }
+    const settled = waitForPipedProcess(api, native, options.maxOutputBytes)
+    void settled.catch(() => {
+      // wait() delivers the original rejection even if the child exits before the caller starts waiting.
+    })
+    return { pid: native.pid, wait: () => settled }
   }
 
   /**
@@ -432,9 +417,7 @@ export class AclSandbox {
         failures.push(error)
       }
     }
-    for (const sidPtr of this.sidAllocations.splice(0)) {
-      freeSidBestEffort(api, sidPtr, 'init SID allocation', failures)
-    }
+    this.freeCopiedSids(failures)
     this.api = undefined
     this.token = undefined
     this.writeSidPtr = undefined
@@ -442,6 +425,12 @@ export class AclSandbox {
     this.grantedPaths = []
     if (failures.length > 0) {
       throw new AggregateError(failures, `AclSandbox dispose completed with ${failures.length} cleanup failure(s)`)
+    }
+  }
+
+  private freeCopiedSids(failures: unknown[]): void {
+    for (const sid of this.sidAllocations.splice(0)) {
+      try { freeAllocatedMemory(sid) } catch (error) { failures.push(error) }
     }
   }
 }

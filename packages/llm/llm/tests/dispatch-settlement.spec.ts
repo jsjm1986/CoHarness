@@ -1,7 +1,9 @@
 /** Physical dispatch cancellation and uncertain adapter cleanup preserve model admission ownership. */
 import { Context } from '@deepseek-ai/cordis'
 import { expect, it, onTestFinished, vi } from 'vitest'
-import LlmRuntime, { LlmAdapter, type GenerateOptions, type LlmOperationDispatch, type StreamChunk } from '../src/index.ts'
+import LlmRuntime, {
+  LlmAdapter, LlmError, type GenerateOptions, type LlmDeferCleanup, type LlmOperationDispatch, type StreamChunk,
+} from '../src/index.ts'
 
 async function fixture() {
   const ctx = new Context()
@@ -94,6 +96,88 @@ it.each(['done', 'nonterminal', 'rejected'] as const)('settles a timed-out model
   } finally {
     closing.resolve({ done: true, value: undefined })
     vi.useRealTimers()
+  }
+})
+
+it('releases only after every reported transport stops and uncertainty is acknowledged', async () => {
+  const ctx = await fixture(), lease = permit()
+  const first = Promise.withResolvers<undefined>(), second = Promise.withResolvers<undefined>()
+  const reported = Promise.withResolvers<undefined>(), acknowledged = Promise.withResolvers<undefined>()
+  const released = Promise.withResolvers<undefined>()
+  lease.uncertain.mockImplementation(async () => {
+    reported.resolve(undefined)
+    await acknowledged.promise
+  })
+  lease.release.mockImplementation(async () => { released.resolve(undefined) })
+  ctx.provide('resourceBudget', { acquire: async () => lease })
+  class Adapter extends LlmAdapter {
+    override async *stream(_options: GenerateOptions, _dispatch?: LlmOperationDispatch, deferCleanup?: LlmDeferCleanup) {
+      deferCleanup?.(first.promise)
+      deferCleanup?.(second.promise)
+      throw new LlmError('The provider stopped responding.', 'TIMEOUT')
+    }
+  }
+  ctx.effect(() => ctx.llm.registerAdapter(['late-transport'], new Adapter()))
+  const stream = ctx.llm.stream({ provider: 'late-transport', model: 'm', messages: [] })[Symbol.asyncIterator]()
+  try {
+    await expect(stream.next()).resolves.toMatchObject({
+      value: { type: 'finish', reason: { kind: 'error', failure: { code: 'TIMEOUT' } } },
+    })
+    const finished = stream.next()
+    await reported.promise
+    first.resolve(undefined)
+    acknowledged.resolve(undefined)
+    expect((await finished).done).toBe(true)
+    expect(lease.uncertain).toHaveBeenCalledOnce()
+    expect(lease.release).not.toHaveBeenCalled()
+    second.resolve(undefined)
+    await released.promise
+    expect(lease.release).toHaveBeenCalledOnce()
+  } finally {
+    first.resolve(undefined)
+    second.resolve(undefined)
+    acknowledged.resolve(undefined)
+    await stream.return?.()
+  }
+})
+
+it('includes late transport handoff when a caller abort wins the adapter read', async () => {
+  const ctx = await fixture(), lease = permit(), caller = new AbortController()
+  const entered = Promise.withResolvers<undefined>(), handOff = Promise.withResolvers<undefined>()
+  const stopped = Promise.withResolvers<undefined>(), released = Promise.withResolvers<undefined>()
+  lease.release.mockImplementation(async () => { released.resolve(undefined) })
+  ctx.provide('resourceBudget', { acquire: async () => lease })
+  class Adapter extends LlmAdapter {
+    override async *stream(_options: GenerateOptions, _dispatch?: LlmOperationDispatch, deferCleanup?: LlmDeferCleanup) {
+      entered.resolve(undefined)
+      await handOff.promise
+      deferCleanup?.(stopped.promise)
+      throw new LlmError('The provider stopped responding.', 'TIMEOUT')
+    }
+  }
+  ctx.effect(() => ctx.llm.registerAdapter(['late-handoff'], new Adapter()))
+  const stream = ctx.llm.stream({ provider: 'late-handoff', model: 'm', messages: [], signal: caller.signal })[Symbol.asyncIterator]()
+  vi.useFakeTimers()
+  try {
+    const reading = stream.next()
+    await entered.promise
+    caller.abort()
+    expect((await reading).value).toMatchObject({ type: 'finish', reason: { kind: 'aborted' } })
+    const finished = expect(stream.next()).rejects.toMatchObject({ code: 'ADAPTER_CLOSE_TIMEOUT' })
+    await vi.advanceTimersByTimeAsync(1_000)
+    await finished
+    expect(lease.uncertain).toHaveBeenCalledOnce()
+    handOff.resolve(undefined)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(lease.release).not.toHaveBeenCalled()
+    stopped.resolve(undefined)
+    await released.promise
+    expect(lease.release).toHaveBeenCalledOnce()
+  } finally {
+    handOff.resolve(undefined)
+    stopped.resolve(undefined)
+    vi.useRealTimers()
+    await stream.return?.()
   }
 })
 

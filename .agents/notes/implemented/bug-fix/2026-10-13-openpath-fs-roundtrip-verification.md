@@ -10,7 +10,7 @@ English | [中文](2026-10-13-openpath-fs-roundtrip-verification.zh.md)
 
 ## Decision
 
-Before an opener or handler query accepts a client-supplied path, `verifyDesktopPath` requires it to round-trip through `ctx.fs`: `processPathFromHostPath` must map the resolved absolute path into the filesystem's execution world, and `fs.resolve` + `fs.processPath` must report the identical Host path back. An unmapped or remapped path fails `bad-request`, a filesystem failure surfaces as `internal`, and an abort surfaces as `cancelled`. A deployment without an `fs` capability has no filesystem authority to verify against, so its injected opener keeps the trust it always had.
+The Host verifies the physical path against its default and registered local workspaces. A mounted filesystem must also map the path back to the same Host location. Associated applications receive supported regular documents, the file manager browses ordinary directories, and runnable items can be revealed. Injected desktop openers follow the same checks.
 
 The two surfaces that carry client paths — the `host.openPath` and `host.fileApplications` RPCs — verify; server-resolved targets (`agentPreset.openDocument`'s preset directory, `settings.openDocument`'s provider materialization) carry no client path and skip the check.
 

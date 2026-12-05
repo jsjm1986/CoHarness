@@ -2,7 +2,8 @@
 
 import { extractMarkdownPlainText } from '@deepseek-ai/dsh-client-ui-primitives'
 
-const PREVIEW_SOURCE_CHARACTERS = 2_048
+/** Maximum source characters used to derive searchable and visible Markdown previews. */
+export const TRAJECTORY_PREVIEW_SOURCE_CHARACTERS = 2_048
 const PREVIEW_OUTPUT_CHARACTERS = 512
 
 /**
@@ -11,7 +12,7 @@ const PREVIEW_OUTPUT_CHARACTERS = 512
  * @returns A compact preview capped independently from the retained source.
  */
 export function trajectoryPreviewText(text: string): string {
-  const source = text.slice(0, PREVIEW_SOURCE_CHARACTERS)
+  const source = text.slice(0, TRAJECTORY_PREVIEW_SOURCE_CHARACTERS)
   const compact = extractMarkdownPlainText(source).replace(/\s+/g, ' ').trim()
   const preview = compact.slice(0, PREVIEW_OUTPUT_CHARACTERS).trimEnd()
   return source.length < text.length || preview.length < compact.length

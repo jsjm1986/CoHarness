@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-08-14-user-uploaded-documents.md
 document:
-  en: e461ef59dbf59ac15337ce4e15f0fce61b2d53d6
-  zh: eb5e9a836e70af34d71ddbcbac0f9bda3b21e26e
+  en: f691ebcf303734f676e23bb53dde48133caeb783
+  zh: 4b22f2b72cadb41bd1bb97bb627069891ef2caf9
 /agent-note-user-uploaded-documents-as-real-files:
   en: 1fe56e514dc3d4d2
   zh: 97df8771121cef1a
@@ -15,8 +15,8 @@ document:
   en: 08464cfd06c52f4c
   zh: 0de43a7f38af338e
 /agent-note-user-uploaded-documents-as-real-files/decision/host-transport-and-prompt-admission:
-  en: 5836b103f52f8e68
-  zh: 54eb81501dfbfc3b
+  en: 3090c9223f6bbc8e
+  zh: e9e1bbee6abb307f
 /agent-note-user-uploaded-documents-as-real-files/decision/browser-intake:
   en: fd2c100c3f656346
   zh: ad81944636487c51

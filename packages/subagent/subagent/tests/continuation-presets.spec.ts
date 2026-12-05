@@ -12,7 +12,7 @@ import Include from '@deepseek-ai/cordis-plugin-include'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
-import AgentPresetRegistry, { UnknownPresetError } from '@deepseek-ai/dsh-agent-preset-registry'
+import AgentPresetRegistry, { standingMountFor, UnknownPresetError } from '@deepseek-ai/dsh-agent-preset-registry'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
@@ -47,7 +47,7 @@ function writePreset(root: string, id: string, specifier: string, tool?: string)
 }
 
 /** Real preset mounts, Agent lifecycle, and persistence with a scripted model. */
-async function setup() {
+async function setup(realm?: string) {
   const root = mkdtempSync(join(tmpdir(), 'dsh-continuation-presets-'))
   roots.push(root)
   writePreset(root, 'coding', presetTool, 'preset_only')
@@ -75,11 +75,12 @@ async function setup() {
   await ctx.plugin(SubagentFork, { providerName: 'fork' })
   const adapter = new MockAdapter([textResponse('done'), textResponse('continued'), textResponse('done again')])
   ctx.llm.registerAdapter(['mock'], adapter)
+  if (realm !== undefined) ctx.agentPresets.registerRealm(realm, () => undefined)
   const handle = await ctx.agents.create({
     sessionId: SessionId('parent'),
-    meta: { agentPreset: 'coding' },
+    meta: { agentPreset: 'coding', ...(realm === undefined ? {} : { sshTarget: 7 }) },
     agentOptions: { provider: 'mock', model: 'mock' },
-    setup: async (agentCtx) => { await ctx.agentPresets.mount(agentCtx, 'coding') },
+    setup: async (agentCtx) => { await ctx.agentPresets.mount(agentCtx, 'coding', realm) },
   })
   return { ctx, parent: handle.agent, adapter, spawn, presets, removePreset, root }
 }
@@ -115,6 +116,31 @@ function continueChild(ctx: Context, parent: Agent, childId: SessionId) {
 }
 
 describe('child preset start validation', () => {
+  it('joins the parent SSH realm before assigning a one-shot child directory', async () => {
+    const { ctx, parent, adapter, root } = await setup('ssh-one-shot')
+    const mountAtDirectorySet: ReturnType<typeof standingMountFor>[] = []
+    const directory = ctx.workingDirectory
+    const set = directory.set.bind(directory)
+    const directorySet = vi.spyOn(directory, 'set').mockImplementation((agent, cwd, signal) => {
+      if (agent.session.header.parentSession === parent.id) mountAtDirectorySet.push(standingMountFor(agent.ctx))
+      return set(agent, cwd, signal)
+    })
+    const cwd = join(root, 'task')
+    const spec = startSpec(parent)
+    try {
+      const run = await ctx.subagents.start(spec.provider, { ...spec.request, cwd, signal: spec.signal })
+      try {
+        await expect(run.result).resolves.toMatchObject({ stopReason: 'completed' })
+        const child = run.localAgent
+        if (child === undefined) throw new Error('Expected an in-process child')
+        expect(child.session.header.sshTarget).toBe(7)
+        expect(directory.get(child.session)).toBe(cwd)
+        expect(mountAtDirectorySet).toEqual([standingMountFor(parent.ctx)])
+        expect(adapter.requests[0]?.tools?.map(tool => tool.name)).toEqual(['preset_only'])
+      } finally { await run.dispose() }
+    } finally { directorySet.mockRestore() }
+  })
+
   it('rejects an explicit same-as-parent preset before starting a fork', async () => {
     const { ctx, parent, adapter } = await setup()
     const beforeSessions = ctx.sessions.list().length
@@ -165,6 +191,73 @@ describe('child preset start validation', () => {
 })
 
 describe('continuable child presets', () => {
+  it('refuses to restore a cold child through the still-live parent’s invalidated SSH realm', async () => {
+    const { ctx, parent, adapter } = await setup('ssh-child-realm')
+    parkParent(ctx, parent)
+    const child = await ctx.subagents.startContinuable(startSpec(parent))
+    const stored = await settled(ctx, child.childId)
+    expect(stored.meta.sshTarget).toBe(7)
+    ctx.agentPresets.invalidateRealm('ssh-child-realm')
+
+    await expect(ctx.subagents.sendMessage(parent, child.childId, [{ type: 'text', text: 'Continue' }], {
+      signal: new AbortController().signal,
+    })).rejects.toMatchObject({ code: 'NOT_RESUMABLE' })
+    expect(ctx.agents.get(child.childId)).toBeUndefined()
+    expect(adapter.requests).toHaveLength(1)
+    const after = await settled(ctx, child.childId)
+    const work = (events: typeof stored.events) => events.filter(event => event.type !== 'session/end-seed')
+    expect(work(after.events)).toEqual(work(stored.events))
+  })
+
+  it('keeps independent preset selection in the authorized remote realm across cold delivery', async () => {
+    const realm = 'ssh-independent-preset'
+    const { ctx, parent, adapter } = await setup(realm)
+    parkParent(ctx, parent)
+    const local = await ctx.agents.create({ sessionId: SessionId('local-reviewing'),
+      setup: async (scope) => { await ctx.agentPresets.mount(scope, 'reviewing') } })
+    await expect(ctx.subagents.startContinuable(startSpec(parent, 'reviewing')))
+      .rejects.toThrow('unavailable in the parent Agent’s remote realm')
+    expect(adapter.requests).toHaveLength(0)
+
+    const remote = await ctx.agents.create({ sessionId: SessionId('ssh-reviewing'), meta: { sshTarget: 7 },
+      setup: async (scope) => { await ctx.agentPresets.mount(scope, 'reviewing', realm) } })
+    const remoteMount = standingMountFor(remote.agent.ctx)
+    expect(remoteMount).not.toBe(standingMountFor(local.agent.ctx))
+    const seen: ReturnType<typeof standingMountFor>[] = []
+    ctx.on('agent/created', ({ agent }) => {
+      if (agent.session.header.parentSession === parent.id) seen.push(standingMountFor(agent.ctx))
+    })
+    const child = await ctx.subagents.startContinuable(startSpec(parent, 'reviewing'))
+    await settled(ctx, child.childId)
+    await ctx.subagents.sendMessage(parent, child.childId, [{ type: 'text', text: 'Continue' }], {
+      signal: new AbortController().signal,
+    })
+    const restored = await settled(ctx, child.childId)
+    expect(restored.meta.sshTarget).toBe(7)
+    expect(restored.meta.agentPreset).toBe('reviewing')
+    expect(seen).toEqual([remoteMount, remoteMount])
+    expect(adapter.requests.map(request => request.tools?.map(tool => tool.name)))
+      .toEqual([['reviewing_only'], ['reviewing_only']])
+  })
+
+  it('restores a cold tree delivery through the live creator’s standing preset', async () => {
+    const { ctx, parent, adapter } = await setup()
+    parkParent(ctx, parent)
+    const started = await ctx.subagents.startContinuable(startSpec(parent))
+    await settled(ctx, started.childId)
+    await ctx.agentPresets.recompose(parent.ctx, 'reviewing')
+
+    await ctx.subagents.sendMessage(parent, started.childId, [{ type: 'text', text: 'continue' }], {
+      signal: new AbortController().signal,
+    })
+    const stored = await settled(ctx, started.childId)
+
+    expect(adapter.requests.map(request => request.tools?.map(tool => tool.name)))
+      .toEqual([['preset_only'], ['reviewing_only']])
+    expect(stored.meta.parentSession).toBe(parent.id)
+    expect(stored.events.some(event => event.type === 'agent-preset/selected')).toBe(false)
+  })
+
   it('records an independent selection before its descriptor and sends only the selected preset tools', async () => {
     const { ctx, parent, adapter } = await setup()
     parkParent(ctx, parent)

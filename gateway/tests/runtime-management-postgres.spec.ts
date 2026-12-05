@@ -275,9 +275,12 @@ describePg('personal Runtime management across computers', () => {
     await expect(f.serviceB.allocate(f.admin, f.user.id, { requestId })).rejects.toMatchObject({ code: 'runtime-management/request-conflict' })
     await expect(f.serviceB.allocate(f.admin, f.user.id, { requestId: randomUUID() })).rejects.toMatchObject({ code: 'runtime-management/quota-exceeded' })
     expect(await f.usersA.getListedById(f.user.id)).toMatchObject({ runtimeCount: 2, port: null, instanceState: 'multiple' })
-    expect(await f.usersB.getListedById(f.user.id)).toMatchObject({ runtimeCount: 1, instanceState: 'stopped', homePath: join(f.cfgB.usersRoot, f.user.username, 'home') })
+    expect(await f.usersA.getListedById(f.user.id)).not.toHaveProperty('instanceRuntime')
+    expect(await f.usersB.getListedById(f.user.id)).toMatchObject({ runtimeCount: 1, instanceState: 'stopped', homePath: join(f.cfgB.usersRoot, f.user.username, 'home'),
+      instanceRuntime: { id: remote.runtimeId, node: { id: f.b.nodeId }, generation: 1 } })
     expect((await f.usersA.list()).filter(row => row.id === f.user.id)).toHaveLength(1)
     expect((await f.usersB.list()).find(row => row.id === f.admin.id)).toMatchObject({ runtimeCount: 0, port: null, instanceState: 'unassigned' })
+    expect(await f.usersB.getListedById(f.admin.id)).not.toHaveProperty('instanceRuntime')
     await expect(f.catalog.resolveForOwner(f.user, { kind: 'personal', id: f.user.id })).rejects.toMatchObject({ status: 409 })
     expect((await f.catalog.pageForAccount(f.user, {})).items).toHaveLength(3)
     await expect(f.repositoryA.resolveTarget({ kind: 'user', id: f.user.id })).rejects.toMatchObject({ status: 409 })

@@ -477,13 +477,19 @@ export class WebServer extends Service {
       }
       await fallback(req, res)
     }
+    const active = new Set<Promise<void>>()
+    const track = (work: Promise<void>): void => {
+      active.add(work)
+      const remove = (): void => { active.delete(work) }
+      void work.then(remove, remove)
+    }
     // Last-resort guard: handle() rejecting would otherwise be an unhandled
     // rejection killing the process on one malformed request (bad %-escape,
     // client dropping mid-body). Per-request failures log and answer 400 —
     // never a process exit.
     const listener = (req: IncomingMessage, res: ServerResponse): void => {
       const next = (): void => {
-        void handle(req, res).catch((err: unknown) => {
+        track(handle(req, res).catch((err: unknown) => {
           this.ctx.logger.warn(err instanceof Error ? err : new Error(String(err)))
           if (res.headersSent) {
             res.destroy()
@@ -491,7 +497,7 @@ export class WebServer extends Service {
           }
           res.writeHead(400)
           res.end()
-        })
+        }))
       }
       if (this.compressResponse === undefined) next()
       else this.compressResponse(req, res, next)
@@ -543,10 +549,10 @@ export class WebServer extends Service {
         }
         this.upgradedSockets.add(socket)
         try {
-          Promise.resolve(route.handler(req, socket, head)).catch((error: unknown) => {
+          track(Promise.resolve(route.handler(req, socket, head)).catch((error: unknown) => {
             this.ctx.logger.warn(error instanceof Error ? error : new Error(String(error)))
             socket.destroy()
-          })
+          }))
         } catch (error) {
           this.ctx.logger.warn(error instanceof Error ? error : new Error(String(error)))
           socket.destroy()
@@ -576,6 +582,7 @@ export class WebServer extends Service {
           socket.destroy()
         }))
         await Promise.all([serverClosed, ...socketsClosed])
+        await Promise.allSettled(active)
       }
     }, 'webServer.listen')
   }

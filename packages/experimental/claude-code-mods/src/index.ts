@@ -10,6 +10,7 @@
  * @module @deepseek-ai/dsh-experimental-claude-code-mods
  */
 
+import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-working-directory'
 import z from '@deepseek-ai/schemastery'
@@ -57,6 +58,8 @@ export interface Config {
   catchTimeoutMs?: number
   /** Default `$.process.run` and `$.http.fetch` timeout in milliseconds (Claude Code: 30 seconds). */
   processTimeoutMs?: number
+  /** Largest timeout a mod may request for a process or HTTP operation, in milliseconds. */
+  maxProcessTimeoutMs?: number
   /** Claude Code tool name → harness tool name entries added to the built-in alias table. */
   toolAliases?: Record<string, string>
   /** Columns the band above the prompt reports to `ui.render` as `bodyColumns` and `viewport.columns`. */
@@ -203,6 +206,7 @@ export class ClaudeCodeMods extends TypertRemoteService {
     hookTimeoutMs: z.number().default(10_000),
     catchTimeoutMs: z.number().default(1_000),
     processTimeoutMs: z.number().default(30_000),
+    maxProcessTimeoutMs: z.number().min(1).max(MAX_TIMER_DELAY_MS).step(1),
     toolAliases: z.dict(z.string()),
     bandColumns: z.number().default(120),
     bandRows: z.number().default(10),
@@ -222,6 +226,11 @@ export class ClaudeCodeMods extends TypertRemoteService {
     assertPositive('hookTimeoutMs', hookTimeoutMs)
     assertPositive('catchTimeoutMs', catchTimeoutMs)
     assertPositive('processTimeoutMs', processTimeoutMs)
+    const maxProcessTimeoutMs = config.maxProcessTimeoutMs ?? Math.max(300_000, processTimeoutMs)
+    if (!Number.isSafeInteger(processTimeoutMs) || !Number.isSafeInteger(maxProcessTimeoutMs)
+      || processTimeoutMs > maxProcessTimeoutMs || maxProcessTimeoutMs > MAX_TIMER_DELAY_MS) {
+      throw new Error(`claude-code-mods: process timeouts must be integers with processTimeoutMs <= maxProcessTimeoutMs <= ${MAX_TIMER_DELAY_MS}`)
+    }
     assertPositive('bandColumns', bandColumns)
     assertPositive('bandRows', bandRows)
     const aliases = createToolNameAliases(config.toolAliases)
@@ -261,7 +270,7 @@ export class ClaudeCodeMods extends TypertRemoteService {
     }
     const modSubmissions = new Map<string, string>()
     const ops = createHostOps({
-      ctx, aliases, processTimeoutMs, registrations: this.registrations, callOrigins, modCommands, modTools, redraw,
+      ctx, aliases, processTimeoutMs, maxProcessTimeoutMs, registrations: this.registrations, callOrigins, modCommands, modTools, redraw,
       submitted: (messageId, mod) => { modSubmissions.set(messageId, mod) },
     })
     const engine: ModsEngine<AgentBinding> = new ModsEngine<AgentBinding>({

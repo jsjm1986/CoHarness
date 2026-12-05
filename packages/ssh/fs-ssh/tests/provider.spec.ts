@@ -15,6 +15,7 @@ async function setup() {
   const dispatch = vi.fn<Dispatch>()
   class WireConnection extends Service {
     constructor(ctx: Context) { super(ctx, 'ssh') }
+    retainConsumer(cleanup: () => Promise<void>): () => Promise<void> { return cleanup }
     async request<T>(method: string, params: unknown, result: z.ZodType<T>, signal?: AbortSignal): Promise<T> {
       return result.parse(await dispatch(method, params, signal))
     }
@@ -25,9 +26,12 @@ async function setup() {
     resolve(): SandboxExecutionPolicy { return { mode: 'read-only', workspaceRoot: '/remote/work' } }
   }
   const ctx = new Context()
-  const fibers = [await ctx.plugin(WireConnection), await ctx.plugin(Policy), await ctx.plugin(SshFileSystem)]
+  const connection = await ctx.plugin(WireConnection)
+  const policy = await ctx.plugin(Policy)
+  const provider = await ctx.plugin(SshFileSystem)
+  const fibers = [connection, policy, provider]
   onTestFinished(async () => { for (const fiber of fibers.reverse()) await fiber.dispose() })
-  return { fs: ctx.fs, dispatch }
+  return { fs: ctx.fs, dispatch, provider }
 }
 
 describe('SSH filesystem provider', () => {
@@ -85,6 +89,17 @@ describe('SSH filesystem provider', () => {
     expect(dispatch.mock.calls[2]).toEqual(['fs.lstat', { path: 'link', cwd: '/remote/work' }, undefined])
   })
 
+  it('inspects a relative path and its target metadata in one request', async () => {
+    const { fs, dispatch } = await setup()
+    const signal = new AbortController().signal
+    const found = { kind: 'found', info: { version: 'v1', type: 'file', size: 7 } }
+    dispatch.mockResolvedValueOnce(found).mockResolvedValueOnce({ kind: 'symlink' })
+    expect(await fs.inspectPath(target, 'src/file.txt', '/remote/work', signal)).toEqual(found)
+    expect(dispatch.mock.calls).toEqual([['fs.inspectPath', { target, path: 'src/file.txt', cwd: '/remote/work' }, signal]])
+    expect(await fs.inspectPath(target, 'alias/file.txt', '/remote/work', signal)).toEqual({ kind: 'symlink' })
+    expect(dispatch).toHaveBeenCalledTimes(2)
+  })
+
   it('decodes binary responses and retains caller-owned read limits', async () => {
     const { fs, dispatch } = await setup()
     const bytes = Buffer.from([0, 255, 128, 10])
@@ -110,7 +125,7 @@ describe('SSH filesystem provider', () => {
     expect(dispatch.mock.calls.slice(0, 3)).toEqual([
       ['fs.readRange', { target, offset: 0, length: 1, expectedVersion: version }, undefined],
       ['fs.list', { target, maxEntries: 1 }, undefined],
-      ['fs.stream', { target, expectedVersion: version }, undefined],
+      ['fs.stream', { target, expectedVersion: version }, expect.any(AbortSignal)],
     ])
   })
 
@@ -146,6 +161,28 @@ describe('SSH filesystem provider', () => {
     for await (const chunk of await fs.streamText(target)) chunks.push(chunk)
     expect(chunks).toEqual(['first', 'last'])
     expect(dispatch.mock.calls.map(([method]) => method)).toEqual(['fs.stream', 'fs.next', 'fs.next', 'fs.next'])
+  })
+
+  it('awaits active text stream closure before unloading the provider', async () => {
+    const { fs, dispatch, provider } = await setup()
+    const closing = Promise.withResolvers<unknown>()
+    const closeEntered = Promise.withResolvers<undefined>()
+    dispatch.mockResolvedValueOnce(streamId).mockResolvedValueOnce({ done: false, value: 'first' })
+      .mockImplementationOnce(async () => { closeEntered.resolve(undefined); return await closing.promise })
+    const iterator = (await fs.streamText(target))[Symbol.asyncIterator]()
+    expect(await iterator.next()).toEqual({ done: false, value: 'first' })
+    const disposed = vi.fn()
+    const unload = provider.dispose().then(disposed)
+    try {
+      await closeEntered.promise
+      expect(disposed).not.toHaveBeenCalled()
+      expect(dispatch).toHaveBeenLastCalledWith('fs.streamClose', { id: streamId }, undefined)
+    } finally {
+      closing.resolve(null)
+      await unload
+      await iterator.return?.()
+    }
+    expect(dispatch.mock.calls.map(([method]) => method)).toEqual(['fs.stream', 'fs.next', 'fs.streamClose'])
   })
 
   it.each(['return', 'throw'] as const)('leaves remote stream capacity unused after %s before the first pull', async (method) => {

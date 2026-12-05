@@ -66,6 +66,51 @@ interface StoredGrant {
   revokedAt?: number
 }
 
+function grantRow(value: unknown): value is StoredGrant {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
+  const { id, target, principal, level, scope, recording, grantedBy, createdAt, revokedAt } = value as Record<string, unknown>
+  if (target === null || typeof target !== 'object' || scope === null || typeof scope !== 'object') return false
+  const { nodeId, desktop } = target as Record<string, unknown>
+  const { kind, sessionId, expiresAt } = scope as Record<string, unknown>
+  return typeof id === 'string' && id !== ''
+    && typeof nodeId === 'string' && nodeId !== ''
+    && (desktop === undefined || typeof desktop === 'string')
+    && typeof principal === 'string' && principal !== ''
+    && (level === 'view' || level === 'control')
+    && (kind === 'machine' || kind === 'session' && typeof sessionId === 'string' && sessionId !== '' && Number.isFinite(expiresAt))
+    && typeof recording === 'boolean' && typeof grantedBy === 'string'
+    && Number.isFinite(createdAt) && (revokedAt === undefined || Number.isFinite(revokedAt))
+}
+
+/**
+ * Decode and brand a stored grant, retaining its audience and scope.
+ * @param value - parsed grant from the file or Gateway response.
+ * @param source - location for reporting a malformed grant.
+ * @returns the typed grant row.
+ */
+export function parseGrant(value: unknown, source: string): RemoteDesktopGrant {
+  if (!grantRow(value)) throw new RemoteDesktopError(`invalid grant row in ${source}`, 'REMOTE_DESKTOP_TRANSPORT')
+  return { ...value, id: RemoteDesktopGrantId(value.id) }
+}
+
+function parseGrants(text: string, source: string): Map<string, RemoteDesktopGrant> {
+  const next = new Map<string, RemoteDesktopGrant>()
+  for (const [index, line] of text.split('\n').entries()) {
+    const trimmed = line.trim()
+    if (trimmed === '') continue
+    const location = `${source} line ${index + 1}`
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(trimmed)
+    } catch {
+      throw new RemoteDesktopError(`invalid JSON in ${location}`, 'REMOTE_DESKTOP_TRANSPORT')
+    }
+    const grant = parseGrant(parsed, location)
+    next.set(grant.id, grant)
+  }
+  return next
+}
+
 /** Durable grant store: JSONL file, rewritten atomically on each mutation and
  * reloaded when an external writer (the deployment's grant administration
  * surface) changes the file. */
@@ -112,23 +157,15 @@ export class VncGrantStore {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
       text = ''
     }
-    const next = new Map<string, RemoteDesktopGrant>()
-    for (const [index, line] of text.split('\n').entries()) {
-      const trimmed = line.trim()
-      if (trimmed === '') continue
-      let parsed: unknown
-      try {
-        parsed = JSON.parse(trimmed)
-      } catch {
-        throw new RemoteDesktopError(`invalid JSON in remote-desktop grants file "${this.file}" line ${index + 1}`, 'REMOTE_DESKTOP_TRANSPORT')
-      }
-      const row = parsed as { id?: unknown; target?: unknown }
-      if (typeof row.id !== 'string' || typeof row.target !== 'object' || row.target === null) {
-        throw new RemoteDesktopError(`invalid grant row in remote-desktop grants file "${this.file}" line ${index + 1}`, 'REMOTE_DESKTOP_TRANSPORT')
-      }
-      next.set(row.id, { ...row, id: RemoteDesktopGrantId(row.id) } as RemoteDesktopGrant)
-    }
-    return next
+    return parseGrants(text, `remote-desktop grants file "${this.file}"`)
+  }
+
+  /**
+   * Replace the in-memory snapshot with the latest committed Gateway rows.
+   * @param text - the Gateway grant snapshot in JSONL format.
+   */
+  replaceSnapshot(text: string): void {
+    this.publish(parseGrants(text, 'Gateway desktop grants'))
   }
 
   private publish(next: ReadonlyMap<string, RemoteDesktopGrant>): void {

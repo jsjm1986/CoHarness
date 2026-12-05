@@ -92,6 +92,8 @@ Any string value round-trips, multi-line values included, so no entry is unwrita
 
 The provider creates the directory `0700` and creates or atomically replaces the document `0600`. It holds what it *reads* to that same bound: on POSIX a document carrying any group or other permission bit fails before its contents are parsed — at boot and on every reload — and the error names the `chmod 600` repair. Windows has no mode to inspect, so the check is skipped there rather than faked.
 
+Startup, reload and migration inspect and read the same open file. During shutdown, accepted edits drain under the usual writer lock and reconcile the current document before committing.
+
 <a id="hot-reload"></a>
 ## Hot reload
 

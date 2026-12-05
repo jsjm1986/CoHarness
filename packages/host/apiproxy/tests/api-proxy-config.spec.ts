@@ -227,6 +227,7 @@ async function harness(options?: {
   /** Skip the provider-directory registration while keeping its settings namespace available. */
   configurableProviders?: false
   projectScope?: 'ro' | 'rw'
+  readableSessions?: readonly SessionId[]
   projectManager?: boolean
 }): Promise<Context> {
   const ctx = new Context()
@@ -266,7 +267,7 @@ async function harness(options?: {
       signal: new AbortController().signal,
       capabilities() { return collaborationCapabilities(this.participant) },
       authorize: () => Promise.reject(new Error('session authorization is not exercised')),
-      readableSessionIds: ids => Promise.resolve(new Set(ids)),
+      readableSessionIds: ids => Promise.resolve(new Set(ids.filter(id => options.readableSessions?.includes(id) ?? true))),
       claimInteraction: () => Promise.resolve(true),
     }
     ctx.provide('collaboration', {
@@ -351,6 +352,67 @@ describe('settings domain', () => {
     expect(view.user).toEqual({ baseURL: 'https://user' })
     expect(view.secrets).toEqual([{ path: ['apiKey'], set: true }])
     expect(JSON.stringify(value)).not.toContain('user-secret')
+  })
+
+  it('describes mutually recursive settings through the RPC with intact references and redacted layers', async () => {
+    interface Group { members?: Member[] }
+    interface Member { groups?: Group[]; accessCode?: string }
+
+    const group: z<Group> = z.lazy(() => groupBody)
+    const member: z<Member> = z.lazy(() => memberBody)
+    const accessCode = z.string().role('secret').default('sample-schema-default')
+    const members = z.array(member)
+    const groups = z.array(group)
+    const groupBody = z.object({ members })
+    const memberBody = z.object({ groups, accessCode })
+    const label = z.string().default('sample-public-label')
+    const schema = z.object({ group, member, label })
+    const namespace = settingsNamespace('recursive-directory')
+    const user = { group: { members: [{ groups: [], accessCode: 'sample-user-value' }] } }
+    const base = { member: { groups: [], accessCode: 'sample-base-value' } }
+    const ctx = await harness({ settings: { doc: { [namespace]: user } } })
+    try {
+      ctx.settings.register(namespace, schema, { base })
+      const api = createApiProxy(ctx, DEFAULTS)
+      const reply = expectOk(await api.settings.describe(request({})))
+      const encoded = JSON.stringify(reply)
+      const wire = (JSON.parse(encoded) as typeof reply).namespaces.find(view => view.ns === namespace)
+      if (wire === undefined) throw new Error('Recursive settings are missing from the describe reply')
+      expect(wire).toMatchObject({
+        schema: {
+          uid: schema.uid,
+          refs: {
+            [schema.uid]: { type: 'object', dict: { group: group.uid, member: member.uid, label: label.uid } },
+            [group.uid]: { type: 'lazy', inner: groupBody.uid },
+            [groupBody.uid]: { type: 'object', dict: { members: members.uid } },
+            [members.uid]: { type: 'array', inner: member.uid },
+            [member.uid]: { type: 'lazy', inner: memberBody.uid },
+            [memberBody.uid]: { type: 'object', dict: { groups: groups.uid, accessCode: accessCode.uid } },
+            [groups.uid]: { type: 'array', inner: group.uid },
+            [accessCode.uid]: { type: 'string', meta: { role: 'secret' } },
+            [label.uid]: { type: 'string', meta: { default: 'sample-public-label' } },
+          },
+        },
+        value: { label: 'sample-public-label' },
+        secrets: [{ path: ['group'], set: true }, { path: ['member'], set: true }],
+      })
+      expect(Object.keys((wire.schema as { refs: Record<string, unknown> }).refs)).toHaveLength(9)
+      expect(wire.base).toEqual({})
+      expect(wire.user).toEqual({})
+      expect(encoded).not.toMatch(/sample-(?:schema-default|base-value|user-value)/u)
+
+      const restored = new z(wire.schema as typeof schema)
+      expect(restored({ group: { members: [{ groups: [{ members: [] }] }] } }).group)
+        .toEqual({ members: [{ groups: [{ members: [] }] }] })
+
+      const local = ctx.settings.describe().find(view => view.ns === namespace)
+      expect(local).toMatchObject({
+        schema: { refs: { [accessCode.uid]: { meta: { default: 'sample-schema-default' } } } },
+        base,
+        user,
+        value: { ...base, ...user, label: 'sample-public-label' },
+      })
+    } finally { await ctx.fiber.dispose() }
   })
 
   it('opens the provider-resolved document without accepting a browser path', async () => {
@@ -593,6 +655,22 @@ describe('settings domain', () => {
       event: 'goal/activation-changed',
       args: [payload],
     }])
+  })
+
+  it('delivers a Session notification only to subscribers who can read that Session', async () => {
+    const visible = SessionId('visible')
+    const ctx = await harness({ projectScope: 'ro', readableSessions: [visible] })
+    try {
+      const api = createApiProxy(ctx, DEFAULTS)
+      const goal = { id: GoalId('goal'), revision: 1, activation: 'disarmed' as const }
+      const frames = await collectHost(api, ['host/remote-event'], 1, async () => {
+        ctx.emit('goal/activation-changed', { sessionId: SessionId('another-session'), goal })
+        ctx.emit('goal/activation-changed', { sessionId: visible, goal })
+      })
+      expect(frames).toEqual([{ type: 'host/remote-event', event: 'goal/activation-changed', args: [{ sessionId: visible, goal }] }])
+    } finally {
+      await ctx.fiber.dispose()
+    }
   })
 
   it('broadcasts a permission change without invalidating the model catalog', async () => {
@@ -931,9 +1009,11 @@ describe('credentials domain', () => {
   })
 
   it.each(['ro', 'rw'] as const)('keeps project credentials read-only for %s participants', async (mode) => {
-    const ctx = await harness({ projectScope: mode })
+    const ctx = await harness({ projectScope: mode, credentials: { shadowed: ['DEEPSEEK_API_KEY'] } })
     const api = createApiProxy(ctx, DEFAULTS)
+    const provider = vi.spyOn(ctx.credentials, 'describe')
     const described = expectOk(await api.credentials.describe(request({ refs: ['DEEPSEEK_API_KEY'] })))
+    expect(provider).not.toHaveBeenCalled()
     expect(described.credentials.DEEPSEEK_API_KEY).toEqual({ configured: false, writable: false })
     expect(expectErr(await api.credentials.set(request({ ref: 'DEEPSEEK_API_KEY', value: 'personal' })))).toMatchObject({
       code: 'collaboration-forbidden',

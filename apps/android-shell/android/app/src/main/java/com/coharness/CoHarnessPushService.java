@@ -23,7 +23,6 @@ import org.unifiedpush.android.connector.data.PushMessage;
 public final class CoHarnessPushService extends PushService {
     private static final String TAG = "CoHarnessPushService";
     private static final String CHANNEL_ID = "ai-replies";
-    private static final String UUID_REGEX = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
     static final String UP_PREFERENCES = "coharness.push";
     static final String UP_ENDPOINT = "unifiedpush-endpoint";
     static final String UP_DISTRIBUTOR = "unifiedpush-distributor";
@@ -59,7 +58,7 @@ public final class CoHarnessPushService extends PushService {
         String sessionId = payload.optString("sessionId", "").trim();
         String runtimeId = payload.optString("runtimeId", "").trim();
         String eventSeq = payload.optString("eventSeq", "").trim();
-        if (sessionId.isEmpty() || !runtimeId.matches(UUID_REGEX)) return;
+        if (!PushIdValidation.validSessionRuntimeIds(sessionId, runtimeId)) return;
         String endpoint = storedEndpoint(context);
         if (!endpoint.isEmpty() && !eventSeq.isEmpty()) {
             PushReceiptReporter.report(context, "unifiedpush", endpoint, runtimeId, sessionId, eventSeq, "arrived");

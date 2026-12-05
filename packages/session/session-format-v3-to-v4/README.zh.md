@@ -38,7 +38,7 @@ kind: "package-library"
 
 折叠改变事件数量，因此每个发出的事件获得新的密集序号，所有受审计的同 artifact 序号引用被重映射：`sourceEventSeqs`、`surfaceOp` 替换 `startSeq`/`endSeq`、`command/done.data.sourceEventSeq`、`compaction/summary` 与 `compaction/prune` 的 `shadowedRange`/`shadowedSeqs`，以及 `session/title`/`session/title-llm-request` 的 `messageSeqs`。内嵌 stream 的结算事件不能携带 `sourceEventSeqs`，出现即拒绝。
 
-对已播种会话，`session/end-seed` 标记声明继承切点：自述式 `data.inherited: true` 形式，或恰好位于 header 种子数处的裸标记。切点不得切开活跃的 chunk 组。缺少标记的已播种源按损坏拒绝。
+已播种会话以最后一个带 `data.inherited: true` 的 `session/end-seed` 标记标识自身的继承切点，前面的同类标记属于祖先。正式发布的 V3 裸标记仅在位置与头部种子数一致时表示切点。已播种的源会话必须有自己的标记，任何切点均不得切开仍活跃的分片组。
 
 <a id="native-v4-admission"></a>
 ## 原生 V4 准入

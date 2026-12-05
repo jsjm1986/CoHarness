@@ -2,6 +2,7 @@ import { createServer, type IncomingHttpHeaders } from 'node:http'
 import type { AddressInfo, Socket } from 'node:net'
 import { Context } from '@deepseek-ai/cordis'
 import LlmRuntime, { attributionHeaders, ReasoningEffortId, type LlmCallConfig, type NativeModelStreamEvent, type StreamChunk } from '@deepseek-ai/dsh-llm'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { PiAiAdapter, type PiAiAuthInjection } from '../src/adapter.ts'
 import { resolveProfiles } from '../src/config.ts'
@@ -53,8 +54,9 @@ async function fixture(auth: PiAiAuthInjection = memoryAuth()) {
     for await (const chunk of next()) { observed.push(chunk); yield chunk }
   })
   const events: NativeModelStreamEvent[] = []
-  const prepare = (maxResponseBytes = 8192, config: LlmCallConfig = { provider: 'native', model: 'm', maxTokens: 12 }) => ctx.llm.prepareDelegatedOperation(config,
-    'native-stream', { protocol: 'openai-responses', body: { model: 'child-m', input: [{ role: 'user', content: 'task' }], store: true },
+  const prepare = (maxResponseBytes = 8192, config: LlmCallConfig = { provider: 'native', model: 'm', maxTokens: 12 },
+    overrides: Record<string, unknown> = {}) => ctx.llm.prepareDelegatedOperation(config,
+    'native-stream', { protocol: 'openai-responses', body: { model: 'child-m', input: [{ role: 'user', content: 'task' }], store: true, ...overrides },
       maxResponseBytes, write: (event) => { events.push(event); return Promise.resolve() } })
   return { ctx, requests, state, observed, events, prepare, started: started.promise, resolveApiKey, baseURL,
     setProfiles(next: Parameters<typeof resolveProfiles>[0]) { profiles = resolveProfiles(next) },
@@ -119,8 +121,9 @@ it('rechecks ordinary authorization after pi-ai resolves its own stored credenti
   expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'error', failure: { code: 'MODEL_FORBIDDEN' } } })
 })
 
-it('retains the exact endpoint generation, resolves parent credentials after admission, and separates cached usage', async () => {
+it.each(['response.completed', 'response.incomplete'])('retains endpoint and credential timing through %s', async (terminal) => {
   const f = await fixture()
+  f.state.response[0] = { ...f.state.response[0], type: terminal }
   const call = await f.prepare()
   expect(f.resolveApiKey).not.toHaveBeenCalled()
   f.replace()
@@ -132,7 +135,7 @@ it('retains the exact endpoint generation, resolves parent credentials after adm
   expect(call.request.body).toMatchObject({ model: 'm', stream: true, store: false, max_output_tokens: 12 })
   expect(f.observed).toContainEqual({ type: 'usage', usage: { inputTokens: 7, outputTokens: 5,
     totalTokens: 15, cacheReadTokens: 3, reasoningTokens: 2 }, credentialSource: 'file' })
-  expect(f.events).toEqual([{ event: 'response.completed', data: JSON.stringify(f.state.response[0]) }])
+  expect(f.events).toEqual([{ event: terminal, data: JSON.stringify(f.state.response[0]) }])
 })
 
 it('rechecks a changed model policy after a delivered queue permit before resolving any credential or HTTP', async () => {
@@ -315,6 +318,116 @@ it('sends configured temperature and reasoning while preserving absent output ov
   await call.run(call.config)
   expect(call.request.body).toMatchObject({ model: 'm', temperature: 0.25, reasoning: { effort: 'high' } })
   expect(f.requests[0]?.body).toEqual(call.request.body)
+})
+
+it('omits the internal disabled reasoning effort from a native request', async () => {
+  const f = await fixture()
+  f.setProfiles({ native: { api: 'openai-responses', baseURL: `${f.baseURL}/v1`, models: [{ id: 'm', reasoningEfforts: { off: null, high: 'high' } }] } })
+  const call = await f.prepare(8192, { provider: 'native', model: 'm', reasoningEffort: ReasoningEffortId('off') })
+  await call.run(call.config)
+  expect(f.requests[0]?.body).not.toHaveProperty('reasoning')
+})
+
+it('retains the other native reasoning fields when disabling the effort', async () => {
+  const f = await fixture()
+  f.setProfiles({ native: { api: 'openai-responses', baseURL: `${f.baseURL}/v1`, models: [{ id: 'm', reasoningEfforts: { off: null, high: 'high' } }] } })
+  const call = await f.prepare(8192, { provider: 'native', model: 'm', reasoningEffort: ReasoningEffortId('off') },
+    { reasoning: { effort: 'high', summary: 'auto' } })
+  await call.run(call.config)
+  expect(f.requests[0]?.body).toMatchObject({ reasoning: { summary: 'auto' } })
+  expect(f.requests[0]?.body).not.toHaveProperty('reasoning.effort')
+})
+
+it('classifies an idle native response as a timeout with session attribution', async () => {
+  const f = await fixture()
+  f.state.hold = true
+  f.setProfiles({ native: { api: 'openai-responses', baseURL: `${f.baseURL}/v1`, streamIdleTimeoutMs: 250, models: [{ id: 'm' }] } })
+  const call = await f.prepare()
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const outcome = expect(call.run({ ...call.config, sessionId: SessionId('native-idle') })).rejects.toMatchObject({ code: 'TIMEOUT' })
+    await f.started
+    await vi.advanceTimersByTimeAsync(250)
+    await outcome
+    expect(f.requests[0]?.headers['x-deepseek-harness-session-id']).toBe('native-idle')
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it.each(['headers', 'body'] as const)('retains a native model permit across an idle %s timeout', async (phase) => {
+  const f = await fixture()
+  f.setProfiles({ native: { api: 'openai-responses', baseURL: `${f.baseURL}/v1`, streamIdleTimeoutMs: 20, models: [{ id: 'm' }] } })
+  const demand = Promise.withResolvers<undefined>(), headers = Promise.withResolvers<undefined>()
+  const cancelling = Promise.withResolvers<undefined>(), closed = Promise.withResolvers<undefined>()
+  const released = Promise.withResolvers<undefined>()
+  const uncertain = vi.fn(async () => {})
+  const release = vi.fn(async () => { released.resolve(undefined) })
+  f.ctx.provide('resourceBudget', { acquire: async () => ({ signal: new AbortController().signal, uncertain, release }) })
+  const body = new ReadableStream<Uint8Array>({
+    pull() { demand.resolve(undefined) },
+    cancel() {
+      cancelling.resolve(undefined)
+      return closed.promise
+    },
+  }, { highWaterMark: 0 })
+  const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+    if (phase === 'headers') {
+      demand.resolve(undefined)
+      await headers.promise
+    }
+    return new Response(body, { headers: { 'content-type': 'text/event-stream' } })
+  })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const call = await f.prepare()
+    const outcome = expect(call.run(call.config)).rejects.toMatchObject({ code: 'TIMEOUT' })
+    await demand.promise
+    await vi.advanceTimersByTimeAsync(20)
+    await outcome
+    expect(uncertain).toHaveBeenCalledOnce()
+    expect(release).not.toHaveBeenCalled()
+    headers.resolve(undefined)
+    await cancelling.promise
+    expect(release).not.toHaveBeenCalled()
+    closed.resolve(undefined)
+    await released.promise
+    expect(release).toHaveBeenCalledOnce()
+  } finally {
+    headers.resolve(undefined)
+    closed.resolve(undefined)
+    vi.useRealTimers()
+    fetch.mockRestore()
+  }
+})
+
+it('keeps the timeout when unmanaged native body cleanup rejects later', async () => {
+  const f = await fixture()
+  f.setProfiles({ native: { api: 'openai-responses', baseURL: `${f.baseURL}/v1`, streamIdleTimeoutMs: 20, models: [{ id: 'm' }] } })
+  const reading = Promise.withResolvers<undefined>()
+  const closed = Promise.withResolvers<undefined>()
+  const body = new ReadableStream<Uint8Array>({
+    pull() { reading.resolve(undefined) },
+    cancel() { return closed.promise },
+  }, { highWaterMark: 0 })
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(body, {
+    headers: { 'content-type': 'text/event-stream' },
+  }))
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const call = await f.prepare()
+    const outcome = call.run(call.config).catch((error: unknown) => error)
+    await reading.promise
+    await vi.advanceTimersByTimeAsync(20)
+    expect(await outcome).toMatchObject({ code: 'TIMEOUT' })
+    closed.reject(new Error('provider failed to close'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(body.locked).toBe(false)
+  } finally {
+    closed.resolve(undefined)
+    vi.useRealTimers()
+    fetch.mockRestore()
+  }
 })
 
 it.each(['openai', 'openai-codex'])('does not project catalog-only %s authentication onto a native route', async (provider) => {

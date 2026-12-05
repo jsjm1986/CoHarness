@@ -1,6 +1,6 @@
 /** Run fresh-project placement and operator-driven migration with the services mounted by a Gateway. */
 import { randomUUID } from 'node:crypto'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect } from 'vitest'
 import { prepareMigratingDecision } from './project-decision-publication.ts'
@@ -96,5 +96,25 @@ export async function verifyAdminProjectMigration(context:PostgresRuntimeContext
     expect(domains).toEqual([...requiredNodeContentDomains].sort())
     await verifyMigratedDecision()
     await verifySourceRetirement(context,store,actor,source.id)
+
+    const retained = await create(legacy, 'archive-quarantine-' + randomUUID())
+    const retainedPlan = await admin.preflight(actor, retained.id)
+    const retainedTarget = { nodeId: node, runtimeId: retainedPlan.runtimeId }
+    const archiveId = await archive.syncSnapshot({
+      runtime: { kind: 'project', id: retained.id, runtimeId: retainedPlan.runtimeId },
+      projectId: retained.id, rootSessionId: 'retained-' + randomUUID(), syncRevision: 1,
+    })
+    const attachment = join(directory, 'quarantined-archive.bin')
+    await writeFile(attachment, 'retained attachment')
+    await context.pool.query(`INSERT INTO harness.conversation_archive_file_cleanup
+      (organization_id,archive_id,node_id,local_path,next_attempt_at) VALUES($1,$2,$3,$4,'infinity')`,
+    [context.organizationId, archiveId, node, attachment])
+    const prepared = await admin.prepare(actor, retained.id, retainedTarget)
+    expect(prepared).toMatchObject({ storage: 'shared', canPublish: false, blockers: ['archive-files-unverified'] })
+    if (!prepared.snapshot) throw new Error('Missing archive inventory snapshot')
+    await expect(admin.publish(actor, retained.id, {
+      ...retainedTarget, generation: prepared.generation, snapshot: prepared.snapshot,
+    })).rejects.toMatchObject({ status: 409, message: 'The archived file inventory still requires verification.' })
+    await expect(readFile(attachment, 'utf8')).resolves.toBe('retained attachment')
   } finally { await Promise.all([broker.dispose(),legacyDrafts.close()]) }
 }

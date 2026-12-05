@@ -49,6 +49,7 @@ export default defineMod({ name: 'token-weather', version: '0.1.0', root: import
 | `hookTimeoutMs` | `10000` | A hook's own running time per event (Claude Code's limit); time inside `next` or a `$` call does not count |
 | `catchTimeoutMs` | `1000` | A `.catch` handler's running time |
 | `processTimeoutMs` | `30000` | Default `$.process.run` and `$.http.fetch` timeout |
+| `maxProcessTimeoutMs` | `max(300000, processTimeoutMs)` | Largest integer timeout a mod may request for process and HTTP calls. A process result settles after its managed process range exits. |
 | `toolAliases` | — | Claude Code tool name → harness tool name entries added to the built-in table |
 | `bandColumns` | `120` | Columns the band above the prompt reports to `ui.render` as `bodyColumns` and `viewport.columns` |
 | `bandRows` | `10` | Rows the band reports as `maxRows` |

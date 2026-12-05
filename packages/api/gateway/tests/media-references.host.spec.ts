@@ -36,7 +36,7 @@ describe('registerMediaReferences /api/file', () => {
     await rm(root, { recursive: true, force: true })
   })
 
-  async function mount(maxBytes = DEFAULT_LIMIT) {
+  async function mount(maxBytes = DEFAULT_LIMIT, configure?: (ctx: Context) => void) {
     const ctx = new Context()
     contexts.push(ctx)
     let handler: ConnectionHttpHandler | undefined
@@ -55,6 +55,7 @@ describe('registerMediaReferences /api/file', () => {
     } as never)
     ctx.provide('attachments', { imageLimits: { maxImageBytes: maxBytes } } as never)
     await ctx.plugin(LocalFileSystem, { cwd: root }).await()
+    configure?.(ctx)
     await registerMediaReferences(ctx)
     if (handler === undefined) throw new Error('route not registered')
     const server = createServer((req, res) => { void handler!(req, res) })
@@ -77,6 +78,93 @@ describe('registerMediaReferences /api/file', () => {
     const route = await mount()
     expect(route.prefix).toBe('/api/file')
     expect(route.options).toEqual({ authority: 'trusted-host' })
+  })
+
+  it('serves managed previews only through the Session reader', async () => {
+    const workspaceMedia = vi.fn(async ({ head }: { head: boolean }) => ({
+      ok: true as const, value: { path: 'preview.png', size: PNG_BYTES.byteLength, ...(head ? {} : { bytes: PNG_BYTES }) },
+    }))
+    const route = await mount(DEFAULT_LIMIT, (ctx) => {
+      ctx.provide('executionAuthorityRequired', true)
+      ctx.provide('apiProxy', { downloads: { workspaceMedia } } as never)
+    })
+    const resolve = vi.spyOn(route.fs, 'resolve')
+    const path = join(root, 'preview.png')
+    const url = `/api/file?path=${encodeURIComponent(path)}&sessionId=fixture.saved`
+    expect(await responseBytes(await route.raw(url))).toEqual(PNG_BYTES)
+    expect(workspaceMedia).toHaveBeenCalledWith({ sessionId: 'fixture.saved', path, head: false, maxBytes: DEFAULT_LIMIT }, expect.any(AbortSignal))
+    const head = await route.raw(url, { method: 'HEAD' })
+    expect(head.headers.get('content-length')).toBe(String(PNG_BYTES.byteLength))
+    expect(head.body).toBeNull()
+    expect((await route.call(path)).status).toBe(403)
+    expect(workspaceMedia).toHaveBeenCalledTimes(2)
+    expect(resolve).not.toHaveBeenCalled()
+  })
+
+  it('serves metadata for a Windows workspace through the Session reader', async () => {
+    const workspaceMedia = vi.fn(async () => ({ ok: true as const, value: { path: 'preview' } }))
+    const route = await mount(DEFAULT_LIMIT, (ctx) => {
+      ctx.provide('collaborationRequired', true)
+      ctx.provide('apiProxy', { downloads: { workspaceMedia } } as never)
+    })
+    const path = String.raw`C:\review\preview`
+    const response = await route.raw(`/api/file?path=${encodeURIComponent(path)}&sessionId=fixture`, { method: 'HEAD' })
+    expect(response.status).toBe(200)
+    expect(response.headers.get('content-type')).toBe('application/octet-stream')
+    expect(response.headers.has('content-length')).toBe(false)
+    expect(workspaceMedia).toHaveBeenCalledWith({ path, sessionId: 'fixture', head: true, maxBytes: DEFAULT_LIMIT }, expect.any(AbortSignal))
+  })
+
+  it.each([['workspace-file/not-found', 404], ['internal', 500]])(
+    'relays the Session reader failure %s through the file route',
+    async (code, status) => {
+      const workspaceMedia = vi.fn(async () => ({ ok: false as const, error: { code } }))
+      const route = await mount(DEFAULT_LIMIT, (ctx) => {
+        ctx.provide('collaborationRequired', true)
+        ctx.provide('apiProxy', { downloads: { workspaceMedia } } as never)
+      })
+      const path = encodeURIComponent(join(root, 'preview.png'))
+      const reply = await route.raw(`/api/file?path=${path}&sessionId=fixture`)
+      expect(reply.status).toBe(status)
+      expect(await reply.text()).toBe(code)
+    },
+  )
+
+  it('discards a Session preview when the browser disconnects during its read', async () => {
+    const reading = Promise.withResolvers<AbortSignal>()
+    const finish = Promise.withResolvers<Uint8Array>()
+    const workspaceMedia = vi.fn(async (_input: unknown, signal: AbortSignal) => {
+      reading.resolve(signal)
+      return { ok: true as const, value: { path: 'preview.png', bytes: await finish.promise } }
+    })
+    const route = await mount(DEFAULT_LIMIT, (ctx) => {
+      ctx.provide('collaborationRequired', true)
+      ctx.provide('apiProxy', { downloads: { workspaceMedia } } as never)
+    })
+    const socket = new EventEmitter()
+    const req = Object.assign(new EventEmitter(), {
+      method: 'GET', url: `/api/file?path=${encodeURIComponent(join(root, 'preview.png'))}&sessionId=fixture`, socket,
+    }) as Parameters<ConnectionHttpHandler>[0]
+    const response = new ServerResponse(req)
+    const writeHead = vi.spyOn(response, 'writeHead').mockReturnThis()
+    const handling = route.handler(req, response)
+    try {
+      const signal = await reading.promise
+      socket.emit('close')
+      expect(signal.aborted).toBe(true)
+    } finally {
+      finish.resolve(PNG_BYTES)
+      await handling
+    }
+    expect(writeHead).not.toHaveBeenCalled()
+    expect(socket.listenerCount('close')).toBe(0)
+  })
+
+  it('requires a mounted Session reader in a managed runtime', async () => {
+    const route = await mount(DEFAULT_LIMIT, (ctx) => { ctx.provide('collaborationRequired', true) })
+    const resolve = vi.spyOn(route.fs, 'resolve')
+    expect((await route.raw(`/api/file?sessionId=fixture&path=${encodeURIComponent(join(root, 'preview.png'))}`)).status).toBe(503)
+    expect(resolve).not.toHaveBeenCalled()
   })
 
   it('serves the inclusive image cap and refuses larger images for GET, HEAD and Range', async () => {

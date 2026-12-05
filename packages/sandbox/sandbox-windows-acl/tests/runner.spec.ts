@@ -5,15 +5,17 @@
  * production confined execution walks.
  */
 
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { setTimeout as pause } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, onTestFinished } from 'vitest'
 
 import { resolvePwshPath } from '@deepseek-ai/dsh-pwsh-local'
-import { AclWriteGrant, tempWriteSid, workspaceWriteSid } from '../src/index.ts'
+import { AclWriteGrant, retireAclJobs, tempWriteSid, workspaceWriteSid } from '../src/index.ts'
 
 const isWin32 = process.platform === 'win32'
 const runnerEntry = fileURLToPath(new URL('../src/runner.ts', import.meta.url))
@@ -26,11 +28,42 @@ function pwshAvailable(): boolean {
 }
 
 function runRunner(args: string[], timeoutMs = 30_000) {
-  return spawnSync(process.execPath, ['--import', 'tsx/esm', runnerEntry, ...args], {
-    timeout: timeoutMs,
-    encoding: 'utf8',
-  })
+  const separator = args.indexOf('--')
+  const fixtureJobs = separator >= 0 && args.includes('--write-sid') && !args.includes('--job-control')
+    ? `${args[args.indexOf('--temp') + 1]}.jobs` : undefined
+  if (fixtureJobs) mkdirSync(fixtureJobs)
+  try {
+    const argv = fixtureJobs ? [...args.slice(0, separator), '--job-control', fixtureJobs, ...args.slice(separator)] : args
+    return spawnSync(process.execPath, ['--import', 'tsx/esm', runnerEntry, ...argv], { timeout: timeoutMs, encoding: 'utf8' })
+  } finally { if (fixtureJobs) rmSync(fixtureJobs, { recursive: true, force: true }) }
 }
+
+it('preserves the preflight error when the startup report cannot be created', () => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-acl-report-'))
+  onTestFinished(() => { rmSync(root, { recursive: true, force: true }) })
+  const report = join(root, 'missing', 'failure')
+  const result = runRunner(['--failure-report', report], 10_000)
+  expect(result.error).toBeUndefined()
+  expect(result.status, result.stderr).toBe(127)
+  expect(result.stderr).toContain('windows-acl-run: missing --workspace')
+  expect(result.stderr).toContain('windows-acl-run: cleanup: ')
+  expect(existsSync(report)).toBe(false)
+}, 15_000)
+
+it.skipIf(!isWin32)('passes through a command exit of 127 without publishing startup failure', () => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-acl-runner-status-'))
+  onTestFinished(() => { rmSync(root, { recursive: true, force: true }) })
+  const workspace = join(root, 'workspace')
+  mkdirSync(workspace)
+  const report = join(root, 'ordinary-exit-report')
+  const result = runRunner([
+    '--failure-report', report, '--workspace', workspace, '--temp', root, '--mode', 'read-only',
+    '--', process.execPath, '-e', 'process.exit(127)',
+  ], 10_000)
+  expect(result.error).toBeUndefined()
+  expect(result.status, result.stderr).toBe(127)
+  expect(existsSync(report)).toBe(false)
+}, 15_000)
 
 describe.skipIf(!isWin32 || !pwshAvailable())('windows-acl runner', () => {
   let scratchRoot!: string
@@ -692,6 +725,49 @@ describe.skipIf(!isWin32 || !pwshAvailable())('windows-acl runner', () => {
     expect(result.status).toBe(127)
     expect(result.stderr).toContain('windows-acl-run: ')
   }, 15_000)
+
+  it('drains a live restricted Job before its temporary grant can be withdrawn', async () => {
+    const temp = mkdtempSync(join(isolatedTemp, 'managed-job-')), jobs = `${temp}.jobs`
+    mkdirSync(jobs)
+    const tempSid = tempWriteSid(temp), grant = AclWriteGrant.create(tempSid)
+    grant.add(temp)
+    const ready = join(temp, 'ready'), late = join(temp, 'late'), registryProof = join(jobs, 'restricted-write')
+    const flags = ['--workspace', writableDir, '--temp', temp, '--mode', 'workspace-write',
+      '--write-sid', workspaceWriteSid(writableDir), '--temp-write-sid', tempSid, '--job-control', jobs]
+    const child = `
+      const fs = require('node:fs')
+      const [registry, ready, late] = process.argv.slice(1)
+      try { fs.writeFileSync(registry, 'unexpected'); process.exit(23) }
+      catch (error) { if (error.code !== 'EACCES' && error.code !== 'EPERM') throw error }
+      fs.writeFileSync(ready, 'ready')
+      setTimeout(() => fs.writeFileSync(late, 'late'), 20000)
+    `
+    const runner = spawn(process.execPath, [
+      '--import', 'tsx/esm', runnerEntry, ...flags, '--', process.execPath, '-e', child, registryProof, ready, late,
+    ])
+    const closed = once(runner, 'close')
+    try {
+      let diagnostic = ''
+      runner.stderr.on('data', (chunk: Buffer) => { diagnostic += chunk.toString('utf8') })
+      const deadline = AbortSignal.timeout(10_000)
+      while (!existsSync(ready) && runner.exitCode === null) await pause(20, undefined, { signal: deadline })
+      expect(existsSync(ready), diagnostic).toBe(true)
+      expect(existsSync(registryProof)).toBe(false)
+      await retireAclJobs(jobs)
+      await closed
+      expect(runner.exitCode).toBe(1)
+      expect(existsSync(late)).toBe(false)
+      const delayed = runRunner([...flags, '--', process.execPath, '-e', 'process.exit(99)'])
+      expect(delayed.status).toBe(127)
+      expect(delayed.stderr).toContain('grant is retiring')
+    } finally {
+      runner.kill()
+      await closed
+      grant.dispose()
+      rmSync(jobs, { recursive: true, force: true })
+      rmSync(temp, { recursive: true, force: true })
+    }
+  }, 30_000)
 
   it('runner-side failure: seam-managed SID flags must be paired and match their owning paths', () => {
     const writeSid = workspaceWriteSid(writableDir)

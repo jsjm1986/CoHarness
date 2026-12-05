@@ -1,3 +1,4 @@
+{"workerDiscovery":{"native":200,"devtools":200,"otherHost":403,"otherOrigin":403}}
 {"control":"independent","isolated":false,"timing":"before","ready":true,"evaluated":true,"status":200,"closedByPolicy":false,"published":false,"workers":1,"exited":true,"admissions":0,"releases":0,"uncertainties":0}
 {"control":"required","isolated":false,"timing":"before","ready":false,"forbidden":true,"evaluated":false,"closedByPolicy":false,"published":false,"workers":0,"exited":true,"admissions":0,"releases":0,"uncertainties":0}
 {"control":"required","isolated":false,"timing":"queued","ready":false,"forbidden":true,"evaluated":false,"closedByPolicy":false,"published":false,"workers":0,"exited":true,"admissions":1,"releases":1,"uncertainties":0}

@@ -259,15 +259,40 @@ export function Menu({ open, anchor, items = [], children, selectedId, selectedI
   // effect measures stale here — the host callback owns the truth instead.
   useLayoutEffect(() => {
     if (!open || !portal) { setFixedPos(null); return }
+    const anchor = rootRef.current
+    let observer: IntersectionObserver | undefined
+    let frame: number | undefined
+    let tracked: DOMRect | undefined
+    let active = true
+    function track(): void {
+      if (!active) return
+      frame = requestAnimationFrame(track)
+      place()
+    }
+    function poll(enabled: boolean): void {
+      if (enabled && frame === undefined) frame = requestAnimationFrame(track)
+      if (!enabled && frame !== undefined) { cancelAnimationFrame(frame); frame = undefined }
+    }
     const place = () => {
-      let r: DOMRect | null
-      if (getAnchorRect !== undefined) {
-        r = getAnchorRect()
-      } else {
-        /* v8 ignore next 2 -- the ref is attached before the layout effect runs and the listeners die with it. */
-        r = rootRef.current?.getBoundingClientRect() ?? null
+      if (!active) return
+      const r = getAnchorRect === undefined ? anchor?.getBoundingClientRect() : getAnchorRect()
+      if (r === null || r === undefined) return
+      if (anchor !== null && getAnchorRect === undefined && typeof IntersectionObserver !== 'undefined'
+        && (tracked === undefined || tracked.x !== r.x || tracked.y !== r.y || tracked.width !== r.width || tracked.height !== r.height)) {
+        tracked = r
+        observer?.disconnect()
+        // A tight observation root detects position-only changes such as an ancestor transform.
+        const margin = [r.top, window.innerWidth - r.right, window.innerHeight - r.bottom, r.left]
+          .map(distance => `${-Math.floor(distance)}px`).join(' ')
+        const movement = new IntersectionObserver((entries) => {
+          if (!active || observer !== movement) return
+          // A clipped anchor can move within the same intersection ratio.
+          for (const entry of entries) poll(entry.intersectionRatio < 1)
+          place()
+        }, { rootMargin: margin, threshold: [0, 1] })
+        observer = movement
+        movement.observe(anchor)
       }
-      if (r === null) return
       const MARGIN = 12
       const vw = window.innerWidth
       const vh = window.innerHeight
@@ -297,16 +322,18 @@ export function Menu({ open, anchor, items = [], children, selectedId, selectedI
     // end/top alignment and clamping use real dimensions before anything
     // paints — no visible jump from a zero-size first guess.
     place()
-    // Dragging or transforming an ancestor moves the anchor without a scroll or resize event.
-    const track = () => {
-      place()
-      frame = requestAnimationFrame(track)
-    }
-    let frame = requestAnimationFrame(track)
+    // Virtual anchors expose coordinates only; poll while open when a DOM observer cannot track them.
+    if (getAnchorRect !== undefined || typeof IntersectionObserver === 'undefined') poll(true)
+    const sizes = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(place)
+    if (listRef.current !== null) sizes?.observe(listRef.current)
+    if (anchor !== null) sizes?.observe(anchor)
     window.addEventListener('scroll', place, true)
     window.addEventListener('resize', place)
     return () => {
-      cancelAnimationFrame(frame)
+      active = false
+      if (frame !== undefined) cancelAnimationFrame(frame)
+      observer?.disconnect()
+      sizes?.disconnect()
       window.removeEventListener('scroll', place, true)
       window.removeEventListener('resize', place)
     }

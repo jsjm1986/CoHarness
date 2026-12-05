@@ -20,6 +20,7 @@ import { LOCAL_TEST_PARALLELISM_CAP, defaultParallelism, describeDefaultParallel
 import { COVERAGE_SCOPED_MODE_ENV, SCOPED_BASE_ENV, SCOPED_PACKAGES_ENV, scopedPackageTestDirs } from './coverage-scoped.ts'
 import { pnpmInvocation } from './pnpm-invocation.ts'
 import { writeGateEvidence } from './gate-evidence.ts'
+import { CommandDiagnostics } from './command-diagnostics.ts'
 import { createWebSnapshotPlan } from './run-web-snapshots.ts'
 import { loadWebTestPolicy } from './web-test-policy.ts'
 
@@ -42,6 +43,7 @@ export type Mode =
   | 'ci-windows-blocking'
   | 'ci-windows-complete'
   | 'ci-windows-observational-ready'
+  | 'gateway-plugins'
   | 'node-compat'
   | 'check-all'
   | 'hygiene'
@@ -75,6 +77,7 @@ export interface GateResult {
   gate: Gate
   status: GateResultStatus
   durationMs: number
+  /** Final 64 KiB of buffered diagnostics with an omission count. Live output is delivered immediately. */
   output: GateOutputChunk[]
   exitCode: number | null
   signalCode: NodeJS.Signals | null
@@ -179,6 +182,7 @@ function parseMode(raw: string | undefined): Mode {
     case 'ci-windows-blocking':
     case 'ci-windows-complete':
     case 'ci-windows-observational-ready':
+    case 'gateway-plugins':
     case 'node-compat':
     case 'check-all':
     case 'hygiene':
@@ -187,7 +191,7 @@ function parseMode(raw: string | undefined): Mode {
       return raw
     default:
       throw new Error(
-        `run-gates: expected mode ci-primary | ci-linux-primary | ci-static | ci-lint-contracts-ready | ci-coverage | ci-coverage-scoped | ci-unit | ci-bench | ci-snapshot | ci-artifacts | ci-consumers | ci-consumers-scoped | ci-web-focused | ci-web-full | ci-windows-blocking | ci-windows-complete | ci-windows-observational-ready | node-compat | check-all | hygiene | doc-sync | doc-quick, got ${JSON.stringify(raw)}.`,
+        `run-gates: expected mode ci-primary | ci-linux-primary | ci-static | ci-lint-contracts-ready | ci-coverage | ci-coverage-scoped | ci-unit | ci-bench | ci-snapshot | ci-artifacts | ci-consumers | ci-consumers-scoped | ci-web-focused | ci-web-full | ci-windows-blocking | ci-windows-complete | ci-windows-observational-ready | gateway-plugins | node-compat | check-all | hygiene | doc-sync | doc-quick, got ${JSON.stringify(raw)}.`,
       )
   }
 }
@@ -360,6 +364,8 @@ export function gatesForMode(selected: Mode): Gate[] {
           ...gate.needs === undefined ? {} : { needs: gate.needs.filter(id => id !== 'build') },
           ...gate.after === undefined ? {} : { after: gate.after.filter(id => id !== 'build') },
         }))
+    case 'gateway-plugins':
+      return pluginTestGates()
     case 'node-compat':
       return nodeCompatGates()
     case 'check-all':
@@ -371,12 +377,8 @@ export function gatesForMode(selected: Mode): Gate[] {
         ...staticPolicyGates(),
         pnpmScript('cordis-config', 'verify-cordis-config', { label: 'Cordis config' }),
         pnpmScript('client-domain-graph', 'verify-client-domain-graph', { label: 'client domain graph' }),
-        // Oxlint contract probes write .ts fixtures into tsconfig include
-        // space (package src/, tests/, scripts/) while linting them; the
-        // concurrent build and lint legs enumerate that space with tsc/
-        // tsgolint, then read the probe after the spec has deleted it
-        // (TS6053, tsconfig-error). `after` serializes the suite against both
-        // enumerators without making their failures skip the test leg.
+        // Keep build and lint ahead of the full local suite. If either fails,
+        // independent test failures still belong in the acceptance result.
         pnpmScript('test', 'test', { after: ['build', 'lint'] }),
         ...pluginTestGates(),
         pnpmScript('issue-management', 'test:issue-management', { label: 'Issue management policy' }),
@@ -805,9 +807,10 @@ function coverageWorkerArgs(): { instrumented: string[]; exempt: string[] } {
 function ciUnitGates(): Gate[] {
   return [
     pnpmScript('native-system', 'build:native-system'),
+    pnpmScript('vendor-artifacts', 'build:vendor'),
     pnpmExec('unit', ['vitest', 'run'], {
       label: 'test',
-      needs: ['native-system'],
+      needs: ['native-system', 'vendor-artifacts'],
       streamOutput: true,
     }),
   ]
@@ -834,7 +837,8 @@ function coverageGates(): Gate[] {
     })
   return [
     pnpmScript('native-system', 'build:native-system'),
-    { ...instrumented, needs: ['native-system'] },
+    pnpmScript('vendor-artifacts', 'build:vendor'),
+    { ...instrumented, needs: ['native-system', 'vendor-artifacts'] },
     pnpmExec('coverage-exempt-heavy', [
       'vitest',
       'run',
@@ -1300,7 +1304,8 @@ function gateFailed(state: GateState | undefined): boolean {
  */
 export async function runGate(gate: Gate, signal?: AbortSignal): Promise<GateResult> {
   const started = performance.now()
-  const output: GateOutputChunk[] = []
+  const diagnostics = new CommandDiagnostics()
+  const liveOutput = gate.streamOutput === true || process.env.DSH_GATE_VERBOSE === '1'
   let spawnError: string | undefined
   let aborted = false
 
@@ -1316,14 +1321,13 @@ export async function runGate(gate: Gate, signal?: AbortSignal): Promise<GateRes
     })
     child.stdout.setEncoding('utf8')
     child.stderr.setEncoding('utf8')
-    child.stdout.on('data', (chunk: string) => {
-      if (gate.streamOutput === true) process.stdout.write(chunk)
-      else output.push({ stream: 'stdout', text: chunk })
-    })
-    child.stderr.on('data', (chunk: string) => {
-      if (gate.streamOutput === true) process.stderr.write(chunk)
-      else output.push({ stream: 'stderr', text: chunk })
-    })
+    if (liveOutput) {
+      child.stdout.pipe(process.stdout, { end: false })
+      child.stderr.pipe(process.stderr, { end: false })
+    } else {
+      child.stdout.on('data', (chunk: string) => { diagnostics.append('stdout', chunk) })
+      child.stderr.on('data', (chunk: string) => { diagnostics.append('stderr', chunk) })
+    }
     // Deliver one signal to the entire gate tree: the negative pid targets the
     // POSIX process group the detached child leads; Windows has no groups, so
     // taskkill walks the tree rooted at the child and force-terminates (a
@@ -1516,7 +1520,7 @@ export async function runGate(gate: Gate, signal?: AbortSignal): Promise<GateRes
     gate,
     status,
     durationMs: performance.now() - started,
-    output,
+    output: diagnostics.output(),
     exitCode,
     signalCode,
   }

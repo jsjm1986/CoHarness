@@ -97,6 +97,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Save the complete default model selection. A deployment without a settings provider keeps its composition entry. Saves commit in submission order; a failed save rejects its caller without blocking later saves.',
         parameters: [{ name: 'next', description: 'resolved selection accepted by an entry point.' }],
         returns: 'fulfillment after the optional settings write settles.',
+        throws: ['when the default model owner is unloading.'],
       },
     ],
   },
@@ -182,10 +183,15 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'composeFrom(agentCtx: Context, parentCtx: Context): string | undefined',
-        description: 'Join one agent to the SAME standing composition another already runs on.\n\nThis is how a child agent inherits its parent\'s capabilities. It is a bind, not a mount: the parent\'s generation is already composed, so the child gets that exact instance — the same plugin objects, the same tool registrations, the same prompt sections. Re-resolving the parent\'s preset by id instead would re-read the roster, and a composition file edited since the parent started would hand the child a DIFFERENT generation than the one its parent\'s history was produced under (and a preset deleted since would fail the child outright while its parent keeps running).\n\nSynchronous, and with no composition failure mode of its own — it reads no roster, mounts nothing, and touches no file — which is what lets a child creation window use it: the two in-process subagent drivers compose their children inside a synchronous `setup`. It still rejects a caller error, as the `@throws` below record.\n\nA parent that joined no preset — a rosterless deployment — yields no join and no error: there, the model-facing rows sit in the host composition and the child already sees them through the global layer.',
+        description: 'Join one agent to the SAME standing composition another already runs on.\n\nThis is how a child agent inherits its parent\'s capabilities. It is a bind, not a mount: the parent\'s generation is already composed, so the child gets that exact instance — the same plugin objects, the same tool registrations, the same prompt sections. Re-resolving the parent\'s preset by id instead would re-read the roster, and a composition file edited since the parent started would hand the child a DIFFERENT generation than the one its parent\'s history was produced under (and a preset deleted since would fail the child outright while its parent keeps running).\n\nSynchronous: it reads no roster, mounts nothing, and touches no file.\n\nA parent that joined no preset — a rosterless deployment — yields no join and no error: there, the model-facing rows sit in the host composition and the child already sees them through the global layer.',
         parameters: [{ name: 'agentCtx', description: 'the joining agent\'s scope context.' }, { name: 'parentCtx', description: 'the scope context of the agent whose composition to join.' }],
         returns: 'the preset id joined, or undefined when the parent joined none.',
-        throws: ['when `agentCtx` carries no scope, or has already joined a preset.'],
+        throws: ['when the child\'s scope has already joined a preset, carries no scope key, or the parent\'s standing realm has been invalidated.'],
+      },
+      {
+        signature: 'async composeInParentRealm(agentCtx: Context, parentCtx: Context, presetId?: string): Promise<void>',
+        description: 'Compose a delegated Agent in the parent\'s already authorized remote realm. An independent preset must have a current mount in that realm. A child cannot acquire a fresh SSH grant or use a Host-local preset for a bound target.',
+        parameters: [{ name: 'agentCtx', description: 'the delegated Agent\'s unpublished scope.' }, { name: 'parentCtx', description: 'the live composition owner in the source realm.' }, { name: 'presetId', description: 'independent preset selection or omission to inherit the parent.' }],
       },
       {
         signature: 'composedPreset(agentCtx: Context): string | undefined',
@@ -260,16 +266,16 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'async recompose(agentCtx: Context, id: string): Promise<AgentPreset>',
-        description: 'Re-link one agent to a different preset\'s standing composition.\n\nOnly valid while the agent has produced nothing: swapping tools mid conversation would leave logged tool calls the new composition cannot make. The CALLER owns that check — this method does not read session history.\n\nThe swap is a parent re-link, not an unmount: standing mounts are shared and permanent, so the old composition stays for its other agents and the new one is ensured BEFORE the link moves. An unknown or unusable preset therefore throws with the agent exactly as it was — there is no torn-down state to restore. The re-link runs through the binding this roster kept from the agent\'s mount — dsh-scope\'s only re-link authority. An agent that never composed one has nothing to re-link: the switch is then the agent\'s first bind, exactly a mount.',
+        description: 'Re-link one agent to a different preset\'s standing composition.\n\nOnly valid while the agent has produced nothing: swapping tools mid conversation would leave logged tool calls the new composition cannot make. The CALLER owns that check — this method does not read session history.\n\nThe replacement must be ready before the link moves. Other Agents and scope leases keep their existing composition. An unknown or unusable preset leaves the Agent\'s link intact.',
         parameters: [{ name: 'agentCtx', description: 'the agent\'s scope context.' }, { name: 'id', description: 'the preset to compose the agent from instead.' }],
         returns: 'the preset now installed.',
         throws: ['when the preset is unknown or its composition is unusable.'],
       },
       {
         signature: 'async standingKeyFor(id?: string): Promise<ScopeKey>',
-        description: 'The standing scope key of one preset, for a host reader with no agent.\n\nA cold transcript read resolves tool presenters against the composition the session recorded, and the standing mount makes that possible without resuming anything: ensuring the mount composes plugins but starts no agent, no session, and no turn.',
+        description: 'Validate that a preset mounts and obtain its current standing key. Consumers that read its registrations hold acquireScope for the duration of the read.',
         parameters: [{ name: 'id', description: 'the preset id, or `undefined` for {@link defaultId}.' }],
-        returns: 'the standing scope key readers pass as a registry view scope.',
+        returns: 'the validated mount\'s scope key, without a lifetime reservation.',
         throws: ['when the preset is unknown or its composition is unusable.'],
       },
       {
@@ -287,7 +293,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'invalidateRealm(realm: string): void',
-        description: 'Drop every standing generation created under `realm`.\n\nInvalidation retires the POINTER only — joined agents keep the mounted subtree, whose providers fail closed on their own — so the next join re-runs the realm hook and re-resolves the environment\'s admission. An SSH revocation uses this: the dead generation stops accepting new sessions while the already-joined ones unwind through their own teardown.',
+        description: 'Drop every standing generation created under `realm`.\n\nInvalidation closes admission. Joined Agents keep the mounted subtree, whose providers fail closed on their own — so the next join re-runs the realm hook and re-resolves the environment\'s admission. An SSH revocation uses this: the dead generation stops accepting new sessions while the already-joined ones unwind through their own teardown.',
         parameters: [{ name: 'realm', description: 'the realm key to retire.' }],
       },
       {
@@ -614,10 +620,10 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: '`ctx.authorization`: a registry of credential-obtaining flows, one attempt at a time per key. Disposal closes admission and joins original flows and credential writes.',
     methods: [
       {
-        signature: 'registerFlow(flow: AuthorizationFlow): () => void',
+        signature: 'registerFlow(flow: AuthorizationFlow): () => Promise<void>',
         description: 'Offer a way to obtain one credential. One flow per key: two plugins claiming the same key would each write a record in their own format, and whichever ran last would leave the other reading a payload it cannot parse.',
         parameters: [{ name: 'flow', description: 'the key it writes, its label, its methods, and its runner.' }],
-        returns: 'Disposer that withdraws this flow.',
+        returns: 'Disposer that withdraws this flow and joins its active attempt, including accepted writes.',
         throws: ['{AuthorizationError} code `DUPLICATE_FLOW` when the key is already claimed.', '{AuthorizationError} code `WITHDRAWN` after service disposal.'],
       },
       {
@@ -745,6 +751,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Capture the authenticated principal for one request or event stream.',
         parameters: [],
         returns: 'an authority with participant identity and collaboration operations.',
+      },
+      {
+        signature: 'readableSessionIdsForInput( _sessionId: SessionId, _message: UserMessage, _sessionIds: readonly SessionId[], _signal?: AbortSignal, ): Promise<ReadonlySet<SessionId>>',
+        description: 'Resolve current read access for the author of a queued input.',
+        parameters: [{ name: '_sessionId', description: 'target Session owning the input.' }, { name: '_message', description: 'original queued input before context rendering.' }, { name: '_sessionIds', description: 'referenced Sessions to check.' }, { name: '_signal', description: 'caller cancellation.' }],
+        returns: 'the readable subset. Providers without durable input authority deny it.',
       },
       {
         signature: 'abstract currentCreation(): CollaborationSessionCreation | undefined',
@@ -974,9 +986,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'an exact-registration disposer.',
       },
       {
-        signature: 'async resolve(ref: CredentialRef): Promise<ResolvedCredential | undefined>',
+        signature: 'async resolve(ref: CredentialRef, model?: ModelCredentialUse, signal?: AbortSignal): Promise<ResolvedCredential | undefined>',
         description: 'Resolve one reference to its current value. Resolution is per call: consumers re-resolve at each operation and must not cache across operations — that per-operation read is what makes a changed credential reach the next operation without a restart.',
-        parameters: [{ name: 'ref', description: 'the reference to resolve.' }],
+        parameters: [{ name: 'ref', description: 'the reference to resolve.' }, { name: 'model', description: 'exact route and endpoint when the caller is a managed model adapter.' }, { name: 'signal', description: 'optional cancellation for provider-owned lookup work.' }],
         returns: 'the value and its source, or `undefined` while unconfigured.',
       },
       {
@@ -1662,9 +1674,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'true when `child` is `parent` or a descendant of it.',
       },
       {
-        signature: 'abstract stat(target: FsTarget, signal?: AbortSignal): Promise<FsInfo | undefined>',
+        signature: 'abstract stat(target: FsTarget, signal?: AbortSignal, options?: { directoryIdentity?: boolean }): Promise<FsInfo | undefined>',
         description: 'Return target metadata, or `undefined` when the target does not exist.',
-        parameters: [{ name: 'target', description: 'the resolved target to stat.' }, { name: 'signal', description: 'aborts the metadata round-trip.' }],
+        parameters: [{ name: 'target', description: 'the resolved target to stat.' }, { name: 'signal', description: 'aborts the metadata round-trip.' }, { name: 'options', description: 'request stable object identity for a directory when the backend can supply it.' }],
         returns: 'metadata only, never content; undefined for an absent target.',
       },
       {
@@ -1674,10 +1686,22 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'metadata only, never content; undefined for an absent path.',
       },
       {
+        signature: 'async inspectPath(target: FsTarget, path: string, cwd: string, signal?: AbortSignal): Promise<FsPathInspection>',
+        description: 'Inspect the components of an authorized relative path and stat its resolved target.',
+        parameters: [{ name: 'target', description: 'the target resolved by this provider for the same path and base.' }, { name: 'path', description: 'the slash-separated relative spelling, including any leading `./`, or `\'.\'` for the base.' }, { name: 'cwd', description: 'the base for the relative path in this provider\'s execution world.' }, { name: 'signal', description: 'aborts the metadata inspection.' }],
+        returns: 'fresh target metadata or the reason inspection stopped.',
+      },
+      {
         signature: 'abstract readText(target: FsTarget, signal?: AbortSignal): Promise<string>',
         description: 'Read the whole regular text file as a single decoded string.',
         parameters: [{ name: 'target', description: 'the resolved target to read.' }, { name: 'signal', description: 'aborts the read.' }],
         returns: 'the full decoded UTF-8 content.',
+      },
+      {
+        signature: 'async readEditText(target: FsTarget, signal?: AbortSignal, maxBytes: number = this.editMaxBytes): Promise<string>',
+        description: 'Read bounded text for mutation preflight, without recording a model observation.',
+        parameters: [{ name: 'target', description: 'the selected regular file.' }, { name: 'signal', description: 'cancels the provider\'s read.' }, { name: 'maxBytes', description: 'additional caller budget for a multi-file patch, when applicable.' }],
+        returns: 'the text before line-ending normalization.',
       },
       {
         signature: 'abstract streamText(target: FsTarget, signal?: AbortSignal, expectedVersion?: FsVersion): Promise<AsyncIterable<string>>',
@@ -1756,6 +1780,16 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [],
       },
       {
+        signature: 'readonly approvedPluginMarketIndexes: readonly string[] | undefined',
+        description: 'Launch-time approval for project index destinations. Personal Runtimes have no project policy.',
+        parameters: [],
+      },
+      {
+        signature: 'readonly pluginInstallSources: string | undefined',
+        description: 'Package-source policy supplied by the Runtime\'s launching Gateway.',
+        parameters: [],
+      },
+      {
         signature: 'readonly modelTimings: boolean',
         description: 'Whether managed model phases may emit metadata-only timing samples.',
         parameters: [],
@@ -1779,9 +1813,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the verified principal bound to the current operation.',
       },
       {
-        signature: 'registerSessionCreation( sessionId: SessionId, authorization: Promise<GatewaySessionCreationAuthorization>, ): () => void',
+        signature: 'registerSessionCreation( sessionId: SessionId, authorization: Promise<GatewaySessionCreationAuthorization> | (() => Promise<GatewaySessionCreationAuthorization>), ): () => void',
         description: 'Publish one pending lazy-creation capability for other Gateway Consumers.',
-        parameters: [{ name: 'sessionId', description: 'project root whose first append will materialize it.' }, { name: 'authorization', description: 'in-flight or resolved Gateway capability.' }],
+        parameters: [{ name: 'sessionId', description: 'project root whose first append will materialize it.' }, { name: 'authorization', description: 'in-flight or resolved capability, or a provider-owned acquisition function.' }],
         returns: 'an exact-registration disposer.',
       },
       {
@@ -1798,7 +1832,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'request(path: string, options: GatewayRuntimeRequestInit = {}): Promise<Response>',
-        description: 'Call the authenticated loopback API without exposing its bearer token to other plugins.',
+        description: 'Call the authenticated loopback API without exposing its bearer token to other plugins. The fetch rejects redirects so the request stays on the selected internal route.',
         parameters: [{ name: 'path', description: 'absolute internal runtime API path.' }, { name: 'options', description: 'fetch options and optional current-principal forwarding.' }],
         returns: 'the Gateway HTTP response.',
       },
@@ -2017,10 +2051,10 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'a fresh projection.',
       },
       {
-        signature: 'abstract read(id: JobId, caller?: SessionId): JobRead',
+        signature: 'abstract read(id: JobId, caller?: SessionId, mode?: \'preview\'): JobRead',
         description: 'Consume the ring from the model cursor and advance it to the current total. After settlement the first read also carries the producer\'s result. Throws for an unknown or foreign job.',
-        parameters: [{ name: 'id', description: 'job to read.' }, { name: 'caller', description: 'reading session checked against the owner.' }],
-        returns: 'the chunks since the cursor, the lossy flag, the result once, and the post-read projection.',
+        parameters: [{ name: 'id', description: 'job to read.' }, { name: 'caller', description: 'reading session checked against the owner.' }, { name: 'mode', description: 'preview leaves the cursor and result untouched. Omission consumes the read.' }],
+        returns: 'the chunks since the cursor, the lossy flag, and any unread result.',
       },
       {
         signature: 'abstract readAt(id: JobId, from: number, caller?: SessionId): JobOutputRead',
@@ -2133,9 +2167,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the same deterministic handle text used at adapter dispatch.',
       },
       {
-        signature: 'async listModels(provider: string): Promise<LlmModelInfo[]>',
+        signature: 'async listModels(provider: string, signal?: AbortSignal): Promise<LlmModelInfo[]>',
         description: 'Discover models advertised by one registered provider. Catalog membership does not constrain core routing. Catalog-driven entry points may restrict selection and submission to the advertised models.',
-        parameters: [{ name: 'provider', description: 'registered provider route to inspect.' }],
+        parameters: [{ name: 'provider', description: 'registered provider route to inspect.' }, { name: 'signal', description: 'optional cancellation for this catalog read.' }],
         returns: 'detached model metadata in adapter-preferred order.',
       },
       {
@@ -2372,6 +2406,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Runtime face published as `ctx.modelAccess`. Implementations may be plain objects.',
     methods: [
       {
+        signature: 'readonly lifetimeSignal?: AbortSignal',
+        description: 'Cancels model requests retained by this provider when its owning plugin is withdrawn.',
+        parameters: [],
+      },
+      {
         signature: 'decide(target: ModelAccessTarget): ModelAccessDecision',
         description: 'Decide whether one exact route is authorized.',
         parameters: [{ name: 'target', description: 'provider and provider-owned model id.' }],
@@ -2541,6 +2580,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [],
       },
       {
+        signature: 'readonly approvedMarketIndexes?: readonly string[]',
+        description: 'Exact operator-approved market URLs when the deployment restricts its project index destinations.',
+        parameters: [],
+      },
+      {
         signature: 'authorize(capability?: PluginManagementCapability): Promise<void>',
         description: 'Recheck the current caller before profile reads or writes.',
         parameters: [{ name: 'capability', description: 'the deployment\'s policy gates both \'read\' and \'manage\'; an unqualified account sees nothing.' }],
@@ -2548,9 +2592,15 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'authorizeInstall?(spec: ParsedInstallSpec): Promise<void>',
-        description: 'Gate one installable spec by its form before pnpm runs. Present only in deployments that restrict install sources; absent means any spec form is acceptable. The parsed spec, not the raw string, reaches the policy so a URL spelled several ways cannot slip past a host rule.',
+        description: 'Gate one installable spec before inspection or installation. Present only in deployments that restrict install sources; absent means any spec form is acceptable. The parsed spec, not the raw string, reaches the policy so a URL spelled several ways cannot slip past a host rule.',
         parameters: [{ name: 'spec', description: 'the parsed install spec.' }],
         returns: 'After the deployment permits the source; rejects with \'plugin-management/install-source\' otherwise.',
+      },
+      {
+        signature: 'allowsInstallRegistry?(registry: string, configured: boolean): boolean',
+        description: 'Admit an effective registry URL before lookup or installation. Omit for profiles that accept caller-selected registries.',
+        parameters: [{ name: 'registry', description: 'the normalized URL supplied to pnpm.' }, { name: 'configured', description: 'whether the profile\'s deployment configuration offers this URL.' }],
+        returns: 'Whether this registry may be contacted.',
       },
       {
         signature: 'readDesiredState?(): Promise<PluginDesiredStateSnapshot>',
@@ -2582,6 +2632,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Check deployment authority independently of tool approval or sandbox mode.',
         parameters: [{ name: 'capability', description: 'the deployment\'s authorization provider gates both \'read\' and \'manage\'; without a provider, reads stay open unless the profile requires authorization.' }],
         returns: 'After the current caller is permitted the operation.',
+      },
+      {
+        signature: 'approvedMarketIndexes(): readonly string[] | undefined',
+        description: 'Read the market index policy retained by this profile.',
+        parameters: [],
+        returns: 'the deployment\'s market index choices, or undefined for an unrestricted profile.',
       },
       {
         signature: '@Remote async access(): Promise<PluginManagementAccess>',
@@ -2704,6 +2760,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'List the configured index sources without fetching them.',
         parameters: [],
         returns: 'every source in order, with the title of its last successful read and, when the last read failed, its error.',
+      },
+      {
+        signature: '@Remote async indexOptions(): Promise<readonly string[] | null>',
+        description: 'Load the sources the caller may select in the index editor.',
+        parameters: [],
+        returns: 'operator-approved choices, or null when this profile accepts user-supplied market URLs.',
       },
       {
         signature: '@Remote async setIndexes(urls: string[]): Promise<void>',
@@ -3014,9 +3076,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Abstract process-sandbox service. confine must return enforcing argv or fail closed at wrap or runner-execution time; silent unconfined passthrough is forbidden. Functional probes arbitrate multi-runner chains and may be skipped for a sole candidate, whose own refusal remains the fail-closed end.',
     methods: [
       {
-        signature: 'abstract confine(argv: readonly string[], policy: SandboxPolicy, signal?: AbortSignal): Promise<ConfinedArgv>',
+        signature: 'abstract confine( argv: readonly string[], policy: SandboxPolicy, signal?: AbortSignal, options?: { reportStartupFailure?: boolean }, ): Promise<ConfinedArgv>',
         description: 'Wrap `argv` so it executes confined under `policy` on this host; the caller spawns the returned argv in place of its own.',
-        parameters: [{ name: 'argv', description: 'the exact argv the caller is about to spawn (program plus arguments), NOT a shell string — a shell-shaped consumer passes `[\'bash\', \'-c\', command]`.' }, { name: 'policy', description: 'the file-effect policy this execution runs under, carried per call (see {@link SandboxPolicy}).' }, { name: 'signal', description: 'cancellation while the provider resolves the policy and runner.' }],
+        parameters: [{ name: 'argv', description: 'the exact argv the caller is about to spawn (program plus arguments), NOT a shell string — a shell-shaped consumer passes `[\'bash\', \'-c\', command]`.' }, { name: 'policy', description: 'the file-effect policy this execution runs under, carried per call (see {@link SandboxPolicy}).' }, { name: 'signal', description: 'cancellation while the provider resolves the policy and runner.' }, { name: 'options', description: 'request private startup evidence when this caller classifies and releases the settled report.' }],
         returns: 'the argv to spawn instead, plus the enforcement completeness the selected backend achieves for it.',
       },
     ],
@@ -3070,7 +3132,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     methods: [
       {
         signature: 'async create(sessionId: SessionId, request: ScheduleCreateRequest, signal?: AbortSignal): Promise<ScheduleRecord>',
-        description: 'Create a reminder bound to the caller-selected Session without activating it.\n\nThe request must supply a title; a missing, blank-after-trim, or over-long title rejects with `invalid_prompt` instead of deriving one from the prompt. A Session a delegated child owns rejects with `subagent_session`, because delivery can never reach it: the child is one whose delegation depth is above zero. The record is built from the clock reading taken before the request joins the serialized queue, so a create that waits behind a longer operation keeps its request-time anchor and may already be due when the queue reaches it.',
+        description: 'Create a reminder bound to the caller-selected Session without activating it.\n\nThe request must supply a title; a missing, blank-after-trim, or over-long title rejects with `invalid_prompt` instead of deriving one from the prompt. A Session a delegated child owns rejects with `subagent_session`, because delivery can never reach it: the Session records delegated origin or positive depth. The record is built from the clock reading taken before the request joins the serialized queue, so a create that waits behind a longer operation keeps its request-time anchor and may already be due when the queue reaches it.',
         parameters: [{ name: 'sessionId', description: 'Original Session receiving the reminder.' }, { name: 'request', description: 'Validated tool selector, required title, and reminder content.' }, { name: 'signal', description: 'Optional cancellation checked before persistence begins, including after FIFO waits.' }],
         returns: 'The durably stored schedule. Cancellation does not roll back an in-flight write.',
       },
@@ -3406,7 +3468,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'all projection values at the event cut.',
       },
       {
-        signature: 'async write(session: Session): Promise<void>',
+        signature: 'write(session: Session): Promise<void>',
         description: 'Durably checkpoint a live Session using a detached registry cut. Replaces the Session\'s stored record only after the log reaches that cut. Storage failures reject the call.',
         parameters: [{ name: 'session', description: 'the live session to checkpoint.' }],
         returns: 'resolution after durability and event emission.',
@@ -3658,10 +3720,10 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         throws: ['if a session with `id` already exists, metadata is not a plain lossless-JSON record with valid scalar fields, or `meta.cwd` is a non-absolute path.'],
       },
       {
-        signature: 'enter(session: Session): () => void',
+        signature: 'enter(session: Session): () => Promise<void> | void',
         description: 'Enter a prepared session into the store: install the module-private append publication hooks and add it to the store. Returns the DETACH disposer (hooks + store removal). Does NOT emit `session/created` — the caller yields this disposer inside its effect and THEN calls announce, so a throwing `session/created` listener rolls the attach back instead of leaking it.\n\nRe-checks the id for a duplicate: `prepare` and `enter` are public cross-package primitives and a caller may interleave arbitrary work (or another create) between them, so a stale prepared session must NOT overwrite a live store entry of the same id — its detach disposer would later delete the REAL session. The create convenience and the agent factory call the two back-to-back so they never trip this, but the public API cannot assume that.',
         parameters: [{ name: 'session', description: 'a {@link prepare}d session not yet in the store.' }],
-        returns: 'the detach disposer (publication hooks + store removal). When called from a synchronous `session/created` listener, removal and disposal wait until that creation dispatch unwinds.',
+        returns: 'the detach disposer (publication hooks + store removal). When called from a synchronous `session/created` listener, removal and disposal wait until that creation dispatch unwinds. A pending confirmed write returns a drain promise.',
         throws: ['if a session with this id is already in the store.'],
       },
       {
@@ -4058,6 +4120,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Expose one local service exclusively through a remote loopback listener.',
         parameters: [{ name: 'localPort', description: 'TCP port of the caller-owned service on local 127.0.0.1.' }, { name: 'beforeClose', description: 'abort and join that service before its SSH transport is released.' }, { name: 'signal', description: 'optional cancellation; omission keeps the forward until explicit or connection cleanup. An allocation already sent to OpenSSH settles before cancellation rolls it back.' }],
         returns: 'the requested remote loopback port and its idempotent, retained cleanup owner.',
+        throws: ['On Windows, before allocating a remote listener.'],
       },
       {
         signature: 'dispose(): Promise<void>',
@@ -4096,9 +4159,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'The mounted domain facility. Opens declared domains over routed backends; one facility instance owns the open-domain table and enforces single-open per domain name.',
     methods: [
       {
-        signature: 'async open<S extends DomainSpec>(spec: S): Promise<Domain<S>>',
+        signature: 'open<S extends DomainSpec>(spec: S, drainOwner?: () => Promise<void>): Promise<Domain<S>>',
         description: 'Open one declared domain. Steps, each failing the whole call: reject a name that is already open (`already-open`); resolve the backend route (`backend-not-found` passes through from the hub); require its `kv` facet (`facet-unsupported`); open the unit projected from the spec (backend `version-mismatch`/`malformed-medium` pass through); load and validate every stored record against the spec\'s zod schemas (`invalid-record` with the offending table and key — unless the spec declares `invalidRecords: \'backup-and-skip\'` and the unit can move documents aside, in which case the failing record is backed up, logged, and skipped); construct the domain.\n\nLifecycle: the CALLER owns the returned handle and closes it via `Domain.close()` (typically as its own `ctx.effect` disposer) — the facility does not tie the domain to any consumer fiber. Domains still open when the facility unmounts are closed by the plugin disposer.',
-        parameters: [{ name: 'spec', description: 'The domain declaration, typically from `defineDomain`.' }],
+        parameters: [{ name: 'spec', description: 'The domain declaration, typically from `defineDomain`.' }, { name: 'drainOwner', description: 'Optional owner callback that stops admission and joins work still using the unit before any close, including facility shutdown.' }],
         returns: 'the opened domain handle, typed by the spec.',
       },
       {
@@ -4108,7 +4171,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the open domain runtime, or `undefined` when not open.',
       },
       {
-        signature: 'async closeAll(): Promise<void>',
+        signature: 'closeAll(): Promise<void>',
         description: 'Close every domain still open on this facility. The unmount path for consumers that never called `Domain.close()` themselves; closing is idempotent, so double-closing an already-closed domain is harmless.',
         parameters: [],
         returns: 'resolution after every unit is released.',
@@ -4656,6 +4719,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Provide the executor for the calling scope; an unscoped contribution is the deployment default. Rendering any executor-owned section requires the viewing scope\'s selection to remain available.',
         parameters: [{ name: 'executor', description: 'initialized provider owned by the contributing plugin.' }],
         returns: 'the effect disposer. Unloading leaves the selection unavailable until it is replaced.',
+        throws: ['when an executor contributes prompt sections without access to `systemPrompt`.'],
       },
       {
         signature: 'async execute(input: ToolBatchInput): Promise<ToolBatchResult>',
@@ -4670,7 +4734,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the effect disposer that removes this guard.',
       },
       {
-        signature: 'checkGuards(exec: ToolExecution): ToolGuardDenial | undefined',
+        signature: 'async checkGuards(exec: ToolExecution): Promise<ToolGuardDenial | undefined>',
         description: 'Check global and inherited guards after pre-execute policy and approval resolve.',
         parameters: [{ name: 'exec', description: 'invocation whose guards are checked before dispatch.' }],
         returns: 'the first denial with its optional structured identity, or undefined when no guard denies.',
@@ -4695,9 +4759,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'a complete specification; exceeding `maxTextChars` throws `TRANSLATION_TEXT_LIMIT`.',
       },
       {
-        signature: 'async translate(spec: TranslationSpec, signal?: AbortSignal): Promise<string>',
+        signature: 'async translate(spec: TranslationSpec, signal?: AbortSignal, retain?: (settled: Promise<void>) => void): Promise<string>',
         description: 'Translate one resolved specification; the selected provider receives its text.',
-        parameters: [{ name: 'spec', description: 'complete routing and language choices from `resolve()`.' }, { name: 'signal', description: 'optional caller cancellation, combined with service disposal.' }],
+        parameters: [{ name: 'spec', description: 'complete routing and language choices from `resolve()`.' }, { name: 'signal', description: 'optional caller cancellation, combined with service disposal.' }, { name: 'retain', description: 'optionally retain admission through each accepted provider or storage operation\'s settlement, including work that outlives caller cancellation or a provider deadline. Settlement promises always fulfill.' }],
         returns: 'translated plain text, durably retained before return when a Session is supplied. An uncached supplied Session must be active; otherwise rejects with `TRANSLATION_SESSION_INACTIVE` before dispatch. Rejects provider/storage/limit failures and preserves cancellation reasons.',
       },
     ],
@@ -4791,10 +4855,35 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'typertHostRequestPolicy',
+    summary: 'Authorization supplied by the Host for managed Remote dispatch.',
+    description: 'Authorization supplied by the Host for managed Remote dispatch. The gateway verifies that the same provider still owns an in-flight request.',
+    methods: [
+      {
+        signature: 'authorize(request: TypertGatewayAuthorizationRequest): void | Promise<void>',
+        description: 'Check a request before lookups or before emitting a stream item.',
+        parameters: [{ name: 'request', description: 'decoded Remote request.' }],
+        returns: 'completion after the authorization check.',
+      },
+      {
+        signature: 'invoke(request: TypertGatewayAuthorizationRequest, next: () => Promise<unknown>): Promise<unknown>',
+        description: 'Invoke the resolved method with the selected request authority.',
+        parameters: [{ name: 'request', description: 'authorized Remote request after lookups.' }, { name: 'next', description: 'continuation for the resolved invocation.' }],
+        returns: 'the result under the selected authority.',
+      },
+    ],
+  },
+  {
     key: 'userDocs',
     summary: 'Storage for documents a user uploads into their own workspace.',
     description: 'Storage for documents a user uploads into their own workspace.\n\nThe stored form is an ordinary named file, not an opaque object: a document lands at a real path the agent\'s filesystem and shell tools can read, which is what lets one uploaded file serve every format without this seam knowing any of them. Nothing here inspects, parses, or whitelists content — `mediaType` is recorded and never acted upon, so an unrecognized format is stored exactly like a recognized one and the agent decides how to read it.\n\nWrites are two explicit steps. `resolveTarget` sanitizes the untrusted client name and computes the path; `save` streams bytes to that path. Naming policy therefore has one auditable home, and `save` never defaults a target of its own.',
     methods: [
+      {
+        signature: 'retainConsumer(drain: () => Promise<void>): () => void',
+        description: 'Retain a consumer\'s admitted document operations through shared-owner shutdown.',
+        parameters: [{ name: 'drain', description: 'idempotent stop-and-join operation that keeps the store usable until it settles.' }],
+        returns: 'a disposer to release the registration after the consumer has drained.',
+      },
       {
         signature: 'abstract readonly limits: UserDocLimits',
         description: 'Deployment-resolved upload policy, shared with client-side intake pre-checks.',
@@ -5041,16 +5130,16 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'The web access service. Registered as `ctx.web` (one instance per context).\n\nSelection semantics (resolved at execution time, never order-dependent):\n\n- A configured id that is registered and `available()` → that provider.\n- A configured id not registered → `WEB_PROVIDER_CONFIGURED_MISSING`.\n- A configured id registered but unavailable → `WEB_PROVIDER_CONFIGURED_UNAVAILABLE`.\n- No id configured, exactly one registered usable provider → that provider.\n- No id configured, multiple usable providers → `WEB_PROVIDER_AMBIGUOUS`.\n- No id configured, no usable provider → `WEB_PROVIDER_UNAVAILABLE`.',
     methods: [
       {
-        signature: 'registerSearchProvider(provider: WebSearchProvider): () => void',
+        signature: 'registerSearchProvider(provider: WebSearchProvider): () => Promise<void>',
         description: 'Register a search provider. Throws WebError `WEB_DUPLICATE_PROVIDER` if its id is already registered for search. Returns a disposer; disposed with the calling fiber.',
         parameters: [{ name: 'provider', description: 'the provider; its `id` is the registry key.' }],
-        returns: 'the disposer that unregisters the provider.',
+        returns: 'unregisters the provider and waits for its requests to settle.',
       },
       {
-        signature: 'registerFetchProvider(provider: WebFetchProvider): () => void',
+        signature: 'registerFetchProvider(provider: WebFetchProvider): () => Promise<void>',
         description: 'Register a fetch provider. Throws WebError `WEB_DUPLICATE_PROVIDER` if its id is already registered for fetch. Returns a disposer; disposed with the calling fiber.',
         parameters: [{ name: 'provider', description: 'the provider; its `id` is the registry key.' }],
-        returns: 'the disposer that unregisters the provider.',
+        returns: 'unregisters the provider and waits for its requests to settle.',
       },
       {
         signature: 'async search(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearchResult>',
@@ -5205,8 +5294,8 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         signature: 'ensure(agent: Agent, signal?: AbortSignal): Promise<string>',
         description: 'Validate the current directory and restore the original project when it disappeared.',
         parameters: [{ name: 'agent', description: 'live or unpublished Agent owning the Session.' }, { name: 'signal', description: 'cancellation for filesystem inspection.' }],
-        returns: 'the existing directory; recovery is committed before fulfillment. A notice failure is warned without reverting the committed state. A provider transport failure returns the recorded directory without committing anything and warns once per Session until a later validation succeeds.',
-        throws: ['when the original project is also unavailable.'],
+        returns: 'the existing directory; recovery is committed before fulfillment. A notice failure is warned without reverting the committed state. An unanswered filesystem request keeps the recorded directory and warns once per Session until validation succeeds.',
+        throws: ['for a definite filesystem refusal or when recovery has no existing directory.'],
       },
       {
         signature: 'resolve(agent: Agent, path: string, signal?: AbortSignal): Promise<string>',
@@ -5356,7 +5445,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         signature: 'async cleanupOf(session: Session, revision: number | null): Promise<WorktreeCleanup | null>',
         description: 'Read the archive cleanup of a Session\'s created checkout; waiting never starts one. Absent without the Workspace and query providers.',
         parameters: [{ name: 'session', description: 'archived Session whose cleanup is read.' }, { name: 'revision', description: 'null reads at once; a matching revision waits for that attempt to settle.' }],
-        returns: 'the attempt state, or null when none exists, the revision was superseded, or the service is stopping.',
+        returns: 'the attempt state, or null when no result is retained, the revision was superseded, or the service is stopping.',
       },
     ],
   },
@@ -5379,6 +5468,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     summary: 'One exact activation was withdrawn.',
     description: 'One exact activation was withdrawn.',
     parameters: [{ name: 'retracted', description: 'plugin, package, and run identity.' }],
+  },
+  {
+    name: '@deepseek-ai/cordis/inspect-connection',
+    mode: 'emit',
+    signature: '\'@deepseek-ai/cordis/inspect-connection\'(ready: CordisInspectConnectionReady): void',
+    summary: 'Announce the host-generated inspection identity to its owning stream.',
+    description: 'Announce the host-generated inspection identity to its owning stream.',
+    parameters: [{ name: 'ready', description: 'the stream\'s private inspection identity.' }],
   },
   {
     name: '@deepseek-ai/cordis/inspect-query',
@@ -5443,6 +5540,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     summary: 'Process-local assistant-stream publication.',
     description: 'Process-local assistant-stream publication. Chunk frames are transient; the loop appends one final v2 `assistant/message` or `assistant/attempt` with the same stream before a committed end frame.',
     parameters: [{ name: 'payload', description: '.frame - one ordered start, chunk, or end publication. Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.' }],
+  },
+  {
+    name: 'agent/background',
+    mode: 'waterfall',
+    signature: '\'agent/background\'(this: Scoped<Agent>, payload: { agent: Agent }, next: () => Promise<void>): Promise<void>',
+    summary: 'Start one background driver.',
+    description: 'Start one background driver. Request providers can leave their ingress context around `next()` while preserving the driver\'s own initiator.',
+    parameters: [{ name: 'payload', description: '.agent - the agent whose queued work the driver owns.' }, { name: 'next', description: 'starts the driver and resolves when that activity settles.' }],
   },
   {
     name: 'agent/before-inbox-claim',
@@ -5519,7 +5624,7 @@ export const EVENT_API: readonly EventApiEntry[] = [
   {
     name: 'agent/pre-step',
     mode: 'waterfall',
-    signature: '\'agent/pre-step\'(this: Scoped<Agent>, payload: { agent: Agent; messages: UserMessage[]; turn: number; step: number; signal: AbortSignal }, next: () => Promise<PreStepDecision>): Promise<PreStepDecision>',
+    signature: '\'agent/pre-step\'(this: Scoped<Agent>, payload: { agent: Agent; messages: UserMessage[]; fromHistory?: true; turn: number; step: number; signal: AbortSignal }, next: () => Promise<PreStepDecision>): Promise<PreStepDecision>',
     summary: 'Reject a proposed step or replace the messages that enter it.',
     description: 'Reject a proposed step or replace the messages that enter it. Calling `next()` preserves the current messages.',
     parameters: [{ name: 'payload', description: '.signal - the current turn\'s cancellation signal. Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.' }],
@@ -6144,8 +6249,8 @@ export const EVENT_API: readonly EventApiEntry[] = [
     name: 'tools/result',
     mode: 'emit',
     signature: '\'tools/result\'(this: Scoped<ToolsService>, exec: Readonly<ToolExecution>, result: Readonly<ToolExecutionResult>): undefined',
-    summary: 'Observe the frozen, lossless-JSON final outcome.',
-    description: 'Observe the frozen, lossless-JSON final outcome. Listener failures are contained. Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): keyed by `exec.agent`.',
+    summary: 'Observe the frozen, lossless-JSON outcome of a call admitted to the pipeline.',
+    description: 'Observe the frozen, lossless-JSON outcome of a call admitted to the pipeline. Batch entries cancelled before admission still settle in the batch result and Session log. Listener failures are contained. Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): keyed by `exec.agent`.',
     parameters: [{ name: 'exec', description: 'the execution object that traversed the pipeline.' }, { name: 'result', description: 'a deep-frozen snapshot of the final returned result.' }],
   },
   {
@@ -6558,7 +6663,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'BackendRegistry',
-    declaration: 'export class BackendRegistry {\n    register(name: string, backend: StorageBackend): () => void;\n    get(name: string): StorageBackend;\n    names(): string[];\n}',
+    declaration: 'export class BackendRegistry {\n    register(name: string, backend: StorageBackend): () => void;\n    trackDrain(backend: StorageBackend, drain: () => Promise<void>): () => void;\n    async drain(backend: StorageBackend): Promise<void>;\n    get(name: string): StorageBackend;\n    names(): string[];\n}',
   },
   {
     name: 'BashEnvContributor',
@@ -6794,7 +6899,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ConfinedArgv',
-    declaration: 'export interface ConfinedArgv {\n    argv: string[];\n    enforcement: SandboxEnforcement;\n    denialSignatures: readonly string[];\n    runnerFailureRules: readonly RunnerFailureRule[];\n}',
+    declaration: 'export interface ConfinedArgv {\n    argv: string[];\n    enforcement: SandboxEnforcement;\n    denialSignatures: readonly string[];\n    runnerFailureRules: readonly RunnerFailureRule[];\n    releaseStartupFailureReport?: () => void;\n}',
   },
   {
     name: 'ConfinedSandboxMode',
@@ -6913,6 +7018,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type CordisDynamicRunMode = \'run\' | \'update\';',
   },
   {
+    name: 'CordisInspectConnectionId',
+    declaration: 'export type CordisInspectConnectionId = Branded<\'CordisInspectConnectionId\'>;',
+  },
+  {
+    name: 'CordisInspectConnectionReady',
+    declaration: 'export interface CordisInspectConnectionReady {\n    connectionId: CordisInspectConnectionId;\n}',
+  },
+  {
     name: 'CordisInspectQueryRequest',
     declaration: 'export interface CordisInspectQueryRequest {\n    requestId: CordisInspectRequestId;\n    agentId: SessionId;\n    provider: string;\n    method: string;\n    input?: JsonValue;\n}',
   },
@@ -6965,12 +7078,16 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface CordisRuntimeTreeReader {\n    getTree(): Promise<CordisRuntimeTree>;\n}',
   },
   {
+    name: 'CotTranslationLimits',
+    declaration: 'export interface CotTranslationLimits {\n    maxTextChars: number;\n    maxReasoningChars: number;\n    maxFragments: number;\n}',
+  },
+  {
     name: 'CotTranslationPreferences',
     declaration: 'export interface CotTranslationPreferences {\n    provider: TranslationProvider;\n    targetLanguage: string;\n}',
   },
   {
     name: 'CotTranslationSnapshot',
-    declaration: 'export interface CotTranslationSnapshot {\n    maxTextChars: number;\n    preferences: CotTranslationPreferences;\n    availableProviders: readonly TranslationProvider[];\n}',
+    declaration: 'export interface CotTranslationSnapshot extends CotTranslationLimits {\n    preferences: CotTranslationPreferences;\n    availableProviders: readonly TranslationProvider[];\n}',
   },
   {
     name: 'CreateAgentOptions',
@@ -7142,7 +7259,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'DomainImpl',
-    declaration: 'export class DomainImpl {\n    readonly name: string;\n    constructor(private readonly ctx: Context, spec: DomainSpec, private readonly unit: KvUnit, records: Map<string, Map<string, unknown>>, globalValue: unknown, private readonly onClosed: () => void);\n    get global(): DomainGlobal<unknown>;\n    table(name: string): KvTable<string, unknown>;\n    close(): Promise<void>;\n}',
+    declaration: 'export class DomainImpl {\n    readonly name: string;\n    constructor(private readonly ctx: Context, spec: DomainSpec, private readonly unit: KvUnit, records: Map<string, Map<string, unknown>>, globalValue: unknown, private readonly onClosed: () => void, private readonly drainOwner?: () => Promise<void>);\n    get global(): DomainGlobal<unknown>;\n    table(name: string): KvTable<string, unknown>;\n    close(): Promise<void>;\n}',
   },
   {
     name: 'DomainSpec',
@@ -7154,7 +7271,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'DownloadsApi',
-    declaration: 'export interface DownloadsApi {\n    sessionLog(request: {\n        sessionId: SessionId;\n        includeDescendants?: boolean;\n    }, signal: AbortSignal): Promise<Response>;\n}',
+    declaration: 'export interface DownloadsApi {\n    workspaceMedia?(request: {\n        sessionId: SessionId;\n        path: string;\n        head: boolean;\n        maxBytes: number;\n    }, signal: AbortSignal): Promise<RpcResult<WorkspaceMedia>>;\n    sessionLog(request: {\n        sessionId: SessionId;\n        includeDescendants?: boolean;\n    }, signal: AbortSignal): Promise<Response>;\n}',
   },
   {
     name: 'DshEnvironment',
@@ -7530,7 +7647,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'FsInfo',
-    declaration: 'export interface FsInfo {\n    version: FsVersion;\n    type: \'file\' | \'directory\' | \'other\';\n    size?: number;\n}',
+    declaration: 'export interface FsInfo {\n    directoryIdentity?: readonly [\n        device: string,\n        inode: string\n    ];\n    version: FsVersion;\n    type: \'file\' | \'directory\' | \'other\';\n    size?: number;\n}',
   },
   {
     name: 'FsMoveOutcome',
@@ -7547,6 +7664,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'FsPathInfo',
     declaration: 'export interface FsPathInfo {\n    version: FsVersion;\n    type: \'file\' | \'directory\' | \'symlink\' | \'other\';\n    size?: number;\n}',
+  },
+  {
+    name: 'FsPathInspection',
+    declaration: 'export type FsPathInspection = {\n    readonly kind: \'found\';\n    readonly info: FsInfo;\n} | {\n    readonly kind: \'missing\' | \'symlink\' | \'not-directory\';\n};',
   },
   {
     name: 'FsTarget',
@@ -7582,7 +7703,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'GatewayRuntimeCredential',
-    declaration: 'export interface GatewayRuntimeCredential {\n    version: 1;\n    gatewayUrl: string;\n    organization: string;\n    runtime: GatewayRuntimeIdentity;\n    nodeId?: Branded<\'RuntimeNodeId\'>;\n    token: string;\n    principalPublicKey: string;\n    streamPrincipalRenewal?: StreamPrincipalRenewalConfig;\n}',
+    declaration: 'export interface GatewayRuntimeCredential {\n    version: 1;\n    gatewayUrl: string;\n    organization: string;\n    runtime: GatewayRuntimeIdentity;\n    nodeId?: Branded<\'RuntimeNodeId\'>;\n    token: string;\n    principalPublicKey: string;\n    streamPrincipalRenewal?: StreamPrincipalRenewalConfig;\n    approvedPluginMarketIndexes?: readonly string[];\n    pluginInstallSources?: string;\n    trustedWebProxyOrigins?: readonly string[];\n}',
   },
   {
     name: 'GatewayRuntimeIdentity',
@@ -7590,7 +7711,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'GatewayRuntimeRequestInit',
-    declaration: 'export interface GatewayRuntimeRequestInit extends RequestInit {\n    duplex?: \'half\';\n    principal?: boolean | GatewayRequestPrincipal;\n}',
+    declaration: 'export interface GatewayRuntimeRequestInit extends RequestInit {\n    duplex?: \'half\';\n    principal?: boolean | GatewayRequestPrincipal;\n    redirect?: RequestRedirect;\n}',
   },
   {
     name: 'GatewaySessionCreationAuthorization',
@@ -7894,7 +8015,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'LlmAdapter',
-    declaration: 'export abstract class LlmAdapter {\n    readonly callKind: LlmCallKind;\n    providerInfo(provider: string): LlmProviderInfo;\n    providerRetryPolicy(_provider: string): ResolvedRetryPolicy | undefined;\n    imageRequestPricing(_provider: string, _model: string): import(\'./types.ts\').LlmImageRequestPricing | undefined;\n    listModels(_provider: string): Promise<readonly LlmModelInfo[]>;\n    resolveModel(provider: string, model: string, _signal?: AbortSignal): Promise<LlmResolvedModelInfo>;\n    async prepareCall(provider: string, model: string, signal?: AbortSignal): Promise<PreparedAdapterCall>;\n    abstract stream(options: GenerateOptions, dispatchRequest?: LlmOperationDispatch): AsyncIterable<StreamChunk>;\n}',
+    declaration: 'export abstract class LlmAdapter {\n    readonly callKind: LlmCallKind;\n    readonly reportsDispatchCredential: boolean;\n    providerInfo(provider: string): LlmProviderInfo;\n    providerRetryPolicy(_provider: string): ResolvedRetryPolicy | undefined;\n    imageRequestPricing(_provider: string, _model: string): import(\'./types.ts\').LlmImageRequestPricing | undefined;\n    listModels(_provider: string, _signal?: AbortSignal): Promise<readonly LlmModelInfo[]>;\n    resolveModel(provider: string, model: string, _signal?: AbortSignal): Promise<LlmResolvedModelInfo>;\n    async prepareCall(provider: string, model: string, signal?: AbortSignal): Promise<PreparedAdapterCall>;\n    abstract stream(options: GenerateOptions, dispatchRequest?: LlmOperationDispatch, deferCleanup?: LlmDeferCleanup): AsyncIterable<StreamChunk>;\n}',
   },
   {
     name: 'LlmAttemptId',
@@ -7915,6 +8036,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'LlmConfigurableProvider',
     declaration: 'export interface LlmConfigurableProvider {\n    provider: string;\n    displayName: string;\n    settingsNs: string;\n    settingsPath: readonly string[];\n    declared?: boolean;\n    error?: string;\n    defaultBaseURL?: string;\n    baseURLEnv?: readonly string[];\n    nativeAuth?: LlmNativeAuth;\n    management?: \'personal\' | \'organization\' | \'project\' | \'external\';\n    projectId?: number;\n}',
+  },
+  {
+    name: 'LlmDeferCleanup',
+    declaration: 'export type LlmDeferCleanup = (closed: Promise<void>) => void;',
   },
   {
     name: 'LlmDiscoveredModel',
@@ -7958,7 +8083,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'LlmOperationDispatch',
-    declaration: 'export type LlmOperationDispatch = <T>(request: () => Promise<T>) => Promise<T>;',
+    declaration: 'export type LlmOperationDispatch = <T>(request: () => Promise<T>, credentialSource?: string) => Promise<T>;',
   },
   {
     name: 'LlmOperationFactories',
@@ -7974,7 +8099,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'LlmOperationObserver',
-    declaration: 'export interface LlmOperationObserver {\n    dispatch: LlmOperationDispatch;\n    usage(usage: TokenUsage, credentialSource?: string): void;\n}',
+    declaration: 'export interface LlmOperationObserver {\n    dispatch: LlmOperationDispatch;\n    deferCleanup?: LlmDeferCleanup;\n    usage(usage: TokenUsage, credentialSource?: string): void;\n}',
   },
   {
     name: 'LlmOperationParameters',
@@ -8002,7 +8127,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'LlmRuntime',
-    declaration: 'export class LlmRuntime extends TypertRemoteService {\n    static Config: z<LlmRuntimeConfig>;\n    constructor(ctx: Context, config: LlmRuntimeConfig = {});\n    markAgentLoopRequest<T extends GenerateOptions>(request: T): T;\n    isAgentLoopRequest(request: GenerateOptions): boolean;\n    registerAdapter(providers: string[], adapter: LlmAdapter): AdapterRegistrationHandle;\n    @Remote\n    listProviders(): LlmProviderInfo[];\n    registerConfigurableProviders(entries: readonly LlmConfigurableProvider[]): DirectoryRegistrationHandle;\n    @Remote\n    listConfigurableProviders(): LlmConfigurableProvider[];\n    registerModelDiscovery(settingsNs: string, discover: (request: LlmModelDiscoveryRequest, signal?: AbortSignal) => Promise<readonly LlmDiscoveredModel[]>): () => void;\n    async discoverModels(settingsNs: string, request: LlmModelDiscoveryRequest, signal?: AbortSignal): Promise<LlmDiscoveredModel[]>;\n    @Remote(\'discoverModels\')\n    async remoteDiscoverModels(settingsNs: string, request: LlmModelDiscoveryRequest, signal: AbortSignal): Promise<LlmDiscoveredModel[]>;\n    providerRetryPolicy(provider: string): ResolvedRetryPolicy;\n    imageRequestPricing(provider: string, model: string): import(\'./types.ts\').LlmImageRequestPricing | undefined;\n    fileRequestText(ref: FileAttachmentRef): string;\n    async listModels(provider: string): Promise<LlmModelInfo[]>;\n    async resolveModelInfo(provider: string, model: string, signal?: AbortSignal): Promise<LlmResolvedModelInfo>;\n    async /* …truncated — full shape in source */',
+    declaration: 'export class LlmRuntime extends TypertRemoteService {\n    static Config: z<LlmRuntimeConfig>;\n    constructor(ctx: Context, config: LlmRuntimeConfig = {});\n    markAgentLoopRequest<T extends GenerateOptions>(request: T): T;\n    isAgentLoopRequest(request: GenerateOptions): boolean;\n    registerAdapter(providers: string[], adapter: LlmAdapter): AdapterRegistrationHandle;\n    @Remote\n    listProviders(): LlmProviderInfo[];\n    registerConfigurableProviders(entries: readonly LlmConfigurableProvider[]): DirectoryRegistrationHandle;\n    @Remote\n    listConfigurableProviders(): LlmConfigurableProvider[];\n    registerModelDiscovery(settingsNs: string, discover: (request: LlmModelDiscoveryRequest, signal?: AbortSignal) => Promise<readonly LlmDiscoveredModel[]>): () => void;\n    async discoverModels(settingsNs: string, request: LlmModelDiscoveryRequest, signal?: AbortSignal): Promise<LlmDiscoveredModel[]>;\n    @Remote(\'discoverModels\')\n    async remoteDiscoverModels(settingsNs: string, request: LlmModelDiscoveryRequest, signal: AbortSignal): Promise<LlmDiscoveredModel[]>;\n    providerRetryPolicy(provider: string): ResolvedRetryPolicy;\n    imageRequestPricing(provider: string, model: string): import(\'./types.ts\').LlmImageRequestPricing | undefined;\n    fileRequestText(ref: FileAttachmentRef): string;\n    async listModels(provider: string, signal?: AbortSignal): Promise<LlmModelInfo[]>;\n    async resolveModelInfo(provider: string, model: string, signal?: AbortSignal): Promise<LlmResolve /* …truncated — full shape in source */',
   },
   {
     name: 'LlmRuntimeConfig',
@@ -8330,7 +8455,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ModelAccessDecision',
-    declaration: 'export type ModelAccessDecision = {\n    allowed: true;\n} | {\n    allowed: false;\n    reason: string;\n};',
+    declaration: 'export type ModelAccessDecision = {\n    allowed: true;\n    requiresPersonalCredential?: true;\n} | {\n    allowed: false;\n    reason: string;\n};',
   },
   {
     name: 'ModelAccessTarget',
@@ -8339,6 +8464,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ModelAttemptTiming',
     declaration: 'export interface ModelAttemptTiming {\n    startedAt: number;\n    outcome: \'first-text\' | \'closed\';\n    elapsedMs: number;\n    adapterPreparationMs: number;\n    resourceWaitMs: number;\n    resourceOperationId?: string;\n    initialAuthorizationMs: number;\n    adapterDispatchPreparationMs: number;\n    dispatchAuthorizationMs: number;\n    adapterCallbacks: number;\n    afterLastAuthorizationMs: number;\n}',
+  },
+  {
+    name: 'ModelCredentialUse',
+    declaration: 'export interface ModelCredentialUse {\n    provider: string;\n    baseURL: string;\n}',
   },
   {
     name: 'ModelMessageSource',
@@ -8506,7 +8635,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ParsedInstallSpec',
-    declaration: 'export type ParsedInstallSpec = {\n    readonly kind: \'registry\';\n    readonly spec: string;\n    readonly name: string;\n    readonly range?: string;\n} | {\n    readonly kind: \'path\';\n    readonly spec: string;\n    readonly path: string;\n} | {\n    readonly kind: \'tarball\';\n    readonly spec: string;\n    readonly path?: string;\n    readonly host?: string;\n} | {\n    readonly kind: \'git\';\n    readonly spec: string;\n    readonly host: string;\n};',
+    declaration: 'export type ParsedInstallSpec = {\n    readonly alias?: string;\n} & ({\n    readonly kind: \'registry\';\n    readonly spec: string;\n    readonly name: string;\n    readonly range?: string;\n} | {\n    readonly kind: \'path\';\n    readonly spec: string;\n    readonly path: string;\n} | {\n    readonly kind: \'tarball\';\n    readonly spec: string;\n    readonly path?: string;\n    readonly host?: string;\n} | {\n    readonly kind: \'git\';\n    readonly spec: string;\n    readonly host: string;\n});',
   },
   {
     name: 'PatchHunk',
@@ -8658,7 +8787,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PreparedAdapterCall',
-    declaration: 'export interface PreparedAdapterCall {\n    readonly model: LlmResolvedModelInfo;\n    readonly operations?: LlmOperationFactories;\n    stream(options: GenerateOptions, dispatchRequest?: LlmOperationDispatch): AsyncIterable<StreamChunk>;\n}',
+    declaration: 'export interface PreparedAdapterCall {\n    readonly model: LlmResolvedModelInfo;\n    readonly operations?: LlmOperationFactories;\n    stream(options: GenerateOptions, dispatchRequest?: LlmOperationDispatch, deferCleanup?: LlmDeferCleanup): AsyncIterable<StreamChunk>;\n}',
   },
   {
     name: 'PreparedAdapterOperation',
@@ -8870,7 +8999,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ReadOnlyCredentialLayer',
-    declaration: 'export interface ReadOnlyCredentialLayer {\n    readonly id: string;\n    owns(ref: CredentialRef): boolean;\n    resolve(ref: CredentialRef): Promise<ResolvedCredential | undefined>;\n    describe(ref: CredentialRef): Promise<CredentialInfo>;\n}',
+    declaration: 'export interface ReadOnlyCredentialLayer {\n    readonly id: string;\n    owns(ref: CredentialRef): boolean;\n    resolve(ref: CredentialRef, model?: ModelCredentialUse, signal?: AbortSignal): Promise<ResolvedCredential | undefined>;\n    describe(ref: CredentialRef): Promise<CredentialInfo>;\n}',
   },
   {
     name: 'ReadOnlyReason',
@@ -9173,12 +9302,28 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ReviewVerdict = \'approved\' | \'changes-requested\' | \'commented\' | \'dismissed\';',
   },
   {
+    name: 'RpcError',
+    declaration: 'export type RpcError = {\n    [C in RpcErrorCode]: {\n        code: C;\n        message: string;\n        details: RpcErrorDetailsMap[C];\n    };\n}[RpcErrorCode];',
+  },
+  {
+    name: 'RpcErrorCode',
+    declaration: 'export type RpcErrorCode = keyof RpcErrorDetailsMap;',
+  },
+  {
+    name: 'RpcErrorDetailsMap',
+    declaration: 'export interface RpcErrorDetailsMap {\n    \'bad-request\': {\n        issues: ZodIssue[];\n    };\n    \'cancelled\': {};\n    \'desktop-unavailable\': {\n        reason: \'headless\' | \'disabled\';\n    };\n    \'collaboration-forbidden\': {\n        sessionId?: SessionId;\n        action: \'read\' | \'write\' | \'manage\' | \'approve\';\n        reason: \'not-member\' | \'conversation-not-found\' | \'forbidden\' | \'visibility-locked\' | \'gateway-unavailable\';\n    };\n    \'session-not-found\': {\n        sessionId: SessionId;\n    };\n    \'prompt-durability-unavailable\': {\n        sessionId: SessionId;\n    };\n    \'session-active\': {\n        sessionId: SessionId;\n        activity: readonly SessionActivity[];\n    };\n    \'session-archived\': {\n        sessionId: SessionId;\n    };\n    \'session-writer-held\': {\n        sessionId: SessionId;\n    };\n    \'recovery-read-only\': {\n        sessionId: SessionId;\n    };\n    \'model-unavailable\': {\n        provider: string;\n        model: string;\n    };\n    \'model-forbidden\': {\n        provider: string;\n        model: string;\n    };\n    \'session-conflict\': {\n        sessionId: SessionId;\n        requestedCwd: string;\n        existingCwd?: string;\n    };\n    \'ssh-target-conflict\': {\n        sessionId: SessionId;\n        requestedSshTarget: number;\n        existingSshTarget?: number;\n    };\n    \'ssh/forbidden\': {};\n    \'invalid-time-zone\': {\n        value: string;\n    };\n    \'workspace-attach-failed\': {\n        sessionId: SessionId;\n        workspaceId: string;\n    };\n    \'workspace-n /* …truncated — full shape in source */',
+  },
+  {
     name: 'RpcId',
     declaration: 'export type RpcId = Branded<\'rpc-id\'>;',
   },
   {
     name: 'RpcReceipt',
     declaration: 'export type RpcReceipt = {\n    accepted: true;\n} | {\n    accepted: false;\n    reason: \'not-pending\' | \'bad-response\';\n};',
+  },
+  {
+    name: 'RpcResult',
+    declaration: 'export type RpcResult<T> = {\n    ok: true;\n    value: T;\n} | {\n    ok: false;\n    error: RpcError;\n};',
   },
   {
     name: 'RpcWireFailure',
@@ -9190,7 +9335,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'RunnerFailureRule',
-    declaration: 'export interface RunnerFailureRule {\n    allowedExitCodes?: readonly number[];\n    fatalSignatures: readonly string[];\n    informationalLines?: readonly string[];\n}',
+    declaration: 'export interface RunnerFailureRule {\n    allowedExitCodes?: readonly number[];\n    fatalSignatures: readonly string[];\n    informationalLines?: readonly string[];\n    readStartupFailure?: () => string | undefined;\n}',
   },
   {
     name: 'SandboxEnforcement',
@@ -9494,11 +9639,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionHandleReadOptions',
-    declaration: 'export interface SessionHandleReadOptions {\n    readonly signal?: AbortSignal;\n}',
+    declaration: 'export interface SessionHandleReadOptions {\n    readonly trackAppend?: boolean;\n    readonly signal?: AbortSignal;\n}',
   },
   {
     name: 'SessionHandleReadResult',
-    declaration: 'export interface SessionHandleReadResult {\n    readonly eventState: SessionSeedEventState;\n    readonly events: readonly SessionEvent[];\n}',
+    declaration: 'export interface SessionHandleReadResult {\n    readonly revision?: SessionPersistenceRevision;\n    readonly appendedToRevision?: SessionPersistenceRevision;\n    readonly eventState: SessionSeedEventState;\n    readonly events: readonly SessionEvent[];\n}',
   },
   {
     name: 'SessionHeader',
@@ -9814,7 +9959,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ShellProcess',
-    declaration: 'export interface ShellProcess {\n    status: ShellProcessStatus;\n    exitCode: number | null;\n    signal: NodeJS.Signals | null;\n    readonly done: Promise<void>;\n    sandbox?: ShellSandboxInfo;\n    readOutput(): ShellProcessRead;\n    observed: ShellObservedStreams;\n    kill(): boolean;\n}',
+    declaration: 'export interface ShellProcess {\n    status: ShellProcessStatus;\n    exitCode: number | null;\n    signal: NodeJS.Signals | null;\n    readonly done: Promise<void>;\n    waitForRangeExit?(): Promise<void>;\n    sandbox?: ShellSandboxInfo;\n    readOutput(): ShellProcessRead;\n    observed: ShellObservedStreams;\n    kill(): boolean;\n}',
   },
   {
     name: 'ShellProcessRead',
@@ -10114,7 +10259,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SubprocessHandle',
-    declaration: 'export interface SubprocessHandle {\n    readonly stdin: Writable | undefined;\n    readonly stdout: Readable | undefined;\n    readonly stderr: Readable | undefined;\n    readonly control: Duplex | undefined;\n    readonly collected: SubprocessCollectedOutputs;\n    readonly done: Promise<SubprocessOutcome>;\n    terminate(): void;\n    waitForExit(signal?: AbortSignal): Promise<boolean>;\n}',
+    declaration: 'export interface SubprocessHandle {\n    readonly pid: number | undefined;\n    readonly stdin: Writable | undefined;\n    readonly stdout: Readable | undefined;\n    readonly stderr: Readable | undefined;\n    readonly control: Duplex | undefined;\n    readonly collected: SubprocessCollectedOutputs;\n    readonly done: Promise<SubprocessOutcome>;\n    terminate(): void;\n    waitForExit(signal?: AbortSignal): Promise<boolean>;\n}',
   },
   {
     name: 'SubprocessOutcome',
@@ -10158,7 +10303,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SubprocessTerminalHandle',
-    declaration: 'export interface SubprocessTerminalHandle {\n    readonly pid: number;\n    readonly output: Readable;\n    readonly done: Promise<SubprocessOutcome>;\n    write(data: string): Promise<void>;\n    resize(cols: number, rows: number): Promise<void>;\n    inspectForeground(): Promise<SubprocessTerminalForeground | undefined>;\n    inspectActivity(): Promise<SubprocessTerminalActivity>;\n    signalForeground(signal: SubprocessTerminalSignal): Promise<number>;\n    terminate(): Promise<void>;\n}',
+    declaration: 'export interface SubprocessTerminalHandle {\n    readonly pid: number;\n    readonly windowsConsole?: true | undefined;\n    readonly output: Readable;\n    readonly done: Promise<SubprocessOutcome>;\n    write(data: string): Promise<void>;\n    resize(cols: number, rows: number): Promise<void>;\n    inspectForeground(): Promise<SubprocessTerminalForeground | undefined>;\n    inspectActivity(): Promise<SubprocessTerminalActivity>;\n    signalForeground(signal: SubprocessTerminalSignal): Promise<number>;\n    terminate(): Promise<void>;\n}',
   },
   {
     name: 'SubprocessTerminalSignal',
@@ -10458,7 +10603,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ToolGuard',
-    declaration: 'export type ToolGuard = (execution: Readonly<ToolExecution>) => string | ToolGuardDenial | undefined;',
+    declaration: 'export type ToolGuard = (execution: Readonly<ToolExecution>) => string | ToolGuardDenial | undefined | Promise<string | ToolGuardDenial | undefined>;',
   },
   {
     name: 'ToolGuardDenial',
@@ -10530,7 +10675,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ToolsService',
-    declaration: 'export class ToolsService extends Service {\n    static inject;\n    static Config;\n    constructor(ctx: Context);\n    register(definition: ToolDefinition, options: ToolRegistrationOptions = {}): () => void;\n    restrict(filter: ToolRestriction): () => void;\n    get(name: string, scope?: ScopeKey, toolSet?: ResolvedToolSet): ToolDefinition | undefined;\n    executable(name: string, scope?: ScopeKey, toolSet?: ResolvedToolSet): ToolDefinition | undefined;\n    async resolve(context: ToolActivationContext): Promise<ResolvedToolSet>;\n    definitions(scope?: ScopeKey, toolSet?: ResolvedToolSet): readonly ToolDefinition[];\n    schemas(scope?: ScopeKey, toolSet?: ResolvedToolSet): ToolSchema[];\n    describe(scope?: ScopeKey, toolSet?: ResolvedToolSet): ToolModelInput;\n    setExecutor(executor: ToolExecutor): Disposable<Promise<void>>;\n    async execute(input: ToolBatchInput): Promise<ToolBatchResult>;\n    guard(guard: ToolGuard): () => void;\n    checkGuards(exec: ToolExecution): ToolGuardDenial | undefined;\n}',
+    declaration: 'export class ToolsService extends Service {\n    static inject;\n    static Config;\n    constructor(ctx: Context);\n    register(definition: ToolDefinition, options: ToolRegistrationOptions = {}): () => void;\n    restrict(filter: ToolRestriction): () => void;\n    get(name: string, scope?: ScopeKey, toolSet?: ResolvedToolSet): ToolDefinition | undefined;\n    executable(name: string, scope?: ScopeKey, toolSet?: ResolvedToolSet): ToolDefinition | undefined;\n    async resolve(context: ToolActivationContext): Promise<ResolvedToolSet>;\n    definitions(scope?: ScopeKey, toolSet?: ResolvedToolSet): readonly ToolDefinition[];\n    schemas(scope?: ScopeKey, toolSet?: ResolvedToolSet): ToolSchema[];\n    describe(scope?: ScopeKey, toolSet?: ResolvedToolSet): ToolModelInput;\n    setExecutor(executor: ToolExecutor): Disposable<Promise<void>>;\n    async execute(input: ToolBatchInput): Promise<ToolBatchResult>;\n    guard(guard: ToolGuard): () => void;\n    async checkGuards(exec: ToolExecution): Promise<ToolGuardDenial | undefined>;\n}',
   },
   {
     name: 'ToolUpdate',
@@ -10618,7 +10763,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'TypertGatewayAuthorizationRequest',
-    declaration: 'export interface TypertGatewayAuthorizationRequest {\n    readonly phase?: \'stream-item\';\n    readonly endpoint: string;\n    readonly service: string;\n    readonly namespace: string;\n    readonly method: string;\n    readonly args: Readonly<Record<string, unknown>>;\n    readonly signal?: AbortSignal;\n}',
+    declaration: 'export interface TypertGatewayAuthorizationRequest {\n    readonly phase?: \'stream-item\';\n    readonly mode?: \'stream\';\n    readonly endpoint: string;\n    readonly service: string;\n    readonly namespace: string;\n    readonly method: string;\n    readonly args: Readonly<Record<string, unknown>>;\n    readonly signal?: AbortSignal;\n}',
   },
   {
     name: 'TypertGatewayBinding',
@@ -11023,6 +11168,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'WorkspaceFileDiff',
     declaration: 'export type WorkspaceFileDiff = {\n    kind: \'text\';\n    path: string;\n    display: string;\n    before: boolean;\n    after: boolean;\n    hunks: WorkspaceDiffHunk[];\n    coarse: boolean;\n} | {\n    kind: \'binary\';\n    path: string;\n    display: string;\n} | {\n    kind: \'oversized\';\n    path: string;\n    display: string;\n};',
+  },
+  {
+    name: 'WorkspaceMedia',
+    declaration: 'export interface WorkspaceMedia {\n    readonly path: string;\n    readonly size?: number;\n    readonly bytes?: Uint8Array;\n}',
   },
   {
     name: 'WorktreeCleanup',

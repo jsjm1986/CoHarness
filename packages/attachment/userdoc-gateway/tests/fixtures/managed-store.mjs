@@ -279,18 +279,38 @@ export function apply(ctx) {
   const downloading = browser(`/api/documents/content?id=${encodeURIComponent(handoff.docId)}`)
   await readGate.entered.promise
   await handed.promise
-  const entry = [...ctx.loader.entries()].find(value => value.options.name.includes('/attachment/userdoc-gateway/'))
-  assert.ok(entry)
+  const enteringList = Promise.withResolvers()
+  const releaseList = Promise.withResolvers()
+  const list = store.list.bind(store)
+  store.list = async signal => {
+    enteringList.resolve()
+    await releaseList.promise
+    return list(signal)
+  }
+  const listing = browser('/api/documents')
+  await enteringList.promise
+  const entries = [...ctx.loader.entries()]
+  const entry = entries.find(value => value.options.name.includes('/attachment/userdoc-gateway/'))
+  const http = entries.find(value => value.options.name.includes('/host/userdoc-http/'))
+  assert.ok(entry && http)
   let stopped = false
-  const stopping = entry.fiber.dispose().then(() => { stopped = true })
+  const stoppingHttp = http.fiber.dispose()
   const removed = await browser('/api/documents')
   assert.equal(removed.status, 404); await removed.text()
-  assert.equal(stopped, false, 'document consumer must drain its handed-off response before provider withdrawal finishes')
-  readGate.release.resolve()
+  const stopping = entry.fiber.dispose().then(() => { stopped = true })
+  try {
+    await setImmediate()
+    assert.equal(stopped, false, 'document consumer must drain the accepted response before the transport closes')
+  } finally {
+    releaseList.resolve()
+    readGate.release.resolve()
+  }
+  const listedAfterStop = await listing
+  assert.equal(listedAfterStop.status, 200); await listedAfterStop.json()
   const downloaded = await downloading
   assert.equal(downloaded.status, 200)
   assert.equal(await downloaded.text(), 'held stream bytes')
-  await stopping
+  await Promise.all([stopping, stoppingHttp])
   output({ operation: 'managed-provider-unload', routeRemoved: removed.status, responseBytes: 'held stream bytes', consumerDrained: true })
   const called = received.length
   await assert.rejects(async () => store.list())

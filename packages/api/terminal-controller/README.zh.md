@@ -31,7 +31,7 @@ kind: "package-reference"
 
 Client 插件在组装尚未提供 `remote.terminal` 命名空间时挂载其生成的副本，并在卸载时释放自己挂载的命名空间。共享 Remote 组装不挂载第二份副本。
 
-Web bundle 挂载此包以及 subprocess 提供者、sandbox policy 和 Typert Gateway。`workingDirectory` 服务在不执行文件系统 I/O 的情况下提供 Session 记录的当前目录。`remote.terminal` 暴露 `environment`、`shells`、`list`、`create`、`retain`、`follow`、`write`、`resize`、`rename` 和 `close`；普通操作均按 Session 和创建者身份隔离。Gateway 个人工作区需要用户资格；项目还需要项目授权及可写成员身份。资格变化撤销保留的授权并等待进程清理。清单直接读取 Host 保留的终端，因此查看离线 Session 不会激活 Agent，也不会产生恢复错误。
+Web bundle 挂载此包以及 subprocess 提供者、sandbox policy 和 Typert Gateway。`workingDirectory` 服务在不执行文件系统 I/O 的情况下提供 Session 记录的当前目录。`remote.terminal` 暴露 `environment`、`shells`、`list`、`create`、`retain`、`follow`、`write`、`resize`、`rename` 和 `close`；普通操作均按 Session 和创建者身份隔离。Gateway 个人工作区需要用户资格；项目还需要项目授权及可写成员身份。资格变化会立即撤销保留的授权。同一个所有者收到并发清理请求时，所有请求等待同一次进程清理。控制器卸载会取消等待中的授权，并等待已接纳的创建任务结束后再释放终端所有者。清单直接读取 Host 保留的终端，因此查看离线 Session 不会激活 Agent，也不会产生恢复错误。
 
 Shell 探测结果首先列出执行环境声明的默认 shell。仅当 provider 未声明默认值时，才在 POSIX 使用 `/bin/sh`，在 Windows 使用 `cmd.exe`。可选的 `shell` profile 通过可执行路径 `path`、显示名称 `name` 和参数 `args`（默认 `[]`）覆盖这一选择。选择器还会通过执行 provider 探测 `shellCandidates`，并省略确定未找到的候选。同一可执行文件名（不区分大小写，忽略 `.exe`）只列出最早的一项，因为 PATH 查找可能经由其他目录找到默认 shell，例如 merged-`/usr` 系统上 `/bin/bash` 对应的 `/usr/bin/bash`。创建请求接受探测返回的 `shellPath` 并再次验证；解析或传输失败会直接报告，不启动其他 shell。环境查询只返回工作目录和限制，不解析 shell，因此默认 shell 不可用时仍可重新连接已有进程。POSIX 自动 profile 以交互模式启动，PowerShell 使用 `-NoLogo`，补全和启动配置仍由 shell 提供。初始目录来自 Session 记录的当前工作目录。用户终端使用执行环境中系统用户的权限，独立于 Agent 的沙箱模式和审批策略。操作系统和容器的限制仍然生效；DSH 不提升用户权限。Subprocess provider 继续清除环境中的凭据变量。
 
@@ -95,6 +95,8 @@ Client 在分配前，将每个 Session/content 到终端的关联写入自己�
 <a id="known-limitations-and-deferred-work"></a>
 
 - 浏览器刷新保留进程和屏幕；Host 或 Session owner 卸载不保留。不提供持久终端恢复或自动重启 shell。 已退出的终端仍计入 `maxTerminals`；关闭不用的标签页可释放其屏幕和名额。
+
+终端控制器在会话所有者的生命周期内保留已关闭的 ID。`maxTerminalIds` 限制每个所有者可使用的不同 ID 数，默认 8,192。达到上限后仍可关闭已有终端。
 - 原生 PTY 可用性和进程树清理保证由 subprocess provider 决定。找到可执行文件并不保证 PTY 分配成功。
 - 自动回收依赖 provider [支持的 shell 活动观察](../../subprocess/subprocess-local/README.zh.md#running-terminal-sessions)。不支持的 shell、自定义启动参数和不确定的进程观察可能让资源一直保留到明确关闭或 owner 卸载。运行中的命令没有强制最长执行时间。
 - 屏幕恢复只保留有界历史，不保留完整记录。同一时刻只有一个连接可输入或调整尺寸。

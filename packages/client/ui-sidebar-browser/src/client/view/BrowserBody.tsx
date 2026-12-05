@@ -141,7 +141,7 @@ function BrowserOccurrence(props: BrowserBodyProps): ReactNode {
           sandbox={sandboxed ? WEB_BROWSER_SANDBOX : undefined}
           referrerPolicy="no-referrer"
           title={document.target.title}
-          onLoad={() => { reportLoaded(tab.id, document.revision) }}
+          onLoad={(event) => { reportLoaded(tab.id, document.revision, event.currentTarget.contentDocument?.location.origin) }}
           /* v8 ignore next -- jsdom does not dispatch React iframe error events; BrowserFrame owns the tested behavior. */
           onError={() => { reportLoadFailed(tab.id, document.revision) }}
           data-sidebar-browser-frame

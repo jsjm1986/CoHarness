@@ -42,6 +42,7 @@ Required:
 Listener:
   --host <host>              Default 127.0.0.1
   --port <port>              Default 8000; required and nonzero for connection_refused
+  --max-request-bytes <n>    Maximum request body bytes (default 33554432)
   --api-key <token>          Validate exact Bearer token when present
   --listen-delay-ms <ms>     Unavailable interval (default 750 with connection_refused)
   --repeat-last              Repeat the final request behavior after exhaustion
@@ -120,6 +121,7 @@ const CLI_OPTIONS = {
   'sequence': { type: 'string' },
   'host': { type: 'string' },
   'port': { type: 'string' },
+  'max-request-bytes': { type: 'string' },
   'api-key': { type: 'string' },
   'listen-delay-ms': { type: 'string' },
   'repeat-last': { type: 'boolean' },
@@ -150,7 +152,9 @@ export function parseMockLlmCliArgs(argv: readonly string[]): MockLlmCliParseRes
   const { values } = parseArgs({ args: [...argv], options: CLI_OPTIONS, strict: true, allowPositionals: false })
 
   const host = values.host
-  const port = values.port === undefined ? 8_000 : numberValue('--port', values.port)
+  const port = values.port === undefined ? 8_000 : boundedIntegerValue('--port', values.port, 0, 65_535)
+  const maxRequestBytes = values['max-request-bytes'] === undefined ? undefined
+    : boundedIntegerValue('--max-request-bytes', values['max-request-bytes'], 1, Number.MAX_SAFE_INTEGER)
   const apiKey = values['api-key']
   const listenDelayMs = values['listen-delay-ms'] === undefined
     ? undefined
@@ -174,7 +178,7 @@ export function parseMockLlmCliArgs(argv: readonly string[]): MockLlmCliParseRes
   if (values.sequence === undefined) throw new Error('dsh-llm-mock-server: --sequence is required')
   const sequenceRaw = values.sequence
   const parsedSequence = parseSequence(sequenceRaw)
-  if (parsedSequence.startsUnavailable && port === 0) {
+  if (parsedSequence.startsUnavailable && (values.port === undefined || port === 0)) {
     throw new Error('dsh-llm-mock-server: connection_refused requires an explicit nonzero --port')
   }
   if (!parsedSequence.startsUnavailable && listenDelayMs !== undefined) {
@@ -190,6 +194,7 @@ export function parseMockLlmCliArgs(argv: readonly string[]): MockLlmCliParseRes
       server: {
         sequence: parsedSequence.sequence,
         port,
+        ...maxRequestBytes === undefined ? {} : { maxRequestBytes },
         repeatLast,
         ...randomSeed === undefined ? {} : { randomSeed },
         ...randomWeights === undefined ? {} : { randomWeights },

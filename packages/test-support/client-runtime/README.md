@@ -13,6 +13,8 @@ The doubles implement the same outward faces features receive through ctx (`Test
 
 Local DOM snapshots: `declare(children)` registers an auto frame whose per-key `<div data-slot>` wrappers are snapshot roots; `renderSlot(key, owner)` returns the slot-local view (container, scoped Testing Library queries, in-place `update(owner)`); a registered snapshot serializer folds CSS-module class hashes (`_frame_a1b2c3` → `frame`) to keep `.snap` files structural and collapses `<svg>` internals to a `data-content` fingerprint. Suites needing a custom page frame use `root.declare(children, Frame)` instead; `mount(plugin)` runs a real fiber with fail-loud service prechecks, and `dispose()` tears down views, feature fibers, minted scopes, and persisted store state on one axis.
 
+The Workspace test service records the requested desktop action and Runtime when a consumer opens a copy or locates its original.
+
 Not part of the product plugin graph (no `dsh.client`); feature packages depend on it in `devDependencies` only.
 
 `TestRemote.$forTarget()` retains its bootstrap event source. Alternate Runtime tests use the real Client Remote so an unsupported destination cannot silently fall back.

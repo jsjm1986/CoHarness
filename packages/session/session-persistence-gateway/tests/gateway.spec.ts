@@ -15,6 +15,8 @@ import {
   encodeSessionPersistenceCursor,
   SessionPersistenceReadCursor,
   SessionPersistenceReadError,
+  SessionPersistenceNotFoundError,
+  SessionFormatUnsupportedError,
 } from '@deepseek-ai/dsh-session-persistence'
 import {
   appendLog,
@@ -28,7 +30,7 @@ import {
   runCoordinatorContract,
   type CoordinatorFixture,
 } from '../../session-persistence/tests/coordinator-contract.ts'
-import GatewaySessionPersistence from '../src/index.ts'
+import gatewayPersistence, { GatewaySessionPersistence } from '../src/index.ts'
 
 interface StoredSession {
   header: unknown
@@ -73,7 +75,8 @@ class GatewayTransport {
   private readonly batches = new Map<string, string>()
   private readonly authorizations = new Map<string, { header: unknown; visibility: unknown }>()
   private readonly reservations = new Map<string, string>()
-  private readonly pending = new Map<SessionId, Promise<GatewaySessionCreationAuthorization>>()
+  private readonly pending = new Map<SessionId,
+    Promise<GatewaySessionCreationAuthorization> | (() => Promise<GatewaySessionCreationAuthorization>)>()
 
   seed(id: string, events: unknown[], header: Record<string, unknown> = {}): void {
     this.sessions.set(id, {
@@ -94,7 +97,7 @@ class GatewayTransport {
 
   registerSessionCreation(
     sessionId: SessionId,
-    authorization: Promise<GatewaySessionCreationAuthorization>,
+    authorization: Promise<GatewaySessionCreationAuthorization> | (() => Promise<GatewaySessionCreationAuthorization>),
   ): () => void {
     this.pending.set(sessionId, authorization)
     return () => {
@@ -103,7 +106,8 @@ class GatewayTransport {
   }
 
   sessionCreation(sessionId: SessionId): Promise<GatewaySessionCreationAuthorization> | undefined {
-    return this.pending.get(sessionId)
+    const authorization = this.pending.get(sessionId)
+    return typeof authorization === 'function' ? authorization() : authorization
   }
 
   async request(path: string, init: GatewayRuntimeRequestInit = {}): Promise<Response> {
@@ -362,7 +366,7 @@ async function mountBackend(ctx: Context, transport: GatewayTransport) {
   if (ctx.get('gatewayRuntime') === undefined) {
     ctx.provide('gatewayRuntime', transport as unknown as GatewayRuntime)
   }
-  return ctx.plugin(GatewaySessionPersistence, { writeBatchMaxDelayMs: 1 })
+  return ctx.plugin(gatewayPersistence, { writeBatchMaxDelayMs: 1 })
 }
 
 runPersistenceContract('gateway-http', async () => {
@@ -428,12 +432,15 @@ describe('GatewaySessionPersistence collaboration creation', () => {
     await ctx.plugin(SessionStore)
     const transport = new GatewayTransport()
     const id = SessionId('gateway-legacy-v0')
-    transport.seed(String(id), oneTurnLog())
+    transport.seed(String(id), oneTurnLog(), { agentPreset: 'code' })
+    const request = vi.spyOn(transport, 'request')
     const fiber = await mountBackend(ctx, transport)
 
     const loaded = await ctx.sessionPersistence.load(id)
-    expect(loaded.meta.version).toBe(SESSION_FORMAT_VERSION)
+    expect(loaded.meta).toMatchObject({ version: SESSION_FORMAT_VERSION, agentPreset: 'ptc' })
     expect(transport.migrations).toHaveLength(1)
+    expect(transport.migrations[0]?.body.targetHeader).toMatchObject({ agentPreset: 'ptc' })
+    expect(request.mock.calls.filter(([path]) => path.startsWith('/internal/runtime/session/load'))).toHaveLength(1)
     await fiber.dispose()
   })
 
@@ -522,9 +529,209 @@ describe('GatewaySessionPersistence collaboration creation', () => {
     await expect(ctx.sessionPersistence.releaseDraft(request)).resolves.toBeUndefined()
     await fiber.dispose()
   })
+
+  it('replays the exact committed batch when its acknowledgement is lost with new events queued', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    const transport = new GatewayTransport()
+    const originalRequest = transport.request.bind(transport)
+    const committed = Promise.withResolvers<undefined>()
+    const disconnect = Promise.withResolvers<undefined>()
+    vi.spyOn(transport, 'request').mockImplementation(async (path, init) => {
+      const response = await originalRequest(path, init)
+      if (path === '/internal/runtime/session/append' && transport.appends.length === 1) {
+        committed.resolve(undefined)
+        await disconnect.promise
+        throw new Error('test transport lost a committed acknowledgement')
+      }
+      return response
+    })
+    const fiber = await mountBackend(ctx, transport)
+    try {
+      const session = ctx.sessions.create(SessionId('lost-acknowledgement'))
+      appendLog(session, oneTurnLog())
+      const first = ctx.sessions.flush(session)
+      const rejected = expect(first).rejects.toThrow('temporarily unavailable')
+      await committed.promise
+      session.append('session/title', { title: 'After commit', messageSeqs: [], source: { kind: 'user' } })
+      disconnect.resolve(undefined)
+      await rejected
+      await ctx.sessions.flush(session)
+
+      const [initial, retry, following] = transport.appends
+      expect(retry?.body).toEqual(initial?.body)
+      expect(following?.body.events).toMatchObject([{ type: 'session/title' }])
+      expect(transport.appends).toHaveLength(3)
+    } finally {
+      disconnect.resolve(undefined)
+      await fiber.dispose()
+    }
+  })
+
+  it('retries a failed creation capability for preflight and for the first append', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    const transport = new GatewayTransport()
+    transport.principal = PRINCIPAL
+    let creation: CollaborationSessionCreation | undefined = { visibility: 'private' }
+    ctx.provide('collaboration', { currentCreation: () => creation } as never)
+    const originalRequest = transport.request.bind(transport)
+    let refused = false
+    vi.spyOn(transport, 'request').mockImplementation(async (path, init) => {
+      if (path === '/internal/runtime/session/create' && !refused) {
+        refused = true
+        return json(503, { error: 'internal' })
+      }
+      return originalRequest(path, init)
+    })
+    const fiber = await mountBackend(ctx, transport)
+    try {
+      const session = ctx.sessions.create(SessionId('retry-creation'))
+      await expect(transport.sessionCreation(session.id)).rejects.toThrow('temporarily unavailable')
+      creation = undefined
+      transport.principal = undefined
+      await expect(transport.sessionCreation(session.id)).resolves.toBe('creation-retry-creation')
+      appendLog(session, oneTurnLog())
+      await ctx.sessions.flush(session)
+      expect(transport.creations).toHaveLength(1)
+      expect(transport.creations[0]?.principal).toBe(PRINCIPAL)
+      expect(transport.appends[0]?.body.creationAuthorization).toBe('creation-retry-creation')
+    } finally { await fiber.dispose() }
+  })
+
+  it('advances durability even when releasing a materialized draft reservation fails', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    const transport = new GatewayTransport()
+    transport.principal = PRINCIPAL
+    let creation: CollaborationSessionCreation | undefined = { visibility: 'private' }
+    ctx.provide('collaboration', { currentCreation: () => creation } as never)
+    const originalRequest = transport.request.bind(transport)
+    vi.spyOn(transport, 'request').mockImplementation((path, init) => path === '/internal/runtime/session/draft/release'
+      ? Promise.resolve(json(503, { error: 'internal' }))
+      : originalRequest(path, init))
+    const fiber = await mountBackend(ctx, transport)
+    try {
+      const id = SessionId('durable-draft')
+      const cwd = '/work'
+      await ctx.sessionPersistence.reserveDraft({
+        draftId: SessionDraftId('durable-draft-reservation'),
+        sessionId: id,
+        visibility: 'private',
+        cwd,
+      })
+      const session = ctx.sessions.create(id, { meta: { cwd } })
+      creation = undefined
+      appendLog(session, oneTurnLog())
+      await expect(ctx.sessions.flush(session)).resolves.toBe(true)
+      session.append('session/title', { title: 'Next append', messageSeqs: [], source: { kind: 'user' } })
+      await ctx.sessions.flush(session)
+      expect(transport.appends).toHaveLength(2)
+      expect(transport.appends[0]?.body.creationAuthorization).toBe('creation-durable-draft')
+      expect(transport.appends[1]?.body).not.toHaveProperty('creationAuthorization')
+      expect(transport.appends[1]?.body).not.toHaveProperty('header')
+    } finally { await fiber.dispose() }
+  })
 })
 
 describe('GatewaySessionPersistence cold handle reads', () => {
+  it('keeps live persistence available to an injected consumer during provider unload', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    const transport = new GatewayTransport()
+    const backend = await mountBackend(ctx, transport)
+    const id = SessionId('unload-consumer')
+    const session = ctx.sessions.create(id)
+    const data = { title: 'Saved on unload', messageSeqs: [], source: { kind: 'user' as const } }
+    const cleanup = vi.fn(async () => {
+      session.append('session/title', data)
+      await ctx.sessions.flush(session)
+    })
+    await ctx.inject(['sessionPersistence'], (inner) => {
+      inner.effect(() => cleanup)
+    })
+    try {
+      await backend.dispose()
+      expect(cleanup).toHaveBeenCalledOnce()
+      expect(transport.appends).toHaveLength(1)
+      expect(transport.appends[0]?.body.events).toEqual([
+        expect.objectContaining({ type: 'session/title', data }),
+      ])
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('cancels pending authorization and unregisters the exact Session on provider unload', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    const transport = new GatewayTransport()
+    transport.principal = PRINCIPAL
+    ctx.provide('collaboration', { currentCreation: () => ({ visibility: 'private' }) } as never)
+    const started = Promise.withResolvers<undefined>()
+    const stopped = vi.fn()
+    const original = transport.request.bind(transport)
+    vi.spyOn(transport, 'request').mockImplementation(async (path, init) => {
+      if (path !== '/internal/runtime/session/create') return original(path, init)
+      const signal = init?.signal
+      if (signal === undefined || signal === null) throw new Error('creation signal is unavailable')
+      const aborted = Promise.withResolvers<never>()
+      signal.addEventListener('abort', () => {
+        stopped()
+        aborted.reject(signal.reason)
+      }, { once: true })
+      started.resolve(undefined)
+      return aborted.promise
+    })
+    const backend = await mountBackend(ctx, transport)
+    const id = SessionId('unload-creation')
+    try {
+      ctx.sessions.create(id)
+      await started.promise
+      const pending = expect(transport.sessionCreation(id)).rejects.toMatchObject({ code: 'aborted' })
+      await backend.dispose()
+      await pending
+      expect(stopped).toHaveBeenCalledOnce()
+      expect(transport.sessionCreation(id)).toBeUndefined()
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('cancels an append waiting for creation without cancelling the shared authorization', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    const transport = new GatewayTransport()
+    transport.principal = PRINCIPAL
+    ctx.provide('collaboration', { currentCreation: () => ({ visibility: 'private' }) } as never)
+    const authorizationGate = Promise.withResolvers<undefined>()
+    const original = transport.request.bind(transport)
+    vi.spyOn(transport, 'request').mockImplementation(async (path, init) => {
+      if (path === '/internal/runtime/session/create') await authorizationGate.promise
+      return original(path, init)
+    })
+    const backend = await mountBackend(ctx, transport)
+    try {
+      const id = SessionId('caller-cancelled')
+      const session = ctx.sessions.create(id)
+      const persistence = ctx.sessionPersistence as GatewaySessionPersistence
+      const caller = new AbortController()
+      const pending = persistence.appendBatch({
+        meta: session.header, inheritedEventCount: session.inheritedEventCount,
+      }, [], false, caller.signal)
+      const rejected = expect(pending).rejects.toThrow('caller cancelled')
+      caller.abort(new Error('caller cancelled'))
+      await rejected
+      expect(transport.appends).toHaveLength(0)
+      authorizationGate.resolve(undefined)
+      await expect(transport.sessionCreation(id)).resolves.toBe('creation-caller-cancelled')
+    } finally {
+      authorizationGate.resolve(undefined)
+      await backend.dispose()
+      await ctx.fiber.dispose()
+    }
+  })
+
   it.each(['read', 'write'] as const)('transfers one committed body for a stable %s handle', async (access) => {
     const ctx = new Context()
     await ctx.plugin(SessionStore)
@@ -837,7 +1044,8 @@ describe('GatewaySessionPersistence bounded page transport', () => {
     const ctx = new Context()
     await ctx.plugin(SessionStore)
     const transport = new GatewayTransport()
-    transport.seed('paged', oneTurnLog())
+    transport.seed('paged', oneTurnLog(), { version: SESSION_FORMAT_VERSION })
+    const request = vi.spyOn(transport, 'request')
     const fiber = await mountBackend(ctx, transport)
     try {
       const id = SessionId('paged')
@@ -848,8 +1056,59 @@ describe('GatewaySessionPersistence bounded page transport', () => {
       if (first.nextCursor === undefined) throw new Error('first page did not return a cursor')
       const second = await ctx.sessionPersistence.readPage(id, { cursor: first.nextCursor, maxEvents: 2 })
       expect(second.events.map(item => item.seq)).toEqual([2, 3])
+      expect(request.mock.calls.every(([path]) => !path.startsWith('/internal/runtime/session/load'))).toBe(true)
     } finally {
       await fiber.dispose()
+    }
+  })
+
+  it.each([true, false])('reads a legacy indexed log through current-format pages (server migration: %s)', async (available) => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    const transport = new GatewayTransport()
+    const id = SessionId('legacy-paged')
+    transport.migrationAvailable = available
+    transport.seed(id, oneTurnLog())
+    await mountBackend(ctx, transport)
+    try {
+      const first = await ctx.sessionPersistence.readPage(id, { maxEvents: 2 })
+      expect(first.meta.version).toBe(SESSION_FORMAT_VERSION)
+      expect(first.events).toHaveLength(2)
+      const start = first.events[0]?.seq
+      if (start === undefined || first.nextCursor === undefined) throw new Error('first page did not return a cursor')
+      const second = await ctx.sessionPersistence.readPage(id, { cursor: first.nextCursor, maxEvents: 2 })
+      expect(second.revision).toBe(first.revision)
+      expect(second.events.map(event => event.seq)).toEqual([start - 2, start - 1])
+      expect(transport.migrations).toHaveLength(available ? 1 : 0)
+      if (!available) {
+        transport.migrationAvailable = true
+        await ctx.sessionPersistence.load(id)
+        await expect(ctx.sessionPersistence.readPage(id, { cursor: first.nextCursor })).rejects.toMatchObject({ code: 'dependency' })
+      }
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('keeps format refusals and missing identities distinct in indexed page reads', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    const transport = new GatewayTransport()
+    const event = { type: 'future/test', seq: 0, time: 1, data: {} }
+    transport.seed('future-format', [], { version: SESSION_FORMAT_VERSION + 1 })
+    transport.seed('required-record', [event], { version: SESSION_FORMAT_VERSION })
+    transport.seed('ignorable-record', [{ ...event, ignorable: true }], { version: SESSION_FORMAT_VERSION })
+    await mountBackend(ctx, transport)
+    try {
+      const persistence = ctx.sessionPersistence
+      await expect(persistence.readPage(SessionId('absent'))).rejects.toBeInstanceOf(SessionPersistenceNotFoundError)
+      await expect(persistence.readPage(SessionId('future-format'))).rejects.toBeInstanceOf(SessionFormatUnsupportedError)
+      await expect(persistence.readPage(SessionId('required-record'))).rejects.toBeInstanceOf(SessionFormatUnsupportedError)
+      await expect(persistence.readPage(SessionId('ignorable-record'))).resolves.toMatchObject({
+        events: [{ ...event, ignorable: true }],
+      })
+    } finally {
+      await ctx.fiber.dispose()
     }
   })
 

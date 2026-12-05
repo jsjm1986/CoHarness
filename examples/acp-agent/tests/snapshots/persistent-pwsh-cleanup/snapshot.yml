@@ -1,0 +1,12 @@
+version: 1
+scenario: persistent-pwsh-cleanup
+profile: acp
+composition: persistent-pwsh
+recording: authored
+header:
+  class: persistent-pwsh
+replay:
+  override: true
+platform: pwsh
+environment:
+  DSH_SNAPSHOT_FAIL_PWSH_CLOSE: "1"

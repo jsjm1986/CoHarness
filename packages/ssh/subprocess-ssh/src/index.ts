@@ -19,6 +19,8 @@ class RemoteCleanupError extends AggregateError {}
 
 /** One remote ordinary process; stdin and control remain usable during asynchronous SSH allocation. */
 class RemoteProcess implements SubprocessHandle {
+  /** The remote host's process id is not a local scheduling or signalling token. */
+  readonly pid: number | undefined = undefined
   readonly stdin: Writable | undefined
   readonly stdout: Readable | undefined
   readonly stderr: Readable | undefined
@@ -256,7 +258,7 @@ export class SshSubprocessRuntime extends SubprocessRuntime {
 
   constructor(ctx: Context) {
     super(ctx)
-    const close = ctx.ssh.retainConsumer(async () => {
+    ctx.effect(() => ctx.ssh.retainConsumer(async () => {
       this.lifetime.abort(new Error('SSH subprocess provider disposed'))
       for (const handle of this.live) handle.terminate()
       const results = await Promise.allSettled([
@@ -270,8 +272,7 @@ export class SshSubprocessRuntime extends SubprocessRuntime {
       ])
       const errors = results.flatMap(result => result.status === 'rejected' ? [result.reason as unknown] : [])
       if (errors.length > 0) throw new AggregateError(errors, 'SSH process cleanup could not be confirmed')
-    })
-    ctx.effect(() => close, 'ssh subprocess cleanup')
+    }), 'ssh subprocess cleanup')
   }
 
   override async resolveExecutable(command: string, env?: Readonly<Record<string, string>>, signal?: AbortSignal): Promise<string> {

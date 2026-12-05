@@ -560,6 +560,7 @@ async function pushArtifactChunks(
  * @param includeDescendants - whether to include every subagent descendant.
  * @param compressionLevel - validated fflate DEFLATE level for every ZIP entry.
  * @param signal - request cancellation combined with response-consumer cancellation.
+ * @param ownProducer - optional owner retaining the producer until it releases its readers.
  * @returns the zip byte stream.
  */
 export function streamSessionLogZip(
@@ -569,11 +570,13 @@ export function streamSessionLogZip(
   includeDescendants: boolean,
   compressionLevel: SessionLogCompressionLevel,
   signal: AbortSignal,
+  ownProducer?: (task: Promise<void>) => void,
 ): ReadableStream<Uint8Array> {
   const consumerAbort = new AbortController()
   const producerSignal = AbortSignal.any([signal, consumerAbort.signal])
   let zip: Zip | undefined
   let zipTerminated = false
+  let producing: Promise<void> | undefined
   const capacity = new ResponseCapacityGate()
   const terminateZip = (): void => {
     if (zip === undefined || zipTerminated) return
@@ -597,7 +600,7 @@ export function streamSessionLogZip(
         if (final) controller.close()
       })
       zip = archive
-      void (async () => {
+      producing = (async () => {
         try {
           for await (const entry of sessionLogZipEntries(deps, root, sessionId, includeDescendants, producerSignal)) {
             const deflate = new ZipDeflate(entry.path, { level: compressionLevel })
@@ -619,6 +622,7 @@ export function streamSessionLogZip(
           controller.error(error instanceof Error ? error : new Error(String(error)))
         }
       })()
+      ownProducer?.(producing)
     },
     pull() {
       capacity.pulled()
@@ -628,6 +632,7 @@ export function streamSessionLogZip(
         reason instanceof Error ? reason : new Error('session log export stream cancelled'),
       )
       terminateZip()
+      return producing
     },
   }, {
     highWaterMark: RESPONSE_HIGH_WATER_MARK_BYTES,

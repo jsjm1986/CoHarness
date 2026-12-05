@@ -10,6 +10,13 @@ export type RuntimeCatalogCursor = Branded<'RuntimeCatalogCursor'>
 /** Compute-node identity returned by the authenticated environment directory. */
 export type RuntimeNodeId = Branded<'RuntimeNodeId'>
 
+/** Runtime allocation, computer and process generation displayed for an administrator control. */
+export interface ReviewedRuntime {
+  id: RuntimeId
+  node: { id: RuntimeNodeId }
+  generation: number
+}
+
 /** Deployment limits applied to complete directory pages. */
 export interface RuntimeCatalogLimits {
   /** Maximum rows in one page; a request may choose a smaller page. */

@@ -38,7 +38,7 @@ Each `assistant/chunk` is buffered into its `(turn, step)` attempt group. A sett
 
 Folding changes event count, so every emitted event receives a new dense sequence and every audited same-artifact sequence reference is remapped: `sourceEventSeqs`, `surfaceOp` replace `startSeq`/`endSeq`, `command/done.data.sourceEventSeq`, `compaction/summary` and `compaction/prune` `shadowedRange`/`shadowedSeqs`, and `session/title`/`session/title-llm-request` `messageSeqs`. Settlements with an embedded stream cannot carry `sourceEventSeqs` and are refused if one is present.
 
-For a seeded Session, the `session/end-seed` marker states the inherited cut: the self-describing `data.inherited: true` form or a bare marker exactly at the header's seed count. The cut must not split a live chunk group. A seeded source without its marker is refused as corrupt.
+For a seeded Session, the last `session/end-seed` tagged `data.inherited: true` identifies its own inherited cut after any ancestor markers. A released V3 bare marker identifies the cut only at the header's seed count. A seeded source requires its own marker, and no cut may split a live chunk group.
 
 <a id="native-v4-admission"></a>
 ## Native V4 admission

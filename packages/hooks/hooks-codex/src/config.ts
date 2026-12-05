@@ -5,7 +5,7 @@
  * @module @deepseek-ai/dsh-hooks-codex/config
  */
 
-import { matcherDiagnostic, type MatcherGroup } from '@deepseek-ai/dsh-hook-protocol'
+import { matcherDiagnostic, parseHookTimeoutSeconds, type MatcherGroup } from '@deepseek-ai/dsh-hook-protocol'
 
 /** The five Codex hook points this bridge supports. */
 export const CODEX_EVENTS = ['PreToolUse', 'PostToolUse', 'SessionStart', 'UserPromptSubmit', 'Stop'] as const
@@ -67,8 +67,7 @@ export function parseCodexConfig(raw: unknown): ParsedCodexConfig {
         if (hook.async === true) { skipped.push({ event, reason: 'async hook' }); continue }
         if (typeof hook.command !== 'string') continue
         // Codex accepts `timeout` or the `timeoutSec` alias.
-        const timeout = typeof hook.timeout === 'number' ? hook.timeout
-          : typeof hook.timeoutSec === 'number' ? hook.timeoutSec : undefined
+        const timeout = parseHookTimeoutSeconds(hook.timeout) ?? parseHookTimeoutSeconds(hook.timeoutSec)
         commands.push({ command: hook.command, ...timeout !== undefined ? { timeoutSec: timeout } : {} })
       }
       if (commands.length === 0) continue

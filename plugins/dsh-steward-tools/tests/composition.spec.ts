@@ -53,6 +53,23 @@ describe('dsh-steward-tools composition', () => {
     expect(ctx.tools.schemas().map(schema => schema.name)).toContain('steward_query')
   })
 
+  it('includes the complete original statement in the write approval', async () => {
+    const { ctx, request } = await setup()
+    const capture = vi.fn()
+    ctx.on('tools/pre-execute', async (_exec, next) => {
+      const decision = await next()
+      capture(decision)
+      return decision
+    }, { prepend: true })
+    const sql = `  /* Approve this maintenance change /* audit note */ ${'x'.repeat(2100)} */\nUPDATE projects SET active = false\nWHERE id = 12  `
+    await ctx.tools.execute({
+      calls: [{ type: 'tool-call', id: ToolCallId('review-full-write'), name: 'steward_query', arguments: JSON.stringify({ sql }) }],
+      signal: new AbortController().signal,
+    })
+    expect(capture).toHaveBeenCalledWith({ kind: 'ask', reason: `steward write statement: ${sql}` })
+    expect(request).not.toHaveBeenCalled()
+  })
+
   it('removes the section and the tool when the plugin fiber is disposed', async () => {
     const { ctx, fiber } = await setup()
     await fiber.dispose()

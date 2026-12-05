@@ -320,6 +320,15 @@ describe('Zstandard frame structure', () => {
     }
   })
 
+  it('can cap the header without a total decoder budget', async () => {
+    const header = await compressZstdFrame('session header\n')
+    const decoder = NodePrivateZstdFrameDecoder.create()!
+    try {
+      expect(() => Array.from(decoder.decode(header, scanZstdFrames(header).frames, undefined, 8)))
+        .toThrow(ZstdOutputLimitError)
+    } finally { decoder.close() }
+  })
+
   it('normalizes private decoder stream failures', async () => {
     interface PrivateDecoderInternals {
       stream: {

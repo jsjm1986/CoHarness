@@ -190,6 +190,12 @@ export interface OrganizationCredentialView {
 /** Durable owner charged for one model-usage record. */
 export type ModelUsageSubject = { kind: 'user'; id: number } | { kind: 'project'; id: number }
 
+/** Route and base URL from the Runtime's retained managed Provider configuration. */
+export interface ManagedCredentialUse {
+  provider: string
+  baseURL: string
+}
+
 /** Reporting credentials may identify a Runtime; billing and model quotas retain their account/project owner. */
 export type ModelIntakeSubject = ModelUsageSubject & { runtimeId?: RuntimeId }
 

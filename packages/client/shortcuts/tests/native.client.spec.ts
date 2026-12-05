@@ -165,3 +165,23 @@ it('checks the focused browser guest lease before dispatch and retains its embed
     off()
   }
 })
+
+it('passes an editable descendant to the native dispatcher using current document focus', () => {
+  const registry = new ShortcutRegistry('desktop', 'macos')
+  const invoke = vi.spyOn(registry, 'invoke')
+  let deliver: (input: DesktopShortcutInput) => void = () => {}
+  const release = installNativeKeyboard(window, {
+    subscribe: (fn) => { deliver = fn; return () => {} }, closeWindow: vi.fn(),
+  }, registry, () => registry.config.getSnapshot())
+  const editor = document.createElement('div')
+  editor.setAttribute('contenteditable', 'plaintext-only')
+  const nested = document.createElement('span')
+  nested.tabIndex = 0
+  editor.append(nested)
+  document.body.append(editor)
+  nested.focus()
+  try {
+    deliver({ kind: 'menu', revision: registry.config.getSnapshot().revision, commandId: 'session.new' as ShortcutCommandId })
+    expect(invoke).toHaveBeenCalledWith('session.new', expect.objectContaining({ target: nested, region: 'editable' }))
+  } finally { release() }
+})

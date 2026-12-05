@@ -19,6 +19,7 @@ import { openDb } from '../src/db.ts'
 import { InstanceManager, RuntimeStartBlockedError, type RuntimeStopLease, type RuntimeStopReceipt, type RuntimeTargetInput } from '../src/instances.ts'
 import { RuntimeCapacityError } from '../src/runtime-capacity.ts'
 import { RuntimeAccountError } from '../src/launcher.ts'
+import { LocalRuntimeRebootRequiredError } from '../src/local-runtime-control.ts'
 import { NodeResourceBudgetError } from '../src/node-resource-budget.ts'
 import { PostgresCheckoutQueueFullError } from '../src/postgres/database.ts'
 import { ModelGovernanceService } from '../src/model-governance.ts'
@@ -219,7 +220,7 @@ describe('admin JSON API', () => {
 
   it.each(['start', 'stop', 'restart'] as const)('refuses administrator %s after revocation during target lookup', async action => {
     const { deps, base, cookie, member, admin } = await setup()
-    const keeper = await deps.users.create({ username: 'keeper-admin', password: 'pw-12345678', role: 'admin' })
+    await deps.users.create({ username: 'keeper-admin', password: 'pw-12345678', role: 'admin' })
     const lookup = deps.users.getById.bind(deps.users)
     let entered!: () => void, release!: () => void
     const observed = new Promise<void>(resolve => { entered = resolve })
@@ -234,8 +235,7 @@ describe('admin JSON API', () => {
     const prepare = vi.fn(() => { throw new Error('Revoked administration cannot prepare a Runtime') })
     deps.instances.beforeStart = prepare
     const pending = fetch(`${base}/admin/api/users/${member.id}/instance/${action}`, {
-      method: 'POST', headers: { cookie, origin: base, 'content-type': 'application/json' },
-      body: JSON.stringify({ actorUserId: keeper.id }),
+      method: 'POST', headers: { cookie, origin: base },
     })
     try {
       await observed
@@ -309,6 +309,17 @@ describe('admin JSON API', () => {
       : failure instanceof PostgresCheckoutQueueFullError ? 'The database is at capacity. Reload the current state before trying again.' : failure.message, code })
     expect((await deps.audit.query({ action: 'admin.request' })).some(event => event.status === status)).toBe(true)
     expect(await deps.audit.query({ action: 'admin.instances.start' })).toEqual([])
+  })
+
+  it('reports the host restart required to retire a lost POSIX Runtime', async () => {
+    const { deps, base, cookie, member } = await setup()
+    const failure = new LocalRuntimeRebootRequiredError()
+    deps.instances.stop = async () => { throw failure }
+    const response = await fetch(`${base}/admin/api/users/${member.id}/instance/stop`, {
+      method: 'POST', headers: { cookie, origin: base },
+    })
+    expect(response.status).toBe(503)
+    expect(await response.json()).toEqual({ error: failure.message, code: failure.code })
   })
 
   it('rejects an invalid organization provider id before invoking the storage service', async () => {

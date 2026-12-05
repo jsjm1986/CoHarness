@@ -51,7 +51,7 @@ kind: "package-reference"
 
 状态保存在类型自己的存储里，按 tab id 分桶：`root`、`levels`（每个绝对路径的 loading / ready / failed）、`expanded`、`autoRefresh` 与 `scrollTop`——滚动期间偏移由正文自己记录，卸载时一次性写入。存储比 body 活得久，切到其他侧栏 tab 再切回来时树带着已加载的层重新挂载，滚动位置也随之恢复。owner 的 `signal` 终结一个桶：中止时忘掉该 tab，其后才结算的列表与卸载时的偏移提交都什么也不写。
 
-每个打开的 `DirectoryNode` 在 Tab 生命周期内订阅会话的 `workspaceResources` 变化源——Host 的 `host/workspace-file-changed` 帧按其目录过滤；折叠关闭该节点及其不可见后代。祖先恢复期间的展开状态变化会更新存储和待恢复节点，后代恢复时遵循最新展开偏好。自动刷新默认开启；独立开关暂时隐藏，状态、文案、样式与切换逻辑保留。目录读取期间或收尾时收到的变化仍会留待下一次刷新。
+每个打开的 `DirectoryNode` 在 Tab 生命周期内订阅会话的 `workspaceResources` 变化源——Host 的 `host/workspace-file-changed` 帧按其目录过滤；折叠关闭该节点及其不可见后代。祖先恢复期间的展开状态变化会更新存储和待恢复节点，后代恢复时遵循最新展开偏好。自动刷新默认开启；独立开关暂时隐藏，状态、文案、样式与切换逻辑保留。每个打开的目录拥有一个取消监听器。目录读取期间或收尾时收到的变化会留待下一次刷新，关闭节点时清空。
 
 <a id="model-experience"></a>
 ## 模型体验

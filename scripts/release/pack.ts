@@ -7,8 +7,8 @@
  * ([rationale](../../.agents/notes/implemented/process/2026-08-10-npm-release-sequences.md)).
  */
 
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { pnpmInvocation } from '../pnpm-invocation.ts'
 import { releaseFamily, tarballName, type ReleaseFamily, type ReleaseMember } from './families.ts'
@@ -65,24 +65,35 @@ async function main(): Promise<void> {
   family.verifyBuildArtifacts(root)
   family.verifyVersions(members)
 
-  rmSync(destination, { recursive: true, force: true })
-  mkdirSync(destination, { recursive: true })
+  mkdirSync(dirname(destination), { recursive: true })
+  try {
+    mkdirSync(destination)
+  } catch (error: unknown) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    throw new Error(`Release output already exists at ${destination}. Choose a new --out directory.`, { cause: error })
+  }
 
   // Members pack in a bounded pool; the recorded publish order stays the
   // members' order regardless of completion order, because each worker writes
   // its result at the member's own position.
   const order = new Array<string>(members.length)
+  const failures: unknown[] = []
   let cursor = 0
   await Promise.all(Array.from({ length: Math.min(concurrency, members.length) }, async () => {
-    while (cursor < members.length) {
+    while (failures.length === 0 && cursor < members.length) {
       const index = cursor
       cursor += 1
       const member = members[index]
       if (member === undefined) break
-      order[index] = await packMember(family, member, destination)
+      try {
+        order[index] = await packMember(family, member, destination)
+      } catch (error: unknown) {
+        failures.push(error)
+      }
     }
   }))
-  writeFileSync(join(destination, PUBLISH_ORDER_FILE), `${order.join('\n')}\n`)
+  if (failures.length > 0) throw new AggregateError(failures, 'release pack failed before writing the publish order')
+  writeFileSync(join(destination, PUBLISH_ORDER_FILE), `${order.join('\n')}\n`, { flag: 'wx' })
 
   console.log(`release pack: family ${family.id}, ${String(order.length)} tarball(s) in ${values.out ?? DEFAULT_OUTPUT}`)
 }

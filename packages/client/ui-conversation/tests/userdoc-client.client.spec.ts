@@ -5,6 +5,33 @@ import { UserDocServiceUnavailableError, UserDocHttpError, createUserDocClient }
 describe('conversation user-document client errors', () => {
   afterEach(() => { vi.unstubAllGlobals() })
 
+  it('addresses each list, removal, transfer and content request once', async () => {
+    const fetch = vi.fn(async () => new Response('{}'))
+    vi.stubGlobal('fetch', fetch)
+    const address = vi.fn((url: string) => new URL(url, 'https://reader.example').href)
+    const client = createUserDocClient(address)
+    await client.list()
+    await client.remove('doc' as never)
+    await client.transfer({ version: 1, source: { kind: 'personal' }, target: { kind: 'personal' }, documents: [] })
+    expect(client.contentUrl('doc' as never)).toBe('https://reader.example/api/documents/content?id=doc')
+    expect(address.mock.calls.map(([url]) => url)).toEqual([
+      '/api/documents', '/api/documents?id=doc', '/api/documents/transfer', '/api/documents/content?id=doc',
+    ])
+  })
+
+  it('binds resumable HTTP and chunk URLs to the same captured upload root', async () => {
+    const helper = await import('@deepseek-ai/dsh-client-userdoc-upload')
+    const upload = vi.spyOn(helper, 'resumableUpload').mockRejectedValue(new Error('fixture complete'))
+    try {
+      const address = vi.fn((path: string) => `https://gateway.example/proxy${path}?owner=reader`)
+      const client = createUserDocClient(address)
+      await expect(client.upload(new File(['report'], 'report.txt'))).rejects.toThrow('fixture complete')
+      const options = upload.mock.calls[0]?.[4]
+      expect(options).toMatchObject({ root: 'https://gateway.example/proxy/api/documents', query: '?owner=reader' })
+      expect(address).toHaveBeenCalledTimes(1)
+    } finally { upload.mockRestore() }
+  })
+
   it('preserves structured runtime status codes instead of falling back to a generic error', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({
       ok: false,

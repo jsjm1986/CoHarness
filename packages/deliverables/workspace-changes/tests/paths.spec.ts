@@ -1,9 +1,9 @@
 /** Display, durable, canonical, and temporary path rules. */
 import { mkdir, realpath, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, posix, win32 } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { canonicalPath, compareDisplay, displayPathOf, durablePathOf, isTemporaryPath, temporaryRoots } from '../src/paths.ts'
+import { canonicalPath, compareDisplay, displayPathOf, durablePathOf, isInside, isTemporaryPath, temporaryRoots } from '../src/paths.ts'
 import { scratchDir } from './support.ts'
 
 const cleanups: Array<() => Promise<unknown>> = []
@@ -30,6 +30,14 @@ describe('durablePathOf', () => {
   it('keeps cwd-relative paths relative and everything else absolute', () => {
     expect(durablePathOf('/home/u/proj/pkg/a.ts', cwd)).toBe('a.ts')
     expect(durablePathOf('/home/u/proj/b.ts', cwd)).toBe('/home/u/proj/b.ts')
+  })
+
+  it('uses the execution filesystem dialect and accepts child names beginning with two dots', () => {
+    expect(isInside('/home/u/work', '/home/u/work/..notes/report.txt', posix)).toBe(true)
+    expect(isInside('/home/u/work', '/home/u/work/../other', posix)).toBe(false)
+    expect(durablePathOf('/home/u/work/folder\\name.txt', '/home/u/work', posix)).toBe('folder\\name.txt')
+    expect(durablePathOf('C:\\work\\..notes\\report.txt', 'C:\\work', win32)).toBe('..notes/report.txt')
+    expect(isInside('C:\\work', 'D:\\work\\report.txt', win32)).toBe(false)
   })
 })
 

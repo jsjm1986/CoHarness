@@ -167,7 +167,7 @@ export class SessionReferenceResolver extends TypertRemoteService {
         return { type: 'text', text: parsed.text }
       })
       if (references.length === 0) return [message]
-      const resolved = await this.prepare(agent, content, references, signal)
+      const resolved = await this.prepareReferences(agent, content, references, signal, message)
       const direct = freezeMessage({ ...message, content: resolved.content })
       /* v8 ignore if -- a parsed canonical mention always leaves one normalized reference */
       if (resolved.additionalContext === undefined) {
@@ -318,6 +318,16 @@ export class SessionReferenceResolver extends TypertRemoteService {
     references: SessionReferenceInput[],
     signal?: AbortSignal,
   ): Promise<PreparedReferencedMessage> {
+    return this.prepareReferences(agent, content, references, signal)
+  }
+
+  private async prepareReferences(
+    agent: Agent,
+    content: ContentBlock[],
+    references: SessionReferenceInput[],
+    signal?: AbortSignal,
+    input?: UserMessage,
+  ): Promise<PreparedReferencedMessage> {
     const requiresAcl = isCollaborationRequired(this.ctx)
     const acceptedContent = structuredClone(content)
     const inputs = normalizeReferences(agent.id, references, this.config.maxReferences)
@@ -327,7 +337,7 @@ export class SessionReferenceResolver extends TypertRemoteService {
     assertNotCancelled(signal)
     let prepared: PreparedSource[]
     try {
-      const admission = this.assertReadableSources(inputs, signal, requiresAcl)
+      const admission = this.assertReadableSources(agent.id, inputs, signal, requiresAcl, input)
       if (admission !== undefined) await admission
       prepared = await settleWithCancellation(
         Promise.all(inputs.map(async input => ({
@@ -347,14 +357,14 @@ export class SessionReferenceResolver extends TypertRemoteService {
     }
     assertNotCancelled(signal)
 
-    const beforeSpill = this.assertReadableSources(inputs, signal, requiresAcl)
+    const beforeSpill = this.assertReadableSources(agent.id, inputs, signal, requiresAcl, input)
     if (beforeSpill !== undefined) await beforeSpill
     const rendered = this.renderSources(prepared, maxReferenceBytes)
     const omissions = await settleWithCancellation(Promise.all(rendered.map((source, index) =>
       prepareReferenceOmission(this.ctx.get('spillStore'), agent.session.id, source, index),
     )), signal)
     assertNotCancelled(signal)
-    const publication = this.assertReadableSources(inputs, signal, requiresAcl)
+    const publication = this.assertReadableSources(agent.id, inputs, signal, requiresAcl, input)
     if (publication !== undefined) await publication
     const notices = omissions.filter(notice => notice !== undefined)
     const prompt = renderPrompt(rendered.map(source => source.data))
@@ -384,13 +394,16 @@ export class SessionReferenceResolver extends TypertRemoteService {
   /** Read current participant permissions without downgrading an operation when its provider disappears. */
   private readableSources(
     ids: readonly SessionId[], signal: AbortSignal | undefined, required: boolean,
+    origin?: { target: SessionId; input: UserMessage },
   ): Promise<ReadonlySet<SessionId>> | undefined {
     const collaboration = this.ctx.get('collaboration')
     if (collaboration === undefined && !required && !isCollaborationRequired(this.ctx)) return undefined
     return (async () => {
       try {
         if (collaboration === undefined) throw new Error('collaboration provider is unavailable')
-        const readable = await settleWithCancellation(collaboration.capture().readableSessionIds(ids), signal)
+        const check = origin === undefined ? collaboration.capture().readableSessionIds(ids)
+          : collaboration.readableSessionIdsForInput(origin.target, origin.input, ids, signal)
+        const readable = await settleWithCancellation(check, signal)
         assertNotCancelled(signal)
         return readable
       } catch {
@@ -401,9 +414,11 @@ export class SessionReferenceResolver extends TypertRemoteService {
   }
 
   private assertReadableSources(
-    inputs: readonly SessionReferenceInput[], signal: AbortSignal | undefined, required: boolean,
+    target: SessionId, inputs: readonly SessionReferenceInput[], signal: AbortSignal | undefined, required: boolean,
+    input?: UserMessage,
   ): Promise<void> | undefined {
-    const authorization = this.readableSources(inputs.map(input => input.sessionId), signal, required)
+    const authorization = this.readableSources(inputs.map(input => input.sessionId), signal, required,
+      input === undefined ? undefined : { target, input })
     return authorization?.then((readable) => {
       if (inputs.some(input => !readable.has(input.sessionId))) {
         throw new SessionReferenceError('one or more referenced sessions are not readable', 'SESSION_REFERENCE_READ_FAILED')

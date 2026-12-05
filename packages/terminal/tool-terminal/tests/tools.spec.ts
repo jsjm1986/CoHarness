@@ -1,6 +1,6 @@
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createInboxStub, provideWorkingDirectoryFixture } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { Context } from '@deepseek-ai/cordis'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
@@ -508,8 +508,20 @@ describe('tool-terminal task integration', () => {
     await call(ctx, 'terminal_open', { type: 'stub' }, agent)
     stub.sessions[0]!.closeGate = Promise.withResolvers<undefined>()
     const first = ctx.terminals.kill(agent, TerminalSessionId('pty-1'))
+    const entered = Promise.withResolvers<undefined>()
+    const kill = ctx.terminals.kill.bind(ctx.terminals)
+    const observer = vi.spyOn(ctx.terminals, 'kill').mockImplementation((...args) => {
+      const pending = kill(...args)
+      entered.resolve(undefined)
+      return pending
+    })
     const second = call(ctx, 'terminal_close', { sessionId: 'pty-1' }, agent)
-    stub.sessions[0]!.closeGate?.resolve(undefined)
+    try {
+      await entered.promise
+    } finally {
+      observer.mockRestore()
+      stub.sessions[0]!.closeGate?.resolve(undefined)
+    }
     await first
     const result = await second
     expect(text(result)).toBe('terminal session pty-1 was already closing')

@@ -3,8 +3,8 @@
 // append-only rerenders must show, at every step, exactly the DOM a fresh
 // mount of the same prefix shows, while reusing the frozen blocks' DOM nodes
 // instead of remounting them.
-import { cleanup, render, waitFor } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { act, cleanup, render } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Root, RootContent } from 'mdast'
 import { MarkdownText } from './markdown-test-components.tsx'
 import { IncrementalMarkdownParser } from '../src/markdown/incremental.ts'
@@ -109,10 +109,8 @@ describe('incremental streaming rendering', () => {
     const secondBefore = live.container.querySelectorAll('p')[1]
     live.rerender(<MarkdownText text={doc} />)
     const settled = render(<MarkdownText text={doc} />)
-    await waitFor(() => {
-      expect(live.container.querySelector('.katex')).not.toBeNull()
-      expect(settled.container.querySelector('.katex')).not.toBeNull()
-    })
+    await act(async () => { await vi.dynamicImportSettled() })
+    expect(settled.container.querySelector('.katex')).not.toBeNull()
     expect(live.container.innerHTML).toBe(settled.container.innerHTML)
     expect(live.container.querySelector('.katex')).not.toBeNull()
     // Settled blocks reuse source-offset keys so blocks after index 0 reconcile in place.

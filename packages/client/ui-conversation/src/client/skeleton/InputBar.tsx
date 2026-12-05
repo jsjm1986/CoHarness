@@ -26,7 +26,7 @@ import type {} from '@deepseek-ai/dsh-goal/client'
 // api-remotes import already places it in every client program.
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ComposerBarProps, ComposerDocument } from '../contract/slots.ts'
-import type { DraftDocumentId, EditRange } from '../input/contract.ts'
+import type { DraftDocumentId, EditRange, InputState } from '../input/contract.ts'
 import { resolveSubmitMode } from '../contract/composer-submission.ts'
 import { deriveDecorations } from '../contract/decorations.ts'
 import type { DraftDecorations } from '../contract/decorations.ts'
@@ -87,9 +87,10 @@ function documentStatusText(document: ComposerDocument, t: InputBarProps['t']): 
 }
 
 function DocumentRail({
-  documents, onRemove, onRetry, keepFocus, t,
+  documents, lockedDocumentIds, onRemove, onRetry, keepFocus, t,
 }: {
   documents: readonly ComposerDocument[]
+  lockedDocumentIds: InputState['lockedDocumentIds']
   onRemove: (id: DraftDocumentId) => void
   onRetry: (id: DraftDocumentId) => void
   keepFocus: (event: MouseEvent<HTMLButtonElement>) => void
@@ -141,6 +142,7 @@ function DocumentRail({
                 type="button"
                 className={clsx(css.documentAction, css.documentActionRemove)}
                 aria-label={t('document.removeNamed', { name: document.name })}
+                disabled={lockedDocumentIds?.includes(document.id) === true}
                 onMouseDown={keepFocus}
                 onClick={() => { onRemove(document.id) }}
               >
@@ -337,11 +339,20 @@ export const InputBar = memo(function InputBar({
   // IME guard: composition Enter picks a candidate, it must not send. The ref outlives renders;
   // clearing is deferred one tick because Safari delivers the closing keydown AFTER compositionend.
   const composingRef = useRef(false)
+  const compositionTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const caretFrame = useRef<number>(undefined)
+  useLayoutEffect(() => () => {
+    clearTimeout(compositionTimer.current)
+    composingRef.current = false
+    if (caretFrame.current !== undefined) cancelAnimationFrame(caretFrame.current)
+  }, [sessionId])
   const onCompositionStart = (): void => {
+    clearTimeout(compositionTimer.current)
     composingRef.current = true
   }
   const onCompositionEnd = (): void => {
-    setTimeout(() => {
+    clearTimeout(compositionTimer.current)
+    compositionTimer.current = setTimeout(() => {
       composingRef.current = false
     }, 10)
   }
@@ -495,7 +506,9 @@ export const InputBar = memo(function InputBar({
   // sits at the end of the draft. Native typing gets its reveal from the
   // browser; these two have to ask for it, so they share one restore.
   const restoreCaret = (el: HTMLTextAreaElement, caret: number): void => {
-    requestAnimationFrame(() => {
+    if (caretFrame.current !== undefined) cancelAnimationFrame(caretFrame.current)
+    caretFrame.current = requestAnimationFrame(() => {
+      caretFrame.current = undefined
       el.setSelectionRange(caret, caret)
       revealCaret(caret)
     })
@@ -1021,6 +1034,7 @@ export const InputBar = memo(function InputBar({
         {accessory !== undefined && <div className={css.accessory}>{accessory}</div>}
         {renderSlot('conversation.input.attachments', {
           attachments,
+          lockedImageIds: input?.lockedImageIds,
           canAcceptDrop,
           active,
           onAddImages: intakeFiles,
@@ -1032,6 +1046,7 @@ export const InputBar = memo(function InputBar({
         })}
         <DocumentRail
           documents={documents}
+          lockedDocumentIds={input?.lockedDocumentIds}
           onRemove={(id) => { removeDocument?.(id) }}
           onRetry={(id) => { retryDocument?.(id) }}
           keepFocus={keepFocus}
@@ -1107,7 +1122,7 @@ export const InputBar = memo(function InputBar({
                 type="button"
                 className={css.add}
                 aria-label={t('document.browse')}
-                disabled={locked || machineBusy || subagent !== null}
+                disabled={locked || machineBusy || addDocuments === undefined || subagent !== null}
                 onMouseDown={keepFocus}
                 onClick={() => {
                   if (typeof window !== 'undefined') {

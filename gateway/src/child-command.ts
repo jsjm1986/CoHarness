@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process'
 import { addAbortListener } from 'node:events'
 import { promisify } from 'node:util'
 import { scrubbedGatewayChildEnv } from './child-environment.ts'
+import { windowsSystemExecutable } from './windows-system-executable.ts'
 
 const execute = promisify(execFile)
 
@@ -51,11 +52,12 @@ let powershellQueue: Promise<unknown> = Promise.resolve()
  */
 export async function runWindowsShellProbe(args: string[], timeoutMs: number, signal?: AbortSignal, maxBuffer = 1024 * 1024): Promise<{ stdout: string; stderr: string }> {
   const run = powershellQueue.then(async () => {
+    const executable = windowsSystemExecutable('powershell.exe')
     try {
-      return await runGatewayChildCommand('powershell.exe', args, timeoutMs, signal, maxBuffer)
+      return await runGatewayChildCommand(executable, args, timeoutMs, signal, maxBuffer)
     } catch (error) {
       if (!(error instanceof Error && error.message.includes('CouldNotAutoloadMatchingModule'))) throw error
-      return runGatewayChildCommand('powershell.exe', args, timeoutMs, signal, maxBuffer)
+      return runGatewayChildCommand(executable, args, timeoutMs, signal, maxBuffer)
     }
   })
   powershellQueue = run.then(() => undefined, () => undefined)

@@ -39,6 +39,21 @@ afterEach(() => {
 })
 
 describe('BrowserController', () => {
+  it('withdraws a document that lands on the application origin and ignores superseded loads', () => {
+    const store = createBrowserStore().create('browser-private-origin')
+    const face = createBrowserControllers(store.actions, id => id === TAB)
+    face.mount(TAB, lifetime().signal, APP, undefined, 'https://first.example/')
+    const frame = face.keyedHooks.browserFrame(TAB)!
+    const first = frame.getSnapshot().document!.revision
+    face.loadUrl(TAB, 'https://second.example/')
+    const second = frame.getSnapshot().document!.revision
+    face.reportLoaded(TAB, first, APP)
+    expect(frame.getSnapshot().document?.revision).toBe(second)
+    face.reportLoaded(TAB, second, APP)
+    expect(frame.getSnapshot().document).toBeUndefined()
+    expect(store.getSnapshot().byTab[TAB]?.failure?.reason).toBe('application-origin')
+  })
+
   it('ignores navigation commands after its tab occurrence ends', () => {
     const store = createBrowserStore().create('browser-controller-ended-test')
     const tabLifetime = lifetime()
@@ -77,6 +92,9 @@ describe('BrowserController', () => {
     expect(store.getSnapshot().byTab[TAB]?.navigation.status).toBe('known')
     face.reportLoaded(TAB, first.revision)
     expect(store.getSnapshot().byTab[TAB]?.navigation.status).toBe('unknown')
+    const unknown = store.getSnapshot()
+    face.reportLoaded(TAB, first.revision)
+    expect(store.getSnapshot()).toBe(unknown)
     face.goBack(TAB)
     face.goForward(TAB)
     expect(store.getSnapshot().byTab[TAB]?.navigation.status).toBe('unknown')

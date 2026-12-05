@@ -29,7 +29,7 @@ import {
   type SubagentCapabilities,
   type SubagentProvider,
 } from '@deepseek-ai/dsh-subagent'
-import { ExternalBindingStore, externalMemberIdentity, type ExternalModelSelection } from '@deepseek-ai/dsh-subagent/external'
+import { ExternalBindingStore, bindExternalMemberRoute, externalMemberIdentity, type ExternalModelSelection } from '@deepseek-ai/dsh-subagent/external'
 import {
   CODEX_PERMISSION_MODES,
   DEFAULT_CODEX_PERMISSION_MODE,
@@ -131,43 +131,33 @@ async function managedForward(
 class CodexProvider implements SubagentProvider {
   readonly capabilities: SubagentCapabilities = NO_START_CAPABILITIES
   readonly inheritsParentContext = false
-  readonly agentRouteDefaults?: Readonly<{ provider: string; model: string }>
-  readonly name: string
-  private readonly ctx: Context
-  private readonly config: ResolvedConfig
-  private readonly memberStore: ExternalBindingStore | undefined
+  readonly agentRouteDefaults: Readonly<{ provider: string; model: string }>
 
   constructor(
-    name: string,
-    ctx: Context,
-    config: ResolvedConfig,
-    memberRoute: string | undefined,
-    memberStore: ExternalBindingStore | undefined,
+    readonly name: string,
+    private readonly ctx: Context,
+    private readonly config: ResolvedConfig,
+    memberRoute: string,
+    private readonly memberStore: ExternalBindingStore,
+    private readonly assertMemberRoute: () => void,
   ) {
-    this.name = name
-    this.ctx = ctx
-    this.config = config
-    this.memberStore = memberStore
-    if (memberRoute !== undefined) {
-      this.agentRouteDefaults = {
-        provider: memberRoute,
-        model: config.model ?? CODEX_MEMBER_MODEL,
-      }
-      this.prepareContinuable = async (request: ContinuableCreateRequest) => {
-        const selection = resolveModel(ctx, request.parent, config, memberStore)
-        const execution = await resolveChildExecution(ctx, request.parent, config.memberCwd ?? request.cwd, request.signal)
-        if (selection.mode === 'managed') await managedForward(ctx, request.parent, execution)
-        if (execution.remote) await execution.subprocess.resolveExecutable(config.remoteCommand, config.env, request.signal)
-        request.signal.throwIfAborted()
-        memberStore?.selectModel(request.sessionId, selection)
-        return {}
-      }
+    this.agentRouteDefaults = {
+      provider: memberRoute,
+      model: config.model ?? CODEX_MEMBER_MODEL,
     }
   }
 
-  declare prepareContinuable?: (
-    request: ContinuableCreateRequest,
-  ) => Promise<ContinuableCreateSpec>
+  async prepareContinuable(request: ContinuableCreateRequest): Promise<ContinuableCreateSpec> {
+    this.assertMemberRoute()
+    const selection = resolveModel(this.ctx, request.parent, this.config, this.memberStore)
+    const execution = await resolveChildExecution(this.ctx, request.parent, this.config.memberCwd ?? request.cwd, request.signal)
+    if (selection.mode === 'managed') await managedForward(this.ctx, request.parent, execution)
+    if (execution.remote) await execution.subprocess.resolveExecutable(this.config.remoteCommand, this.config.env, request.signal)
+    request.signal.throwIfAborted()
+    this.assertMemberRoute()
+    this.memberStore.selectModel(request.sessionId, selection)
+    return {}
+  }
 
   async start(request: ResolvedSubagentStartRequest) {
     const selection = resolveModel(this.ctx, request.parent, this.config, this.memberStore)
@@ -279,63 +269,48 @@ export function apply(ctx: Context, config: Config): void {
       `subagent-codex: disposeGraceMs must be no greater than ${MAX_TIMER_DELAY_MS}`,
     )
   }
-  // Persistent members need the `llm` service to resolve their model route.
-  // When no LLM capability is mounted the provider stays one-shot only:
-  // without `prepareContinuable` the service rejects continuable starts.
-  const llm = ctx.get('llm')
   const identity = externalMemberIdentity(resolved.providerName, DEFAULT_PROVIDER_NAME, CODEX_MEMBER_ROUTE)
-  let memberRoute: string | undefined
-  let memberStore: ExternalBindingStore | undefined
-  if (llm !== undefined) {
-    const store = new ExternalBindingStore(
-      join(resolved.stateDir ?? join(homedir(), '.dsh', 'external-members'), identity.filename),
-    )
-    memberStore = store
-    const transport = async (child: SessionId, signal: AbortSignal) => {
-      const agent = externalMemberAgent(ctx, child)
-      let selection = store.modelSelection(child)
-      if (selection === undefined) {
-        selection = resolveModel(ctx, agent, resolved, store)
-        store.selectModel(child, selection)
-      }
-      if (selection.mode === 'native') {
-        assertExternalModelExecution(ctx)
-        assertExternalModelExecution(agent.ctx)
-      }
-      const execution = await resolveChildExecution(ctx, agent, resolved.memberCwd, signal)
-      const forward = selection.mode === 'managed' ? await managedForward(ctx, agent, execution) : undefined
-      store.assertExecution(child, execution)
-      const memberConfig: CodexMemberConfig = {
-        cwd: execution.cwd, remote: execution.remote,
-        ...execution.remote ? {
-          executable: await execution.subprocess.resolveExecutable(resolved.remoteCommand, resolved.env, signal),
-        } : {},
-        ...resolved.model === undefined ? {} : { model: resolved.model },
-        permissionMode: resolved.permissionMode, env: resolved.env, disposeGraceMs: resolved.disposeGraceMs,
-      }
-      const modelRoute = selection.mode === 'native' ? undefined : selection
-      return new CodexMemberTransport(memberConfig,
-        spec => execution.subprocess.spawn({ ...spec, sessionId: child, resourceOrigin: 'execution' }),
-        modelRoute === undefined ? undefined : modelSignal => startManagedCodexModel(ctx, agent, {
-          ...modelRoute, maxRequestBytes: resolved.modelRequestBytes,
-          maxResponseBytes: resolved.modelResponseBytes, requestTimeoutMs: resolved.modelRequestTimeoutMs,
-          maxPendingRequests: resolved.modelPendingRequests,
-        }, modelSignal, forward))
+  const store = new ExternalBindingStore(
+    join(resolved.stateDir ?? join(homedir(), '.dsh', 'external-members'), identity.filename),
+  )
+  const transport = async (child: SessionId, signal: AbortSignal) => {
+    const agent = externalMemberAgent(ctx, child)
+    let selection = store.modelSelection(child)
+    if (selection === undefined) {
+      selection = resolveModel(ctx, agent, resolved, store)
+      store.selectModel(child, selection)
     }
-    ctx.effect(() => {
-      const registration = llm.registerAdapter(
-        [identity.route],
-        new CodexMemberAdapter(transport, store),
-      )
-      return () => { registration() }
-    })
-    memberRoute = identity.route
+    if (selection.mode === 'native') {
+      assertExternalModelExecution(ctx)
+      assertExternalModelExecution(agent.ctx)
+    }
+    const execution = await resolveChildExecution(ctx, agent, resolved.memberCwd, signal)
+    const forward = selection.mode === 'managed' ? await managedForward(ctx, agent, execution) : undefined
+    store.assertExecution(child, execution)
+    const memberConfig: CodexMemberConfig = {
+      cwd: execution.cwd, remote: execution.remote,
+      ...execution.remote ? {
+        executable: await execution.subprocess.resolveExecutable(resolved.remoteCommand, resolved.env, signal),
+      } : {},
+      ...resolved.model === undefined ? {} : { model: resolved.model },
+      permissionMode: resolved.permissionMode, env: resolved.env, disposeGraceMs: resolved.disposeGraceMs,
+    }
+    const modelRoute = selection.mode === 'native' ? undefined : selection
+    return new CodexMemberTransport(memberConfig,
+      spec => execution.subprocess.spawn({ ...spec, sessionId: child, resourceOrigin: 'execution' }),
+      modelRoute === undefined ? undefined : modelSignal => startManagedCodexModel(ctx, agent, {
+        ...modelRoute, maxRequestBytes: resolved.modelRequestBytes,
+        maxResponseBytes: resolved.modelResponseBytes, requestTimeoutMs: resolved.modelRequestTimeoutMs,
+        maxPendingRequests: resolved.modelPendingRequests,
+      }, modelSignal, forward))
   }
+  const { assertAvailable } = bindExternalMemberRoute(ctx, identity.route, new CodexMemberAdapter(transport, store))
   ctx.subagents.registerProvider(new CodexProvider(
     resolved.providerName,
     ctx,
     resolved,
-    memberRoute,
-    memberStore,
+    identity.route,
+    store,
+    assertAvailable,
   ))
 }

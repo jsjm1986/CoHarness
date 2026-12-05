@@ -18,6 +18,7 @@ import type { ContentBlock, GenerateOptions, StreamChunk } from '@deepseek-ai/ds
 import { isReplacementSurfaceEvent, SessionId } from '@deepseek-ai/dsh-session'
 import type { Session } from '@deepseek-ai/dsh-session'
 import * as offload from '../src/index.ts'
+import { offloadOldestImages } from '../src/image-offload.ts'
 
 type ScriptEntry = StreamChunk[] | (() => never)
 
@@ -223,6 +224,16 @@ describe('summary image offload', () => {
 })
 
 describe('compaction-image-offload', () => {
+  it.each([0, -1, 1.5])('leaves the retained image unchanged for an invalid count %s', async (count) => {
+    const ctx = await harness(new ScriptedAdapter([]))
+    const session = ctx.sessions.create()
+    const original = image('retained')
+    const event = session.append('user/message', createUserMessage({ content: [original], source: { kind: 'user' } }), { surfaceOp: 'append' })
+    expect(offloadOldestImages(session, [event.seq], count)).toBe(false)
+    expect(decisions(session)).toEqual([])
+    expect(session.deriveMessages().flatMap(message => message.content)).toContainEqual(original)
+  })
+
   it('cancelling at failed-attempt settlement preserves images for later turns', async () => {
     const adapter = new ScriptedAdapter([offloadRequired(1), textResponse('continued')])
     const ctx = await harness(adapter)

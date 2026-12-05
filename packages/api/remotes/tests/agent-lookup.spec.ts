@@ -5,7 +5,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import SessionStore, { SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
 import type { Session, SessionEvent, SessionHeader, SessionId } from '@deepseek-ai/dsh-session'
 import { createApiRemoteAgentResolver } from '@deepseek-ai/dsh-api-remotes'
-import { SessionAlreadyOwnedError } from '@deepseek-ai/dsh-session-persistence'
+import { SessionAlreadyOwnedError, SessionPersistenceCorruptionError } from '@deepseek-ai/dsh-session-persistence'
 import { TypertLookupFailure } from '@deepseek-ai/dsh-typert-protocol'
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
 
@@ -29,7 +29,9 @@ function provideSession(
   inspect: () => Promise<{ meta: SessionHeader; events: SessionEvent[] }>,
 ): void {
   ctx.provide('sessionPersistence', {
-    list: () => Promise.resolve([{ header: meta, revision: `rev:${meta.id}` }]),
+    isPending: () => false,
+    stat: (id: SessionId) => Promise.resolve(id === meta.id ? { header: meta, revision: 'pending' } : undefined),
+    readHeader: (id: SessionId) => Promise.resolve(id === meta.id ? meta : undefined),
     inspect,
     locate: () => undefined,
   } as never)
@@ -40,12 +42,63 @@ function stubAgent(ctx: Context, session: Session): Agent {
 }
 
 describe('API Remote Agent resolver races', () => {
+  it('keeps a detached pending session discoverable by its identity', async () => {
+    const ctx = await createContext()
+    const sessionId = sid('pending-cold')
+    const meta = header(sessionId)
+    try {
+      const inspect = vi.fn(async () => ({ meta, events: [] }))
+      provideSession(ctx, meta, inspect)
+      vi.spyOn(ctx.sessionPersistence, 'isPending').mockReturnValue(true)
+      const readHeader = vi.spyOn(ctx.sessionPersistence, 'readHeader').mockResolvedValue(undefined)
+      const onResumed = vi.fn()
+      const agent = stubAgent(ctx, ctx.sessions.prepare(sessionId, { meta: { cwd: '/proj' } }))
+      const handle = { agent, dispose: async () => {}, tryDisposeIdle: async () => false }
+      vi.spyOn(ctx.agents, 'resume').mockImplementation(async () => {
+        await ctx.agents.register(agent)
+        return handle
+      })
+
+      await expect(createApiRemoteAgentResolver(ctx, { onResumed }).agentFor(sessionId)).resolves.toEqual({ agent })
+      expect(inspect).toHaveBeenCalledExactlyOnceWith(sessionId)
+      expect(readHeader).not.toHaveBeenCalled()
+      expect(onResumed).toHaveBeenCalledExactlyOnceWith(handle)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('keeps unreadable session headers outside the resume candidates', async () => {
+    const ctx = await createContext()
+    const sessionId = sid('corrupt-cold')
+    const meta = header(sessionId)
+    try {
+      const inspect = vi.fn(async () => ({ meta, events: [] }))
+      provideSession(ctx, meta, inspect)
+      vi.spyOn(ctx.sessionPersistence, 'readHeader')
+        .mockRejectedValueOnce(new SessionPersistenceCorruptionError('invalid stored header', {}))
+        .mockRejectedValueOnce(new Error('storage unavailable'))
+      const resolver = createApiRemoteAgentResolver(ctx, {})
+
+      await expect(resolver.agentFor(sessionId)).resolves.toMatchObject({ error: { code: 'session-not-found' } })
+      await expect(resolver.agentFor(sessionId)).resolves.toMatchObject({ error: { code: 'internal' } })
+      expect(inspect).not.toHaveBeenCalled()
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('retains a shared cold resume handle once and fences its whole lookup from removal', async () => {
     const ctx = await createContext(), sessionId = sid('owned-cold-resume')
     const meta = header(sessionId), entered = Promise.withResolvers<undefined>(), proceed = Promise.withResolvers<undefined>()
     provideSession(ctx, meta, async () => { entered.resolve(undefined); await proceed.promise; return { meta, events: [] } })
     const handle = { agent: stubAgent(ctx, ctx.sessions.prepare(sessionId, { meta: { cwd: '/proj' } })), dispose: async () => {}, tryDisposeIdle: async () => false }
-    const resume = vi.spyOn(ctx.agents, 'resume').mockResolvedValue(handle), onResumed = vi.fn()
+    const resume = vi.spyOn(ctx.agents, 'resume').mockImplementation(async () => {
+      await ctx.agents.register(handle.agent)
+      return handle
+    })
+    const onResumed = vi.fn()
+    const readHeader = vi.spyOn(ctx.sessionPersistence, 'readHeader')
     const resolver = createApiRemoteAgentResolver(ctx, { onResumed })
     try {
       const first = resolver.agentFor(sessionId), second = resolver.agentFor(sessionId)
@@ -55,6 +108,7 @@ describe('API Remote Agent resolver races', () => {
       expect(await first).toEqual({ agent: handle.agent })
       expect(await second).toEqual({ agent: handle.agent })
       expect(resume).toHaveBeenCalledOnce()
+      expect(readHeader).toHaveBeenCalledExactlyOnceWith(sessionId, undefined)
       expect(onResumed).toHaveBeenCalledExactlyOnceWith(handle)
       using _removal = ctx.agents.reserveRemoval([sessionId])
       const denied = await resolver.agentFor(sessionId)
@@ -89,7 +143,9 @@ describe('API Remote Agent resolver races', () => {
     })
     const resume = vi.spyOn(ctx.agents, 'resume').mockImplementation(async () => {
       if (published === undefined) throw new Error('Session was not published')
-      return { agent: stubAgent(ctx, published), dispose: () => Promise.resolve() , tryDisposeIdle: async () => false }
+      const agent = stubAgent(ctx, published)
+      await ctx.agents.register(agent)
+      return { agent, dispose: () => Promise.resolve(), tryDisposeIdle: async () => false }
     })
 
     const result = await createApiRemoteAgentResolver(ctx, {}).agentFor(sessionId)
@@ -165,7 +221,9 @@ describe('API Remote Agent resolver races', () => {
     const agentCtx = ctx.extend()
     vi.spyOn(ctx.agents, 'resume').mockImplementation(async () => {
       if (published === undefined) throw new Error('Session was not published')
-      return { agent: stubAgent(agentCtx, published), dispose: () => Promise.resolve() , tryDisposeIdle: async () => false }
+      const agent = stubAgent(agentCtx, published)
+      await ctx.agents.register(agent)
+      return { agent, dispose: () => Promise.resolve(), tryDisposeIdle: async () => false }
     })
     const defaultProvider = ctx.typert.contexts.getHost('agent')
     createApiRemoteAgentResolver(ctx, {})

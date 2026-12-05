@@ -27,7 +27,7 @@ Use `dsh-sdk-jsonrpc-demo` as the bin-only app that boots an external `cordis.ym
 <a id="config-discovery"></a>
 ## Config discovery
 
-The first non-empty channel wins: `$DSH_CORDIS_CONFIG`, then positional `argv[2]`. If neither names an existing file, the bin prints one-line usage to stderr and exits 1; there is no working-directory or built-in fallback. [`dsh-app-boot`](../../boot/app-boot/README.md) makes plugin load failures fatal. This protocol does not use `DSH_SNAPSHOT`.
+Use inherited `DSH_CORDIS_CONFIG` or the positional path in `argv[2]`, in that order. App Boot checks the workspace and Harness-home `.env` layers before loading the configuration. If neither names an existing file, the bin prints one-line usage to stderr and exits 1; there is no working-directory or built-in fallback. [`dsh-app-boot`](../../boot/app-boot/README.md) makes plugin load failures fatal. This protocol does not use `DSH_SNAPSHOT`.
 
 A config without `dsh-sdk-jsonrpc-server` is valid and serves nothing; the bin does not designate a server plugin.
 

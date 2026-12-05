@@ -56,6 +56,7 @@ vi.mock('@deepseek-ai/dsh-subprocess-local', async (importOriginal) => {
         closed.reject(error)
       })
       return {
+        pid: child.pid,
         stdin: child.stdin, stdout: child.stdout, stderr: child.stderr,
         control: failures.missingPipe ? undefined : child.stdio[3], collected: {},
         done: closed.promise, waitForExit: async () => {

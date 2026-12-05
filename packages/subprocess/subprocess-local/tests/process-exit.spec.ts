@@ -119,6 +119,7 @@ async function runScenario(kind: ManagedKind, trigger: ExitTrigger) {
     const disposeCounts = trigger === 'dispose'
       ? JSON.parse(await readFile(join(root, 'dispose.json'), 'utf8')) as {
         ownedListenersAfterLoad: number
+        ownedListenersAfterLaunch: number
         ownedListenersAfterDispose: number
         unrelatedListenerPreserved: boolean
       }
@@ -167,7 +168,8 @@ describe('synchronous cleanup on host exit', () => {
     const { outcome, disposeCounts } = await runScenario('ordinary', 'dispose')
     expect(outcome.exitCode).toBe(0)
     expect(disposeCounts).toEqual({
-      ownedListenersAfterLoad: 1,
+      ownedListenersAfterLoad: 0,
+      ownedListenersAfterLaunch: 1,
       ownedListenersAfterDispose: 0,
       unrelatedListenerPreserved: true,
     })

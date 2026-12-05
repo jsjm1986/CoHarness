@@ -9,15 +9,15 @@ English | [中文](guide.zh.md)
 
 ## Change
 
-Personal and project Runtime start, stop and restart retain the authenticated initiating administrator through lookup, lifecycle and admission waits. Revoked authority returns403. Different administrators do not share pending starts. The browser project-settings link retains this authority for passive startup and warm reuse; a manually stopped Runtime still requires explicit startup. Final personal admission checks current owner policy and administrator authority together.
+Personal and project Runtime start, stop and restart retain the authenticated initiating administrator through lookup, lifecycle and admission waits. Revoked authority returns HTTP 403. Different administrators do not share pending starts. The browser project-settings link retains this authority for passive startup and warm reuse; a manually stopped Runtime still requires explicit startup. Final personal admission checks current owner policy and administrator authority together.
 
-An approved stop can finish before authority is revoked. Restart then returns403 and leaves the Runtime stopped. A refused request does not undo an already approved cancellation or stop. Exact administrator stop and restart of a reserved Steward Runtime require current administrator authority and the selected generation, without requiring Steward data qualification. Project deletion remains refused.
+An approved stop can finish before authority is revoked. Restart then returns HTTP 403 and leaves the Runtime stopped. A refused request does not undo an already approved cancellation or stop. Exact administrator stop and restart of a reserved Steward Runtime require current administrator authority and the selected generation, without requiring Steward data qualification. Project deletion remains refused. Clients stopping or restarting a reviewed assignment through an owner endpoint send its `dshRuntime`, `dshNode` and JSON `generation`. A 409 requires a fresh review. Empty-body owner controls retain their original semantics.
 
 Bounded PostgreSQL checkout refusal returns503 with readable `error` and `code: DB_CHECKOUT_QUEUE_FULL`. Reload current state before deciding whether to retry, because a multi-stage operation may have completed an earlier stage.
 
 Read-only terminal and plugin inventory reports `503 INSTANCE_UNAVAILABLE` when a recovered owner lookup, controller attachment or liveness probe is unavailable. The recorded Runtime generation and resident occupation remain retained; retry after ownership can be confirmed.
 
-Terminal and plugin administration rechecks the current administrator before Runtime dispatch and response publication. Ordinary plugin replies are buffered within the configured byte limit until cleanup and authorization finish. Withdrawal before publication returns403; withdrawal after authorized streaming progress interrupts the stream before later chunks. An admitted mutation may already have completed, so reload its state before retrying.
+Terminal and plugin administration rechecks the current administrator before Runtime dispatch and response publication. Ordinary plugin replies are buffered within the configured byte limit until cleanup and authorization finish. Withdrawal before publication returns HTTP 403; withdrawal after authorized streaming progress interrupts the stream before later chunks. An admitted mutation may already have completed, so reload its state before retrying.
 
 PostgreSQL account reads report disabled eligibility while the organization is disabled, preserving stored account and membership states for later restoration. Re-enabling the organization does not re-enable an independently disabled account or membership.
 

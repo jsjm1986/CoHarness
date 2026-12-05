@@ -2,6 +2,12 @@
 
 [English](CONTRIBUTING.md) | 中文
 
+参与 CoHarness 开发请参阅[仓库开发指南](docs/development.zh.md)。问题反馈与支持渠道见 [CoHarness README](README.zh.md)。
+
+## 上游 DeepSeek Harness
+
+以下贡献政策来自上游 DeepSeek Harness 项目。
+
 感谢你愿意为 DeepSeek Harness 作出贡献！
 
 我们深信开源社区的力量，这份信念从项目最初就塑造着 DeepSeek Harness。

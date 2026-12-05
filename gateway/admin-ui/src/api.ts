@@ -4,7 +4,7 @@ import type { NodeConnectionView } from '../../src/deployment-protocol.ts'
 import { parseConversationSessionIdentity, type ConversationSessionIdentity } from '../../src/session-identity.ts'
 export type { ConversationSessionIdentity } from '../../src/session-identity.ts'
 import { parseConversationArchiveId, type ConversationArchiveId } from '../../src/archive-identity.ts'
-import type { RuntimeId, RuntimeNodeId } from '../../src/runtime-catalog.ts'
+import type { ReviewedRuntime, RuntimeId, RuntimeNodeId } from '../../src/runtime-catalog.ts'
 export type { ConversationArchiveId } from '../../src/archive-identity.ts'
 import { adminComputerRequestUrl, adminComputerTarget } from './computer-target.ts'
 import { computerErrorMessage } from './computer.copy.ts'
@@ -34,6 +34,7 @@ export type AdminUser = {
   port: number | null
   instanceState: string
   runtimeCount?: number
+  instanceRuntime?: ReviewedRuntime
   homeNodeId?: import('../../src/runtime-catalog.ts').RuntimeNodeId
 }
 
@@ -69,6 +70,7 @@ export type ProjectDetail = Project & {
     managementSurface: 'user-frontend'
     runtimeState: string
     runtimeGeneration: number
+    runtimeSelectionUnavailable?: true
     runtimeId?: RuntimeId
     nodeId?: RuntimeNodeId
     filesystemManagedIn: '/admin'
@@ -395,14 +397,22 @@ export function resetPassword(id: number, password: string): Promise<void> {
   return request(`/admin/api/users/${id}/password`, { method: 'POST', body: JSON.stringify({ password }) }, 'organization')
 }
 
-export function controlInstance(id: number, op: 'start' | 'stop' | 'restart'): Promise<void> {
-  return request(`/admin/api/users/${id}/instance/${op}`, { method: 'POST' })
+type OwnerControl = [op: 'start', target?: Pick<ReviewedRuntime, 'id' | 'node'>] | [op: 'stop' | 'restart', target?: ReviewedRuntime]
+
+function controlOwnerInstance(owner: string, ...[op, target]: OwnerControl): Promise<void> {
+  const selected = target === undefined ? '' : `?dshNode=${encodeURIComponent(target.node.id)}&dshRuntime=${encodeURIComponent(target.id)}`
+  return request(`/admin/api/${owner}/instance/${op}${selected}`, {
+    method: 'POST', ...(op !== 'start' && target !== undefined ? { body: JSON.stringify({ generation: target.generation }) } : {}),
+  })
+}
+
+export function controlInstance(id: number, ...control: OwnerControl): Promise<void> {
+  return controlOwnerInstance(`users/${id}`, ...control)
 }
 
 /** Operate this node's project runtime without changing project membership or ownership. */
-export function controlProjectInstance(id: number, op: 'start' | 'stop' | 'restart', target?: { id: RuntimeId; node: { id: RuntimeNodeId } }): Promise<void> {
-  const selected = target === undefined ? '' : `?dshNode=${encodeURIComponent(target.node.id)}&dshRuntime=${encodeURIComponent(target.id)}`
-  return request(`/admin/api/projects/${id}/instance/${op}${selected}`, { method: 'POST' })
+export function controlProjectInstance(id: number, ...control: OwnerControl): Promise<void> {
+  return controlOwnerInstance(`projects/${id}`, ...control)
 }
 
 export type { NodeConfigurationView, NodeSettingValues } from '../../src/node-config-fields.ts'

@@ -27,19 +27,22 @@ interface NativeMock {
   getLastError: () => number
 }
 
-async function importWithNative(native: NativeMock): Promise<typeof import('../src/win32.ts')> {
+async function importWithNative(native: NativeMock, beforeLoad?: () => void): Promise<typeof import('../src/win32.ts')> {
   vi.resetModules()
   vi.doMock('koffi', () => ({
     default: {
-      load: () => ({
-        func: (definition: string) => {
-          if (definition.includes('GetFileSecurityW')) return native.getFileSecurityW
-          if (definition.includes('SetFileSecurityW')) return native.setFileSecurityW
-          if (definition.includes('ReplaceFileW')) return native.replaceFileW
-          if (definition.includes('GetLastError')) return native.getLastError
-          throw new Error(`unexpected native function: ${definition}`)
-        },
-      }),
+      load: () => {
+        beforeLoad?.()
+        return {
+          func: (definition: string) => {
+            if (definition.includes('GetFileSecurityW')) return native.getFileSecurityW
+            if (definition.includes('SetFileSecurityW')) return native.setFileSecurityW
+            if (definition.includes('ReplaceFileW')) return native.replaceFileW
+            if (definition.includes('GetLastError')) return native.getLastError
+            throw new Error(`unexpected native function: ${definition}`)
+          },
+        }
+      },
     },
   }))
   return import('../src/win32.ts')
@@ -84,6 +87,15 @@ afterEach(() => {
 })
 
 describe('Windows file-security helpers', () => {
+  it('reopens the native bindings after a failed library load', async () => {
+    const descriptor = Buffer.from([1, 2, 3, 4])
+    const beforeLoad = vi.fn().mockImplementationOnce(() => { throw new Error('Win32 library unavailable') })
+    const { readFileDaclWin32 } = await importWithNative(successfulNative(descriptor), beforeLoad)
+
+    await expect(readFileDaclWin32('source')).rejects.toThrow('Win32 library unavailable')
+    await expect(readFileDaclWin32('source')).resolves.toEqual(descriptor)
+  })
+
   it('reads and installs a protected DACL before replacing the destination', async () => {
     const descriptor = Buffer.from([1, 2, 3, 4])
     const native = successfulNative(descriptor)

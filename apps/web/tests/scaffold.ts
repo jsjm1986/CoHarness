@@ -203,6 +203,8 @@ export interface WebScaffold {
 export interface LaunchOptions {
   /** Record actual storage roots inside this isolated Harness home for backup integration scenarios. */
   managedDataInventory?: boolean
+  /** Minimum free bytes reserved by document uploads in this isolated workspace. */
+  documentUploadMinFreeBytes?: number
   /** Compose the optional multi-session workbench; ordinary scenarios exercise single-session fallback. */
   workbench?: boolean
   /** Disable the optional native Open In app rows when the host package is not built in a fixture. */
@@ -482,7 +484,7 @@ export async function launchWebScaffold(options: LaunchOptions = {}): Promise<We
     { id: 'workspace-changes', config: { storageRoot: join(harnessHome, 'workspace-reviews') } },
     // An explicit document root also disables implicit ~/uploads migration.
     // The real store still warms, locks, sweeps and drains inside this world.
-    { id: 'userdoc-local', config: { uploadRoot: documentRoot } },
+    { id: 'userdoc-local', config: { uploadRoot: documentRoot, uploadMinFreeBytes: options.documentUploadMinFreeBytes } },
     // Content search is enabled here although the shipped bundles default it
     // off (`openAt: never`, pinned by apps/cli/tests/lazy-search-startup):
     // the seeded-session scenarios navigate by content search, and these e2e
@@ -1142,10 +1144,32 @@ async function persistSeedSession(
 }
 
 /**
+ * Await the Web client boot's optional-entry settlement signal. Optional
+ * entries activate in a browser task after the renderer mounts, so any
+ * measurement of their contributions — an aria capture or a direct element
+ * count — taken before their startup settles races the contribution pop-in.
+ * Skipped when the document is still in the boot page — boot-state captures
+ * are intentional pre-mount milestones whose scenarios may never mount at
+ * all — or when the document is not the Web client shell at all: the Admin
+ * application shares these helpers and has neither the boot page nor
+ * optional entries.
+ * @param page - the page under test.
+ */
+export async function awaitOptionalEntrySettlement(page: Page): Promise<void> {
+  await page.waitForFunction(
+    () => 'dshOptionalSettled' in document.documentElement.dataset
+      || document.querySelector('[data-dsh-boot]') !== null
+      || !('__DSH_BOOT__' in window),
+    undefined,
+    { timeout: 20_000 },
+  )
+}
+
+/**
  * Capture the region's aria snapshot at a settled milestone: await the
- * optional-entry startup settlement, then poll until two
- * consecutive normalized captures are equal — a single-shot capture races the
- * last React commits. A captured model trigger must be idle: its `aria-busy`
+ * optional-entry startup settlement, then poll until two consecutive
+ * normalized captures are equal — a single-shot capture races the last
+ * React commits. A captured model trigger must be idle: its `aria-busy`
  * loading state does not appear in the aria snapshot and otherwise holds
  * steady across both captures.
  * @param page - the page under test.
@@ -1160,6 +1184,7 @@ export async function captureStableAria(
   workspaceCwd: string,
   paths: readonly AriaPathDecl[] = [],
 ): Promise<string> {
+  await awaitOptionalEntrySettlement(page)
   const region = page.locator(selector).first()
   let previous = normalizeAria(await region.ariaSnapshot(), workspaceCwd, paths)
   await expect.poll(async () => {

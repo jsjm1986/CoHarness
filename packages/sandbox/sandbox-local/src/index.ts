@@ -22,7 +22,7 @@
  */
 
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -37,7 +37,7 @@ import z from '@deepseek-ai/schemastery'
 import { SandboxPreparationError, SandboxProvider, SandboxUnavailableError, canonicalPath } from '@deepseek-ai/dsh-sandbox'
 import type { ConfinedArgv, ConfinedSandboxMode, RunnerFailureRule, SandboxEnforcement, SandboxPolicy } from '@deepseek-ai/dsh-sandbox'
 import type { SessionId } from '@deepseek-ai/dsh-session'
-import { AclWriteGrant, isTempRootInsideWorkspace, registerAclDiagnosisSkill, tempWriteSid, workspaceWriteSid } from '@deepseek-ai/dsh-sandbox-windows-acl'
+import { AclWriteGrant, isTempRootInsideWorkspace, registerAclDiagnosisSkill, retireAclJobs, tempWriteSid, workspaceWriteSid } from '@deepseek-ai/dsh-sandbox-windows-acl'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import { bwrapProfileArgs, landlockProfileArgs, seatbeltProfileArgs } from './profiles.ts'
 
@@ -165,6 +165,7 @@ type SelectedRunner = { runner: 'bwrap' | 'landlock' | 'seatbelt' | 'windows-acl
 /** One live session/workspace pair's private temp directory and capability. */
 interface AclTempCapability {
   dir: string
+  jobs: string
   writeSid: string
   grant: AclWriteGrant
 }
@@ -182,15 +183,13 @@ const PLATFORM_CHAINS: Record<string, readonly SelectedRunner['runner'][]> = {
   linux: ['bwrap', 'landlock'],
   darwin: ['seatbelt'],
   // The Windows restricted-token runner (@deepseek-ai/dsh-sandbox-windows-acl):
-  // a sole candidate, selected without a probe — its execution-time refusal
-  // fails closed through its stderr signature (windows-acl-run:) and exit 127.
+  // a sole candidate, selected without a probe.
   win32: ['windows-acl'],
 }
 
 /**
  * Enforcement completeness a rung claims when selected WITHOUT a probe (a
- * chain of one). `bwrap` and Seatbelt govern every promised file effect by
- * construction, so the claim is a profile fact; `landlock` is listed for the
+ * chain of one). `landlock` is listed for the
  * table's totality but is unreachable without a probe (the Linux chain has
  * two rungs, so it is only ever selected through its probe, whose report is
  * what distinguishes full from per-ABI-partial — and the launcher additionally
@@ -199,7 +198,8 @@ const PLATFORM_CHAINS: Record<string, readonly SelectedRunner['runner'][]> = {
 const STATIC_ENFORCEMENT: Record<SelectedRunner['runner'], SandboxEnforcement> = {
   bwrap: 'full',
   landlock: 'full',
-  seatbelt: 'full',
+  // External services can act with their own authority outside the process profile.
+  seatbelt: 'partial',
   // Everyone stays in both restricting lists for process initialization, but
   // the Low label denies the write authority it used to confer. NTFS hard
   // links still alias a granted workspace file to a path outside it, reads
@@ -237,17 +237,15 @@ const DENIAL_SIGNATURES = {
 
 /** The windows-acl runner's documented failure exit (its own RUNNER_FAILURE_EXIT contract, distinct from Landlock's 125). */
 const WINDOWS_ACL_RUNNER_FAILURE_EXIT = 127
+/** The runner caps its report at 2,048 UTF-16 code units. */
+const MAX_WINDOWS_ACL_REPORT_BYTES = 6_144
 
 /**
  * Runner-owned fatal diagnostics. Landlock has a versioned exit-125 plus
  * fatal-line launcher-failure contract. Bubblewrap's current fatal paths exit
  * 1 but its public contract does not reserve that status, while sandbox-exec
  * publishes no launcher-failure status; those backends remain signature-only.
- * The windows-acl runner prints `windows-acl-run: <detail>` on every
- * runner-side failure and exits 127 — the rule is exit-gated on that status
- * so a confined command that merely PRINTS the signature (or a runner
- * cleanup failure reported on a non-zero child exit) is never misclassified
- * as "the command did not run". Keep the Landlock tuple aligned with the
+ * Keep the Landlock tuple aligned with the
  * assembled snapshot fixture at
  * `packages/test-support/session-snapshot/tests/fixtures/partial-landlock-sandbox.ts`.
  */
@@ -259,8 +257,7 @@ const RUNNER_FAILURE_RULES = {
     informationalLines: [`${LAUNCHER_BIN}: partial enforcement (older Landlock ABI)`],
   }],
   seatbelt: [{ fatalSignatures: ['sandbox-exec: '] }],
-  'windows-acl': [{ allowedExitCodes: [WINDOWS_ACL_RUNNER_FAILURE_EXIT], fatalSignatures: ['windows-acl-run: '] }],
-} as const satisfies Record<SelectedRunner['runner'], readonly RunnerFailureRule[]>
+} as const satisfies Record<Exclude<SelectedRunner['runner'], 'windows-acl'>, readonly RunnerFailureRule[]>
 
 /**
  * Local process-sandbox provider. Registers as `ctx.sandbox`. Caches the
@@ -295,6 +292,7 @@ export class LocalSandboxProvider extends SandboxProvider {
    */
   private readonly workspaceGrants = new Map<string, AclWriteGrant>()
   private readonly tempCapabilities = new Map<string, AclTempCapability>()
+  private retired = false
 
   constructor(ctx: Context, config: Config) {
     super(ctx)
@@ -326,9 +324,7 @@ export class LocalSandboxProvider extends SandboxProvider {
     // shutdown leaves no temp ACEs behind (workspace ACEs stand by design —
     // the reuse cache; an unclean shutdown leaves them for the next
     // provision's exact-ACE skip).
-    ctx.effect(() => () => {
-      this.revokeAclGrants()
-    })
+    ctx.effect(() => () => this.revokeAclGrants())
   }
 
   /**
@@ -339,12 +335,16 @@ export class LocalSandboxProvider extends SandboxProvider {
    * @param argv - the exact argv the caller is about to spawn.
    * @param policy - the file-effect policy this execution runs under.
    * @param signal - cancellation before policy resolution or grant creation.
+   * @param options - request a private Windows startup report owned by the caller until settlement.
    * @returns the wrapped argv plus the selected backend's enforcement completeness, denial
    *   signatures, and structured runner-failure rules; throws the fail-closed
    *   `SANDBOX_UNAVAILABLE` error when the platform has no usable runner.
    */
-  async confine(argv: readonly string[], policy: SandboxPolicy, signal?: AbortSignal): Promise<ConfinedArgv> {
+  async confine(
+    argv: readonly string[], policy: SandboxPolicy, signal?: AbortSignal, options?: { reportStartupFailure?: boolean },
+  ): Promise<ConfinedArgv> {
     signal?.throwIfAborted()
+    if (this.retired) throw new SandboxUnavailableError(policy.mode, 'The local sandbox provider is retiring.')
     policy = { ...policy, workspaceRoot: canonicalPath(policy.workspaceRoot) }
     if (this.runnerCommand !== undefined) {
       return Promise.resolve<ConfinedArgv>({
@@ -355,6 +355,15 @@ export class LocalSandboxProvider extends SandboxProvider {
       })
     }
     const selected = this.selectRunner(policy.mode)
+    if (selected.runner === 'windows-acl') {
+      const launch = this.windowsAclRunner(policy, options?.reportStartupFailure === true)
+      return {
+        ...launch,
+        argv: [...launch.argv, '--', ...argv],
+        enforcement: selected.enforcement,
+        denialSignatures: DENIAL_SIGNATURES['windows-acl'],
+      }
+    }
     const runnerArgv = this.runnerArgv(selected.runner, policy)
     return Promise.resolve<ConfinedArgv>({
       argv: [...runnerArgv, '--', ...argv],
@@ -365,12 +374,11 @@ export class LocalSandboxProvider extends SandboxProvider {
   }
 
   /** The selected rung's runner invocation (program + profile arguments) for one policy. */
-  private runnerArgv(runner: SelectedRunner['runner'], policy: SandboxPolicy): string[] {
+  private runnerArgv(runner: Exclude<SelectedRunner['runner'], 'windows-acl'>, policy: SandboxPolicy): string[] {
     switch (runner) {
       case 'bwrap': return ['bwrap', ...bwrapProfileArgs(policy)]
       case 'landlock': return [this.landlockLauncher(), ...landlockProfileArgs(policy)]
       case 'seatbelt': return [this.seatbeltExec(), ...seatbeltProfileArgs(policy)]
-      case 'windows-acl': return this.windowsAclRunnerArgv(policy)
       default: return assertNever(runner)
     }
   }
@@ -387,27 +395,82 @@ export class LocalSandboxProvider extends SandboxProvider {
    * Additional directory grants apply only to harness filesystem operations
    * on Windows; process confinement keeps the workspace and private temp grants.
    * @param policy - the resolved per-call policy.
-   * @returns the runner invocation.
+   * @param reportStartupFailure - allocate a report for a consumer that observes this runner's outcome.
+   * @returns one invocation and, when requested, its startup report reader and disposer.
    */
-  private windowsAclRunnerArgv(policy: SandboxPolicy): string[] {
-    const sessionId = policy.sessionId
-    if (sessionId === undefined || policy.mode === 'read-only') {
-      return [
-        ...this.windowsAclRunnerInvocation(),
-        '--workspace', policy.workspaceRoot,
-        '--temp', tmpdir(),
-        '--mode', policy.mode,
-      ]
-    }
-    const temp = this.materializeAclGrant(sessionId, policy.workspaceRoot)
-    return [
-      ...this.windowsAclRunnerInvocation(),
+  private windowsAclRunner(
+    policy: SandboxPolicy, reportStartupFailure: boolean,
+  ): Pick<ConfinedArgv, 'argv' | 'runnerFailureRules' | 'releaseStartupFailureReport'> {
+    const runner = this.windowsAclRunnerInvocation()
+    const temp = policy.sessionId === undefined || policy.mode === 'read-only'
+      ? undefined
+      : this.materializeAclGrant(policy.sessionId, policy.workspaceRoot)
+    const report = reportStartupFailure ? this.createStartupFailureReport() : undefined
+    const argv = [
+      ...runner,
+      ...report === undefined ? [] : ['--failure-report', report.path],
       '--workspace', policy.workspaceRoot,
-      '--temp', temp.dir,
+      '--temp', temp?.dir ?? tmpdir(),
       '--mode', policy.mode,
-      '--write-sid', workspaceWriteSid(policy.workspaceRoot),
-      '--temp-write-sid', temp.writeSid,
+      ...temp === undefined ? [] : [
+        '--write-sid', workspaceWriteSid(policy.workspaceRoot),
+        '--temp-write-sid', temp.writeSid,
+        '--job-control', temp.jobs,
+      ],
     ]
+    return {
+      argv,
+      runnerFailureRules: report === undefined ? [] : [report.rule],
+      ...report === undefined ? {} : { releaseStartupFailureReport: report.release },
+    }
+  }
+
+  /** Own the outcome independently of the provider's write-grant retirement. */
+  private createStartupFailureReport(): { path: string; rule: RunnerFailureRule; release: () => void } {
+    let directory: string
+    try {
+      directory = mkdtempSync(join(tmpdir(), 'dsh-acl-report-'))
+    } catch (error) {
+      throw aclPreparationFailure('runner report directory creation', error)
+    }
+    const path = join(directory, 'startup.failure')
+    const logger = this.ctx.logger
+    let released = false
+    const release = (): void => {
+      if (released) return
+      try {
+        rmSync(directory, { recursive: true, force: true })
+        released = true
+      } catch (error) {
+        logger.warn('sandbox-local: could not remove Windows ACL startup evidence', error)
+      }
+    }
+    let inspected = false
+    let detail: string | undefined
+    const readStartupFailure = (): string | undefined => {
+      if (inspected) return detail
+      inspected = true
+      try {
+        if (!lstatSync(path).isFile()) throw new Error('Windows ACL startup report is not a regular file')
+        const descriptor = openSync(path, 'r')
+        try {
+          const buffer = Buffer.allocUnsafe(MAX_WINDOWS_ACL_REPORT_BYTES + 1)
+          const size = readSync(descriptor, buffer)
+          if (size > MAX_WINDOWS_ACL_REPORT_BYTES) throw new Error('Windows ACL startup report exceeds its size limit')
+          detail = buffer.toString('utf8', 0, size)
+        } finally {
+          closeSync(descriptor)
+        }
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+          logger.warn('sandbox-local: could not read Windows ACL startup evidence', error)
+        }
+      } finally {
+        release()
+      }
+      return detail
+    }
+    return { path, rule: { allowedExitCodes: [WINDOWS_ACL_RUNNER_FAILURE_EXIT], fatalSignatures: [], readStartupFailure }, release }
   }
 
   /**
@@ -474,8 +537,12 @@ export class LocalSandboxProvider extends SandboxProvider {
       throw aclPreparationFailure('private temp directory creation', error)
     }
     const tempSid = tempWriteSid(tempDir)
+    const jobs = `${tempDir}.jobs`
+    let preparedJobs = false
     let grant: AclWriteGrant | undefined
     try {
+      mkdirSync(jobs, { mode: 0o700 })
+      preparedJobs = true
       grant = AclWriteGrant.create(tempSid)
       grant.add(tempDir)
     } catch (error) {
@@ -487,6 +554,10 @@ export class LocalSandboxProvider extends SandboxProvider {
           cleanupFailures.push(cleanupError)
         }
       }
+      if (preparedJobs) {
+        try { rmSync(jobs, { recursive: true, force: true }) }
+        catch (cleanupError) { cleanupFailures.push(cleanupError) }
+      }
       try {
         this.removeTempDir(tempDir)
       } catch (cleanupError) {
@@ -494,7 +565,7 @@ export class LocalSandboxProvider extends SandboxProvider {
       }
       throw aclPreparationFailure('temp grant materialization', error, cleanupFailures)
     }
-    const capability = { dir: tempDir, writeSid: tempSid, grant }
+    const capability = { dir: tempDir, jobs, writeSid: tempSid, grant }
     this.tempCapabilities.set(key, capability)
     return capability
   }
@@ -503,33 +574,44 @@ export class LocalSandboxProvider extends SandboxProvider {
    * Dispose every write grant (provider dispose): the revocable temp ACEs
    * are revoked, the private temp directories this provider created are
    * removed, and every SID allocation is freed; the standing workspace ACEs
-   * stay (the reuse cache). Cleanup failures are reported, not thrown:
-   * cordis teardown must not be aborted by grant cleanup. A crash skips all
-   * of it, but a new provider never reuses the residue's random path or SID;
-   * OS temp hygiene (or manual removal) eventually reclaims it.
+   * stay (the reuse cache). An undrained Job keeps its retired grant and
+   * ownership records available for cleanup retry.
    */
-  private revokeAclGrants(): void {
+  private async revokeAclGrants(): Promise<void> {
+    this.retired = true
     if (this.workspaceGrants.size === 0 && this.tempCapabilities.size === 0) return
     const failures: unknown[] = []
-    for (const grant of [...this.workspaceGrants.values(), ...[...this.tempCapabilities.values()].map(capability => capability.grant)]) {
+    const blockedRetirements: unknown[] = []
+    for (const grant of this.workspaceGrants.values()) {
       try {
         grant.dispose()
       } catch (error) {
         failures.push(error)
       }
     }
-    for (const { dir } of this.tempCapabilities.values()) {
+    await Promise.all([...this.tempCapabilities].map(async ([key, { dir, jobs, grant }]) => {
+      try {
+        await retireAclJobs(jobs)
+      } catch (error) {
+        blockedRetirements.push(error)
+        return
+      }
+      try { grant.dispose() } catch (error) { failures.push(error) }
       try {
         this.removeTempDir(dir)
       } catch (error) {
         failures.push(error)
       }
-    }
+      try { rmSync(jobs, { recursive: true, force: true }) } catch (error) { failures.push(error) }
+      this.tempCapabilities.delete(key)
+    }))
     this.workspaceGrants.clear()
-    this.tempCapabilities.clear()
     if (failures.length > 0) {
       this.ctx.logger.warn(`sandbox-local: windows-acl grant cleanup completed with ${failures.length} failure(s)`)
       for (const error of failures) this.ctx.logger.warn(error)
+    }
+    if (blockedRetirements.length > 0) {
+      throw new AggregateError(blockedRetirements, 'sandbox-local: retired Windows ACL grants still have unconfirmed Jobs')
     }
   }
 
@@ -568,12 +650,6 @@ export class LocalSandboxProvider extends SandboxProvider {
 
   /** One rung's functional probe (each at most once, via the chain walk). */
   private probeRunner(runner: SelectedRunner['runner']): SandboxEnforcement | 'unusable' {
-    // bwrap's mount profile and Seatbelt's deny-file-write* profile govern
-    // every promised file effect by construction, so their passing probes
-    // are always full enforcement; the Landlock launcher's probe report
-    // distinguishes full from per-ABI-partial, while windows-acl is always
-    // partial for its documented hard-link, unconfined-read, and
-    // AppContainer-ACL boundaries.
     switch (runner) {
       case 'bwrap': {
         const probe = this.internals.probeBwrap ?? (() => defaultProbeBwrap(this.probeTimeoutMs))
@@ -585,7 +661,7 @@ export class LocalSandboxProvider extends SandboxProvider {
       }
       case 'seatbelt': {
         const probe = this.internals.probeSeatbelt ?? (exec => defaultProbeSeatbelt(exec, this.probeTimeoutMs))
-        return probe(this.seatbeltExec()) ? 'full' : 'unusable'
+        return probe(this.seatbeltExec()) ? STATIC_ENFORCEMENT.seatbelt : 'unusable'
       }
       case 'windows-acl': {
         const probe = this.internals.probeWindowsAcl

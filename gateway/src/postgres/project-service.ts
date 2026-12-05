@@ -1,9 +1,10 @@
+import { mkdirSharedProject } from '../shared-project-directory.ts'
 import { randomUUID } from 'node:crypto'
 import { localProjectDisplays,type NodeProjectCreation,type ProjectContentRef } from '../node-content-projects.ts'
 import { projectNamePolicy, reserveProjectName,withProjectNameProof,type ProjectNameMacAuthority, type ProjectNameRequest } from '../node-content-project-names.ts'
 import { NodeContentUnavailable,type NodeContentBinding,type NodeContentStore } from '../node-content-store.ts'
 import { realpathSync } from 'node:fs'
-import { mkdir, realpath, rm } from 'node:fs/promises'
+import { realpath, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { PoolClient } from 'pg'
 import { CollaborationDeniedError } from '../collaboration.ts'
@@ -171,12 +172,12 @@ export class PostgresProjectService {
     if (input.actorUserId !== undefined && (input.actorUserId !== input.ownerUserId
       || input.createdBy !== undefined && input.createdBy !== input.actorUserId)) throw new CollaborationDeniedError('forbidden')
     const name = normalizeProjectName(input.name)
-    await mkdir(this.cfg.userProjectsRoot, { recursive: true, mode: 0o770 })
+    await mkdirSharedProject(this.cfg.userProjectsRoot, true)
     let canonical: string | undefined
     for (let attempt = 0; attempt < 8; attempt += 1) {
       const candidate = join(this.cfg.userProjectsRoot, `${managedSlug(name)}-${randomUUID().slice(0, 12)}`)
       try {
-        await mkdir(candidate, { mode: 0o770 })
+        await mkdirSharedProject(candidate, false)
         canonical = await realpath(candidate)
         break
       } catch (error) {
@@ -233,7 +234,10 @@ export class PostgresProjectService {
         if (input.ownerUserId !== null && owner === null) throw new Error(`unknown user ${String(input.ownerUserId)}`)
         if (input.actorUserId !== undefined) await this.assertOrganizationActive(client)
         const canonical = input.resolveDirectory()
-        await this.assertNotReserved(client, canonical, input.origin === 'user')
+        await this.assertNotReserved(client, canonical, {
+          allowUserProjectsRoot: input.origin === 'user',
+          assignedSteward: input.kind === 'steward',
+        })
         const names=await projectNamePolicy(client,this.context.organizationId)
         const request:ProjectNameRequest={organizationId:this.context.organizationId,nodeId:this.context.nodeId,projectId,actorUserId:input.actorUserId,operation:'create',name:input.name}
         // Steward names are system-generated and reserved; each node seeds its
@@ -993,8 +997,9 @@ export class PostgresProjectService {
     return grants
   }
 
-  private async assertNotReserved(queryable: Queryable, canonical: string, allowUserProjectsRoot: boolean): Promise<void> {
-    assertProjectImportPathAllowed(this.cfg, canonical, { allowUserProjectsRoot })
+  private async assertNotReserved(queryable: Queryable, canonical: string,
+    options: Parameters<typeof assertProjectImportPathAllowed>[2]): Promise<void> {
+    assertProjectImportPathAllowed(this.cfg, canonical, options)
     const users = await queryable.query<{ username: string; home_path: string }>(
       `SELECT u.username::text,a.home_path FROM harness.users u JOIN harness.node_user_accounts a
         ON a.organization_id=u.organization_id AND a.user_id=u.id AND a.node_id=$2 WHERE u.organization_id=$1`,

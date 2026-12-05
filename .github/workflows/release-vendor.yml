@@ -128,7 +128,7 @@ jobs:
         with:
           external: npm-pack
           status: ${{ job.status }}
-          command: pnpm run release:verify-packed-install --family vendor
+          command: pnpm run release:verify-packed-install --family vendor --from dist/npm-vendor
 
       - uses: actions/upload-artifact@v7
         with:

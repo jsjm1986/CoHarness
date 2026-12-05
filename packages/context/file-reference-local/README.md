@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 Local-filesystem implementation of `ctx.fileReferences`. It maintains one bounded `WorkspaceFileSearch` per agent, rooted at that Session's current working directory through the required `ctx.workingDirectory` service; a directory change discards the previous index so the next completion searches the new directory. The index ranks direct directory listings for queries containing `/`, otherwise fuzzy-ranks a bounded recursive index; it never follows directory symlinks.
 
-Tool-result events invalidate the addressed agent's reusable index so later completion observes likely workspace mutations. Agent disposal releases that index and its scoped prompt contribution; plugin disposal awaits every prompt fiber and releases all cached searches. Cleanup also accepts a registration that its Agent scope has already disposed.
+Tool-result events invalidate the addressed agent's reusable index so later completion observes likely workspace mutations. Agent disposal releases that index and its scoped prompt contribution; plugin disposal waits for prompt cleanup and in-flight index scans. Cleanup also accepts a registration that its Agent scope has already disposed.
 
 ## Summary
 
@@ -30,7 +30,7 @@ Agents and host UIs can complete `@file` mentions with ranked paths from each ag
 | Key | Default | Contract |
 |---|---:|---|
 | `maxResults` | `20` | Maximum ranked candidates returned for one query. |
-| `maxEntries` | `10000` | Maximum files and directories indexed per agent workspace. |
+| `maxEntries` | `50000` | Maximum files and directories indexed per agent workspace. |
 | `excludedDirectories` | `[".git", "node_modules"]` | Directory basenames omitted from traversal and candidates. |
 
 Every numeric value must be a positive safe integer. Excluded names must be non-empty basenames without `/` or `\`.

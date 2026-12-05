@@ -1,11 +1,11 @@
 /** Owner-private state-file checks: POSIX mode/uid and Windows ACL equivalence. */
 import { execFile } from 'node:child_process'
-import { chmod, mkdtemp, open, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, open, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, describe, expect, it } from 'vitest'
-import { privateFileState, syncStateDirectory, tightenPrivateFileAcl } from '../src/node-private-file.ts'
+import { privateFileState, protectedDirectoryState, syncStateDirectory, tightenPrivateFileAcl } from '../src/node-private-file.ts'
 
 const releases: Array<() => Promise<void>> = []
 afterEach(async () => {
@@ -43,6 +43,17 @@ describe.skipIf(process.platform === 'win32')('POSIX private state files', () =>
 
 describe.skipIf(process.platform !== 'win32')('Windows private state files', () => {
   const icacls = promisify(execFile)
+
+  it('opens and protects the exact Windows path with spaces and punctuation', async () => {
+    const root = await directory(), project = join(root, "Team's review [2026]")
+    await mkdir(project)
+    await tightenPrivateFileAcl(project)
+    expect(await protectedDirectoryState(project, await stat(project), undefined, root)).toBe('protected')
+    const file = join(project, 'state settings.json')
+    await writeFile(file, '{}')
+    await tightenPrivateFileAcl(file)
+    expect(await probe(file)).toBe('private')
+  })
 
   it('accepts a caller-only ACL and rejects widened or absent grants', async () => {
     const root = await directory(), file = join(root, 'state.json')

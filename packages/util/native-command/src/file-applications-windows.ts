@@ -242,10 +242,12 @@ public static class DshFileAssociations {
  * @param application - registered handler to invoke; null requests the application list.
  * @param signal - caller cancellation.
  * @param run - native command runner.
+ * @param translateScript - maps the script into the Windows filesystem view for WSL.
  * @returns adapter output; query mode emits a JSON array.
  */
 export async function windowsFileApplications(
   path: string, application: string | null, signal: AbortSignal, run: NativeCommandRunner,
+  translateScript?: (path: string) => Promise<string>,
 ): Promise<string> {
   const encodedPath = Buffer.from(path).toString('base64')
   const encodedApplication = Buffer.from(application ?? '').toString('base64')
@@ -266,8 +268,9 @@ ${application === null ? 'ConvertTo-Json -InputObject @([DshFileAssociations]::L
   const scriptPath = join(directory, 'associations.ps1')
   try {
     await writeFile(scriptPath, `\uFEFF${script}`, 'utf8')
+    const windowsScript = translateScript === undefined ? scriptPath : await translateScript(scriptPath)
     const result = await run('powershell.exe', [
-      '-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass', '-File', scriptPath,
+      '-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass', '-File', windowsScript,
     ], signal, 'hidden')
     return result.stdout
   } finally {

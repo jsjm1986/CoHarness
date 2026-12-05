@@ -2,12 +2,13 @@ import { mkdtemp, mkdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { Pool } from 'pg'
 import type { RuntimeId } from '../src/runtime-catalog.ts'
-import { createPostgresPool, runMigrations } from '../src/postgres/database.ts'
+import { createPostgresPool, runMigrations, transaction } from '../src/postgres/database.ts'
 import { resolvePostgresRuntimeContext, type PostgresRuntimeContext } from '../src/postgres/runtime-context.ts'
 import { PostgresProjectService } from '../src/postgres/project-service.ts'
+import { lockProjectManagement } from '../src/postgres/project-management-authority.ts'
 import { PostgresCollaborationService } from '../src/postgres/collaboration-service.ts'
 import { PostgresInstanceRepository } from '../src/postgres/instance-repository.ts'
 import { PostgresPluginState } from '../src/plugin-state.ts'
@@ -34,6 +35,8 @@ describe('stewardPolicyOwner', () => {
 
 describePg('PostgreSQL steward space', () => {
   let pool: Pool
+  let reader: Pool
+  let readerName: string
   let root: string
   let organizationId: string
   let context: PostgresRuntimeContext
@@ -85,13 +88,15 @@ describePg('PostgreSQL steward space', () => {
   }
 
   /** Record a granted approval response plus the tool/call event the ask rode on. */
-  const addApproval = async (sessionId: string, responderInternalId: string, sql = 'UPDATE harness.projects SET name=name'): Promise<string> => {
+  const addApproval = async (sessionId: string, responderInternalId: string, sql = 'UPDATE harness.projects SET name=name',
+    call: { name?: string; dry_run?: boolean } = {}): Promise<string> => {
     const approvalId = randomUUID()
     const callId = randomUUID()
     const runtimeId = sessionRuntimes.get(sessionId)
     if (runtimeId === undefined) throw new Error('Approval fixture Session has no allocation')
-    const event = JSON.stringify({ type: 'tool/call', data: { callId, arguments: JSON.stringify({ sql }) } })
-    const queryFields = JSON.stringify({ callId, argumentsJson: JSON.stringify(JSON.stringify({ sql })) })
+    const args = JSON.stringify({ sql, dry_run: call.dry_run })
+    const event = JSON.stringify({ type: 'tool/call', data: { callId, name: call.name ?? 'steward_query', arguments: args } })
+    const queryFields = JSON.stringify({ callId, argumentsJson: JSON.stringify(args) })
     await pool.query(`INSERT INTO harness.conversation_events(organization_id,runtime_id,session_id,seq,event_type,occurred_at,event,payload_bytes,query_fields)
       SELECT $4,$5,$1,COALESCE(MAX(seq),-1)+1,'tool/call',now(),$2::json,$3,$6::jsonb
       FROM harness.conversation_events WHERE session_id=$1`,
@@ -110,6 +115,13 @@ describePg('PostgreSQL steward space', () => {
     const slug = `steward-${randomUUID()}`, nodeName = randomUUID()
     organizationId = (await pool.query<{ id: string }>(
       `INSERT INTO harness.organizations(slug,display_name) VALUES($1,'Steward') RETURNING id`, [slug])).rows[0]!.id
+    readerName = (await pool.query<{ reader: string }>('SELECT harness.provision_steward_reader($1) reader', [slug])).rows[0]!.reader
+    const readerPassword = randomUUID()
+    await pool.query(`ALTER ROLE "${readerName}" PASSWORD '${readerPassword}'`)
+    const readerUrl = new URL(DATABASE_URL!)
+    readerUrl.username = readerName
+    readerUrl.password = readerPassword
+    reader = createPostgresPool(readerUrl.toString(), { max: 1 })
     await pool.query('INSERT INTO harness.compute_nodes(organization_id,name) VALUES($1,$2)', [organizationId, nodeName])
     admin = await addUser('steward-admin', 'admin')
     admin2 = await addUser('steward-admin2', 'admin')
@@ -123,7 +135,7 @@ describePg('PostgreSQL steward space', () => {
     collaboration = new PostgresCollaborationService(context)
     instances = new PostgresInstanceRepository(context, 41_000)
     pluginState = new PostgresPluginState(context)
-    stewardQueries = new StewardQueryService(context, true, context.pool)
+    stewardQueries = new StewardQueryService(context, true, context.pool, reader)
     stewardAccess = new StewardAccess(context)
 
     const steward = await projects.ensureSteward({ name: 'Steward', path: workspace })
@@ -148,6 +160,10 @@ describePg('PostgreSQL steward space', () => {
 
   afterAll(async () => {
     const failures: unknown[] = []
+    try {
+      await reader?.end()
+      if (readerName !== undefined) await pool.query(`DROP OWNED BY "${readerName}"; DROP ROLE "${readerName}"`)
+    } catch (error) { failures.push(error) }
     try { await pool?.end() } catch (error) { failures.push(error) }
     if (root !== undefined) {
       try { await rm(root, { recursive: true, force: true }) } catch (error) { failures.push(error) }
@@ -342,6 +358,49 @@ describePg('PostgreSQL steward space', () => {
     expect(mirror.rows.some(row => row.outcome === 'success')).toBe(true)
   })
 
+  it('reads operational rows using the organization database login and preserves separate approved writes', async () => {
+    const privileges = await reader.query(`SELECT
+      has_function_privilege('harness.retirement_source_cluster()','EXECUTE') retirement,
+      has_column_privilege('harness.projects','name','UPDATE') rename`)
+    expect(privileges.rows).toEqual([{ retirement: false, rename: true }])
+    expect((await reader.query('UPDATE harness.projects SET name=name')).rowCount).toBe(0)
+    expect((await pool.query(`SELECT cmd,permissive FROM pg_policies
+      WHERE schemaname='harness' AND tablename='projects' AND policyname='steward_projects_no_reader_updates'`)).rows)
+      .toEqual([{ cmd: 'UPDATE', permissive: 'RESTRICTIVE' }])
+    const foreign = (await pool.query<{ id: string }>(`INSERT INTO harness.organizations(slug,display_name)
+      VALUES($1,'Other Steward fixture') RETURNING id`, [`steward-other-${randomUUID()}`])).rows[0]!.id
+    await pool.query(`INSERT INTO harness.projects(organization_id,name) VALUES($1,'Other project')`, [foreign])
+    const subject = { organizationId, projectInternalId: stewardInternalId, runtimeId: stewardRuntimeId, generation: 1 }
+    const sql = 'SELECT DISTINCT organization_id FROM harness.projects'
+    expect((await stewardQueries.query(subject, { sql, dryRun: false, rowLimit: 10 })).rows)
+      .toEqual([{ organization_id: organizationId }])
+    const unconfigured = new StewardQueryService(context, true, context.pool)
+    const ownerAsReader = new StewardQueryService(context, true, context.pool, context.pool)
+    for (const service of [unconfigured, ownerAsReader]) {
+      await expect(service.query(subject, { sql, dryRun: false, rowLimit: 10 }))
+        .rejects.toMatchObject({ status: 503, code: 'steward-reader-unavailable' })
+      await expect(service.query(subject, { sql, dryRun: true, rowLimit: 10 }))
+        .rejects.toMatchObject({ status: 503, code: 'steward-reader-unavailable' })
+    }
+    expect((await pool.query(`SELECT name FROM harness.projects WHERE organization_id=$1`, [foreign])).rows)
+      .toEqual([{ name: 'Other project' }])
+  })
+
+  it('accepts only approval for executing the recorded Steward query', async () => {
+    await qualify(admin.publicId, true)
+    const subject = { organizationId, projectInternalId: stewardInternalId, runtimeId: stewardRuntimeId, generation: 1 }
+    const session = await addConversation(stewardInternalId, admin.id, 'project')
+    const sql = 'UPDATE harness.projects SET name=name WHERE false'
+    for (const call of [{ name: 'other_tool' }, { dry_run: true }]) {
+      const approvalId = await addApproval(session, admin.id, sql, call)
+      await expect(stewardQueries.query(subject, { sql, dryRun: false, approvalId, rowLimit: 1 }))
+        .rejects.toMatchObject({ code: 'steward-approval-invalid' })
+    }
+    const approvalId = await addApproval(session, admin.id, sql, { dry_run: false })
+    await expect(stewardQueries.query(subject, { sql, dryRun: false, approvalId, rowLimit: 1 }))
+      .resolves.toMatchObject({ classification: 'write', rowCount: 0 })
+  })
+
   it('executes a read-only CTE and requires exact one-use approval for a modifying CTE', async () => {
     const subject = { organizationId, projectInternalId: stewardInternalId, runtimeId: stewardRuntimeId, generation: 1 }
     const read = await stewardQueries.query(subject, { sql: 'WITH t AS (SELECT 1 AS one) SELECT * FROM t',
@@ -370,13 +429,12 @@ describePg('PostgreSQL steward space', () => {
     await expect(stewardQueries.query(subject, {
       sql: 'EXPLAIN ANALYZE UPDATE harness.projects SET name=name WHERE false', dryRun: false, rowLimit: 500,
     })).rejects.toMatchObject({ status: 403, code: 'steward-approval-required' })
-    await expect(stewardQueries.query(subject, {
-      sql: 'SELECT id FROM harness.projects WHERE false FOR UPDATE', dryRun: false, rowLimit: 500,
-    })).rejects.toThrow(/read-only transaction/)
+    const sql = 'SELECT id FROM harness.projects WHERE false FOR UPDATE'
+    await expect(stewardQueries.query(subject, { sql, dryRun: false, rowLimit: 500 })).rejects.toThrow(/read-only transaction/)
 
     const journal = await pool.query<{ count: string }>(
       `SELECT COUNT(*)::text count FROM harness.steward_query_log
-      WHERE organization_id=$1 AND classification='read' AND status='error'`, [organizationId])
+      WHERE organization_id=$1 AND classification='read' AND status='error' AND statement=$2`, [organizationId, sql])
     expect(Number(journal.rows[0]!.count)).toBe(1)
   })
 
@@ -393,6 +451,9 @@ describePg('PostgreSQL steward space', () => {
       "SELECT '/* ', pg_sleep(60), ' */'",
       "SELECT E'\\'', pg_sleep(60), ''",
       'SELECT U&"pg_\\0073leep"(60)',
+      ...['pg_sleep_for', 'pg_sleep_until', 'pg_advisory_xact_lock', 'pg_advisory_xact_lock_shared',
+        'pg_try_advisory_xact_lock', 'pg_try_advisory_xact_lock_shared', 'query_to_xml', 'query_to_xmlschema',
+        'query_to_xml_and_xmlschema', 'pg_notify'].map(name => `SELECT 1 AS "${name}"`),
     ]
     for (const sql of deniedStatements) {
       await expect(stewardQueries.query(subject, { sql, dryRun: false, rowLimit: 1 }))
@@ -538,11 +599,26 @@ describePg('PostgreSQL steward space', () => {
   it('keeps single-statement SHOW, empty reads and quoted semicolons valid', async () => {
     const subject = { organizationId, projectInternalId: stewardInternalId, runtimeId: stewardRuntimeId, generation: 1 }
     const show = await stewardQueries.query(subject, { sql: 'SHOW is_superuser', dryRun: false, rowLimit: 1 })
-    expect(show).toMatchObject({ columns: ['is_superuser'], rows: [{ is_superuser: 'on' }], rowCount: 1, truncated: false })
+    expect(show).toMatchObject({ columns: ['is_superuser'], rows: [{ is_superuser: 'off' }], rowCount: 1, truncated: false })
     const empty = await stewardQueries.query(subject, { sql: 'SELECT 1 AS value WHERE false', dryRun: false, rowLimit: 1 })
     expect(empty).toMatchObject({ columns: ['value'], rows: [], rowCount: 0, truncated: false })
     const quoted = await stewardQueries.query(subject, { sql: "SELECT '; COMMIT;' AS value", dryRun: false, rowLimit: 1 })
     expect(quoted.rows).toEqual([{ value: '; COMMIT;' }])
+  })
+
+  it('returns results and plans before releasing the rolled-back read transaction', async () => {
+    const subject = { organizationId, projectInternalId: stewardInternalId, runtimeId: stewardRuntimeId, generation: 1 }
+    const client = await reader.connect()
+    const query = vi.spyOn(client, 'query')
+    client.release()
+    try {
+      const sql = 'SELECT 1 AS value'
+      await expect(stewardQueries.query(subject, { sql, dryRun: false, rowLimit: 1 })).resolves.toMatchObject({ rows: [{ value: 1 }] })
+      await expect(stewardQueries.query(subject, { sql, dryRun: true, rowLimit: 1 })).resolves.toMatchObject({ plan: expect.any(Array) })
+      expect(query.mock.calls.map(call => call[0]).filter(statement => typeof statement === 'string'
+        && ['BEGIN READ ONLY', 'COMMIT', 'ROLLBACK', 'DISCARD ALL'].includes(statement)))
+        .toEqual(['BEGIN READ ONLY', 'ROLLBACK', 'DISCARD ALL', 'BEGIN READ ONLY', 'ROLLBACK', 'DISCARD ALL'])
+    } finally { query.mockRestore() }
   })
 
   it('drains write RETURNING rows without returning them or losing the affected count', async () => {
@@ -560,7 +636,7 @@ describePg('PostgreSQL steward space', () => {
   it('journals reads, plans, errors and denials with a one-connection pool', async () => {
     const single = createPostgresPool(DATABASE_URL!, { max: 1, connectionTimeoutMillis: 1000 })
     try {
-      const service = new StewardQueryService({ ...context, pool: single }, true, single)
+      const service = new StewardQueryService({ ...context, pool: single }, true, single, reader)
       const sql = 'SELECT 1 AS single_connection_read'
       const subject = { organizationId, projectInternalId: stewardInternalId, runtimeId: stewardRuntimeId, generation: 1 }
       await service.query(subject, { sql, dryRun: false, rowLimit: 1 })
@@ -577,5 +653,19 @@ describePg('PostgreSQL steward space', () => {
         [organizationId, ['SELECT * FROM harness.missing_single_connection_table', denied]])
       expect(unsuccessful.rows).toEqual([{ status: 'denied' }, { status: 'error' }])
     } finally { await single.end() }
+  })
+
+  it('rechecks the Steward computer grant in the project management transaction', async () => {
+    await pool.query(`INSERT INTO harness.password_credentials(user_id,password_hash,must_change_password)
+      VALUES($1,'fixture',false) ON CONFLICT (user_id) DO NOTHING`, [admin2.id])
+    await qualify(admin2.publicId, true)
+    const admit = () => transaction(pool, client => lockProjectManagement(client, context, stewardPublicId, admin2.publicId))
+    const permit = (enabled: boolean) => pool.query(`UPDATE harness.computer_use_permissions SET enabled=$4
+      WHERE organization_id=$1 AND node_id=$2 AND user_id=$3`, [organizationId, context.nodeId, admin2.id, enabled])
+    await expect(admit()).resolves.toBe(stewardInternalId)
+    await permit(false)
+    try { await expect(admit()).rejects.toMatchObject({ code: 'forbidden' }) }
+    finally { await permit(true) }
+    await expect(admit()).resolves.toBe(stewardInternalId)
   })
 })

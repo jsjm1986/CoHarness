@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-01-project-runtime-process-isolation.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-01-project-runtime-process-isolation.md
+document:
+  en: 966be019e7f714c398a0446559fcee9f12d2b86f
+  zh: ef4f349e08a620b1cac11b1651d2b29a8deaef93
+/agent-note-isolate-linux-project-runtime-processes-within-the-shared-account:
+  en: dacffb8c89c8648a
+  zh: 0969f61971418af0
+/agent-note-isolate-linux-project-runtime-processes-within-the-shared-account/problem:
+  en: cd0ec538ccae7673
+  zh: f580dd75224c3320
+/agent-note-isolate-linux-project-runtime-processes-within-the-shared-account/decision:
+  en: d715f44410db8c54
+  zh: 0fbad48a585eaacd
+/agent-note-isolate-linux-project-runtime-processes-within-the-shared-account/alternatives-considered:
+  en: b16f4b20904ba2f1
+  zh: 2e0a8894fb1f70a0
+/agent-note-isolate-linux-project-runtime-processes-within-the-shared-account/consequences:
+  en: 094333dffaace94c
+  zh: c0ac08310d6f129e

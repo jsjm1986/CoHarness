@@ -1,5 +1,5 @@
 /** Real PostgreSQL restore commits business data and preserves the live maintenance fence atomically. */
-import { postgresTestDatabaseUrl } from './postgres-test-database.mjs'
+import { postgresTestDatabaseUrl, provisionPostgresTestDatabase } from './postgres-test-database.mjs'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
@@ -22,7 +22,10 @@ import { PostgresUserService } from '../src/postgres/user-service.ts'
 import { PostgresNodeAccessService } from '../src/postgres/node-access-service.ts'
 import { PostgresDeploymentTopology } from '../src/deployment-topology.ts'
 
-const databaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
+const baseDatabaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
+const isolatedDatabase = baseDatabaseUrl === undefined ? undefined : await provisionPostgresTestDatabase(baseDatabaseUrl)
+const databaseUrl = isolatedDatabase?.url
+afterAll(async () => { await isolatedDatabase?.drop() })
 const describePg = databaseUrl === undefined ? describe.skip : describe
 const execute = promisify(execFile)
 let pool: Pool

@@ -3,7 +3,7 @@
  * authorization, and entry boundaries contain registrant failures.
  */
 import {
-  Component, createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore,
+  Component, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore,
   type FC, type ReactNode,
 } from 'react'
 import {
@@ -13,23 +13,10 @@ import {
   type SlotScope, type StoredEntry, type StoredFactory, type Translate,
 } from '@deepseek-ai/dsh-client-ui-slots'
 import {
-  HostContext, SessionMaybeProvider, SessionProvider, SlotAssemblyError, keyedObservableHook, maybeObservableHook,
-  observableHook, projectionHook, useHost, useSessionMaybeProvideInfo,
+  HostContext, SessionMaybeProvider, SessionProvider, SlotAssemblyError, useRenderer, useSessionMaybeProvideInfo,
 } from './session-provider.tsx'
-
-type InjectedProps = Record<string, unknown>
-
-type SlotHookFactory = (standard: InjectedProps, hookContext: unknown) => unknown
-type SlotHookFactories = Readonly<Record<string, SlotHookFactory>>
-
-interface BoundSlotInject {
-  readonly props: InjectedProps
-  readonly slotHookFactories?: SlotHookFactories | undefined
-}
-
-type RenderSlotBinding = (key: string, owner: object, opts?: RenderOpts) => ReactNode
-
-type RenderSlotChainBinding = (key: string, owner: object, opts?: ChainRenderOpts) => ReactNode
+import { RendererBindings, type BoundSlotInject, type FactoryRenderOwner, type InjectedProps,
+  type RenderSlotBinding, type RenderSlotChainBinding, type SlotHookFactories, type SlotHookFactory } from './renderer-bindings.ts'
 
 /**
  * Per-entry renderSlot bindings. The binding is identity-stable per entry
@@ -37,10 +24,9 @@ type RenderSlotChainBinding = (key: string, owner: object, opts?: ChainRenderOpt
  * with the entry: a retained closure calling after the entry's disposal hits
  * the in-ledger check and throws.
  */
-const renderSlotCache = new WeakMap<StoredEntry, RenderSlotBinding>()
-
-function boundRenderSlot(host: SlotRendererHost, entry: StoredEntry): RenderSlotBinding {
-  let binding = renderSlotCache.get(entry)
+function boundRenderSlot(renderer: RendererBindings, entry: StoredEntry): RenderSlotBinding {
+  const { host } = renderer
+  let binding = renderer.renderSlotCache.get(entry)
   if (!binding) {
     binding = (key, owner, opts) => {
       if (!host.isLive(entry)) {
@@ -56,7 +42,7 @@ function boundRenderSlot(host: SlotRendererHost, entry: StoredEntry): RenderSlot
       }
       return <SlotOutlet slotKey={key} ownerProps={owner} opts={opts} />
     }
-    renderSlotCache.set(entry, binding)
+    renderer.renderSlotCache.set(entry, binding)
   }
   return binding
 }
@@ -67,10 +53,9 @@ function boundRenderSlot(host: SlotRendererHost, entry: StoredEntry): RenderSlot
  * dead with the entry. The chain-kind check is the plain-JS backstop twin of
  * the declaration check; typed callers are narrowed to chain keys.
  */
-const renderSlotChainCache = new WeakMap<StoredEntry, RenderSlotChainBinding>()
-
-function boundRenderSlotChain(host: SlotRendererHost, entry: StoredEntry): RenderSlotChainBinding {
-  let binding = renderSlotChainCache.get(entry)
+function boundRenderSlotChain(renderer: RendererBindings, entry: StoredEntry): RenderSlotChainBinding {
+  const { host } = renderer
+  let binding = renderer.renderSlotChainCache.get(entry)
   if (!binding) {
     binding = (key, owner, opts) => {
       if (!host.isLive(entry)) {
@@ -85,17 +70,14 @@ function boundRenderSlotChain(host: SlotRendererHost, entry: StoredEntry): Rende
       }
       return <SlotOutlet slotKey={key} ownerProps={owner} opts={opts} />
     }
-    renderSlotChainCache.set(entry, binding)
+    renderer.renderSlotChainCache.set(entry, binding)
   }
   return binding
 }
 
-type FactoryRenderOwner = StoredEntry | StoredFactory
-const factoryRenderCache = new WeakMap<FactoryRenderOwner, RenderFactorySlot>()
-
 /** Per-owner renderFactorySlot binding: identity-stable per registration and dead with it. */
-function boundRenderFactorySlot(caller: FactoryRenderOwner): RenderFactorySlot {
-  let render = factoryRenderCache.get(caller)
+function boundRenderFactorySlot(renderer: RendererBindings, caller: FactoryRenderOwner): RenderFactorySlot {
+  let render = renderer.factoryRenderCache.get(caller)
   if (render !== undefined) return render
   render = ((name: string, props: object, options?: {
     slots?: Readonly<Record<string, FC<InjectedProps>>>
@@ -109,15 +91,13 @@ function boundRenderFactorySlot(caller: FactoryRenderOwner): RenderFactorySlot {
       caller={caller}
     />
   )) as RenderFactorySlot
-  factoryRenderCache.set(caller, render)
+  renderer.factoryRenderCache.set(caller, render)
   return render
 }
 
-const factoryRenderSlotCache = new WeakMap<StoredFactory, RenderSlotBinding>()
-const factoryRenderSlotChainCache = new WeakMap<StoredFactory, RenderSlotChainBinding>()
-
-function boundFactoryRenderSlot(host: SlotRendererHost, definition: StoredFactory): RenderSlotBinding {
-  let binding = factoryRenderSlotCache.get(definition)
+function boundFactoryRenderSlot(renderer: RendererBindings, definition: StoredFactory): RenderSlotBinding {
+  const { host } = renderer
+  let binding = renderer.factoryRenderSlotCache.get(definition)
   if (binding !== undefined) return binding
   binding = (key, owner, opts) => {
     if (!host.isFactoryLive(definition)) {
@@ -128,12 +108,13 @@ function boundFactoryRenderSlot(host: SlotRendererHost, definition: StoredFactor
     if (declared.kind === 'chain') throw new SlotOwnershipError(`slot '${key}' is declared 'chain' — use renderSlotChain`)
     return <SlotOutlet slotKey={key} ownerProps={owner} opts={opts} />
   }
-  factoryRenderSlotCache.set(definition, binding)
+  renderer.factoryRenderSlotCache.set(definition, binding)
   return binding
 }
 
-function boundFactoryRenderSlotChain(host: SlotRendererHost, definition: StoredFactory): RenderSlotChainBinding {
-  let binding = factoryRenderSlotChainCache.get(definition)
+function boundFactoryRenderSlotChain(renderer: RendererBindings, definition: StoredFactory): RenderSlotChainBinding {
+  const { host } = renderer
+  let binding = renderer.factoryRenderSlotChainCache.get(definition)
   if (binding !== undefined) return binding
   binding = (key, owner, opts) => {
     if (!host.isFactoryLive(definition)) {
@@ -146,7 +127,7 @@ function boundFactoryRenderSlotChain(host: SlotRendererHost, definition: StoredF
     }
     return <SlotOutlet slotKey={key} ownerProps={owner} opts={opts} />
   }
-  factoryRenderSlotChainCache.set(definition, binding)
+  renderer.factoryRenderSlotChainCache.set(definition, binding)
   return binding
 }
 
@@ -156,13 +137,12 @@ function boundFactoryRenderSlotChain(host: SlotRendererHost, definition: StoredF
  * identity-stable per registration/session scope), so cache lifetime rides
  * the same axes as the values it memoizes.
  */
-const rootInjectCache = new WeakMap<StoredEntry, InjectedProps>()
-const sessionInjectCache = new WeakMap<StoredEntry, WeakMap<SessionProvideInfo, InjectedProps>>()
-const sessionMaybeInjectCache = new WeakMap<StoredEntry, WeakMap<SessionMaybeProvideInfo, InjectedProps>>()
 
 const EMPTY_INJECTED_PROPS: InjectedProps = {}
+const RootRevisionContext = createContext(0)
 
 function runInject(
+  renderer: RendererBindings,
   entry: Pick<StoredEntry, 'inject'>,
   info: SessionMaybeProvideInfo | undefined,
   actions: object | undefined,
@@ -174,11 +154,11 @@ function runInject(
   const args: unknown[] = []
   if (info !== undefined) args.push(info.sessionId)
   if (actions !== undefined) args.push(actions)
-  return bindInjectSources((inject as (...args: unknown[]) => InjectedProps)(...args))
+  return bindInjectSources(renderer, (inject as (...args: unknown[]) => InjectedProps)(...args))
 }
 
 /** Bind one entry-owned inject face on its existing cache axis. */
-function bindInjectSources(face: InjectedProps): InjectedProps {
+function bindInjectSources(renderer: RendererBindings, face: InjectedProps): InjectedProps {
   const sources = face['hooks']
   const keyedSources = face['keyedHooks']
   if (sources === undefined && keyedSources === undefined) return face
@@ -188,29 +168,28 @@ function bindInjectSources(face: InjectedProps): InjectedProps {
     (sources ?? {}) as Record<string, HostObservable<unknown>>,
   )) {
     const hookName = standardHookPropName(name)
-    bound[hookName] = observableHook(source)
+    bound[hookName] = renderer.hooks.observableHook(source)
   }
   for (const [name, source] of Object.entries(
     (keyedSources ?? {}) as Record<string, KeyedStandardSource>,
   )) {
     const hookName = standardHookPropName(name)
-    bound[hookName] = keyedObservableHook(source)
+    bound[hookName] = renderer.hooks.keyedObservableHook(source)
   }
   return bound
 }
 
-const slotInjectCache = new WeakMap<object, BoundSlotInject>()
 const EMPTY_SLOT_INJECT: BoundSlotInject = { props: EMPTY_INJECTED_PROPS }
 
 /** Normalize one dispatcher-owned inject face by its stable object identity. */
-function cachedSlotInject(face: object | undefined): BoundSlotInject {
+function cachedSlotInject(renderer: RendererBindings, face: object | undefined): BoundSlotInject {
   if (face === undefined) return EMPTY_SLOT_INJECT
-  let bound = slotInjectCache.get(face)
+  let bound = renderer.slotInjectCache.get(face)
   if (bound !== undefined) return bound
   const definitions = (face as InjectedProps)['hooks']
   if (definitions === undefined) {
     bound = { props: face as InjectedProps }
-    slotInjectCache.set(face, bound)
+    renderer.slotInjectCache.set(face, bound)
     return bound
   }
   const { hooks: _hooks, ...rest } = face as InjectedProps
@@ -222,13 +201,13 @@ function cachedSlotInject(face: object | undefined): BoundSlotInject {
       factories ??= {}
       factories[name] = definition as SlotHookFactory
     } else {
-      props[hookName] = observableHook(definition as HostObservable<unknown>)
+      props[hookName] = renderer.hooks.observableHook(definition as HostObservable<unknown>)
     }
   }
   bound = factories === undefined
     ? { props }
     : { props, slotHookFactories: factories }
-  slotInjectCache.set(face, bound)
+  renderer.slotInjectCache.set(face, bound)
   return bound
 }
 
@@ -246,42 +225,45 @@ function bindSlotHookFactories(
   return hooks
 }
 
-function cachedRootInject(entry: StoredEntry, actions: object | undefined): InjectedProps {
-  let props = rootInjectCache.get(entry)
+function cachedRootInject(renderer: RendererBindings, entry: StoredEntry, actions: object | undefined): InjectedProps {
+  let props = renderer.rootInjectCache.get(entry)
   if (!props) {
-    props = runInject(entry, undefined, actions)
-    rootInjectCache.set(entry, props)
+    props = runInject(renderer, entry, undefined, actions)
+    renderer.rootInjectCache.set(entry, props)
   }
   return props
 }
 
-function cachedSessionInject(entry: StoredEntry, info: SessionProvideInfo, actions: object | undefined): InjectedProps {
-  let perInfo = sessionInjectCache.get(entry)
+function cachedSessionInject(
+  renderer: RendererBindings, entry: StoredEntry, info: SessionProvideInfo, actions: object | undefined,
+): InjectedProps {
+  let perInfo = renderer.sessionInjectCache.get(entry)
   if (!perInfo) {
     perInfo = new WeakMap()
-    sessionInjectCache.set(entry, perInfo)
+    renderer.sessionInjectCache.set(entry, perInfo)
   }
   let props = perInfo.get(info)
   if (!props) {
-    props = runInject(entry, info, actions)
+    props = runInject(renderer, entry, info, actions)
     perInfo.set(info, props)
   }
   return props
 }
 
 function cachedSessionMaybeInject(
+  renderer: RendererBindings,
   entry: StoredEntry,
   info: SessionMaybeProvideInfo,
   actions: object | undefined,
 ): InjectedProps {
-  let perInfo = sessionMaybeInjectCache.get(entry)
+  let perInfo = renderer.sessionMaybeInjectCache.get(entry)
   if (!perInfo) {
     perInfo = new WeakMap()
-    sessionMaybeInjectCache.set(entry, perInfo)
+    renderer.sessionMaybeInjectCache.set(entry, perInfo)
   }
   let props = perInfo.get(info)
   if (!props) {
-    props = runInject(entry, info, actions)
+    props = runInject(renderer, entry, info, actions)
     perInfo.set(info, props)
   }
   return props
@@ -295,13 +277,11 @@ function cachedSessionMaybeInject(
  * no extra invalidation channel. Within one revision the reference is stable
  * (memoized children do not churn on unrelated re-renders).
  */
-const localeSeatCache = new WeakMap<LocaleFace, Map<string, { revision: number; t: Translate }>>()
-
-function localeSeat(face: LocaleFace, ns: string): Translate {
-  let perNs = localeSeatCache.get(face)
+function localeSeat(renderer: RendererBindings, face: LocaleFace, ns: string): Translate {
+  let perNs = renderer.localeSeatCache.get(face)
   if (!perNs) {
     perNs = new Map()
-    localeSeatCache.set(face, perNs)
+    renderer.localeSeatCache.set(face, perNs)
   }
   const revision = face.getSnapshot().revision
   const cached = perNs.get(ns)
@@ -322,19 +302,17 @@ const zeroRevision = (): number => 0
  * whenever the subscribe reference changes — fresh closures per render would
  * churn one unsubscribe/resubscribe pair per outlet per render.
  */
-const localeSubscriptionCache = new WeakMap<LocaleFace, {
+function localeSubscription(renderer: RendererBindings, face: LocaleFace): {
   subscribe: (fn: () => void) => () => void
   getRevision: () => number
-}>()
-
-function localeSubscription(face: LocaleFace): { subscribe: (fn: () => void) => () => void; getRevision: () => number } {
-  let cached = localeSubscriptionCache.get(face)
+} {
+  let cached = renderer.localeSubscriptionCache.get(face)
   if (!cached) {
     cached = {
       subscribe: fn => face.subscribe(fn),
       getRevision: () => face.getSnapshot().revision,
     }
-    localeSubscriptionCache.set(face, cached)
+    renderer.localeSubscriptionCache.set(face, cached)
   }
   return cached
 }
@@ -347,8 +325,8 @@ function localeSubscription(face: LocaleFace): { subscribe: (fn: () => void) => 
  * before the first render that needs it — a face appearing later has no
  * notification channel to already-mounted outlets.
  */
-function useLocaleRevision(face: LocaleFace | undefined): number {
-  const subscription = face !== undefined ? localeSubscription(face) : undefined
+function useLocaleRevision(renderer: RendererBindings, face: LocaleFace | undefined): number {
+  const subscription = face !== undefined ? localeSubscription(renderer, face) : undefined
   return useSyncExternalStore(
     subscription?.subscribe ?? noopSubscribe,
     subscription?.getRevision ?? zeroRevision,
@@ -365,14 +343,11 @@ function useLocaleRevision(face: LocaleFace | undefined): number {
  * changes (entries are identity-stable per registration, so the key is
  * stable while the same entry stays the winner).
  */
-let nextEntryKey = 0
-const entryKeys = new WeakMap<StoredEntry, number>()
-
-function entryKeyOf(entry: StoredEntry): number {
-  let key = entryKeys.get(entry)
+function entryKeyOf(renderer: RendererBindings, entry: StoredEntry): number {
+  let key = renderer.entryKeys.get(entry)
   if (key === undefined) {
-    key = nextEntryKey++
-    entryKeys.set(entry, key)
+    key = renderer.nextEntryKey++
+    renderer.entryKeys.set(entry, key)
   }
   return key
 }
@@ -426,34 +401,24 @@ class FactoryErrorBoundary extends Component<
 }
 /* jscpd:ignore-end */
 
-interface StandardPropsCache {
-  readonly root: InjectedProps
-  readonly session: WeakMap<SessionMaybeProvideInfo, InjectedProps>
-  readonly sessionMaybe: WeakMap<SessionMaybeProvideInfo, InjectedProps>
-}
-
-const standardPropsCache = new WeakMap<SlotRendererHost, StandardPropsCache>()
-
-/** Revision the host's built root kit was synthesized from; rebuilt on roster ticks. */
-const rootKitRevision = new WeakMap<SlotRendererHost, number>()
-
 /**
  * Root-scope standard kit: the framework's session/workspace hooks plus one
  * `use<Name>` selector hook per contributed root source (slots.provideRoot).
  * Rebuilt on the host's roster revision; hook identity per source is the
  * observableHook cache, so an unchanged contribution never resubscribes.
  */
-function buildRootStandard(host: SlotRendererHost): InjectedProps {
+function buildRootStandard(renderer: RendererBindings): InjectedProps {
+  const { host } = renderer
   const root: InjectedProps = {
-    useSessions: observableHook(host.sessions.list),
-    useWorkspaces: observableHook(host.workspaces.list),
+    useSessions: renderer.hooks.observableHook(host.sessions.list),
+    useWorkspaces: renderer.hooks.observableHook(host.workspaces.list),
   }
   const roster = host.rootSources()
   for (const [name, source] of Object.entries(roster.hooks)) {
-    root[standardHookPropName(name)] = observableHook(source)
+    root[standardHookPropName(name)] = renderer.hooks.observableHook(source)
   }
   for (const [name, source] of Object.entries(roster.keyedHooks)) {
-    root[standardHookPropName(name)] = keyedObservableHook(source)
+    root[standardHookPropName(name)] = renderer.hooks.keyedObservableHook(source)
   }
   Object.assign(root, roster.props)
   return root
@@ -461,22 +426,16 @@ function buildRootStandard(host: SlotRendererHost): InjectedProps {
 
 /** Stable official-props object used by contextual Hook factories. */
 function standardProps(
-  host: SlotRendererHost,
+  renderer: RendererBindings,
   scope: SlotScope,
   info: SessionMaybeProvideInfo | undefined,
 ): InjectedProps {
-  let cache = standardPropsCache.get(host)
-  if (cache === undefined) {
-    cache = { root: buildRootStandard(host), session: new WeakMap(), sessionMaybe: new WeakMap() }
-    standardPropsCache.set(host, cache)
-    rootKitRevision.set(host, host.getRootRevision())
-  }
-  if (rootKitRevision.get(host) !== host.getRootRevision()) {
-    // A provideRoot install/dispose re-keys the root kit; session kits spread
-    // it at build, so the whole cache is rebuilt on the roster tick.
-    cache = { root: buildRootStandard(host), session: new WeakMap(), sessionMaybe: new WeakMap() }
-    standardPropsCache.set(host, cache)
-    rootKitRevision.set(host, host.getRootRevision())
+  const { host } = renderer
+  const revision = host.getRootRevision()
+  let cache = renderer.standard
+  if (cache?.revision !== revision) {
+    cache = { revision, root: buildRootStandard(renderer), session: new WeakMap(), sessionMaybe: new WeakMap() }
+    renderer.standard = cache
   }
   if (scope === 'root') return cache.root
   if (info === undefined) throw new SlotAssemblyError(`scope '${scope}' rendered without session provide info`)
@@ -487,15 +446,15 @@ function standardProps(
   for (const [name, source] of Object.entries(info.hooks)) {
     const hookName = `use${name[0]?.toUpperCase() ?? ''}${name.slice(1)}`
     if (scope === 'session-maybe') {
-      standard[hookName] = maybeObservableHook(source)
+      standard[hookName] = renderer.hooks.maybeObservableHook(source)
     } else {
       if (source === undefined) throw new SlotAssemblyError(`strict session hook '${name}' has no source`)
-      standard[hookName] = observableHook(source)
+      standard[hookName] = renderer.hooks.observableHook(source)
     }
   }
   Object.assign(standard, info.props)
   standard['sessionId'] = info.sessionId
-  standard['useProjection'] = projectionHook(info)
+  standard['useProjection'] = renderer.hooks.projectionHook(info)
   byInfo.set(info, standard)
   return standard
 }
@@ -513,7 +472,7 @@ function standardProps(
  * never churns child subscriptions.
  */
 function standardKit(
-  host: SlotRendererHost,
+  renderer: RendererBindings,
   entry: StoredEntry,
   scope: SlotScope,
   info: SessionMaybeProvideInfo | undefined,
@@ -522,8 +481,9 @@ function standardKit(
   standard: InjectedProps
   actions: object | undefined
 } {
-  const standard = standardProps(host, scope, info)
-  const kit: InjectedProps = { ...standard, renderFactorySlot: boundRenderFactorySlot(entry) }
+  const { host } = renderer
+  const standard = standardProps(renderer, scope, info)
+  const kit: InjectedProps = { ...standard, renderFactorySlot: boundRenderFactorySlot(renderer, entry) }
   if (entry.locale !== undefined) {
     const face = host.locale
     // Loud assembly failure: locale is immediately-tier infrastructure; a
@@ -532,7 +492,7 @@ function standardKit(
       throw new SlotAssemblyError(
         `entry declares locale namespace '${entry.locale}' but no locale face is installed (locale plugin missing from the composition?)`)
     }
-    kit['t'] = localeSeat(face, entry.locale)
+    kit['t'] = localeSeat(renderer, face, entry.locale)
   }
   const store = scope === 'session-maybe' && info?.sessionId === undefined
     ? undefined
@@ -540,15 +500,15 @@ function standardKit(
   if (store !== undefined) {
     // The instance IS an observable snapshot source (contract getSnapshot/
     // subscribe); the useStore hook binds here, cached per instance.
-    kit['useStore'] = observableHook(store)
+    kit['useStore'] = renderer.hooks.observableHook(store)
     kit['actions'] = store.actions
   }
   if (entry.children !== undefined) {
-    kit['renderSlot'] = boundRenderSlot(host, entry)
+    kit['renderSlot'] = boundRenderSlot(renderer, entry)
     // renderSlotChain rides the same declaration source: only entries whose
     // children include a chain-kind slot receive the chain dispatch seat.
     if (Object.values(entry.children).some(spec => spec.kind === 'chain')) {
-      kit['renderSlotChain'] = boundRenderSlotChain(host, entry)
+      kit['renderSlotChain'] = boundRenderSlotChain(renderer, entry)
     }
     // SessionProvider standard seat: entries declaring a session-scope child
     // render the session area, so the framework hands them the self-wired
@@ -628,10 +588,10 @@ function SessionEntry({ entry, ownerProps, info, slotKey, slotInjected, hookCont
   hookContext: unknown
   hasHookContext: boolean
 }) {
-  const host = useHost()
+  const renderer = useRenderer()
   const Comp = entry.component as FC<InjectedProps>
-  const { kit, standard, actions } = standardKit(host, entry, 'session', info)
-  const injected = cachedSessionInject(entry, info, actions)
+  const { kit, standard, actions } = standardKit(renderer, entry, 'session', info)
+  const injected = cachedSessionInject(renderer, entry, info, actions)
   return renderEntry(slotKey, Comp, kit, standard, injected, slotInjected, ownerProps, hookContext, hasHookContext)
 }
 
@@ -644,10 +604,10 @@ function SessionMaybeEntryBody({ entry, ownerProps, info, slotKey, slotInjected,
   hookContext: unknown
   hasHookContext: boolean
 }) {
-  const host = useHost()
+  const renderer = useRenderer()
   const Comp = entry.component as FC<InjectedProps>
-  const { kit, standard, actions } = standardKit(host, entry, 'session-maybe', info)
-  const injected = cachedSessionMaybeInject(entry, info, actions)
+  const { kit, standard, actions } = standardKit(renderer, entry, 'session-maybe', info)
+  const injected = cachedSessionMaybeInject(renderer, entry, info, actions)
   return renderEntry(slotKey, Comp, kit, standard, injected, slotInjected, ownerProps, hookContext, hasHookContext)
 }
 
@@ -735,15 +695,15 @@ function RootEntry({ entry, ownerProps, slotKey, slotInjected, hookContext, hasH
   hookContext: unknown
   hasHookContext: boolean
 }) {
-  const host = useHost()
+  const renderer = useRenderer()
   const Comp = entry.component as FC<InjectedProps>
-  const { kit, standard, actions } = standardKit(host, entry, 'root', undefined)
-  const injected = cachedRootInject(entry, actions)
+  const { kit, standard, actions } = standardKit(renderer, entry, 'root', undefined)
+  const injected = cachedRootInject(renderer, entry, actions)
   return renderEntry(slotKey, Comp, kit, standard, injected, slotInjected, ownerProps, hookContext, hasHookContext)
 }
 
 interface FactoryOccurrenceValue {
-  readonly host: SlotRendererHost
+  readonly renderer: RendererBindings
   readonly definition: StoredFactory
   readonly selected: Readonly<Record<string, FC<InjectedProps>>>
   readonly registrationKit: InjectedProps
@@ -757,7 +717,7 @@ const EMPTY_FACTORY_SELECTION: Readonly<Record<string, FC<InjectedProps>>> = {}
 function useFactorySlotRuntime(name: string, fallback: FC<InjectedProps>): FC<InjectedProps> {
   const occurrence = useContext(FactoryOccurrenceContext)
   if (occurrence === null) throw new SlotAssemblyError('useFactorySlot() called outside a Factory occurrence')
-  if (!occurrence.host.isFactoryLive(occurrence.definition)) {
+  if (!occurrence.renderer.host.isFactoryLive(occurrence.definition)) {
     throw new StaleAuthorizationError(`useFactorySlot('${name}') from a disposed Factory`)
   }
   const declared = occurrence.definition.slots?.[name]
@@ -767,9 +727,11 @@ function useFactorySlotRuntime(name: string, fallback: FC<InjectedProps>): FC<In
   const selected = occurrence.selected[name]
   const Selected = selected ?? fallback
   const usesFallback = selected === undefined
-  const { definition, host } = occurrence
+  const { definition, renderer } = occurrence
+  const { host } = renderer
   return useMemo(function bindFactoryLocalComponent() {
     return function BoundFactoryLocalComponent(localProps: InjectedProps): ReactNode {
+      useContext(RootRevisionContext)
       const current = useContext(FactoryOccurrenceContext)
       const localInfo = useSessionMaybeProvideInfo()
       const localMaybeEpoch = useMaybeIncarnation(localInfo)
@@ -789,10 +751,10 @@ function useFactorySlotRuntime(name: string, fallback: FC<InjectedProps>): FC<In
         : declared.scope === 'session'
           ? `session:${(localInfo as SessionProvideInfo).sessionId}`
           : `session-maybe:${localMaybeEpoch}`
-      const localStandard = standardProps(host, declared.scope, localInfo)
+      const localStandard = standardProps(renderer, declared.scope, localInfo)
       const localRegistrationKit = {
         ...current.registrationKit,
-        renderFactorySlot: boundRenderFactorySlot(localOwner),
+        renderFactorySlot: boundRenderFactorySlot(renderer, localOwner),
       }
       assertNoPropOverlap(`factory '${definition.name}' local slot '${name}'`, localRegistrationKit, localStandard)
       const provided = { ...localRegistrationKit, ...localStandard }
@@ -807,7 +769,7 @@ function useFactorySlotRuntime(name: string, fallback: FC<InjectedProps>): FC<In
         </FactoryErrorBoundary>
       )
     }
-  }, [Selected, declared.scope, definition, host, name, usesFallback])
+  }, [Selected, declared.scope, definition, host, name, renderer, usesFallback])
 }
 
 function assertNoPropOverlap(owner: string, provided: InjectedProps, received: object): void {
@@ -819,30 +781,31 @@ function assertNoPropOverlap(owner: string, provided: InjectedProps, received: o
 }
 
 function factoryKit(
-  host: SlotRendererHost,
+  renderer: RendererBindings,
   definition: StoredFactory,
   info: SessionMaybeProvideInfo | undefined,
   occurrence: object,
 ): { kit: InjectedProps; registrationKit: InjectedProps; actions: object | undefined } {
-  const standard = standardProps(host, definition.scope, info)
-  const registrationKit: InjectedProps = { renderFactorySlot: boundRenderFactorySlot(definition) }
+  const { host } = renderer
+  const standard = standardProps(renderer, definition.scope, info)
+  const registrationKit: InjectedProps = { renderFactorySlot: boundRenderFactorySlot(renderer, definition) }
   if (definition.locale !== undefined) {
     const face = host.locale
     if (face === undefined) {
       throw new SlotAssemblyError(
         `factory declares locale namespace '${definition.locale}' but no locale face is installed`)
     }
-    registrationKit['t'] = localeSeat(face, definition.locale)
+    registrationKit['t'] = localeSeat(renderer, face, definition.locale)
   }
   const store = host.factoryStoreOf(definition, info?.sessionId, occurrence)
   if (store !== undefined) {
-    registrationKit['useStore'] = observableHook(store)
+    registrationKit['useStore'] = renderer.hooks.observableHook(store)
     registrationKit['actions'] = store.actions
   }
   if (definition.children !== undefined) {
-    registrationKit['renderSlot'] = boundFactoryRenderSlot(host, definition)
+    registrationKit['renderSlot'] = boundFactoryRenderSlot(renderer, definition)
     if (Object.values(definition.children).some(spec => spec.kind === 'chain')) {
-      registrationKit['renderSlotChain'] = boundFactoryRenderSlotChain(host, definition)
+      registrationKit['renderSlotChain'] = boundFactoryRenderSlotChain(renderer, definition)
     }
     if (Object.values(definition.children).some(spec => spec.scope !== 'root')) {
       registrationKit['SessionProvider'] = SessionProvider
@@ -895,31 +858,33 @@ function FactoryOccurrence({ definition, inputProps, selected, caller, info, may
 function FactoryOccurrenceBody({
   definition, inputProps, selected, caller, info,
 }: FactoryOccurrenceProps & { info?: SessionMaybeProvideInfo | undefined }) {
-  const host = useHost()
+  const renderer = useRenderer()
+  const { host } = renderer
   const occurrence = useRef<object>({}).current
-  const localeRevision = useLocaleRevision(host.locale)
+  const rootRevision = useContext(RootRevisionContext)
+  const localeRevision = useLocaleRevision(renderer, host.locale)
   useEffect(
     () => host.retainFactoryOccurrence(definition, occurrence),
     [definition, host, occurrence],
   )
   const { kit, registrationKit, actions } = useMemo(
-    () => factoryKit(host, definition, info, occurrence),
-    [definition, host, localeRevision, occurrence, info],
+    () => factoryKit(renderer, definition, info, occurrence),
+    [definition, renderer, localeRevision, occurrence, info, rootRevision],
   )
   const injected = useMemo(
-    () => runInject(definition, info, actions),
-    [actions, definition, info],
+    () => runInject(renderer, definition, info, actions),
+    [actions, definition, info, renderer],
   )
   assertNoPropOverlap(`factory '${definition.name}' inject`, kit, injected)
   const provided = { ...kit, ...injected, useFactorySlot: useFactorySlotRuntime }
   assertNoPropOverlap(`factory '${definition.name}' occurrence`, provided, inputProps)
   const context = useMemo<FactoryOccurrenceValue>(() => ({
-    host,
+    renderer,
     definition,
     selected,
     registrationKit: { ...registrationKit, ...injected },
     caller,
-  }), [caller, definition, host, injected, registrationKit, selected])
+  }), [caller, definition, renderer, injected, registrationKit, selected])
   const Comp = definition.component as FC<InjectedProps>
   return (
     <FactoryOccurrenceContext.Provider value={context}>
@@ -935,12 +900,13 @@ function FactoryOutlet({ name, inputProps, slots: selected = EMPTY_FACTORY_SELEC
   fallback?: ReactNode
   caller: FactoryRenderOwner
 }) {
-  const host = useHost()
+  const renderer = useRenderer()
+  const { host } = renderer
   const ancestors = useContext(FactoryAncestryContext)
   const info = useSessionMaybeProvideInfo()
   const maybeEpoch = useMaybeIncarnation(info)
   const version = useSyncExternalStore(
-    listener => host.subscribeFactory(name, listener),
+    useCallback(listener => host.subscribeFactory(name, listener), [host, name]),
     () => host.getFactoryVersion(name),
   )
   const definition = host.factoryOf(name)
@@ -1020,15 +986,17 @@ function SlotOutlet({ slotKey, ownerProps, opts }: {
   ownerProps: object
   opts?: (RenderOpts & ChainRenderOpts) | undefined
 }) {
-  const host = useHost()
+  const renderer = useRenderer()
+  const { host } = renderer
+  useContext(RootRevisionContext)
   // Version tick drives entries() re-read; the host batches per microtask.
   useSyncExternalStore(
-    fn => host.subscribe(slotKey, fn),
+    useCallback(fn => host.subscribe(slotKey, fn), [host, slotKey]),
     () => host.getVersion(slotKey),
   )
   // Locale revision tick: a locale switch re-renders every outlet, and entry
   // bodies re-derive their `t` seat at the new revision (fresh identity).
-  useLocaleRevision(host.locale)
+  useLocaleRevision(renderer, host.locale)
   const sessionInfo = useSessionMaybeProvideInfo()
   // Anchor contract: every slot render site exposes a stable
   // `[data-slot="<key>"]` wrapper — the addressable seam dynamic styles
@@ -1038,19 +1006,20 @@ function SlotOutlet({ slotKey, ownerProps, opts }: {
   // never flickers with registration churn.
   return (
     <div data-slot={slotKey} style={ANCHOR_STYLE}>
-      {renderOutletContent(host, slotKey, ownerProps, opts, sessionInfo)}
+      {renderOutletContent(renderer, slotKey, ownerProps, opts, sessionInfo)}
     </div>
   )
 }
 
 /** Kind dispatch behind the outlet anchor (single/keyed/list/chain, fallbacks, crash faces). */
 function renderOutletContent(
-  host: SlotRendererHost,
+  renderer: RendererBindings,
   slotKey: string,
   ownerProps: object,
   opts: (RenderOpts & ChainRenderOpts) | undefined,
   sessionInfo: SessionMaybeProvideInfo,
 ): ReactNode {
+  const { host } = renderer
   const spec = host.specOf(slotKey)
   // Undeclared (or no-longer-declared) keys render empty: a declaring entry's
   // unload returns the slot to the undeclared state while retained elements
@@ -1063,7 +1032,7 @@ function renderOutletContent(
   // An absent strict overlay chain follows its ordinary empty-election path,
   // preserving the Fragment/fallback-wrapper shape across session arrival.
   const entries = strictSessionAbsent ? [] : host.entriesOf(slotKey)
-  const slotInjected = cachedSlotInject(spec.inject)
+  const slotInjected = cachedSlotInject(renderer, spec.inject)
 
   // The boundary must wrap the Entry ELEMENT, not live inside it: inject
   // factories and kit synthesis run in the Entry body and must land in the
@@ -1125,7 +1094,7 @@ function renderOutletContent(
   if (spec.kind === 'single') {
     const entry = host.entriesOfSlot(slotKey)[0]
     if (!entry) return entries.length > 0 ? deadCell() : <>{opts?.fallback ?? null}</>
-    return guarded(entry, entryKeyOf(entry))
+    return guarded(entry, entryKeyOf(renderer, entry))
   }
   if (spec.kind === 'keyed') {
     const entry = host.entriesOfSlot(slotKey).find(e => e.options.key === opts?.entryKey)
@@ -1133,7 +1102,7 @@ function renderOutletContent(
       const occupied = entries.some(e => e.options.key === opts?.entryKey)
       return occupied ? deadCell() : <>{opts?.fallback ?? null}</>
     }
-    return guarded(entry, entryKeyOf(entry))
+    return guarded(entry, entryKeyOf(renderer, entry))
   }
   if (spec.kind === 'chain') {
     // Entries arrive priority-sorted from the ledger (the core orders at
@@ -1159,7 +1128,7 @@ function renderOutletContent(
         continue
       }
       if (matched !== null) {
-        elected = guarded(entry, entryKeyOf(entry), { ...ownerProps, matched })
+        elected = guarded(entry, entryKeyOf(renderer, entry), { ...ownerProps, matched })
         break
       }
     }
@@ -1208,7 +1177,7 @@ function renderOutletContent(
   return (
     <>
       {list.map((item, i) => item.entry !== undefined
-        ? guarded(item.entry, `e${entryKeyOf(item.entry)}`)
+        ? guarded(item.entry, `e${entryKeyOf(renderer, item.entry)}`)
         : <div data-slot-error={slotKey} key={`x${item.id ?? i}`} />)}
     </>
   )
@@ -1216,19 +1185,20 @@ function renderOutletContent(
 
 /** Root outlet: the shell's single ctx-level render entry — an unregistered 'root' is a boot-order failure, never a silent blank. */
 function RootOutlet({ ownerProps }: { ownerProps: object }) {
-  const host = useHost()
+  const renderer = useRenderer()
+  const { host } = renderer
   useSyncExternalStore(
-    fn => host.subscribe('root', fn),
+    useCallback(fn => host.subscribe('root', fn), [host]),
     () => host.getVersion('root'),
   )
   // Root-contribution roster: a provideRoot install/dispose must reach entries
   // rendered under every scope, so the tick re-renders the outlet and the next
   // standardProps() call rebuilds the kits.
-  useSyncExternalStore(
-    fn => host.subscribeRootRevision(fn),
+  const rootRevision = useSyncExternalStore(
+    useCallback(fn => host.subscribeRootRevision(fn), [host]),
     () => host.getRootRevision(),
   )
-  useLocaleRevision(host.locale)
+  useLocaleRevision(renderer, host.locale)
   const entry = host.entriesOfSlot('root')[0]
   if (!entry) {
     // Registrations exist but every one abdicated: the shadowing collapse ran
@@ -1240,22 +1210,24 @@ function RootOutlet({ ownerProps }: { ownerProps: object }) {
   // Same anchor contract as SlotOutlet: 'root' is a slot like any other, and
   // display:contents keeps the wrapper out of the shell's layout.
   return (
-    <div data-slot="root" style={ANCHOR_STYLE}>
-      <SlotErrorBoundary
-        slotKey="root"
-        key={entryKeyOf(entry)}
-        onEntryError={(error) => { host.reportEntryError('root', entry, error, { abdicate: true }) }}
-      >
-        <RootEntry
-          entry={entry}
-          ownerProps={ownerProps}
+    <RootRevisionContext.Provider value={rootRevision}>
+      <div data-slot="root" style={ANCHOR_STYLE}>
+        <SlotErrorBoundary
           slotKey="root"
-          slotInjected={EMPTY_SLOT_INJECT}
-          hookContext={undefined}
-          hasHookContext={false}
-        />
-      </SlotErrorBoundary>
-    </div>
+          key={entryKeyOf(renderer, entry)}
+          onEntryError={(error) => { host.reportEntryError('root', entry, error, { abdicate: true }) }}
+        >
+          <RootEntry
+            entry={entry}
+            ownerProps={ownerProps}
+            slotKey="root"
+            slotInjected={EMPTY_SLOT_INJECT}
+            hookContext={undefined}
+            hasHookContext={false}
+          />
+        </SlotErrorBoundary>
+      </div>
+    </RootRevisionContext.Provider>
   )
 }
 
@@ -1266,10 +1238,16 @@ function RootOutlet({ ownerProps }: { ownerProps: object }) {
  * @returns the renderer.
  */
 export function createSlotRenderer(): SlotRenderer {
+  const hosts = new WeakMap<SlotRendererHost, RendererBindings>()
   return {
     renderRoot(host, ownerProps) {
+      let bindings = hosts.get(host)
+      if (bindings === undefined) {
+        bindings = new RendererBindings(host)
+        hosts.set(host, bindings)
+      }
       return (
-        <HostContext.Provider value={host}>
+        <HostContext.Provider value={bindings}>
           <SessionMaybeProvider>
             <RootOutlet ownerProps={ownerProps} />
           </SessionMaybeProvider>

@@ -23,6 +23,7 @@ dsh = "deepseek_harness_runtime:main"
 # Include the executable and its sidecars; exclude the development Node carrier.
 [tool.hatch.build]
 artifacts = [
+  "src/deepseek_harness_runtime/payload/**",
   "src/deepseek_harness_runtime/runtime/deepseek-harness-sdk-runtime-*",
   "src/deepseek_harness_runtime/runtime/deepseek-harness-sdk-runtime-*/**",
   "src/deepseek_harness_runtime/runtime/linux-*/**",

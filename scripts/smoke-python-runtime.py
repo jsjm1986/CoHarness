@@ -24,6 +24,7 @@ import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Literal
+from unittest import mock
 
 if TYPE_CHECKING:
     from deepseek_harness import RunResult
@@ -859,6 +860,14 @@ class MockModel:
 
 
 def main() -> None:
+    """Run the packaged scenarios with an empty user-level skills directory."""
+    with tempfile.TemporaryDirectory(prefix="dsh-sdk-agents-") as agents_home:
+        with mock.patch.dict(os.environ, {"DSH_AGENTS_HOME": agents_home}):
+            run_smoke()
+
+
+def run_smoke() -> None:
+    """Run the selected SDK and executable checks."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--scenario",
@@ -1019,6 +1028,17 @@ def smoke_sdk_authoring(base_url: str, executable: Path, update_snapshots: bool)
     print("smoke-python-runtime: bundled Python, default skills, replacement and disabled skills passed")
 
 
+def copy_office_runtime_product(source: Path, destination: Path) -> None:
+    """Relocate an executable or sidecar with independent files and executable modes."""
+    if sys.platform == "darwin":
+        # macOS cp falls back to a full copy when the volume cannot clone files.
+        subprocess.run(["/bin/cp", "-cRLp", source, destination], check=True)
+    elif source.is_dir():
+        shutil.copytree(source, destination)
+    else:
+        shutil.copy2(source, destination)
+
+
 def smoke_sdk_office(executable: Path) -> None:
     """Exercise the relocated profile's bundled Office API and shell commands."""
     from deepseek_harness import DeepSeekHarness
@@ -1031,11 +1051,7 @@ def smoke_sdk_office(executable: Path) -> None:
         stem = executable.name.removesuffix(".exe")
         resources = executable.with_name(stem.removeprefix("deepseek-harness-sdk-runtime-"))
         for source in [*executable.parent.glob(f"{stem}*"), resources]:
-            destination = root / source.name
-            if source.is_dir():
-                shutil.copytree(source, destination)
-            else:
-                shutil.copy2(source, destination)
+            copy_office_runtime_product(source, root / source.name)
         office = root / f"{stem}-office"
         adapter = office / "node_modules/@deepseek-ai/libreoffice-kit/package.json"
         native = stem.removeprefix("deepseek-harness-sdk-runtime-").replace("win-", "win32-").replace("macos-", "darwin-")
@@ -1129,6 +1145,13 @@ def assert_installed_wheel_environment() -> Path:
         raise AssertionError(
             f"installed SDK does not require {expected_runtime_requirement}: {requirements}"
         )
+    layout = runpy.run_path(str(repo_root / "python" / "sdk-runtime" / "wheel_layout.py"))
+    dependencies = importlib.metadata.requires("deepseek-harness-runtime-bin") or []
+    for package, distribution in layout["RUNTIME_DISTRIBUTIONS"].items():
+        if package == "runtime":
+            continue
+        if f"{distribution}=={runtime_version}" not in dependencies or importlib.metadata.version(distribution) != runtime_version:
+            raise AssertionError(f"installed runtime companion {distribution} is not pinned and installed at {runtime_version}")
 
     prefix = Path(sys.prefix).resolve()
     imported: dict[str, Path] = {}

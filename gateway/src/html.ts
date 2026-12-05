@@ -1,5 +1,8 @@
 import { MIN_PASSWORD_LENGTH, MAX_PASSWORD_LENGTH } from './password.ts'
 
+/** Enforced on executable application pages that only open as top-level documents. */
+export const TOP_LEVEL_FRAME_POLICY = "frame-ancestors 'none'"
+
 /** Escape one value before inserting it into Gateway-owned HTML. */
 export function escapeHtml(value: string): string {
   return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
@@ -26,7 +29,10 @@ const GATE_COPY = {
     loginTitle: '登录 - COHARNESS', username: '用户名', password: '密码', signIn: '登录',
     passwordTitle: '修改密码 - COHARNESS', passwordHeading: '请设置新密码',
     newPassword: '新密码（至少 8 位）', saveContinue: '保存并继续',
+    currentPassword: '当前密码', passwordIncorrect: '当前密码错误',
+    passwordStateChanged: '暂时无法确认当前登录状态，请重试',
     loginLocked: '尝试过于频繁，请 10 分钟后再试', loginInvalid: '用户名或密码错误',
+    loginBusy: '登录服务繁忙，请稍后重试',
     passwordTooShort: '密码至少 {min} 位',
     passwordTooLong: '密码最多 {max} 位',
     waitingTitle: '正在启动 - COHARNESS', waitingHeading: '正在启动您的工作台…',
@@ -56,7 +62,10 @@ const GATE_COPY = {
     loginTitle: 'Sign in - COHARNESS', username: 'Username', password: 'Password', signIn: 'Sign in',
     passwordTitle: 'Change password - COHARNESS', passwordHeading: 'Set a new password',
     newPassword: 'New password (at least 8 characters)', saveContinue: 'Save and continue',
+    currentPassword: 'Current password', passwordIncorrect: 'The current password is incorrect.',
+    passwordStateChanged: 'Your current sign-in could not be confirmed. Try again.',
     loginLocked: 'Too many attempts; try again in 10 minutes.', loginInvalid: 'Incorrect username or password.',
+    loginBusy: 'Sign-in is busy. Try again shortly.',
     passwordTooShort: 'Password must be at least {min} characters.',
     passwordTooLong: 'Password must be at most {max} characters.',
     waitingTitle: 'Starting - COHARNESS', waitingHeading: 'Starting your workbench…',
@@ -193,22 +202,27 @@ ${error === '' ? '' : `<p class="error" id="auth-error" role="alert">${escapeHtm
 }
 
 /**
- * Render required password setup without losing the chosen work environment.
+ * Render password setup or an ordinary password change with the selected work environment retained.
  * @param error - localized password validation failure, if any.
  * @param language - gate-page language.
  * @param returnTo - local UI address retained by the form; the HTTP handler validates it.
+ * @param form - whether current password confirmation is required and which input was rejected.
  * @returns the escaped password-setup document.
  */
-export function passwordPage(error = '', language: GatePageLanguage = 'zh', returnTo = '/'): string {
+export function passwordPage(error = '', language: GatePageLanguage = 'zh', returnTo = '/',
+  form: { requireCurrent?: boolean; invalid?: 'currentPassword' | 'password' } = {},
+): string {
   const t = gateCopy(language)
+  const invalid = ' aria-invalid="true" aria-describedby="auth-error"'
   return layout(t('passwordTitle'), `<div class="card auth-card" style="max-width:380px">
 <div class="brand">${BRAND_LOCK}</div>
 <h1>${t('passwordHeading')}</h1>
 ${error === '' ? '' : `<p class="error" id="auth-error" role="alert">${escapeHtml(error)}</p>`}
 <form method="post" action="/account/password">
 <input type="hidden" name="returnTo" value="${escapeHtml(returnTo)}">
-<label class="auth-field"><span>${t('newPassword')}</span><input name="password" type="password" autocomplete="new-password" minlength="${MIN_PASSWORD_LENGTH}" maxlength="${MAX_PASSWORD_LENGTH}"${error === '' ? '' : ' aria-describedby="auth-error"'} required></label>
-<p><button class="auth-submit">${t('saveContinue')}</button></p>
+${form.requireCurrent ? `<label class="auth-field" for="current-password"><span>${t('currentPassword')}</span><input id="current-password" name="currentPassword" type="password" autocomplete="current-password" maxlength="${MAX_PASSWORD_LENGTH}"${form.invalid === 'currentPassword' ? invalid : ''} required></label>` : ''}
+<label class="auth-field" for="new-password"><span>${t('newPassword')}</span><input id="new-password" name="password" type="password" autocomplete="new-password" minlength="${MIN_PASSWORD_LENGTH}" maxlength="${MAX_PASSWORD_LENGTH}"${form.invalid === 'password' ? invalid : ''} required></label>
+<p><button class="auth-submit" type="submit">${t('saveContinue')}</button></p>
 </form></div>`, AUTH_STYLES, language)
 }
 

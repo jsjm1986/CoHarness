@@ -59,6 +59,12 @@ describe('ContextMeter', () => {
     expect(view.queryByRole('dialog')).toBeNull()
   })
 
+  it('shows million-token context capacities in the open reader', () => {
+    const view = meter({ contextPressure: { pressureTokens: 1_000_000, contextWindow: 2_000_000 } }, tEn)
+    fireEvent.click(view.getByRole('button'))
+    expect(view.getByText('~1M / 2M')).toBeDefined()
+  })
+
   it('lets each locale own the headline word order around the reading', () => {
     const values = {
       contextPressure: { pressureTokens: 32_000, contextWindow: 128_000 },

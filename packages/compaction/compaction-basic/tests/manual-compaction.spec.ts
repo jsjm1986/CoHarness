@@ -50,16 +50,16 @@ class GatedCompactionEngine extends BasicCompactionEngine {
   usage: TokenUsage | undefined
   error: unknown
   gate: Promise<undefined> | undefined
-  duringSummary: (() => void) | undefined
+  duringSummary: ((signal: AbortSignal | undefined) => void) | undefined
   calls: SummarizationInput[] = []
 
   override async summarize(
     input: SummarizationInput,
     _agent: Agent,
-    _signal?: AbortSignal,
+    signal?: AbortSignal,
   ): Promise<SummaryResult> {
     this.calls.push(input)
-    this.duringSummary?.()
+    this.duringSummary?.(signal)
     if (this.gate !== undefined) await this.gate
     if (this.error !== undefined) throw this.error
     return {
@@ -406,6 +406,75 @@ describe('compactNow through the real loop', () => {
   })
 })
 
+describe('compaction dependency withdrawal', () => {
+  it('keeps a withdrawn dependency until the active summary closes and checkpoints', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(SessionProjectionRegistry)
+    await ctx.plugin(LlmRuntime)
+    ctx.llm.registerAdapter([MODEL], new TextAdapter())
+    const meter = await ctx.plugin(TokenMeter)
+    await ctx.plugin(GatedCompactionEngine, { auto: false })
+    const compact = ctx.compaction
+    expect(compact).toBeInstanceOf(GatedCompactionEngine)
+    if (!(compact instanceof GatedCompactionEngine)) throw new Error('missing fixture compaction service')
+
+    const session = closedConversation()
+    const detach = ctx.sessions.enter(session)
+    ctx.sessions.announce(session)
+    const order: string[] = []
+    const agent = fakeAgent(session, () => () => { order.push('maintenance released') })
+    const summaryStarted = Promise.withResolvers<AbortSignal | undefined>()
+    const summaryGate = deferred()
+    const flushStarted = deferred()
+    const flushGate = deferred()
+    compact.duringSummary = summaryStarted.resolve
+    compact.gate = summaryGate.promise
+    ctx.on('session/flush', async (target) => {
+      if (target !== session) return
+      flushStarted.resolve()
+      await flushGate.promise
+      order.push('checkpoint finished')
+    })
+
+    const running = compact.compactNow(agent, SIGNAL)
+    const result = running.catch((error: unknown) => error)
+    let withdrawal: Promise<void> | undefined
+    try {
+      const signal = await Promise.race([summaryStarted.promise, running.then(() => {
+        throw new Error('Compaction finished before starting its summary.')
+      })])
+      if (signal === undefined) throw new Error('missing compaction operation signal')
+      const aborted = deferred()
+      signal.addEventListener('abort', aborted.resolve, { once: true })
+      withdrawal = meter.dispose().then(() => { order.push('dependency withdrawn') })
+      await Promise.race([aborted.promise, withdrawal.then(() => {
+        throw new Error('Dependency withdrawal completed before aborting compaction.')
+      })])
+      expect(signal.reason).toMatchObject({ message: 'Compaction provider withdrawn.' })
+      expect(compactEvents(session).map(event => event.type)).toEqual(['compaction/start'])
+
+      summaryGate.resolve()
+      await Promise.race([flushStarted.promise, running])
+      expect(compactEvents(session).map(event => event.type)).toEqual(['compaction/start', 'compaction/end'])
+      expect(order).toEqual([])
+
+      flushGate.resolve()
+      expect(await result).toBe(signal.reason)
+      await withdrawal
+      expect(order).toEqual(['checkpoint finished', 'maintenance released', 'dependency withdrawn'])
+      expect(ctx.get('compaction')).toBeUndefined()
+    } finally {
+      summaryGate.resolve()
+      flushGate.resolve()
+      await result
+      await withdrawal
+      await detach()
+      await ctx.fiber.dispose()
+    }
+  })
+})
+
 describe('compactNow transaction and failure classification', () => {
   it('returns null without writing a bracket for history that cannot be compacted', async () => {
     const { compact } = detachedService()
@@ -687,9 +756,9 @@ describe('compactNow transaction and failure classification', () => {
     let released = 0
     const agent = fakeAgent(session, () => () => { released += 1 })
     const append = session.append.bind(session)
-    vi.spyOn(session, 'append').mockImplementation(((type: string, ...rest: never[]) => {
-      if (type === 'compaction/summary') throw new Error('summary record rejected')
-      return (append as (...args: never[]) => unknown)(type as never, ...rest)
+    vi.spyOn(session, 'append').mockImplementation(((events: string | readonly unknown[], ...rest: never[]) => {
+      if (typeof events !== 'string') throw new Error('summary record rejected')
+      return (append as (...args: never[]) => unknown)(events as never, ...rest)
     }) as never)
 
     const error = await rejection(compact.compactNow(agent, SIGNAL))
@@ -699,6 +768,8 @@ describe('compactNow transaction and failure classification', () => {
     const end = session.snapshotEvents().findLast(event => event.type === 'compaction/end')
     expect(end?.type === 'compaction/end' && end.data.error).toContain('summary record rejected')
     expect(end?.type === 'compaction/end' && end.data.turn).toBeNull()
+    expect(end?.type === 'compaction/end' && typeof end.data.unappliedSummary?.provider).toBe('string')
+    expect(session.snapshotEvents().some(event => event.type === 'compaction/summary')).toBe(false)
   })
 
   it('keeps a commit failure when the durability checkpoint also fails', async () => {
@@ -706,9 +777,9 @@ describe('compactNow transaction and failure classification', () => {
     const session = closedConversation(2)
     const agent = fakeAgent(session, () => () => undefined)
     const append = session.append.bind(session)
-    vi.spyOn(session, 'append').mockImplementation(((type: string, ...rest: never[]) => {
-      if (type === 'compaction/summary') throw new Error('summary record rejected')
-      return (append as (...args: never[]) => unknown)(type as never, ...rest)
+    vi.spyOn(session, 'append').mockImplementation(((events: string | readonly unknown[], ...rest: never[]) => {
+      if (typeof events !== 'string') throw new Error('summary record rejected')
+      return (append as (...args: never[]) => unknown)(events as never, ...rest)
     }) as never)
     vi.spyOn(ctx.sessions, 'flush').mockRejectedValueOnce(new Error('disk full'))
 
@@ -768,13 +839,7 @@ describe('compactNow transaction and failure classification', () => {
       const controller = new AbortController()
       controller.abort(reason)
 
-      let thrown: unknown
-      try {
-        void compact.compactNow(agent, controller.signal)
-      } catch (error: unknown) {
-        thrown = error
-      }
-      expect(thrown).toBe(reason)
+      await expect(compact.compactNow(agent, controller.signal)).rejects.toBe(reason)
       expect(reserve).not.toHaveBeenCalled()
       expect(measure).not.toHaveBeenCalled()
       expect(compact.calls).toHaveLength(0)

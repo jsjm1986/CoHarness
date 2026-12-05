@@ -10,6 +10,8 @@ Large document workspaces made a complete runtime scan and browser-side filterin
 
 ## Decision
 
+The legacy browser DELETE treats the document service’s typed missing-document response as idempotent success. A bare 404 can also mean the service is unmounted and supplies no evidence about the stored document.
+
 The user-document service exposes bounded directory and trash pages with validated filters, stable ordering, and opaque continuation cursors. The Host and Gateway forward page parameters and never expose runtime paths; the Web manager uses cursor pages when a provider advertises them and keeps a local fallback for older providers. Already fetched pages remain available while the manager stays mounted, and changing a filter starts a new cursor chain.
 
 Transfer planning groups validated source document ids by their parent directory and reads bounded pages for each group. Cursors belong to one directory; the scan budget belongs to the whole plan. Matching uses complete document ids and returns the selection's original order. The request's destination directory does not select source metadata. Recursive unpaged listings cannot substitute for these directory pages without making planning work grow with unrelated folders.

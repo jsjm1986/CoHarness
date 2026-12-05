@@ -40,7 +40,7 @@ import {
   MAX_UPLOAD_TIMER_DELAY_MS,
 } from './upload.ts'
 
-export { withDocumentDirectoryMove } from './directory-move.ts'
+export { withDocumentDirectoryMove, withDocumentDirectoryMoveRoots } from './directory-move.ts'
 export {
   DEFAULT_UPLOAD_CHUNK_BYTES,
   DEFAULT_UPLOAD_CLEANUP_INTERVAL_MS,
@@ -164,7 +164,7 @@ export class LocalUserDocStore extends UserDocStore {
   private readonly activeReads = new Set<SharedRead<unknown>>()
 
   constructor(ctx: Context, config: Config) {
-    super(ctx)
+    super()
     if (config.trashRetentionDays !== undefined
       && (!Number.isSafeInteger(config.trashRetentionDays) || config.trashRetentionDays < 1
         || config.trashRetentionDays > Math.floor(Number.MAX_SAFE_INTEGER / 86_400_000))) {
@@ -207,15 +207,18 @@ export class LocalUserDocStore extends UserDocStore {
       sweepIntervalMs: config.uploadCleanupIntervalMs ?? DEFAULT_UPLOAD_CLEANUP_INTERVAL_MS,
       trashRetentionMs: (config.trashRetentionDays ?? 30) * 86_400_000,
     })
-    ctx.effect(() => {
-      this.engine.attach()
-      return () => {
-        const reads = [...this.activeReads]
-        for (const read of reads) read.cancel(new Error('document store disposed'))
-        return Promise.allSettled([...reads.map(read => read.promise), this.engine.dispose()])
-          .then(() => undefined)
-      }
-    }, 'userdoc-local: upload cleanup')
+    ctx.effect(function* (this: LocalUserDocStore) {
+      yield ctx.effect(() => {
+        this.engine.attach()
+        return () => this.disposeAfterConsumers(async () => {
+          const reads = [...this.activeReads]
+          for (const read of reads) read.cancel(new Error('document store disposed'))
+          const [closed] = await Promise.allSettled([this.engine.dispose(), ...reads.map(read => read.promise)])
+          if (closed.status === 'rejected') throw closed.reason
+        })
+      }, 'userdoc-local: close document filesystem')
+      yield ctx.provide('userDocs', this)
+    }.bind(this), 'userdoc-local: document store')
   }
 
   /** Absolute document root. */

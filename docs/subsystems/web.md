@@ -165,18 +165,18 @@ Selection semantics (resolved at execution time, never order-dependent):
  * if its id is already registered for search. Returns a disposer; disposed
  * with the calling fiber.
  * @param provider - the provider; its `id` is the registry key.
- * @returns the disposer that unregisters the provider.
+ * @returns unregisters the provider and waits for its requests to settle.
  */
-registerSearchProvider(provider: WebSearchProvider): () => void
+registerSearchProvider(provider: WebSearchProvider): () => Promise<void>
 
 /**
  * Register a fetch provider. Throws {@link WebError} `WEB_DUPLICATE_PROVIDER`
  * if its id is already registered for fetch. Returns a disposer; disposed
  * with the calling fiber.
  * @param provider - the provider; its `id` is the registry key.
- * @returns the disposer that unregisters the provider.
+ * @returns unregisters the provider and waits for its requests to settle.
  */
-registerFetchProvider(provider: WebFetchProvider): () => void
+registerFetchProvider(provider: WebFetchProvider): () => Promise<void>
 
 /**
  * Run one search through the selected provider. Resolves the provider at call

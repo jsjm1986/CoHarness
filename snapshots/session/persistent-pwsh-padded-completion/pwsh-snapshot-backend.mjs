@@ -13,7 +13,9 @@ class SnapshotSession {
 
   startSend(request) {
     const response = responses[this.next++]
-    if (!response || !request.submit || !request.text.includes(`[Console]::Out.Write('  ${response.token}  ')`)) {
+    const encoded = /FromBase64String\('([A-Za-z0-9+/=]+)'\)/.exec(request.text)?.[1]
+    const command = encoded === undefined ? '' : Buffer.from(encoded, 'base64').toString('utf8')
+    if (!response || !request.submit || !command.includes(`[Console]::Out.Write('  ${response.token}  ')`)) {
       throw new Error('unexpected padded-completion snapshot command')
     }
     const start = /__DSH_PERSISTENT_PWSH_START_[a-f0-9-]+__/.exec(request.text)?.[0]

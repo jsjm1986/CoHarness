@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-10-04-client-request-retirement-lifetimes.md
 document:
-  en: e735e611ddd94432b6e7c9df0b021c470ad5fbc5
-  zh: e09a8c507cdb50a77cef2c678dfe79215850ae5a
+  en: db4960b0331098f211390c61f7b896249bade365
+  zh: 347c81d670497086a6b7c75c43f80ee4a0da478c
 /agent-note-separate-client-request-retirement-from-transport-completion:
   en: 405320bc872dcc6d
   zh: bc3f9e25d07e3c0e
@@ -12,8 +12,8 @@ document:
   en: b35c0e5cf34f7c4c
   zh: e764edc8fdabc8c4
 /agent-note-separate-client-request-retirement-from-transport-completion/decision:
-  en: 6f081d3ebc535261
-  zh: 13e6ef8bc58aacd5
+  en: 89016f7ea33fd41b
+  zh: c72b35da18df4279
 /agent-note-separate-client-request-retirement-from-transport-completion/alternatives-considered:
   en: 8084dc227298e3ab
   zh: 93bd65ca6c7fb056

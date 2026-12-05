@@ -1,9 +1,11 @@
+import { Context } from '@deepseek-ai/cordis'
 /** Remote routing uses the same explicit Session locations as Host authorization. */
 import { expect, it } from 'vitest'
 import { lookupRemoteSessionPolicy, remoteSessionId } from '../src/api/remote-session-routing.ts'
 
 it('keeps continued-question input attestation with its producer rather than a transient request scope', () => {
   expect(lookupRemoteSessionPolicy('userQuestions/answer')).toMatchObject({ action: 'write', execution: 'operation' })
+  expect(lookupRemoteSessionPolicy('userQuestions/attachWait')).toMatchObject({ action: 'write', execution: 'none' })
 })
 
 it('addresses child delivery through its parent without interpreting message content', () => {
@@ -68,15 +70,41 @@ it('maps terminal and direct-child fields and keeps malformed JSON available to 
 
 it('resolves registered Session policies beside built-ins and rejects duplicate ownership', async () => {
   const { registerRemoteSessionPolicy, lookupRemoteSessionPolicy, remoteSessionId, mapRemoteSessionIds } = await import('../src/api/remote-session-routing.ts')
+  const ctx = new Context()
+  const other = new Context()
   const endpoint = 'extWidgets/refresh'
   const policy = { action: 'write' as const, path: ['widget', 'sessionId'], execution: 'request' as const }
-  expect(lookupRemoteSessionPolicy(endpoint)).toBeUndefined()
-  registerRemoteSessionPolicy(endpoint, policy)
-  expect(lookupRemoteSessionPolicy(endpoint)).toEqual(policy)
-  expect(remoteSessionId(endpoint, { widget: { sessionId: 'session-a' } })).toBe('session-a')
-  expect(remoteSessionId(endpoint, { widget: {} })).toBeUndefined()
-  expect(mapRemoteSessionIds(endpoint, { widget: { sessionId: 'a' }, other: 'a' }, id => `w:${id}` as typeof id))
-    .toEqual({ widget: { sessionId: 'w:a' }, other: 'a' })
-  expect(() => { registerRemoteSessionPolicy(endpoint, policy) }).toThrow(/already has a Session policy/)
-  expect(() => { registerRemoteSessionPolicy('commands/list', policy) }).toThrow(/already has a Session policy/)
+  try {
+    expect(lookupRemoteSessionPolicy(endpoint, ctx)).toBeUndefined()
+    const dispose = registerRemoteSessionPolicy(ctx, endpoint, policy)
+    expect(lookupRemoteSessionPolicy(endpoint, ctx)).toEqual(policy)
+    expect(lookupRemoteSessionPolicy(endpoint, other)).toBeUndefined()
+    expect(remoteSessionId(endpoint, { widget: { sessionId: 'session-a' } }, ctx)).toBe('session-a')
+    expect(remoteSessionId(endpoint, { widget: {} }, ctx)).toBeUndefined()
+    expect(mapRemoteSessionIds(endpoint, { widget: { sessionId: 'a' }, other: 'a' }, id => `w:${id}` as typeof id, undefined, ctx))
+      .toEqual({ widget: { sessionId: 'w:a' }, other: 'a' })
+    expect(() => { registerRemoteSessionPolicy(ctx, endpoint, policy) }).toThrow(/already has a Session policy/)
+    expect(() => { registerRemoteSessionPolicy(ctx, 'commands/list', policy) }).toThrow(/already has a Session policy/)
+    await dispose()
+    expect(lookupRemoteSessionPolicy(endpoint, ctx)).toBeUndefined()
+  } finally {
+    await Promise.all([ctx.fiber.dispose(), other.fiber.dispose()])
+  }
+})
+
+it('a disposed Session policy registration leaves a replacement held by the composition', async () => {
+  const { registerRemoteSessionPolicy } = await import('../src/api/remote-session-routing.ts')
+  const ctx = new Context()
+  const policies = new Map<string, import('../src/api/remote-session-routing.ts').RemoteSessionPolicy>()
+  ctx.provide('remoteSessionPolicies', policies)
+  const endpoint = 'extWidgets/refresh'
+  try {
+    const withdraw = registerRemoteSessionPolicy(ctx, endpoint, { action: 'read', path: ['sessionId'] })
+    const replacement = { action: 'read', path: ['activeSessionId'] } as const
+    policies.set(endpoint, replacement)
+    await withdraw()
+    expect(lookupRemoteSessionPolicy(endpoint, ctx)).toBe(replacement)
+  } finally {
+    await ctx.fiber.dispose()
+  }
 })

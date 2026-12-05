@@ -1,6 +1,7 @@
 /** Desktop gestures use live focus, modal state, and verified embedding ownership. */
 import { modalSelector } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { DesktopKeyboardApi, ShortcutConfigSnapshot } from '../protocol.ts'
+import { shortcutRegion } from './dom.ts'
 import type { ShortcutRegistry } from './registry.ts'
 
 /**
@@ -22,8 +23,7 @@ export function installNativeKeyboard(window: Window, keyboard: DesktopKeyboardA
       target = target.shadowRoot.activeElement
     }
     const top = [...window.document.querySelectorAll<HTMLElement>(modalSelector)].at(-1)
-    const region = target?.closest('.xterm') ? 'terminal' as const
-      : target?.matches('input, textarea, select, [contenteditable="true"], [contenteditable=""]') ? 'editable' as const : 'page' as const
+    const region = shortcutRegion(target)
     const context = { target, region, modal: top?.dataset.shortcutModal ?? (top === undefined ? null : 'other') }
     if (input.kind === 'menu') { registry.invoke(input.commandId, context); return }
     if (input.kind === 'keyboard') {

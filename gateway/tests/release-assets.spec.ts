@@ -146,6 +146,7 @@ describe('center-served release assets', () => {
     const result = await fetch(url, { headers })
     expect(result.status).toBe(200)
     expect(result.headers.get('cache-control')).toBe('no-store')
+    expect(result.headers.get('content-security-policy')).toBe("frame-ancestors 'none'")
     expect(await result.text()).toContain(`"principalId":1,"runtimeId":"${environment.id}","nodeId":"${environment.node.id}"`)
     expect(pageForAccount).toHaveBeenCalledWith(expect.objectContaining({ id: 1 }), { ids: environment.id, limit: '1' })
     expect(forward).not.toHaveBeenCalled()

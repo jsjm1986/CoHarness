@@ -434,7 +434,7 @@ class VendorFamily extends ReleaseFamily {
     if (files.length === 0) throw new Error(`${member.name} packed an empty tarball`)
   }
 
-  /** No installed-entry probe: these are libraries a consumer imports, with no executable. */
+  /** The packed-install verifier imports these libraries by package name. */
   readonly installedEntry = undefined
 }
 

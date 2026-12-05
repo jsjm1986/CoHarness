@@ -21,7 +21,7 @@ interface BuildStep {
 }
 
 const root = resolve(import.meta.dirname, '..')
-const linuxWitness = 'gateway/libexec/hgw-btrfs-witness'
+const linuxExecutables = ['gateway/libexec/hgw-btrfs-witness', 'gateway/libexec/hgw-runtime-supervisor']
 function run(step: BuildStep): void {
   console.log(`build-production: ${step.label}`)
   const invocation = pnpmInvocation(step.args)
@@ -55,9 +55,11 @@ function verifyArtifacts(): void {
   }
   for (const path of paths) requireFile(resolve(root, path), failures)
   if (process.platform === 'linux') {
-    const witness = resolve(root, linuxWitness)
-    requireFile(witness, failures)
-    if (!failures.includes(witness)) accessSync(witness, constants.X_OK)
+    for (const executable of linuxExecutables) {
+      const path = resolve(root, executable)
+      requireFile(path, failures)
+      if (!failures.includes(path)) accessSync(path, constants.X_OK)
+    }
   }
   if (!gatewayRuntimePackageLinksValid(root)) {
     failures.push(resolve(root, 'gateway/node_modules/@deepseek-ai'))
@@ -96,6 +98,10 @@ if (!verifyOnly) {
       label: 'Linux Btrfs witness',
       cwd: resolve(root, 'gateway'),
       args: ['run', 'build:btrfs-witness'],
+    }, {
+      label: 'Linux project Runtime supervisor',
+      cwd: resolve(root, 'gateway'),
+      args: ['run', 'build:runtime-supervisor'],
     }] : []),
     { label: 'Gateway typecheck', cwd: resolve(root, 'gateway'), args: ['run', 'typecheck'] },
     { label: 'Gateway built document authority', cwd: resolve(root, 'gateway'), args: ['run', 'test:built-document-authority'] },

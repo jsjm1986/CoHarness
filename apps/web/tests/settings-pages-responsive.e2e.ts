@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import type { Browser, JSHandle, Locator, Page } from 'playwright'
 import type { ShortcutBinding, ShortcutDocument } from '@deepseek-ai/dsh-client-shortcuts/protocol'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { launchWebScaffold, type WebScaffold } from './scaffold.ts'
+import { awaitOptionalEntrySettlement, launchWebScaffold, type WebScaffold } from './scaffold.ts'
 import { responsiveBrowser, responsiveBrowserName, responsiveMobileEmulation } from './responsive-browser.ts'
 import { auditResponsiveState } from './responsive-state.ts'
 import { auditResponsiveControl } from './responsive-controls.ts'
@@ -127,6 +127,9 @@ describe('web e2e: every settings section at responsive boundaries', () => {
       locale: 'en-US', reducedMotion: 'reduce' })
     await page.goto(world.authenticatedUrl)
     await page.getByRole('button', { name: 'Settings', exact: true }).waitFor()
+    // Settings sections arrive as optional plugin contributions; a hard
+    // navigation count taken before their startup settles races the pop-in.
+    await awaitOptionalEntrySettlement(page)
     return page
   }
 

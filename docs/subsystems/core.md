@@ -465,6 +465,7 @@ currentSelection(): ModelSelection
  * failed save rejects its caller without blocking later saves.
  * @param next - resolved selection accepted by an entry point.
  * @returns fulfillment after the optional settings write settles.
+ * @throws when the default model owner is unloading.
  */
 async saveSelection(next: ModelSelection): Promise<void>
 ```
@@ -603,11 +604,7 @@ async mount(agentCtx: Context, id?: string, realm?: string): Promise<AgentPreset
  * parent's history was produced under (and a preset deleted since would fail
  * the child outright while its parent keeps running).
  *
- * Synchronous, and with no composition failure mode of its own — it reads no
- * roster, mounts nothing, and touches no file — which is what lets a child
- * creation window use it: the two in-process subagent drivers compose their
- * children inside a synchronous `setup`. It still rejects a caller error, as
- * the `@throws` below record.
+ * Synchronous: it reads no roster, mounts nothing, and touches no file.
  *
  * A parent that joined no preset — a rosterless deployment — yields no join
  * and no error: there, the model-facing rows sit in the host composition and
@@ -615,9 +612,20 @@ async mount(agentCtx: Context, id?: string, realm?: string): Promise<AgentPreset
  * @param agentCtx - the joining agent's scope context.
  * @param parentCtx - the scope context of the agent whose composition to join.
  * @returns the preset id joined, or undefined when the parent joined none.
- * @throws when `agentCtx` carries no scope, or has already joined a preset.
+ * @throws when the child's scope has already joined a preset, carries no
+ * scope key, or the parent's standing realm has been invalidated.
  */
 composeFrom(agentCtx: Context, parentCtx: Context): string | undefined
+
+/**
+ * Compose a delegated Agent in the parent's already authorized remote realm.
+ * An independent preset must have a current mount in that realm. A child
+ * cannot acquire a fresh SSH grant or use a Host-local preset for a bound target.
+ * @param agentCtx - the delegated Agent's unpublished scope.
+ * @param parentCtx - the live composition owner in the source realm.
+ * @param presetId - independent preset selection or omission to inherit the parent.
+ */
+async composeInParentRealm(agentCtx: Context, parentCtx: Context, presetId?: string): Promise<void>
 
 /**
  * The preset one live agent runs on.
@@ -754,14 +762,9 @@ async inspectCompositions(ctx?: Context): Promise<AgentPresetInspection[]>
  * make. The CALLER owns that check — this method does not read session
  * history.
  *
- * The swap is a parent re-link, not an unmount: standing mounts are shared
- * and permanent, so the old composition stays for its other agents and the
- * new one is ensured BEFORE the link moves. An unknown or unusable preset
- * therefore throws with the agent exactly as it was — there is no torn-down
- * state to restore. The re-link runs through the binding this roster kept
- * from the agent's mount — dsh-scope's only re-link authority. An agent
- * that never composed one has nothing to re-link: the switch is then the
- * agent's first bind, exactly a mount.
+ * The replacement must be ready before the link moves. Other Agents and
+ * scope leases keep their existing composition. An unknown or unusable
+ * preset leaves the Agent's link intact.
  * @param agentCtx - the agent's scope context.
  * @param id - the preset to compose the agent from instead.
  * @returns the preset now installed.
@@ -770,14 +773,11 @@ async inspectCompositions(ctx?: Context): Promise<AgentPresetInspection[]>
 async recompose(agentCtx: Context, id: string): Promise<AgentPreset>
 
 /**
- * The standing scope key of one preset, for a host reader with no agent.
- *
- * A cold transcript read resolves tool presenters against the composition
- * the session recorded, and the standing mount makes that possible without
- * resuming anything: ensuring the mount composes plugins but starts no
- * agent, no session, and no turn.
+ * Validate that a preset mounts and obtain its current standing key.
+ * Consumers that read its registrations hold {@link acquireScope} for the
+ * duration of the read.
  * @param id - the preset id, or `undefined` for {@link defaultId}.
- * @returns the standing scope key readers pass as a registry view scope.
+ * @returns the validated mount's scope key, without a lifetime reservation.
  * @throws when the preset is unknown or its composition is unusable.
  */
 async standingKeyFor(id?: string): Promise<ScopeKey>
@@ -810,7 +810,7 @@ registerRealm(realm: string, mount: StandingRealmHook): () => void
 /**
  * Drop every standing generation created under `realm`.
  *
- * Invalidation retires the POINTER only — joined agents keep the mounted
+ * Invalidation closes admission. Joined Agents keep the mounted
  * subtree, whose providers fail closed on their own — so the next join
  * re-runs the realm hook and re-resolves the environment's admission. An
  * SSH revocation uses this: the dead generation stops accepting new
@@ -1059,6 +1059,27 @@ Types: [Scoped](scope.md)
 
 Source: [`packages/core/agent/src/runtime-types.ts`](../../packages/core/agent/src/runtime-types.ts)
 
+<a id="agentbackground--waterfall"></a>
+
+#### `agent/background` — waterfall
+
+Start one background driver. Request providers can leave their ingress context around `next()` while preserving the driver's own initiator.
+
+```ts cordis-catalog
+/**
+ * Start one background driver. Request providers can leave their ingress
+ * context around `next()` while preserving the driver's own initiator.
+ * @param payload.agent - the agent whose queued work the driver owns.
+ * @param next - starts the driver and resolves when that activity settles.
+ * @mode waterfall
+ */
+'agent/background'(this: Scoped<Agent>, payload: { agent: Agent }, next: () => Promise<void>): Promise<void>
+```
+
+Types: [Scoped](scope.md)
+
+Source: [`packages/core/agent/src/runtime-types.ts`](../../packages/core/agent/src/runtime-types.ts)
+
 <a id="agentbefore-inbox-claim--bail"></a>
 
 #### `agent/before-inbox-claim` — bail
@@ -1283,13 +1304,14 @@ Reject a proposed step or replace the messages that enter it. Calling `next()` p
  * `next()` preserves the current messages.
  * @param payload.agent - the agent proposing the step.
  * @param payload.messages - messages removed from the inbox for this step.
+ * @param payload.fromHistory - true when admission uses committed history and leaves the inbox untouched.
  * @param payload.turn - the turn that will own the step.
  * @param payload.step - the step proposed by the loop.
  * @param payload.signal - the current turn's cancellation signal.
  * Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.
  * @mode waterfall
  */
-'agent/pre-step'(this: Scoped<Agent>, payload: { agent: Agent; messages: UserMessage[]; turn: number; step: number; signal: AbortSignal }, next: () => Promise<PreStepDecision>): Promise<PreStepDecision>
+'agent/pre-step'(this: Scoped<Agent>, payload: { agent: Agent; messages: UserMessage[]; fromHistory?: true; turn: number; step: number; signal: AbortSignal }, next: () => Promise<PreStepDecision>): Promise<PreStepDecision>
 ```
 
 Types: [Scoped](scope.md) · [UserMessage](session.md)

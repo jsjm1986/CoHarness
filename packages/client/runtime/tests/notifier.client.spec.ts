@@ -13,6 +13,36 @@ afterEach(() => {
 })
 
 describe('Notifier', () => {
+  it('cancels the outstanding throttled frame and ignores queued publications after disposal', async () => {
+    let frame: FrameRequestCallback | undefined
+    let nextId = 0
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { frame = cb; return ++nextId })
+    const cancel = vi.fn()
+    vi.stubGlobal('cancelAnimationFrame', cancel)
+    const rebuild = vi.fn(), listener = vi.fn()
+    const notifier = new Notifier(rebuild)
+    notifier.subscribe(listener)
+    notifier.markFrameDirtyThrottled()
+    frame?.(0)
+    expect(nextId).toBe(2)
+    notifier.dispose()
+    expect(cancel.mock.calls).toEqual([[2]])
+    frame?.(1)
+    notifier.subscribe(listener)
+    notifier.markDirty()
+    notifier.notifyNow()
+    await microtask()
+    expect(listener).not.toHaveBeenCalled()
+    expect(rebuild).not.toHaveBeenCalled()
+
+    const queued = new Notifier(rebuild)
+    queued.subscribe(listener)
+    queued.markDirty()
+    queued.dispose()
+    await microtask()
+    expect(listener).not.toHaveBeenCalled()
+  })
+
   it('collapses N markDirty calls into one flush, rebuilding before notifying', async () => {
     const order: string[] = []
     const notifier = new Notifier(() => order.push('rebuild'))

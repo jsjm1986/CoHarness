@@ -209,3 +209,30 @@ it('passes the original input element to a feature target resolver', () => {
   press(window)
   expect(dispatch).toHaveBeenLastCalledWith(expect.anything(), { region: 'page', modal: null, target: document.body }, expect.any(Function))
 })
+
+it('uses the nearest editable host for nested plain-text editors and read-only islands', () => {
+  const { registry } = mount()
+  const dispatch = vi.spyOn(registry, 'dispatch')
+  const editor = document.createElement('div')
+  editor.setAttribute('contenteditable', 'plaintext-only')
+  const child = document.createElement('span')
+  editor.append(child)
+  document.body.append(editor)
+  press(child)
+  expect(dispatch).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ region: 'editable', target: child }), expect.any(Function))
+  child.setAttribute('contenteditable', 'false')
+  press(child)
+  expect(dispatch).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ region: 'page', target: child }), expect.any(Function))
+})
+
+it('keeps browser-reported editable focus inside the editor when no element has an editable attribute', () => {
+  const { registry } = mount()
+  const dispatch = vi.spyOn(registry, 'dispatch')
+  const paragraph = document.createElement('p')
+  Object.defineProperty(paragraph, 'isContentEditable', { value: true })
+  document.body.append(paragraph)
+  press(paragraph)
+  expect(dispatch).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({
+    region: 'editable', target: paragraph,
+  }), expect.any(Function))
+})

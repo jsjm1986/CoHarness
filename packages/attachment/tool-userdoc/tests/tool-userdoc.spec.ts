@@ -103,7 +103,9 @@ async function setup(store = fakeStore()): Promise<{ ctx: Context; agent: Agent 
 }
 
 let calls = 0
-async function call(ctx: Context, agent: Agent, name: string, args: unknown): Promise<ToolExecutionResult> {
+async function call(ctx: Context, agent: Agent, name: string, args: unknown,
+  signal = new AbortController().signal,
+): Promise<ToolExecutionResult> {
   const batch = await ctx.tools.execute({
     calls: [{
       type: 'tool-call',
@@ -111,7 +113,7 @@ async function call(ctx: Context, agent: Agent, name: string, args: unknown): Pr
       name,
       arguments: JSON.stringify(args),
     }],
-    signal: new AbortController().signal,
+    signal,
     agent,
   })
   return batch.results[0]!.result
@@ -354,6 +356,35 @@ describe('userdoc_read', () => {
     if (result.isError) {
       expect(result.error.info).toMatchObject({ code: USERDOC_TOOL_FAILED_CODE })
       expect(text(result)).not.toContain('/private/stream-failure')
+    }
+  })
+
+  it('cancels a document body opened as the caller stops the read', async () => {
+    const provider = fakeStore()
+    const controller = new AbortController()
+    const entered = Promise.withResolvers<undefined>()
+    const open = Promise.withResolvers<undefined>()
+    const cancel = vi.fn()
+    const body = new ReadableStream<Uint8Array>({ cancel })
+    vi.spyOn(provider, 'openRead').mockImplementation(async () => {
+      entered.resolve(undefined)
+      await open.promise
+      return { ref: refs[0]!, body }
+    })
+    const { ctx, agent } = await setup(provider)
+    const pending = call(ctx, agent, 'userdoc_read', { doc_id: 'reports/annual.txt' }, controller.signal)
+    try {
+      await entered.promise
+      controller.abort(new Error('The user stopped this read.'))
+      open.resolve(undefined)
+      const result = await pending
+      expect(result.isError).toBe(true)
+      expect(cancel).toHaveBeenCalledTimes(1)
+      expect(body.locked).toBe(false)
+    } finally {
+      open.resolve(undefined)
+      await pending
+      await ctx.fiber.dispose()
     }
   })
 

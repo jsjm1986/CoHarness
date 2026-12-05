@@ -271,6 +271,7 @@ export async function executeSessionTitleLlm(
     resourceOrigin: 'infrastructure',
     signal: callDeadline.signal,
   })
+  callDeadline.signal.throwIfAborted()
   request.session.append('session/title-llm-request', {
     titleProvider,
     messageSeqs: [...prepared.messageSeqs],

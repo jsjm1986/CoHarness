@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/identity/anonymous-user-id/README.md
 document:
-  en: e9e96c791c9deb027c5b863ea72be716f2c50142
-  zh: 841017bb769c4d1db29deb9ff70ff105b7d07ed3
+  en: b5fbe0864f4bec637dda33574bdba7f5c4dcd048
+  zh: 6ae173ad12c661a3e894ad3e298405e17b51d286
 /:
   en: 509d87e39f3b19e1
   zh: 0a51af1cad6486b4
@@ -18,8 +18,8 @@ document:
   en: 256b393249149e3b
   zh: fdb3dc61dd3837f4
 /deepseek-ai-dsh-anonymous-user-id/storage-contract:
-  en: 2b61ae5fbd46f9e2
-  zh: 3833a61a6591a781
+  en: cf4aa3eec9023dc1
+  zh: 5f9cb76d182905aa
 /deepseek-ai-dsh-anonymous-user-id/composition:
   en: 5f17ffd77bd1877c
   zh: ee07d9d306eef50e
@@ -30,8 +30,8 @@ document:
   en: d34ef1e86eb2635d
   zh: abf19a47abd6b012
 /deepseek-ai-dsh-anonymous-user-id/known-limitations-and-deferred-work:
-  en: a3156f6359210f0a
-  zh: 460832228a8e7826
+  en: c9a943c6416d564c
+  zh: 3147376278a92ba0
 /deepseek-ai-dsh-anonymous-user-id/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

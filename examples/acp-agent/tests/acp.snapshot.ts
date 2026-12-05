@@ -326,6 +326,11 @@ const SCENARIO_CASES: ScenarioCase[] = [
     hasModelTurn: true,
     configPath: PERSISTENT_PWSH_CONFIG,
   },
+  {
+    name: 'persistent-pwsh-cleanup',
+    hasModelTurn: true,
+    configPath: PERSISTENT_PWSH_CONFIG,
+  },
   // Authored keyless replay through a test-only partial-Landlock provider:
   // the exact compatibility notice must stay ordinary stderr when the wrapped
   // `false` command exits 1, rather than becoming SANDBOX_UNAVAILABLE.
@@ -726,7 +731,7 @@ it('pins Files offload and inline fallback in assembled requests', async () => {
       fixtureFile: join(SNAPSHOTS_DIR, 'image-offload-request', 'session.v7.jsonl'),
       workspaceDir: join(SNAPSHOTS_DIR, 'read-image', 'workspace'),
       env: {
-        DSH_SNAPSHOT_API_KEY: 'snapshot-key',
+        DEEPSEEK_SNAPSHOT_API_KEY: 'snapshot-key',
         DSH_SNAPSHOT_BASE_URL: `http://127.0.0.1:${address.port}`,
       },
     })
@@ -801,7 +806,7 @@ it('pins Files offload and inline fallback in assembled requests', async () => {
       fixtureFile: join(SNAPSHOTS_DIR, 'image-offload-request', 'session.v7.jsonl'),
       workspaceDir: join(SNAPSHOTS_DIR, 'read-image', 'workspace'),
       env: {
-        DSH_SNAPSHOT_API_KEY: 'snapshot-fallback-key',
+        DEEPSEEK_SNAPSHOT_API_KEY: 'snapshot-fallback-key',
         DSH_SNAPSHOT_BASE_URL: `http://127.0.0.1:${address.port}`,
       },
     })

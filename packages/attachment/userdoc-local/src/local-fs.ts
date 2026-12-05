@@ -332,6 +332,7 @@ export class LocalUserDocFs {
       })
       this.trashSweepTask = task
     }, this.sweepIntervalMs)
+    this.sweepTimer.unref()
   }
 
   /**

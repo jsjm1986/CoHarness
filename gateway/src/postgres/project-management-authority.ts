@@ -47,8 +47,11 @@ export async function lockProjectManagement(
     "SELECT 1 FROM harness.organizations WHERE id=$1 AND status='active'", [context.organizationId])
   if (organization.rowCount !== 1) throw new CollaborationDeniedError('forbidden')
   if (project.kind === 'steward') {
-    const qualified = actor.role === 'admin' && (await client.query(`SELECT 1 FROM harness.steward_access_policies
-      WHERE organization_id=$1 AND user_id=$2 AND node_id=harness.project_node_id($1,$3) AND enabled`, [context.organizationId, actor.id, project.id])).rowCount === 1
+    const qualified = actor.role === 'admin' && (await client.query(`SELECT 1 FROM harness.steward_access_policies policy
+      JOIN harness.computer_use_permissions permission ON (permission.organization_id,permission.node_id,permission.user_id)=
+        (policy.organization_id,policy.node_id,policy.user_id) AND permission.enabled
+      WHERE policy.organization_id=$1 AND policy.user_id=$2 AND policy.node_id=harness.project_node_id($1,$3) AND policy.enabled
+      FOR SHARE OF policy,permission`, [context.organizationId, actor.id, project.id])).rowCount === 1
     if (!qualified) throw new CollaborationDeniedError('forbidden')
   } else if (actor.role !== 'admin') {
     if ((await client.query('SELECT harness.project_computer_use_allowed($1,$2,$3) allowed',

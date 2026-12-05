@@ -3,6 +3,17 @@ import { readFile } from 'node:fs/promises'
 import { isMap, isSeq, parseDocument } from 'yaml'
 import { loadOptionalPatches } from '@deepseek-ai/dsh-app-boot'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
+import { ManagementFailure } from './failure.ts'
+
+function assertLiteralConfig(config: unknown): void {
+  const pending = [config]
+  while (pending.length > 0) {
+    const value = pending.pop()
+    if (value === null || typeof value !== 'object') continue
+    if (Object.hasOwn(value, '__jsExpr')) throw new ManagementFailure('invalid-config')
+    for (const item of Object.values(value)) pending.push(item)
+  }
+}
 
 /** Replace the last matching override or append one after existing insertions.
  * @param filename Current profile patch file.
@@ -54,6 +65,7 @@ export async function writePluginEnabled(filename: string, id: string, name: str
 export async function writePluginConfig(
   filename: string, id: string, name: string, config: unknown,
 ): Promise<boolean> {
+  assertLiteralConfig(config)
   let text: string
   try {
     text = await readFile(filename, 'utf8')

@@ -30,6 +30,7 @@ function aclApi(overrides: Partial<Win32Bindings> = {}): Win32Bindings {
       return temp.length
     }),
     createFileW: vi.fn(() => 7n),
+    getFileInformationByHandleEx: vi.fn(() => 1),
     lockFileEx: vi.fn(() => 1),
     unlockFileEx: vi.fn(() => 1),
     closeHandle: vi.fn(() => 1),
@@ -197,6 +198,38 @@ describe('withPathLock failure paths', () => {
     expect(caught).toBeInstanceOf(Win32Error)
     expect((caught as Win32Error).api).toBe('LockFileEx')
     expect(closeHandle).toHaveBeenCalledWith(7n)
+  })
+
+  it.each([abi.FILE_ATTRIBUTE_REPARSE_POINT, abi.FILE_ATTRIBUTE_DIRECTORY])('rejects a lock file with opened-handle attributes %s', (attributes) => {
+    const getFileInformationByHandleEx = vi.fn((_handle: NativePtr, _type: number, buffer: Buffer) => {
+      buffer.writeUInt32LE(attributes)
+      return 1
+    })
+    const createFileW = vi.fn(() => 7n as NativePtr)
+    const closeHandle = vi.fn(() => 1)
+    const lockFileEx = vi.fn(() => 1)
+    const api = aclApi({ createFileW, getFileInformationByHandleEx, closeHandle, lockFileEx })
+    const action = vi.fn(() => {})
+    expect(() => { withPathLock(api, 'C:\\locked', action) }).toThrow('ACL lock requires a regular file')
+    expect(createFileW).toHaveBeenCalledWith(expect.any(String), abi.GENERIC_READ | abi.GENERIC_WRITE,
+      abi.FILE_SHARE_READ | abi.FILE_SHARE_WRITE, null, abi.OPEN_ALWAYS, abi.FILE_FLAG_OPEN_REPARSE_POINT, null)
+    expect(getFileInformationByHandleEx).toHaveBeenCalledWith(7n, abi.FileAttributeTagInfo, expect.any(Buffer), 8)
+    expect(closeHandle).toHaveBeenCalledWith(7n)
+    expect(lockFileEx).not.toHaveBeenCalled()
+    expect(action).not.toHaveBeenCalled()
+  })
+
+  it('closes the opened lock file when its attributes cannot be read', () => {
+    const closeHandle = vi.fn(() => 1)
+    const lockFileEx = vi.fn(() => 1)
+    const api = aclApi({ getFileInformationByHandleEx: vi.fn(() => 0), closeHandle, lockFileEx })
+    const action = vi.fn(() => {})
+    expect(() => { withPathLock(api, 'C:\\locked', action) }).toThrow(expect.objectContaining({
+      api: 'GetFileInformationByHandleEx',
+    }))
+    expect(closeHandle).toHaveBeenCalledWith(7n)
+    expect(lockFileEx).not.toHaveBeenCalled()
+    expect(action).not.toHaveBeenCalled()
   })
 
   it('closes the handle and reports when UnlockFileEx fails', () => {

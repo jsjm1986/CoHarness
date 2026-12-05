@@ -1,10 +1,11 @@
 /** A real managed Host receives signed uploads while PostgreSQL owns conversation permissions. */
 import assert from 'node:assert/strict'
-import { mkdir, readdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { request } from 'node:http'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { scheduler } from 'node:timers/promises'
+import { compileFunction } from 'node:vm'
 
 const [mode, artifactRoot] = process.argv.slice(2)
 assert.ok(mode === 'src' || mode === 'lib')
@@ -64,11 +65,28 @@ try {
   }
   const collaboration = new PostgresCollaborationService(f.context)
   if (only === undefined) {
-    const { Context } = await import('@deepseek-ai/cordis')
-    const clientRoot = new Context()
-    const clientEntry = path => new URL(`packages/${path}/${mode === 'src' ? 'src/client/index.ts' : 'lib/client.js'}`, root).href
-    const { installConnection, clientSessionKey } = await import(clientEntry('client/connection'))
-    const { apply } = await import(clientEntry('client/file-upload'))
+    const cordis = await import('@deepseek-ai/cordis')
+    const clientRoot = new cordis.Context()
+    const clientEntry = async name => {
+      const path = `packages/client/${name}/`
+      if (mode === 'src') return import(new URL(path + 'src/client/index.ts', root))
+      const url = new URL(path + 'lib/client.js', root)
+      const externals = new Map([['@deepseek-ai/cordis', cordis], ['zod', await import('zod')]])
+      let plugin
+      const load = ({ id, factory }) => {
+        assert.equal(id, `@deepseek-ai/dsh-client-${name}`)
+        plugin = factory(specifier => {
+          assert.ok(externals.has(specifier), `Missing browser module: ${specifier}`)
+          return externals.get(specifier)
+        })
+      }
+      // Published browser bundles register a factory with the page's module loader.
+      compileFunction(await readFile(url, 'utf8'), ['window'], { filename: fileURLToPath(url) })({ __ModuleLoader__: { load } })
+      assert.ok(plugin)
+      return plugin
+    }
+    const { installConnection, clientSessionKey } = await clientEntry('connection')
+    const { apply } = await clientEntry('file-upload')
     const origin = ctx.webServer.getOrigin()
     installConnection(clientRoot, { location: { hostname: '127.0.0.1', origin, search: '' } })
     const connection = clientRoot.get('connection')

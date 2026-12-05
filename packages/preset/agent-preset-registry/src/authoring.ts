@@ -12,7 +12,7 @@
  * @module @deepseek-ai/dsh-agent-preset-registry/authoring
  */
 
-import { chmod, cp, readdir, readFile, rm, stat } from 'node:fs/promises'
+import { chmod, cp, mkdir, readdir, readFile, rm, stat } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { expandHomePath } from '@deepseek-ai/dsh-home-paths'
@@ -79,19 +79,6 @@ export async function readComposition(preset: FileAgentPreset): Promise<string> 
   return await readFile(preset.path, 'utf8')
 }
 
-/** Whether anything occupies the path (cp's own errorOnExist backstops races). */
-async function occupied(path: string): Promise<boolean> {
-  let present = true
-  try {
-    await stat(path)
-  } catch {
-    // Every stat failure means the same thing here: nothing usable occupies
-    // the path, so the copy may claim it.
-    present = false
-  }
-  return present
-}
-
 /**
  * Re-tighten a copied tree to owner-only. A shipped preset is world-readable
  * in its install and `cp` preserves that; the copy carries the same weight as
@@ -140,15 +127,22 @@ export async function copyComposition(
   name?: string,
 ): Promise<string> {
   if (!PRESET_ID.test(id)) throw new InvalidPresetIdError(id)
-  const dir = join(writableRoot(roots), id)
-  // The roster check upstream only sees discovered presets; a directory with
-  // no composition file still occupies the name and deserves a readable
-  // refusal rather than a filesystem error code.
-  if (await occupied(dir)) throw new PresetExistsError(id)
+  const root = writableRoot(roots)
+  const dir = join(root, id)
+  await mkdir(root, { mode: 0o700, recursive: true })
   try {
-    await cp(dirname(source.path), dir, {
-      recursive: true, dereference: true, force: false, errorOnExist: true,
-    })
+    await mkdir(dir, { mode: 0o700 })
+  } catch (error: unknown) {
+    if (error instanceof Error && 'code' in error && error.code === 'EEXIST') throw new PresetExistsError(id)
+    throw error
+  }
+  try {
+    const sourceDirectory = dirname(source.path)
+    for (const entry of await readdir(sourceDirectory)) {
+      await cp(join(sourceDirectory, entry), join(dir, entry), {
+        recursive: true, dereference: true, force: false, errorOnExist: true,
+      })
+    }
     await tightenModes(dir)
     const rendered = renderPresetMetadata({
       ...name === undefined ? {} : { name },
@@ -187,9 +181,8 @@ export async function deleteComposition(
     throw new PresetNotWritableError(preset.id, 'it ships with the deployment')
   }
   const dir = join(writableRoot(roots), preset.id)
-  // Belt and braces over the id pattern: the resolved directory must still be
-  // the one the writable root owns, whatever discovery reported.
-  if (!isAbsolute(preset.path) || !preset.path.startsWith(dir)) {
+  // Authoring can write through only the configured writable root.
+  if (!isAbsolute(preset.path) || dirname(preset.path) !== dir) {
     throw new PresetNotWritableError(preset.id, 'it does not live under the writable preset root')
   }
   await rm(dir, { recursive: true, force: true })

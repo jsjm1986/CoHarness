@@ -164,9 +164,17 @@ export function isDelegatablePersonalRead(method: string | undefined, url: URL, 
   return accept === 'application/json' && isReadyRuntimeRead(method, url)
 }
 
+/**
+ * @param pathname - the Gateway request path.
+ * @returns whether the selected scope comes from the request body.
+ */
+export function isScopeSelectionPath(pathname: string): boolean {
+  return pathname === '/account/api/scope' || pathname === '/account/api/scope/prepare' || pathname === '/account/runtime/start'
+}
+
 /** @param method - original HTTP method. @param url - original request coordinates. @returns whether a scope change explicitly prepares an allocation. */
 export function isExplicitScopeRequest(method: string | undefined, url: URL): boolean {
-  return method === 'POST' && (url.pathname === '/account/api/scope' || url.pathname === '/account/runtime/start') && url.searchParams.has('dshRuntime')
+  return method === 'POST' && isScopeSelectionPath(url.pathname) && url.searchParams.has('dshRuntime')
 }
 
 /**
@@ -208,6 +216,16 @@ export function isRuntimeResourceCompletionRequest(pathname: string, method: str
 }
 
 /**
+ * Select completion of an already recorded attachment during Runtime teardown.
+ * @param pathname - parsed HTTP pathname.
+ * @param method - HTTP method.
+ * @returns whether this is the desktop detach audit request.
+ */
+export function isRuntimeDesktopDetachRequest(pathname: string, method: string | undefined): boolean {
+  return pathname === '/internal/runtime/remote-desktop/detach' && method === 'POST'
+}
+
+/**
  * Select requests that can qualify their Runtime as part of personal execution or a model credential lookup.
  * @param pathname - parsed internal request path.
  * @param method - HTTP method.
@@ -230,6 +248,8 @@ export function isPersonalExecutionWriteRequest(pathname: string, method: string
  * @returns a node-addressable path; existing explicit selectors retain their encoding.
  */
 export function pinRuntimeRequestPath(path: string, runtimeId: RuntimeId): string {
-  if (new URL(path, 'http://gateway').searchParams.has('dshRuntime')) return path
-  return `${path}${path.includes('?') ? '&' : '?'}dshRuntime=${encodeURIComponent(runtimeId)}`
+  const parsed = new URL(path, 'http://gateway')
+  const local = /^\/(?![/\\])/u.test(path) ? path : `${parsed.pathname.replace(/^\/+/u, '/')}${parsed.search}`
+  if (parsed.searchParams.has('dshRuntime')) return local
+  return `${local}${local.includes('?') ? '&' : '?'}dshRuntime=${encodeURIComponent(runtimeId)}`
 }

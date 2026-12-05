@@ -58,9 +58,10 @@ export function sshRealmKey(targetId: number, userId: number, projectId?: number
  * @param presets - the agent-preset roster to register the realm on.
  * @param realm - the subject-scoped key from {@link sshRealmKey}.
  * @param targetId - the session-bound SSH target.
+ * @returns the disposer for the installed realm hook.
  */
-export function ensureSshRealm(presets: AgentPresetRegistry, realm: string, targetId: number): void {
-  presets.registerRealm(realm, scopeCtx => mountSshProviders(scopeCtx, targetId, () => {
+export function ensureSshRealm(presets: AgentPresetRegistry, realm: string, targetId: number): () => void {
+  return presets.registerRealm(realm, scopeCtx => mountSshProviders(scopeCtx, targetId, () => {
     presets.invalidateRealm(realm)
   }))
 }
@@ -87,26 +88,36 @@ async function mountSshProviders(scopeCtx: Context, targetId: number, retire: ()
     throw new Error('session sshTarget requires a managed runtime providing sshAuthorization')
   }
   const resolved = await authorization.resolve(targetId)
-  const isolate = Object.create(scopeCtx[Context.isolate]) as Record<string, symbol>
-  for (const name of SSH_REALM_SERVICES) isolate[name] = Symbol(name)
-  scopeCtx[Context.isolate] = isolate
-  const connection = new SshConnection(scopeCtx, resolved.config)
+  let connection: SshConnection | undefined
+  let released = false
+  const release = (): void => {
+    if (released) return
+    released = true
+    resolved.signal.removeEventListener('abort', revoke)
+    resolved.release?.()
+  }
   const revoke = (): void => {
     retire()
-    void connection.dispose().catch((error: unknown) => { scopeCtx.logger.error('SSH target cleanup after revocation failed', error) })
+    void connection?.dispose().catch((error: unknown) => { scopeCtx.logger.error('SSH target cleanup after revocation failed', error) })
   }
-  resolved.signal.addEventListener('abort', revoke, { once: true })
-  scopeCtx.effect(() => () => { resolved.signal.removeEventListener('abort', revoke) })
   try {
-    // Revocation can precede listener registration; readiness does not renew its authority.
+    resolved.signal.throwIfAborted()
+    const isolate = Object.create(scopeCtx[Context.isolate]) as Record<string, symbol>
+    for (const name of SSH_REALM_SERVICES) isolate[name] = Symbol(name)
+    scopeCtx[Context.isolate] = isolate
+    connection = new SshConnection(scopeCtx, resolved.config)
+    resolved.signal.addEventListener('abort', revoke, { once: true })
+    scopeCtx.effect(() => async () => {
+      try { await connection?.dispose() } finally { release() }
+    }, 'SSH realm grant')
+    resolved.signal.throwIfAborted()
     await connection.ready
     resolved.signal.throwIfAborted()
     new SshFileSystem(scopeCtx)
     new SshSubprocessRuntime(scopeCtx)
     new SshSandboxProvider(scopeCtx)
   } catch (error) {
-    resolved.signal.removeEventListener('abort', revoke)
-    await connection.dispose()
+    try { await connection?.dispose() } finally { release() }
     throw error
   }
 }

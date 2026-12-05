@@ -189,7 +189,8 @@ async function raceAbortCall<T>(
   operation: () => PromiseLike<T> | T,
   signal: AbortSignal,
   id: SessionId,
-  releaseAbandoned?: (value: T) => void,
+  releaseAbandoned: (value: T) => Promise<void> | undefined,
+  onReleaseFailure: (error: unknown) => void,
 ): Promise<T> {
   if (signal.aborted) {
     throw signal.reason instanceof Error
@@ -201,8 +202,8 @@ async function raceAbortCall<T>(
     return await raceAbort(pending, signal, id)
   } catch (error: unknown) {
     // oxlint-disable-next-line typescript/no-unnecessary-condition -- the awaited operation can abort the signal after the pre-check.
-    if (signal.aborted && releaseAbandoned !== undefined) {
-      void pending.then(releaseAbandoned, () => undefined)
+    if (signal.aborted) {
+      void pending.then(releaseAbandoned, () => undefined).catch(onReleaseFailure)
     }
     throw error
   }
@@ -509,12 +510,13 @@ export class AgentLoop extends Service implements AgentFactory {
       }
       ctx.effect(() => {
         const fiber = ctx.inject(['sessionPersistence'], (childCtx: Context) => {
-          void this.resumeWith(ctx, childCtx.sessionPersistence, {
+          const resumed = this.resumeWith(childCtx, childCtx.sessionPersistence, {
             resumeSessionId,
             agentOptions: options,
           }).catch((error: unknown) => {
             this.reportConfiguredStartupFailure(id, 'resume', resumeSessionId, error)
           })
+          childCtx.effect(() => async () => { await resumed }, 'Drain configured Agent resume')
         })
         return fiber.dispose
       }, `agentLoop.resume(${id})`)
@@ -666,7 +668,7 @@ export class AgentLoop extends Service implements AgentFactory {
     this.ownership.signal.addEventListener('abort', onFactoryTeardown, { once: true })
 
     let machine: ReactLoopAgent | undefined
-    let detachSession: (() => void) | undefined
+    let detachSession: (() => Promise<void> | void) | undefined
     let detachAgent: (() => void) | undefined
     let disposing: Promise<void> | undefined
     let publication: ReturnType<typeof Promise.withResolvers<undefined>> | undefined
@@ -695,7 +697,22 @@ export class AgentLoop extends Service implements AgentFactory {
         if (machine === undefined) await machineReady.promise
         /* v8 ignore next -- setup failure untracks this disposer before resolving without a machine. */
         if (machine !== undefined) {
-          machine.cancel({ kind: 'disposed' }, { keepInbox: !ready })
+          machine.closeActivityAdmission()
+          let pendingWrite = session.writeBarrier
+          if (pendingWrite !== undefined) {
+            // A confirmation can be waiting for the activity's cancellation.
+            // Its Session accepts inbox mutations again after the write settles.
+            machine.cancel({ kind: 'disposed' }, { keepInbox: true })
+            do {
+              await pendingWrite
+              pendingWrite = session.writeBarrier
+            } while (pendingWrite !== undefined)
+          }
+          try {
+            machine.cancel({ kind: 'disposed' }, { keepInbox: !ready })
+          } catch (error: unknown) {
+            failures.push(error)
+          }
           await machine.whenIdle()
         }
       } catch (error: unknown) {
@@ -707,6 +724,7 @@ export class AgentLoop extends Service implements AgentFactory {
         failures.push(error)
       }
       try {
+        while (session.writeBarrier !== undefined) await session.writeBarrier
         if (this.ownership.plannedShutdown && machine !== undefined && detachSession !== undefined) {
           await this.checkpointShutdownSession(machine)
         }
@@ -724,7 +742,8 @@ export class AgentLoop extends Service implements AgentFactory {
       }
       try {
         detachAgent?.()
-        detachSession?.()
+        const detached = detachSession?.()
+        if (detached !== undefined) await detached
       } finally {
         if (machine !== undefined) this.idleChecks.delete(machine)
         untrack()
@@ -891,6 +910,7 @@ export class AgentLoop extends Service implements AgentFactory {
     meta: Pick<SessionHeader, 'cwd'>,
   ): Promise<void> {
     const persistence = sessionId === undefined ? undefined : await this.awaitStartupPersistence()
+    if (!this.ownership.isActive()) return
     if (persistence === undefined) {
       await this.create(configuredId, options, meta)
       return
@@ -920,27 +940,28 @@ export class AgentLoop extends Service implements AgentFactory {
    * @returns the registered backend, or `undefined` when the settled
    *   composition has none.
    */
-  private awaitStartupPersistence(): Promise<SessionPersistence | undefined> {
+  private async awaitStartupPersistence(): Promise<SessionPersistence | undefined> {
     const ctx = this.runtime.ctx
     const existing = ctx.get('sessionPersistence')
-    if (existing !== undefined) return Promise.resolve(existing)
-    if (ctx.get('loader') === undefined) return Promise.resolve(undefined)
-    return new Promise<SessionPersistence | undefined>((resolve) => {
-      const fibers: { dispose(): Promise<void> }[] = []
-      let settled = false
-      const finish = (value: SessionPersistence | undefined): void => {
-        if (settled) return
-        settled = true
-        resolve(value)
-        for (const fiber of fibers) void fiber.dispose()
-      }
+    if (existing !== undefined) return existing
+    const signal = this.ownership.signal
+    if (signal.aborted || ctx.get('loader') === undefined) return undefined
+    const { promise, resolve } = Promise.withResolvers<SessionPersistence | undefined>()
+    const abort = (): void => { resolve(undefined) }
+    const fibers: { dispose(): Promise<void> }[] = []
+    signal.addEventListener('abort', abort, { once: true })
+    try {
       fibers.push(ctx.inject(['sessionPersistence'], (childCtx: Context) => {
-        finish(childCtx.get('sessionPersistence'))
+        resolve(childCtx.get('sessionPersistence'))
       }))
       fibers.push(ctx.inject({ loader: { await: true } }, () => {
-        finish(ctx.get('sessionPersistence'))
+        resolve(ctx.get('sessionPersistence'))
       }))
-    })
+      return await promise
+    } finally {
+      signal.removeEventListener('abort', abort)
+      await Promise.all(fibers.map(fiber => fiber.dispose()))
+    }
   }
 
   private async createStoredSession(session: Session, signal?: AbortSignal): Promise<StoredSession | undefined> {
@@ -1017,7 +1038,8 @@ export class AgentLoop extends Service implements AgentFactory {
             () => this.createStoredSession(preparation.session, AbortSignal.any([callerSignal, this.ownership.signal])),
             callerSignal,
             options.sessionId,
-            (abandoned) => { void abandoned?.handle.close().catch(() => {}) },
+            abandoned => abandoned?.handle.close(),
+            (error) => { this.runtime.ctx.logger.warn('Could not close an abandoned Session create handle: %o', error) },
           )
       } catch (error: unknown) {
         preparation[Symbol.dispose]()
@@ -1114,7 +1136,8 @@ export class AgentLoop extends Service implements AgentFactory {
             () => persistence.open(id, 'write', { signal: fused }),
             fused,
             id,
-            (abandoned) => { void abandoned.close() },
+            abandoned => abandoned.close(),
+            (error) => { this.runtime.ctx.logger.warn('Could not close an abandoned Session resume handle: %o', error) },
           )
           // Commit cold recovery through the load contract first: coordinator
           // backends durably repair an interrupted tail during load, so the

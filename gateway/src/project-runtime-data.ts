@@ -97,7 +97,7 @@ export async function prepareProjectRuntimeData(
     for (const name of ['managed-data.jsonl', '.env', 'directory-grants.json', 'model-governance.json', 'cordis.patch.yml']) {
       const path = join('/proc/self/fd', String(home!.fd), name)
       let fd: number | undefined
-      try { fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW) } catch (error) {
+      try { fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK) } catch (error) {
         if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error
       }
       if (fd !== undefined) {

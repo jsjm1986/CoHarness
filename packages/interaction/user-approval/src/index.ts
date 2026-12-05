@@ -354,6 +354,7 @@ export class ApprovalService extends Service {
   private async decide(req: ApprovalRequest, session: Session): Promise<ApprovalOutcome> {
     const signal = req.signal === undefined ? this.lifetime.signal : AbortSignal.any([req.signal, this.lifetime.signal])
     if (signal.aborted) return 'cancelled'
+    const request = { ...req, signal }
     // The 'never' policy is decided HERE, before any dispatch: a listener
     // registered with `prepend: true` after this service mounts would sit
     // ahead of any gate LISTENER, so a listener-shaped gate cannot keep the
@@ -367,7 +368,7 @@ export class ApprovalService extends Service {
     const answer: Promise<ApprovalOutcome> = Promise.resolve().then(() => {
       if (signal.aborted) return 'cancelled' as const
       const listeners = this.ctx.events.dispatch('waterfall', [
-        scopeTarget(req.agent, req.agent), 'approval/request', req,
+        scopeTarget(req.agent, req.agent), 'approval/request', request,
       ]) as Array<(
         request: ApprovalRequestEvent,
         next: () => Promise<ApprovalOutcome>,
@@ -375,7 +376,7 @@ export class ApprovalService extends Service {
       const next = (): Promise<ApprovalOutcome> => {
         if (signal.aborted) return Promise.resolve('cancelled')
         const listener = listeners.shift()
-        return listener === undefined ? Promise.resolve('unavailable') : listener(req, next)
+        return listener === undefined ? Promise.resolve('unavailable') : listener(request, next)
       }
       return next()
     }).then(

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import LlmRuntime, { LlmAdapter, LlmError } from '@deepseek-ai/dsh-llm'
-import type { GenerateOptions, LlmConfigurableProvider, StreamChunk } from '@deepseek-ai/dsh-llm'
+import type { GenerateOptions, LlmConfigurableProvider, LlmModelInfo, StreamChunk } from '@deepseek-ai/dsh-llm'
 
 class NoopAdapter extends LlmAdapter {
 
@@ -87,6 +87,42 @@ describe('llm/adapters-updated', () => {
     })
     registration.replace(['a'])
     expect(observed).toEqual([['a']])
+  })
+
+  it('withdraws the route and drains its actual catalog read on adapter unload', async () => {
+    const ctx = await setup()
+    const entered = Promise.withResolvers<AbortSignal | undefined>()
+    const stopped = Promise.withResolvers<Event>()
+    const released = Promise.withResolvers<readonly LlmModelInfo[]>()
+    class CatalogAdapter extends NoopAdapter {
+      override listModels(_provider: string, signal?: AbortSignal): Promise<readonly LlmModelInfo[]> {
+        entered.resolve(signal)
+        signal?.addEventListener('abort', stopped.resolve, { once: true })
+        return released.promise
+      }
+    }
+    const owner = await ctx.plugin({
+      inject: ['llm'],
+      apply: (child: Context) => { child.llm.registerAdapter(['catalog'], new CatalogAdapter()) },
+    })
+    const reading = ctx.llm.listModels('catalog')
+    const result = reading.then(() => undefined, (error: unknown) => error)
+    let unloaded = false
+    try {
+      expect(await entered.promise).toBeDefined()
+      const unloading = owner.dispose().then(() => { unloaded = true })
+      await stopped.promise
+      expect(ctx.llm.listProviders()).toEqual([])
+      expect(unloaded).toBe(false)
+      released.resolve([])
+      expect(await result).toMatchObject({ code: 'REGISTRATION_DISPOSED' })
+      await unloading
+      expect(unloaded).toBe(true)
+    } finally {
+      released.resolve([])
+      await result
+      await ctx.fiber.dispose()
+    }
   })
 
 })

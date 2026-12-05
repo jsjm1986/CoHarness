@@ -6,7 +6,7 @@
  * the `plan` Sidebar type renders logged or temporary Markdown read-only.
  */
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
-import type { ClientContext, ObservableSnapshot, SessionId } from '@deepseek-ai/dsh-client-runtime/client'
+import type { ClientContext, SessionId } from '@deepseek-ai/dsh-client-runtime/client'
 // Type-only: pulls the ui-conversation SlotMap merge (the input.plan and turnTail seats).
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 // Type-only: pulls the locale plugin's Context merge (ctx.locale).
@@ -17,11 +17,11 @@ import type {} from '@deepseek-ai/dsh-client-ui-user-questions/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import { extractMarkdownPlainText } from '@deepseek-ai/dsh-client-ui-primitives'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
-import { PlanCards, PlanReviewOpen, type PlanCardsInjected, type PlanOpenInjected, type PlanReviewOpenInjected } from './PlanCard.tsx'
+import { PlanCards, PlanReviewOpen, type PlanOpenInjected, type PlanReviewOpenInjected } from './PlanCard.tsx'
 import { PlanPreview, PlanTitle, type PlanPreviewInjected } from './PlanPreview.tsx'
-import { plansSourceFor, submittedPlanDefinition } from './plan-definition.ts'
+import { submittedPlanDefinition } from './plan-definition.ts'
 import { PlanReadStore } from './plan-resource.ts'
-import { planAddress, parsePlanAddress, type PlanSessionAddress, type SubmittedPlan } from './plan.ts'
+import { planAddress, parsePlanAddress, type PlanSessionAddress } from './plan.ts'
 import { isReviewPreviewAddress, parseReviewPreviewAddress, reviewPreviewAddress } from './review-preview.ts'
 import { createPlanReviewStore } from './review-store.ts'
 import { PlanChip } from './PlanModeControl.tsx'
@@ -75,7 +75,7 @@ export function apply(ctx: ClientContext): void {
     title: () => t('preview.title'),
   }), 'ui-plan: sidebar type')
   const reads = new PlanReadStore(ctx.sessions)
-  ctx.effect(() => () => { void reads.dispose() }, 'ui-plan: plan reads')
+  ctx.effect(() => () => reads.dispose(), 'ui-plan: plan reads')
   ctx.on('connection/reset', () => { reads.reset() })
   const open = (sessionId: SessionId): PlanOpenInjected => ({
     openPlan: (callId) => {
@@ -90,24 +90,9 @@ export function apply(ctx: ClientContext): void {
   const reviewStore = createPlanReviewStore()
   ctx.slots.inject('conversation.chat.turnTail', () => ctx.slots.register({
     name: 'conversation.chat.turnTail', id: PLAN_TAB_ID, locale: NS,
-    inject: (sessionId: SessionId): PlanCardsInjected => {
-      const binding = ctx.sessions.binding(sessionId)
-      if (binding === undefined) throw new Error(`ui-plan: unknown session "${sessionId}"`)
-      const sources = new Map<number, ObservableSnapshot<readonly SubmittedPlan[]>>()
-      return {
-        ...open(sessionId),
-        keyedHooks: {
-          plans: (turn) => {
-            const key = Number(turn)
-            let source = sources.get(key)
-            if (source === undefined) {
-              source = plansSourceFor(binding.session, key)
-              sources.set(key, source)
-            }
-            return source
-          },
-        },
-      }
+    inject: (sessionId: SessionId): PlanOpenInjected => {
+      if (ctx.sessions.binding(sessionId) === undefined) throw new Error(`ui-plan: unknown session "${sessionId}"`)
+      return open(sessionId)
     },
   }, PlanCards))
   ctx.slots.inject('conversation.plan-review.actions', () => ctx.slots.register({

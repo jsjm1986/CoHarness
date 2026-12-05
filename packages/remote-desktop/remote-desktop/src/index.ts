@@ -28,8 +28,8 @@ import type {
 
 /** Typed failure for grant, attach, and stream operations. */
 export class RemoteDesktopError extends Error {
-  constructor(message: string, readonly code: RemoteDesktopErrorCode) {
-    super(message)
+  constructor(message: string, readonly code: RemoteDesktopErrorCode, options?: ErrorOptions) {
+    super(message, options)
     this.name = 'RemoteDesktopError'
   }
 }

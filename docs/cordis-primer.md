@@ -41,4 +41,4 @@ For single-decision events, short-circuiting is the design. A policy listener ca
 
 Encapsulate behavior into plugins: a tool pipeline event belongs to `ctx.tools`, model streaming belongs to `ctx.llm`, and live agent coordination belongs to `ctx.agents`. Prefer events for interception and policy; prefer service methods for direct capability calls.
 
-Every registration should have a disposer, either by returning one from `ctx.effect()` or using a Cordis helper that does it for you. If teardown order matters, keep the related work in one effect so disposal unwinds in the intended sequence.
+Give every registration a disposer. Yield related disposers from one `ctx.effect` generator for reverse-order cleanup. A failure stops that chain and preserves remaining dependencies. An effect with `{ unload: 'after-effects' }` still supports explicit or parent disposal. The Fiber releases surviving registrations after ordinary cleanup settles.

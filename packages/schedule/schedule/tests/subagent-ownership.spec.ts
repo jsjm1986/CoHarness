@@ -55,6 +55,23 @@ it('refuses to create a reminder for a live subagent Session and stores nothing'
   expect(test.resolve).not.toHaveBeenCalled()
 })
 
+it.each([{ origin: 'subagent' as const }, { delegationDepth: 1 }])('uses cold subagent metadata %j without restoring it', async (meta) => {
+  const record = createAfterScheduleRecord(ScheduleId('cold-subagent-task'), 'Exact prompt', 60, Date.now(), 'Cold child')
+  const task = childTask(record)
+  const test = await setup(task)
+  const cold = agentFor(test.ctx, childId, { ...meta, parentSession: parentId })
+  test.readHeader.mockResolvedValue(cold.session.header)
+
+  await expect(test.service.create(childId, { prompt: 'Check', title: 'Check', after_seconds: 60 }))
+    .rejects.toMatchObject({ code: 'subagent_session' })
+  await expect(test.service.update({
+    sessionId: childId, id: record.id, expected: record, change: { kind: 'every', every_seconds: 600 },
+  })).resolves.toMatchObject({ code: 'subagent_session' })
+  expect(test.readHeader).toHaveBeenCalledWith(childId, undefined)
+  expect(test.resolve).not.toHaveBeenCalled()
+  expect([...table(test).entries()]).toEqual([[record.id, task]])
+})
+
 it('refuses to create for a Session whose live Agent a delegating parent owns', async () => {
   const test = await setup()
   const parent = agentFor(test.ctx, parentId)
@@ -106,10 +123,11 @@ it('refuses a delegated child recorded only by its delegation depth', async () =
   expect([...table(test).entries()]).toEqual([])
 })
 
-it('still creates a reminder for a top-level Agent', async () => {
+it.each(['live', 'cold'] as const)('still creates a reminder for a %s top-level Session', async (state) => {
   const test = await setup()
   const owner = agentFor(test.ctx, parentId)
-  await test.ctx.agents.register(owner)
+  if (state === 'live') await test.ctx.agents.register(owner)
+  else test.readHeader.mockResolvedValue(owner.session.header)
 
   const record = await test.service.create(parentId, { prompt: 'Check', title: 'Check', after_seconds: 60 })
 

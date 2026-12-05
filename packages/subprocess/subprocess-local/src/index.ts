@@ -31,7 +31,7 @@ import {
   spawnSubprocess,
   validateSubprocessSpec,
 } from './spawn.ts'
-import { logSpillFailure, prepareManagedProcessBinding } from './output.ts'
+import { DefaultSpillDirectory, logSpillFailure, prepareManagedProcessBinding } from './output.ts'
 import type { LocalSubprocessHandle, SpawnInternals } from './spawn.ts'
 import {
   confirmLinuxManager,
@@ -81,9 +81,10 @@ export class LocalSubprocessRuntime extends SubprocessRuntime {
   private terminals = new Set<LocalTerminalHandle>()
   /** Caller endpoints retained until close, independently of managed process lifetime. */
   private controlChannels = new Set<Duplex>()
-  /** Unload's exit-listener disposer remains available until retained native owners and control endpoints are gone. */
+  /** Disposer for the exit callback, retained through cleanup until all tracked resources are gone. */
   private retireHostExit: (() => void) | undefined
-  private hostExitListener: (() => void) | undefined
+  private readonly spillStorage = new DefaultSpillDirectory()
+  private retiring = false
   /** Test hook: process, spill, and platform operations forwarded to spawnSubprocess. */
   internals: SpawnInternals = {}
   /** Provider-lifetime latch suppressing repeated weaker-containment warnings. */
@@ -105,14 +106,10 @@ export class LocalSubprocessRuntime extends SubprocessRuntime {
 
   constructor(ctx: Context) {
     super(ctx)
-    ctx.effect(() => {
-      const onHostExit = (): void => { this.terminateForHostExit() }
-      this.hostExitListener = onHostExit
-      this.armHostExit()
-      return async () => {
-        try { await this.disposeManagedProcesses() }
-        finally { this.retireHostExitIfQuiescent() }
-      }
+    ctx.effect(() => async () => {
+      this.retiring = true
+      try { await this.disposeManagedProcesses() }
+      finally { this.retireHostExitIfQuiescent() }
     }, 'local subprocess teardown')
   }
 
@@ -125,8 +122,8 @@ export class LocalSubprocessRuntime extends SubprocessRuntime {
    * an idle gap cannot leave a later launch without exit protection.
    */
   private armHostExit(): void {
-    if (this.retireHostExit !== undefined || this.hostExitListener === undefined) return
-    const listener = this.hostExitListener
+    if (this.retireHostExit !== undefined) return
+    const listener = (): void => { this.terminateForHostExit() }
     process.prependListener('exit', listener)
     this.retireHostExit = () => { process.off('exit', listener) }
   }
@@ -135,6 +132,7 @@ export class LocalSubprocessRuntime extends SubprocessRuntime {
     if (this.live.size > 0 || this.terminals.size > 0 || this.controlChannels.size > 0) return
     this.retireHostExit?.()
     this.retireHostExit = undefined
+    if (this.retiring) this.spillStorage.dispose()
   }
 
   private terminateForHostExit(): void {
@@ -239,9 +237,9 @@ export class LocalSubprocessRuntime extends SubprocessRuntime {
     let handle: LocalSubprocessHandle
     const internals: SpawnInternals = { ...this.internals, onSpillFailure: this.reportSpillFailure }
     if (containmentMode === 'fallback') {
-      handle = spawnSubprocess(spec, internals)
+      handle = spawnSubprocess(spec, internals, this.spillStorage)
     } else {
-      const binding = prepareManagedProcessBinding(internals)
+      const binding = prepareManagedProcessBinding(internals, this.spillStorage)
       const linuxScope = containmentMode === 'linux-scope' ? this.linuxScopeDecision : undefined
       const launch = linuxScope === undefined
         ? launchWindowsJob(spec, env)
@@ -254,7 +252,6 @@ export class LocalSubprocessRuntime extends SubprocessRuntime {
     const control = handle.control
     if (control !== undefined) {
       this.controlChannels.add(control)
-      this.armHostExit()
       control.once('close', () => { this.controlChannels.delete(control); this.retireHostExitIfQuiescent() })
     }
     // Release ownership only once the whole managed range is gone, not at direct-child

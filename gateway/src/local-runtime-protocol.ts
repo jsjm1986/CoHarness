@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import { z } from 'zod'
 import { runGatewayChildCommand } from './child-command.ts'
+import { windowsSystemExecutable } from './windows-system-executable.ts'
 
 /** Fixed maximum for the private bootstrap message, including credentials and environment. */
 export const LOCAL_BOOTSTRAP_BYTES = 1024 * 1024
@@ -69,7 +70,7 @@ export async function localKernelBootId(signal?: AbortSignal): Promise<string> {
   } else if (process.platform === 'win32') {
     // Windows exposes no boot UUID; the CIM last-boot timestamp is the stable
     // kernel-boot identity and is hashed into UUID form for one representation.
-    const { stdout } = await runGatewayChildCommand('powershell.exe', [
+    const { stdout } = await runGatewayChildCommand(windowsSystemExecutable('powershell.exe'), [
       '-NoProfile', '-NonInteractive', '-Command',
       '& { (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime().ToString("o") }',
     ], 10_000, signal, 1024)

@@ -1,7 +1,9 @@
 /** Gateway-backed project collaboration provider. @module @deepseek-ai/dsh-collaboration-gateway */
 
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { createHash } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-agent'
 import Collaboration, {
   CollaborationError,
   collaborationCapabilities,
@@ -16,7 +18,7 @@ import Collaboration, {
 } from '@deepseek-ai/dsh-collaboration'
 import { readGatewayResponseJson } from '@deepseek-ai/dsh-gateway-runtime'
 import type { GatewayRequestPrincipal, GatewayRuntime } from '@deepseek-ai/dsh-gateway-runtime'
-import { SessionId, type SessionId as SessionIdentity } from '@deepseek-ai/dsh-session'
+import { SessionId, type SessionId as SessionIdentity, type UserMessage } from '@deepseek-ai/dsh-session'
 
 /* jscpd:ignore-start -- identical boundary guards are kept local to each capability package. */
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -277,6 +279,7 @@ export class GatewayCollaboration extends Collaboration {
 
   constructor(ctx: Context) {
     super(ctx)
+    ctx.on('agent/background', (_payload, next) => this.creations.exit(next), { prepend: true })
     ctx.effect(
       () => () => { this.lifetime.abort(new Error('Gateway collaboration provider unloaded')) },
       'collaboration-gateway: invalidate captured authorities',
@@ -291,6 +294,39 @@ export class GatewayCollaboration extends Collaboration {
       this.lifetime.signal,
       this.assertActive,
     )
+  }
+
+  override async readableSessionIdsForInput(
+    sessionId: SessionIdentity,
+    message: UserMessage,
+    sessionIds: readonly SessionIdentity[],
+    signal?: AbortSignal,
+  ): Promise<ReadonlySet<SessionIdentity>> {
+    this.assertActive()
+    const lifetime = signal === undefined ? this.lifetime.signal : AbortSignal.any([signal, this.lifetime.signal])
+    lifetime.throwIfAborted()
+    if (this.ctx.gatewayRuntime.identity.kind === 'user') return new Set(sessionIds)
+    const source = message.source
+    if (source.kind !== 'user' || !('gatewayExecutionInput' in source) || typeof source.gatewayExecutionInput !== 'string') {
+      throw new CollaborationError('forbidden')
+    }
+    const response = await this.ctx.gatewayRuntime.request('/internal/runtime/collaboration/readable-input', {
+      method: 'POST', signal: lifetime, headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        sessionId, messageId: message.id, inputId: source.gatewayExecutionInput,
+        contentHash: createHash('sha256').update(JSON.stringify(message.content)).digest('hex'), sessionIds,
+      }),
+    })
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => { /* The rejected response has no usable body. */ })
+      throw new CollaborationError(response.status === 403 ? 'forbidden' : 'gateway-unavailable')
+    }
+    const value = record(await readGatewayResponseJson(response, COLLABORATION_RESPONSE_MAX_BYTES, lifetime))
+    const requested = new Set<string>(sessionIds)
+    if (!Array.isArray(value?.sessionIds) || !value.sessionIds.every(id => typeof id === 'string' && requested.has(id))) {
+      throw new CollaborationError('gateway-unavailable', 'Gateway returned invalid input-readable session ids')
+    }
+    return new Set((value.sessionIds as string[]).map(SessionId))
   }
 
   currentCreation(): CollaborationSessionCreation | undefined {

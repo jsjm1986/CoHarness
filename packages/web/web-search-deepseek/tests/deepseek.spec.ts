@@ -6,7 +6,7 @@ import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import LocalCredentialProvider from '@deepseek-ai/dsh-credentials-local'
-import WebRuntime, { WebError } from '@deepseek-ai/dsh-web'
+import WebRuntime, { DEFAULT_WEB_RESPONSE_MAX_BYTES, WebError } from '@deepseek-ai/dsh-web'
 import {
   DeepSeekSearchProvider,
   DEEPSEEK_PROVIDER_ID,
@@ -376,6 +376,21 @@ describe('DeepSeekSearchProvider settings changes mid-search', () => {
 })
 
 describe('DeepSeekSearchProvider error handling', () => {
+  it.each([200, 500])('stops an oversized declared search response before decoding its body (%i)', async (status) => {
+    const cancel = vi.fn()
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(Buffer.from(JSON.stringify(searchResponse()))) },
+      pull(controller) { controller.close() },
+      cancel,
+    })
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(body, {
+      status, headers: { 'content-length': String(DEFAULT_WEB_RESPONSE_MAX_BYTES + 1) },
+    })))
+    const error = await rejectedWebError(searchProvider(options).search({ query: 'q' }))
+    expect(error.message).toContain(status === 200 ? `${DEFAULT_WEB_RESPONSE_MAX_BYTES}-byte limit` : 'HTTP 500')
+    expect(cancel).toHaveBeenCalledOnce()
+  })
+
   it('does not start credential resolution or dispatch for a pre-aborted call', async () => {
     const resolveApiKey = vi.fn(async () => 'late-key')
     const recordRequest = vi.fn()

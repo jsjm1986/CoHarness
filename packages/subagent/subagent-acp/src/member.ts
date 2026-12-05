@@ -19,7 +19,7 @@ import {
   methods,
   ndJsonStream,
   PROTOCOL_VERSION,
-  type ClientContext,
+  type ClientConnection,
 } from '@agentclientprotocol/sdk'
 import {
   LlmAdapter,
@@ -45,7 +45,7 @@ import {
   type PermissionPolicy,
 } from './run.ts'
 
-/** The fixed model route the member adapter registers on `ctx.llm`. */
+/** The default member model route on `ctx.llm`. */
 export const ACP_MEMBER_ROUTE = 'acp-member'
 /** The `model` value member children resolve when the deployment pins none. */
 export const ACP_MEMBER_MODEL = 'acp'
@@ -68,6 +68,24 @@ export interface AcpMemberConfig {
   disposeGraceMs: number
 }
 
+/** Let the process owner begin teardown even when a peer ignores cancellation. */
+async function requestWithAbort<T>(signal: AbortSignal, issue: () => Promise<T>): Promise<T> {
+  signal.throwIfAborted()
+  const cancellation = Promise.withResolvers<never>()
+  const abort = (): void => { cancellation.reject(signal.reason) }
+  signal.addEventListener('abort', abort, { once: true })
+  try {
+    const result = await Promise.race([cancellation.promise, Promise.resolve().then(() => {
+      signal.throwIfAborted()
+      return issue()
+    })])
+    signal.throwIfAborted()
+    return result
+  } finally {
+    signal.removeEventListener('abort', abort)
+  }
+}
+
 /**
  * One open ACP member session: a live child process bound to a durable ACP
  * session id. Disposal ends the process; the ACP session persists on the
@@ -78,15 +96,15 @@ class AcpMemberSession implements ExternalMemberSession {
   private turnText: string[] = []
   private liveSessionId: string | undefined
   private loading = false
-  private disposed = false
+  private disposal: Promise<void> | undefined
 
   private readonly child: SubprocessHandle
-  private readonly conn: ClientContext
+  private readonly connection: ClientConnection
   private readonly config: AcpMemberConfig
 
-  constructor(child: SubprocessHandle, conn: ClientContext, config: AcpMemberConfig) {
+  constructor(child: SubprocessHandle, connection: ClientConnection, config: AcpMemberConfig) {
     this.child = child
-    this.conn = conn
+    this.connection = connection
     this.config = config
   }
 
@@ -108,10 +126,10 @@ class AcpMemberSession implements ExternalMemberSession {
       throw new Error('subagent-acp member: turn aborted before the prompt was issued')
     }
     this.turnText = []
-    const result = await this.conn.request(methods.agent.session.prompt, {
+    const result = await requestWithAbort(signal, () => this.connection.agent.request(methods.agent.session.prompt, {
       sessionId,
       prompt: toAcpPrompt([{ type: 'text', text: prompt }]),
-    })
+    }, { cancellationSignal: signal }))
     if (result.stopReason !== 'end_turn') throw new Error(`subagent-acp member turn ended with ${result.stopReason}`)
     yield { text: this.turnText.join('') }
   }
@@ -122,15 +140,19 @@ class AcpMemberSession implements ExternalMemberSession {
   }
 
   /** Cancel the remote turn best-effort, then quiesce/terminate the child. */
-  async dispose(): Promise<void> {
-    if (this.disposed) return
-    this.disposed = true
-    const sessionId = this.liveSessionId
-    if (sessionId !== undefined) {
-      void this.conn.notify(methods.agent.session.cancel, { sessionId })
-        .catch(() => { /* a dead child cannot answer cancel */ })
-    }
-    await disposeAcpChild(this.child, this.config.disposeEofGraceMs)
+  dispose(): Promise<void> {
+    return this.disposal ??= (async () => {
+      const sessionId = this.liveSessionId
+      if (sessionId !== undefined) {
+        void this.connection.agent.notify(methods.agent.session.cancel, { sessionId })
+          .catch(() => { /* a dead child cannot answer cancel */ })
+      }
+      try {
+        await disposeAcpChild(this.child, this.config.disposeEofGraceMs)
+      } finally {
+        this.connection.close()
+      }
+    })()
   }
 
   /** Internal: mark the window where `session/load` replays the transcript. */
@@ -163,12 +185,10 @@ class AcpMemberSession implements ExternalMemberSession {
 
 /** A live spawned child with its connection and member-session view. */
 interface MemberConnection {
-  readonly conn: ClientContext
+  readonly connection: ClientConnection
   readonly session: AcpMemberSession
   /** Whether the agent advertised `loadSession` in `initialize`. */
   readonly loadSession: boolean
-  /** Tear down the child process; idempotent. */
-  dispose(): Promise<void>
 }
 
 /**
@@ -201,41 +221,45 @@ export class AcpMemberTransport implements ExternalMemberTransport {
         )
       }
     } finally {
-      await connection.dispose()
+      await connection.session.dispose()
     }
   }
 
   async open(externalId: string | undefined, signal: AbortSignal): Promise<AcpMemberSession> {
-    const connection = await this.connect(signal)
+    const opened = await this.connect(signal)
     try {
       if (externalId !== undefined) {
-        if (!connection.loadSession) {
+        if (!opened.loadSession) {
           throw new Error(
             'subagent-acp member: the configured ACP agent does not advertise '
             + '`loadSession`; the bound session cannot be resumed',
           )
         }
-        connection.session.beginLoad()
+        opened.session.beginLoad()
         try {
-          await connection.conn.request(methods.agent.session.load, {
+          await requestWithAbort(signal, () => opened.connection.agent.request(methods.agent.session.load, {
             sessionId: externalId,
             cwd: this.config.cwd,
             mcpServers: [],
-          })
+          }, { cancellationSignal: signal }))
         } finally {
-          connection.session.endLoad()
+          opened.session.endLoad()
         }
-        connection.session.bindSession(externalId)
-        return connection.session
+        opened.session.bindSession(externalId)
+        return opened.session
       }
-      const created = await connection.conn.request(methods.agent.session.new, {
+      const created = await requestWithAbort(signal, () => opened.connection.agent.request(methods.agent.session.new, {
         cwd: this.config.cwd,
         mcpServers: [],
-      })
-      connection.session.bindSession(created.sessionId)
-      return connection.session
+      }, { cancellationSignal: signal }))
+      opened.session.bindSession(created.sessionId)
+      return opened.session
     } catch (error: unknown) {
-      await connection.dispose()
+      try {
+        await opened.session.dispose()
+      } catch (cleanupError: unknown) {
+        throw new AggregateError([error, cleanupError], 'subagent-acp member: session opening and cleanup failed')
+      }
       throw error
     }
   }
@@ -254,67 +278,54 @@ export class AcpMemberTransport implements ExternalMemberTransport {
       stdio: { stdin: 'pipe', stdout: 'pipe', stderr: 'inherit' },
       graceMs: this.config.disposeGraceMs,
       env: this.config.env,
+      signal,
     })
-    if (child.stdin === undefined || child.stdout === undefined) {
-      throw new Error('subagent-acp member: subprocess dropped a piped protocol stream')
-    }
-
-    // The notification handler folds into `session` by closure; the session is
-    // assigned right after `connect` returns — updates cannot arrive before
-    // the handshake completes, so the reference is live whenever it fires.
-    const sessionBox: { current: AcpMemberSession | undefined } = { current: undefined }
-    const client = createClient({ name: 'dsh-subagent-acp-member' })
-      .onNotification(methods.client.session.update, ({ params }) => {
-        /* v8 ignore next -- sessionBox.current is assigned synchronously right
-           below, before the handshake completes; an agent cannot send
-           session/update first. */
-        if (sessionBox.current === undefined) {
-          throw new Error('subagent-acp member: session update arrived before session creation')
-        }
-        sessionBox.current.pushUpdate(params.sessionId, params.update)
-      })
-      .onRequest(methods.client.session.requestPermission, ({ params }) => {
-        if (this.config.permission === 'allow') {
-          const allow = params.options.find(o => o.kind === 'allow_once' || o.kind === 'allow_always')
-          if (allow !== undefined) {
-            return { outcome: { outcome: 'selected' as const, optionId: allow.optionId } }
+    let session: AcpMemberSession | undefined
+    try {
+      signal.throwIfAborted()
+      if (child.stdin === undefined || child.stdout === undefined) {
+        throw new Error('subagent-acp member: subprocess dropped a piped protocol stream')
+      }
+      const client = createClient({ name: 'dsh-subagent-acp-member' })
+        .onNotification(methods.client.session.update, ({ params }) => {
+          /* v8 ignore next -- session is assigned synchronously right
+             below, before the handshake completes; an agent cannot send
+             session/update first. */
+          if (session === undefined) {
+            throw new Error('subagent-acp member: session update arrived before session creation')
           }
-        }
-        return { outcome: { outcome: 'cancelled' as const } }
-      })
-    const connection = client.connect(
-      ndJsonStream(
+          session.pushUpdate(params.sessionId, params.update)
+        })
+        .onRequest(methods.client.session.requestPermission, ({ params }) => {
+          if (this.config.permission === 'allow') {
+            const allow = params.options.find(o => o.kind === 'allow_once' || o.kind === 'allow_always')
+            if (allow !== undefined) {
+              return { outcome: { outcome: 'selected' as const, optionId: allow.optionId } }
+            }
+          }
+          return { outcome: { outcome: 'cancelled' as const } }
+        })
+      const connection = client.connect(ndJsonStream(
         NodeWritable.toWeb(child.stdin) as WritableStream<Uint8Array>,
         NodeReadable.toWeb(child.stdout) as ReadableStream<Uint8Array>,
-      ),
-    )
-    const conn = connection.agent
-    const session = new AcpMemberSession(child, conn, this.config)
-    sessionBox.current = session
-
-    let disposed = false
-    const dispose = async (): Promise<void> => {
-      /* v8 ignore next -- each MemberConnection is disposed at most once:
-         probe/open-catch call it exactly once; a returned session owns its own
-         teardown. */
-      if (disposed) return
-      disposed = true
-      await disposeAcpChild(child, this.config.disposeEofGraceMs)
-    }
-
-    try {
-      const initialized = await conn.request(methods.agent.initialize, {
+      ))
+      session = new AcpMemberSession(child, connection, this.config)
+      const initialized = await requestWithAbort(signal, () => connection.agent.request(methods.agent.initialize, {
         protocolVersion: PROTOCOL_VERSION,
         clientCapabilities: {},
-      })
+      }, { cancellationSignal: signal }))
       return {
-        conn,
+        connection,
         session,
         loadSession: initialized.agentCapabilities?.loadSession === true,
-        dispose,
       }
     } catch (error: unknown) {
-      await dispose()
+      try {
+        if (session === undefined) await disposeAcpChild(child, this.config.disposeEofGraceMs)
+        else await session.dispose()
+      } catch (cleanupError: unknown) {
+        throw new AggregateError([error, cleanupError], 'subagent-acp member: initialization and cleanup failed')
+      }
       throw error
     }
   }

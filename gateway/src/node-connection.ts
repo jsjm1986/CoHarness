@@ -11,6 +11,7 @@ import { loadNodeAgentConfig, type NodeAgentConfig } from './node-agent.ts'
 import { nodeEnrollmentTokenSchema, nodeIdentitySchema } from './node-access.ts'
 import { NodeConfigurationError, type NodeConfigurationMutationAuthority } from './node-config-store.ts'
 import { runGatewayChildCommand } from './child-command.ts'
+import { windowsSystemExecutable } from './windows-system-executable.ts'
 import { privateFileState, syncStateDirectory, tightenPrivateFileAcl } from './node-private-file.ts'
 import type { GatewayConfig } from './config.ts'
 import type { UserRow } from './auth.ts'
@@ -185,7 +186,7 @@ export class GatewayNodeConnection {
         // dropped by IgnoreNew or reports an error without touching the process.
         // The task script's -Restart mode performs the atomic stop+start this
         // button means, entirely on the node and outside the agent's tree.
-        : process.platform === 'win32' ? ['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File',
+        : process.platform === 'win32' ? [windowsSystemExecutable('powershell.exe'), '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File',
           fileURLToPath(new URL('../deploy/windows/node-agent-task.ps1', import.meta.url)), '-Restart', '-TaskName', this.service] : undefined
       if (command === undefined) throw new NodeConfigurationError(409, 'node-connection-platform-unsupported')
       try { await runGatewayChildCommand(command[0]!, command.slice(1), this.cfg.systemdCommandTimeoutMs, signal, 8192) }

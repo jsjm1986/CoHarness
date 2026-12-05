@@ -4,7 +4,7 @@ import z from '@deepseek-ai/schemastery'
 import type { TranslationProvider, TranslationRequest, TranslationSpec } from './types.ts'
 import { TranslationError } from './error.ts'
 import { anonymousRecipe, translateText } from './provider.ts'
-import { TranslationStorage } from './storage.ts'
+import { DEFAULT_MAX_INDEX_CHARS, TranslationStorage } from './storage.ts'
 import { addAbortListener } from 'node:events'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import { availablePaidProviders, deepseekRecipe, translateWithDeepSeek } from './deepseek.ts'
@@ -33,6 +33,8 @@ export interface Config {
   timeoutMs: number
   /** Maximum UTF-16 code units per request; at least two to admit one supplementary-plane character. */
   maxTextChars: number
+  /** Maximum retained UTF-16 code units of translation identities and results per indexed Session. */
+  maxIndexChars: number
   /** Maximum anonymous JSON-body bytes or paid assembled UTF-8 translation bytes. */
   maxResponseBytes: number
   /** Deadline for native admission and complete translation output, in milliseconds. */
@@ -57,6 +59,7 @@ export default class Translator extends Service {
     bingEndpoint: z.transform(z.string(), endpoint).default('https://edge.microsoft.com/translate/translatetext'),
     timeoutMs: z.natural().min(1).max(2_147_483_647).default(10_000),
     maxTextChars: z.natural().min(2).default(4_000),
+    maxIndexChars: z.natural().default(DEFAULT_MAX_INDEX_CHARS),
     maxResponseBytes: z.natural().min(1).default(1024 * 1024),
     deepseekTimeoutMs: z.natural().min(1).max(2_147_483_647).default(60_000),
     deepseekMaxOutputTokens: z.natural().min(1).default(8192),
@@ -68,7 +71,7 @@ export default class Translator extends Service {
 
   constructor(ctx: Context, private readonly config: Config) {
     super(ctx, 'translator')
-    this.storage = new TranslationStorage(ctx)
+    this.storage = new TranslationStorage(ctx, config.maxIndexChars)
     ctx.effect(() => async () => {
       this.lifetime.abort(new Error('Translator service disposed'))
       await Promise.allSettled(this.pending)
@@ -85,8 +88,8 @@ export default class Translator extends Service {
    */
   async availableProviders(signal?: AbortSignal): Promise<readonly TranslationProvider[]> {
     const combined = this.signal(signal)
-    const task = Promise.resolve().then(() => availablePaidProviders(this.ctx, this.config, combined, (work) => { this.track(work) }))
-    this.track(task)
+    const task = Promise.resolve().then(() => availablePaidProviders(this.ctx, this.config, combined, (work) => { void this.track(work) }))
+    void this.track(task)
     return task
   }
 
@@ -117,21 +120,24 @@ export default class Translator extends Service {
    * Translate one resolved specification; the selected provider receives its text.
    * @param spec - complete routing and language choices from `resolve()`.
    * @param signal - optional caller cancellation, combined with service disposal.
+   * @param retain - optionally retain admission through each accepted provider or storage operation's settlement,
+   * including work that outlives caller cancellation or a provider deadline. Settlement promises always fulfill.
    * @returns translated plain text, durably retained before return when a Session is supplied.
    * An uncached supplied Session must be active; otherwise rejects with `TRANSLATION_SESSION_INACTIVE` before dispatch.
    * Rejects provider/storage/limit failures and preserves cancellation reasons.
    */
-  async translate(spec: TranslationSpec, signal?: AbortSignal): Promise<string> {
+  async translate(spec: TranslationSpec, signal?: AbortSignal, retain?: (settled: Promise<void>) => void): Promise<string> {
     this.assertTextLimit(spec.text)
     const combined = this.signal(signal)
     const identity: TranslationIdentity = { provider: spec.provider, text: spec.text, sourceLanguage: spec.sourceLanguage,
       targetLanguage: spec.targetLanguage, recipe: spec.provider === 'google' || spec.provider === 'bing'
         ? anonymousRecipe(spec.provider, this.config) : deepseekRecipe(this.config) }
+    const track = (work: Promise<unknown>): void => { const settled = this.track(work); retain?.(settled) }
     const inSession = (id: SessionId) => this.storage.run(id, identity, combined, async (log) => {
       switch (spec.provider) {
         case 'deepseek-account':
         case 'deepseek-official':
-          return translateWithDeepSeek(this.ctx, spec, this.config, combined, (work) => { this.track(work) }, log, identity)
+          return translateWithDeepSeek(this.ctx, spec, this.config, combined, track, log, identity)
         case 'google':
         case 'bing': {
           const requestSeq = await log.request(identity)
@@ -144,7 +150,7 @@ export default class Translator extends Service {
         /* v8 ignore next -- TranslationSpec has a closed provider union resolved before same-process dispatch. */
         default: return assertNever(spec)
       }
-    })
+    }, retain)
     const task = Promise.resolve().then(() => {
       switch (spec.provider) {
         case 'google':
@@ -155,7 +161,7 @@ export default class Translator extends Service {
         default: return assertNever(spec)
       }
     })
-    this.track(task)
+    track(task)
     return await new Promise<string>((resolve, reject) => {
       const listener = addAbortListener(combined, () => {
         // Preserve the caller's arbitrary abort reason while accepted work remains owned until settlement.
@@ -173,10 +179,11 @@ export default class Translator extends Service {
     return signal
   }
 
-  private track(work: Promise<unknown>): void {
+  private track(work: Promise<unknown>): Promise<void> {
     const settled = work.then(() => {}, () => {})
     this.pending.add(settled)
     void settled.then(() => { this.pending.delete(settled) })
+    return settled
   }
 
   private assertTextLimit(text: string): void {

@@ -38,9 +38,10 @@ Use `dsh-gateway-runtime` for the authenticated request context and private loop
 - The runtime registers the `connection/authenticate` provider, so Connection admits a verified principal to the index, `/api`, generic channels, and event streams ahead of the browser token exchange and cookie; a gateway-launched process never admits a browser credential alone. Every purpose-bound assertion accepts only its declared HTTP methods and paths, and never serves the index or opens an event stream.
 - The `connection/request` listener requires `x-dsh-gateway-principal`, verifies its signature, lifetime, organization, scope, runtime identity, and generation, then exposes it through request-local `current()` / `requireCurrent()` access.
 - Allocated environments carry the same `runtimeId` in the private credential and every principal. Legacy single-assignment compositions omit it in both; a mismatch or one-sided omission refuses authentication.
-- `interactive()` exposes that principal only while an authenticated HTTP operation remains active. `current()` identifies the originating authenticated dispatch and can follow its asynchronous context; it does not grant detached work interactive authority.
-- `request()` accepts only absolute `/internal/runtime/` paths on the credential's loopback origin, adds the private bearer token, and forwards a browser principal only when the caller explicitly requests it.
+- `interactive()` exposes that principal only while an authenticated HTTP operation remains active. `current()` identifies the originating authenticated dispatch and can follow its asynchronous context; it does not grant detached work interactive authority. The Agent driver begins with the request context cleared.
+- `request()` accepts only absolute `/internal/runtime/` paths on the credential's loopback origin and rejects redirects. It adds the private bearer token and forwards a browser principal only when the caller explicitly requests it.
 - Execution input and Session registration can correlate with the UUID of the active HTTP operation. The UUID has no effect on request authority.
+- A Session creation registration returns the owner’s pending authorization. A factory registration lets the owner retry preparation while retaining the original request authority. Unregistering removes only that registration.
 - Streaming request bodies explicitly supply `duplex: 'half'`; the transport preserves that Node fetch option without buffering the body.
 - The private `/api/internal/gateway/readiness` endpoint accepts only a nonce plus an HMAC derived from the launch token and exact runtime identity, and returns a matching response proof; an arbitrary listener on the runtime port cannot satisfy Gateway readiness. `requiredPlugins` defaults to an empty list; each configured Loader entry id must identify exactly one active entry. Missing Loader, absent entries and inactive or ambiguous entries return503. Gateway composition requires model governance, execution authorization and its enabled directory guard.
 - Credentials and principal assertions fail closed at their parsing and request boundaries. The runtime bearer token is never exposed through the public service fields.
@@ -61,6 +62,8 @@ The plugin marks its application with `executionAuthorityRequired`. That require
 The optional `personalDraft` claim binds an ordinary personal principal to one prepared HTTP operation on the exact allocated Runtime. `prepare` is valid on `POST /api/prepare/v1/session.create`. `admit-input` is valid on `POST /api/admit/v1/session.prompt`. The execution provider uses the claim while the original HTTP request is active. Requests without the claim use ordinary registration.
 
 Project credentials retain the [collaboration requirement](../collaboration/README.md#application-authorization) on the application root while runtime or authorization providers are replaced.
+
+Project launch credentials carry the operator's exact approved market URLs. The Runtime validates and exposes a read-only copy to Gateway Execution. A project credential without this field admits zero sources.
 
 The standalone `./steward-statement` entry classifies SQL for the steward approval tool and Gateway executor. The executor applies the matching transaction and approval rules.
 

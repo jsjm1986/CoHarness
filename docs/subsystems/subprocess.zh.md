@@ -150,6 +150,8 @@ spawn 会同步返回活动句柄，目标与受管范围标识则保留在 prov
  * and observation limits.
  */
 interface SubprocessHandle {
+  /** The spawned operating-system process id, when the provider launched one. */
+  readonly pid: number | undefined
   /** The child's stdin, present iff spawned with `stdin: 'pipe'`. */
   readonly stdin: Writable | undefined
   /** The child's raw stdout, present iff spawned with `stdout: 'pipe'`. */

@@ -5,7 +5,8 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { AuthService } from '../src/auth.ts'
 import { testConfig } from './test-config.ts'
 import { openDb } from '../src/db.ts'
-import { hashPassword } from '../src/password.ts'
+import * as passwords from '../src/password.ts'
+import { barrier } from './barrier.ts'
 
 async function setup() {
   const root = mkdtempSync(join(tmpdir(), 'hgw-'))
@@ -14,8 +15,8 @@ async function setup() {
   const now = Date.now()
   db.prepare(`INSERT INTO users(username, password_hash, home_path, role, must_change_password, created_at, updated_at)
               VALUES('alice', ?, '/tmp/alice', 'user', 0, ?, ?)`)
-    .run(await hashPassword('secret-1'), now, now)
-  return { db, auth: new AuthService(db, testConfig(root)) }
+    .run(await passwords.hashPassword('secret-1'), now, now)
+  return { db, root, auth: new AuthService(db, testConfig(root)) }
 }
 
 describe('AuthService', () => {
@@ -37,7 +38,7 @@ describe('AuthService', () => {
   it('logs in, validates with sliding expiry, revokes', async () => {
     const { auth } = await setup()
     const result = await auth.login('alice', 'secret-1', '1.2.3.4', 'ua')
-    if (result === 'invalid' || result === 'locked') throw new Error(result)
+    if (typeof result === 'string') throw new Error(result)
     expect(result.user.username).toBe('alice')
     expect(auth.validate(result.token)?.username).toBe('alice')
     auth.revoke(result.token)
@@ -76,5 +77,46 @@ describe('AuthService', () => {
     db.prepare(`UPDATE users SET status='disabled'`).run()
     expect(await auth.login('alice', 'secret-1', '1.1.1.1', 'ua')).toBe('invalid')
     expect(auth.validate('bogus')).toBeNull()
+  })
+
+  it('limits verification work and releases capacity when an accepted request fails', async () => {
+    const { db, root } = await setup()
+    const auth = new AuthService(db, testConfig(root, { HGW_LOGIN_MAX_ACTIVE: '1', HGW_LOGIN_MAX_QUEUED: '1' }))
+    const entered = barrier(), release = barrier()
+    const verification = vi.spyOn(passwords, 'verifyLoginPassword').mockImplementationOnce(async () => {
+      entered.resolve()
+      await release.promise
+      throw new Error('fixture verification failure')
+    })
+    const first = auth.login('alice', 'secret-1', '192.0.2.1', 'test').catch((error: unknown) => error)
+    await entered.promise
+    const queued = auth.login('alice', 'secret-1', '192.0.2.2', 'test')
+    try {
+      expect(await auth.login('alice', 'secret-1', '192.0.2.3', 'test')).toBe('busy')
+      expect(verification).toHaveBeenCalledTimes(1)
+      expect(db.prepare('SELECT * FROM login_attempts').all()).toEqual([])
+    } finally {
+      release.resolve()
+      await Promise.allSettled([first, queued])
+      verification.mockRestore()
+    }
+    expect(await first).toEqual(new Error('fixture verification failure'))
+    expect(await queued).toMatchObject({ user: { username: 'alice' } })
+    expect(await auth.login('alice', 'secret-1', '192.0.2.3', 'test')).toMatchObject({ user: { username: 'alice' } })
+  })
+
+  it('returns a current source lock before checking the requested password', async () => {
+    const { auth, db } = await setup()
+    for (let count = 0; count < 5; count++) {
+      db.prepare('INSERT INTO login_attempts(username, ip, ts) VALUES(?, ?, ?)').run('alice', '192.0.2.1/32', Date.now())
+    }
+    const verification = vi.spyOn(passwords, 'verifyLoginPassword')
+    try {
+      expect(await auth.login('alice', 'secret-1', '192.0.2.1', 'test')).toBe('locked')
+      expect(verification).not.toHaveBeenCalled()
+      expect(await auth.login('alice', 'secret-1', '192.0.2.2', 'test')).toMatchObject({ user: { username: 'alice' } })
+    } finally {
+      verification.mockRestore()
+    }
   })
 })

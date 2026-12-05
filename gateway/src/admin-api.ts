@@ -10,11 +10,12 @@ import { parseConversationArchiveId, type ConversationArchiveId } from './archiv
 import { auditSummary } from './audit-summary.ts'
 import { RuntimeStartBlockedError, RuntimeStopError, RuntimeGenerationConflictError, type RuntimeTarget } from './instances.ts'
 import { RuntimeManagementError } from './runtime-management.ts'
-import { runtimeManagementApi } from './runtime-management-api.ts'
+import { reviewedRuntimeGeneration, runtimeManagementApi } from './runtime-management-api.ts'
 import { RUNTIME_SHUTDOWN_OUTCOME_HEADER } from './runtime-shutdown.ts'
 import { RuntimeCatalogError, type RuntimeId, type RuntimeNodeId } from './runtime-catalog.ts'
 import { RuntimeCapacityError } from './runtime-capacity.ts'
 import { RuntimeAccountError } from './launcher.ts'
+import { LocalRuntimeRebootRequiredError } from './local-runtime-control.ts'
 import { NodeResourceBudgetError } from './node-resource-budget.ts'
 import { PostgresCheckoutQueueFullError } from './postgres/database.ts'
 import type { AuditFamily } from './audit.ts'
@@ -31,6 +32,8 @@ import {
 import type { UserRow } from './auth.ts'
 import { CollaborationDeniedError } from './collaboration.ts'
 import { ORGANIZATION_PROVIDER_PATTERN } from './model-governance.ts'
+import { ModelDiscoveryTimeout, withModelDiscoveryRequest } from './model-discovery-request.ts'
+import { gatewayClientAddress } from './login-source.ts'
 import type {
   ModelRegistrationEvent,
   ModelRegistrationFilter,
@@ -126,6 +129,16 @@ function parseObject(body: string): Record<string, unknown> {
   return value as Record<string, unknown>
 }
 
+function stopAdminRuntime(deps: GatewayDeps, actor: UserRow, target: RuntimeTarget, body: string) {
+  const input = body.trim() === '' ? {} : parseObject(body)
+  if (Object.keys(input).length === 0) {
+    return deps.instances.stop(target.kind === 'user' && target.runtimeId === undefined ? target.id : target, 'manual', actor.id)
+  }
+  const generation = reviewedRuntimeGeneration(input)
+  if (target.runtimeId === undefined) throw new RuntimeManagementError(400, 'runtime-management/invalid-request')
+  return deps.instances.withStopped(target, async (_lease, receipt) => receipt, actor.id, generation, 'control')
+}
+
 function str(obj: Record<string, unknown>, key: string): string | undefined {
   const value = obj[key]
   return typeof value === 'string' ? value : undefined
@@ -173,6 +186,7 @@ async function mapInBatches<T, R>(
 function mapError(error: unknown): { status: number; error: string; code?: string } {
   if (error instanceof AdministratorReadUnavailableError) return { status: 503, error: error.message, code: 'admin-authorization-unavailable' }
   if (error instanceof RuntimeAccountError) return { status: error.status, error: error.message, code: error.code }
+  if (error instanceof LocalRuntimeRebootRequiredError) return { status: 503, error: error.message, code: error.code }
   if (error instanceof RuntimeCatalogError) return { status: error.status, error: error.code, code: error.code }
   if (error instanceof RuntimeGenerationConflictError) return { status: 409, error: error.message, code: error.code }
   if (error instanceof RuntimeManagementError) return { status: error.status, error: error.code, code: error.code }
@@ -258,8 +272,10 @@ export function createAdminApiHandler(
   documentAdmin?: GatewayDocumentAdminHandler,
   invalidateAccess?: GatewayHandlers['invalidateAccess'],
 ): NonNullable<GatewayHandlers['admin']> {
+  const clientIp = gatewayClientAddress(deps.cfg.trustedProxies)
   return async (req: IncomingMessage, res: ServerResponse, admin: UserRow, pathname: string, body: string): Promise<boolean> => {
     if (!pathname.startsWith('/admin/api')) return false
+    const ip = clientIp(req)
     const reply = createAdministratorResponse(deps.users, admin.id, req.method ?? 'GET',
       (status, value, headers) => sendCompressed(req, res, status, JSON.stringify(value), 'application/json', headers))
     try {
@@ -298,7 +314,7 @@ export function createAdminApiHandler(
           try {status=await service.finalize(admin.id,id,selected.data.reviewId)}
           catch(error){if(isCodedError(error)&&error.code==='23514'){await reply.error(409,'retirement-evidence-incomplete');return true}throw error}
         }
-        await deps.audit.write({userId:admin.id,action:'projects.retirement.'+action,detail:JSON.stringify({projectId:id,reviewId:status.reviewId}),ip:req.socket.remoteAddress??''})
+        await deps.audit.write({userId:admin.id,action:'projects.retirement.'+action,detail:JSON.stringify({projectId:id,reviewId:status.reviewId}),ip})
         await reply.json(200,status);return true
       }
       const migration=/^\/admin\/api\/deployment\/project-content-migrations\/([1-9][0-9]*)(?:\/(prepare|publish))?$/u.exec(pathname)
@@ -324,7 +340,7 @@ export function createAdminApiHandler(
           if (!selected.success) { await reply.error(400,'invalid-migration-snapshot');return true }
           answer=await deps.contentMigrations.publish(admin.id,id,selected.data)
         }
-        await deps.audit.write({userId:admin.id,action:'projects.content.'+action,detail:JSON.stringify({projectId:id}),ip:req.socket.remoteAddress??''})
+        await deps.audit.write({userId:admin.id,action:'projects.content.'+action,detail:JSON.stringify({projectId:id}),ip})
         if (!res.destroyed) await reply.json(200,answer)
         return true
       }
@@ -346,7 +362,7 @@ export function createAdminApiHandler(
           if (typeof input.after !== 'number' || !Number.isSafeInteger(input.after) || input.after < 0) { await reply.error(400,'invalid-project-cursor'); return true }
           result = await deps.projects.reindexNames(admin.id,deps.projectNames.forRequest(req,admin),input.after)
         } else { await reply.error(404,'not-found'); return true }
-        await deps.audit.write({userId:admin.id,action:'projects.name-policy.'+action,ip:req.socket.remoteAddress ?? ''})
+        await deps.audit.write({userId:admin.id,action:'projects.name-policy.'+action,ip})
         await reply.json(200,result)
         return true
       }
@@ -365,7 +381,7 @@ export function createAdminApiHandler(
           generation:z.number().int().nonnegative(),revision:z.number().int().nonnegative()}).strict().safeParse(input) : undefined
         if(approval && !approval.success){await reply.error(400,'invalid-personal-directory-approval');return true}
         await deps.personalDirectory.promotePersonal(admin.id,id,approval?.data)
-        await deps.audit.write({ userId: admin.id, action:'personal-directory.promote', detail: JSON.stringify({runtimeId:id}), ip:req.socket.remoteAddress ?? '' })
+        await deps.audit.write({ userId: admin.id, action:'personal-directory.promote', detail: JSON.stringify({runtimeId:id}), ip })
         res.writeHead(204).end()
         return true
       }
@@ -375,7 +391,7 @@ export function createAdminApiHandler(
         await reply.json(200, await deps.nodeContent.health())
         return true
       }
-      const ok = await dispatch(deps, req, res, admin, pathname, body, reply, documentAdmin, invalidateAccess)
+      const ok = await dispatch(deps, req, res, admin, pathname, body, reply, ip, documentAdmin, invalidateAccess)
       if (!ok) await reply.error(404, 'not found')
     } catch (error) {
       if (res.writableEnded) throw error
@@ -388,7 +404,7 @@ export function createAdminApiHandler(
         // Mutating endpoints that throw leave no per-endpoint audit row; record the
         // failed attempt here so administrative denials and errors are never silent.
         try {
-          await deps.audit.write({ userId: admin.id, action: 'admin.request', methodPath: `${req.method ?? 'GET'} ${pathname}`, status: mapped.status, ip: req.socket.remoteAddress ?? '' })
+          await deps.audit.write({ userId: admin.id, action: 'admin.request', methodPath: `${req.method ?? 'GET'} ${pathname}`, status: mapped.status, ip })
         } catch (auditError) {
           console.error('[gateway] admin api audit write failed:', auditError)
         }
@@ -407,17 +423,17 @@ async function dispatch(
   pathname: string,
   body: string,
   reply: AdministratorResponse,
+  ip: string,
   documentAdmin?: GatewayDocumentAdminHandler,
   invalidateAccess?: GatewayHandlers['invalidateAccess'],
 ): Promise<boolean> {
   const method = req.method ?? 'GET'
-  const ip = req.socket.remoteAddress ?? ''
   if (pathname === '/admin/api/desktop-environment' && method === 'GET') {
     res.setHeader('cache-control', 'no-store')
     await reply.json(200, await inspectDesktopEnvironment())
     return true
   }
-  if (await runtimeManagementApi(deps, req, res, admin, pathname, body, reply)) return true
+  if (await runtimeManagementApi(deps, req, res, admin, pathname, body, reply, ip)) return true
   if (pathname === '/admin/api/deployment/current-node' && method === 'GET') {
     res.setHeader('cache-control', 'no-store')
     if (deps.nodeServiceIdentity === undefined) { await reply.error(503, 'node-service/unavailable'); return true }
@@ -587,7 +603,7 @@ async function dispatch(
   }
   if (pathname === '/admin/api/tunnel/install' && method === 'POST') {
     if (deps.tunnelAccess === undefined) { await reply.error(503, 'tunnel-unavailable'); return true }
-    const view = await deps.tunnelAccess.install()
+    const view = await deps.tunnelAccess.install(admin.id)
     await deps.audit.write({ userId: admin.id, action: 'admin.tunnel.install',
       detail: JSON.stringify({ binary: view.binary?.path ?? null }), ip })
     await reply.json(200, view)
@@ -598,12 +614,12 @@ async function dispatch(
     const input = parseObject(body)
     const action = input.action
     let view
-    if (action === 'start-quick') view = await deps.tunnelAccess.startQuick()
+    if (action === 'start-quick') view = await deps.tunnelAccess.startQuick(admin.id)
     else if (action === 'start-named') view = await deps.tunnelAccess.startNamed({
       hostname: input.hostname, domain: input.domain, apiToken: input.apiToken,
-    })
-    else if (action === 'stop') view = await deps.tunnelAccess.stop()
-    else if (action === 'clear') view = await deps.tunnelAccess.clear()
+    }, admin.id)
+    else if (action === 'stop') view = await deps.tunnelAccess.stop(admin.id)
+    else if (action === 'clear') view = await deps.tunnelAccess.clear(admin.id)
     else throw new TunnelAccessError(400, 'invalid-tunnel-action')
     await deps.audit.write({ userId: admin.id, action: `admin.tunnel.${String(action)}`,
       detail: JSON.stringify({ mode: view.mode, publicUrl: view.publicUrl, hostname: view.hostname }), ip })
@@ -1474,7 +1490,7 @@ async function dispatch(
     if (target === null) { await reply.error(404, 'user not found'); return true }
     const address = await selectedAdminRuntime(deps, admin, req, { kind: 'user', id: userId })
     const subject = { ...target, ...(address.runtimeId === undefined ? {} : { runtimeId: address.runtimeId }) }
-    const stopped = op === 'start' ? undefined : await deps.instances.stop(address.runtimeId === undefined ? userId : address, 'manual', admin.id)
+    const stopped = op === 'start' ? undefined : await stopAdminRuntime(deps, admin, address, body)
     if (op !== 'stop') await deps.instances.ensureRunning(subject, 'explicit', admin.id)
     await write(`admin.instances.${op}`, { id: userId, runtimeId: address.runtimeId, ...stopped })
     if (stopped !== undefined) res.setHeader(RUNTIME_SHUTDOWN_OUTCOME_HEADER, stopped.shutdownOutcome)
@@ -1687,20 +1703,27 @@ async function dispatch(
 
   if (pathname === '/admin/api/model-settings/discover') {
     if (deps.governance === undefined || method !== 'POST') return false
+    const governance = deps.governance
     const input = parseObject(body)
     const provider = str(input, 'provider')
     const baseURL = str(input, 'baseURL')
     const api = str(input, 'api')
     const apiKey = str(input, 'apiKey')
-    await reply.readJson(200, {
-      models: await deps.governance.discoverOrganizationModels({
+    try {
+      const models = await withModelDiscoveryRequest(req, res, deps.cfg.modelDiscoveryTimeoutMs, signal => governance.discoverOrganizationModels({
         actorUserId: admin.id,
         ...provider === undefined ? {} : { provider },
         ...baseURL === undefined ? {} : { baseURL },
         ...api === undefined ? {} : { api },
         ...apiKey === undefined ? {} : { apiKey },
-      }),
-    })
+        signal,
+      }))
+      await reply.readJson(200, { models })
+    } catch (error) {
+      if (res.destroyed) return true
+      if (!(error instanceof ModelDiscoveryTimeout)) throw error
+      await reply.error(504, error.message)
+    }
     return true
   }
 
@@ -2041,7 +2064,7 @@ async function dispatch(
     if (project === null) { await reply.error(404, 'project not found'); return true }
     const target = { kind: 'project' as const, id: projectId }
     const selected = await selectedAdminRuntime(deps, admin, req, target)
-    const stopped = op === 'start' ? undefined : await deps.instances.stop(selected, 'manual', admin.id)
+    const stopped = op === 'start' ? undefined : await stopAdminRuntime(deps, admin, selected, body)
     if (op !== 'stop') {
       await deps.instances.ensureRunning({ ...selected, kind: 'project', name: project.name, path: project.path, steward: project.kind === 'steward' }, 'explicit', admin.id)
     }
@@ -2108,6 +2131,7 @@ async function dispatch(
           runtimeState,
           runtimeGeneration,
           ...assignment,
+          ...(assignment === undefined && deps.runtimeCatalog?.resolveForAdministrator !== undefined ? { runtimeSelectionUnavailable: true } : {}),
           filesystemManagedIn: '/admin',
           ...(projectModelSummary === undefined ? {} : { projectModels: projectModelSummary }),
         },

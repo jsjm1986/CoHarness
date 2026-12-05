@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/document/office-kit/README.md
 document:
-  en: 7252b6810b2165f468423a4107c61528c2c66d7f
-  zh: a37c7a104241edcadee3b4e4bf7c4422aec7b333
+  en: 67c2f853cc93cfd882c184aea8ab58ae371c9c8d
+  zh: 9af679744eba2bf26b5e97f968c21b7ad824533e
 /:
   en: 3aa02c9e17e94752
   zh: 1157a4f1863e19de
@@ -18,8 +18,8 @@ document:
   en: d152484eb41ac6b4
   zh: a134331a31395608
 /deepseek-ai-dsh-office-kit/use-this-package:
-  en: e744f6c98172bf01
-  zh: db2b4ac9fd33811e
+  en: 6f9010ee55ba3100
+  zh: 16a11226987c290d
 /deepseek-ai-dsh-office-kit/understand-the-implementation:
   en: cfd42b9ed4e63b7b
   zh: badefaa3fd860977
@@ -27,8 +27,8 @@ document:
   en: fa9fea09e8a8b225
   zh: 4b6b55b516ac116d
 /deepseek-ai-dsh-office-kit/model-experience:
-  en: 706a9e3cf595a667
-  zh: d661989b8cdd4c0f
+  en: 048ac093570d1f60
+  zh: 2b55e7780d85412f
 /deepseek-ai-dsh-office-kit/model-experience/kv-cache-effect:
   en: cd1110fd1b70aaa0
   zh: 623d77245348d129

@@ -7,6 +7,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Duplex } from 'node:stream'
+import { once } from 'node:events'
 import { Context } from '@deepseek-ai/cordis'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { RemoteDesktopError } from '@deepseek-ai/dsh-remote-desktop'
@@ -14,7 +15,8 @@ import type { RemoteDesktopGrantInput } from '@deepseek-ai/dsh-remote-desktop'
 import { VncRemoteDesktop } from '../src/index.ts'
 
 const ADMIN = { principal: 'root', admin: true }
-const HANDSHAKE = Buffer.concat([Buffer.from('RFB 003.008\n', 'latin1'), Buffer.from([1, 1])])
+const VERSION = Buffer.from('RFB 003.008\n', 'latin1')
+const HANDSHAKE = Buffer.concat([VERSION, Buffer.from([1, 1])])
 const KEY_EVENT = Buffer.from([4, 1, 0, 0, 0, 0, 0, 0x61])
 const FB_UPDATE_REQUEST = Buffer.from([3, 0, 0, 0, 0, 0, 4, 0, 3, 0])
 
@@ -47,6 +49,22 @@ function duplexPair(): [Duplex, Duplex] {
   a.peer = b
   b.peer = a
   return [a, b]
+}
+
+async function startView(browser: Duplex, server: Duplex): Promise<void> {
+  const exchange = async (sender: Duplex, receiver: Duplex, sent: Buffer, expected = sent): Promise<void> => {
+    const reply = once(receiver, 'data')
+    sender.write(sent)
+    const chunk: unknown = (await reply)[0]
+    expect(chunk).toEqual(expected)
+  }
+  await exchange(server, browser, VERSION)
+  await exchange(browser, server, VERSION)
+  await exchange(server, browser, Buffer.from([1, 1]))
+  await exchange(browser, server, Buffer.from([1]))
+  await exchange(server, browser, Buffer.alloc(4))
+  await exchange(browser, server, Buffer.from([1]))
+  await exchange(server, browser, Buffer.alloc(24))
 }
 
 class TestVnc extends VncRemoteDesktop {
@@ -127,11 +145,11 @@ describe('VncRemoteDesktop', () => {
     const [browserEnd, clientEnd] = duplexPair()
     const done = svc.serveStream(session.stream.token, clientEnd)
     await new Promise(resolve => setImmediate(resolve))
-    const received: Buffer[] = []
-    svc.servers[0]!.on('data', (chunk: Buffer) => received.push(chunk))
-    browserEnd.write(Buffer.concat([HANDSHAKE, KEY_EVENT, FB_UPDATE_REQUEST]))
-    await new Promise(resolve => setImmediate(resolve))
-    expect(Buffer.concat(received).equals(Buffer.concat([HANDSHAKE, FB_UPDATE_REQUEST]))).toBe(true)
+    const server = svc.servers[0]!
+    await startView(browserEnd, server)
+    const received = once(server, 'data')
+    browserEnd.write(Buffer.concat([KEY_EVENT, FB_UPDATE_REQUEST]))
+    expect((await received)[0]).toEqual(FB_UPDATE_REQUEST)
     browserEnd.destroy()
     await done
     const kinds = (await svc.audit(ADMIN)).map(e => e.kind)
@@ -179,14 +197,15 @@ describe('VncRemoteDesktop', () => {
     expect(aliceEvents).toHaveLength(0)
   })
 
-  it('revokes access and audits set-level escalation over a live attachment', async () => {
+  it('audits a grant level change while keeping an existing view attachment at view level', async () => {
     const row = await svc.grant(grantInput(), ADMIN)
     const request = { principal: 'alice', target: { nodeId: 'n1' }, level: 'view' as const }
     await svc.confirm(request)
     const session = await svc.attach(request)
     await svc.setLevel(row.id, 'control', ADMIN)
     const events = await svc.audit(ADMIN)
-    expect(events.map(e => e.kind)).toEqual(['level-escalate', 'set-level', 'attach', 'consent', 'grant'])
+    expect(session.spec.level).toBe('view')
+    expect(events.map(e => e.kind)).toEqual(['set-level', 'attach', 'consent', 'grant'])
     await svc.revoke(row.id, ADMIN)
     await expect(svc.resolve({ principal: 'alice', target: { nodeId: 'n1' }, level: 'view' })).rejects.toThrow(RemoteDesktopError)
     await session.detach()
@@ -202,16 +221,34 @@ describe('VncRemoteDesktop', () => {
     const done = svc.serveStream(session.stream.token, clientEnd)
     await new Promise(resolve => setImmediate(resolve))
     await svc.revoke(first.id, ADMIN)
-    const received: Buffer[] = []
-    svc.servers[0]!.on('data', (chunk: Buffer) => received.push(chunk))
-    browserEnd.write(Buffer.concat([HANDSHAKE, FB_UPDATE_REQUEST]))
-    await new Promise(resolve => setImmediate(resolve))
-    expect(Buffer.concat(received).equals(Buffer.concat([HANDSHAKE, FB_UPDATE_REQUEST]))).toBe(true)
+    const server = svc.servers[0]!
+    await startView(browserEnd, server)
+    const received = once(server, 'data')
+    browserEnd.write(FB_UPDATE_REQUEST)
+    expect((await received)[0]).toEqual(FB_UPDATE_REQUEST)
     await svc.revoke(second.id, ADMIN)
     await done
     const kinds = (await svc.audit(ADMIN)).map(e => e.kind)
     expect(kinds).toContain('detach')
     expect((await svc.audit(ADMIN)).filter(e => e.kind === 'detach')).toHaveLength(1)
+  })
+
+  it('detaches an active session when its only Session grant expires', async () => {
+    vi.useFakeTimers()
+    try {
+      const sessionId = SessionId('expiry')
+      await svc.grant(grantInput({ level: 'control', scope: { kind: 'session', sessionId, expiresAt: Date.now() + 60_000 } }), ADMIN)
+      const request = { principal: 'alice', target: { nodeId: 'n1' }, sessionId, level: 'control' as const }
+      await svc.confirm(request)
+      const session = await svc.attach(request)
+      const [browser, socket] = duplexPair()
+      const done = svc.serveStream(session.stream.token, socket)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(svc.servers).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(60_000)
+      await done
+      expect(browser.destroyed).toBe(true)
+    } finally { vi.useRealTimers() }
   })
 
   it('closes a live stream when the level drops below its spec', async () => {

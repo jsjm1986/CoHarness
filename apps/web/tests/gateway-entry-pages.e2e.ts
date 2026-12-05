@@ -30,7 +30,7 @@ function render(path: string, language: GatePageLanguage): string {
     case 'login': return loginPage('', language)
     case 'login-error': return loginPage(language === 'zh' ? '用户名或密码错误' : 'Incorrect username or password.', language)
     case 'password': return passwordPage('', language)
-    case 'password-error': return passwordPage(language === 'zh' ? '密码至少 8 位' : 'Password must be at least 8 characters.', language)
+    case 'password-error': return passwordPage(language === 'zh' ? '密码至少 8 位' : 'Password must be at least 8 characters.', language, '/', { invalid: 'password' })
     case 'starting': return waitingPage(language)
     case 'stopped': return stoppedPage({ kind: 'project', id: 1, runtimeId }, language)
     case 'environments': return environmentsPage(environment, language, true)

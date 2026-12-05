@@ -44,6 +44,8 @@ export type {
 declare module '@deepseek-ai/cordis' {
   interface Context {
     web: WebRuntime
+    /** Managed application policy. Proxy origins in this list enforce public target validation. */
+    webFetchTrustedProxyOrigins: readonly string[]
   }
 }
 
@@ -113,8 +115,8 @@ export class WebRuntime extends Service {
     fetchProvider: z.string().volatile(),
   })
 
-  private searchProviders = new Map<string, WebSearchProvider>()
-  private fetchProviders = new Map<string, WebFetchProvider>()
+  private searchProviders = new Map<string, ProviderRegistration<WebSearchProvider>>()
+  private fetchProviders = new Map<string, ProviderRegistration<WebFetchProvider>>()
   private readonly searchProviderEnv: string | undefined
   private readonly fetchProviderEnv: string | undefined
 
@@ -158,9 +160,9 @@ export class WebRuntime extends Service {
    * if its id is already registered for search. Returns a disposer; disposed
    * with the calling fiber.
    * @param provider - the provider; its `id` is the registry key.
-   * @returns the disposer that unregisters the provider.
+   * @returns unregisters the provider and waits for its requests to settle.
    */
-  registerSearchProvider(provider: WebSearchProvider): () => void {
+  registerSearchProvider(provider: WebSearchProvider): () => Promise<void> {
     return this.registerProvider(this.searchProviders, provider)
   }
 
@@ -169,23 +171,28 @@ export class WebRuntime extends Service {
    * if its id is already registered for fetch. Returns a disposer; disposed
    * with the calling fiber.
    * @param provider - the provider; its `id` is the registry key.
-   * @returns the disposer that unregisters the provider.
+   * @returns unregisters the provider and waits for its requests to settle.
    */
-  registerFetchProvider(provider: WebFetchProvider): () => void {
+  registerFetchProvider(provider: WebFetchProvider): () => Promise<void> {
     return this.registerProvider(this.fetchProviders, provider)
   }
 
-  private registerProvider<P extends { readonly id: string }>(store: Map<string, P>, provider: P): () => void {
+  private registerProvider<P extends ResolvableProvider>(store: Map<string, ProviderRegistration<P>>, provider: P): () => Promise<void> {
     if (store.has(provider.id)) {
       throw new WebError(`a web provider with id "${provider.id}" is already registered`, 'WEB_DUPLICATE_PROVIDER')
     }
-    const dispose = this.ctx.effect(function* () {
-      store.set(provider.id, provider)
-      yield () => store.delete(provider.id)
+    const registration: ProviderRegistration<P> = {
+      id: provider.id, available: () => provider.available(), provider,
+      lifetime: new AbortController(), pending: new Set(),
+    }
+    return this.ctx.effect(function* () {
+      store.set(provider.id, registration)
+      yield async () => {
+        store.delete(provider.id)
+        registration.lifetime.abort(new WebError(`web provider "${provider.id}" was withdrawn`, 'WEB_PROVIDER_UNAVAILABLE'))
+        await Promise.allSettled([...registration.pending])
+      }
     }, 'web.registerProvider()')
-    // ctx.effect's disposer returns Promise<void>; our disposer API is
-    // synchronous fire-and-forget — discard the (always-resolved) promise.
-    return () => void dispose()
   }
 
   /**
@@ -203,7 +210,7 @@ export class WebRuntime extends Service {
       providers: this.searchProviders,
       ...configuredId !== undefined ? { configuredId } : {},
     })
-    const result = await provider.search(request, signal)
+    const result = await runProvider(provider, signal, (implementation, current) => implementation.search(request, current))
     return capSources(result, request.maxResults)
   }
 
@@ -221,13 +228,38 @@ export class WebRuntime extends Service {
       providers: this.fetchProviders,
       ...configuredId !== undefined ? { configuredId } : {},
     })
-    return provider.fetch(request, signal)
+    return runProvider(provider, signal, (implementation, current) => implementation.fetch(request, current))
   }
 }
 
 interface ResolvableProvider {
   readonly id: string
   available(): boolean
+}
+
+interface ProviderRegistration<P> extends ResolvableProvider {
+  readonly provider: P
+  readonly lifetime: AbortController
+  readonly pending: Set<Promise<unknown>>
+}
+
+async function runProvider<P, R>(registration: ProviderRegistration<P>, caller: AbortSignal | undefined,
+  run: (provider: P, signal: AbortSignal) => Promise<R>,
+): Promise<R> {
+  const lifetime = registration.lifetime.signal
+  const signal = caller === undefined ? lifetime : AbortSignal.any([caller, lifetime])
+  const task = Promise.resolve().then(() => {
+    lifetime.throwIfAborted()
+    return run(registration.provider, signal)
+  })
+  registration.pending.add(task)
+  try {
+    const result = await task
+    if (lifetime.aborted) signal.throwIfAborted()
+    return result
+  } finally {
+    registration.pending.delete(task)
+  }
 }
 
 /** Resolve the selected provider or throw the matching {@link WebError}. */

@@ -1,6 +1,15 @@
 /** Serializable input for an independently mounted, authenticated PDF reader. */
 import type {} from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '../pdf/locales.ts'
+import type { ZoomPreference } from './zoom/types.ts'
+
+/** Reading position and zoom retained by the document's owner between visible mounts. */
+export interface PdfViewState {
+  page: number
+  /** Fraction of the page above the scrollport. */
+  offset?: number
+  zoom?: ZoomPreference
+}
 
 /** The caller supplies the authorized address and its current content identity. */
 export interface PdfPreviewInput {

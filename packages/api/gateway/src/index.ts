@@ -187,6 +187,7 @@ export class TypertGatewayService extends Service implements TypertGateway {
 
   private srcClaims: ReadonlySet<string> | undefined
   private remoteEvents: RegisteredRemoteEventSource | undefined
+  private remoteEventSourceClosed = false
   private readonly remoteEventClients = new Map<RemoteEventClientId, RemoteEventClient>()
   private readonly pendingRemoteEvents = new Map<RemoteEventId, PendingRemoteEvent>()
 
@@ -200,6 +201,15 @@ export class TypertGatewayService extends Service implements TypertGateway {
       this.srcClaims = undefined
     })
     registerMediaReferences(ctx)
+    ctx.effect(() => async () => {
+      this.remoteEventSourceClosed = true
+      const source = this.remoteEvents
+      this.remoteEvents = undefined
+      const reason = new Error('Typert Gateway stopped')
+      source?.lifetime.abort(reason)
+      this.closeRemoteEvents(reason)
+      await source?.done
+    }, 'api-gateway: forwarded Remote event source')
     ctx.inject(['connection'], (connectionCtx) => {
       const streams = createRpcStreamHttpHandler((endpoint, payload, signal) => this.dispatchStream(endpoint, payload, signal))
       connectionCtx.effect(() => () => streams.close(), 'api-gateway: logical stream shutdown')
@@ -242,6 +252,7 @@ export class TypertGatewayService extends Service implements TypertGateway {
     source: TypertRemoteEventSource,
     host: RemoteEventHostInfo,
   ): () => Promise<void> {
+    if (this.remoteEventSourceClosed) throw new Error('typert gateway: forwarded Remote event source is closed')
     if (this.remoteEvents !== undefined) {
       throw new Error('typert gateway: forwarded Remote event source is already registered')
     }
@@ -310,9 +321,26 @@ export class TypertGatewayService extends Service implements TypertGateway {
       namespace: descriptor.namespace,
       method: descriptor.method,
       args,
+      ...(descriptor.mode === 'stream' ? { mode: 'stream' as const } : {}),
       ...(request.signal === undefined ? {} : { signal: request.signal }),
     }
-    await this.ctx.serial('typert-gateway/authorize', authorization)
+    const ctx = this.ctx
+    const policy = ctx.get('typertHostRequestPolicy')
+    const assertPolicy = (): void => {
+      const current = ctx.get('typertHostRequestPolicy')
+      if (policy === undefined
+        ? current !== undefined || ctx.root.get('executionAuthorityRequired') === true || ctx.root.get('collaborationRequired') === true
+        : current === undefined || originalOf(current) !== originalOf(policy)) {
+        throw new TypertGatewayError('gateway/invocation-unavailable', endpoint, 'Host request authorization is unavailable')
+      }
+    }
+    const authorize = async (payload: TypertGatewayAuthorizationRequest): Promise<void> => {
+      assertPolicy()
+      if (policy !== undefined) await policy.authorize(payload)
+      await ctx.serial('typert-gateway/authorize', payload)
+      assertPolicy()
+    }
+    await authorize(authorization)
     const receiverContext = await this.resolveReceiverContext(descriptor, args, endpoint)
     const receiver = receiverContext.get(descriptor.service) as unknown
     if (!isObject(receiver)) {
@@ -338,8 +366,13 @@ export class TypertGatewayService extends Service implements TypertGateway {
 
     let result: unknown
     try {
-      result = await this.ctx.waterfall('typert-gateway/invoke', authorization,
-        async () => await Reflect.apply(method, receiver, parameters) as unknown)
+      assertPolicy()
+      const invoke = (): Promise<unknown> => ctx.waterfall('typert-gateway/invoke', authorization, async () => {
+        assertPolicy()
+        return await Reflect.apply(method, receiver, parameters) as unknown
+      })
+      result = await (policy === undefined ? invoke() : policy.invoke(authorization, invoke))
+      assertPolicy()
     } catch (error) {
       if (request.signal?.aborted === true) throw remoteCancelled(endpoint, error)
       throw error
@@ -348,11 +381,11 @@ export class TypertGatewayService extends Service implements TypertGateway {
       if (!isObject(result) || typeof Reflect.get(result, Symbol.asyncIterator) !== 'function') {
         throw new TypertGatewayError('gateway/result-invalid', endpoint, 'Stream endpoint did not return an AsyncIterable')
       }
-      const stream = result as AsyncIterable<unknown>, ctx = this.ctx
+      const stream = result as AsyncIterable<unknown>
       return (async function* () {
         for await (const item of stream) {
           request.signal?.throwIfAborted()
-          await ctx.serial('typert-gateway/authorize', { ...authorization, phase: 'stream-item' })
+          await authorize({ ...authorization, phase: 'stream-item' })
           request.signal?.throwIfAborted()
           yield decode(descriptor.result, item, 'gateway/result-invalid', endpoint, 'result')
         }
@@ -369,7 +402,7 @@ export class TypertGatewayService extends Service implements TypertGateway {
     try {
       const segments = endpoint.split('/')
       if (segments.length !== 2 || segments.some(segment => segment === '') || !isObject(payload) || !isPlainObject(payload)
-        || Reflect.ownKeys(payload).length !== 1 || !isObject(payload.args) || !isPlainObject(payload.args)) {
+        || Reflect.ownKeys(payload).length !== 1 || !Object.hasOwn(payload, 'args') || !isObject(payload.args) || !isPlainObject(payload.args)) {
         throw new Error('Remote stream payload must contain exactly one plain-object args field')
       }
       const [namespace, method] = segments as [string, string]
@@ -479,7 +512,7 @@ export class TypertGatewayService extends Service implements TypertGateway {
     const client: RemoteEventClient = {
       peer,
       id: clientId,
-      queue: new RemoteEventQueue(),
+      queue: new RemoteEventQueue(() => { this.removeRemoteEventClient(client) }),
       signal: lifetime,
       deliveries: new Map(),
       principal: peer.principal,
@@ -487,8 +520,12 @@ export class TypertGatewayService extends Service implements TypertGateway {
       answers: peer.principal.kind === 'owner',
     }
     this.remoteEventClients.set(clientId, client)
-    if (client.answers) {
-      for (const pending of this.pendingRemoteEvents.values()) this.deliverRemoteEvent(pending, client)
+    if (client.answers && !lifetime.aborted) {
+      for (const pending of this.pendingRemoteEvents.values()) {
+        this.trackRemoteEventDelivery(pending, client)
+        client.queue.push(pending.frame)
+        if (!this.remoteEventClients.has(clientId)) break
+      }
     }
     try {
       yield { ...REMOTE_EVENT_STREAM_READY, clientId, host: registration.host }
@@ -596,22 +633,24 @@ export class TypertGatewayService extends Service implements TypertGateway {
       if ([...signals].some(signal => signal.aborted)) abort()
       else {
         for (const client of this.remoteEventClients.values()) {
-          if (client.answers) this.deliverRemoteEvent(pending, client)
+          if (client.answers && !client.signal.aborted) this.trackRemoteEventDelivery(pending, client)
         }
+        // Delivery can synchronously retire a full queue. Register the whole
+        // answerer set before any queue is allowed to settle the event.
+        for (const client of pending.deliveries) client.queue.push(pending.frame)
         // No answer-capable Client holds this generation: holding the
         // waterfall for a later generation would starve every local listener
         // on a Host with no attached Remote peers.
-        if (pending.deliveries.size === 0) this.settleRemoteEvent(pending, { kind: 'next' })
+        if (pending.deliveries.size === 0 && this.pendingRemoteEvents.has(id)) this.settleRemoteEvent(pending, { kind: 'next' })
       }
     } catch (error) {
       source.reject(error)
     }
   }
 
-  private deliverRemoteEvent(pending: PendingRemoteEvent, client: RemoteEventClient): void {
+  private trackRemoteEventDelivery(pending: PendingRemoteEvent, client: RemoteEventClient): void {
     pending.deliveries.add(client)
     client.deliveries.set(pending.id, pending)
-    client.queue.push(pending.frame)
   }
 
   private receiveRemoteEventResult(
@@ -679,7 +718,7 @@ export class TypertGatewayService extends Service implements TypertGateway {
     for (const pending of [...this.pendingRemoteEvents.values()]) {
       this.cancelRemoteEvent(pending, reason)
     }
-    for (const client of [...this.remoteEventClients.values()]) client.queue.end()
+    for (const client of [...this.remoteEventClients.values()]) this.removeRemoteEventClient(client)
   }
 
   private resolveDescriptor(namespace: string, method: string, endpoint: string): InvocationDescriptor {
@@ -931,19 +970,33 @@ export class TypertGatewayService extends Service implements TypertGateway {
 }
 
 class RemoteEventQueue {
-  private readonly frames = new Deque<RemoteEventWireFrame>()
+  private readonly frames = new Deque<{ frame: RemoteEventWireFrame; bytes: number }>()
+  private retainedBytes = 0
+  private failure: Error | undefined
   private waiter: (() => void) | undefined
   private closed = false
 
+  constructor(private readonly onOverflow: () => void) {}
+
   push(frame: RemoteEventWireFrame): void {
     if (this.closed) return
-    this.frames.pushBack(frame)
+    const bytes = Buffer.byteLength(JSON.stringify(frame))
+    if (this.frames.size >= 1024 || this.retainedBytes + bytes > 8 * 1024 * 1024) {
+      this.failure = new Error('Remote event queue limit exceeded')
+      this.end()
+      this.onOverflow()
+      return
+    }
+    this.frames.pushBack({ frame, bytes })
+    this.retainedBytes += bytes
     this.waiter?.()
   }
 
   end(): void {
     if (this.closed) return
     this.closed = true
+    this.frames.clear()
+    this.retainedBytes = 0
     this.waiter?.()
   }
 
@@ -958,8 +1011,14 @@ class RemoteEventQueue {
     signal.addEventListener('abort', abort, { once: true })
     try {
       while (true) {
-        while (this.frames.size > 0 && !signal.aborted) yield this.frames.popFront() as RemoteEventWireFrame
+        if (this.failure !== undefined) throw this.failure
         if (this.closed || signal.aborted) return
+        const next = this.frames.popFront()
+        if (next !== undefined) {
+          this.retainedBytes -= next.bytes
+          yield next.frame
+          continue
+        }
         await new Promise<void>((resolve) => { this.waiter = resolve })
         this.waiter = undefined
       }
@@ -1218,8 +1277,8 @@ function decode(
 function assertJsonValue(value: unknown, ancestors: Set<object>): void {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return
   if (typeof value === 'number') {
-    if (Number.isFinite(value)) return
-    throw new TypeError('non-finite number is not JSON-safe')
+    if (Number.isFinite(value) && !Object.is(value, -0)) return
+    throw new TypeError('number cannot round-trip through JSON')
   }
   if (!isObject(value)) throw new TypeError(`${typeof value} is not JSON-safe`)
   if (ancestors.has(value)) throw new TypeError('cyclic value is not JSON-safe')

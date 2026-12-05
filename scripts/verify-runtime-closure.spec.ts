@@ -1,8 +1,8 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative, sep } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { verifyRuntimeClosure } from './verify-runtime-closure.ts'
+import { verifyInstalledRuntimeClosure, verifyRuntimeClosure } from './verify-runtime-closure.ts'
 
 const roots: string[] = []
 
@@ -167,5 +167,27 @@ describe('verifyRuntimeClosure', () => {
 
     expect(result.workspacePackageCount).toBe(1)
     expect(result.failures).toEqual(['runtime -> @scope/root -> @scope/required'])
+  })
+})
+
+describe('verifyInstalledRuntimeClosure', () => {
+  it('walks nested versions, available optional packages and required peers without leaving the carrier', async () => {
+    const root = fixture({
+      'node_modules/foreign/package.json': { name: 'foreign' },
+      'carrier/package.json': { name: 'carrier', dependencies: { a: '*', b: '*' } },
+      'carrier/node_modules/a/package.json': { name: 'a', dependencies: { shared: '*' }, optionalDependencies: { absent: '*', plugin: '*' } },
+      'carrier/node_modules/b/package.json': { name: 'b', dependencies: { shared: '*' } },
+      'carrier/node_modules/shared/package.json': { name: 'shared', dependencies: { a: '*' } },
+      'carrier/node_modules/a/node_modules/shared/package.json': { name: 'shared', version: '2' },
+      'carrier/node_modules/plugin/package.json': { name: 'plugin', peerDependencies: { foreign: '*', optional: '*' }, peerDependenciesMeta: { optional: { optional: true } } },
+    })
+    const carrier = join(root, 'carrier')
+    await expect(verifyInstalledRuntimeClosure(carrier)).rejects.toThrow('plugin requires missing runtime dependency foreign')
+    await expect(verifyInstalledRuntimeClosure(relative(process.cwd(), carrier) + sep)).rejects.toThrow('plugin requires missing runtime dependency foreign')
+    mkdirSync(join(carrier, 'node_modules/foreign'))
+    writeFileSync(join(carrier, 'node_modules/foreign/package.json'), JSON.stringify({ name: 'foreign' }))
+    await expect(verifyInstalledRuntimeClosure(carrier)).resolves.toBeUndefined()
+    writeFileSync(join(carrier, 'node_modules/a/node_modules/shared/package.json'), JSON.stringify({ name: 'shared', dependencies: { missing: '*' } }))
+    await expect(verifyInstalledRuntimeClosure(carrier)).rejects.toThrow('shared requires missing runtime dependency missing')
   })
 })

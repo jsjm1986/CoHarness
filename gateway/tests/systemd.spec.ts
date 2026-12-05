@@ -35,6 +35,21 @@ describe('unitName', () => {
 })
 
 describe('renderUserUnit', () => {
+  it.each([false, true])('places the namespace supervisor in front of the shared project account, privileged=%s', privileged => {
+    const project: SystemdUser = { ...ALICE, kind: 'project', privileged, systemUser: 'harness-project',
+      homePath: '/data/projects/team', dshHome: '/srv/harness/project-runtimes/team' }
+    const options = { ...OPTS, projectSupervisor: '/usr/local/libexec/project supervisor' }
+    const unit = renderUserUnit(project, [], options, '/srv/harness/gateway/token', `${project.dshHome}/shutdown`)
+    expect(unit).toContain('User=harness-project\n')
+    expect(unit).toContain('ExecStart="/usr/local/libexec/project supervisor" "/usr/local/bin/node" ')
+    expect(unit).toContain('CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SETPCAP\nAmbientCapabilities=CAP_SYS_ADMIN CAP_SETPCAP\n')
+    expect(unit).toContain('NoNewPrivileges=yes\n')
+    expect(unit).toContain('KillMode=mixed\n')
+    expect(unit).toContain('RestartPreventExitStatus=80 81 82 83\n')
+    expect(() => renderUserUnit(project, [], { ...options, projectSupervisor: '/data/projects/team/supervisor' }))
+      .toThrow('must be outside masked Runtime and Gateway roots')
+  })
+
   it('permits verified retained paths while preserving confinement and unrelated grant rejection',()=>{
     const retained={...ALICE,homePath:'/data/retained/alice',dshHome:'/data/retained/isolated-runtime'}
     expect(()=>renderUserUnit(retained,[],OPTS)).toThrow('outside usersRoot')
@@ -101,19 +116,57 @@ describe('renderUserUnit', () => {
   })
 
   it('delivers recovery policy through a read-only credential without exposing its source directory', () => {
-    const policyFile = '/srv/harness/gateway/recovery policy.json'
+    const policyFile = '/srv/harness/gateway/recovery-%n.json'
     const policySha256 = 'b'.repeat(64)
     const recovered = renderUserUnit({ ...ALICE, recoveryPolicy: { policyFile, policySha256 } }, grants, OPTS)
     expect(recovered).toContain('Environment=HGW_RECOVERY_POLICY_FILE=%d/dsh-recovery')
     expect(recovered).toContain(`Environment=HGW_RECOVERY_POLICY_SHA256=${policySha256}`)
-    expect(recovered).toContain(`LoadCredential="dsh-recovery:${policyFile}"`)
+    expect(recovered).toContain('LoadCredential=dsh-recovery:/srv/harness/gateway/recovery-%%n.json\n')
     expect(recovered).toContain('InaccessiblePaths=-/srv/harness/gateway')
     expect(recovered).not.toContain(`BindPaths=${policyFile}`)
     expect(unit).not.toContain('HGW_RECOVERY_POLICY')
-    for (const unsafe of ['%d/recovery', '/tmp/a\nExecStart=bad', '/tmp/a:bad']) {
+    for (const unsafe of ['%d/recovery', '/tmp/a\nExecStart=bad', '/tmp/a:bad', '/tmp/recovery policy']) {
       expect(() => renderUserUnit({ ...ALICE, recoveryPolicy: { policyFile: unsafe, policySha256 } }, grants, OPTS)).toThrow()
     }
     expect(() => renderUserUnit({ ...ALICE, recoveryPolicy: { policyFile, policySha256: 'bad\nvalue' } }, grants, OPTS)).toThrow('invalid recovery policy handoff')
+  })
+
+  it('preserves literal paths in the environment and directory confinement directives', () => {
+    const usersRoot = '/srv/Harness %u'
+    const homePath = usersRoot + '/Alice Notes'
+    const dshHome = usersRoot + '/Alice Profile'
+    const projectPathRoots = ['/data/Team Projects']
+    const docs = projectPathRoots[0] + '/Shared Docs'
+    const gatewayDir = '/srv/Gateway %n'
+    const unit = renderUserUnit(
+      { ...ALICE, homePath, dshHome },
+      [{ path: dshHome, mode: 'rw' }, { path: docs, mode: 'ro' }],
+      { ...OPTS, usersRoot, gatewayDir, projectPathRoots },
+      '/srv/credentials/api-%n',
+      dshHome + String.raw`/exit "%n"\info.json`,
+    )
+    expect(unit.split('\n')).toEqual(expect.arrayContaining([
+      'WorkingDirectory=/srv/Harness %%u/Alice Notes',
+      'Environment="HOME=/srv/Harness %%u/Alice Notes"',
+      'Environment="DSH_HOME=/srv/Harness %%u/Alice Profile"',
+      String.raw`Environment="DSH_GATEWAY_SHUTDOWN_RECEIPT=/srv/Harness %%u/Alice Profile/exit \"%%n\"\\info.json"`,
+      'Environment="DSH_DIRECTORY_GRANTS=/srv/Harness %%u/Alice Profile/directory-grants.json"',
+      'TemporaryFileSystem="/srv/Harness %%u:ro"',
+      'TemporaryFileSystem="/data/Team Projects:ro"',
+      'BindPaths="/srv/Harness %%u/Alice Notes"',
+      'BindPaths="/srv/Harness %%u/Alice Profile"',
+      'BindReadOnlyPaths="/data/Team Projects/Shared Docs"',
+      'InaccessiblePaths="-/srv/Gateway %%n"',
+      'Environment=DSH_GATEWAY_CREDENTIAL_FILE=%d/dsh-gateway',
+      'LoadCredential=dsh-gateway:/srv/credentials/api-%%n',
+    ]))
+  })
+
+  it('rejects a mount or credential source the systemd executor cannot preserve', () => {
+    for (const path of ['/data/projects/Team "A"', "/data/projects/A's", '/data/projects/Team\\A', '/data/projects/Team ']) {
+      expect(() => renderUserUnit(ALICE, [{ path, mode: 'rw' }], OPTS)).toThrow('cannot preserve this mount path')
+    }
+    expect(() => renderUserUnit(ALICE, [], OPTS, '/srv/gateway/api credential')).toThrow('cannot preserve this credential path')
   })
 
   it('runs as a per-user system account under the user home with the grants file', () => {

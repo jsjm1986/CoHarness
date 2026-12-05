@@ -37,7 +37,7 @@ Use the right Sidebar to read project activity and follow its sources. The AI jo
 
 Grouping uses Session and member IDs. A rename keeps the same group. Changing the member filter starts at its newest page. A superseded read cannot publish results after decoding.
 
-Day sections and conversation recency use the viewer’s local calendar. Yesterday is the previous calendar date, including across daylight-saving transitions. The panel observes a running digest while its body is visible. If observation expires or status cannot be confirmed, Refresh status checks the Gateway again. A temporary read failure leaves the last received journal visible.
+Day sections and conversation recency use the viewer’s local calendar. Yesterday is the previous calendar date, including across daylight-saving transitions. The panel observes a running digest while its body is visible. If observation expires or status cannot be confirmed, Refresh status checks the Gateway again. A temporary read failure leaves the last received journal visible. The panel checks incoming feed rows, dates, citations, and journal sections before displaying a page. An invalid response follows the same retry path as a failed read.
 
 <a id="model-experience"></a>
 ## Model Experience

@@ -26,6 +26,14 @@ function fixture() {
   return { runtime, policy, forTarget }
 }
 
+it('refreshes managed deployment metadata without a DOM', async () => {
+  vi.stubGlobal('document', undefined)
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(response('1'))))
+  const f = fixture()
+  await f.runtime.refresh()
+  expect(f.runtime.getSnapshot().phase).toBe('ready')
+})
+
 it('reads policy from this origin and keeps a secondary entry local even when aggregation is enabled', async () => {
   const fetcher = vi.fn().mockResolvedValue(Response.json(response('1', false)))
   vi.stubGlobal('fetch', fetcher)

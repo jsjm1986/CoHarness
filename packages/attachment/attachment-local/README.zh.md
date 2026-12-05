@@ -7,15 +7,15 @@ kind: "package-reference"
 
 [English](README.md) | 中文
 
-这是 [`@deepseek-ai/dsh-attachment`](../attachment) 的私有本地实现。对象存放在 `<DSH_HOME>/attachments/v1/objects/<sha256-prefix>/<sha256>`，并通过不透明的 `sha256:` 标识符寻址。每个进程都会把每级祖先目录项同步到文件系统根目录，以此一次性证明 home 已持久化。写入使用私有暂存目录、仅所有者可访问的文件、经过同步的临时文件、原子且排他的硬链接发布，并对发布路径执行目录同步（适用于 POSIX；Windows 依赖文件系统元数据日志），确保已报告的引用能够在崩溃后继续存在。
+这是 [`@deepseek-ai/dsh-attachment`](../attachment) 的私有本地实现。对象存放在 `<DSH_HOME>/attachments/v1/objects/<sha256-prefix>/<sha256>`，并通过不透明的 `sha256:` 标识符寻址。每次发布都会验证当前 home 及祖先目录项已持久化。写入使用私有暂存、经过同步的临时文件和原子排他硬链接，并在 POSIX 上同步目录。Windows 依赖文件系统元数据日志。
 
-每条消息最多准入 20 张图片，源图编码字节总量不超过 200MiB。每张源图不得超过 20MiB、64,000,000 像素和单边 8192px。随后生成提供方无关的规范化附件：应用 EXIF 方向，删除元数据和色彩配置文件，转换为 8-bit sRGB/sRGBA，并保持宽高比把长边限制到 `normalizedImageMaxDimension`（默认 2048px）。规范化附件有独立的 `normalizedImageMaxBytes` 安全上限（默认 4MiB）。透明像素会保留；当所有 alpha 样本均为不透明时，Sharp/libvips 可能省略没有实际作用的 alpha 平面。系统用 nearest-neighbour 对有界样本分类，不会通过像素平均把高频图片误判为低色数。确认的低色数图片先尝试 PNG，只有不带 alpha 通道时才使用 palette，随后依次尝试质量 85、80、75 的 WebP；其他透明图片依次尝试这些质量的 WebP；其他非透明图片依次尝试这些质量的 JPEG。只有前一个候选超限时才会执行下一个候选；同一尺寸的候选全部超限后才缩小尺寸。已经处于两个规范化上限内的干净、单帧、8-bit sRGB/sRGBA PNG、JPEG 或 WebP 按字节原样直通；16-bit PNG、GIF、动图、元数据、方向和不兼容色彩空间都会触发转换。源图和转换后的附件各完整解码一次。`saveImages` 在发布任何批次成员前为每张图片各准备并验证一次规范化附件，因此校验失败不会留下部分引用，提交阶段也不会重复执行完整图片编码。
+每条消息最多准入 20 张图片，源图编码字节总量不超过 200 MiB。每张源图上限为 50 MiB、64,000,000 像素、单边 65,535 像素。规范化应用 EXIF 方向、移除元数据和色彩配置文件，生成单帧 8-bit sRGB/sRGBA 图片。先应用 `normalizedImageMaxPixels`（默认 2048 × 2048 像素），再应用 `normalizedImageMaxDimension`（默认长边 8192 像素）。同时满足这些限制与 `normalizedImageMaxBytes`（默认 4 MiB）的干净 PNG、JPEG 或 WebP 可按原字节保留。重新编码时，带 alpha 的源图用 WebP，不透明源图用 JPEG，均依次尝试质量 85、75 和 60。达不到字节目标时保留其中最小的结果。`saveImages` 先准备并验证全部图片，再按顺序发布。
 
-请求版本保存在 `<DSH_HOME>/attachments/v1/request-images/`。`readImageRequest` 在不放大小图的前提下，把存储的规范化附件缩放到总像素预算内，再执行独立的编码字节上限。请求编码器使用同一分类分支：低色数图片先尝试 PNG，只有不带 alpha 通道时才使用 palette，再尝试质量 85 和 80 的 WebP；其他透明图片依次尝试质量 85 和 80 的 WebP；其他非透明图片依次尝试质量 85 和 80 的 JPEG。候选按需执行，两个质量档均超限后才缩小尺寸。缓存身份包含附件 ID、变换策略版本、像素和字节预算及固定编码参数。缓存字节在使用前会完整解码并校验为 8-bit sRGB/sRGBA。同一身份的并发调用共享一次变换和缓存写入；取消一个等待方不会取消共享任务。调用方组合单数读取得到有序批次，服务的 FIFO 限流器通过 `imageCompressionConcurrency` 限制同时执行的规范化和请求变换。该配置范围为 1 至 8，默认值为 2；文件发布仍在准备结束后按顺序执行。派生的请求图片文件按访问时间执行 LRU 清理，并可配置记录数、字节数和闲置期限；清理定时器是尽力而为的，不会影响已校验读取。清理路径会拒绝直接构造时的非法上限，并将定时器间隔限制在 Node 可接受的最大延迟内。
+使用默认缓存位置时，请求版本保存在 `<DSH_HOME>/cache/attachments/request-images/`。`readImageRequest` 接受路由指定的尺寸与字节目标，缩放时不放大。请求版本身份包含附件 ID、尺寸、变换版本、字节目标和编码选项。重新编码使用固定的质量档位，读取缓存版本时检查元数据。同一个提供方里的并发调用共享同一变体的工作。调用方可以取消自己的等待，最后一个等待方取消时才会停止共享任务。
 
 `DSH_HOME` 按共享路径策略解析：显式配置、`$DSH_HOME`，最后是 `~/.dsh`。会话日志只包含引用和经过校验的元数据，绝不包含这个宿主路径。`readImage` 会把可选取消信号传入文件系统读取、在校验前后观察该信号，并保留取消语义，而不会将其包装成 `ATTACHMENT_READ_FAILED`。
 
-实例压缩限流器会在带 head index 的 FIFO 中保存排队的变换，因此在突发工作期间仍保持配置的并发上限，不会反复复制数组头部。
+FIFO 压缩限流器按提供方限制同时执行的规范化和请求变换。`imageCompressionConcurrency` 范围为 1 至 8，默认值为 2。卸载时关闭图片处理准入，等待已接收的准备、发布和缓存工作完成。通用文件读取不会交付超出记录长度的分块，并在到达文件末尾时校验摘要。
 
 ## 概述
 
@@ -42,7 +42,7 @@ kind: "package-reference"
 ## 已知限制与待完成工作
 
 - 设置 `DSH_MANAGED_DATA_MANIFEST` 的受管启动会在写入数据前登记实际解析后的 `attachments/v1` 目录。清单无效时拒绝初始化；保留旧根和部署批准遵循[清单与备份规则](../../util/managed-data/README.zh.md)。
-- 规范化附件对象会无限期保留；派生请求图片文件受 `requestImageCacheMaxBytes`、`requestImageCacheMaxEntries` 和 `requestImageCacheTtlMs` 限制，并由尽力而为的定时器回收。
+- 请求缓存默认最多 128 MiB、512 个条目，闲置保留七天。可通过 `requestImageCacheMaxBytes`、`requestImageCacheMaxEntries` 和 `requestImageCacheTtlMs` 配置。共用缓存的提供方串行发布，优先淘汰最久未使用的变体。`requestImageCacheSweepIntervalMs` 控制闲置清理，默认每 15 分钟执行一次。缓存不可用或变体超出磁盘预算时，仍可使用变体。
 - 本地后端假定宿主与提供方适配器共享同一个文件系统服务。
 - 动态 GIF 源图只保留首帧；动画在版本一图片契约之外。
 - 规范化和请求版本编码器由安装的 sharp/libvips 构建钉定；编码器或变换策略版本升级会让未来的规范化附件或请求变体产生新地址，已有对象保持有效。

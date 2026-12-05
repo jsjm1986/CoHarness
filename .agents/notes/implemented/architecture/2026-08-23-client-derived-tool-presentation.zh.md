@@ -4,6 +4,8 @@ Status: implemented
 
 [English](2026-08-23-client-derived-tool-presentation.md) | 中文
 
+本记录适用于上游 DeepSeek Harness 设计。CoHarness 当前使用的传输方式见 [Tools README](../../../../packages/core/tools/README.zh.md)。
+
 ## Problem
 
 Session 历史是持久 journal 接口，工具卡片属于 Client 展示。在 `page`／`follow` 中计算卡片 view 会让历史读取依赖 Tools registry、Agent preset、恢复后的 scope、presenter 执行和临时 UI 类型。

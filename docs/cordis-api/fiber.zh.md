@@ -7,7 +7,7 @@
 
 fiber 是一个已加载的插件实例，包含其生命周期状态、经过校验的配置以及已注册的作用。`ctx.fiber` 是当前 fiber，`ctx.effect()` 会将调用委托给它。
 
-### ctx.effect(execute, label?)
+### ctx.effect(execute, label?, options?)
 
 ```ts cordis-catalog
 /**
@@ -21,10 +21,13 @@ fiber 是一个已加载的插件实例，包含其生命周期状态、经过�
  *
  * @param execute — the effect body; see {@link Effect} for accepted shapes.
  * @param label — effect label shown in `getEffects()` diagnostics.
+ * @param options — `unload: 'after-effects'` keeps a final cleanup on the owner.
+ * Explicit disposal and a yielding parent can release it earlier. At owner unload
+ * any such cleanup still pending runs after the ordinary effects settle.
  * @returns a disposer that tears the effect down and settles once done.
  */
-effect(execute: () => SyncEffect, label?: string): Disposable<Promise<void>>
-effect(execute: () => Effect, label?: string): AsyncDisposable<Promise<void>>
+effect(execute: () => SyncEffect, label?: string, options?: { unload: 'after-effects' }): Disposable<Promise<void>>
+effect(execute: () => Effect, label?: string, options?: { unload: 'after-effects' }): AsyncDisposable<Promise<void>>
 ```
 
 在此 fiber 上注册一个支持清理的作用。
@@ -33,10 +36,11 @@ effect(execute: () => Effect, label?: string): AsyncDisposable<Promise<void>>
 
 - `execute`：作用主体；可接受的结构见 `Effect`。
 - `label`：在 `getEffects()` 诊断信息中显示的作用标签。
+- `options`：`unload: 'after-effects'` 让 Fiber 保留最终清理责任。显式调用 disposer 或由 yield 它的父 effect 清理都可提前释放。若资源仍存在，Fiber 会等普通清理全部结束后再回收。
 
 **返回**一个用于撤销该作用的清理函数，并在清理完成后结算。
 
-[源码](../../vendor/cordis/src/fiber.ts#L415)
+[源码](../../vendor/cordis/src/fiber.ts#L419)
 
 ### ctx.fiber
 
@@ -143,7 +147,7 @@ get name()
 
 插件的显示名称，继承自最近的具名祖先；如果不存在，则为 `'root'`。
 
-[源码](../../vendor/cordis/src/fiber.ts#L336)
+[源码](../../vendor/cordis/src/fiber.ts#L337)
 
 ### fiber.assertActive()
 
@@ -161,9 +165,9 @@ assertActive()
 
 **返回**：fiber 仍处于活动状态时不返回任何内容。
 
-[源码](../../vendor/cordis/src/fiber.ts#L351)
+[源码](../../vendor/cordis/src/fiber.ts#L352)
 
-### fiber.effect(execute, label?)
+### fiber.effect(execute, label?, options?)
 
 ```ts cordis-catalog
 /**
@@ -177,10 +181,13 @@ assertActive()
  *
  * @param execute — the effect body; see {@link Effect} for accepted shapes.
  * @param label — effect label shown in `getEffects()` diagnostics.
+ * @param options — `unload: 'after-effects'` keeps a final cleanup on the owner.
+ * Explicit disposal and a yielding parent can release it earlier. At owner unload
+ * any such cleanup still pending runs after the ordinary effects settle.
  * @returns a disposer that tears the effect down and settles once done.
  */
-effect(execute: () => SyncEffect, label?: string): Disposable<Promise<void>>
-effect(execute: () => Effect, label?: string): AsyncDisposable<Promise<void>>
+effect(execute: () => SyncEffect, label?: string, options?: { unload: 'after-effects' }): Disposable<Promise<void>>
+effect(execute: () => Effect, label?: string, options?: { unload: 'after-effects' }): AsyncDisposable<Promise<void>>
 ```
 
 在此 fiber 上注册一个支持清理的作用。
@@ -189,10 +196,11 @@ effect(execute: () => Effect, label?: string): AsyncDisposable<Promise<void>>
 
 - `execute`：作用主体；可接受的结构见 `Effect`。
 - `label`：在 `getEffects()` 诊断信息中显示的作用标签。
+- `options`：`unload: 'after-effects'` 让 Fiber 保留最终清理责任。显式调用 disposer 或由 yield 它的父 effect 清理都可提前释放。若资源仍存在，Fiber 会等普通清理全部结束后再回收。
 
 **返回**一个用于撤销该作用的清理函数，并在清理完成后结算。
 
-[源码](../../vendor/cordis/src/fiber.ts#L415)
+[源码](../../vendor/cordis/src/fiber.ts#L419)
 
 ### fiber.getEffects()
 
@@ -209,7 +217,7 @@ getEffects()
 
 **返回**：每个带标签的活动作用对应一棵 `EffectMeta` 树。
 
-[源码](../../vendor/cordis/src/fiber.ts#L568)
+[源码](../../vendor/cordis/src/fiber.ts#L581)
 
 ### fiber.await()
 
@@ -227,7 +235,7 @@ async await()
 
 **返回**：进入稳定状态后的此 fiber。
 
-[源码](../../vendor/cordis/src/fiber.ts#L704)
+[源码](../../vendor/cordis/src/fiber.ts#L721)
 
 ### fiber.restart()
 
@@ -245,7 +253,7 @@ dispose 此插件，并立即使用其当前配置重新加载。
 
 **返回**一个在重新加载完成后兑现的 promise。
 
-[源码](../../vendor/cordis/src/fiber.ts#L718)
+[源码](../../vendor/cordis/src/fiber.ts#L735)
 
 ### fiber.update(config, noSave?)
 
@@ -273,7 +281,7 @@ update(config: any, noSave = false)
 
 **返回**无；重新启动操作在 `internal/update` waterfall 后执行。
 
-[源码](../../vendor/cordis/src/fiber.ts#L737)
+[源码](../../vendor/cordis/src/fiber.ts#L754)
 
 ## Effect
 

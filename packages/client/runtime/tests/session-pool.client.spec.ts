@@ -35,6 +35,52 @@ function connection(api: FakeApiClient, onStart?: (sinks: Parameters<ConnectionH
 }
 
 describe('SessionRuntimePool', () => {
+  it('holds the remote runtime for the entire Gateway invocation, including uncatalogued sessions', async () => {
+    const ctx = new Context()
+    const api = new FakeApiClient()
+    const project = new FakeApiClient()
+    const sessionId = 'known' as SessionId
+    const target = { kind: 'project' as const, projectId: 7 }
+    project.onList = () => Promise.resolve(ok({ items: [{ sessionId, updatedAt: 1, running: false, blank: true }] }))
+    const base = new SessionRuntime(ctx, api, fakeRemote(), undefined, { provideService: false })
+    const remote = connection(project, (sinks) => {
+      queueMicrotask(() => sinks.onConnected?.({
+        version: 'test', cwd: '/project', attachedSessions: 0, home: '/home/test', canOpenPath: true,
+      }))
+    })
+    const pool = createTestSessionRuntimePool(ctx, base, { ...connection(api), forTarget: () => remote }, fakeRemote())
+    try {
+      await pool.ensureSession(target, sessionId)
+      const key = clientSessionKey(target, 'not-in-list' as SessionId)
+      const first = pool.retainAgentScope(key), second = pool.retainAgentScope(key)
+      const scope = first.binding.ctx
+      pool.setAdditionalStaged([])
+      expect(pool.runtimeTargetFor(key)).toMatchObject(target)
+      expect(second.binding.ctx).toBe(scope)
+      first.release()
+      first[Symbol.dispose]()
+      expect(pool.runtimeTargetFor(key)).toMatchObject(target)
+      second.release()
+      expect(() => pool.runtimeTargetFor(key)).toThrow(/not retained/)
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it('withdraws Gateway scopes and all job access immediately on account invalidation', async () => {
+    const ctx = new Context(), api = new FakeApiClient()
+    const base = new SessionRuntime(ctx, api, fakeRemote(), undefined, { provideService: false })
+    const pool = createTestSessionRuntimePool(ctx, base, connection(api), fakeRemote())
+    const key = pool.keyFor('private' as SessionId), job = 'job' as never
+    try {
+      pool.invalidateAccount()
+      expect(() => pool.retainAgentScope(key)).toThrow(/invalidated/)
+      expect(() => pool.observeJob(undefined, job)).toThrow(/invalidated/)
+      expect(() => pool.observeJob(key, job)).toThrow(/invalidated/)
+      await expect(pool.killJob(key, job)).rejects.toThrow(/invalidated/)
+      expect(api.callsOf('jobs.kill')).toHaveLength(0)
+      expect(api.callsOf('jobs.output')).toHaveLength(0)
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it('publishes one successful list time and expires it without issuing another read', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
     const ctx = new Context()
@@ -557,6 +603,12 @@ describe('SessionRuntimePool', () => {
 
     pool.open('project-session' as SessionId)
     expect(pool.list.getSnapshot().current).toBe(clientSessionKey({ kind: 'project', projectId: 7 }, 'project-session' as SessionId))
+    ctx.provide('connection', baseConnection)
+    const workspaces = new WorkspaceRuntime(ctx, baseApi, pool)
+    await workspaces.openPath('/project/report.pdf')
+    await workspaces.openPath('/local/report.pdf', null)
+    expect(projectApi.callsOf('host.openPath')).toEqual([{ path: '/project/report.pdf' }])
+    expect(baseApi.callsOf('host.openPath')).toEqual([{ path: '/local/report.pdf' }])
     pool.setAdditionalStaged([])
     expect(pool.list.getSnapshot().byId[clientSessionKey({ kind: 'project', projectId: 7 }, 'project-session' as SessionId)]).toBeUndefined()
     pool.clear()
@@ -787,6 +839,30 @@ describe('SessionRuntimePool', () => {
     const pool = createTestSessionRuntimePool(ctx, base, baseConnection, fakeRemote())
     await expect(pool.ensureSession({ kind: 'project', projectId: 7, projectName: 'Demo' }, 'project-session' as SessionId)).resolves.toBe(true)
     expect(projectApi.callsOf('session.list')).toHaveLength(1)
+  })
+
+  it.each(['account', 'plugin'] as const)('cancels an unresolved target handshake on %s withdrawal', async (withdrawal) => {
+    const ctx = new Context()
+    await ctx.plugin(() => {}).await()
+    const api = new FakeApiClient()
+    const base = new SessionRuntime(ctx, api, fakeRemote(), undefined, { provideService: false })
+    const started = Promise.withResolvers<undefined>()
+    const remote = { ...connection(new FakeApiClient(), () => { started.resolve(undefined) }),
+      metadataTiming: { requestTimeoutMs: 37_123, retryAfterMs: 1_000 } }
+    const pool = createTestSessionRuntimePool(ctx, base, { ...connection(api), forTarget: () => remote }, fakeRemote())
+    const schedule = vi.spyOn(globalThis, 'setTimeout')
+    const cancel = vi.spyOn(globalThis, 'clearTimeout')
+    try {
+      const pending = pool.ensureSession({ kind: 'project', projectId: 7 }, 'saved' as SessionId)
+      const rejected = expect(pending).rejects.toThrow(/invalidated|disposed/)
+      await started.promise
+      const call = schedule.mock.calls.findIndex(args => args[1] === 37_123)
+      expect(call).toBeGreaterThanOrEqual(0)
+      if (withdrawal === 'account') pool.invalidateAccount()
+      else await ctx.fiber.dispose()
+      await rejected
+      expect(cancel).toHaveBeenCalledWith(schedule.mock.results[call]?.value)
+    } finally { cancel.mockRestore(); schedule.mockRestore(); await ctx.fiber.dispose() }
   })
 
   it('retains a slow target handshake within its configured ready window', async () => {

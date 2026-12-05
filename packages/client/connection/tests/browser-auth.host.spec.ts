@@ -1,9 +1,10 @@
 /** Browser launch-token and persistent-cookie behavior. */
 
 import { createHmac } from 'node:crypto'
+import { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CredentialProvider } from '@deepseek-ai/dsh-credentials'
-import { BrowserAuth } from '../src/browser-auth.ts'
+import { BrowserAuth, hostLaunchAuthority } from '../src/browser-auth.ts'
 import type { ConnectionIndexRequest, ConnectionIndexResponse } from '../src/rpc.ts'
 import { RecordCredentials } from './browser-credentials.ts'
 
@@ -54,9 +55,9 @@ function credentials(store: RecordCredentials): CredentialProvider {
 function createAuth(
   store: RecordCredentials,
   maxAgeDays = 30,
-  processOwner: object = {},
+  root = new Context(),
 ): Promise<BrowserAuth> {
-  return BrowserAuth.create(processOwner, credentials(store), maxAgeDays)
+  return BrowserAuth.create(hostLaunchAuthority(root), credentials(store), maxAgeDays)
 }
 
 function request(url: string, authority = '127.0.0.1:3080', init?: {
@@ -94,7 +95,7 @@ afterEach(() => {
 describe('BrowserAuth', () => {
   it('mints one process token and a persistent authority-bound cookie', async () => {
     const store = new RecordCredentials()
-    const processOwner = {}
+    const processOwner = new Context()
     const first = await createAuth(store, 30, processOwner)
     const login = exchange(first)
 
@@ -336,4 +337,30 @@ describe('BrowserAuth', () => {
     await expect(createAuth(new RecordCredentials(), Number.MAX_SAFE_INTEGER))
       .rejects.toThrow(/safe timestamp range/u)
   })
+})
+
+it('keeps the launch URL on the same application root across module replacement', async () => {
+  const owner = new Context()
+  const store = new RecordCredentials()
+  const before = await createAuth(store, 30, owner)
+  vi.resetModules()
+  const replacement = await import('../src/browser-auth.ts')
+  const after = await replacement.BrowserAuth.create(replacement.hostLaunchAuthority(owner), credentials(store), 30)
+  expect(after.authenticatedUrl('http://127.0.0.1:3080')).toBe(before.authenticatedUrl('http://127.0.0.1:3080'))
+  await owner.fiber.dispose()
+  expect(owner.get('clientConnectionLaunchAuthority')).toBeUndefined()
+})
+
+it('loads authorization only from the Host service registry and keeps the bearer out of its data fields', async () => {
+  const store = new RecordCredentials()
+  const owner = new Context()
+  const injected = 'unregistered-field'
+  Object.defineProperty(owner, 'clientConnectionLaunchAuthority', { value: injected })
+  const auth = await createAuth(store, 30, owner)
+  const url = auth.authenticatedUrl('http://127.0.0.1:3080')
+  expect(auth.operatorInteractions(request(url))).toBe('none')
+  expect(auth.operatorInteractions({ ...request('/'), headers: { authorization: 'Bearer ' + injected } })).toBe('invalid')
+  const authority = hostLaunchAuthority(owner)
+  expect(Object.values(Object.getOwnPropertyDescriptors(authority)).every(field => typeof field.value === 'function')).toBe(true)
+  await owner.fiber.dispose()
 })

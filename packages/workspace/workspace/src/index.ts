@@ -11,7 +11,7 @@ import { Context, Service } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent'
 import type { SessionHeader, SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-persistence'
-import type { DomainGlobal, KvTable } from '@deepseek-ai/dsh-storage-domain'
+import type { Domain, DomainGlobal, KvTable } from '@deepseek-ai/dsh-storage-domain'
 import { installArchiveAdmission } from './archive-admission.ts'
 import { WorkspaceEntity } from './entity.ts'
 import type { WorkspaceEntityHost } from './entity.ts'
@@ -231,13 +231,15 @@ export class WorkspaceRegistry extends Service {
 
   private table?: KvTable<WorkspaceId, WorkspaceRecord>
   private global?: DomainGlobal<WorkspaceDomainState>
-  private state?: WorkspaceDomainState
+  private pendingCreate: WorkspaceEntity | undefined
   private readonly entities = new Map<WorkspaceId, WorkspaceEntity>()
   private readonly headers = new Map<SessionId, SessionHeader>()
   private readonly sessionPaths = new Map<SessionId, string>()
   private readonly memberSets = new WeakMap<readonly SessionId[], ReadonlySet<SessionId>>()
   private readonly invalidSessionPaths = new Map<SessionId, string>()
   private operationTail: Promise<void> = Promise.resolve()
+  private startup: Promise<void> = Promise.resolve()
+  private stopping = false
 
   private readonly host: WorkspaceEntityHost = {
     changed: (workspaceId) => { this.ctx.emit('workspace/catalog-changed', { kind: 'workspace', workspaceId }) },
@@ -261,24 +263,36 @@ export class WorkspaceRegistry extends Service {
 
   constructor(ctx: Context) {
     super(ctx, 'workspaceRegistry')
-    installArchiveAdmission(
-      ctx,
-      sessionId => ctx.get('agents')?.get(sessionId),
-      sessionId => this.archivedSessionIds.includes(sessionId),
-    )
   }
 
   /** Open the domain, finish bootstrap when required, and rebuild the ordered cache. */
-  protected async [Service.init](): Promise<void> {
-    const domain = await this.ctx.storageDomain.open(workspaceDomainSpec)
-    this.ctx.effect(() => () => domain.close(), 'workspace.domainClose')
+  protected [Service.init](): Promise<void> {
+    const opening = this.ctx.storageDomain.open(workspaceDomainSpec, async () => {
+      this.stopping = true
+      // Startup failures are reported by Service.init before releasing its unit.
+      await Promise.allSettled([this.startup, this.operationTail])
+    })
+    this.ctx.effect(() => async () => {
+      this.stopping = true
+      const [result] = await Promise.allSettled([opening])
+      if (result.status === 'fulfilled') await result.value.close()
+    }, 'workspace.domainClose')
+    this.startup = opening.then(domain => this.initialize(domain))
+    return this.startup
+  }
+
+  private canFinishStartup(): boolean {
+    return !this.stopping && this.ctx.fiber.uid !== null
+  }
+
+  private async initialize(domain: Domain<typeof workspaceDomainSpec>): Promise<void> {
+    if (!this.canFinishStartup()) return
     this.table = domain.table('workspaces')
     this.global = domain.global
-    this.state = domain.global.get()
-
     await this.recoverPendingMutation()
-    this.validateStoredState(this.state)
-    if (!this.state.initialized) {
+    const state = this.requireState()
+    this.validateStoredState(state)
+    if (!state.initialized) {
       const headers = await this.listStoredHeaders()
       await this.replaceHeaderIndex(headers)
       await this.bootstrap(headers)
@@ -290,6 +304,12 @@ export class WorkspaceRegistry extends Service {
     this.validateStoredState(this.requireState())
     this.rebuildEntities()
     this.reportFilteredCandidates()
+    if (!this.canFinishStartup()) return
+    installArchiveAdmission(
+      this.ctx,
+      sessionId => this.ctx.get('agents')?.get(sessionId),
+      sessionId => this.archivedSessionIds.includes(sessionId),
+    )
   }
 
   /**
@@ -354,7 +374,10 @@ export class WorkspaceRegistry extends Service {
    * @returns the workspace, or `undefined` when unknown.
    */
   get(id: WorkspaceId): Workspace | undefined {
-    return this.entities.get(id)
+    const entity = this.entities.get(id)
+    if (entity !== undefined) return entity
+    const pending = this.pendingCreate
+    return pending?.id === id && this.requireState().workspaceIds.includes(id) ? pending : undefined
   }
 
   /**
@@ -365,7 +388,7 @@ export class WorkspaceRegistry extends Service {
    */
   list(): Workspace[] {
     return this.requireState().workspaceIds.map((id) => {
-      const entity = this.entities.get(id)
+      const entity = this.get(id)
       if (entity === undefined) {
         throw new Error(`workspace registry order references missing workspace '${id}'`)
       }
@@ -656,7 +679,8 @@ export class WorkspaceRegistry extends Service {
     for (const entity of this.entities.values()) {
       if (entity.path === canonical) return entity
     }
-    return undefined
+    const pending = this.pendingCreate
+    return pending?.path === canonical ? this.get(pending.id) : undefined
   }
 
   private async createCanonical(canonical: string, title?: string, firstUse = false): Promise<WorkspaceEntity> {
@@ -677,21 +701,14 @@ export class WorkspaceRegistry extends Service {
       updatedAt: now,
     }
     const entity = new WorkspaceEntity(this.host, id, record)
-    this.entities.set(id, entity)
     const pendingState: WorkspaceDomainState = {
       ...state,
       pendingMutation: { operation: 'create', workspaceId: id },
     }
-    try {
-      await this.setState(pendingState)
-    } catch (error) {
-      this.entities.delete(id)
-      throw error
-    }
+    await this.setState(pendingState)
     try {
       await table.put(id, record)
     } catch (error) {
-      this.entities.delete(id)
       try {
         await this.setState(state)
       } catch (rollbackError) {
@@ -703,6 +720,8 @@ export class WorkspaceRegistry extends Service {
       throw error
     }
 
+    // The domain publishes its committed order before the write promise settles.
+    this.pendingCreate = entity
     try {
       await this.setState({
         ...state,
@@ -711,8 +730,8 @@ export class WorkspaceRegistry extends Service {
         ...(firstUse ? { defaultWorkspaceId: id } : {}),
         workspaceIds: [id, ...state.workspaceIds],
       })
+      this.entities.set(id, entity)
     } catch (error) {
-      this.entities.delete(id)
       try {
         await table.delete(id)
       } catch (rollbackError) {
@@ -730,6 +749,8 @@ export class WorkspaceRegistry extends Service {
         )
       }
       throw error
+    } finally {
+      this.pendingCreate = undefined
     }
     return entity
   }
@@ -1043,14 +1064,17 @@ export class WorkspaceRegistry extends Service {
     return this.table
   }
 
-  private requireState(): WorkspaceDomainState {
-    if (this.state === undefined) throw new Error('workspace registry is not started yet')
-    return this.state
+  private requireGlobal(): DomainGlobal<WorkspaceDomainState> {
+    if (this.global === undefined) throw new Error('workspace registry is not started yet')
+    return this.global
   }
 
-  private async setState(state: WorkspaceDomainState): Promise<void> {
-    await (this.global as DomainGlobal<WorkspaceDomainState>).set(state)
-    this.state = state
+  private requireState(): WorkspaceDomainState {
+    return this.requireGlobal().get()
+  }
+
+  private setState(state: WorkspaceDomainState): Promise<void> {
+    return this.requireGlobal().set(state)
   }
 
   private emitArchiveSnapshot(sessionId: SessionId): void {
@@ -1058,6 +1082,7 @@ export class WorkspaceRegistry extends Service {
   }
 
   private enqueueOperation<T>(kind: 'order' | 'unchanged', operation: () => Promise<T>): Promise<T> {
+    if (this.stopping) return Promise.reject(new Error('Workspace registry is stopping'))
     const result = this.operationTail.then(async () => {
       // A committed delete may leave only its marker cleanup pending. Retry
       // recovery before another create/delete can overwrite that pending operation record.

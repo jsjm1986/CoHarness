@@ -2,6 +2,7 @@
  * Cordis-free React primitives styled only through `--dsw-*` tokens.
  */
 
+export { formatCompactTokens } from './format-compact-tokens.ts'
 export { Switch } from './Switch.tsx'
 export { StateDot } from './StateDot.tsx'
 export type { StateDotState } from './StateDot.tsx'
@@ -84,7 +85,7 @@ export { CodeBlock } from './markdown/CodeBlock.tsx'
 export type { CodeBlockProps } from './markdown/CodeBlock.tsx'
 export type { CodeToolbarLabels } from './CodeToolbar.tsx'
 export { JsonBlock } from './markdown/JsonBlock.tsx'
-export { MarkdownDelegateProvider } from './markdown/MarkdownDelegate.tsx'
+export { MarkdownDelegateProvider, useMarkdownDelegate } from './markdown/MarkdownDelegate.tsx'
 export type { MarkdownDelegate, MarkdownExternalLinkHandler, MarkdownDelegateProviderProps } from './markdown/MarkdownDelegate.tsx'
 export { MarkdownText } from './markdown/MarkdownText.tsx'
 export type { MarkdownCodeLabels, MarkdownFileMentions, MarkdownLabels, MarkdownPathImages } from './markdown/MarkdownText.tsx'

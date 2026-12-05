@@ -64,6 +64,8 @@ This package lets applications persist and resume session event logs through a b
 | `saveDraftModelSelection(id, selection): Promise<void>` | Commit an unmaterialized project draft's model choice in its tracked reservation before acknowledging selection. Providers without a project reservation return immediately. |
 | `heartbeatDraft(request): Promise<void>` / `releaseDraft(request): Promise<void>` | Renew or release a provider-owned draft lease. Both operations are idempotent and never persist prompt text or credentials. |
 
+A backend may include the exact revision of the snapshot supplying a handle read alongside its event slice. A projection can pass `trackAppend: true` to request append evidence. If a later read returns its previous revision in `appendedToRevision`, the entire earlier event sequence is verified as a prefix. Providers may omit this evidence.
+
 <a id="invariants-every-backend-must-honor"></a>
 ## Invariants every backend must honor
 
@@ -74,6 +76,10 @@ This package lets applications persist and resume session event logs through a b
 
 <a id="the-write-coordinator"></a>
 ## The write coordinator
+
+An unconfirmed batch retries with the same events in the same order. Events accepted after that batch wait behind it. SQLite and Gateway keep event and flush routing available until injected consumers finish cleanup, then drain accepted writes and close the backend.
+
+A cold read can retain a migrated preparation under an exact successor revision returned by the commit. Live adoption of a historical prefix verifies the normalized seed and waits for that exact migration receipt before appending new events.
 
 `PersistenceCoordinator` owns per-id state and serialization, one bounded write controller per live session, lazy materialization, crash-tail repair, session adoption, and quiescent disposal. A browser draft buffers policy and boundary events in memory. The first non-empty message, receipt-bearing inbox insertion, or command, goal, or plan state atomically materializes the complete buffered prefix. Only visible content promotes the stored draft state. Disposing an unmaterialized draft drops its buffer. A first-party backend composes one, implements the small `PersistenceBackend` storage hook interface, and delegates its stateful methods. JSONL and SQLite therefore share lifecycle correctness while retaining different storage primitives; see the [coordinator Agent Note](../../../.agents/notes/implemented/architecture/2026-06-18-shared-persistence-write-coordinator.md), [flush-controller simplification](../../../.agents/notes/implemented/simplification/2026-07-23-collapse-persistence-flush-state.md), and [bounded batching decision](../../../.agents/notes/implemented/architecture/2026-08-08-bounded-session-persistence-write-batching.md).
 

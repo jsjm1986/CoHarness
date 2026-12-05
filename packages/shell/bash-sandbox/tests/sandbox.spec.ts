@@ -109,7 +109,8 @@ function executionPolicy(mode: SandboxMode, workspaceRoot = resolve(process.cwd(
 
 describe('the provider hand-off', () => {
   it('reports caller cancellation when a failed launch result is read after abort', async () => {
-    const { ctx, bash } = await setup({}, () => passthrough(['node']))
+    const releaseStartupFailureReport = vi.fn()
+    const { ctx, bash } = await setup({}, () => ({ ...passthrough(['node']), releaseStartupFailureReport }))
     const controller = new AbortController()
     const reason = new Error('caller abandoned the failed launch')
     const spawn = vi.spyOn(ctx.subprocess, 'spawn').mockImplementation(async () => {
@@ -118,6 +119,7 @@ describe('the provider hand-off', () => {
     try {
       const execution = await bash.execute(bash.resolve({ command: 'true', signal: controller.signal }))
       await execution.done
+      expect(releaseStartupFailureReport).toHaveBeenCalledOnce()
       controller.abort(reason)
       await expect(execution.result()).rejects.toBe(reason)
     } finally {
@@ -136,6 +138,7 @@ describe('the provider hand-off', () => {
     vi.spyOn(ctx.subprocess, 'spawn').mockImplementation(async () => {
       entered.resolve(undefined)
       return {
+        pid: undefined,
         stdin: undefined, stdout: undefined, stderr: undefined, control: undefined,
         collected: { stdout: reader, stderr: reader }, done: completion.promise,
         terminate: () => {}, waitForExit: () => Promise.resolve(true),
@@ -165,6 +168,8 @@ describe('the provider hand-off', () => {
     const spawn = vi.spyOn(ctx.subprocess, 'spawn')
     const controller = new AbortController()
     const reason = new Error('cancel pending confinement')
+    const releaseStartupFailureReport = vi.fn()
+    const confined = { ...passthrough(['bash', '-c', 'true']), releaseStartupFailureReport }
     const pending = bash.execute(bash.resolve({ onExpiry, command: 'true', signal: controller.signal }))
     const rejected = expect(pending).rejects.toBe(reason)
     try {
@@ -172,11 +177,13 @@ describe('the provider hand-off', () => {
       expect(spawn).not.toHaveBeenCalled()
       controller.abort(reason)
       expect(signal.aborted).toBe(true)
-      response.resolve(passthrough(['bash', '-c', 'true']))
+      response.resolve(confined)
       await rejected
       expect(spawn).not.toHaveBeenCalled()
+      await ctx.fiber.dispose()
+      expect(releaseStartupFailureReport).toHaveBeenCalledOnce()
     } finally {
-      response.resolve(passthrough(['bash', '-c', 'true']))
+      response.resolve(confined)
       await pending.catch(() => {})
       await ctx.fiber.dispose()
     }
@@ -575,6 +582,7 @@ describe('background sandbox facts', () => {
       readFrom: () => ({ text: '', nextOffset: 0, lossy: false }),
     }
     vi.spyOn(ctx.subprocess, 'spawn').mockResolvedValue({
+      pid: undefined,
       control: undefined,
       stdin: undefined,
       stdout: undefined,

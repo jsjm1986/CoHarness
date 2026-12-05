@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-01-runtime-host-inputs.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-01-runtime-host-inputs.md
+document:
+  en: 1503040f55f3b7807f714aaca15c2838ffb47713
+  zh: e81539542dab0d02df937c3d2dbae20f371f14a8
+/agent-note-preserve-assigned-objects-during-runtime-preparation:
+  en: 91ad4699a78e2c6b
+  zh: 6b4bc37f329db7a5
+/agent-note-preserve-assigned-objects-during-runtime-preparation/problem:
+  en: a566b10df40a50e4
+  zh: 2063544bffdca023
+/agent-note-preserve-assigned-objects-during-runtime-preparation/decision:
+  en: befff0dc48f8f13a
+  zh: 8a3c563b89fce4c6
+/agent-note-preserve-assigned-objects-during-runtime-preparation/alternatives-considered:
+  en: 12653070a367de18
+  zh: 59db633d2ca36475
+/agent-note-preserve-assigned-objects-during-runtime-preparation/consequences:
+  en: b292136830b5f89f
+  zh: b7c76795e623358e

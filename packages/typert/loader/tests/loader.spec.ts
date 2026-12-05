@@ -663,6 +663,11 @@ describe('validateTypertManifest', () => {
     const descriptor = strictInvocation()
     const manifest = { ...base, invocations: [descriptor] }
     expect(validateTypertManifest('pkg', manifest)).toBe(manifest)
+    const uplink = { codec: strictCodec('pkg#InputFrame') }
+    const duplex = { ...descriptor, mode: 'stream', uplink }
+    expect(validateTypertManifest('pkg', { ...base, invocations: [duplex] }).invocations).toEqual([duplex])
+    expect(() => validateTypertManifest('pkg', { ...base, invocations: [{ ...descriptor, uplink }] }))
+      .toThrow('uplink requires stream mode')
     const decoded = { ...descriptor, result: { ...descriptor.result, decode: (value: unknown) => value } }
     expect(validateTypertManifest('pkg', { ...base, invocations: [decoded] }).invocations).toEqual([decoded])
     expect(() => validateTypertManifest('pkg', {

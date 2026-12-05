@@ -13,7 +13,9 @@ This is an **implementation** package: it registers a provider into `ctx.web`, i
 
 ## Summary
 
-With `dsh-web-fetch-http`, the harness can fetch public HTTP(S) pages through the web service (`ctx.web`) and get their status code plus bounded, decoded content without sending credentials. Choose it when a composition needs safe retrieval with URL validation, public-address resolution, connection pinning, same-origin redirects, byte and character caps, and an explicit product `User-Agent`. It returns non-2xx responses as results rather than errors, and rejects non-public destinations, binary data, and unsupported content types. The model-facing `web_fetch` tool lives in `dsh-tool-web`, which renders this provider's bodies.
+Fetch public HTTP(S) pages through `ctx.web` without credentials. The provider validates URLs and pins connections to public addresses, allows same-origin redirects, caps response bytes and characters, and sends an explicit `User-Agent`. Non-2xx statuses arrive as results. Non-public destinations, binary data and unsupported content types fail. The `web_fetch` tool in `dsh-tool-web` renders the body.
+
+When DNS64 discovery fails, a direct request can use its validated IPv4 candidates. IPv6-only and proxy-routed requests require successful verification when their local answer contains IPv6.
 
 ## Table of Contents
 
@@ -42,10 +44,11 @@ A shipping web-tool deployment sets the provider backstop above the tool budget,
 - Enforces a max URL length, response byte cap (`WEB_FETCH_TOO_LARGE`), decoded body character cap, timeout (`WEB_FETCH_TIMEOUT`), and redirect hop cap.
 - Propagates the caller's abort signal (`WEB_ABORTED`) into the network request and the streaming read.
 - Follows only **same-origin** redirects; a cross-origin redirect fails with `WEB_REDIRECT_BLOCKED`, requiring a fresh tool call (the model of Claude Code's WebFetch).
+- Cancels the response body before releasing the connection when a redirect location cannot be parsed. The caller receives `WEB_PROVIDER_ERROR`.
 - Sends an explicit product `User-Agent`, never a browser disguise.
 - Rejects unsupported (e.g. binary) content types with `WEB_UNSUPPORTED_CONTENT_TYPE`.
 - Resolves every hostname before connecting and rejects loopback, private, link-local, multicast, and other non-public addresses (`WEB_BLOCKED_URL`). The validated address set is pinned for the request so a DNS rebinding response cannot switch the connection to a private destination.
-- Honors the centralized outbound proxy policy ([`dsh-http-proxy`](../../util/http-proxy/README.md)): every hop, proxied or direct, first resolves locally and is refused (`WEB_BLOCKED_URL`) when any answer is non-public, so a proxy never receives a destination the direct path would refuse. A proxied route then tunnels through the policy dispatcher without pinning, because the proxy performs its own origin lookup.
+- Honors the centralized outbound proxy policy ([`dsh-http-proxy`](../../util/http-proxy/README.md)). Managed projects send a CONNECT tunnel to a validated IP while retaining the original HTTP Host and TLS identity. Operators may approve an exact proxy origin to enforce its own origin resolution policy. Personal and standalone profiles keep the configured proxy's destination resolution.
 
 <a id="config"></a>
 ## Config
@@ -56,6 +59,7 @@ A shipping web-tool deployment sets the provider backstop above the tool budget,
 | `maxResponseBytes` | `5_000_000` | Maximum response body size in bytes. |
 | `maxBodyChars` | `100_000` | Maximum decoded body length in characters. |
 | `timeoutMs` | `30_000` | Fetch timeout within Node's timer range — a resource backstop for direct `ctx.web.fetch()` callers, not the model-facing tool-call budget (that is `dsh-tool-call-timeout-policy`). |
+| `dns64DiscoveryTimeoutMs` | `1500` | Additional deadline for DNS64 prefix discovery within the request timeout. |
 | `maxRedirects` | `5` | Maximum same-origin redirect hops (`0` follows none). |
 | `userAgent` | `deepseek-harness/…` | `User-Agent` header. |
 
@@ -73,7 +77,7 @@ No direct invalidation; the named consumer owns any request-prefix changes.
 ## Known Limitations and Deferred Work
 
 - **Public-network policy is deliberately strict** — destinations that resolve to any non-public address are rejected, and all same-origin redirect hops are resolved and checked again. Deployments that need private services must provide a separate, explicitly reviewed provider rather than weakening this policy.
-- **A proxied hop is validated but not pinned** — the proxy repeats the origin lookup, so a DNS answer that changes between the local check and the proxy's lookup can still steer a proxied request to a private address the proxy can reach. A hostname only the proxy can resolve fails locally and cannot be fetched.
+- **Managed proxy support** — a proxy outside the operator's approved list must support CONNECT to the validated address and port. Every route requires local DNS validation before proxying. A failed tunnel can try the next validated address before any origin request is sent.
 - **Only textual content decodes** — html/xhtml and `text/*`-plus-JSON/XML families; a missing `Content-Type` or any binary type throws `WEB_UNSUPPORTED_CONTENT_TYPE`, and text-extractable PDF decoding is named deferred work.
 - **Charset comes only from the `Content-Type` header** (UTF-8 default) — an HTML `<meta charset>` declaration is ignored, and a declared-but-unrecognized charset label throws rather than falling back.
 

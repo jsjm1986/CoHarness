@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for 2026-12-03-client-renderer-registration-lifetimes.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-03-client-renderer-registration-lifetimes.md
+document:
+  en: 9fe5b415d9324a69db2dcec0227868966fd08ce1
+  zh: 742073e73e3159dc487d209b0ef1c2d9eeda30c1
+/agent-note-scope-browser-registration-bindings-to-the-installed-renderer:
+  en: 6c2439297687c290
+  zh: 4b72572f4952712a
+/agent-note-scope-browser-registration-bindings-to-the-installed-renderer/problem:
+  en: efaca98ad0fe1c9a
+  zh: f2518e679c782cc3
+/agent-note-scope-browser-registration-bindings-to-the-installed-renderer/decision:
+  en: 2f4ccf577317889a
+  zh: 605f03f8b3772555
+/agent-note-scope-browser-registration-bindings-to-the-installed-renderer/alternatives-considered:
+  en: 253cb91a01e18451
+  zh: 916be88f236b7cbe
+/agent-note-scope-browser-registration-bindings-to-the-installed-renderer/consequences:
+  en: c37601ba85699dcd
+  zh: 76776516d632af43
+/agent-note-scope-browser-registration-bindings-to-the-installed-renderer/verification:
+  en: 5aac0a1ed27e0413
+  zh: f54851e02ec10bab

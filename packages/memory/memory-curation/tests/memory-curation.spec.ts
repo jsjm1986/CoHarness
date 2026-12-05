@@ -705,6 +705,8 @@ describe('memory-curation extraction', () => {
 
   it('runs one purpose:memory extraction call after a completed human turn and stamps the saved entry', async () => {
     const { ctx, agent, service } = await harness({ memory: { extraction: true } })
+    const formula = 'Math uses $$x+1$$ in a display block.'
+    await service.memberSave({ scope: { kind: 'personal' }, key: 'math', kind: 'guidance', summary: formula, content: formula })
     const recorded: MemoryCuration.MemoryCurationRequestEventData[] = []
     ctx.on('session/event', (_session, event) => {
       if (event.type === 'memory/curation-request') recorded.push(event.data)
@@ -743,6 +745,7 @@ describe('memory-curation extraction', () => {
     expect(block).toMatchObject({ type: 'text' })
     const instruction = block.type === 'text' ? block.text : ''
     expect(instruction).toContain('reviews the conversation above')
+    expect(instruction).toContain(formula)
     expect(instruction).toContain('<saved_memory_catalog>')
     await vi.waitFor(async () => {
       expect((await service.getCursor(memoryExtractionCursorKey(agent.session.id)))?.lastSeq)
@@ -975,7 +978,7 @@ describe('memory-curation consolidation', () => {
     h.ctx.provide('tools', { schemas: () => [...HEADER_TOOLS], get: () => undefined } as never)
     await h.service.save({
       scope: { kind: 'personal' }, key: 'release-window', kind: 'background',
-      summary: 'release freeze on fridays', content: 'No deploys on Fridays.',
+      summary: 'release freeze on fridays and display formulas like $$x+1$$ in release notes', content: 'No deploys on Fridays.',
     }, writer(h.agent))
     await h.service.save({
       scope: { kind: 'personal' }, key: 'deploy-policy', kind: 'guidance',
@@ -999,6 +1002,7 @@ describe('memory-curation consolidation', () => {
     const instruction = calls[0]!.messages[0]!.content[0]!
     const text = instruction.type === 'text' ? instruction.text : ''
     expect(text).toContain('consolidates the saved memories in the personal scope')
+    expect(text).toContain('$$x+1$$')
     expect(text).toContain('`release-window`')
     expect(text).toContain('`deploy-policy`')
     await vi.waitFor(async () => {

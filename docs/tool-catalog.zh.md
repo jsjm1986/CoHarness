@@ -1533,7 +1533,7 @@ create、edit、pause 和 resume 要求直接来自人类的根权限；complete
 
 ### `schedule_create`
 
-在当前会话中创建一条提醒，到期时投递 prompt。请恰好提供一个时间参数：after_seconds、at、every_seconds、daily、weekly 或 cron。时区中不存在的本地时间会被跳过；重复出现的本地时间只在较早的时刻触发一次。停机后，重复提醒只投递最近错过的一次。崩溃后可能重复投递。
+在当前会话中创建一条提醒，到期时投递 prompt。请恰好提供一个时间参数：after_seconds、at、every_seconds、daily、weekly 或 cron。时区中不存在的本地时间会被跳过；重复出现的本地时间只在较早的时刻触发一次。停机后，重复提醒只投递最近错过的一次。投递无法确认时可能重复。
 
 ```json
 {
@@ -2679,7 +2679,7 @@ lsp 工具将提供方选择和语言服务器子进程置于 ctx.lsp 之后，�
     },
     "write_scopes": {
       "type": "array",
-      "description": "Advisory workspace-relative file or directory prefixes this task expects to modify.",
+      "description": "Advisory workspace-relative file or directory prefixes this task expects to modify. At most 64 prefixes, 4096 UTF-8 bytes per prefix, and 16384 UTF-8 bytes in the normalized JSON array.",
       "items": {
         "type": "string"
       }
@@ -2805,7 +2805,7 @@ lsp 工具将提供方选择和语言服务器子进程置于 ctx.lsp 之后，�
     },
     "write_scopes": {
       "type": "array",
-      "description": "Replacement advisory write scopes for edit.",
+      "description": "Replacement advisory write scopes for edit. At most 64 prefixes, 4096 UTF-8 bytes per prefix, and 16384 UTF-8 bytes in the normalized JSON array.",
       "items": {
         "type": "string"
       }

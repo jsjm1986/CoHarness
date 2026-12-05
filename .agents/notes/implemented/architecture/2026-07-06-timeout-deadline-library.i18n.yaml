@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-07-06-timeout-deadline-library.md
 document:
-  en: feb2be77d8261a470be55a8843732b55e760c6a6
-  zh: 13b1e6b7021ba52081c8e620575843bc46bc6372
+  en: 6e88b2ab20ccde01f008e0500eac7256dd25348a
+  zh: 420eda2b877d4b6b16ffd21f3f79a7b5e2b6d9b1
 /agent-note-a-shared-timeout-deadline-primitive-with-hard-kill-left-to-each-capability:
   en: 4a9921fef5e65cc8
   zh: 672cd27d68310cb1
@@ -15,8 +15,8 @@ document:
   en: 18645d82d9e40107
   zh: 73e510f1ed1106e6
 /agent-note-a-shared-timeout-deadline-primitive-with-hard-kill-left-to-each-capability/decision/the-library-api:
-  en: c62681afef60a0db
-  zh: 69827b4b3165b3da
+  en: 756a172b76a243bf
+  zh: b7e8910c4c4ba48f
 /agent-note-a-shared-timeout-deadline-primitive-with-hard-kill-left-to-each-capability/decision/the-division-of-labor:
   en: 1c0582d11a6742ed
   zh: 6a1ca6dd2ee6160c

@@ -93,22 +93,38 @@ function detailedReminder(toolName: string, count: number, canonicalArguments: s
  * bigint, cycle, or `undefined` handling exists because no input path can
  * produce them.
  */
-function sortJsonValue(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(sortJsonValue)
-  if (value !== null && typeof value === 'object') {
-    const record = value as Record<string, unknown>
-    const sorted: Record<string, unknown> = {}
-    for (const key of Object.keys(record).sort()) {
-      sorted[key] = sortJsonValue(record[key])
-    }
-    return sorted
-  }
-  return value
-}
-
-/** Canonical string form of a call's arguments: deep key-sort, then stringify. */
 function canonicalize(argumentsValue: unknown): string {
-  return JSON.stringify(sortJsonValue(argumentsValue))
+  const output: string[] = []
+  const pending: Array<string | { value: unknown }> = [{ value: argumentsValue }]
+  for (let token = pending.pop(); token !== undefined; token = pending.pop()) {
+    if (typeof token === 'string') {
+      output.push(token)
+      continue
+    }
+    const { value } = token
+    if (Array.isArray(value)) {
+      output.push('[')
+      pending.push(']')
+      for (let index = value.length - 1; index >= 0; index -= 1) {
+        pending.push({ value: value[index] })
+        if (index > 0) pending.push(',')
+      }
+    } else if (value !== null && typeof value === 'object') {
+      const record = value as Record<string, unknown>
+      const keys = Object.keys(record).sort()
+      output.push('{')
+      pending.push('}')
+      for (let index = keys.length - 1; index >= 0; index -= 1) {
+        // oxlint-disable-next-line typescript/no-non-null-assertion -- index is inside the key array.
+        const key = keys[index]!
+        pending.push({ value: record[key] }, ':', JSON.stringify(key))
+        if (index > 0) pending.push(',')
+      }
+    } else {
+      output.push(JSON.stringify(value))
+    }
+  }
+  return output.join('')
 }
 
 /** Compile one `*`-wildcard pattern to an anchored RegExp (every other regex metacharacter is matched literally). */

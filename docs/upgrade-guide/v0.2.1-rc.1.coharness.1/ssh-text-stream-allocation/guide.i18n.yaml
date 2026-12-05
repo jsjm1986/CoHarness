@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.1-rc.1.coharness.1/ssh-text-stream-allocation/guide.md
 document:
-  en: 804feeb2bbda01c1a4e65cca339088b1481b3074
-  zh: a1fc0b18f27693aad848cfb377b06a5ca2dda8b5
+  en: e90bced87e7283b79397984345f903a144658a7b
+  zh: 221e75d569bd6173e895b2f9e7e7a52937c87f78
 /:
   en: aa61eb407a70f941
   zh: dc0c7443b4d5f6de
@@ -12,8 +12,8 @@ document:
   en: 44ecc13852fdafa3
   zh: 114ffb780346d4b9
 /consume-ssh-text-streams-before-allocating-remote-capacity/change:
-  en: 5a0bd33a92969116
-  zh: 814adc2c8278718f
+  en: 6a4657ac2d1dd6d7
+  zh: b58f073dddf2cb3e
 /consume-ssh-text-streams-before-allocating-remote-capacity/migration:
-  en: a0bde56c9a31fc25
-  zh: dc2ec2f0a6719cfb
+  en: db4b1645398be76e
+  zh: 71023c614855ea9e

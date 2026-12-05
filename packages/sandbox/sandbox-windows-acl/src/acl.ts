@@ -25,7 +25,7 @@ import { createHash } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-import { allocOverlapped, allocPtrSlot, decodePtr, decodeUint8At, decodeUint16At, decodeUint32At, getTempPath, isInvalidHandle, isNullPtr, ptrAddress, sameSidAt, throwLastError, throwWin32 } from './ffi.ts'
+import { allocOverlapped, decodePtr, decodeUint8At, decodeUint16At, decodeUint32At, freeAllocatedMemory, getTempPath, isInvalidHandle, isNullPtr, ptrAddress, sameSidAt, throwLastError, throwWin32, withPointerSlots } from './ffi.ts'
 import type { NativePtr, Win32Bindings } from './ffi.ts'
 import * as abi from './win32-abi.ts'
 
@@ -79,7 +79,8 @@ export function lockFilePath(api: Win32Bindings, path: string): string {
  * Run `action` holding the per-path exclusive lock: CreateFileW
  * (OPEN_ALWAYS, shared read/write but NOT delete — a deletable lock file
  * could be removed and recreated under the holder, letting two processes
- * hold "the same" lock), then a one-byte LockFileEx
+ * hold "the same" lock). Open the file itself and reject a reparse point
+ * from its handle before taking the one-byte LockFileEx
  * (LOCKFILE_EXCLUSIVE_LOCK, zeroed OVERLAPPED = lock from offset 0 on the
  * synchronous handle — see allocOverlapped for why not NULL), then
  * UnlockFileEx + CloseHandle. Fail-closed: open/lock/unlock/close failures
@@ -93,37 +94,50 @@ export function lockFilePath(api: Win32Bindings, path: string): string {
 export function withPathLock<T>(api: Win32Bindings, path: string, action: () => T): T {
   const lockPath = lockFilePath(api, path)
   mkdirSync(dirname(lockPath), { recursive: true })
-  const handle = api.createFileW(
-    lockPath,
-    abi.GENERIC_READ | abi.GENERIC_WRITE,
-    abi.FILE_SHARE_READ | abi.FILE_SHARE_WRITE,
-    null, abi.OPEN_ALWAYS, 0, null,
-  )
-  if (isInvalidHandle(handle)) throwLastError(api, 'CreateFileW', lockPath)
   const overlapped = allocOverlapped() // stays zeroed: offset 0, hEvent NULL
-  if (api.lockFileEx(handle, abi.LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, overlapped) === 0) {
-    const win32Code = api.getLastError()
-    api.closeHandle(handle) // best-effort on the lock-failure path
-    throwWin32(api, 'LockFileEx', win32Code, lockPath)
-  }
-
-  let result: T
   try {
-    result = action()
-  } catch (error) {
-    // Best-effort release on the action-failure path: cleanup failures must
-    // not mask the action's error.
-    api.unlockFileEx(handle, 0, 1, 0, overlapped)
-    api.closeHandle(handle)
-    throw error
+    const handle = api.createFileW(
+      lockPath,
+      abi.GENERIC_READ | abi.GENERIC_WRITE,
+      abi.FILE_SHARE_READ | abi.FILE_SHARE_WRITE,
+      null, abi.OPEN_ALWAYS, abi.FILE_FLAG_OPEN_REPARSE_POINT, null,
+    )
+    if (isInvalidHandle(handle)) throwLastError(api, 'CreateFileW', lockPath)
+    const information = Buffer.alloc(abi.FILE_ATTRIBUTE_TAG_INFO_SIZE)
+    if (api.getFileInformationByHandleEx(handle, abi.FileAttributeTagInfo, information, information.length) === 0) {
+      const win32Code = api.getLastError()
+      api.closeHandle(handle)
+      throwWin32(api, 'GetFileInformationByHandleEx', win32Code, lockPath)
+    }
+    const attributes = information.readUInt32LE(0)
+    if ((attributes & (abi.FILE_ATTRIBUTE_REPARSE_POINT | abi.FILE_ATTRIBUTE_DIRECTORY)) !== 0) {
+      api.closeHandle(handle)
+      throw new Error(`ACL lock requires a regular file without a reparse point: ${lockPath}`)
+    }
+    if (api.lockFileEx(handle, abi.LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, overlapped) === 0) {
+      const win32Code = api.getLastError()
+      api.closeHandle(handle) // best-effort on the lock-failure path
+      throwWin32(api, 'LockFileEx', win32Code, lockPath)
+    }
+
+    let result: T
+    try {
+      result = action()
+    } catch (error) {
+      api.unlockFileEx(handle, 0, 1, 0, overlapped)
+      api.closeHandle(handle)
+      throw error
+    }
+    if (api.unlockFileEx(handle, 0, 1, 0, overlapped) === 0) {
+      const win32Code = api.getLastError()
+      api.closeHandle(handle) // best-effort on the unlock-failure path
+      throwWin32(api, 'UnlockFileEx', win32Code, lockPath)
+    }
+    if (api.closeHandle(handle) === 0) throwLastError(api, 'CloseHandle', `lock file ${lockPath}`)
+    return result
+  } finally {
+    freeAllocatedMemory(overlapped)
   }
-  if (api.unlockFileEx(handle, 0, 1, 0, overlapped) === 0) {
-    const win32Code = api.getLastError()
-    api.closeHandle(handle) // best-effort on the unlock-failure path
-    throwWin32(api, 'UnlockFileEx', win32Code, lockPath)
-  }
-  if (api.closeHandle(handle) === 0) throwLastError(api, 'CloseHandle', `lock file ${lockPath}`)
-  return result
 }
 
 /**
@@ -142,17 +156,17 @@ function readCurrentSecurity(
   api: Win32Bindings,
   path: string,
 ): { oldAcl: NativePtr | null; labelAcl: NativePtr | null; descriptor: NativePtr | null } {
-  const ownerSlot = allocPtrSlot()
-  const groupSlot = allocPtrSlot()
-  const daclSlot = allocPtrSlot()
-  const saclSlot = allocPtrSlot()
-  const descriptorSlot = allocPtrSlot()
-  const readResult = api.getNamedSecurityInfoW(
-    path, abi.SE_FILE_OBJECT, abi.DACL_SECURITY_INFORMATION | abi.LABEL_SECURITY_INFORMATION,
-    ownerSlot, groupSlot, daclSlot, saclSlot, descriptorSlot,
-  )
-  if (readResult !== abi.ERROR_SUCCESS) throwWin32(api, 'GetNamedSecurityInfoW', readResult, path)
-  return { oldAcl: decodePtr(daclSlot), labelAcl: decodePtr(saclSlot), descriptor: decodePtr(descriptorSlot) }
+  return withPointerSlots((allocate) => {
+    const owner = allocate()
+    const group = allocate()
+    const dacl = allocate()
+    const sacl = allocate()
+    const descriptor = allocate()
+    const result = api.getNamedSecurityInfoW(path, abi.SE_FILE_OBJECT, abi.DACL_SECURITY_INFORMATION | abi.LABEL_SECURITY_INFORMATION,
+      owner, group, dacl, sacl, descriptor)
+    if (result !== abi.ERROR_SUCCESS) throwWin32(api, 'GetNamedSecurityInfoW', result, path)
+    return { oldAcl: decodePtr(dacl), labelAcl: decodePtr(sacl), descriptor: decodePtr(descriptor) }
+  })
 }
 
 /**
@@ -235,18 +249,20 @@ function mergeAndApply(
   descriptor: NativePtr | null,
   label: string,
 ): void {
-  const newAclSlot = allocPtrSlot()
-  const mergeResult = api.setEntriesInAclW(entries.length / abi.EXPLICIT_ACCESS_W_SIZE, entries, oldAcl, newAclSlot)
-  if (mergeResult !== abi.ERROR_SUCCESS) {
+  let newAcl: NativePtr
+  try {
+    newAcl = withPointerSlots((allocate) => {
+      const slot = allocate()
+      const result = api.setEntriesInAclW(entries.length / abi.EXPLICIT_ACCESS_W_SIZE, entries, oldAcl, slot)
+      if (result !== abi.ERROR_SUCCESS) throwWin32(api, 'SetEntriesInAclW', result, `${label}(${path})`)
+      const acl = decodePtr(slot)
+      if (acl === null) throwWin32(api, 'SetEntriesInAclW', api.getLastError(), `${label}(${path}): null new ACL`)
+      return acl
+    })
+  } catch (error) {
     if (descriptor !== null) api.localFree(descriptor) // frees the ACL block too
     if (labelEdit.kind === 'apply') api.localFree(labelEdit.acl)
-    throwWin32(api, 'SetEntriesInAclW', mergeResult, `${label}(${path})`)
-  }
-  const newAcl = decodePtr(newAclSlot)
-  if (newAcl === null) {
-    if (descriptor !== null) api.localFree(descriptor)
-    if (labelEdit.kind === 'apply') api.localFree(labelEdit.acl)
-    throwWin32(api, 'SetEntriesInAclW', api.getLastError(), `${label}(${path}): null new ACL`)
+    throw error
   }
 
   // The descriptor block (oldAcl included) is dead after the merge — free it

@@ -25,7 +25,7 @@ it.each(['', 'xdr', 'drawing'])('opens charts with DrawingML prefix %j while ret
 it('removes drawing parts and their relationships without rewriting retained XML', async () => {
   const source = await excelDrawingFixture()
   const before = unzipSync(source)
-  const archive = new XlsxPreviewArchive(source)
+  const archive = new XlsxPreviewArchive(source, limits.maxExpandedBytes)
   const after = unzipSync(archive.withoutDrawings())
   expect(after['xl/drawings/drawing1.xml']).toBeUndefined()
   expect(after['xl/drawings/_rels/drawing1.xml.rels']).toBeUndefined()
@@ -34,10 +34,10 @@ it('removes drawing parts and their relationships without rewriting retained XML
   expect([...archive.unsupportedFeatures].sort()).toEqual(['charts', 'conditionalFormatting'])
 })
 
-it('keeps ordinary archives byte-identical and does not interpret cell text as drawing markup', async () => {
+it('keeps ordinary workbook parts byte-identical and does not interpret cell text as drawing markup', async () => {
   const source = await excelHtmlFixture()
-  const archive = new XlsxPreviewArchive(source)
-  expect(archive.withoutDrawings()).toBe(source)
+  const archive = new XlsxPreviewArchive(source, limits.maxExpandedBytes)
+  expect(unzipSync(archive.withoutDrawings())).toEqual(unzipSync(source))
   expect(archive.unsupportedFeatures.size).toBe(0)
   expect((await convertExcel(source, 'xlsx', limits)).unsupportedFeatures).toEqual([])
 })
@@ -68,7 +68,7 @@ it('retains comment VML and does not report it as a chart or image', async () =>
   sheet.getCell('A1').value = 'Annotated cell'
   sheet.getCell('A1').note = 'Cell note'
   const source = new Uint8Array(await workbook.xlsx.writeBuffer())
-  const archive = new XlsxPreviewArchive(source)
-  expect(archive.withoutDrawings()).toBe(source)
+  const archive = new XlsxPreviewArchive(source, limits.maxExpandedBytes)
+  expect(unzipSync(archive.withoutDrawings())).toEqual(unzipSync(source))
   expect((await convertExcel(source, 'xlsx', limits)).unsupportedFeatures).toEqual([])
 })

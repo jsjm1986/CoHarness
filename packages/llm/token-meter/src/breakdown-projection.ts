@@ -63,7 +63,7 @@ const breakdownSchema = z.object({
  */
 export const contextBreakdownProjectionDefinition = {
   key: 'contextBreakdown',
-  stateVersion: 3,
+  stateVersion: 4,
   stateSchema: contextBreakdownStateSchema,
   init: (): ContextBreakdownState => ({ messageTokens: 0, toolsTokens: 0, systems: [] }),
   apply: (state, event) => {
@@ -100,13 +100,14 @@ export const contextBreakdownProjectionDefinition = {
         }
       }
     }
-    if (messageDelta === 0
+    const messageTokens = Math.max(fold.replacementTokens ?? 0, state.messageTokens + messageDelta)
+    if (messageTokens === state.messageTokens
       && toolsTokens === state.toolsTokens
       && systems === state.systems
       && fold.claim === undefined
       && state.claim === undefined) return state
     return {
-      messageTokens: state.messageTokens + messageDelta,
+      messageTokens,
       toolsTokens,
       systems,
       ...fold.claim === undefined ? {} : { claim: fold.claim },

@@ -389,6 +389,7 @@ export interface FsStat {
 export interface ProcessRunInit {
   cwd?: string
   env?: Record<string, string>
+  /** Positive integer milliseconds up to the configured maxProcessTimeoutMs. */
   timeoutMs?: number
 }
 
@@ -404,6 +405,7 @@ export interface HttpInit {
   method?: string
   headers?: Record<string, string>
   body?: string
+  /** Positive integer milliseconds up to the configured maxProcessTimeoutMs. */
   timeoutMs?: number
 }
 

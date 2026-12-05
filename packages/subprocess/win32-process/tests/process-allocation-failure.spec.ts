@@ -81,7 +81,11 @@ describe('spawnInheritedJobProcess allocation cleanup', () => {
 describe('shared process allocation cleanup', () => {
   it('frees pipe slots and process structs after a successful piped spawn', () => {
     let nextHandle = 10n
-    const api = {
+    const api: Partial<Win32ProcessBindings> = {
+      createJobObjectW: vi.fn(() => 50n as NativePtr),
+      setInformationJobObject: vi.fn(() => 1),
+      assignProcessToJobObject: vi.fn(() => 1),
+      resumeThread: vi.fn(() => 0),
       createPipe: vi.fn((readSlot: NativePtr, writeSlot: NativePtr) => {
         koffi.encode(readSlot, PVOID, nextHandle++)
         koffi.encode(writeSlot, PVOID, nextHandle++)
@@ -100,9 +104,9 @@ describe('shared process allocation cleanup', () => {
       closeHandle: vi.fn(() => 1),
       getLastError: vi.fn(() => 5),
       formatMessageW: vi.fn(() => 0),
-    } as unknown as Win32ProcessBindings
+    }
     const free = vi.spyOn(koffi, 'free')
-    expect(spawnPipedProcess(api, {
+    expect(spawnPipedProcess(api as Win32ProcessBindings, {
       command: 'cmd.exe',
       args: [],
       cwd: 'C:\\',

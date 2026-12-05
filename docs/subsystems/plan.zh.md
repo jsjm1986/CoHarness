@@ -10,11 +10,11 @@
 
 `plan/mode`（`{ active: boolean }`）是仅记日志、整值替换的[会话事件](session.zh.md)：持久且可回放，绝不进入模型 transcript（文本记录）。`foldPlanMode(events, end?)` 返回前缀中最后一条已记录值，没有时返回 `false`：生效状态始终是会话日志的纯折叠，因此恢复、fork 与压缩（compaction）无需实时镜像即可将其复原，UI 通过 `session/event` 观察已提交的切换。完整事件声明见[持久化日志事件目录](../persistence-catalog.zh.md)。
 
-## 待生效选择与 pre-step 追加
+## 轮次内外的模式切换
 
-由于每个会话事件都位于轮次之内，用户选择会保持待生效状态，直到下一个被接受的轮内 pre-step 在派生请求之前追加该选择，无论该 pre-step 位于哪个轮次。选择不会强制续行，因此在某轮最后一个被接受的 pre-step 之后作出的选择会在之后的轮次追加。`set(agent, active)` 记录待生效选择（目标值与已记录或已在等待的状态相同时不做任何事），`get(agent)` 返回 `{ active: boolean; pending?: boolean }`：用于组装当前步骤的已记录状态，以及等待追加的已选状态。
+会话没有打开的轮次时，`set(agent, active)` 立即追加 `plan/mode`。轮次打开时，选择会排队，等待下一个获准的轮内 pre-step 在组装请求前追加。选择不会强制继续执行，因此可能留到后续轮次。`get(agent)` 返回已记录的 `active` 值和可选的 `pending` 值。再次选择排队中的值不会产生变化。选择已记录的值会撤销与它相反的待生效选择。
 
-agent 运行时，唯一的追加点是前置（prepend）注册的 `agent/pre-step` 监听器。它会观察每个候选请求步骤，包括第 1 轮第 1 步和请求恢复重试；它先调用下游监听器，只在下游接受该步骤后追加。提示词准入发生在轮次开启之前，无法追加 `plan/mode`，因此在提示词处作出的选择由它开启的轮次内第一个被接受的 pre-step 追加。追加失败不能阻塞轮次，且该选择会继续等待之后被接受的轮内 pre-step。追加用户选择时还会记录一条插件来源的 `user/message` 通知，但仅当最后记录的请求头描述的是另一种状态时才记录，因此模型恰好在上下文变化时收到通知，且绝不重复。在某轮最后一个被接受的 pre-step 之后作出的选择只存在于进程内；如果进程在另一个被接受的轮内 pre-step 之前退出，该选择会丢失（[README 限制](../../packages/plan/plan-mode/README.zh.md#known-limitations-and-deferred-work)）。
+`agent/pre-step` 监听器在下游接受步骤后追加待生效选择，请求恢复重试也遵循同一规则。新轮次的首步还需要有已准入的消息。追加失败时，选择继续等待，当前步骤继续执行。如果最后一条已记录的请求头描述的是另一种状态，用户选择会产生一条来自插件的 `user/message` 通知。待生效选择在追加前只保存在当前进程内（[README 限制](../../packages/plan/plan-mode/README.zh.md#known-limitations-and-deferred-work)）。
 
 ## 配置
 
@@ -26,7 +26,7 @@ interface PlanModeConfig {
 }
 ```
 
-`section` 缺失、为空白或不是字符串，以及任何未知键，都会在插件加载时失败，而不是被忽略。计划模式激活期间，确切的 `section` 文本以 order 50 渲染为 `plan:policy` [系统提示词段落](system-prompt.zh.md)；未激活的计划模式不贡献任何文本。
+`section` 缺失、为空白或不是字符串，以及任何未知键，都会在插件加载时失败。计划模式激活期间，确切的 `section` 文本以 order 500 渲染为 `plan:policy` [系统提示词段落](system-prompt.zh.md)。未激活时不贡献文本。
 
 ## 退出工具与 `/plan` 命令
 

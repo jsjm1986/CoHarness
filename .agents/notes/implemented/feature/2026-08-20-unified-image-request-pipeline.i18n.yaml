@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-08-20-unified-image-request-pipeline.md
 document:
-  en: 7431a474b55a9dae82b1c9cd36b770b31fe39602
-  zh: 247a57b8017f513c552204d951ef6931f7f9d045
+  en: b6dc0c1b2a62d919d0055877d1fb8cebafe13709
+  zh: 5551a3b7dced5a001625af14fd49fbef2f09459a
 /agent-note-unified-normalized-attachments-request-versions-and-provider-files:
   en: 79d1a6f50ac76c3d
   zh: 9af0070009537602
@@ -36,5 +36,5 @@ document:
   en: 7697f72ce5a7d969
   zh: 733ca1e0a05ae4ed
 /agent-note-unified-normalized-attachments-request-versions-and-provider-files/consequences:
-  en: 1a6ef14a3e13b502
-  zh: bc4ab273755b2739
+  en: c62fa6feb34a4176
+  zh: 8cc0dd6e3fd5d908

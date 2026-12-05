@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-10-29-push-delivery-authority.md
 document:
-  en: ffa54e8a9a6cdf112566e006df7aa6b14b9e0e02
-  zh: d256e0ec5e700f85ab1d672135c5f5cbd2d09095
+  en: df3b47c1b7e1d9f616bab2d39131469cb075e1f4
+  zh: ea1bf42abb1e88448777233b26c4e96299f5f037
 /agent-note-push-delivery-retains-recipient-and-attempt-ownership:
   en: 89242dd0cccbc68d
   zh: 54d9b0b55804abad
@@ -12,8 +12,8 @@ document:
   en: 5e81c48463f29ee2
   zh: cc4501826229afc6
 /agent-note-push-delivery-retains-recipient-and-attempt-ownership/decision:
-  en: 0ebc5d8c95264264
-  zh: 47f7cbd15736dd96
+  en: 8b47d4093a527d7e
+  zh: 42589c92026504ed
 /agent-note-push-delivery-retains-recipient-and-attempt-ownership/alternatives-considered:
   en: 4cc0e3ac06a56203
   zh: 210958d1feaf5e45

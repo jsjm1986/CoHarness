@@ -27,6 +27,9 @@
       "path": "../../subprocess/win32-process"
     },
     {
+      "path": "../../util/atomic-write"
+    },
+    {
       "path": "../../util/lazy-require"
     }
   ]

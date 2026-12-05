@@ -12,6 +12,8 @@ Client state owners need to reject obsolete publication without losing responsib
 
 Publication eligibility and completion ownership are distinct. `AccountPreferencesMirror` and `ProjectModelsBridge` install their current read before deferred transport admission. They retain aborted and superseded transports until actual settlement, and every asynchronous dispose call joins that retained work.
 
+Plan tab titles and bodies share the outstanding history read for the address on their current connection. A connection reset permits a fresh read immediately while disposal still joins each retired read and releases its Session reference. Session model directories deregister invalidations and release composer blocks when either the Session or the model-selection plugin unloads.
+
 The account mirror accepts equal- or newer-revision write responses as immediately ready, retires the old request slot, and never regresses its held revision.
 
 Account scope binding starts the shared initial read. An explicitly initial connection reset joins that request or accepts its ready result; it retries when no usable result remains. Later or unmarked resets, window focus, and visible-document notifications force a fresh read. Account requests already belong to the authenticated browser document, so its first Runtime handshake does not establish a newer account preference revision. The independent Host settings mirror retains its first-reset read to close its stream-subscription gap.

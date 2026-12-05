@@ -1,11 +1,12 @@
 import { spawnSync } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { join, relative } from 'node:path'
+import { copyFile, cp, mkdir, mkdtemp, readFile, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { flattenDiagnosticMessageText, parseConfigFileTextToJson } from 'typescript'
 import { describe, expect, it } from 'vitest'
+import { removeFixtureSafely } from './test-fixture-cleanup.ts'
 
 const repositoryRoot = fileURLToPath(new URL('..', import.meta.url))
 const oxlintCli = fileURLToPath(new URL('../node_modules/oxlint/bin/oxlint', import.meta.url))
@@ -19,17 +20,17 @@ function isUnknownArray(value: unknown): value is unknown[] {
   return Array.isArray(value)
 }
 
-function runRepositoryOxlint(args: readonly string[], env: NodeJS.ProcessEnv = {}) {
-  return spawnSync(process.execPath, [tsxCli, 'scripts/run-oxlint.ts', ...args], {
-    cwd: repositoryRoot,
+function runRepositoryOxlint(args: readonly string[], env: NodeJS.ProcessEnv = {}, cwd = repositoryRoot) {
+  return spawnSync(process.execPath, [tsxCli, join(repositoryRoot, 'scripts/run-oxlint.ts'), ...args], {
+    cwd,
     encoding: 'utf8',
     env: { ...process.env, NO_COLOR: '1', ...env },
   })
 }
 
-function runOxlint(args: readonly string[], env: NodeJS.ProcessEnv = {}) {
+function runOxlint(args: readonly string[], env: NodeJS.ProcessEnv = {}, cwd = repositoryRoot) {
   return spawnSync(process.execPath, [oxlintCli, ...args], {
-    cwd: repositoryRoot,
+    cwd,
     encoding: 'utf8',
     env: { ...process.env, NO_COLOR: '1', ...env },
   })
@@ -39,78 +40,66 @@ function normalizedOutput(result: ReturnType<typeof runOxlint>): string {
   return `${result.stdout}${result.stderr}`.replaceAll('\\', '/')
 }
 
-async function writeContractConfig(suffix: string): Promise<string> {
-  const path = join(repositoryRoot, `.oxlintrc.contract-${suffix}.json`)
-  await writeFile(path, JSON.stringify({ extends: ['./.oxlintrc.json'], ignorePatterns: [] }))
-  return path
+/** Apply the repository lint profiles to deliberately invalid files in an isolated project. */
+async function withLintFixture(run: (root: string) => Promise<void>): Promise<void> {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-oxlint-suite-'))
+  try {
+    for (const config of ['.oxlintrc.json', '.oxlintrc.staged.json']) {
+      await copyFile(join(repositoryRoot, config), join(root, config))
+    }
+    await symlink(join(repositoryRoot, 'node_modules'), join(root, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir')
+    await writeFile(join(root, 'tsconfig.json'), JSON.stringify({
+      extends: join(repositoryRoot, 'tsconfig.base.json'),
+      compilerOptions: { paths: { '@deepseek-ai/dsh-session': ['./packages/core/session/src/index.ts'] } },
+      include: ['**/*.ts'],
+    }))
+    await run(root)
+  } finally {
+    removeFixtureSafely(root)
+  }
+}
+
+async function writeProbe(root: string, path: string, source: string): Promise<void> {
+  await mkdir(dirname(join(root, path)), { recursive: true })
+  await writeFile(join(root, path), source)
 }
 
 describe('Oxlint executable contract', () => {
   it('discovers the owning TypeScript project for every file class', async () => {
-    const suffix = randomUUID()
-    const configPath = await writeContractConfig(suffix)
-    const probes = [
-      ['host package source', 'packages/fs/fs-observation-policy/src', 'packages/fs/fs-observation-policy/tsconfig.json'],
-      ['host package test', 'packages/fs/fs-observation-policy/tests', 'tsconfig.host.json'],
-      ['client package source', 'packages/client/ui-primitives/src', 'packages/client/ui-primitives/tsconfig.json'],
-      // A test under packages/client states its face in the filename, so the
-      // probe carries the Client suffix to reach the Client aggregate.
-      ['client package test', 'packages/client/ui-trajectory/tests', 'tsconfig.client.json', '.client.ts'],
-      ['CLI profile test', 'apps/cli/tests/profiles/headless/tests', 'tsconfig.host.json'],
-      ['website', 'website', 'tsconfig.host.json'],
+    const cases = [
+      ['packages/fs/fs-observation-policy/src/index.ts', 'packages/fs/fs-observation-policy/tsconfig.json'],
+      ['packages/fs/fs-observation-policy/tests/policy.spec.ts', 'tsconfig.host.json'],
+      ['packages/client/ui-primitives/src/index.ts', 'packages/client/ui-primitives/tsconfig.json'],
+      ['packages/client/ui-trajectory/tests/locale.client.ts', 'tsconfig.client.json'],
+      ['apps/cli/tests/profiles/headless/tests/harness.ts', 'tsconfig.host.json'],
+      ['website/docs.ts', 'tsconfig.host.json'],
     ] as const
-    const source = `export function probePromise(): Promise<void> {
-  return Promise.resolve()
-}
-
-probePromise()
-`
-
-    try {
-      const paths: Array<readonly [label: string, path: string, tsconfig: string]> = []
-      for (const [label, parent, tsconfig, extension = '.ts'] of probes) {
-        const path = join(repositoryRoot, parent, `oxlint-contract-${suffix}${extension}`)
-        await writeFile(path, source)
-        paths.push([label, relative(repositoryRoot, path), tsconfig])
-      }
-      const clientScript = 'scripts/client-bundle-purity.spec.ts'
-
-      const result = runOxlint([
-        '--config',
-        relative(repositoryRoot, configPath),
-        '--format',
-        'unix',
-        ...paths.map(([, path]) => path),
-        clientScript,
-      ], { OXC_LOG: 'debug' })
-      const output = normalizedOutput(result)
-
-      expect(result.error).toBeUndefined()
-      expect(result.status, output).toBe(1)
-      for (const [label, path, tsconfig] of paths) {
-        expect(output, label).toContain(`${path.replaceAll('\\', '/')}:5:1: Promises must be awaited`)
-        expect(output, `${label} project`).toContain(
-          `Got tsconfig for file ${join(repositoryRoot, path).replaceAll('\\', '/')}: ${join(repositoryRoot, tsconfig).replaceAll('\\', '/')}`,
-        )
-      }
-      expect(output.match(/typescript\(no-floating-promises\)/g)).toHaveLength(probes.length)
-      expect(output, 'client aggregate script project').toContain(
-        `Got tsconfig for file ${join(repositoryRoot, clientScript).replaceAll('\\', '/')}: ${join(repositoryRoot, 'tsconfig.client.json').replaceAll('\\', '/')}`,
-      )
-      expect(output).not.toContain('Unmatched file:')
-    } finally {
-      await Promise.all([
-        ...probes.map(([, parent, , extension = '.ts']) =>
-          rm(join(repositoryRoot, parent, `oxlint-contract-${suffix}${extension}`), { force: true })),
-        rm(configPath, { force: true }),
-      ])
+    const projects = [...cases, ['scripts/client-bundle-purity.spec.ts', 'tsconfig.client.json'] as const]
+    const actual = runOxlint(['--config', '.oxlintrc.json', '--format', 'unix', ...projects.map(([path]) => path)], { OXC_LOG: 'debug' })
+    const log = normalizedOutput(actual)
+    expect(actual.error).toBeUndefined()
+    expect(actual.signal).toBeNull()
+    expect(actual.status, log).toBe(0)
+    for (const [path, tsconfig] of projects) {
+      expect(log).toContain(`Got tsconfig for file ${join(repositoryRoot, path).replaceAll('\\', '/')}: ${join(repositoryRoot, tsconfig).replaceAll('\\', '/')}`)
     }
+    expect(log).not.toContain('Unmatched file:')
+
+    await withLintFixture(async (root) => {
+      const source = 'export function probePromise(): Promise<void> {\n  return Promise.resolve()\n}\n\nprobePromise()\n'
+      const paths = cases.map(([path]) => join(dirname(path), path.includes('.client.') ? 'promise.client.ts' : 'promise.ts').replaceAll('\\', '/'))
+      await Promise.all(paths.map(path => writeProbe(root, path, source)))
+      const result = runOxlint(['--config', '.oxlintrc.json', '--format', 'unix', ...paths], {}, root)
+      const output = normalizedOutput(result)
+      expect(result.error).toBeUndefined()
+      expect(result.signal).toBeNull()
+      expect(result.status, output).toBe(1)
+      for (const path of paths) expect(output).toContain(`${path}:5:1: Promises must be awaited`)
+      expect(output.match(/typescript\(no-floating-promises\)/g)).toHaveLength(paths.length)
+    })
   }, 90_000)
 
   it('runs JavaScript compatibility and nursery rules', async () => {
-    const suffix = randomUUID()
-    const configPath = await writeContractConfig(suffix)
-    const path = join(repositoryRoot, 'scripts', `oxlint-contract-${suffix}.ts`)
     const source = `export function firstProbe(): number {
   const first = 1
   const second = 2
@@ -130,15 +119,16 @@ export function hasValue(value: string): boolean {
 export const longProbe = 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1
 `
 
-    try {
-      await writeFile(path, source)
+    await withLintFixture(async (root) => {
+      const path = 'scripts/sample.ts'
+      await writeProbe(root, path, source)
       const result = runOxlint([
         '--config',
-        relative(repositoryRoot, configPath),
+        '.oxlintrc.json',
         '--format',
         'unix',
-        relative(repositoryRoot, path),
-      ])
+        path,
+      ], {}, root)
       const output = normalizedOutput(result)
 
       expect(result.error).toBeUndefined()
@@ -146,12 +136,7 @@ export const longProbe = 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 +
       expect(output).toContain('@stylistic(max-len)')
       expect(output).toContain('sonarjs(no-identical-functions)')
       expect(output).toContain('typescript(no-unnecessary-condition)')
-    } finally {
-      await Promise.all([
-        rm(path, { force: true }),
-        rm(configPath, { force: true }),
-      ])
-    }
+    })
   }, 90_000)
 
   it('keeps the complete stylistic contract in Oxlint', async () => {
@@ -228,46 +213,34 @@ export const longProbe = 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 +
   })
 
   it('reports an unused suppression', async () => {
-    const suffix = randomUUID()
-    const configPath = await writeContractConfig(suffix)
-    const path = join(repositoryRoot, 'scripts', `oxlint-contract-${suffix}.ts`)
-
-    try {
-      await writeFile(path, '// oxlint-disable-next-line no-console\nexport const value = 1\n')
+    await withLintFixture(async (root) => {
+      const path = 'scripts/sample.ts'
+      await writeProbe(root, path, '// oxlint-disable-next-line no-console\nexport const value = 1\n')
       const result = runOxlint([
         '--config',
-        relative(repositoryRoot, configPath),
+        '.oxlintrc.json',
         '--format',
         'unix',
-        relative(repositoryRoot, path),
-      ])
+        path,
+      ], {}, root)
       const output = normalizedOutput(result)
 
       expect(result.error).toBeUndefined()
       expect(result.status, output).toBe(0)
       expect(output).toContain('Unused oxlint-disable directive')
-    } finally {
-      await Promise.all([
-        rm(path, { force: true }),
-        rm(configPath, { force: true }),
-      ])
-    }
+    })
   }, 90_000)
 
   it('allows Session history reads only in tests or with existing-call waivers', async () => {
-    const suffix = randomUUID()
-    const configPath = await writeContractConfig(suffix)
-    const exampleRoot = `examples/oxlint-contract-${suffix}`
-    const examplePath = `${exampleRoot}/tests/reads.ts`
     const testPaths = [
-      `packages/core/session/tests/oxlint-contract-${suffix}.ts`,
-      `apps/cli/tests/oxlint-contract-${suffix}.ts`,
-      examplePath,
-      `scripts/oxlint-contract-${suffix}.spec.ts`,
+      'packages/core/session/tests/reads.ts',
+      'apps/cli/tests/reads.ts',
+      'examples/sample/tests/reads.ts',
+      'scripts/reads.spec.ts',
     ]
     const productionPaths = [
-      `packages/core/session/src/oxlint-contract-${suffix}.ts`,
-      `scripts/oxlint-contract-${suffix}.ts`,
+      'packages/core/session/src/reads.ts',
+      'scripts/reads.ts',
     ]
     const paths = [...testPaths, ...productionPaths]
     const reads = `import { Session, SessionSeq } from '@deepseek-ai/dsh-session'
@@ -298,27 +271,24 @@ export function unrelatedRead(): void {
 }
 `
 
-    try {
-      await mkdir(join(repositoryRoot, exampleRoot, 'tests'), { recursive: true })
-      await writeFile(join(repositoryRoot, exampleRoot, 'tsconfig.json'), JSON.stringify({
-        extends: '../../tsconfig.base.json',
-        include: ['tests/**/*.ts'],
-      }))
+    await withLintFixture(async (root) => {
+      const sessionSource = 'packages/core/session/src'
+      await cp(join(repositoryRoot, sessionSource), join(root, sessionSource), { recursive: true })
       await Promise.all([
-        ...testPaths.map(path => writeFile(join(repositoryRoot, path), reads)),
-        ...productionPaths.map(path => writeFile(join(repositoryRoot, path), existing)),
+        ...testPaths.map(path => writeProbe(root, path, reads)),
+        ...productionPaths.map(path => writeProbe(root, path, existing)),
       ])
-      const args = ['--config', relative(repositoryRoot, configPath), '--format', 'unix', ...paths]
-      const allowed = runRepositoryOxlint(args)
+      const args = ['--config', '.oxlintrc.json', '--format', 'unix', ...paths]
+      const allowed = runRepositoryOxlint(args, {}, root)
       expect(allowed.error).toBeUndefined()
       expect(allowed.signal).toBeNull()
       expect(allowed.status, normalizedOutput(allowed)).toBe(0)
 
       await Promise.all([
-        ...testPaths.map(path => writeFile(join(repositoryRoot, path), reads + unrelated)),
-        ...productionPaths.map(path => writeFile(join(repositoryRoot, path), reads)),
+        ...testPaths.map(path => writeFile(join(root, path), reads + unrelated)),
+        ...productionPaths.map(path => writeFile(join(root, path), reads)),
       ])
-      const rejected = runRepositoryOxlint(args)
+      const rejected = runRepositoryOxlint(args, {}, root)
       const output = normalizedOutput(rejected)
       expect(rejected.error).toBeUndefined()
       expect(rejected.signal).toBeNull()
@@ -338,24 +308,17 @@ export function unrelatedRead(): void {
       expect(output).toContain(
         'See the [Agent Note](../../../../.agents/notes/implemented/architecture/2026-09-09-deprecate-synchronous-session-event-reads.md).',
       )
-    } finally {
-      await Promise.all([
-        ...paths.filter(path => path !== examplePath).map(path => rm(join(repositoryRoot, path), { force: true })),
-        rm(join(repositoryRoot, exampleRoot), { recursive: true, force: true }),
-        rm(configPath, { force: true }),
-      ])
-    }
+    })
   }, 90_000)
 
-  it('accepts an ignored-only staged selection', { timeout: 90_000 }, () => {
-    const result = runOxlint([
-      '--fix',
-      '--no-error-on-unmatched-pattern',
-      'scripts/install-lefthook.mjs',
-    ])
-
-    expect(result.error).toBeUndefined()
-    expect(result.status, normalizedOutput(result)).toBe(0)
+  it('accepts an ignored-only staged selection', { timeout: 90_000 }, async () => {
+    await withLintFixture(async (root) => {
+      const ignored = 'scripts/install-lefthook.mjs'
+      await writeProbe(root, ignored, await readFile(join(repositoryRoot, ignored), 'utf8'))
+      const result = runOxlint(['--fix', '--no-error-on-unmatched-pattern', ignored], {}, root)
+      expect(result.error).toBeUndefined()
+      expect(result.status, normalizedOutput(result)).toBe(0)
+    })
   })
 
   it('keeps staged validation project-free while preserving source rules', { timeout: 90_000 }, async () => {
@@ -372,108 +335,88 @@ export function unrelatedRead(): void {
     })
     expect(stagedConfig.ignorePatterns).not.toContain('packages/typert/generator/tests/fixtures/type-model/**')
 
-    const suffix = randomUUID()
-    const path = join(repositoryRoot, 'scripts', `staged-lint-probe-${suffix}.ts`)
-    try {
-      await writeFile(path, 'export const value={answer:1};\n')
+    await withLintFixture(async (root) => {
+      const path = 'scripts/sample.ts'
+      await writeProbe(root, path, 'export const value={answer:1};\n')
       const lint = runOxlint([
         '--config',
-        relative(repositoryRoot, configPath),
+        '.oxlintrc.staged.json',
         '--format',
         'unix',
-        relative(repositoryRoot, path),
-      ])
+        path,
+      ], {}, root)
       const output = normalizedOutput(lint)
 
       expect(lint.error).toBeUndefined()
       expect(lint.status, output).toBe(1)
       expect(output).toContain('@stylistic')
       expect(output).not.toContain('typescript(')
-    } finally {
-      await rm(path, { force: true })
-    }
+    })
   })
 
   it('preserves successful fix output channels', { timeout: 90_000 }, async () => {
-    const suffix = randomUUID()
-    const path = join(repositoryRoot, 'scripts', `staged-lint-probe-${suffix}.ts`)
-
-    try {
-      await writeFile(path, '// oxlint-disable-next-line no-console\nexport const value = 1\n')
+    await withLintFixture(async (root) => {
+      const path = 'scripts/sample.ts'
+      await writeProbe(root, path, '// oxlint-disable-next-line no-console\nexport const value = 1\n')
       const result = runRepositoryOxlint([
         '--config',
         '.oxlintrc.staged.json',
         '--format',
         'unix',
         '--fix',
-        relative(repositoryRoot, path),
-      ])
+        path,
+      ], {}, root)
 
       expect(result.error).toBeUndefined()
       expect(result.status, normalizedOutput(result)).toBe(0)
       expect(result.stdout).toContain('Unused oxlint-disable directive')
       expect(result.stderr).toBe('')
-    } finally {
-      await rm(path, { force: true })
-    }
+    })
   })
 
   it('rejects a stale suppression in CI verification while preserving local fix diagnostics', { timeout: 90_000 }, async () => {
-    const path = join(repositoryRoot, 'scripts', `staged-lint-probe-${randomUUID()}.ts`)
-    try {
-      await writeFile(path, '// oxlint-disable-next-line no-console\nexport const value = 1\n')
-      const result = runRepositoryOxlint(['--config', '.oxlintrc.staged.json', '--format', 'unix', relative(repositoryRoot, path)], { CI: 'true' })
+    await withLintFixture(async (root) => {
+      const path = 'scripts/sample.ts'
+      await writeProbe(root, path, '// oxlint-disable-next-line no-console\nexport const value = 1\n')
+      const result = runRepositoryOxlint(['--config', '.oxlintrc.staged.json', '--format', 'unix', path], { CI: 'true' }, root)
       expect(result.error).toBeUndefined()
       expect(result.status, normalizedOutput(result)).toBe(1)
       expect(normalizedOutput(result)).toContain('Unused oxlint-disable directive')
-    } finally { await rm(path, { force: true }) }
+    })
   })
 
   it('prints only the final diagnostics when a fix retry still fails', { timeout: 90_000 }, async () => {
-    const suffix = randomUUID()
-    const path = join(repositoryRoot, 'scripts', `staged-lint-probe-${suffix}.ts`)
-
-    try {
-      await writeFile(path, `export const longProbe = ${'1 + '.repeat(80)}1\n`)
+    await withLintFixture(async (root) => {
+      const path = 'scripts/sample.ts'
+      await writeProbe(root, path, `export const longProbe = ${'1 + '.repeat(80)}1\n`)
       const result = runRepositoryOxlint([
         '--config',
         '.oxlintrc.staged.json',
         '--format',
         'unix',
         '--fix',
-        relative(repositoryRoot, path),
-      ])
+        path,
+      ], {}, root)
       const output = normalizedOutput(result)
 
       expect(result.error).toBeUndefined()
       expect(result.status, output).toBe(1)
       expect(output.match(/@stylistic\(max-len\)/g)).toHaveLength(1)
-    } finally {
-      await rm(path, { force: true })
-    }
+    })
   })
 
   it.each(['--fix', '--fix-suggestions', '--fix-dangerously'])(
     'converges overlapping staged stylistic fixes through Oxlint under %s',
     async (fixFlag) => {
-      const suffix = randomUUID()
-      const directory = join(repositoryRoot, 'scripts', `.oxlint-contract-${suffix}`)
-      const path = join(directory, 'fix.ts')
-
-      try {
-        await mkdir(directory, { recursive: true })
-        await writeFile(path, 'const value={answer:1};  \nconsole.log(value)\n')
-
-        const relativePath = relative(repositoryRoot, path)
-        const lintResult = runRepositoryOxlint(['--config', '.oxlintrc.staged.json', fixFlag, relativePath])
-
-        expect(lintResult.error).toBeUndefined()
-        expect(lintResult.status, normalizedOutput(lintResult)).toBe(0)
-        expect(normalizedOutput(lintResult)).not.toContain('@stylistic')
-        await expect(readFile(path, 'utf8')).resolves.toBe('const value={ answer:1 }\nconsole.log(value)\n')
-      } finally {
-        await rm(directory, { recursive: true, force: true })
-      }
+      await withLintFixture(async (root) => {
+        const path = 'scripts/format.ts'
+        await writeProbe(root, path, 'const value={answer:1};  \nconsole.log(value)\n')
+        const result = runRepositoryOxlint(['--config', '.oxlintrc.staged.json', fixFlag, path], {}, root)
+        expect(result.error).toBeUndefined()
+        expect(result.status, normalizedOutput(result)).toBe(0)
+        expect(normalizedOutput(result)).not.toContain('@stylistic')
+        await expect(readFile(join(root, path), 'utf8')).resolves.toBe('const value={ answer:1 }\nconsole.log(value)\n')
+      })
     },
     90_000,
   )

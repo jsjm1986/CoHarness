@@ -214,6 +214,25 @@ describe('chain semantics', () => {
     expect(reminders(agent)).toHaveLength(1) // all three canonicalize identically
   })
 
+  it('counts repeated arguments with the same own JSON properties', async () => {
+    const ctx = await harness({ thresholds: [2] })
+    ctx.llm.registerAdapter(['mock'], new MockAdapter([
+      toolCallResponse('c1', 'probe', { item: { ['__proto__']: 'draft' } }),
+      toolCallResponse('c2', 'probe', { item: { ['__proto__']: 'published' } }),
+      toolCallResponse('c3', 'probe', { item: { ['__proto__']: 'published' } }),
+      textResponse('done'),
+    ]))
+    const agent = await ctx.agentLoop.create(SessionId('a1'), { provider: 'mock', model: 'mock' })
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
+    await waitForIdle(ctx, agent)
+
+    const events = agent.session.snapshotEvents()
+    const reminderIndex = events.findIndex(event => event.type === 'user/message' && event.data.source.kind === 'repeat-tool-reminder')
+    const precedingResults = events.slice(0, reminderIndex).filter(event => event.type === 'tool/result')
+    expect(reminders(agent).map(reminder => reminder.source)).toEqual([guardSource('probe', 2)])
+    expect(precedingResults).toHaveLength(3)
+  })
+
   it('keys chains per agent: one agent repeating never trips another', async () => {
     const ctx = await harness()
     ctx.llm.registerAdapter(['mock-a'], new MockAdapter([

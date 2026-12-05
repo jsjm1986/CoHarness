@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-02-remote-request-and-stream-ownership.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-02-remote-request-and-stream-ownership.md
+document:
+  en: eeb8f129d475d43fefeee7e5730ec64f2c1c846a
+  zh: 4c18a22243eb34a14bbb9ee1613fde88318bb5e6
+/agent-note-remote-request-and-stream-ownership:
+  en: d274a821b6903b6c
+  zh: 34bbb8ec2ee842b5
+/agent-note-remote-request-and-stream-ownership/problem:
+  en: 06513d7134b530ad
+  zh: c45736d36bc6936c
+/agent-note-remote-request-and-stream-ownership/decision:
+  en: db9d2cb9d0ffdada
+  zh: 3861e2ccb06fdcba
+/agent-note-remote-request-and-stream-ownership/alternatives-considered:
+  en: fc1df0c4496a2258
+  zh: b61c0a8867f33e5d
+/agent-note-remote-request-and-stream-ownership/consequences:
+  en: cdee84eed756ef05
+  zh: 6f41e0bcdabc33dc

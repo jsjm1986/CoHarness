@@ -3,6 +3,7 @@
 import { closeSync, openSync, readFileSync, readdirSync, readlinkSync, readSync, statSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import type { SubprocessTerminalSignal } from '@deepseek-ai/dsh-subprocess'
+import { createLazyRequire } from '@deepseek-ai/dsh-lazy-require'
 import { createWindowsProcessInspector } from './windows-inspector.ts'
 import { parseProcStat } from './proc-stat.ts'
 
@@ -62,6 +63,12 @@ export interface ProcessSnapshot {
 export interface ProcessInspector {
   foregroundPgid(shellPid: number): number | undefined
   /**
+   * Capture an independent start identity while the backend still owns the newly spawned root.
+   * @param pid - PID returned by the synchronous terminal allocation.
+   * @returns A current identity check, or undefined when independent ownership is unavailable.
+   */
+  captureTerminalRoot?(pid: number): (() => boolean) | undefined
+  /**
    * Report whether the foreground group waits on the terminal shell's stdin.
    *
    * @param pgid Foreground process-group identifier.
@@ -114,10 +121,13 @@ export interface ProcessInspectorInternals {
   close(fd: number): void
   exec(file: string, args: string[]): string
   kill(pid: number, signal: NodeJS.Signals): void
+  readMacChildStart?: (pid: number) => string | undefined
 }
 
+const requireKoffi = createLazyRequire<typeof import('koffi')['default']>('koffi', import.meta.url)
+
 /* v8 ignore start -- thin OS bindings; injected logic is unit-tested and real platform composition exercises them. */
-function defaultProcessInspectorInternals(commandTimeoutMs: number): ProcessInspectorInternals {
+function defaultProcessInspectorInternals(commandTimeoutMs: number, platform: NodeJS.Platform): ProcessInspectorInternals {
   return {
     readFile: path => readFileSync(path, 'utf8'),
     readDir: path => readdirSync(path),
@@ -128,6 +138,23 @@ function defaultProcessInspectorInternals(commandTimeoutMs: number): ProcessInsp
     close: closeSync,
     exec: (file, args) => execFileSync(file, args, { encoding: 'utf8', timeout: Math.ceil(commandTimeoutMs), killSignal: 'SIGKILL' }),
     kill: (pid, signal) => process.kill(pid, signal),
+    ...platform === 'darwin' && process.platform === 'darwin' ? { readMacChildStart: macChildStartReader() } : {},
+  }
+}
+
+/** The SDK's 64-bit `proc_bsdinfo` layout is shared by arm64 and x64 macOS. */
+function macChildStartReader(): (pid: number) => string | undefined {
+  type ProcPidInfo = (pid: number, flavor: number, arg: bigint, buffer: Buffer, size: number) => number
+  const PROC_PIDTBSDINFO = 3
+  const record = Buffer.alloc(136)
+  let read: ProcPidInfo | undefined
+  return (pid) => {
+    read ??= requireKoffi().load(null).func(
+      'int proc_pidinfo(int pid, int flavor, uint64_t arg, void *buffer, int buffersize)',
+    ) as ProcPidInfo
+    if (read(pid, PROC_PIDTBSDINFO, 0n, record, record.length) !== record.length
+      || record.readUInt32LE(12) !== pid || record.readUInt32LE(16) !== process.pid) return undefined
+    return `${record.readBigUInt64LE(120)}:${record.readBigUInt64LE(128)}`
   }
 }
 /* v8 ignore stop */
@@ -465,6 +492,13 @@ function macProcessTable(internals: ProcessInspectorInternals): { rows: ProcessR
 }
 
 class MacProcessInspector extends PosixProcessInspector {
+  captureTerminalRoot(pid: number): (() => boolean) | undefined {
+    const readStart = this.internals.readMacChildStart
+    if (readStart === undefined) return undefined
+    const started = readStart(pid)
+    return started === undefined ? undefined : () => readStart(pid) === started
+  }
+
   foregroundPgid(shellPid: number): number | undefined {
     try {
       const value = Number(this.internals.exec('/bin/ps', ['-o', 'tpgid=', '-p', String(shellPid)]).trim())
@@ -502,7 +536,7 @@ export function createProcessInspector(
   commandTimeoutMs: number,
   platform: NodeJS.Platform = process.platform,
   arch: NodeJS.Architecture = process.arch,
-  internals: ProcessInspectorInternals = defaultProcessInspectorInternals(commandTimeoutMs),
+  internals: ProcessInspectorInternals = defaultProcessInspectorInternals(commandTimeoutMs, platform),
 ): ProcessInspector {
   if (platform === 'linux') return new LinuxProcessInspector(arch, internals)
   if (platform === 'darwin') return new MacProcessInspector(internals)

@@ -131,6 +131,13 @@ const FLUSH_ON_EOF = process.env.MOCK_FLUSH_ON_EOF
 const LOAD_SESSION = process.env.MOCK_LOAD_SESSION === '1'
 const TRANSCRIPT_FILE = process.env.MOCK_TRANSCRIPT_FILE
 
+/** Signal arrival and leave the requested reply pending until the process exits. */
+function holdRequest(method: string): Promise<never> | undefined {
+  if (process.env.MOCK_HELD_METHOD !== method || process.env.MOCK_HELD_READY_FILE === undefined) return undefined
+  writeFileSync(process.env.MOCK_HELD_READY_FILE, method)
+  return new Promise<never>(() => {})
+}
+
 /** One durable-transcript line in MOCK_TRANSCRIPT_FILE. */
 interface TranscriptEntry {
   sessionId: string
@@ -174,6 +181,8 @@ function makeAgent(conn: AgentClient): Agent {
   return {
     initialize(_params: InitializeRequest): Promise<InitializeResponse> {
       if (CRASH_ON_INITIALIZE) process.exit(11)
+      const held = holdRequest('initialize')
+      if (held !== undefined) return held
       return Promise.resolve({
         protocolVersion: PROTOCOL_VERSION,
         agentCapabilities: { loadSession: LOAD_SESSION, promptCapabilities: { image: false, audio: false, embeddedContext: false } },
@@ -181,6 +190,8 @@ function makeAgent(conn: AgentClient): Agent {
       })
     },
     async loadSession(params: LoadSessionRequest): Promise<LoadSessionResponse> {
+      const held = holdRequest('load')
+      if (held !== undefined) return held
       // Replay the durable transcript as session/update notifications before
       // resolving — the real agents' load replays the session's history the
       // same way, and the member recovery reads exactly this transcript.
@@ -196,6 +207,8 @@ function makeAgent(conn: AgentClient): Agent {
       return {}
     },
     async newSession(params: NewSessionRequest): Promise<NewSessionResponse> {
+      const held = holdRequest('new')
+      if (held !== undefined) return held
       sessionCwd = params.cwd
       // Optionally signal "newSession reached" and block until released, so a
       // test can cancel DURING newSession (the early-cancel race window) on a
@@ -213,6 +226,8 @@ function makeAgent(conn: AgentClient): Agent {
     },
     async prompt(params: PromptRequest): Promise<PromptResponse> {
       if (CRASH_ON_PROMPT) process.exit(1)
+      const held = holdRequest('prompt')
+      if (held !== undefined) return held
       const promptText = params.prompt
         .filter(block => block.type === 'text')
         .map(block => (block as { text: string }).text)

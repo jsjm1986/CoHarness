@@ -10,6 +10,8 @@ it('labels opaque scalar objects without exposing enumerable internals', () => {
     [/pattern/gi, '/pattern/gi'],
     [new WeakMap(), 'WeakMap'],
     [new WeakSet(), 'WeakSet'],
+    [10n, '10n'],
+    [function named() {}, '[Function named]'],
   ] as const) {
     const inspected = new InspectorObjectValue(value)
     expect(inspected.label).toBe(label)
@@ -44,6 +46,15 @@ it('supports null prototypes, symbol fields, accessors, and disappearing Proxy p
   const changing = new Proxy({}, { ownKeys: () => ['removed'], getOwnPropertyDescriptor: () => undefined })
   expect([...new InspectorObjectValue(changing).entries()]).toEqual([])
   expect(new InspectorObjectValue(Object.create({ constructor: 1 })).label).toBe('Object')
+})
+
+it('skips Map and Set entries below the requested start offset', () => {
+  const map = new Map([['first', 1], ['second', 2]])
+  expect([...new InspectorObjectValue(map).entries(false, 1)])
+    .toEqual([{ key: '1', name: '1', value: { key: 'second', value: 2 } }])
+  const set = new Set(['first', 'second'])
+  expect([...new InspectorObjectValue(set).entries(false, 1)])
+    .toEqual([{ key: '1', name: '1', value: 'second' }])
 })
 
 it.each([Array.from({ length: 100_000 }, (_, index) => index), new Uint8Array(100_000)])(

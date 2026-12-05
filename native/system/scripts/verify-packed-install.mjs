@@ -197,15 +197,19 @@ if (process.platform === 'linux') {
     console.log('kernel does not enforce Landlock — skipping the confinement world-proof');
   } else {
     const work = fs.mkdtempSync(path.join(os.tmpdir(), 'nalr-confine-'));
-    const denied = path.join(work, 'denied.txt');
-    const deniedRun = spawnSync(resolved, [...grantArgs({ readOnly: ['/'] }), '--', '/bin/sh', '-c', 'echo x > ' + denied], { encoding: 'utf8' });
-    assert.notEqual(deniedRun.status, 0, 'write outside the grants must fail');
-    assert.ok(!fs.existsSync(denied), 'denied write must not land on disk');
-    const granted = path.join(work, 'granted.txt');
-    const grantedRun = spawnSync(resolved, [...grantArgs({ readOnly: ['/'], readWrite: [work] }), '--', '/bin/sh', '-c', 'echo ok > ' + granted], { encoding: 'utf8' });
-    assert.equal(grantedRun.status, 0, 'granted write must succeed: ' + grantedRun.stderr);
-    assert.equal(fs.readFileSync(granted, 'utf8').trim(), 'ok');
-    console.log('confinement world-proof passed through the installed launcher');
+    try {
+      const denied = path.join(work, 'denied.txt');
+      const deniedRun = spawnSync(resolved, [...grantArgs({ readOnly: ['/'] }), '--', '/bin/sh', '-c', 'echo x > "$1"', 'nalr-smoke', denied], { encoding: 'utf8' });
+      assert.notEqual(deniedRun.status, 0, 'write outside the grants must fail');
+      assert.ok(!fs.existsSync(denied), 'denied write must not land on disk');
+      const granted = path.join(work, 'granted.txt');
+      const grantedRun = spawnSync(resolved, [...grantArgs({ readOnly: ['/'], readWrite: [work] }), '--', '/bin/sh', '-c', 'echo ok > "$1"', 'nalr-smoke', granted], { encoding: 'utf8' });
+      assert.equal(grantedRun.status, 0, 'granted write must succeed: ' + grantedRun.stderr);
+      assert.equal(fs.readFileSync(granted, 'utf8').trim(), 'ok');
+      console.log('confinement world-proof passed through the installed launcher');
+    } finally {
+      fs.rmSync(work, { recursive: true, force: true });
+    }
   }
 } else {
   assert.ok(!fs.existsSync(resolved), 'Landlock has no executable for this host');

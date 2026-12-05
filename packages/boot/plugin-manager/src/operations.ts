@@ -12,9 +12,13 @@ import {
   evaluatePluginCompatibility, pluginCompatibilityWarning, type ProfileManifest,
 } from '@deepseek-ai/dsh-app-boot'
 import { scrubbedParentEnv } from '@deepseek-ai/dsh-subprocess'
+import type { SubprocessHandle } from '@deepseek-ai/dsh-subprocess'
+import { ResourceAdmissionError } from '@deepseek-ai/dsh-resource-budget'
 import { parseInstallSpec } from './install-spec.ts'
 import { awaitTreeGone, leadsOwnGroup, treeAlive, type RunTree } from './run-tree.ts'
 import { incompatiblePlugin } from './failure.ts'
+import { capturePackageProcess, confirmPackageProcessExit, PackageProcessCleanupError, spawnPackageProcess } from './package-process.ts'
+import type { PackageProcessSpawn } from './package-process.ts'
 import type { IncompatiblePlugin, PackageResult, Registry } from './types.ts'
 export { setProfileVersionExemption, readProfileVersionExemptions } from '@deepseek-ai/dsh-app-boot'
 
@@ -36,6 +40,8 @@ export interface PackageOperationOptions {
   args?: readonly string[]
   /** Application runtime environment, applied only to this package operation. */
   env?: Readonly<Record<string, string>>
+  /** Managed Runtime launch capability; the direct CLI supplies inherited stdio instead. */
+  spawn?: PackageProcessSpawn
   /** CLI inherits authentication and terminal descriptors; service scrubs secrets and captures output. */
   execution: 'cli' | 'service'
   signal?: AbortSignal
@@ -174,14 +180,19 @@ async function namedSpecManifest(
     return existsSync(filename) ? JSON.parse(readFileSync(filename, 'utf8')) as object : undefined
   }
   if (parsed.kind !== 'registry') return undefined
-  const viewed = await execa(options.command ?? 'pnpm', [
+  const args = [
     ...options.args ?? [], 'view', parsed.spec, 'name', 'version', 'engines', 'peerDependencies', '--json',
     ...flags, '--config.fetch-retries=0',
-  ], {
-    cwd: dir, env: environment, extendEnv: false, reject: false, stdin: 'ignore',
-    ...options.signal === undefined ? {} : { cancelSignal: options.signal },
-    timeout: options.lookupTimeoutMs ?? LOOKUP_TIMEOUT_MS,
-  })
+  ]
+  const command = options.command ?? 'pnpm'
+  const timeoutMs = options.lookupTimeoutMs ?? LOOKUP_TIMEOUT_MS
+  const viewed = options.spawn === undefined
+    ? await execa(command, args, {
+      cwd: dir, env: environment, extendEnv: false, reject: false, stdin: 'ignore',
+      ...options.signal === undefined ? {} : { cancelSignal: options.signal }, timeout: timeoutMs,
+    })
+    : await capturePackageProcess(options.spawn, [command, ...args], { cwd: dir, env: environment, signal: options.signal, timeoutMs })
+  if (viewed.timedOut) return undefined
   if (viewed.exitCode !== 0) return undefined
   const value: unknown = JSON.parse(viewed.stdout)
   return (Array.isArray(value) ? value.at(-1) : value) as object
@@ -219,13 +230,18 @@ async function activeRecordedRun(dir: string): Promise<string | undefined> {
   const text = optionalFile(path)
   if (text === undefined) return undefined
   let tree: RunTree | undefined
+  let managed = false
   try {
     const value: unknown = JSON.parse(text)
+    managed = typeof value === 'object' && value !== null && 'managed' in value && value.managed === true
     const { pid, grouped } = (typeof value === 'object' && value !== null ? value : {}) as { pid?: unknown; grouped?: unknown }
     if (Number.isSafeInteger(pid) && (pid as number) > 0 && typeof grouped === 'boolean') tree = { pid: pid as number, grouped }
   } catch (error) {
     // Records are replaced atomically, so an unparsable one was written by something else and is reported below.
     void error
+  }
+  if (managed) {
+    throw new PackageProcessCleanupError(`Confirm the earlier managed package process range has stopped before removing ${path} and retrying`)
   }
   if (tree === undefined) {
     return `dsh: ${path} does not name a package run; delete it once no earlier package operation is still running in this profile\n`
@@ -346,24 +362,68 @@ export async function runProfilePnpm(
         preflight.push(pluginCompatibilityWarning(issue))
         incompatible.push(incompatiblePlugin(issue))
       }
-    } catch (error) { void error; continue }
+    } catch (error) {
+      if (error instanceof ResourceAdmissionError || error instanceof PackageProcessCleanupError) throw error
+      // An unreadable compatibility manifest is checked after installation.
+    }
   }
   if (preflight.length > 0) return await rejected(preflight, 'nothing was installed')
   const cancellation = new AbortController()
+  const signal = options.signal === undefined ? cancellation.signal : AbortSignal.any([cancellation.signal, options.signal])
+  const command = options.command ?? 'pnpm'
+  const argv = [...options.args ?? [], ...args.map(arg => anchorPathSpec(arg, context.cwd))]
+  const record = { retained: false }
+  const managedWrite = async <T>(launch: (spawn: PackageProcessSpawn) => Promise<T>): Promise<T | undefined> => {
+    if (options.spawn === undefined) return undefined
+    signal.throwIfAborted()
+    const path = runRecordPath(dir)
+    await writeFileAtomic(path, '{"managed":true}\n', { mode: 0o600, dirMode: 0o700 })
+    record.retained = true
+    try { return await launch(options.spawn) } catch (error) {
+      if (error instanceof ResourceAdmissionError) {
+        await rm(path, { force: true })
+        record.retained = false
+        throw error
+      }
+      throw new PackageProcessCleanupError(`Package process cleanup is incomplete. Check ${path}.`, { cause: error })
+    }
+  }
+  const managed = await managedWrite(spawn => spawnPackageProcess(spawn, [command, ...argv], {
+    cwd: dir, env: environment, signal, stdio: { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' },
+  }))
+  let currentManaged: SubprocessHandle | undefined = managed
+  const confirmManagedWrite = async (): Promise<void> => {
+    const current = currentManaged
+    if (current === undefined) return
+    currentManaged = undefined
+    await confirmPackageProcessExit(current)
+    record.retained = false
+  }
   // A service run captures output, so execa terminates the tree it leads when the
   // run is killed: a lifecycle script outlives the pnpm process that started it.
   // The CLI keeps the caller's process group, so an interrupt still reaches it.
   const grouped = leadsOwnGroup(options.execution)
-  const child = execa(options.command ?? 'pnpm', [...options.args ?? [], ...args.map(arg => anchorPathSpec(arg, context.cwd))], {
-    cwd: dir, env: environment, extendEnv: false, reject: false,
-    stdout: options.execution === 'cli' ? 'inherit' : 'pipe',
-    stderr: options.execution === 'cli' ? 'inherit' : 'pipe',
-    killDescendants: options.execution === 'service',
-    buffer: false, stdin: options.execution === 'cli' ? 'inherit' : 'ignore', cancelSignal: options.signal === undefined
-      ? cancellation.signal : AbortSignal.any([cancellation.signal, options.signal]),
-  })
+  const running = managed === undefined
+    ? { kind: 'direct' as const, process: execa(command, argv, {
+      cwd: dir, env: environment, extendEnv: false, reject: false,
+      stdout: options.execution === 'cli' ? 'inherit' : 'pipe',
+      stderr: options.execution === 'cli' ? 'inherit' : 'pipe',
+      killDescendants: options.execution === 'service',
+      buffer: false, stdin: options.execution === 'cli' ? 'inherit' : 'ignore', cancelSignal: signal,
+    }) }
+    : { kind: 'managed' as const, process: managed }
+  const child = running.kind === 'direct' ? running.process : undefined
+  const tree = { pid: child?.pid, grouped }
+  const stdout = managed?.stdout ?? child?.stdout ?? undefined
+  const stderr = managed?.stderr ?? child?.stderr ?? undefined
   // Listened for before the record is written, so an exit during that write is not missed.
-  const exited = once(child.nodeChildProcess, 'exit').catch(() => undefined)
+  const outcome = running.kind === 'direct' ? running.process : running.process.done.then(result => ({
+    exitCode: result.exitCode, code: undefined, shortMessage: undefined, failed: result.exitCode !== 0,
+  }), (error: unknown) => ({
+    exitCode: null, code: (error as NodeJS.ErrnoException | undefined)?.code, shortMessage: String(error), failed: true,
+  }))
+  const settled = Promise.allSettled([outcome])
+  const exited = child === undefined ? settled : once(child.nodeChildProcess, 'exit').catch(() => undefined)
   let writes = Promise.resolve()
   /** `settled` records that the process outcome is known; `stalled` that the silence bound stopped the run. */
   const control = { settled: false, stalled: false }
@@ -379,7 +439,8 @@ export async function runProfilePnpm(
     idleTimer = setTimeout(() => {
       control.stalled = true
       // execa's kill reaches the whole tree of a service run, and escalates on its own.
-      child.kill()
+      if (managed === undefined) child?.kill()
+      else managed.terminate()
     }, options.idleTimeoutMs)
   }
   const collect = async (stream: AsyncIterable<Buffer | string>, kind: 'stdout' | 'stderr') => {
@@ -403,8 +464,8 @@ export async function runProfilePnpm(
     }
   }
   const collectors = [
-    ...child.stdout === null ? [] : [collect(child.stdout, 'stdout')],
-    ...child.stderr === null ? [] : [collect(child.stderr, 'stderr')],
+    ...stdout === undefined ? [] : [collect(stdout, 'stdout')],
+    ...stderr === undefined ? [] : [collect(stderr, 'stderr')],
   ]
   // The drain decides whether a failure surfaces, so each reading is claimed now:
   // an unclaimed rejection would be reported as unhandled while the pipes drain.
@@ -414,17 +475,16 @@ export async function runProfilePnpm(
   if (collectors.length > 0) armIdle()
   let exitCode: number
   try {
-    await recordRun(dir, { pid: child.pid, grouped })
+    await recordRun(dir, tree)
     // execa resolves its promise only once the piped stdio has ended, so the
     // process's own exit — the run's completion — is read from the raw child. A
     // spawn failure settles without one.
-    const settled = Promise.allSettled([child])
     await Promise.race([exited, settled])
     control.settled = true
     clearTimeout(idleTimer)
     // A stalled run stops its whole tree first, so the caller's rollback and lock
     // release happen only after the scripts it started stopped writing.
-    if (control.stalled) await awaitTreeGone({ pid: child.pid, grouped })
+    if (control.stalled && managed === undefined) await awaitTreeGone(tree)
     // A descendant that inherited the pipes can hold them open past the process;
     // the tail drains under a bound instead of being awaited forever.
     const drained = await drainWithin(collectors, DRAIN_AFTER_EXIT_MS)
@@ -435,8 +495,8 @@ export async function runProfilePnpm(
       // a failure from before the cut still surfaces, and the cut leaves a notice
       // in the log because a classification may read an incomplete tail.
       cut = true
-      child.stdout?.destroy()
-      child.stderr?.destroy()
+      stdout?.destroy()
+      stderr?.destroy()
       const notice = 'dsh: pnpm output was cut short after its process exited\n'
       await log.write(notice)
       // A failure from before the cut is the run's own and replaces the notice a
@@ -447,6 +507,7 @@ export async function runProfilePnpm(
     }
     const [completion] = await settled
     if (completion.status === 'rejected') throw completion.reason
+    await confirmManagedWrite()
     const result = completion.value
     exitCode = result.exitCode ?? (result.code === 'ENOENT' ? 127 : 1)
     if (control.stalled) {
@@ -504,14 +565,30 @@ export async function runProfilePnpm(
         await restore()
         const hadLockfile = savedFiles.some(file => file.path.endsWith('pnpm-lock.yaml') && file.text !== undefined)
         const repair = ['install', hadLockfile ? '--frozen-lockfile' : '--config.lockfile=false']
-        const repairing = execa(options.command ?? 'pnpm', [...options.args ?? [], ...repair], {
-          cwd: dir, env: environment, extendEnv: false, reject: false, stdin: 'ignore',
-          ...options.idleTimeoutMs === undefined ? {} : { timeout: options.idleTimeoutMs },
-        })
-        await recordRun(dir, { pid: repairing.pid, grouped: false })
-        const repaired = await repairing
+        const repairArgs = [...options.args ?? [], ...repair]
+        const repairTimeout = options.idleTimeoutMs === undefined ? undefined : AbortSignal.timeout(options.idleTimeoutMs)
+        const repairSignal = repairTimeout === undefined ? signal : AbortSignal.any([signal, repairTimeout])
+        const managedRepair = await managedWrite(spawn => spawnPackageProcess(spawn, [command, ...repairArgs], {
+          cwd: dir, env: environment, signal: repairSignal, stdio: {
+            stdin: 'ignore', stdout: { maxBytes: options.outputBytes }, stderr: { maxBytes: options.outputBytes },
+          },
+        }))
+        let repairExitCode: number | null | undefined
+        if (managedRepair === undefined) {
+          const repairing = execa(command, repairArgs, {
+            cwd: dir, env: environment, extendEnv: false, reject: false, stdin: 'ignore',
+            ...options.idleTimeoutMs === undefined ? {} : { timeout: options.idleTimeoutMs },
+          })
+          await recordRun(dir, { pid: repairing.pid, grouped: false })
+          repairExitCode = (await repairing).exitCode
+        } else {
+          currentManaged = managedRepair
+          const result = await managedRepair.done
+          repairExitCode = repairSignal.aborted ? null : result.exitCode
+          await confirmManagedWrite()
+        }
         exitCode = 1
-        const restoration = repaired.exitCode === 0
+        const restoration = repairExitCode === 0
           ? 'restored package.json, pnpm-lock.yaml, and node_modules'
           : "restored package.json and pnpm-lock.yaml, but node_modules could not be reinstalled; run 'dsh plugin install'"
         const diagnostic = `\ndsh: installation rejected: ${warnings.join('\n')}\ndsh: ${restoration}.\n`
@@ -525,8 +602,9 @@ export async function runProfilePnpm(
   } finally {
     control.settled = true
     clearTimeout(idleTimer)
-    // This process saw the run end, so no successor has to wait for it.
-    await rm(runRecordPath(dir), { force: true })
+    try { await confirmManagedWrite() } finally {
+      if (!record.retained) await rm(runRecordPath(dir), { force: true })
+    }
     await log.close()
   }
   return {
@@ -576,6 +654,8 @@ export interface PackageViewOptions {
   args?: readonly string[]
   /** Application runtime environment, applied only to this package operation. */
   env?: Readonly<Record<string, string>>
+  /** Managed Runtime launch capability for this lookup. */
+  spawn?: PackageProcessSpawn
   /** Ends the lookup early; the caller's signal, when it has one. */
   signal?: AbortSignal
   /** Bound on the lookup, in milliseconds. */
@@ -592,13 +672,20 @@ export interface PackageViewOptions {
  * @returns The registry URL as pnpm printed it, or null when pnpm did not answer with one.
  */
 export async function readProfileRegistry(
-  dir: string, options: { command?: string; args?: readonly string[]; env?: Readonly<Record<string, string>>; timeoutMs: number },
+  dir: string,
+  options: Omit<PackageViewOptions, 'registry'>,
 ): Promise<string | null> {
-  const result = await execa(options.command ?? 'pnpm', [...options.args ?? [], 'config', 'get', 'registry'], {
-    cwd: dir, env: { ...scrubbedParentEnv(), ...options.env }, extendEnv: false, reject: false, stdin: 'ignore', timeout: options.timeoutMs,
-  })
+  let result: PackageViewResult
+  try {
+    result = await packageLookup(dir, [...options.args ?? [], 'config', 'get', 'registry'], options)
+  } catch (error) {
+    options.signal?.throwIfAborted()
+    if (error instanceof ResourceAdmissionError) return null
+    throw error
+  }
+  options.signal?.throwIfAborted()
   // The registry is the last line: pnpm may print a notice before it.
-  const answer = result.exitCode === 0 ? result.stdout.trim().replace(/^[\s\S]*\n/, '').trim() : ''
+  const answer = result.exitCode === 0 && !result.timedOut ? result.stdout.trim().replace(/^[\s\S]*\n/, '').trim() : ''
   return /^https?:\/\/\S+$/.test(answer) ? answer : null
 }
 
@@ -623,11 +710,29 @@ export function registryArguments(registry: Registry): string[] {
  * @returns pnpm's exit, output, and how the lookup ended.
  */
 export async function viewProfilePackage(dir: string, spec: string, options: PackageViewOptions): Promise<PackageViewResult> {
-  const result = await execa(options.command ?? 'pnpm', [
+  return packageLookup(dir, [
     ...options.args ?? [], 'view', spec, 'name', 'version', 'description', 'dsh', '--json',
     ...registryArguments(options.registry ?? null), '--config.fetch-retries=0',
-  ], {
-    cwd: dir, env: { ...scrubbedParentEnv(), ...options.env }, extendEnv: false, reject: false, stdin: 'ignore',
+  ], options)
+}
+
+async function packageLookup(dir: string, args: string[], options: PackageViewOptions): Promise<PackageViewResult> {
+  const command = options.command ?? 'pnpm'
+  const environment = { ...scrubbedParentEnv(), ...options.env }
+  if (options.spawn !== undefined) {
+    try {
+      const { exitCode, stdout, stderr, timedOut } = await capturePackageProcess(options.spawn, [command, ...args], {
+        cwd: dir, env: environment, signal: options.signal, timeoutMs: options.timeoutMs,
+      })
+      return { exitCode, stdout, stderr, timedOut }
+    } catch (cause) {
+      if (cause instanceof ResourceAdmissionError || cause instanceof PackageProcessCleanupError) throw cause
+      options.signal?.throwIfAborted()
+      return { exitCode: null, stdout: '', stderr: '', timedOut: false, cause }
+    }
+  }
+  const result = await execa(command, args, {
+    cwd: dir, env: environment, extendEnv: false, reject: false, stdin: 'ignore',
     timeout: options.timeoutMs, ...options.signal === undefined ? {} : { cancelSignal: options.signal },
   })
   const cause = result.exitCode === undefined && !result.timedOut && !result.isCanceled

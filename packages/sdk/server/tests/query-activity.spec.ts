@@ -184,6 +184,59 @@ describe('SDK query activity completion', () => {
     expect(await h.completed).toMatchObject({ finalResponse: 'final reply', finishReason: 'completed' })
   })
 
+  it.each(['prompt', 'command'] as const)('keeps the goal closing reply when a separate %s is already queued', async (queued) => {
+    const model = new GatedModel([() => {
+      const agent = h.ctx.agents.get(h.sessionId)!
+      const goal = h.ctx.goals.get(agent)!
+      h.ctx.goals.complete(agent, { id: goal.id, revision: goal.revision })
+      return textResponse('goal closing reply')
+    }, textResponse('ordinary prompt reply')])
+    const h = await setup(model, true)
+    h.register(({ agent }) => {
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Independent question' }], source: { kind: 'user' } }))
+      return { kind: 'success' }
+    })
+    const request = (method: string, text: string) => h.server.handleRequest(method, {
+      sessionId: h.sessionId, contentBlocks: [{ type: 'text', text }],
+    })
+    try {
+      const acknowledged = await request('session/query', '/goal finish the assigned project')
+      await model.entered.promise
+      const receipt = queued === 'prompt'
+        ? await request('session/prompt', 'Independent question')
+        : await request('session/query', '/plan Independent question')
+      model.release.resolve(undefined)
+
+      await h.server.wait({ sessionId: h.sessionId })
+      const events = h.ctx.agents.get(h.sessionId)!.session.snapshotEvents()
+      const lastInput = events.findLast(event => event.type === 'user/message')
+      expect(lastInput?.data).toMatchObject({
+        content: [{ type: 'text', text: 'Independent question' }],
+      })
+      expect(events.filter(event => event.type === 'assistant/message').map(event => event.data.message.content))
+        .toMatchObject([[{ type: 'text', text: 'goal closing reply' }], [{ type: 'text', text: 'ordinary prompt reply' }]])
+      const command = events.find(event => event.type === 'command/run')
+      expect(acknowledged).toMatchObject({ kind: 'command', execution: { commandId: command?.data.commandId } })
+      const completions = h.notices.filter(notice => notice.method === 'session.query.completed').map(notice => notice.params)
+      expect(completions).toContainEqual(expect.objectContaining({
+        commandId: command?.data.commandId, finalResponse: 'goal closing reply', finishReason: 'completed',
+      }))
+      if (queued === 'prompt') {
+        expect(receipt).toEqual({ messageId: lastInput?.data.id })
+        expect(completions).toHaveLength(1)
+      } else {
+        const followup = events.findLast(event => event.type === 'command/run')
+        expect(receipt).toMatchObject({ kind: 'command', execution: { commandId: followup?.data.commandId } })
+        expect(completions).toContainEqual(expect.objectContaining({
+          commandId: followup?.data.commandId, finalResponse: 'ordinary prompt reply', finishReason: 'completed',
+        }))
+        expect(completions).toHaveLength(2)
+      }
+    } finally {
+      model.release.resolve(undefined)
+    }
+  })
+
   it.each([
     ['complete', 'completed'], ['pause', 'aborted'], ['clear', 'aborted'], ['block', 'error'],
   ] as const)('returns empty model text when a goal ends through %s without a reply', async (operation, finishReason) => {
@@ -427,6 +480,52 @@ describe('SDK query activity completion', () => {
     const acknowledged = await response
     if (acknowledged.kind !== 'command') throw new Error('Expected native command acknowledgment')
     expect(completed).toMatchObject({ commandId: acknowledged.execution.commandId, finishReason: 'error' })
+  })
+
+  it('keeps input from a closing goal invocation out of another suspended command', async () => {
+    const h = await setup(new MockAdapter([textResponse('detached goal reply')]), true)
+    const stateEntered = Promise.withResolvers<undefined>()
+    const releaseState = Promise.withResolvers<undefined>()
+    const goalEntered = Promise.withResolvers<undefined>()
+    const releaseGoal = Promise.withResolvers<undefined>()
+    h.register(async () => {
+      stateEntered.resolve(undefined)
+      await releaseState.promise
+      return { kind: 'success', text: 'plan state updated' }
+    })
+    h.ctx.commands.register({
+      name: 'start-goal', definitionId: CommandDefinitionId('@deepseek-ai/dsh-command-goal'), description: 'Start goal',
+      handler: async ({ agent }) => {
+        h.ctx.goals.create(agent, { objective: 'work' })
+        goalEntered.resolve(undefined)
+        await releaseGoal.promise
+        agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'goal follow-up' }] }))
+        return { kind: 'success', text: 'goal accepted' }
+      },
+    })
+    try {
+      const state = h.run('/plan')
+      await stateEntered.promise
+      const goal = h.run('/start-goal')
+      await goalEntered.promise
+      await h.goals?.dispose()
+      const failed = await h.completed
+      releaseGoal.resolve(undefined)
+      const goalResult = await goal
+      await h.server.wait({ sessionId: h.sessionId })
+      releaseState.resolve(undefined)
+      const stateResult = await state
+      if (goalResult.kind !== 'command' || stateResult.kind !== 'command') throw new Error('Expected native command acknowledgments')
+      expect(failed).toMatchObject({ commandId: goalResult.execution.commandId, finishReason: 'error' })
+      expect(h.notices.filter(item => item.method === 'session.query.completed').map(item => item.params)).toEqual([
+        failed,
+        { sessionId: h.sessionId, commandId: stateResult.execution.commandId, finishReason: 'completed', finalResponse: 'plan state updated' },
+      ])
+      expect(h.model.requests).toHaveLength(1)
+    } finally {
+      releaseState.resolve(undefined)
+      releaseGoal.resolve(undefined)
+    }
   })
 
   it.each([false, true])('releases a command still entering its handler during loop disposal (shutdown=%s)', async (shutdown) => {

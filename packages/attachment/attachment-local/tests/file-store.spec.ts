@@ -240,6 +240,16 @@ describe('readFileStreamVerbatim', () => {
       .rejects.toMatchObject({ code: 'ATTACHMENT_CORRUPT' })
   })
 
+  it('withholds a file chunk that exceeds the declared attachment length', async () => {
+    const root = await makeRoot()
+    const ref = await saveFileVerbatim(root, { data: Uint8Array.of(1, 2, 3), name: 'expanded.bin' })
+    const path = storedFilePath(root, ref)
+    await chmod(path, 0o600)
+    await writeFile(path, Uint8Array.of(1, 2, 3, 4))
+    const iterator = readFileStreamVerbatim(root, ref)[Symbol.asyncIterator]()
+    await expect(iterator.next()).rejects.toMatchObject({ code: 'ATTACHMENT_CORRUPT' })
+  })
+
   it('preserves caller cancellation before and during a read', async () => {
     const root = await makeRoot()
     const ref = await saveFileVerbatim(root, {

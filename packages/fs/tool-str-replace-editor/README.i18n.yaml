@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/fs/tool-str-replace-editor/README.md
 document:
-  en: 5d45877f661627b4d283045fabfdc7d3cdc14849
-  zh: 0c438c6d068432a6a697226f6ed273f455134688
+  en: 93fd3575137f082e3820885ef5aa01803f36306f
+  zh: 16bfa96420b9982c60bf1dab9a183d8fe67363c1
 /:
   en: 0dbcaa94fbbc788e
   zh: 61495d48365178df
@@ -21,8 +21,8 @@ document:
   en: 2d832ea9bff608ba
   zh: 979e40a21532bbc1
 /deepseek-ai-dsh-tool-str-replace-editor/tool:
-  en: bdcd1125fcd605f2
-  zh: a4f3bdff01c9e55f
+  en: ca44633477c6819d
+  zh: d82595053025276e
 /deepseek-ai-dsh-tool-str-replace-editor/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90

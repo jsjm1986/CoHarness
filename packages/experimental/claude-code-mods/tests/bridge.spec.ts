@@ -913,6 +913,12 @@ describe('loading diagnostics and configuration', () => {
     }
     expect(() => new ClaudeCodeMods(fresh(), { hookTimeoutMs: 0 })).toThrow(/hookTimeoutMs must be a positive number/)
     expect(() => new ClaudeCodeMods(fresh(), { catchTimeoutMs: -1 })).toThrow(/catchTimeoutMs must be a positive number/)
+    const invalidTimeouts = [
+      { processTimeoutMs: 20, maxProcessTimeoutMs: 10 }, { maxProcessTimeoutMs: 0.5 }, { maxProcessTimeoutMs: 2 ** 31 },
+    ]
+    for (const config of invalidTimeouts) {
+      expect(() => new ClaudeCodeMods(fresh(), config)).toThrow(/process timeouts must be integers/)
+    }
     expect(() => new ClaudeCodeMods(fresh(), { processTimeoutMs: Number.NaN })).toThrow(/processTimeoutMs must be a positive number/)
     expect(() => new ClaudeCodeMods(fresh(), { bandColumns: 0 })).toThrow(/bandColumns must be a positive number/)
     expect(() => new ClaudeCodeMods(fresh(), { bandRows: -1 })).toThrow(/bandRows must be a positive number/)

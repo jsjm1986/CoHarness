@@ -35,6 +35,7 @@ describe('Session API routing', () => {
 
 it.each([
   ['sessions', 'activate'], ['sessions', 'history'], ['sessions', 'historyIndex'], ['sessions', 'selectModel'], ['sessions', 'rename'], ['sessions', 'fork'],
+  ['sessions', 'prompt'], ['sessions', 'promptStatus'], ['sessions', 'models'], ['jobs', 'output'], ['jobs', 'kill'],
   ['sessions', 'attachment'], ['sessions', 'updateQueue'], ['sessions', 'cancel'], ['desktop', 'status'], ['desktop', 'confirm'],
   ['workspace', 'archiveSession'], ['workspace', 'unarchiveSession'], ['workspace', 'insertSessionBefore'],
   ['workspace', 'pinSession'], ['workspace', 'unpinSession'],
@@ -62,4 +63,17 @@ it.each([
       ...(method === 'insertSessionBefore' ? { beforeSessionId: id } : {}) }
   expect(sink).toHaveBeenCalledWith(expected, signal, ...options)
   expect(payload.content).toBe(key)
+})
+
+it('keeps a job read without a Session on the current connection', async () => {
+  const base = new FixtureApiClient()
+  try {
+    const resolve = vi.fn(() => { throw new Error('unexpected target lookup') })
+    const output = vi.spyOn(base.jobs, 'output')
+    const routed = sessionAddressApi(base, resolve)
+    const job = { jobId: 'fixture-job' as never, from: 0 }
+    await routed.jobs.output(job)
+    expect(output).toHaveBeenCalledWith(job, undefined)
+    expect(resolve).not.toHaveBeenCalled()
+  } finally { base.dispose() }
 })

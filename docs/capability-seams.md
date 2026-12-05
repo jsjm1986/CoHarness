@@ -7,10 +7,12 @@ A service can be a core spine service, a swappable capability seam, a bundle/com
 
 ```mermaid
 flowchart LR
+  pkg_typert_protocol["typert-protocol"]
+  svc_typertHostRequestPolicy["ctx.typertHostRequestPolicy<br/>Authorization for managed Typert requests"]
+  pkg_host_apiproxy["host-apiproxy"]
+  pkg_api_gateway["api-gateway"]
   pkg_client_connection["client-connection"]
   svc_connection["ctx.connection<br/>Host RPC transport and request authentication"]
-  pkg_api_gateway["api-gateway"]
-  pkg_host_apiproxy["host-apiproxy"]
   pkg_resource_budget["resource-budget"]
   svc_resourceBudget["ctx.resourceBudget<br/>Node resource permit definition"]
   pkg_experimental_client_ui_cot_translation["experimental-client-ui-cot-translation"]
@@ -306,6 +308,7 @@ flowchart LR
   svc_apiProxy["ctx.apiProxy<br/>Host API dispatch"]
   svc_dynamicCordisRunner["ctx.dynamicCordisRunner<br/>Dynamic Cordis package host runner"]
   svc_cordisInspect["ctx.cordisInspect<br/>Dynamic Cordis inspect registry"]
+  svc_cordisInspectStreams["ctx.cordisInspectStreams<br/>Client inspect stream registration"]
   pkg_schedule["schedule"]
   svc_schedule["ctx.schedule<br/>Host scheduled messages"]
   pkg_api_remotes["api-remotes"]
@@ -369,6 +372,7 @@ flowchart LR
   pkg_computer_use --> svc_computerUseEnvironment
   pkg_config_editor --> svc_configEditor
   pkg_cordis_host_runner --> svc_cordisInspect
+  pkg_cordis_host_runner --> svc_cordisInspectStreams
   pkg_cordis_host_runner --> svc_dynamicCordisRunner
   pkg_credentials --> svc_credentials
   pkg_credentials_local --> svc_credentials
@@ -411,6 +415,7 @@ flowchart LR
   pkg_headless --> svc_headlessStartup
   pkg_hmr --> svc_hmr
   pkg_host_apiproxy --> svc_hostSessionLifecycle
+  pkg_host_apiproxy --> svc_typertHostRequestPolicy
   pkg_jobs --> svc_jobs
   pkg_jobs_local --> svc_jobs
   pkg_llm --> svc_llm
@@ -494,6 +499,7 @@ flowchart LR
   pkg_token_meter --> svc_tokenMeter
   pkg_tool_subagent --> svc_subagentModelSelection
   pkg_tools --> svc_tools
+  pkg_typert_protocol --> svc_typertHostRequestPolicy
   pkg_typert_registry --> svc_typert
   pkg_ui_plugin_manager --> svc_pluginRegistryProbe
   pkg_user_questions --> svc_projectQuestionsGateway
@@ -544,6 +550,7 @@ flowchart LR
   svc_connection --> pkg_api_gateway
   svc_connection --> pkg_host_apiproxy
   svc_cordisInspect --> pkg_tool_cordis
+  svc_cordisInspectStreams --> pkg_host_apiproxy
   svc_credentials --> pkg_apiproxy
   svc_credentials --> pkg_llm_deepseek
   svc_credentials --> pkg_llm_pi_ai
@@ -675,6 +682,7 @@ flowchart LR
   svc_translator --> pkg_experimental_client_ui_cot_translation
   svc_typert --> pkg_api_gateway
   svc_typert --> pkg_typert_loader
+  svc_typertHostRequestPolicy --> pkg_api_gateway
   svc_userDocs --> pkg_tool_userdoc
   svc_userQuestions --> pkg_tool_ask_user
   svc_userTerminalAdministration --> pkg_api_terminal_controller
@@ -718,6 +726,7 @@ flowchart LR
 
 | ctx key | Role | Owner | Implementations | Direct consumers | Companion plugins | Note |
 | --- | --- | --- | --- | --- | --- | --- |
+| `ctx.typertHostRequestPolicy` | `seam` | [`typert-protocol`](../packages/typert/protocol) | [`host-apiproxy`](../packages/host/apiproxy) | [`api-gateway`](../packages/api/gateway) | - | Checks current Host authorization before lookups and before each stream item is delivered. |
 | `ctx.connection` | `core` | [`client-connection`](../packages/client/connection) | - | [`api-gateway`](../packages/api/gateway), [`host-apiproxy`](../packages/host/apiproxy) | - | Registers typed RPC handlers and request-context middleware on the Web listener, with deployment authentication before business dispatch. |
 | `ctx.resourceBudget` | `seam` | [`resource-budget`](../packages/context/resource-budget) | - | - | - | Declares permit requests and quiescence reporting. Provider composition and execution support are listed in the [package limitations](../packages/context/resource-budget/README.md#known-limitations-and-deferred-work). |
 | `ctx.cotTranslation` | `service` | [`experimental-client-ui-cot-translation`](../packages/experimental/client-ui-cot-translation) | - | - | - | Serves reasoning translations, reuses saved results, and joins ordinary Session activation for uncached inactive Sessions. |
@@ -818,6 +827,7 @@ flowchart LR
 | `ctx.apiProxy` | `core` | `apiproxy` | - | `connection` | - | The transport-agnostic host gateway face: it dispatches browser API calls, and each open host stream subscribes to the events it forwards rather than being pushed to through a broadcast verb. |
 | `ctx.dynamicCordisRunner` | `core` | [`cordis-host-runner`](../packages/extensions/cordis-host-runner) | - | [`tool-cordis`](../packages/extensions/tool-cordis) | - | Owns the in-memory definition registry, the vm sandbox for host halves, and the request-run round trip; browser pages reach the same service over the wire through its remote namespace. |
 | `ctx.cordisInspect` | `core` | [`cordis-host-runner`](../packages/extensions/cordis-host-runner) | - | [`tool-cordis`](../packages/extensions/tool-cordis) | - | Registers host inspect providers, mirrors the client provider manifest, and routes client queries through the dynamic Cordis transport. |
+| `ctx.cordisInspectStreams` | `core` | [`cordis-host-runner`](../packages/extensions/cordis-host-runner) | - | [`host-apiproxy`](../packages/host/apiproxy) | - | Binds each collaboration browser connection to its authenticated user and releases its manifest when the stream closes. |
 | `ctx.schedule` | `core` | [`schedule`](../packages/schedule/schedule) | - | - | - | Stores tasks independently of Session activation and queues due messages in the original Session. |
 | `ctx.sessionController` | `core` | [`api-remotes`](../packages/api/remotes) | - | [`schedule`](../packages/schedule/schedule) | - | Resolves Session identities to their live Agents for other Host API domains, preserving the resolver's typed refusal codes. |
 | `ctx.speechController` | `core` | [`experimental-api-speech-to-text`](../packages/experimental/api-speech-to-text) | - | - | - | Validates bounded browser audio before provider dispatch. |

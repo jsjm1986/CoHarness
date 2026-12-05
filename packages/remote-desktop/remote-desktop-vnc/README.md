@@ -41,11 +41,17 @@ Initialization runs in Cordis’s service lifecycle. The provider becomes availa
 | `auditFile` | Append-only JSONL audit path; `':memory:'` selects a volatile window. |
 | `auditCapacity` | Audit events retained for `audit()` queries and reloaded from the file tail; default `1024`. |
 | `probeTimeoutMs` | `status` endpoint-probe timeout; default `3000`. |
+| `gatewayStore` | Use the node Gateway for endpoint and grant state and for audit. The Systemd launch profile sets it and injects `gatewayRuntime`; it defaults to `false`. |
+| `gatewayStoreTimeoutMs` | Deadline per Gateway state request in milliseconds; default `10000`. |
 
-Provider disposal rejects new operations, cancels pending attachments, in-flight connections and handshakes, and awaits owned streams, recordings and queued audit appends. A transport returned after cancellation is closed before any RFB pump can start. Grant writes admitted before disposal finish under the existing commit and audit rules.
+Provider disposal rejects new operations, cancels pending attachments, in-flight connections and handshakes, and awaits owned streams, recordings and queued audit appends. A transport returned after cancellation is closed before any RFB pump can start. Grant writes admitted before disposal finish under the existing commit and audit rules. The RFB transport owns connection errors through recorder setup and handshake. A required recorder opens before forwarding and its write completion bounds delivery to the browser.
+
+Systemd profiles with `gatewayStore` read endpoint and grant state through the authenticated node Gateway. The Gateway owns the private audit file and binds it to the configured organization. New events belong to the current account ID. Administrators in that organization can also inspect earlier rows without account IDs. A detach records the prior attachment under the same Runtime generation, including during teardown. Required recordings use `$DSH_HOME/remote-desktop/recordings` under that Runtime.
 
 <a id="attachment-flow"></a>
 ## Attachment flow
+
+The provider detaches open streams when their grants expire or lose the required level. `grantRefreshIntervalMs` bounds checks for external grant-file edits while attachments are active and defaults to 1,000 ms. New audit and recording files are private to the service account on POSIX.
 
 `confirm` resolves the caller's grants, records consent covering the resolved grant set at the requested level (a `consent` audit event), and returns the spec so the caller learns its recording flag. `attach` then resolves again, requires a covering consent (`REMOTE_DESKTOP_CONSENT_REQUIRED` otherwise — a new grant in the set, a level raise, or a restart all demand a fresh `confirm`), mints a one-time branded token, and returns `{ path, token }`. The transport mount upgrades the client socket at `path` and calls `serveStream(token, socket)`; the provider consumes the token exactly once, dials the configured endpoint, and pumps until either side closes. `detach` and pump teardown share one commit path that records the `detach` audit event and emits `remote-desktop/attached`. A consumed token's session also detaches on any pre-pump failure — a missing endpoint, an unreachable dial, a recorder that cannot open — and an unconsumed token expires into the same detach path after `attachTokenTtlMs`. `revoke` and `setLevel` re-evaluate every live session against the remaining grants: a session whose resolved level is no longer authorized is detached and audited.
 
@@ -59,7 +65,9 @@ An endpoint that carries `passwordRef` switches the stream into credential-manag
 <a id="view-only-enforcement"></a>
 ## View-only enforcement
 
-`RfbClientFilter` parses the client→server direction: the version preamble, security selection, authentication response, and `ClientInit` pass through, then framed messages are forwarded only for `SetPixelFormat`, `SetEncodings`, and `FramebufferUpdateRequest`. `KeyEvent`, `PointerEvent`, and `ClientCutText` are consumed and counted; unknown message types and unframeable security types fail closed by tearing the connection down.
+The provider follows the version and security offer from both peers before filtering client frames. View attachments accept RFB 3.3, 3.7, and 3.8 handshakes with supported security methods. The filter forwards display requests after ServerInit and discards input incrementally under fixed protocol bounds. The view path omits Fence, Continuous Updates and Extended Clipboard offers from SetEncodings so the server does not negotiate extensions requiring client replies outside the display policy.
+
+The stream closes on unsupported security methods, malformed frame boundaries, or over-limit fields.
 
 Message numbers follow [RFC 6143 §7.5](https://www.rfc-editor.org/rfc/rfc6143.html#section-7.5): `SetPixelFormat` (0), `SetEncodings` (2), and `FramebufferUpdateRequest` (3) pass; `KeyEvent` (4), `PointerEvent` (5), and `ClientCutText` (6) are dropped. Frames retain their classification across arbitrary socket chunk boundaries.
 
@@ -81,7 +89,7 @@ None; the provider contributes no model request prefix.
 - Consents are in-memory: a restart requires one fresh `confirm` per grant set; `auditFile` makes the audit trail itself durable.
 - Recordings capture the raw RFB stream; playback/transcoding is out of scope.
 - Endpoint reachability goes through the protected `dial` seam; routing it over the remote-session reverse tunnel is the integration follow-up.
-- `':memory:'` grants are correct for tests and development; production deployments must set `grantsFile`.
+- Use `gatewayStore` in managed Systemd profiles. Other production profiles keep durable grants in `grantsFile`.
 
 <a id="dev-note"></a>
 ### Dev Note

@@ -10,6 +10,8 @@ Status: implemented
 
 ## Decision
 
+管理器拥有仓库检查及完整配置变更，直到回滚或期望状态发布。卸载时取消仓库任务和仍在等待的配置锁，已接纳的配置变更完成后才释放服务。
+
 - 迁移 [`049_plugin_states.sql`](../../../../gateway/deploy/postgres/migrations/049_plugin_states.sql) 新增 `harness.plugin_states`——每个 `(organization, user|project)` owner 一行期望状态，保存逐字 patch `entries`、有序 `bundles` 选择与 CAS `revision`。行不存在表示无期望状态、不做投影；已有的 `instances.applied_policy_revision` 列记录 spawn 投影到的 revision。
 - [`gateway/src/plugin-state.ts`](../../../../gateway/src/plugin-state.ts) 拥有该契约：`get`/`set` 以带 revision 护栏的写入服务 admin 编辑器，`readForSubject` 返回存储快照并联实例的 `applied_policy_revision` 标记，`publishForSubject` 在 base-revision CAS 下接受运行时回写、base 过期时应答 409，`project` 把行物化进 profile 文件，`observed` 为 Admin 在线视图读取文件，`markApplied` 标记已投影的 revision。
 - Spawn 投影在 `proxy.beforeStart` 内 `mountPolicyBundles` 之后运行：比 `applied_policy_revision` 新的行重写 `profiles/web/cordis.patch.yml` 中的管理形态行（键集限于 `{id, name, disabled}`）与 `package.json` 的 `dsh.profile.bundles`，不动 dependencies。无法解析的 bundle 名告警并跳过而非阻断启动，因为数据库可能持有过期的安装引用。
@@ -17,6 +19,8 @@ Status: implemented
 - 授权拆分为读/写：`authorize('read')` 无条件放行，`listPlugins`、`listBundles`、`listVersionExemptions`、`registries`、`waitForInstall` 与 `access` 保持开放，而 `inspect` 与每个变更都过 `authorize('manage')`。新的 `access` remote 应答 `{manage}`，用户页、设置清单页签与 API 代理据此直接门控控件；`plugin_access_policies` 语义从读+写收窄为写授权。
 - Admin 插件页新增融合组成矩阵（`PluginMatrix`）：对任意目标——运行中或停止——加载 `GET /admin/api/plugins/state`，在同一张表内编辑 bundle 选择与条目启停：「当前」列镜像运行清单或文件最近观测态，其开关经运行实例即时生效；「启动时」列起草已保存组成并经 `POST` 携带 revision 保存；409 重新加载更新的状态而非覆盖。用户插件页为所有查看者保留完整清单可见，当 `access` 报告 `manage: false` 时降级为只读模式。
 - 两处投影——gateway spawn 与运行时回写/调和——共享同一条管理行规则（仅 `{id, name?, disabled:boolean}` 键），两端各自实现，`desired-state.ts` 测试与 `plugin-state.spec.ts` 在两端钉住文件协议。
+
+状态物化只改受管的标量条目，保留手写表达式、YAML 别名和注释。
 
 ## Alternatives considered
 

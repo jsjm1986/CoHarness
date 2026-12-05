@@ -15,13 +15,15 @@ export interface ModelAccessTarget {
   model: string
 }
 
-/** Authorization decision for one exact model route. */
+/** Route authorization can require the adapter to prove personal credential ownership before dispatch. */
 export type ModelAccessDecision =
-  | { allowed: true }
+  | { allowed: true; requiresPersonalCredential?: true }
   | { allowed: false; reason: string }
 
 /** Runtime face published as `ctx.modelAccess`. Implementations may be plain objects. */
 export interface ModelAccessService {
+  /** Cancels model requests retained by this provider when its owning plugin is withdrawn. */
+  readonly lifetimeSignal?: AbortSignal
   /**
    * Decide whether one exact route is authorized.
    * @param target - provider and provider-owned model id.

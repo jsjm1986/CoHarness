@@ -1,8 +1,20 @@
 /** Inspect every native payload, including modules embedded in the executable. */
 import { execFileSync } from 'node:child_process'
-import { open } from 'node:fs/promises'
+import { glob, open, rm } from 'node:fs/promises'
 import { join } from 'node:path'
+import { verifyInstalledRuntimeClosure } from '../verify-runtime-closure.ts'
 import { payloadFiles, type SshHelperTarget } from './artifact.ts'
+
+/**
+ * Omit the Host Loader's optional native ESM internals from the fixed helper and worker entries.
+ * @param staging - private, symlink-free production installation for the SSH executable.
+ */
+export async function omitHostLoaderAddon(staging: string): Promise<void> {
+  for await (const path of glob('**/node_modules/node-addon-require-builtin{,-*}', { cwd: staging })) {
+    await rm(join(staging, path), { recursive: true, force: true })
+  }
+  await verifyInstalledRuntimeClosure(staging)
+}
 
 function newer(version: string, ceiling: number[]): boolean {
   const components = version.split('.').map(Number)

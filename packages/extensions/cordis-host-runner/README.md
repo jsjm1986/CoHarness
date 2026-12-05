@@ -68,10 +68,12 @@ The vm sandbox isolates globals but is not a security boundary: Node globals are
 
 A run request waits for a person, so the round trip has no deadline of its own. Disposal closes admission before retracting definitions, and a definition removed while activation is pending cannot publish a late fiber back into the registry.
 
+The Host waits for in-flight approval replies and panel settlement before releasing the registry. A reply whose authorization completes after admission closed cannot acquire its request.
+
 <a id="client-inspection"></a>
 ### Client inspection
 
-When Gateway is mounted, a Client query with no live event stream fails before dispatch. This check does not subscribe to disconnections: queries already dispatched retain their original deadline. Standalone event transports without Gateway retain the same timeout behavior.
+In a managed project, the Host announces a private identity on each authenticated event stream. Manifests and replies bind that identity to the same member's current request. The inspection tools read the verified executing member's manifests and send queries to that member's live pages with the matching provider. The query ends if its last eligible stream closes. Personal and standalone pages keep their existing timeout behavior.
 
 Client queries accept the first valid page response within `clientInspectTimeoutMs`. A failed page does not prevent another page from answering successfully. If no valid result arrives, the query rejects with the first Client failure or output-validation diagnostic; when no page answers, it asks the caller to open or reconnect the Harness page and retry. Cancellation and registry disposal also end pending queries. Reconnecting a page does not replay a missed request, so retry after the connection is restored. Host queries are unaffected by this timeout.
 

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { credentialKey, credentialRef } from '@deepseek-ai/dsh-credentials'
@@ -13,18 +13,33 @@ import { LocalCredentialProvider } from '../src/index.ts'
 vi.mock('@deepseek-ai/dsh-atomic-write', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@deepseek-ai/dsh-atomic-write')>()
   let gate: Promise<void> = Promise.resolve()
+  let entered: (() => void) | undefined
   return {
     ...actual,
-    writeFileAtomic: vi.fn(() => gate),
-    __setGate: (next: Promise<void>) => {
+    writeFileAtomic: vi.fn(async (...args: Parameters<typeof actual.writeFileAtomic>) => {
+      entered?.()
+      await gate
+      await actual.writeFileAtomic(...args)
+    }),
+    __setGate: (next: Promise<void>, onEnter?: () => void) => {
       gate = next
+      entered = onEnter
     },
   }
 })
 
-async function setGate(next: Promise<void>): Promise<void> {
-  const mocked = await import('@deepseek-ai/dsh-atomic-write') as unknown as { __setGate: (next: Promise<void>) => void }
-  mocked.__setGate(next)
+async function setGate(next: Promise<void>, onEnter?: () => void): Promise<void> {
+  const mocked = await import('@deepseek-ai/dsh-atomic-write') as unknown as {
+    __setGate: (next: Promise<void>, onEnter?: () => void) => void
+  }
+  mocked.__setGate(next, onEnter)
+}
+
+async function holdWrite() {
+  const entered = Promise.withResolvers<undefined>()
+  const gate = Promise.withResolvers<undefined>()
+  await setGate(gate.promise, () => { entered.resolve(undefined) })
+  return { entered: entered.promise, release: () => { gate.resolve(undefined) } }
 }
 
 const KEY = credentialRef('DSH_CRED_DRAIN_A')
@@ -40,38 +55,33 @@ afterEach(async () => {
 })
 
 describe('write-drain teardown', () => {
-  it('lets the in-flight write land and fails the queued one after disposal', async () => {
+  it('persists both accepted reference writes before completing disposal', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'dsh-credentials-drain-'))
     cleanups.push(() => rm(dir, { recursive: true, force: true }))
     const ctx = new Context()
-    const fiber = ctx.plugin(LocalCredentialProvider, { path: join(dir, '.credentials.yaml'), watch: false })
+    const path = join(dir, '.credentials.yaml')
+    const fiber = ctx.plugin(LocalCredentialProvider, { path, watch: false })
     await fiber
     const service = ctx.credentials
 
-    let release!: () => void
-    await setGate(new Promise<void>((resolveGate) => {
-      release = resolveGate
-    }))
+    const { entered, release } = await holdWrite()
     const first = service.set(KEY, 'one')
-    // Let the first task pass its liveness checks and park on the gate, so it
-    // is genuinely in-flight when disposal begins.
-    await new Promise(resolvePause => setTimeout(resolvePause, 5))
-    // Attach the rejection handler up front: the queued write fails while the
-    // drain is still awaited, before any later `await expect` could run.
-    const secondRejects = expect(service.set(OTHER, 'two')).rejects.toThrow(/disposed before the queued/)
+    await entered
+    const second = service.set(OTHER, 'two')
     const disposal = fiber.dispose()
-    // Give the drain disposer its first turn (set closed) before opening the gate.
-    await new Promise(resolvePause => setTimeout(resolvePause, 10))
-    release()
-    await disposal
-
-    await expect(first).resolves.toBeUndefined()
-    await secondRejects
+    try {
+      await vi.waitFor(() => { expect(service).toHaveProperty('closed', true) })
+      await expect(service.set(OTHER, 'late')).rejects.toThrow('is disposed')
+    } finally {
+      release()
+      await Promise.all([first, second, disposal])
+    }
     expect(await service.resolve(KEY)).toEqual({ value: 'one', source: 'file' })
-    expect(await service.resolve(OTHER)).toBeUndefined()
+    expect(await service.resolve(OTHER)).toEqual({ value: 'two', source: 'file' })
+    expect(await readFile(path, 'utf8')).toContain('DSH_CRED_DRAIN_B: two')
   })
 
-  it('fails a queued record write after disposal on the same terms', async () => {
+  it('drains accepted record edits in queue order', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'dsh-credentials-drain-record-'))
     cleanups.push(() => rm(dir, { recursive: true, force: true }))
     const ctx = new Context()
@@ -79,23 +89,19 @@ describe('write-drain teardown', () => {
     await fiber
     const service = ctx.credentials
 
-    let release!: () => void
-    await setGate(new Promise<void>((resolveGate) => {
-      release = resolveGate
-    }))
+    const { entered, release } = await holdWrite()
     const first = service.modifyRecord(RECORD, () => Promise.resolve({ kind: 'grant', payload: { v: 1 } }))
-    await new Promise(resolvePause => setTimeout(resolvePause, 5))
-    const queuedModify = expect(service.modifyRecord(OTHER_RECORD, () => Promise.resolve({ kind: 'api-key' })))
-      .rejects.toThrow(/disposed before the queued/)
-    const queuedDelete = expect(service.deleteRecord(OTHER_RECORD)).rejects.toThrow(/disposed before the queued/)
+    await entered
+    const modified = service.modifyRecord(OTHER_RECORD, () => Promise.resolve({ kind: 'api-key' }))
+    const deleted = service.deleteRecord(RECORD)
     const disposal = fiber.dispose()
-    await new Promise(resolvePause => setTimeout(resolvePause, 10))
-    release()
-    await disposal
-
-    await expect(first).resolves.toEqual({ kind: 'grant', payload: { v: 1 } })
-    await queuedModify
-    await queuedDelete
-    expect(await service.readRecord(OTHER_RECORD)).toBeUndefined()
+    try {
+      await vi.waitFor(() => { expect(service).toHaveProperty('closed', true) })
+    } finally {
+      release()
+      await Promise.all([first, modified, deleted, disposal])
+    }
+    expect(await service.readRecord(OTHER_RECORD)).toEqual({ kind: 'api-key' })
+    expect(await service.readRecord(RECORD)).toBeUndefined()
   })
 })

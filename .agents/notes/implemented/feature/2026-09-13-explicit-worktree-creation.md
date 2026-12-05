@@ -10,6 +10,8 @@ A Session that needs an isolated checkout otherwise has to coordinate Git comman
 
 ## Decision
 
+The pool is a physical descendant of the source checkout. The directory allocator descends one component at a time in the execution world, verifies its identity before creating children, and requires a new final directory. Cleanup result retention applies only after an attempt settles. Both creation and restoration check the checkout directory after Git finishes. Archive cleanup resolves borrowers and directory entry through the same filesystem provider, including relative paths and aliases.
+
 The experimental [worktree runtime](../../../../packages/experimental/worktree/README.md) creates a new named branch and checkout from a pinned local commit, then enters its canonical directory through the shared working-directory service. The [tool](../../../../packages/experimental/tool-worktree/README.md) exposes `create_worktree({ name?, from? })`. These packages use ordinary explicit composition, with no additional runtime feature flag.
 
 The source repository comes from the calling Session's current directory. Creation does not fetch or copy uncommitted files. The default pool is `.agents/worktrees` under the current checkout’s top-level directory, including when the caller is in a linked checkout. The process that creates a pool writes its self-ignoring `.gitignore`; existing directories and ignore files are preserved. Names must be new branches and unused checkout paths.

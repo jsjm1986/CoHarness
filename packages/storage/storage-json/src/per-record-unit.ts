@@ -190,8 +190,8 @@ function decodeLegacy(
   if (typeof tables !== 'object' || tables === null || Array.isArray(tables)) return
   const recordsByTable = new Map<string, [string, unknown][]>()
   for (const table of descriptor.tables) {
+    if (!Object.hasOwn(tables, table)) continue
     const records = (tables as Record<string, unknown>)[table]
-    if (records === undefined) continue
     if (typeof records !== 'object' || records === null || Array.isArray(records)) return
     const entries = Object.entries(records)
     for (const [key] of entries) assertSafeKey(descriptor.name, key)
@@ -264,8 +264,8 @@ async function readRecord(path: string, versions: readonly number[]): Promise<un
  */
 export class PerRecordJsonUnit implements KvUnit {
   private closed = false
-  /** In-flight durable writes; close() drains them before releasing the unit. */
-  private readonly inFlight = new Set<Promise<void>>()
+  /** In-flight writes and loads that may bootstrap records from the legacy file. */
+  private readonly inFlight = new Set<Promise<unknown>>()
 
   constructor(
     private readonly descriptor: KvUnitDescriptor,
@@ -276,7 +276,7 @@ export class PerRecordJsonUnit implements KvUnit {
   /** Re-read the tree: the directory is the authoritative state. */
   async loadAll(): Promise<{ tables: Record<string, Record<string, unknown>>; global: unknown }> {
     this.assertOpen()
-    const state = await loadPerRecordState(this.descriptor, this.dir)
+    const state = await this.tracked(loadPerRecordState(this.descriptor, this.dir))
     const tables: Record<string, Record<string, unknown>> = {}
     for (const [table, records] of state.tables) {
       tables[table] = Object.fromEntries(records)
@@ -370,7 +370,7 @@ export class PerRecordJsonUnit implements KvUnit {
   }
 
   /** Track one durable write so close() drains it. */
-  private tracked(write: Promise<void>): Promise<void> {
+  private tracked<T>(write: Promise<T>): Promise<T> {
     this.inFlight.add(write)
     // Swallow only on the tracking branch: the caller still awaits `write`
     // itself, so rejections stay observed exactly once.

@@ -4,6 +4,11 @@ import LlmRuntime from '@deepseek-ai/dsh-llm'
 import { expect, it, vi } from 'vitest'
 import * as ApiKey from '../src/index.ts'
 
+it('refuses managed references in personal connection options', () => {
+  expect(() => ApiKey.resolveAdapterOptions({ apiKeyEnv: 'dsh_fixture' }))
+    .toThrow('credential reference is reserved for managed routes')
+})
+
 it.each([undefined, ''])('hides models without an API key: %j', async (key) => {
   vi.stubEnv('DEEPSEEK_API_KEY', key)
   const ctx = new Context()

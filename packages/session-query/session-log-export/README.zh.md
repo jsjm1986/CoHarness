@@ -81,7 +81,7 @@ Host 下载端点会在 `readRaw` 前 flush 活动的根 Session，因此斜杠�
 
 本包分为两部分。Host 半包（[`src/index.ts`](src/index.ts)）注册 `/export` 命令；有界 ZIP 流及其 `GET`/`HEAD /api/session.export` 路由由 API 层持有。浏览器半包（[`src/client/index.ts`](src/client/index.ts)）提供共享下载控制器和 UI，并观察 `command/executed`，因此只有提交命令的浏览器会启动下载。
 
-桌面胶囊需要在四秒内再次点击确认；紧凑顶栏提供直接导出操作。两者共享按 Session 持有的下载状态。
+桌面胶囊需要在同一会话中于四秒内再次点击确认。切换会话或进入紧凑顶栏会清除确认。紧凑顶栏可直接导出。两者共享按会话持有的下载状态。
 
 ### 下载流程
 

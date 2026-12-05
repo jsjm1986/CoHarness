@@ -30,7 +30,7 @@ describe('accepted translation write settlement', () => {
       }
       return flushed
     })
-    const stat = vi.spyOn(b.ctx.sessionPersistence, 'stat')
+    const opened = vi.spyOn(b.ctx.sessionPersistence, 'open')
     const writes: { settled?: Promise<unknown> } = {}
     const first = storage.run(original.id, identity, new AbortController().signal, async (log) => {
       const seq = await log.request(identity), writing = log.result(seq, 'Saved translation')
@@ -45,7 +45,8 @@ describe('accepted translation write settlement', () => {
       await rejected
       let retrySettled = false
       const dispatch = vi.fn(async () => 'Unexpected second provider call')
-      const retry = storage.run(original.id, identity, new AbortController().signal, dispatch)
+      const retrySignal = new AbortController().signal
+      const retry = storage.run(original.id, identity, retrySignal, dispatch)
       pending.push(retry)
       void retry.then(() => { retrySettled = true }, () => { retrySettled = true })
       const otherIdentity = { ...identity, text: 'other source' }
@@ -54,7 +55,7 @@ describe('accepted translation write settlement', () => {
         await log.result(seq, 'Other translation')
         return 'Other translation'
       })).toBe('Other translation')
-      expect(stat).toHaveBeenCalledTimes(2)
+      expect(opened.mock.calls.some(([, , options]) => options?.signal === retrySignal)).toBe(false)
       expect(retrySettled).toBe(false)
       release.resolve(undefined)
       expect(await retry).toBe('Saved translation')

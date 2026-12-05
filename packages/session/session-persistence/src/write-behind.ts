@@ -34,8 +34,9 @@ function serializedBytes(event: SessionEvent): number {
  * failure retention, and explicit quiescence barrier.
  */
 export class SessionWriteBehind {
-  private pending: SessionEvent[] = []
+  private readonly pending: SessionEvent[] = []
   private pendingBytes = 0
+  private retry: { readonly events: readonly SessionEvent[]; readonly bytes: number } | undefined
   private timer: ReturnType<typeof setTimeout> | undefined
   private active: Promise<void> | undefined
   private activeBatchSize = 0
@@ -67,7 +68,11 @@ export class SessionWriteBehind {
 
   /** Whether queued writes or an unrecoverable admission failure still own this lifecycle. */
   get hasWork(): boolean {
-    return this.admissionFailure !== undefined || this.pending.length > 0 || this.active !== undefined
+    return this.admissionFailure !== undefined || this.hasQueuedWork() || this.active !== undefined
+  }
+
+  private hasQueuedWork(): boolean {
+    return this.retry !== undefined || this.pending.length > 0
   }
 
   /**
@@ -77,14 +82,14 @@ export class SessionWriteBehind {
    */
   enqueue(event: SessionEvent): void {
     if (this.admissionFailure !== undefined) throw this.admissionFailure
-    if (this.pending.length + this.activeBatchSize >= this.maxPendingEvents) {
+    if (this.pending.length + this.activeBatchSize + (this.retry?.events.length ?? 0) >= this.maxPendingEvents) {
       const error = new Error(`session write-behind pending-event limit exceeded (${String(this.maxPendingEvents)})`)
       this.admissionFailure = error
       this.options.reportBackgroundFailure(error)
       throw error
     }
     const eventBytes = serializedBytes(event)
-    const available = this.maxPendingBytes - this.pendingBytes - this.activeBatchBytes
+    const available = this.maxPendingBytes - this.pendingBytes - this.activeBatchBytes - (this.retry?.bytes ?? 0)
     if (eventBytes > available) {
       const error = new Error(`session write-behind pending-byte limit exceeded (${String(this.maxPendingBytes)})`)
       this.admissionFailure = error
@@ -172,7 +177,7 @@ export class SessionWriteBehind {
         await Promise.allSettled([overlapping])
         this.automaticPaused = false
       }
-      while (this.pending.length > 0) await this.startWrite(false)
+      while (this.hasQueuedWork()) await this.startWrite(false)
       if (this.admissionFailure !== undefined) throw this.admissionFailure
     } catch (error: unknown) {
       this.barrier = undefined
@@ -188,18 +193,18 @@ export class SessionWriteBehind {
 
   /** Start one stable pending prefix, retaining it in order if durability fails. */
   private startWrite(background: boolean): Promise<void> {
-    const batch = this.pending.splice(0)
-    const batchBytes = this.pendingBytes
-    this.pendingBytes = 0
-    this.activeBatchSize = batch.length
-    this.activeBatchBytes = batchBytes
+    const retry = this.retry
+    const batch = retry ?? { events: this.pending.splice(0), bytes: this.pendingBytes }
+    this.retry = undefined
+    if (retry === undefined) this.pendingBytes = 0
+    this.activeBatchSize = batch.events.length
+    this.activeBatchBytes = batch.bytes
     this.cancelTimer()
-    this.deadlineExpired = false
-    const operation = Promise.resolve().then(() => this.options.write(batch))
+    this.deadlineExpired = background && retry !== undefined && this.pending.length > 0
+    const operation = Promise.resolve().then(() => this.options.write(batch.events))
     const active = operation
       .catch((error: unknown) => {
-        this.pending = batch.concat(this.pending)
-        this.pendingBytes = batchBytes + this.pendingBytes
+        this.retry = batch
         this.cancelTimer()
         this.deadlineExpired = false
         this.automaticPaused = true

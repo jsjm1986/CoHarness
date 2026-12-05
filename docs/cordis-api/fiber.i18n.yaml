@@ -3,17 +3,17 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/cordis-api/fiber.md
 document:
-  en: 563211d34021229e5ff94527f6449dad2db8f1db
-  zh: 700d9ddeca34881eb4968d8cfb6b9cf4ab23f453
+  en: 6263f7c9d3036e2246d9e3afa93c5d7b4159c11c
+  zh: a02886e1537627bf63d18acd89daff8059c3a7f6
 /:
   en: d2c0c5bce430d1be
   zh: 2173e2f1a2a3a13a
 /fiber:
   en: b5b3510f4b6dd13a
   zh: a0c70471b6d779b5
-/fiber/ctx-effect-execute-label:
-  en: ef3418fd5ffbe86d
-  zh: c98935435da8bc7e
+/fiber/ctx-effect-execute-label-options:
+  en: 279bf671ea0089ab
+  zh: eba6932cbbff15ba
 /fiber/ctx-fiber:
   en: a10e38bf26b4ecfe
   zh: 7c91817984c95c99
@@ -42,26 +42,26 @@ document:
   en: 2a3b1d3bc37bf986
   zh: 83bd257ee685d38b
 /fiber/the-fiber-class/fiber-name:
-  en: e5c2ecca13167a32
-  zh: 284a461f0f1cd35b
+  en: a0310872ad08aaf8
+  zh: af808cf558963beb
 /fiber/the-fiber-class/fiber-assertactive:
-  en: cceb503899634d09
-  zh: a8381af1a23436f3
-/fiber/the-fiber-class/fiber-effect-execute-label:
-  en: 55dcfacf295bbcf2
-  zh: 6e3ec27bb8da5a3d
+  en: 682553f0ab07ff46
+  zh: 6ed9ca115791b0a4
+/fiber/the-fiber-class/fiber-effect-execute-label-options:
+  en: 5c1aff10089e48b4
+  zh: 47c0cf3c4a279c3e
 /fiber/the-fiber-class/fiber-geteffects:
-  en: 4d739a9c186fd9c2
-  zh: f80fd3b87e79b004
+  en: 1194c2c4fbc8ceb8
+  zh: b99ca2f11b73cb4d
 /fiber/the-fiber-class/fiber-await:
-  en: 1d6258cbea61cd18
-  zh: 2f10dda8918dadc5
+  en: c6b2e4b54bbc5c77
+  zh: f71d19dc3b525c56
 /fiber/the-fiber-class/fiber-restart:
-  en: 62d68dedb20b4fa9
-  zh: 5a735ae0ff1266f4
+  en: 874bf7b6b542f738
+  zh: 5ff76e024c180afd
 /fiber/the-fiber-class/fiber-update-config-nosave:
-  en: 8254139ff43cd189
-  zh: d21a425c429da1a8
+  en: 6ee8957d911bc44c
+  zh: 0ec574ba55e8a733
 /fiber/effect:
   en: 007d5b214e8a8610
   zh: d74c26fbb1b8aeb6

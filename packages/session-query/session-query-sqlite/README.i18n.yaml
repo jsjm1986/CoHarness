@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/session-query/session-query-sqlite/README.md
 document:
-  en: adc51ac618b4be75d8fed855e4cced9bc2da7a2f
-  zh: c2bd1b60e001d42602e404f96a28dd155aadb13a
+  en: ce114acf706611781a7b8afc8af28efda4033c0b
+  zh: 34e086e03f73d5a54bcd876b3fd9760f1dcb7563
 /:
   en: bbbc2899a3463847
   zh: 61495d48365178df
@@ -21,11 +21,11 @@ document:
   en: a3a6d407fe4d8e66
   zh: 6528f782e40ca922
 /deepseek-ai-dsh-session-query-sqlite/source-and-index-lifecycle:
-  en: 87ffcc5db75a3a4b
-  zh: a210c50c37c07d2e
+  en: 05f52e99ae6a763d
+  zh: be6657dd9f0bd739
 /deepseek-ai-dsh-session-query-sqlite/configuration:
-  en: 3f745c4c95b5daac
-  zh: e708118ea58cbd22
+  en: 0273f3d0a560e0b3
+  zh: 319d5e9520cf3ce6
 /deepseek-ai-dsh-session-query-sqlite/tokenizer-and-limits:
   en: c46d11d9b41763be
   zh: 15fdcbcc488763c6

@@ -312,34 +312,53 @@ describe('HarnessSdkJsonRpcServer', () => {
     await server.shutdown()
   })
 
-  it('rejects inline SDK images when the composition has no attachment store', async () => {
+  it.each([
+    { store: false, message: 'SDK image prompt requires an attachment store' },
+    { store: true, message: 'attachment write failed' },
+  ])('preserves the Session slot after failed inline image admission ($message)', async ({ store, message }) => {
     const followup = vi.fn<Agent['followup']>()
-    const agent = ({ id: SessionId('image'), followup } satisfies Pick<Agent, 'id' | 'followup'>) as unknown as Agent
-    const handle = { agent, dispose: vi.fn(() => Promise.resolve()) , tryDisposeIdle: async () => false }
+    const agent = { id: SessionId('text'), followup } satisfies Pick<Agent, 'id' | 'followup'>
+    const handle = { agent, dispose: vi.fn(async () => {}), tryDisposeIdle: async () => false }
+    const create = vi.fn(async () => handle)
     const ctx = testContext()
-    ctx.provide('agents', { create: vi.fn(async () => handle), get: () => agent })
-    const server = new HarnessSdkJsonRpcServer(ctx, new FakeTransport())
+    ctx.provide('agents', { create, get: () => agent })
+    if (store) {
+      ctx.provide('attachments', { saveImages: async () => { throw new Error(message) } })
+    }
+    const server = new HarnessSdkJsonRpcServer(ctx, new FakeTransport(), { maxSessions: 1 })
+    onTestFinished(async () => { await server.shutdown() })
     // This isolated prompt test begins after the handshake boundary.
     ;(server as unknown as { initialized: boolean }).initialized = true
 
     await expect(server.prompt({
       sessionId: 'image',
       contentBlocks: [{ type: 'image', data: 'AQ==', mimeType: 'image/png' }],
-    })).rejects.toThrow('SDK image prompt requires an attachment store')
+    })).rejects.toThrow(message)
+    expect(create).not.toHaveBeenCalled()
     expect(followup).not.toHaveBeenCalled()
-    await server.shutdown()
+
+    await expect(server.prompt({
+      sessionId: 'text',
+      contentBlocks: [{ type: 'text', text: 'continue' }],
+    })).resolves.toHaveProperty('messageId')
+    expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sessionId: 'text' }))
+    expect(followup).toHaveBeenCalledOnce()
   })
 
   it('rechecks agent liveness after asynchronous image admission', async () => {
     const followup = vi.fn<Agent['followup']>()
-    const agent = ({ id: SessionId('image-race'), followup } satisfies Pick<Agent, 'id' | 'followup'>) as unknown as Agent
+    const agent = { id: SessionId('image-race'), followup } satisfies Pick<Agent, 'id' | 'followup'>
     const handle = { agent, dispose: vi.fn(() => Promise.resolve()) , tryDisposeIdle: async () => false }
+    const writing = Promise.withResolvers<undefined>()
     const admitted = Promise.withResolvers<Array<{
       attachmentId: string
       mediaType: string
       bytes: number
     }>>()
-    const saveImages = vi.fn(() => admitted.promise)
+    const saveImages = vi.fn(() => {
+      writing.resolve(undefined)
+      return admitted.promise
+    })
     let live = true
     const ctx = testContext()
     ctx.provide('agents', {
@@ -350,18 +369,56 @@ describe('HarnessSdkJsonRpcServer', () => {
     const server = new HarnessSdkJsonRpcServer(ctx, new FakeTransport())
     // This isolated prompt test begins after the handshake boundary.
     ;(server as unknown as { initialized: boolean }).initialized = true
+    await server.prompt({
+      sessionId: 'image-race',
+      contentBlocks: [{ type: 'text', text: 'open Session' }],
+    })
+    followup.mockClear()
 
     const prompting = server.prompt({
       sessionId: 'image-race',
       contentBlocks: [{ type: 'image', data: 'AQ==', mimeType: 'image/png' }],
     })
-    await vi.waitFor(() => { expect(saveImages).toHaveBeenCalledOnce() })
+    await writing.promise
     live = false
     admitted.resolve([{ attachmentId: 'sha256:image', mediaType: 'image/png', bytes: 1 }])
 
     await expect(prompting).rejects.toThrow('session agent was disposed outside the server: image-race')
     expect(followup).not.toHaveBeenCalled()
     await server.shutdown()
+  })
+
+  it('leaves the Session unopened when shutdown interrupts initial image admission', async () => {
+    const writing = Promise.withResolvers<undefined>()
+    const admitted = Promise.withResolvers<undefined>()
+    const ctx = testContext()
+    const followup = vi.fn<Agent['followup']>()
+    const agent = ({ id: SessionId('image-race'), followup } satisfies Pick<Agent, 'id' | 'followup'>) as unknown as Agent
+    const handle = { agent, dispose: vi.fn(async () => {}), tryDisposeIdle: async () => false }
+    const create = vi.fn(async () => handle)
+    ctx.provide('agents', { create, get: () => agent })
+    ctx.provide('attachments', {
+      async saveImages() {
+        writing.resolve(undefined)
+        await admitted.promise
+        return [{ attachmentId: 'sha256:image', mediaType: 'image/png', bytes: 1 }]
+      },
+    })
+    const server = new HarnessSdkJsonRpcServer(ctx, new FakeTransport())
+    ;(server as unknown as { initialized: boolean }).initialized = true
+    const prompting = server.prompt({
+      sessionId: 'image-race',
+      contentBlocks: [{ type: 'image', data: 'AQ==', mimeType: 'image/png' }],
+    })
+    const rejected = expect(prompting).rejects.toThrow('SDK server is shutting down')
+    try {
+      await writing.promise
+      await server.shutdown()
+      expect(create).not.toHaveBeenCalled()
+    } finally {
+      admitted.resolve(undefined)
+      await rejected
+    }
   })
 
   it('rejects a prompt for a session whose agent was disposed outside the server', async () => {
@@ -1094,7 +1151,7 @@ describe('HarnessSdkJsonRpcServer', () => {
         sessionId: 'invalid-route',
         contentBlocks: [{ type: 'text', text: 'must not run' }],
       })).rejects.toThrow('SDK server must be initialized before session/prompt')
-      expect((server as unknown as { sessions: Map<string, unknown> }).sessions.size).toBe(0)
+      expect(ctx.agents.list()).toHaveLength(0)
       await server.shutdown()
     } finally {
       disposeAdapter()
@@ -1136,6 +1193,44 @@ describe('HarnessSdkJsonRpcServer', () => {
       await server.shutdown()
     } finally {
       resolution.resolve(resolvedModel)
+      disposeAdapter()
+      await ctx.fiber.dispose()
+      await rm(storageDir, { recursive: true, force: true })
+    }
+  })
+
+  it('cancels pending model capability lookup and rejects a late initialization result', async () => {
+    const storageDir = await mkdtemp(join(tmpdir(), 'dsh-jsonrpc-closing-route-'))
+    const ctx = await makeHarness(storageDir)
+    const entered = Promise.withResolvers<AbortSignal | undefined>()
+    const resolution = Promise.withResolvers<LlmResolvedModelInfo>()
+    const resolved = { provider: 'private', id: 'selected', name: 'Selected' }
+    class PendingAdapter extends LlmAdapter {
+      override resolveModel(_provider: string, _model: string, signal?: AbortSignal): Promise<LlmResolvedModelInfo> {
+        entered.resolve(signal)
+        return resolution.promise
+      }
+
+      async * stream(_options: GenerateOptions): AsyncIterable<StreamChunk> {
+        throw new Error('unreachable')
+      }
+    }
+    const disposeAdapter = ctx.llm.registerAdapter(['private'], new PendingAdapter())
+    const server = new HarnessSdkJsonRpcServer(ctx, new FakeTransport())
+    const result = server.initialize({ cwd: storageDir, provider: 'private', model: 'selected' })
+      .then(() => undefined, (error: unknown) => error)
+    try {
+      const signal = await entered.promise
+      expect(signal).toBeDefined()
+      const closing = server.shutdown()
+      expect(signal?.aborted).toBe(true)
+      resolution.resolve(resolved)
+      expect(await result).toMatchObject({ message: 'SDK server is shutting down' })
+      await closing
+    } finally {
+      resolution.resolve(resolved)
+      await result
+      await server.shutdown()
       disposeAdapter()
       await ctx.fiber.dispose()
       await rm(storageDir, { recursive: true, force: true })
@@ -1247,7 +1342,7 @@ describe('HarnessSdkJsonRpcServer', () => {
         model: 'model',
         reasoningEffort: ReasoningEffortId('high'),
         maxTokens: 123,
-      })
+      }, expect.any(AbortSignal))
       expect(create).toHaveBeenCalledWith(expect.objectContaining({
         meta: { cwd: process.cwd() },
         agentOptions: {

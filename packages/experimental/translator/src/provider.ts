@@ -95,7 +95,7 @@ async function responseJson(response: Response, config: Config, provider: Anonym
       if (chunk.done) break
       bytes += chunk.value.byteLength
       if (bytes > config.maxResponseBytes) {
-        await reader.cancel()
+        await reader.cancel().catch(() => { /* A failed body cancellation preserves the known limit error. */ })
         throw new TranslationError('TRANSLATION_RESPONSE_LIMIT', `${provider} translation response exceeds ${config.maxResponseBytes} bytes`)
       }
       chunks.push(chunk.value)
@@ -126,7 +126,7 @@ export async function translateText(spec: AnonymousTranslationSpec, config: Conf
     const { url, init } = requestFor(spec, config)
     const response = await fetch(url, { ...init, redirect: 'error', credentials: 'omit', signal: timeout.signal })
     if (!response.ok) {
-      await response.body?.cancel()
+      await response.body?.cancel().catch(() => { /* The non-success status remains authoritative during cleanup. */ })
       throw new TranslationError('TRANSLATION_HTTP_ERROR', `${spec.provider} translation failed (HTTP ${response.status})`)
     }
     const payload = await responseJson(response, config, spec.provider)

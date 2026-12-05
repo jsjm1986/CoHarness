@@ -187,7 +187,7 @@ export function readWorkspaceManifests(repositoryRoot: string): WorkspaceManifes
 }
 
 const packageFileExtras: Readonly<Record<string, readonly string[]>> = {
-  '@deepseek-ai/dsh-mcp-client': ['lib/deadline-*.js', 'lib/generation-*.js'],
+  '@deepseek-ai/dsh-mcp-client': ['lib/deadline-*.js', 'lib/generation-*.js', 'lib/limits-*.js'],
   // Owned Worker bundles import this public bootstrap before their business entry.
   '@deepseek-ai/dsh-app-boot': ['lib/worker/profile-resolution-bootstrap.js'],
   // Statically linked client libraries keep their stylesheets next to the emitted

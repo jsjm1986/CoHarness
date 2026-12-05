@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.1-rc.1.coharness.1/document-volume-identity/guide.md
 document:
-  en: 731d03ad1720d16300256071486fd5ad1a9d87e7
-  zh: a4ca486df57d7138ac637b5ee4cca1e117b672f7
+  en: 5c7b1ad704bd5e49c8ae00018658a5fd404a2473
+  zh: 5cba0f5b1216927b4efe0c85c41e1d265837da76
 /:
   en: c611343e400bb392
   zh: e531f0249e8f1f9e
@@ -12,8 +12,8 @@ document:
   en: fa4a0c9f249142b0
   zh: bb7c1a1f9bffaede
 /preserve-managed-document-identity-across-remounts/change:
-  en: c62a1d90a16c46a4
-  zh: 10bb5409b6a02e31
+  en: f574c2747149afd0
+  zh: c39d292485fe279d
 /preserve-managed-document-identity-across-remounts/migration:
   en: de7b7bdc318bb5fc
   zh: 0bb6f0895815ce6b

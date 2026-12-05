@@ -10,7 +10,7 @@ Status: implemented
 
 ## 决策
 
-在 opener 或处理器查询接受客户端路径前，`verifyDesktopPath` 要求它经 `ctx.fs` 往返：`processPathFromHostPath` 必须把解析后的绝对路径映射进文件系统的执行世界，且 `fs.resolve` + `fs.processPath` 必须报告回相同的 Host 路径。未映射或重映射的路径以 `bad-request` 失败，文件系统故障呈现为 `internal`，中止呈现为 `cancelled`。没有 `fs` 能力的部署没有可验证的文件系统权威，其注入的 opener 保留原有信任。
+Host 在默认工作区及已登记的本地工作区中核对实体路径。组合中有文件系统提供者时，Host 同时要求它将目标映射回同一物理路径。只有可打开的普通文档才交由关联应用，普通目录由文件管理器浏览，可运行文件和应用包可以显示位置。访问检查适用于注入的打开器。
 
 两个携带客户端路径的表面——`host.openPath` 与 `host.fileApplications` RPC——执行验证；由服务端解析的目标（`agentPreset.openDocument` 的 preset 目录、`settings.openDocument` 的 provider 物化路径）不携带客户端路径，不做该检查。
 

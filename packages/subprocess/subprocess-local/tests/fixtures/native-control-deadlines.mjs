@@ -19,6 +19,8 @@ const root = await mkdtemp(join(tmpdir(), 'subprocess-native-deadlines-'))
 const frames = [], observations = []
 let ctx, target, targetPid, sequence = 0
 const commandTimeoutMs = 2000
+const originalSystemRoot = process.env.SystemRoot
+const systemRoot = 'R:\\Windows'
 const helperProgram = `
   const fs = require('node:fs');
   process.on('SIGTERM', () => {});
@@ -74,13 +76,14 @@ try {
   frames.push({ operation: 'process-query', timedOut: psTimedOut, helperClosed: await helperClosed(psPath), targetAlive: alive(targetPid) })
 
   childProcess.spawnSync = (file, args, options) => {
-    if (file !== 'taskkill') return originalSpawn(file, args, options)
+    if (file !== `${systemRoot}\\System32\\taskkill.exe`) return originalSpawn(file, args, options)
     assert.equal(Number(args[1]), targetPid)
     const path = join(root, `helper-${sequence++}`)
     const result = originalSpawn(process.execPath, ['-e', helperProgram, path], options)
     observations.push({ path, timedOut: result.error?.code === 'ETIMEDOUT', signal: result.signal })
     return result
   }
+  process.env.SystemRoot = systemRoot
   syncBuiltinESMExports()
   target.terminateForHostExit()
   const ordinary = observations.at(-1)
@@ -107,6 +110,8 @@ try {
   for (const frame of frames) process.stdout.write(JSON.stringify(frame) + '\n')
   assert.equal(frames.slice(0, 3).every(frame => frame.timedOut && frame.helperClosed && frame.targetAlive), true)
 } finally {
+  if (originalSystemRoot === undefined) delete process.env.SystemRoot
+  else process.env.SystemRoot = originalSystemRoot
   childProcess.execFileSync = originalExec
   childProcess.spawnSync = originalSpawn
   syncBuiltinESMExports()

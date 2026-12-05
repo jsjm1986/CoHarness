@@ -11,7 +11,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-The controller exposes `status`, `attach`, `listGrants`, `grant`, `setLevel`, `revoke`, and `audit` over the Remote transport. Session-scoped calls (`status`, `attach`) bind the addressed session for grant matching and take the principal from the verified request claims; management calls additionally require the administrator role. In standalone deployments the local operator holds both roles.
+The controller exposes `status`, `confirm`, `attach`, `listGrants`, `grant`, `setLevel`, `revoke`, and `audit` over the Remote transport. Session-scoped calls (`status`, `attach`) bind the addressed session for grant matching and take the principal from the verified request claims; management calls additionally require the administrator role. In standalone deployments the local operator holds both roles.
 
 ## Table of Contents
 

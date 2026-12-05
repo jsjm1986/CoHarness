@@ -55,6 +55,8 @@ Web 组合还挂载 `@deepseek-ai/dsh-plugin-manager/catalog`。该只读入口�
 
 注册表按顺序询问。计划从 `options.registry` 开始，否则从配置的 `registry`（`null` 即 pnpm 自身配置指定的那个）开始，并在一个注册表不可达、超时或答复没有这个包或版本（尚未同步的镜像会如此）时继续问 `fallbackRegistries`。配置集合之外的注册表只问它自己，因而私有源永远不会落到公共源；pnpm 自身的注册表只在它指向的地址（每次做计划前经 `pnpm config get registry` 读出）是 npm 官方源或某个备选源时才算集合成员，否则视为私有源只问它自己。pnpm 自身配置已经指向的注册表只问一次。查询以 `--registry` 运行 `pnpm view` 且不带 pnpm 自身的重试，所以死掉的注册表会在 `inspectTimeoutMs` 内报告并转问下一个；pnpm 把拒绝以 JSON 打印在 stdout，读法与 stderr 相同。安装保留 pnpm 的重试设置。`registries()` 把配置集合和 pnpm 指向的地址答复给选择器。
 
+在 Gateway 受管 profile 中，检查和安装都要求部署来源策略批准软件包规格。管理器拒绝未经批准的首选注册表，跳过未经批准的备选源，并向 pnpm 显式传入每个获准的 URL。
+
 可在浏览器使用的 `@deepseek-ai/dsh-plugin-manager/registry` 入口导出 `OFFICIAL_NPM_REGISTRY` 和 `NPMMIRROR_REGISTRY`，供消费方识别这两个公共注册表。
 
 `installBundle` 接受调用方生成的 `requestId`，`plugin-manager/install-log` 在其下流式转发每次 pnpm 运行的输出，`plugin-manager/install-state` 通告 `installing`、`cancelling` 与 `applying`；运行在排队时通告一次 `installing`，此后每问一个注册表再通告一次，`attempt` 带上这次的注册表、序号和计划长度。安装沿用查询的计划，从 `options.registry` 开始，以 `--registry` 运行 `pnpm add`，两次尝试之间恢复 profile 文件；换一个注册表能改变的失败才转问下一个，其他失败即停，错误行点名 git 或 tarball spec 自身拉取主机的失败也停，因为没有注册表能替代那台主机；`failedAt` 说明最后一次失败的运行连不上的是二者中的哪一个。`cancelInstall(requestId)` 停止运行，只在 Git 检查或 pnpm 退出且文件恢复后答复 `cancelled`，组合包已在应用时答复 `too-late`，其他 id 答复 `not-running`；安装调用随后报告 `application: 'cancelled'`。失败、被取消或装入了没有组合包 patch 的包的运行，会把 `package.json` 与 `pnpm-lock.yaml` 恢复原样；`packageResult.kind` 按退出方式与输出对最后一次运行分类，`registries` 列出问过的每个注册表，`bundle` 给出完成的运行新增的包，`version` 给出它的清单版本，它可能与 `inspect` 读到的版本不同，例如 pnpm 的 `minimumReleaseAge` 暂缓了最近的发布。`listBundles` 携带每个组合包的一句话简介（包的 `description`）、其 patch 声明的行及其存活条目，以及它覆盖的内置行；它列出 profile 自己的组合包、安装提供的组合包，以及被选中却没有组合包 patch 的名字（作为 `not-bundle` 问题），未选中的普通依赖不列出。启动器的 `OPTIONAL_BUNDLES` 点名的组合包是 `optional`：随安装提供、默认关闭、由用户开启，永不可卸载，也不被任何随附模板选中（[理由](../../../.agents/notes/implemented/process/2026-09-15-shipped-optional-bundles.zh.md)）。每个完成的操作都会发出 `plugin-manager/changed`；在管理器之外应用的一代 patch（HMR 监视到 CLI 或手工编辑后）不发通知，页面要到下一次读取才知道。
@@ -67,7 +69,11 @@ pnpm 拦下依赖脚本时，失败的安装在 `pendingBuilds` 里报告 profil
 
 Gateway 管理的运行时在每次变更前重新核验管理员身份，工具审批或 Full access 不能代替此授权。读操作（`listPlugins`、`listBundles`、`listVersionExemptions`、`registries`、`waitForInstall`、`access`）对所有能到达服务的调用者开放，`access()` 报告 `{ manage }`，界面可以据此禁用控件而无需试探写入。`authorization: required` 在授权提供者不可用时拒绝变更但保留读取；独立本机 profile 默认使用 `local`。Gateway 在持久写锁和配置队列内再次检查授权，拒绝已撤销的权限。受保护的部署插件及其父条目不能被组合包 patch 替换或关闭。
 
+Runtime 要求进程准入时，pnpm 注册表读取、兼容性查询、安装、修复及 Git 探测各自以基础设施任务身份取得节点许可。本地子进程提供方传递取消，并确认托管范围退出。写入进程的退出未确认时，服务保留 `.plugin-manager/run.json` 并阻止后续包写入。确认先前的进程范围已停止后，再移除该记录并重试。
+
 Gateway 管理的运行时还会在每次已提交的变更后，把观测到的组合——受管理的 patch 行与组合包选择——连同它上次投影的修订号一起发布到部署的插件状态存储。存储返回新修订号，或在管理员在此期间保存了更新期望状态时返回冲突；此时管理器把已保存的期望状态物化进 profile 文件并调和正在运行的组合，使离线编辑在下一次变更时收敛到在线实例上。存储无法接受的发布保留已提交的文件，并在结果的 `warnings` 中报告同步待定；下次启动的投影会应用存储中的修订。
+
+回写受管条目时保留手写的 YAML 表达式、别名和注释。受管条目的标识和开关字段使用普通标量。
 
 同一运行时还会把完整观测清单——`listBundles` 与 `listPlugins` 的投影，含本地化标题、安装来源与 fiber 阶段——在启动稳定后、每次已提交的变更后、以及一轮 loader 条目状态变化（去抖为一次上报）后，上报到部署的清单存储。上报排在期望状态发布之后串行执行，失败降级为警告，存储中断不会阻塞管理；从未打开过管理器的空间同样上报。没有该提供方的独立 profile 不上报。
 
@@ -85,6 +91,8 @@ Gateway 管理的运行时还会在每次已提交的变更后，把观测到的
 CLI 提供 `dsh plugin --profile <profile> version-exemptions`、`allow-version <package@version> --dsh-version <runtime> --accept-risk` 和 `revoke-version <package@version> --dsh-version <runtime>`。授权会在保存前打印风险警告。兼容性拒绝带有 `incompatible-version` 错误码，以及每个被拒绝软件包的 `name`、`version`、`runtimeVersion` 和未满足的 `peers`；各界面自行呈现这份记录。Web 页面通过 locale 词典生成文案，CLI 拒绝时打印精确的 `allow-version` 命令。通过工具或 CLI 添加豁免后，重试原操作。
 
 ### 配置
+
+安装策略检查依赖别名实际指向的包来源。插件配置更新接收 JSON 对象。Loader 表达式字段保留给手写装配文件。
 
 | 字段 | 默认值 | 含义 |
 |---|---|---|
@@ -167,6 +175,8 @@ CLI 提供 `dsh plugin --profile <profile> version-exemptions`、`allow-version 
 | 包操作成功后的解析发布失败 | 保留已完成的磁盘改动与之前的运行时表。以 `application: 'failed'` 报告发布诊断；pnpm 退出码为零不代表发布成功。 |
 
 pnpm 执行和组合包校验成功即完成安装，后续发布或启用失败不撤销安装。卸载依次执行：从 `dsh.profile.bundles` 移除组合包、卸载运行时贡献、执行 `pnpm remove`，然后发布运行时解析（除非有无 HMR 仍在运行的被取消选中的启动组合包）。`pnpm remove` 使用本管理器在当前进程中最近一次安装该包时所用的注册表，因为 pnpm 按默认注册表校验锁文件中的 tarball URL；进程启动前安装的包使用安装时首先询问的注册表移除。任一步失败都不继续执行后续步骤；移除后的发布失败不会恢复已删除的包。一个既不在 profile 依赖中也不在安装中的选中名（例如已退休的组合包）同样可移除；其移除在取消选中后结束，不运行 pnpm。
+
+卸载管理器会取消在途的仓库检查和仍在等待配置锁的写入。管理器等待正在执行的包变更结束，包括文件恢复和已提交期望状态的发布。
 
 恢复只重写这两份快照文件；用户编写的 patch 配置、应用数据、诊断日志以及 pnpm 已下载的文件保持原样，没有 manifest 引用的包由下一次包操作清理。
 

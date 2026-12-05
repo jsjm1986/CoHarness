@@ -25,8 +25,9 @@ import { localBootstrapMessage, localKernelBootId, localSupervisorStagesSchema }
 import { nodeControlPaths } from './node-control-paths.ts'
 import { RuntimeCapacityError } from './runtime-capacity.ts'
 import type { RuntimeLaunchTiming } from './runtime-launch-timing.ts'
-import { readSystemdShutdownReceipt, systemdRuntimeShutdownReceipt, type RuntimeShutdownOutcome } from './runtime-shutdown.ts'
+import { readSystemdShutdownReceipt, signalShutdownOutcome, systemdRuntimeShutdownReceipt, type RuntimeShutdownOutcome } from './runtime-shutdown.ts'
 import { renderUserUnit, unitName, type GrantEntry, type SystemdOptions } from './systemd.ts'
+import { DEFAULT_SYSTEMD_PROJECT_SUPERVISOR, readSystemdProjectSupervisor } from './systemd-project-supervisor.ts'
 
 /** Stable process identity and filesystem facts for one runtime. */
 export interface RuntimeProcessIdentity {
@@ -178,7 +179,8 @@ export class LocalLauncher implements Launcher {
     try {
       timing?.mark('localLeaseAcquired')
       const linuxScopeMode = await probeLocalLinuxScope(this.cfg.upstreamTimeoutMs, runtime.signal)
-      const record = await lease.create(bootId, linuxScopeMode === undefined ? undefined : 'linux-slice')
+      const nativeRange = process.platform === 'win32' ? 'windows-job' : linuxScopeMode === undefined ? undefined : 'linux-slice'
+      const record = await lease.create(bootId, nativeRange)
       timing?.mark('localReservationWritten')
       const spec = localBootstrapMessage({
         kind: 'start', directory: control.store.directory, identity: control.store.identity, record,
@@ -232,8 +234,13 @@ export class LocalLauncher implements Launcher {
         child.once('error', failed)
         child.once('exit', () => failed(new Error('Local runtime supervisor exited during startup')))
         child.on('message', (message: unknown) => {
-          if (typeof message === 'object' && message !== null && 'kind' in message && message.kind === 'ready'
+          if (typeof message === 'object' && message !== null && 'kind' in message
             && 'nonce' in message && message.nonce === record.nonce) {
+            if (message.kind === 'windows-job-unavailable') {
+              failed(new Error('Windows Runtime start requires an available dedicated Job Object'))
+              return
+            }
+            if (message.kind !== 'ready') return
             settled()
             resolve(spec.reportTiming === true && 'localSupervisorStagesMs' in message ? { stages: message.localSupervisorStagesMs } : undefined)
           }
@@ -342,17 +349,24 @@ export class SystemdLauncher implements Launcher {
     if(!units.length)throw new Error('Systemd Runtime ownership evidence is missing')
     for(const unit of units){
       if(unit!==legacy&&!new RegExp('^'+prefix+'[1-9][0-9]*-[a-f0-9]{64}\\.service$','u').test(unit))throw new Error('Systemd Runtime generation identity is invalid')
-      const args=['show','--property=ActiveState','--property=SubState','--property=ControlGroup','--property=MainPID','--property=ControlPID',unit]
+      const args=['show','--property=ActiveState','--property=SubState','--property=ControlGroup','--property=MainPID','--property=ControlPID',
+        '--property=LoadState','--property=Result','--property=ExecMainCode','--property=ExecMainStatus',unit]
       const output=this.options.query?await this.options.query(args):(await runGatewayChildCommand('systemctl',
         ['--no-ask-password','--no-pager',...args],this.options.commandTimeoutMs,undefined,4096)).stdout
       const fields=Object.fromEntries(output.trim().split('\n').map(line=>{const split=line.indexOf('=');return [line.slice(0,split),line.slice(split+1)]}))
-      if(fields.ActiveState!=='inactive'||fields.SubState!=='dead'||fields.ControlGroup!==''||fields.MainPID!=='0'||fields.ControlPID!=='0')
+      const inactive=fields.ActiveState==='inactive'&&fields.SubState==='dead'
+      const checkpointExit=unit!==legacy&&fields.LoadState==='masked'&&fields.ActiveState==='failed'&&fields.SubState==='failed'
+        &&fields.Result==='exit-code'&&fields.ExecMainCode==='1'&&signalShutdownOutcome(Number(fields.ExecMainStatus))!==undefined
+      if((!inactive&&!checkpointExit)||fields.ControlGroup!==''||fields.MainPID!=='0'||fields.ControlPID!=='0')
         throw new Error('Systemd Runtime process range is active or unknown')
     }
   }
 
   async start(user: LaunchRuntime): Promise<InstanceProc> {
     if (user.signal?.aborted) throw new RuntimeCapacityError('cancelled')
+    if (user.kind === 'project') {
+      readSystemdProjectSupervisor(this.options.systemd.projectSupervisor ?? DEFAULT_SYSTEMD_PROJECT_SUPERVISOR)
+    }
     await this.verifySystemUser(user.systemUser, user.signal)
     if (user.signal?.aborted) throw new RuntimeCapacityError('cancelled')
     // $DSH_HOME sits under the TemporaryFileSystem mask like the home, so it

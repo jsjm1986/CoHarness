@@ -10,11 +10,13 @@ English | [中文](2026-11-19-android-push-bridge-runtimeid-contract.zh.md)
 
 ## Decision
 
-The production contract requires runtimeId and the tests now match it: `CoHarnessPushReceiver` only emits intents with a sessionId plus a UUID-validated runtimeId, and the web side (`apps/web/src/native-push.ts` `openNotificationSession`) rejects the payload unless runtimeId matches the UUID pattern. Every intent in `NativePushBridgeTest` now carries a runtimeId, the observed payload asserts it alongside sessionId and eventSeq, and the cold-start test also verifies the runtimeId extra is consumed after delivery. `handleNotificationIntent` additionally rejects a blank-but-present runtimeId — previously it only null-checked, so an empty-string runtimeId delivered an empty field; the guard is now symmetric with sessionId.
+The notification carries a raw Session ID and the UUID of its owning Runtime. The receiver validates the UUID and the native bridge consumes the intent once. Tapping an FCM, JPush or UnifiedPush notification opens that Runtime with the Session ID in a document fragment. The authenticated destination consumes the fragment once, checks its Runtime ID, and submits the Session to its ordinary selection recovery. The Host catalog governs visibility. A WebView with browser storage disabled can still open an available Session.
+
+The destination owns the account-scoped selection. The notifying document may belong to another Runtime and has no verified destination scope with which to construct its storage key.
 
 ## Alternatives considered
 
-- **Relax the plugin to allow missing runtimeId**: rejected — the receiver, the web listener, and the session-routing key (`dsh.sessions.current.v2.{runtimeId}`) all treat runtimeId as mandatory; a null-tolerant plugin would deliver payloads the web side immediately discards, hiding misconfiguration.
+- **Allow a notification without a Runtime ID.** Session IDs can repeat across Runtimes. Every delivery carrier must identify the destination.
 - **Update only the tests**: rejected for the blank-runtimeId gap — an empty-string extra is malformed input the plugin should drop rather than forward; the symmetric guard costs one clause.
 
 ## Consequences

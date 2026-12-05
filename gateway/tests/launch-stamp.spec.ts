@@ -43,6 +43,16 @@ afterEach(() => {
 })
 
 describe('computeLaunchStamps', () => {
+  it('keeps personal stamps and refuses project adoption without an installed systemd supervisor', () => {
+    const { cfg } = fixture()
+    cfg.launcher = 'systemd'
+    cfg.systemdProjectSupervisor = '/nonexistent-dsh-project-supervisor'
+    const current = computeLaunchStamps(cfg, '', INSTANCE_PROFILE)
+    expect(current.stampFor({ admin: false, kind: 'user', steward: false })).toMatch(/^[a-f0-9]{64}$/u)
+    expect(() => current.stampFor({ admin: false, kind: 'project', steward: false })).toThrow(/ENOENT/u)
+    expect(() => current.stampFor({ admin: true, kind: 'project', steward: true })).toThrow(/ENOENT/u)
+  })
+
   it('mints a deterministic set for the same build and different sets for different roles', () => {
     const { cfg } = fixture()
     const first = computeLaunchStamps(cfg, '', INSTANCE_PROFILE)
@@ -64,6 +74,14 @@ describe('computeLaunchStamps', () => {
     const before = computeLaunchStamps(cfg, '', INSTANCE_PROFILE)
     writeFileSync(join(dep(root), 'lib', 'index.js'), 'export const value = 2\n')
     const after = computeLaunchStamps(cfg, '', INSTANCE_PROFILE)
+    for (const stamp of before.stamps) expect(after.stamps.has(stamp)).toBe(false)
+  })
+
+  it('replaces the launch identities of both Runtime kinds after a package-source policy change', () => {
+    const { cfg } = fixture()
+    const before = computeLaunchStamps(cfg, '', INSTANCE_PROFILE)
+    const after = computeLaunchStamps({ ...cfg, pluginInstallSources: 'registry:mirror.example.org' }, '', INSTANCE_PROFILE)
+    expect(after.stamps.size).toBe(before.stamps.size)
     for (const stamp of before.stamps) expect(after.stamps.has(stamp)).toBe(false)
   })
 

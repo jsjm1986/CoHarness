@@ -45,6 +45,7 @@ export class PlanReadStore {
   private readonly lifetime = new AbortController()
   /** The connection generation the current states belong to; a reset aborts it so no older read publishes. */
   private generation = new AbortController()
+  private readonly reads = new Map<string, Promise<void>>()
   private readonly pending = new Set<Promise<void>>()
 
   constructor(private readonly sessions: ISessions) {}
@@ -55,18 +56,26 @@ export class PlanReadStore {
    * @returns after the read settles; the state it publishes carries the outcome.
    */
   load(address: string): Promise<void> {
-    const current = this.state.getSnapshot()[address]
-    if (this.lifetime.signal.aborted || current !== undefined) return Promise.resolve()
-    this.state.update((state) => { state[address] = { status: 'loading' } })
-    const task = this.read(address, AbortSignal.any([this.lifetime.signal, this.generation.signal]))
+    if (this.lifetime.signal.aborted) return Promise.resolve()
+    const existing = this.reads.get(address)
+    if (existing !== undefined) return existing
+    if (this.state.getSnapshot()[address] !== undefined) return Promise.resolve()
+    const { promise, resolve } = Promise.withResolvers<void>()
+    const task = promise.finally(() => {
+      this.pending.delete(task)
+      if (this.reads.get(address) === task) this.reads.delete(address)
+    })
+    this.reads.set(address, task)
     this.pending.add(task)
-    return task.finally(() => { this.pending.delete(task) })
+    resolve(this.read(address, AbortSignal.any([this.lifetime.signal, this.generation.signal])))
+    return task
   }
 
   /** Forget every state and abandon in-flight reads; a replaced connection may reach a Host that no longer serves them. */
   reset(): void {
     this.generation.abort()
     this.generation = new AbortController()
+    this.reads.clear()
     this.state.set({})
   }
 
@@ -78,6 +87,7 @@ export class PlanReadStore {
   }
 
   private async read(address: string, signal: AbortSignal): Promise<void> {
+    this.state.update((state) => { state[address] = { status: 'loading' } })
     let next: PlanRead
     const target = parsePlanAddress(address)
     if (target === undefined) {
@@ -105,15 +115,12 @@ export class PlanReadStore {
       : session.mode === 'unknown' ? undefined
         : { parentSessionId: session.parentSessionId, childSessionId: session.childSessionId, mode: session.mode }
     if (resolved === undefined) return { code: 'plan/unavailable', message: 'The Session this plan belongs to cannot be resolved.' }
-    let reference: SessionReference
+    let reference: SessionReference | undefined
+    let failureCode = 'plan/unavailable'
     try {
       reference = this.sessions.retain(resolved, { source: 'planPreview', signal })
       await reference.ready
-    } catch (error) {
-      if (signal.aborted) throw error
-      return { code: 'plan/unavailable', message: messageOf(error) }
-    }
-    try {
+      failureCode = 'plan/read-failed'
       const snapshot = await reference.binding.session.readCallHistory(target.callId, signal)
       signal.throwIfAborted()
       for (const node of snapshot.nodes.values()) {
@@ -124,9 +131,9 @@ export class PlanReadStore {
       return { code: 'plan/not-found', message: 'The submitted plan was not found in this Session.' }
     } catch (error) {
       if (signal.aborted) throw error
-      return { code: 'plan/read-failed', message: messageOf(error) }
+      return { code: failureCode, message: messageOf(error) }
     } finally {
-      reference.release()
+      reference?.release()
     }
   }
 }

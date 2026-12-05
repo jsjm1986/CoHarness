@@ -51,6 +51,8 @@ Three mandatory points, throttled in between:
 
 Set both required fields in cordis.yml. Interval callbacks run without an initiating Agent when the Agent service is installed. Checkpoints still bind to the Session supplied by the committed event.
 
+Plugin shutdown waits for accepted checkpoint writes before closing their storage domain.
+
 <a id="listing-read-cachedsnapshotmeta-inheritedeventcount-keys"></a>
 ## Listing read (`cachedSnapshot(meta, inheritedEventCount, keys?)`)
 
@@ -63,12 +65,16 @@ The zero-I/O rung: client values viewed straight from the identity-matching stor
 
 The caller supplies the session's complete ordered log (the session-query observation layer is the shipped producer); the cache seeds each unit from its checkpoint row when usable, folds the supplied events to the cut, and refreshes the record without reading persistence itself. A row seeded from another Session format generation or lifecycle never matches: each record binds the complete identity (`formatVersion`, `createdAt`, `cwd`, `isSeeded`, `inheritedEventCount`). `hydratePrepared(session, events)` is the same seed-then-fold for an already-prepared unpublished Session, writing nothing.
 
+If a checkpoint cannot restore projection state, the cache folds the authoritative events from the start.
+
 `write(session)` is the synchronous-cut checkpoint all mandatory points use; carriers may call it directly (not fail-soft — the fail-soft wrappers own containment). A write still awaiting its flush when a newer write starts drops its stale cut instead of publishing — the latest-triggered write always wins the session's durable row.
 
 <a id="upgrade-compatibility"></a>
 ## Upgrade compatibility
 
 The domain stores one version-stamped document per session under `<root>/session_projcache/sessions/` (`per-record` layout), so a stale or malformed record discards alone instead of refusing the unit. `compatibleVersions: [3, 4, 5, 6]` keeps structurally valid predecessor documents readable for a current checkpoint rewrite and lets the legacy whole-unit `session_projcache.json` bootstrap once when its stored version is accepted; a record that fails schema validation is moved aside as `<id>.json.bak.<stamp>` under `invalidRecords: 'backup-and-skip'` and rebuilt by the next checkpoint.
+
+Session IDs that require encoding use a digest of the serialized ID under `encoded_sessions/`. Existing filename-safe IDs retain their records under `sessions/`.
 
 <a id="composition"></a>
 ## Composition

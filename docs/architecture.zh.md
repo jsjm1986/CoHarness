@@ -80,9 +80,12 @@ Python SDK 遵循相同的应用架构。其运行时 wheel 把普通 `dsh` CLI 
 
 一个**步骤**是一次模型请求加上它调用的工具。一个**轮次**包含零个或多个步骤：它在领取首条输入之前打开，并在不再欠下任何工作时关闭。
 
+Agent 驱动器在开始处理轮次前进入 `agent/background` waterfall。上下文提供方可在调用 `next()` 时清除自己的请求状态。受管插件依据已准入输入或持久执行范围授权后台工作。
+
 ```text
 turn/start
   -> agent/before-inbox-claim          park | history | ordinary claim
+     first step with neither a pending wake nor history admission -> close the turn
   claim next-step input plus one queued message
   assemble prompt sections + tool schemas
   -> agent/pre-step                   reject | enter(messages)
@@ -106,7 +109,7 @@ turn/end
 
 输入通过同一个 inbox 到达驱动器。有些消息会立即唤醒它，注入的上下文则等待其他消息唤醒驱动器。等待后台输出的工具可以读取带唤醒意图的待处理用户输入。结束等待时，后台任务继续运行。
 
-同步的 `agent/before-inbox-claim` 扩展点可以保留收件箱并暂停当前步骤，也可以根据已提交的会话历史进入该步骤。项目决定的专属轮次使用已提交历史，普通输入仍留在队列中。
+同步的 `agent/before-inbox-claim` 扩展点可以保留收件箱并暂停当前步骤，也可以根据已提交的会话历史进入该步骤。项目决定的专属轮次使用已提交历史，普通输入仍留在队列中。普通首步的唤醒输入如果已被移除，本轮会在领取上下文和运行步骤前插件之前结束。后台上下文由下一条唤醒输入领取。
 
 `agent/pre-step` 决定模型看到什么。监听器可以改写已领取的消息，也可以直接拒绝它们；首次领取被拒绝或被改写为空时，仍会关闭一个不含步骤的持久轮次，因此日志会记录这次尝试。每个步骤读取插件注册的提示词片段和工具 schema，且每次请求准入尝试都会刷新已注册的运行时上下文——已接纳组装的片段、schema 与变量保持绑定，而 provider 提供的上下文文本会被重新求值并作为新快照提交。
 

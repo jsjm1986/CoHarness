@@ -5,6 +5,7 @@
  */
 
 import type {} from '@deepseek-ai/dsh-working-directory'
+import { randomBytes } from 'node:crypto'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
@@ -99,6 +100,16 @@ function childEnvironment(spec: TerminalBackendSpawnSpec, dialect: ShellDialect)
 export const PWSH_PROMPT_SETUP =
   "function prompt { [Console]::Write([char]27 + ']133;D;' + [int]$LASTEXITCODE + [char]7); '" + CONTROLLED_PROMPT + "' }"
 
+function consolePromptSetup(nonce: string): string {
+  const writeMarker = (kind: 'B' | 'C', sequence: string) =>
+    `[Console]::Write([char]27 + ']133;${kind};${nonce};' + ${sequence} + [char]7)`
+  return [PWSH_PROMPT_SETUP, '$global:__dshLineEditor = $function:PSConsoleHostReadLine', '$global:__dshReadNumber = 0',
+    `if ($null -ne $global:__dshLineEditor) { function global:PSConsoleHostReadLine { ++$global:__dshReadNumber; ${writeMarker('B', '$global:__dshReadNumber')}; `
+      + `$line = $global:__dshLineEditor.Invoke(); ${writeMarker('C', '$global:__dshReadNumber')}; $line } } `
+      + `else { function global:prompt { ${writeMarker('B', '0')}; '${CONTROLLED_PROMPT}' } }`,
+  ].join('; ')
+}
+
 /** The startup deadline failure shared by both dialects. */
 function startupTimeout(): TerminalError {
   return new TerminalError('PTY shell did not reach readiness before startup timeout', 'STARTUP_TIMEOUT')
@@ -123,6 +134,7 @@ async function startupSession(
   dialect: ShellDialect,
   timeoutMs: number,
   signal?: AbortSignal,
+  consoleNonce?: string,
 ): Promise<void> {
   let startupOperation: TerminalSendOperation | undefined
   const start = async (): Promise<void> => {
@@ -139,7 +151,7 @@ async function startupSession(
     for (;;) {
       const first = viewport.length === 0
       startupOperation = session.startSend({
-        text: first ? ENCODING_PREAMBLE + PWSH_PROMPT_SETUP : '',
+        text: first ? ENCODING_PREAMBLE + (consoleNonce === undefined ? PWSH_PROMPT_SETUP : consolePromptSetup(consoleNonce)) : '',
         submit: first,
         ...signal !== undefined ? { signal } : {},
       })
@@ -147,7 +159,7 @@ async function startupSession(
       if (result.waitReason === 'session_exit') throw new TerminalError('PTY shell exited during startup', 'STARTUP_EXITED')
       if (result.waitReason === 'timeout') throw startupTimeout()
       viewport = result.viewport
-      if (result.waitReason === 'stdin_read') break
+      if (result.waitReason === 'stdin_read' || consoleNonce !== undefined && session.consolePromptWithoutEditor) break
     }
     session.motd = viewport
   }
@@ -162,15 +174,23 @@ async function startupSession(
   let deadlineTimer: NodeJS.Timeout | undefined
   if (dialect === 'pwsh') {
     const deadline = Promise.withResolvers<never>()
-    deadlineTimer = setTimeout(() => {
-      startupOperation?.cancel()
-      deadline.reject(startupTimeout())
-    }, timeoutMs)
+    deadlineTimer = setTimeout(() => { deadline.reject(startupTimeout()) }, timeoutMs)
     races.push(deadline.promise)
   }
+  let started: Promise<void> | undefined
   try {
     signal?.throwIfAborted()
-    await Promise.race([start(), ...races])
+    started = start()
+    await Promise.race([started, ...races])
+  } catch (error) {
+    return await rejectAfterStartupCleanup(error, async () => {
+      try {
+        startupOperation?.cancel()
+        await session.close('PTY startup failed')
+      } finally {
+        await Promise.allSettled([started])
+      }
+    })
   } finally {
     if (deadlineTimer !== undefined) clearTimeout(deadlineTimer)
     if (signal !== undefined && onAbort !== undefined) signal.removeEventListener('abort', onAbort)
@@ -200,7 +220,8 @@ export class BashTerminalBackend implements TerminalBackend {
     private readonly createSession: (
       terminal: SubprocessTerminalHandle,
       config: ResolvedConfig,
-    ) => LocalPtySession = (terminal, config) => new LocalPtySession(terminal, config),
+      consoleNonce?: string,
+    ) => LocalPtySession = (terminal, config, consoleNonce) => new LocalPtySession(terminal, config, consoleNonce),
   ) {
     this.type = config.backendType
   }
@@ -223,18 +244,16 @@ export class BashTerminalBackend implements TerminalBackend {
       graceMs: this.config.disposeGraceMs,
       signal: spec.signal,
     })
+    const consoleNonce = terminal.windowsConsole === true && this.config.shellDialect === 'pwsh'
+      ? randomBytes(12).toString('hex') : undefined
     let session: LocalPtySession
     try {
-      session = this.createSession(terminal, this.config)
+      session = this.createSession(terminal, this.config, consoleNonce)
     } catch (error) {
       return rejectAfterStartupCleanup(error, () => terminal.terminate())
     }
-    try {
-      await startupSession(session, this.config.shellDialect, this.config.timeoutMs, spec.signal)
-      return session
-    } catch (error) {
-      return rejectAfterStartupCleanup(error, () => session.close('PTY startup failed'))
-    }
+    await startupSession(session, this.config.shellDialect, this.config.timeoutMs, spec.signal, consoleNonce)
+    return session
   }
 }
 

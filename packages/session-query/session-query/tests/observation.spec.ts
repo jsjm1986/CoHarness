@@ -57,6 +57,8 @@ interface StubCounters {
 }
 
 interface StubHooks {
+  /** Overrides immutable metadata reported when opening a durable source. */
+  openHeader?: SessionHeader
   /** Runs inside `stat` before it resolves. */
   onStat?: () => void
   /** Runs inside `read` before it resolves. */
@@ -100,7 +102,7 @@ function stubPersistence(
     if (entry === undefined) return Promise.reject(new SessionPersistenceNotFoundError(id))
     const handle: SessionHandle = {
       id,
-      header: structuredClone(entry.header),
+      header: structuredClone(hooks.openHeader ?? entry.header),
       inheritedEventCount: SessionLogOffset(0),
       access,
       read: (
@@ -214,6 +216,35 @@ describe('SessionObservationReader live path', () => {
 })
 
 describe('SessionObservationReader cold path', () => {
+  it('rejects inconsistent immutable metadata between a stored snapshot and its opened log', async () => {
+    const ctx = await readerContext()
+    const meta = header('disagreeing-cold-source')
+    const store = new Map([[meta.id, { header: meta, events: [messageEvent(0, 'stored')], revision: 'r1' }]])
+    ctx.provide('sessionPersistence', stubPersistence(store, { stat: 0, open: 0, read: 0 }, {
+      openHeader: { ...meta, createdAt: 2 },
+    }))
+    const reader = new SessionObservationReader(ctx)
+
+    await expect(reader.read(meta.id)).rejects.toMatchObject({ code: 'SESSION_QUERY_SOURCE_CONFLICT' })
+    expect(ctx.sessions.get(meta.id)).toBeUndefined()
+    await ctx.fiber.dispose()
+  })
+
+  it('checks immutable metadata before reusing a prepared log with the same revision', async () => {
+    const ctx = await readerContext()
+    const meta = header('disagreeing-cached-source')
+    const entry = { header: meta, events: [messageEvent(0, 'stored')], revision: 'r1' }
+    const store = new Map([[meta.id, entry]])
+    ctx.provide('sessionPersistence', stubPersistence(store, { stat: 0, open: 0, read: 0 }))
+    const reader = new SessionObservationReader(ctx)
+    using original = await reader.read(meta.id)
+    expect(original.header).toEqual(meta)
+
+    store.set(meta.id, { ...entry, header: { ...meta, createdAt: 2 } })
+    await expect(reader.read(meta.id)).rejects.toMatchObject({ code: 'SESSION_QUERY_SOURCE_CONFLICT' })
+    await ctx.fiber.dispose()
+  })
+
   it('balances an interrupted stored turn in memory and exposes the durable revision', async () => {
     const ctx = await readerContext()
     const meta = header('interrupted-cold')

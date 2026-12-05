@@ -3,6 +3,7 @@
  * the shared API client, and lets the runtime object layer start the stream
  * controller with its sinks.
  */
+import { retainConnectionConsumers } from '../consumer-lifetime.ts'
 import { createBrowserIdentityFence, type BrowserIdentityFence } from './identity-fence.ts'
 import { parseDocumentIdentity, type ConnectionDocumentIdentity } from './document-identity.ts'
 
@@ -555,18 +556,20 @@ export function installConnection(ctx: Context, options: ConnectionInstallOption
   const interactions = options.interactions ?? (pageLocation === undefined ? 'none' : 'answer')
   const fixture = pageLocation?.search !== undefined && new URLSearchParams(pageLocation.search).has('fixture')
   const fixtureClient = fixture ? new FixtureApiClient(interactions) : undefined
+  const releaseFixture = fixtureClient === undefined ? undefined : ctx.effect(() => fixtureClient.dispose, 'connection: fixture world')
   const nativeFetch = globalThis.fetch
   const identity = fixtureClient === undefined && transport === undefined && pageLocation?.origin !== undefined
     && /^https?:\/\//u.test(pageLocation.origin)
     ? createBrowserIdentityFence(nativeFetch, pageLocation.origin, () => { pageLocation.reload?.() }, pageLocation.search) : undefined
   const documentIdentity = identity === undefined ? undefined : parseDocumentIdentity(options.documentIdentity)
+  let releaseIdentity: (() => Promise<void>) | undefined
   if (identity !== undefined) {
     if (documentIdentity !== undefined) {
       identity.confirm(documentIdentity.principalId)
       identity.setRuntimeTarget(documentIdentity.runtimeTarget)
     }
     globalThis.fetch = identity.fetch
-    ctx.effect(() => () => {
+    releaseIdentity = ctx.effect(() => () => {
       identity.dispose()
       if (globalThis.fetch === identity.fetch) globalThis.fetch = nativeFetch
     }, 'connection: authenticated document requests')
@@ -608,7 +611,12 @@ export function installConnection(ctx: Context, options: ConnectionInstallOption
     undefined,
     carrier,
   )
-  ctx.provide('connection', handle)
+  ctx.effect(function* () {
+    if (releaseIdentity !== undefined) yield releaseIdentity
+    if (releaseFixture !== undefined) yield releaseFixture
+    if (releaseFixture !== undefined || releaseIdentity !== undefined) yield retainConnectionConsumers(ctx)
+    yield ctx.provide('connection', handle)
+  }, 'connection: browser service and transport')
 }
 
 /**

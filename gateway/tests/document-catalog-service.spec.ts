@@ -6,6 +6,37 @@ const context = {
   organizationId: 'org-1', organizationSlug: 'org', nodeId: 'node-1', nodeName: 'node',
 }
 
+describe('PostgresDocumentCatalogService history', () => {
+  function personalHistory() {
+    const query = vi.fn(async (text: string) => {
+      if (text.includes('FROM harness.users u')) return { rows: [{ id: 'account-id', public_id: '7', display_name: 'Owner' }] }
+      if (text.includes('FROM harness.document_history h')) return {
+        rows: [{ id: '1', event_kind: 'created', actor_public_id: '7', actor_display_name: 'Owner',
+          operation_id: null, detail: {}, created_at_ms: '100', catalog_id: 'doc-id', document_name: 'document.txt' }],
+      }
+      throw new Error('unexpected document history query')
+    })
+    const pool = Object.assign(new Pool(), { query })
+    return { service: new PostgresDocumentCatalogService({ ...context, pool }), query }
+  }
+
+  it('reads the active account’s own personal document history', async () => {
+    const { service, query } = personalHistory()
+    expect(await service.history(7, { kind: 'personal', userId: 7 })).toMatchObject([
+      { eventKind: 'created', actor: { id: 7, displayName: 'Owner' }, documentName: 'document.txt' },
+    ])
+    expect(query).toHaveBeenLastCalledWith(expect.stringContaining('FROM harness.document_history h'),
+      ['org-1', 'account-id', null, 200])
+  })
+
+  it('refuses personal history for a different account before consulting storage', async () => {
+    const { service, query } = personalHistory()
+    await expect(service.history(8, { kind: 'personal', userId: 7 })).rejects
+      .toMatchObject({ code: 'COLLABORATION_FORBIDDEN', status: 403 })
+    expect(query).not.toHaveBeenCalled()
+  })
+})
+
 describe('PostgresDocumentCatalogService sync', () => {
   it('upserts a document batch and its history with one query per phase', async () => {
     const calls: Array<{ text: string; values?: readonly unknown[] }> = []

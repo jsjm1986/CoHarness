@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-07-10-single-file-executable-sdk-runtime-distribution.md
 document:
-  en: 95d472dbb86849fe72fa8f06ed99e1578461903a
-  zh: 62809f0751942653de780bd5634aaa364961753c
+  en: b320009aca6e231f7e11e0a109e2a56d89638a46
+  zh: ee08e9b72a5ef33d44d61684e19e101bedde85a2
 /agent-note-executable-sdk-runtime-distribution:
   en: 5ca54419078ba51a
   zh: 30e0c9a6a195d75d
@@ -15,14 +15,14 @@ document:
   en: a15c7c13f167e5ac
   zh: 63bcc2ef60c2f344
 /agent-note-executable-sdk-runtime-distribution/decision/enhanced-sea-and-configuration-ownership:
-  en: 08c9e5488613af87
-  zh: f71f3fcbcd7f5b9d
+  en: 5817126dd996d37a
+  zh: eafe9736cfe625e7
 /agent-note-executable-sdk-runtime-distribution/decision/installed-package-closure-and-external-resources:
-  en: 10015c40286092c0
-  zh: e2af55a782964640
+  en: d7a1286b902b328f
+  zh: 148fb0fb4cf6a711
 /agent-note-executable-sdk-runtime-distribution/decision/carriers-platforms-and-isolated-execution:
-  en: 97daddf996693df3
-  zh: 151b4c8d40885928
+  en: c146922d2f8f66e5
+  zh: d1f33c8cf694ee7d
 /agent-note-executable-sdk-runtime-distribution/alternatives-considered:
   en: e072b9f3579abf69
   zh: d28bfeca6a3a64a9

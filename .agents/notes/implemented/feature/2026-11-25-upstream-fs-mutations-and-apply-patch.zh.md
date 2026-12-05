@@ -16,6 +16,8 @@
 
 宿主 errno 失败现在统一经由导出的 `fsErrorFromErrno`/`FS_ERROR_CODES` 分类，因此每个解析/stat/列出/读取/写入失败都携带稳定的 `FsError` 错误码，SSH 提供方也用同一列表校验远程错误码。新的 `fs/delete-intent` waterfall 加入意图词汇：删除防护走它，补丁与移动源防护走 `fs/edit-intent`，移动目标防护走 `fs/write-intent`。
 
+文本修改使用文件系统提供方的字节限额。补丁预检保留的虚拟文件内容总量受同一限额约束。读取依据已打开的文件描述符执行限额，文件在读取期间增长也一样。编辑器的显式创建仍须取得写权限，并且只向缺失目标发布。
+
 ## 后果
 
 - `FileSystem` 的实现方必须补三个方法；仓库内所有 fake 获得了类型化 `Promise<never>` stub 或真实行为。

@@ -17,6 +17,7 @@
   "baseline": {
     "repository": "https://github.com/jsjm1986/CoHarness.git",
     "commit": "d5274caced + 380c4d597b",
+    "version": "0.1.3-alpha.2.coharness.1",
     "branch": "codex/ui-workbench",
     "synchronization": "semantic-selective",
     "workingTreePreserved": true
@@ -50,7 +51,8 @@
       "multi-runtime-workbench-resource-routing-risk"
     ]
   },
-  "targetVersion": "0.1.3-alpha.2.coharness.2-after-verification",
+  "targetVersion": "0.1.3-alpha.2.coharness.2",
+  "targetVersionCondition": "Complete the required adaptations and pass the verification gates before bumping the version.",
   "decisions": {
     "adopt": [
       "pi-ai-0.85.1",

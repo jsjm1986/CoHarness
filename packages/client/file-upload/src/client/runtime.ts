@@ -158,16 +158,18 @@ interface ClientFileUploadGlobal {
 }
 
 interface FileUploadTransport {
-  post(request: FileUploadRequest): Promise<FileUploadResponse>
+  post(request: FileUploadRequest & { readonly signal: AbortSignal }): Promise<FileUploadResponse>
 }
 
 /** Cordis service that owns one background carrier per upload operation. */
 export class FileUploadRuntime extends Service implements FileUploadService {
   private readonly transport: FileUploadTransport
+  private readonly lifetime = new AbortController()
 
   /** @param ctx - providing Client context. */
   constructor(ctx: Context) {
     super(ctx, 'fileUpload')
+    ctx.effect(() => () => { this.lifetime.abort() }, 'file-upload: active browser uploads')
     const hook = (globalThis as ClientFileUploadGlobal).__DSH_FILE_UPLOAD__
     this.transport = hook === undefined ? workerTransport() : customTransport(hook.fetch)
   }
@@ -177,8 +179,14 @@ export class FileUploadRuntime extends Service implements FileUploadService {
    * @param request - target, body, cancellation, and progress observer.
    * @returns the response status and text body.
    */
-  post(request: FileUploadRequest): Promise<FileUploadResponse> {
-    return this.transport.post(request)
+  async post(request: FileUploadRequest): Promise<FileUploadResponse> {
+    const signal = this.uploadSignal(request.signal)
+    signal.throwIfAborted()
+    return this.transport.post({ ...request, signal })
+  }
+
+  private uploadSignal(signal?: AbortSignal): AbortSignal {
+    return signal === undefined ? this.lifetime.signal : AbortSignal.any([signal, this.lifetime.signal])
   }
 
   /**
@@ -221,13 +229,15 @@ export class FileUploadRuntime extends Service implements FileUploadService {
       }
       return parseFileUploadResult(response.body)
     }
+    const operation = this.uploadSignal(signal)
+    operation.throwIfAborted()
     return (this.ctx as FileUploadRemoteContext).remote.fileUploads.upload(
       sessionId,
       {
         data: bytesToBase64(data),
         ...(name === undefined ? {} : { name }),
       },
-      signal,
+      operation,
     )
   }
 }
@@ -240,7 +250,7 @@ function customTransport(customFetch: FileUploadFetch): FileUploadTransport {
         ...(request.headers === undefined ? {} : { headers: request.headers }),
         body: request.body,
         ...(request.body instanceof ReadableStream ? { duplex: 'half' as const } : {}),
-        ...(request.signal === undefined ? {} : { signal: request.signal }),
+        signal: request.signal,
       }
       const response = await customFetch(request.path, init)
       return { status: response.status, body: await response.text() }
@@ -250,27 +260,25 @@ function customTransport(customFetch: FileUploadFetch): FileUploadTransport {
 
 function workerTransport(): FileUploadTransport {
   return {
-    post(request) {
+    async post(request) {
       if (typeof Worker !== 'function') {
         return Promise.reject(new Error('background upload requires Web Worker support'))
       }
       const workerUrl = URL.createObjectURL(new Blob([
         `(${fileUploadWorker.toString()})()`,
       ], { type: 'text/javascript' }))
-      const worker = new Worker(workerUrl, { name: 'dsh-file-upload' })
-      URL.revokeObjectURL(workerUrl)
+      let worker: Worker
+      try { worker = new Worker(workerUrl, { name: 'dsh-file-upload' }) }
+      finally { URL.revokeObjectURL(workerUrl) }
       return new Promise((resolve, reject) => {
         let settled = false
-        const abort = (): void => {
-          settled = true
-          worker.terminate()
-          request.signal?.removeEventListener('abort', abort)
-          reject(new DOMException('The operation was aborted.', 'AbortError'))
-        }
+        const abort = (): void => { finish(() => { reject(new DOMException('The operation was aborted.', 'AbortError')) }) }
         const finish = (settle: () => void): void => {
           if (settled) return
           settled = true
-          request.signal?.removeEventListener('abort', abort)
+          request.signal.removeEventListener('abort', abort)
+          worker.onmessage = null
+          worker.onerror = null
           worker.terminate()
           settle()
         }
@@ -290,19 +298,22 @@ function workerTransport(): FileUploadTransport {
         worker.onerror = (event) => {
           finish(() => { reject(new Error(event.message || 'background upload worker failed')) })
         }
-        if (request.signal?.aborted === true) {
+        if (request.signal.aborted) {
           abort()
           return
         }
-        request.signal?.addEventListener('abort', abort, { once: true })
-        const message: UploadWorkerStart = {
-          // The Worker's own base is `blob:`, so its request URL must be absolute.
-          url: new URL(request.path, document.baseURI).href,
-          body: request.body,
-          headers: request.headers ?? {},
+        request.signal.addEventListener('abort', abort, { once: true })
+        try {
+          const message: UploadWorkerStart = {
+            url: new URL(request.path, document.baseURI).href,
+            body: request.body,
+            headers: request.headers ?? {},
+          }
+          if (request.body instanceof ReadableStream) worker.postMessage(message, [request.body])
+          else worker.postMessage(message)
+        } catch (error) {
+          finish(() => { reject(error instanceof Error ? error : new Error('Worker transfer failed', { cause: error })) })
         }
-        if (request.body instanceof ReadableStream) worker.postMessage(message, [request.body])
-        else worker.postMessage(message)
       })
     },
   }

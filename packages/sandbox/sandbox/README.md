@@ -67,7 +67,7 @@ When a confined call is denied, the operation reports a denial marker naming the
 
 ### Fail-closed behavior
 
-When no backend can enforce the requested mode, the call fails with `SANDBOX_UNAVAILABLE` rather than running unconfined; the error text names the missing platform runner. A backend that fails after starting also reports a structured runner-failure signature, so a broken sandbox is distinguishable from a command failure.
+When no backend can enforce the requested mode, the call fails with `SANDBOX_UNAVAILABLE` rather than running unconfined; the error text names the missing platform runner. Consumers use the provider's startup evidence to distinguish runner failures from command failures. Pass `{ reportStartupFailure: true }` as the fourth argument to `confine()` to request private evidence. Read it after the process settles and call `releaseStartupFailureReport` when supplied, including after spawn rejection or when abandoning a prepared launch.
 
 -----
 
@@ -165,7 +165,7 @@ These limits define when the seam is a poor fit or needs special operational car
 - **File effects are the whole policy vocabulary** — the seam expresses no network, process, syscall, device, or credential restrictions.
 - **Same-world confinement only** — containers, microVMs, and remote execution require replacing capability implementations rather than adding a provider here.
 - **Denial reporting is a stderr dialect** — the seam returns backend signatures instead of a typed runtime denial channel, so consumers that need classification infer it from the child process's output.
-- **Runner diagnostics are in-band** — exit status plus stderr evidence cannot prove which process wrote a matching line, so a confined child that deliberately mimics its runner can cause a false availability or diagnostic attribution; this cannot bypass confinement, and an out-of-band runner-status channel is deferred.
+- **Runner diagnostics depend on the provider** — stderr evidence can misattribute a command's own diagnostics. The built-in Windows runner supplies per-launch private evidence when requested.
 - **One provider per context** — composing different sandbox mechanisms simultaneously requires a provider-level ladder or separate Cordis contexts; callers choose policy per call, not backend identity.
 
 <a id="dev-note"></a>

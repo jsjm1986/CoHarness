@@ -15083,7 +15083,7 @@
       "kind": "event",
       "event": "compaction/end",
       "surface": false,
-      "digest": "b0127044ab31a702bddfd785d345f5abd7a70876746e895ce443afa3e60ddf2d",
+      "digest": "af468850378e995191eadffb8fca4aec2bcff6f5ce660494246f14119f2c0ec5",
       "schema": {
         "root": 0,
         "nodes": [
@@ -15097,7 +15097,7 @@
               },
               {
                 "name": "ignorable",
-                "type": 6,
+                "type": 8,
                 "optional": true
               },
               {
@@ -15112,7 +15112,7 @@
               },
               {
                 "name": "type",
-                "type": 7,
+                "type": 38,
                 "optional": false
               }
             ],
@@ -15140,6 +15140,11 @@
                 "name": "turn",
                 "type": 3,
                 "optional": false
+              },
+              {
+                "name": "unappliedSummary",
+                "type": 6,
+                "optional": true
               }
             ],
             "indices": []
@@ -15164,8 +15169,481 @@
             "type": "number"
           },
           {
+            "kind": "union",
+            "types": [
+              7,
+              37
+            ]
+          },
+          {
+            "kind": "object",
+            "properties": [
+              {
+                "name": "compactionId",
+                "type": 2,
+                "optional": false
+              },
+              {
+                "name": "llmStreamCall",
+                "type": 8,
+                "optional": false
+              },
+              {
+                "name": "maxTokens",
+                "type": 5,
+                "optional": true
+              },
+              {
+                "name": "model",
+                "type": 2,
+                "optional": false
+              },
+              {
+                "name": "provider",
+                "type": 2,
+                "optional": false
+              },
+              {
+                "name": "rawOutput",
+                "type": 9,
+                "optional": false
+              },
+              {
+                "name": "shadowedRange",
+                "type": 34,
+                "optional": false
+              },
+              {
+                "name": "shadowedSeqs",
+                "type": 35,
+                "optional": false
+              },
+              {
+                "name": "shadowedTokenCount",
+                "type": 5,
+                "optional": false
+              },
+              {
+                "name": "sourceCommandId",
+                "type": 2,
+                "optional": true
+              },
+              {
+                "name": "summary",
+                "type": 9,
+                "optional": false
+              },
+              {
+                "name": "usage",
+                "type": 36,
+                "optional": true
+              }
+            ],
+            "indices": []
+          },
+          {
             "kind": "literal",
             "value": true
+          },
+          {
+            "kind": "array",
+            "element": 10
+          },
+          {
+            "kind": "union",
+            "types": [
+              11,
+              13,
+              15,
+              18,
+              20,
+              22,
+              31
+            ]
+          },
+          {
+            "kind": "object",
+            "properties": [
+              {
+                "name": "text",
+                "type": 2,
+                "optional": false
+              },
+              {
+                "name": "type",
+                "type": 12,
+                "optional": false
+              }
+            ],
+            "indices": []
+          },
+          {
+            "kind": "literal",
+            "value": "reasoning"
+          },
+          {
+            "kind": "object",
+            "properties": [
+              {
+                "name": "text",
+                "type": 2,
+                "optional": false
+              },
+              {
+                "name": "type",
+                "type": 14,
+                "optional": false
+              }
+            ],
+            "indices": []
+          },
+          {
+            "kind": "literal",
+            "value": "text"
+          },
+          {
+            "kind": "object",
+            "properties": [
+              {
+                "name": "tool",
+                "type": 16,
+                "optional": true
+              },
+              {
+                "name": "toolName",
+                "type": 2,
+                "optional": false
+              },
+              {
+                "name": "type",
+                "type": 17,
+                "optional": false
+              }
+            ],
+            "indices": []
+          },
+          {
+            "kind": "primitive",
+            "type": "never"
+          },
+          {
+            "kind": "literal",
+            "value": "tool-addition"
+          },
+          {
+            "kind": "object",
+            "properties": [
+              {
+                "name": "toolName",
+                "type": 2,
+                "optional": false
+              },
+              {
+                "name": "type",
+                "type": 19,
+                "optional": false
+              }
+            ],
+            "indices": []
+          },
+          {
+            "kind": "literal",
+            "value": "tool-removal"
+          },
+          {
+            "kind": "object",
+            "properties": [
+              {
+                "name": "arguments",
+                "type": 2,
+                "optional": false
+              },
+              {
+                "name": "id",
+                "type": 2,
+                "optional": false
+              },
+              {
+                "name": "name",
+                "type": 2,
+                "optional": false
+              },
+              {
+                "name": "type",
+                "type": 21,
+                "optional": false
+              }
+            ],
+            "indices": []
+          },
+          {
+            "kind": "literal",
+            "value": "tool-call"
+          },
+          {
+            "kind": "object",
+            "properties": [
+              {
+                "name": "attachment",
+                "type": 23,
+                "optional": false
+              },
+              {
+                "name": "offloaded",
+                "type": 8,
+                "optional": true
+              },
+              {
+                "name": "type",
+                "type": 30,
+                "optional": false
+              }
+            ],
+            "indices": []
+          },
+          {
+            "kind": "object",
+            "properties": [
+              {
+                "name": "attachmentId",
+                "type": 2,
+                "optional": false
+              },
+              {
+                "name": "bytes",
+                "type": 5,
+                "optional": false
+              },
+              {
+                "name": "height",
+                "type": 5,
+                "optional": false
+              },
+              {
+                "name": "mediaType",
+                "type": 24,
+                "optional": false
+              },
+              {
+                "name": "name",
+                "type": 2,
+                "optional": true
+              },
+              {
+                "name": "originalDimensions",
+                "type": 29,
+                "optional": true
+              },
+              {
+                "name": "width",
+                "type": 5,
+                "optional": false
+              }
+            ],
+            "indices": []
+          },
+          {
+            "kind": "union",
+            "types": [
+              25,
+              26,
+              27,
+              28
+            ]
+          },
+          {
+            "kind": "literal",
+            "value": "image/gif"
+          },
+          {
+            "kind": "literal",
+            "value": "image/jpeg"
+          },
+          {
+            "kind": "literal",
+            "value": "image/png"
+          },
+          {
+            "kind": "literal",
+            "value": "image/webp"
+          },
+          {
+            "kind": "object",
+            "properties": [
+              {
+                "name": "height",
+                "type": 5,
+                "optional": false
+              },
+              {
+                "name": "width",
+                "type": 5,
+                "optional": false
+              }
+            ],
+            "indices": []
+          },
+          {
+            "kind": "literal",
+            "value": "image"
+          },
+          {
+            "kind": "object",
+            "properties": [
+              {
+                "name": "attachment",
+                "type": 32,
+                "optional": false
+              },
+              {
+                "name": "type",
+                "type": 33,
+                "optional": false
+              }
+            ],
+            "indices": []
+          },
+          {
+            "kind": "object",
+            "properties": [
+              {
+                "name": "attachmentId",
+                "type": 2,
+                "optional": false
+              },
+              {
+                "name": "bytes",
+                "type": 5,
+                "optional": false
+              },
+              {
+                "name": "name",
+                "type": 2,
+                "optional": false
+              }
+            ],
+            "indices": []
+          },
+          {
+            "kind": "literal",
+            "value": "file"
+          },
+          {
+            "kind": "object",
+            "properties": [
+              {
+                "name": "end",
+                "type": 5,
+                "optional": false
+              },
+              {
+                "name": "start",
+                "type": 5,
+                "optional": false
+              }
+            ],
+            "indices": []
+          },
+          {
+            "kind": "array",
+            "element": 5
+          },
+          {
+            "kind": "object",
+            "properties": [
+              {
+                "name": "cacheReadTokens",
+                "type": 5,
+                "optional": true
+              },
+              {
+                "name": "cacheWriteTokens",
+                "type": 5,
+                "optional": true
+              },
+              {
+                "name": "inputTokens",
+                "type": 5,
+                "optional": false
+              },
+              {
+                "name": "outputTokens",
+                "type": 5,
+                "optional": false
+              },
+              {
+                "name": "reasoningTokens",
+                "type": 5,
+                "optional": true
+              },
+              {
+                "name": "totalTokens",
+                "type": 5,
+                "optional": true
+              }
+            ],
+            "indices": []
+          },
+          {
+            "kind": "object",
+            "properties": [
+              {
+                "name": "compactionId",
+                "type": 2,
+                "optional": false
+              },
+              {
+                "name": "maxTokens",
+                "type": 5,
+                "optional": true
+              },
+              {
+                "name": "model",
+                "type": 2,
+                "optional": false
+              },
+              {
+                "name": "provider",
+                "type": 2,
+                "optional": false
+              },
+              {
+                "name": "rawOutput",
+                "type": 9,
+                "optional": true
+              },
+              {
+                "name": "shadowedRange",
+                "type": 34,
+                "optional": false
+              },
+              {
+                "name": "shadowedSeqs",
+                "type": 35,
+                "optional": false
+              },
+              {
+                "name": "shadowedTokenCount",
+                "type": 5,
+                "optional": false
+              },
+              {
+                "name": "sourceCommandId",
+                "type": 2,
+                "optional": true
+              },
+              {
+                "name": "summary",
+                "type": 9,
+                "optional": false
+              },
+              {
+                "name": "usage",
+                "type": 36,
+                "optional": true
+              }
+            ],
+            "indices": []
           },
           {
             "kind": "literal",
@@ -45242,7 +45720,7 @@
       "digest": "0bcfaf5566d271028429ac7b562cb59053c9d78b8ae14708c35fac835108d1b1",
       "names": [],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:236"
+        "packages/experimental/agent-team/src/types.ts:239"
       ]
     },
     {
@@ -45346,7 +45824,7 @@
       "digest": "119abe2b9c0b2f46ecb31d82b9acba4d4b30e049f655e2475e8b4ae12d5a9e25",
       "names": [],
       "sources": [
-        "packages/hooks/hook-protocol/src/types.ts:19"
+        "packages/hooks/hook-protocol/src/types.ts:15"
       ]
     },
     {
@@ -45692,7 +46170,7 @@
       "digest": "2235d957bf4b7c6cf959231d480f0ba1f3a6d72d82981493fb6c7c963021d3d5",
       "names": [],
       "sources": [
-        "packages/session/working-directory/src/index.ts:46"
+        "packages/session/working-directory/src/index.ts:47"
       ]
     },
     {
@@ -45916,7 +46394,7 @@
         "packages/experimental/agent-team/src/types.ts#TeamMessageSnapshot"
       ],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:127"
+        "packages/experimental/agent-team/src/types.ts:130"
       ]
     },
     {
@@ -46235,7 +46713,7 @@
       "digest": "3e4e7683b0192c9f0e6a75c59076108f017892cdb302a98032c2632fd79c356f",
       "names": [],
       "sources": [
-        "packages/compaction/compaction/src/types.ts:24"
+        "packages/compaction/compaction/src/types.ts:60"
       ]
     },
     {
@@ -46263,7 +46741,7 @@
         "packages/experimental/agent-team/src/types.ts#TeamTaskSnapshot"
       ],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:79"
+        "packages/experimental/agent-team/src/types.ts:82"
       ]
     },
     {
@@ -46486,9 +46964,9 @@
         "packages/core/session/src/types.ts:27",
         "packages/core/session/src/types.ts:348",
         "packages/deliverables/workspace-changes/src/types.ts:6",
-        "packages/experimental/agent-team/src/types.ts:21",
-        "packages/experimental/agent-team/src/types.ts:33",
-        "packages/experimental/agent-team/src/types.ts:9",
+        "packages/experimental/agent-team/src/types.ts:12",
+        "packages/experimental/agent-team/src/types.ts:24",
+        "packages/experimental/agent-team/src/types.ts:36",
         "packages/goal/goal/src/types.ts:20",
         "packages/host/apiproxy/src/api/rpc.ts:19",
         "packages/interaction/commands/src/brand.ts:31",
@@ -46619,14 +47097,14 @@
         "packages/experimental/agent-team/src/types.ts#TeamMemberSnapshotV1"
       ],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:66"
+        "packages/experimental/agent-team/src/types.ts:69"
       ]
     },
     {
       "digest": "54de4759e70a805bdec293dcfbc01eba51781a2d9e007777f5bf0d65f72976d9",
       "names": [],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:228"
+        "packages/experimental/agent-team/src/types.ts:231"
       ]
     },
     {
@@ -46771,7 +47249,7 @@
       "digest": "5dd766ccd1702a1142ad8b4bd44f2242f8e8a6752669ad3de0a5d224329b1438",
       "names": [],
       "sources": [
-        "packages/compaction/compaction/src/types.ts:82"
+        "packages/compaction/compaction/src/types.ts:92"
       ]
     },
     {
@@ -46892,7 +47370,7 @@
         "packages/experimental/agent-team/src/types.ts#TeamMemberSnapshot"
       ],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:51"
+        "packages/experimental/agent-team/src/types.ts:54"
       ]
     },
     {
@@ -47313,7 +47791,7 @@
       "digest": "7a1a83b0dd7c3a67d46d2b703e204a69b1db4e596b867777c1dde1d9ac65662e",
       "names": [],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:235"
+        "packages/experimental/agent-team/src/types.ts:238"
       ]
     },
     {
@@ -47632,7 +48110,7 @@
         "packages/experimental/agent-team/src/types.ts#TeamMessageSnapshotV1"
       ],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:140"
+        "packages/experimental/agent-team/src/types.ts:143"
       ]
     },
     {
@@ -47678,7 +48156,7 @@
       "digest": "8ad45ad053b4d89f8865c17cc9ff3b8748e86045f3f0fb816269a34af2619141",
       "names": [],
       "sources": [
-        "packages/hooks/hook-protocol/src/types.ts:31"
+        "packages/hooks/hook-protocol/src/types.ts:27"
       ]
     },
     {
@@ -47707,7 +48185,7 @@
       "digest": "8c4526fee7905b8d17b80b27fe2fc61108b16fcb03337d977159cdbc19f83e04",
       "names": [],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:221"
+        "packages/experimental/agent-team/src/types.ts:224"
       ]
     },
     {
@@ -47942,8 +48420,12 @@
     },
     {
       "digest": "9947aa5938fe19a895298da412917acbf9ffb5093a73ab8baa257e6ae9e63a07",
-      "names": [],
-      "sources": []
+      "names": [
+        "packages/compaction/compaction/src/types.ts#CompactionSummaryRecord"
+      ],
+      "sources": [
+        "packages/compaction/compaction/src/types.ts:18"
+      ]
     },
     {
       "digest": "998f22585a5d73ec005365e203f07fc3b3a029e82323fdda3fd7f13b0a9639d0",
@@ -48045,8 +48527,8 @@
       "digest": "9e41386b3a0c9572b0d63078492ebb3997da7d3a830d44e0259418bd02f4bcb2",
       "names": [],
       "sources": [
-        "packages/compaction/compaction/src/types.ts:38",
-        "packages/compaction/compaction/src/types.ts:84"
+        "packages/compaction/compaction/src/types.ts:22",
+        "packages/compaction/compaction/src/types.ts:94"
       ]
     },
     {
@@ -48200,7 +48682,7 @@
         "packages/hooks/hook-protocol/src/types.ts#HookDialect"
       ],
       "sources": [
-        "packages/hooks/hook-protocol/src/types.ts:48"
+        "packages/hooks/hook-protocol/src/types.ts:44"
       ]
     },
     {
@@ -48226,6 +48708,13 @@
       "digest": "a7cf43ce7c2a4c038feed1885cd7a00d5c6ee2d90a7e0d56b46f78a3e1ca327f",
       "names": [],
       "sources": []
+    },
+    {
+      "digest": "a7e2f67e694252320140c018d65aa28e4067285da8763aa2e245f077804c300d",
+      "names": [],
+      "sources": [
+        "packages/compaction/compaction/src/types.ts:75"
+      ]
     },
     {
       "digest": "a81059ca06999da1e712414520c2c65e491d052fcf9640fae20aa38f0a5dc735",
@@ -48265,7 +48754,7 @@
       "digest": "a9427866376b691aace0ce25aa0e1bdec2a14156a05152947a467da3f7967cb9",
       "names": [],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:222"
+        "packages/experimental/agent-team/src/types.ts:225"
       ]
     },
     {
@@ -48431,6 +48920,11 @@
       "sources": []
     },
     {
+      "digest": "af468850378e995191eadffb8fca4aec2bcff6f5ce660494246f14119f2c0ec5",
+      "names": [],
+      "sources": []
+    },
+    {
       "digest": "af56aa1416b80b801c15fdf4e2353773647e79dafadb7f5a90078ac2d9350f2b",
       "names": [],
       "sources": []
@@ -48451,11 +48945,6 @@
     },
     {
       "digest": "aff60ef947c18b012644852bdd0d5bfe72065e061dd563787c76c646b4a10f6b",
-      "names": [],
-      "sources": []
-    },
-    {
-      "digest": "b0127044ab31a702bddfd785d345f5abd7a70876746e895ce443afa3e60ddf2d",
       "names": [],
       "sources": []
     },
@@ -48496,7 +48985,7 @@
       "digest": "b1ebd5cda47d90d980bb05bffc3f970c51537b9aff15b3bc3d639811727741b1",
       "names": [],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:214"
+        "packages/experimental/agent-team/src/types.ts:217"
       ]
     },
     {
@@ -48525,7 +49014,7 @@
         "packages/experimental/agent-team/src/types.ts#TeamTaskStatus"
       ],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:76"
+        "packages/experimental/agent-team/src/types.ts:79"
       ]
     },
     {
@@ -48773,7 +49262,7 @@
       "digest": "c024a36f1555607da300384ac7a79ef106d2044cfe75c915b6deb39e02de7dba",
       "names": [],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:213"
+        "packages/experimental/agent-team/src/types.ts:216"
       ]
     },
     {
@@ -48848,7 +49337,7 @@
       "digest": "c2a13242efc3bea4b36a843ddf1524ff4d33c765a71b582fa1fdbfa4fa148434",
       "names": [],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:206"
+        "packages/experimental/agent-team/src/types.ts:209"
       ]
     },
     {
@@ -48944,13 +49433,6 @@
       "digest": "ca085dba2c877feceebf3c62f9d39c6c2a4d2314d97b94b3927a780fe8fe2bb2",
       "names": [],
       "sources": []
-    },
-    {
-      "digest": "ca59530d1a4f3e191b4032bc4a20eded0d827db8b5a7efb27b3af9e9b456c6f2",
-      "names": [],
-      "sources": [
-        "packages/compaction/compaction/src/types.ts:72"
-      ]
     },
     {
       "digest": "cb1c8959e1726f82f9a3d2ef2bc90bf8c451a98fd56175e956022124c770c818",
@@ -49056,7 +49538,7 @@
         "packages/experimental/agent-team/src/types.ts#TeamMessageSource"
       ],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:148"
+        "packages/experimental/agent-team/src/types.ts:151"
       ]
     },
     {
@@ -49176,7 +49658,7 @@
       "digest": "da60ed58a8fa23d7aa4920ab5c1f4e3d28109cb0797ef9e5c8b125721b847582",
       "names": [],
       "sources": [
-        "packages/session/working-directory/src/index.ts:53"
+        "packages/session/working-directory/src/index.ts:54"
       ]
     },
     {
@@ -49295,7 +49777,7 @@
         "packages/experimental/agent-team/src/types.ts#TeamMemberPhase"
       ],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:48"
+        "packages/experimental/agent-team/src/types.ts:51"
       ]
     },
     {
@@ -49451,7 +49933,7 @@
       "digest": "ea08ec1df0c33108fd03345b9af199cf04dea450aa045d3c683f216311403403",
       "names": [],
       "sources": [
-        "packages/experimental/agent-team/src/types.ts:229"
+        "packages/experimental/agent-team/src/types.ts:232"
       ]
     },
     {

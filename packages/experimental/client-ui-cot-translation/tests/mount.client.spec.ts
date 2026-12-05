@@ -19,7 +19,7 @@ const sourceSessionId = SessionId('reasoning-source')
 async function fixture(failure = false, preferences: CotTranslationPreferences = { provider: 'bing', targetLanguage: 'auto' }) {
   const ctx = new Context(), unmount = vi.fn(async () => {})
   const listeners = new Map<string, Set<() => void>>()
-  let catalog: CotTranslationSnapshot = { maxTextChars: 12, availableProviders: ['bing', 'google'], preferences }
+  let catalog: CotTranslationSnapshot = { maxReasoningChars: 65_536, maxFragments: 32, maxTextChars: 12, availableProviders: ['bing', 'google'], preferences }
   class TestRemote extends Service {
     constructor() { super(ctx, 'remote') }
     $on(event: string, listener: () => void) {
@@ -131,9 +131,9 @@ it('registers translated reasoning and preferences, adopts accepted choices, and
     expect(b.ctx.slots.spec('conversation.chat.reasoning.body')).toMatchObject({ kind: 'single', scope: 'session' })
     const body = injectReasoning(entry, sourceSessionId)
     bodyFace(body)
-    expect(body.hooks.translationLimit.getSnapshot()).toBe(12)
+    expect(body.hooks.translationLimit.getSnapshot().maxTextChars).toBe(12)
     expect(body.hooks.preferences.getSnapshot()).toEqual({ provider: 'bing', targetLanguage: 'auto' })
-    b.setCatalog({ maxTextChars: 12, availableProviders: ['bing', 'google'], preferences: { provider: 'bing', targetLanguage: 'ja' } })
+    b.setCatalog({ maxReasoningChars: 65_536, maxFragments: 32, maxTextChars: 12, availableProviders: ['bing', 'google'], preferences: { provider: 'bing', targetLanguage: 'ja' } })
     b.scope.publish({ value: { provider: 'bing', targetLanguage: 'ja' } })
     await vi.waitFor(() => { expect(body.hooks.preferences.getSnapshot()).toEqual({ provider: 'bing', targetLanguage: 'ja' }) })
     expect(b.ctx.slots.entries('plugins.bundle.config')[0]?.options).toMatchObject({ key: '@deepseek-ai/dsh-experimental-cot-translation-bundle' })
@@ -202,14 +202,14 @@ it('does not install a reasoning renderer before authoritative metadata arrives,
     await vi.waitFor(() => { expect(b.limits).toHaveBeenCalledOnce() })
     expect(b.ctx.slots.entries('conversation.chat.reasoning.body')).toHaveLength(0)
     expect(b.translate).not.toHaveBeenCalled()
-    b.setCatalog({ maxTextChars: 4, availableProviders: ['bing', 'google'], preferences: { provider: 'google', targetLanguage: 'ja' } })
+    b.setCatalog({ maxReasoningChars: 65_536, maxFragments: 32, maxTextChars: 4, availableProviders: ['bing', 'google'], preferences: { provider: 'google', targetLanguage: 'ja' } })
     b.invalidate()
-    pending.resolve({ ok: true, value: { maxTextChars: 12, availableProviders: ['bing', 'google'], preferences: { provider: 'bing', targetLanguage: 'auto' } } })
+    pending.resolve({ ok: true, value: { maxReasoningChars: 65_536, maxFragments: 32, maxTextChars: 12, availableProviders: ['bing', 'google'], preferences: { provider: 'bing', targetLanguage: 'auto' } } })
     const dispose = await task
     const body = injectReasoning(b.ctx.slots.entries('conversation.chat.reasoning.body')[0]!, sourceSessionId)
     bodyFace(body)
     expect(body.hooks.preferences.getSnapshot()).toEqual({ provider: 'google', targetLanguage: 'ja' })
-    expect(body.hooks.translationLimit.getSnapshot()).toBe(4)
+    expect(body.hooks.translationLimit.getSnapshot().maxTextChars).toBe(4)
     expect(b.limits).toHaveBeenCalledTimes(2)
     await dispose()
   } finally { await b.ctx.fiber.dispose() }
@@ -225,13 +225,13 @@ it('refreshes accepted Host preferences and limits on invalidation and reconnect
     formFace(form)
     form.edit('provider', 'bing')
     expect(body.hooks.preferences.getSnapshot()).toEqual({ provider: 'google', targetLanguage: 'ja' })
-    b.setCatalog({ maxTextChars: 4, availableProviders: ['bing', 'google'], preferences: { provider: 'google', targetLanguage: 'ja' } })
+    b.setCatalog({ maxReasoningChars: 65_536, maxFragments: 32, maxTextChars: 4, availableProviders: ['bing', 'google'], preferences: { provider: 'google', targetLanguage: 'ja' } })
     b.invalidate()
-    await vi.waitFor(() => { expect(body.hooks.translationLimit.getSnapshot()).toBe(4) })
-    b.setCatalog({ maxTextChars: 8, availableProviders: ['bing', 'google'], preferences: { provider: 'bing', targetLanguage: 'zh' } })
+    await vi.waitFor(() => { expect(body.hooks.translationLimit.getSnapshot().maxTextChars).toBe(4) })
+    b.setCatalog({ maxReasoningChars: 65_536, maxFragments: 32, maxTextChars: 8, availableProviders: ['bing', 'google'], preferences: { provider: 'bing', targetLanguage: 'zh' } })
     b.ctx.emit('connection/reset')
     await vi.waitFor(() => { expect(body.hooks.preferences.getSnapshot()).toEqual({ provider: 'bing', targetLanguage: 'zh' }) })
-    expect(body.hooks.translationLimit.getSnapshot()).toBe(8)
+    expect(body.hooks.translationLimit.getSnapshot().maxTextChars).toBe(8)
     await dispose()
   } finally { await b.ctx.fiber.dispose() }
 })
@@ -247,7 +247,7 @@ it.each(['resolve', 'reject'] as const)('cancels setup, joins the pending read, 
     await vi.waitFor(() => { expect(querySignal.aborted).toBe(true) })
     expect(b.unmount).not.toHaveBeenCalled()
     if (outcome === 'resolve') pending.resolve({ ok: true,
-      value: { maxTextChars: 12, availableProviders: ['bing', 'google'], preferences: { provider: 'google', targetLanguage: 'ja' } } })
+      value: { maxReasoningChars: 65_536, maxFragments: 32, maxTextChars: 12, availableProviders: ['bing', 'google'], preferences: { provider: 'google', targetLanguage: 'ja' } } })
     else pending.reject(new Error('late metadata failure'))
     await disposing
     expect(b.ctx.slots.entries('conversation.chat.reasoning.body')).toHaveLength(0)
@@ -255,7 +255,7 @@ it.each(['resolve', 'reject'] as const)('cancels setup, joins the pending read, 
     expect(b.listeners.size).toBe(0)
     expect(b.unmount).toHaveBeenCalledOnce()
   } finally {
-    pending.resolve({ ok: true, value: { maxTextChars: 12, availableProviders: ['bing', 'google'], preferences: { provider: 'bing', targetLanguage: 'auto' } } })
+    pending.resolve({ ok: true, value: { maxReasoningChars: 65_536, maxFragments: 32, maxTextChars: 12, availableProviders: ['bing', 'google'], preferences: { provider: 'bing', targetLanguage: 'auto' } } })
     await b.ctx.fiber.dispose()
   }
 })
@@ -271,7 +271,7 @@ it('holds new fragments during metadata refresh and rejects stale routing or lim
     b.invalidate()
     const stale = body.translate({ text: 'private', provider: 'bing', targetLanguage: 'zh' }, new AbortController().signal)
     expect(b.translate).not.toHaveBeenCalled()
-    pending.resolve({ ok: true, value: { maxTextChars: 4, availableProviders: ['bing', 'google'], preferences: { provider: 'google', targetLanguage: 'ja' } } })
+    pending.resolve({ ok: true, value: { maxReasoningChars: 65_536, maxFragments: 32, maxTextChars: 4, availableProviders: ['bing', 'google'], preferences: { provider: 'google', targetLanguage: 'ja' } } })
     await expect(stale).rejects.toThrow('changed')
     await expect(body.translate({ text: 'private', provider: 'google', targetLanguage: 'ja' }, new AbortController().signal))
       .rejects.toThrow('changed')
@@ -281,7 +281,7 @@ it('holds new fragments during metadata refresh and rejects stale routing or lim
     expect(await body.translate({ text: 'word', provider: 'google', targetLanguage: 'ja' }, new AbortController().signal)).toBe('translated')
     await dispose()
   } finally {
-    pending.resolve({ ok: true, value: { maxTextChars: 12, availableProviders: ['bing', 'google'], preferences: { provider: 'bing', targetLanguage: 'auto' } } })
+    pending.resolve({ ok: true, value: { maxReasoningChars: 65_536, maxFragments: 32, maxTextChars: 12, availableProviders: ['bing', 'google'], preferences: { provider: 'bing', targetLanguage: 'auto' } } })
     await b.ctx.fiber.dispose()
   }
 })
@@ -297,12 +297,12 @@ it('rechecks the caller abort after a held metadata query completes', async () =
     const caller = new AbortController(), reason = new Error('cancelled before dispatch')
     const translated = body.translate({ text: 'private', provider: 'bing', targetLanguage: 'zh' }, caller.signal)
     caller.abort(reason)
-    pending.resolve({ ok: true, value: { maxTextChars: 12, availableProviders: ['bing', 'google'], preferences: { provider: 'bing', targetLanguage: 'auto' } } })
+    pending.resolve({ ok: true, value: { maxReasoningChars: 65_536, maxFragments: 32, maxTextChars: 12, availableProviders: ['bing', 'google'], preferences: { provider: 'bing', targetLanguage: 'auto' } } })
     await expect(translated).rejects.toBe(reason)
     expect(b.translate).not.toHaveBeenCalled()
     await dispose()
   } finally {
-    pending.resolve({ ok: true, value: { maxTextChars: 12, availableProviders: ['bing', 'google'], preferences: { provider: 'bing', targetLanguage: 'auto' } } })
+    pending.resolve({ ok: true, value: { maxReasoningChars: 65_536, maxFragments: 32, maxTextChars: 12, availableProviders: ['bing', 'google'], preferences: { provider: 'bing', targetLanguage: 'auto' } } })
     await b.ctx.fiber.dispose()
   }
 })
@@ -348,16 +348,16 @@ it.each(['resolve', 'reject'] as const)('joins an in-flight refresh and excludes
     await vi.waitFor(() => { expect(signal.aborted).toBe(true) })
     expect(b.unmount).not.toHaveBeenCalled()
     if (outcome === 'resolve') pending.resolve({ ok: true,
-      value: { maxTextChars: 4, availableProviders: ['bing', 'google'], preferences: { provider: 'google', targetLanguage: 'ja' } } })
+      value: { maxReasoningChars: 65_536, maxFragments: 32, maxTextChars: 4, availableProviders: ['bing', 'google'], preferences: { provider: 'google', targetLanguage: 'ja' } } })
     else pending.reject(new Error('late refresh failure'))
     await disposing
     expect(body.hooks.preferences.getSnapshot()).toEqual({ provider: 'bing', targetLanguage: 'auto' })
-    expect(body.hooks.translationLimit.getSnapshot()).toBe(12)
+    expect(body.hooks.translationLimit.getSnapshot().maxTextChars).toBe(12)
     await expect(body.translate({ text: 'private', provider: 'bing', targetLanguage: 'zh' }, new AbortController().signal))
       .rejects.toThrow('changed')
     expect(b.unmount).toHaveBeenCalledOnce()
   } finally {
-    pending.resolve({ ok: true, value: { maxTextChars: 12, availableProviders: ['bing', 'google'], preferences: { provider: 'bing', targetLanguage: 'auto' } } })
+    pending.resolve({ ok: true, value: { maxReasoningChars: 65_536, maxFragments: 32, maxTextChars: 12, availableProviders: ['bing', 'google'], preferences: { provider: 'bing', targetLanguage: 'auto' } } })
     await b.ctx.fiber.dispose()
   }
 })
@@ -374,13 +374,13 @@ it('retains an invalidation raised synchronously while a refreshed snapshot is b
     unsubscribe = body.hooks.preferences.subscribe(() => {
       if (invalidated) return
       invalidated = true
-      b.setCatalog({ maxTextChars: 4, availableProviders: ['bing', 'google'], preferences: { provider: 'bing', targetLanguage: 'ja' } })
+      b.setCatalog({ maxReasoningChars: 65_536, maxFragments: 32, maxTextChars: 4, availableProviders: ['bing', 'google'], preferences: { provider: 'bing', targetLanguage: 'ja' } })
       b.invalidate()
     })
-    b.setCatalog({ maxTextChars: 8, availableProviders: ['bing', 'google'], preferences: { provider: 'google', targetLanguage: 'ja' } })
+    b.setCatalog({ maxReasoningChars: 65_536, maxFragments: 32, maxTextChars: 8, availableProviders: ['bing', 'google'], preferences: { provider: 'google', targetLanguage: 'ja' } })
     b.invalidate()
     await vi.waitFor(() => { expect(body.hooks.preferences.getSnapshot()).toEqual({ provider: 'bing', targetLanguage: 'ja' }) })
-    expect(body.hooks.translationLimit.getSnapshot()).toBe(4)
+    expect(body.hooks.translationLimit.getSnapshot().maxTextChars).toBe(4)
     expect(b.limits).toHaveBeenCalledTimes(3)
     await dispose()
   } finally { unsubscribe?.(); await b.ctx.fiber.dispose() }
@@ -389,7 +389,7 @@ it('retains an invalidation raised synchronously while a refreshed snapshot is b
 
 it('advertises eligible paid routes without changing Bing selection or sending a translation', async () => {
   const b = await fixture()
-  b.setCatalog({ maxTextChars: 12, availableProviders: ['bing', 'google', 'deepseek-account', 'deepseek-official'],
+  b.setCatalog({ maxReasoningChars: 65_536, maxFragments: 32, maxTextChars: 12, availableProviders: ['bing', 'google', 'deepseek-account', 'deepseek-official'],
     preferences: { provider: 'bing', targetLanguage: 'auto' } })
   try {
     const dispose = await mountTranslation(b.ctx, contribution)
@@ -406,7 +406,7 @@ it('advertises eligible paid routes without changing Bing selection or sending a
 
 it.each(['deepseek-account', 'deepseek-official'] as const)('binds selected paid route %s and delegates unavailable cache lookup to the Host', async (provider) => {
   const b = await fixture(false, { provider, targetLanguage: 'auto' })
-  const catalog: CotTranslationSnapshot = { maxTextChars: 12,
+  const catalog: CotTranslationSnapshot = { maxReasoningChars: 65_536, maxFragments: 32, maxTextChars: 12,
     availableProviders: ['bing', 'google', 'deepseek-account', 'deepseek-official'], preferences: { provider, targetLanguage: 'auto' } }
   b.setCatalog(catalog)
   try {
@@ -436,7 +436,7 @@ it.each(['llm/adapters-updated', 'credentials/reference-updated'])('refreshes el
     const settings = b.ctx.slots.entries('plugins.bundle.config')[0]!.inject!()
     const hooks = settings.hooks as { availableProviders: { getSnapshot: () => readonly string[] } }
     expect(hooks.availableProviders.getSnapshot()).toEqual(['bing', 'google'])
-    b.setCatalog({ maxTextChars: 12, availableProviders: ['bing', 'google', 'deepseek-official'],
+    b.setCatalog({ maxReasoningChars: 65_536, maxFragments: 32, maxTextChars: 12, availableProviders: ['bing', 'google', 'deepseek-official'],
       preferences: { provider: 'bing', targetLanguage: 'auto' } })
     b.emitEvent(event)
     await vi.waitFor(() => { expect(hooks.availableProviders.getSnapshot()).toContain('deepseek-official') })

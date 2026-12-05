@@ -296,6 +296,29 @@ describe('SubagentModelSelectionConfig', () => {
     await ctx.fiber.dispose()
   })
 
+  it('withdraws live Agent definitions before the standing tool is reloaded', async () => {
+    const ctx = await boot(false)
+    try {
+      const preset = createScope(ctx, { preset: 'standard' })
+      const config = { provider: 'spawn', modelSelectionSettings: true, backgroundMode: 'continuable' as const }
+      const fiber = await preset.ctx.plugin(tool, config)
+      await ctx.settings.update(SUBAGENT_MODEL_SELECTION_SETTINGS_NAMESPACE, { enabled: true, allowedModels: ALLOWED_MODELS })
+      const handles = await Promise.all(['first', 'second'].map(id => ctx.agents.create({
+        sessionId: SessionId(id),
+        setup: (agentCtx) => { bindScopeParent(scopeOf(agentCtx)!, scopeOf(preset.ctx)!) },
+      })))
+      for (const { agent } of handles) expect(selectable(ctx, agent)).toBe(true)
+      await fiber.dispose()
+      for (const { agent } of handles) {
+        expect(ctx.tools.schemas(agent).map(schema => schema.name)).not.toContain('subagent')
+      }
+      await preset.ctx.plugin(tool, config)
+      for (const { agent } of handles) expect(selectable(ctx, agent)).toBe(true)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('releases a shared-preset installation reservation after policy selection fails', async () => {
     const ctx = await boot(false)
     const preset = createScope(ctx, { preset: 'standard' })

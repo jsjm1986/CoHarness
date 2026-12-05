@@ -141,6 +141,7 @@ const tunnelAccess = new GatewayTunnelAccess({
   startupTimeoutMs: cfg.tunnelStartupTimeoutMs, closeTimeoutMs: cfg.tunnelCloseTimeoutMs, probeIntervalMs: cfg.tunnelProbeIntervalMs,
   organizationId: context.organizationId, nodeId: context.nodeId, target: `http://127.0.0.1:${cfg.port}`, stateDir: cfg.tunnelStateDir,
   resolveBinary: async () => ({ path: join(root, 'cloudflared-fixture'), version: 'fixture', source: 'env' }),
+  authorizeAdministrator: id => repository.authorizeAdministrator(id),
   spawnNamed: (bin, token, options) => { cloudflareCalls.namedAllocations++; return spawnNamedTunnel(bin, token, options) },
   fetchImpl: (url, init) => { const path = new URL(url); return fetch(`http://127.0.0.1:${cloudflare.address().port}${path.pathname}${path.search}`, init) },
 })

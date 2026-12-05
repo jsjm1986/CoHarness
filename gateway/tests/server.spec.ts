@@ -1,4 +1,6 @@
+import { PushRegistrationError } from '../src/push-notifications.ts'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { RESOURCE_INGRESS_TIMING_HEADER } from '@deepseek-ai/dsh-resource-budget/wire'
@@ -27,6 +29,7 @@ import { PostgresCheckoutQueueFullError } from '../src/postgres/database.ts'
 import { PostgresCollaborationService } from '../src/postgres/collaboration-service.ts'
 import { PostgresProjectService } from '../src/postgres/project-service.ts'
 import { MAX_PASSWORD_LENGTH } from '../src/password.ts'
+import { writeBootstrapAdminPassword } from '../src/bootstrap-admin.ts'
 import type { AccessInvalidationSubject } from '../src/access-invalidation.ts'
 import { GatewayRuntimeRouter, LocalRuntimeAdapter } from '../src/runtime-router.ts'
 import type { RuntimeCatalogEntry, RuntimeId, RuntimeNodeId } from '../src/runtime-catalog.ts'
@@ -147,6 +150,21 @@ async function login(base: string, username: string, password: string): Promise<
   return cookie.split(';')[0] ?? ''
 }
 
+it.each([
+  ['127.0.0.1,10.0.0.3', '198.51.100.7'],
+  ['', '127.0.0.1'],
+])('records administrator operations using only the configured reverse proxies (%s)', async (proxies, ip) => {
+  const { deps, base } = await setup({ HGW_TRUSTED_PROXIES: proxies })
+  const cookie = await login(base, 'root-admin', 'pw-12345678')
+  const response = await fetch(`${base}/admin/api/users`, {
+    method: 'POST', headers: { cookie, origin: base, 'content-type': 'application/json', 'x-forwarded-for': '192.0.2.99, 198.51.100.7, 10.0.0.3' },
+    body: JSON.stringify({ username: 'audit-fixture', password: 'fixture-password' }),
+  })
+  expect(response.status).toBe(200)
+  await response.arrayBuffer()
+  expect(await deps.audit.query({ action: 'admin.users' })).toMatchObject([{ ip }])
+})
+
 it('serves stopped project decisions to the exact signed-in account and never starts the Runtime', async () => {
   const { deps, base } = await setup({}, {}, undefined, conversationEnvironment)
   const start = vi.spyOn(deps.instances, 'ensureRunning')
@@ -171,6 +189,7 @@ it('serves stopped project decisions to the exact signed-in account and never st
   const page = await get('/account/project-handoff' + query, cookie)
   expect(page.status).toBe(200)
   expect(page.headers.get('cache-control')).toContain('no-store')
+  expect(page.headers.get('content-security-policy')).toBe("frame-ancestors 'self'")
   expect(await page.text()).toContain('/account/api/project-decisions')
   const response = await get(path + query + '&sessionId=s', cookie)
   expect(await response.json()).toEqual({ decisions: [decision] })
@@ -1329,6 +1348,18 @@ describe('gateway server', () => {
       token: 'jpush-token', platform: 'android', provider: 'jpush',
     })
 
+    const previousRegistrationId = '018f8c3e-9d74-7f2e-b4a1-2c3d4e5f6a7b'
+    registerDevice.mockRejectedValueOnce(new PushRegistrationError('push-device-limit'))
+    const full = await fetch(`${base}/account/api/push-devices`, {
+      method: 'POST', headers: { cookie, origin: base, 'content-type': 'application/json' },
+      body: JSON.stringify({ token: 'fixture-token', platform: 'android', previousRegistrationId }),
+    })
+    expect(full.status).toBe(409)
+    expect(await full.json()).toEqual({ error: 'push-device-limit' })
+    expect(registerDevice).toHaveBeenLastCalledWith(1, {
+      token: 'fixture-token', platform: 'android', provider: 'fcm', previousRegistrationId,
+    })
+
     const invalid = await fetch(`${base}/account/api/push-devices`, {
       method: 'POST',
       headers: { cookie, origin: base, 'content-type': 'application/json' },
@@ -1450,6 +1481,47 @@ describe('gateway server', () => {
     expect(proxied.status).toBe(503)
   })
 
+  it('asks for the current password on ordinary changes and retires only the matching bootstrap file', async () => {
+    const { deps, base } = await setup()
+    const path = deps.cfg.bootstrapAdminPasswordFile
+    await writeBootstrapAdminPassword(path, 'bootstrap-fixture-password')
+    await deps.users.create({ username: 'admin', password: 'bootstrap-fixture-password', role: 'admin' })
+    await deps.users.create({ username: 'member', password: 'member-fixture-password' })
+    const normal = await login(base, 'root-admin', 'pw-12345678')
+    const other = await login(base, 'root-admin', 'pw-12345678')
+    const member = await login(base, 'member', 'member-fixture-password')
+    const initial = await login(base, 'admin', 'bootstrap-fixture-password')
+    const submit = (cookie: string, currentPassword?: string) => fetch(`${base}/account/password`, {
+      method: 'POST', redirect: 'manual', headers: { cookie, origin: base },
+      body: new URLSearchParams({ password: 'new-fixture-password', ...currentPassword === undefined ? {} : { currentPassword } }),
+    })
+    const ordinaryForm = await fetch(`${base}/account/password`, { headers: { cookie: normal } }).then(response => response.text())
+    expect(ordinaryForm).toContain('autocomplete="current-password"')
+    expect(ordinaryForm).toContain('autocomplete="new-password"')
+    const initialForm = await fetch(`${base}/account/password`, { headers: { cookie: initial } }).then(response => response.text())
+    expect(initialForm).not.toContain('name="currentPassword"')
+    const missing = await submit(normal), wrong = await submit(normal, 'wrong-fixture-password')
+    expect(await missing.text()).toContain('id="current-password"')
+    expect(await wrong.text()).toContain('aria-invalid="true"')
+    const ordinary = await submit(normal, 'pw-12345678')
+    const authorized = await fetch(`${base}/account/password`, { headers: { cookie: normal } })
+    const revoked = await fetch(`${base}/account/password`, { headers: { cookie: other }, redirect: 'manual' })
+    expect(authorized.status).toBe(200)
+    expect(revoked.status).toBe(401)
+    await Promise.all([authorized.arrayBuffer(), revoked.arrayBuffer()])
+    const firstMember = await submit(member)
+    expect(await readFile(path, 'utf8')).toBe('bootstrap-fixture-password\n')
+    const firstAdmin = await submit(initial)
+    await expect(readFile(path, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+    const statuses = [missing, wrong, ordinary, firstMember, firstAdmin].map(response => response.status)
+    expect(statuses).toEqual([403, 403, 302, 302, 302])
+    await expect([
+      '# Browser password changes', '', 'ordinaryCurrentPassword=true', 'forcedCurrentPassword=false',
+      `missing=${statuses[0]}`, `wrong=${statuses[1]}`, `ordinary=${statuses[2]}`, `forcedMember=${statuses[3]}`,
+      `forcedBootstrapAdmin=${statuses[4]}`, `currentSession=${authorized.status}`, `otherSession=${revoked.status}`, '',
+    ].join('\n')).toMatchFileSnapshot(join(import.meta.dirname, 'snapshots/auth/change-password.expected.md'))
+  })
+
   it('keeps an active browser session until its absolute expiry', async ({ signal }) => {
     vi.useFakeTimers({ toFake: ['Date'] })
     try {
@@ -1553,7 +1625,7 @@ describe('gateway server', () => {
   it.for(['zh', 'en'] as const)('keeps an overlong password error on the %s password form', async (language, { signal }) => {
     const { deps, base } = await setup()
     const cookie = await login(base, 'root-admin', 'pw-12345678')
-    const mutate = vi.spyOn(deps.users, 'changeOwnPassword')
+    const mutate = vi.spyOn(deps.users, 'changeBrowserPassword')
     const response = await fetch(`${base}/account/password`, {
       method: 'POST', redirect: 'manual', signal,
       headers: { cookie: `${cookie}; hgw_lang=${language}`, origin: base, 'content-type': 'application/x-www-form-urlencoded' },
@@ -1909,6 +1981,49 @@ describe('gateway server', () => {
     expect(personal.status).toBe(204)
     expect(personal.headers.get('set-cookie')).toContain('hgw_scope=personal')
     expect(ensureRunning).toHaveBeenNthCalledWith(2, expect.objectContaining({ id: 1, username: 'root-admin' }), 'explicit')
+
+    const prepared = await fetch(`${base}/account/api/scope/prepare`, {
+      method: 'POST',
+      headers: { cookie, origin: base, 'content-type': 'application/json' },
+      body: JSON.stringify({ kind: 'project', projectId: 42 }),
+    })
+    expect(prepared.status).toBe(204)
+    expect(prepared.headers.get('set-cookie')).toBeNull()
+    const navigation = await fetch(`${base}/account/runtime/start`, {
+      method: 'POST', redirect: 'manual',
+      headers: { cookie, origin: base, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ kind: 'project', projectId: '42' }),
+    })
+    expect(navigation.status).toBe(302)
+    expect(navigation.headers.get('set-cookie')).toContain('hgw_scope=project:42')
+
+    const pinned = await fetch(`${base}/account/runtime/start?dshPrincipal=1`, {
+      method: 'POST', redirect: 'manual', headers: { cookie, origin: base },
+      body: new URLSearchParams({ kind: 'personal' }),
+    })
+    expect(pinned.status).toBe(302)
+    expect(pinned.headers.get('set-cookie')).toContain('hgw_scope=personal')
+  })
+
+  it.each(['application/json', 'text/html'])('refuses runtime form navigation for a different expected account as %s', async (accept) => {
+    const { deps, base } = await setup()
+    const expected = await deps.users.create({ username: 'scope-form-owner', password: 'pw-12345678', role: 'user' })
+    const ensureRunning = vi.spyOn(deps.instances, 'ensureRunning').mockResolvedValue({ port: 43200, generation: 1 })
+    const cookie = await login(base, 'root-admin', 'pw-12345678')
+    const action = `${base}/account/runtime/start?${new URLSearchParams({ dshPrincipal: String(expected.id) })}`
+    const result = await fetch(action, {
+      method: 'POST', redirect: 'manual', headers: { cookie, origin: base, accept },
+      body: new URLSearchParams({ kind: 'personal' }),
+    })
+
+    expect(result.status).toBe(409)
+    expect(result.headers.has('set-cookie')).toBe(false)
+    expect(ensureRunning).not.toHaveBeenCalled()
+    if (accept === 'text/html') {
+      expect(await result.text()).toContain('role="alert"')
+    } else {
+      expect(await result.json()).toEqual({ error: 'account-changed' })
+    }
   })
 
   it('keeps the current scope when the selected runtime cannot start', async () => {

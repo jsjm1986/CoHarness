@@ -100,6 +100,9 @@ type StubMode =
   | 'spawn-error'
   | 'send-error'
   | 'prompt-after-idle'
+  | 'drain-completion'
+  | 'drain-torn'
+  | 'drain-flood'
   | 'incremental-fallback'
   | 'empty-page-after-latest'
   | 'paged-scrollback'
@@ -115,6 +118,7 @@ class StubTerminalSession implements TerminalBackendSession {
   readonly pid = 123
   statusValue: TerminalSessionStatus = { kind: 'running' }
   scrollback = this.motd
+  syntaxReported = false
   closed: string[] = []
   mode: StubMode
   sends = 0
@@ -158,13 +162,19 @@ class StubTerminalSession implements TerminalBackendSession {
         this.scrollback += output
         return this.operation(Promise.resolve(this.result(output, 'inferred_idle')))
       }
-      const output = `pwsh: syntax error\n${this.motd}`
+      // The shell answers the broken line once; empty observer sends after
+      // that produce nothing new, exactly like a real shell idling at its
+      // repainted prompt.
+      const output = this.syntaxReported ? '' : `pwsh: syntax error\n${this.motd}`
+      this.syntaxReported = true
       this.scrollback += output
       return this.operation(Promise.resolve(this.result(output, 'stdin_read')))
     }
     if (this.mode === 'prompt-only' || this.mode === 'prompt-crlf') {
       const newline = this.mode === 'prompt-crlf' ? '\r\n' : '\n'
-      const output = `pwsh: syntax error${newline}${this.motd}${newline}`
+      // Only the submitted line produces the error and reprompt; empty
+      // observer sends leave the idle shell's scrollback untouched.
+      const output = request.text.length > 0 ? `pwsh: syntax error${newline}${this.motd}${newline}` : ''
       this.scrollback += output
       return this.operation(Promise.resolve(this.result(output, 'stdin_read')))
     }
@@ -220,6 +230,46 @@ class StubTerminalSession implements TerminalBackendSession {
       this.scrollback += output
       return this.operation(Promise.resolve(this.result(output, 'stdin_read')))
     }
+    if (this.mode === 'drain-flood') {
+      // An unbounded producer keeps the capture growing through every drain
+      // read without ever printing the end marker; only the command deadline
+      // ends the wait.
+      const start = START_PATTERN.exec(request.text)?.[0]
+      const output = request.text.length > 0 ? `${start ?? ''}\n` : ''
+      this.scrollback += output
+      return this.operation(Promise.resolve(this.result(output, 'stdin_read')))
+    }
+    if (this.mode === 'drain-torn') {
+      // The end marker arrives through the drain without its status digits,
+      // so even a completed capture cannot extract a status line.
+      if (request.text.length > 0) {
+        const start = START_PATTERN.exec(request.text)?.[0]
+        const end = END_PATTERN.exec(request.text)?.[0]
+        const output = `${start ?? ''}\n`
+        this.scrollback += output
+        const completion = `torn output\n${end ?? ''}\n`
+        setTimeout(() => { this.scrollback += completion }, 5)
+        return this.operation(Promise.resolve(this.result(output, 'stdin_read')))
+      }
+      return this.operation(Promise.resolve(this.result('', 'stdin_read')))
+    }
+    if (this.mode === 'drain-completion') {
+      // The end marker's bytes are still in flight when the premature
+      // stdin_read settles: the first send captures only the start, and the
+      // completion reaches the scrollback through the drain reads.
+      if (request.text.length > 0) {
+        const start = START_PATTERN.exec(request.text)?.[0]
+        const end = END_PATTERN.exec(request.text)?.[0]
+        const output = `${start ?? ''}\n`
+        this.scrollback += output
+        const completion = `full output\n${end ?? ''}0\n${this.motd}`
+        // The settle-to-first-read gap is synchronous, so a short timer keeps
+        // the in-flight completion invisible until the drain pause reads.
+        setTimeout(() => { this.scrollback += completion }, 5)
+        return this.operation(Promise.resolve(this.result(output, 'stdin_read')))
+      }
+      return this.operation(Promise.resolve(this.result('', 'stdin_read')))
+    }
     const commandOutput = this.mode === 'large'
       ? this.largeOutput
       : this.mode === 'nonzero' ? ''
@@ -251,6 +301,7 @@ class StubTerminalSession implements TerminalBackendSession {
     if (this.mode === 'empty-page-after-latest' && (request.offset ?? 0) > 0) {
       return { text: '', totalLines: 2, lineBegin: 1, lineEnd: 1, truncated: false }
     }
+    if (this.mode === 'drain-flood') this.scrollback += `${this.scrollback.split('\n').length}\n`
     const lines = this.scrollback.split('\n')
     if (this.mode === 'paged-scrollback') {
       const offset = request.offset ?? 0
@@ -586,6 +637,31 @@ describe('tool-pwsh-persistent', () => {
     expect(result).not.toContain('DSH_PERSISTENT_PWSH_START')
   })
 
+  it('completes through the in-flight drain when the end marker arrives after a premature stdin_read', async () => {
+    const { ctx, owner, stub } = await setup({ backendType: 'stub' })
+    await call(ctx, owner, 'warm up')
+    stub.sessions[0]!.mode = 'drain-completion'
+    const result = text(await call(ctx, owner, 'flooding'))
+    expect(result).toBe('full output')
+    expect(result).not.toContain('beginning of this command output was dropped')
+  })
+
+  it('falls back to partial output when the drained end marker has no status digits', async () => {
+    const { ctx, owner, stub } = await setup({ backendType: 'stub' })
+    await call(ctx, owner, 'warm up')
+    stub.sessions[0]!.mode = 'drain-torn'
+    const result = text(await call(ctx, owner, 'torn'))
+    expect(result).toContain('torn output')
+  })
+
+  it('ends an unbounded drain flood at the command deadline', async () => {
+    const { ctx, owner, stub } = await setup({ backendType: 'stub', timeoutMs: 60 })
+    await call(ctx, owner, 'warm up')
+    stub.sessions[0]!.mode = 'drain-flood'
+    const result = text(await call(ctx, owner, 'flood'))
+    expect(result).toContain('timed out')
+  }, 15_000)
+
   it('does not attribute old scrollback truncation to a complete current command', async () => {
     const { ctx, owner, stub } = await setup({ backendType: 'stub', maxOutputChars: 1_000 })
     await call(ctx, owner, 'warm up')
@@ -787,6 +863,71 @@ describe('tool-pwsh-persistent', () => {
     expect(stub.sessions[0]?.closed).toContain('persistent pwsh send failed')
     expect(text(await call(ctx, owner, 'recovers'))).toBe('hello from stub')
     expect(stub.sessions).toHaveLength(2)
+  })
+
+  it('finishes a failed shell close before spawning a replacement', async () => {
+    const { ctx, owner, stub } = await setup()
+    await call(ctx, owner, 'warm up')
+    const first = stub.sessions[0]!
+    const close = vi.spyOn(first, 'close')
+      .mockRejectedValueOnce(new Error('temporary terminal close failure'))
+      .mockRejectedValueOnce(new Error('terminal is still closing'))
+    first.mode = 'send-error'
+    expect(text(await call(ctx, owner, 'fails'))).toContain('temporary terminal close failure')
+    expect(text(await call(ctx, owner, 'still closing'))).toContain('terminal is still closing')
+    expect(stub.sessions).toHaveLength(1)
+    expect(first.sends).toBe(2)
+
+    expect(text(await call(ctx, owner, 'recovery'))).toBe('hello from stub')
+    expect(text(await call(ctx, owner, 'reuse'))).toBe('hello from stub')
+    expect(close).toHaveBeenLastCalledWith('persistent pwsh retrying shell cleanup')
+    expect(stub.sessions).toHaveLength(2)
+    expect(ctx.terminals.list(owner)).toHaveLength(1)
+  })
+
+  it('reports failed shell closes at disposal and still closes other owners', async () => {
+    const { ctx, owner, stub, fiber } = await setup()
+    await call(ctx, owner, 'warm up')
+    const other = await agent(ctx, undefined)
+    await call(ctx, other, 'warm up')
+    const failure = new Error('terminal close failed')
+    vi.spyOn(stub.sessions[0]!, 'close').mockRejectedValueOnce(failure)
+    const report = vi.spyOn(fiber.ctx.logger, 'error').mockImplementation(() => {})
+    try {
+      await fiber.dispose()
+      expect(report).toHaveBeenCalledWith(expect.objectContaining({
+        message: 'persistent pwsh shell cleanup failed', errors: [failure],
+      }))
+      expect(ctx.terminals.list(owner)).toHaveLength(1)
+      expect(ctx.terminals.list(other)).toEqual([])
+    } finally { report.mockRestore() }
+  })
+
+  it('releases the owner cache effect when a persistent shell tool is reloaded', async () => {
+    const { ctx, owner, stub, fiber } = await setup()
+    const toolEffects = () => owner.ctx.fiber.getEffects().filter(effect => effect.label === 'tool-pwsh-persistent owner cache cleanup')
+    expect((await call(ctx, owner, 'pwd')).isError).not.toBe(true)
+    expect(toolEffects()).toHaveLength(1)
+    await fiber.dispose()
+    expect(toolEffects()).toEqual([])
+    expect(stub.sessions[0]?.closed).toEqual(['tool-pwsh-persistent disposed'])
+    expect(ctx.terminals.list(owner)).toEqual([])
+
+    const replacement = await ctx.plugin(ToolPwshPersistent, { backendType: 'stub' })
+    expect((await call(ctx, owner, 'pwd')).isError).not.toBe(true)
+    expect(stub.sessions).toHaveLength(2)
+    await replacement.dispose()
+    expect(toolEffects()).toEqual([])
+  })
+
+  it('closes the shell when its owner scope ends before plugin disposal', async () => {
+    const { ctx, owner, stub, fiber } = await setup()
+    await call(ctx, owner, 'warm up')
+    await owner.ctx.fiber.dispose()
+    expect(ctx.terminals.list(owner)).toEqual([])
+    expect(stub.sessions[0]?.closed).toHaveLength(1)
+    await fiber.dispose()
+    expect(stub.sessions[0]?.closed).toHaveLength(1)
   })
 
   it('cancels and awaits a pending shell spawn when the plugin is disposed', async () => {

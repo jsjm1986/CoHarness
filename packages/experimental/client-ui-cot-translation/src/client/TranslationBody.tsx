@@ -4,6 +4,7 @@ import { Button, IconLoadingOutline16 } from '@deepseek-ai/dsh-client-ui-primiti
 import type { LocaleSnapshot } from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { HostObservable, InjectFace, PropsLocale, PropsRenderFactories, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { CotTranslationLimits } from '../types.ts'
 import type { CotTranslationPreferences } from '../preferences.ts'
 import { ReasoningTranslation, type TranslateText, type TranslationState } from './translation.ts'
 import { NS } from './locales.ts'
@@ -14,7 +15,7 @@ export interface TranslationBodyInjected {
   hooks: {
     preferences: HostObservable<CotTranslationPreferences>
     translationLocale: HostObservable<LocaleSnapshot>
-    translationLimit: HostObservable<number>
+    translationLimit: HostObservable<CotTranslationLimits>
   }
   translate: TranslateText
 }
@@ -31,28 +32,32 @@ export function TranslationBody(props: TranslationBodyProps) {
   const { text, running, translate, t, renderFactorySlot } = props
   const preferences = props.usePreferences(value => value)
   const locale = props.useTranslationLocale(value => value.active)
-  const maxTextChars = props.useTranslationLimit(value => value)
+  const maxTextChars = props.useTranslationLimit(value => value.maxTextChars)
+  const maxReasoningChars = props.useTranslationLimit(value => value.maxReasoningChars)
+  const maxFragments = props.useTranslationLimit(value => value.maxFragments)
   const targetLanguage = preferences.targetLanguage === 'auto' ? locale : preferences.targetLanguage
   const [state, setState] = useState<TranslationState>({ text, pending: false, failed: false })
   const [original, setOriginal] = useState(false)
   const translation = useRef<ReasoningTranslation | undefined>(undefined)
   useEffect(() => {
-    const controller = new ReasoningTranslation({ provider: preferences.provider, targetLanguage }, maxTextChars, translate, setState)
+    const controller = new ReasoningTranslation({ provider: preferences.provider, targetLanguage },
+      { maxTextChars, maxReasoningChars, maxFragments }, translate, setState)
     translation.current = controller
     return () => { controller.dispose(); translation.current = undefined }
-  }, [preferences.provider, targetLanguage, maxTextChars, translate])
+  }, [preferences.provider, targetLanguage, maxTextChars, maxReasoningChars, maxFragments, translate])
   useEffect(() => { translation.current?.update(text, running) },
-    [text, running, preferences.provider, targetLanguage, maxTextChars, translate])
+    [text, running, preferences.provider, targetLanguage, maxTextChars, maxReasoningChars, maxFragments, translate])
   const labels = useMemo(() => ({ code: { copyLabel: t('copy'), copiedLabel: t('copied'),
     toolbarLabels: { codeLabel: t('codeTitle'), wrapLabel: t('wrap'), unwrapLabel: t('unwrap') } }, footnotes: t('footnotes') }), [t])
-  const showOriginal = original || state.failed
+  const showOriginal = original || state.failed || state.limited === true
   const actionLabel = t(showOriginal ? 'translation' : 'original')
-  return <div data-cot-translation="true" data-translation-state={state.failed ? 'failed' : state.pending ? 'pending' : 'ready'}
+  return <div data-cot-translation="true" data-translation-state={state.limited ? 'limited' : state.failed ? 'failed' : state.pending ? 'pending' : 'ready'}
     data-translation-view={showOriginal ? 'original' : 'translated'}>
     <div className={css.toolbar}>
-      <Button className={css.viewToggle} size="sm" variant="ghost" disabled={state.failed}
+      <Button className={css.viewToggle} size="sm" variant="ghost" disabled={state.failed || state.limited}
         onClick={() => { setOriginal(!showOriginal) }}>{actionLabel}</Button>
       {state.pending && <span role="status" aria-label={t('translating')}><IconLoadingOutline16 size={14} className={css.spinner} /></span>}
+      {state.limited && <span role="status">{t('limited')}</span>}
       {state.failed && <><span className={css.failure} role="status">{t('failed')}</span>
         <Button size="sm" variant="ghost" onClick={() => { translation.current?.retry() }}>{t('retry')}</Button></>}
     </div>

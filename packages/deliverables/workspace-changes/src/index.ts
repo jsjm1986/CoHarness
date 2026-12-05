@@ -142,6 +142,7 @@ export function apply(ctx: Context, config: Config): void {
   const recorders = new Map<Session, TurnRecorder>()
   const byId = new Map<SessionId, TurnRecorder>()
   const retiring = new Set<Promise<void>>()
+  const probing = new Set<Promise<void>>()
   const forget = (session: Session): Promise<void> => {
     const recorder = recorders.get(session)
     recorders.delete(session)
@@ -156,7 +157,7 @@ export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => async () => {
     lifetime.abort()
     for (const session of [...recorders.keys()]) void forget(session)
-    const results = await Promise.allSettled([...retiring])
+    const [results] = await Promise.all([Promise.allSettled([...retiring]), Promise.allSettled([...probing])])
     const failures = results.filter((result): result is PromiseRejectedResult => result.status === 'rejected')
     /* v8 ignore next -- retiring disposal rejects only under the POSIX-gated cleanup-failure suite. */
     if (failures.length > 0) throw new AggregateError(failures.map(result => result.reason as unknown), 'Workspace snapshot cleanup failed')
@@ -265,10 +266,15 @@ export function apply(ctx: Context, config: Config): void {
       SessionProjectionStateMap['workspace-review-storage']
     const initial = turn === 1 && !storageRechecked.has(agent.session) ? reviewState() : undefined
     const probeStorage = async (requiredBytes: number): Promise<void> => {
-      if (timing === undefined) return store.probe(agent.id, requiredBytes)
+      lifetime.signal.throwIfAborted()
       const started = performance.now()
-      try { await store.probe(agent.id, requiredBytes, timing.storage) }
-      finally { timing.storageProbeMs += performance.now() - started }
+      const pending = timing === undefined ? store.probe(agent.id, requiredBytes) : store.probe(agent.id, requiredBytes, timing.storage)
+      probing.add(pending)
+      try { await pending }
+      finally {
+        probing.delete(pending)
+        if (timing !== undefined) timing.storageProbeMs += performance.now() - started
+      }
     }
     const ready = recorder.settled()
     const baseline = timing === undefined ? ready : ready.finally(() => {

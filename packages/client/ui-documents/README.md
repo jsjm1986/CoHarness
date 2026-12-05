@@ -17,6 +17,8 @@ A trash conflict keeps the active document visible and reports that an earlier d
 
 ## Summary
 
+Date grouping and previews show the localized unknown-date label for timestamps outside the calendar range. The legacy delete action accepts an explicit `DOCUMENT_NOT_FOUND` response as confirmation that the document is absent. An unavailable route leaves the operation unconfirmed.
+
 Use `dsh-client-ui-documents` as the workspace document manager in the Web UI: organize folders, preview, upload, move, download, delete, and insert stored documents into the conversation input. The picker captures its destination Session when opened, so switching panes mid-dialog never sends a document to the wrong composer.
 
 ## Table of Contents

@@ -1,0 +1,16 @@
+- menu:
+  - menuitem "Open a copy in the default app":
+    - img
+    - text: Open a copy in the default app
+  - menuitem "Open a copy in Fixture Editor (default)":
+    - img
+    - text: Open a copy in Fixture Editor (default)
+  - menuitem "Open original file’s folder":
+    - img
+    - text: Open original file’s folder
+- region "review.txt":
+  - button "Close preview"
+  - button "Reload"
+  - button "Open a copy in the default app"
+  - button "Locate original in file manager"
+  - text: Binary content (Base64) AAECAw==

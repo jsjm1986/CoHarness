@@ -10,12 +10,14 @@ import type {
 } from '@deepseek-ai/dsh-plugin-manager/types'
 import type {} from '@deepseek-ai/dsh-plugin-manager'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
-import type { GatewayRuntime } from '@deepseek-ai/dsh-gateway-runtime'
+import { readGatewayResponseJson, type GatewayRuntime } from '@deepseek-ai/dsh-gateway-runtime'
 import { discardGatewayRead } from './response.ts'
 
 const protectedModules = new Set([
   '@deepseek-ai/dsh-gateway-runtime',
+  '@deepseek-ai/dsh-gateway-runtime/resource-budget',
   '@deepseek-ai/dsh-gateway-execution',
+  '@deepseek-ai/dsh-gateway-execution/desktop-availability',
   '@deepseek-ai/dsh-collaboration',
   '@deepseek-ai/dsh-collaboration-gateway',
   '@deepseek-ai/dsh-collaboration-context',
@@ -32,6 +34,7 @@ const protectedModules = new Set([
   '@deepseek-ai/dsh-userdoc-gateway',
   '@deepseek-ai/dsh-steward-tools',
   '@deepseek-ai/dsh-archive-gateway',
+  '@deepseek-ai/dsh-project-questions-gateway',
 ])
 
 /** Admit the effective on-disk project profile before hot reload can import or stop a plugin.
@@ -51,8 +54,8 @@ const pluginStatePath = '/internal/runtime/plugin-state'
 /**
  * The spec forms the organization lets a managed profile install from, keyed by
  * kind. A kind's host set is undefined when every host is allowed; git and
- * tarball specs carrying a host not in the set are refused. Registry specs
- * resolve through the profile's own registries, so no host list applies.
+ * tarball specs require a matching host when the form has a host rule.
+ * A registry host rule restricts the actual pnpm registry destinations.
  */
 export type InstallSourcePolicy = ReadonlyMap<InstallSpecKind, ReadonlySet<string> | undefined>
 
@@ -122,7 +125,7 @@ export function gatewayPluginManagementAuthorization(
         discardGatewayRead(response.body)
         throw new Error(`Gateway plugin-state read failed: ${response.status}`)
       }
-      return await response.json() as PluginDesiredStateSnapshot
+      return await readGatewayResponseJson(response, undefined, signal) as PluginDesiredStateSnapshot
     },
     async publishDesiredState(state: PluginDesiredState, baseRevision: string): Promise<PluginDesiredStatePublish> {
       signal.throwIfAborted()
@@ -132,11 +135,11 @@ export function gatewayPluginManagementAuthorization(
         body: JSON.stringify({ state, baseRevision }),
       })
       if (response.status === 200) {
-        const body = await response.json() as { revision: string }
+        const body = await readGatewayResponseJson(response, undefined, signal) as { revision: string }
         return { status: 'applied', revision: body.revision }
       }
       if (response.status === 409) {
-        const current = await response.json() as PluginDesiredStateSnapshot
+        const current = await readGatewayResponseJson(response, undefined, signal) as PluginDesiredStateSnapshot
         return { status: 'conflict', current }
       }
       discardGatewayRead(response.body)
@@ -160,13 +163,22 @@ export function gatewayPluginManagementAuthorization(
         if (sources === undefined) return
         const host = 'host' in spec ? spec.host : undefined
         const rule = sources.get(spec.kind)
-        if (sources.has(spec.kind) && (rule === undefined || host === undefined || rule.has(host))) return
+        if (sources.has(spec.kind) && (spec.kind === 'registry' || rule === undefined
+          || (host !== undefined && rule.has(host.toLowerCase())))) return
         throw new RemoteError(
           'plugin-management/install-source',
           `The organization does not allow installing plugins from ${spec.kind}${host === undefined ? '' : ` host ${host}`} specs.`,
           {},
         )
       })
+    },
+    allowsInstallRegistry(registry, configured) {
+      signal.throwIfAborted()
+      const url = new URL(registry)
+      if (url.username !== '' || url.password !== '' || url.hash !== '') return false
+      if (sources === undefined) return true
+      const rule = sources.get('registry')
+      return rule === undefined ? configured : rule.has(url.host)
     },
   }
 }

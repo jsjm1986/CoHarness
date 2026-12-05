@@ -3,17 +3,17 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write gateway/deploy/README.md
 document:
-  en: 4f9a125f7be889983f83685570b53373ab3203bc
-  zh: 89ef621787ee2c15ba4ee3de1c40521714eb6e09
+  en: 511179ad8eb5a8bc22f4d730cce2823f6c5b270b
+  zh: 331d0c4c3bdcae528bc8de059e39161543ce34da
 /production-deployment-runbook:
   en: bab9204fe333e354
   zh: dda096b4b8c30c4b
 /production-deployment-runbook/prerequisites:
-  en: 2d51a5fadb66766e
-  zh: 99955f92a7d497d9
+  en: 23560aa669166ce3
+  zh: 8e1b1ff5ea433271
 /production-deployment-runbook/install:
-  en: bad139e96fcdb268
-  zh: 4dba1ffe51ad49f8
+  en: 61a4f6714feb05c6
+  zh: 379d6215e5299524
 /production-deployment-runbook/per-user-provisioning:
   en: eac189a38d8c6d23
   zh: f8177e5741daaa1b
@@ -30,8 +30,8 @@ document:
   en: 6381007832bdb568
   zh: 6e4727e1fad60137
 /production-deployment-runbook/macos-variant-launchd-tunnel-entry:
-  en: d73e31a238b2ea16
-  zh: b10e42d8da2f630d
+  en: e486c795a0a477d5
+  zh: c320a21951840b39
 /production-deployment-runbook/upgrades-and-backup:
   en: 4c6a963ec9d3a868
   zh: eb865d6939e8d8ba

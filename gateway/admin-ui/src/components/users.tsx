@@ -59,6 +59,9 @@ export function InstanceControls({ user, pending, run }: { user: AdminUser; pend
   const t = useMemo(() => translateCopy(adminLanguage(), { zh, en }), [])
   const busy = pending.startsWith(`instance:${user.id}:`)
   if ((user.runtimeCount ?? 1) > 1) return <AdminLink className="backLink" to={`/users/${user.id}`}>{t('multipleRuntimes', { count: String(user.runtimeCount) })}</AdminLink>
+  const reviewMissing = user.runtimeCount !== undefined && user.instanceRuntime === undefined
+  const control = (action: 'stop' | 'restart') => user.instanceRuntime === undefined
+    ? controlInstance(user.id, action) : controlInstance(user.id, action, user.instanceRuntime)
   return (
     <div className="compactActions" aria-label={t('instanceActionsAria', { name: user.username })}>
       <IconButton
@@ -71,16 +74,16 @@ export function InstanceControls({ user, pending, run }: { user: AdminUser; pend
       <IconButton
         label={t('instanceStop')}
         icon={Square}
-        disabled={busy || user.instanceState === 'stopped' || user.instanceState === 'stopping'}
+        disabled={busy || reviewMissing || user.instanceState === 'stopped' || user.instanceState === 'stopping'}
         loading={pending === `instance:${user.id}:stop`}
-        onClick={() => void run(`instance:${user.id}:stop`, () => controlInstance(user.id, 'stop'))}
+        onClick={() => void run(`instance:${user.id}:stop`, () => control('stop'))}
       />
       <IconButton
         label={t('instanceRestart')}
         icon={RefreshCw}
-        disabled={busy || user.instanceState !== 'ready'}
+        disabled={busy || reviewMissing || user.instanceState !== 'ready'}
         loading={pending === `instance:${user.id}:restart`}
-        onClick={() => void run(`instance:${user.id}:restart`, () => controlInstance(user.id, 'restart'))}
+        onClick={() => void run(`instance:${user.id}:restart`, () => control('restart'))}
       />
     </div>
   )

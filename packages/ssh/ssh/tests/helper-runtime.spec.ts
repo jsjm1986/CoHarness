@@ -1,17 +1,35 @@
 /** Real helper dispatch over private in-memory transport, without changing the Harness process cwd. */
-import { readFile, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { describe, expect, it, vi } from 'vitest'
 import { LocalSandboxProvider } from '@deepseek-ai/dsh-sandbox-local'
 import { SubprocessExecutableNotFoundError } from '@deepseek-ai/dsh-subprocess'
 import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
 import { z } from 'zod'
 import { createHelperHarness as helper } from './fixtures/helper.ts'
-import { hunkSchema, moveOptionsSchema, moveResultSchema, deleteResultSchema, targetSchema, writeResultSchema, editResultSchema, infoSchema, entriesSchema } from '../src/schemas.ts'
+import { helloSchema, preparedSchema, hunkSchema, moveOptionsSchema, moveResultSchema, deleteResultSchema, targetSchema, writeResultSchema, editResultSchema, infoSchema, entriesSchema, pathInspectionSchema } from '../src/schemas.ts'
+import { SSH_PROTOCOL_VERSION } from '../src/protocol.ts'
 
 
 const policy = (workspaceRoot: string) => ({ mode: 'workspace-write', workspaceRoot })
 
 describe.skipIf(process.platform === 'win32')('SSH helper runtime', () => {
+  it('negotiates and releases TCP stream reservations through administrative RPC', async () => {
+    const test = await helper(false)
+    try {
+      const options = { workspace: test.root, leaseMs: 30_000, streamTransport: 'tcp' }
+      await expect(test.client.request('hello', { ...options, protocol: 3 }, helloSchema)).rejects.toThrow()
+      await expect(test.client.request('heartbeat', {}, z.null())).rejects.toThrow('not accepting')
+      const hello = await test.client.request('hello', { ...options, protocol: SSH_PROTOCOL_VERSION }, helloSchema)
+      expect(hello).toMatchObject({ protocol: SSH_PROTOCOL_VERSION, streamTransport: 'tcp' })
+      const prepared = await test.client.request('process.prepare', {
+        argv: ['unused'], cwd: test.root, graceMs: 100, stdio: { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' },
+      }, preparedSchema)
+      expect(prepared.streams.stdout?.port).toBeGreaterThan(0)
+      expect(prepared.streams.stderr?.port).toBeGreaterThan(0)
+      await test.client.request('process.terminate', { id: prepared.id }, z.null())
+    } finally { await test.close() }
+  })
+
   it('binds relative filesystem operations to the negotiated workspace without chdir', async () => {
     const before = process.cwd()
     const test = await helper(false)
@@ -62,6 +80,32 @@ describe.skipIf(process.platform === 'win32')('SSH helper runtime', () => {
       const directory = await test.client.request('fs.resolve', { path: '.' }, targetSchema)
       expect((await test.client.request('fs.list', { target: directory }, entriesSchema)).map(entry => entry.name)).toContain('bytes')
       await expect(test.client.request('fs.readRange', { target, offset: -1, length: 3 }, z.string())).rejects.toThrow()
+    } finally { await test.close() }
+  })
+
+  it('reobserves the path chain and version of an ordinary remote file', async () => {
+    const test = await helper()
+    try {
+      const folder = `${test.root}/~`
+      const name = 'asset:preview\\1.png'
+      const path = `./~/${name}`
+      await mkdir(folder)
+      await writeFile(`${folder}/${name}`, 'preview')
+      const cwd = test.root
+      const target = await test.client.request('fs.resolve', { path, cwd }, targetSchema)
+      const inspect = (path: string) => test.client.request('fs.inspectPath', { cwd, path, target }, pathInspectionSchema)
+      const info = await test.client.request('fs.stat', { target }, infoSchema)
+      expect(await inspect(path)).toEqual({ kind: 'found', info })
+      await writeFile(`${folder}/${name}`, 'updated preview')
+      const updated = await test.client.request('fs.stat', { target }, infoSchema)
+      expect(updated.version).not.toBe(info.version)
+      expect(await inspect(path)).toEqual({ kind: 'found', info: updated })
+      await symlink(folder, `${cwd}/alias`)
+      expect(await inspect(`alias/${name}`)).toEqual({ kind: 'symlink' })
+      await rm(folder, { recursive: true })
+      expect(await inspect(path)).toEqual({ kind: 'missing' })
+      await writeFile(folder, 'replaced directory')
+      expect(await inspect(path)).toEqual({ kind: 'not-directory' })
     } finally { await test.close() }
   })
 

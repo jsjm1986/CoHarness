@@ -4,6 +4,7 @@ import { Worker } from 'node:worker_threads'
 import type { WorkerOptions } from 'node:worker_threads'
 import { symbols } from '@deepseek-ai/cordis'
 import { ResourceAdmissionError, type ResourceBudget, type ResourceLease } from '@deepseek-ai/dsh-resource-budget'
+import { SessionPersistenceReadError } from '@deepseek-ai/dsh-session-persistence'
 import type { JsonlCompression } from './format.ts'
 import type { JsonlExpectedPrefix, JsonlVerifiedGeneration } from './generation.ts'
 
@@ -14,16 +15,19 @@ interface VerificationRequest {
   readonly expectedEventCount: number
   readonly expectedPrefix?: JsonlExpectedPrefix
   readonly expectedVersion?: number
+  readonly maxReadBytes?: number
 }
 
 type VerificationResponse =
   | { readonly ok: true; readonly result: JsonlVerifiedGeneration }
-  | { readonly ok: false; readonly message: string; readonly stack?: string }
+  | { readonly ok: false; readonly message: string; readonly stack?: string; readonly tooLarge?: true }
 
 function isVerificationResponse(value: unknown): value is VerificationResponse {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
   const response = value as Record<string, unknown>
-  if (response.ok === false) return typeof response.message === 'string' && (response.stack === undefined || typeof response.stack === 'string')
+  if (response.ok === false) return typeof response.message === 'string'
+    && (response.stack === undefined || typeof response.stack === 'string')
+    && (response.tooLarge === undefined || response.tooLarge === true)
   if (response.ok !== true || typeof response.result !== 'object' || response.result === null) return false
   const result = response.result as Record<string, unknown>
   if (!Number.isSafeInteger(result.bytes) || (result.bytes as number) < 0
@@ -38,6 +42,7 @@ function isVerificationResponse(value: unknown): value is VerificationResponse {
 export interface JsonlVerificationLimits {
   readonly concurrency: number
   readonly maxQueued: number
+  readonly maxReadBytes?: number
 }
 
 /** Provider-owned admission lookup and late-cleanup diagnostics. */
@@ -84,7 +89,7 @@ export class JsonlMigrationVerifier {
     expectedPrefix?: JsonlExpectedPrefix, signal?: AbortSignal, expectedVersion?: number): Promise<JsonlVerifiedGeneration> {
     if (this.closed) return Promise.reject(new ResourceAdmissionError('unavailable', 'migration verifier is closed'))
     const task = this.run(owner => runVerificationWorker(
-      path, compression, expectedId, expectedEventCount, expectedPrefix, owner, expectedVersion,
+      path, compression, expectedId, expectedEventCount, expectedPrefix, owner, expectedVersion, this.limits.maxReadBytes,
     ), signal)
     this.pending.add(task)
     const complete = (): void => { this.pending.delete(task) }
@@ -245,16 +250,25 @@ function runVerificationWorker(
   expectedPrefix?: JsonlExpectedPrefix,
   signal?: AbortSignal,
   expectedVersion?: number,
+  maxReadBytes?: number,
 ): Promise<JsonlVerifiedGeneration> {
   signal?.throwIfAborted()
   const request: VerificationRequest = {
     path, compression, expectedId, expectedEventCount,
     ...(expectedPrefix === undefined ? {} : { expectedPrefix }),
     ...(expectedVersion === undefined ? {} : { expectedVersion }),
+    ...(maxReadBytes === undefined ? {} : { maxReadBytes }),
   }
   const { entry, options } = workerSpawn(request)
   let worker: Worker
-  try { worker = new Worker(entry, options) } catch (error) {
+  try { worker = new Worker(entry, options) }
+  catch (error: unknown) {
+    const code = error instanceof Error && 'code' in error ? error.code : undefined
+    if (code === 'ERR_WORKER_PATH' || code === 'ERR_WORKER_INVALID_EXEC_ARGV'
+      || code === 'ERR_INVALID_ARG_TYPE' || code === 'ERR_INVALID_ARG_VALUE'
+      || (error instanceof DOMException && error.name === 'DataCloneError')) {
+      throw new ResourceAdmissionError('unavailable', 'migration verifier Worker rejected its startup arguments', { cause: error })
+    }
     throw new VerificationCleanupError(error, new Promise<void>(() => {}))
   }
   let confirmStopped!: () => void
@@ -285,7 +299,8 @@ function runVerificationWorker(
       }
       const response = value
       if (!response.ok) {
-        const error = new Error(response.message)
+        const error = response.tooLarge === true
+          ? new SessionPersistenceReadError('too-large', response.message) : new Error(response.message)
         if (response.stack !== undefined) error.stack = response.stack
         fail(error)
         return

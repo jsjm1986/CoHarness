@@ -223,6 +223,72 @@ describe('abort during tool execution ends the turn', () => {
     expect(agent.inbox.nextTurn).toHaveLength(0)
   })
 
+  it('keeps runtime context from starting a step after the waking message is removed', async () => {
+    const adapter = new MockAdapter([textResponse('next prompt')])
+    const ctx = await harness(adapter)
+    const agent = await ctx.agentLoop.create(SessionId('a-removed-wake-context'), { provider: 'mock', model: 'mock' })
+    ctx.systemPrompt.context({ name: 'context-test', order: 1, text: 'current context' })
+    const remove = ctx.on('agent/before-inbox-claim', ({ agent: subject }) => { subject.inbox.clear() })
+    send(agent, 'removed prompt')
+    await waitForIdle(ctx, agent)
+    expect(adapter.requests).toHaveLength(0)
+    remove()
+    send(agent, 'real prompt')
+    await waitForIdle(ctx, agent)
+    expect(adapter.requests).toHaveLength(1)
+    expect(JSON.stringify(adapter.requests[0]?.messages)).toContain('current context')
+  })
+
+  it.each([false, true])('leaves a first step closed after its wake is removed (queued context: %s)', async (queuedContext) => {
+    const adapter = new MockAdapter([textResponse('answer')])
+    const ctx = await harness(adapter)
+    onTestFinished(() => ctx.fiber.dispose())
+    const agent = await ctx.agentLoop.create(SessionId('a-context-only-step'), { provider: 'mock', model: 'mock' })
+    const context = createUserMessage({ content: [{ type: 'text', text: 'current time' }], source: { kind: 'test' } })
+    ctx.on('agent/pre-step', async (_proposal, next) => {
+      const decision = await next()
+      if (decision.kind === 'reject') return decision
+      return { ...decision, messages: [...decision.messages, context] }
+    })
+    const removed = createUserMessage({ content: [{ type: 'text', text: 'removed prompt' }], source: { kind: 'user' } })
+    const parked = createUserMessage({ content: [{ type: 'text', text: 'parked context' }], source: { kind: 'test' } })
+    if (queuedContext) agent.inject(parked)
+    const remove = ctx.on('agent/before-inbox-claim', ({ agent: subject }) => { subject.inbox.remove(removed.id) })
+    agent.followup(removed)
+    await agent.whenIdle()
+    expect(adapter.requests).toHaveLength(0)
+    expect(agent.session.snapshotEvents().some(event => event.type === 'step/start')).toBe(false)
+    expect(agent.inbox.nextStep.map(message => message.id)).toEqual(queuedContext ? [parked.id] : [])
+
+    remove()
+    send(agent, 'live prompt')
+    await agent.whenIdle()
+    expect(adapter.requests).toHaveLength(1)
+    expect(agent.session.snapshotEvents().some(event => event.type === 'user/message' && event.data.id === context.id)).toBe(true)
+    expect(agent.inbox.nextStep).toHaveLength(0)
+  })
+
+  it('parks late injected context after a closed turn until a waking input arrives', async () => {
+    const adapter = new MockAdapter([textResponse('first'), textResponse('next')])
+    const ctx = await harness(adapter)
+    const agent = await ctx.agentLoop.create(SessionId('a-parked-context'), { provider: 'mock', model: 'mock' })
+    const context = (text: string) => createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'test' } })
+    ctx.on('agent/turn-stopping', ({ turn }) => { if (turn === 1) agent.inject(context('offered content')) })
+    ctx.on('agent/pre-step', async ({ turn, step }, next) => {
+      const decision = await next()
+      if (turn !== 1 || step !== 2 || decision.kind !== 'enter') return decision
+      agent.inject(context('parked content'))
+      return { ...decision, messages: [] }
+    })
+    send(agent, 'first prompt')
+    await waitForIdle(ctx, agent)
+    expect(adapter.requests).toHaveLength(1)
+    expect(agent.inbox.nextStep).toHaveLength(1)
+    send(agent, 'second prompt')
+    await waitForIdle(ctx, agent)
+    expect(JSON.stringify(adapter.requests[1]?.messages)).toContain('parked content')
+  })
+
   it('parks result context finalized after disposal cancellation without opening another turn', async () => {
     const adapter = new MockAdapter([toolCallResponse('c1', 'waiter', {})])
     const ctx = await harness(adapter)

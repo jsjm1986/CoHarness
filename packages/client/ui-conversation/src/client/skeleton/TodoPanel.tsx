@@ -91,8 +91,8 @@ export function TodoPanel({ todos, t }: TodoPanelProps) {
         </button>
         {!collapsed && (
           <ul className={css.list}>
-            {todos.map(item => (
-              <li key={item.content} className={css.item} data-status={item.status}>
+            {todos.map((item, index) => (
+              <li key={index} className={css.item} data-status={item.status}>
                 <span className={css.glyph} aria-hidden><StatusGlyph status={item.status} /></span>
                 <span className={css.content}>{item.content}</span>
               </li>

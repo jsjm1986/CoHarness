@@ -54,8 +54,13 @@ export const zh = {
   'object.accessor': '[Getter / Setter，未执行]',
   'object.empty': '空',
   'object.absent': '[空槽]',
+  'object.circular': '[循环引用]',
   'object.properties': '其他属性',
   'object.more': '显示更多',
+  'object.previous': '上一页',
+  'object.parent': '返回上级',
+  'object.fieldName': '字段名称',
+  'object.inspectField': '查看 {name}',
   'object.navigation': '原始数据导航',
 } as const
 
@@ -120,7 +125,12 @@ export const en: Record<SessionInspectorKey, string> = {
   'object.accessor': '[Getter / Setter, not evaluated]',
   'object.empty': 'Empty',
   'object.absent': '[Empty slot]',
+  'object.circular': '[Circular]',
   'object.properties': 'Other properties',
   'object.more': 'Show more',
+  'object.previous': 'Previous page',
+  'object.parent': 'Back to parent',
+  'object.fieldName': 'Field name',
+  'object.inspectField': 'Inspect {name}',
   'object.navigation': 'Raw data navigation',
 }

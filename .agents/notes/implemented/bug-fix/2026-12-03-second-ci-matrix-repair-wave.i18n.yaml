@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-03-second-ci-matrix-repair-wave.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-03-second-ci-matrix-repair-wave.md
+document:
+  en: c738fc78896e5ddef3f188293a8b9881c6d57ae1
+  zh: d99c40f40d258eb17d70e8d359c6c7f0d4c54c29
+/agent-note-isolate-destructive-postgresql-spec-databases-and-raise-the-runtime-wheel-budget:
+  en: 715dd098c36152bf
+  zh: 12f97e2a7ad3b84d
+/agent-note-isolate-destructive-postgresql-spec-databases-and-raise-the-runtime-wheel-budget/problem:
+  en: 5579173effd5f2f5
+  zh: bf93be2dd669d273
+/agent-note-isolate-destructive-postgresql-spec-databases-and-raise-the-runtime-wheel-budget/decision:
+  en: 55125b2abb273e78
+  zh: 3102216f522a9d64
+/agent-note-isolate-destructive-postgresql-spec-databases-and-raise-the-runtime-wheel-budget/alternatives-considered:
+  en: d201712df32d1f87
+  zh: c647265d09386e31
+/agent-note-isolate-destructive-postgresql-spec-databases-and-raise-the-runtime-wheel-budget/consequences:
+  en: 2460e5f239bafefe
+  zh: 1cdb7f27752e6144

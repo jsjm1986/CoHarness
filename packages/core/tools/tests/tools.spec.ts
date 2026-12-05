@@ -958,7 +958,7 @@ describe('ToolRuntime', () => {
       expect(seen[0]).toMatchObject({
         agent, toolName: 'echo', callId: 'c1', reason: 'hook wants a human', displayReason: { en: 'Allow it?', zh: '允许吗？' },
       })
-      expect(seen[0]?.signal).toBe(controller.signal)
+      expect(seen[0]?.signal?.aborted).toBe(false)
     })
 
     it('denies with the user-rejection reason on rejected', async () => {
@@ -985,7 +985,7 @@ describe('ToolRuntime', () => {
 
     it('returns ABORTED_BEFORE_DISPATCH when caller cancellation overtakes approval', async () => {
       const ctx = await approvalSetup()
-      const entered = Promise.withResolvers<undefined>()
+      const entered = Promise.withResolvers<ApprovalRequest>()
       const release = Promise.withResolvers<ApprovalOutcome>()
       let dispatched = 0
       ctx.tools.register({
@@ -993,8 +993,8 @@ describe('ToolRuntime', () => {
         name: 'approval-probe',
         async execute() { dispatched += 1; return [] },
       })
-      ctx.on('approval/request', () => {
-        entered.resolve(undefined)
+      ctx.on('approval/request', (request) => {
+        entered.resolve(request)
         return release.promise
       })
       ctx.on('tools/pre-execute', async (_exec, _next): Promise<PreToolDecision> => ({ kind: 'ask' }))
@@ -1007,14 +1007,16 @@ describe('ToolRuntime', () => {
         signal: controller.signal,
       })
 
-      await entered.promise
-      controller.abort('caller cancelled approval')
+      const request = await entered.promise
+      const cancelled = new Error('caller cancelled approval')
+      controller.abort(cancelled)
       release.resolve('allowed-once')
 
       await expect(pending).resolves.toMatchObject({
         isError: true,
         error: { info: { name: 'AbortError', code: TOOL_ABORTED_BEFORE_DISPATCH } },
       })
+      expect(request.signal?.reason).toBe(cancelled)
       expect(dispatched).toBe(0)
     })
 

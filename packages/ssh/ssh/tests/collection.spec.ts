@@ -1,6 +1,7 @@
 /** Collected output remains byte-addressable and recoverable across transport lag and helper teardown. */
 import { createHash } from 'node:crypto'
 import { readFile, rm } from 'node:fs/promises'
+import { dirname } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it } from 'vitest'
 import { SshSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-ssh'
@@ -12,6 +13,7 @@ const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest(
 
 describe.skipIf(process.platform === 'win32')('SSH collected output', () => {
   it('captures the full stream while the snapshot reader is paused and retains its spill after disconnect', async () => {
+    const listeners = process.listeners('exit')
     const helper = await createHelperHarness()
     let spill: string | undefined
     try {
@@ -35,9 +37,10 @@ describe.skipIf(process.platform === 'win32')('SSH collected output', () => {
       expect(spill).toBeDefined()
       await helper.close()
       expect(digest(await readFile(spill!))).toBe(digest(Buffer.from(payload)))
+      expect(process.listeners('exit')).toEqual(listeners)
     } finally {
       await helper.close()
-      if (spill !== undefined) await rm(spill, { force: true })
+      if (spill !== undefined) await rm(dirname(spill), { recursive: true, force: true })
     }
   }, 15_000)
 
@@ -64,7 +67,7 @@ describe.skipIf(process.platform === 'win32')('SSH collected output', () => {
     } finally {
       await fiber.dispose()
       await helper.close()
-      if (spill !== undefined) await rm(spill, { force: true })
+      if (spill !== undefined) await rm(dirname(spill), { recursive: true, force: true })
     }
   }, 15_000)
 })

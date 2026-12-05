@@ -307,7 +307,12 @@ export async function disposeClaudeCodeChild(
   } catch (error: unknown) {
     failures.push(thrown(error))
   }
-  const outcome = await child.done
+  let outcome: SubprocessOutcome | undefined
+  try {
+    outcome = await child.done
+  } catch (error: unknown) {
+    failures.push(thrown(error))
+  }
 
   const firstFailure = failures[0]
   if (firstFailure !== undefined) {
@@ -327,7 +332,7 @@ export async function disposeClaudeCodeChild(
  * Build the fixed official SDK options for one one-shot provider run.
  * @param spec - Workspace, environment, process service, and disposal policy.
  * @param controller - per-run cancellation owner.
- * @param capture - receives the SDK adapter synchronously; its ready promise owns allocation.
+ * @param capture - receives the SDK adapter from its spawn callback. The adapter owns allocation.
  * @param captureDiagnostic - receives safe facts from unattended interaction callbacks.
  * @returns options that load only the selected native setting scopes while disabling persistence and user questions.
  */
@@ -429,9 +434,12 @@ export async function startClaudeCodeRun(
   }
 
   let child: SubprocessHandle | undefined
-  const spawnState = { failed: false }
+  const spawnState: { failure?: Error } = {}
   let query: Query | undefined
+  let publishedQuery: Query
+  let publishedChild: SubprocessHandle
   let managedProcess: ManagedClaudeCodeProcess | undefined
+  const publication = Promise.withResolvers<ManagedClaudeCodeProcess>()
   let diagnostic: string | undefined
   const capturePermissionDiagnostic = (value: string): void => {
     diagnostic = value
@@ -442,7 +450,10 @@ export async function startClaudeCodeRun(
       ? failure
       : `${failure}\n${diagnostic}`
   }
-  const captureChild = (process: ManagedClaudeCodeProcess): void => { managedProcess = process }
+  const captureChild = (process: ManagedClaudeCodeProcess): void => {
+    managedProcess = process
+    publication.resolve(process)
+  }
   try {
     query = officialQuery({
       prompt,
@@ -453,18 +464,39 @@ export async function startClaudeCodeRun(
         capturePermissionDiagnostic,
       ),
     })
-    await Promise.resolve()
-    child = await managedProcess?.ready
-    if (child !== undefined) void child.done.catch(() => { spawnState.failed = true })
-    await Promise.resolve()
-    if (child === undefined || spawnState.failed) {
-      throw new Error(
-        'subagent-claude-code: official SDK did not publish a controllable Claude Code process',
-      )
+    if (managedProcess === undefined) {
+      controller.signal.throwIfAborted()
+      const cancelled = Promise.withResolvers<never>()
+      const abort = (): void => { cancelled.reject(controller.signal.reason) }
+      controller.signal.addEventListener('abort', abort, { once: true })
+      try {
+        await Promise.race([
+          publication.promise,
+          cancelled.promise,
+          query.initializationResult().then(() => {
+            if (managedProcess === undefined) {
+              throw new Error('subagent-claude-code: official SDK did not publish a controllable Claude Code process')
+            }
+          }),
+        ])
+      } finally {
+        controller.signal.removeEventListener('abort', abort)
+      }
+    }
+    const process = await publication.promise
+    const allocated = await process.ready
+    child = allocated
+    try {
+      await Promise.race([allocated.done, Promise.resolve()])
+    } catch (error: unknown) {
+      spawnState.failure = thrown(error)
+      throw error
     }
     if (controller.signal.aborted) {
       throw new Error('subagent-claude-code: request was aborted before SDK startup')
     }
+    publishedQuery = query
+    publishedChild = allocated
   } catch (error: unknown) {
     request.signal.removeEventListener('abort', onAbort)
     const cancelledBeforeCleanup = controller.signal.aborted
@@ -485,7 +517,7 @@ export async function startClaudeCodeRun(
       thrown(cause),
     )
     requestCancel()
-    if (child !== undefined && spawnState.failed) {
+    if (child !== undefined && spawnState.failure !== undefined) {
       let closeError: Error | undefined
       try {
         query?.close()
@@ -493,12 +525,7 @@ export async function startClaudeCodeRun(
         closeError = thrown(disposeError)
       }
 
-      let spawnError = thrown(error)
-      try {
-        await child.done
-      } catch (childError: unknown) {
-        spawnError = thrown(childError)
-      }
+      const spawnError = spawnState.failure
 
       if (closeError !== undefined) {
         const failure = startupFailure(spawnError)
@@ -558,8 +585,6 @@ export async function startClaudeCodeRun(
     throw failure
   }
 
-  const publishedQuery = query
-  const publishedChild = child
   let receivedResult = false
   const result = settleRunResult({
     attempt: async () => {

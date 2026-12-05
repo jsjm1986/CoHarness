@@ -19,10 +19,12 @@ import {
   isSessionSurfaceOp,
 } from '@deepseek-ai/dsh-session-format/surface'
 import { CollaborationDeniedError } from './collaboration.ts'
+import { runtimeRemoteDesktop } from './runtime-remote-desktop-api.ts'
+import { RemoteDesktopServiceError, type RemoteDesktopService } from './remote-desktop-service.ts'
 import { DesktopCoordinationError, type DesktopCoordinator } from './desktop-coordinator.ts'
 import type { RuntimeTarget } from './instances.ts'
 import { isRuntimeShutdownStorageRequest } from './runtime-shutdown.ts'
-import { isPersonalExecutionWriteRequest, isRuntimeResourceCompletionRequest, isRuntimeStreamControlRequest, RUNTIME_MODEL_CREDENTIAL_PATH } from './runtime-request-path.ts'
+import { isPersonalExecutionWriteRequest, isRuntimeDesktopDetachRequest, isRuntimeResourceCompletionRequest, isRuntimeStreamControlRequest, RUNTIME_MODEL_CREDENTIAL_PATH } from './runtime-request-path.ts'
 import { NodeContentUnavailable, type NodeContentBinding } from './node-content-store.ts'
 import {
   PRINCIPAL_HEADER,
@@ -114,6 +116,8 @@ const EVENT_ENVELOPE_KEYS = new Set([
 ])
 
 interface RuntimeApiDependencies {
+  /** Private VNC configuration, grants and audit for Systemd Runtime generations. */
+  remoteDesktop?: RemoteDesktopService
   /** Renew only socket registrations owned by this Gateway; absent disables private renewal. */
   renewStreamPrincipals?: (runtime: StreamLeaseRuntime, value: unknown, runtimeCurrent: () => Promise<boolean>) => Promise<StreamPrincipalRenewals>
   /** Fresh exact-bearer and write-epoch authorization reserved for registered stream liveness. */
@@ -338,6 +342,7 @@ function runtimeHeader(header: ConversationHeader): RuntimeSessionHeader {
 function migrateSessionBody(header: ConversationHeader, events: readonly ConversationEvent[]): {
   sessionFormatVersion: number
   seedLength: number | null
+  agentPreset?: string
   events: ConversationEvent[]
 } {
   const emitted: ConversationEvent[] = []
@@ -369,6 +374,7 @@ function migrateSessionBody(header: ConversationHeader, events: readonly Convers
   return {
     sessionFormatVersion: migrated.version,
     seedLength,
+    ...(migrated.agentPreset === undefined ? {} : { agentPreset: migrated.agentPreset }),
     events: emitted,
   }
 }
@@ -487,15 +493,21 @@ function assertionFor(
   return claims
 }
 
-function managedCredentialRef(value: unknown): string {
-  const ref = record(value)?.ref
+function managedCredentialRequest(value: unknown): { ref: string; use?: import('./model-governance.ts').ManagedCredentialUse; describe: boolean } {
+  const payload = record(value)
+  const ref = payload?.ref
   if (typeof ref !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(ref)) throw new Error('invalid managed credential reference')
-  return ref
+  const provider = payload?.provider, baseURL = payload?.baseURL
+  if (provider === undefined && baseURL === undefined && payload?.describe === undefined) return { ref, describe: false }
+  if (typeof provider !== 'string' || provider.length === 0 || provider.length > 200
+    || typeof baseURL !== 'string' || baseURL.length === 0 || baseURL.length > 4096
+    || payload?.describe !== undefined && typeof payload.describe !== 'boolean') throw new Error('invalid managed credential use')
+  return { ref, use: { provider, baseURL }, describe: payload?.describe === true }
 }
 
-function sendManagedCredential(res: ServerResponse, value: string | null): void {
+function sendManagedCredential(res: ServerResponse, value: string | null, describe: boolean): void {
   res.setHeader('cache-control', 'no-store')
-  send(res, 200, value === null ? { configured: false } : { configured: true, value })
+  send(res, 200, describe || value === null ? { configured: value !== null } : { configured: true, value })
 }
 
 function belongsToRuntime(header: ConversationHeader, subject: RuntimeCredentialSubject): boolean {
@@ -843,8 +855,9 @@ export function createRuntimeApiHandler(
           const resolveCredential = deps.governance.resolveRuntimeCredential !== undefined
             ? deps.governance.resolveRuntimeCredential.bind(deps.governance)
             : deps.governance.resolvePersonalRuntimeCredential!.bind(deps.governance)
-          const result = await resolveCredential(executionWrite.subject, managedCredentialRef(executionBody), writeFence)
-          if (result.status === 'ok') sendManagedCredential(res, result.value)
+          const { ref, use, describe } = managedCredentialRequest(executionBody)
+          const result = await resolveCredential(executionWrite.subject, ref, writeFence, use)
+          if (result.status === 'ok') sendManagedCredential(res, result.value, describe)
           else send(res, result.status === 'invalid-runtime-token' ? 401 : 503, { error: result.status })
           return true
         }
@@ -933,7 +946,7 @@ export function createRuntimeApiHandler(
         ? performance.now() : undefined
       const draftModelWrite = pathname === '/internal/runtime/session/draft/model' && req.method === 'POST'
       const active = fencedSubject ?? resourceSubject ?? (draftModelWrite ? undefined : controlSubject) ?? await authenticate(req,
-        resourceCompletion, streamControl, draftModelWrite || executionWrite?.fromCandidate)
+        resourceCompletion || isRuntimeDesktopDetachRequest(pathname, req.method), streamControl, draftModelWrite || executionWrite?.fromCandidate)
       const bearerMs = resourceBearerMs ?? (bearerStarted === undefined ? undefined : performance.now() - bearerStarted)
       const shutdown = active === null && token !== undefined && isRuntimeShutdownStorageRequest(pathname, req.method)
         ? await deps.instances.authenticateRuntimeShutdownToken?.(token) : undefined
@@ -961,6 +974,16 @@ export function createRuntimeApiHandler(
           waitSignal: () => requestSignal(req, res) }, subject, req, res, pathname, body)
       }
       const url = new URL(req.url ?? '/', 'http://runtime')
+      if (pathname.startsWith('/internal/runtime/remote-desktop/') && deps.remoteDesktop !== undefined) {
+        const value = await runtimeRemoteDesktop(deps.remoteDesktop, {
+          req, url, body, subject, context: deps.context, signal: () => requestSignal(req, res),
+          principal: () => assertionFor(req, deps.principals, subject, true)!,
+        })
+        if (value === undefined) return false
+        res.setHeader('cache-control', 'no-store')
+        send(res, 200, value)
+        return true
+      }
       if (pathname === '/internal/runtime/project-questions/pending' && req.method === 'GET') {
         res.setHeader('cache-control', 'no-store')
         if (subject.target.kind !== 'project' || subject.projectInternalId === undefined || subject.target.runtimeId === undefined) {
@@ -1166,13 +1189,12 @@ export function createRuntimeApiHandler(
         res.writeHead(204, { 'cache-control': 'no-store' }); res.end(); return true
       }
       if (pathname === '/internal/runtime/ssh/resolve' && req.method === 'POST') {
-        const claims = (await currentAssertion(req, subject, true))!
+        const claims = assertionFor(req, deps.principals, subject, true)!
         if (deps.sshTargets === undefined) { send(res, 503, { error: 'ssh-unavailable' }); return true }
-        if (claims.purpose !== undefined) throw new CollaborationDeniedError('forbidden')
         const payload = record(JSON.parse(body))
         const resolved = await deps.sshTargets.resolveForRuntime({
           targetId: payload?.targetId, actorPublicId: claims.user.id,
-          runtimeKind: subject.target.kind, runtimeId: subject.target.id,
+          runtime: subject.target,
           projectInternalId: subject.projectInternalId,
         })
         res.setHeader('cache-control', 'no-store')
@@ -1180,11 +1202,11 @@ export function createRuntimeApiHandler(
         return true
       }
       if (pathname === RUNTIME_MODEL_CREDENTIAL_PATH && req.method === 'POST') {
-        const ref = managedCredentialRef(JSON.parse(body))
+        const { ref, use, describe } = managedCredentialRequest(JSON.parse(body))
         const value = deps.governance.resolveManagedCredential !== undefined
-          ? await deps.governance.resolveManagedCredential(subject.target, ref)
-          : await deps.governance.resolveOrganizationCredential(subject.target, ref)
-        sendManagedCredential(res, value)
+          ? await deps.governance.resolveManagedCredential(subject.target, ref, use)
+          : await deps.governance.resolveOrganizationCredential(subject.target, ref, use)
+        sendManagedCredential(res, value, describe)
         return true
       }
 
@@ -2005,6 +2027,20 @@ export function createRuntimeApiHandler(
         return true
       }
 
+      if (pathname === '/internal/runtime/collaboration/readable-input' && req.method === 'POST') {
+        const payload = record(JSON.parse(body))
+        if (subject.target.kind !== 'project' || !Array.isArray(payload?.sessionIds) || payload.sessionIds.length > READABLE_SESSION_BATCH_SIZE
+          || !payload.sessionIds.every(id => typeof id === 'string' && id !== '' && id.length <= 512)) {
+          throw new Error('invalid input reference request')
+        }
+        const { sessionIds, ...receipt } = payload as { sessionIds: string[] } & Record<string, unknown>
+        const author = await execution.referenceInputAuthor(subject, receipt)
+        send(res, 200, {
+          sessionIds: await collaboration(subject).readableSessionIds(author, sessionScope(subject).runtimeId, subject.target.id, sessionIds, subject),
+        })
+        return true
+      }
+
       if (pathname === '/internal/runtime/collaboration/readable' && req.method === 'POST') {
         const claims = (await currentAssertion(req, subject, true))!
         const payload = record(JSON.parse(body))
@@ -2163,6 +2199,10 @@ export function createRuntimeApiHandler(
         const status = error.code === 'conversation-not-found' ? 404
           : error.code === 'visibility-locked' ? 409 : 403
         send(res, status, { error: error.code })
+        return true
+      }
+      if (error instanceof RemoteDesktopServiceError) {
+        send(res, error.status, { error: error.message })
         return true
       }
       if (error instanceof DesktopCoordinationError) {

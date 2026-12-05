@@ -65,7 +65,7 @@ export class SqliteStorageBackend implements StorageBackend {
    * @param config - Validated plugin configuration.
    */
   constructor(config: Config) {
-    this.ready = openDatabase(config.path, (config as Required<Config>).journalMode)
+    this.ready = openDatabase(config.path, config.journalMode ?? 'wal')
     // Mark the rejection handled: every primitive re-awaits `ready`, so an
     // open failure still surfaces to each caller; this guard only prevents an
     // unhandled-rejection crash when the failure precedes the first use.
@@ -100,14 +100,14 @@ export class SqliteStorageBackend implements StorageBackend {
     const row = db.prepare('SELECT version FROM units WHERE name = ?').get(descriptor.name) as
       | { version: number }
       | undefined
-    if (row === undefined) {
-      db.prepare('INSERT INTO units (name, version) VALUES (?, ?)').run(descriptor.name, descriptor.version)
-    } else if (row.version !== descriptor.version) {
+    if (row !== undefined && row.version !== descriptor.version) {
       throw new StorageError(
         'version-mismatch',
         `kv unit '${descriptor.name}' is stamped version ${row.version} on the medium, incompatible with descriptor version ${descriptor.version}`,
       )
     }
+    if (this.closing !== undefined) throw new StorageError('closed', 'sqlite storage backend is closed')
+    if (row === undefined) db.prepare('INSERT INTO units (name, version) VALUES (?, ?)').run(descriptor.name, descriptor.version)
     for (const table of descriptor.tables) {
       // Both segments passed UNIT_NAME_RE, so the identifier is safe in DDL.
       db.exec(`
@@ -157,11 +157,13 @@ export class SqliteStorageBackend implements StorageBackend {
  */
 export function apply(ctx: Context, config: Config) {
   const backend = new SqliteStorageBackend(config)
+  const registry = ctx.storage.backend
   ctx.effect(() => {
-    const dispose = ctx.storage.backend.register('sqlite', backend)
+    const dispose = registry.register('sqlite', backend)
     return async () => {
       dispose()
-      await backend.close()
+      try { await registry.drain(backend) }
+      finally { await backend.close() }
     }
   }, 'storage-sqlite.registerBackend')
   ctx.provide(storageBackendServiceKey('sqlite'), backend)

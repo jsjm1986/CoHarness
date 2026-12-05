@@ -1,4 +1,5 @@
 /** Host HTTP bridge for browser-client RPC. */
+import { retainConnectionConsumers } from './consumer-lifetime.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { IncomingHttpHeaders } from 'node:http'
 import z from '@deepseek-ai/schemastery'
@@ -14,7 +15,7 @@ import type { ConnectionAuthenticationRequest } from './rpc.ts'
 import { bridge, DEFAULT_MAX_REQUEST_BODY_BYTES } from './http-bridge.ts'
 import { assertTrustedAuthority } from './api-request-trust.ts'
 import { bindRequestInteractions } from '@deepseek-ai/dsh-host-apiproxy/api/request-scope'
-import { BrowserAuth } from './browser-auth.ts'
+import { BrowserAuth, hostLaunchAuthority } from './browser-auth.ts'
 import { DEFAULT_BROWSER_RPC_TIMEOUT_MS, DEFAULT_ENTRY_REQUEST_LIMIT } from './browser-timing.ts'
 import { HostConnectionService } from './rpc-host.ts'
 import { DEFAULT_DOWNLINK_COMPRESSION, WebSocketDownlinks } from './websocket-downlink.ts'
@@ -251,6 +252,7 @@ const PRIVILEGED_METHODS = new Set([
   'agentPreset.openDocument',
   'host.pickDirectory',
   'host.openPath',
+  'host.fileApplications',
   'settings.describe',
   'settings.openDocument',
   'settings.update',
@@ -309,129 +311,138 @@ export async function apply(ctx: Context, config?: ConnectionConfig): Promise<vo
   // silently authorizing its hostname prefix at request time.
   for (const entry of trustedHosts) assertTrustedAuthority(entry)
   assertImageBodyCapacity(ctx, maxRequestBodyBytes)
-  const browserAuth = await BrowserAuth.create(ctx.root, ctx.credentials, cookieMaxAgeDays)
-  const connection = new HostConnectionService(
-    ctx,
-    trustedHosts,
-    browserAuth,
-    websocketHeartbeatIntervalMs,
-  )
+  const browserAuth = await BrowserAuth.create(hostLaunchAuthority(ctx), ctx.credentials, cookieMaxAgeDays)
   // Bind each accepted request's interaction scope before any downstream
   // waterfall listener or dispatch runs: the same propagation point
   // request-context plugins use, so API handlers read the admitted mode
   // synchronously through `requestInteractions`.
-  ctx.on('connection/request', (request, next) =>
+  const unbind = ctx.on('connection/request', (request, next) =>
     bindRequestInteractions(browserAuth.scopeInteractions(request), next))
-  // Construct the Fetch carrier once per resident ApiProxy. Rebuilding its
-  // route tables on every request adds avoidable allocations on the hot path;
-  // a WeakMap still lets HMR replace the proxy without retaining the old one.
-  const fetchHandlers = new WeakMap<object, ReturnType<typeof toFetchHandler>>()
-  ctx.inject(['webServer'], (webCtx) => {
-    assertImageBodyCapacity(webCtx, maxRequestBodyBytes)
-    webCtx.on('webserver/index-inject', (table: IndexInjection[]) => {
-      if (config?.allowProjectLocalTailCache === true) table.push({ kind: 'global', name: '__DSH_PROJECT_TAIL_CACHE__', value: true })
-      table.push({ kind: 'global', name: '__DSH_CONNECTION_RECOVERY__', value: recovery })
-      table.push({ kind: 'global', name: '__DSH_CONNECTION_RPC_TIMEOUT_MS__', value: rpcTimeoutMs })
-      const samplePercent = config?.browserPerformanceSamplePercent ?? 0
-      if (samplePercent > 0) table.push({ kind: 'global', name: '__DSH_BROWSER_PERFORMANCE_SAMPLE_PERCENT__', value: samplePercent })
-    })
-    const fetchHandler = connection.createSharedFetchHandler(API_PATH, {
-      async fetch(request) {
-        const pathname = new URL(request.url).pathname
-        if (request.method === 'GET' && (pathname === MUX_EVENTS_PATH || pathname === HOST_EVENTS_PATH)) {
-          return new Response('upgrade required', {
-            status: 426,
-            headers: { connection: 'Upgrade', upgrade: 'websocket' },
-          })
-        }
-        const apiProxy = ctx.get('apiProxy')
-        if (apiProxy === undefined) return new Response('not found', { status: 404 })
-        // Keep the inner Fetch parser on the same budget as the outer node:http
-        // bridge. Otherwise a valid aggregate image body would be buffered by
-        // the bridge and then rejected by the inner parser's smaller default.
-        let carrier = fetchHandlers.get(apiProxy)
-        if (carrier === undefined) {
-          carrier = toFetchHandler(apiProxy, {
-            serverTiming,
-            historyPageTargetBytes,
-            ...(preparedHistoryMessages === undefined ? {} : { preparedHistoryMessages }),
-            requestBodyMaxBytes: maxRequestBodyBytes,
-          })
-          fetchHandlers.set(apiProxy, carrier)
-        }
-        return carrier.fetch(request)
-      },
-    }, { loopbackEndpoints: PRIVILEGED_METHODS })
-    const route: WebRoute = {
-      kind: 'prefix',
-      path: API_PATH,
-      handler: async (req, res) => {
-        const rejection = connection.requestRejection(req, 'http')
-        if (rejection !== undefined) {
-          res.writeHead(rejection)
-          res.end(rejection === 401 ? 'unauthorized' : 'forbidden')
-          return
-        }
-        const startedAt = serverTiming && req.method === 'POST' ? performance.now() : undefined
-        await webCtx.waterfall('connection/request', buildConnectionRequestBoundary('http', req), async () => {
-          if (await connection.dispatchHttp(req, res)) return
-          const handler = startedAt === undefined ? fetchHandler : {
-            async fetch(request: Request): Promise<Response> {
-              const response = await fetchHandler.fetch(request)
-              response.headers.append('server-timing', `dsh_conn;dur=${(performance.now() - startedAt).toFixed(2)}`)
-              return response
-            },
+  const ingress = ctx.plugin((scope) => {
+    const connection = new HostConnectionService(
+      scope,
+      trustedHosts,
+      browserAuth,
+      websocketHeartbeatIntervalMs,
+      maxRequestBodyBytes,
+    )
+    // Construct the Fetch carrier once per resident ApiProxy. Rebuilding its
+    // route tables on every request adds avoidable allocations on the hot path;
+    // a WeakMap still lets HMR replace the proxy without retaining the old one.
+    const fetchHandlers = new WeakMap<object, ReturnType<typeof toFetchHandler>>()
+    scope.inject(['webServer'], (webCtx) => {
+      assertImageBodyCapacity(webCtx, maxRequestBodyBytes)
+      webCtx.on('webserver/index-inject', (table: IndexInjection[]) => {
+        if (config?.allowProjectLocalTailCache === true) table.push({ kind: 'global', name: '__DSH_PROJECT_TAIL_CACHE__', value: true })
+        table.push({ kind: 'global', name: '__DSH_CONNECTION_RECOVERY__', value: recovery })
+        table.push({ kind: 'global', name: '__DSH_CONNECTION_RPC_TIMEOUT_MS__', value: rpcTimeoutMs })
+        const samplePercent = config?.browserPerformanceSamplePercent ?? 0
+        if (samplePercent > 0) table.push({ kind: 'global', name: '__DSH_BROWSER_PERFORMANCE_SAMPLE_PERCENT__', value: samplePercent })
+      })
+      const fetchHandler = connection.createSharedFetchHandler(API_PATH, {
+        async fetch(request) {
+          const pathname = new URL(request.url).pathname
+          if (request.method === 'GET' && (pathname === MUX_EVENTS_PATH || pathname === HOST_EVENTS_PATH)) {
+            return new Response('upgrade required', {
+              status: 426,
+              headers: { connection: 'Upgrade', upgrade: 'websocket' },
+            })
           }
-          await bridge(req, res, handler, maxRequestBodyBytes)
-        })
-      },
-    }
-    webCtx.effect(() => webCtx.webServer.register(route), 'client-connection: /api route')
-  })
-  ctx.inject(['apiProxy', 'webServer'], (apiCtx) => {
-    assertImageBodyCapacity(apiCtx, maxRequestBodyBytes)
-    const downlinks = new WebSocketDownlinks(apiCtx.apiProxy, websocketHeartbeatIntervalMs, config?.websocketCompression)
-    apiCtx.effect(() => {
-      const routeLifetime = new AbortController()
-      const inFlight = new Set<Promise<void>>()
-      const unregisterMux = apiCtx.webServer.registerUpgrade({
-        path: MUX_EVENTS_PATH,
-        handler: createUpgradeRouteHandler({
-          owner: apiCtx,
-          isRejected: req => connection.requestRejection(req, 'upgrade') !== undefined,
-          routeSignal: routeLifetime.signal,
-          inFlight,
-          onAccepted: (req, socket, head) => {
-            downlinks.handleMux(req, socket, head)
-            return Promise.resolve()
-          },
-        }),
-      })
-      const unregisterHost = apiCtx.webServer.registerUpgrade({
-        path: HOST_EVENTS_PATH,
-        handler: createUpgradeRouteHandler({
-          owner: apiCtx,
-          isRejected: req => connection.requestRejection(req, 'upgrade') !== undefined,
-          routeSignal: routeLifetime.signal,
-          inFlight,
-          onAccepted: (req, socket, head) => {
-            downlinks.handleHost(req, socket, head)
-            return Promise.resolve()
-          },
-        }),
-      })
-      return async () => {
-        unregisterMux()
-        unregisterHost()
-        routeLifetime.abort()
-        await Promise.allSettled([...inFlight])
-        await downlinks.close()
+          const apiProxy = scope.get('apiProxy')
+          if (apiProxy === undefined) return new Response('not found', { status: 404 })
+          // Keep the inner Fetch parser on the same budget as the outer node:http
+          // bridge. Otherwise a valid aggregate image body would be buffered by
+          // the bridge and then rejected by the inner parser's smaller default.
+          let carrier = fetchHandlers.get(apiProxy)
+          if (carrier === undefined) {
+            carrier = toFetchHandler(apiProxy, {
+              serverTiming,
+              historyPageTargetBytes,
+              ...(preparedHistoryMessages === undefined ? {} : { preparedHistoryMessages }),
+              requestBodyMaxBytes: maxRequestBodyBytes,
+            })
+            fetchHandlers.set(apiProxy, carrier)
+          }
+          return carrier.fetch(request)
+        },
+      }, { loopbackEndpoints: PRIVILEGED_METHODS })
+      const route: WebRoute = {
+        kind: 'prefix',
+        path: API_PATH,
+        handler: async (req, res) => {
+          const rejection = connection.requestRejection(req, 'http')
+          if (rejection !== undefined) {
+            res.writeHead(rejection)
+            res.end(rejection === 401 ? 'unauthorized' : 'forbidden')
+            return
+          }
+          const startedAt = serverTiming && req.method === 'POST' ? performance.now() : undefined
+          await webCtx.waterfall('connection/request', buildConnectionRequestBoundary('http', req), async () => {
+            if (await connection.dispatchHttp(req, res)) return
+            const handler = startedAt === undefined ? fetchHandler : {
+              async fetch(request: Request): Promise<Response> {
+                const response = await fetchHandler.fetch(request)
+                response.headers.append('server-timing', `dsh_conn;dur=${(performance.now() - startedAt).toFixed(2)}`)
+                return response
+              },
+            }
+            await bridge(req, res, handler, maxRequestBodyBytes)
+          })
+        },
       }
-    }, 'client-connection: WebSocket downlinks')
+      webCtx.effect(() => webCtx.webServer.register(route), 'client-connection: /api route')
+    })
+    scope.inject(['apiProxy', 'webServer'], (apiCtx) => {
+      assertImageBodyCapacity(apiCtx, maxRequestBodyBytes)
+      const downlinks = new WebSocketDownlinks(apiCtx.apiProxy, websocketHeartbeatIntervalMs, config?.websocketCompression)
+      apiCtx.effect(() => {
+        const routeLifetime = new AbortController()
+        const inFlight = new Set<Promise<void>>()
+        const unregisterMux = apiCtx.webServer.registerUpgrade({
+          path: MUX_EVENTS_PATH,
+          handler: createUpgradeRouteHandler({
+            owner: apiCtx,
+            isRejected: req => connection.requestRejection(req, 'upgrade') !== undefined,
+            routeSignal: routeLifetime.signal,
+            inFlight,
+            onAccepted: (req, socket, head) => {
+              downlinks.handleMux(req, socket, head)
+              return Promise.resolve()
+            },
+          }),
+        })
+        const unregisterHost = apiCtx.webServer.registerUpgrade({
+          path: HOST_EVENTS_PATH,
+          handler: createUpgradeRouteHandler({
+            owner: apiCtx,
+            isRejected: req => connection.requestRejection(req, 'upgrade') !== undefined,
+            routeSignal: routeLifetime.signal,
+            inFlight,
+            onAccepted: (req, socket, head) => {
+              downlinks.handleHost(req, socket, head)
+              return Promise.resolve()
+            },
+          }),
+        })
+        return async () => {
+          unregisterMux()
+          unregisterHost()
+          routeLifetime.abort()
+          await Promise.allSettled([...inFlight])
+          await downlinks.close()
+        }
+      }, 'client-connection: WebSocket downlinks')
+    })
+    scope.inject(['attachments'], (attachmentCtx) => {
+      assertImageBodyCapacity(attachmentCtx, maxRequestBodyBytes)
+    })
   })
-  ctx.inject(['attachments'], (attachmentCtx) => {
-    assertImageBodyCapacity(attachmentCtx, maxRequestBodyBytes)
-  })
+  ctx.effect(function* () {
+    yield unbind
+    yield retainConnectionConsumers(ctx)
+    yield ingress.dispose
+  }, 'client-connection: admitted ingress')
+  await ingress.await()
 }
 
 export { createRpcStreamHttpHandler, type ConnectionRpcStreamHandler } from './rpc-stream-host.ts'

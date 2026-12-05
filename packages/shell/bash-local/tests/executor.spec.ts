@@ -343,6 +343,7 @@ describe('LocalBashExecutor.start (background process handles)', () => {
       }),
     }
     vi.spyOn(ctx.subprocess, 'spawn').mockResolvedValue({
+      pid: undefined,
       control: undefined,
       stdin: undefined,
       stdout: undefined,
@@ -370,6 +371,7 @@ describe('LocalBashExecutor.start (background process handles)', () => {
     }
     const rejected = Promise.withResolvers<SubprocessOutcome>()
     vi.spyOn(ctx.subprocess, 'spawn').mockResolvedValue({
+      pid: undefined,
       stdin: undefined,
       stdout: undefined,
       stderr: undefined,
@@ -398,6 +400,7 @@ describe('LocalBashExecutor.start (background process handles)', () => {
     }
     const rejected = Promise.withResolvers<SubprocessOutcome>()
     vi.spyOn(ctx.subprocess, 'spawn').mockResolvedValue({
+      pid: undefined,
       stdin: undefined,
       stdout: undefined,
       stderr: undefined,
@@ -426,6 +429,7 @@ describe('LocalBashExecutor.start (background process handles)', () => {
       value: () => { throw new Error('provider formatting must not escape') },
     })
     vi.spyOn(ctx.subprocess, 'spawn').mockResolvedValue({
+      pid: undefined,
       control: undefined,
       stdin: undefined,
       stdout: undefined,
@@ -525,6 +529,7 @@ describe('cancellation against a hanging backend', () => {
     }
     protected override spawnProcess(): SubprocessHandle {
       return {
+        pid: undefined,
         stdin: undefined,
         stdout: undefined,
         stderr: undefined,

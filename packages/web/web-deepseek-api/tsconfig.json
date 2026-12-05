@@ -37,6 +37,9 @@
     },
     {
       "path": "../web"
+    },
+    {
+      "path": "../web-fetch-http"
     }
   ]
 }

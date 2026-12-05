@@ -164,9 +164,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'The sessions-service face injected as `ctx.sessions`.',
     methods: [
       {
-        signature: 'open(id: SessionId, options?: { activate?: boolean }): void',
+        signature: 'open(id: SessionId, options?: { activate?: boolean; preserveNavigation?: boolean }): void',
         description: 'Select a session as current. Explicit selection publishes the Session\'s live Agent on the Host; automatic selection paths (startup restore, retained panes) pass `activate: false` so their presentations stay cold.',
-        parameters: [{ name: 'id', description: 'session id (must exist in the list; unknown ids fail loud).' }, { name: 'options', description: '`activate: false` keeps the presented Session cold.' }],
+        parameters: [{ name: 'id', description: 'session id (must exist in the list; unknown ids fail loud).' }, { name: 'options', description: '`activate: false` keeps the presented Session cold; `preserveNavigation: true` fills a vacuum without starting a navigation epoch, so an in-flight startup recovery survives a fallback open it would otherwise supersede — reserved for ambient boot restoration, never user gestures.' }],
       },
       {
         signature: 'openSubagent(address: SubagentAddress): void',
@@ -361,9 +361,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the created directory\'s absolute path.',
       },
       {
-        signature: 'openPath(path: string): Promise<void>',
-        description: 'Open a filesystem path with the Host operating system\'s default application.',
-        parameters: [{ name: 'path', description: 'absolute or host-resolvable path.' }],
+        signature: 'openPath(path: string, runtimeTarget?: SessionRuntimeTarget | null, action?: \'open\' | \'reveal\'): Promise<void>',
+        description: 'Open a verified file copy in the default application, or locate the original in its file manager. Directories open in place.',
+        parameters: [{ name: 'path', description: 'absolute or host-resolvable path.' }, { name: 'runtimeTarget', description: 'captured Runtime; null selects the bootstrap Host, omission uses the current selection.' }, { name: 'action', description: 'select the original with `reveal`; omission opens a file copy in the default application.' }],
       },
       {
         signature: 'rename(workspaceId: WorkspaceId, title: string): Promise<WorkspaceView>',
@@ -1075,7 +1075,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'StoreSpec',
-    declaration: 'export interface StoreSpec<T, A extends ActionsDecl<T>> {\n    init: () => T;\n    persist?: string;\n    actions: A;\n}',
+    declaration: 'export interface StoreSpec<T, A extends ActionsDecl<T>> {\n    init: () => T;\n    persist?: string;\n    acceptsPersisted?: (value: unknown) => value is T;\n    actions: A;\n}',
   },
   {
     name: 'SubmissionHandle',

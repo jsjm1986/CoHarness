@@ -27,7 +27,7 @@ type SandboxMode = 'read-only' | 'workspace-write' | 'danger-full-access'
 type ConfinedSandboxMode = Exclude<SandboxMode, 'danger-full-access'>
 ```
 
-强制执行完整性是后端报告的事实。`full` 表示后端管控了该模式承诺的所有文件效果；`partial` 表示活跃后端或较旧的内核 ABI 仅管控其中一个子集，因此要求绝对保证的消费方必须拒绝或向上暴露这一区别。当前的部分强制执行情形包括较旧的 Landlock ABI，以及 Windows ACL runner 的硬链接、读取不受限与 AppContainer ACL 边界。
+强制执行完整性是后端报告的事实。`full` 表示后端管控了该模式承诺的所有文件效果；`partial` 表示活跃后端或较旧的内核 ABI 仅管控其中一个子集，因此要求绝对保证的消费方必须拒绝或向上暴露这一区别。当前的部分强制执行情形包括较旧的 Landlock ABI、Seatbelt 进程调用拥有独立文件权限的服务，以及 Windows ACL runner 的硬链接、读取不受限与 AppContainer ACL 限制。
 
 ```ts type-equiv
 /**
@@ -105,15 +105,16 @@ interface SandboxPolicy extends SandboxExecutionPolicy {
 
 ## 包装后的 argv 与分类方言
 
-`RunnerFailureRule` 汇集用于判定 runner 在执行命令前失败的证据。消费方要求进程以非零状态退出，并同时满足可选的允许退出码门控，以及余下某一 stderr 行中不区分大小写的致命签名。系统会先按不区分大小写的整行精确匹配移除信息性排除项，因此无害的 runner 通知本身不能证明失败。匹配到的行仍可用作错误详情；分类过程不会重写 stderr。
+`RunnerFailureRule` 用于判定命令启动前的失败。消费方要求进程以非零状态退出，并满足规则可选的允许退出码。提供私有证据读取器时，消费方使用其返回结果。其他规则先按整行精确匹配排除信息性通知，再在单行 stderr 中查找致命签名。两种匹配均不区分大小写。
 
 ```ts type-equiv
 /**
  * Evidence that identifies a sandbox runner failing before it executes the
  * wrapped command. A consumer first applies {@link allowedExitCodes} when
- * present, removes {@link informationalLines} by case-insensitive exact line
- * equality, then matches {@link fatalSignatures} case-insensitively within
- * each remaining stderr line. Exit status alone never proves runner failure.
+ * present, then reads {@link readStartupFailure} when supplied. A rule without
+ * a private reader removes {@link informationalLines} by case-insensitive
+ * exact line equality and matches {@link fatalSignatures} case-insensitively
+ * within each remaining stderr line. Exit status alone never proves runner failure.
  */
 interface RunnerFailureRule {
   /** Nonzero process exit codes on which this rule may match; omitted permits any nonzero exit. */
@@ -122,10 +123,12 @@ interface RunnerFailureRule {
   fatalSignatures: readonly string[]
   /** Benign stderr lines excluded by exact full-line equality before fatal matching. */
   informationalLines?: readonly string[]
+  /** Read after process settlement. Returns the same private startup result to all observers of this launch. */
+  readStartupFailure?: () => string | undefined
 }
 ```
 
-`ConfinedArgv` 是消费方实际 spawn 的内容。除了替换后的 argv，它还携带后端的强制执行事实和两种正交的 stderr 分类器。`denialSignatures` 用于识别沙箱正常工作时受限命令被阻止的情况。`runnerFailureRules` 用于识别沙箱 runner 在执行命令之前拒绝或失败的情况；消费方应先检查后者，将其作为沙箱基础设施故障上报，而非普通任务失败。
+`ConfinedArgv` 携带单次启动的命令和后端的强制执行等级。消费方先检查 `runnerFailureRules`，识别沙箱启动失败。`denialSignatures` 用于识别沙箱运行期间阻止的操作。
 
 ```ts type-equiv
 /**
@@ -148,12 +151,12 @@ interface ConfinedArgv {
    */
   denialSignatures: readonly string[]
   /**
-   * Structured runner-failure evidence rules. Consumers require a matching
-   * fatal stderr line (after informational exclusions) and any rule-specific
-   * exit-code gate before checking denial signatures: runner failure means the
-   * command never ran, while denial means confinement worked and blocked it.
+   * Runner-failure rules for one launch. Consumers apply the exit-code gate
+   * and check private startup evidence or the configured stderr signatures.
    */
   runnerFailureRules: readonly RunnerFailureRule[]
+  /** Release a private report after reading the settled outcome or abandoning the launch. Safe to call repeatedly. */
+  releaseStartupFailureReport?: () => void
 }
 ```
 
@@ -189,10 +192,11 @@ Abstract process-sandbox service. confine must return enforcing argv or fail clo
  * @param policy - the file-effect policy this execution runs under,
  *   carried per call (see {@link SandboxPolicy}).
  * @param signal - cancellation while the provider resolves the policy and runner.
+ * @param options - request private startup evidence when this caller classifies and releases the settled report.
  * @returns the argv to spawn instead, plus the enforcement completeness
  *   the selected backend achieves for it.
  */
-abstract confine(argv: readonly string[], policy: SandboxPolicy, signal?: AbortSignal): Promise<ConfinedArgv>
+abstract confine( argv: readonly string[], policy: SandboxPolicy, signal?: AbortSignal, options?: { reportStartupFailure?: boolean }, ): Promise<ConfinedArgv>
 ```
 
 Source: [`packages/sandbox/sandbox/src/index.ts`](../../packages/sandbox/sandbox/src/index.ts)

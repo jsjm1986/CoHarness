@@ -725,17 +725,17 @@ describe('registered project questions', () => {
     const guard = (name: string) => ctx.tools.checkGuards(execution(name, agent))
     const waits = { reason: 'This work is waiting for its project decision.' }
     recordQuestion(agent)
-    expect(ctx.tools.checkGuards(execution('fixture_effect'))).toBeUndefined()
-    expect(guard('ask_user_question')).toEqual(waits)
+    await expect(ctx.tools.checkGuards(execution('fixture_effect'))).resolves.toBeUndefined()
+    await expect(guard('ask_user_question')).resolves.toEqual(waits)
     ctx.provide('projectQuestionsGateway', { acceptNewQuestions: true, open: async () => decisionId, beforeClaim: () => undefined })
-    expect(guard('ask_user_question')).toBeUndefined()
-    expect(guard('fixture_effect')).toEqual(waits)
+    await expect(guard('ask_user_question')).resolves.toBeUndefined()
+    await expect(guard('fixture_effect')).resolves.toEqual(waits)
     agent.session.append('step/start', { turn: 1, step: 2 })
-    expect(guard('ask_user_question')).toEqual(waits)
+    await expect(guard('ask_user_question')).resolves.toEqual(waits)
     startContinuation(agent)
-    expect(guard('fixture_effect')).toBeUndefined()
+    await expect(guard('fixture_effect')).resolves.toBeUndefined()
     finishContinuation(agent)
-    expect(guard('fixture_effect')).toBeUndefined()
+    await expect(guard('fixture_effect')).resolves.toBeUndefined()
   })
 
   it('holds a work item needing review even if a new managed question could otherwise open', async () => {
@@ -745,7 +745,7 @@ describe('registered project questions', () => {
     agent.session.append('tool/result', { turn: 1, step: 1, error: { name: 'ToolFailure', code: TOOL_OUTCOME_UNKNOWN },
       message: createToolResultMessage({ callId: ToolCallId('sibling-effect'), isError: true, content: [] }),
     }, { surfaceOp: 'append' })
-    expect(ctx.tools.checkGuards(execution('ask_user_question', agent))).toEqual({
+    await expect(ctx.tools.checkGuards(execution('ask_user_question', agent))).resolves.toEqual({
       reason: 'This work is waiting for its project decision.',
     })
   })
@@ -753,7 +753,7 @@ describe('registered project questions', () => {
   it('lets other policies decide when the managed projection is unavailable', async () => {
     const { ctx, agent } = await fixture()
     const missing = vi.spyOn(ctx.sessionProjections, 'stateOf').mockReturnValueOnce(undefined)
-    expect(ctx.tools.checkGuards(execution('fixture_effect', agent))).toBeUndefined()
+    await expect(ctx.tools.checkGuards(execution('fixture_effect', agent))).resolves.toBeUndefined()
     expect(missing).toHaveBeenCalledExactlyOnceWith(agent.session, 'projectQuestionWork')
   })
 })

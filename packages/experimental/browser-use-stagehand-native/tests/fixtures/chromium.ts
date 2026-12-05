@@ -29,6 +29,6 @@ export function allocateChromium(spec: SubprocessSpawnSpec): SubprocessHandle {
   spec.signal?.addEventListener('abort', terminate, { once: true })
   const detach = (): void => { spec.signal?.removeEventListener('abort', terminate) }
   void done.promise.then(detach, detach)
-  return { stdin: undefined, stdout: undefined, stderr, control: undefined, collected: {},
+  return { pid: undefined, stdin: undefined, stdout: undefined, stderr, control: undefined, collected: {},
     done: done.promise, terminate, async waitForExit() { await done.promise; return true } }
 }

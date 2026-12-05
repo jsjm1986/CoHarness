@@ -4,7 +4,7 @@ import type { ClientContext } from '@deepseek-ai/dsh-client-runtime/client'
 import type { ChatFileMentions } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import { resolveWorkspacePath } from '@deepseek-ai/dsh-client-runtime/client'
+import { resolveWorkspacePath, workspacePathForResource } from '@deepseek-ai/dsh-client-runtime/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 // Type-only: the ctx.settingsScope Context merge (the developerTools member
 // supplies the changed-files gate). Cross-plugin collaboration goes through
@@ -104,15 +104,16 @@ export function apply(ctx: ClientContext): void {
     }
     const opener = new PresentedOpenController(desktop, async (path, action, application, signal) => {
       const cwd = ctx.sessions.list.getSnapshot().byId[sessionId]?.cwd
-      if (cwd === undefined) throw new Error('Session workspace is unavailable')
-      const absolute = resolveWorkspacePath(cwd, path)
+      if (!cwd) throw new Error('Session workspace is unavailable')
+      const absolute = resolveWorkspacePath(cwd, workspacePathForResource(cwd, path))
       const result = await transport.api.host.openPath(
         application === undefined ? { path: absolute, action } : { path: absolute, action, application }, signal)
       if (!result.result.ok) throw new Error(result.result.error.code)
     }, async (path, signal) => {
       const cwd = ctx.sessions.list.getSnapshot().byId[sessionId]?.cwd
-      if (cwd === undefined) throw new Error('Session workspace is unavailable')
-      const result = await transport.api.host.fileApplications({ path: resolveWorkspacePath(cwd, path) }, signal)
+      if (!cwd) throw new Error('Session workspace is unavailable')
+      const relative = workspacePathForResource(cwd, path)
+      const result = await transport.api.host.fileApplications({ path: resolveWorkspacePath(cwd, relative) }, signal)
       if (!result.result.ok) throw new Error(result.result.error.code)
       return result.result.value.applications
     })

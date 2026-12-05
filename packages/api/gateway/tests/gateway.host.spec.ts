@@ -13,6 +13,7 @@ import {
   TypertLookupFailure,
   type InvocationDescriptor,
   type TypertGatewayAuthorizationRequest,
+  type TypertHostRequestPolicy,
   type TypertContext,
   type TypertLookup,
   type TypertLookupProvider,
@@ -489,6 +490,33 @@ describe('TypertGatewayService', () => {
       signal: abort.signal,
     })).resolves.toEqual({ agentId: 'agent-1', title: 'ship', scope: 'root' })
     expect(service.calls).toEqual(['create'])
+  })
+
+  it('requires the managed Host policy while its provider is absent or withdrawn', async () => {
+    const { ctx, service } = await setup()
+    ctx.provide('executionAuthorityRequired', true)
+    const request = { namespace: 'goals', method: 'passthrough', args: { value: 'fixture' } }
+    try {
+      await expect(ctx.typertGateway.invoke(request)).rejects.toMatchObject({ code: 'gateway/invocation-unavailable' })
+      const authorized = Promise.withResolvers<undefined>()
+      const finish = Promise.withResolvers<undefined>()
+      const withdraw = ctx.effect(() => ctx.provide('typertHostRequestPolicy', {
+        authorize: () => { authorized.resolve(undefined); return finish.promise },
+        invoke: (_request, next) => next(),
+      } satisfies TypertHostRequestPolicy))
+      const invocation = ctx.typertGateway.invoke(request)
+      const refusal = expect(invocation).rejects.toMatchObject({ code: 'gateway/invocation-unavailable' })
+      await authorized.promise
+      await withdraw()
+      finish.resolve(undefined)
+      await refusal
+      expect(service.calls).toEqual([])
+
+      const authorize = vi.fn()
+      ctx.provide('typertHostRequestPolicy', { authorize, invoke: (_request, next) => next() } satisfies TypertHostRequestPolicy)
+      await expect(ctx.typertGateway.invoke(request)).resolves.toBe('fixture')
+      expect(authorize).toHaveBeenCalledOnce()
+    } finally { await ctx.fiber.dispose() }
   })
 
   it('stops before lookup resolution when an authorization listener rejects', async () => {

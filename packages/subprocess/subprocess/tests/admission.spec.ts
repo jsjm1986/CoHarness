@@ -85,6 +85,7 @@ async function fixture() {
   const done = Promise.withResolvers<SubprocessOutcome>(), exited = Promise.withResolvers<boolean>()
   const waitForExit = vi.fn(() => exited.promise)
   const handle: SubprocessHandle = {
+    pid: undefined,
     stdin: undefined, stdout: new PassThrough(), stderr: new PassThrough(), control: undefined, collected: {},
     done: done.promise, waitForExit,
     terminate: () => { done.resolve({ exitCode: null, signal: 'SIGTERM' }); exited.resolve(true) },

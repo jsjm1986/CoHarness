@@ -16,8 +16,9 @@ import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Include from '@deepseek-ai/cordis-plugin-include'
 import { beforeEach, describe, expect, it } from 'vitest'
 import AgentPresetRegistry, {
-  COMPOSITION_FILE, copyComposition, METADATA_FILE, type FileAgentPreset,
+  COMPOSITION_FILE, copyComposition, METADATA_FILE, PresetExistsError, type FileAgentPreset,
 } from '@deepseek-ai/dsh-agent-preset-registry'
+import { deleteComposition } from '../src/authoring.ts'
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), 'fixtures')
 const VALID = '- id: tool-alpha\n  name: ../../plugins/contribute.js\n  config:\n    tool: alpha\n'
@@ -88,6 +89,16 @@ describe('copying a preset', () => {
     }
   })
 
+  it('keeps the authored directory when concurrent copies request the same name', async () => {
+    const attempts = await Promise.allSettled([
+      ctx.agentPresets.copy('standard', 'race'),
+      ctx.agentPresets.copy('standard', 'race'),
+    ])
+    expect(attempts.filter(result => result.status === 'fulfilled')).toHaveLength(1)
+    expect(attempts.filter(result => result.status === 'rejected')).toHaveLength(1)
+    await expect(ctx.agentPresets.read('race')).resolves.toBe(await ctx.agentPresets.read('standard'))
+  })
+
   it('keeps the source description but never its name or order', async () => {
     await seedPreset(userRoot, 'source', { metadata: 'name: 源模式\ndescription: 只做检索。\norder: 1\n' })
 
@@ -148,6 +159,13 @@ describe('copying a preset', () => {
     expect(await readFile(join(userRoot, 'occupied', 'README.txt'), 'utf8')).toBe('nope\n')
   })
 
+  it('keeps the filesystem error when a valid preset name exceeds the filesystem limit', async () => {
+    const source = { id: 'standard', trust: 'system' as const, path: join(FIXTURES, 'system', 'standard', COMPOSITION_FILE) }
+    const copying = copyComposition([{ path: userRoot, trust: 'user' }], source, 'a'.repeat(65_536))
+    await expect(copying).rejects.toHaveProperty('code', expect.any(String))
+    await expect(copying).rejects.not.toBeInstanceOf(PresetExistsError)
+  })
+
   it('reports an unknown source rather than creating anything', async () => {
     await expect(ctx.agentPresets.copy('never-existed', 'mine')).rejects.toThrow(/not found/)
     expect(existsSync(join(userRoot, 'mine'))).toBe(false)
@@ -170,6 +188,16 @@ describe('copying a preset', () => {
 })
 
 describe('deleting a preset', () => {
+  it('requires the resolved composition to belong to the exact preset directory', async () => {
+    await seedPreset(userRoot, 'mine')
+    await seedPreset(userRoot, 'mine-other')
+    const path = join(userRoot, 'mine-other', COMPOSITION_FILE)
+    await expect(deleteComposition([{ path: userRoot, trust: 'user' }], { id: 'mine', trust: 'user', path }))
+      .rejects.toThrow('it does not live under the writable preset root')
+    await expect(readFile(join(userRoot, 'mine', COMPOSITION_FILE), 'utf8')).resolves.toBe(VALID)
+    await expect(readFile(path, 'utf8')).resolves.toBe(VALID)
+  })
+
   it('removes a locally authored one', async () => {
     await ctx.agentPresets.copy('standard', 'mine')
 

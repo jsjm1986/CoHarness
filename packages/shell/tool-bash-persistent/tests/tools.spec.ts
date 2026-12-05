@@ -103,6 +103,9 @@ type StubMode =
   | 'empty-page-after-latest'
   | 'paged-scrollback'
   | 'exit-after-send'
+  | 'drain-completion'
+  | 'drain-torn'
+  | 'drain-flood'
 
 class StubPtySession implements TerminalBackendSession {
   readonly motd = 'stub> '
@@ -148,6 +151,46 @@ class StubPtySession implements TerminalBackendSession {
         }, { once: true })
       })
       return this.operation(done)
+    }
+    if (this.mode === 'drain-flood') {
+      // An unbounded producer keeps the capture growing through every drain
+      // read without ever printing the end marker; only the command deadline
+      // ends the wait.
+      const start = /__DSH_PERSISTENT_BASH_START_[^_]+(?:-[^_]+)*__/.exec(request.text)?.[0]
+      const output = request.text.length > 0 ? `${start ?? ''}\n` : ''
+      this.scrollback += output
+      return this.operation(Promise.resolve(this.result(output, 'stdin_read')))
+    }
+    if (this.mode === 'drain-torn') {
+      // The end marker arrives through the drain without its status digits,
+      // so even a completed capture cannot extract a status line.
+      if (request.text.length > 0) {
+        const start = /__DSH_PERSISTENT_BASH_START_[^_]+(?:-[^_]+)*__/.exec(request.text)?.[0]
+        const end = /__DSH_PERSISTENT_BASH_END_[^:]+:/.exec(request.text)?.[0]
+        const output = `${start ?? ''}\n`
+        this.scrollback += output
+        const completion = `torn output\n${end ?? ''}\n`
+        setTimeout(() => { this.scrollback += completion }, 5)
+        return this.operation(Promise.resolve(this.result(output, 'stdin_read')))
+      }
+      return this.operation(Promise.resolve(this.result('', 'stdin_read')))
+    }
+    if (this.mode === 'drain-completion') {
+      // The end marker's bytes are still in flight when the premature
+      // stdin_read settles: the first send captures only the start, and the
+      // completion reaches the scrollback through the drain reads.
+      if (request.text.length > 0) {
+        const start = /__DSH_PERSISTENT_BASH_START_[^_]+(?:-[^_]+)*__/.exec(request.text)?.[0]
+        const end = /__DSH_PERSISTENT_BASH_END_[^:]+:/.exec(request.text)?.[0]
+        const output = `${start ?? ''}\n`
+        this.scrollback += output
+        const completion = `full output\n${end ?? ''}0\n${this.motd}`
+        // The settle-to-first-read gap is synchronous, so a short timer keeps
+        // the in-flight completion invisible until the drain pause reads.
+        setTimeout(() => { this.scrollback += completion }, 5)
+        return this.operation(Promise.resolve(this.result(output, 'stdin_read')))
+      }
+      return this.operation(Promise.resolve(this.result('', 'stdin_read')))
     }
     if (this.mode === 'idle-then-normal') {
       this.mode = 'normal'
@@ -236,6 +279,7 @@ class StubPtySession implements TerminalBackendSession {
     if (this.mode === 'empty-page-after-latest' && (request.offset ?? 0) > 0) {
       return { text: '', totalLines: 2, lineBegin: 1, lineEnd: 1, truncated: false }
     }
+    if (this.mode === 'drain-flood') this.scrollback += `${this.scrollback.split('\n').length}\n`
     const lines = this.scrollback.split('\n')
     if (this.mode === 'paged-scrollback') {
       const offset = request.offset ?? 0
@@ -498,6 +542,31 @@ describe('tool-bash-persistent', () => {
     expect(result).not.toContain('DSH_PERSISTENT_BASH_START')
   })
 
+  it('completes through the in-flight drain when the end marker arrives after a premature stdin_read', async () => {
+    const { ctx, owner, stub } = await setup({ backendType: 'stub' })
+    await call(ctx, owner, 'warm up')
+    stub.sessions[0]!.mode = 'drain-completion'
+    const result = text(await call(ctx, owner, 'flooding'))
+    expect(result.startsWith('full output')).toBe(true)
+    expect(result).not.toContain('beginning of this command output was dropped')
+  })
+
+  it('falls back to partial output when the drained end marker has no status digits', async () => {
+    const { ctx, owner, stub } = await setup({ backendType: 'stub' })
+    await call(ctx, owner, 'warm up')
+    stub.sessions[0]!.mode = 'drain-torn'
+    const result = text(await call(ctx, owner, 'torn'))
+    expect(result).toContain('torn output')
+  })
+
+  it('ends an unbounded drain flood at the command deadline', async () => {
+    const { ctx, owner, stub } = await setup({ backendType: 'stub', timeoutMs: 60 })
+    await call(ctx, owner, 'warm up')
+    stub.sessions[0]!.mode = 'drain-flood'
+    const result = text(await call(ctx, owner, 'flood'))
+    expect(result).toContain('timed out')
+  }, 15_000)
+
   it('does not attribute old scrollback truncation to a complete current command', async () => {
     const { ctx, owner, stub } = await setup({ backendType: 'stub', maxOutputChars: 1_000 })
     await call(ctx, owner, 'warm up')
@@ -569,6 +638,23 @@ describe('tool-bash-persistent', () => {
     expect(stub.sessions).toHaveLength(2)
   })
 
+  it('releases the owner cache effect when a persistent shell tool is reloaded', async () => {
+    const { ctx, owner, stub, fiber } = await setup()
+    const toolEffects = () => owner.ctx.fiber.getEffects().filter(effect => effect.label === 'tool-bash-persistent owner cache cleanup')
+    expect((await call(ctx, owner, 'pwd')).isError).not.toBe(true)
+    expect(toolEffects()).toHaveLength(1)
+    await fiber.dispose()
+    expect(toolEffects()).toEqual([])
+    expect(stub.sessions[0]?.closed).toEqual(['tool-bash-persistent disposed'])
+    expect(ctx.terminals.list(owner)).toEqual([])
+
+    const replacement = await ctx.plugin(ToolBashPersistent, { backendType: 'stub' })
+    expect((await call(ctx, owner, 'pwd')).isError).not.toBe(true)
+    expect(stub.sessions).toHaveLength(2)
+    await replacement.dispose()
+    expect(toolEffects()).toEqual([])
+  })
+
   it('cancels and awaits a pending shell spawn when the plugin is disposed', async () => {
     const ctx = new Context()
     provideWorkingDirectoryFixture(ctx)
@@ -607,6 +693,7 @@ describe('tool-bash-persistent', () => {
     const { ctx, owner, stub } = await setup()
     expect((await call(ctx, undefined, 'pwd')).isError).toBe(true)
     expect(text(await call(ctx, owner, ' '))).toContain('command must be a non-empty string')
+    expect(text(await call(ctx, owner, 'value=\0'))).toContain('command must not contain NUL')
 
     const controller = new AbortController()
     controller.abort(new Error('caller stopped'))

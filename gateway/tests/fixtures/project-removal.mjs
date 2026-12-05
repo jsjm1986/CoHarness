@@ -154,7 +154,7 @@ try {
         return remove(...args)
       }
       pending = fetch(`${base}/admin/api/projects/${project.id}${scenario === 'resource-stop' ? '/instance/stop' : ''}`, { method: scenario === 'resource-stop' ? 'POST' : 'DELETE',
-        headers: { cookie, origin: base, 'content-type': 'application/json' }, body: JSON.stringify({ actorUserId: keeper.id }),
+        headers: { cookie, origin: base },
       }).then(async response => ({ status: response.status, body: await response.text() }))
       await observed.promise
       if (scenario === 'role') await users.setRole(actor.id, 'user')

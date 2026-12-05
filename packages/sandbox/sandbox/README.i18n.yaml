@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/sandbox/sandbox/README.md
 document:
-  en: 7c298c1a2c980d640e651c412ce07dafd78d9b0a
-  zh: 07f95c19eb09082485d8afa0065ca45234371f76
+  en: 9a5f7dd46e39be42375e8576a155ee613c08659d
+  zh: e436e0ebe71256bb6b2994f519967e05e7acaf84
 /:
   en: 4308065a46738364
   zh: 2eb6ab7314e74976
@@ -33,8 +33,8 @@ document:
   en: 92cf42bad65d112c
   zh: 60fa2cb7e9c4c556
 /deepseek-ai-dsh-sandbox/use-this-package/fail-closed-behavior:
-  en: 6bf240632a7a6bf5
-  zh: ebf414f5cf435875
+  en: ded1169960f32c79
+  zh: 837757be53dfb895
 /deepseek-ai-dsh-sandbox/understand-the-implementation:
   en: 7e13d669ecc96d59
   zh: b5fe7ae65812d926
@@ -84,8 +84,8 @@ document:
   en: ea21ed3a768ed4b8
   zh: 9191d154d5c3d139
 /deepseek-ai-dsh-sandbox/known-limitations-and-deferred-work:
-  en: 63ff67b6fd13b4b0
-  zh: 6c8efa9ee99ea9bf
+  en: 527413a4ac2f2b3f
+  zh: 0eda4260b08d4efb
 /deepseek-ai-dsh-sandbox/known-limitations-and-deferred-work/dev-note:
   en: cc273320f6a1beaf
   zh: 5c57a312ddc50651

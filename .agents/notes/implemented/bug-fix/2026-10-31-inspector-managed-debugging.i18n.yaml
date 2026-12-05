@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-10-31-inspector-managed-debugging.md
 document:
-  en: 8e2fa478ca3418967b4be7e1675c8639326653d7
-  zh: cd48be2f73ce78a6a3e1cf0e10c0c99fd72ef823
+  en: f8e784010334b9d602d06104ea8fe1d6eb4c5922
+  zh: 01d8e9724554b4c57bb8f3e0ffa4e38c2ce4d940
 /agent-note-unrestricted-inspector-requires-independent-local-authority:
   en: 15520c32b5d1a84f
   zh: bca2cfe0633f80f4
@@ -12,8 +12,8 @@ document:
   en: b6538607035458e0
   zh: 9a792f049756890a
 /agent-note-unrestricted-inspector-requires-independent-local-authority/decision:
-  en: 1ba222d7cf634128
-  zh: c931b3ec9cbe7fbb
+  en: 28a99c561bebfb8c
+  zh: 12a8751ef3599bbc
 /agent-note-unrestricted-inspector-requires-independent-local-authority/alternatives-considered:
   en: 41e3b68f0b141728
   zh: e3a1a571f3ef1816

@@ -6,7 +6,7 @@ Tree-external per-instance policy plugin. It loads the gateway-generated `model-
 
 The bundle mounts `dsh-gateway-runtime` for every Gateway-launched personal and project instance. Its peer service packages resolve from the host installation, so the plugin and the mounted runtime share one Cordis instance.
 
-Policy and usage records contain no API key or prompt/response content. Organization credentials stay encrypted in the Gateway database and cross the authenticated loopback runtime API only when an adapter resolves their reference. Credential source distinguishes company and personal cost. Managed model requests use the actual initiating Agent’s execution authority, or immutable witnesses supplied by an already authorized Auto review. The outbox records one primary actor and `executionInputIds`; a request with several participants still creates one bill. Cold auxiliary requests without a live Agent remain explicitly unattributed. Missing managed authority or incomplete Auto attribution refuses adapter dispatch.
+Policy and usage records contain no API key or prompt/response content. Organization credentials stay encrypted in the Gateway database and cross the authenticated loopback runtime API only when an adapter resolves their reference. Credential source distinguishes company and personal cost. Managed model requests use the actual initiating Agent’s execution authority, or immutable witnesses supplied by an already authorized Auto review. A captured callback without an explicit Session or current initiator uses fresh authorization from its live Agent. The outbox records one primary actor and `executionInputIds`. A request with several participants still creates one bill. Cold auxiliary requests without a live Agent remain explicitly unattributed. Missing managed authority, a retired captured Agent or incomplete Auto attribution refuses adapter dispatch.
 
 Each admitted execution stream retains its original execution authority, executing Agent and billing witnesses through model preparation, capacity waits and physical requests. A replacement authority cannot approve that stream, including one returning identical fields. Fresh authorization must retain the billed input set and primary actor. Model checks confirm the issuer after asynchronous guards without querying authorization or reserving a model permit. The request checks and watcher publish fresh policy through the same ordered refresh. Observing an optional authority establishes managed behavior for this plugin lifetime, including after its removal.
 
@@ -18,13 +18,13 @@ Personal settings commits also produce `model-registration` records for Provider
 
 Managed SDK child requests use `llm/delegated-stream` for the same live authorization, execution attribution and usage outbox as local calls. Global listeners cover isolated Session LLM services. The parent owns billing identity; the child retains its exact input log and transport.
 
-Request contexts are isolated across iterator demand and closure. Governance unload stops its policy immediately; its asynchronous context is released after the final active stream settles. Late usage still reaches the durable outbox, and a stopped sender leaves it for the next activation. See the [execution ownership decision](../../.agents/notes/implemented/bug-fix/2026-11-01-model-request-execution.md).
+Request contexts are isolated across iterator demand and closure. Governance tracks each admitted request from its first pull until its iterator settles. On unload, it cancels and closes the active iterators. It waits for their final usage writes before releasing request contexts and closing the outbox. Records awaiting an intake receipt remain on disk for retry. See the [execution ownership decision](../../.agents/notes/implemented/bug-fix/2026-11-01-model-request-execution.md).
 
 ## Organization Providers and credentials
 
 The policy's `providers` array is the immutable enabled organization Provider snapshot consumed by LLM adapters. Organization route ids occupy the reserved `org-*` namespace and never enter editable user settings. The Gateway administration page reuses the complete Models settings plugin, so an administrator configures the protocol, endpoint, API key, model list, and model discovery through the same editor as a personal Provider, then configures role, user, and project defaults or route-specific exceptions. Each saved profile is persisted through the organization facade and projected into the snapshot; the governance page does not maintain a second, reduced Provider form. The Gateway facade and runtime loader validate the same managed pi-ai fields before persistence or publication: `compat` contains only `thinkingFormat` and `supportsReasoningEffort`, non-empty compat applies only to `openai-completions`, reasoning maps and thinking budgets use supported levels, retry policies use bounded backoff, and stream-idle timers fit Node's timer range. The publisher clones and recursively freezes the complete profile, so adapter Consumers cannot mutate headers, reasoning maps, retry configuration, modalities, or model entries in an active snapshot.
 
-The `DSH_` credential-reference namespace belongs only to organization Providers. Editable personal `llm-pi-ai` settings reject both `DSH_` references and `org-*` routes. The credential layer exclusively claims every reference in the current snapshot and resolves it through `/internal/runtime/model-credential` once per model request. The Gateway applies user or project model authorization before returning a value. An absent value or request failure never falls through to same-named personal storage, and personal configuration surfaces see the organization reference as read-only.
+Managed Provider references are reserved in personal pi-ai settings. The credential layer resolves an active reference for the matching managed Provider route and base URL. The Gateway checks those coordinates against the current record in the same query that verifies Runtime access. Credential descriptions return availability. The adapter resolves the key for each dispatch.
 
 Organization routes enumerate their models explicitly. `modelOverrides` is a catalog-route feature and is omitted from the organization editor; a non-empty value is rejected by both the Gateway settings facade and the runtime policy loader.
 
@@ -36,7 +36,7 @@ For each `(provider, model)` route, the plugin decides in this order:
 
 1. **Policy file unavailable** (invalid live reload) → deny with `POLICY_UNAVAILABLE`.
 2. **Route listed in the policy catalog** → the catalog entry's `allowed` flag decides (a catalog denial cannot be overturned by a user-layer declaration).
-3. **Route absent from the catalog and `userDeclaredAllowed` is `true`** → authorize if the instance's own settings user layer declares the provider (personal BYOK), deny otherwise.
+3. **Route absent from the catalog and `userDeclaredAllowed` is `true`** → a provider declared by the settings user layer qualifies for personal BYOK. Each dispatch spends a credential from personal file storage or the personal workspace environment.
 4. **Fallback to `defaultAllowed`** (the gateway now writes `false` for every role).
 
 A forbidden route terminates the stream with `MODEL_FORBIDDEN` before provider dispatch. The `userDeclaredAllowed` flag is written by the gateway: `true` for personal runtimes, `false` for shared project runtimes.
@@ -61,7 +61,7 @@ The policy owner becomes unavailable before shutdown awaits its watcher and outb
 
 ## Development
 
-Build workspace declarations before this plugin’s `typecheck` or `build`; both compiler programs read declaration entries consistently.
+Build workspace declarations before this plugin’s `typecheck` or `build`. Gateway copies the tracked `lib` files into Runtime profiles. Run `npm run build --prefix plugins/dsh-model-governance` from the repository root to refresh those files after editing the plugin.
 
 ## Known Limitations and Deferred Work
 

@@ -5,7 +5,7 @@ import type { ChildResult, ChildStartRequest, WorkerInit } from './types.ts'
 
 /** The host-allocated reference to one published child. */
 export interface StartedWorkflowChild {
-  /** Per-run callback identifier, allocated by the host. */
+  /** Per-run callback identifier reserved by the host before publishing the child. */
   callId: number
   /** The subagent provider's published child identity. */
   childId: string

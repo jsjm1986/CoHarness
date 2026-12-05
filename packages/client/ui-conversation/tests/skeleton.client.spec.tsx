@@ -354,6 +354,17 @@ describe('Hero chrome', () => {
 })
 
 describe('ConversationRoot resident composer', () => {
+  it('keeps the composer in normal flow when the browser cannot observe element sizes', () => {
+    vi.stubGlobal('ResizeObserver', undefined)
+    try {
+      const { view } = mount(conversationSnapshot())
+      const seat = view.container.querySelector('[data-composer-seat]')
+      expect(seat?.parentElement?.hasAttribute('data-composer-flow')).toBe(true)
+      fireEvent(window, new Event('resize'))
+      view.unmount()
+    } finally { vi.unstubAllGlobals() }
+  })
+
   it('updates composer flow when its scrollport or height changes and releases measurements on unmount', () => {
     const observers: { callback: ResizeObserverCallback; targets: Element[] }[] = []
     vi.stubGlobal('ResizeObserver', class {

@@ -121,6 +121,7 @@ export function applyWriteTool(ctx: Context, sandbox: FsSandboxController): void
       const intent = await ctx.waterfall('fs/write-intent', target, exec, () => undefined)
       let outcome: FsWriteOutcome
       try {
+        await ctx.serial('fs/authorize-target', ctx.fs.processPath(target), 'write')
         outcome = await ctx.fs.writeText(target, input.content, intent, exec.signal, sandboxPolicy)
       } catch (error: unknown) {
         // A sandbox denial becomes the shared [sandbox: …] marker (the model

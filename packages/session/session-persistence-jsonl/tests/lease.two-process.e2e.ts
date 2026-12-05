@@ -50,6 +50,7 @@ describe('two-process write lock (built lib)', () => {
 
       // Excluded while the other process's descriptor holds the kernel lock.
       await expect(mine.open(SessionId(SESSION), 'write')).rejects.toBeInstanceOf(SessionAlreadyOwnedError)
+      await expect(mine.remove(SessionId(SESSION))).rejects.toBeInstanceOf(SessionAlreadyOwnedError)
       // Reads are unaffected across processes.
       const reader = await mine.open(SessionId(SESSION), 'read')
       expect((await reader.read()).events.map(event => event.seq)).toEqual([0, 1])

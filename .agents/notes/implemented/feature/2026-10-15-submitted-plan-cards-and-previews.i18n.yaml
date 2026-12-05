@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-10-15-submitted-plan-cards-and-previews.md
 document:
-  en: 5462f3b8c09a2f4c15f820b882b225f59bf8712c
-  zh: 8c0a7e0268ed4f1555b7e7fd1e56b78faa8ebeda
+  en: 85c355cfbf58b6c039e1104af036f361a28c5ad7
+  zh: dc6db0c75b622a91216e8722686577a21f249b19
 /agent-note-submitted-plan-cards-and-session-backed-sidebar-previews:
   en: 940388f620d92056
   zh: f3c7fd401332cbdc
@@ -12,8 +12,8 @@ document:
   en: 9d96b496705003b0
   zh: 257c08b75076f1f8
 /agent-note-submitted-plan-cards-and-session-backed-sidebar-previews/decision:
-  en: be2abe98bf8eb5cf
-  zh: 5da831427e4de63a
+  en: a0541a155fcb0b77
+  zh: fc7e028c2a8890e1
 /agent-note-submitted-plan-cards-and-session-backed-sidebar-previews/alternatives-considered:
   en: fc6cd95393009e47
   zh: e60cf46b96d194e1

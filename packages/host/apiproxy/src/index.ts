@@ -17,11 +17,13 @@ import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
 import type { ApiProxy } from './api/index.ts'
 import {
+  DEFAULT_PROMPT_RECEIPT_LOOKUP_TIMEOUT_MS,
   authorizeTypertRemote,
   invokeTypertRemote,
   createApiProxy,
   DEFAULT_COLD_BLANK_PROBE_MAX_BYTES,
 } from './api-proxy.ts'
+import { DEFAULT_DESKTOP_COPY_MAX_BYTES, DEFAULT_DESKTOP_COPY_MAX_FILES } from './desktop-document-copies.ts'
 import { DEFAULT_WORKSPACE_FILE_STAT_CONCURRENCY, DEFAULT_WORKSPACE_FILE_MAX_BYTES, DEFAULT_WORKSPACE_FILE_MAX_ENTRIES, DEFAULT_WORKSPACE_FILE_MAX_LINES, DEFAULT_WORKSPACE_FILE_MAX_RESOURCES } from './workspace-files.ts'
 import { DEFAULT_COLD_SUMMARY_CACHE_MAX_BYTES, DEFAULT_COLD_SUMMARY_CACHE_MAX_ENTRIES } from './cold-summary-cache.ts'
 import {
@@ -85,8 +87,14 @@ export interface Config {
   coldSummaryCacheMaxBytes?: number
   /** Maximum bytes retained by one remote Workspace file operation. */
   workspaceFileMaxBytes?: number
+  /** Total disk reservation for local desktop document copies, in bytes. */
+  desktopCopyMaxBytes?: number
+  /** Maximum number of active and retained local desktop document copies. */
+  desktopCopyMaxFiles?: number
   /** Maximum lines returned by one remote Workspace text page. */
   workspaceFileMaxLines?: number
+  /** Maximum Host time to scan archived input receipts, in milliseconds. */
+  promptReceiptLookupTimeoutMs?: number
   /** Maximum direct children returned by one remote Workspace listing. */
   workspaceFileMaxEntries?: number
   /** Maximum concurrent metadata reads for one directory listing. */
@@ -108,11 +116,14 @@ export class ApiProxyService extends Service implements ApiProxy {
 
   static Config: z<Config> = z.object({
     nativeOpen: z.boolean(),
+    promptReceiptLookupTimeoutMs: z.natural().min(1).max(2_147_483_647).default(DEFAULT_PROMPT_RECEIPT_LOOKUP_TIMEOUT_MS),
     sessionExportCompressionLevel: z.number().step(1).min(0).max(9)
       .default(DEFAULT_SESSION_LOG_COMPRESSION_LEVEL) as z<SessionLogCompressionLevel>,
     coldBlankProbeMaxBytes: z.natural().default(DEFAULT_COLD_BLANK_PROBE_MAX_BYTES),
     coldSummaryCacheMaxEntries: z.number().step(1).min(0).max(Number.MAX_SAFE_INTEGER).default(DEFAULT_COLD_SUMMARY_CACHE_MAX_ENTRIES),
     coldSummaryCacheMaxBytes: z.number().step(1).min(0).max(Number.MAX_SAFE_INTEGER).default(DEFAULT_COLD_SUMMARY_CACHE_MAX_BYTES),
+    desktopCopyMaxBytes: z.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(DEFAULT_DESKTOP_COPY_MAX_BYTES),
+    desktopCopyMaxFiles: z.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(DEFAULT_DESKTOP_COPY_MAX_FILES),
     workspaceFileMaxBytes: z.number().step(1).min(1).default(DEFAULT_WORKSPACE_FILE_MAX_BYTES),
     workspaceFileMaxLines: z.number().step(1).min(1).default(DEFAULT_WORKSPACE_FILE_MAX_LINES),
     workspaceFileStatConcurrency: z.number().step(1).min(1).default(DEFAULT_WORKSPACE_FILE_STAT_CONCURRENCY),
@@ -141,12 +152,15 @@ export class ApiProxyService extends Service implements ApiProxy {
 
   constructor(ctx: Context, config: Config) {
     super(ctx, 'apiProxy')
-    ctx.on('typert-gateway/authorize', payload => authorizeTypertRemote(ctx, payload))
-    ctx.on('typert-gateway/invoke', (payload, next) => invokeTypertRemote(ctx, payload, next))
+    ctx.effect(() => ctx.provide('typertHostRequestPolicy', {
+      authorize: payload => authorizeTypertRemote(ctx, payload),
+      invoke: (payload, next) => invokeTypertRemote(ctx, payload, next),
+    }), 'apiproxy: Typert request policy')
     const api = createApiProxy(ctx, {
       defaultModelSelection: () => ctx.agentDefaultModel.currentSelection(),
       saveDefaultModelSelection: selection => ctx.agentDefaultModel.saveSelection(selection),
       cwd: process.cwd(),
+      ...(config.promptReceiptLookupTimeoutMs === undefined ? {} : { promptReceiptLookupTimeoutMs: config.promptReceiptLookupTimeoutMs }),
       ...config.nativeOpen === undefined ? {} : { canOpenPath: () => config.nativeOpen as boolean },
       ...(config.sessionExportCompressionLevel === undefined
         ? {}
@@ -156,6 +170,8 @@ export class ApiProxyService extends Service implements ApiProxy {
         : { coldBlankProbeMaxBytes: config.coldBlankProbeMaxBytes }),
       ...(config.coldSummaryCacheMaxEntries === undefined ? {} : { coldSummaryCacheMaxEntries: config.coldSummaryCacheMaxEntries }),
       ...(config.coldSummaryCacheMaxBytes === undefined ? {} : { coldSummaryCacheMaxBytes: config.coldSummaryCacheMaxBytes }),
+      ...(config.desktopCopyMaxBytes === undefined ? {} : { desktopCopyMaxBytes: config.desktopCopyMaxBytes }),
+      ...(config.desktopCopyMaxFiles === undefined ? {} : { desktopCopyMaxFiles: config.desktopCopyMaxFiles }),
       ...(config.workspaceFileMaxBytes === undefined ? {} : { workspaceFileMaxBytes: config.workspaceFileMaxBytes }),
       ...(config.workspaceFileMaxLines === undefined ? {} : { workspaceFileMaxLines: config.workspaceFileMaxLines }),
       ...(config.workspaceFileStatConcurrency === undefined ? {} : { workspaceFileStatConcurrency: config.workspaceFileStatConcurrency }),

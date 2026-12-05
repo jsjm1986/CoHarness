@@ -153,11 +153,16 @@ describe('helpers (pure)', () => {
       expect(classifyRunnerFailure(127, 'fake-runner: x', [{ fatalSignatures: ['  '] }])).toBeUndefined()
     })
 
-    it('the windows-acl rule is exit-gated on 127: a confined command that merely prints the signature on a non-127 exit is NOT a runner failure', () => {
-      const windowsAclRules: readonly RunnerFailureRule[] = [{ allowedExitCodes: [127], fatalSignatures: ['windows-acl-run: '] }]
-      expect(classifyRunnerFailure(3, 'windows-acl-run: something the command printed', windowsAclRules)).toBeUndefined()
-      expect(classifyRunnerFailure(127, 'windows-acl-run: missing --workspace', windowsAclRules))
-        .toEqual({ detail: 'windows-acl-run: missing --workspace' })
+    it('uses private startup evidence only on the permitted exit code', () => {
+      const readStartupFailure = vi.fn<() => string | undefined>()
+      const privateRules: readonly RunnerFailureRule[] = [{
+        allowedExitCodes: [127], fatalSignatures: ['fixture-runner: '], readStartupFailure,
+      }]
+      expect(classifyRunnerFailure(3, '', privateRules)).toBeUndefined()
+      expect(readStartupFailure).not.toHaveBeenCalled()
+      expect(classifyRunnerFailure(127, 'fixture-runner: cleanup warning', privateRules)).toBeUndefined()
+      readStartupFailure.mockReturnValue('workspace is unavailable')
+      expect(classifyRunnerFailure(127, '', privateRules)).toEqual({ detail: 'workspace is unavailable' })
     })
   })
 
@@ -175,12 +180,14 @@ describe('helpers (pure)', () => {
 describe('SandboxPwshExecutor asynchronous confinement', () => {
   it('reports caller cancellation when a failed launch result is read after abort', async () => {
     const failure = Object.assign(new Error('launch refused'), { code: 'ENOENT', syscall: 'spawn node', path: 'node' })
-    const { ctx, executor } = await setup(() => passthrough(['node']), throwingSubprocessRuntime(failure))
+    const releaseStartupFailureReport = vi.fn()
+    const { ctx, executor } = await setup(() => ({ ...passthrough(['node']), releaseStartupFailureReport }), throwingSubprocessRuntime(failure))
     const controller = new AbortController()
     const reason = new Error('caller abandoned the failed launch')
     try {
       const execution = await executor.execute(executor.resolve({ command: 'Write-Output ready', signal: controller.signal }))
       await execution.done
+      expect(releaseStartupFailureReport).toHaveBeenCalledOnce()
       controller.abort(reason)
       await expect(execution.result()).rejects.toBe(reason)
     } finally { await ctx.fiber.dispose() }
@@ -241,7 +248,7 @@ describe('SandboxPwshExecutor asynchronous confinement', () => {
       constructor(ctx: Context) { super(ctx, 'subprocess') }
       spawn(): never { spawned(); throw new Error('unexpected process allocation') }
     }
-    const { executor } = await setup((_argv, _policy, signal) => {
+    const { ctx, executor } = await setup((_argv, _policy, signal) => {
       entered.resolve(signal!)
       return response.promise
     }, Subprocess)
@@ -252,9 +259,12 @@ describe('SandboxPwshExecutor asynchronous confinement', () => {
     const signal = await entered.promise
     controller.abort(reason)
     expect(signal.aborted).toBe(true)
-    response.resolve(passthrough(['pwsh']))
+    const releaseStartupFailureReport = vi.fn()
+    response.resolve({ ...passthrough(['pwsh']), releaseStartupFailureReport })
     await rejected
     expect(spawned).not.toHaveBeenCalled()
+    await ctx.fiber.dispose()
+    expect(releaseStartupFailureReport).toHaveBeenCalledOnce()
   })
 })
 

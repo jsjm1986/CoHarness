@@ -9161,7 +9161,7 @@
         "packages/compaction/compaction-image-offload/locale/ru.json",
         "packages/compaction/compaction-image-offload/package.json"
       ],
-      "localSovereignty": "tracked",
+      "localSovereignty": "adapted",
       "alpha2History": {
         "record": "upgrades/alignment/UPSTREAM-ALIGNMENT-MATRIX-dsh-v0.2.1-rc.2.json",
         "area": "packages/compaction/compaction-image-offload",
@@ -9190,7 +9190,7 @@
         "packages/compaction/compaction-tool-result-pruner/locale/ru.json",
         "packages/compaction/compaction-tool-result-pruner/package.json"
       ],
-      "localSovereignty": "tracked",
+      "localSovereignty": "adapted",
       "alpha2History": {
         "record": "upgrades/alignment/UPSTREAM-ALIGNMENT-MATRIX-dsh-v0.2.1-rc.2.json",
         "area": "packages/compaction/compaction-tool-result-pruner",
@@ -15430,7 +15430,7 @@
         "packages/mcp/mcp-resources/src/tools.ts",
         "packages/mcp/mcp-resources/tests/resources.spec.ts"
       ],
-      "localSovereignty": "adapted",
+      "localSovereignty": "tracked",
       "alpha2History": {
         "record": "upgrades/alignment/UPSTREAM-ALIGNMENT-MATRIX-dsh-v0.2.1-rc.2.json",
         "area": "packages/mcp/mcp-resources",
@@ -15887,7 +15887,7 @@
         "packages/sandbox/sandbox-windows-acl/src/token.ts",
         "packages/sandbox/sandbox-windows-acl/tests/runner.spec.ts"
       ],
-      "localSovereignty": "tracked",
+      "localSovereignty": "adapted",
       "alpha2History": {
         "record": "upgrades/alignment/UPSTREAM-ALIGNMENT-MATRIX-dsh-v0.2.1-rc.2.json",
         "area": "packages/sandbox/sandbox-windows-acl",
@@ -17033,7 +17033,7 @@
         "packages/shell/bash-sandbox/locale/ru.json",
         "packages/shell/bash-sandbox/package.json"
       ],
-      "localSovereignty": "tracked",
+      "localSovereignty": "adapted",
       "alpha2History": {
         "record": "upgrades/alignment/UPSTREAM-ALIGNMENT-MATRIX-dsh-v0.2.1-rc.2.json",
         "area": "packages/shell/bash-sandbox",
@@ -17093,7 +17093,7 @@
         "packages/shell/pwsh-sandbox/locale/ru.json",
         "packages/shell/pwsh-sandbox/package.json"
       ],
-      "localSovereignty": "tracked",
+      "localSovereignty": "adapted",
       "alpha2History": {
         "record": "upgrades/alignment/UPSTREAM-ALIGNMENT-MATRIX-dsh-v0.2.1-rc.2.json",
         "area": "packages/shell/pwsh-sandbox",
@@ -18673,7 +18673,7 @@
       "cumulativeFiles": [
         "packages/test-support/llm-mock-server/package.json"
       ],
-      "localSovereignty": "tracked",
+      "localSovereignty": "adapted",
       "alpha2History": {
         "record": "upgrades/alignment/UPSTREAM-ALIGNMENT-MATRIX-dsh-v0.2.1-rc.2.json",
         "area": "packages/test-support/llm-mock-server",
@@ -18905,7 +18905,7 @@
         "packages/typert/loader/locale/ru.json",
         "packages/typert/loader/package.json"
       ],
-      "localSovereignty": "tracked",
+      "localSovereignty": "adapted",
       "alpha2History": {
         "record": "upgrades/alignment/UPSTREAM-ALIGNMENT-MATRIX-dsh-v0.2.1-rc.2.json",
         "area": "packages/typert/loader",
@@ -19432,7 +19432,7 @@
         "packages/util/plugin-market-index/src/types.ts",
         "packages/util/plugin-market-index/tests/plugin-market-index.spec.ts"
       ],
-      "localSovereignty": "adapted",
+      "localSovereignty": "tracked",
       "alpha2History": {
         "record": "upgrades/alignment/UPSTREAM-ALIGNMENT-MATRIX-dsh-v0.2.1-rc.2.json",
         "area": "packages/util/plugin-market-index",
@@ -19508,7 +19508,7 @@
     },
     {
       "area": "packages/util/timeout",
-      "status": "retain",
+      "status": "adapt",
       "localOwner": "packages/util/timeout",
       "commitScope": [
         "packages/util/timeout/"
@@ -19520,7 +19520,8 @@
       "cumulativeFiles": [
         "packages/util/timeout/package.json"
       ],
-      "localSovereignty": "tracked",
+      "localSovereignty": "adapted",
+      "localDisposition": "The local idle watchdog rejects later reads with the original reason after its idle timeout.",
       "alpha2History": {
         "record": "upgrades/alignment/UPSTREAM-ALIGNMENT-MATRIX-dsh-v0.2.1-rc.2.json",
         "area": "packages/util/timeout",

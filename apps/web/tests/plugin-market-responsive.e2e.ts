@@ -109,6 +109,7 @@ describe('web e2e: plugin market discovery', () => {
   let activationMarker: string
   let installReady: string
   let installRelease: string
+  let approvedSourcePath: string
   let tarballReads = 0
 
   async function invoke<T>(method: string, args: object): Promise<T> {
@@ -217,13 +218,24 @@ describe('web e2e: plugin market discovery', () => {
     if (address === null || typeof address === 'string') throw new Error('Market publisher did not bind TCP')
     origin = `http://127.0.0.1:${address.port}`
     initProfile(profileDir, ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', MARKET_BUNDLE])
+    approvedSourcePath = join(scratch, 'approved-indexes.json')
+    const policyPlugin = join(scratch, 'market-authority.mjs')
+    await writeFile(policyPlugin, [
+      "import { existsSync, readFileSync } from 'node:fs'",
+      'export function apply(ctx, { approvalPath }) {',
+      '  ctx.provide("pluginManagementAuthorization", { authorize: async () => {}, protectedModules: new Set(),',
+      '    get approvedMarketIndexes() { return existsSync(approvalPath) ? JSON.parse(readFileSync(approvalPath, "utf8")) : undefined },',
+      '  })', '}', '',
+    ].join('\n'))
     const overlay = join(scratch, 'market.patch.yml')
     await writeFile(overlay, [
       '- id: plugin-market', '  config:', '    fetchTimeoutMs: 600000',
       '- id: plugin-manager', '  config:', `    registry: ${JSON.stringify(`${origin}/registry/`)}`, '    fallbackRegistries: []',
       `    pnpmCommand: ${JSON.stringify(pnpm)}`,
       '- id: ui-plugin-manager', '  config:', '    registryProbeEnabled: false',
-      '- id: userdoc-local', '  config:', `    uploadRoot: ${JSON.stringify(join(scratch, 'documents'))}`, '',
+      '- id: userdoc-local', '  config:', `    uploadRoot: ${JSON.stringify(join(scratch, 'documents'))}`,
+      '- insert:', '    - id: fixture-market-authority', `      name: ${JSON.stringify(policyPlugin)}`,
+      '      config:', `        approvalPath: ${JSON.stringify(approvedSourcePath)}`, '',
     ].join('\n'))
     const bundle = join(REPO_ROOT, 'packages/experimental/plugin-market-bundle')
     const packages = new Map([[MARKET_BUNDLE, bundle]])
@@ -286,7 +298,10 @@ describe('web e2e: plugin market discovery', () => {
     sessionCookie = exchange.headers.get('set-cookie')?.split(';', 1)[0] ?? ''
     await exchange.body?.cancel()
     expect(sessionCookie.length, 'Market Web browser session cookie').toBeGreaterThan(0)
-    const supplied = (await invoke<BundleFact[]>('pluginManager/listBundles', {})).find(entry => entry.name === PROVIDED)
+    const supplied = (await vi.waitFor(() => invoke<BundleFact[]>('pluginManager/listBundles', {}), { timeout: 8_000 }).catch((error: unknown) => {
+      const diagnostics = child.collected.stderr?.readFrom(0).text ?? ''
+      throw new Error(`Market management did not become available:\n${diagnostics}`, { cause: error })
+    })).find(entry => entry.name === PROVIDED)
     expect(supplied).toMatchObject({ installed: false, optional: true })
     if (supplied?.version === undefined) throw new Error('Shipped voice bundle has no readable installed version')
     providedVersion = supplied.version
@@ -347,6 +362,38 @@ describe('web e2e: plugin market discovery', () => {
     await dialog.waitFor()
     return dialog
   }
+
+  it('offers operator-approved sources in the running web application', async () => {
+    await invoke('pluginMarket/setIndexes', { urls: [] })
+    const source = `${origin}/index.json`
+    await writeFile(approvedSourcePath, JSON.stringify([source]))
+    let page: Page | undefined
+    try {
+      expect(await invoke('pluginMarket/indexOptions', {})).toEqual([source])
+      const opened = await open()
+      page = opened.page
+      const section = page.locator('[data-plugin-tab="discover"]')
+      await activate(section.getByRole('button', { name: 'Add index source', exact: true }))
+      const dialog = page.getByRole('dialog', { name: 'Index sources', exact: true })
+      const choose = dialog.getByRole('combobox', { name: 'Choose an approved index source', exact: true })
+      await choose.waitFor()
+      expect(await choose.getByRole('option').allTextContents()).toEqual(['Choose an approved index source', source])
+      expect(await dialog.getByRole('textbox', { name: 'Index URL' }).count()).toBe(0)
+      const add = dialog.getByRole('button', { name: 'Add', exact: true })
+      expect(await add.isEnabled()).toBe(false)
+      await compareWorkflowGolden(join(REPO_ROOT, 'apps/web/tests/expected/plugin-market/approved-source.aria.md'),
+        (await choose.ariaSnapshot()).replaceAll(origin, '{{publisher}}'), webSnapshotMode())
+      await choose.selectOption(source)
+      await activate(add)
+      await dialog.getByRole('button', { name: `Remove ${source}`, exact: true }).waitFor()
+      expect(await choose.count()).toBe(0)
+      expect(opened.tripwire.pageErrors).toEqual([])
+    } finally {
+      await page?.close()
+      await rm(approvedSourcePath, { force: true })
+      await invoke('pluginMarket/setIndexes', { urls: [] })
+    }
+  }, 30_000)
 
   it('edits sources, browses and filters real index pages, and hands a confirmed version to the installer', async () => {
     const { page, tripwire } = await open()

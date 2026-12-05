@@ -6,7 +6,7 @@ import type http2 from 'node:http2'
 import type { OutgoingHttpHeaders as Http2OutgoingHeaders } from 'node:http2'
 import { PassThrough, Readable, type Duplex } from 'node:stream'
 import { finished, pipeline } from 'node:stream/promises'
-import { BROWSER_RUNTIME_ASSET_CACHE_CONTROL, isDelegatablePersonalRead, isExplicitScopeRequest, isExplicitSessionRequest, isImmutableRuntimeAssetRequest, isReadyRuntimeInteractive, pinRuntimeRequestPath, withoutRuntimeAssetPreload } from './runtime-request-path.ts'
+import { BROWSER_RUNTIME_ASSET_CACHE_CONTROL, isDelegatablePersonalRead, isExplicitScopeRequest, isExplicitSessionRequest, isImmutableRuntimeAssetRequest, isReadyRuntimeInteractive, isScopeSelectionPath, pinRuntimeRequestPath, withoutRuntimeAssetPreload } from './runtime-request-path.ts'
 import type { UserRow } from './auth.ts'
 import { RuntimeAssetUnavailableError } from './runtime-asset-admission.ts'
 import type { GatewayAccessMonitor, AccessInvalidationSubject } from './access-invalidation.ts'
@@ -20,7 +20,7 @@ import { FORWARDED_PRINCIPAL_HEADER, type PersonalReadAdmission } from './forwar
 import type { GatewayNodeServices } from './node-service.ts'
 import type { NodeServiceConfig } from './node-service.ts'
 import { NodeServiceHttpPool, type NodeServiceHttpPoolDiagnostics } from './node-service-http-pool.ts'
-import { httpConnectionFields } from './http-connection-fields.ts'
+import { httpConnectionFields, scrubUpstreamBrowserState } from './http-connection-fields.ts'
 import { isCompressibleContentType, MIN_COMPRESS_BYTES, pipeCompressedResponse, preferredCompression } from './http-compression.ts'
 
 /** Organization directory and current Admin authority; paths remain owned by the selected Gateway. */
@@ -99,12 +99,13 @@ function headers(input: IncomingHttpHeaders, upgrade = false): OutgoingHttpHeade
   return result
 }
 
-function responseHeaders(input: IncomingHttpHeaders, resetCookie?: string): OutgoingHttpHeaders {
-  const result = headers(input)
+function responseHeaders(input: IncomingHttpHeaders, resetCookie?: string, upgrade = false): OutgoingHttpHeaders {
+  const result = headers(input, upgrade)
+  scrubUpstreamBrowserState(result)
   delete result[NODE_SERVICE_ASSET_GENERATION_HEADER]
   delete result[RELEASE_COMBO_DIGEST_HEADER]
-  if (resetCookie !== undefined) result['set-cookie'] = [...(input['set-cookie'] ?? []), resetCookie]
-  if (typeof result.location === 'string') {
+  if (resetCookie !== undefined) result['set-cookie'] = [...(result['set-cookie'] ?? []), resetCookie]
+  if (!upgrade && typeof result.location === 'string') {
     const location = new URL(result.location, 'http://gateway.invalid')
     if (['127.0.0.1', '[::1]', 'localhost'].includes(location.hostname)) result.location = `${location.pathname}${location.search}${location.hash}`
   }
@@ -124,8 +125,7 @@ function immutableFreshness(cacheControl: string, age: string | undefined): numb
 }
 
 function rawResponse(status: number, input: IncomingHttpHeaders, upgrade: boolean, resetCookie?: string): string {
-  const result = upgrade ? { ...headers(input, true) } : responseHeaders(input, resetCookie)
-  if (upgrade && resetCookie !== undefined) result['set-cookie'] = [...(input['set-cookie'] ?? []), resetCookie]
+  const result = responseHeaders(input, resetCookie, upgrade)
   if (!upgrade) { delete result['content-length']; result.connection = 'close' }
   const lines = [`HTTP/1.1 ${status} ${STATUS_CODES[status] ?? 'Response'}`]
   for (const [key, value] of Object.entries(result)) {
@@ -268,7 +268,7 @@ export class GatewayNodeServiceProxy {
       const authorized = await this.directory.authorizeAdministratorNode(actor, node!)
       return authorized === this.directory.localNodeId ? null : { nodeId: authorized }
     }
-    const scopeChange = url.pathname === '/account/api/scope' || url.pathname === '/account/runtime/start'
+    const scopeChange = isScopeSelectionPath(url.pathname)
     const runtimePath = url.pathname === '/' || url.pathname === '/account/project-handoff' || url.pathname.startsWith('/assets/') || url.pathname.startsWith('/plugins/') || url.pathname === '/favicon.ico' || url.pathname === '/favicon.svg'
       || /^\/admin\/projects\/[1-9][0-9]*\/settings$/u.test(url.pathname) || url.pathname === '/api' || url.pathname.startsWith('/api/') || url.pathname.startsWith('/account/api/') || scopeChange
     if (runtime === null && node === null && (!runtimePath || scopeChange || this.directory.resolvePlacement === undefined)) return null

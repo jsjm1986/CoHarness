@@ -13,8 +13,7 @@ const retained = Object.fromEntries(
   )),
 )
 
-/** Exact top-level event and payload-member inventory frozen for released v2. */
-export const RELEASED_V2_EVENT_DISPOSITIONS: Readonly<Record<string, ReleasedV0PayloadDisposition>> = Object.freeze({
+const releasedV2Dispositions: Record<string, ReleasedV0PayloadDisposition> = {
   ...retained,
   'assistant/attempt': defineReleasedPayloadDisposition(['turn', 'step', 'stream']),
   'assistant/message': defineReleasedPayloadDisposition(
@@ -26,7 +25,12 @@ export const RELEASED_V2_EVENT_DISPOSITIONS: Readonly<Record<string, ReleasedV0P
     ['sessionFormatVersion'],
   ),
   'session/end-seed': defineReleasedPayloadDisposition([], ['inherited']),
-})
+}
+
+/** Exact top-level event and payload-member inventory frozen for released v2. */
+export const RELEASED_V2_EVENT_DISPOSITIONS = Object.freeze(Object.assign(
+  Object.create(null) as Record<string, ReleasedV0PayloadDisposition>, releasedV2Dispositions,
+))
 
 /** Stable sorted released-v2 event inventory. */
 export const RELEASED_V2_EVENT_TYPES: readonly string[] = Object.freeze(

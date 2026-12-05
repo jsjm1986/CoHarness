@@ -765,4 +765,31 @@ async *openRemoteEvents( payload: unknown, signal: AbortSignal, peer: PeerScope,
 ```
 
 Source: [`packages/api/gateway/src/index.ts`](../../packages/api/gateway/src/index.ts)
+
+<a id="ctxtyperthostrequestpolicy--typerthostrequestpolicy"></a>
+
+### `ctx.typertHostRequestPolicy` — `TypertHostRequestPolicy`
+
+Authorization supplied by the Host for managed Remote dispatch. The gateway verifies that the same provider still owns an in-flight request.
+
+```ts cordis-catalog
+/**
+ * Check a request before lookups or before emitting a stream item.
+ * @param request - decoded Remote request.
+ * @returns completion after the authorization check.
+ */
+authorize(request: TypertGatewayAuthorizationRequest): void | Promise<void>
+
+/**
+ * Invoke the resolved method with the selected request authority.
+ * @param request - authorized Remote request after lookups.
+ * @param next - continuation for the resolved invocation.
+ * @returns the result under the selected authority.
+ */
+invoke(request: TypertGatewayAuthorizationRequest, next: () => Promise<unknown>): Promise<unknown>
+```
+
+Types: [TypertGatewayAuthorizationRequest](collaboration.md)
+
+Source: [`packages/typert/protocol/src/types.ts`](../../packages/typert/protocol/src/types.ts)
 <!-- END GENERATED cordis-surface -->

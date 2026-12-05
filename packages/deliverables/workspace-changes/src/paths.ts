@@ -1,26 +1,31 @@
 /** Path classification and display forms for changed files. */
 import { realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
+import nativePath, { basename, dirname, join } from 'node:path'
+
+/** Path operations belonging to the filesystem being observed. */
+export type PathDialect = Pick<typeof nativePath, 'dirname' | 'isAbsolute' | 'join' | 'relative' | 'resolve' | 'sep'>
 
 /**
  * Slash-separated form of a native relative path.
  * @param path - native path.
+ * @param dialect - source filesystem path rules.
  * @returns the same path with `/` separators.
  */
-export function toPosix(path: string): string {
-  return path.split(sep).join('/')
+export function toPosix(path: string, dialect: PathDialect = nativePath): string {
+  return path.split(dialect.sep).join('/')
 }
 
 /**
  * Whether `path` is `root` or lies under it.
  * @param root - absolute directory.
  * @param path - absolute path to test.
+ * @param dialect - source filesystem path rules.
  * @returns true for the root itself and every descendant.
  */
-export function isInside(root: string, path: string): boolean {
-  const rel = relative(root, path)
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
+export function isInside(root: string, path: string, dialect: PathDialect = nativePath): boolean {
+  const rel = dialect.relative(root, path)
+  return rel !== '..' && !rel.startsWith(`..${dialect.sep}`) && !dialect.isAbsolute(rel)
 }
 
 /**
@@ -67,10 +72,11 @@ export async function canonicalPath(path: string): Promise<string> {
  * Whether a file lives under a temporary root, where the model keeps scratch work.
  * @param path - absolute file path.
  * @param roots - {@link temporaryRoots}.
+ * @param dialect - source filesystem path rules.
  * @returns true for scratch paths that never enter the change summary.
  */
-export function isTemporaryPath(path: string, roots: readonly string[]): boolean {
-  return roots.some(root => isInside(root, path))
+export function isTemporaryPath(path: string, roots: readonly string[], dialect: PathDialect = nativePath): boolean {
+  return roots.some(root => isInside(root, path, dialect))
 }
 
 /**
@@ -79,22 +85,24 @@ export function isTemporaryPath(path: string, roots: readonly string[]): boolean
  * @param cwd - canonical Session working directory.
  * @param root - repository top-level directory.
  * @param home - canonical home directory, or empty to skip the `~` form.
+ * @param dialect - source filesystem path rules.
  * @returns the slash-separated display path.
  */
-export function displayPathOf(absolute: string, cwd: string, root: string, home: string): string {
-  if (isInside(cwd, absolute) || isInside(root, absolute)) return toPosix(relative(cwd, absolute))
-  if (home !== '' && isInside(home, absolute)) return `~/${toPosix(relative(home, absolute))}`
-  return toPosix(absolute)
+export function displayPathOf(absolute: string, cwd: string, root: string, home: string, dialect: PathDialect = nativePath): string {
+  if (isInside(cwd, absolute, dialect) || isInside(root, absolute, dialect)) return toPosix(dialect.relative(cwd, absolute), dialect)
+  if (home !== '' && isInside(home, absolute, dialect)) return `~/${toPosix(dialect.relative(home, absolute), dialect)}`
+  return toPosix(absolute, dialect)
 }
 
 /**
  * The durable `path` field: relative inside the working directory, absolute elsewhere.
  * @param absolute - canonical absolute file path.
  * @param cwd - canonical Session working directory.
+ * @param dialect - source filesystem path rules.
  * @returns the path the Web client opens the file through.
  */
-export function durablePathOf(absolute: string, cwd: string): string {
-  return isInside(cwd, absolute) ? toPosix(relative(cwd, absolute)) : absolute
+export function durablePathOf(absolute: string, cwd: string, dialect: PathDialect = nativePath): string {
+  return isInside(cwd, absolute, dialect) ? toPosix(dialect.relative(cwd, absolute), dialect) : absolute
 }
 
 /**

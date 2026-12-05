@@ -16,7 +16,7 @@ interface ComposerRailItem extends AttachmentRailItem {
 
 /** Draft-image rail, document drop target, and original-image preview slot entry. */
 export function ComposerAttachments({
-  attachments, canAcceptDrop, onAddImages, onRemoveImage, dropLimits, t, active = true,
+  attachments, lockedImageIds, canAcceptDrop, onAddImages, onRemoveImage, dropLimits, t, active = true,
 }: ComposerAttachmentsProps) {
   const [preview, setPreview] = useState<ComposerAttachment | null>(null)
   const [dragActive, setDragActive] = useState(false)
@@ -84,8 +84,9 @@ export function ComposerAttachments({
     previewUrl: attachment.previewUrl,
     alt: attachment.file.name || t('image.pending'),
     removeLabel: t('image.remove', { name: attachment.file.name }),
+    removeDisabled: lockedImageIds?.includes(attachment.id) === true,
     attachment,
-  })), [attachments, t])
+  })), [attachments, lockedImageIds, t])
 
   return (
     <>

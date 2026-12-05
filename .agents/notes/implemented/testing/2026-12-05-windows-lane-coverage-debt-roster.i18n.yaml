@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-05-windows-lane-coverage-debt-roster.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/testing/2026-12-05-windows-lane-coverage-debt-roster.md
+document:
+  en: 3b8cf967d7f103ceaaef0898185629bea730e278
+  zh: 551d2e46dead027606ed5154795e8a54d5f7a041
+/agent-note-windows-lane-coverage-debt-joins-the-shrink-only-roster-family:
+  en: 71e1d9116987984d
+  zh: 1f2ddc98a9057050
+/agent-note-windows-lane-coverage-debt-joins-the-shrink-only-roster-family/problem:
+  en: bd536c40696b0a9c
+  zh: d9d5ce1a79518bd9
+/agent-note-windows-lane-coverage-debt-joins-the-shrink-only-roster-family/decision:
+  en: a9ff67914b19fc78
+  zh: 7abadc2dd746eef8
+/agent-note-windows-lane-coverage-debt-joins-the-shrink-only-roster-family/alternatives-considered:
+  en: e0054c020b027e70
+  zh: 50a3fb87e35f20c6
+/agent-note-windows-lane-coverage-debt-joins-the-shrink-only-roster-family/consequences:
+  en: a5829c7047ab5fd3
+  zh: 31e9707828a6288d

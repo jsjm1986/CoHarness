@@ -25,8 +25,9 @@ import type {
   ChatViewInjected, ComposerBarInjected, ConversationInjected, ConversationSessionHeaderInjected,
   ConversationSessionInjected, DetailsInjected,
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type { ConversationController } from '../src/client/service.ts'
 import type { createChatStore } from '../src/client/stores.ts'
-import type { DraftSnapshot } from '../src/client/input/contract.ts'
+import type { DraftSnapshot, InputActions, InputState } from '../src/client/input/contract.ts'
 
 // The service reads its initial locale from the browser; these specs assert
 // the shipped Chinese copy, so they state the browser they assume.
@@ -122,13 +123,10 @@ async function bench(desktop = false, developerTools = stubDeveloperTools()) {
   const inputApi = (id: SessionId) => {
     const info = runtime.sessions.provideInfo(id)!
     const state = info.hooks['input'] as {
-      getSnapshot: () => { draft: string }
+      getSnapshot: () => InputState
       subscribe: (fn: () => void) => () => void
     }
-    const actions = info.props['inputActions'] as {
-      setDraft: (text: string) => void
-      submit: () => void
-    }
+    const actions = info.props['inputActions'] as InputActions
     return { state, actions }
   }
   return {
@@ -288,12 +286,26 @@ describe('conversation slot inject API', () => {
     await b.runtime.dispose()
   })
 
+  it('refuses an outside path on a local desktop before passing it to workspaces', async () => {
+    const b = await bench(true)
+    try {
+      const { injected } = b.chatViewApi(ROOT)
+      await expect(injected.openFile('../other/document.txt')).rejects.toThrow('outside')
+      const list = b.runtime.ctx.sessions.list
+      const summary = list.getSnapshot()
+      const current = vi.spyOn(list, 'getSnapshot').mockReturnValue({ ...summary, byId: {} })
+      try { await expect(injected.openFile('document.txt')).rejects.toThrow('workspace is unavailable') }
+      finally { current.mockRestore() }
+      expect(b.runtime.workspaces.calls.some(call => call.method === 'openPath')).toBe(false)
+    } finally { await b.runtime.dispose() }
+  })
+
   it('openFile on a local desktop resolves against session cwd and calls workspaces.openPath', async () => {
     const b = await bench(true)
     const { injected } = b.chatViewApi(ROOT)
     await injected.openFile('src/a.ts')
     await vi.waitFor(() => {
-      expect(b.runtime.workspaces.calls).toContainEqual({ method: 'openPath', args: ['/proj/src/a.ts'] })
+      expect(b.runtime.workspaces.calls).toContainEqual({ method: 'openPath', args: ['/proj/src/a.ts', null] })
     })
     await b.runtime.dispose()
   })
@@ -367,6 +379,40 @@ describe('conversation slot inject API', () => {
     })
     expect(state.getSnapshot().draft).toBe('')
     await b.runtime.dispose()
+  })
+
+  it('keeps a pending prompt image in its Session across removal, navigation and explicit discard', async () => {
+    const b = await bench()
+    try {
+      const source = b.inputApi(ROOT)
+      const composer = b.composerApi(ROOT)
+      const resident = b.residentApi(ROOT)
+      const conversation = b.runtime.ctx.get('conversation') as ConversationController
+      const pending = Promise.withResolvers<Awaited<ReturnType<typeof conversation.sendSession>>>()
+      vi.spyOn(conversation, 'sendSession').mockReturnValue(pending.promise)
+      const release = vi.spyOn(conversation, 'releaseDraftImage')
+      const id = 'pending-image' as InputState['imageIds'][number]
+      expect(source.actions.addImages([id])).toBe(true)
+      source.actions.setDraft('send with image')
+      source.actions.submit()
+      composer.removeImage?.(id)
+      const target = 'image-target' as SessionId
+      await b.runtime.sessions.add({ id: target }, { current: false })
+      b.runtime.workspaces.stub('openWorkspace', () => Promise.resolve(target))
+      await resident.selectWorkspace('image-workspace' as never)
+      expect(source.state.getSnapshot().imageIds).toEqual([id])
+      expect(b.inputApi(target).state.getSnapshot().imageIds).toEqual([])
+      b.runtime.sessions.open(ROOT)
+      await resident.selectWorkspace('image-workspace' as never, { discardDraft: true })
+      expect(source.state.getSnapshot().imageIds).toEqual([id])
+      expect(release).not.toHaveBeenCalled()
+      pending.resolve({ kind: 'error' })
+      await vi.waitFor(() => { expect(source.state.getSnapshot().phase).toBe('plain') })
+      composer.removeImage?.(id)
+      expect(release.mock.calls).toEqual([[id]])
+    } finally {
+      await b.runtime.dispose()
+    }
   })
 
   it('suppresses late workspace navigation and confirmed draft discard after a newer choice', async () => {

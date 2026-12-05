@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/ssh/ssh-helper-runtime/README.md
 document:
-  en: 6df3adcddf7ca1b097e7295df4b546cd5ad5fea2
-  zh: 06f08cf569a6c43222c7b2f5bab32f8651779b03
+  en: f8d121bbd9ff2cc1a9852e0e41fad39f51a7e24a
+  zh: ac6984285df79a7b02e38fafd8d4d59080117e27
 /:
   en: a8ede80015ba210b
   zh: ac73420044549cec
@@ -21,14 +21,14 @@ document:
   en: bbff250eba0f1b89
   zh: 0a618f05cc88ee2b
 /deepseek-ai-dsh-ssh-helper-runtime/use-this-package/build-and-installation:
-  en: ef43df6992ef3867
-  zh: 404db21de66a544f
+  en: f8946bc5c27ba015
+  zh: c1b7033dc4c6854d
 /deepseek-ai-dsh-ssh-helper-runtime/use-this-package/verification-and-publication:
   en: 7fd676d3488874f5
   zh: a262a3464908ca4d
 /deepseek-ai-dsh-ssh-helper-runtime/understand-the-implementation:
-  en: 34544471b08457c0
-  zh: e19c2446b41d71c8
+  en: e9f2c71ba9069e21
+  zh: a41ab89976e21dc0
 /deepseek-ai-dsh-ssh-helper-runtime/further-exploration:
   en: 945baefe44c3af2e
   zh: e86ce5914939c315

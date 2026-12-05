@@ -8,7 +8,7 @@
  */
 
 import { registerManagedDataPath } from '@deepseek-ai/dsh-managed-data'
-import { Context, Service } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { watch as chokidarWatch } from 'chokidar'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
@@ -83,10 +83,10 @@ function isMapLike(value: unknown): value is Record<string, unknown> {
 function patchNode(document: Document, path: readonly string[], current: unknown, next: unknown): void {
   if (isMapLike(current) && isMapLike(next)) {
     for (const key of Object.keys(current)) {
-      if (!(key in next)) document.deleteIn([...path, key])
+      if (!Object.hasOwn(next, key)) document.deleteIn([...path, key])
     }
     for (const [key, value] of Object.entries(next)) {
-      patchNode(document, [...path, key], current[key], value)
+      patchNode(document, [...path, key], Object.hasOwn(current, key) ? current[key] : undefined, value)
     }
     return
   }
@@ -126,13 +126,7 @@ export class FileSettingsProvider extends SettingsProvider {
    * read a half-committed write.
    */
   private operations: Promise<void> = Promise.resolve()
-  /** Set at dispose: refuse new watcher events and let in-flight work no-op. */
-  private closed = false
-
-  /** Opaque read of {@link closed}: control flow cannot narrow it across awaits. */
-  private isClosed(): boolean {
-    return this.closed
-  }
+  private watcher: ReturnType<typeof chokidarWatch> | undefined
 
   constructor(ctx: Context, public config: Config) {
     super(ctx)
@@ -153,7 +147,8 @@ export class FileSettingsProvider extends SettingsProvider {
   }
 
   /** Materialize an absent owner-only document, then return its resolved path. */
-  override prepareDocument(): Promise<string> {
+  override async prepareDocument(): Promise<string> {
+    if (this.isStopped()) throw new Error('settings-file: cannot prepare a document while disposed')
     return this.enqueue(async () => {
       await mkdir(dirname(this.spec.filename), { recursive: true, mode: 0o700 })
       await withFileLock(this.spec.filename, async () => {
@@ -164,7 +159,7 @@ export class FileSettingsProvider extends SettingsProvider {
           throw error
         }
         this.text = ''
-        if (!this.isClosed()) this.publish({})
+        this.publish({})
       })
       return this.spec.filename
     })
@@ -184,12 +179,22 @@ export class FileSettingsProvider extends SettingsProvider {
     return doc
   }
 
-  protected persist(ns: SettingsNamespace, section: Record<string, unknown>): Promise<void> {
-    // One document backs every namespace, so writes from different namespace
-    // queues serialize with each other and with watcher reloads on the one
-    // operation chain: each render must see the text the previous operation
-    // committed, or a sibling section silently vanishes from disk.
-    return this.enqueue(() => this.persistSection(ns, section))
+  protected override withWriteTransaction<T>(operation: () => T | Promise<T>): Promise<T> {
+    return this.enqueue(async () => {
+      await mkdir(dirname(this.spec.filename), { recursive: true, mode: 0o700 })
+      return withFileLock(this.spec.filename, async () => {
+        await this.reconcileFromDisk()
+        return operation()
+      })
+    })
+  }
+
+  protected async persist(ns: SettingsNamespace, section: Record<string, unknown>): Promise<void> {
+    const output = this.spec.format === 'yaml'
+      ? this.renderYaml(ns, section)
+      : this.renderJson(ns, section)
+    await writeFileAtomic(this.spec.filename, output, { mode: 0o600, dirMode: 0o700 })
+    this.text = output
   }
 
   /** Queue one exclusive document operation behind every earlier one. */
@@ -210,63 +215,32 @@ export class FileSettingsProvider extends SettingsProvider {
     })
   }
 
-  private async persistSection(ns: SettingsNamespace, section: Record<string, unknown>): Promise<void> {
-    // The writer lock's exclusive create needs the parent to exist before
-    // writeFileAtomic gets its own chance to create it.
-    // 0700: the harness home holds user-private documents.
-    await mkdir(dirname(this.spec.filename), { recursive: true, mode: 0o700 })
-    await withFileLock(this.spec.filename, async () => {
-      // Read-modify-write: fold in any on-disk state this process has not
-      // observed yet — an external edit still inside the watcher debounce
-      // window, a change the watcher missed, or another process's write — so
-      // the render below can never resurrect a stale document. An unparsable
-      // on-disk document fails the write loud instead of silently overwriting
-      // a user's manual edit.
-      await this.reconcileFromDisk()
-      const output = this.spec.format === 'yaml'
-        ? this.renderYaml(ns, section)
-        : this.renderJson(ns, section)
-      // 0600: a document that may hold personal values is never world-readable.
-      await writeFileAtomic(this.spec.filename, output, { mode: 0o600, dirMode: 0o700 })
-      this.text = output
+  protected override async start(): Promise<void> {
+    if (!this.spec.watch) return
+    const path = await canonicalizeWatchPath(this.spec.filename)
+    if (this.isStopped()) return
+    this.watcher = chokidarWatch(path, {
+      ignoreInitial: true,
+      awaitWriteFinish: {
+        stabilityThreshold: this.spec.debounceMs,
+        pollInterval: Math.max(1, Math.min(this.spec.debounceMs, 10)),
+      },
+    })
+    const queueRefresh = () => {
+      if (!this.isStopped()) this.queueRefresh()
+    }
+    this.watcher.on('all', queueRefresh)
+    this.watcher.on('ready', queueRefresh)
+    this.watcher.on('error', (error) => {
+      this.ctx.logger.warn('settings-file: watcher error on %s', this.spec.filename)
+      this.ctx.logger.warn(error)
     })
   }
 
-  override async* [Service.init](): AsyncGenerator<() => Promise<void> | void, void, void> {
-    // The base init loads and publishes; a parse failure there is a boot
-    // failure: an existing-but-invalid document must fail loud, never be
-    // silently ignored or overwritten.
-    yield* super[Service.init]()
-    const watcher = this.spec.watch
-      ? chokidarWatch(await canonicalizeWatchPath(this.spec.filename), {
-        ignoreInitial: true,
-        awaitWriteFinish: {
-          stabilityThreshold: this.spec.debounceMs,
-          pollInterval: Math.max(1, Math.min(this.spec.debounceMs, 10)),
-        },
-      })
-      : undefined
-    if (watcher !== undefined) {
-      watcher.on('all', () => {
-        if (this.closed) return
-        this.queueRefresh()
-      })
-      watcher.on('ready', () => {
-        // The base init's load raced the watcher's own setup: a change written
-        // between that read and the watcher becoming active never fires an
-        // event. One reconcile at ready closes the gap.
-        if (this.closed) return
-        this.queueRefresh()
-      })
-      watcher.on('error', (error) => {
-        this.ctx.logger.warn('settings-file: watcher error on %s', this.spec.filename)
-        this.ctx.logger.warn(error)
-      })
-    }
-    yield async () => {
-      // Quiesce every operation chain, even when no watcher is configured.
-      this.closed = true
-      await watcher?.close()
+  protected override async close(): Promise<void> {
+    try {
+      await this.watcher?.close()
+    } finally {
       await this.operations
     }
   }
@@ -305,7 +279,7 @@ export class FileSettingsProvider extends SettingsProvider {
    * not a reload failure and propagates to the queue's error surface.
    */
   private async refresh(): Promise<void> {
-    if (this.closed) return
+    if (this.isStopped()) return
     try {
       await this.reconcileFromDisk()
     } catch (error) {
@@ -329,7 +303,7 @@ export class FileSettingsProvider extends SettingsProvider {
       if (!isENOENT(error)) throw error
       text = undefined
     }
-    if (text === this.text || this.isClosed()) return
+    if (text === this.text) return
     if (text === undefined) {
       this.text = undefined
       this.publish({})
@@ -356,7 +330,7 @@ export class FileSettingsProvider extends SettingsProvider {
     // parse() already rejected any non-map root.
     const document = parseDocument(this.text)
     const root: unknown = document.toJS()
-    patchNode(document, [ns], isMapLike(root) ? root[ns] : undefined, section)
+    patchNode(document, [ns], isMapLike(root) && Object.hasOwn(root, ns) ? root[ns] : undefined, section)
     return document.toString()
   }
 

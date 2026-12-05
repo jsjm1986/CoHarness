@@ -5,11 +5,11 @@ import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import CommandRuntime, { CommandDefinitionId, type CommandDefinition, type CommandInvocation } from '@deepseek-ai/dsh-commands'
 import { AttachmentId, type AttachmentStore, type ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
-import { LlmAdapter, type GenerateOptions, type LlmResolvedModelInfo, type StreamChunk } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, LlmAdapter, type GenerateOptions, type LlmResolvedModelInfo, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { JsonRpcLineTransport, type JsonRpcTransportPeer } from '@deepseek-ai/dsh-sdk-protocol'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
-import { HarnessSdkJsonRpcServer } from '../src/server.ts'
+import { HarnessSdkJsonRpcServer, type HarnessSdkJsonRpcServerOptions } from '../src/server.ts'
 
 class UnusedModel extends LlmAdapter {
   override resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
@@ -37,7 +37,7 @@ class TextModel extends LlmAdapter {
   }
 }
 
-async function setup(registry = true, peer?: JsonRpcTransportPeer) {
+async function setup(registry = true, peer?: JsonRpcTransportPeer, options?: HarnessSdkJsonRpcServerOptions) {
   const ctx = new Context()
   onTestFinished(() => ctx.fiber.dispose())
   await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
@@ -48,7 +48,7 @@ async function setup(registry = true, peer?: JsonRpcTransportPeer) {
     request: async () => { throw new Error('Unexpected runtime request') },
     notify: () => {},
   }
-  const server = new HarnessSdkJsonRpcServer(ctx, transport)
+  const server = new HarnessSdkJsonRpcServer(ctx, transport, options)
   onTestFinished(async () => { await server.shutdown() })
   const initialize = () => server.initialize({ cwd: process.cwd(), provider: 'mock', model: 'mock' })
   const register = (handler: CommandDefinition['handler']) => {
@@ -62,7 +62,192 @@ async function setup(registry = true, peer?: JsonRpcTransportPeer) {
   return { ctx, server, loop, initialize, register, command }
 }
 
+it('checks native command input limits before creating a Session', async () => {
+  const h = await setup()
+  await h.initialize()
+  const sessionId = SessionId('a'.repeat(513))
+  const create = vi.spyOn(h.ctx.agents, 'create')
+  await expect(h.server.query({ sessionId, contentBlocks: [{ type: 'text', text: '/compact' }] })).rejects.toThrow('too large')
+  expect(create).not.toHaveBeenCalled()
+})
+
+
 describe('SDK command dispatch', () => {
+  it('releases the first Session slot when slash text falls back to a rejected image prompt', async () => {
+    const h = await setup(true, undefined, { maxSessions: 1 })
+    const model = new TextModel()
+    h.ctx.llm.registerAdapter(['text'], model)
+    await h.server.initialize({ cwd: process.cwd(), provider: 'text', model: 'text' })
+    const rejectedId = SessionId('rejected')
+    await expect(h.server.query({ sessionId: rejectedId, contentBlocks: [
+      { type: 'text', text: '/tmp/project' }, { type: 'image', data: 'AQ==', mimeType: 'image/png' },
+    ] })).rejects.toThrow('SDK image prompt requires an attachment store')
+
+    const sessionId = SessionId('accepted')
+    await expect(h.server.query({ sessionId, contentBlocks: [{ type: 'text', text: 'continue' }] }))
+      .resolves.toMatchObject({ kind: 'prompt' })
+    await h.server.wait({ sessionId })
+    expect(h.ctx.agents.get(rejectedId) === undefined).toBe(true)
+    expect(model.requests).toHaveLength(1)
+  })
+
+  it('keeps the same Session for a concurrent prompt that is still storing its image', async () => {
+    const h = await setup(true, undefined, { maxSessions: 1 })
+    const model = new TextModel()
+    h.ctx.llm.registerAdapter(['text'], model)
+    await h.server.initialize({ cwd: process.cwd(), provider: 'text', model: 'text' })
+    const entered = [Promise.withResolvers<undefined>(), Promise.withResolvers<undefined>()] as const
+    const writes = [Promise.withResolvers<readonly ImageAttachmentRef[]>(), Promise.withResolvers<readonly ImageAttachmentRef[]>()] as const
+    const image: ImageAttachmentRef = { attachmentId: AttachmentId('image'), mediaType: 'image/png', bytes: 1, width: 1, height: 1 }
+    onTestFinished(() => { for (const write of writes) write.resolve([image]) })
+    const saveImages: AttachmentStore['saveImages'] = ([input]) => {
+      const index = input?.name === 'reject.png' ? 0 : 1
+      entered[index].resolve(undefined)
+      return writes[index].promise
+    }
+    h.ctx.provide('attachments', { saveImages } as AttachmentStore)
+    const create = vi.spyOn(h.ctx.agents, 'create')
+    const sessionId = SessionId('overlapping')
+    const rejected = expect(h.server.query({ sessionId, contentBlocks: [
+      { type: 'text', text: '/tmp/project' },
+      { type: 'image', data: 'AQ==', mimeType: 'image/png', name: 'reject.png' },
+    ] })).rejects.toThrow('storage refused the first image')
+    await entered[0].promise
+    const agent = h.ctx.agents.get(sessionId)
+    const accepted = expect(h.server.prompt({ sessionId, contentBlocks: [
+      { type: 'text', text: 'continue' },
+      { type: 'image', data: 'AQ==', mimeType: 'image/png', name: 'accept.png' },
+    ] })).resolves.toHaveProperty('messageId')
+    await entered[1].promise
+    writes[0].reject(new Error('storage refused the first image'))
+    await rejected
+    expect(h.ctx.agents.get(sessionId) === agent && agent !== undefined).toBe(true)
+    writes[1].resolve([image])
+    await accepted
+    await h.server.wait({ sessionId })
+    expect(create).toHaveBeenCalledOnce()
+    expect(agent?.session.snapshotEvents().flatMap(event => event.type === 'user/message'
+      ? event.data.content.filter(block => block.type === 'text' && block.text === 'continue') : [])).toHaveLength(1)
+    expect(model.requests).toHaveLength(1)
+  })
+
+  it.each(['retry', 'shutdown'] as const)('waits for candidate disposal during %s', async (action) => {
+    const h = await setup(true, undefined, { maxSessions: 1 })
+    const model = new TextModel()
+    h.ctx.llm.registerAdapter(['text'], model)
+    await h.server.initialize({ cwd: process.cwd(), provider: 'text', model: 'text' })
+    const sessionId = SessionId('retry')
+    const disposing = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    onTestFinished(() => { release.resolve(undefined) })
+    let fixtureMounted = false
+    h.ctx.on('agent/created', ({ agent }) => {
+      if (agent.id === sessionId && !fixtureMounted) {
+        fixtureMounted = true
+        agent.ctx.effect(() => async () => {
+          disposing.resolve(undefined)
+          await release.promise
+        })
+      }
+      return undefined
+    })
+    const create = vi.spyOn(h.ctx.agents, 'create')
+    const rejected = expect(h.server.query({ sessionId, contentBlocks: [
+      { type: 'text', text: '/tmp/project' }, { type: 'image', data: 'AQ==', mimeType: 'image/png' },
+    ] })).rejects.toThrow('SDK image prompt requires an attachment store')
+    await disposing.promise
+    const retry = h.server.prompt({ sessionId, contentBlocks: [{ type: 'text', text: 'retry' }] })
+    const completed = action === 'retry'
+      ? expect(retry).resolves.toHaveProperty('messageId')
+      : expect(retry).rejects.toThrow('SDK server is shutting down')
+    const shutdown = action === 'shutdown' ? h.server.shutdown() : undefined
+    expect(create).toHaveBeenCalledOnce()
+    release.resolve(undefined)
+    await Promise.all([rejected, completed, shutdown])
+    if (action === 'retry') {
+      await h.server.wait({ sessionId })
+      expect(create).toHaveBeenCalledTimes(2)
+      expect(model.requests).toHaveLength(1)
+    } else {
+      expect(create).toHaveBeenCalledOnce()
+      expect(h.ctx.agents.get(sessionId) === undefined).toBe(true)
+      expect(model.requests).toHaveLength(0)
+    }
+  })
+
+  it('reports both admission and disposal errors without retaining the detached Session', async () => {
+    const h = await setup(true, undefined, { maxSessions: 1 })
+    await h.initialize()
+    const sessionId = SessionId('cleanup-failed')
+    const disposalError = new Error('lookup resource failed to close')
+    const create = h.ctx.agents.create.bind(h.ctx.agents)
+    vi.spyOn(h.ctx.agents, 'create').mockImplementationOnce(async (options) => {
+      const handle = await create(options)
+      return { ...handle, tryDisposeIdle: async () => {
+        await handle.tryDisposeIdle()
+        throw disposalError
+      } }
+    })
+    await expect(h.server.query({ sessionId, contentBlocks: [
+      { type: 'text', text: '/tmp/project' }, { type: 'image', data: 'AQ==', mimeType: 'image/png' },
+    ] })).rejects.toMatchObject({
+      message: 'SDK Session admission and cleanup failed',
+      cause: { message: 'SDK image prompt requires an attachment store' },
+      errors: [{ message: 'SDK image prompt requires an attachment store' }, disposalError],
+    })
+    expect(h.ctx.agents.get(sessionId) === undefined).toBe(true)
+    await expect(h.server.getWorkingDirectory({ sessionId: SessionId('next') })).resolves.toHaveProperty('cwd')
+  })
+
+  it('keeps a model response with its command while a second command is pending', async () => {
+    const notify = vi.fn()
+    const h = await setup(true, { notify, request: async () => { throw new Error('Unexpected runtime request') } })
+    const model = new TextModel()
+    h.ctx.effect(() => h.ctx.llm.registerAdapter(['query-model'], model))
+    await h.server.initialize({ cwd: process.cwd(), provider: 'query-model', model: 'model' })
+    const firstEntered = Promise.withResolvers<undefined>()
+    const secondEntered = Promise.withResolvers<undefined>()
+    const releaseFirst = Promise.withResolvers<undefined>()
+    const releaseSecond = Promise.withResolvers<undefined>()
+    let calls = 0
+    h.register(async ({ agent }) => {
+      if (++calls === 1) {
+        firstEntered.resolve(undefined)
+        await releaseFirst.promise
+        agent.followup(createUserMessage({
+          source: { kind: 'user' },
+          content: [{ type: 'text', text: 'Input from the first command' }],
+        }))
+        return { kind: 'success', text: 'First command result' }
+      }
+      secondEntered.resolve(undefined)
+      await releaseSecond.promise
+      return { kind: 'success', text: 'Second command result' }
+    })
+    try {
+      const first = h.command()
+      await firstEntered.promise
+      const second = h.command()
+      await secondEntered.promise
+      releaseFirst.resolve(undefined)
+      const firstExecution = await first
+      await h.server.wait({ sessionId: SessionId('commands') })
+      expect(notify.mock.calls.filter(([method]) => method === 'session.query.completed')).toEqual([
+        ['session.query.completed', { sessionId: 'commands', commandId: firstExecution.commandId, finishReason: 'completed', finalResponse: 'done' }],
+      ])
+      releaseSecond.resolve(undefined)
+      const secondExecution = await second
+      expect(notify.mock.calls.filter(([method]) => method === 'session.query.completed')).toEqual([
+        ['session.query.completed', { sessionId: 'commands', commandId: firstExecution.commandId, finishReason: 'completed', finalResponse: 'done' }],
+        ['session.query.completed', { sessionId: 'commands', commandId: secondExecution.commandId, finishReason: 'completed', finalResponse: 'Second command result' }],
+      ])
+      expect(model.requests).toHaveLength(1)
+    } finally {
+      releaseFirst.resolve(undefined)
+      releaseSecond.resolve(undefined)
+    }
+  })
+
   it.each([' ', '\t\n', '\u3000'])('accepts leading whitespace through the query wire endpoint: %j', async (prefix) => {
     const h = await setup()
     await h.initialize()
@@ -180,7 +365,7 @@ describe('SDK command dispatch', () => {
     })).rejects.toThrow('Native SDK commands require one text block and optional encoded image blocks')
     expect(handler).not.toHaveBeenCalled()
     expect(saveImages).not.toHaveBeenCalled()
-    expect(h.ctx.agents.get(SessionId('refused-content'))!.session.snapshotEvents()).toEqual([])
+    expect(h.ctx.agents.get(SessionId('refused-content')) === undefined).toBe(true)
   })
 
   it('cancels a command whose image admission overlaps shutdown before invoking its handler', async () => {

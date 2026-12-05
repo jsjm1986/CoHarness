@@ -17,7 +17,7 @@ import type {
   UpdateTeamTaskRequest,
 } from './types.ts'
 import { projectTaskView, taskReady } from './task-view.ts'
-import { requiredText, writeScope } from './validation.ts'
+import { requiredText, writeScopes } from './validation.ts'
 
 const TASK_GRAPH_ERROR_CODES: Record<TeamTaskGraphViolation, string> = {
   missing: 'TEAM_TASK_NOT_FOUND',
@@ -71,7 +71,7 @@ export class TeamTaskBoard {
         description: requiredText(request.description, 'description', 16_384),
         status: 'pending',
         blockedBy: this.dependencies(request.blockedBy ?? [], state),
-        writeScopes: this.writeScopes(request.writeScopes ?? []),
+        writeScopes: writeScopes(request.writeScopes ?? []),
       }
       this.assertTaskGraph(state, task)
       // The transaction queue may outlive its caller.
@@ -167,7 +167,7 @@ export class TeamTaskBoard {
             ...request.description === undefined
               ? {}
               : { description: requiredText(request.description, 'description', 16_384) },
-            ...request.writeScopes === undefined ? {} : { writeScopes: this.writeScopes(request.writeScopes) },
+            ...request.writeScopes === undefined ? {} : { writeScopes: writeScopes(request.writeScopes) },
           }
           break
         case 'set_dependencies':
@@ -217,6 +217,7 @@ export class TeamTaskBoard {
       }
       const task: TeamTaskSnapshot = {
         ...next,
+        writeScopes: next.writeScopes === current.writeScopes ? writeScopes(current.writeScopes) : next.writeScopes,
         revision: current.revision + 1,
       }
       this.assertTaskGraph(state, task)
@@ -259,9 +260,6 @@ export class TeamTaskBoard {
   }
 
   /** Normalize and de-duplicate task write scopes. */
-  private writeScopes(values: readonly string[]): string[] {
-    return [...new Set(values.map(writeScope))]
-  }
 
   /** Map shared task-graph validation onto stable command error codes. */
   private assertTaskGraph(state: TeamState, candidate: TeamTaskSnapshot): void {

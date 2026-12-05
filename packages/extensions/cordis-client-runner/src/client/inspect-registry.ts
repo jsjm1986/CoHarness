@@ -59,11 +59,19 @@ export class ClientCordisInspectRegistry {
     this.publish(host)
     return () => {
       this.hosts.delete(host)
-      for (const controller of this.active.get(host)?.values() ?? []) controller.abort()
-      this.active.delete(host)
+      this.cancelQueries(host)
       this.syncChains.delete(host)
       this.pendingHosts.delete(host)
     }
+  }
+
+  /**
+   * Cancel queries from a disconnected or replaced event stream.
+   * @param host - transport whose previous queries ended.
+   */
+  cancelQueries(host: ClientCordisInspectHost): void {
+    for (const controller of this.active.get(host)?.values() ?? []) controller.abort()
+    this.active.delete(host)
   }
 
   /**
