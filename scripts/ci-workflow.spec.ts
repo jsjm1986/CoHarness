@@ -645,8 +645,10 @@ describe('CI workflow', () => {
     expect(String(adminInstall?.if)).toContain("contains(needs.pr-scope.outputs.web_scenarios, 'admin-')")
     expect(String(adminInstall?.if)).toContain("contains(needs.pr-scope.outputs.web_scenarios, 'plugin-administration.e2e.ts')")
 
-    expect(isRecord(fullAudit.env) ? fullAudit.env.DSH_ADMIN_VIEWPORTS : undefined).toBe('320,390,768,1280')
-    expect(isRecord(sweep.env) ? sweep.env.DSH_ADMIN_VIEWPORTS : undefined).toBe('320,390,768,1280')
+    expect(isRecord(fullAudit.env) ? fullAudit.env.DSH_ADMIN_VIEWPORTS : undefined).toBeUndefined()
+    expect(isRecord(sweep.env) ? sweep.env.DSH_ADMIN_VIEWPORTS : undefined).toBeUndefined()
+    expect(fullAudit['timeout-minutes']).toBe(240)
+    expect(sweep['timeout-minutes']).toBe(240)
   })
 
   it('gates multi-OS packaging, sandbox, and credentialed provider proofs on node-24 static acceptance', () => {

@@ -1250,7 +1250,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.suite == 'full-audit'
     runs-on: ubuntu-latest
     name: manual / full audit
-    timeout-minutes: 120
+    timeout-minutes: 240
     env:
       DSH_EVIDENCE_JOB_NAME: "manual / full audit"
       DSH_EVIDENCE_ARTIFACT_NAME: gate-evidence-full-audit-${{ github.run_attempt }}
@@ -1262,10 +1262,6 @@ jobs:
       DSH_PUBLINT_CONCURRENCY: '1'
       DSH_SNAPSHOT_MAX_CONCURRENCY: '1'
       DSH_WEB_SNAPSHOT_WORKERS: '1'
-      # Hosted ubuntu-latest runs all three browser engines across the
-      # representative Admin viewport slice so serial per-file tests stay
-      # within the 180s per-test timeout.
-      DSH_ADMIN_VIEWPORTS: '320,390,768,1280'
     steps:
       - uses: actions/checkout@v7
         with:
@@ -1344,7 +1340,7 @@ jobs:
       || github.event_name == 'schedule'
     runs-on: ubuntu-latest
     name: web browser snapshot sweep
-    timeout-minutes: 90
+    timeout-minutes: 240
     env:
       DSH_EVIDENCE_JOB_NAME: "web browser snapshot sweep"
       DSH_EVIDENCE_ARTIFACT_NAME: gate-evidence-web-snapshot-sweep-${{ github.run_attempt }}
@@ -1357,10 +1353,6 @@ jobs:
       DSH_OXLINT_THREADS: '1'
       DSH_PUBLINT_CONCURRENCY: '1'
       DSH_SNAPSHOT_MAX_CONCURRENCY: '1'
-      # Hosted ubuntu-latest runs all three browser engines across the
-      # representative Admin viewport slice so serial per-file tests stay
-      # within the 180s per-test timeout.
-      DSH_ADMIN_VIEWPORTS: '320,390,768,1280'
     steps:
       - uses: actions/checkout@v7
         with:

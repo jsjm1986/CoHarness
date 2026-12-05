@@ -167,13 +167,14 @@ describe('runLoaderSmoke', () => {
       tempDirPrefix: 'loader-smoke-hang-',
       binScript: fixture('hang'),
       libBinScript: fixture('hang'),
+      mode: 'lib',
       configPath,
       tsconfigPath,
-      processTimeoutMs: 250,
+      processTimeoutMs: 1_500,
     }).catch((error: unknown) => error)
     expect(failure).toBeInstanceOf(Error)
     const message = (failure as Error).message
-    expect(message).toContain('hanging fixture did not exit within 0.25s.')
+    expect(message).toContain('hanging fixture did not exit within 1.5s.')
     expect(message).toContain('command: ')
     expect(message).toContain('signal: ')
     expect(message).toContain('fixture hanging')

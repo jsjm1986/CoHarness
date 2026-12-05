@@ -3,20 +3,20 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/process/2026-12-06-ci-browser-matrix-and-fast-slow-gating.md
 document:
-  en: 2a20dfe1e9199d1616f30edb0c52f53dcf6abdeb
-  zh: c6701767876e0a2405d9c0951837d70fa413fa4f
+  en: 1aeb163e278f38bc98b673cfff1146246da242a9
+  zh: 4e20292da842012137be8f98032e4f38de1efb41
 /agent-note-complete-ci-playwright-browser-matrix-focused-admin-ui-dependencies-and-static-first-proof-gating:
   en: 61f31c29658e6e49
-  zh: 9b5b7198436145cc
+  zh: 51a4e18786796949
 /agent-note-complete-ci-playwright-browser-matrix-focused-admin-ui-dependencies-and-static-first-proof-gating/problem:
-  en: f4b9e744dd3353c7
-  zh: bcbb8d73643133f9
+  en: 2341744012858324
+  zh: 71a4ca0a2780dc54
 /agent-note-complete-ci-playwright-browser-matrix-focused-admin-ui-dependencies-and-static-first-proof-gating/decision:
-  en: 3decf9003aa6e25c
-  zh: 02a9479cfa8ea7aa
+  en: ce8f0321f4c9bca9
+  zh: 7136b11d5aa514f4
 /agent-note-complete-ci-playwright-browser-matrix-focused-admin-ui-dependencies-and-static-first-proof-gating/alternatives-considered:
-  en: 6f66142ba08f1c0b
-  zh: 463f693d457c9d8b
+  en: 075e30612b385508
+  zh: b66501c8d875f411
 /agent-note-complete-ci-playwright-browser-matrix-focused-admin-ui-dependencies-and-static-first-proof-gating/consequences:
-  en: 4f0beb8bf6668f7c
-  zh: 969bef722385bdb6
+  en: 16854321eeed79e0
+  zh: 70606d55addc0252
