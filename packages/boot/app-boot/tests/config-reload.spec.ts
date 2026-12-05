@@ -506,4 +506,18 @@ describe('vendored Cordis, Loader, and Include lifecycle guards', () => {
       await ctx.fiber.dispose()
     }
   })
+
+  it('allows explicit entry.init() remount after self-disposal while still aborting mid-import disables', async () => {
+    const { ctx } = await bootTree('- id: remount-row\n  name: ./noop.mjs\n')
+    try {
+      const entry = [...ctx.loader.entries()].find(candidate => candidate.options.id === 'remount-row')!
+      await entry.fiber!.dispose()
+      expect(entry.options.disabled).toBe(true)
+      await entry.init()
+      await entry.fiber!.await()
+      expect(entry.fiber?.uid).not.toBeNull()
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
 })
