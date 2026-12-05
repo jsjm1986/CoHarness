@@ -7107,7 +7107,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             }
             initializing = false
           } catch (error: unknown) {
-            await cleanup()
+            cleanup()
             if (isAborted(streamSignal)) return
             yield frame({ type: 'stream/error', error: collaborationRefusal(error, 'read') })
             return

@@ -670,7 +670,7 @@ describe('archive-triggered worktree cleanup', { timeout: 30_000 }, () => {
     // Verify cold creation lookup failures report failed without unhandled rejections.
     const cold = detachable(f2, 'cold-lookup-fail', { cwd: f2.root })
     await persisted(f2, cold.session)
-    cold.detach()
+    await cold.detach()
     vi.spyOn(f2.ctx.sessionQuery, 'inspectSession').mockRejectedValueOnce(new Error('cold read failed'))
     await f2.ctx.workspaceRegistry.archiveSession(cold.session.id)
     expect(await settled(f2, cold.session)).toMatchObject({ status: 'failed' })

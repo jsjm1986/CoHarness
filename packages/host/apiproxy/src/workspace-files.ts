@@ -456,11 +456,12 @@ export function subscribeWorkspaceFileChanges(ctx: Context, options: ChangeOptio
   const lifetime = new AbortController()
   const signal = AbortSignal.any([lifetime.signal, options.signal])
   const pending = new Map<string, { session: Session; agentCtx: Context | undefined; target: FsTarget; observation: FsObservation }>()
+  let draining = false
   let activeDrain: Promise<void> | undefined
   const drain = (): void => {
-    if (activeDrain !== undefined) return
-    let finished = false
-    const running = (async () => {
+    if (draining) return
+    draining = true
+    activeDrain = (async () => {
       try {
         while (pending.size > 0 && !signal.aborted) {
           /* v8 ignore next -- Map.size > 0 and its iterator are one synchronous invariant. */
@@ -506,11 +507,10 @@ export function subscribeWorkspaceFileChanges(ctx: Context, options: ChangeOptio
         pending.clear()
         lifetime.abort()
       } finally {
-        finished = true
+        draining = false
         activeDrain = undefined
       }
     })()
-    if (!finished) activeDrain = running
   }
   const stop = ctx.on('fs/observed', (target, observation, actor) => {
     if (signal.aborted || actor === undefined) return
