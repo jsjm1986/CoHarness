@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-06-separate-keyless-e2e-from-provider-proof.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/testing/2026-12-06-separate-keyless-e2e-from-provider-proof.md
+document:
+  en: 3130801a39b294763e8a94a330040d55e326afe3
+  zh: 3edacd4ce22f14d6bfc3362b462651e15f7382ad
+/agent-note-separate-keyless-e2e-integration-suites-from-credentialed-provider-proof-runs:
+  en: 3cf9799dc061f926
+  zh: 5dce4810ab9799de
+/agent-note-separate-keyless-e2e-integration-suites-from-credentialed-provider-proof-runs/problem:
+  en: 261b778001b05c5f
+  zh: 887d07cc95f0f8fa
+/agent-note-separate-keyless-e2e-integration-suites-from-credentialed-provider-proof-runs/decision:
+  en: 80f16c164009459d
+  zh: 5495d6592725ee26
+/agent-note-separate-keyless-e2e-integration-suites-from-credentialed-provider-proof-runs/alternatives-considered:
+  en: 099549b95975b3cc
+  zh: e8c010481328140f
+/agent-note-separate-keyless-e2e-integration-suites-from-credentialed-provider-proof-runs/consequences:
+  en: b3638eb0e91e2b93
+  zh: 5657c5ce4ed006b4

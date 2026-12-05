@@ -22,6 +22,7 @@ import { pnpmInvocation } from './pnpm-invocation.ts'
 import { writeGateEvidence } from './gate-evidence.ts'
 import { CommandDiagnostics } from './command-diagnostics.ts'
 import { createWebSnapshotPlan } from './run-web-snapshots.ts'
+import { BUILT_BIN_SMOKE_SUITES } from './keyless-e2e-suites.ts'
 import { loadWebTestPolicy } from './web-test-policy.ts'
 
 /** A named aggregate exposed by the gate runner. */
@@ -321,6 +322,7 @@ export function gatesForMode(selected: Mode): Gate[] {
       return [webFixturesGate(), ...ciPrimaryGates(), adminBuildGate(['build']), webSnapshotGate(['build', 'web-fixtures', 'admin-build'], [
         'publint',
         'snapshot',
+        'keyless-e2e',
         'doc-typecheck',
         'node-next-types',
         'built-bin-smoke',
@@ -385,6 +387,7 @@ export function gatesForMode(selected: Mode): Gate[] {
         pnpmScript('duplication', 'duplication'),
         snapshotGate(),
         expectedOutputGate(),
+        keylessE2eGate(),
         pnpmScript('build', 'build'),
         ...hygieneLeafGates({ artifactNeeds: ['build'] }),
         ...docSyncLeafGates({
@@ -468,6 +471,7 @@ function ciPrimaryGates(): Gate[] {
     ...pluginTestGates(),
     ...nodeCompatSmokeGates(),
     snapshotGate(),
+    keylessE2eGate(),
     ...docSyncLeafGates({
       docTypecheckNeeds: ['typert-contracts'],
       docTypecheckScript: 'doc-typecheck:contracts-ready',
@@ -601,6 +605,7 @@ function ciConsumerGates(options: { includeWebSnapshot?: boolean } = {}): Gate[]
     'lint-and-duplication',
     'snapshot',
     'expected-output',
+    'keyless-e2e',
     'doc-typecheck',
     'node-next-types',
     'built-bin-smoke',
@@ -629,6 +634,7 @@ function ciConsumerGates(options: { includeWebSnapshot?: boolean } = {}): Gate[]
     }),
     snapshotGate(builtTree),
     expectedOutputGate(builtTree),
+    keylessE2eGate(builtTree),
     ...options.includeWebSnapshot === false
       ? []
       : [adminBuildGate(builtTree), webSnapshotGate([...builtTree, 'web-fixtures', 'admin-build'], buildArtifactReaders)],
@@ -869,6 +875,16 @@ function expectedOutputGate(needs: string[] = ['build']): Gate {
   })
 }
 
+// Keyless Loader, process, and protocol integration suites consume built
+// package exports without waiting for credentialed provider runs.
+function keylessE2eGate(needs: string[] = ['build']): Gate {
+  return pnpmScript('keyless-e2e', 'test:e2e:keyless', {
+    label: 'keyless e2e integration',
+    env: { DSH_EXAMPLE_MODE: 'lib' },
+    needs,
+  })
+}
+
 // The scoped lane runs only the changed packages' tests and then enforces the
 // authoritative per-file 100% gate over the produced map
 // (scripts/incremental-coverage.ts). Vitest runs without global thresholds in
@@ -1028,26 +1044,10 @@ function builtBinSmokeGate(needs: string[] = ['build']): Gate {
     'vitest',
     'run',
     '--config',
-    'vitest.e2e.config.ts',
-    'apps/cli/tests/profiles/headless/tests/keyless-smoke.e2e.ts',
-    'apps/cli/tests/profiles/headless/tests/source-tool.built.e2e.ts',
-    'apps/cli/tests/built-bin.e2e.ts',
-    'apps/cli/tests/profiles/web/tests/web-default-isolation.expected.e2e.ts',
-    'packages/host/directory-picker-native/tests/built-worker.e2e.ts',
-    'packages/sdk/server/tests/built-scope-carrier.e2e.ts',
-    'packages/deliverables/tool-present/tests/built-errors.e2e.ts',
-    'packages/subprocess/subprocess-local/tests/spawn-runner-built.e2e.ts',
-    'packages/subagent/subagent-codex/tests/loader-composition.e2e.ts',
-    'packages/subagent/subagent-claude-code/tests/loader-composition.e2e.ts',
-    'packages/api/remotes/tests/built-lib.e2e.ts',
-    'packages/experimental/agent-team/tests/built-lib.e2e.ts',
-    // Built execution consumers: the only automated proof that package-name
-    // imports reach their lib/ entrypoints under plain Node. The e2e lane runs
-    // unbuilt, so these files self-skip there.
-    'packages/workflow/workflow-ptc/tests/built-runtime.e2e.ts',
-    'packages/ptc-runtime/ptc-runtime-node/tests/built-lib.e2e.ts',
-    'packages/session/session-persistence-jsonl/tests/built-migration-worker.e2e.ts',
-    'packages/lsp/lsp-stdio/tests/built-lib.e2e.ts',
+    'vitest.keyless-e2e.config.ts',
+    '--project',
+    'built-smoke',
+    ...BUILT_BIN_SMOKE_SUITES,
   ], {
     label: 'built-bin smoke',
     needs,
