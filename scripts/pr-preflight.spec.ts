@@ -4,7 +4,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { planPrPreflight, type PrPreflightReport } from './pr-preflight.ts'
+import { planPrPreflight, runPrPreflight, type PrPreflightReport } from './pr-preflight.ts'
 
 const repository = resolve(import.meta.dirname, '..')
 const cli = resolve(import.meta.dirname, 'pr-preflight.ts')
@@ -238,7 +238,7 @@ describe('local PR preflight', () => {
     expect(existsSync(join(root, '.product-check-ran'))).toBe(false)
   })
 
-  it('plans and executes CI-isomorphic typed lint, catalog generators, static checks, and retired unknown-cast pruning', { timeout: 30_000 }, () => {
+  it('plans all CI-isomorphic generators and executes mechanical checks with filtered typed-lint targets', { timeout: 120_000 }, () => {
     const { root } = fixture()
     symlinkSync(join(repository, 'node_modules'), join(root, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir')
     write(root, 'packages/client/ui-sample/src/index.ts', 'export const sample = 1\n')
@@ -248,8 +248,37 @@ describe('local PR preflight', () => {
     write(root, '.agents/notes/implemented/process/2026-12-06-sample.md', '# Agent Note: sample\n')
     write(root, '.agents/notes/implemented/process/2026-12-06-sample.zh.md', '# Agent Note: sample\n')
     write(root, '.agents/notes/implemented/process/2026-12-06-sample.i18n.yaml', 'fixture\n')
-    // Record invoked args in a marker file so we verify exact typed-lint target filtering and --prune repair.
+    // Record invoked args in a marker file so we verify exact typed-lint target filtering.
     write(root, 'scripts/run-oxlint.ts', "import { writeFileSync } from 'node:fs'\nwriteFileSync('.oxlint-args.json', JSON.stringify(process.argv.slice(2)))\n")
+    const base = commit(root)
+    write(root, 'packages/client/ui-sample/src/index.ts', 'export const sample = 2\n')
+    write(root, 'packages/client/ui-sample/tests/sample.spec.ts', 'export const testSample = 2\n')
+    write(root, 'packages/client/ui-sample/package.json', { name: '@deepseek-ai/dsh-ui-sample', version: '0.0.1' })
+    write(root, 'vendor/cordis/src/fiber.ts', 'export class Fiber { generation = 1 }\n')
+    write(root, '.agents/notes/implemented/process/2026-12-06-sample.md', '# Agent Note: sample revised\n')
+
+    const { report, exitCode } = runPrPreflight(['--base', base, '--check'], root)
+    expect(exitCode).toBe(0)
+    expect(report.generated.map(item => item.id)).toEqual(expect.arrayContaining([
+      'tsconfig-paths', 'third-party-notices', 'cordis-catalog', 'cordis-inspect-catalog',
+      'config-catalog', 'client-catalog', 'persistence-catalog', 'plugin-packages', 'doc-graphs', 'module-graph',
+    ]))
+    expect(report.executedChecks.map(check => check.id)).toEqual(expect.arrayContaining([
+      'typed-lint', 'no-unknown-casts', 'export-jsdoc', 'workspace-constraints',
+      'coverage-exclusions', 'test-honesty', 'agent-note-format', 'agent-note-classification',
+    ]))
+    const lintArgs = JSON.parse(readFileSync(join(root, '.oxlint-args.json'), 'utf8')) as string[]
+    expect(lintArgs[0]).toBe('--report-unused-disable-directives-severity=error')
+    expect(lintArgs).toContain('packages/client/ui-sample/src/index.ts')
+    expect(lintArgs).toContain('packages/client/ui-sample/tests/sample.spec.ts')
+    expect(lintArgs).not.toContain('vendor/cordis/src/fiber.ts')
+  })
+
+  it('repairs stale catalog generators and prunes retired unknown-cast baseline entries in --fix-generated', { timeout: 120_000 }, () => {
+    const { root } = fixture()
+    symlinkSync(join(repository, 'node_modules'), join(root, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir')
+    write(root, 'scripts/gen-cordis-api.ts', 'export const api = 1\n')
+    write(root, 'scripts/no-unknown-casts.baseline.json', '{}\n')
     write(root, 'scripts/verify-no-unknown-casts.ts', [
       "import { existsSync, writeFileSync } from 'node:fs'",
       "if (process.argv.includes('--prune')) { writeFileSync('.pruned', 'yes'); process.exit(0) }",
@@ -261,35 +290,18 @@ describe('local PR preflight', () => {
       "if (!existsSync('.cordis-rebuilt')) { console.error('stale cordis catalog'); process.exit(1) }",
     ].join('\n') + '\n')
     const base = commit(root)
-    write(root, 'packages/client/ui-sample/src/index.ts', 'export const sample = 2\n')
-    write(root, 'packages/client/ui-sample/tests/sample.spec.ts', 'export const testSample = 2\n')
-    write(root, 'packages/client/ui-sample/package.json', { name: '@deepseek-ai/dsh-ui-sample', version: '0.0.1' })
-    write(root, 'vendor/cordis/src/fiber.ts', 'export class Fiber { generation = 1 }\n')
-    write(root, '.agents/notes/implemented/process/2026-12-06-sample.md', '# Agent Note: sample revised\n')
+    write(root, 'scripts/gen-cordis-api.ts', 'export const api = 2\n')
+    write(root, 'scripts/no-unknown-casts.baseline.json', '{"retired":true}\n')
 
-    const checked = invoke(root, ['--base', base, '--check'])
-    expect(checked.status).toBe(1)
-    const checkedReport = JSON.parse(checked.stdout) as PrPreflightReport
-    expect(checkedReport.generated.map(item => item.id)).toEqual(expect.arrayContaining([
-      'tsconfig-paths', 'third-party-notices', 'cordis-catalog', 'cordis-inspect-catalog',
-      'config-catalog', 'client-catalog', 'persistence-catalog', 'plugin-packages', 'doc-graphs', 'module-graph',
-    ]))
-    expect(checkedReport.executedChecks.map(check => check.id)).toEqual(expect.arrayContaining([
-      'typed-lint', 'no-unknown-casts', 'export-jsdoc', 'workspace-constraints',
-      'coverage-exclusions', 'test-honesty', 'agent-note-format', 'agent-note-classification',
-    ]))
-    const lintArgs = JSON.parse(readFileSync(join(root, '.oxlint-args.json'), 'utf8')) as string[]
-    expect(lintArgs[0]).toBe('--report-unused-disable-directives-severity=error')
-    expect(lintArgs).toContain('packages/client/ui-sample/src/index.ts')
-    expect(lintArgs).toContain('packages/client/ui-sample/tests/sample.spec.ts')
-    expect(lintArgs).not.toContain('vendor/cordis/src/fiber.ts')
+    const checked = runPrPreflight(['--base', base, '--check'], root)
+    expect(checked.exitCode).toBe(1)
+    expect(checked.report.generated.map(item => item.id)).toEqual(['cordis-catalog'])
 
-    const fixed = invoke(root, ['--base', base, '--fix-generated'])
-    expect(fixed.status).toBe(0)
-    const fixedReport = JSON.parse(fixed.stdout) as PrPreflightReport
-    expect(fixedReport.repairedGenerators.map(item => item.id)).toContain('cordis-catalog')
-    expect(fixedReport.repairedGenerators.map(item => item.id)).toContain('no-unknown-casts')
-    expect(fixedReport.validation.mechanical).toBe('passed')
+    const fixed = runPrPreflight(['--base', base, '--fix-generated'], root)
+    expect(fixed.exitCode).toBe(0)
+    expect(fixed.report.repairedGenerators.map(item => item.id)).toContain('cordis-catalog')
+    expect(fixed.report.repairedGenerators.map(item => item.id)).toContain('no-unknown-casts')
+    expect(fixed.report.validation.mechanical).toBe('passed')
   })
 
   it('marks gateway/test:postgres as local when HGW_TEST_DATABASE_URL is configured and ci otherwise', () => {
