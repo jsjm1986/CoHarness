@@ -289,7 +289,7 @@ describe('FileSystemSkillProvider', () => {
     }, { maxSkillBytes: 16_777_217 })).toThrow(/maxSkillBytes exceeds 16777216/)
   })
 
-  it.each(['host', 'win32'] as const)('rejects NUL and malformed UTF-8 in host skill files (%s open flags)', async (mode) => {
+  it.each(['host', 'win32', 'linux'] as const)('rejects NUL and malformed UTF-8 in host skill files (%s open flags)', async (mode) => {
     const home = await tempDir('skill-byte-validation')
     const root = join(home, '.dsh/skills')
     const ctx = await setupLocal(home)
@@ -301,7 +301,7 @@ describe('FileSystemSkillProvider', () => {
     ]))
     const warn = vi.spyOn(ctx.logger, 'warn')
     const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
-    if (mode === 'win32') Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })
+    if (mode !== 'host') Object.defineProperty(process, 'platform', { ...platform, value: mode })
     try {
       expect((await ctx.skills.list()).map(skill => skill.name)).toEqual(['valid'])
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('binary file'))
