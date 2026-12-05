@@ -2959,7 +2959,7 @@ describe('JsonlSessionPersistence: edge cases', () => {
 
   it('flush() waits for a concurrent handle close drain to complete before resolving', async () => {
     const header = meta('flush-waits-for-closing-writer')
-    const backend = ctx.sessionPersistence as JsonlSessionPersistence
+    const backend = ctx.sessionPersistence as typeof ctx.sessionPersistence & JsonlHandleStorage
     const handle = await backend.create(header)
     const originalPersist = backend.persistBatch.bind(backend)
     const entered = Promise.withResolvers<undefined>()
@@ -2987,7 +2987,7 @@ describe('JsonlSessionPersistence: edge cases', () => {
 
   it('flush() surfaces a concurrent handle close failure after SessionHandleClosedError', async () => {
     const header = meta('flush-surfaces-close-drain-failure')
-    const backend = ctx.sessionPersistence as JsonlSessionPersistence
+    const backend = ctx.sessionPersistence as typeof ctx.sessionPersistence & JsonlHandleStorage
     const originalAcquire = backend.acquireWriteLease.bind(backend)
     const entered = Promise.withResolvers<undefined>()
     const release = Promise.withResolvers<undefined>()
@@ -3002,7 +3002,7 @@ describe('JsonlSessionPersistence: edge cases', () => {
           await lease.release()
           throw closeFailure
         },
-      }
+      } as unknown as typeof lease
     })
 
     const handle = await backend.create(header)
