@@ -450,54 +450,67 @@ interface ChangeOptions {
  * no cross-process invalidation bus.
  * @param ctx - current Host plugin context.
  * @param options - stream authority, lifetime, and publication callbacks.
- * @returns synchronous listener removal and cancellation.
+ * @returns disposer that removes the listener synchronously and settles once in-flight drain work finishes.
  */
-export function subscribeWorkspaceFileChanges(ctx: Context, options: ChangeOptions): () => void {
+export function subscribeWorkspaceFileChanges(ctx: Context, options: ChangeOptions): () => Promise<void> {
   const lifetime = new AbortController()
   const signal = AbortSignal.any([lifetime.signal, options.signal])
   const pending = new Map<string, { session: Session; agentCtx: Context | undefined; target: FsTarget; observation: FsObservation }>()
-  let draining = false
-  const drain = async (): Promise<void> => {
-    if (draining) return
-    draining = true
-    try {
-      while (pending.size > 0 && !signal.aborted) {
-        /* v8 ignore next -- Map.size > 0 and its iterator are one synchronous invariant. */
-        const first = pending.entries().next().value
-        /* v8 ignore next -- the non-empty Map cannot yield no first entry. */
-        if (first === undefined) break
-        const [key, { session, agentCtx, target, observation }] = first
-        pending.delete(key)
-        if (ctx.sessions.get(session.id) !== session || session.header.cwd === undefined) continue
-        if (options.authority !== undefined && !(await options.authority.readableSessionIds([session.id])).has(session.id)) continue
-        // An SSH-bound session's observations arrive from its realm provider
-        // under the emitting agent's mount; the host filesystem cannot compare
-        // remote targets, so no realm fs means the frame is dropped, never
-        // checked against host paths.
-        const fs = session.header.sshTarget === undefined
-          ? ctx.get('fs')
-          : agentCtx === undefined ? undefined : environmentForAgent(ctx, { ctx: agentCtx }, 'fs')
-        if (fs === undefined) continue
-        const cwd = session.header.sshTarget === undefined
-          ? await options.validateRoot(session.header.cwd, options.authority)
-          : session.header.cwd
-        const root = await fs.resolve('.', { cwd, signal })
-        if (!fs.contains(root, target)) continue
-        const base = fs.processPath(root)
-        /* v8 ignore next -- coverage runs on one host spelling; the cross-platform path form is exercised by the specs */
-        const path = (/^[A-Za-z]:|^\\\\/u.test(base) ? win32 : posix).relative(base, fs.processPath(target)).replaceAll('\\', '/')
-        if (path === '' || path.startsWith('../')) continue
-        await ctx.serial('workspace-files/authorize', session.id, fs.processPath(target))
-        if (options.authority !== undefined) await options.authority.authorize(session.id, 'read')
-        signal.throwIfAborted()
-        options.publish({ type: 'host/workspace-file-changed', sessionId: session.id, path,
-          present: observation.kind === 'present', ...(observation.kind === 'present' ? { version: wireVersion(observation.version) } : {}) })
+  let activeDrain: Promise<void> | undefined
+  const drain = (): void => {
+    if (activeDrain !== undefined) return
+    let finished = false
+    const running = (async () => {
+      try {
+        while (pending.size > 0 && !signal.aborted) {
+          /* v8 ignore next -- Map.size > 0 and its iterator are one synchronous invariant. */
+          const first = pending.entries().next().value
+          /* v8 ignore next -- the non-empty Map cannot yield no first entry. */
+          if (first === undefined) break
+          const [key, { session, agentCtx, target, observation }] = first
+          pending.delete(key)
+          if (ctx.sessions.get(session.id) !== session || session.header.cwd === undefined) continue
+          if (options.authority !== undefined) {
+            const readable = await options.authority.readableSessionIds([session.id])
+            signal.throwIfAborted()
+            if (!readable.has(session.id)) continue
+          }
+          // An SSH-bound session's observations arrive from its realm provider
+          // under the emitting agent's mount; the host filesystem cannot compare
+          // remote targets, so no realm fs means the frame is dropped, never
+          // checked against host paths.
+          const fs = session.header.sshTarget === undefined
+            ? ctx.get('fs')
+            : agentCtx === undefined ? undefined : environmentForAgent(ctx, { ctx: agentCtx }, 'fs')
+          if (fs === undefined) continue
+          const cwd = session.header.sshTarget === undefined
+            ? await options.validateRoot(session.header.cwd, options.authority)
+            : session.header.cwd
+          signal.throwIfAborted()
+          const root = await fs.resolve('.', { cwd, signal })
+          signal.throwIfAborted()
+          if (!fs.contains(root, target)) continue
+          const base = fs.processPath(root)
+          /* v8 ignore next -- coverage runs on one host spelling; the cross-platform path form is exercised by the specs */
+          const path = (/^[A-Za-z]:|^\\\\/u.test(base) ? win32 : posix).relative(base, fs.processPath(target)).replaceAll('\\', '/')
+          if (path === '' || path.startsWith('../')) continue
+          await ctx.serial('workspace-files/authorize', session.id, fs.processPath(target))
+          signal.throwIfAborted()
+          if (options.authority !== undefined) await options.authority.authorize(session.id, 'read')
+          signal.throwIfAborted()
+          options.publish({ type: 'host/workspace-file-changed', sessionId: session.id, path,
+            present: observation.kind === 'present', ...(observation.kind === 'present' ? { version: wireVersion(observation.version) } : {}) })
+        }
+      } catch (error: unknown) {
+        if (!signal.aborted) options.fail(error)
+        pending.clear()
+        lifetime.abort()
+      } finally {
+        finished = true
+        activeDrain = undefined
       }
-    } catch (error: unknown) {
-      if (!signal.aborted) options.fail(error)
-      pending.clear()
-      lifetime.abort()
-    } finally { draining = false }
+    })()
+    if (!finished) activeDrain = running
   }
   const stop = ctx.on('fs/observed', (target, observation, actor) => {
     if (signal.aborted || actor === undefined) return
@@ -514,7 +527,12 @@ export function subscribeWorkspaceFileChanges(ctx: Context, options: ChangeOptio
       return
     }
     pending.set(key, { session, agentCtx: subject.agent?.ctx, target, observation })
-    void drain()
+    drain()
   })
-  return () => { lifetime.abort(); pending.clear(); stop() }
+  return async () => {
+    lifetime.abort()
+    pending.clear()
+    stop()
+    await activeDrain
+  }
 }

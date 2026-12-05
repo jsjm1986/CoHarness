@@ -2956,4 +2956,66 @@ describe('JsonlSessionPersistence: edge cases', () => {
     await writeLog(ctx.sessionPersistence, m, events)
     expect((await readAll(ctx.sessionPersistence, m.id)).events).toEqual(events)
   })
+
+  it('flush() waits for a concurrent handle close drain to complete before resolving', async () => {
+    const header = meta('flush-waits-for-closing-writer')
+    const backend = ctx.sessionPersistence as JsonlSessionPersistence
+    const handle = await backend.create(header)
+    const originalPersist = backend.persistBatch.bind(backend)
+    const entered = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    vi.spyOn(backend, 'persistBatch').mockImplementationOnce(async (...args) => {
+      entered.resolve(undefined)
+      await release.promise
+      return originalPersist(...args)
+    })
+
+    const appending = handle.append([{ type: 'turn/start', seq: SessionSeq(0), time: 1, data: { turn: 1 } }])
+    await entered.promise
+    const closing = handle.close()
+    let flushed = false
+    const flushing = backend.flush().then(() => { flushed = true })
+    await Promise.resolve()
+    await new Promise(resolve => setImmediate(resolve))
+    expect(flushed).toBe(false)
+
+    release.resolve(undefined)
+    await Promise.all([appending, closing, flushing])
+    expect(flushed).toBe(true)
+    expect((await readAll(backend, header.id)).events).toHaveLength(1)
+  })
+
+  it('flush() surfaces a concurrent handle close failure after SessionHandleClosedError', async () => {
+    const header = meta('flush-surfaces-close-drain-failure')
+    const backend = ctx.sessionPersistence as JsonlSessionPersistence
+    const originalAcquire = backend.acquireWriteLease.bind(backend)
+    const entered = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    const closeFailure = new Error('simulated close release failure')
+    vi.spyOn(backend, 'acquireWriteLease').mockImplementationOnce(async (...args) => {
+      const lease = await originalAcquire(...args)
+      return {
+        ...lease,
+        async release() {
+          entered.resolve(undefined)
+          await release.promise
+          await lease.release()
+          throw closeFailure
+        },
+      }
+    })
+
+    const handle = await backend.create(header)
+    await handle.flush()
+    const closing = handle.close()
+    await entered.promise
+    const flushing = backend.flush()
+    const closeAssertion = expect(closing).rejects.toBe(closeFailure)
+    const flushAssertion = expect(flushing).rejects.toMatchObject({
+      name: 'AggregateError',
+      errors: [closeFailure],
+    })
+    release.resolve(undefined)
+    await Promise.all([closeAssertion, flushAssertion])
+  })
 })

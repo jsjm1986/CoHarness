@@ -1416,4 +1416,45 @@ describe('SSH-bound session file reads', () => {
     expect(result.result).toMatchObject({ ok: false, error: { code: 'ssh/forbidden' } })
     expect(resolve).not.toHaveBeenCalled()
   })
+
+  it('halts in-flight workspace-file drain at the next await boundary and settles quiescence on dispose', async () => {
+    const { ctx, root, session } = await harness()
+    writeFileSync(join(root, 'deferred.txt'), 'data')
+    const target = await ctx.fs.resolve('deferred.txt')
+    const entered = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    const resolveSpy = vi.spyOn(ctx.fs, 'resolve')
+    const authorizeSpy = vi.fn()
+    ctx.on('workspace-files/authorize', authorizeSpy)
+    const published: unknown[] = []
+    const failed = vi.fn()
+
+    const stop = subscribeWorkspaceFileChanges(ctx, {
+      authority: undefined,
+      signal: new AbortController().signal,
+      publish: (frame) => { published.push(frame) },
+      fail: failed,
+      validateRoot: async (cwd) => {
+        entered.resolve(undefined)
+        await release.promise
+        return cwd
+      },
+    })
+
+    ctx.emit('fs/observed', target, { kind: 'present', version: FsVersion('v-deferred') }, { agent: { session } })
+    await entered.promise
+
+    let disposed = false
+    const stopping = stop().then(() => { disposed = true })
+    await new Promise(resolve => setImmediate(resolve))
+    expect(disposed).toBe(false)
+
+    release.resolve(undefined)
+    await stopping
+    expect(disposed).toBe(true)
+    expect(resolveSpy).not.toHaveBeenCalled()
+    expect(authorizeSpy).not.toHaveBeenCalled()
+    expect(published).toEqual([])
+    expect(failed).not.toHaveBeenCalled()
+  })
 })

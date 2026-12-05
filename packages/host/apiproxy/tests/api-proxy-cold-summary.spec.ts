@@ -584,3 +584,28 @@ it('discards an observation when storage is replaced while its directory read is
   expect(restored.items).toEqual(await f.list())
   reader.dispose()
 })
+
+it('serves non-draft cold sessions as visible when a stale blank cache hint cannot be verified by probing', async () => {
+  const f = await fixture({ coldSummaryCacheMaxEntries: 0 })
+  const staleHint = { blank: true, updatedAt: 50, visibleContentSeq: null }
+  f.ctx.provide('sessionProjectionCache', {
+    cachedSnapshot: () => ({ asOfSeq: 0, values: { sessionListMetadata: staleHint } }),
+  } as never)
+
+  // Oversized artifact (> default 1024 byte blank probe ceiling) skips the body read; stale blank: true must not hide it.
+  await writeFile(join(f.root, 'fixture.log'), 'x'.repeat(2048))
+  expect(await f.list()).toMatchObject([{ sessionId: f.first, blank: false }])
+
+  // Small artifact whose body probe throws must also stay visible despite stale blank: true.
+  await writeFile(join(f.root, 'fixture.log'), 'small\n')
+  f.readFrom.mockRejectedValueOnce(new Error('probe read failed'))
+  expect(await f.list()).toMatchObject([{ sessionId: f.first, blank: false }])
+
+  // Still-draft sessions keep failing closed (hidden) when a probe fails.
+  const draftId = f.add('draft-stale')
+  f.records.get(draftId)!.header = { ...f.records.get(draftId)!.header, draft: true }
+  f.readFrom.mockImplementation(async () => { throw new Error('probe failed') })
+  const listedIds = (await f.list()).map(row => row.sessionId)
+  expect(listedIds).toContain(f.first)
+  expect(listedIds).not.toContain(draftId)
+})
