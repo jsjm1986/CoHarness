@@ -330,7 +330,9 @@ export abstract class SubprocessRuntime extends Service {
     if (signal.aborted) onAbort()
     void this.track(handle.done.then(terminate, terminate)).catch((error: unknown) => { this.ctx.logger.error(error) })
     return {
-      pid: handle.pid, output: handle.output, done: handle.done,
+      pid: handle.pid,
+      ...(handle.windowsConsole === undefined ? {} : { windowsConsole: handle.windowsConsole }),
+      output: handle.output, done: handle.done,
       write: data => handle.write(data), resize: (cols, rows) => handle.resize(cols, rows),
       inspectActivity: () => handle.inspectActivity(), inspectForeground: () => handle.inspectForeground(),
       signalForeground: value => handle.signalForeground(value), terminate,

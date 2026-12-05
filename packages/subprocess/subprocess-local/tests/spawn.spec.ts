@@ -64,20 +64,23 @@ function shellArgv(command: string): string[] {
   }
 }
 
-const { failNextClose, failNextUnlink, failNextWrite, failNextOpen, unlinked } = vi.hoisted(() => ({
+const { failNextClose, failNextUnlink, failNextWrite, failNextOpen, unlinked, closedFds } = vi.hoisted(() => ({
   failNextClose: { value: false },
   failNextUnlink: { value: false },
   failNextWrite: { value: false },
   failNextOpen: { value: false },
   unlinked: [] as string[],
+  closedFds: [] as number[],
 }))
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>()
   return {
     ...actual,
     closeSync(fd: number): void {
+      closedFds.push(fd)
       if (failNextClose.value) {
         failNextClose.value = false
+        actual.closeSync(fd)
         throw Object.assign(new Error('simulated EIO on close'), { code: 'EIO' })
       }
       actual.closeSync(fd)
@@ -645,18 +648,22 @@ describe('OutputCollector', () => {
     expect(out.spillPath).toBeUndefined()
   })
 
-  it('contains cleanup failures while disabling an oversize spill', () => {
+  it('contains cleanup failures while disabling an oversize spill and never retries close on a released fd', () => {
     const collector = new OutputCollector(4, 'cleanup-fail', spillOptions(8).options)
     collector.push(Buffer.from('aaaa'))
     collector.push(Buffer.from('bbbb'))
     const spillPath = collector.readFrom(0).spillPath!
 
+    closedFds.length = 0
     failNextClose.value = true
     failNextUnlink.value = true
     expect(() => { collector.push(Buffer.from('c')) }).not.toThrow()
     expect(failNextClose.value).toBe(false)
     expect(failNextUnlink.value).toBe(false)
+    expect(closedFds).toHaveLength(1)
     expect(collector.finalize().spillPath).toBeUndefined()
+    // finalize() must not call closeSync again on the already-released descriptor number.
+    expect(closedFds).toHaveLength(1)
     unlinkSync(spillPath)
   })
 

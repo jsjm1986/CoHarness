@@ -385,3 +385,27 @@ it('refuses managed execution when its admission provider is missing', async () 
   await expect(ctx.subprocess.spawn(spec)).rejects.toMatchObject({ reason: 'unavailable' })
   expect((ctx.subprocess as Probe).allocate).not.toHaveBeenCalled()
 })
+
+it('preserves windowsConsole on leased terminal handles', async () => {
+  const f = await fixture()
+  const done = Promise.withResolvers<SubprocessOutcome>()
+  f.provider.terminal.mockResolvedValueOnce({
+    pid: 42,
+    windowsConsole: true,
+    output: new PassThrough(),
+    done: done.promise,
+    terminate: async () => { done.resolve({ exitCode: 0, signal: null }) },
+    write: async () => {},
+    resize: async () => {},
+    signalForeground: async () => 42,
+    inspectActivity: async () => ({ state: 'idle', revision: 1 }),
+    inspectForeground: async () => undefined,
+  })
+  f.granted.resolve(f.lease)
+  const leased = await f.provider.spawnTerminal({
+    argv: ['pwsh'], cwd: '/workspace', graceMs: 100, rows: 24, cols: 80, terminalType: 'xterm',
+  })
+  expect(leased.windowsConsole).toBe(true)
+  await leased.terminate()
+  expect(f.release).toHaveBeenCalled()
+})

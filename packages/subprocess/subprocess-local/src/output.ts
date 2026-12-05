@@ -258,8 +258,8 @@ export class OutputCollector {
       try {
         closeSync(fd)
       } catch {
-        // Retain the descriptor so finalize can retry the failed close.
-        this.spillFd = fd
+        // The OS releases the descriptor number even when close fails; retrying
+        // later in seal() could close an unrelated descriptor that reused it.
       }
     }
     if (file !== undefined) {
