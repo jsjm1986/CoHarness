@@ -79,16 +79,16 @@ describe('prepare-ci-apt workflow wiring', () => {
     expect(wineRun).toContain('dpkg -i "$HOME"/wine-debs/*.deb')
     expect(wineRun).toContain('apt-get install -y --no-install-recommends --download-only wine')
     // The persistent failover VM keeps its own image provisioning and stays APT-free.
-    const failover = consumers.filter(({ step }) => step.name === 'Install Playwright Chromium on the failover VM')
+    const failover = consumers.filter(({ step }) => step.name === 'Install Playwright browsers on the failover VM')
     expect(failover.length).toBe(0)
-    const webConditional = playwright.find(({ step }) => String(step.run).includes('webkit'))!
+    const webConditional = playwright.find(({ job }) => job === 'web-verification')!
     expect(norm(webConditional.step.if)).toBe(
       "(needs.pr-scope.outputs.snapshot_mode == 'focused' || needs.pr-scope.outputs.snapshot_mode == 'full') && (vars.DSH_CI_FAILOVER_LINUX != 'selfhosted' || github.event.pull_request.head.repo.full_name != github.repository || github.event.pull_request.user.login == 'dependabot[bot]')",
     )
     const webJob = isRecord(workflow.jobs) ? workflow.jobs['web-verification'] : undefined
     const vmSteps = isRecord(webJob) && Array.isArray(webJob.steps) ? (webJob.steps as Step[]).filter(isRecord) : []
-    const vm = vmSteps.find(step => step.name === 'Install Playwright Chromium on the failover VM')
-    expect(vm?.run).toBe('pnpm --filter @deepseek-ai/dsh-web-frontend exec playwright install chromium webkit')
+    const vm = vmSteps.find(step => step.name === 'Install Playwright browsers on the failover VM')
+    expect(vm?.run).toBe('pnpm --filter @deepseek-ai/dsh-web-frontend exec playwright install chromium webkit firefox')
     expect(String(vm?.if)).toContain('DSH_CI_FAILOVER_LINUX')
   })
 
