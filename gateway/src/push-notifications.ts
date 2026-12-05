@@ -5,7 +5,8 @@ import { CollaborationDeniedError } from './collaboration.ts'
 import type { GatewayConfig } from './config.ts'
 import { publicNumber, type PostgresRuntimeContext } from './postgres/runtime-context.ts'
 import type { RuntimeId } from './runtime-catalog.ts'
-import { transaction } from './postgres/database.ts'
+import { transaction, type Queryable } from './postgres/database.ts'
+import { getProjectContentBinding, NodeContentUnavailable, type NodeContentStore } from './node-content-store.ts'
 import { lockActiveAccount } from './postgres/account-authority.ts'
 import { readResponseBytes, ResponseBodyTooLargeError } from './response-budget.ts'
 
@@ -193,6 +194,7 @@ interface PushDeviceRow {
 
 /** Delivery columns arrive as driver types from `SELECT *` and as JSON values from `row_to_json`. */
 interface PushDeliveryRow {
+  runtime_id?: RuntimeId | null
   session_id: string
   event_seq: string | number
   device_id: string
@@ -497,6 +499,7 @@ export class PostgresPushService implements GatewayPushService {
     cfg: GatewayConfig,
     request: typeof fetch = fetch,
     sender?: PushSender | Partial<Record<PushProvider, PushSender>>,
+    private readonly content?: Pick<NodeContentStore, 'read'>,
   ) {
     this.maxDevices = cfg.pushMaxDevices
     this.timeoutMs = cfg.pushDeliveryTimeoutMs
@@ -554,21 +557,97 @@ export class PostgresPushService implements GatewayPushService {
     })
   }
 
+  /** Read session ownership from a node-content volume when the Runtime is placed there. */
+  private async contentSessionOwner(
+    query: Queryable,
+    runtimeId: RuntimeId,
+    sessionId: string,
+  ): Promise<{
+    creatorUserId: string
+    projectId: string
+    rootSessionId: string
+    rootCreatorUserId: string
+    rootVisibility: string
+  } | undefined | 'shared'> {
+    if (this.content === undefined) return 'shared'
+    const binding = await getProjectContentBinding(query, this.context.organizationId, runtimeId)
+    if (binding === undefined) return 'shared'
+    try {
+      return await this.content.read(binding, async local => {
+        const row = (await local.query<{
+          creator_user_id: string
+          project_id: string
+          root_session_id: string
+          root_creator_user_id: string
+          root_visibility: string
+        }>(`SELECT c.creator_user_id,c.project_id,c.root_session_id,root.creator_user_id root_creator_user_id,root.visibility root_visibility
+          FROM node_content.conversation_sessions c
+          JOIN node_content.conversation_sessions root
+            ON root.organization_id=c.organization_id AND root.runtime_namespace=c.runtime_namespace AND root.id=c.root_session_id
+          WHERE c.organization_id=$1 AND c.id=$2 AND c.runtime_id=$3 AND c.status<>'deleted' AND root.status<>'deleted'
+            AND c.project_id=$4 AND root.project_id=$4 AND c.runtime_id IS NOT DISTINCT FROM root.runtime_id AND root.root_session_id=root.id`,
+        [this.context.organizationId, sessionId, runtimeId, binding.projectId])).rows[0]
+        if (row === undefined) return undefined
+        return {
+          creatorUserId: row.creator_user_id,
+          projectId: row.project_id,
+          rootSessionId: row.root_session_id,
+          rootCreatorUserId: row.root_creator_user_id,
+          rootVisibility: row.root_visibility,
+        }
+      })
+    } catch (error) {
+      if (error instanceof NodeContentUnavailable) return undefined
+      throw error
+    }
+  }
+
   async listDevices(userId: number): Promise<{ devices: PushDeviceView[] }> {
     return transaction(this.context.pool, async client => {
       const account = await lockActiveAccount(client, this.context, userId)
-      const result = await client.query<PushDeviceRow & { last_delivery: PushDeliveryRow | null }>(`SELECT
+      if (this.content === undefined) {
+        const result = await client.query<PushDeviceRow & { last_delivery: PushDeliveryRow | null }>(`SELECT
+          device.id::text,device.provider,device.device_id,device.app_version,device.created_at,device.updated_at,device.last_seen_at,
+          (SELECT row_to_json(latest) FROM (SELECT delivery.* FROM harness.push_deliveries delivery
+            JOIN harness.conversation_sessions session ON session.organization_id=delivery.organization_id
+              AND session.runtime_namespace=delivery.runtime_namespace AND session.id=delivery.session_id
+              AND session.creator_user_id=device.user_id
+            WHERE delivery.organization_id=device.organization_id AND delivery.device_id=device.id
+            ORDER BY delivery.updated_at DESC LIMIT 1) latest) last_delivery
+          FROM harness.push_devices device
+          WHERE device.organization_id=$1 AND device.user_id=$2
+          ORDER BY device.updated_at DESC`, [this.context.organizationId, account.id])
+        return { devices: result.rows.map(deviceView) }
+      }
+      const devices = await client.query<PushDeviceRow & { last_delivery: PushDeliveryRow | null }>(`SELECT
         device.id::text,device.provider,device.device_id,device.app_version,device.created_at,device.updated_at,device.last_seen_at,
         (SELECT row_to_json(latest) FROM (SELECT delivery.* FROM harness.push_deliveries delivery
-          JOIN harness.conversation_sessions session ON session.organization_id=delivery.organization_id
+          LEFT JOIN harness.conversation_sessions session ON session.organization_id=delivery.organization_id
             AND session.runtime_namespace=delivery.runtime_namespace AND session.id=delivery.session_id
-            AND session.creator_user_id=device.user_id
           WHERE delivery.organization_id=device.organization_id AND delivery.device_id=device.id
+            AND (session.creator_user_id=device.user_id
+              OR (session.id IS NULL AND delivery.runtime_id IS NOT NULL
+                AND EXISTS(SELECT 1 FROM harness.project_content_placement placement
+                  WHERE placement.organization_id=delivery.organization_id AND placement.runtime_id=delivery.runtime_id)))
           ORDER BY delivery.updated_at DESC LIMIT 1) latest) last_delivery
         FROM harness.push_devices device
         WHERE device.organization_id=$1 AND device.user_id=$2
         ORDER BY device.updated_at DESC`, [this.context.organizationId, account.id])
-      return { devices: result.rows.map(deviceView) }
+      const verified: PushDeviceView[] = []
+      for (const row of devices.rows) {
+        const last = row.last_delivery
+        if (last === null || last.runtime_id === undefined || last.runtime_id === null) {
+          verified.push(deviceView(row))
+          continue
+        }
+        const placed = await this.contentSessionOwner(client, last.runtime_id, last.session_id)
+        if (placed === 'shared') {
+          verified.push(deviceView(row))
+          continue
+        }
+        verified.push(deviceView({ ...row, last_delivery: placed !== undefined && placed.creatorUserId === account.id ? last : null }))
+      }
+      return { devices: verified }
     })
   }
 
@@ -580,16 +659,46 @@ export class PostgresPushService implements GatewayPushService {
       [this.context.organizationId, input.provider, input.token, account.id])).rows[0]
       if (device === undefined) return 'missing'
       const identity = [this.context.organizationId, input.sessionId, input.eventSeq, device.id] as const
-      const deliveries = await client.query<Pick<PushDeliveryRow, 'delivered_at' | 'opened_at'> & { runtime_namespace: string }>(`
-        SELECT delivery.runtime_namespace,delivery.delivered_at,delivery.opened_at
+      if (this.content === undefined) {
+        const deliveries = await client.query<Pick<PushDeliveryRow, 'delivered_at' | 'opened_at'> & { runtime_namespace: string }>(`
+          SELECT delivery.runtime_namespace,delivery.delivered_at,delivery.opened_at
+          FROM harness.push_deliveries delivery
+          JOIN harness.conversation_sessions session ON session.organization_id=delivery.organization_id
+            AND session.runtime_namespace=delivery.runtime_namespace AND session.id=delivery.session_id
+          WHERE delivery.organization_id=$1 AND delivery.session_id=$2 AND delivery.event_seq=$3 AND delivery.device_id=$4
+            AND ($5::text IS NULL OR delivery.runtime_namespace=$5) AND session.creator_user_id=$6
+          LIMIT 2 FOR UPDATE OF delivery`, [...identity, input.runtimeId ?? null, account.id])
+        const [delivery] = deliveries.rows
+        if (delivery === undefined || deliveries.rows.length !== 1) return 'missing'
+        if ((input.kind === 'opened' ? delivery.opened_at : delivery.delivered_at) !== null) return 'recorded'
+        await client.query(`UPDATE harness.push_deliveries SET delivered_at=COALESCE(delivered_at,clock_timestamp()),
+          opened_at=CASE WHEN $6::boolean THEN clock_timestamp() ELSE opened_at END,updated_at=clock_timestamp()
+          WHERE organization_id=$1 AND session_id=$2 AND event_seq=$3 AND device_id=$4 AND runtime_namespace=$5`,
+        [...identity, delivery.runtime_namespace, input.kind === 'opened'])
+        return 'recorded'
+      }
+      const candidates = await client.query<
+        Pick<PushDeliveryRow, 'delivered_at' | 'opened_at'> & { runtime_id: RuntimeId | null; runtime_namespace: string; creator_user_id: string | null }
+      >(`
+        SELECT delivery.runtime_namespace,delivery.runtime_id,delivery.delivered_at,delivery.opened_at,session.creator_user_id
         FROM harness.push_deliveries delivery
-        JOIN harness.conversation_sessions session ON session.organization_id=delivery.organization_id
+        LEFT JOIN harness.conversation_sessions session ON session.organization_id=delivery.organization_id
           AND session.runtime_namespace=delivery.runtime_namespace AND session.id=delivery.session_id
         WHERE delivery.organization_id=$1 AND delivery.session_id=$2 AND delivery.event_seq=$3 AND delivery.device_id=$4
-          AND ($5::text IS NULL OR delivery.runtime_namespace=$5) AND session.creator_user_id=$6
-        LIMIT 2 FOR UPDATE OF delivery`, [...identity, input.runtimeId ?? null, account.id])
-      const [delivery] = deliveries.rows
-      if (delivery === undefined || deliveries.rows.length !== 1) return 'missing'
+          AND ($5::text IS NULL OR delivery.runtime_namespace=$5)
+        FOR UPDATE OF delivery`, [...identity, input.runtimeId ?? null])
+      const owned: Array<Pick<PushDeliveryRow, 'delivered_at' | 'opened_at'> & { runtime_namespace: string }> = []
+      for (const candidate of candidates.rows) {
+        if (candidate.creator_user_id !== null) {
+          if (candidate.creator_user_id === account.id) owned.push(candidate)
+          continue
+        }
+        if (candidate.runtime_id === null) continue
+        const placed = await this.contentSessionOwner(client, candidate.runtime_id, input.sessionId)
+        if (placed !== 'shared' && placed !== undefined && placed.creatorUserId === account.id) owned.push(candidate)
+      }
+      const [delivery] = owned
+      if (delivery === undefined || owned.length !== 1) return 'missing'
       if ((input.kind === 'opened' ? delivery.opened_at : delivery.delivered_at) !== null) return 'recorded'
       await client.query(`UPDATE harness.push_deliveries SET delivered_at=COALESCE(delivered_at,clock_timestamp()),
         opened_at=CASE WHEN $6::boolean THEN clock_timestamp() ELSE opened_at END,updated_at=clock_timestamp()
@@ -677,27 +786,43 @@ export class PostgresPushService implements GatewayPushService {
     try {
       return await transaction(this.context.pool, async client => {
         const account = await lockActiveAccount(client, this.context, userId)
-        const observed = (await client.query<{ project_id: string | null; root_session_id: string; runtime_id: RuntimeId | null }>(`SELECT c.project_id,c.root_session_id,c.runtime_id
-          FROM harness.conversation_sessions c JOIN harness.conversation_sessions root
-            ON root.organization_id=c.organization_id AND root.runtime_namespace=c.runtime_namespace AND root.id=c.root_session_id
-          WHERE c.organization_id=$1 AND c.id=$2 AND c.runtime_id=$3 AND c.status<>'deleted' AND root.status<>'deleted'
-            AND c.project_id IS NOT DISTINCT FROM root.project_id AND c.runtime_id IS NOT DISTINCT FROM root.runtime_id AND root.root_session_id=root.id`,
-        [this.context.organizationId, sessionId, runtimeId])).rows[0]
-        if (observed === undefined) return null
-        if (observed.project_id === null && !await this.readablePersonal(client, observed.runtime_id, account.id)) return null
-        if (observed.project_id !== null && !await this.readableProject(client, observed.project_id, account.id)) return null
-        const current = (await client.query<{ creator_user_id: string; project_id: string | null; root_session_id: string; runtime_id: RuntimeId | null }>(`SELECT
-          c.creator_user_id,c.project_id,c.root_session_id,c.runtime_id FROM harness.conversation_sessions c
-          JOIN harness.conversation_sessions root ON root.organization_id=c.organization_id AND root.runtime_namespace=c.runtime_namespace AND root.id=c.root_session_id
-          WHERE c.organization_id=$1 AND c.id=$2 AND c.runtime_id=$4 AND c.status<>'deleted' AND root.status<>'deleted'
-          AND c.project_id IS NOT DISTINCT FROM root.project_id AND c.runtime_id IS NOT DISTINCT FROM root.runtime_id AND root.root_session_id=root.id
-          AND ((root.project_id IS NULL AND root.creator_user_id=$3)
-            OR (root.project_id IS NOT NULL AND (root.visibility='project' OR root.creator_user_id=$3
-              OR EXISTS(SELECT 1 FROM harness.memberships membership WHERE membership.organization_id=$1
-                AND membership.user_id=$3 AND membership.role='admin'))))
-          FOR SHARE OF c,root`, [this.context.organizationId, sessionId, account.id, runtimeId])).rows[0]
-        if (current === undefined || current.creator_user_id !== account.id
-          || current.project_id !== observed.project_id || current.root_session_id !== observed.root_session_id || current.runtime_id !== observed.runtime_id) return null
+        const placed = await this.contentSessionOwner(client, runtimeId, sessionId)
+        if (placed === 'shared') {
+          const observed = (await client.query<{ project_id: string | null; root_session_id: string; runtime_id: RuntimeId | null }>(`SELECT c.project_id,c.root_session_id,c.runtime_id
+            FROM harness.conversation_sessions c JOIN harness.conversation_sessions root
+              ON root.organization_id=c.organization_id AND root.runtime_namespace=c.runtime_namespace AND root.id=c.root_session_id
+            WHERE c.organization_id=$1 AND c.id=$2 AND c.runtime_id=$3 AND c.status<>'deleted' AND root.status<>'deleted'
+              AND c.project_id IS NOT DISTINCT FROM root.project_id AND c.runtime_id IS NOT DISTINCT FROM root.runtime_id AND root.root_session_id=root.id`,
+          [this.context.organizationId, sessionId, runtimeId])).rows[0]
+          if (observed === undefined) return null
+          if (observed.project_id === null && !await this.readablePersonal(client, observed.runtime_id, account.id)) return null
+          if (observed.project_id !== null && !await this.readableProject(client, observed.project_id, account.id)) return null
+          const current = (await client.query<{ creator_user_id: string; project_id: string | null; root_session_id: string; runtime_id: RuntimeId | null }>(`SELECT
+            c.creator_user_id,c.project_id,c.root_session_id,c.runtime_id FROM harness.conversation_sessions c
+            JOIN harness.conversation_sessions root ON root.organization_id=c.organization_id AND root.runtime_namespace=c.runtime_namespace AND root.id=c.root_session_id
+            WHERE c.organization_id=$1 AND c.id=$2 AND c.runtime_id=$4 AND c.status<>'deleted' AND root.status<>'deleted'
+            AND c.project_id IS NOT DISTINCT FROM root.project_id AND c.runtime_id IS NOT DISTINCT FROM root.runtime_id AND root.root_session_id=root.id
+            AND ((root.project_id IS NULL AND root.creator_user_id=$3)
+              OR (root.project_id IS NOT NULL AND (root.visibility='project' OR root.creator_user_id=$3
+                OR EXISTS(SELECT 1 FROM harness.memberships membership WHERE membership.organization_id=$1
+                  AND membership.user_id=$3 AND membership.role='admin'))))
+            FOR SHARE OF c,root`, [this.context.organizationId, sessionId, account.id, runtimeId])).rows[0]
+          if (current === undefined || current.creator_user_id !== account.id
+            || current.project_id !== observed.project_id || current.root_session_id !== observed.root_session_id || current.runtime_id !== observed.runtime_id) return null
+        } else {
+          if (placed === undefined || placed.creatorUserId !== account.id) return null
+          if (!await this.readableProject(client, placed.projectId, account.id)) return null
+          const role = (await client.query<{ role: 'admin' | 'member' }>('SELECT role FROM harness.memberships WHERE organization_id=$1 AND user_id=$2',
+            [this.context.organizationId, account.id])).rows[0]?.role
+          const rechecked = await this.contentSessionOwner(client, runtimeId, sessionId)
+          if (rechecked === 'shared' || rechecked === undefined
+            || rechecked.creatorUserId !== account.id
+            || rechecked.projectId !== placed.projectId
+            || rechecked.rootSessionId !== placed.rootSessionId
+            || (rechecked.rootVisibility !== 'project' && rechecked.rootCreatorUserId !== account.id && role !== 'admin')) {
+            return null
+          }
+        }
         const device = (await client.query<DeviceRow>(`SELECT id::text,token,provider FROM harness.push_devices
           WHERE organization_id=$1 AND id=$2 AND user_id=$3 FOR UPDATE`, [this.context.organizationId, deviceId, account.id])).rows[0]
         if (device === undefined) return null
@@ -738,11 +863,20 @@ export class PostgresPushService implements GatewayPushService {
   }
 
   async notifyCompleted(runtimeId: RuntimeId, sessionId: string, eventSeq: number): Promise<void> {
-    const recipient = await this.context.pool.query<{ user_id: string; public_id: string }>(`SELECT
-      c.creator_user_id user_id,account.public_id::text public_id FROM harness.conversation_sessions c
-      JOIN harness.users account ON account.organization_id=c.organization_id AND account.id=c.creator_user_id
-      WHERE c.id=$1 AND c.organization_id=$2 AND c.runtime_id=$3 AND c.status<>'deleted'`, [sessionId, this.context.organizationId, runtimeId])
-    const owner = recipient.rows[0]
+    const placed = await this.contentSessionOwner(this.context.pool, runtimeId, sessionId)
+    let owner: { user_id: string; public_id: string } | undefined
+    if (placed === 'shared') {
+      const recipient = await this.context.pool.query<{ user_id: string; public_id: string }>(`SELECT
+        c.creator_user_id user_id,account.public_id::text public_id FROM harness.conversation_sessions c
+        JOIN harness.users account ON account.organization_id=c.organization_id AND account.id=c.creator_user_id
+        WHERE c.id=$1 AND c.organization_id=$2 AND c.runtime_id=$3 AND c.status<>'deleted'`, [sessionId, this.context.organizationId, runtimeId])
+      owner = recipient.rows[0]
+    } else if (placed !== undefined) {
+      const recipient = await this.context.pool.query<{ user_id: string; public_id: string }>(`SELECT
+        id user_id,public_id::text public_id FROM harness.users
+        WHERE organization_id=$1 AND id=$2`, [this.context.organizationId, placed.creatorUserId])
+      owner = recipient.rows[0]
+    }
     if (owner === undefined) return
     const candidates = await this.context.pool.query<Pick<DeviceRow, 'id'>>(`SELECT id::text FROM harness.push_devices
       WHERE organization_id=$1 AND user_id=$2 ORDER BY updated_at DESC,id LIMIT $3`, [this.context.organizationId, owner.user_id, this.maxDevices])
@@ -784,6 +918,7 @@ export class PostgresPushService implements GatewayPushService {
 export function createPostgresPushService(
   context: Pick<PostgresRuntimeContext, 'pool' | 'organizationId'>,
   cfg: GatewayConfig,
+  content?: Pick<NodeContentStore, 'read'>,
 ): PostgresPushService {
-  return new PostgresPushService(context, cfg)
+  return new PostgresPushService(context, cfg, fetch, undefined, content)
 }

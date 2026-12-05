@@ -16,7 +16,7 @@ import { CollaborationDeniedError } from '../src/collaboration.ts'
 import { BackupError } from '../src/postgres/backup-service.ts'
 import { testConfig } from './test-config.ts'
 import { openDb } from '../src/db.ts'
-import { InstanceManager, RuntimeStartBlockedError, type RuntimeStopLease, type RuntimeStopReceipt, type RuntimeTargetInput } from '../src/instances.ts'
+import { InstanceManager, RuntimeStartBlockedError, RuntimeStopError, type RuntimeStopLease, type RuntimeStopReceipt, type RuntimeTargetInput } from '../src/instances.ts'
 import { RuntimeCapacityError } from '../src/runtime-capacity.ts'
 import { RuntimeAccountError } from '../src/launcher.ts'
 import { LocalRuntimeRebootRequiredError } from '../src/local-runtime-control.ts'
@@ -1439,4 +1439,31 @@ it('aggregates requested deployment sections in one /admin/api/deployment/overvi
   const memberCookie = await login(base, 'worker', 'pw-12345678')
   const denied = await fetch(`${base}/admin/api/deployment/overview?sections=deployment`, { headers: { cookie: memberCookie } })
   expect(denied.status).toBe(403)
+})
+
+it('stops every Runtime and records the status audit even when one Runtime stop fails during user disable', async () => {
+  const { base, cookie, member, deps } = await setup()
+  const stopped: unknown[] = []
+  const targets = [
+    { kind: 'user' as const, id: member.id, runtimeId: '00000000-0000-4000-8000-000000000001' as never },
+    { kind: 'user' as const, id: member.id, runtimeId: '00000000-0000-4000-8000-000000000002' as never },
+  ]
+  deps.instances.targetsForOwner = vi.fn(async () => targets)
+  deps.instances.stop = vi.fn(async (target: RuntimeTargetInput): Promise<RuntimeStopReceipt> => {
+    stopped.push(target)
+    if (target === targets[0]) throw new RuntimeStopError(new Error('simulated stop failure'))
+    return { generation: 1, shutdownOutcome: 'confirmed' }
+  })
+
+  const res = await fetch(`${base}/admin/api/users/${member.id}`, {
+    method: 'PATCH',
+    headers: { cookie, origin: base, 'content-type': 'application/json' },
+    body: JSON.stringify({ status: 'disabled' }),
+  })
+  expect(res.status).toBe(503)
+  expect(await res.json()).toEqual({ error: 'runtime-stop-failed' })
+  expect(stopped).toEqual(targets)
+  expect((await deps.users.getById(member.id))?.status).toBe('disabled')
+  const auditEvents = await deps.audit.query({ action: 'admin.users.status' })
+  expect(auditEvents.some(event => event.action === 'admin.users.status' && event.detail.includes(`"id":${member.id}`))).toBe(true)
 })

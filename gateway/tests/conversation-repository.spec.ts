@@ -271,6 +271,7 @@ describe('ConversationRepository history index', () => {
   })
 
   it('samples deterministically when the requested marker budget is smaller than the turn count', async () => {
+    let historySql = ''
     const client = {
       query: vi.fn(async (text: string) => {
         if (text === 'BEGIN' || text === 'COMMIT' || text === 'ROLLBACK'
@@ -279,6 +280,7 @@ describe('ConversationRepository history index', () => {
           return { rows: [{ ...headerRow, next_seq: '30' }], rowCount: 1 }
         }
         if (text.startsWith('WITH raw AS')) {
+          historySql = text
           return {
             rows: [
               { start_seq: '0', end_seq: '9', turn: '1', ordinal: '0', total: '3' },
@@ -293,6 +295,9 @@ describe('ConversationRepository history index', () => {
     } as unknown as PoolClient
     const pool = { connect: vi.fn(async () => client) } as unknown as Pool
     const result = await new ConversationRepository(pool, SCOPE).readHistoryIndex('session-1', 2)
+    expect(historySql).toContain('generate_series(0, $3::bigint - 1)')
+    expect(historySql).toContain('($3::bigint = 1 AND i.ordinal = 0)')
+    expect(historySql).not.toContain('ordinal % GREATEST')
     expect(result?.items.map(item => item.turn)).toEqual([1, 3])
     expect(result?.items[0]?.prompt).toBeUndefined()
     expect(result?.items[1]?.prompt).toBeUndefined()

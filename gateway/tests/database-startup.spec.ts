@@ -1,9 +1,14 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { setImmediate } from 'node:timers/promises'
-import { describe, expect, it } from 'vitest'
+import type { Pool, PoolClient } from 'pg'
+import { describe, expect, it, vi } from 'vitest'
 import {
   errorCodeForDiagnostics,
   isDatabaseContentionError,
   isTransientDatabaseError,
+  runMigrations,
   withDatabaseStartupRetry,
 } from '../src/postgres/database.ts'
 
@@ -87,6 +92,52 @@ describe('database startup retry', () => {
     ]) {
       await expect(withDatabaseStartupRetry(async () => 'ready', options))
         .rejects.toThrow(/retry delays must be positive safe integers/)
+    }
+  })
+
+  it('destroys the pooled client when releasing the migration advisory lock fails', async () => {
+    const migrationsDir = mkdtempSync(join(tmpdir(), 'hgw-migrations-unlock-'))
+    writeFileSync(join(migrationsDir, '001_init.sql'), 'SELECT 1;\n')
+    try {
+      const release = vi.fn()
+      const queries: string[] = []
+      const client = {
+        query: vi.fn(async (sql: string) => {
+          queries.push(sql)
+          if (sql.includes('pg_try_advisory_lock')) return { rows: [{ locked: true }], rowCount: 1 }
+          if (sql.includes('pg_advisory_unlock')) throw Object.assign(new Error('statement timeout'), { code: '57014' })
+          return { rows: [], rowCount: 0 }
+        }),
+        release,
+      }
+      const pool = { connect: async () => client as never as PoolClient } as never as Pool
+      await runMigrations(pool, migrationsDir)
+      expect(queries.some(sql => sql.includes('pg_advisory_unlock'))).toBe(true)
+      expect(release).toHaveBeenCalledWith(true)
+    } finally {
+      rmSync(migrationsDir, { recursive: true, force: true })
+    }
+  })
+
+  it('skips advisory unlock and returns the client cleanly when lock acquisition fails before locking', async () => {
+    const migrationsDir = mkdtempSync(join(tmpdir(), 'hgw-migrations-lockfail-'))
+    writeFileSync(join(migrationsDir, '001_init.sql'), 'SELECT 1;\n')
+    try {
+      const release = vi.fn()
+      const queries: string[] = []
+      const client = {
+        query: vi.fn(async (sql: string) => {
+          queries.push(sql)
+          throw Object.assign(new Error('permission denied'), { code: '42501' })
+        }),
+        release,
+      }
+      const pool = { connect: async () => client as never as PoolClient } as never as Pool
+      await expect(runMigrations(pool, migrationsDir)).rejects.toMatchObject({ code: '42501' })
+      expect(queries.some(sql => sql.includes('pg_advisory_unlock'))).toBe(false)
+      expect(release).toHaveBeenCalledWith(undefined)
+    } finally {
+      rmSync(migrationsDir, { recursive: true, force: true })
     }
   })
 })
