@@ -45,8 +45,13 @@ export function requiredPrJobs(input: unknown, commit: string): string[] {
     || typeof scope.snapshotMode !== 'string' || !['skip', 'scoped', 'focused', 'full'].includes(scope.snapshotMode)) {
     throw new Error('invalid coverage or snapshot mode')
   }
+  // Admin UI shared-input diffs run focused or full browser snapshots without
+  // Node coverage/consumer lanes; every other snapshot mode follows runExpensive.
+  const adminBrowserOnly = !scope.runExpensive
+    && scope.adminUiMode === 'full'
+    && (scope.snapshotMode === 'focused' || scope.snapshotMode === 'full')
   if (scope.runExpensive !== (scope.coverageMode !== 'skip')
-    || scope.runExpensive !== (scope.snapshotMode !== 'skip')) {
+    || (scope.runExpensive ? scope.snapshotMode === 'skip' : scope.snapshotMode !== 'skip' && !adminBrowserOnly)) {
     throw new Error('runtime modes contradict runExpensive')
   }
   for (const field of ['webGroups', 'webScenarios']) {
@@ -60,7 +65,7 @@ export function requiredPrJobs(input: unknown, commit: string): string[] {
     : groups.length !== 0 || scenarios.length !== 0) {
     throw new Error('browser selection contradicts snapshot mode')
   }
-  const jobs = new Set(['pr-scope', 'node-24', 'web-verification'])
+  const jobs = new Set(['pr-scope', 'node-24', 'node-24-bench', 'web-verification'])
   if (scope.runExpensive) {
     jobs.add('node-24-coverage')
     jobs.add('node-24-consumers')
