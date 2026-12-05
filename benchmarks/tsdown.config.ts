@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'tsdown'
 
 const shared = {
@@ -53,7 +54,7 @@ export default defineConfig([
     // it to the shim that re-exports just the fold's leaf modules.
     deps: { ...shared.deps, neverBundle: [/^@deepseek-ai\/(?!dsh-client-runtime)/] },
     alias: {
-      '@deepseek-ai/dsh-client-runtime/client': new URL('./conversation-fold/runtime-client-shim.ts', import.meta.url).pathname,
+      '@deepseek-ai/dsh-client-runtime/client': fileURLToPath(new URL('./conversation-fold/runtime-client-shim.ts', import.meta.url)),
     },
     entry: {
       'conversation-fold.worker': 'conversation-fold/conversation-fold.worker.client.ts',

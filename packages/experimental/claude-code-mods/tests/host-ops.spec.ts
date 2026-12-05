@@ -287,6 +287,53 @@ describe('the store limit', () => {
     await call('store.delete', { key: 'ok' })
     expect(await call('store.keys', {})).toEqual([])
   })
+
+  it('recovers after a transient storageDomain.open failure and disposes cleanly', async () => {
+    const ctx = new Context()
+    const table = new Map<string, Record<string, unknown>>()
+    const close = vi.fn(() => Promise.resolve())
+    const domain = {
+      table: () => ({
+        get: (key: string) => table.get(key),
+        put: (key: string, value: Record<string, unknown>) => {
+          table.set(key, value)
+          return Promise.resolve()
+        },
+      }),
+      close,
+    }
+    const open = vi.fn()
+      .mockRejectedValueOnce(new Error('transient storage open error'))
+      .mockResolvedValueOnce(domain)
+    ctx.provide('storageDomain', { open })
+    const { call } = setup(ctx)
+    await expect(call('store.keys', {})).rejects.toThrow('transient storage open error')
+    // Retry succeeds after the failed open promise is cleared.
+    expect(await call('store.keys', {})).toEqual([])
+    await call('store.set', { key: 'recovered', value: 42 })
+    expect(await call('store.get', { key: 'recovered' })).toBe(42)
+    expect(open).toHaveBeenCalledTimes(2)
+    await ctx.fiber.dispose()
+    expect(close).toHaveBeenCalledOnce()
+
+    // Unloading while a rejected open is still pending must not fail disposal.
+    const ctx2 = new Context()
+    const openEntered = Promise.withResolvers<undefined>()
+    const deferred = Promise.withResolvers<typeof domain>()
+    ctx2.provide('storageDomain', {
+      open: () => {
+        openEntered.resolve(undefined)
+        return deferred.promise
+      },
+    })
+    const { call: call2 } = setup(ctx2)
+    const pendingCall = call2('store.keys', {})
+    const failedCall = expect(pendingCall).rejects.toThrow('open failed during unload')
+    await openEntered.promise
+    const disposing = ctx2.fiber.dispose()
+    deferred.reject(new Error('open failed during unload'))
+    await Promise.all([failedCall, disposing])
+  })
 })
 
 describe('registrations outside a session', () => {

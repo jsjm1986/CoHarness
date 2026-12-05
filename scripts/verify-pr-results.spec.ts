@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { classifyCiPrProofs } from './ci-pr-proofs.ts'
-import { classifyCiPrScope } from './ci-pr-scope.ts'
+import { classifyCiPrScope, resolveCiPrScopePlans } from './ci-pr-scope.ts'
 import { requiredPrJobs, verifyPrResults } from './verify-pr-results.ts'
 
 const commit = 'a'.repeat(40)
@@ -26,8 +26,42 @@ describe('current candidate CI result admission', () => {
   it('admits a small change without requiring unrelated jobs', () => {
     const input = plan()
     const jobs = requiredPrJobs(input, commit)
-    expect(jobs).toEqual(['node-24', 'pr-scope', 'web-verification'])
+    expect(jobs).toEqual(['node-24', 'node-24-bench', 'pr-scope', 'web-verification'])
     expect(verifyPrResults(input, { ...results(jobs), 'windows-native': { result: 'skipped' } }, commit)).toEqual(jobs)
+    for (const bad of ['failure', 'cancelled', 'skipped', undefined] as const) {
+      const outcomes = results(jobs)
+      if (bad === undefined) Reflect.deleteProperty(outcomes, 'node-24-bench')
+      else outcomes['node-24-bench'] = { result: bad }
+      expect(() => verifyPrResults(input, outcomes, commit), `node-24-bench ${String(bad)}`).toThrow('node-24-bench:')
+    }
+  })
+
+  it('admits Admin UI shared-input diffs that run focused browser snapshots without Node expensive lanes', () => {
+    const paths = ['gateway/admin-ui/src/plugins/PluginManagerPage.tsx']
+    const plans = resolveCiPrScopePlans(paths, '')
+    const input = {
+      version: 1,
+      commit,
+      scope: plans.execution,
+      proofs: classifyCiPrProofs(paths, undefined),
+    }
+    expect(input.scope.runExpensive).toBe(false)
+    expect(input.scope.adminUiMode).toBe('full')
+    expect(input.scope.snapshotMode).toBe('focused')
+    const jobs = requiredPrJobs(input, commit)
+    expect(jobs).toEqual(['gateway-admin-ui', 'node-24', 'node-24-bench', 'pr-scope', 'web-verification'])
+    expect(verifyPrResults(input, results(jobs), commit)).toEqual(jobs)
+
+    // Scoped snapshot mode (no Playwright, relies on node-24-consumers) or
+    // non-admin focused snapshots still contradict runExpensive=false.
+    expect(() => requiredPrJobs({
+      ...input,
+      scope: { ...input.scope, snapshotMode: 'scoped', webScenarios: [] },
+    }, commit)).toThrow('contradict runExpensive')
+    expect(() => requiredPrJobs({
+      ...input,
+      scope: { ...input.scope, adminUiMode: 'skip' },
+    }, commit)).toThrow('contradict runExpensive')
   })
 
   it('requires installer proofs through the complete classification path', () => {
@@ -63,7 +97,7 @@ describe('current candidate CI result admission', () => {
     for (const key of Object.keys(input.proofs) as (keyof typeof input.proofs)[]) input.proofs[key] = true
     const jobs = requiredPrJobs(input, commit)
     expect(jobs).toEqual([
-      'android-build', 'gateway', 'gateway-admin-ui', 'gateway-windows', 'native-pack', 'node-24', 'node-24-consumers', 'node-24-coverage',
+      'android-build', 'gateway', 'gateway-admin-ui', 'gateway-windows', 'native-pack', 'node-24', 'node-24-bench', 'node-24-consumers', 'node-24-coverage',
       'node-compat', 'pi-ai-proof', 'pr-scope', 'provider-proof', 'python-runtime', 'python-sdk',
       'release-pack', 'sandbox-proof', 'vendor-pack', 'web-verification', 'windows', 'windows-native',
     ])
@@ -113,6 +147,7 @@ describe('current candidate CI result admission', () => {
     const rejected = invoke({})
     expect(rejected.status).toBe(1)
     expect(rejected.stderr).toContain('node-24: missing')
+    expect(rejected.stderr).toContain('node-24-bench: missing')
     expect(rejected.stderr).toContain('web-verification: missing')
   })
 })

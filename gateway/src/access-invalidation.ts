@@ -160,6 +160,8 @@ export class PostgresAccessMonitor implements GatewayAccessMonitor {
   private closed = false
   private unavailable = false
   private caughtUp = false
+  private pendingCancel = false
+  private cancelRequested = false
   private lastDrainAt = 0
   private readonly healthyPollMs: number
   private nodeStatus: AccessRevisionRow['node_status'] | undefined
@@ -379,20 +381,32 @@ export class PostgresAccessMonitor implements GatewayAccessMonitor {
   }
 
   private cancelAdmitted(): void {
-    if (this.cancelling) return
+    this.pendingCancel = true
+    if (this.cancelling) {
+      this.cancelRequested = true
+      return
+    }
     this.cancelling = true
-    const pending = (async () => {
-      const settled = await Promise.allSettled([this.cancellations, this.notify([{}])])
-      const failed = settled.find(result => result.status === 'rejected')
-      if (failed?.status === 'rejected') throw failed.reason
+    const previous = this.cancellations
+    let pending!: Promise<void>
+    pending = (async () => {
+      await previous.catch(() => { /* retry after prior cancellation failure */ })
+      try {
+        do {
+          this.cancelRequested = false
+          await this.notify([{}])
+        } while (this.cancelRequested)
+        if (this.cancellations === pending) this.pendingCancel = false
+      } finally {
+        if (this.cancellations === pending) this.cancelling = false
+      }
     })()
     this.cancellations = pending
-    void pending.finally(() => {
-      if (this.cancellations === pending) this.cancelling = false
-    }).catch((error: unknown) => { this.reportFailure(error) })
+    void pending.catch((error: unknown) => { this.reportFailure(error) })
   }
 
   private async connection(): Promise<PoolClient> {
+    if (this.pendingCancel && !this.cancelling) this.cancelAdmitted()
     await this.cancellations
     if (this.closed) throw new Error('access monitor is closed')
     if (this.client !== undefined) return this.client

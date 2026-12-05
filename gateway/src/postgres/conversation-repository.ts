@@ -1833,14 +1833,22 @@ export class ConversationRepository {
               row_number() OVER (ORDER BY seq)-1 AS ordinal,
               count(*) OVER () AS total
             FROM raw WHERE turn IS NOT NULL
+          ),
+          bounds AS (
+            SELECT count(*)::bigint AS total FROM indexed
+          ),
+          picked AS (
+            SELECT round(k::numeric * (b.total - 1)::numeric / GREATEST(1, $3::bigint - 1)::numeric)::bigint AS ordinal
+            FROM bounds b, generate_series(0, $3::bigint - 1) AS k
+            WHERE b.total > $3::bigint AND $3::bigint > 1
           )
-          SELECT seq::text AS start_seq,end_seq::text,turn::text,
-            ordinal::text,total::text
-          FROM indexed
-          WHERE total <= $3::bigint
-            OR ordinal=0 OR ordinal=total-1
-            OR ordinal % GREATEST(1,ceil(total::numeric/$3::numeric)::bigint)=0
-          ORDER BY seq`, [sessionId, nextSeq, maxItems], signal)
+          SELECT i.seq::text AS start_seq,i.end_seq::text,i.turn::text,
+            i.ordinal::text,i.total::text
+          FROM indexed i
+          WHERE i.total <= $3::bigint
+            OR ($3::bigint = 1 AND i.ordinal = 0)
+            OR i.ordinal IN (SELECT ordinal FROM picked)
+          ORDER BY i.seq`, [sessionId, nextSeq, maxItems], signal)
         const totalTurns = starts.rows.length === 0 ? 0 : Number(starts.rows[0]!.total)
         if (!Number.isSafeInteger(totalTurns) || totalTurns < 0) {
           throw new ConversationReadError('protocol', 'conversation history index turn count is invalid')

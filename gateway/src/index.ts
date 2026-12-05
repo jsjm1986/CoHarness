@@ -322,7 +322,7 @@ const nodeDocuments:NodeContentDocuments = new NodeContentDocuments(new NodeDocu
   personalDocumentGate?{gate:personalDocumentGate,inspect:(user,maxRows,cursor)=>localDocuments.inspectPersonalHistory(user,maxRows,cursor)}:undefined)
 const documentCatalog = new PostgresDocumentCatalogService(context, cfg.archiveRetentionDays, context.nodeId as RuntimeNodeId, nodeDocuments)
 const documentCatalogHandlers = createDocumentCatalogHandlers(documentCatalog, audit)
-const push = createPostgresPushService(context, cfg)
+const push = createPostgresPushService(context, cfg, contentVolume)
 const principalKeys = loadPrincipalKeys(cfg.principalKeyDir, cfg.organizationSlug, cfg.principalAssertionTtlMs)
 // Peer gateways verify forwarded-request assertions against this published key.
 await pool.query('UPDATE harness.compute_nodes SET principal_public_key=$3 WHERE organization_id=$1 AND id=$2',

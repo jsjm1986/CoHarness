@@ -81,9 +81,8 @@ class RequestBodyTooLargeError extends Error {}
 /** Default UTF-8 byte budget for one unary RPC request body. */
 const DEFAULT_REQUEST_BODY_MAX_BYTES = 4 * 1024 * 1024
 
-/** Ask a stream generator to run its cleanup after a Response body is cancelled. */
-async function closeFrameStream(frames: AsyncIterable<unknown>, reason?: unknown): Promise<void> {
-  const iterator = frames as unknown as AsyncIterator<unknown>
+/** Ask a stream iterator to run its cleanup after a Response body is cancelled. */
+async function closeFrameIterator(iterator: AsyncIterator<unknown>, reason?: unknown): Promise<void> {
   await Promise.resolve(iterator.return?.(reason)).catch(() => {})
 }
 
@@ -297,38 +296,41 @@ async function handleUnary<K extends keyof RpcMethodMap>(
  */
 function sseResponse(
   frames: AsyncIterable<RpcRequest<MuxFrame | HostFrame>>,
-  cancelFrames: (reason?: unknown) => Promise<void>,
+  abortStream: (reason?: unknown) => void,
 ): Response {
   const encoder = new TextEncoder()
+  const iterator = frames[Symbol.asyncIterator]()
+  let cancelled = false
   const stream = new ReadableStream<Uint8Array>({
-    async start(controller) {
+    start(controller) {
+      // Send an SSE comment line on open so clients/proxies see a live channel (the host
+      // stream has no baseline frames and would otherwise emit zero bytes while idle;
+      // a comment line is not a frame, so client frame parsing skips it naturally).
+      controller.enqueue(encoder.encode(': connected\n\n'))
+    },
+    async pull(controller) {
       try {
-        // Send an SSE comment line on open so clients/proxies see a live channel (the host
-        // stream has no baseline frames and would otherwise emit zero bytes while idle;
-        // a comment line is not a frame, so client frame parsing skips it naturally).
-        controller.enqueue(encoder.encode(': connected\n\n'))
-        for await (const narrow of frames) {
-          controller.enqueue(encoder.encode(`data: ${serverRequestJson(narrow)}\n\n`))
+        const next = await iterator.next()
+        if (cancelled) return
+        if (next.done) {
+          controller.close()
+          return
         }
+        controller.enqueue(encoder.encode(`data: ${serverRequestJson(next.value)}\n\n`))
       } catch {
         // Mid-stream impl failure → one stream/error frame, then close: the client must see
         // the failure instead of a silent end (which reads as a normal disconnect). A fresh
         // rpcId is minted — this is a server-initiated push like any other frame.
+        if (cancelled) return
         const failure: MuxFrame | HostFrame = { type: 'stream/error', error: { code: 'internal', message: 'Host event stream failed.', details: {} } }
-        try {
-          controller.enqueue(encoder.encode(`data: ${serverRequestJson({ rpcId: RpcId(randomUUID()), payload: failure })}\n\n`))
-        } catch {
-          // Consumer already cancelled the stream: enqueue-after-cancel is the
-          // only reachable error, and there is no one left to tell.
-        }
-      } finally {
-        try {
-          controller.close()
-        } catch { /* already cancelled by the consumer: a double close is the only reachable error */ }
+        controller.enqueue(encoder.encode(`data: ${serverRequestJson({ rpcId: RpcId(randomUUID()), payload: failure })}\n\n`))
+        controller.close()
       }
     },
     async cancel(reason) {
-      await cancelFrames(reason)
+      cancelled = true
+      abortStream(reason)
+      await closeFrameIterator(iterator, reason)
     },
   })
   return new Response(stream, {
@@ -484,19 +486,13 @@ export function toFetchHandler(
         const streamAbort = new AbortController()
         const signal = AbortSignal.any([req.signal, streamAbort.signal])
         const frames = api.events.mux({ rpcId: RpcId(randomUUID()), payload: {} }, signal)
-        return sseResponse(frames, async (reason) => {
-          streamAbort.abort(reason)
-          await closeFrameStream(frames, reason)
-        })
+        return sseResponse(frames, (reason) => { streamAbort.abort(reason) })
       }
       if (path === '/api/events.host' && req.method === 'GET') {
         const streamAbort = new AbortController()
         const signal = AbortSignal.any([req.signal, streamAbort.signal])
         const frames = api.events.host({ rpcId: RpcId(randomUUID()), payload: {} }, signal)
-        return sseResponse(frames, async (reason) => {
-          streamAbort.abort(reason)
-          await closeFrameStream(frames, reason)
-        })
+        return sseResponse(frames, (reason) => { streamAbort.abort(reason) })
       }
       if (path === '/api/session.export' && (req.method === 'GET' || req.method === 'HEAD')) {
         // Query params are a different boundary from the POST envelope, but

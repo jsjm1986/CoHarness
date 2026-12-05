@@ -85,6 +85,19 @@ describe('computeLaunchStamps', () => {
     for (const stamp of before.stamps) expect(after.stamps.has(stamp)).toBe(false)
   })
 
+  it('changes every stamp when Gateway port, organization slug, or node identity changes', () => {
+    const { cfg } = fixture()
+    const base = computeLaunchStamps(cfg, '', INSTANCE_PROFILE, 'node-a')
+    for (const next of [
+      computeLaunchStamps({ ...cfg, port: cfg.port + 1 }, '', INSTANCE_PROFILE, 'node-a'),
+      computeLaunchStamps({ ...cfg, organizationSlug: `${cfg.organizationSlug}-other` }, '', INSTANCE_PROFILE, 'node-a'),
+      computeLaunchStamps(cfg, '', INSTANCE_PROFILE, 'node-b'),
+    ]) {
+      expect(next.stamps.size).toBe(base.stamps.size)
+      for (const stamp of base.stamps) expect(next.stamps.has(stamp)).toBe(false)
+    }
+  })
+
   it('keeps launch identity after documentation, declarations and unrelated workspaces change', () => {
     const { root, cfg } = fixture()
     const before = computeLaunchStamps(cfg, '', INSTANCE_PROFILE)

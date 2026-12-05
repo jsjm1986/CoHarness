@@ -394,3 +394,158 @@ describe('shipped builtins', () => {
     }
   })
 })
+
+describe('vendored Cordis, Loader, and Include lifecycle guards', () => {
+  it('reloads a fiber when update() arrives while its previous load is still LOADING', async () => {
+    const ctx = new Context()
+    const startedFirst = Promise.withResolvers<undefined>()
+    const releaseFirst = Promise.withResolvers<undefined>()
+    const applied: number[] = []
+    const disposed: number[] = []
+    try {
+      const fiber = ctx.plugin({
+        name: 'slow-loading',
+        async apply(pluginCtx: Context, config: { value: number }) {
+          applied.push(config.value)
+          pluginCtx.effect(() => () => { disposed.push(config.value) })
+          if (config.value === 1) {
+            startedFirst.resolve(undefined)
+            await releaseFirst.promise
+          }
+        },
+      }, { value: 1 })
+      await startedFirst.promise
+      fiber.update({ value: 2 })
+      releaseFirst.resolve(undefined)
+      await fiber.await()
+      expect(applied).toEqual([1, 2])
+      expect(disposed).toEqual([1])
+      expect(fiber.config).toEqual({ value: 2 })
+    } finally {
+      releaseFirst.resolve(undefined)
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it.each(['disable', 'remove'] as const)('skips mounting a fiber when an entry is %sd during pending import', async (action) => {
+    const { ctx, include } = await bootTree('[]\n')
+    const importEntered = Promise.withResolvers<undefined>()
+    const releaseImport = Promise.withResolvers<undefined>()
+    let applyCalls = 0
+    vi.spyOn(include, 'import').mockImplementationOnce(async () => {
+      importEntered.resolve(undefined)
+      await releaseImport.promise
+      return { name: 'late-mount', apply() { applyCalls += 1 } }
+    })
+    try {
+      const creating = include.create({ name: './late.mjs' })
+      await importEntered.promise
+      const entry = Object.values(include.store)[0]!
+      if (action === 'disable') {
+        await entry.update({ disabled: true })
+      } else {
+        include.remove(entry.options.id)
+      }
+      releaseImport.resolve(undefined)
+      await creating
+      await ctx.loader.await()
+      expect(applyCalls).toBe(0)
+      expect(entry.fiber).toBeUndefined()
+    } finally {
+      releaseImport.resolve(undefined)
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('mounts an entry that is disabled and then re-enabled during its pending import', async () => {
+    const { ctx, include } = await bootTree('[]\n')
+    const importEntered = Promise.withResolvers<undefined>()
+    const releaseImport = Promise.withResolvers<undefined>()
+    let applyCalls = 0
+    vi.spyOn(include, 'import').mockImplementationOnce(async () => {
+      importEntered.resolve(undefined)
+      await releaseImport.promise
+      return { name: 'late-mount', apply() { applyCalls += 1 } }
+    })
+    try {
+      const creating = include.create({ name: './late.mjs' })
+      await importEntered.promise
+      const entry = Object.values(include.store)[0]!
+      await entry.update({ disabled: true })
+      const reenabling = entry.update({ disabled: null })
+      releaseImport.resolve(undefined)
+      await Promise.all([creating, reenabling])
+      await ctx.loader.await()
+      expect(entry.options.disabled).toBeUndefined()
+      expect(applyCalls).toBe(1)
+      expect(entry.fiber?.uid).toBeTruthy()
+    } finally {
+      releaseImport.resolve(undefined)
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('keeps the base config file untouched on Include.write() while runtime patches are active', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-patched-write-'))
+    tempRoots.push(dir)
+    writeFileSync(join(dir, 'noop.mjs'), NOOP_PLUGIN)
+    const baseBody = '- id: shared\n  name: ./noop.mjs\n  config:\n    value: base\n'
+    const basePath = join(dir, 'base.yml')
+    writeFileSync(basePath, baseBody)
+    writeFileSync(join(dir, 'cordis.yml'), [
+      '- id: base',
+      "  name: 'cordis:include'",
+      '  config:',
+      '    path: ./base.yml',
+      '    patches:',
+      '      - id: shared',
+      '        config:',
+      '          value: overlay',
+      '      - insert:',
+      '          - id: ephemeral',
+      '            name: ./noop.mjs',
+      '',
+    ].join('\n'))
+    const ctx = await boot(NAME, join(dir, 'cordis.yml'))
+    try {
+      const shared = [...ctx.loader.entries()].find(entry => entry.options.id === 'shared')!
+      expect(shared.options.config).toEqual({ value: 'overlay' })
+      shared.fiber!.update({ value: 'runtime-only' })
+      await ctx.loader.await()
+      await ctx.fiber.dispose()
+      expect(readFileSync(basePath, 'utf8')).toBe(baseBody)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('removes a nested subtree entry addressed by its colon-qualified id', async () => {
+    const { ctx, include } = await bootTree('- id: nested-row\n  name: ./noop.mjs\n')
+    try {
+      const entry = [...ctx.loader.entries()].find(candidate => candidate.options.id === 'nested-row')!
+      expect(entry.id).toContain(':')
+      expect(entry.fiber?.uid).not.toBeNull()
+      ctx.loader.remove(entry.id)
+      await ctx.loader.await()
+      expect(entry.fiber?.uid).toBeNull()
+      expect(include.store['nested-row']).toBeUndefined()
+      expect([...ctx.loader.entries()].some(candidate => candidate.options.id === 'nested-row')).toBe(false)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('allows explicit entry.init() remount after self-disposal while still aborting mid-import disables', async () => {
+    const { ctx } = await bootTree('- id: remount-row\n  name: ./noop.mjs\n')
+    try {
+      const entry = [...ctx.loader.entries()].find(candidate => candidate.options.id === 'remount-row')!
+      await entry.fiber!.dispose()
+      expect(entry.options.disabled).toBe(true)
+      await entry.init()
+      await entry.fiber!.await()
+      expect(entry.fiber?.uid).not.toBeNull()
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+})

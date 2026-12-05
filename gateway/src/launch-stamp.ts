@@ -285,10 +285,11 @@ export interface LaunchStampSet {
  * @param cfg - resolved Gateway configuration.
  * @param principalPublicKey - principal public key shipped in the Runtime credential.
  * @param profile - runtime profile directory name.
+ * @param nodeId - optional Gateway compute node identity shipped in the Runtime credential.
  * @returns the compatible set plus the per-variant recorder.
  */
 export function computeLaunchStamps(
-  cfg: GatewayConfig, principalPublicKey: string, profile: string,
+  cfg: GatewayConfig, principalPublicKey: string, profile: string, nodeId?: string,
 ): LaunchStampSet {
   const guardPatch = cfg.guardPatch
   const inputs = {
@@ -303,6 +304,9 @@ export function computeLaunchStamps(
     profile,
     credential: {
       version: 1,
+      port: cfg.port,
+      organizationSlug: cfg.organizationSlug,
+      ...(nodeId === undefined ? {} : { nodeId }),
       principalPublicKey,
       streamPrincipalRenewal: cfg.streamPrincipalRenewal,
       pluginInstallSources: cfg.pluginInstallSources,

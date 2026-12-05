@@ -35,6 +35,7 @@ export class PresentedOpenController {
   private generation = new AbortController()
   private disposed = false
   private readonly pending = new Set<Promise<void>>()
+  private readonly appSeq = new Map<string, number>()
 
   constructor(private readonly readHost: () => PresentedHost,
     private readonly openPath: (
@@ -50,8 +51,10 @@ export class PresentedOpenController {
 
   /** Abandon old-generation gestures and require fresh capability proof. */
   resetHost(): void {
+    if (this.disposed) return
     this.generation.abort()
     this.generation = new AbortController()
+    this.appSeq.clear()
     this.state.set({})
     this.apps.set({})
     this.host.set(null)
@@ -66,6 +69,8 @@ export class PresentedOpenController {
   loadApplications(key: string, path: string | undefined): void {
     if (this.disposed || path === undefined || !this.readHost().available) return
     const signal = this.generation.signal
+    const seq = (this.appSeq.get(key) ?? 0) + 1
+    this.appSeq.set(key, seq)
     this.apps.update((apps) => { apps[key] = { applications: apps[key]?.applications ?? [], loading: true, failed: false } })
     const task = (async () => {
       let result: PresentedAppState
@@ -75,7 +80,7 @@ export class PresentedOpenController {
         // Association failures show one disabled row and never block the default open.
         result = { applications: [], loading: false, failed: true }
       }
-      if (!signal.aborted) this.apps.update((apps) => { apps[key] = result })
+      if (!signal.aborted && this.appSeq.get(key) === seq) this.apps.update((apps) => { apps[key] = result })
     })()
     this.pending.add(task)
     void task.finally(() => { this.pending.delete(task) })
@@ -136,6 +141,7 @@ export class PresentedOpenController {
   async dispose(): Promise<void> {
     this.disposed = true
     this.generation.abort()
+    this.appSeq.clear()
     this.state.set({})
     this.apps.set({})
     this.host.set(null)
