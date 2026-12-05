@@ -58,7 +58,17 @@ function fixture(): { root: string; base: string } {
     write(root, `.github/workflows/${file}`, readFileSync(join(repository, '.github/workflows', file), 'utf8'))
   }
   // The fixture supplies only mechanical check commands; product checks expose accidental execution.
-  for (const path of ['scripts/ci-consumer-relations.ts', 'scripts/run-web-snapshots.ts', 'scripts/verify-translation-pairing.ts', 'scripts/gen-third-party-notices.ts']) {
+  for (const path of [
+    'scripts/ci-consumer-relations.ts', 'scripts/run-web-snapshots.ts', 'scripts/verify-translation-pairing.ts',
+    'scripts/gen-tsconfig-paths.ts', 'scripts/gen-third-party-notices.ts', 'scripts/gen-cordis-catalog.ts',
+    'scripts/gen-cordis-inspect-catalog.ts', 'scripts/gen-config-catalog.ts', 'scripts/gen-client-catalog.ts',
+    'scripts/gen-tool-catalog.ts', 'scripts/gen-persistence-catalog.ts', 'scripts/gen-session-format-catalog.ts',
+    'scripts/gen-plugin-packages.ts', 'scripts/gen-dependency-catalog.ts', 'scripts/gen-workflow-guest.ts',
+    'scripts/gen-doc-graphs.ts', 'scripts/gen-module-graph.ts', 'scripts/run-oxlint.ts',
+    'scripts/verify-no-unknown-casts.ts', 'scripts/verify-export-jsdoc.ts', 'scripts/check-workspace-constraints.ts',
+    'scripts/verify-coverage-exclusions.ts', 'scripts/verify-test-honesty.ts',
+    'scripts/verify-agent-note-format.ts', 'scripts/verify-agent-note-classification.ts',
+  ]) {
     write(root, path, "process.stdout.write('mechanical check\\n')\n")
   }
   write(root, 'scripts/web-test-policy.json', { version: 1, groups: ['smoke', 'conversation'],
@@ -226,5 +236,68 @@ describe('local PR preflight', () => {
     expect(readFileSync(join(root, 'tsconfig.base.json'), 'utf8')).toContain('@deepseek-ai/dsh-probe')
     expect(readFileSync(join(root, '.git/index')).toString('base64')).toBe(index)
     expect(existsSync(join(root, '.product-check-ran'))).toBe(false)
+  })
+
+  it('plans and executes CI-isomorphic typed lint, catalog generators, static checks, and retired unknown-cast pruning', { timeout: 30_000 }, () => {
+    const { root } = fixture()
+    symlinkSync(join(repository, 'node_modules'), join(root, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir')
+    write(root, 'packages/client/ui-sample/src/index.ts', 'export const sample = 1\n')
+    write(root, 'packages/client/ui-sample/tests/sample.spec.ts', 'export const testSample = 1\n')
+    write(root, 'packages/client/ui-sample/package.json', { name: '@deepseek-ai/dsh-ui-sample' })
+    write(root, 'vendor/cordis/src/fiber.ts', 'export class Fiber {}\n')
+    write(root, '.agents/notes/implemented/process/2026-12-06-sample.md', '# Agent Note: sample\n')
+    write(root, '.agents/notes/implemented/process/2026-12-06-sample.zh.md', '# Agent Note: sample\n')
+    write(root, '.agents/notes/implemented/process/2026-12-06-sample.i18n.yaml', 'fixture\n')
+    // Record invoked args in a marker file so we verify exact typed-lint target filtering and --prune repair.
+    write(root, 'scripts/run-oxlint.ts', "import { writeFileSync } from 'node:fs'\nwriteFileSync('.oxlint-args.json', JSON.stringify(process.argv.slice(2)))\n")
+    write(root, 'scripts/verify-no-unknown-casts.ts', [
+      "import { existsSync, writeFileSync } from 'node:fs'",
+      "if (process.argv.includes('--prune')) { writeFileSync('.pruned', 'yes'); process.exit(0) }",
+      "if (!existsSync('.pruned')) { console.error('verify-no-unknown-casts: remove retired baseline entries with pnpm run verify-no-unknown-casts --prune.'); process.exit(1) }",
+    ].join('\n') + '\n')
+    write(root, 'scripts/gen-cordis-catalog.ts', [
+      "import { existsSync, writeFileSync } from 'node:fs'",
+      "if (!process.argv.includes('--check')) { writeFileSync('.cordis-rebuilt', 'yes'); process.exit(0) }",
+      "if (!existsSync('.cordis-rebuilt')) { console.error('stale cordis catalog'); process.exit(1) }",
+    ].join('\n') + '\n')
+    const base = commit(root)
+    write(root, 'packages/client/ui-sample/src/index.ts', 'export const sample = 2\n')
+    write(root, 'packages/client/ui-sample/tests/sample.spec.ts', 'export const testSample = 2\n')
+    write(root, 'packages/client/ui-sample/package.json', { name: '@deepseek-ai/dsh-ui-sample', version: '0.0.1' })
+    write(root, 'vendor/cordis/src/fiber.ts', 'export class Fiber { generation = 1 }\n')
+    write(root, '.agents/notes/implemented/process/2026-12-06-sample.md', '# Agent Note: sample revised\n')
+
+    const checked = invoke(root, ['--base', base, '--check'])
+    expect(checked.status).toBe(1)
+    const checkedReport = JSON.parse(checked.stdout) as PrPreflightReport
+    expect(checkedReport.generated.map(item => item.id)).toEqual(expect.arrayContaining([
+      'tsconfig-paths', 'third-party-notices', 'cordis-catalog', 'cordis-inspect-catalog',
+      'config-catalog', 'client-catalog', 'persistence-catalog', 'plugin-packages', 'doc-graphs', 'module-graph',
+    ]))
+    expect(checkedReport.executedChecks.map(check => check.id)).toEqual(expect.arrayContaining([
+      'typed-lint', 'no-unknown-casts', 'export-jsdoc', 'workspace-constraints',
+      'coverage-exclusions', 'test-honesty', 'agent-note-format', 'agent-note-classification',
+    ]))
+    const lintArgs = JSON.parse(readFileSync(join(root, '.oxlint-args.json'), 'utf8')) as string[]
+    expect(lintArgs[0]).toBe('--report-unused-disable-directives-severity=error')
+    expect(lintArgs).toContain('packages/client/ui-sample/src/index.ts')
+    expect(lintArgs).toContain('packages/client/ui-sample/tests/sample.spec.ts')
+    expect(lintArgs).not.toContain('vendor/cordis/src/fiber.ts')
+
+    const fixed = invoke(root, ['--base', base, '--fix-generated'])
+    expect(fixed.status).toBe(0)
+    const fixedReport = JSON.parse(fixed.stdout) as PrPreflightReport
+    expect(fixedReport.repairedGenerators.map(item => item.id)).toContain('cordis-catalog')
+    expect(fixedReport.repairedGenerators.map(item => item.id)).toContain('no-unknown-casts')
+    expect(fixedReport.validation.mechanical).toBe('passed')
+  })
+
+  it('marks gateway/test:postgres as local when HGW_TEST_DATABASE_URL is configured and ci otherwise', () => {
+    const { root, base } = fixture()
+    write(root, 'gateway/src/runtime-api.ts', '// changed gateway\n')
+    const withoutDb = planPrPreflight(base, root, { DSH_CI_SCOPE_POLICY: 'candidate' })
+    expect(withoutDb.requiredCommands.find(command => command.id === 'gateway/test:postgres')).toMatchObject({ owner: 'ci' })
+    const withDb = planPrPreflight(base, root, { DSH_CI_SCOPE_POLICY: 'candidate', HGW_TEST_DATABASE_URL: 'postgres://localhost/test' })
+    expect(withDb.requiredCommands.find(command => command.id === 'gateway/test:postgres')).toMatchObject({ owner: 'local' })
   })
 })
