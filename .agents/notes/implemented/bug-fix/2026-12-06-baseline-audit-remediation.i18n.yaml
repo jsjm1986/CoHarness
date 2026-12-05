@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-06-baseline-audit-remediation.md
 document:
-  en: 0f04dcc31b090724af5a04572f2f5969f27faabf
-  zh: e895e17f90201f72b1ed9636760186fb87696391
+  en: 689bbee703d80ae8c92feea3d3fd7b6adf313f49
+  zh: 275bef4c248086d419960a842c624b00fc130cba
 /agent-note-baseline-audit-defect-remediation-across-ci-gateway-persistence-runtimes-vendor-and-ui:
   en: 0856dbe532c6afe5
   zh: 46abbfbb614b4853
@@ -21,5 +21,5 @@ document:
   en: a2ec936cd28ec672
   zh: bcf433a5453b4ae2
 /agent-note-baseline-audit-defect-remediation-across-ci-gateway-persistence-runtimes-vendor-and-ui/verification:
-  en: 61ffb15b4d546aa0
-  zh: 220390c9b29f0dde
+  en: 765361343d2924f0
+  zh: c54d485b8e8706bb

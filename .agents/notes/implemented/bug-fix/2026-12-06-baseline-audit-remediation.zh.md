@@ -35,7 +35,7 @@ Status: implemented
 
 ## 验证
 
-- 仓库静态检查：`pnpm run typecheck`、`pnpm exec tsx scripts/run-oxlint.ts .`、`pnpm exec tsx scripts/verify-no-unknown-casts.ts`、`pnpm run doc-sync` 与 `npm run typecheck --prefix gateway`。
+- 仓库静态检查：`pnpm exec tsc -b tsconfig.host.json`、`pnpm exec tsc -b tsconfig.client.json`、`pnpm run lint:contracts-ready`、`pnpm run test:docs`、`pnpm run verify-export-jsdoc`、`pnpm run verify-vendored-links`、`pnpm run verify-no-unknown-casts`、`pnpm run verify-third-party-notices`、`pnpm run constraints`、`pnpm run verify-coverage-exclusions`、`pnpm run verify-test-honesty` 与 `npm run typecheck --prefix gateway`。
 - 针对性回归套件：覆盖 CI 脚本、Gateway 与 PostgreSQL 仓储、JSONL 持久化、ApiProxy、Subprocess、vendor 化 Cordis 与 Loader 组合、客户端交付物、实验性 `claude-code-mods` 与 `worktree`，以及 Python SDK（`uv run ruff check` 与 `uv run pytest`）。
 - 增量 100% 逐文件覆盖率检查：通过 `scripts/incremental-coverage.ts` 校验全部已修改受测包源码。
 - 真实入口验证：使用合法与非法结果负载直接运行 `scripts/verify-pr-results.ts`，并在非 ASCII 检出路径下验证 `benchmarks/tsdown.config.ts` 垫片别名解析。

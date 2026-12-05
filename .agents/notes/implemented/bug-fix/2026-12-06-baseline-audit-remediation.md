@@ -35,7 +35,7 @@ Each confirmed defect is fixed at its owning module with targeted regression tes
 
 ## Verification
 
-- Repository static checks: `pnpm run typecheck`, `pnpm exec tsx scripts/run-oxlint.ts .`, `pnpm exec tsx scripts/verify-no-unknown-casts.ts`, `pnpm run doc-sync`, and `npm run typecheck --prefix gateway`.
+- Repository static checks: `pnpm exec tsc -b tsconfig.host.json`, `pnpm exec tsc -b tsconfig.client.json`, `pnpm run lint:contracts-ready`, `pnpm run test:docs`, `pnpm run verify-export-jsdoc`, `pnpm run verify-vendored-links`, `pnpm run verify-no-unknown-casts`, `pnpm run verify-third-party-notices`, `pnpm run constraints`, `pnpm run verify-coverage-exclusions`, `pnpm run verify-test-honesty`, and `npm run typecheck --prefix gateway`.
 - Targeted regression suites covering CI scripts, Gateway and PostgreSQL repositories, JSONL persistence, ApiProxy, Subprocess, vendored Cordis and Loader composition, client deliverables, experimental `claude-code-mods` and `worktree`, and Python SDK (`uv run ruff check` and `uv run pytest`).
 - Scoped per-file 100% coverage check via `scripts/incremental-coverage.ts` across all changed measured package sources.
 - Real entrypoint checks: running `scripts/verify-pr-results.ts` against valid and invalid result payloads and resolving the `benchmarks/tsdown.config.ts` shim alias inside a non-ASCII checkout path.
