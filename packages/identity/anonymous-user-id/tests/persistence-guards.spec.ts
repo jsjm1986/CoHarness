@@ -1,6 +1,6 @@
 /** Filesystem observations that determine whether a UUID can be adopted or published. */
 
-import { fstatSync, linkSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { fstatSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
@@ -73,4 +73,19 @@ it('uses the generated UUID and removes the temporary file when publication fail
 
   expect(getOrCreateAnonymousUserId(options)).toBe(created)
   expect(readdirSync(home)).toEqual([])
+})
+
+it('uses a process-local id when the persisted path is not a regular file', () => {
+  const { file, options } = fixture()
+  mkdirSync(file)
+
+  expect(getOrCreateAnonymousUserId(options)).toBe(created)
+})
+
+it('uses a process-local id when the persisted file cannot be inspected', () => {
+  const { file, options } = fixture()
+  writeFileSync(file, `${existing}\n`)
+  vi.mocked(lstatSync).mockImplementationOnce(() => { throw new Error('inspection refused') })
+
+  expect(getOrCreateAnonymousUserId(options)).toBe(created)
 })
