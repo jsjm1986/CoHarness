@@ -1648,6 +1648,31 @@ describe('startInitialSelection', () => {
     }
   })
 
+  it('fills the startup vacuum without superseding the navigation a boot recovery shares', async () => {
+    const b = bench()
+    const history = deferred<Awaited<ReturnType<FakeApiClient['onHistory']>>>()
+    b.api.onWorkspaceList = () => Promise.resolve(ok({ items: [workspace('recent', [sid('s-history')])] as never[] }))
+    b.api.onList = () => Promise.resolve(ok({ items: [
+      { sessionId: sid('s-history'), updatedAt: 3, running: false, blank: false, cwd: '/w/recent' },
+    ] as never[] }))
+    b.api.onHistory = () => history.promise
+    const stop = b.workspaces.startInitialSelection()
+    try {
+      await b.workspaces.refresh()
+      await b.sessions.refresh()
+      await vi.waitFor(() => { expect(b.api.callsOf('session.history')).toHaveLength(1) })
+      const navigation = b.sessions.navigationSignal
+      expect(navigation.aborted).toBe(false)
+      history.resolve(ok({ events: [], hasMore: false }))
+      await vi.waitFor(() => { expect(b.sessions.list.getSnapshot().current).toBe('s-history') })
+      expect(navigation.aborted).toBe(false)
+    } finally {
+      stop()
+      history.resolve(ok({ events: [], hasMore: false }))
+      await b.ctx.fiber.dispose()
+    }
+  })
+
   it('ends pending feedback on a failed Workspace baseline and resumes it during an explicit retry', async () => {
     const b = bench()
     const recovery = deferred<Awaited<ReturnType<FakeApiClient['onWorkspaceList']>>>()

@@ -1446,8 +1446,8 @@ describe('web: Cordis Workspace workbench', () => {
     await expect.poll(() => (assistantFrames.get(hostIds[0]!) ?? 0) > 0, { timeout: 30_000 }).toBe(true)
     await prompt(b, replyPrompt)
     await expect.poll(() => (assistantFrames.get(hostIds[1]!) ?? 0) > 0, { timeout: 30_000 }).toBe(true)
-    expect(await a.locator('[data-state="ongoing"]').count()).toBeGreaterThan(0)
-    expect(await b.locator('[data-state="ongoing"]').count()).toBeGreaterThan(0)
+    await a.locator('[data-state="ongoing"]').first().waitFor({ timeout: 30_000 })
+    await b.locator('[data-state="ongoing"]').first().waitFor({ timeout: 30_000 })
     const approval = a.locator('[data-approval-key]')
     try {
       await approval.waitFor({ timeout: 60_000 })

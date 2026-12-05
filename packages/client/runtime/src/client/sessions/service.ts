@@ -762,10 +762,12 @@ export class SessionRuntime implements ISessions {
    * automatic selection paths (startup restore, retained panes) pass
    * `activate: false` so their presentations stay cold.
    * @param id - listed or addressed session id.
-   * @param options - `activate: false` keeps the presented Session cold.
+   * @param options - `activate: false` keeps the presented Session cold;
+   * `preserveNavigation: true` fills a vacuum without starting a navigation
+   * epoch — reserved for ambient boot restoration, never user gestures.
    */
-  open(id: SessionId, options?: { activate?: boolean }): void {
-    this.beginNavigation()
+  open(id: SessionId, options?: { activate?: boolean; preserveNavigation?: boolean }): void {
+    if (options?.preserveNavigation !== true) this.beginNavigation()
     this.manager.select(id)
     if (options?.activate !== false) this.manager.activate(id)
   }

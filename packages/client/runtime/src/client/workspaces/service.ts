@@ -682,7 +682,7 @@ export class WorkspaceRuntime implements IWorkspaces {
             // the user explicitly committed while it was in flight.
             const live = this.sessions.list.getSnapshot().current
             if (sessionId !== live && !this.sessions.isActivated(live)) {
-              this.sessions.open(sessionId, { activate: false })
+              this.sessions.open(sessionId, { activate: false, preserveNavigation: true })
             }
             setState('done')
           })
@@ -707,7 +707,7 @@ export class WorkspaceRuntime implements IWorkspaces {
             || this.list.getSnapshot().archivedSessionIds.includes(sessionId)) {
             throw new Error('Session was archived during initial selection')
           }
-          if (snapshot.current === undefined) this.sessions.open(sessionId, { activate: false })
+          if (snapshot.current === undefined) this.sessions.open(sessionId, { activate: false, preserveNavigation: true })
           setState('done')
         }, { preferPreparedHistory: true })
       }).catch((reason: unknown) => {

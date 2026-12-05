@@ -1346,8 +1346,8 @@ export class SessionRuntimePool implements ISessions {
     return source
   }
 
-  open(id: SessionId, options?: { activate?: boolean }): void {
-    this.beginNavigation()
+  open(id: SessionId, options?: { activate?: boolean; preserveNavigation?: boolean }): void {
+    if (options?.preserveNavigation !== true) this.beginNavigation()
     const owner = this.ownerFor(id)
     if (owner === undefined) throw new Error(`sessions.select: unknown session ${id}`)
     this.activeSession = clientSessionKey(owner.target, this.originalId(id, owner))

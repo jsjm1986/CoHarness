@@ -166,6 +166,7 @@ it('restores the offline computer after reload and transfers input only to its o
     await expect.poll(stored).toBe(exact)
     unavailable = true
     reads.length = 0
+    consoleEvidence.length = 0
     await page.reload({ waitUntil: 'networkidle' })
     const editor = page.locator('[data-conversation-intent]')
     try {
