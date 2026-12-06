@@ -385,9 +385,12 @@ class SystemdScopeOwner implements BoundProcessOwner {
     }
   }
 
-  private absentUnit(): boolean {
+  private absentUnit(establishedBeforeQuery: boolean): boolean {
     this.observeRequestConsumption()
-    if (this.establishment === 'established') return false
+    // An absent-unit result captured before establishment may reflect a query
+    // that ran before systemd-run created the scope, even if the bootstrap
+    // consumed its launch request while that query was in flight.
+    if (establishedBeforeQuery) return false
     if (!this.direct.running() && existsSync(this.startup.files.requestPath)) {
       return false
     }
@@ -457,6 +460,7 @@ class SystemdScopeOwner implements BoundProcessOwner {
 
   private async rangeActive(): Promise<boolean> {
     this.observeRequestConsumption()
+    const establishedBeforeQuery = this.establishment === 'established'
     const generation = this.wakeGeneration
     const directRunning = this.direct.running()
     const result = await this.query(this.systemctl, [
@@ -472,7 +476,7 @@ class SystemdScopeOwner implements BoundProcessOwner {
     const output = `${result.stdout}\n${result.stderr}`
     if (result.status === 0) {
       const { loadState, activeState, tasksCurrent } = this.parseUnitState(result.stdout)
-      if (loadState === 'not-found' && activeState === 'inactive') return this.absentUnit()
+      if (loadState === 'not-found' && activeState === 'inactive') return this.absentUnit(establishedBeforeQuery)
       if (loadState !== 'loaded') {
         throw new Error(
           `systemctl returned unknown state for ${this.unit}: ${JSON.stringify({ loadState, activeState })}`,
@@ -503,7 +507,7 @@ class SystemdScopeOwner implements BoundProcessOwner {
       if (result.error !== undefined) throw result.error
       throw new Error(`systemctl could not read ${this.unit}: ${output.trim() || `exit ${String(result.status)}`}`)
     }
-    return this.absentUnit()
+    return this.absentUnit(establishedBeforeQuery)
   }
 
   private wakeObservation(): void {
