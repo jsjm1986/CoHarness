@@ -691,7 +691,7 @@ function ciWebGates(focused: boolean): Gate[] {
   const policy = selected.length === 0 ? undefined : loadWebTestPolicy(resolve(import.meta.dirname, '..'))
   const adminScenarios = new Set(Object.entries(policy?.sharedInputs ?? {})
     .filter(([path]) => path.startsWith('gateway/admin-ui/')).flatMap(([, owners]) => owners))
-  const admin = !focused || selected.some(scenario => adminScenarios.has(scenario))
+  const admin = !focused || selected.some(scenario => adminScenarios.has(scenario) || scenario.startsWith('admin-'))
   const browserNeeds = admin ? ['build', 'admin-build'] : ['build']
   return [
     webFixturesGate(focused),

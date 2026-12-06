@@ -162,14 +162,21 @@ describe('runLoaderSmoke', () => {
   })
 
   it('kills a process at its deadline and reports captured output', async () => {
-    await expect(runLoaderSmoke({
+    const failure = await runLoaderSmoke({
       label: 'hanging fixture',
       tempDirPrefix: 'loader-smoke-hang-',
       binScript: fixture('hang'),
       libBinScript: fixture('hang'),
+      mode: 'lib',
       configPath,
       tsconfigPath,
-      processTimeoutMs: 100,
-    })).rejects.toThrow('hanging fixture did not exit within 0.1s.')
+      processTimeoutMs: 1_500,
+    }).catch((error: unknown) => error)
+    expect(failure).toBeInstanceOf(Error)
+    const message = (failure as Error).message
+    expect(message).toContain('hanging fixture did not exit within 1.5s.')
+    expect(message).toContain('command: ')
+    expect(message).toContain('signal: ')
+    expect(message).toContain('fixture hanging')
   })
 })
