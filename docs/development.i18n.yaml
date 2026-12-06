@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/development.md
 document:
-  en: 25bad69bcf13a5dc53d7b0efdfa08d87a5006e40
-  zh: ee18d9d3f1419fed20cff71bf43ff8a9baa1ecb2
+  en: 34c78367534cd8a39bc33e09f74a94e6ce0a7829
+  zh: 49ad870066e59c2e897d25227dc9c9326158e971
 /development-guide:
   en: dd46df776b6c0a69
   zh: 1a46cfc92cca2266
@@ -33,8 +33,8 @@ document:
   en: 222b61f055174701
   zh: 0afec6a20e1660fe
 /development-guide/contributor-reference/daily-commands:
-  en: f2c4672496d4d9fc
-  zh: 53f9574dba15aa50
+  en: 510c0f6937d89148
+  zh: bd9b175102585697
 /development-guide/contributor-reference/plugin-surfaces-and-performance:
   en: d051dcff87b47f1c
   zh: bd07335db2490526

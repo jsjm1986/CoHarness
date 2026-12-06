@@ -48,7 +48,10 @@ export interface PrPreflightReport {
   validation: { mechanical: 'not-run' | 'passed' | 'failed'; productChecks: 'not-run' }
 }
 
-/** Only these deterministic writers can run through --fix-generated. Neither records translations or golden output. */
+/**
+ * Deterministic writers registered for `--check` and `--fix-generated`.
+ * None fabricates human prose translations or refreshes expected test snapshots.
+ */
 const GENERATORS = [
   { id: 'tsconfig-paths', script: 'scripts/gen-tsconfig-paths.ts', outputs: ['tsconfig.base.json'],
     matches: (path: string): boolean => /^packages\/[^/]+\/[^/]+\/package\.json$/.test(path)
@@ -57,7 +60,99 @@ const GENERATORS = [
     matches: (path: string): boolean => /(?:^|\/)package\.json$/.test(path) || /^python\/[^/]+\/pyproject\.toml$/.test(path)
       || ['pnpm-workspace.yaml', 'pnpm-lock.yaml', 'vendor/README.md', 'scripts/gen-third-party-notices.ts',
         'scripts/build-exe-for-python-sdk.ts', 'THIRD_PARTY_NOTICES.md'].includes(path) },
+  { id: 'cordis-catalog', script: 'scripts/gen-cordis-catalog.ts',
+    outputs: ['docs/cordis-api/inherited.md', 'packages/extensions/tool-cordis/src/api-catalog.ts'],
+    matches: (path: string): boolean => /^vendor\/(?:cordis|loader|include)\/src\/.+\.ts$/.test(path)
+      || /^packages\/[^/]+\/[^/]+\/src\/.+\.tsx?$/.test(path)
+      || path.startsWith('docs/cordis-api/')
+      || path.startsWith('docs/subsystems/')
+      || ['scripts/gen-cordis-catalog.ts', 'scripts/gen-cordis-api.ts'].includes(path) },
+  { id: 'cordis-inspect-catalog', script: 'scripts/gen-cordis-inspect-catalog.ts',
+    outputs: ['packages/extensions/cordis-client-runner/src/client/api-catalog.ts'],
+    matches: (path: string): boolean => /^vendor\/cordis\/src\/.+\.ts$/.test(path)
+      || /^packages\/(?:client|api|extensions)\/[^/]+\/src\/.+\.tsx?$/.test(path)
+      || path === 'scripts/gen-cordis-inspect-catalog.ts' },
+  { id: 'config-catalog', script: 'scripts/gen-config-catalog.ts', outputs: ['docs/config-catalog.md'],
+    matches: (path: string): boolean => /^packages\/[^/]+\/[^/]+\/(?:src\/.+\.tsx?|package\.json)$/.test(path)
+      || path.startsWith('docs/config-catalog.')
+      || path === 'scripts/gen-config-catalog.ts' },
+  { id: 'client-catalog', script: 'scripts/gen-client-catalog.ts',
+    outputs: ['packages/extensions/cordis-client-runner/src/client/slot-catalog.ts'],
+    matches: (path: string): boolean => /^packages\/(?:client|extensions)\/[^/]+\/src\/.+\.tsx?$/.test(path)
+      || path === 'scripts/gen-client-catalog.ts' },
+  { id: 'tool-catalog', script: 'scripts/gen-tool-catalog.ts', outputs: ['docs/tool-catalog.md'],
+    matches: (path: string): boolean => /^packages\/[^/]+\/tool-[^/]+\/(?:src\/.+\.tsx?|package\.json)$/.test(path)
+      || /^packages\/core\/(?:tools|tool-executor-ptc)\/src\/.+\.ts$/.test(path)
+      || /^packages\/boot\/plugin-(?:manager|market)\/src\/tools\.ts$/.test(path)
+      || path.startsWith('docs/tool-catalog.')
+      || path === 'scripts/gen-tool-catalog.ts' },
+  { id: 'persistence-catalog', script: 'scripts/gen-persistence-catalog.ts',
+    outputs: ['docs/persistence-catalog.md', 'docs/experimental-persistence-catalog.md', 'docs/persistence-schema.json', 'packages/core/session/src/known-event-types.ts'],
+    matches: (path: string): boolean => /^packages\/[^/]+\/[^/]+\/src\/.+\.tsx?$/.test(path)
+      || path.startsWith('docs/persistence-catalog.')
+      || path.startsWith('docs/experimental-persistence-catalog.')
+      || ['docs/persistence-schema.json', 'scripts/gen-persistence-catalog.ts'].includes(path) },
+  { id: 'session-format-catalog', script: 'scripts/gen-session-format-catalog.ts',
+    outputs: ['packages/session/session-format-catalog/src/generated.ts'],
+    matches: (path: string): boolean => path === 'packages/core/session/src/types.ts'
+      || /^packages\/session\/session-format/.test(path)
+      || path === 'scripts/gen-session-format-catalog.ts' },
+  { id: 'plugin-packages', script: 'scripts/gen-plugin-packages.ts',
+    outputs: ['packages/preset/agent-preset/skills/cordis-composition-reference/references/packages.md'],
+    matches: (path: string): boolean => /^packages\/[^/]+\/[^/]+\/(?:src\/.+\.tsx?|package\.json)$/.test(path)
+      || ['packages/preset/agent-preset/skills/cordis-composition-reference/references/packages.md',
+        'scripts/gen-plugin-packages.ts'].includes(path) },
+  { id: 'dependency-catalog', script: 'scripts/gen-dependency-catalog.ts', outputs: ['docs/dependency-catalog.json'],
+    matches: (path: string): boolean => path.startsWith('scripts/dependency-catalog/')
+      || ['docs/dependency-catalog.json', 'scripts/gen-dependency-catalog.ts'].includes(path) },
+  { id: 'workflow-guest', script: 'scripts/gen-workflow-guest.ts',
+    outputs: ['packages/workflow/workflow-ptc/src/guest-source.ts'],
+    matches: (path: string): boolean => ['packages/workflow/workflow-ptc/src/guest.ts',
+      'packages/workflow/workflow-ptc/src/guest-source.ts', 'scripts/gen-workflow-guest.ts'].includes(path) },
+  { id: 'doc-graphs', script: 'scripts/gen-doc-graphs.ts',
+    outputs: ['docs/agent-lifecycle.md', 'docs/capability-seams.md', 'docs/event-producer-consumer.md', 'docs/graph-atlas.md', 'docs/tool-execution-pipeline.md'],
+    matches: (path: string): boolean => /^packages\/core\/agent-loop\/src\/.+\.ts$/.test(path)
+      || /^packages\/[^/]+\/[^/]+\/package\.json$/.test(path)
+      || /^docs\/(?:agent-lifecycle|capability-seams|event-producer-consumer|graph-atlas|tool-execution-pipeline)\./.test(path)
+      || path === 'scripts/gen-doc-graphs.ts' },
+  { id: 'module-graph', script: 'scripts/gen-module-graph.ts', outputs: ['docs/module-graph.md'],
+    matches: (path: string): boolean => /^packages\/[^/]+\/[^/]+\/package\.json$/.test(path)
+      || path.startsWith('docs/module-graph.')
+      || path === 'scripts/gen-module-graph.ts' },
+  { id: 'provider-data', script: 'packages/llm/llm-pi-ai/scripts/gen-provider-data.ts',
+    outputs: ['packages/llm/llm-pi-ai/src/provider-data.generated.ts'],
+    matches: (path: string): boolean => ['pnpm-lock.yaml', 'packages/llm/llm-pi-ai/package.json',
+      'packages/llm/llm-pi-ai/scripts/gen-provider-data.ts',
+      'packages/llm/llm-pi-ai/src/provider-data.generated.ts'].includes(path) },
 ] as const
+
+function isTypedLintTarget(path: string): boolean {
+  if (path.endsWith('.config.ts') || path.startsWith('website/.generated/')
+    || path.startsWith('packages/typert/generator/tests/fixtures/type-model/')) return false
+  return /^(?:packages\/[^/]+\/[^/]+\/(?:src|tests)|apps\/[^/]+\/(?:src|tests)|examples|scripts|website)\/.+\.tsx?$/.test(path)
+}
+
+function isUnknownCastTarget(path: string): boolean {
+  if (path === 'scripts/no-unknown-casts.baseline.json') return true
+  if (path.startsWith('vendor/')) return false
+  return /\.[cm]?tsx?$/.test(path)
+}
+
+function isPackageSource(path: string): boolean {
+  return /^packages\/[^/]+\/[^/]+\/src\/.+\.tsx?$/.test(path)
+}
+
+function isWorkspaceConstraintInput(path: string): boolean {
+  return /(?:^|\/)(?:package\.json|tsconfig[^/]*\.json|pnpm-workspace\.yaml)$/.test(path)
+}
+
+function isTestFile(path: string): boolean {
+  return /\.(?:spec|test|e2e|snapshot)\.tsx?$/.test(path)
+}
+
+function isActiveAgentNote(path: string): boolean {
+  return path.startsWith('.agents/notes/') && !path.startsWith('.agents/notes/archived/') && path.endsWith('.md')
+}
 
 function message(error: unknown): string { return error instanceof Error ? error.message : String(error) }
 function object(value: unknown): value is Record<string, unknown> { return value !== null && typeof value === 'object' && !Array.isArray(value) }
@@ -140,7 +235,7 @@ function consumerDiagnostics(root: string, diagnostics: Diagnostic[]): void {
   if (failure !== undefined && diagnostics.length === initial) diagnostics.push({ code: 'consumer-policy', path: 'scripts/ci-consumer-relations.json', message: failure })
 }
 
-function plannedCommands(selection: CiPrScope, paths: readonly string[]): Command[] {
+function plannedCommands(selection: CiPrScope, paths: readonly string[], environment: NodeJS.ProcessEnv): Command[] {
   const commands: Command[] = []
   const add = (id: string, script: string, reason: string, env: Record<string, string> = {}): void => {
     commands.push({ id, command: 'pnpm', args: ['run', script], cwd: '.', env, reason, owner: 'local' })
@@ -167,6 +262,17 @@ function plannedCommands(selection: CiPrScope, paths: readonly string[]): Comman
     [selection.gatewayMode === 'full', 'gateway', ['typecheck', 'build:check', 'test']],
     [selection.adminUiMode === 'full', 'gateway/admin-ui', ['test', 'build']],
   ] as const) if (enabled) for (const script of scripts) commands.push({ id: `${cwd}/${script}`, command: 'npm', args: ['run', script], cwd, env: {}, owner: 'local', reason: 'Independent consumer selected by its CI relationship.' })
+  if (selection.gatewayMode === 'full') {
+    commands.push({
+      id: 'gateway/test:postgres',
+      command: 'npm',
+      args: ['run', 'test:postgres'],
+      cwd: 'gateway',
+      env: {},
+      owner: environment.HGW_TEST_DATABASE_URL ? 'local' : 'ci',
+      reason: 'PostgreSQL-backed Gateway suites require a disposable test database.',
+    })
+  }
   if (selection.pythonMode === 'full') {
     add('python-static', 'check:python:static', 'Python static errors are checked independently of pytest.')
     commands.push({ id: 'python-sdk', command: 'uv', args: ['run', '--python', '3.10', '--group', 'test', '--project', 'python/sdk', 'pytest'], cwd: '.', env: {}, owner: 'local', reason: 'Complete keyless Python suite.' },
@@ -193,7 +299,7 @@ function proofCommands(proofs: CiPrProofs, commands: readonly Command[]): Comman
  * Collect a read-only plan from all four local change layers and the existing CI policy.
  * @param base - Explicit locally resolvable Git baseline; never fetched or guessed.
  * @param cwd - Worktree to inspect.
- * @param environment - The same explicit shadow/candidate selection policy used by CI.
+ * @param environment - Process environment forwarded to the shared CI scope selector.
  * @returns Versioned plan and every independently discoverable entry diagnostic.
  */
 export function planPrPreflight(base: string, cwd: string, environment: NodeJS.ProcessEnv = process.env): PrPreflightReport {
@@ -214,7 +320,7 @@ export function planPrPreflight(base: string, cwd: string, environment: NodeJS.P
     runtimeSelection = selectionPlans.execution
     proofs = classifyCiPrProofs(paths, root)
   } catch (error) { diagnostics.push({ code: 'selection-policy', path: 'scripts/web-test-policy.json', message: message(error) }) }
-  const commands = runtimeSelection === null ? [] : plannedCommands(runtimeSelection, paths)
+  const commands = runtimeSelection === null ? [] : plannedCommands(runtimeSelection, paths, environment)
   if (proofs !== null) commands.push(...proofCommands(proofs, commands))
   for (const command of commands) {
     if (command.args[0] === 'run' && (command.command === 'pnpm' || command.command === 'npm')) {
@@ -250,9 +356,39 @@ export function planPrPreflight(base: string, cwd: string, environment: NodeJS.P
 }
 
 function mechanicalChecks(report: PrPreflightReport): MechanicalCheck[] {
+  const root = report.scope.repositoryRoot
   const checks: MechanicalCheck[] = [{ id: 'consumer-references', script: 'scripts/ci-consumer-relations.ts', args: [] }]
   for (const generated of report.generated) checks.push({ id: generated.id, script: generated.script, args: ['--check'] })
   if (report.translationPairs.length > 0) checks.push({ id: 'translation-pairing', script: 'scripts/verify-translation-pairing.ts', args: report.translationPairs.map(pair => pair.source) })
+  const lintTargets = report.paths.filter(path => isTypedLintTarget(path) && existsSync(resolve(root, path)))
+  if (lintTargets.length > 0) {
+    checks.push({
+      id: 'typed-lint',
+      script: 'scripts/run-oxlint.ts',
+      args: ['--report-unused-disable-directives-severity=error', ...lintTargets],
+    })
+  }
+  if (report.paths.some(isUnknownCastTarget)) {
+    checks.push({ id: 'no-unknown-casts', script: 'scripts/verify-no-unknown-casts.ts', args: [] })
+  }
+  if (report.paths.some(isPackageSource)) {
+    checks.push({ id: 'export-jsdoc', script: 'scripts/verify-export-jsdoc.ts', args: [] })
+  }
+  if (report.paths.some(isWorkspaceConstraintInput)) {
+    checks.push({ id: 'workspace-constraints', script: 'scripts/check-workspace-constraints.ts', args: [] })
+  }
+  if (report.paths.some(path => isPackageSource(path) || /^scripts\/coverage-.*\.ts$/.test(path))) {
+    checks.push({ id: 'coverage-exclusions', script: 'scripts/verify-coverage-exclusions.ts', args: [] })
+  }
+  if (report.paths.some(isTestFile)) {
+    checks.push({ id: 'test-honesty', script: 'scripts/verify-test-honesty.ts', args: [] })
+  }
+  if (report.paths.some(isActiveAgentNote)) {
+    checks.push(
+      { id: 'agent-note-format', script: 'scripts/verify-agent-note-format.ts', args: [] },
+      { id: 'agent-note-classification', script: 'scripts/verify-agent-note-classification.ts', args: [] },
+    )
+  }
   const selection = report.runtimeSelection
   if (selection?.snapshotMode === 'focused' || selection?.snapshotMode === 'full') {
     const web = report.requiredCommands.find(command => command.id === 'web')
@@ -265,7 +401,7 @@ function mechanicalChecks(report: PrPreflightReport): MechanicalCheck[] {
 
 function execute(root: string, check: MechanicalCheck, launcher: string): CheckResult {
   const result = spawnSync(process.execPath, [launcher, resolve(root, check.script), ...check.args], {
-    cwd: root, encoding: 'utf8', timeout: 120_000, maxBuffer: 4 * 1024 * 1024,
+    cwd: root, encoding: 'utf8', timeout: 300_000, maxBuffer: 4 * 1024 * 1024,
     env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
   })
   return { id: check.id, exitCode: result.status, signal: result.signal,
@@ -297,6 +433,12 @@ export function runPrPreflight(args: string[], cwd: string): { report: PrPreflig
       if (mode === 'fix-generated') {
         for (const generated of report.generated) {
           repaired.push(execute(root, { id: generated.id, script: generated.script, args: [] }, launcher))
+        }
+        if (report.paths.some(isUnknownCastTarget)) {
+          const check = execute(root, { id: 'no-unknown-casts', script: 'scripts/verify-no-unknown-casts.ts', args: [] }, launcher)
+          if (check.exitCode !== 0 && check.stderr.includes('--prune')) {
+            repaired.push(execute(root, { id: 'no-unknown-casts', script: 'scripts/verify-no-unknown-casts.ts', args: ['--prune'] }, launcher))
+          }
         }
         report = planPrPreflight(values.base, cwd)
         report.mode = mode
