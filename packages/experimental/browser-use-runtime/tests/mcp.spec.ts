@@ -2,6 +2,7 @@ import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import * as PtcToolExecutor from '@deepseek-ai/dsh-tool-executor-ptc'
 import ResourceBudget from '@deepseek-ai/dsh-resource-budget'
+import { execFileSync } from 'node:child_process'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -134,6 +135,28 @@ async function events(root: string) {
   return (await readFile(join(root, 'events.ndjson'), 'utf8')).trim().split('\n').map(line => JSON.parse(line) as { event: string; pid: number; name?: string })
 }
 
+function expectFixtureExited(pid: number, root: string): void {
+  try {
+    process.kill(pid, 0)
+  } catch (error: unknown) {
+    expect(error).toMatchObject({ code: 'ESRCH' })
+    return
+  }
+  if (process.platform !== 'win32') {
+    expect.fail(`expected fixture pid ${pid} to have exited (ESRCH)`)
+  }
+  // Windows aggressively recycles dead PIDs across concurrent Vitest workers;
+  // a live PID is a leak only if its command line still belongs to this root.
+  const commandLine = execFileSync(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-Command', `(Get-CimInstance Win32_Process -Filter "ProcessId = ${pid}").CommandLine`],
+    { encoding: 'utf8' },
+  ).trim()
+  if (commandLine.toLowerCase().includes(root.toLowerCase())) {
+    expect.fail(`expected fixture pid ${pid} (${commandLine}) to have exited`)
+  }
+}
+
 it('requires a browser mode and validates launch and attachment settings', () => {
   expect(BrowserMcpConfig({ mode: 'launch' })).toEqual({ mode: 'launch', headless: true })
   expect(BrowserMcpConfig({ mode: 'launch', headless: false, executablePath: '/chromium', toolCallTimeoutMs: 12 })).toMatchObject({ headless: false, toolCallTimeoutMs: 12 })
@@ -244,7 +267,7 @@ describe('Session MCP Loader composition', () => {
     expect(ctx.browserUse.providerName).toBeUndefined()
     const closed = await events(root)
     for (const { pid } of closed.filter(event => event.event === 'start')) {
-      expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }))
+      expectFixtureExited(pid, root)
     }
   })
 
@@ -333,7 +356,7 @@ describe('Session MCP Loader composition', () => {
     const failedEvents = await events(failed.root)
     expect(failedEvents.filter(event => event.event === 'initialize')).toHaveLength(1)
     for (const { pid } of failedEvents.filter(event => event.event === 'start')) {
-      expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }))
+      expectFixtureExited(pid, failed.root)
     }
     const held = await load(false, 'hold')
     const pendingOwner = held.ctx.agents.create({ sessionId: SessionId('pending') })
@@ -343,7 +366,7 @@ describe('Session MCP Loader composition', () => {
     await interrupted
     expect(held.ctx.agents.get(SessionId('pending'))).toBeUndefined()
     for (const { pid } of (await events(held.root)).filter(event => event.event === 'start')) {
-      expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }))
+      expectFixtureExited(pid, held.root)
     }
   })
 
@@ -353,7 +376,7 @@ describe('Session MCP Loader composition', () => {
     await warm(ctx, owner.agent)
     const servingPid = (await events(root)).find(event => event.event === 'initialize')!.pid
     await execute(ctx, owner.agent, 'mcp__browser-fixture__disconnect')
-    await vi.waitFor(() => { expect(() => process.kill(servingPid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' })) })
+    await vi.waitFor(() => { expectFixtureExited(servingPid, root) })
     await warm(ctx, owner.agent)
     expect((await events(root)).filter(event => event.event === 'initialize')).toHaveLength(1)
     expect((await execute(ctx, owner.agent)).isError).toBe(true)
@@ -516,7 +539,7 @@ describe('Session MCP Loader composition', () => {
     expect(ctx.tools.schemas(initializing)).toEqual([])
     expect((await execute(ctx, initializing)).isError).toBe(true)
     for (const { pid } of (await events(root)).filter(event => event.event === 'start')) {
-      expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }))
+      expectFixtureExited(pid, root)
     }
     await writeFile(join(root, 'release'), '')
     const successor = await ctx.agents.create({ sessionId: initializing.id })
@@ -543,7 +566,7 @@ describe('Session MCP Loader composition', () => {
     expect(ctx.tools.schemas(initializing)).toEqual([])
     expect((await execute(ctx, initializing)).isError).toBe(true)
     for (const { pid } of (await events(root)).filter(event => event.event === 'start')) {
-      expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }))
+      expectFixtureExited(pid, root)
     }
   })
 
@@ -592,7 +615,7 @@ describe('Session MCP Loader composition', () => {
     expect(ctx.agents.get(sessionId)).toBeUndefined()
     expect(ctx.sessions.get(sessionId)).toBeUndefined()
     for (const { pid } of (await events(root)).filter(event => event.event === 'start')) {
-      expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }))
+      expectFixtureExited(pid, root)
     }
 
     let resumed = false
