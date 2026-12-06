@@ -347,6 +347,9 @@ jobs:
               sudo apt-get install -y --no-install-recommends fonts-noto-cjk
             '; then exit 0; fi
             echo "CJK font install attempt $attempt failed; repairing dpkg state and retrying on a fresh connection"
+            sudo pkill -TERM -x apt-get || true
+            sleep 2
+            sudo pkill -KILL -x apt-get || true
             sudo dpkg --configure -a || true
             sudo apt-get install -f -y || true
             sleep 15
@@ -441,6 +444,9 @@ jobs:
           for attempt in 1 2 3; do
             if timeout -k 30 240 pnpm --filter @deepseek-ai/dsh-benchmarks exec playwright install --with-deps chromium; then exit 0; fi
             echo "playwright install attempt $attempt failed; repairing dpkg state and retrying on a fresh connection"
+            sudo pkill -TERM -x apt-get || true
+            sleep 2
+            sudo pkill -KILL -x apt-get || true
             sudo dpkg --configure -a || true
             sudo apt-get install -f -y || true
             sleep 15
@@ -816,6 +822,9 @@ jobs:
           for attempt in 1 2 3; do
             if timeout -k 30 240 pnpm --filter @deepseek-ai/dsh-web-frontend exec playwright install --with-deps chromium webkit firefox; then exit 0; fi
             echo "playwright install attempt $attempt failed; repairing dpkg state and retrying on a fresh connection"
+            sudo pkill -TERM -x apt-get || true
+            sleep 2
+            sudo pkill -KILL -x apt-get || true
             sudo dpkg --configure -a || true
             sudo apt-get install -f -y || true
             sleep 15
@@ -1301,6 +1310,9 @@ jobs:
           for attempt in 1 2 3; do
             if timeout -k 30 240 pnpm --filter @deepseek-ai/dsh-web-frontend exec playwright install --with-deps chromium webkit firefox; then exit 0; fi
             echo "playwright install attempt $attempt failed; repairing dpkg state and retrying on a fresh connection"
+            sudo pkill -TERM -x apt-get || true
+            sleep 2
+            sudo pkill -KILL -x apt-get || true
             sudo dpkg --configure -a || true
             sudo apt-get install -f -y || true
             sleep 15
@@ -1418,6 +1430,9 @@ jobs:
           for attempt in 1 2 3; do
             if timeout -k 30 240 pnpm --filter @deepseek-ai/dsh-web-frontend exec playwright install --with-deps chromium webkit firefox; then exit 0; fi
             echo "playwright install attempt $attempt failed; repairing dpkg state and retrying on a fresh connection"
+            sudo pkill -TERM -x apt-get || true
+            sleep 2
+            sudo pkill -KILL -x apt-get || true
             sudo dpkg --configure -a || true
             sudo apt-get install -f -y || true
             sleep 15
@@ -1668,6 +1683,9 @@ jobs:
           for attempt in 1 2 3; do
             if timeout -k 30 240 bash -c 'install_wine'; then exit 0; fi
             echo "wine install attempt $attempt failed; repairing dpkg state and retrying on a fresh connection"
+            sudo pkill -TERM -x apt-get || true
+            sleep 2
+            sudo pkill -KILL -x apt-get || true
             sudo dpkg --configure -a || true
             sudo apt-get install -f -y || true
             sleep 15

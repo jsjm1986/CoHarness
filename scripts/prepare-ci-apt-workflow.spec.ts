@@ -50,11 +50,18 @@ function verifyConsumers(workflow: Workflow, expectedCount: number): void {
   const consumers = aptConsumers(workflow)
   expect(consumers.length).toBe(expectedCount)
   for (const { index, step, steps } of consumers) {
-    // Retried installs cap each attempt inside the run block and carry a
-    // larger step budget; single-shot consumers keep the 5m bound.
+    // Retried installs cap each attempt inside the run block, terminate any
+    // orphaned root apt-get holding /var/lib/apt/lists/lock before dpkg repair,
+    // and carry a larger step budget; single-shot consumers keep the 5m bound.
     const retried = typeof step.run === 'string' && step.run.includes('for attempt in')
     expect(step['timeout-minutes'], `${String(step.name)} must carry the ${retried ? 20 : 5}m provisioning budget`)
       .toBe(retried ? 20 : 5)
+    if (retried && typeof step.run === 'string') {
+      const pkillIndex = step.run.indexOf('sudo pkill -TERM -x apt-get')
+      const dpkgIndex = step.run.indexOf('sudo dpkg --configure -a')
+      expect(pkillIndex, `${String(step.name)} must terminate orphaned root apt-get before dpkg repair`).toBeGreaterThan(-1)
+      expect(pkillIndex).toBeLessThan(dpkgIndex)
+    }
     const prior = steps[index - 1]
     expect(prior !== undefined && isPrepareStep(prior), `preparation must run immediately before ${String(step.name)}`).toBe(true)
     expect(norm(prior?.if), `preparation condition must match ${String(step.name)}`).toBe(norm(step.if))
