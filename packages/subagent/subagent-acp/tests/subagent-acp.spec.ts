@@ -191,11 +191,15 @@ describe('disposeAcpChild (the backend-owned teardown ladder over seam verbs)', 
       }
     }))
   })
+  // Direct spawnSubprocess uses taskkill.exe bounded by graceMs on Windows,
+  // where a 200 ms budget can kill taskkill.exe mid-cold-start under CI load;
+  // POSIX keeps 200 ms for the SIGTERM -> SIGKILL tier-3 test.
+  const NODE_GRACE_MS = process.platform === 'win32' ? 10_000 : 200
   const node = (source: string, stdin: 'pipe' | 'ignore' = 'pipe') => spawnSubprocess({
     argv: [process.execPath, '--input-type=module', '--eval', source],
     cwd: process.cwd(),
     stdio: { stdin, stdout: { maxBytes: 1000 }, stderr: { maxBytes: 1000 } },
-    graceMs: 200,
+    graceMs: NODE_GRACE_MS,
   })
   const expectHostTermination = (outcome: SubprocessOutcome, posixSignal: NodeJS.Signals): void => {
     if (process.platform === 'win32') {
@@ -332,7 +336,7 @@ describe('disposeAcpChild (the backend-owned teardown ladder over seam verbs)', 
       argv: [process.execPath, '--input-type=module', '--eval', ''],
       cwd: '/nonexistent-dir-dsh-acp-ladder-test',
       stdio: { stdin: 'ignore', stdout: { maxBytes: 1000 }, stderr: { maxBytes: 1000 } },
-      graceMs: 200,
+      graceMs: NODE_GRACE_MS,
     })
     await expect(disposeAcpChild(child, 1_000)).resolves.toBeUndefined()
     await expect(child.done).rejects.toThrow()
