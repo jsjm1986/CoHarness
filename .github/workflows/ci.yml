@@ -341,8 +341,8 @@ jobs:
           exit "$sandbox_status"
 
       # pdf-resource-smoke paints a non-embedded CID font through @napi-rs/canvas's
-      # fontconfig fallback; ubuntu-26.04 runner images dropped the CJK faces the
-      # fallback resolved on 24.04.
+      # /usr/share/fonts loader; ubuntu-26.04 runner images dropped the CJK faces
+      # that were present on 24.04.
       - uses: ./.github/actions/prepare-ci-apt
       - name: Install CJK font faces
         timeout-minutes: 20

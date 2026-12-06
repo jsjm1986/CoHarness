@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for 2026-12-06-linux-scope-pre-start-establishment.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-06-linux-scope-pre-start-establishment.md
+document:
+  en: c2affbc1c594de843713df50720d15a34e90ce4c
+  zh: 12048f0a152cbc6eaae119c9d8fc8ee84d6bc7aa
+/agent-note-require-post-start-scope-evidence-before-treating-linux-scopes-as-exited:
+  en: 0da2cceadcfa5d6d
+  zh: c63672788bbcf2d4
+/agent-note-require-post-start-scope-evidence-before-treating-linux-scopes-as-exited/problem:
+  en: e4404dc119d01212
+  zh: 9497e3430001d305
+/agent-note-require-post-start-scope-evidence-before-treating-linux-scopes-as-exited/decision:
+  en: 0a628980fe4d064a
+  zh: 0cccfdd3a5cf9f8a
+/agent-note-require-post-start-scope-evidence-before-treating-linux-scopes-as-exited/alternatives-considered:
+  en: 8e0f25543d146e7a
+  zh: 9b18f6449149e7f8
+/agent-note-require-post-start-scope-evidence-before-treating-linux-scopes-as-exited/consequences:
+  en: 0aa22fd17bde54a0
+  zh: 16536ba266ddbb6c
+/agent-note-require-post-start-scope-evidence-before-treating-linux-scopes-as-exited/verification:
+  en: ad6558ad76109879
+  zh: f71006f3a19fa813
