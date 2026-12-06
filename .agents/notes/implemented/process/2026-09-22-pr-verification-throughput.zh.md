@@ -14,7 +14,7 @@ Status: implemented
 
 选择器比较冻结的已提交基线与候选，默认执行去重并集。保留的组同时包含当前场景成员和冻结清单，使新增消费者在影子执行期间仍受验证。报告区分旧、新和实际执行的选择。显式的候选策略试验不等于获准上线：切换默认值需要经过审查的提交，包含两批代表性实际验证、全部缩减依据，且没有未解释的漏选或扩张。冻结基线仅用于本次迁移，并随该切换退役。
 
-[本地预检](../../../../scripts/pr-preflight.ts)报告未提交与已提交范围、公开检查、生成物工作、双语配对和缺失引用。默认只读。`--check` 执行登记的机械检查，不执行产品库存；`--fix-generated` 仅调用登记的确定性生成器。两者均不确认译文语义或刷新预期输出。报告始终明确产品检查未执行；没有完整输入和环境身份的证据不可复用。
+[本地预检](../../../../scripts/pr-preflight.ts)报告未提交与已提交范围、公开检查（涉及 Gateway 时包含 `gateway/test:postgres`）、覆盖全部确定性源码面目录与图谱生成器的生成物工作、双语配对和缺失引用。默认只读。`--check` 针对变更路径执行与 CI 同构的登记机械检查（生成器、双语配对、变更文件类型感知 Oxlint、`verify-no-unknown-casts`、`verify-export-jsdoc`、`check-workspace-constraints`、`verify-coverage-exclusions`、`verify-test-honesty` 和活跃 Agent Note 检查），不执行产品库存；`--fix-generated` 仅调用登记的确定性生成器，并在不存在新增断言时清理已退役的 `no-unknown-casts` 基线条目。两者均不确认译文语义或刷新预期输出。报告始终明确产品检查未执行；没有完整输入和环境身份的证据不可复用。
 
 [Web fixture 准入](../../../../scripts/verify-web-fixtures.ts)在独立浏览器车道构建前解析选中的已录制 Session。运行时创建的 fixture（测试前置数据）仍由所属场景负责。本地完整检查图让 typed lint 等待生成的声明。独立检查继续报告各自的失败。
 

@@ -130,7 +130,7 @@ keyless [CI 工作流](../.github/workflows/ci.yml) 按影响范围选择 lane�
 
 ### 日常命令
 
-运行 `pnpm run pr:preflight --base <verified-base-ref>`，一起检查已提交和工作区变更。只读报告列出选中的 CI 检查、生成文件、双语配对与缺失入口；它不表示这些检查已通过，也不要求在本地重复全部 CI 工作。`--check` 运行列出的机械检查。`--fix-generated` 显式修复登记的确定性输出，留下可审查的差异；请手动更新译文，仅在审阅两种语言后确认指定配对。详见[验证提速决策](../.agents/notes/implemented/process/2026-09-22-pr-verification-throughput.zh.md)。
+运行 `pnpm run pr:preflight --base <verified-base-ref>`，一起检查已提交和工作区变更。只读报告列出选中的 CI 检查（涉及 Gateway 时包含 `gateway/test:postgres`）、生成文件、双语配对与缺失入口；它不表示产品检查已通过，也不要求在本地重复全部 CI 工作。`--check` 针对变更路径运行与 CI 同构的机械检查：登记的确定性目录与图谱生成器、双语配对、变更文件类型感知 Oxlint、`verify-no-unknown-casts`、`verify-export-jsdoc`、`check-workspace-constraints`、`verify-coverage-exclusions`、`verify-test-honesty` 以及活跃 Agent Note 检查。`--fix-generated` 显式修复登记的确定性输出并清理已退役的 `no-unknown-casts` 基线条目（存在新增 `unknown` 断言时仍会失败），留下可审查的差异；请手动更新译文，仅在审阅两种语言后确认指定配对。详见[验证提速决策](../.agents/notes/implemented/process/2026-09-22-pr-verification-throughput.zh.md)。
 
 根目录的[贡献者说明](../AGENTS.md#commands)概述常用命令，[`package.json`](../package.json) 与 [scripts/run-gates.ts](../scripts/run-gates.ts) 则负责当前脚本和门禁清单。请选择覆盖变更表面的最小检查集。文档变更在本地使用 `pnpm run test:docs`；`pnpm run doc-sync` 是 CI 负责的完整验收车道。包公开行为变更还需更新所属 README 或 JSDoc，而基于构建产物的检查需要先运行 `pnpm run build`。
 
