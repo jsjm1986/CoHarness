@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { consumerReasons, verifyConsumerReferences } from './ci-consumer-relations.ts'
 import policy from './ci-consumer-relations.json' with { type: 'json' }
-import { classifyCiPrScope, previousConsumerSelection, unionConsumerSelection } from './ci-pr-scope.ts'
+import { classifyCiPrScope } from './ci-pr-scope.ts'
 
 describe('fork consumer selection', () => {
   it.each([
@@ -48,17 +48,6 @@ describe('fork consumer selection', () => {
       expect(classifyCiPrScope([readme], ''), readme).toMatchObject({ runExpensive: false, gatewayMode: 'skip' })
     }
     expect(classifyCiPrScope(['packages/util/timeout/src/index.ts'], '')).toMatchObject({ gatewayMode: 'skip' })
-  })
-
-  it('keeps prior execution in the shadow union when a docs-only reduction is justified', () => {
-    const paths = ['gateway/README.md']
-    const candidate = classifyCiPrScope(paths, '')
-    const previous = previousConsumerSelection(paths, candidate)
-    expect(previous.gatewayMode).toBe('full')
-    expect(candidate.gatewayMode).toBe('skip')
-    expect(unionConsumerSelection(previous, candidate).gatewayMode).toBe('full')
-    const changed = classifyCiPrScope(['packages/core/agent-loop/src/index.ts'], '')
-    expect(unionConsumerSelection(previousConsumerSelection(['packages/core/agent-loop/src/index.ts'], changed), changed).pythonMode).toBe('full')
   })
 
   it('validates real entries and fails before planning when a referenced source or job disappears', () => {

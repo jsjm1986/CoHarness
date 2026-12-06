@@ -404,17 +404,45 @@ describe('web verification tier selection', () => {
     expect(web(['vitest.shared.ts'])).toMatchObject({ snapshotMode: 'full' })
   })
 
-  it('routes scenario-only changes to their exact entries plus every smoke', () => {
+  it('routes scenario-only changes to their exact entries plus every smoke without unrelated Node coverage', () => {
     expect(web(['apps/web/tests/goal-bar.e2e.ts'])).toMatchObject({
+      runExpensive: false,
+      reason: 'consumer-only',
+      coverageMode: 'skip',
+      compatMode: 'skip',
+      windowsMode: 'skip',
       snapshotMode: 'focused',
       webGroups: [],
       webScenarios: exactScenarioFiles(policy, ['goal-bar.e2e.ts']),
     })
     expect(web(['apps/web/tests/workbench.e2e.ts'])).toMatchObject({
+      runExpensive: false,
+      coverageMode: 'skip',
       snapshotMode: 'focused',
       webGroups: [],
       webScenarios: exactScenarioFiles(policy, ['workbench.e2e.ts']),
     })
+    expect(web(['apps/web/tests/admin-responsive-pages.e2e.ts', 'docs/testing.md'])).toMatchObject({
+      runExpensive: false,
+      coverageMode: 'skip',
+      compatMode: 'skip',
+      windowsMode: 'skip',
+      snapshotMode: 'focused',
+      webScenarios: exactScenarioFiles(policy, ['admin-responsive-pages.e2e.ts']),
+    })
+    // Unit specs, shared test helpers, and model-visible docs under apps/web/tests/
+    // remain full Node runtime inputs.
+    for (const fullInput of [
+      'apps/web/tests/aria-normalize.spec.ts',
+      'apps/web/tests/aria-normalize.ts',
+      'apps/web/tests/skill-readable-text.ts',
+      'apps/web/tests/AGENTS.md',
+    ]) {
+      expect(web([fullInput]), fullInput).toMatchObject({
+        runExpensive: true,
+        coverageMode: 'full',
+      })
+    }
   })
 
   it('routes the shared ACP edit fixture to its real browser consumer', () => {

@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/process/2026-12-06-ci-browser-matrix-and-fast-slow-gating.md
 document:
-  en: 1aeb163e278f38bc98b673cfff1146246da242a9
-  zh: 4e20292da842012137be8f98032e4f38de1efb41
+  en: d4e6f0b4453bf162340cd21c54a4bd9623c4285e
+  zh: 6d98b15b2c6b9bc27e5dbb2da84a242ceaee7629
 /agent-note-complete-ci-playwright-browser-matrix-focused-admin-ui-dependencies-and-static-first-proof-gating:
   en: 61f31c29658e6e49
   zh: 51a4e18786796949
@@ -12,8 +12,8 @@ document:
   en: 2341744012858324
   zh: 71a4ca0a2780dc54
 /agent-note-complete-ci-playwright-browser-matrix-focused-admin-ui-dependencies-and-static-first-proof-gating/decision:
-  en: ce8f0321f4c9bca9
-  zh: 7136b11d5aa514f4
+  en: 9943b4e890441cae
+  zh: c6a1b885cbafb5c2
 /agent-note-complete-ci-playwright-browser-matrix-focused-admin-ui-dependencies-and-static-first-proof-gating/alternatives-considered:
   en: 075e30612b385508
   zh: b66501c8d875f411
