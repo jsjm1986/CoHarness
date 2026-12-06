@@ -203,6 +203,15 @@ function renderShellExitStatus(
  * @param status - the exited session status (exit code and signal).
  * @returns the complete model-facing result.
  */
+function exitedSessionStatus(
+  ctx: Context,
+  owner: Agent,
+  id: TerminalSessionId,
+): { exitCode: number | null; signal: NodeJS.Signals | null } | undefined {
+  const status = ctx.terminals.list(owner).find(session => session.sessionId === id)?.status
+  return status?.kind === 'exited' ? status : undefined
+}
+
 async function respondToSessionExit(
   ctx: Context,
   shells: PersistentShells,
@@ -328,8 +337,8 @@ async function executeCommand(
     // settle the previous send while its exit event is still in flight, and
     // the echoed wrapper can then carry a marker end without status digits);
     // re-observing status before the next send closes that gap.
-    const status = ctx.terminals.list(owner).find(session => session.sessionId === id)?.status
-    if (status?.kind === 'exited') {
+    const status = exitedSessionStatus(ctx, owner, id)
+    if (status !== undefined) {
       return await respondToSessionExit(
         ctx, shells, owner, id, status, marker, wrapped, fallback, fallbackTruncated, config,
       )
@@ -402,6 +411,12 @@ async function executeCommand(
       while (complete === undefined && quiet < IN_FLIGHT_DRAIN_POLLS) {
         if (expired()) break
         await pause()
+        const drainedExit = exitedSessionStatus(ctx, owner, id)
+        if (drainedExit !== undefined) {
+          return await respondToSessionExit(
+            ctx, shells, owner, id, drainedExit, marker, wrapped, fallback, fallbackTruncated, config,
+          )
+        }
         const page = ctx.terminals.read(owner, id, { offset: 0, count: SCROLLBACK_PAGE_LINES })
         const next = retainedScrollback(ctx, owner, id, page)
         if (next.text.length > snapshot.text.length) {

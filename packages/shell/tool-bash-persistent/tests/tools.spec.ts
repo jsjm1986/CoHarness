@@ -103,6 +103,7 @@ type StubMode =
   | 'empty-page-after-latest'
   | 'paged-scrollback'
   | 'exit-after-send'
+  | 'drain-exit'
   | 'drain-completion'
   | 'drain-echoed-end'
   | 'drain-torn'
@@ -189,6 +190,16 @@ class StubPtySession implements TerminalBackendSession {
         return this.operation(Promise.resolve(this.result(output, 'stdin_read')))
       }
       return this.operation(Promise.resolve(this.result('', 'stdin_read')))
+    }
+    if (this.mode === 'drain-exit') {
+      // A fast `exit` settles prematurely on stdin_read while the shell's exit
+      // event is still in flight; the status flips to exited during the drain.
+      const start = /__DSH_PERSISTENT_BASH_START_[^_]+(?:-[^_]+)*__/.exec(request.text)?.[0]
+      const output = `${start ?? ''}\n`
+      this.scrollback += output
+      const settled = this.result(output, 'stdin_read')
+      setTimeout(() => { this.statusValue = { kind: 'exited', exitCode: 0, signal: null } }, 5)
+      return this.operation(Promise.resolve(settled))
     }
     if (this.mode === 'drain-completion') {
       // The end marker's bytes are still in flight when the premature
@@ -572,6 +583,16 @@ describe('tool-bash-persistent', () => {
     stub.sessions[0]!.mode = 'drain-echoed-end'
     const result = text(await call(ctx, owner, 'echoed'))
     expect(result).toBe('echoed output\n[Command finished with exit code 0]')
+  })
+
+  it('reports shell exit and resets when the shell exits during stdin_read draining', async () => {
+    const { ctx, owner, stub } = await setup({ backendType: 'stub' })
+    await call(ctx, owner, 'warm up')
+    stub.sessions[0]!.mode = 'drain-exit'
+    const result = text(await call(ctx, owner, 'exit'))
+    expect(result).toContain('[shell exited: code 0]')
+    expect(result).toContain('next bash call starts from the workspace')
+    expect(stub.sessions[0]?.closed).toContain('persistent bash shell exited')
   })
 
   it('falls back to partial output when the drained end marker has no status digits', async () => {

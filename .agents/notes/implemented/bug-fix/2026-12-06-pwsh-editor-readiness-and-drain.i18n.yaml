@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-06-pwsh-editor-readiness-and-drain.md
 document:
-  en: d0fb31fcf53b6e3a1f59ae80f9f9d76e41db19e5
-  zh: 32c55bdac7232aa54b4f0a652e682039bb580ab5
+  en: eb51eba4923fe5d734f7f8b4f0249e0566b363b6
+  zh: f260428f74e0065c4e884e3b3d9c7beb2ef68613
 /agent-note-gate-powershell-editor-readiness-on-osc-133-c-and-drain-to-a-real-status-marker:
   en: b3c46732641a1c91
   zh: 9e19509e1231e25d
@@ -12,8 +12,8 @@ document:
   en: 9b088724ccab9857
   zh: ed4ee01eec697b97
 /agent-note-gate-powershell-editor-readiness-on-osc-133-c-and-drain-to-a-real-status-marker/decision:
-  en: 4a468aacb7e48f52
-  zh: 5b21a097bf0b46fb
+  en: c06c0dde2e401d0d
+  zh: e0d437f5d091b5aa
 /agent-note-gate-powershell-editor-readiness-on-osc-133-c-and-drain-to-a-real-status-marker/alternatives-considered:
   en: 909a52b0e98e8cd8
   zh: 1d253ffb07bac5a7
