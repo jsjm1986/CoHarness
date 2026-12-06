@@ -1,5 +1,4 @@
 import { execFileSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
@@ -7,10 +6,7 @@ import { consumerReasons, verifyConsumerReferences } from './ci-consumer-relatio
 import { classifyCiPrProofs } from './ci-pr-proofs.ts'
 import scopePolicy from './ci-scope-policy.json' with { type: 'json' }
 import {
-  classifyFrozenCiPrScope, FROZEN_CI_SCOPE_COMMIT, FROZEN_CI_SCOPE_DATA_SHA256, type FrozenScopeInputs,
-} from './fixtures/pr-scope-baseline/classifier.ts'
-import {
-  exactScenarioFiles, expandPackageGroups, focusedScenarioFiles, loadWebTestPolicy, scanGoldenOwners,
+  exactScenarioFiles, expandPackageGroups, loadWebTestPolicy, scanGoldenOwners,
   verifiedWebScenarioFiles, WEB_TESTS_ROOT, type WebTestPolicy,
 } from './web-test-policy.ts'
 
@@ -450,129 +446,22 @@ export function classifyCiPrScope(
   }
 }
 
-/** One stable selection change, classified as added or removed validation. */
-export interface CiScopeChange {
-  readonly lane: string
-  readonly from: string | readonly string[]
-  readonly to: string | readonly string[]
-  readonly reason: string
-}
-
-/** Candidate decisions beside the immutable migration baseline and the actual execution plan. */
+/** Authoritative scope selection plan for the active candidate policy. */
 export interface CiPrScopePlans {
-  readonly baselineCommit: string
-  readonly baselineStatus: 'available' | 'unavailable'
-  readonly baselineError?: string
-  readonly policy: 'shadow' | 'candidate'
-  readonly executionSource: 'shadow-union' | 'candidate-experiment'
-  readonly previous: CiPrScope
+  readonly policy: 'candidate'
+  readonly executionSource: 'candidate'
   readonly candidate: CiPrScope
   readonly execution: CiPrScope
-  readonly changes: { readonly added: readonly CiScopeChange[]; readonly removed: readonly CiScopeChange[] }
-}
-
-function frozenScopeInputs(root: string): FrozenScopeInputs {
-  execFileSync('git', ['cat-file', '-e', `${FROZEN_CI_SCOPE_COMMIT}^{commit}`], {
-    cwd: root, stdio: 'pipe', timeout: 10_000,
-  })
-  const bytes = readFileSync(resolve(root, 'scripts/fixtures/pr-scope-baseline/inputs.json'))
-  if (createHash('sha256').update(bytes).digest('hex') !== FROZEN_CI_SCOPE_DATA_SHA256) {
-    throw new Error('ci-pr-scope: frozen baseline inputs do not match their committed digest')
-  }
-  // The digest pins the complete reviewed JSON, including its field types.
-  return JSON.parse(bytes.toString('utf8')) as FrozenScopeInputs
-}
-
-function browserScenarios(scope: CiPrScope, policy: WebTestPolicy): readonly string[] {
-  if (scope.snapshotMode === 'full') return Object.keys(policy.scenarios).sort()
-  if (scope.snapshotMode !== 'focused') return []
-  return scope.webScenarios.length > 0
-    ? exactScenarioFiles(policy, scope.webScenarios)
-    : focusedScenarioFiles(policy, scope.webGroups)
-}
-
-function scopeChanges(
-  previous: CiPrScope, previousRuntime: CiPrScope, candidate: CiPrScope,
-  policy: WebTestPolicy, previousPolicy: WebTestPolicy, paths: readonly string[],
-): CiPrScopePlans['changes'] {
-  const added: CiScopeChange[] = []
-  const removed: CiScopeChange[] = []
-  const coverageRank = { skip: 0, scoped: 1, full: 2 }
-  if (previous.coverageMode !== candidate.coverageMode) {
-    const changes = coverageRank[candidate.coverageMode] > coverageRank[previous.coverageMode] ? added : removed
-    const accompanyingProse = previous.coverageMode === 'full' && candidate.coverageMode === 'scoped'
-      && candidate.reason === 'scoped' && paths.some(isInertProsePath)
-      && runtimeInputPaths(paths).every(path => isScopedPath(path) && isKnownScopedPackagePath(path))
-    changes.push({ lane: 'coverage', from: previous.coverageMode, to: candidate.coverageMode,
-      reason: changes === added ? 'runtime-input-policy' : accompanyingProse ? 'accompanying-inert-prose' : 'unexplained' })
-  }
-  const before = new Set(browserScenarios(previous, previousPolicy))
-  const after = new Set(browserScenarios(candidate, policy))
-  const addedScenarios = [...after].filter(file => !before.has(file)).sort()
-  const removedScenarios = [...before].filter(file => !after.has(file)).sort()
-  const proseOnlyBrowserExpansion = paths.some(isInertProsePath)
-    && JSON.stringify(browserScenarios(previousRuntime, policy)) === JSON.stringify([...after].sort())
-  if (addedScenarios.length > 0) added.push({ lane: 'web', from: [], to: addedScenarios, reason: 'browser-input-policy' })
-  if (removedScenarios.length > 0) removed.push({ lane: 'web', from: removedScenarios, to: [],
-    reason: candidate.webScenarios.length > 0 ? 'exact-scenario-owners-and-smokes'
-      : proseOnlyBrowserExpansion ? 'accompanying-inert-prose' : 'unexplained' })
-  for (const lane of ['compatMode', 'windowsMode', 'pythonMode', 'gatewayMode', 'adminUiMode', 'androidMode'] as const) {
-    if (previous[lane] === candidate[lane]) continue
-    const changes = candidate[lane] === 'full' ? added : removed
-    const claimed = paths.filter(path => lane === 'gatewayMode' ? isGatewayPath(path) : lane === 'adminUiMode' ? isAdminUiPath(path) : lane === 'androidMode' && isAndroidPath(path))
-    const inertConsumer = claimed.length > 0 && claimed.every(isInertProsePath)
-    changes.push({ lane, from: previous[lane], to: candidate[lane],
-      reason: changes === added ? 'consumer-input-policy' : inertConsumer ? 'inert-consumer-documentation' : 'unexplained' })
-  }
-  if (previous.runExpensive !== candidate.runExpensive) {
-    const changes = candidate.runExpensive ? added : removed
-    changes.push({ lane: 'runtime-consumers', from: String(previous.runExpensive), to: String(candidate.runExpensive),
-      reason: changes === added ? 'runtime-input-policy' : 'unexplained' })
-  }
-  return { added, removed }
-}
-
-function executionUnion(previous: CiPrScope, candidate: CiPrScope, policy: WebTestPolicy, previousPolicy: WebTestPolicy): CiPrScope {
-  const coverageMode = previous.coverageMode === 'full' || candidate.coverageMode === 'full' ? 'full'
-    : previous.coverageMode === 'scoped' || candidate.coverageMode === 'scoped' ? 'scoped' : 'skip'
-  const fullBrowser = previous.snapshotMode === 'full' || candidate.snapshotMode === 'full'
-  const previousScenarios = browserScenarios(previous, previousPolicy)
-  // A retained group also owns scenarios added since the frozen baseline.
-  // Shadow execution keeps both inventories until the reviewed switch.
-  const scenarios = [...new Set([
-    ...previousScenarios, ...browserScenarios(previous, policy), ...browserScenarios(candidate, policy),
-  ])].sort()
-  const changedGroups = JSON.stringify(previousScenarios) !== JSON.stringify(browserScenarios(previous, policy))
-  const exact = !fullBrowser && scenarios.length > 0
-    && (changedGroups || previous.webScenarios.length > 0 || candidate.webScenarios.length > 0)
-  const snapshotMode = fullBrowser ? 'full' : scenarios.length > 0 ? 'focused'
-    : previous.snapshotMode === 'scoped' || candidate.snapshotMode === 'scoped' ? 'scoped' : 'skip'
-  const unionMode = (before: 'skip' | 'full', after: 'skip' | 'full'): 'skip' | 'full' =>
-    before === 'full' || after === 'full' ? 'full' : 'skip'
-  return {
-    ...candidate,
-    reason: coverageMode === 'full' && candidate.coverageMode !== 'full' ? 'full' : candidate.reason,
-    runExpensive: previous.runExpensive || candidate.runExpensive,
-    coverageMode,
-    snapshotMode,
-    webScenarios: exact ? scenarios : [],
-    webGroups: snapshotMode === 'focused' && !exact ? [...new Set([...previous.webGroups, ...candidate.webGroups])].sort() : [],
-    compatMode: unionMode(previous.compatMode, candidate.compatMode),
-    windowsMode: unionMode(previous.windowsMode, candidate.windowsMode),
-    pythonMode: unionMode(previous.pythonMode, candidate.pythonMode),
-    gatewayMode: unionMode(previous.gatewayMode, candidate.gatewayMode),
-    adminUiMode: unionMode(previous.adminUiMode, candidate.adminUiMode),
-  }
 }
 
 /**
- * Compare complete selections while keeping the frozen/current union authoritative by default.
+ * Resolve the authoritative PR scope selection from the current checked-in policy.
  * @param paths - Complete changed paths, including both sides of renames.
  * @param diff - Zero-context patch used for the action-pin decision.
- * @param root - Candidate source checkout and Git history.
- * @param environment - `DSH_CI_SCOPE_POLICY` may be exactly `shadow` or `candidate`; omission keeps shadow mode.
- * @returns Stable baseline, candidate, execution, and explained additions/reductions; absent history retains full validation.
- * @throws If the current policy or a referenced current entry is invalid, or the execution policy is unknown.
+ * @param root - Candidate source checkout root.
+ * @param environment - `DSH_CI_SCOPE_POLICY` may be omitted or `candidate`; any other value fails loud.
+ * @returns The validated candidate selection used directly as the execution plan.
+ * @throws If the current policy or a referenced current entry is invalid, or `DSH_CI_SCOPE_POLICY` is unsupported.
  */
 export function resolveCiPrScopePlans(
   paths: readonly string[],
@@ -580,9 +469,9 @@ export function resolveCiPrScopePlans(
   root = resolve(import.meta.dirname, '..'),
   environment: NodeJS.ProcessEnv = process.env,
 ): CiPrScopePlans {
-  const policy = environment.DSH_CI_SCOPE_POLICY ?? 'shadow'
-  if (policy !== 'shadow' && policy !== 'candidate') {
-    throw new Error('ci-pr-scope: DSH_CI_SCOPE_POLICY must be exactly shadow or candidate')
+  const policy = environment.DSH_CI_SCOPE_POLICY ?? 'candidate'
+  if (policy !== 'candidate') {
+    throw new Error('ci-pr-scope: DSH_CI_SCOPE_POLICY must be omitted or candidate; the temporary shadow baseline has been retired')
   }
   verifyConsumerReferences(root)
   const webPolicy = loadWebTestPolicy(root)
@@ -590,39 +479,11 @@ export function resolveCiPrScopePlans(
   const clients = clientSurfacePackages(root)
   const owners = scanGoldenOwners(root)
   const candidate = classifyCiPrScope(paths, diff, clients, webPolicy, owners)
-  let previous: CiPrScope
-  let previousRuntime: CiPrScope
-  let previousPolicy = webPolicy
-  let baselineError: string | undefined
-  try {
-    const inputs = frozenScopeInputs(root)
-    previous = { ...classifyFrozenCiPrScope(paths, diff, inputs), webScenarios: [] }
-    previousRuntime = { ...classifyFrozenCiPrScope(runtimeInputPaths(paths), diff, inputs), webScenarios: [] }
-    previousPolicy = inputs.webPolicy
-    if (previous.snapshotMode === 'focused') {
-      // Removed historical entries cannot silently narrow the migration comparison.
-      for (const scenario of browserScenarios(previous, previousPolicy)) {
-        if (!Object.hasOwn(webPolicy.scenarios, scenario)) throw new Error(`ci-pr-scope: frozen scenario is absent: ${scenario}`)
-      }
-      browserScenarios(previous, webPolicy)
-    }
-  } catch (error) {
-    baselineError = error instanceof Error ? error.message : String(error)
-    previousPolicy = webPolicy
-    previous = { ...classifyCiPrScope([], '', clients, webPolicy, owners),
-      changedSourceFiles: candidate.changedSourceFiles, changedPackageFiles: candidate.changedPackageFiles }
-    previousRuntime = previous
-  }
   return {
-    baselineCommit: FROZEN_CI_SCOPE_COMMIT,
-    baselineStatus: baselineError === undefined ? 'available' : 'unavailable',
-    ...baselineError === undefined ? {} : { baselineError },
     policy,
-    executionSource: policy === 'shadow' ? 'shadow-union' : 'candidate-experiment',
-    previous,
+    executionSource: 'candidate',
     candidate,
-    execution: policy === 'shadow' ? executionUnion(previous, candidate, webPolicy, previousPolicy) : candidate,
-    changes: scopeChanges(previous, previousRuntime, candidate, webPolicy, previousPolicy, paths),
+    execution: candidate,
   }
 }
 
@@ -647,7 +508,7 @@ function main(): void {
     ...plans, executed: result, proofs,
     optionalConsumers: { android: { policy: 'diff-scoped', suite: 'android-audit', affectedRules: plans.candidate.consumerReasons.android } },
   }, null, 2) + '\n')
-  console.error(`ci-pr-scope: decision=${plans.executionSource}, baseline=${plans.baselineStatus}`)
+  console.error(`ci-pr-scope: decision=${plans.executionSource}`)
   if (result.snapshotMode === 'focused') {
     console.error(result.webScenarios.length > 0
       ? `ci-pr-scope: focused web verification for scenarios ${JSON.stringify(result.webScenarios)}`

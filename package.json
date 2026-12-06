@@ -120,7 +120,6 @@
     "release:vendor": "tsx scripts/release/bump.ts --family vendor",
     "release:verify": "tsx scripts/release/verify.ts",
     "release:verify-packed-install": "tsx scripts/release/verify-packed-install.ts",
-    "replay:ci-scope": "tsx scripts/replay-ci-scope.ts",
     "rescope-vendor": "tsx scripts/rescope-vendor.ts",
     "rescope-vendor:check": "tsx scripts/rescope-vendor.ts --check",
     "summarize:expected": "tsx scripts/summarize-expected-changes.ts",

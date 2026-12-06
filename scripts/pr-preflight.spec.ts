@@ -86,10 +86,10 @@ function fixture(): { root: string; base: string } {
 
 function invoke(root: string, args: string[]) {
   return spawnSync(process.execPath, [tsx, cli, ...args], { cwd: root, encoding: 'utf8', timeout: 30_000,
-    env: { ...process.env, DSH_CI_SCOPE_POLICY: 'candidate' }, maxBuffer: 8 * 1024 * 1024 })
+    env: { ...process.env }, maxBuffer: 8 * 1024 * 1024 })
 }
 function plan(base: string, root: string): PrPreflightReport {
-  return planPrPreflight(base, root, { DSH_CI_SCOPE_POLICY: 'candidate' })
+  return planPrPreflight(base, root, {})
 }
 function state(root: string): { head: string; index: string; status: string } {
   return { head: git(root, 'rev-parse', 'HEAD'), index: readFileSync(join(root, '.git/index')).toString('base64'), status: git(root, 'status', '--porcelain=v2', '-z') }
@@ -199,16 +199,15 @@ describe('local PR preflight', () => {
     expect(state(root)).toEqual(before)
   })
 
-  it('keeps the conservative shadow execution visible when a private clone lacks the frozen history', () => {
+  it('uses candidate selection by default in a fresh worktree without requiring historical migration baselines', () => {
     const { root, base } = fixture()
     write(root, 'docs/guide.md', '# Revised guide\n')
     const report = planPrPreflight(base, root, {})
     expect(report.diagnostics).toEqual([])
-    expect(report.selectionPlans).toMatchObject({ policy: 'shadow', baselineStatus: 'unavailable',
-      executionSource: 'shadow-union', candidate: { reason: 'docs-only', coverageMode: 'skip' }, execution: { coverageMode: 'full' } })
+    expect(report.selectionPlans).toMatchObject({ policy: 'candidate',
+      executionSource: 'candidate', candidate: { reason: 'docs-only', coverageMode: 'skip' }, execution: { coverageMode: 'skip' } })
     expect(report.runtimeSelection).toEqual(report.selectionPlans?.execution)
-    expect(report.requiredCommands.some(command => command.id === 'coverage')).toBe(true)
-    expect(report.selectionPlans?.changes.removed.length).toBeGreaterThan(0)
+    expect(report.requiredCommands.some(command => command.id === 'coverage')).toBe(false)
   })
 
   it('rejects a stale generated alias, then repairs only the registered output when explicitly requested', { timeout: 30_000 }, () => {
@@ -307,9 +306,9 @@ describe('local PR preflight', () => {
   it('marks gateway/test:postgres as local when HGW_TEST_DATABASE_URL is configured and ci otherwise', () => {
     const { root, base } = fixture()
     write(root, 'gateway/src/runtime-api.ts', '// changed gateway\n')
-    const withoutDb = planPrPreflight(base, root, { DSH_CI_SCOPE_POLICY: 'candidate' })
+    const withoutDb = planPrPreflight(base, root, {})
     expect(withoutDb.requiredCommands.find(command => command.id === 'gateway/test:postgres')).toMatchObject({ owner: 'ci' })
-    const withDb = planPrPreflight(base, root, { DSH_CI_SCOPE_POLICY: 'candidate', HGW_TEST_DATABASE_URL: 'postgres://localhost/test' })
+    const withDb = planPrPreflight(base, root, { HGW_TEST_DATABASE_URL: 'postgres://localhost/test' })
     expect(withDb.requiredCommands.find(command => command.id === 'gateway/test:postgres')).toMatchObject({ owner: 'local' })
   })
 })
