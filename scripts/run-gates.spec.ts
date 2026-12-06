@@ -1371,3 +1371,16 @@ it('builds Admin artifacts only for focused groups that execute its browser scen
     expect(gates.find(gate => gate.id === 'web-snapshot-focused')?.needs).toEqual(['build', ...included ? ['admin-build'] : []])
   }
 })
+
+it('builds Admin artifacts for focused admin-* scenarios even when web_groups is empty', () => {
+  const smoke = ['built-boot.snapshot.ts', 'cold-blank-session.e2e.ts', 'scaffold-hermetic.e2e.ts', 'shipped-composition.e2e.ts', 'vite-entry.e2e.ts']
+  for (const [scenario, included] of [
+    ['admin-responsive-pages.e2e.ts', true],
+    ['plugin-administration.e2e.ts', true],
+    ['toolbar-buttons.e2e.ts', false],
+  ] as const) {
+    const gates = withPnpmEntrypoint(() => withEnv('DSH_WEB_SCENARIOS', JSON.stringify([...smoke, scenario]), () => gatesForMode('ci-web-focused')))
+    expect(gates.some(gate => gate.id === 'admin-build'), scenario).toBe(included)
+    expect(gates.find(gate => gate.id === 'web-snapshot-focused')?.needs, scenario).toEqual(['build', ...included ? ['admin-build'] : []])
+  }
+})

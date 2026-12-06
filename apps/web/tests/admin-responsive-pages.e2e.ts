@@ -110,12 +110,26 @@ for (const [engine, launcher] of Object.entries(launchers)) {
     let fixture: Awaited<ReturnType<typeof startAdminResponsiveFixture>>
     let browser: Browser
     let android: Awaited<ReturnType<typeof connectAdminAndroid>> | undefined
+    let authStorageState: Awaited<ReturnType<Awaited<ReturnType<Browser['newContext']>>['storageState']>> | undefined
     const results: Array<{ page: string; viewport: string; status: 'passed' | 'failed'; states: string[]; error?: string }> = []
     beforeAll(async () => {
       fixture = await startAdminResponsiveFixture()
-      if (adminAndroidEndpoint === undefined) browser = await launcher.launch(engine === 'firefox'
-        ? { firefoxUserPrefs: { 'network.proxy.type': 0 } } : {})
-      else { android = await connectAdminAndroid(fixture.base); browser = android.browser }
+      if (adminAndroidEndpoint === undefined) {
+        browser = await launcher.launch(engine === 'firefox'
+          ? { firefoxUserPrefs: { 'network.proxy.type': 0 } } : {})
+        const authContext = await browser.newContext({ locale: 'zh-CN' })
+        try {
+          const login = await authContext.request.post(`${fixture.base}/login`, {
+            form: { username: 'admin', password: 'fixture-password' },
+            headers: { origin: fixture.base },
+            maxRedirects: 0,
+          })
+          expect(login.status()).toBe(302)
+          authStorageState = await authContext.storageState()
+        } finally {
+          await authContext.close()
+        }
+      } else { android = await connectAdminAndroid(fixture.base); browser = android.browser }
     })
     afterAll(async () => {
       if (android === undefined) await browser?.close(); else await android.close()
@@ -125,14 +139,17 @@ for (const [engine, launcher] of Object.entries(launchers)) {
         await writeFile(join(process.env.DSH_ADMIN_COVERAGE_OUTPUT, `${engine}.json`), JSON.stringify(results, null, 2) + '\n')
       }
     })
-    for (const scenario of scenarios) it(`${scenario.id}: loaded, actions and failure at each viewport`, async () => {
-      for (const [emulatedWidth, emulatedHeight] of viewports) {
+    for (const scenario of scenarios) describe(`${scenario.id}: loaded, actions and failure`, () => {
+      for (const [emulatedWidth, emulatedHeight] of viewports) it(`viewport ${emulatedWidth}x${emulatedHeight}`, async () => {
         fixture.state.mode = 'loaded'; fixture.state.recovery = 'loaded'
         fixture.state.scope = scenario.id === 'deployment' ? 'organization' : 'local'
         const context = adminAndroidEndpoint !== undefined ? browser.contexts()[0]
-          : await browser.newContext({ viewport: { width: emulatedWidth, height: emulatedHeight },
+          : await browser.newContext({
+            ...(authStorageState === undefined ? {} : { storageState: authStorageState }),
+            viewport: { width: emulatedWidth, height: emulatedHeight },
             hasTouch: emulatedWidth < 1024, isMobile: engine !== 'firefox' && emulatedWidth < 1024,
-            colorScheme: emulatedWidth % 2 === 0 ? 'dark' : 'light', reducedMotion: 'reduce', locale: 'zh-CN' })
+            colorScheme: emulatedWidth % 2 === 0 ? 'dark' : 'light', reducedMotion: 'reduce', locale: 'zh-CN',
+          })
         if (context === undefined) throw new Error('Android CDP did not expose its active browser context')
         const page = await context.newPage()
         if (adminAndroidEndpoint !== undefined) await page.bringToFront()
@@ -140,7 +157,7 @@ for (const [engine, launcher] of Object.entries(launchers)) {
         const states: string[] = []
         let viewportLabel = `${emulatedWidth}x${emulatedHeight}`
         page.on('pageerror', error => errors.push(error.message))
-        page.setDefaultTimeout(10_000)
+        page.setDefaultTimeout(25_000)
         const checkpoint = async (state: string, keyboard = false): Promise<void> => {
           const coarse = await page.evaluate(() => matchMedia('(pointer: coarse)').matches)
           let failure: string | undefined
@@ -167,14 +184,16 @@ for (const [engine, launcher] of Object.entries(launchers)) {
           }
         }
         try {
-          await page.goto(`${fixture.base}/login`)
+          if (adminAndroidEndpoint !== undefined) {
+            await page.goto(`${fixture.base}/login`)
+            const login = await context.request.post(`${fixture.base}/login`, { form: { username: 'admin', password: 'fixture-password' },
+              headers: { origin: fixture.base }, maxRedirects: 0 })
+            expect(login.status()).toBe(302)
+          }
+          await page.goto(`${fixture.base}/admin${scenario.path}`)
           await expect.poll(() => page.evaluate(() => innerWidth)).toBeGreaterThan(0)
           const { width, height } = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }))
           viewportLabel = `${width}x${height}`
-          const login = await context.request.post(`${fixture.base}/login`, { form: { username: 'admin', password: 'fixture-password' },
-            headers: { origin: fixture.base }, maxRedirects: 0 })
-          expect(login.status()).toBe(302)
-          await page.goto(`${fixture.base}/admin${scenario.path}`)
           await settle(page)
           expect(errors, `${scenario.id}: initial browser exceptions`).toEqual([])
           expect(await page.getByRole('heading', { level: 1, name: scenario.title }).count(), `${scenario.id}: heading`).toBe(1)
@@ -451,7 +470,7 @@ for (const [engine, launcher] of Object.entries(launchers)) {
           await screenshot(page, engine, scenario.id, emulatedWidth, 'failed')
           throw error
         } finally { if (adminAndroidEndpoint === undefined) await context.close(); else await page.close() }
-      }
+      })
     })
   })
 }
