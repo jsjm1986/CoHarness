@@ -519,6 +519,7 @@ describe('CI workflow', () => {
     // ci-master.yml holds the master-only drills and benchmarks, so it carries
     // the same push exemption.
     expect(workflow.concurrency.group).toContain("github.event_name == 'schedule'")
+    expect(workflow.concurrency.group).toContain("github.event_name == 'workflow_dispatch'")
     expect(workflow.concurrency['cancel-in-progress']).toBe("${{ github.event_name != 'push' }}")
     expect(masterWorkflow.concurrency['cancel-in-progress']).toBe("${{ github.event_name != 'push' }}")
 
@@ -636,18 +637,18 @@ describe('CI workflow', () => {
     const sweep = workflowJob(workflow, 'web-snapshot-sweep')
     const adminSweep = workflowJob(workflow, 'web-admin-sweep')
 
-    for (const [name, job] of [
-      ['web-verification', webVerification],
-      ['full-audit', fullAudit],
-      ['web-snapshot-sweep', sweep],
-      ['web-admin-sweep', adminSweep],
+    for (const [name, job, expectedBrowsers] of [
+      ['web-verification', webVerification, 'chromium webkit firefox'],
+      ['full-audit', fullAudit, 'chromium webkit firefox'],
+      ['web-snapshot-sweep', sweep, 'chromium webkit firefox'],
+      ['web-admin-sweep', adminSweep, '${{ matrix.engine }}'],
     ] as const) {
       const steps = (job.steps as unknown[]).filter(isRecord)
       const playwrightSteps = steps.filter(step => typeof step.name === 'string' && step.name.includes('Playwright'))
       expect(playwrightSteps.length, name).toBeGreaterThan(0)
       for (const step of playwrightSteps) {
         expect(String(step.run), `${name}: ${String(step.name)}`).toContain('playwright install')
-        expect(String(step.run), `${name}: ${String(step.name)}`).toContain('chromium webkit firefox')
+        expect(String(step.run), `${name}: ${String(step.name)}`).toContain(expectedBrowsers)
       }
     }
 
@@ -1149,19 +1150,19 @@ const browserEvidenceOwners = [
   {
     job: 'full-audit',
     artifact: 'full-audit-failure-evidence-${{ github.run_attempt }}',
-    condition: 'failure()',
+    condition: 'failure() || cancelled()',
     consumers: ['Run full Linux audit'],
   },
   {
     job: 'web-snapshot-sweep',
     artifact: 'web-sweep-failure-evidence-${{ github.run_attempt }}',
-    condition: 'failure()',
+    condition: 'failure() || cancelled()',
     consumers: ['Run the consumer inventory with the browser snapshot'],
   },
   {
     job: 'web-admin-sweep',
     artifact: 'web-admin-sweep-failure-evidence-${{ matrix.engine }}-${{ github.run_attempt }}',
-    condition: 'failure()',
+    condition: 'failure() || cancelled()',
     consumers: ['Run Admin and Gateway entry sweep (${{ matrix.engine }})'],
   },
 ] as const

@@ -1,6 +1,8 @@
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { classifyCiPrScope, classifyWebVerification, clientSurfacePackages, resolveCiPrScopePlans } from './ci-pr-scope.ts'
+import {
+  classifyCiPrScope, classifyWebVerification, clientSurfacePackages, prScopeWebSweepNotice, resolveCiPrScopePlans,
+} from './ci-pr-scope.ts'
 import scopePolicy from './ci-scope-policy.json' with { type: 'json' }
 import { exactScenarioFiles, loadWebTestPolicy, scanGoldenOwners } from './web-test-policy.ts'
 
@@ -666,4 +668,11 @@ it('selects assembled Admin plugin verification without unrelated runtime matric
       adminUiMode: 'full', snapshotMode: 'focused', webGroups: ['settings'], webScenarios: [],
     })
   }
+})
+
+it('reminds browser-only PRs to dispatch web-sweep before merging cross-engine edits', () => {
+  expect(prScopeWebSweepNotice({ runExpensive: false, snapshotMode: 'focused' })).toContain('suite=web-sweep')
+  expect(prScopeWebSweepNotice({ runExpensive: false, snapshotMode: 'full' })).toContain('suite=web-sweep')
+  expect(prScopeWebSweepNotice({ runExpensive: false, snapshotMode: 'skip' })).toBeUndefined()
+  expect(prScopeWebSweepNotice({ runExpensive: true, snapshotMode: 'focused' })).toBeUndefined()
 })

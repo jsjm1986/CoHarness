@@ -30,11 +30,17 @@ on:
 # Negated rather than `== 'pull_request'` so workflow_dispatch keeps cancelling:
 # a re-dispatched runner benchmark holds up to 12 larger runners for 15 minutes
 # and shares this group with the drills on master, so queueing it would delay
-# them. Nightly `schedule` runs use an isolated group so a cron trigger never
-# cancels an in-flight `push` run on master. Bounds and rationale:
+# them. Nightly `schedule` and manual `workflow_dispatch` runs use isolated
+# groups so neither a cron trigger nor a manual dispatch ever cancels an
+# in-flight `push` run on master. Bounds and rationale:
 # .agents/notes/implemented/process/2026-07-26-ci-failover-runbook.md
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'schedule' && 'nightly' || github.ref }}
+  group: >-
+    ${{ github.workflow }}-${{
+      github.event_name == 'schedule' && 'nightly'
+      || (github.event_name == 'workflow_dispatch' && format('dispatch-{0}-{1}', inputs.suite, github.ref))
+      || github.ref
+    }}
   cancel-in-progress: ${{ github.event_name != 'push' }}
 
 permissions:
@@ -64,6 +70,7 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     name: PR scope / lane selection
+    timeout-minutes: 15
     outputs:
       run_expensive: ${{ steps.scope.outputs.run_expensive }}
       reason: ${{ steps.scope.outputs.reason }}
@@ -165,6 +172,7 @@ jobs:
           && 'dsh-ubuntu-24-04-16core'
           || 'ubuntu-latest' }}
     name: node 24 / static
+    timeout-minutes: 30
     env:
       DSH_EVIDENCE_JOB_NAME: "node 24 / static"
       DSH_EVIDENCE_ARTIFACT_NAME: gate-evidence-node-24-${{ github.run_attempt }}
@@ -245,6 +253,7 @@ jobs:
           && 'dsh-ubuntu-24-04-16core'
           || 'ubuntu-latest' }}
     name: node 24 / coverage
+    timeout-minutes: 120
     env:
       DSH_EVIDENCE_JOB_NAME: "node 24 / coverage"
       DSH_EVIDENCE_ARTIFACT_NAME: gate-evidence-node-24-coverage-${{ github.run_attempt }}
@@ -476,6 +485,7 @@ jobs:
           && 'dsh-ubuntu-24-04-16core'
           || 'ubuntu-latest' }}
     name: node 24 / snapshots and artifacts
+    timeout-minutes: 90
     services:
       execution-postgres:
         image: ${{ needs.pr-scope.outputs.gateway_mode == 'full' && 'postgres:16' || '' }}
@@ -890,6 +900,7 @@ jobs:
       || (github.event_name == 'pull_request' && needs.pr-scope.outputs.gateway_mode == 'full'))
     runs-on: ubuntu-latest
     name: gateway / typecheck and unit tests
+    timeout-minutes: 60
     services:
       postgres:
         image: postgres:17.6-bookworm
@@ -1019,6 +1030,7 @@ jobs:
       || (github.event_name == 'pull_request' && needs.pr-scope.outputs.admin_ui_mode == 'full'))
     runs-on: ubuntu-latest
     name: gateway admin UI / build and tests
+    timeout-minutes: 30
     env:
       DSH_EVIDENCE_JOB_NAME: "gateway admin UI / build and tests"
       DSH_EVIDENCE_ARTIFACT_NAME: gate-evidence-gateway-admin-ui-${{ github.run_attempt }}
@@ -1323,7 +1335,7 @@ jobs:
         run: pnpm run check:ci:linux-primary
 
       - name: Upload browser failure evidence
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v7
         with:
           name: full-audit-failure-evidence-${{ github.run_attempt }}
@@ -1463,7 +1475,7 @@ jobs:
       # Browser evidence lands in the gitignored .artifacts/; publish it only on
       # failure so a red sweep keeps its screenshots and DOM dumps.
       - name: Upload browser failure evidence
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v7
         with:
           name: web-sweep-failure-evidence-${{ github.run_attempt }}
@@ -1541,11 +1553,11 @@ jobs:
         run: npm ci --prefix gateway/admin-ui
 
       - uses: ./.github/actions/prepare-ci-apt
-      - name: Install Playwright browsers and hosted dependencies
+      - name: Install Playwright browser and hosted dependencies (${{ matrix.engine }})
         timeout-minutes: 20
         run: |
           for attempt in 1 2 3; do
-            if timeout -k 30 240 pnpm --filter @deepseek-ai/dsh-web-frontend exec playwright install --with-deps chromium webkit firefox; then exit 0; fi
+            if timeout -k 30 240 pnpm --filter @deepseek-ai/dsh-web-frontend exec playwright install --with-deps ${{ matrix.engine }}; then exit 0; fi
             echo "playwright install attempt $attempt failed; repairing dpkg state and retrying on a fresh connection"
             sudo pkill -TERM -x apt-get || true
             sleep 2
@@ -1563,7 +1575,7 @@ jobs:
         run: DSH_SNAPSHOT=replay pnpm exec vitest run --config vitest.web.config.ts apps/web/tests/admin-responsive-pages.e2e.ts apps/web/tests/gateway-entry-pages.e2e.ts
 
       - name: Upload browser failure evidence
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v7
         with:
           name: web-admin-sweep-failure-evidence-${{ matrix.engine }}-${{ github.run_attempt }}
@@ -1587,6 +1599,7 @@ jobs:
     # Each compatibility contract receives an independent standard hosted job.
     runs-on: ${{ matrix.runner }}
     name: ${{ matrix.name }}
+    timeout-minutes: 30
     env:
       DSH_EVIDENCE_JOB_NAME: "${{ matrix.name }}"
       DSH_EVIDENCE_ARTIFACT_NAME: gate-evidence-node-compat-${{ strategy.job-index }}-${{ github.run_attempt }}
@@ -1641,6 +1654,7 @@ jobs:
       || (github.event_name == 'pull_request' && needs.pr-scope.outputs.python_mode == 'full'))
     runs-on: ubuntu-latest
     name: python 3.10 / keyless SDK
+    timeout-minutes: 30
     env:
       DSH_EVIDENCE_JOB_NAME: "python 3.10 / keyless SDK"
       DSH_EVIDENCE_ARTIFACT_NAME: gate-evidence-python-sdk-${{ github.run_attempt }}
@@ -2006,6 +2020,7 @@ jobs:
   # Always run the verdict: a selected job skipped after a failure is not proof.
   all-checks-passed:
     name: all checks passed
+    timeout-minutes: 10
     # This bookkeeping-only verdict must not depend on custom-pool
     # provisioning — and under Linux failover it follows the same selector as
     # the worker jobs it aggregates, so a standard-hosted outage cannot strand

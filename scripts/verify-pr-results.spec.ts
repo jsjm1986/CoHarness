@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { classifyCiPrProofs } from './ci-pr-proofs.ts'
-import { classifyCiPrScope } from './ci-pr-scope.ts'
+import { classifyCiPrScope, resolveCiPrScopePlans } from './ci-pr-scope.ts'
 import { requiredPrJobs, verifyPrResults } from './verify-pr-results.ts'
 
 const commit = 'a'.repeat(40)
@@ -26,8 +26,87 @@ describe('current candidate CI result admission', () => {
   it('admits a small change without requiring unrelated jobs', () => {
     const input = plan()
     const jobs = requiredPrJobs(input, commit)
-    expect(jobs).toEqual(['node-24', 'pr-scope', 'web-verification'])
+    expect(jobs).toEqual(['node-24', 'node-24-bench', 'pr-scope', 'web-verification'])
     expect(verifyPrResults(input, { ...results(jobs), 'windows-native': { result: 'skipped' } }, commit)).toEqual(jobs)
+    for (const bad of ['failure', 'cancelled', 'skipped', undefined] as const) {
+      const outcomes = results(jobs)
+      if (bad === undefined) Reflect.deleteProperty(outcomes, 'node-24-bench')
+      else outcomes['node-24-bench'] = { result: bad }
+      expect(() => verifyPrResults(input, outcomes, commit), `node-24-bench ${String(bad)}`).toThrow('node-24-bench:')
+    }
+  })
+
+  it.each([
+    {
+      label: 'docs-only diff',
+      paths: ['docs/architecture.md'],
+      expectRunExpensive: false,
+      expectSnapshotMode: 'skip',
+      expectJobs: ['node-24', 'node-24-bench', 'pr-scope', 'web-verification'],
+    },
+    {
+      label: 'Admin UI non-shared page diff',
+      paths: ['gateway/admin-ui/src/pages/UsersPage.tsx'],
+      expectRunExpensive: false,
+      expectSnapshotMode: 'skip',
+      expectJobs: ['gateway-admin-ui', 'node-24', 'node-24-bench', 'pr-scope', 'web-verification'],
+    },
+    {
+      label: 'Admin UI shared-input diff',
+      paths: ['gateway/admin-ui/src/pages/PluginsPage.tsx'],
+      expectRunExpensive: false,
+      expectSnapshotMode: 'focused',
+      expectJobs: ['gateway-admin-ui', 'node-24', 'node-24-bench', 'pr-scope', 'web-verification'],
+    },
+    {
+      label: 'registered web browser scenario-only diff',
+      paths: ['apps/web/tests/admin-responsive-pages.e2e.ts'],
+      expectRunExpensive: false,
+      expectSnapshotMode: 'focused',
+      expectJobs: ['node-24', 'node-24-bench', 'pr-scope', 'web-verification'],
+    },
+    {
+      label: 'web browser golden-only diff',
+      paths: ['apps/web/tests/snapshots/skill-user-invoke/skill.expected.md'],
+      expectRunExpensive: false,
+      expectSnapshotMode: 'focused',
+      expectJobs: ['node-24', 'node-24-bench', 'pr-scope', 'web-verification'],
+    },
+    {
+      label: 'scoped runtime package diff',
+      paths: ['packages/util/brand/src/index.ts'],
+      expectRunExpensive: true,
+      expectSnapshotMode: 'scoped',
+      expectJobs: ['node-24', 'node-24-bench', 'node-24-consumers', 'node-24-coverage', 'pr-scope', 'web-verification'],
+    },
+    {
+      label: 'shared web helper full-runtime diff',
+      paths: ['apps/web/tests/skill-readable-text.ts'],
+      expectRunExpensive: true,
+      expectSnapshotMode: 'full',
+      expectJobs: ['node-24', 'node-24-bench', 'node-24-consumers', 'node-24-coverage', 'node-compat', 'pr-scope', 'web-verification', 'windows'],
+    },
+  ])('round-trips selector validation plans through requiredPrJobs for $label', ({
+    paths, expectRunExpensive, expectSnapshotMode, expectJobs,
+  }) => {
+    const plans = resolveCiPrScopePlans(paths, '')
+    const input = {
+      version: 1,
+      commit,
+      scope: plans.execution,
+      proofs: classifyCiPrProofs(paths, undefined),
+    }
+    expect(input.scope.runExpensive).toBe(expectRunExpensive)
+    expect(input.scope.snapshotMode).toBe(expectSnapshotMode)
+    const jobs = requiredPrJobs(input, commit)
+    for (const expected of expectJobs) expect(jobs).toContain(expected)
+    expect(verifyPrResults(input, results(jobs), commit)).toEqual(jobs)
+  })
+
+  it('rejects scoped snapshots when runExpensive is false', () => {
+    const input = plan()
+    input.scope.snapshotMode = 'scoped'
+    expect(() => requiredPrJobs(input, commit)).toThrow('contradict runExpensive')
   })
 
   it('requires installer proofs through the complete classification path', () => {
@@ -63,7 +142,7 @@ describe('current candidate CI result admission', () => {
     for (const key of Object.keys(input.proofs) as (keyof typeof input.proofs)[]) input.proofs[key] = true
     const jobs = requiredPrJobs(input, commit)
     expect(jobs).toEqual([
-      'android-build', 'gateway', 'gateway-admin-ui', 'gateway-windows', 'native-pack', 'node-24', 'node-24-consumers', 'node-24-coverage',
+      'android-build', 'gateway', 'gateway-admin-ui', 'gateway-windows', 'native-pack', 'node-24', 'node-24-bench', 'node-24-consumers', 'node-24-coverage',
       'node-compat', 'pi-ai-proof', 'pr-scope', 'provider-proof', 'python-runtime', 'python-sdk',
       'release-pack', 'sandbox-proof', 'vendor-pack', 'web-verification', 'windows', 'windows-native',
     ])
@@ -113,6 +192,7 @@ describe('current candidate CI result admission', () => {
     const rejected = invoke({})
     expect(rejected.status).toBe(1)
     expect(rejected.stderr).toContain('node-24: missing')
+    expect(rejected.stderr).toContain('node-24-bench: missing')
     expect(rejected.stderr).toContain('web-verification: missing')
   })
 })

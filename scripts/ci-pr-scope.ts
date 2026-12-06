@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 import { consumerReasons, verifyConsumerReferences } from './ci-consumer-relations.ts'
@@ -503,6 +503,18 @@ export function resolveCiPrScopePlans(
   }
 }
 
+/**
+ * Build an optional step-summary reminder when PR CI skips Node lanes and runs
+ * only the Chromium browser subset, so authors remember to dispatch `web-sweep`
+ * before merging cross-engine (WebKit/Firefox) or 18-viewport changes.
+ * @param result - the executed PR scope decision.
+ * @returns markdown reminder line, or `undefined` when not applicable.
+ */
+export function prScopeWebSweepNotice(result: Pick<CiPrScope, 'runExpensive' | 'snapshotMode'>): string | undefined {
+  if (result.runExpensive || (result.snapshotMode !== 'focused' && result.snapshotMode !== 'full')) return undefined
+  return 'PR CI skips unrelated Node lanes and runs Chromium focused verification only; if this change affects WebKit, Firefox, or full 18-viewport Admin/Gateway layouts, dispatch `gh workflow run ci.yml --ref <branch> -f suite=web-sweep` before merging.\n'
+}
+
 function main(): void {
   const base = process.argv[2]
   if (base === undefined || base === '') throw new Error('ci-pr-scope: expected a base commit')
@@ -531,6 +543,10 @@ function main(): void {
       : `ci-pr-scope: focused web verification for groups ${JSON.stringify(result.webGroups)}`)
   } else if (result.snapshotMode === 'full') {
     console.error('ci-pr-scope: keeping the full web browser inventory')
+  }
+  const sweepNotice = prScopeWebSweepNotice(result)
+  if (sweepNotice !== undefined && process.env.GITHUB_STEP_SUMMARY) {
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${sweepNotice}\n`)
   }
   const scopedPackages = result.coverageMode === 'scoped'
     ? [...new Set(runtimeInputPaths(paths).map(scopedPackage).filter((value): value is string => value !== undefined))]
