@@ -1,0 +1,25 @@
+# Agent Note: 升级 Playwright 至 1.63.0（Chromium 1243）
+
+Status: implemented
+
+[English](2026-12-06-upgrade-playwright-chromium-1243.md) | 中文
+
+## 问题
+
+工作区各包解析到 `playwright@1.62.1` 与 `playwright-core@1.62.1`，内置 `chromium-1234`。在 Linux CI 存在 CPU 争用时，`chromium-1234` 会间歇性丢弃外部链接 `Shift+click` 触发的新标签页默认导航（`microsoft/playwright#42142`，已在 `chromium-1237` 修复）。即使 `apps/web/tests/markdown-inline-code-links.e2e.ts` 包含三次重试循环，PR 的 web 验证仍在连续三次未产生已导航弹窗后失败。
+
+## 决策
+
+将工作区全部 Playwright 使用方（`apps/web`、`benchmarks`、`packages/experimental/inspector` 与 `packages/experimental/browser-use-stagehand-native`）统一固定到 `1.63.0`，升级至 `chromium-1243`（Chromium `153.0.8010.12`）、`firefox-1543` 与 `webkit-2359`，并在 `pnpm-lock.yaml` 中保持单一 `playwright` / `playwright-core` 解析版本。
+
+移除 `apps/web/tests/markdown-inline-code-links.e2e.ts` 中针对 `chromium-1234` 的三次重试循环，要求单次 `Shift+click` 直接打开并导航至目标页面。
+
+## 考虑过的替代方案
+
+维持 `playwright@1.62.1` 并继续增加 `markdown-inline-code-links.e2e.ts` 的重试次数或超时时间被否决，因为围绕已知浏览器缺陷做重试会掩盖回归，且在持续高负载 runner 上依然失败。
+
+暂不直接跳升至 `playwright@1.65.2`，以将 Chromium、WebKit 与 Firefox 版本跨度降到最小，避免引发 `apps/web/tests/` 无关的 ARIA 快照变动。
+
+## 影响
+
+按 `pnpm-lock.yaml` 哈希索引的 CI 浏览器缓存会在下一次运行时刷新一次，下载 `chromium-1243`、`firefox-1543` 与 `webkit-2359`。本地执行浏览器测试的开发者需运行一次 `pnpm --filter @deepseek-ai/dsh-web-frontend exec playwright install chromium`（运行响应式扫描时另需安装 `webkit` 与 `firefox`）。
