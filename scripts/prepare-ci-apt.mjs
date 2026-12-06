@@ -95,7 +95,7 @@ function rewriteMirrorList(previous) {
   let mirrorIndex = 0
   const formatMirror = (item) => {
     const tokens = hasPriority ? [...item.metadata, `priority:${priority++}`] : item.metadata
-    return tokens.length > 0 ? `${item.uri} ${tokens.join(' ')}` : item.uri
+    return tokens.length > 0 ? `${item.uri}\t${tokens.join('\t')}` : item.uri
   }
   for (const entry of entries) {
     if (entry.kind === 'verbatim') {

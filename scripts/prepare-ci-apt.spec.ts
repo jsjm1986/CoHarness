@@ -47,18 +47,18 @@ describe('prepareHostedApt', () => {
 
   it('rewrites the mirror list with canonical HTTP archive first and HTTPS Azure failover second', () => {
     const input = [
-      'http://azure.archive.ubuntu.com/ubuntu priority:1',
-      'https://mirror.azure.example/ubuntu priority:2',
-      'mirror+file:/srv/mirror/ubuntu priority:3',
+      'http://azure.archive.ubuntu.com/ubuntu\tpriority:1',
+      'https://mirror.azure.example/ubuntu\tpriority:2',
+      'mirror+file:/srv/mirror/ubuntu\tpriority:3',
       '',
     ].join('\n')
     const dir = fixture({ 'apt-mirrors.txt': input })
     expect(prepareHostedApt(dir)).toEqual([join(dir, 'apt-mirrors.txt'), join(dir, 'apt.conf.d', '98-dsh-ci-network')])
     expect(read(dir, 'apt-mirrors.txt')).toBe([
-      'http://archive.ubuntu.com/ubuntu/ priority:1',
-      'https://azure.archive.ubuntu.com/ubuntu/ priority:2',
-      'https://mirror.azure.example/ubuntu priority:3',
-      'mirror+file:/srv/mirror/ubuntu priority:4',
+      'http://archive.ubuntu.com/ubuntu/\tpriority:1',
+      'https://azure.archive.ubuntu.com/ubuntu/\tpriority:2',
+      'https://mirror.azure.example/ubuntu\tpriority:3',
+      'mirror+file:/srv/mirror/ubuntu\tpriority:4',
       '',
     ].join('\n'))
     expect(prepareHostedApt(dir)).toEqual([])
@@ -66,17 +66,17 @@ describe('prepareHostedApt', () => {
 
   it('deduplicates default GitHub runner apt-mirrors.txt into canonical HTTP + Azure HTTPS + security HTTP', () => {
     const input = [
-      'http://azure.archive.ubuntu.com/ubuntu/ priority:1',
-      'http://archive.ubuntu.com/ubuntu/ priority:2',
-      'https://security.ubuntu.com/ubuntu/ priority:3',
+      'http://azure.archive.ubuntu.com/ubuntu/\tpriority:1',
+      'http://archive.ubuntu.com/ubuntu/\tpriority:2',
+      'https://security.ubuntu.com/ubuntu/\tpriority:3',
       '',
     ].join('\n')
     const dir = fixture({ 'apt-mirrors.txt': input })
     prepareHostedApt(dir)
     expect(read(dir, 'apt-mirrors.txt')).toBe([
-      'http://archive.ubuntu.com/ubuntu/ priority:1',
-      'https://azure.archive.ubuntu.com/ubuntu/ priority:2',
-      'http://security.ubuntu.com/ubuntu/ priority:3',
+      'http://archive.ubuntu.com/ubuntu/\tpriority:1',
+      'https://azure.archive.ubuntu.com/ubuntu/\tpriority:2',
+      'http://security.ubuntu.com/ubuntu/\tpriority:3',
       '',
     ].join('\n'))
     expect(prepareHostedApt(dir)).toEqual([])
