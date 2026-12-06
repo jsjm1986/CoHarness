@@ -45,7 +45,7 @@ describe('prepareHostedApt', () => {
     expect(read(dir, 'apt.conf.d/98-dsh-ci-network')).toBe(EXPECTED_POLICY)
   })
 
-  it('rewrites the mirror list to the canonical archive, preserving order and priorities', () => {
+  it('rewrites the mirror list with canonical HTTP archive first and HTTPS Azure failover second', () => {
     const input = [
       'http://azure.archive.ubuntu.com/ubuntu priority:1',
       'https://mirror.azure.example/ubuntu priority:2',
@@ -55,23 +55,43 @@ describe('prepareHostedApt', () => {
     const dir = fixture({ 'apt-mirrors.txt': input })
     expect(prepareHostedApt(dir)).toEqual([join(dir, 'apt-mirrors.txt'), join(dir, 'apt.conf.d', '98-dsh-ci-network')])
     expect(read(dir, 'apt-mirrors.txt')).toBe([
-      'https://archive.ubuntu.com/ubuntu/ priority:1',
-      'https://mirror.azure.example/ubuntu priority:2',
-      'mirror+file:/srv/mirror/ubuntu priority:3',
+      'http://archive.ubuntu.com/ubuntu/ priority:1',
+      'https://azure.archive.ubuntu.com/ubuntu/ priority:2',
+      'https://mirror.azure.example/ubuntu priority:3',
+      'mirror+file:/srv/mirror/ubuntu priority:4',
       '',
     ].join('\n'))
+    expect(prepareHostedApt(dir)).toEqual([])
   })
 
-  it('upgrades amd64 legacy .list URIs while the bracketed arch and signed-by stay verbatim', () => {
-    const input = 'deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://archive.ubuntu.com/ubuntu noble main restricted universe multiverse\n'
+  it('deduplicates default GitHub runner apt-mirrors.txt into canonical HTTP + Azure HTTPS + security HTTP', () => {
+    const input = [
+      'http://azure.archive.ubuntu.com/ubuntu/ priority:1',
+      'http://archive.ubuntu.com/ubuntu/ priority:2',
+      'https://security.ubuntu.com/ubuntu/ priority:3',
+      '',
+    ].join('\n')
+    const dir = fixture({ 'apt-mirrors.txt': input })
+    prepareHostedApt(dir)
+    expect(read(dir, 'apt-mirrors.txt')).toBe([
+      'http://archive.ubuntu.com/ubuntu/ priority:1',
+      'https://azure.archive.ubuntu.com/ubuntu/ priority:2',
+      'http://security.ubuntu.com/ubuntu/ priority:3',
+      '',
+    ].join('\n'))
+    expect(prepareHostedApt(dir)).toEqual([])
+  })
+
+  it('normalizes broken https archive/security URIs in legacy .list to HTTP while keeping arch and signed-by verbatim', () => {
+    const input = 'deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu noble main restricted universe multiverse\n'
     const dir = fixture({ 'sources.list': input })
     prepareHostedApt(dir)
     expect(read(dir, 'sources.list')).toBe(
-      'deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu noble main restricted universe multiverse\n',
+      'deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://archive.ubuntu.com/ubuntu noble main restricted universe multiverse\n',
     )
   })
 
-  it('rewrites a Deb822 amd64 Azure stanza differing only in the URI', () => {
+  it('rewrites a Deb822 amd64 Azure stanza to canonical HTTP archive differing only in the URI', () => {
     const input = [
       'Types: deb',
       'URIs: https://azure.archive.ubuntu.com/ubuntu',
@@ -84,7 +104,7 @@ describe('prepareHostedApt', () => {
     const dir = fixture({ 'sources.list.d': { 'ubuntu.sources': input } })
     const changed = prepareHostedApt(dir)
     expect(changed).toEqual([join(dir, 'sources.list.d', 'ubuntu.sources'), join(dir, 'apt.conf.d', '98-dsh-ci-network')])
-    expect(read(dir, 'sources.list.d/ubuntu.sources')).toBe(input.replace('URIs: https://azure.archive.ubuntu.com/ubuntu', 'URIs: https://archive.ubuntu.com/ubuntu/'))
+    expect(read(dir, 'sources.list.d/ubuntu.sources')).toBe(input.replace('URIs: https://azure.archive.ubuntu.com/ubuntu', 'URIs: http://archive.ubuntu.com/ubuntu/'))
   })
 
   it('upgrades arm64 ports URIs inside Deb822 .sources while preserving signing', () => {
@@ -115,7 +135,7 @@ describe('prepareHostedApt', () => {
   })
 
   it('is idempotent: a repeat preparation writes nothing', () => {
-    const dir = fixture({ 'sources.list': 'deb http://archive.ubuntu.com/ubuntu noble main\n' })
+    const dir = fixture({ 'sources.list': 'deb https://archive.ubuntu.com/ubuntu noble main\n' })
     prepareHostedApt(dir)
     expect(prepareHostedApt(dir)).toEqual([])
   })
