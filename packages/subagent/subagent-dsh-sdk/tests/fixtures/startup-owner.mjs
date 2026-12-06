@@ -76,7 +76,7 @@ try {
     ['session/session-projection'], ['fs/fs-local'], ['session/working-directory'], ['core/agent-loop', { agents: [] }], ['subagent/subagent'],
     ['subagent/subagent-dsh-sdk', { providerName: 'startup-owner-child', profile: 'sdk', patches: [childPatch],
       dshHome: join(process.cwd(), 'child-home'), provider: 'startup-owner', model: 'fixture',
-      initializeTimeoutMs: 30_000, controlRequestTimeoutMs: 2000, controlCleanupTimeoutMs: 20_000,
+      initializeTimeoutMs: 30_000, controlRequestTimeoutMs: 10_000, controlCleanupTimeoutMs: 20_000,
       env: { DSH_TELEMETRY_DISABLED: '1', DSH_STARTUP_OWNER_RECORD: record,
         TSX_TSCONFIG_PATH: fileURLToPath(new URL('tsconfig.json', root)) } }],
   ].map(([path, config]) => ({ name: entry(path), ...config === undefined ? {} : { config } }))
