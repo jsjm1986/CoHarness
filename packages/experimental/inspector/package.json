@@ -95,7 +95,7 @@
     "@types/serve-static": "^2.2.0",
     "@types/ws": "^8.18.1",
     "chrome-devtools-frontend": "1.0.1638082",
-    "playwright": "^1.49.0",
+    "playwright": "1.63.0",
     "react": "^19.3.0",
     "tsx": "^4.23.13"
   }

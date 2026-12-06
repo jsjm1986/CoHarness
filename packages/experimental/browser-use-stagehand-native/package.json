@@ -51,7 +51,7 @@
     "@deepseek-ai/dsh-util-values": "workspace:*",
     "@deepseek-ai/schemastery": "workspace:~",
     "@puppeteer/browsers": "3.2.2",
-    "playwright-core": "1.62.1",
+    "playwright-core": "1.63.0",
     "zod": "^4.4.3"
   },
   "devDependencies": {
