@@ -299,7 +299,7 @@ function proofCommands(proofs: CiPrProofs, commands: readonly Command[]): Comman
  * Collect a read-only plan from all four local change layers and the existing CI policy.
  * @param base - Explicit locally resolvable Git baseline; never fetched or guessed.
  * @param cwd - Worktree to inspect.
- * @param environment - The same explicit shadow/candidate selection policy used by CI.
+ * @param environment - Process environment forwarded to the shared CI scope selector.
  * @returns Versioned plan and every independently discoverable entry diagnostic.
  */
 export function planPrPreflight(base: string, cwd: string, environment: NodeJS.ProcessEnv = process.env): PrPreflightReport {
