@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-08-10-continuable-subagent-policy-inheritance.md
 document:
-  en: bae7a20bbfa760d95b282757bce0e6d59b96cb92
-  zh: ce7f62c5a059a3d60dd37edf646e81529faa5553
+  en: c0909b22b9c409f0b21cdafb9a482bfa32bfc6a1
+  zh: b570da13491b7ce2e643f86a356e64921b56924a
 /agent-note-continuable-subagent-policy-inheritance-the-durable-child-log-owns-the-delegation-time-snapshot:
   en: 532a1dd25b20ea6b
   zh: 295d1935fa2640cd
@@ -12,8 +12,8 @@ document:
   en: 1823a8f0c825e84b
   zh: 6407dbf345208c4b
 /agent-note-continuable-subagent-policy-inheritance-the-durable-child-log-owns-the-delegation-time-snapshot/decision:
-  en: af32150c8d6b6d53
-  zh: a86dd9d30aeb97b6
+  en: c3e8687e007ce9db
+  zh: e194c59d939d6c4d
 /agent-note-continuable-subagent-policy-inheritance-the-durable-child-log-owns-the-delegation-time-snapshot/alternatives-considered:
   en: eb4d4e4389bcc7fd
   zh: f49f3a8c1f68c54c

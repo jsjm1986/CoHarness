@@ -562,6 +562,33 @@ describe('Linux scope establishment and quiescence', () => {
     launched.result.owner.cleanup?.()
   })
 
+  it.each([
+    ['unloaded', unloadedUnit()],
+    ['missing', missingUnit()],
+  ] as const)('does not treat a pre-establishment %s query as exit when bootstrap consumes the request in flight', async (_kind, absent) => {
+    const firstQuery = Promise.withResolvers<ReturnType<typeof missingUnit>>()
+    const secondQuery = Promise.withResolvers<ReturnType<typeof activeUnit>>()
+    const query = vi.fn()
+      .mockImplementationOnce(async () => await firstQuery.promise)
+      .mockImplementationOnce(async () => await secondQuery.promise)
+      .mockResolvedValueOnce(unloadedUnit())
+    const launched = launch(query, { sleep: async () => {} })
+    let settled = false
+    const waiting = launched.result.owner.waitForExit().then(() => { settled = true })
+    // The first query starts while requestPath still exists (pending). While it
+    // is in flight, the bootstrap consumes requestPath and starts the payload.
+    consumeLinuxLaunchRequest(launched.requestPath)
+    firstQuery.resolve(absent)
+    await vi.waitFor(() => { expect(query).toHaveBeenCalledTimes(2) })
+    expect(settled).toBe(false)
+    secondQuery.resolve(activeUnit())
+    await vi.waitFor(() => { expect(query).toHaveBeenCalledTimes(3) })
+    launched.child.exit(0, null)
+    await expect(waiting).resolves.toBeUndefined()
+    await expect(launched.result.direct).resolves.toEqual({ exitCode: 0, signal: null })
+    launched.result.owner.cleanup?.()
+  })
+
   it('polls promptly before establishment and backs off established active scopes', async () => {
     const delays: number[] = []
     const states = [
