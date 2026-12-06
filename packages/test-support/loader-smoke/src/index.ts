@@ -232,21 +232,28 @@ export async function runLoaderSmoke(options: LoaderSmokeOptions): Promise<Loade
       env: { DSH_HOME: join(cwd, '.dsh'), DSH_AGENTS_HOME: join(cwd, '.agents'), ...options.env },
     })
     // `input: ''` writes nothing and closes stdin — the fixture-visible
-    // stdin-close contract. `reject: false` folds spawn errors, the SIGKILL
+    // stdin-close contract. `reject: false` folds spawn errors, the timeout
     // deadline, and nonzero exits into independent result fields, so the
-    // diagnostics below embed both streams on every failure.
+    // diagnostics below embed both streams on every failure. Sending SIGTERM
+    // with a short SIGKILL fallback lets hanging children flush buffered stdio.
     const result = await execa(launch.command, launch.args, {
       cwd,
       env: launch.env,
       extendEnv: options.extendEnv ?? true,
       input: '',
       timeout: processTimeoutMs,
-      killSignal: 'SIGKILL',
+      killSignal: 'SIGTERM',
+      forceKillAfterDelay: 500,
       reject: false,
       stripFinalNewline: false,
     })
     if (result.timedOut) {
-      throw new Error(`${options.label} did not exit within ${processTimeoutMs / 1_000}s. stdout:\n${result.stdout}\nstderr:\n${result.stderr}`)
+      throw new Error(
+        `${options.label} did not exit within ${processTimeoutMs / 1_000}s.`
+        + ` command: ${launch.command} ${launch.args.join(' ')}\n`
+        + `signal: ${String(result.signal)}\n`
+        + `stdout:\n${result.stdout}\nstderr:\n${result.stderr}`,
+      )
     }
     const expectedExitCode = options.expectedExitCode ?? 0
     if (result.exitCode !== expectedExitCode) {

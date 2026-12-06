@@ -785,6 +785,7 @@ describe('Node 24 lane ownership', () => {
       'lint-and-duplication',
       'snapshot',
       'expected-output',
+      'keyless-e2e',
       'admin-build',
       'web-snapshot',
       'doc-typecheck',
@@ -804,6 +805,7 @@ describe('Node 24 lane ownership', () => {
     for (const id of [
       'snapshot',
       'expected-output',
+      'keyless-e2e',
       'doc-typecheck',
       'node-next-types',
       'built-bin-smoke',
@@ -813,6 +815,7 @@ describe('Node 24 lane ownership', () => {
     expect(subject.find(item => item.id === 'web-snapshot')?.needs).toEqual(['build', 'web-fixtures', 'admin-build'])
     expect(subject.find(item => item.id === 'snapshot')?.env).toEqual({ DSH_EXAMPLE_MODE: 'lib' })
     expect(subject.find(item => item.id === 'expected-output')?.env).toEqual({ DSH_EXAMPLE_MODE: 'lib' })
+    expect(subject.find(item => item.id === 'keyless-e2e')?.env).toEqual({ DSH_EXAMPLE_MODE: 'lib' })
     expect(subject.find(item => item.id === 'built-bin-smoke')?.env).toEqual({ DSH_EXAMPLE_MODE: 'lib' })
     expect(subject.find(item => item.id === 'doc-typecheck')?.env).toEqual({
       DSH_DOC_TYPECHECK_USE_BUILD_OUTPUT: '1',
@@ -834,6 +837,7 @@ describe('Node 24 lane ownership', () => {
         'lint-and-duplication',
         'snapshot',
         'expected-output',
+        'keyless-e2e',
         'doc-typecheck',
         'node-next-types',
         'built-bin-smoke',
@@ -1365,5 +1369,18 @@ it('builds Admin artifacts only for focused groups that execute its browser scen
     const gates = withPnpmEntrypoint(() => withEnv('DSH_WEB_GROUPS', groups, () => gatesForMode('ci-web-focused')))
     expect(gates.some(gate => gate.id === 'admin-build')).toBe(included)
     expect(gates.find(gate => gate.id === 'web-snapshot-focused')?.needs).toEqual(['build', ...included ? ['admin-build'] : []])
+  }
+})
+
+it('builds Admin artifacts for focused admin-* scenarios even when web_groups is empty', () => {
+  const smoke = ['built-boot.snapshot.ts', 'cold-blank-session.e2e.ts', 'scaffold-hermetic.e2e.ts', 'shipped-composition.e2e.ts', 'vite-entry.e2e.ts']
+  for (const [scenario, included] of [
+    ['admin-responsive-pages.e2e.ts', true],
+    ['plugin-administration.e2e.ts', true],
+    ['toolbar-buttons.e2e.ts', false],
+  ] as const) {
+    const gates = withPnpmEntrypoint(() => withEnv('DSH_WEB_SCENARIOS', JSON.stringify([...smoke, scenario]), () => gatesForMode('ci-web-focused')))
+    expect(gates.some(gate => gate.id === 'admin-build'), scenario).toBe(included)
+    expect(gates.find(gate => gate.id === 'web-snapshot-focused')?.needs, scenario).toEqual(['build', ...included ? ['admin-build'] : []])
   }
 })

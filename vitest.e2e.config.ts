@@ -1,5 +1,6 @@
 import tsconfigPaths from 'vite-tsconfig-paths'
-import { defineConfig } from 'vitest/config'
+import { configDefaults, defineConfig } from 'vitest/config'
+import { BUILT_BIN_SMOKE_SUITES, KEYLESS_INTEGRATION_E2E_SUITES } from './scripts/keyless-e2e-suites.ts'
 import { sourcePlaneAliases, standardDecoratorPlugin, vitestExecArgv } from './vitest.shared.ts'
 
 // Real-API suite, separate because it spends tokens. Each test self-skips without
@@ -42,7 +43,17 @@ export default defineConfig({
     setupFiles: ['./scripts/test-proxy-environment.ts'],
     // apps/cli only, not apps/*: apps/web/tests/*.e2e.ts needs the built
     // frontend dist and runs under vitest.web.config.ts (the test:web job).
+    // Expected-output (`*.expected.e2e.ts`), keyless integration, and
+    // built-bin-smoke suites are owned by keyless CI (`test:expected`,
+    // `test:e2e:keyless`, `built-bin-smoke`) and excluded here so credentialed
+    // provider runs do not re-run keyless suites redundantly.
     include: ['packages/*/*/tests/**/*.e2e.ts', 'apps/cli/tests/**/*.e2e.ts', 'examples/*/tests/**/*.e2e.ts'],
+    exclude: [
+      ...configDefaults.exclude,
+      '**/*.expected.e2e.ts',
+      ...KEYLESS_INTEGRATION_E2E_SUITES,
+      ...BUILT_BIN_SMOKE_SUITES,
+    ],
     // Real model calls: generous timeouts, and retries for transient flakes
     // (the shared internal key hits concurrency quotas). No coverage — the
     // unit suites own the coverage gate.

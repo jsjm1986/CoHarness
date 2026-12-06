@@ -673,17 +673,23 @@ export class LocalPtySession implements TerminalBackendSession {
         this.settleActive('stdin_read')
         return
       }
+      // While a hooked line editor (`PSConsoleHostReadLine`) has not yet
+      // emitted `133;C` for the prompt read active before input was written,
+      // the shell is still reading/echoing that input line. Neither prompt
+      // redraws nor foreground stdin-wait polling may settle before `133;C`
+      // proves the editor handed the completed line to the shell.
+      const editorInputPending = this.consoleBeforeInput > 0 && this.consoleAccepted < this.consoleBeforeInput
       if (this.promptSeen && foreground !== undefined && this.shellPgid === undefined) {
         this.shellPgid = foreground.processGroupId
       }
-      if (this.promptSeen && this.promptTextSeen && idleFor >= this.config.pollIntervalMs
+      if (!editorInputPending && this.promptSeen && this.promptTextSeen && idleFor >= this.config.pollIntervalMs
         && foreground !== undefined && foreground.processGroupId === this.shellPgid && operation.promptEvidenceArmed) {
         this.settleActive('stdin_read')
         return
       }
       const elapsed = Date.now() - operation.startedAt
       const startupHasOutput = !this.initializing || !this.scrollback.isEmpty
-      const acceptsStdinWait = startupHasOutput && foreground !== undefined
+      const acceptsStdinWait = !editorInputPending && startupHasOutput && foreground !== undefined
         && operation.acceptsStdinWait(foreground.processGroupId, foreground.inputWaiting)
       // The wait's return is observed ahead of the byte stream: a shell that
       // just resumed its stdin read already emitted everything it will, but

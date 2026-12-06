@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-06-ci-apt-mirror-failover-and-lock-cleanup.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/process/2026-12-06-ci-apt-mirror-failover-and-lock-cleanup.md
+document:
+  en: 896c836f38b952e789f2666ef21a9e8140b61f8a
+  zh: 5cfb4de8f77c8dd3efadf3ea825b875025dc0aa4
+/agent-note-canonical-http-ubuntu-apt-mirrors-with-azure-https-failover-and-orphan-lock-cleanup:
+  en: 0a0afcbec413ca09
+  zh: 4c9c14dfdc9e0c51
+/agent-note-canonical-http-ubuntu-apt-mirrors-with-azure-https-failover-and-orphan-lock-cleanup/problem:
+  en: 23a7ab31b56f6dce
+  zh: 5525b7247de72ac7
+/agent-note-canonical-http-ubuntu-apt-mirrors-with-azure-https-failover-and-orphan-lock-cleanup/decision:
+  en: 74f187f873a88457
+  zh: b459eb0c8f0fdfdf
+/agent-note-canonical-http-ubuntu-apt-mirrors-with-azure-https-failover-and-orphan-lock-cleanup/alternatives-considered:
+  en: 61cf8eabad8990da
+  zh: d095145215c042ab
+/agent-note-canonical-http-ubuntu-apt-mirrors-with-azure-https-failover-and-orphan-lock-cleanup/consequences:
+  en: 5714edebeaf22c9a
+  zh: 212aefbfa3377b3d

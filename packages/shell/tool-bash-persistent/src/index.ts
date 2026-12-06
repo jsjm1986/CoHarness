@@ -202,6 +202,15 @@ function renderShellExitStatus(
  * @param status - the exited session status (exit code and signal).
  * @returns the complete model-facing result.
  */
+function exitedSessionStatus(
+  ctx: Context,
+  owner: Agent,
+  id: TerminalSessionId,
+): { exitCode: number | null; signal: NodeJS.Signals | null } | undefined {
+  const status = ctx.terminals.list(owner).find(session => session.sessionId === id)?.status
+  return status?.kind === 'exited' ? status : undefined
+}
+
 async function respondToSessionExit(
   ctx: Context,
   shells: PersistentShells,
@@ -332,8 +341,8 @@ async function executeCommand(
     // The shell may flip to exited between iterations (a fast `exit` can
     // settle the previous send while its exit event is still in flight);
     // re-observing status before the next send closes that gap.
-    const status = ctx.terminals.list(owner).find(session => session.sessionId === id)?.status
-    if (status?.kind === 'exited') {
+    const status = exitedSessionStatus(ctx, owner, id)
+    if (status !== undefined) {
       return await respondToSessionExit(
         ctx, shells, owner, id, status, marker, fallback, fallbackTruncated, config,
       )
@@ -398,21 +407,31 @@ async function executeCommand(
       // that stays quiet across the drain reads is the interrupt, replaced
       // shell, or interactive child whose marker never comes.
       let snapshot = retainedScrollback(ctx, owner, id, latest)
+      let complete = commandOutput(snapshot, marker)
       let quiet = 0
       // Read the signal through a function boundary: it can abort while the
       // drain awaits, past the narrowing the early exits established above.
       const expired = (): boolean => commandDeadline.signal.aborted
-      while (!snapshot.text.includes(marker.end) && quiet < IN_FLIGHT_DRAIN_POLLS) {
+      while (complete === undefined && quiet < IN_FLIGHT_DRAIN_POLLS) {
         if (expired()) break
         await pause()
+        const drainedExit = exitedSessionStatus(ctx, owner, id)
+        if (drainedExit !== undefined) {
+          return await respondToSessionExit(
+            ctx, shells, owner, id, drainedExit, marker, fallback, fallbackTruncated, config,
+          )
+        }
         const page = ctx.terminals.read(owner, id, { offset: 0, count: SCROLLBACK_PAGE_LINES })
         const next = retainedScrollback(ctx, owner, id, page)
-        if (next.text.length > snapshot.text.length) { snapshot = next; quiet = 0 } else quiet += 1
+        if (next.text.length > snapshot.text.length) {
+          snapshot = next
+          complete = commandOutput(snapshot, marker)
+          quiet = 0
+        } else {
+          quiet += 1
+        }
       }
-      if (snapshot.text.includes(marker.end)) {
-        const complete = commandOutput(snapshot, marker)
-        if (complete !== undefined) return renderCaptured(complete, config.maxOutputChars)
-      }
+      if (complete !== undefined) return renderCaptured(complete, config.maxOutputChars)
       if (expired()) continue
       return renderCaptured(
         partialOutput(snapshot, marker, fallback, fallbackTruncated),
