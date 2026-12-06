@@ -10,7 +10,7 @@ Status: implemented
 
 ## Decision
 
-在全平台为所有 `pwsh` 会话启用带 nonce 认证的 `PSConsoleHostReadLine` `OSC 133;B` / `133;C` 包装器。在 POSIX PTY（`!terminal.windowsConsole`）上先调用 `session.initialize` 等待 `pwsh` 将 tty 切入原始模式再写入引导行，使用显式 `submitted` 标志确保引导只提交一次，并对 `$global:__dshLineEditor` 赋值加幂等守卫避免重入递归。在 [LocalPtySession](../../../../packages/terminal/terminal-bash/src/session.ts) 中，当 `consoleBeforeInput > 0 && consoleAccepted < consoleBeforeInput`（当前读取尚未发出 `133;C`）时同时门控 prompt 与 `acceptsStdinWait` 结算，而在收到 `133;C` 之后仍允许交互式子进程立即经 `stdin_read` 结算。在两个持久 shell 工具中，排水循环改为等待 `commandOutput(...) !== undefined` 而非裸 `marker.end` 子串，并在每次排水轮询中重新观察会话退出状态，避免经 `stdin_read` 结算的快速 `exit` 丢失退出通知与重置，同时在 `partialOutput` 切片 `marker.start` 前先剥离回显包装源码。
+在全平台为所有 `pwsh` 会话启用带 nonce 认证的 `PSConsoleHostReadLine` `OSC 133;B` / `133;C` 包装器。在 POSIX PTY（`!terminal.windowsConsole`）上先调用 `session.initialize` 等待 `pwsh` 将 tty 切入原始模式再写入引导行，使用显式 `submitted` 标志确保引导只提交一次，并对 `$global:__dshLineEditor` 赋值加幂等守卫避免重入递归。在 [LocalPtySession](../../../../packages/terminal/terminal-bash/src/session.ts) 中，一经收到 prompt 或 `133;B` 证据即记录 `shellPgid`，在 `133;B;<nonce>;<n>` 确认 `PSConsoleHostReadLine` 进入下一次读取前门控 `133;D` 提示符文本结算与 shell 自身前台进程组的 `acceptsStdinWait` 轮询（除非引导回退至基础提示符 `133;B;<nonce>;0`），并在 `consoleBeforeInput > 0 && consoleAccepted < consoleBeforeInput`（当前读取尚未发出 `133;C`）时同时门控 prompt 与 `acceptsStdinWait` 结算，同时仍允许 `133;C` 之后位于独立前台进程组的交互式子进程立即经 `stdin_read` 结算。在两个持久 shell 工具中，排水循环改为等待 `commandOutput(...) !== undefined` 而非裸 `marker.end` 子串，并在每次排水轮询中重新观察会话退出状态，避免经 `stdin_read` 结算的快速 `exit` 丢失退出通知与重置，同时在 `partialOutput` 切片 `marker.start` 前先剥离回显包装源码。
 
 ## Alternatives considered
 

@@ -545,17 +545,23 @@ for (const [engine, launcher] of Object.entries(launchers)) {
           await checkpoint('empty')
           fixture.state.recovery = 'error'
         } else {
+          // Wait for the refreshed list and any models tab fetches to finish before
+          // reloading so WebKit does not report cancelled in-flight fetches as pageerrors.
           if (scenario.empty) {
             if (scenario.id === 'terminals') {
               await page.getByRole('combobox', { name: '终端运行范围' }).selectOption(`user:${fixture.adminId}`)
               await settle(page)
               fixture.state.mode = 'empty'
               await activateAdminControl(page.getByRole('button', { name: '刷新终端清单', exact: true }))
+              await settle(page)
               await page.getByText('没有保留的终端。', { exact: true }).waitFor()
             } else {
               fixture.state.mode = 'empty'
               await page.reload(); await settle(page)
-              if (scenario.id === 'models') await activateAdminControl(page.getByRole('button', { name: '权限与计价', exact: true }))
+              if (scenario.id === 'models') {
+                await activateAdminControl(page.getByRole('button', { name: '权限与计价', exact: true }))
+                await settle(page)
+              }
             }
             await page.getByText(scenario.empty, { exact: true }).waitFor()
             expect(await page.locator('.errorBanner:visible').allTextContents(), `${scenario.id}: empty errors`).toEqual([])
@@ -571,12 +577,16 @@ for (const [engine, launcher] of Object.entries(launchers)) {
           fixture.state.mode = 'loaded'; fixture.state.scope = 'organization'
           for (const [prefix, label] of [['/admin', 'central'], [`/admin/computers/${fixture.nodeId}`, 'computer']] as const) {
             await page.goto(`${fixture.base}${prefix}/qa-unknown-page`)
+            await settle(page)
             await page.getByRole('heading', { name: '找不到此管理页面', exact: true }).waitFor()
             const returnLink = page.getByRole('link', { name: '返回用户管理', exact: true })
             expect((await returnLink.getAttribute('href'))?.replace(/\/$/u, '')).toBe(prefix)
             await checkpoint(`unknown-page-${label}`)
             await activateAdminControl(returnLink)
             await page.getByRole('heading', { name: '用户管理', exact: true }).waitFor()
+            // Wait for UsersPage's initial fetches to finish before the next full
+            // navigation; WebKit surfaces unloaded in-flight fetches as pageerrors.
+            await settle(page)
           }
           await page.goto(`${fixture.base}/admin/computers/${fixture.remoteNodeId}/documents`)
           await settle(page)
@@ -586,6 +596,7 @@ for (const [engine, launcher] of Object.entries(launchers)) {
           await screenshot(page, engine, scenario.id, width, 'offline')
           await checkpoint('offline-computer')
           await page.goto(`${fixture.base}/admin/computers/invalid/documents`)
+          await settle(page)
           await page.getByRole('alert').waitFor({ state: 'visible' })
           expect(await page.getByRole('link', { name: '返回中心电脑' }).getAttribute('href')).toBe('/admin/')
           await fits(page, 'invalid computer')

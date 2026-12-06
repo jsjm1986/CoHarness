@@ -76,10 +76,10 @@ afterEach(() => {
 describe('prepare-ci-apt workflow wiring', () => {
   it('prepares every ci.yml APT or hosted provisioning consumer under its own condition', () => {
     const workflow = load('.github/workflows/ci.yml')
-    verifyConsumers(workflow, 8)
+    verifyConsumers(workflow, 9)
     const consumers = aptConsumers(workflow)
     const playwright = consumers.filter(({ step }) => typeof step.run === 'string' && step.run.includes('install --with-deps'))
-    expect(playwright.length).toBe(4)
+    expect(playwright.length).toBe(5)
     const wine = consumers.filter(({ step }) => step.name === 'Install Wine')
     expect(wine.length).toBe(1)
     const wineRun = String(wine[0]!.step.run)

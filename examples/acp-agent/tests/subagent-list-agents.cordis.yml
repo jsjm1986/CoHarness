@@ -1,0 +1,10 @@
+# Durable-catalog overlay: keep the child's first step behind the parent's
+# first turn end so background settlement opens Turn 2 deterministically.
+- id: base
+  name: '@deepseek-ai/cordis-plugin-include'
+  config:
+    path: ../cordis.yml
+    patches:
+      - insert:
+          - id: subagent-send-message-fence
+            name: '../../packages/test-support/session-snapshot/tests/fixtures/subagent-send-message-fence.ts'
