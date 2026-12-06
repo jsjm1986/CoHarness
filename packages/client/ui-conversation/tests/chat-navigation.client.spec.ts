@@ -34,6 +34,21 @@ function input(key: string, location: TurnLocation, text: string): ChatConversat
   }
 }
 
+function assistantStep(
+  key: string,
+  location: TurnLocation,
+  seq: number,
+  blocks: readonly ({ readonly kind: 'text'; readonly text: string } | { readonly kind: 'reasoning'; readonly text: string })[],
+): ChatConversationViewNode {
+  return {
+    key, id: key, kind: 'assistant-step', target: 'chat', anchorSeq: seq,
+    visibility: 'visible', location: { kind: 'turn', turn: location },
+    data: {
+      turn: location.turn, step: 1, status: 'done', blocks,
+    },
+  }
+}
+
 describe('Chat turn navigation invalidation', () => {
   it('accepts an initial incremental batch and drops hidden-only turns', () => {
     const builder = new ChatSnapshotBuilder()
@@ -104,5 +119,51 @@ describe('Chat turn navigation invalidation', () => {
     const replaced = builder.replace({ nodes: [input('fresh', first, 'Fresh')], timeline: timeline([first]) })
     expect(replaced.navigation.items()).toMatchObject([{ turn: 1, prompt: 'Fresh', anchorKey: 'fresh' }])
     expect(replaced.navigation.items()[0]).not.toBe(firstMarker)
+  })
+
+  it('bounds navigation previews to 160 normalized characters and picks the last non-empty assistant step', () => {
+    const builder = new ChatSnapshotBuilder()
+    const first = turn(1)
+    const second = turn(2)
+    const third = turn(3)
+    const multiPartUser: ChatConversationViewNode = {
+      key: 'u1', id: 'u1', kind: 'user', target: 'chat', anchorSeq: 11,
+      visibility: 'visible', location: { kind: 'turn', turn: first },
+      data: {
+        kind: 'user', seq: 11, time: 1001,
+        content: [
+          { type: 'text', text: '   \n\t  alpha\n\nbeta  ' },
+          { type: 'text', text: '  gamma   delta  ' },
+        ],
+        source: { kind: 'user' },
+      },
+    }
+    const nodes: ChatConversationViewNode[] = [
+      multiPartUser,
+      assistantStep('a1-first', first, 12, [{ kind: 'text', text: `${'x'.repeat(159)} tail` }]),
+      assistantStep('a1-empty', first, 13, [{ kind: 'reasoning', text: 'thinking' }, { kind: 'text', text: '   \n\t  ' }]),
+      input('u2', second, 'Long single token'),
+      assistantStep('a2', second, 22, [{ kind: 'text', text: 'z'.repeat(10_000) }]),
+      input('u3', third, 'Boundary word wrap'),
+      assistantStep('a3', third, 32, [{ kind: 'text', text: `${'a'.repeat(155)} 1234567890` }]),
+    ]
+    const snapshot = builder.replace({ nodes, timeline: timeline([first, second, third]) })
+    expect(snapshot.navigation.items()).toEqual([
+      expect.objectContaining({
+        turn: 1,
+        prompt: 'alpha beta gamma delta',
+        response: 'x'.repeat(159),
+      }),
+      expect.objectContaining({
+        turn: 2,
+        prompt: 'Long single token',
+        response: 'z'.repeat(160),
+      }),
+      expect.objectContaining({
+        turn: 3,
+        prompt: 'Boundary word wrap',
+        response: `${'a'.repeat(155)} 1234`,
+      }),
+    ])
   })
 })

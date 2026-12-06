@@ -1491,6 +1491,120 @@ describe('LocalPtySession readiness and output', () => {
     expect((await operation.done).waitReason).toBe('stdin_read')
   })
 
+  it('blocks stdin-wait and prompt settlement while a hooked PowerShell editor has not accepted the line', async () => {
+    vi.useFakeTimers()
+    const terminal = new FakeTerminal()
+    const inspector = terminal.inspector
+    const nonce = 'a'.repeat(24)
+    const session = new LocalPtySession(terminal, config({ idleSilenceMs: 200, handoffGraceMs: 0, timeoutMs: 1_000 }), nonce)
+    const marker = (kind: 'B' | 'C', sequence: number) => `\x1b]133;${kind};${nonce};${sequence}\x07`
+    try {
+      const bootstrap = session.startSend({ text: 'setup', submit: true })
+      await vi.advanceTimersByTimeAsync(0)
+      terminal.emitData(`\x1b]133;D;0\x07dsh> ${marker('B', 1)}`)
+      await vi.advanceTimersByTimeAsync(20)
+      expect((await bootstrap.done).waitReason).toBe('stdin_read')
+
+      // Replay the exact Linux CI interleaving: PSReadLine is still echoing
+      // the 491-byte wrapped command while inputWaiting flips across two busy
+      // polls and back to waiting, before 133;C proves the editor accepted it.
+      inspector.waiting = true
+      const command = session.startSend({ text: 'Write-Output "cwd=$PWD"', submit: true })
+      let settled = false
+      void command.done.then(() => { settled = true })
+      await vi.advanceTimersByTimeAsync(0)
+      terminal.emitData('> Write-Output "cwd=$PW')
+      inspector.waiting = false
+      await vi.advanceTimersByTimeAsync(20)
+      await vi.advanceTimersByTimeAsync(20)
+      inspector.waiting = true
+      await vi.advanceTimersByTimeAsync(30)
+      expect(settled).toBe(false)
+
+      // Once 133;C arrives, the command runs and 133;B;2 settles cleanly.
+      terminal.emitData(`D"\r\n${marker('C', 1)}cwd=/tmp/nested\r\n\x1b]133;D;0\x07dsh> ${marker('B', 2)}`)
+      await vi.advanceTimersByTimeAsync(20)
+      expect((await command.done).waitReason).toBe('stdin_read')
+
+      // After 133;C, an interactive child on a new foreground group still settles
+      // immediately through stdin-wait probing.
+      const interactive = session.startSend({ text: 'cat', submit: true })
+      await vi.advanceTimersByTimeAsync(0)
+      terminal.emitData(`cat\r\n${marker('C', 2)}`)
+      inspector.pgid = 999
+      inspector.waiting = true
+      await vi.advanceTimersByTimeAsync(30)
+      expect((await interactive.done).waitReason).toBe('stdin_read')
+    } finally {
+      await session.close('test complete')
+    }
+  })
+
+  it('waits for 133;B after 133;D and shell stdin-wait on a hooked PowerShell session', async () => {
+    vi.useFakeTimers()
+    const terminal = new FakeTerminal()
+    const inspector = terminal.inspector
+    const nonce = 'b'.repeat(24)
+    const session = new LocalPtySession(terminal, config({ idleSilenceMs: 200, handoffGraceMs: 0, timeoutMs: 1_000 }), nonce)
+    const marker = (kind: 'B' | 'C', sequence: number) => `\x1b]133;${kind};${nonce};${sequence}\x07`
+    try {
+      // Bootstrap emits 133;D + prompt text before PSConsoleHostReadLine emits 133;B;1.
+      // Settling on 133;D + prompt text (or shell stdin-wait) would leave 133;B;1
+      // in flight to prematurely settle the first user command before 133;C.
+      inspector.waiting = true
+      const bootstrap = session.startSend({ text: 'setup', submit: true })
+      let bootstrapSettled = false
+      void bootstrap.done.then(() => { bootstrapSettled = true })
+      await vi.advanceTimersByTimeAsync(0)
+      terminal.emitData('setup\r\n\x1b]133;D;0\x07dsh> ')
+      await vi.advanceTimersByTimeAsync(60)
+      expect(bootstrapSettled).toBe(false)
+
+      terminal.emitData(marker('B', 1))
+      await vi.advanceTimersByTimeAsync(20)
+      expect((await bootstrap.done).waitReason).toBe('stdin_read')
+
+      // After command #1 prints 133;D + prompt text without 133;B;2 yet,
+      // neither the prompt text nor the shell's own stdin-wait settles it early.
+      const first = session.startSend({ text: 'Write-Output "$PWD"', submit: true })
+      let firstSettled = false
+      void first.done.then(() => { firstSettled = true })
+      await vi.advanceTimersByTimeAsync(0)
+      terminal.emitData(`Write-Output "$PWD"\r\n${marker('C', 1)}/tmp/root\r\n\x1b]133;D;0\x07dsh> `)
+      await vi.advanceTimersByTimeAsync(60)
+      expect(firstSettled).toBe(false)
+
+      terminal.emitData(marker('B', 2))
+      await vi.advanceTimersByTimeAsync(20)
+      expect((await first.done).waitReason).toBe('stdin_read')
+    } finally {
+      await session.close('test complete')
+    }
+  })
+
+  it('settles on 133;D prompt text when PowerShell falls back to the basic prompt', async () => {
+    vi.useFakeTimers()
+    const terminal = new FakeTerminal()
+    const nonce = 'c'.repeat(24)
+    const session = new LocalPtySession(terminal, config({ idleSilenceMs: 200, handoffGraceMs: 0, timeoutMs: 1_000 }), nonce)
+    try {
+      const bootstrap = session.startSend({ text: 'setup', submit: true })
+      await vi.advanceTimersByTimeAsync(0)
+      terminal.emitData(`setup\r\n\x1b]133;D;0\x07\x1b]133;B;${nonce};0\x07dsh> `)
+      await vi.advanceTimersByTimeAsync(20)
+      expect((await bootstrap.done).waitReason).toBe('stdin_read')
+      expect(session.consolePromptWithoutEditor).toBe(true)
+
+      const command = session.startSend({ text: 'Write-Output ok', submit: true })
+      await vi.advanceTimersByTimeAsync(0)
+      terminal.emitData(`Write-Output ok\r\nok\r\n\x1b]133;D;0\x07\x1b]133;B;${nonce};0\x07dsh> `)
+      await vi.advanceTimersByTimeAsync(20)
+      expect((await command.done).waitReason).toBe('stdin_read')
+    } finally {
+      await session.close('test complete')
+    }
+  })
+
   it('arms on marker output embedded in a stty -echo wrapper', async () => {
     vi.useFakeTimers()
     const terminal = new FakeTerminal()

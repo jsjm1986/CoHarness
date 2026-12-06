@@ -72,10 +72,15 @@ export async function apply(ctx, config) {
     return () => { globalThis.fetch = originalFetch }
   })
   try {
+    const closeRecoveryChunks = []
     await assert.rejects(async () => {
-      await Array.fromAsync(ctx.llm.stream({ provider: 'completion-fixture', model: 'close-recovery', messages: [],
-        sessionId: 'close-recovery-child-session' }))
-    }, { reason: 'unavailable' })
+      for await (const chunk of ctx.llm.stream({ provider: 'completion-fixture', model: 'close-recovery', messages: [],
+        sessionId: 'close-recovery-child-session' })) {
+        closeRecoveryChunks.push(chunk)
+      }
+    }, { reason: 'unavailable', message: 'Owned close acknowledgement unavailable.' })
+    assert.ok(closeRecoveryChunks.some(chunk => chunk.type === 'finish'),
+      'close-recovery must finish streaming before synthetic /model/close 503 rejects teardown.')
     assert.deepEqual(await consumer.next(), { done: false, value: { type: 'block-start', index: 0, blockType: 'text' } })
     assert.equal(acknowledged, true, 'The original model must acknowledge closure before another model proceeds.')
     await appendFile(config.record, JSON.stringify({ phase: 'model-close-recovered' }) + '\n')

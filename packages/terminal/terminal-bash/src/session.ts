@@ -347,7 +347,7 @@ export class LocalPtySession implements TerminalBackendSession {
   constructor(
     private readonly terminal: SubprocessTerminalHandle,
     private readonly config: ResolvedConfig,
-    consoleNonce?: string,
+    private readonly consoleNonce?: string,
   ) {
     this.pid = terminal.pid
     const { Terminal: HeadlessTerminal } = requireHeadless()
@@ -668,22 +668,35 @@ export class LocalPtySession implements TerminalBackendSession {
       }
       if (this.active !== operation || this.closing || this.interrupting === operation) return
       const idleFor = Date.now() - this.lastOutputAt
+      if ((this.promptSeen || this.consoleRead > 0) && foreground !== undefined && this.shellPgid === undefined) {
+        this.shellPgid = foreground.processGroupId
+      }
       if (idleFor >= this.config.pollIntervalMs && this.consoleRead > this.consoleBeforeInput && this.consoleRead > this.consoleAccepted
         && (this.consoleBeforeInput === 0 || this.consoleAccepted >= this.consoleBeforeInput)) {
         this.settleActive('stdin_read')
         return
       }
-      if (this.promptSeen && foreground !== undefined && this.shellPgid === undefined) {
-        this.shellPgid = foreground.processGroupId
-      }
-      if (this.promptSeen && this.promptTextSeen && idleFor >= this.config.pollIntervalMs
+      // While a hooked line editor (`PSConsoleHostReadLine`) has not yet
+      // emitted `133;C` for the prompt read active before input was written,
+      // the shell is still reading/echoing that input line. Neither prompt
+      // redraws nor foreground stdin-wait polling may settle before `133;C`
+      // proves the editor handed the completed line to the shell.
+      const editorInputPending = this.consoleBeforeInput > 0 && this.consoleAccepted < this.consoleBeforeInput
+      // A hooked PowerShell line editor emits `133;D` + prompt text before
+      // entering `PSConsoleHostReadLine` and emitting `133;B;<nonce>;<n>`.
+      // Settling on `133;D` + prompt text or on the shell's own stdin-wait
+      // poll ahead of `133;B` leaves that pre-command `133;B` in flight to
+      // settle the next send before `133;C` confirms its input was accepted.
+      const awaitingConsoleEditor = this.consoleNonce !== undefined && !this.consoleHasBasicPrompt && !this.initializing
+      if (!awaitingConsoleEditor && !editorInputPending && this.promptSeen && this.promptTextSeen && idleFor >= this.config.pollIntervalMs
         && foreground !== undefined && foreground.processGroupId === this.shellPgid && operation.promptEvidenceArmed) {
         this.settleActive('stdin_read')
         return
       }
       const elapsed = Date.now() - operation.startedAt
       const startupHasOutput = !this.initializing || !this.scrollback.isEmpty
-      const acceptsStdinWait = startupHasOutput && foreground !== undefined
+      const acceptsStdinWait = !editorInputPending && startupHasOutput && foreground !== undefined
+        && (!awaitingConsoleEditor || (this.consoleRead > 0 && foreground.processGroupId !== this.shellPgid))
         && operation.acceptsStdinWait(foreground.processGroupId, foreground.inputWaiting)
       // The wait's return is observed ahead of the byte stream: a shell that
       // just resumed its stdin read already emitted everything it will, but

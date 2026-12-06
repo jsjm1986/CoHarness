@@ -150,6 +150,9 @@ const SDK_ASSERTIONS: Readonly<Record<string, SdkAssertions>> = {
   'subagent-continuable': {
     environment: { DSH_SNAPSHOT_HUMAN_STEER: '1' },
   },
+  'subagent-list-agents': {
+    patches: [fileURLToPath(new URL('./subagent-list-agents/runtime.cordis.yml', import.meta.url))],
+  },
   'subagent-dsh-sdk-diagnostic': {
     environment: { DSH_TEST_CHILD_PATCH: dshSdkDiagnosticChildPatch },
   },

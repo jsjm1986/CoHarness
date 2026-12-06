@@ -28,6 +28,15 @@ it.skipIf(webSnapshotMode() === 'record').each(['personal', 'project'] as const)
   'keeps identical Session IDs independent through histories, uploads and restoration from a %s bootstrap', async (bootstrap) => {
     const runtimes: WebScaffold[] = []
     const sockets = new Set<Socket>()
+    const socketErrors: Error[] = []
+    const observeSocket = (socket: Socket): void => {
+      sockets.add(socket)
+      socket.on('error', (error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ECONNRESET' && error.code !== 'EPIPE') socketErrors.push(error)
+        socket.destroy()
+      })
+      socket.on('close', () => { sockets.delete(socket) })
+    }
     const requests = new Set<ReturnType<typeof request>>()
     const browser = await chromium.launch()
     let failurePage: Page | undefined
@@ -90,6 +99,7 @@ it.skipIf(webSnapshotMode() === 'record').each(['personal', 'project'] as const)
         // This fixture supplies only Gateway routing; each Host owns its document bytes and listing.
         if (pathname === '/api/documents/scope') upstreamUrl.pathname = '/api/documents'
         const upstream = request(upstreamUrl, { method: req.method, headers }, (response) => {
+          response.on('error', () => { res.destroy() })
           if (pathname === '/api/host.describe') {
           // Independent Hosts supply real APIs; the router owns their fixed browser runtime aliases, not Gateway authorization.
             response.setEncoding('utf8')
@@ -111,12 +121,14 @@ it.skipIf(webSnapshotMode() === 'record').each(['personal', 'project'] as const)
         requests.add(upstream)
         upstream.on('close', () => { requests.delete(upstream) })
         upstream.on('error', () => { if (!res.headersSent) res.writeHead(502); res.end() })
+        req.on('error', () => { upstream.destroy() })
+        res.on('error', () => { upstream.destroy() })
         if (pathname === '/api/session.list' && heldList?.baseUrl === selected(req.url)) {
           heldList.arrived()
           void heldList.release.then(() => { req.pipe(upstream) })
         } else req.pipe(upstream)
       })
-      server.on('connection', (socket) => { sockets.add(socket); socket.on('close', () => { sockets.delete(socket) }) })
+      server.on('connection', observeSocket)
       server.on('upgrade', (req, socket, head) => {
         const upstream = request(new URL(req.url ?? '/', selected(req.url)), {
           headers: { ...req.headers, cookie: sessionCookies.get(selected(req.url)) ?? '' },
@@ -124,8 +136,9 @@ it.skipIf(webSnapshotMode() === 'record').each(['personal', 'project'] as const)
         requests.add(upstream)
         upstream.on('close', () => { requests.delete(upstream) })
         upstream.on('error', () => { socket.destroy() })
+        socket.on('error', () => { upstream.destroy() })
         upstream.on('upgrade', (response, peer, peerHead) => {
-          sockets.add(peer); peer.on('close', () => { sockets.delete(peer) })
+          observeSocket(peer)
           socket.write(`HTTP/1.1 ${String(response.statusCode)} ${response.statusMessage ?? 'Switching Protocols'}\r\n${response.rawHeaders.reduce<string[]>((lines, value, index, headers) => index % 2 === 0 ? [...lines, `${value}: ${headers[index + 1] ?? ''}`] : lines, []).join('\r\n')}\r\n\r\n`)
           if (head.length) peer.write(head)
           if (peerHead.length) socket.write(peerHead)
@@ -448,6 +461,7 @@ it.skipIf(webSnapshotMode() === 'record').each(['personal', 'project'] as const)
       await page.locator(`[data-session-pane="${projectKey}"]`).getByRole('button', { name: 'Close pane', exact: true }).click()
       expect(await page.locator(`[data-session-pane="${personalKey}"]`).count()).toBe(1)
       expect(tripwire.pageErrors).toEqual([])
+      expect(socketErrors).toEqual([])
       expect(await page.evaluate(() => localStorage.getItem('dsh.conversation.workbenches.v3.local'))).not.toBeNull()
       personalComplete = false
       // Seed the legacy generation before the next client owns persistence; the outgoing document may still save its live layout.
@@ -473,6 +487,7 @@ it.skipIf(webSnapshotMode() === 'record').each(['personal', 'project'] as const)
       await expect.poll(() => toolbar.getByRole('button', { name: 'Add conversation', exact: true }).isEnabled()).toBe(true)
       expect(await page.locator('[data-session-pane]').count()).toBe(0)
       expect(tripwire.pageErrors).toEqual([])
+      expect(socketErrors).toEqual([])
     } catch (cause) {
       if (failurePage !== undefined) {
         await saveFailureShot(failurePage, `runtime-identity-${bootstrap}`)

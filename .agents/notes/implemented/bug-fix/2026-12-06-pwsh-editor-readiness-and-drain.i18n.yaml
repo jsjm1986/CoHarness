@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for 2026-12-06-pwsh-editor-readiness-and-drain.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-06-pwsh-editor-readiness-and-drain.md
+document:
+  en: 47a18fc9624d4606392b4d523466d88a8c620306
+  zh: 47cc3f9259a54d82b8d6d0fc070e9797b8134c07
+/agent-note-gate-powershell-editor-readiness-on-osc-133-c-and-drain-to-a-real-status-marker:
+  en: b3c46732641a1c91
+  zh: 9e19509e1231e25d
+/agent-note-gate-powershell-editor-readiness-on-osc-133-c-and-drain-to-a-real-status-marker/problem:
+  en: 9b088724ccab9857
+  zh: ed4ee01eec697b97
+/agent-note-gate-powershell-editor-readiness-on-osc-133-c-and-drain-to-a-real-status-marker/decision:
+  en: 92425140dcc6b240
+  zh: 7db3da2f6cd718fb
+/agent-note-gate-powershell-editor-readiness-on-osc-133-c-and-drain-to-a-real-status-marker/alternatives-considered:
+  en: 909a52b0e98e8cd8
+  zh: 1d253ffb07bac5a7
+/agent-note-gate-powershell-editor-readiness-on-osc-133-c-and-drain-to-a-real-status-marker/consequences:
+  en: d233736931c76d4f
+  zh: 46389d2f0aef32d6
+/agent-note-gate-powershell-editor-readiness-on-osc-133-c-and-drain-to-a-real-status-marker/verification:
+  en: a25a6713b11b1fa4
+  zh: 5de04bdeb96d1c0a

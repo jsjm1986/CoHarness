@@ -10,6 +10,8 @@ Status: implemented
 
 ## Decision
 
+镜像传输协议、Azure 容灾回退顺序与重试供给步骤上的孤儿 `apt-get` 锁清理已由 [2026-12-06-ci-apt-mirror-failover-and-lock-cleanup.zh.md](2026-12-06-ci-apt-mirror-failover-and-lock-cleanup.zh.md) 取代；本记录继续作为各消费者准备接线、bubblewrap 固定载荷与有界步骤预算的归属文档。
+
 [scripts/prepare-ci-apt.mjs](../../../../scripts/prepare-ci-apt.mjs) 将托管镜像的 Azure 归档镜像替换为规范 `https://archive.ubuntu.com` 源，并把明文 HTTP 的归档、安全与 ports URI（amd64 与 arm64）升级为 HTTPS；无关源逐字节保留，包括 `Signed-By` 行、套件与组件，并写入 `98-dsh-ci-network` 精确有界设置（HTTP(S) 超时 20 秒、`Retries 0`、`APT::Update::Error-Mode any`、dpkg 锁 30 秒）。该模块幂等——重复执行报告零写入——并原样向上传播源 IO 失败；APT 负责源语法校验。[.github/actions/prepare-ci-apt](../../../../.github/actions/prepare-ci-apt) 仅对 `github-hosted` Linux 运行器暴露，并要求 root，持久 VM 与本机不受影响。
 
 每个实质消费者在其 APT 事务紧邻之前、以消费者自身条件接入准备步骤：ci.yml 中四个 Playwright `--with-deps` 安装与 `Install Wine`、master 的 Wine 缓存未命中下载（先执行无凭据 `actions/checkout`，再运行本地准备动作与下载，因为组合动作需要已检出的工作树）、两个 landlock 工作流的 Linux musl 安装、以及 sandbox 的 Landlock 腿。每个供给步骤带 `timeout-minutes: 5`；sandbox 的 bwrap 腿改跑 [scripts/prepare-ci-bubblewrap.sh](../../../../scripts/prepare-ci-bubblewrap.sh)——SHA-256 固定的 .deb 载荷加有界 curl 参数——`timeout-minutes: 3`，使产品证明时间与网络时间分离。

@@ -450,7 +450,6 @@ summary {
 .computerWarning { color: var(--warning-ink); }
 .computerTrigger[aria-expanded="true"] { background: var(--surface-subtle); }
 .computerTrigger[aria-expanded="true"] .computerChevron { transform: rotate(180deg); }
-.computerTrigger[aria-expanded="false"] + .computerPanel { visibility: hidden; }
 
 .computerPanel {
   position: fixed;
@@ -474,6 +473,14 @@ summary {
     justify-self: end;
     margin: 7px 0;
   }
+}
+
+/* Hide before JS measurement only when CSS Anchor Positioning is unsupported:
+ * toggling visibility while a popover opens lets Firefox retain
+ * `visibility: hidden` in its cached `position-try-fallbacks` style after
+ * `aria-expanded` flips to `"true"`. */
+@supports not ((position-area: block-end span-inline-start) and (position-try-fallbacks: flip-block)) {
+  .computerTrigger[aria-expanded="false"] + .computerPanel { visibility: hidden; }
 }
 
 .computerPanel[data-measured] {

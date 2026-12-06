@@ -36,8 +36,59 @@ describe('current candidate CI result admission', () => {
     }
   })
 
-  it('admits Admin UI shared-input diffs that run focused browser snapshots without Node expensive lanes', () => {
-    const paths = ['gateway/admin-ui/src/plugins/PluginManagerPage.tsx']
+  it.each([
+    {
+      label: 'docs-only diff',
+      paths: ['docs/architecture.md'],
+      expectRunExpensive: false,
+      expectSnapshotMode: 'skip',
+      expectJobs: ['node-24', 'node-24-bench', 'pr-scope', 'web-verification'],
+    },
+    {
+      label: 'Admin UI non-shared page diff',
+      paths: ['gateway/admin-ui/src/pages/UsersPage.tsx'],
+      expectRunExpensive: false,
+      expectSnapshotMode: 'skip',
+      expectJobs: ['gateway-admin-ui', 'node-24', 'node-24-bench', 'pr-scope', 'web-verification'],
+    },
+    {
+      label: 'Admin UI shared-input diff',
+      paths: ['gateway/admin-ui/src/pages/PluginsPage.tsx'],
+      expectRunExpensive: false,
+      expectSnapshotMode: 'focused',
+      expectJobs: ['gateway-admin-ui', 'node-24', 'node-24-bench', 'pr-scope', 'web-verification'],
+    },
+    {
+      label: 'registered web browser scenario-only diff',
+      paths: ['apps/web/tests/admin-responsive-pages.e2e.ts'],
+      expectRunExpensive: false,
+      expectSnapshotMode: 'focused',
+      expectJobs: ['node-24', 'node-24-bench', 'pr-scope', 'web-verification'],
+    },
+    {
+      label: 'web browser golden-only diff',
+      paths: ['apps/web/tests/snapshots/skill-user-invoke/skill.expected.md'],
+      expectRunExpensive: false,
+      expectSnapshotMode: 'focused',
+      expectJobs: ['node-24', 'node-24-bench', 'pr-scope', 'web-verification'],
+    },
+    {
+      label: 'scoped runtime package diff',
+      paths: ['packages/util/brand/src/index.ts'],
+      expectRunExpensive: true,
+      expectSnapshotMode: 'scoped',
+      expectJobs: ['node-24', 'node-24-bench', 'node-24-consumers', 'node-24-coverage', 'pr-scope', 'web-verification'],
+    },
+    {
+      label: 'shared web helper full-runtime diff',
+      paths: ['apps/web/tests/skill-readable-text.ts'],
+      expectRunExpensive: true,
+      expectSnapshotMode: 'full',
+      expectJobs: ['node-24', 'node-24-bench', 'node-24-consumers', 'node-24-coverage', 'node-compat', 'pr-scope', 'web-verification', 'windows'],
+    },
+  ])('round-trips selector validation plans through requiredPrJobs for $label', ({
+    paths, expectRunExpensive, expectSnapshotMode, expectJobs,
+  }) => {
     const plans = resolveCiPrScopePlans(paths, '')
     const input = {
       version: 1,
@@ -45,23 +96,17 @@ describe('current candidate CI result admission', () => {
       scope: plans.execution,
       proofs: classifyCiPrProofs(paths, undefined),
     }
-    expect(input.scope.runExpensive).toBe(false)
-    expect(input.scope.adminUiMode).toBe('full')
-    expect(input.scope.snapshotMode).toBe('focused')
+    expect(input.scope.runExpensive).toBe(expectRunExpensive)
+    expect(input.scope.snapshotMode).toBe(expectSnapshotMode)
     const jobs = requiredPrJobs(input, commit)
-    expect(jobs).toEqual(['gateway-admin-ui', 'node-24', 'node-24-bench', 'pr-scope', 'web-verification'])
+    for (const expected of expectJobs) expect(jobs).toContain(expected)
     expect(verifyPrResults(input, results(jobs), commit)).toEqual(jobs)
+  })
 
-    // Scoped snapshot mode (no Playwright, relies on node-24-consumers) or
-    // non-admin focused snapshots still contradict runExpensive=false.
-    expect(() => requiredPrJobs({
-      ...input,
-      scope: { ...input.scope, snapshotMode: 'scoped', webScenarios: [] },
-    }, commit)).toThrow('contradict runExpensive')
-    expect(() => requiredPrJobs({
-      ...input,
-      scope: { ...input.scope, adminUiMode: 'skip' },
-    }, commit)).toThrow('contradict runExpensive')
+  it('rejects scoped snapshots when runExpensive is false', () => {
+    const input = plan()
+    input.scope.snapshotMode = 'scoped'
+    expect(() => requiredPrJobs(input, commit)).toThrow('contradict runExpensive')
   })
 
   it('requires installer proofs through the complete classification path', () => {

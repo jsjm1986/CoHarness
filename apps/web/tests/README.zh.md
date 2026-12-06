@@ -70,7 +70,7 @@ harness 的用途，且这两个包本来就在 Host 图中。另外，chat 场�
 
 逐一审查每条路由与挂载的插件状态，包括加载中、空内容、失败、长内容、编辑与浮层。仅支持浏览器引擎切换不等于移动端覆盖。先确认布局视口仍等于指定宽度，再检查局部滚动区域与操作可达性。截图还须检查留白均衡、垂直对齐、标题与操作分组的可读性，以及选中状态的层次；溢出断言通过不代表视觉质量通过。
 
-`admin-responsive-pages.e2e.ts` 访问 19 个不同的 Admin 路由，包括组织恢复与本机恢复，并另设一个电脑上下文场景。每个已到达状态都在 `<engine>-states.jsonl` 中记录检查器及适用检查项；`DSH_ADMIN_VIEWPORTS` 从 18 档手机、横屏、平板与桌面尺寸中选择。模拟页面使用共享的几何、目标尺寸与命中检查；Android 真机单独报告范围较窄的原生检查。`DSH_ADMIN_LAYOUT_SCREENSHOTS` 在配置的截图宽度下，于控件检查前后捕获实际视口。
+`admin-responsive-pages.e2e.ts` 访问 19 个不同的 Admin 路由，包括组织恢复与本机恢复，并另设一个电脑上下文场景。每个已到达状态都在 `<engine>-states.jsonl` 中记录检查器及适用检查项；`DSH_ADMIN_VIEWPORTS` 从 18 档手机、横屏、平板与桌面尺寸中选择，`DSH_ADMIN_PAGE_CONCURRENCY` 限制每个场景并发运行视口的隔离浏览器与夹具槽位数量（默认最多四个，Android 真机固定为一个）。模拟页面使用共享的几何、目标尺寸与命中检查；Android 真机单独报告范围较窄的原生检查。`DSH_ADMIN_LAYOUT_SCREENSHOTS` 在配置的截图宽度下，于控件检查前后捕获实际视口。
 
 `admin-dialog-states.e2e.ts` 通过已认证的 Admin 页面打开表单和确认流程。它覆盖保留筛选草稿、加载、空结果、读取与写入拒绝、账号与电脑审核、审核版本变化、开放入口确认及本机数据核验提交。每个测试使用隔离的 HTTP 结果，并在适用时核对请求字段；合成的恢复确认不会更改真实组织或保留的 Runtime 数据。`DSH_FEATURE_MATRIX=1` 在选定的 Admin 尺寸中逐一复验每个已到达状态，`DSH_RESPONSIVE_BROWSER` 每次运行选择一个引擎。
 

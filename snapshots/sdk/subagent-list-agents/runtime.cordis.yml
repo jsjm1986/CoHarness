@@ -1,0 +1,3 @@
+- insert:
+    - id: subagent-send-message-fence
+      name: '../../../packages/test-support/session-snapshot/tests/fixtures/subagent-send-message-fence.ts'

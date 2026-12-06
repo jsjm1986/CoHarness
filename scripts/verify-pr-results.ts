@@ -45,13 +45,14 @@ export function requiredPrJobs(input: unknown, commit: string): string[] {
     || typeof scope.snapshotMode !== 'string' || !['skip', 'scoped', 'focused', 'full'].includes(scope.snapshotMode)) {
     throw new Error('invalid coverage or snapshot mode')
   }
-  // Admin UI shared-input diffs run focused or full browser snapshots without
-  // Node coverage/consumer lanes; every other snapshot mode follows runExpensive.
-  const adminBrowserOnly = !scope.runExpensive
-    && scope.adminUiMode === 'full'
+  // `node-24-coverage` and `node-24-consumers` follow `runExpensive`. Browser
+  // verification (`web-verification`) can run `focused` or `full` Playwright
+  // scenarios when Node lanes are skipped (for Admin UI or browser-only diffs),
+  // whereas `scoped` snapshots rely on `node-24-consumers`.
+  const standaloneBrowserSnapshot = !scope.runExpensive
     && (scope.snapshotMode === 'focused' || scope.snapshotMode === 'full')
   if (scope.runExpensive !== (scope.coverageMode !== 'skip')
-    || (scope.runExpensive ? scope.snapshotMode === 'skip' : scope.snapshotMode !== 'skip' && !adminBrowserOnly)) {
+    || (scope.runExpensive ? scope.snapshotMode === 'skip' : scope.snapshotMode !== 'skip' && !standaloneBrowserSnapshot)) {
     throw new Error('runtime modes contradict runExpensive')
   }
   for (const field of ['webGroups', 'webScenarios']) {

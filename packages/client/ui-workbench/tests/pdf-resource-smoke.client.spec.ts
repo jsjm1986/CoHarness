@@ -13,6 +13,50 @@ const require = createRequire(import.meta.url)
 const root = dirname(require.resolve('pdfjs-dist/package.json'))
 const directories = { cMapUrl: 'cmaps', standardFontDataUrl: 'standard_fonts', wasmUrl: 'wasm' } as const
 
+interface CanvasGlobalFonts {
+  readonly families: readonly { readonly family: string }[]
+  has(name: string): boolean
+  setAlias(fontName: string, alias: string): boolean
+}
+
+const CJK_FALLBACK_FAMILIES = [
+  'Noto Sans CJK JP', 'Noto Sans CJK SC', 'Noto Sans CJK TC', 'Noto Sans CJK KR', 'Noto Sans CJK HK',
+  'Noto Serif CJK JP', 'Noto Serif CJK SC', 'Noto Serif CJK TC', 'Noto Serif CJK KR', 'Noto Serif CJK HK',
+  'Noto Sans JP', 'Source Han Sans JP',
+  'Hiragino Kaku Gothic ProN', 'Hiragino Kaku Gothic Pro', 'Hiragino Sans', 'Hiragino Sans GB', 'Apple SD Gothic Neo',
+  'Yu Gothic', 'YuGothic', 'Meiryo', 'MS Gothic', 'MS PGothic', 'Microsoft YaHei', 'SimSun', 'Malgun Gothic',
+  'IPAexGothic', 'IPAGothic', 'TakaoGothic', 'Takao Gothic', 'WenQuanYi Micro Hei', 'WenQuanYi Zen Hei',
+] as const
+
+function isCanvasGlobalFonts(value: unknown): value is CanvasGlobalFonts {
+  return typeof value === 'object' && value !== null
+    && 'families' in value && Array.isArray(value.families)
+    && 'has' in value && typeof value.has === 'function'
+    && 'setAlias' in value && typeof value.setAlias === 'function'
+}
+
+/**
+ * Bind an installed CJK family to `HeiseiKakuGo` in `@napi-rs/canvas`:
+ * `@napi-rs/canvas` 1.0 loads fonts through `SkFontMgr_New_Custom_Directory`,
+ * whose `onMatchFamilyStyleCharacter` returns null, so an unmapped CID font
+ * otherwise falls back to `fFamilies[0]` in unsorted `readdir` order on hosts
+ * without Arial or DejaVu Serif instead of selecting an installed CJK face.
+ */
+function ensureHeiseiKakuGoAlias(): string | undefined {
+  const pdfjsRequire = createRequire(require.resolve('pdfjs-dist/package.json'))
+  const loaded: unknown = pdfjsRequire('@napi-rs/canvas')
+  const candidate = typeof loaded === 'object' && loaded !== null && 'GlobalFonts' in loaded
+    ? loaded.GlobalFonts
+    : undefined
+  if (!isCanvasGlobalFonts(candidate)) return undefined
+  if (candidate.has('HeiseiKakuGo')) return 'HeiseiKakuGo'
+  const installed = CJK_FALLBACK_FAMILIES.find(family => candidate.has(family))
+    ?? candidate.families.map(entry => entry.family).find(family =>
+      /noto\s+(?:sans|serif)\s+cjk|source\s+han|hiragino|gothic|mincho|meiryo|yahei|simsun|wenquanyi/iu.test(family))
+  if (installed !== undefined) candidate.setAlias(installed, 'HeiseiKakuGo')
+  return installed
+}
+
 it.each(['vector', 'standard', 'cjk', 'jpx', 'jbig2'] as const)('renders a real %s PDF through on-demand binary groups', async (kind) => {
   const thread = new Thread(new URL('./pdf-worker.fixture.mjs', import.meta.url), {
     workerData: { workerUrl: import.meta.resolve('pdfjs-dist/legacy/build/pdf.worker.mjs') },
@@ -62,12 +106,14 @@ it.each(['vector', 'standard', 'cjk', 'jpx', 'jbig2'] as const)('renders a real 
       create(width: number, height: number): { canvas: HTMLCanvasElement; context: CanvasRenderingContext2D }
       destroy(value: { canvas: HTMLCanvasElement; context: CanvasRenderingContext2D }): void
     }
+    const cjkAlias = kind === 'cjk' ? ensureHeiseiKakuGoAlias() : undefined
     const target = factory.create(1, 1)
     Object.defineProperty(target.canvas, 'style', { value: { setProperty: () => {} } })
     try {
       await renderPdfPage(pdf, 1, target.canvas, controller.signal, 1)
       const pixels = target.context.getImageData(0, 0, target.canvas.width, target.canvas.height).data
-      expect(pixels.some((v, index) => index % 4 !== 3 && v < 200)).toBe(true)
+      expect(pixels.some((v, index) => index % 4 !== 3 && v < 200),
+        kind === 'cjk' ? `expected painted CJK glyphs (HeiseiKakuGo alias=${String(cjkAlias)})` : undefined).toBe(true)
       if (kind === 'vector' || kind === 'jpx') {
         const pixel = target.context.getImageData(target.canvas.width / 2, target.canvas.height / 2, 1, 1).data
         expect(pixel[0]! - pixel[2]!).toBeGreaterThan(150)

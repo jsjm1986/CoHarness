@@ -1146,14 +1146,20 @@ describe('dsh-tool-subagent background mode', () => {
 })
 
 describe('dsh-tool-subagent continuable background mode', () => {
+  const contexts: Context[] = []
   const roots: string[] = []
-  afterEach(() => {
-    for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  afterEach(async () => {
+    try {
+      for (const ctx of contexts.splice(0)) await ctx.fiber.dispose()
+    } finally {
+      for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+    }
   })
 
   /** Boot the real continuable stack without any model-facing follow-up adapter. */
   async function continuableSetup() {
     const ctx = new Context()
+    contexts.push(ctx)
     await mountAgentLoopTestDependencies(ctx)
     const root = mkdtempSync(path.join(tmpdir(), 'dsh-tool-subagent-continuable-'))
     roots.push(root)

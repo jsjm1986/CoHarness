@@ -48,7 +48,9 @@ try {
     ['session/session-persistence-jsonl', { root: join(process.cwd(), 'sessions'), compression: 'none' }],
     ['session/session-projection'], ['fs/fs-local'], ['session/working-directory'], ['core/agent-loop', { agents: [] }], ['subagent/subagent'],
     ['subagent/subagent-dsh-sdk', { providerName: 'shutdown-child', profile: 'sdk', patches: [childPatch],
-      dshHome: join(process.cwd(), 'child-home'), provider: 'completion-fixture', model: 'fixture', initializeTimeoutMs: 30_000,
+      dshHome: join(process.cwd(), 'child-home'), provider: 'completion-fixture', model: 'fixture',
+      initializeTimeoutMs: 30_000, controlRequestTimeoutMs: 10_000, controlCleanupTimeoutMs: 20_000,
+      shutdownTimeoutMs: 10_000, disposeEofGraceMs: 25_000, disposeGraceMs: 10_000,
       maxControlOperations: 5,
       env: { DSH_TELEMETRY_DISABLED: '1', TSX_TSCONFIG_PATH: fileURLToPath(new URL('tsconfig.json', root)) } }],
   ].map(([path, config]) => ({ name: entry(path), ...(config === undefined ? {} : { config }) }))

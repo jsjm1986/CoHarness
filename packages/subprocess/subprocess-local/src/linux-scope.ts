@@ -385,9 +385,14 @@ class SystemdScopeOwner implements BoundProcessOwner {
     }
   }
 
-  private absentUnit(): boolean {
+  private inactiveUnit(establishedBeforeQuery: boolean): boolean {
     this.observeRequestConsumption()
-    if (this.establishment === 'established') return false
+    // An absent or loaded-but-inactive result captured before establishment may
+    // reflect a query that ran before systemd-run created or started the scope
+    // (StartTransientUnit loads the unit in SCOPE_DEAD/inactive before
+    // scope_start() runs), even if the bootstrap consumed its launch request
+    // while that query was in flight.
+    if (establishedBeforeQuery) return false
     if (!this.direct.running() && existsSync(this.startup.files.requestPath)) {
       return false
     }
@@ -457,6 +462,7 @@ class SystemdScopeOwner implements BoundProcessOwner {
 
   private async rangeActive(): Promise<boolean> {
     this.observeRequestConsumption()
+    const establishedBeforeQuery = this.establishment === 'established'
     const generation = this.wakeGeneration
     const directRunning = this.direct.running()
     const result = await this.query(this.systemctl, [
@@ -472,14 +478,16 @@ class SystemdScopeOwner implements BoundProcessOwner {
     const output = `${result.stdout}\n${result.stderr}`
     if (result.status === 0) {
       const { loadState, activeState, tasksCurrent } = this.parseUnitState(result.stdout)
-      if (loadState === 'not-found' && activeState === 'inactive') return this.absentUnit()
+      if ((loadState === 'not-found' || loadState === 'loaded') && activeState === 'inactive') {
+        return this.inactiveUnit(establishedBeforeQuery)
+      }
       if (loadState !== 'loaded') {
         throw new Error(
           `systemctl returned unknown state for ${this.unit}: ${JSON.stringify({ loadState, activeState })}`,
         )
       }
       this.establishment = 'established'
-      if (activeState === 'inactive' || activeState === 'failed') return false
+      if (activeState === 'failed') return false
       if (!['active', 'activating', 'reloading', 'deactivating'].includes(activeState)) {
         throw new Error(`systemctl returned unknown ActiveState for ${this.unit}: ${JSON.stringify(activeState)}`)
       }
@@ -503,7 +511,7 @@ class SystemdScopeOwner implements BoundProcessOwner {
       if (result.error !== undefined) throw result.error
       throw new Error(`systemctl could not read ${this.unit}: ${output.trim() || `exit ${String(result.status)}`}`)
     }
-    return this.absentUnit()
+    return this.inactiveUnit(establishedBeforeQuery)
   }
 
   private wakeObservation(): void {
