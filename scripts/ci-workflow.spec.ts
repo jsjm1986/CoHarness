@@ -518,6 +518,8 @@ describe('CI workflow', () => {
     // master still cancels a mid-flight drill; the runbook records that bound.
     // ci-master.yml holds the master-only drills and benchmarks, so it carries
     // the same push exemption.
+    expect(workflow.concurrency.group).toContain("github.event_name == 'schedule'")
+    expect(workflow.concurrency.group).toContain("github.event_name == 'workflow_dispatch'")
     expect(workflow.concurrency['cancel-in-progress']).toBe("${{ github.event_name != 'push' }}")
     expect(masterWorkflow.concurrency['cancel-in-progress']).toBe("${{ github.event_name != 'push' }}")
 
@@ -577,7 +579,7 @@ describe('CI workflow', () => {
         .map(([name]) => name)
         .sort()
     )
-    expect(pushReachableOf(workflow)).toEqual(['gateway-windows', 'web-snapshot-sweep', 'windows-native'])
+    expect(pushReachableOf(workflow)).toEqual(['gateway-windows', 'web-admin-sweep', 'web-snapshot-sweep', 'windows-native'])
     expect(pushReachableOf(masterWorkflow)).toEqual(['python-runtime', 'serial-linux-selfhosted', 'serial-windows', 'wine-apt-cache'])
 
     // The browser sweep is the other compensating post-merge lane. The browser
@@ -588,6 +590,7 @@ describe('CI workflow', () => {
     if (!isRecord(browserSweep)) throw new TypeError('web-snapshot-sweep must be defined')
     expect(browserSweep.if).toContain("github.event_name == 'schedule'")
     expect(browserSweep.if).toContain("github.ref == 'refs/heads/master'")
+    expect(browserSweep.if).toContain("inputs.suite == 'web-sweep'")
     expect(browserSweep.if).not.toContain('pull_request')
     expect(browserSweep.needs).toBeUndefined()
     const sweepSteps = (browserSweep.steps as unknown[]).filter(isRecord)
@@ -595,6 +598,14 @@ describe('CI workflow', () => {
       typeof step.run === 'string'
     ))
     expect(sweepRuns.some(step => step.run.includes('check:ci:consumers'))).toBe(true)
+
+    const adminSweep = workflow.jobs['web-admin-sweep']
+    if (!isRecord(adminSweep)) throw new TypeError('web-admin-sweep must be defined')
+    expect(adminSweep.if).toBe(browserSweep.if)
+    expect(adminSweep.needs).toBeUndefined()
+    expect(isRecord(browserSweep.env) ? browserSweep.env.DSH_ADMIN_ENGINES : undefined).toBe('chromium')
+    expect(isRecord(adminSweep.strategy) && isRecord(adminSweep.strategy.matrix)
+      ? adminSweep.strategy.matrix.engine : undefined).toEqual(['webkit', 'firefox'])
 
     // Why workflow_dispatch must keep cancelling: each benchmark fans out to a
     // dozen larger runners at once, in this same group on master. If it stopped
@@ -624,18 +635,20 @@ describe('CI workflow', () => {
     const webVerification = workflowJob(workflow, 'web-verification')
     const fullAudit = workflowJob(workflow, 'full-audit')
     const sweep = workflowJob(workflow, 'web-snapshot-sweep')
+    const adminSweep = workflowJob(workflow, 'web-admin-sweep')
 
-    for (const [name, job] of [
-      ['web-verification', webVerification],
-      ['full-audit', fullAudit],
-      ['web-snapshot-sweep', sweep],
+    for (const [name, job, expectedBrowsers] of [
+      ['web-verification', webVerification, 'chromium webkit firefox'],
+      ['full-audit', fullAudit, 'chromium webkit firefox'],
+      ['web-snapshot-sweep', sweep, 'chromium webkit firefox'],
+      ['web-admin-sweep', adminSweep, '${{ matrix.engine }}'],
     ] as const) {
       const steps = (job.steps as unknown[]).filter(isRecord)
       const playwrightSteps = steps.filter(step => typeof step.name === 'string' && step.name.includes('Playwright'))
       expect(playwrightSteps.length, name).toBeGreaterThan(0)
       for (const step of playwrightSteps) {
         expect(String(step.run), `${name}: ${String(step.name)}`).toContain('playwright install')
-        expect(String(step.run), `${name}: ${String(step.name)}`).toContain('chromium webkit firefox')
+        expect(String(step.run), `${name}: ${String(step.name)}`).toContain(expectedBrowsers)
       }
     }
 
@@ -647,8 +660,10 @@ describe('CI workflow', () => {
 
     expect(isRecord(fullAudit.env) ? fullAudit.env.DSH_ADMIN_VIEWPORTS : undefined).toBeUndefined()
     expect(isRecord(sweep.env) ? sweep.env.DSH_ADMIN_VIEWPORTS : undefined).toBeUndefined()
+    expect(isRecord(adminSweep.env) ? adminSweep.env.DSH_ADMIN_VIEWPORTS : undefined).toBeUndefined()
     expect(fullAudit['timeout-minutes']).toBe(240)
     expect(sweep['timeout-minutes']).toBe(240)
+    expect(adminSweep['timeout-minutes']).toBe(120)
   })
 
   it('gates multi-OS packaging, sandbox, and credentialed provider proofs on node-24 static acceptance', () => {
@@ -1135,14 +1150,20 @@ const browserEvidenceOwners = [
   {
     job: 'full-audit',
     artifact: 'full-audit-failure-evidence-${{ github.run_attempt }}',
-    condition: 'failure()',
+    condition: 'failure() || cancelled()',
     consumers: ['Run full Linux audit'],
   },
   {
     job: 'web-snapshot-sweep',
     artifact: 'web-sweep-failure-evidence-${{ github.run_attempt }}',
-    condition: 'failure()',
+    condition: 'failure() || cancelled()',
     consumers: ['Run the consumer inventory with the browser snapshot'],
+  },
+  {
+    job: 'web-admin-sweep',
+    artifact: 'web-admin-sweep-failure-evidence-${{ matrix.engine }}-${{ github.run_attempt }}',
+    condition: 'failure() || cancelled()',
+    consumers: ['Run Admin and Gateway entry sweep (${{ matrix.engine }})'],
   },
 ] as const
 type BrowserEvidenceOwner = typeof browserEvidenceOwners[number]

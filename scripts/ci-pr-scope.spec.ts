@@ -1,6 +1,8 @@
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { classifyCiPrScope, classifyWebVerification, clientSurfacePackages, resolveCiPrScopePlans } from './ci-pr-scope.ts'
+import {
+  classifyCiPrScope, classifyWebVerification, clientSurfacePackages, prScopeWebSweepNotice, resolveCiPrScopePlans,
+} from './ci-pr-scope.ts'
 import scopePolicy from './ci-scope-policy.json' with { type: 'json' }
 import { exactScenarioFiles, loadWebTestPolicy, scanGoldenOwners } from './web-test-policy.ts'
 
@@ -404,17 +406,45 @@ describe('web verification tier selection', () => {
     expect(web(['vitest.shared.ts'])).toMatchObject({ snapshotMode: 'full' })
   })
 
-  it('routes scenario-only changes to their exact entries plus every smoke', () => {
+  it('routes scenario-only changes to their exact entries plus every smoke without unrelated Node coverage', () => {
     expect(web(['apps/web/tests/goal-bar.e2e.ts'])).toMatchObject({
+      runExpensive: false,
+      reason: 'consumer-only',
+      coverageMode: 'skip',
+      compatMode: 'skip',
+      windowsMode: 'skip',
       snapshotMode: 'focused',
       webGroups: [],
       webScenarios: exactScenarioFiles(policy, ['goal-bar.e2e.ts']),
     })
     expect(web(['apps/web/tests/workbench.e2e.ts'])).toMatchObject({
+      runExpensive: false,
+      coverageMode: 'skip',
       snapshotMode: 'focused',
       webGroups: [],
       webScenarios: exactScenarioFiles(policy, ['workbench.e2e.ts']),
     })
+    expect(web(['apps/web/tests/admin-responsive-pages.e2e.ts', 'docs/testing.md'])).toMatchObject({
+      runExpensive: false,
+      coverageMode: 'skip',
+      compatMode: 'skip',
+      windowsMode: 'skip',
+      snapshotMode: 'focused',
+      webScenarios: exactScenarioFiles(policy, ['admin-responsive-pages.e2e.ts']),
+    })
+    // Unit specs, shared test helpers, and model-visible docs under apps/web/tests/
+    // remain full Node runtime inputs.
+    for (const fullInput of [
+      'apps/web/tests/aria-normalize.spec.ts',
+      'apps/web/tests/aria-normalize.ts',
+      'apps/web/tests/skill-readable-text.ts',
+      'apps/web/tests/AGENTS.md',
+    ]) {
+      expect(web([fullInput]), fullInput).toMatchObject({
+        runExpensive: true,
+        coverageMode: 'full',
+      })
+    }
   })
 
   it('routes the shared ACP edit fixture to its real browser consumer', () => {
@@ -638,4 +668,11 @@ it('selects assembled Admin plugin verification without unrelated runtime matric
       adminUiMode: 'full', snapshotMode: 'focused', webGroups: ['settings'], webScenarios: [],
     })
   }
+})
+
+it('reminds browser-only PRs to dispatch web-sweep before merging cross-engine edits', () => {
+  expect(prScopeWebSweepNotice({ runExpensive: false, snapshotMode: 'focused' })).toContain('suite=web-sweep')
+  expect(prScopeWebSweepNotice({ runExpensive: false, snapshotMode: 'full' })).toContain('suite=web-sweep')
+  expect(prScopeWebSweepNotice({ runExpensive: false, snapshotMode: 'skip' })).toBeUndefined()
+  expect(prScopeWebSweepNotice({ runExpensive: true, snapshotMode: 'focused' })).toBeUndefined()
 })

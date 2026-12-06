@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 import { consumerReasons, verifyConsumerReferences } from './ci-consumer-relations.ts'
@@ -82,6 +82,19 @@ function scopedPackage(path: string): string | undefined {
 
 function isScopedPath(path: string): boolean {
   return /^packages\/[^/]+\/[^/]+\/(?:src|tests)\/[^*?{}\[\]]+\.(?:ts|tsx)$/.test(path)
+}
+
+/**
+ * Browser-only scenario or committed web golden under `apps/web/tests/` that
+ * `vitest.config.ts` (`test:coverage`, `windows-complete`, `node-compat`)
+ * never discovers or executes. Excludes `.spec.{ts,tsx}` and shared `.ts`
+ * helpers that unit specs can import.
+ */
+function isWebBrowserScenarioOrGoldenPath(path: string, webPolicy: WebTestPolicy): boolean {
+  if (!path.startsWith(WEB_TESTS_ROOT)) return false
+  const relative = path.slice(WEB_TESTS_ROOT.length)
+  if (relative.startsWith('snapshots/')) return true
+  return Object.hasOwn(webPolicy.scenarios, relative)
 }
 
 /** Lockfile and build configuration, which every lane's inputs depend on. */
@@ -362,9 +375,11 @@ export function classifyCiPrScope(
   // exempt, because it holds the gate runner every lane invokes and the fixture
   // generator the snapshot lane consumes.
   const adminBrowserInput = paths.some(path => isAdminUiPath(path) && Object.hasOwn(policy.sharedInputs, path))
+  const webBrowserTestInput = paths.some(path => isWebBrowserScenarioOrGoldenPath(path, policy))
   const onlyAdminSharedInputs = paths.every(path => !Object.hasOwn(policy.sharedInputs, path) || isAdminUiPath(path))
   const nodeLanesUnreachable = !modelInput && (!sharedWebInput || onlyAdminSharedInputs) && paths.length > 0
-    && paths.every(path => isInertPath(path) || path.startsWith('python/') || path.startsWith(scopePolicy.adminUiPrefix))
+    && paths.every(path => isInertPath(path) || path.startsWith('python/') || path.startsWith(scopePolicy.adminUiPrefix)
+      || isWebBrowserScenarioOrGoldenPath(path, policy))
   // The runtime wheel executes the TypeScript loop and Session protocol too.
   const pythonLanesReachable = reasons.python.length > 0 || paths.some(path => path.startsWith('python/') || DEPENDENCY_PATH.test(path))
   const snapshotModeFromWeb: Record<WebVerificationPlan['mode'], CiPrScope['snapshotMode']> = {
@@ -428,6 +443,7 @@ export function classifyCiPrScope(
   }
 
   const unreachableReason = paths.every(path => isInertPath(path) || path.startsWith('python/')) ? 'python-only' : 'consumer-only'
+  const skipWeb = nodeLanesUnreachable && !adminBrowserInput && !webBrowserTestInput
   return {
     ...common,
     runExpensive: !nodeLanesUnreachable,
@@ -435,9 +451,9 @@ export function classifyCiPrScope(
     coverageMode: nodeLanesUnreachable ? 'skip' : 'full',
     // A change with no browser-rendered input keeps the keyless ACP/CLI snapshots
     // but not the Playwright inventory, which would have nothing new to render.
-    snapshotMode: nodeLanesUnreachable && !adminBrowserInput ? 'skip' : snapshotModeFromWeb[webPlan.mode],
-    webGroups: nodeLanesUnreachable && !adminBrowserInput ? [] : webPlan.groups,
-    webScenarios: nodeLanesUnreachable && !adminBrowserInput ? [] : webPlan.scenarios,
+    snapshotMode: skipWeb ? 'skip' : snapshotModeFromWeb[webPlan.mode],
+    webGroups: skipWeb ? [] : webPlan.groups,
+    webScenarios: skipWeb ? [] : webPlan.scenarios,
     // The Node compatibility smokes exercise the Node runtime against the
     // TypeScript build; a Python-only change has no Node input to break them.
     compatMode: nodeLanesUnreachable ? 'skip' : 'full',
@@ -487,6 +503,18 @@ export function resolveCiPrScopePlans(
   }
 }
 
+/**
+ * Build an optional step-summary reminder when PR CI skips Node lanes and runs
+ * only the Chromium browser subset, so authors remember to dispatch `web-sweep`
+ * before merging cross-engine (WebKit/Firefox) or 18-viewport changes.
+ * @param result - the executed PR scope decision.
+ * @returns markdown reminder line, or `undefined` when not applicable.
+ */
+export function prScopeWebSweepNotice(result: Pick<CiPrScope, 'runExpensive' | 'snapshotMode'>): string | undefined {
+  if (result.runExpensive || (result.snapshotMode !== 'focused' && result.snapshotMode !== 'full')) return undefined
+  return 'PR CI skips unrelated Node lanes and runs Chromium focused verification only; if this change affects WebKit, Firefox, or full 18-viewport Admin/Gateway layouts, dispatch `gh workflow run ci.yml --ref <branch> -f suite=web-sweep` before merging.\n'
+}
+
 function main(): void {
   const base = process.argv[2]
   if (base === undefined || base === '') throw new Error('ci-pr-scope: expected a base commit')
@@ -515,6 +543,10 @@ function main(): void {
       : `ci-pr-scope: focused web verification for groups ${JSON.stringify(result.webGroups)}`)
   } else if (result.snapshotMode === 'full') {
     console.error('ci-pr-scope: keeping the full web browser inventory')
+  }
+  const sweepNotice = prScopeWebSweepNotice(result)
+  if (sweepNotice !== undefined && process.env.GITHUB_STEP_SUMMARY) {
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${sweepNotice}\n`)
   }
   const scopedPackages = result.coverageMode === 'scoped'
     ? [...new Set(runtimeInputPaths(paths).map(scopedPackage).filter((value): value is string => value !== undefined))]
@@ -572,38 +604,6 @@ function main(): void {
       },
     })}`,
   ].join('\n')}\n`)
-}
-
-/** Preserve the pre-migration consumer decisions for shadow comparison.
- * @param paths - changed paths used for both selectors.
- * @param candidate - new selection; all unchanged upstream lanes are shared.
- * @returns previous consumer decisions without duplicating the upstream classifier.
- */
-export function previousConsumerSelection(paths: readonly string[], candidate: CiPrScope): CiPrScope {
-  const inert = candidate.reason === 'docs-only'
-  return {
-    ...candidate,
-    pythonMode: paths.length === 0 || (!inert && paths.some(path => path.startsWith('python/') || DEPENDENCY_PATH.test(path))) ? 'full' : 'skip',
-    gatewayMode: paths.length === 0 || paths.some(isGatewayPath) ? 'full' : 'skip',
-    adminUiMode: paths.length === 0 || paths.some(isAdminUiPath) ? 'full' : 'skip',
-    androidMode: 'skip',
-    consumerReasons: { python: [], gateway: [], adminUi: [], android: [] },
-  }
-}
-
-/** Execute the union until a reviewed commit retires the previous consumer decisions.
- * @param previous - baseline selector result.
- * @param candidate - proposed selector result.
- * @returns one deduplicated decision per consumer lane.
- */
-export function unionConsumerSelection(previous: CiPrScope, candidate: CiPrScope): CiPrScope {
-  return {
-    ...candidate,
-    pythonMode: previous.pythonMode === 'full' ? 'full' : candidate.pythonMode,
-    gatewayMode: previous.gatewayMode === 'full' ? 'full' : candidate.gatewayMode,
-    adminUiMode: previous.adminUiMode === 'full' ? 'full' : candidate.adminUiMode,
-    androidMode: previous.androidMode === 'full' ? 'full' : candidate.androidMode,
-  }
 }
 
 if (import.meta.main) main()

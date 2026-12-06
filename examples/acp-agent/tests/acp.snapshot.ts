@@ -87,6 +87,7 @@ const PRODUCT_SUBAGENT_RESULT_DIAGNOSTIC_CONFIG = fileURLToPath(
   new URL('../subagent-result-diagnostic.cordis.yml', import.meta.url),
 )
 const FS_DIFF_BOUND_CONFIG = fileURLToPath(new URL('./fs-diff-bound.cordis.yml', import.meta.url))
+const SUBAGENT_LIST_AGENTS_CONFIG = fileURLToPath(new URL('./subagent-list-agents.cordis.yml', import.meta.url))
 const SNAPSHOTS_DIR = join(dirname(fileURLToPath(import.meta.url)), 'snapshots')
 const PACKED_CHUNKS_SOURCE = 'hook-cc-pretool-deny'
 
@@ -501,15 +502,15 @@ const SCENARIO_CASES: ScenarioCase[] = [
     hasModelTurn: true,
     configPath: SUBAGENT_DURABILITY_FAILURE_CONFIG,
   },
-  // Authored durable-catalog transcript: the snapshot-only lifecycle marker
-  // fences the second parent turn behind the child's Activation end, so
-  // `list_agents({ scope: 'descendants' })` deterministically reads the
-  // persisted child as complete, then `interrupt_agent` executes its accepted
-  // no-op against that settled id. Both tools run through the assembled control
-  // service; the marker is not model-visible.
+  // Authored durable-catalog transcript: the shared turn fence holds the child
+  // until the parent's spawn turn ends so settlement opens Turn 2, and the
+  // snapshot-only lifecycle marker fences the third turn behind child
+  // settlement so `list_agents` deterministically reads the persisted child as
+  // inactive. Neither fixture is model-visible.
   {
     name: 'subagent-list-agents',
     hasModelTurn: true,
+    configPath: SUBAGENT_LIST_AGENTS_CONFIG,
   },
   {
     name: 'subagent-depth-two-rejection',

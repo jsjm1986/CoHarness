@@ -19,6 +19,7 @@ on:
         options:
           - full-audit
           - android-audit
+          - web-sweep
 
 # Cancel a superseded run on every event EXCEPT push. A deployment may enable
 # the two self-hosted standby drills; they can take longer than the interval
@@ -29,12 +30,17 @@ on:
 # Negated rather than `== 'pull_request'` so workflow_dispatch keeps cancelling:
 # a re-dispatched runner benchmark holds up to 12 larger runners for 15 minutes
 # and shares this group with the drills on master, so queueing it would delay
-# them. The guarantee is narrow — evaluated against the newly triggered run, so a
-# dispatch on master still cancels a mid-flight drill, and a newer pending push
-# displaces an older one. Bounds and rationale:
+# them. Nightly `schedule` and manual `workflow_dispatch` runs use isolated
+# groups so neither a cron trigger nor a manual dispatch ever cancels an
+# in-flight `push` run on master. Bounds and rationale:
 # .agents/notes/implemented/process/2026-07-26-ci-failover-runbook.md
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: >-
+    ${{ github.workflow }}-${{
+      github.event_name == 'schedule' && 'nightly'
+      || (github.event_name == 'workflow_dispatch' && format('dispatch-{0}-{1}', inputs.suite, github.ref))
+      || github.ref
+    }}
   cancel-in-progress: ${{ github.event_name != 'push' }}
 
 permissions:
@@ -64,6 +70,7 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     name: PR scope / lane selection
+    timeout-minutes: 15
     outputs:
       run_expensive: ${{ steps.scope.outputs.run_expensive }}
       reason: ${{ steps.scope.outputs.reason }}
@@ -165,6 +172,7 @@ jobs:
           && 'dsh-ubuntu-24-04-16core'
           || 'ubuntu-latest' }}
     name: node 24 / static
+    timeout-minutes: 30
     env:
       DSH_EVIDENCE_JOB_NAME: "node 24 / static"
       DSH_EVIDENCE_ARTIFACT_NAME: gate-evidence-node-24-${{ github.run_attempt }}
@@ -245,6 +253,7 @@ jobs:
           && 'dsh-ubuntu-24-04-16core'
           || 'ubuntu-latest' }}
     name: node 24 / coverage
+    timeout-minutes: 120
     env:
       DSH_EVIDENCE_JOB_NAME: "node 24 / coverage"
       DSH_EVIDENCE_ARTIFACT_NAME: gate-evidence-node-24-coverage-${{ github.run_attempt }}
@@ -332,8 +341,8 @@ jobs:
           exit "$sandbox_status"
 
       # pdf-resource-smoke paints a non-embedded CID font through @napi-rs/canvas's
-      # fontconfig fallback; ubuntu-26.04 runner images dropped the CJK faces the
-      # fallback resolved on 24.04.
+      # /usr/share/fonts loader; ubuntu-26.04 runner images dropped the CJK faces
+      # that were present on 24.04.
       - uses: ./.github/actions/prepare-ci-apt
       - name: Install CJK font faces
         timeout-minutes: 20
@@ -476,6 +485,7 @@ jobs:
           && 'dsh-ubuntu-24-04-16core'
           || 'ubuntu-latest' }}
     name: node 24 / snapshots and artifacts
+    timeout-minutes: 90
     services:
       execution-postgres:
         image: ${{ needs.pr-scope.outputs.gateway_mode == 'full' && 'postgres:16' || '' }}
@@ -890,6 +900,7 @@ jobs:
       || (github.event_name == 'pull_request' && needs.pr-scope.outputs.gateway_mode == 'full'))
     runs-on: ubuntu-latest
     name: gateway / typecheck and unit tests
+    timeout-minutes: 60
     services:
       postgres:
         image: postgres:17.6-bookworm
@@ -1019,6 +1030,7 @@ jobs:
       || (github.event_name == 'pull_request' && needs.pr-scope.outputs.admin_ui_mode == 'full'))
     runs-on: ubuntu-latest
     name: gateway admin UI / build and tests
+    timeout-minutes: 30
     env:
       DSH_EVIDENCE_JOB_NAME: "gateway admin UI / build and tests"
       DSH_EVIDENCE_ARTIFACT_NAME: gate-evidence-gateway-admin-ui-${{ github.run_attempt }}
@@ -1323,7 +1335,7 @@ jobs:
         run: pnpm run check:ci:linux-primary
 
       - name: Upload browser failure evidence
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v7
         with:
           name: full-audit-failure-evidence-${{ github.run_attempt }}
@@ -1350,6 +1362,7 @@ jobs:
     if: >-
       (github.event_name == 'push' && github.ref == 'refs/heads/master')
       || github.event_name == 'schedule'
+      || (github.event_name == 'workflow_dispatch' && inputs.suite == 'web-sweep')
     runs-on: ubuntu-latest
     name: web browser snapshot sweep
     timeout-minutes: 240
@@ -1357,6 +1370,9 @@ jobs:
       DSH_EVIDENCE_JOB_NAME: "web browser snapshot sweep"
       DSH_EVIDENCE_ARTIFACT_NAME: gate-evidence-web-snapshot-sweep-${{ github.run_attempt }}
       DSH_WEB_SNAPSHOT_WORKERS: '2'
+      # Run Chromium inside the full consumer sweep while `web-admin-sweep`
+      # executes the WebKit and Firefox 18-viewport matrices in parallel.
+      DSH_ADMIN_ENGINES: 'chromium'
       # Match the bounded PR consumer lane. The master sweep runs the same
       # build-backed inventory, so it must not re-enable nested typecheck/build
       # work or unbounded gate fan-out that races the live HMR browser owner.
@@ -1459,10 +1475,110 @@ jobs:
       # Browser evidence lands in the gitignored .artifacts/; publish it only on
       # failure so a red sweep keeps its screenshots and DOM dumps.
       - name: Upload browser failure evidence
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v7
         with:
           name: web-sweep-failure-evidence-${{ github.run_attempt }}
+          path: .artifacts/
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Preserve gate evidence
+        if: always()
+        uses: ./.github/actions/gate-evidence
+        with:
+          status: ${{ job.status }}
+
+  # Parallel WebKit and Firefox legs for the multi-engine Admin and Gateway
+  # entry suites so post-merge and dispatched web sweeps keep all 18 viewports
+  # across all three engines without serializing three engines into one runner.
+  web-admin-sweep:
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/master')
+      || github.event_name == 'schedule'
+      || (github.event_name == 'workflow_dispatch' && inputs.suite == 'web-sweep')
+    runs-on: ubuntu-latest
+    name: web admin sweep (${{ matrix.engine }})
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [webkit, firefox]
+    env:
+      DSH_EVIDENCE_JOB_NAME: "web admin sweep (${{ matrix.engine }})"
+      DSH_EVIDENCE_ARTIFACT_NAME: gate-evidence-web-admin-sweep-${{ matrix.engine }}-${{ strategy.job-index }}-${{ github.run_attempt }}
+      DSH_ADMIN_ENGINES: ${{ matrix.engine }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v6.0.10
+        with:
+          dest: ${{ runner.temp }}/setup-pnpm
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.PRIMARY_NODE_VERSION }}
+
+      - name: Configure pnpm store path
+        id: pnpm-store
+        run: |
+          store_root="$HOME/.local/share/pnpm/store"
+          echo "PNPM_CONFIG_STORE_DIR=$store_root" >> "$GITHUB_ENV"
+          store_path=$(PNPM_CONFIG_STORE_DIR="$store_root" pnpm store path --silent)
+          echo "path=$store_path" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: ${{ runner.os }}-node-${{ env.PRIMARY_NODE_VERSION }}-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-node-${{ env.PRIMARY_NODE_VERSION }}-pnpm-
+
+      - uses: actions/cache/restore@v6.1.0
+        id: browser-cache
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-browsers-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-playwright-browsers-
+
+      - name: Install (immutable)
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Gateway runtime dependencies
+        run: npm ci --prefix gateway
+      - name: Install Admin browser dependencies
+        run: npm ci --prefix gateway/admin-ui
+
+      - uses: ./.github/actions/prepare-ci-apt
+      - name: Install Playwright browser and hosted dependencies (${{ matrix.engine }})
+        timeout-minutes: 20
+        run: |
+          for attempt in 1 2 3; do
+            if timeout -k 30 240 pnpm --filter @deepseek-ai/dsh-web-frontend exec playwright install --with-deps ${{ matrix.engine }}; then exit 0; fi
+            echo "playwright install attempt $attempt failed; repairing dpkg state and retrying on a fresh connection"
+            sudo pkill -TERM -x apt-get || true
+            sleep 2
+            sudo pkill -KILL -x apt-get || true
+            sudo dpkg --configure -a || true
+            sudo apt-get install -f -y || true
+            sleep 15
+          done
+          exit 1
+
+      - name: Build workspace and Admin UI bundle
+        run: pnpm run build && pnpm run build:admin
+
+      - name: Run Admin and Gateway entry sweep (${{ matrix.engine }})
+        run: DSH_SNAPSHOT=replay pnpm exec vitest run --config vitest.web.config.ts apps/web/tests/admin-responsive-pages.e2e.ts apps/web/tests/gateway-entry-pages.e2e.ts
+
+      - name: Upload browser failure evidence
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-admin-sweep-failure-evidence-${{ matrix.engine }}-${{ github.run_attempt }}
           path: .artifacts/
           include-hidden-files: true
           if-no-files-found: warn
@@ -1483,6 +1599,7 @@ jobs:
     # Each compatibility contract receives an independent standard hosted job.
     runs-on: ${{ matrix.runner }}
     name: ${{ matrix.name }}
+    timeout-minutes: 30
     env:
       DSH_EVIDENCE_JOB_NAME: "${{ matrix.name }}"
       DSH_EVIDENCE_ARTIFACT_NAME: gate-evidence-node-compat-${{ strategy.job-index }}-${{ github.run_attempt }}
@@ -1537,6 +1654,7 @@ jobs:
       || (github.event_name == 'pull_request' && needs.pr-scope.outputs.python_mode == 'full'))
     runs-on: ubuntu-latest
     name: python 3.10 / keyless SDK
+    timeout-minutes: 30
     env:
       DSH_EVIDENCE_JOB_NAME: "python 3.10 / keyless SDK"
       DSH_EVIDENCE_ARTIFACT_NAME: gate-evidence-python-sdk-${{ github.run_attempt }}
@@ -1902,6 +2020,7 @@ jobs:
   # Always run the verdict: a selected job skipped after a failure is not proof.
   all-checks-passed:
     name: all checks passed
+    timeout-minutes: 10
     # This bookkeeping-only verdict must not depend on custom-pool
     # provisioning — and under Linux failover it follows the same selector as
     # the worker jobs it aggregates, so a standard-hosted outage cannot strand
