@@ -14,14 +14,23 @@ const EMPTY_KEYS: readonly string[] = []
 const EMPTY_TURNS: readonly number[] = []
 const EMPTY_LIST: readonly never[] = []
 const PREVIEW_LIMIT = 160
+const PREVIEW_TOKEN = /\S{1,160}/g
 
 function preview(parts: Iterable<string>): string {
-  let text = ''
+  let out = ''
   for (const part of parts) {
-    text += text === '' ? part : ` ${part}`
-    if (text.length >= PREVIEW_LIMIT) break
+    PREVIEW_TOKEN.lastIndex = 0
+    for (let match = PREVIEW_TOKEN.exec(part); match !== null; match = PREVIEW_TOKEN.exec(part)) {
+      if (out !== '') {
+        if (out.length === PREVIEW_LIMIT - 1) return out
+        out += ' '
+      }
+      const remaining = PREVIEW_LIMIT - out.length
+      if (match[0].length >= remaining) return out + match[0].slice(0, remaining)
+      out += match[0]
+    }
   }
-  return text.replace(/\s+/g, ' ').trim().slice(0, PREVIEW_LIMIT)
+  return out
 }
 
 function turnNavigationItem(
@@ -39,11 +48,15 @@ function turnNavigationItem(
   const prompt = user === undefined
     ? ''
     : preview(user.data.content.flatMap(block => block.type === 'text' ? [block.text] : []))
-  const responseNode = loaded.findLast(node => node.kind === 'assistant-step'
-    && preview(node.data.blocks.flatMap(block => block.kind === 'text' ? [block.text] : [])) !== '')
-  const response = responseNode?.kind === 'assistant-step'
-    ? preview(responseNode.data.blocks.flatMap(block => block.kind === 'text' ? [block.text] : []))
-    : ''
+  let response = ''
+  for (const node of loaded.toReversed()) {
+    if (node.kind !== 'assistant-step') continue
+    const candidate = preview(node.data.blocks.flatMap(block => block.kind === 'text' ? [block.text] : []))
+    if (candidate !== '') {
+      response = candidate
+      break
+    }
+  }
   const location = timeline.turns.get(turn)
   const startSeq = location?.start?.seq
   const endSeq = location?.end?.seq
