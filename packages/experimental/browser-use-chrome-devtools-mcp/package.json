@@ -30,7 +30,7 @@
   "license": "Apache-2.0",
   "dependencies": {
     "@deepseek-ai/dsh-experimental-browser-use-runtime": "workspace:*",
-    "chrome-devtools-mcp": "1.9.0"
+    "chrome-devtools-mcp": "1.12.0"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
