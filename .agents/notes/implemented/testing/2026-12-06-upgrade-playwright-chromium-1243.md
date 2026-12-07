@@ -14,6 +14,8 @@ Pin all workspace Playwright consumers (`apps/web`, `benchmarks`, `packages/expe
 
 Remove the `chromium-1234` three-attempt retry loop in `apps/web/tests/markdown-inline-code-links.e2e.ts` so a single `Shift+click` must open and navigate the popup directly.
 
+Also reveal sidebar scrollbars on `pointermove` inside the column bounding box in `packages/client/ui-sidebar/src/client/SidebarRoot.tsx`. When the column mounts under an already-parked pointer (including headless Linux `chromium-1243`'s initial `(0, 0)` cursor inside the left-docked column), movement inside the column never crosses the boundary to fire `pointerenter`, leaving `.quietBars` stuck on until the pointer exits and re-enters; checking the column box still excludes fixed-position descendants outside the column.
+
 ## Alternatives considered
 
 Keeping `playwright@1.62.1` and raising the retry count or timeout in `markdown-inline-code-links.e2e.ts` was rejected because retrying a known browser bug hides regressions and still fails under sustained runner load.

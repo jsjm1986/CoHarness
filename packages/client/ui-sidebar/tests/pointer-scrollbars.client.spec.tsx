@@ -148,6 +148,21 @@ describe('SidebarRoot pointer-revealed scrollbars', () => {
     expect(quiet()).toBe(false)
   })
 
+  it('reveals on pointermove inside the column box even without a prior pointerenter, while staying quiet outside', () => {
+    vi.useFakeTimers()
+    const { column, quiet } = mountColumn()
+    expect(quiet()).toBe(true)
+    // A pointer moving over a fixed-position descendant outside the column box keeps bars quiet.
+    fireEvent.pointerMove(column, { clientX: COLUMN_WIDTH + 400, clientY: 300 })
+    expect(quiet()).toBe(true)
+    // Moving inside the column box reveals even when the pointer started inside at mount.
+    fireEvent.pointerMove(column, { clientX: COLUMN_WIDTH - 10, clientY: 300 })
+    expect(quiet()).toBe(false)
+    // Subsequent moves while already revealed leave the bar drawn without resetting state.
+    fireEvent.pointerMove(column, { clientX: COLUMN_WIDTH - 20, clientY: 310 })
+    expect(quiet()).toBe(false)
+  })
+
   it('drops the pending hide when the column unmounts', () => {
     vi.useFakeTimers()
     const { column } = mountColumn()

@@ -14,6 +14,8 @@ Status: implemented
 
 移除 `apps/web/tests/markdown-inline-code-links.e2e.ts` 中针对 `chromium-1234` 的三次重试循环，要求单次 `Shift+click` 直接打开并导航至目标页面。
 
+同时在 `packages/client/ui-sidebar/src/client/SidebarRoot.tsx` 中为栏框内的 `pointermove` 也解除滚动条静默状态。当侧边栏在已停靠的指针下方挂载时（包括无头 Linux `chromium-1243` 位于左侧栏内的初始 `(0, 0)` 光标），栏内移动不会跨越边界触发 `pointerenter`，导致 `.quietBars` 一直保持到指针移出再移入为止；几何框判定仍排除栏外的固定定位后代元素。
+
 ## 考虑过的替代方案
 
 维持 `playwright@1.62.1` 并继续增加 `markdown-inline-code-links.e2e.ts` 的重试次数或超时时间被否决，因为围绕已知浏览器缺陷做重试会掩盖回归，且在持续高负载 runner 上依然失败。
