@@ -18,7 +18,7 @@ import { expandAssistantStream, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
 import {
   assertFixtureInventory, captureStableAria, compareOrRefreshGolden, expandTurnProcesses,
-  fixtureUserPrompts, launchWebScaffold, recordFixture, watchConsole, webSnapshotMode,
+  fixtureUserPrompts, launchWebScaffold, recordFixture, waitForIdleSessionDot, watchConsole, webSnapshotMode,
   type WebScaffold,
 } from './scaffold.ts'
 import { connectFreshWorkspace, newEnglishPage, REPO_ROOT, saveFailureShot } from './support.ts'
@@ -107,28 +107,6 @@ describe('web e2e: fresh round trip through the real assembly', () => {
     await compareOrRefreshGolden(SYSTEM_PROMPT_EXPECTED, prefix, MODE)
   })
 
-  it('exposes the assembled Web URL to the real bash tool', async () => {
-    if (settledSessionId === undefined) throw new Error('the drive turn did not publish a session id')
-    const agent = scaffold.ctx.agents.get(settledSessionId)
-    if (agent === undefined) throw new Error(`the settled Web agent ${settledSessionId} is no longer live`)
-    const result = (await scaffold.ctx.tools.execute({
-      signal: AbortSignal.timeout(5_000),
-      calls: [{
-        type: 'tool-call',
-        id: ToolCallId('web-url-probe'),
-        name: 'bash',
-        arguments: JSON.stringify({
-          command: 'printf \'%s\\n\' "$DSH_WEB_URL"',
-          description: 'Print current Web runtime',
-        }),
-      }],
-      agent,
-    })).results[0]!.result
-    expect(result.isError).toBe(false)
-    expect(result.content.filter(block => block.type === 'text').map(block => block.text).join(''))
-      .toBe(`${scaffold.baseUrl}\n`)
-  })
-
   it.skipIf(MODE === 'record')('rendered the settled turn: markdown, tool row, composer restore', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-round-trip-settled'))
     // Browser settled-poll after host completion (host strictly precedes render).
@@ -165,8 +143,39 @@ describe('web e2e: fresh round trip through the real assembly', () => {
     await page.getByRole('button', {
       name: 'Select model',
     }).waitFor({ timeout: 10_000 })
+    // Both the header running dot and foreground bash job roster clear via
+    // asynchronous host frames after the turn settles.
+    await waitForIdleSessionDot(page)
+    await page.locator('header').getByRole('button', { name: /background jobs? running/i }).waitFor({
+      state: 'detached',
+      timeout: 10_000,
+    })
     const snapshot = await captureStableAria(page, '[class*="centerCol"]', scaffold.workspaceCwd)
     await compareOrRefreshGolden(UI_EXPECTED, snapshot, MODE)
+  })
+
+  it('exposes the assembled Web URL to the real bash tool', async () => {
+    // Runs after the golden capture because foreground bash registers a
+    // transient ctx.jobs entry that updates the session header asynchronously.
+    if (settledSessionId === undefined) throw new Error('the drive turn did not publish a session id')
+    const agent = scaffold.ctx.agents.get(settledSessionId)
+    if (agent === undefined) throw new Error(`the settled Web agent ${settledSessionId} is no longer live`)
+    const result = (await scaffold.ctx.tools.execute({
+      signal: AbortSignal.timeout(5_000),
+      calls: [{
+        type: 'tool-call',
+        id: ToolCallId('web-url-probe'),
+        name: 'bash',
+        arguments: JSON.stringify({
+          command: 'printf \'%s\\n\' "$DSH_WEB_URL"',
+          description: 'Print current Web runtime',
+        }),
+      }],
+      agent,
+    })).results[0]!.result
+    expect(result.isError).toBe(false)
+    expect(result.content.filter(block => block.type === 'text').map(block => block.text).join(''))
+      .toBe(`${scaffold.baseUrl}\n`)
   })
 
   it.skipIf(MODE === 'record')('expands and collapses the reasoning fold from its click target', async () => {
