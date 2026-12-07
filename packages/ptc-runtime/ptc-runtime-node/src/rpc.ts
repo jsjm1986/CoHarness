@@ -7,22 +7,34 @@ const stringify = JSON.stringify
 const parse = JSON.parse
 const messageOf = (error: unknown): string => error instanceof Error ? error.message : String(error)
 
+/** Typed birpc endpoint paired with an idle-write barrier on the control stream. */
+export interface ProcessRpcChannel<Remote extends object, Local extends object> {
+  readonly rpc: BirpcReturn<Remote, Local>
+  /** Resolves once all currently queued control-stream writes complete or the endpoint closes. */
+  readonly whenWritableIdle: () => Promise<void>
+}
+
 /**
- * Connect typed methods over one control endpoint; execution owns all deadlines.
+ * Connect typed methods over one control endpoint and expose a flush barrier for queued writes.
  * @param stream - Owned control endpoint; `$close()` destroys it and rejects outstanding remote calls.
  * @param maxMessageBytes - Maximum incoming JSON line and queued outgoing bytes.
  * @param functions - Only these own methods may be called by the peer.
  * @param eventNames - Remote methods sent as notifications without a response.
  * @param failure - Receives the first I/O error, peer closure or malformed-message failure after the endpoint closes.
- * @returns Typed remote calls and birpc lifetime controls.
+ * @returns Typed remote calls and a barrier waiting for in-flight outgoing writes.
  */
-export function createProcessRpc<Remote extends object, Local extends object>(
+export function createProcessRpcChannel<Remote extends object, Local extends object>(
   stream: Duplex,
   maxMessageBytes: number,
   functions: Local,
   eventNames: (keyof Remote)[],
   failure: (error: Error, kind: 'io' | 'closed' | 'protocol') => void,
-): BirpcReturn<Remote, Local> {
+): ProcessRpcChannel<Remote, Local> {
+  let pendingWrites = 0
+  const idleWaiters: (() => void)[] = []
+  const notifyIdle = (): void => {
+    for (const resolve of idleWaiters.splice(0)) resolve()
+  }
   const fail = (error: unknown, kind: 'io' | 'closed' | 'protocol'): void => {
     if (rpc.$closed) return
     rpc.$close()
@@ -34,14 +46,20 @@ export function createProcessRpc<Remote extends object, Local extends object>(
     timeout: -1,
     eventNames,
     on: (listener) => { receive = listener },
-    off: () => { receive = undefined; stream.destroy() },
+    off: () => { receive = undefined; stream.destroy(); notifyIdle() },
     // JSON drops Error fields; the peer receives only the diagnostic.
     serialize: (message: { e?: unknown }) => `${stringify(message.e === undefined ? message : { ...message, e: { message: messageOf(message.e) } })}\n`,
     post: (line: string) => {
       // A binding can settle after the endpoint closes; the Writable owns already queued bytes.
       if (rpc.$closed) return
       if (stream.writableLength + Buffer.byteLength(line) > maxMessageBytes) fail(new Error(`control output exceeds ${maxMessageBytes} queued bytes`), 'protocol')
-      else stream.write(line)
+      else {
+        pendingWrites += 1
+        stream.write(line, () => {
+          pendingWrites -= 1
+          if (pendingWrites === 0) notifyIdle()
+        })
+      }
     },
     deserialize: (line: string) => {
       // A line that parses after the leading-brace check is a JSON object.
@@ -84,5 +102,28 @@ export function createProcessRpc<Remote extends object, Local extends object>(
   })
   stream.on('error', (error: Error) => { fail(error, 'io') })
   stream.on('close', () => { fail(new Error('control channel closed'), 'closed') })
-  return rpc
+  const whenWritableIdle = (): Promise<void> => {
+    if (pendingWrites === 0) return Promise.resolve()
+    return new Promise<void>((resolve) => { idleWaiters.push(resolve) })
+  }
+  return { rpc, whenWritableIdle }
+}
+
+/**
+ * Connect typed methods over one control endpoint; execution owns all deadlines.
+ * @param stream - Owned control endpoint; `$close()` destroys it and rejects outstanding remote calls.
+ * @param maxMessageBytes - Maximum incoming JSON line and queued outgoing bytes.
+ * @param functions - Only these own methods may be called by the peer.
+ * @param eventNames - Remote methods sent as notifications without a response.
+ * @param failure - Receives the first I/O error, peer closure or malformed-message failure after the endpoint closes.
+ * @returns Typed remote calls and birpc lifetime controls.
+ */
+export function createProcessRpc<Remote extends object, Local extends object>(
+  stream: Duplex,
+  maxMessageBytes: number,
+  functions: Local,
+  eventNames: (keyof Remote)[],
+  failure: (error: Error, kind: 'io' | 'closed' | 'protocol') => void,
+): BirpcReturn<Remote, Local> {
+  return createProcessRpcChannel(stream, maxMessageBytes, functions, eventNames, failure).rpc
 }

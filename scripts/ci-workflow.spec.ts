@@ -943,7 +943,7 @@ describe('Python release workflows', () => {
       expect(steps.some(step => typeof step.run === 'string' && step.run.includes('release:prepare'))).toBe(true)
     }
     expect([...runtimeSteps, ...sdkSteps].filter(
-      step => step.uses === 'pypa/gh-action-pypi-publish@release/v1',
+      step => typeof step.uses === 'string' && /^pypa\/gh-action-pypi-publish@[0-9a-f]{40}$/.test(step.uses),
     )).toHaveLength(2)
     expect(runtimePublish).toMatchObject({
       with: { 'packages-dir': 'dist/runtime/', attestations: false },

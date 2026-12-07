@@ -240,3 +240,88 @@ it('throws for a host-revoked binding and runs user cleanup', async () => {
   await h.peer.revoke()
   expect(decodePtcJsonWire((await h.run('resumed')).value)).toBe(true)
 })
+
+it('waits for prior in-flight control writes before starting the next evaluation', async () => {
+  const first = new PassThrough()
+  const hostReadable = new PassThrough()
+  const heldWrites: { text: string; release(): void }[] = []
+  let holdResponses = false
+  const child = new Duplex({
+    read() {},
+    write(chunk: Buffer, _encoding, callback) {
+      const text = chunk.toString('utf8')
+      hostReadable.write(chunk)
+      if (holdResponses) heldWrites.push({ text, release: () => { callback() } })
+      else callback()
+    },
+  })
+  first.on('data', (chunk: Buffer) => { child.push(chunk) })
+  first.on('end', () => { child.push(null) })
+  first.on('close', () => { child.push(null) })
+  const host = Duplex.from({ readable: hostReadable, writable: first })
+  child.on('error', () => {})
+  host.on('error', () => {})
+  const state: ProgramProcess = { env: {}, stdout: { write: () => true }, stderr: { write: () => true }, chdir: () => {} }
+  const ready = Promise.withResolvers<true>()
+  const logs: string[] = []
+  const peer = createProcessRpc<ProgramMethods, HostMethods>(host, 4096, {
+    ready: () => { ready.resolve(true) },
+    invoke: async () => encodePtcJsonWire(null),
+    log: (text) => { logs.push(text) },
+    outputLimit: () => {},
+  }, ['revoke'], () => {})
+  const main = runPersistentMain(child, 4096, state)
+  onTestFinished(async () => {
+    for (const write of heldWrites.splice(0)) write.release()
+    peer.$close()
+    host.destroy()
+    child.destroy()
+    await main
+  })
+  await ready.promise
+  // Hold evaluation #1's response callback after forwarding its bytes to the host
+  // (matching Windows overlapped named-pipe IOCP completion ordering).
+  holdResponses = true
+  expect(await peer.run('/', {
+    code: '1', namespaces: [], maxOutputBytes: 1024, programFormat: 'script', retainsState: true,
+  })).toMatchObject({ value: encodePtcJsonWire(1) })
+  expect(heldWrites).toHaveLength(1)
+  expect(child.writableLength).toBeGreaterThan(0)
+  // Start evaluation #2 while evaluation #1's control write is still completing.
+  let sideEffect = false
+  Object.defineProperty(state, 'mark', { value: () => { sideEffect = true } })
+  const second = peer.run('/', {
+    code: 'process.mark(); console.log("before stop"); 2', namespaces: [], maxOutputBytes: 1024, programFormat: 'script', retainsState: true,
+  })
+  try {
+    await setImmediate()
+    expect(sideEffect).toBe(false)
+    // Release evaluation #1's held write; evaluation #2 now runs and emits both a log and a result.
+    holdResponses = false
+    heldWrites.shift()?.release()
+    expect(await second).toMatchObject({ value: encodePtcJsonWire(2) })
+    expect(sideEffect).toBe(true)
+    expect(logs).toEqual(['before stop'])
+  } catch (error) {
+    void second.catch(() => {})
+    throw error
+  }
+
+  // If the control channel closes while a run is waiting on an in-flight write,
+  // evaluation does not start and runNodeMain exits cleanly.
+  holdResponses = true
+  let ranAfterClose = false
+  Object.defineProperty(state, 'afterClose', { value: () => { ranAfterClose = true } })
+  expect(await peer.run('/', {
+    code: '3', namespaces: [], maxOutputBytes: 1024, programFormat: 'script', retainsState: true,
+  })).toMatchObject({ value: encodePtcJsonWire(3) })
+  const third = peer.run('/', {
+    code: 'process.afterClose(); 4', namespaces: [], maxOutputBytes: 1024, programFormat: 'script', retainsState: true,
+  })
+  await setImmediate()
+  expect(ranAfterClose).toBe(false)
+  peer.$close()
+  await expect(third).rejects.toThrow()
+  await main
+  expect(ranAfterClose).toBe(false)
+})

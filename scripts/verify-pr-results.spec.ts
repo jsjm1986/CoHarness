@@ -80,6 +80,20 @@ describe('current candidate CI result admission', () => {
       expectJobs: ['node-24', 'node-24-bench', 'node-24-consumers', 'node-24-coverage', 'pr-scope', 'web-verification'],
     },
     {
+      label: 'scoped UI package plus registered browser scenario diff',
+      paths: ['packages/client/ui-goal/src/row.ts', 'apps/web/tests/goal-bar.e2e.ts', 'apps/web/tests/snapshots/goal-bar/active.expected.md'],
+      expectRunExpensive: true,
+      expectSnapshotMode: 'focused',
+      expectJobs: ['node-24', 'node-24-bench', 'node-24-consumers', 'node-24-coverage', 'node-compat', 'pr-scope', 'web-verification', 'windows'],
+    },
+    {
+      label: 'scoped UI package plus unowned golden diff',
+      paths: ['packages/client/ui-goal/src/row.ts', 'apps/web/tests/snapshots/no-such-golden/ui.expected.md'],
+      expectRunExpensive: true,
+      expectSnapshotMode: 'full',
+      expectJobs: ['node-24', 'node-24-bench', 'node-24-consumers', 'node-24-coverage', 'node-compat', 'pr-scope', 'web-verification', 'windows'],
+    },
+    {
       label: 'shared web helper full-runtime diff',
       paths: ['apps/web/tests/skill-readable-text.ts'],
       expectRunExpensive: true,

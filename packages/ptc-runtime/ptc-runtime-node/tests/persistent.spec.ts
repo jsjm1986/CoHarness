@@ -249,15 +249,31 @@ describe.each([
     ['abort', 'synchronous loop', ''],
     ['abort', 'loop after await', 'await Promise.resolve();'],
   ] as const)('terminates after unacknowledged %s in a %s and recreates empty state', async (action, _name, prefix) => {
-    const { run, cwd } = await setup({ stopGraceMs: 50 })
+    const { ctx, run, cwd } = await setup({ stopGraceMs: 50 })
+    const logged = Promise.withResolvers<undefined>()
+    const spawn = ctx.subprocess.spawn.bind(ctx.subprocess)
+    const spy = vi.spyOn(ctx.subprocess, 'spawn').mockImplementation(async (spec) => {
+      const handle = await spawn(spec)
+      let controlText = ''
+      handle.control?.on('data', (chunk: Buffer) => {
+        controlText += chunk.toString('utf8')
+        if (controlText.includes('"before stop"')) logged.resolve(undefined)
+      })
+      return handle
+    })
+    onTestFinished(() => { spy.mockRestore() })
     await run('var kept = 42; var fs = await import("node:fs");')
     const controller = new AbortController()
     const pending = run(`${prefix} console.log("before stop"); fs.writeFileSync("entered-loop", "ready"); while (true) {}`, {
-      timeoutMs: action === 'timeout' ? 1000 : null, signal: controller.signal,
+      timeoutMs: action === 'timeout' ? 2000 : null, signal: controller.signal,
     })
     try {
       await expect.poll(async () => readFile(join(cwd, 'entered-loop'), 'utf8')).toBe('ready')
-      if (action === 'abort') controller.abort()
+      if (action === 'abort') {
+        await logged.promise
+        await setImmediate()
+        controller.abort()
+      }
       const result = await pending
       expect(result.logs).toEqual(['before stop'])
       expect(result.error?.kind).toBe(action)

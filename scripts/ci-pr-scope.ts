@@ -423,7 +423,9 @@ export function classifyCiPrScope(
   const packages = [...new Set(runtimePaths.map(scopedPackage).filter((value): value is string => value !== undefined))]
   const scoped = !fullRuntime
     && !modelInput
-    && runtimePaths.every(path => isScopedPath(path) && isKnownScopedPackagePath(path))
+    && runtimePaths.every(path =>
+      (isScopedPath(path) && isKnownScopedPackagePath(path))
+      || isWebBrowserScenarioOrGoldenPath(path, policy))
     && packages.length > 0
     && packages.length <= MAX_SCOPED_PACKAGES
   if (scoped) return {

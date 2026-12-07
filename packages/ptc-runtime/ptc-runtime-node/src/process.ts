@@ -2,7 +2,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { Duplex } from 'node:stream'
 import type { PtcProgramFormat } from '@deepseek-ai/dsh-ptc-runtime'
-import { createProcessRpc } from './rpc.ts'
+import { createProcessRpcChannel } from './rpc.ts'
 import { captureStreamWrites, LogBuffer, makeConsoleShim, makeBindingErrorClass, makeNamespaces, prepareCompletion, prepareException } from './bootstrap.ts'
 import type { BindingErrorConstructor, PatchableStream } from './bootstrap.ts'
 import { clearProgramEnvironment } from './environment.ts'
@@ -74,7 +74,7 @@ export async function runNodeMain(
   } }
   captureStreamWrites(logSink, processState.stdout)
   captureStreamWrites(logSink, processState.stderr)
-  const connection = createProcessRpc<HostMethods, ProgramMethods>(stream, maxMessageBytes, {
+  const { rpc: connection, whenWritableIdle } = createProcessRpcChannel<HostMethods, ProgramMethods>(stream, maxMessageBytes, {
     async run(cwd, data) {
       if (current?.active) throw new Error('overlapping PTC evaluation')
       const completion = Promise.withResolvers<ProgramResult>()
@@ -92,6 +92,14 @@ export async function runNodeMain(
         },
       }
       current = evaluation
+      // Wait for prior overlapped control-pipe writes (e.g. Windows IOCP response
+      // completions) so logs emitted before a synchronous infinite loop invoke
+      // stream._write immediately instead of staying buffered in JS memory.
+      await whenWritableIdle()
+      if (!acceptsCalls(evaluation)) {
+        evaluation.active = false
+        return {}
+      }
       context.run(evaluation, () => {
         try {
           processState.chdir(cwd)
