@@ -1,6 +1,6 @@
 /** Real managed-file collection and restoration with fixture-owned runtime rosters. */
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { Pool } from 'pg'
@@ -65,6 +65,25 @@ describe('deployment tunnel key ownership', () => {
     const restored = await readFile(cfg.tunnelCredentialKeyFile)
     expect(restored).toEqual(key)
     expect(new TunnelCredentialCipher(restored).decrypt('organization', 'node', 'run-token', packed)).toBe('synthetic-token')
+  })
+
+  it('validates document-identity inventory and managed-data approvals through platform ownership checks', async () => {
+    const stateRoot = join(directory, 'private-state')
+    const approvals = join(directory, 'approvals.jsonl')
+    await mkdir(stateRoot, { mode: 0o700 })
+    const inventory = join(stateRoot, 'document-identity-roots.jsonl')
+    await writeFile(inventory, '', { mode: 0o600 })
+    await writeFile(approvals, '', { mode: 0o600 })
+    const cfg = testConfig(directory, { HGW_STATE_ROOT: stateRoot, HGW_MANAGED_DATA_APPROVAL_FILE: approvals })
+    await expect(collectDeploymentData(context, cfg)).resolves.toBeDefined()
+
+    if (process.platform !== 'win32') {
+      await chmod(inventory, 0o644)
+      await expect(collectDeploymentData(context, cfg)).rejects.toThrow('document-identity-inventory-must-be-gateway-owned')
+      await chmod(inventory, 0o600)
+      await chmod(approvals, 0o666)
+      await expect(collectDeploymentData(context, cfg)).rejects.toThrow('managed-data-approvals-must-be-node-admin-owned')
+    }
   })
 
   it.each([{ kind: 'user', retained: true }, { kind: 'project', retained: true }, { kind: 'user', retained: false }] as const)(

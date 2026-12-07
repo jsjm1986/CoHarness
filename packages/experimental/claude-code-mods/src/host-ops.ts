@@ -184,7 +184,14 @@ export function createHostOps(options: HostOpsOptions): OpTable<AgentBinding> {
     if (domains === undefined) throw new Error('$.store needs a storage domain service (dsh-storage-domain), which this deployment did not compose')
     const opened = domains.open(storeDomainSpec)
     storeDomain = opened
-    ctx.effect(() => () => opened.then(domain => domain.close()), 'claude-code-mods: close store domain')
+    const closeOnUnload = ctx.effect(
+      () => () => opened.then(domain => domain.close(), () => { /* open failed; no domain was acquired */ }),
+      'claude-code-mods: close store domain',
+    )
+    void opened.catch(() => {
+      if (storeDomain === opened) storeDomain = undefined
+      void closeOnUnload()
+    })
     return opened
   }
 

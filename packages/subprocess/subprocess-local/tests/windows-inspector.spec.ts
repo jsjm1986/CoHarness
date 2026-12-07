@@ -95,6 +95,30 @@ describe('windowsProcessTree', () => {
     ]
     expect(windowsProcessTree(entries, 10, () => 't')).toHaveLength(2)
   })
+
+  it('excludes unrelated processes predating a recycled Windows parent PID', () => {
+    const times = new Map<number, string>([
+      [100, '10:5000'], // root shell started at 10:5000 (recycled PID 100)
+      [200, '10:1000'], // older unrelated process whose dead parent had PID 100
+      [201, '10:6000'], // child of the unrelated older process — must also be excluded
+      [300, '10:5000'], // child created at same FILETIME tick as root — included
+      [301, '10:7000'], // grandchild created after exited intermediate 302 — included
+      [303, '10:2000'], // unrelated process under exited 302 predating root — excluded
+    ])
+    expect(windowsProcessTree([
+      { pid: 100, parentPid: 0 },
+      { pid: 200, parentPid: 100 },
+      { pid: 201, parentPid: 200 },
+      { pid: 300, parentPid: 100 },
+      { pid: 302, parentPid: 100 },
+      { pid: 301, parentPid: 302 },
+      { pid: 303, parentPid: 302 },
+    ], 100, pid => times.get(pid))).toEqual([
+      { pid: 300, started: '10:5000' },
+      { pid: 301, started: '10:7000' },
+      { pid: 100, started: '10:5000' },
+    ])
+  })
 })
 
 describe('WindowsProcessInspector (injected internals)', () => {

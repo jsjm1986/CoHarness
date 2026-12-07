@@ -890,7 +890,7 @@ class FrameQueue<F extends RpcRequest<{ type: string }>> {
 
   async *iterate(
     signal: AbortSignal,
-    cleanup: () => void,
+    cleanup: () => void | Promise<void>,
     authorizeBatch?: (items: readonly F[]) => Promise<readonly F[]>,
   ): AsyncGenerator<F> {
     const onAbort = (): void => { this.end() }
@@ -917,7 +917,7 @@ class FrameQueue<F extends RpcRequest<{ type: string }>> {
       }
     } finally {
       signal.removeEventListener('abort', onAbort)
-      cleanup()
+      await cleanup()
     }
   }
 }
@@ -1347,7 +1347,7 @@ async function summarizeCold(
     // durable sessions remain conservatively visible on an optimization miss.
     blank: meta.draft === true
       ? resolvedMetadata?.blank ?? true
-      : metadata?.blank === false ? false : resolvedMetadata?.blank ?? false,
+      : probed?.metadata.blank ?? false,
     ...(resolvedMetadata?.visibleContentSeq === null || resolvedMetadata?.visibleContentSeq === undefined
       ? {}
       : { visibleContentSeq: resolvedMetadata.visibleContentSeq }),
@@ -7201,13 +7201,13 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             }
           }
 
+          const stopWorkspaceFiles = subscribeWorkspaceFileChanges(ctx, {
+            authority, signal: streamSignal,
+            publish: (change) => { queue.push(frame(change)) },
+            fail,
+            validateRoot: resolveProjectPath,
+          })
           const disposers = [
-            subscribeWorkspaceFileChanges(ctx, {
-              authority, signal: streamSignal,
-              publish: (change) => { queue.push(frame(change)) },
-              fail,
-              validateRoot: resolveProjectPath,
-            }),
             ctx.on('session/created', (session: Session) => {
               publish(() => {
                 void ensureReadable(session.id).then((allowed) => {
@@ -7268,7 +7268,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
                         workspaceIds: visibleOrder,
                       }))
                     }
-                  }, fail)
+                  }).catch(fail)
                   if (state.archivedSessionIds.length !== archivedSessionIds.length
                     || state.archivedSessionIds.some((id, index) => id !== archivedSessionIds[index])
                     || state.archiveRevision !== archiveRevision) {
@@ -7326,9 +7326,12 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             }),
           ]
           let closeInspectStream: (() => Promise<void>) | undefined
-          const cleanup = (): void => {
+          const cleanup = async (): Promise<void> => {
             for (const dispose of disposers) dispose()
-            void closeInspectStream?.().catch(fail)
+            await Promise.all([
+              stopWorkspaceFiles(),
+              closeInspectStream?.().catch(fail),
+            ])
           }
           try {
             if (authority === undefined) {
@@ -7369,7 +7372,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
               closeInspectStream = () => binding.dispose()
             }
           } catch (error: unknown) {
-            cleanup()
+            await cleanup()
             if (isAborted(streamSignal)) return
             yield frame({ type: 'stream/error', error: collaborationRefusal(error, 'read') })
             return

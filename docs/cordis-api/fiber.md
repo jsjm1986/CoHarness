@@ -38,7 +38,7 @@ Register a cleanup-aware effect on this fiber.
 
 **Returns** a disposer that tears the effect down and settles once done.
 
-[Source](../../vendor/cordis/src/fiber.ts#L419)
+[Source](../../vendor/cordis/src/fiber.ts#L420)
 
 ### ctx.fiber
 
@@ -145,7 +145,7 @@ get name()
 
 The plugin's display name, inherited from the nearest named ancestor, else `'root'`.
 
-[Source](../../vendor/cordis/src/fiber.ts#L337)
+[Source](../../vendor/cordis/src/fiber.ts#L338)
 
 ### fiber.assertActive()
 
@@ -163,7 +163,7 @@ Throw if the fiber has already been disposed.
 
 **Returns** nothing when the fiber is still active.
 
-[Source](../../vendor/cordis/src/fiber.ts#L352)
+[Source](../../vendor/cordis/src/fiber.ts#L353)
 
 ### fiber.effect(execute, label?, options?)
 
@@ -198,7 +198,7 @@ Register a cleanup-aware effect on this fiber.
 
 **Returns** a disposer that tears the effect down and settles once done.
 
-[Source](../../vendor/cordis/src/fiber.ts#L419)
+[Source](../../vendor/cordis/src/fiber.ts#L420)
 
 ### fiber.getEffects()
 
@@ -215,7 +215,7 @@ Return metadata for currently registered effects.
 
 **Returns** one `EffectMeta` tree per labeled live effect.
 
-[Source](../../vendor/cordis/src/fiber.ts#L581)
+[Source](../../vendor/cordis/src/fiber.ts#L582)
 
 ### fiber.await()
 
@@ -279,7 +279,7 @@ Runs the `internal/update` waterfall first, so update hooks (and HMR) can veto o
 
 **Returns** nothing; the restart runs behind the `internal/update` waterfall.
 
-[Source](../../vendor/cordis/src/fiber.ts#L754)
+[Source](../../vendor/cordis/src/fiber.ts#L755)
 
 ## Effect
 

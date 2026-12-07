@@ -94,4 +94,39 @@ describe('PresentedOpenController', () => {
     expect(controller.state.getSnapshot()[presentedFileUrl(SESSION, 1, 0)]).toBe('opened')
     await controller.dispose()
   })
+
+  it('ignores stale overlapping application reads so the latest request wins and ignores resetHost after dispose', async () => {
+    const first = Promise.withResolvers<readonly { id: string; name: string; default: boolean; icon: string | null }[]>()
+    const second = Promise.withResolvers<readonly { id: string; name: string; default: boolean; icon: string | null }[]>()
+    const listApplications = vi.fn()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise)
+    const controller = new PresentedOpenController(
+      () => ({ available: true, name: '', fileManager: 'directory' }),
+      async () => {},
+      listApplications,
+    )
+    const key = presentedFileUrl(SESSION, 1, 0)
+    controller.loadApplications(key, 'report.txt')
+    controller.loadApplications(key, 'report.txt')
+    second.resolve([{ id: 'new.app', name: 'New', default: true, icon: null }])
+    await vi.waitFor(() => {
+      expect(controller.apps.getSnapshot()[key]).toEqual({
+        applications: [{ id: 'new.app', name: 'New', default: true, icon: null }],
+        loading: false,
+        failed: false,
+      })
+    })
+    // Resolving the older first read later must not overwrite the newer result.
+    first.resolve([{ id: 'old.app', name: 'Old', default: true, icon: null }])
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(controller.apps.getSnapshot()[key]?.applications.map(app => app.id)).toEqual(['new.app'])
+
+    await controller.dispose()
+    const hostUpdates = vi.fn()
+    controller.host.subscribe(hostUpdates)
+    controller.resetHost()
+    expect(hostUpdates).not.toHaveBeenCalled()
+  })
 })

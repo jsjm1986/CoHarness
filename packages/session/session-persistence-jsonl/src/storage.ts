@@ -589,9 +589,16 @@ export class JsonlBackendTracker {
         await writer.drainLive()
         await writer.flush()
       } catch (error: unknown) {
-        // A handle closed during the sweep counts as flushed: close itself
-        // drained the routed buffer durably before refusing this flush.
-        if (error instanceof SessionHandleClosedError) continue
+        if (error instanceof SessionHandleClosedError) {
+          // A concurrent close() owns the final drain of buffered events and
+          // in-flight chain work; wait for it to finish and surface any failure.
+          try {
+            await writer.close()
+          } catch (closeError: unknown) {
+            errors.push(closeError)
+          }
+          continue
+        }
         errors.push(error)
       }
     }

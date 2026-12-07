@@ -40,7 +40,6 @@ export interface ReclamationHost {
 }
 
 interface Attempt {
-  readonly worktree: CreatedWorktree
   readonly revision: number
   status: WorktreeCleanup['status']
   cancelled: boolean
@@ -138,7 +137,6 @@ export class WorktreeReclamation {
     const owned = live === undefined ? undefined : this.host.projectionState(live)?.created.filter(creation => creation.owned)
     if (owned !== undefined && owned.length === 0) return
     const attempt: Attempt = {
-      worktree: owned?.[0]?.worktree ?? { path: '', branch: '', baseCommit: '', repositoryRoot: '' },
       revision: ++this.revision, status: 'scheduled', cancelled: false, done: Promise.resolve(),
     }
     const previous = this.attempts.get(sessionId)
@@ -164,34 +162,53 @@ export class WorktreeReclamation {
 
   private async run(sessionId: SessionId, attempt: Attempt, owned: readonly WorktreeCreation[] | undefined): Promise<void> {
     const ctx = this.ctx
+    let creations: readonly WorktreeCreation[]
     try {
-      const creations = owned ?? (await this.creationsOf(sessionId, undefined)).filter(creation => creation.owned)
-      const candidate = creations[0]?.worktree
-      if (candidate === undefined) {
-        attempt.cancelled = true
-        if (this.attempts.get(sessionId) === attempt) this.attempts.delete(sessionId)
-        return
-      }
-      Object.assign(attempt, { worktree: candidate })
-      ctx.emit('worktree/cleanup', {
-        sessionId, path: candidate.path, cleanup: { revision: attempt.revision, status: attempt.status },
-      })
-      const session = await this.creatorSession(sessionId)
-      if (session === undefined || attempt.cancelled || ctx.sandboxPolicy.resolve({ session }).mode === 'read-only') {
-        attempt.status = 'retained'
-      } else {
-        const target = await ctx.fs.resolve(candidate.path, { signal: this.lifetime.signal })
-        attempt.status = await this.unused(candidate, target, session.header.sshTarget, sessionId) && await this.remove(session, candidate, target, attempt) ? 'removed' : 'retained'
-      }
+      creations = owned ?? (await this.creationsOf(sessionId, undefined)).filter(creation => creation.owned)
     } catch (error: unknown) {
       attempt.status = 'failed'
       ctx.logger.warn(
-        'Session %s archived; cleanup of its worktree %s failed and its branch was retained: %s', sessionId, attempt.worktree.path, error,
+        'Session %s archived; cleanup of its worktree %s failed and its branch was retained: %s', sessionId, '', error,
       )
+      ctx.emit('worktree/cleanup', {
+        sessionId, path: '', cleanup: { revision: attempt.revision, status: attempt.status },
+      })
+      return
     }
-    ctx.emit('worktree/cleanup', {
-      sessionId, path: attempt.worktree.path, cleanup: { revision: attempt.revision, status: attempt.status },
-    })
+    if (creations.length === 0) {
+      attempt.cancelled = true
+      if (this.attempts.get(sessionId) === attempt) this.attempts.delete(sessionId)
+      return
+    }
+    let aggregate: WorktreeCleanup['status'] = 'removed'
+    // Reclaim newest-first so nested checkouts created from an earlier worktree
+    // are removed before their enclosing parent checkout.
+    for (const { worktree: candidate } of [...creations].reverse()) {
+      ctx.emit('worktree/cleanup', {
+        sessionId, path: candidate.path, cleanup: { revision: attempt.revision, status: 'scheduled' },
+      })
+      let outcome: WorktreeCleanup['status']
+      try {
+        const session = await this.creatorSession(sessionId)
+        if (session === undefined || attempt.cancelled || ctx.sandboxPolicy.resolve({ session }).mode === 'read-only') {
+          outcome = 'retained'
+        } else {
+          const target = await ctx.fs.resolve(candidate.path, { signal: this.lifetime.signal })
+          outcome = await this.unused(candidate, target, session.header.sshTarget, sessionId)
+            && await this.remove(session, candidate, target, attempt) ? 'removed' : 'retained'
+        }
+      } catch (error: unknown) {
+        outcome = 'failed'
+        ctx.logger.warn(
+          'Session %s archived; cleanup of its worktree %s failed and its branch was retained: %s', sessionId, candidate.path, error,
+        )
+      }
+      if (outcome === 'failed' || (outcome === 'retained' && aggregate !== 'failed')) aggregate = outcome
+      ctx.emit('worktree/cleanup', {
+        sessionId, path: candidate.path, cleanup: { revision: attempt.revision, status: outcome },
+      })
+    }
+    attempt.status = aggregate
   }
 
   /**

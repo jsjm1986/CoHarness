@@ -573,7 +573,7 @@ describe('workspaceFiles RPC', () => {
     await vi.waitFor(() => { expect(frames).toHaveLength(2) })
     expect(frames.at(-1)).toMatchObject({ type: 'host/workspace-file-changed', sessionId: session.id, path: 'file', present: false })
     expect(JSON.stringify(frames[0])).not.toContain(root)
-    stop()
+    await stop()
     ctx.emit('fs/observed', target, { kind: 'present', version: FsVersion('late') }, { agent: { session } })
     await Promise.resolve()
     expect(frames).toHaveLength(2)
@@ -594,7 +594,7 @@ describe('workspaceFiles RPC', () => {
     ctx.emit('fs/observed', target, { kind: 'present', version: FsVersion('v1') }, { agent: { session } })
     await Promise.resolve()
     expect(skipped).toHaveLength(0)
-    stop()
+    await stop()
 
     const allowed = authority('ro')
     const authorized = vi.spyOn(allowed, 'authorize')
@@ -606,7 +606,7 @@ describe('workspaceFiles RPC', () => {
     ctx.emit('fs/observed', target, { kind: 'present', version: FsVersion('allowed') }, { agent: { session } })
     await vi.waitFor(() => { expect(allowedFrames).toHaveLength(1) })
     expect(authorized).toHaveBeenCalledWith(session.id, 'read')
-    allowedStop()
+    await allowedStop()
 
     const denied = authority('ro')
     denied.authorize = async () => { throw new CollaborationError('not-member') }
@@ -617,7 +617,7 @@ describe('workspaceFiles RPC', () => {
     })
     ctx.emit('fs/observed', target, { kind: 'present', version: FsVersion('v1') }, { agent: { session } })
     await vi.waitFor(() => { expect(failed).toHaveBeenCalled() })
-    end()
+    await end()
 
     const overflow = vi.fn()
     const bounded = subscribeWorkspaceFileChanges(ctx, {
@@ -626,7 +626,7 @@ describe('workspaceFiles RPC', () => {
     })
     ctx.emit('fs/observed', { targetKey: 'x'.repeat(9000), displayPath: root } as never, { kind: 'absent' }, { agent: { session } })
     expect(overflow).toHaveBeenCalled()
-    bounded()
+    await bounded()
   })
 
 
@@ -752,7 +752,7 @@ describe('workspaceFiles RPC', () => {
     ctx.emit('fs/observed', target, { kind: 'absent' }, { agent: { session: other } })
     await Promise.resolve()
     expect(published).toHaveLength(0)
-    stop()
+    await stop()
     void session
   })
 
@@ -777,7 +777,7 @@ describe('workspaceFiles RPC', () => {
       { kind: 'absent' }, { agent: { session } })
     await new Promise<void>((resolve) => { setTimeout(resolve, 10) })
     expect(failed).not.toHaveBeenCalled()
-    stop()
+    await stop()
     await ctx.fiber.dispose()
   })
 
@@ -806,7 +806,7 @@ describe('workspaceFiles RPC', () => {
     await vi.waitFor(() => { expect(fail).toHaveBeenCalled() })
     expect(JSON.stringify(fail.mock.calls)).not.toContain('/private/host')
     controller.abort()
-    stop()
+    await stop()
   })
 
 
@@ -865,7 +865,7 @@ describe('workspaceFiles RPC', () => {
     ctx.emit('fs/observed', inside, { kind: 'present', version: FsVersion('escape') }, { agent: { session } })
     await new Promise<void>((resolve) => { setTimeout(resolve, 10) })
     expect(frames).toHaveLength(1)
-    stop()
+    await stop()
   })
 
   it('does not report a canceled change operation and bounds pending observations', async () => {
@@ -884,7 +884,7 @@ describe('workspaceFiles RPC', () => {
     rejectRoot(new Error('canceled'))
     await Promise.resolve()
     expect(failed).not.toHaveBeenCalled()
-    stop()
+    await stop()
 
     const overflow = vi.fn()
     const bounded = subscribeWorkspaceFileChanges(ctx, {
@@ -894,7 +894,7 @@ describe('workspaceFiles RPC', () => {
     ctx.emit('fs/observed', { targetKey: 'x'.repeat(9000), displayPath: root } as never,
       { kind: 'absent' }, { agent: { session } })
     expect(overflow).toHaveBeenCalledWith(expect.any(Error))
-    bounded()
+    await bounded()
   })
 
   it('reports a file deleted between metadata and content probes', async () => {
@@ -1009,7 +1009,7 @@ describe('workspaceFiles RPC', () => {
     await detaching
     await vi.waitFor(() => { expect(frames).toHaveLength(1) })
     expect(frames[0]).toMatchObject({ type: 'host/workspace-file-changed', sessionId: live.id })
-    stop()
+    await stop()
   })
 
   it('drops frames for access revoked on a peer Gateway instance before the batch drains', async () => {
@@ -1047,8 +1047,8 @@ describe('workspaceFiles RPC', () => {
     await new Promise<void>((resolve) => { setTimeout(resolve, 20) })
     expect(publishedA).toHaveLength(1)
     expect(publishedB).toHaveLength(1)
-    stopA()
-    stopB()
+    await stopA()
+    await stopB()
   })
 
 })
@@ -1415,5 +1415,46 @@ describe('SSH-bound session file reads', () => {
 
     expect(result.result).toMatchObject({ ok: false, error: { code: 'ssh/forbidden' } })
     expect(resolve).not.toHaveBeenCalled()
+  })
+
+  it('halts in-flight workspace-file drain at the next await boundary and settles quiescence on dispose', async () => {
+    const { ctx, root, session } = await harness()
+    writeFileSync(join(root, 'deferred.txt'), 'data')
+    const target = await ctx.fs.resolve('deferred.txt')
+    const entered = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    const resolveSpy = vi.spyOn(ctx.fs, 'resolve')
+    const authorizeSpy = vi.fn()
+    ctx.on('workspace-files/authorize', authorizeSpy)
+    const published: unknown[] = []
+    const failed = vi.fn()
+
+    const stop = subscribeWorkspaceFileChanges(ctx, {
+      authority: undefined,
+      signal: new AbortController().signal,
+      publish: (frame) => { published.push(frame) },
+      fail: failed,
+      validateRoot: async (cwd) => {
+        entered.resolve(undefined)
+        await release.promise
+        return cwd
+      },
+    })
+
+    ctx.emit('fs/observed', target, { kind: 'present', version: FsVersion('v-deferred') }, { agent: { session } })
+    await entered.promise
+
+    let disposed = false
+    const stopping = stop().then(() => { disposed = true })
+    await new Promise(resolve => setImmediate(resolve))
+    expect(disposed).toBe(false)
+
+    release.resolve(undefined)
+    await stopping
+    expect(disposed).toBe(true)
+    expect(resolveSpy).not.toHaveBeenCalled()
+    expect(authorizeSpy).not.toHaveBeenCalled()
+    expect(published).toEqual([])
+    expect(failed).not.toHaveBeenCalled()
   })
 })

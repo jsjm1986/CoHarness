@@ -1,6 +1,5 @@
 /** Win32 API inputs backed by real POSIX process identities for the Loader terminal regression. */
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
 import { createRequire, syncBuiltinESMExports } from 'node:module'
 import childProcess from 'node:child_process'
 
@@ -41,8 +40,14 @@ export function installWindowsObservationInput(inspectorEntry, posix, ownedPids)
     GetProcessTimes: (handle, creation) => {
       const identity = handles.get(handle)
       assert.ok(identity !== undefined)
-      const stamp = createHash('sha256').update(identity.started).digest()
-      koffi.encode(creation, 'FILETIME', { dwHighDateTime: stamp.readUInt32LE(4), dwLowDateTime: stamp.readUInt32LE(0) })
+      // Preserve monotonic creation order so parent-before-child PID-reuse checks match real Win32 FILETIME semantics.
+      const parsed = /^\d+$/u.test(identity.started) ? BigInt(identity.started) : Date.parse(identity.started)
+      assert.ok(typeof parsed === 'bigint' || (Number.isFinite(parsed) && parsed >= 0), `Unexpected POSIX process start time: ${identity.started}`)
+      const value = typeof parsed === 'bigint' ? parsed : BigInt(parsed)
+      koffi.encode(creation, 'FILETIME', {
+        dwHighDateTime: Number((value >> 32n) & 0xffff_ffffn),
+        dwLowDateTime: Number(value & 0xffff_ffffn),
+      })
       return 1
     },
     WaitForSingleObject: handle => {

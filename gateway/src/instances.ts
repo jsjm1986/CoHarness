@@ -857,7 +857,7 @@ export class InstanceManager {
    * the launch inputs are unreadable and compatibility cannot be decided.
    */
   private stamps(): LaunchStampSet {
-    return this.launchStamps ??= computeLaunchStamps(this.cfg, this.security.principalPublicKey, INSTANCE_PROFILE)
+    return this.launchStamps ??= computeLaunchStamps(this.cfg, this.security.principalPublicKey, INSTANCE_PROFILE, this.security.nodeId)
   }
 
   /**

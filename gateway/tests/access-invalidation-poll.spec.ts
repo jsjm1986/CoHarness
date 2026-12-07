@@ -158,3 +158,59 @@ it('skips tunnel synchronize in ensureAtLeast when LISTEN cursor is already caug
     await monitor.close()
   }
 })
+
+it('recovers reconnects after a failed disconnect cancellation without permanently latching the rejection', async () => {
+  const clients: FakeListenerClient[] = []
+  const pool = {
+    connect: async () => {
+      const client = new FakeListenerClient()
+      clients.push(client)
+      return client
+    },
+  }
+  const monitor = new PostgresAccessMonitor(
+    { pool: pool as never, organizationId: 'org-1', organizationSlug: 'org', nodeName: 'node-1', nodeId: 'node-1' },
+    1_000,
+    pool as never,
+    10_000,
+  )
+  let failRemaining = 1
+  let cancelCalls = 0
+  monitor.subscribe(async () => {
+    cancelCalls += 1
+    if (failRemaining > 0) {
+      failRemaining -= 1
+      throw new Error('transient cleanup error')
+    }
+  })
+  try {
+    await monitor.synchronize()
+    expect(monitor.available).toBe(true)
+
+    // First disconnect fails cancellation — monitor drops availability and reports the error.
+    clients[0]!.emit('end')
+    await new Promise(resolve => setImmediate(resolve))
+    expect(monitor.available).toBe(false)
+    expect(cancelCalls).toBe(1)
+
+    // Subsequent synchronize retries cancellation instead of latching the stale rejection.
+    await expect(monitor.synchronize()).resolves.toBeUndefined()
+    expect(cancelCalls).toBe(2)
+    expect(monitor.available).toBe(true)
+    expect(clients).toHaveLength(2)
+
+    // If a retry during synchronize also fails, later retries still recover once the listener stops throwing.
+    failRemaining = 2
+    clients[1]!.emit('end')
+    await new Promise(resolve => setImmediate(resolve))
+    expect(cancelCalls).toBe(3)
+    await expect(monitor.synchronize()).rejects.toThrow('transient cleanup error')
+    await new Promise(resolve => setImmediate(resolve))
+    expect(cancelCalls).toBeGreaterThanOrEqual(4)
+    await expect(monitor.synchronize()).resolves.toBeUndefined()
+    expect(monitor.available).toBe(true)
+    expect(clients).toHaveLength(3)
+  } finally {
+    await expect(monitor.close()).resolves.toBeUndefined()
+  }
+})

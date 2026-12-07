@@ -384,6 +384,51 @@ describe('workspace.insertBefore', () => {
     })
     abort.abort()
   })
+
+  it('routes an error inside async workspace-order publication to stream/error without unhandled rejections', async () => {
+    const { api, ctx, root } = await harness()
+    const first = expectOk(await api.workspace.create(request({ path: stageDir(root, 'order-first') }))).workspace
+    const abort = new AbortController()
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown): void => { unhandled.push(reason) }
+    process.on('unhandledRejection', onUnhandled)
+    try {
+      const stream: AsyncIterator<RpcRequest<HostFrame>> =
+        api.events.host(request({}), abort.signal)[Symbol.asyncIterator]()
+      const next = nextHostFrame(stream)
+      const second = expectOk(await api.workspace.create(request({ path: stageDir(root, 'order-second') }))).workspace
+      // Allow the stream's initial baseline to settle, then simulate a missing workspace on domain/changed.
+      const originalGet = ctx.workspaceRegistry.get.bind(ctx.workspaceRegistry)
+      const missingId = 'ghost-workspace' as WorkspaceId
+      vi.spyOn(ctx.workspaceRegistry, 'get').mockImplementation((id) => {
+        if (id === missingId) return undefined
+        return originalGet(id)
+      })
+      ctx.emit('domain/changed', {
+        domain: 'workspace',
+        table: '',
+        key: '',
+        operation: 'put',
+        value: {
+          initialized: true,
+          workspaceIds: [first.workspaceId, second.workspaceId, missingId],
+          archivedSessionIds: [],
+          archiveRevision: 0,
+          pinnedSessionIds: [],
+        },
+      })
+      const frames: HostFrame[] = [(await next).payload]
+      while (frames.at(-1)?.type !== 'stream/error') {
+        frames.push((await nextHostFrame(stream)).payload)
+      }
+      expect(frames.at(-1)).toMatchObject({ type: 'stream/error' })
+      await new Promise(resolve => setImmediate(resolve))
+      expect(unhandled).toEqual([])
+    } finally {
+      abort.abort()
+      process.off('unhandledRejection', onUnhandled)
+    }
+  })
 })
 
 describe('session creation and Workspace membership', () => {

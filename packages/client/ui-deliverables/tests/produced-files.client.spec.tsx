@@ -596,6 +596,13 @@ describe('plugin registration', () => {
       await fiber.dispose()
       expect(face.hooks.changesSummary.getSnapshot()).toEqual({})
       expect(tab.hooks.changesDiff.getSnapshot()).toEqual({})
+      // Unloading the deliverables plugin must detach its session-scope effects
+      // and hostDescription subscription while the Session scope stays alive.
+      expect(ctx.fiber.getEffects().some(effect => effect.label === 'ui-deliverables: authorized Session reads')).toBe(false)
+      const afterDisposeUpdates = vi.fn()
+      face.hooks.presentedHost.subscribe(afterDisposeUpdates)
+      hostDescription.set({ executionAuthorityRequired: false, canOpenPath: true })
+      expect(afterDisposeUpdates).not.toHaveBeenCalled()
     } finally { await ctx.fiber.dispose() }
   })
 

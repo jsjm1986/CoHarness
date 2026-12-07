@@ -723,9 +723,9 @@ export async function runMigrations(pool: Pool, directory: string, options?: Mig
   const current = migrations.at(-1)!.version
   const client = await connectFromPool(pool)
   const applied: number[] = []
+  let locked = false
   try {
     const deadline = Date.now() + DEFAULT_MIGRATION_LOCK_TIMEOUT_MS
-    let locked = false
     while (!locked) {
       const result = await client.query<{ locked: boolean }>('SELECT pg_try_advisory_lock($1) AS locked', [MIGRATION_LOCK_KEY])
       locked = result.rows[0]?.locked === true
@@ -779,7 +779,13 @@ export async function runMigrations(pool: Pool, directory: string, options?: Mig
     }
     return { applied, current, ...(relocations === undefined ? {} : { relocations }) }
   } finally {
-    try { await client.query('SELECT pg_advisory_unlock($1)', [MIGRATION_LOCK_KEY]) } catch { /* connection close releases it */ }
-    client.release()
+    let releaseError: true | undefined
+    if (locked) {
+      try { await client.query('SELECT pg_advisory_unlock($1)', [MIGRATION_LOCK_KEY]) } catch {
+        // Destroy the connection rather than returning a lock-holding backend to the pool.
+        releaseError = true
+      }
+    }
+    client.release(releaseError)
   }
 }
