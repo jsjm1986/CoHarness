@@ -3,6 +3,7 @@ import type { Browser, Locator, Page } from 'playwright'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 import { expectViewportFit, responsiveBrowser } from './responsive-browser.ts'
 import { auditResponsiveControl, auditResponsiveControls } from './responsive-controls.ts'
+import { expectSkillTextReadable } from './skill-readable-text.ts'
 
 let browser: Browser
 beforeAll(async () => { browser = await responsiveBrowser.launch() })
@@ -641,5 +642,32 @@ it('checks shadow controls in a native modal and ignores a separate inert shadow
     await page.locator('#active section').evaluate((section) => { section.scrollTop = 0 })
     await expect(auditResponsiveControls(page, page.locator('body'), 'shadow-in-modal')).rejects.toThrow('non-scrollable hidden or clip ancestor')
     expect(await page.locator('#hidden section').evaluate(section => section.scrollTop)).toBe(0)
+  } finally { await page.close() }
+})
+
+it('re-resolves skill text after async highlighting replaces the initial DOM nodes', async () => {
+  const page = await browser.newPage({ viewport: { width: 320, height: 240 } })
+  try {
+    await page.setContent('<style>pre{white-space:pre-wrap;margin:0}</style><div id="host" style="width:260px;height:120px;overflow:auto"><pre><code>Reply with the fixture acknowledgement line.</code></pre></div>')
+    // Replace the plain <code> subtree on the first animation frame after
+    // measurement starts, matching Shiki swapping plain text for highlighted spans.
+    await page.evaluate(() => {
+      const original = window.requestAnimationFrame.bind(window)
+      let replaced = false
+      window.requestAnimationFrame = callback => original((time) => {
+        if (!replaced) {
+          replaced = true
+          const host = document.getElementById('host')!
+          host.innerHTML = '<div><pre class="shiki"><code><span>Reply with the fixture </span><span>acknowledgement line.</span></code></pre></div>'
+        }
+        callback(time)
+      })
+    })
+    await expectSkillTextReadable(
+      page,
+      page.locator('#host'),
+      'Reply with the fixture acknowledgement line.',
+      'Re-highlighted skill source',
+    )
   } finally { await page.close() }
 })

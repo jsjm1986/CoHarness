@@ -145,7 +145,7 @@ class HarnessClient:
             maxsize=self.config.max_notification_queue
         )
         self._notification_subscribers: dict[
-            str, tuple[queue.Queue[Notification | BaseException], NotificationFilter | None]
+            str, tuple[NotificationSubscription, NotificationFilter | None]
         ] = {}
         self._session_parents: dict[str, str] = {}
         self._requests: queue.Queue[IncomingRequest | BaseException] = queue.Queue(
@@ -158,6 +158,9 @@ class HarnessClient:
         self._question_tasks: dict[str, tuple[threading.Event, threading.Thread]] = {}
         self._closed = False
         self._runtime_dead = False
+        self._terminal_exc: BaseException | None = None
+        self._notification_waiters = 0
+        self._request_waiters = 0
         self._notification_failure: TransportClosedError | None = None
         self._user_question_handler: UserQuestionHandler | None = None
 
@@ -177,6 +180,7 @@ class HarnessClient:
             if self._proc is not None:
                 return
             self._runtime_dead = False
+            self._terminal_exc = None
             self._session_parents.clear()
             self._question_tasks.clear()
             self._user_question_handler = self.config.on_user_question
@@ -382,7 +386,26 @@ class HarnessClient:
         self._write_message(message)
 
     def next_notification(self) -> Notification:
-        item = self._notifications.get()
+        with self._lock:
+            try:
+                item: Notification | BaseException | None = self._notifications.get_nowait()
+            except queue.Empty:
+                if self._closed or self._runtime_dead:
+                    raise self._terminal_error_locked()
+                self._notification_waiters += 1
+                item = None
+        if item is None:
+            try:
+                item = self._notifications.get()
+            finally:
+                with self._lock:
+                    self._notification_waiters = max(0, self._notification_waiters - 1)
+                    remaining = self._notification_waiters
+            if isinstance(item, BaseException):
+                if remaining > 0:
+                    self._put_terminal(self._notifications, item)
+                raise item
+            return item
         if isinstance(item, BaseException):
             raise item
         return item
@@ -395,20 +418,41 @@ class HarnessClient:
         notifications: queue.Queue[Notification | BaseException] = queue.Queue(
             maxsize=self.config.max_notification_queue
         )
+        subscription = NotificationSubscription(self, subscription_id, notifications)
         with self._lock:
             if self._closed or self._runtime_dead:
-                subscription = NotificationSubscription(self, subscription_id, notifications)
-                self._put_terminal(notifications, self._notification_failure or self._runtime_closed_error("DeepSeek Harness runtime closed"))
+                terminal = self._terminal_error_locked()
+            else:
+                self._notification_subscribers[subscription_id] = (subscription, notification_filter)
                 return subscription
-            self._notification_subscribers[subscription_id] = (notifications, notification_filter)
-        return NotificationSubscription(self, subscription_id, notifications)
+        subscription._fail(terminal)
+        return subscription
 
     def subscribe_session_notifications(self, session_id: str) -> "NotificationSubscription":
         """Subscribe to a session and descendants discovered from subagent lifecycle edges."""
         return self.subscribe_notifications(self._notification_belongs_to_session_tree(session_id))
 
     def next_request(self) -> IncomingRequest:
-        item = self._requests.get()
+        with self._lock:
+            try:
+                item: IncomingRequest | BaseException | None = self._requests.get_nowait()
+            except queue.Empty:
+                if self._closed or self._runtime_dead:
+                    raise self._terminal_error_locked()
+                self._request_waiters += 1
+                item = None
+        if item is None:
+            try:
+                item = self._requests.get()
+            finally:
+                with self._lock:
+                    self._request_waiters = max(0, self._request_waiters - 1)
+                    remaining = self._request_waiters
+            if isinstance(item, BaseException):
+                if remaining > 0:
+                    self._put_terminal(self._requests, item)
+                raise item
+            return item
         if isinstance(item, BaseException):
             raise item
         return item
@@ -680,34 +724,34 @@ class HarnessClient:
                 self._fail_waiters(exc)
                 return
             delivered = False
-            for subscription_id, (subscriber, predicate) in subscribers:
+            for subscription_id, (subscription, predicate) in subscribers:
                 with self._lock:
                     current = self._notification_subscribers.get(subscription_id)
-                    if current is None or current[0] is not subscriber:
+                    if current is None or current[0] is not subscription:
                         continue
                 try:
                     matches = predicate is None or predicate(notification)
                 except BaseException as exc:
                     with self._lock:
                         current = self._notification_subscribers.get(subscription_id)
-                        if current is None or current[0] is not subscriber:
+                        if current is None or current[0] is not subscription:
                             continue
                         self._notification_subscribers.pop(subscription_id, None)
-                    self._put_terminal(subscriber, exc)
+                    subscription._fail(exc)
                     continue
                 if matches:
                     overflow = False
                     with self._lock:
                         current = self._notification_subscribers.get(subscription_id)
-                        if current is None or current[0] is not subscriber:
+                        if current is None or current[0] is not subscription:
                             continue
                         try:
-                            subscriber.put_nowait(notification)
+                            subscription._notifications.put_nowait(notification)
                         except queue.Full:
                             self._notification_subscribers.pop(subscription_id, None)
                             overflow = True
                     if overflow:
-                        self._put_terminal(subscriber, TransportClosedError("notification subscription queue limit exceeded"))
+                        subscription._fail(TransportClosedError("notification subscription queue limit exceeded"))
                         continue
                     delivered = True
             with self._lock:
@@ -718,10 +762,18 @@ class HarnessClient:
                 except queue.Full:
                     self._fail_waiters(TransportClosedError("notification queue limit exceeded"))
 
+    def _terminal_error_locked(self) -> BaseException:
+        return self._terminal_exc or self._notification_failure or self._runtime_closed_error(
+            "DeepSeek Harness runtime closed"
+        )
+
     def _fail_waiters(self, exc: BaseException) -> None:
-        self._runtime_dead = True
         self._finish_output()
         with self._lock:
+            self._runtime_dead = True
+            if self._terminal_exc is None:
+                self._terminal_exc = exc
+            terminal = self._terminal_exc
             for cancelled, _thread in self._question_tasks.values():
                 cancelled.set()
             waiters = list(self._responses.values())
@@ -729,25 +781,23 @@ class HarnessClient:
             subscribers = list(self._notification_subscribers.values())
             self._notification_subscribers.clear()
         for waiter in waiters:
-            self._put_terminal(waiter, exc)
-        for subscriber, _predicate in subscribers:
-            self._put_terminal(subscriber, exc)
-        self._put_terminal(self._notifications, exc)
-        self._put_terminal(self._requests, exc)
+            self._put_terminal(waiter, terminal)
+        for subscription, _predicate in subscribers:
+            subscription._fail(terminal)
+        self._put_terminal(self._notifications, terminal)
+        self._put_terminal(self._requests, terminal)
 
     @staticmethod
     def _put_terminal(target: queue.Queue[object], value: object) -> None:
-        try:
-            target.put_nowait(value)
-        except queue.Full:
-            try:
-                target.get_nowait()
-            except queue.Empty:
-                return
+        while True:
             try:
                 target.put_nowait(value)
-            except queue.Full:
                 return
+            except queue.Full:
+                try:
+                    target.get_nowait()
+                except queue.Empty:
+                    continue
 
     def _start_user_question(self, incoming: IncomingRequest) -> None:
         """Keep the reader free to receive cancellation, other responses, and shutdown."""
@@ -948,6 +998,7 @@ class NotificationSubscription:
         self._subscription_id = subscription_id
         self._notifications = notifications
         self._closed = False
+        self._terminal_exc: BaseException | None = None
         self._state_lock = threading.Lock()
         self._waiters = 0
 
@@ -957,6 +1008,13 @@ class NotificationSubscription:
     def __exit__(self, _exc_type, _exc, _tb) -> None:
         self.close()
 
+    def _fail(self, exc: BaseException) -> None:
+        with self._state_lock:
+            if self._terminal_exc is None:
+                self._terminal_exc = exc
+            terminal = self._terminal_exc
+        self._client._put_terminal(self._notifications, terminal)
+
     def close(self) -> None:
         with self._state_lock:
             if self._closed:
@@ -964,9 +1022,9 @@ class NotificationSubscription:
             self._closed = True
             waiters = self._waiters
         self._client._unsubscribe_notifications(self._subscription_id)
-        # Wake every caller already blocked in next(). A subsequent caller
-        # observes _closed before waiting and fails synchronously.
-        for _ in range(waiters):
+        # Wake blocked callers; a single sentinel relays through remaining waiters
+        # even when max_notification_queue == 1.
+        if waiters > 0:
             self._client._put_terminal(self._notifications, TransportClosedError("notification subscription closed"))
 
     def next(self, timeout_seconds: float | None = None) -> Notification:
@@ -974,14 +1032,27 @@ class NotificationSubscription:
         with self._state_lock:
             if self._closed:
                 raise TransportClosedError("notification subscription closed")
-            self._waiters += 1
-        try:
-            item = self._notifications.get(timeout=timeout_seconds)
-        except queue.Empty as exc:
-            raise TimeoutError("timed out waiting for an SDK notification") from exc
-        finally:
-            with self._state_lock:
-                self._waiters = max(0, self._waiters - 1)
+            try:
+                item: Notification | BaseException | None = self._notifications.get_nowait()
+            except queue.Empty:
+                if self._terminal_exc is not None:
+                    raise self._terminal_exc
+                self._waiters += 1
+                item = None
+        if item is None:
+            try:
+                item = self._notifications.get(timeout=timeout_seconds)
+            except queue.Empty as exc:
+                raise TimeoutError("timed out waiting for an SDK notification") from exc
+            finally:
+                with self._state_lock:
+                    self._waiters = max(0, self._waiters - 1)
+                    remaining = self._waiters
+            if isinstance(item, BaseException):
+                if remaining > 0:
+                    self._client._put_terminal(self._notifications, item)
+                raise item
+            return item
         if isinstance(item, BaseException):
             raise item
         return item

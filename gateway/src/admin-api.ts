@@ -139,6 +139,17 @@ function stopAdminRuntime(deps: GatewayDeps, actor: UserRow, target: RuntimeTarg
   return deps.instances.withStopped(target, async (_lease, receipt) => receipt, actor.id, generation, 'control')
 }
 
+async function stopDisabledUserRuntimes(deps: GatewayDeps, userId: number): Promise<void> {
+  const targets = deps.instances.targetsForOwner === undefined ? [userId] : await deps.instances.targetsForOwner(userId)
+  const settled = await Promise.allSettled(targets.map(runtime => deps.instances.stop(runtime)))
+  const failures: unknown[] = []
+  for (const result of settled) {
+    if (result.status === 'rejected') failures.push(result.reason)
+  }
+  if (failures.length === 1) throw failures[0]
+  if (failures.length > 1) throw new AggregateError(failures, 'user disable failed to stop every Runtime')
+}
+
 function str(obj: Record<string, unknown>, key: string): string | undefined {
   const value = obj[key]
   return typeof value === 'string' ? value : undefined
@@ -1576,11 +1587,8 @@ async function dispatch(
         await write('admin.users.role', { id: userId, role })
       }
       if (status !== undefined) {
-        if (status === 'disabled') {
-          const targets = deps.instances.targetsForOwner === undefined ? [userId] : await deps.instances.targetsForOwner(userId)
-          for (const runtime of targets) await deps.instances.stop(runtime)
-        }
         await write('admin.users.status', { id: userId, status })
+        if (status === 'disabled') await stopDisabledUserRuntimes(deps, userId)
       }
       if (displayName !== undefined) await write('admin.users.display-name', { id: userId })
     } else {
@@ -1596,11 +1604,8 @@ async function dispatch(
       if (status !== undefined) {
         await deps.users.setStatus(userId, status, admin.id)
         invalidateAccess?.({ userId })
-        if (status === 'disabled') {
-          const targets = deps.instances.targetsForOwner === undefined ? [userId] : await deps.instances.targetsForOwner(userId)
-          for (const runtime of targets) await deps.instances.stop(runtime)
-        }
         await write('admin.users.status', { id: userId, status })
+        if (status === 'disabled') await stopDisabledUserRuntimes(deps, userId)
       }
       if (displayName !== undefined) {
         await deps.users.setDisplayName(userId, displayName, admin.id)

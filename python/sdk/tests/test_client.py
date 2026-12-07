@@ -1447,3 +1447,91 @@ def test_high_level_sdk_forwards_session_relationship_capacity() -> None:
         assert harness.client.config.max_session_relationships == 7
     finally:
         harness.close()
+
+
+def test_put_terminal_retries_after_full_then_empty_race() -> None:
+    class RacingQueue(queue.Queue[object]):
+        def __init__(self) -> None:
+            super().__init__(maxsize=1)
+            self._race_once = True
+
+        def put_nowait(self, item: object) -> None:
+            if self._race_once:
+                self._race_once = False
+                raise queue.Full
+            super().put_nowait(item)
+
+    target = RacingQueue()
+    sentinel = TransportClosedError("runtime died")
+    HarnessClient._put_terminal(target, sentinel)
+    assert target.get_nowait() is sentinel
+
+
+def test_failed_runtime_wakes_all_concurrent_waiters_and_never_hangs_on_repeated_reads() -> None:
+    client = HarnessClient(HarnessConfig(max_notification_queue=1, max_incoming_requests=1))
+    subscription = client.subscribe_notifications()
+    errors: list[BaseException] = []
+    ready = threading.Barrier(7)
+
+    def wait_notification() -> None:
+        ready.wait()
+        try:
+            client.next_notification()
+        except BaseException as exc:
+            errors.append(exc)
+
+    def wait_request() -> None:
+        ready.wait()
+        try:
+            client.next_request()
+        except BaseException as exc:
+            errors.append(exc)
+
+    def wait_subscription() -> None:
+        ready.wait()
+        try:
+            subscription.next(timeout_seconds=5.0)
+        except BaseException as exc:
+            errors.append(exc)
+
+    threads = [
+        threading.Thread(target=wait_notification),
+        threading.Thread(target=wait_notification),
+        threading.Thread(target=wait_request),
+        threading.Thread(target=wait_request),
+        threading.Thread(target=wait_subscription),
+        threading.Thread(target=wait_subscription),
+    ]
+    for thread in threads:
+        thread.start()
+    ready.wait()
+    # Wait until all six worker threads have registered as active waiters.
+    deadline = time.monotonic() + 2.0
+    while time.monotonic() < deadline:
+        with client._lock:
+            n_waiters = client._notification_waiters
+            r_waiters = client._request_waiters
+        with subscription._state_lock:
+            s_waiters = subscription._waiters
+        if n_waiters == 2 and r_waiters == 2 and s_waiters == 2:
+            break
+        time.sleep(0.005)
+    assert (n_waiters, r_waiters, s_waiters) == (2, 2, 2)
+
+    client._fail_waiters(TransportClosedError("simulated runtime crash"))
+    for thread in threads:
+        thread.join(timeout=3.0)
+        assert not thread.is_alive()
+
+    assert len(errors) == 6
+    assert all(isinstance(err, TransportClosedError) and "simulated runtime crash" in str(err) for err in errors)
+
+    # Repeated reads after failure must immediately raise instead of blocking forever.
+    with pytest.raises(TransportClosedError, match="simulated runtime crash"):
+        client.next_notification()
+    with pytest.raises(TransportClosedError, match="simulated runtime crash"):
+        client.next_request()
+    with pytest.raises(TransportClosedError, match="simulated runtime crash"):
+        subscription.next(timeout_seconds=1.0)
+    subscription.close()
+    client.close()

@@ -534,21 +534,39 @@ describe('Linux scope establishment and quiescence', () => {
     result.owner.cleanup?.()
   })
 
-  it('uses manager-observed unit existence as establishment proof', async () => {
-    const { child, result } = launch(async () => activeUnit('inactive'))
-    await expect(result.owner.waitForExit()).resolves.toBeUndefined()
+  it('keeps waiting through pre-start loaded-inactive queries until the scope starts or the launcher exits', async () => {
+    const firstQuery = Promise.withResolvers<ReturnType<typeof activeUnit>>()
+    const secondQuery = Promise.withResolvers<ReturnType<typeof activeUnit>>()
+    const query = vi.fn()
+      .mockImplementationOnce(async () => await firstQuery.promise)
+      .mockImplementationOnce(async () => await secondQuery.promise)
+      .mockResolvedValueOnce(activeUnit('inactive'))
+    const { child, result } = launch(query, { sleep: async () => {} })
+    let settled = false
+    const waiting = result.owner.waitForExit().then(() => { settled = true })
+    firstQuery.resolve(activeUnit('inactive'))
+    await vi.waitFor(() => { expect(query).toHaveBeenCalledTimes(2) })
+    expect(settled).toBe(false)
+    secondQuery.resolve(activeUnit())
+    await vi.waitFor(() => { expect(query).toHaveBeenCalledTimes(3) })
+    await expect(waiting).resolves.toBeUndefined()
     child.exit(1, null)
     await expect(result.direct).rejects.toThrow('before its bootstrap consumed')
     result.owner.cleanup?.()
   })
 
-  it('keeps waiting while the unit is absent and the direct launcher is still running', async () => {
-    const states = [missingUnit(), activeUnit('inactive')]
-    const { child, result } = launch(async () => states.shift() ?? activeUnit('inactive'))
-    await expect(result.owner.waitForExit()).resolves.toBeUndefined()
-    child.exit(1, null)
-    await expect(result.direct).rejects.toThrow('before its bootstrap consumed')
-    result.owner.cleanup?.()
+  it('settles a loaded-inactive scope once the direct launcher departs without consuming the request', async () => {
+    const state: { child?: FakeChild } = {}
+    const states = [missingUnit(), activeUnit('inactive'), activeUnit('inactive')]
+    const launched = launch(async () => states.shift() ?? activeUnit('inactive'), {
+      sleep: async () => {
+        if (states.length === 1) state.child?.exit(1, null)
+      },
+    })
+    state.child = launched.child
+    await expect(launched.result.owner.waitForExit()).resolves.toBeUndefined()
+    await expect(launched.result.direct).rejects.toThrow('before its bootstrap consumed')
+    launched.result.owner.cleanup?.()
   })
 
   it('treats status-zero not-found as pending until the direct launcher proves the range was never created', async () => {
@@ -559,6 +577,34 @@ describe('Linux scope establishment and quiescence', () => {
     state.child = launched.child
     await expect(launched.result.owner.waitForExit()).resolves.toBeUndefined()
     await expect(launched.result.direct).rejects.toThrow('before its bootstrap consumed')
+    launched.result.owner.cleanup?.()
+  })
+
+  it.each([
+    ['unloaded', unloadedUnit()],
+    ['missing', missingUnit()],
+    ['loaded-inactive', activeUnit('inactive')],
+  ] as const)('does not treat a pre-establishment %s query as exit when bootstrap consumes the request in flight', async (_kind, absent) => {
+    const firstQuery = Promise.withResolvers<ReturnType<typeof missingUnit>>()
+    const secondQuery = Promise.withResolvers<ReturnType<typeof activeUnit>>()
+    const query = vi.fn()
+      .mockImplementationOnce(async () => await firstQuery.promise)
+      .mockImplementationOnce(async () => await secondQuery.promise)
+      .mockResolvedValueOnce(unloadedUnit())
+    const launched = launch(query, { sleep: async () => {} })
+    let settled = false
+    const waiting = launched.result.owner.waitForExit().then(() => { settled = true })
+    // The first query starts while requestPath still exists (pending). While it
+    // is in flight, the bootstrap consumes requestPath and starts the payload.
+    consumeLinuxLaunchRequest(launched.requestPath)
+    firstQuery.resolve(absent)
+    await vi.waitFor(() => { expect(query).toHaveBeenCalledTimes(2) })
+    expect(settled).toBe(false)
+    secondQuery.resolve(activeUnit())
+    await vi.waitFor(() => { expect(query).toHaveBeenCalledTimes(3) })
+    launched.child.exit(0, null)
+    await expect(waiting).resolves.toBeUndefined()
+    await expect(launched.result.direct).resolves.toEqual({ exitCode: 0, signal: null })
     launched.result.owner.cleanup?.()
   })
 
@@ -956,6 +1002,7 @@ describe('Linux scope establishment and quiescence', () => {
       return new EventEmitter()
     })
     const stopped = launch(undefined)
+    consumeLinuxLaunchRequest(stopped.requestPath)
     await expect(stopped.result.owner.waitForExit()).resolves.toBeUndefined()
     stopped.result.owner.cleanup?.()
 

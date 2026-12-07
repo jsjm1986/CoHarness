@@ -169,7 +169,7 @@ export async function gatewayControlSaturationTranscript(databaseUrl: string): P
     const initialLease = nodeLeaseSchema.parse(connectedBody)
     // Startup has applied the password changes before this Runtime generation starts.
     const principal = loadPrincipalKeys(cfg.principalKeyDir, slug, cfg.principalAssertionTtlMs)
-    const stamp = computeLaunchStamps(cfg, principal.publicKeyPem, INSTANCE_PROFILE).stampFor({ admin: false, kind: 'user', steward: false })
+    const stamp = computeLaunchStamps(cfg, principal.publicKeyPem, INSTANCE_PROFILE, context.nodeId).stampFor({ admin: false, kind: 'user', steward: false })
     const runtimeToken = randomBytes(32).toString('base64url')
     const generation = await repository.beginStart(target, Date.now(), createHash('sha256').update(runtimeToken).digest(), 'explicit', undefined, true, stamp)
     await pool.query('UPDATE harness.instances SET port=$1 WHERE organization_id=$2 AND runtime_id=$3', [port, organization, target.runtimeId])

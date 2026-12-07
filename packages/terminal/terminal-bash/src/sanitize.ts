@@ -14,9 +14,9 @@ export interface SanitizedChunk {
   prompt: boolean
   /** Printable text after the latest owned marker in this chunk. */
   promptTail?: string
-  /** Latest Windows PowerShell editor entry. Zero confirms a native prompt without an editor hook. */
+  /** Latest PowerShell line-editor entry. Zero confirms a native prompt without an editor hook. */
   consoleRead?: number
-  /** Last Windows PowerShell editor entry that returned an accepted line. */
+  /** Last PowerShell line-editor entry that returned an accepted line. */
   consoleAccepted?: number
 }
 

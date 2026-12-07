@@ -1081,6 +1081,62 @@ describe('SSE streams through the carrier', () => {
     expect(frames[1]?.payload).toMatchObject({ type: 'stream/error', error: { code: 'internal' } })
   })
 
+  it('applies SSE pull backpressure instead of eagerly draining the frame generator', async () => {
+    let yielded = 0
+    const api = fakeApi()
+    api.events.mux = (_request, signal) => (async function * (): AsyncGenerator<RpcRequest<MuxFrame>> {
+      for (let i = 0; i < 20; i += 1) {
+        if (signal.aborted) return
+        yielded += 1
+        yield { rpcId: RpcId(`bp-${String(i)}`), payload: { type: 'session/subscribed', sessionId: `s${String(i)}` as never, lastSeq: i } }
+      }
+    })()
+    const response = await toFetchHandler(api).fetch(new Request('http://x/api/events.mux'))
+    const reader = response.body?.getReader()
+    if (reader === undefined) throw new Error('SSE response did not expose a body')
+    try {
+      // Opening the stream only enqueues `: connected`; generator must not drain while unread.
+      await new Promise(resolve => setImmediate(resolve))
+      await new Promise(resolve => setImmediate(resolve))
+      expect(yielded).toBe(0)
+
+      // Reading the `: connected` prelude triggers at most one demand pull.
+      const first = await reader.read()
+      expect(new TextDecoder().decode(first.value)).toBe(': connected\n\n')
+      await new Promise(resolve => setImmediate(resolve))
+      expect(yielded).toBe(1)
+
+      // Reading frame 0 pulls at most frame 1; remaining frames stay backpressured.
+      const second = await reader.read()
+      expect(new TextDecoder().decode(second.value)).toContain('bp-0')
+      await new Promise(resolve => setImmediate(resolve))
+      expect(yielded).toBeLessThanOrEqual(2)
+    } finally {
+      await reader.cancel()
+    }
+  })
+
+  it('ignores a pending generator rejection after the SSE response body is cancelled', async () => {
+    const rejectNext = Promise.withResolvers<never>()
+    const api = fakeApi()
+    api.events.mux = () => ({
+      [Symbol.asyncIterator]() {
+        return {
+          next: () => rejectNext.promise,
+          return: () => Promise.resolve({ done: true as const, value: undefined }),
+        }
+      },
+    })
+    const response = await toFetchHandler(api).fetch(new Request('http://x/api/events.mux'))
+    const reader = response.body?.getReader()
+    if (reader === undefined) throw new Error('SSE response did not expose a body')
+    // Read `: connected` so pull() enters iterator.next() and awaits rejectNext.promise.
+    await reader.read()
+    await reader.cancel()
+    rejectNext.reject(new Error('late source failure after cancel'))
+    await new Promise(resolve => setImmediate(resolve))
+  })
+
   it('rejects an unterminated SSE frame at EOF', async () => {
     const body = new ReadableStream<Uint8Array>({
       start(controller) {

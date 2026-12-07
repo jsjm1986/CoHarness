@@ -207,6 +207,7 @@ export class Fiber {
   protected context: Context
 
   private _error: any
+  private _generation = 0
   private _runner: EffectRunner<string>
   private _store: Dict<Impl> = Object.create(null)
 
@@ -622,8 +623,7 @@ export class Fiber {
   }
 
   _refresh() {
-    let epoch: string | boolean = false
-    epoch = ''
+    let epoch = String(this._generation)
     for (const name of Object.keys(this.inject)) {
       const impl = this._store[name]
       if (!impl) {
@@ -735,6 +735,7 @@ export class Fiber {
   async restart() {
     const fiber = this.ctx.fiber
     fiber.assertActive()
+    fiber._generation++
     fiber._setEpoch(INACTIVE)
     fiber._refresh()
     await fiber.await()
@@ -759,6 +760,7 @@ export class Fiber {
       // Config resolution may access injected services, so defer it until the
       // fiber can activate.
       fiber._error = undefined
+      fiber._generation++
       fiber._setEpoch(INACTIVE)
       fiber._refresh()
       return

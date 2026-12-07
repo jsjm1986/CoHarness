@@ -4,6 +4,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { readManagedDataPaths, registerManagedDataPath, type ManagedDataPath } from '@deepseek-ai/dsh-managed-data'
 import type { GatewayConfig } from '../config.ts'
 import { normalizeManagedRoots } from '../managed-files.ts'
+import { privateDirectoryState, privateFileState, protectedFileState } from '../node-private-file.ts'
 import { nodeControlPaths } from '../node-control-paths.ts'
 import { MaintenanceError, PostgresMaintenanceService } from './maintenance-service.ts'
 import type { PostgresRuntimeContext } from './runtime-context.ts'
@@ -109,8 +110,10 @@ async function runtimeDataOwners(context: PostgresRuntimeContext, cfg: GatewayCo
 async function approvedRoots(cfg: GatewayConfig): Promise<ManagedDataPath[]> {
   if (cfg.managedDataApprovalFile === undefined) return []
   const info = await lstat(cfg.managedDataApprovalFile)
-  if (info.isSymbolicLink() || !info.isFile() || (info.mode & 0o022) !== 0
-    || (info.uid !== 0 && info.uid !== process.getuid?.())) {
+  const ownerOk = process.platform === 'win32'
+    ? await protectedFileState(cfg.managedDataApprovalFile, info) === 'protected'
+    : (info.mode & 0o022) === 0 && (info.uid === 0 || info.uid === process.getuid?.())
+  if (info.isSymbolicLink() || !info.isFile() || !ownerOk) {
     throw new MaintenanceError(409, 'managed-data-approvals-must-be-node-admin-owned')
   }
   return readManagedDataPaths(cfg.managedDataApprovalFile)
@@ -120,10 +123,11 @@ async function documentRoots(cfg: GatewayConfig): Promise<ManagedDataPath[]> {
   const inventory = join(cfg.stateRoot, 'document-identity-roots.jsonl')
   if (!await exists(inventory)) return []
   const [file, parent] = await Promise.all([lstat(inventory), lstat(cfg.stateRoot)])
-  const owner = process.getuid?.()
-  if (!file.isFile() || file.isSymbolicLink() || !parent.isDirectory() || parent.isSymbolicLink()
-    || owner === undefined || file.uid !== owner || parent.uid !== owner
-    || (file.mode & 0o077) !== 0 || (parent.mode & 0o077) !== 0) {
+  const [fileState, parentState] = await Promise.all([
+    file.isSymbolicLink() ? Promise.resolve<'not-private'>('not-private') : privateFileState(inventory, file, Number.POSITIVE_INFINITY),
+    parent.isSymbolicLink() ? Promise.resolve<'not-private'>('not-private') : privateDirectoryState(cfg.stateRoot, parent),
+  ])
+  if (fileState !== 'private' || parentState !== 'private') {
     throw new MaintenanceError(409, 'document-identity-inventory-must-be-gateway-owned')
   }
   const roots = readManagedDataPaths(inventory)

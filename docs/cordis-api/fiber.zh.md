@@ -40,7 +40,7 @@ effect(execute: () => Effect, label?: string, options?: { unload: 'after-effects
 
 **返回**一个用于撤销该作用的清理函数，并在清理完成后结算。
 
-[源码](../../vendor/cordis/src/fiber.ts#L419)
+[源码](../../vendor/cordis/src/fiber.ts#L420)
 
 ### ctx.fiber
 
@@ -147,7 +147,7 @@ get name()
 
 插件的显示名称，继承自最近的具名祖先；如果不存在，则为 `'root'`。
 
-[源码](../../vendor/cordis/src/fiber.ts#L337)
+[源码](../../vendor/cordis/src/fiber.ts#L338)
 
 ### fiber.assertActive()
 
@@ -165,7 +165,7 @@ assertActive()
 
 **返回**：fiber 仍处于活动状态时不返回任何内容。
 
-[源码](../../vendor/cordis/src/fiber.ts#L352)
+[源码](../../vendor/cordis/src/fiber.ts#L353)
 
 ### fiber.effect(execute, label?, options?)
 
@@ -200,7 +200,7 @@ effect(execute: () => Effect, label?: string, options?: { unload: 'after-effects
 
 **返回**一个用于撤销该作用的清理函数，并在清理完成后结算。
 
-[源码](../../vendor/cordis/src/fiber.ts#L419)
+[源码](../../vendor/cordis/src/fiber.ts#L420)
 
 ### fiber.getEffects()
 
@@ -217,7 +217,7 @@ getEffects()
 
 **返回**：每个带标签的活动作用对应一棵 `EffectMeta` 树。
 
-[源码](../../vendor/cordis/src/fiber.ts#L581)
+[源码](../../vendor/cordis/src/fiber.ts#L582)
 
 ### fiber.await()
 
@@ -281,7 +281,7 @@ update(config: any, noSave = false)
 
 **返回**无；重新启动操作在 `internal/update` waterfall 后执行。
 
-[源码](../../vendor/cordis/src/fiber.ts#L754)
+[源码](../../vendor/cordis/src/fiber.ts#L755)
 
 ## Effect
 

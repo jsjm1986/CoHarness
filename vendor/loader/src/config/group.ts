@@ -37,6 +37,7 @@ export class EntryGroup {
   remove(id: string, isDispose = false) {
     const entry = this.tree.store[id]
     if (!entry) return
+    entry._initGeneration++
     entry.fiber?.dispose()
     if (!isDispose) {
       this.unlink(entry.options)

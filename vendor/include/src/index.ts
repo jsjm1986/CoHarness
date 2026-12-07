@@ -363,9 +363,10 @@ export class Include extends EntryTree {
     return run
   }
 
-  /** Schedule a write of the current root entry data. */
+  /** Schedule a write of the current root entry data unless runtime patches are active. */
   write() {
     this.context.emit('loader/config-update')
+    if (this.config.patches?.length) return
     return this.writeFile(this.root.data)
   }
 }

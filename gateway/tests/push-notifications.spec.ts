@@ -448,3 +448,121 @@ describe('UnifiedPushEndpointSender', () => {
     })).rejects.toMatchObject({ message: 'UnifiedPush send failed with HTTP 500', invalidToken: false })
   })
 })
+
+describe('PostgresPushService node-content project sessions', () => {
+  it('delivers notifications and records receipts for project sessions stored in a node-content volume', async () => {
+    const projectId = 'project-1'
+    const binding = {
+      organization_id: ORGANIZATION_ID,
+      project_id: projectId,
+      node_id: 'node-1',
+      runtime_id: RUNTIME_ID,
+      volume_id: 'vol-1',
+      writer_epoch: '1',
+    }
+    const controlQuery = vi.fn(async (text: string) => {
+      if (text === 'BEGIN' || text === 'COMMIT' || text === 'ROLLBACK') return { rows: [], rowCount: 0 }
+      if (text.includes('last_delivery')) {
+        return {
+          rows: [{
+            id: DEVICE_ID,
+            provider: 'fcm',
+            device_id: 'dev-1',
+            app_version: '1.0.0',
+            created_at: new Date('2026-01-01T00:00:00Z'),
+            updated_at: new Date('2026-01-01T00:00:00Z'),
+            last_seen_at: new Date('2026-01-01T00:00:00Z'),
+            last_delivery: {
+              runtime_namespace: RUNTIME_ID,
+              runtime_id: RUNTIME_ID,
+              session_id: SESSION_ID,
+              event_seq: 9,
+              status: 'sent',
+              attempts: 1,
+              last_error: null,
+              provider_message_id: 'msg-nc-1',
+              delivered_at: null,
+              opened_at: null,
+              created_at: new Date('2026-01-01T00:00:00Z'),
+              updated_at: new Date('2026-01-01T00:00:00Z'),
+            },
+          }],
+          rowCount: 1,
+        }
+      }
+      if (text.includes('FROM harness.project_content_placement')) return { rows: [binding], rowCount: 1 }
+      if (text.includes('id user_id,public_id::text public_id FROM harness.users')) {
+        return { rows: [{ user_id: INTERNAL_USER_ID, public_id: '42' }], rowCount: 1 }
+      }
+      if (text.includes('SELECT 1 FROM harness.organizations')) return { rows: [{}], rowCount: 1 }
+      if (text.includes('SELECT u.id,u.username') || text.includes('SELECT id FROM harness.users')) {
+        return { rows: [{ id: INTERNAL_USER_ID, username: 'fixture' }], rowCount: 1 }
+      }
+      if (text.includes('FROM harness.projects')) return { rows: [{ kind: 'standard' }], rowCount: 1 }
+      if (text.includes('FROM harness.memberships')) return { rows: [{ role: 'member' }], rowCount: 1 }
+      if (text.includes('FROM harness.instances assignment')) return { rows: [{ node_id: 'node-1' }], rowCount: 1 }
+      if (text.includes('FROM harness.project_members')) return { rows: [{}], rowCount: 1 }
+      if (text.includes('FROM harness.push_devices')) {
+        return { rows: [{ id: DEVICE_ID, token: 'device-token', provider: 'fcm' }], rowCount: 1 }
+      }
+      if (text.includes('INSERT INTO harness.push_deliveries')) return { rows: [{ attempts: 1 }], rowCount: 1 }
+      if (text.includes('FROM harness.push_deliveries delivery')) {
+        return {
+          rows: [{
+            runtime_namespace: RUNTIME_ID,
+            runtime_id: RUNTIME_ID,
+            delivered_at: null,
+            opened_at: null,
+            creator_user_id: null,
+          }],
+          rowCount: 1,
+        }
+      }
+      if (text.includes('UPDATE harness.push_deliveries')) return { rows: [], rowCount: 1 }
+      throw new Error(`unexpected control query: ${text}`)
+    })
+    const localQuery = vi.fn(async (text: string) => {
+      if (text.includes('FROM node_content.conversation_sessions')) {
+        return {
+          rows: [{
+            creator_user_id: INTERNAL_USER_ID,
+            project_id: projectId,
+            root_session_id: SESSION_ID,
+            root_creator_user_id: INTERNAL_USER_ID,
+            root_visibility: 'project',
+          }],
+          rowCount: 1,
+        }
+      }
+      throw new Error(`unexpected content query: ${text}`)
+    })
+    const content = {
+      read: vi.fn(async (_binding, work: (local: { query: typeof localQuery }) => Promise<unknown>) => work({ query: localQuery })),
+    }
+    const sent: Array<{ runtimeId: RuntimeId; sessionId: string; eventSeq: number }> = []
+    const push = new PostgresPushService(
+      { pool: { query: controlQuery, connect: async () => ({ query: controlQuery, release: () => {} }) } as never, organizationId: ORGANIZATION_ID },
+      loadConfig({}),
+      fetch,
+      { send: async (input) => { sent.push({ runtimeId: input.runtimeId, sessionId: input.sessionId, eventSeq: input.eventSeq }); return { messageId: 'msg-nc-1' } } },
+      content as never,
+    )
+
+    await push.notifyCompleted(RUNTIME_ID, SESSION_ID, 9)
+    expect(sent).toEqual([{ runtimeId: RUNTIME_ID, sessionId: SESSION_ID, eventSeq: 9 }])
+    expect(content.read).toHaveBeenCalled()
+
+    await expect(push.recordReceipt(42, {
+      provider: 'fcm',
+      token: 'device-token',
+      runtimeId: RUNTIME_ID,
+      sessionId: SESSION_ID,
+      eventSeq: 9,
+      kind: 'opened',
+    })).resolves.toBe('recorded')
+
+    const listed = await push.listDevices(42)
+    expect(listed.devices).toHaveLength(1)
+    expect(listed.devices[0]?.lastDelivery?.sessionId).toBe(SESSION_ID)
+  })
+})

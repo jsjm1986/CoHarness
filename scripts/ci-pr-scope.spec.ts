@@ -1,14 +1,10 @@
-import * as childProcess from 'node:child_process'
 import { resolve } from 'node:path'
-import { describe, expect, it, vi } from 'vitest'
-import { classifyCiPrScope, classifyWebVerification, clientSurfacePackages, resolveCiPrScopePlans } from './ci-pr-scope.ts'
+import { describe, expect, it } from 'vitest'
+import {
+  classifyCiPrScope, classifyWebVerification, clientSurfacePackages, prScopeWebSweepNotice, resolveCiPrScopePlans,
+} from './ci-pr-scope.ts'
 import scopePolicy from './ci-scope-policy.json' with { type: 'json' }
-import { exactScenarioFiles, focusedScenarioFiles, loadWebTestPolicy, scanGoldenOwners } from './web-test-policy.ts'
-
-vi.mock('node:child_process', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('node:child_process')>()
-  return { ...actual, execFileSync: vi.fn(actual.execFileSync) }
-})
+import { exactScenarioFiles, loadWebTestPolicy, scanGoldenOwners } from './web-test-policy.ts'
 
 describe('classifyCiPrScope', () => {
   it('uses a versioned declarative policy for shared and model-input paths', () => {
@@ -173,8 +169,8 @@ describe('classifyCiPrScope', () => {
     'scripts/dev-web.ts', 'scripts/run-gates.ts', 'scripts/pnpm-invocation.ts',
     'scripts/ci-pr-scope.ts', 'scripts/ci-scope-policy.json',
   ])('runs the browser inventory for the changed browser build input %s', (path) => {
-    const plan = resolveCiPrScopePlans([path], '', undefined, { DSH_CI_SCOPE_POLICY: 'shadow' })
-    expect(plan.baselineStatus).toBe('available')
+    const plan = resolveCiPrScopePlans([path], '', undefined, {})
+    expect(plan).toMatchObject({ policy: 'candidate', executionSource: 'candidate' })
     expect(plan.candidate.snapshotMode).toBe('full')
     expect(plan.execution.snapshotMode).toBe('full')
   })
@@ -410,17 +406,45 @@ describe('web verification tier selection', () => {
     expect(web(['vitest.shared.ts'])).toMatchObject({ snapshotMode: 'full' })
   })
 
-  it('routes scenario-only changes to their exact entries plus every smoke', () => {
+  it('routes scenario-only changes to their exact entries plus every smoke without unrelated Node coverage', () => {
     expect(web(['apps/web/tests/goal-bar.e2e.ts'])).toMatchObject({
+      runExpensive: false,
+      reason: 'consumer-only',
+      coverageMode: 'skip',
+      compatMode: 'skip',
+      windowsMode: 'skip',
       snapshotMode: 'focused',
       webGroups: [],
       webScenarios: exactScenarioFiles(policy, ['goal-bar.e2e.ts']),
     })
     expect(web(['apps/web/tests/workbench.e2e.ts'])).toMatchObject({
+      runExpensive: false,
+      coverageMode: 'skip',
       snapshotMode: 'focused',
       webGroups: [],
       webScenarios: exactScenarioFiles(policy, ['workbench.e2e.ts']),
     })
+    expect(web(['apps/web/tests/admin-responsive-pages.e2e.ts', 'docs/testing.md'])).toMatchObject({
+      runExpensive: false,
+      coverageMode: 'skip',
+      compatMode: 'skip',
+      windowsMode: 'skip',
+      snapshotMode: 'focused',
+      webScenarios: exactScenarioFiles(policy, ['admin-responsive-pages.e2e.ts']),
+    })
+    // Unit specs, shared test helpers, and model-visible docs under apps/web/tests/
+    // remain full Node runtime inputs.
+    for (const fullInput of [
+      'apps/web/tests/aria-normalize.spec.ts',
+      'apps/web/tests/aria-normalize.ts',
+      'apps/web/tests/skill-readable-text.ts',
+      'apps/web/tests/AGENTS.md',
+    ]) {
+      expect(web([fullInput]), fullInput).toMatchObject({
+        runExpensive: true,
+        coverageMode: 'full',
+      })
+    }
   })
 
   it('routes the shared ACP edit fixture to its real browser consumer', () => {
@@ -569,97 +593,54 @@ describe('web verification tier selection', () => {
   })
 })
 
-describe('complete scope shadow comparison', () => {
+describe('authoritative candidate scope resolution', () => {
   const root = process.cwd()
   const policy = loadWebTestPolicy(root)
 
-  it('retains the frozen full coverage decision while reporting the narrower candidate', () => {
+  it('uses candidate selection by default for scoped packages with accompanying inert prose', () => {
     const plan = resolveCiPrScopePlans(['packages/util/timeout/src/index.ts', 'docs/testing.md'], '', root, {})
-    expect(plan).toMatchObject({ baselineStatus: 'available', policy: 'shadow', executionSource: 'shadow-union' })
-    expect(plan.previous.coverageMode).toBe('full')
-    expect(plan.candidate.coverageMode).toBe('scoped')
-    expect(plan.execution.coverageMode).toBe('full')
-    expect(plan.changes.removed).toContainEqual({
-      lane: 'coverage', from: 'full', to: 'scoped', reason: 'accompanying-inert-prose',
-    })
-  })
-
-  it('executes every previous Web-group member while comparing exact owner selection', () => {
-    const plan = resolveCiPrScopePlans(['apps/web/tests/default-model.e2e.ts'], '', root, {})
-    expect(plan).toMatchObject({ baselineStatus: 'available' })
-    expect(plan.previous).toMatchObject({ snapshotMode: 'focused', webGroups: ['settings'], webScenarios: [] })
-    expect(plan.candidate.webScenarios).toEqual(exactScenarioFiles(policy, ['default-model.e2e.ts']))
-    expect(plan.execution.webScenarios).toEqual(focusedScenarioFiles(policy, ['settings']))
-    expect(plan.execution.webScenarios).toContain('models-settings.e2e.ts')
-    const webReduction = plan.changes.removed.find(change => change.lane === 'web')
-    expect(webReduction?.from).toContain('models-settings.e2e.ts')
-    expect(webReduction?.reason).toBe('exact-scenario-owners-and-smokes')
-  })
-
-  it('retains full validation when a frozen group contains retired scenarios', () => {
-    const plan = resolveCiPrScopePlans(['apps/web/tests/goal-bar.e2e.ts'], '', root, {})
-    expect(plan).toMatchObject({
-      baselineStatus: 'unavailable',
-      baselineError: 'ci-pr-scope: frozen scenario is absent: feedback-command.e2e.ts',
-      previous: { coverageMode: 'full', snapshotMode: 'full' },
-      execution: { coverageMode: 'full', snapshotMode: 'full' },
-    })
-    expect(plan.candidate.webScenarios).toEqual(exactScenarioFiles(policy, ['goal-bar.e2e.ts']))
-  })
-
-  it('records additional validation for a golden the previous policy classified as prose', () => {
-    const plan = resolveCiPrScopePlans(['scripts/snapshots/python-sdk-single-exe/model.expected.md'], '', root, {})
-    expect(plan.previous).toMatchObject({ reason: 'docs-only', coverageMode: 'skip', pythonMode: 'skip' })
-    expect(plan.candidate).toMatchObject({ coverageMode: 'full', pythonMode: 'full' })
-    expect(plan.execution).toMatchObject({ coverageMode: 'full', pythonMode: 'full' })
-    expect(plan.changes.added).toContainEqual(expect.objectContaining({ lane: 'pythonMode', from: 'skip', to: 'full' }))
-  })
-
-  it('explains the old shared-prefix README expansion without narrowing actual shared runtime inputs', () => {
-    const source = 'packages/client/ui-conversation/src/client/chat/ChatView.tsx'
-    const plan = resolveCiPrScopePlans([source, 'packages/client/runtime/README.md'], '', root, {})
-    expect(plan.previous.snapshotMode).toBe('full')
-    expect(plan.candidate).toMatchObject({ snapshotMode: 'focused', webGroups: ['conversation', 'mobile', 'subagent', 'workbench'] })
-    expect(plan.changes.removed.find(change => change.lane === 'web')?.reason).toBe('accompanying-inert-prose')
-    expect(plan.execution.snapshotMode).toBe('full')
-    const shared = resolveCiPrScopePlans([source, 'packages/client/runtime/src/index.ts'], '', root, {})
-    expect(shared.candidate.snapshotMode).toBe('full')
-    expect(shared.execution.snapshotMode).toBe('full')
-    expect(shared.changes.removed).toEqual([{
-      lane: 'web', from: [
-        'feedback-command.e2e.ts', 'message-feedback-layout.e2e.ts',
-        'message-feedback-protocol.snapshot.ts', 'message-feedback.e2e.ts',
-      ], to: [], reason: 'unexplained',
-    }])
-  })
-
-  it('uses candidate selection only for an explicit experiment', () => {
-    const plan = resolveCiPrScopePlans(['apps/web/tests/goal-bar.e2e.ts'], '', root, { DSH_CI_SCOPE_POLICY: 'candidate' })
-    expect(plan.executionSource).toBe('candidate-experiment')
+    expect(plan).toMatchObject({ policy: 'candidate', executionSource: 'candidate' })
     expect(plan.execution).toBe(plan.candidate)
-    expect(plan.execution.webScenarios).not.toContain('queue-actions.e2e.ts')
+    expect(plan.execution.coverageMode).toBe('scoped')
+    expect(plan.execution.snapshotMode).toBe('scoped')
   })
 
-  it.each(['', 'auto', 'Candidate', ' candidate'])('rejects the unknown decision policy %j', (value) => {
-    expect(() => resolveCiPrScopePlans(['README.md'], '', root, { DSH_CI_SCOPE_POLICY: value }))
-      .toThrow(/must be exactly shadow or candidate/)
+  it('selects exact browser scenario owners and smokes by default without falling back to full', () => {
+    for (const scenario of ['default-model.e2e.ts', 'goal-bar.e2e.ts']) {
+      const plan = resolveCiPrScopePlans([`apps/web/tests/${scenario}`], '', root, {})
+      expect(plan).toMatchObject({ policy: 'candidate', executionSource: 'candidate' })
+      expect(plan.execution.snapshotMode).toBe('focused')
+      expect(plan.execution.webScenarios).toEqual(exactScenarioFiles(policy, [scenario]))
+      expect(plan.execution.webScenarios).not.toContain('queue-actions.e2e.ts')
+    }
   })
 
-  it('keeps full validation when historical Git evidence is unavailable', () => {
-    const git = vi.mocked(childProcess.execFileSync)
-    git.mockImplementationOnce(() => { throw new Error('historical object unavailable') })
-    try {
-      const plan = resolveCiPrScopePlans(['README.md'], '', root, {})
-      expect(plan).toMatchObject({ baselineStatus: 'unavailable', baselineError: 'historical object unavailable' })
-      expect(plan.candidate.coverageMode).toBe('skip')
-      expect(plan.execution).toMatchObject({
-        coverageMode: 'full', snapshotMode: 'full', compatMode: 'full', windowsMode: 'full',
-        pythonMode: 'full', gatewayMode: 'full', adminUiMode: 'full',
-      })
-    } finally { git.mockReset() }
+  it('keeps Python validation for Python golden changes and full web for shared runtime edits', () => {
+    const golden = resolveCiPrScopePlans(['scripts/snapshots/python-sdk-single-exe/model.expected.md'], '', root, {})
+    expect(golden.execution).toMatchObject({ coverageMode: 'full', pythonMode: 'full' })
+
+    const source = 'packages/client/ui-conversation/src/client/chat/ChatView.tsx'
+    const withReadme = resolveCiPrScopePlans([source, 'packages/client/runtime/README.md'], '', root, {})
+    expect(withReadme.execution).toMatchObject({
+      coverageMode: 'scoped',
+      snapshotMode: 'focused',
+      webGroups: ['conversation', 'mobile', 'subagent', 'workbench'],
+    })
+
+    const withSharedRuntime = resolveCiPrScopePlans([source, 'packages/client/runtime/src/index.ts'], '', root, {})
+    expect(withSharedRuntime.execution.snapshotMode).toBe('full')
   })
 
-  it('does not turn invalid current configuration into historical fallback', () => {
+  it('accepts explicit DSH_CI_SCOPE_POLICY=candidate and rejects retired or unknown policies', () => {
+    const explicit = resolveCiPrScopePlans(['apps/web/tests/goal-bar.e2e.ts'], '', root, { DSH_CI_SCOPE_POLICY: 'candidate' })
+    expect(explicit).toMatchObject({ policy: 'candidate', executionSource: 'candidate' })
+    for (const value of ['shadow', '', 'auto', 'Candidate', ' candidate']) {
+      expect(() => resolveCiPrScopePlans(['README.md'], '', root, { DSH_CI_SCOPE_POLICY: value }))
+        .toThrow(/must be omitted or candidate/)
+    }
+  })
+
+  it('fails loud when current configuration is missing or invalid', () => {
     expect(() => resolveCiPrScopePlans(['README.md'], '', resolve(root, 'missing-scope-fixture'), {})).toThrow(/ENOENT/)
   })
 })
@@ -687,4 +668,11 @@ it('selects assembled Admin plugin verification without unrelated runtime matric
       adminUiMode: 'full', snapshotMode: 'focused', webGroups: ['settings'], webScenarios: [],
     })
   }
+})
+
+it('reminds browser-only PRs to dispatch web-sweep before merging cross-engine edits', () => {
+  expect(prScopeWebSweepNotice({ runExpensive: false, snapshotMode: 'focused' })).toContain('suite=web-sweep')
+  expect(prScopeWebSweepNotice({ runExpensive: false, snapshotMode: 'full' })).toContain('suite=web-sweep')
+  expect(prScopeWebSweepNotice({ runExpensive: false, snapshotMode: 'skip' })).toBeUndefined()
+  expect(prScopeWebSweepNotice({ runExpensive: true, snapshotMode: 'focused' })).toBeUndefined()
 })

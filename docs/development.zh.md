@@ -52,8 +52,8 @@ pnpm run typecheck
 | 文件 | 角色 | 是否构成 program？ |
 |---|---|---|
 | `tsconfig.json` | solution 根：`extends` base、`files: []`、引用两个 aggregate。它是 tsserver 发现入口，也是显式执行整张 Project Reference 图时的入口；经继承的 `paths` 充当 tsx 运行 `examples/` 与 `scripts/` 时的解析配置。 | 否 |
-| `tsconfig.host.json` | Host aggregate：Host 包、示例、测试、脚本和 website，以及 `api/remotes` 的 Host 特例 project。 | 是 |
-| `tsconfig.client.json` | Client aggregate：`packages/client/*` 包及其测试、`apps/web`，以及 `api/remotes` 的 Client 特例 project。 | 是 |
+| `tsconfig.host.json` | Host aggregate：Host 包、示例、测试、脚本和 website，以及双面拆分包的 Host project。 | 是 |
+| `tsconfig.client.json` | Client aggregate：`packages/client/*` 包及其测试、`apps/web`，以及双面拆分包的 Client project。 | 是 |
 | `tsconfig.base.json` | 共享 compilerOptions 与源码 `paths` 映射。同时是各 vitest 配置让 vite-tsconfig-paths 指向的解析门面：它没有 `include`，因此其 `paths` 适用于任何 importer。 | 否 |
 | `tsconfig.base.client.json` | 浏览器编译设置（`jsx`、DOM lib、`types: []`），由 Client aggregate 和每个 `packages/client/*` 包 extends。 | 否 |
 
@@ -63,7 +63,7 @@ Host 与 Client 保持两个 aggregate program，是因为两侧在相同键下�
 - 构造全仓 `ts.Program` 的脚本显式以 `tsconfig.host.json` 或 `tsconfig.client.json` 为种子——根 solution 永不作为种子，因为把两个 aggregate 展平进一个 program 会撞上 `Context` 合并冲突。
 - 新包只登记进一个 aggregate。包同时具有 Node loader 入口和 browser 入口并不构成拆分理由；普通 Client 插件的两份运行时产物都在 Client 构建阶段生成。
 
-`api/remotes` 是唯一拆分 Host/Client tsconfig 的仓库特例。它的 Host 入口必须进入 Host Typert 图，而 Client 入口导入 Host tsdown 才会生成的 `/remote` 声明，因此本包根 `tsconfig.json` 只作为 solution，两个 aggregate 和直接消费方分别引用 `tsconfig.host.json` 或 `tsconfig.client.json`。workspace `constraints` 门禁遍历可达的 Project Reference 图，并按各引用 project 自身的 compiler face 检查：只有单一配置的目标可由任一 face 引用，拆分配置的目标则必须引用匹配的 leaf，不得引用 solution 根或另一侧 leaf；该门禁按「两个 leaf 配置同时存在」自动发现拆分包，所以新拆分的包会自动纳入管辖。不要把该结构推广到其他包；[`api-remotes` README](../packages/api/remotes/README.zh.md) 说明 Host/Client 拆分与构建顺序。
+拆分 Host 与 Client tsconfig 仅保留给 Host 入口必须参与 Host program（例如 Host Typert 图或 Node 运行时）且 Client 入口面向浏览器 aggregate 的包——[`api/remotes`](../packages/api/remotes/README.zh.md) 是典型的 Typert 示例，`packages/api/*`、`packages/client/*` 与 `packages/experimental/*` 下也存在同类双面包。在拆分包中，包根 `tsconfig.json` 只作为 solution，两个 aggregate 和直接消费方分别引用 `tsconfig.host.json` 或 `tsconfig.client.json`。workspace `constraints` 门禁遍历可达的 Project Reference 图，并按各引用 project 自身的 compiler face 检查：只有单一配置的目标可由任一 face 引用，拆分配置的目标则必须引用匹配的 leaf，不得引用 solution 根或另一侧 leaf；该门禁按「两个 leaf 配置同时存在」自动发现拆分包，所以任何新拆分的包都会自动纳入管辖。普通包仍保持单一 aggregate，除非确有必要拆分 Host/Client 编译面。
 
 根构建按生成依赖排序：
 
@@ -130,7 +130,7 @@ keyless [CI 工作流](../.github/workflows/ci.yml) 按影响范围选择 lane�
 
 ### 日常命令
 
-运行 `pnpm run pr:preflight --base <verified-base-ref>`，一起检查已提交和工作区变更。只读报告列出选中的 CI 检查、生成文件、双语配对与缺失入口；它不表示这些检查已通过，也不要求在本地重复全部 CI 工作。`--check` 运行列出的机械检查。`--fix-generated` 显式修复登记的确定性输出，留下可审查的差异；请手动更新译文，仅在审阅两种语言后确认指定配对。详见[验证提速决策](../.agents/notes/implemented/process/2026-09-22-pr-verification-throughput.zh.md)。
+运行 `pnpm run pr:preflight --base <verified-base-ref>`，一起检查已提交和工作区变更。只读报告列出选中的 CI 检查（涉及 Gateway 时包含 `gateway/test:postgres`）、生成文件、双语配对与缺失入口；它不表示产品检查已通过，也不要求在本地重复全部 CI 工作。`--check` 针对变更路径运行与 CI 同构的机械检查：登记的确定性目录与图谱生成器、双语配对、变更文件类型感知 Oxlint、`verify-no-unknown-casts`、`verify-export-jsdoc`、`check-workspace-constraints`、`verify-coverage-exclusions`、`verify-test-honesty` 以及活跃 Agent Note 检查。`--fix-generated` 显式修复登记的确定性输出并清理已退役的 `no-unknown-casts` 基线条目（存在新增 `unknown` 断言时仍会失败），留下可审查的差异；请手动更新译文，仅在审阅两种语言后确认指定配对。详见[验证提速决策](../.agents/notes/implemented/process/2026-09-22-pr-verification-throughput.zh.md)。
 
 根目录的[贡献者说明](../AGENTS.md#commands)概述常用命令，[`package.json`](../package.json) 与 [scripts/run-gates.ts](../scripts/run-gates.ts) 则负责当前脚本和门禁清单。请选择覆盖变更表面的最小检查集。文档变更在本地使用 `pnpm run test:docs`；`pnpm run doc-sync` 是 CI 负责的完整验收车道。包公开行为变更还需更新所属 README 或 JSDoc，而基于构建产物的检查需要先运行 `pnpm run build`。
 

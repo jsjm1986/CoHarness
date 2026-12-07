@@ -54,6 +54,7 @@ export class Entry {
   public subtree?: EntryTree
 
   _initTask?: Promise<void>
+  _initGeneration = 0
 
   constructor(public loader: Loader) {
     this.ctx = loader.ctx.extend({ [Entry.key]: this })
@@ -134,6 +135,7 @@ export class Entry {
 
     // step 2: execute
     if (this.disabled) {
+      this._initGeneration++
       this.fiber?.dispose()
       return
     }
@@ -221,6 +223,8 @@ export class Entry {
   }
 
   private async _init() {
+    const wasDisabled = this.disabled
+    const generation = this._initGeneration
     let moduleNamespace: unknown
     try {
       moduleNamespace = await this.parent.tree.import(this.options.name, this.getOuterStack)
@@ -230,6 +234,8 @@ export class Entry {
     } finally {
       this._initTask = undefined
     }
+    const superseded = this._initGeneration !== generation
+    if ((this.disabled && (!wasDisabled || superseded)) || this.parent.tree.store[this.options.id] !== this || this.parent.ctx.fiber.uid === null) return
     const plugin = this.loader.unwrapExports(moduleNamespace)
     this._patchContext([])
     this.loader.showLog(this, 'apply')

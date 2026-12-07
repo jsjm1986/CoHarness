@@ -16,13 +16,13 @@ git status --short --branch
 git rev-parse --show-toplevel
 ```
 
-2. Verify the live PR base or stack parent, fetch that ref, and inspect the complete scope against it.
+2. Verify the live PR base or stack parent, fetch that ref, and inspect the complete scope and mechanical checks against it.
 
 ```sh
-pnpm --silent run change-scope --base <verified-base-ref>
+pnpm run pr:preflight --base <verified-base-ref> --check
 ```
 
-The command never guesses or fetches a base. Supply the ref verified from current remote or stack state; use `--head <ref>` when inspecting a commit other than `HEAD`. Its versioned JSON records committed paths relative to the resolved merge base, while staged, unstaged, and untracked paths describe the current worktree. After merging a changed base, rerun the report, reassess which behavior the combined scope can affect, and rerun only checks invalidated by the merge.
+The command never guesses or fetches a base. Supply the ref verified from current remote or stack state; use `pnpm --silent run change-scope --base <verified-base-ref> --head <ref>` when inspecting a commit other than `HEAD`. Its versioned JSON combines committed, staged, unstaged, and untracked paths, reports the CI-selected product checks (`owner: "local"` vs `"ci"`), and executes the CI-isomorphic mechanical checks for the changed paths (registered deterministic generators, translation pairing, changed-file typed Oxlint, `verify-no-unknown-casts`, `verify-export-jsdoc`, `check-workspace-constraints`, `verify-coverage-exclusions`, `verify-test-honesty`, and active Agent Note format/classification). When deterministic generated outputs or retired `no-unknown-casts` baseline entries drift, run `pnpm run pr:preflight --base <verified-base-ref> --fix-generated` and inspect the resulting diff. After merging a changed base, rerun the report, reassess which behavior the combined scope can affect, and rerun only checks invalidated by the merge.
 
 ## Select relevant evidence
 

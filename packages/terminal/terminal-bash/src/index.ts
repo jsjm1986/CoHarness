@@ -103,10 +103,10 @@ export const PWSH_PROMPT_SETUP =
 function consolePromptSetup(nonce: string): string {
   const writeMarker = (kind: 'B' | 'C', sequence: string) =>
     `[Console]::Write([char]27 + ']133;${kind};${nonce};' + ${sequence} + [char]7)`
-  return [PWSH_PROMPT_SETUP, '$global:__dshLineEditor = $function:PSConsoleHostReadLine', '$global:__dshReadNumber = 0',
+  return [PWSH_PROMPT_SETUP, 'if ($null -eq $global:__dshLineEditor) { $global:__dshLineEditor = $function:PSConsoleHostReadLine }', '$global:__dshReadNumber = 0',
     `if ($null -ne $global:__dshLineEditor) { function global:PSConsoleHostReadLine { ++$global:__dshReadNumber; ${writeMarker('B', '$global:__dshReadNumber')}; `
       + `$line = $global:__dshLineEditor.Invoke(); ${writeMarker('C', '$global:__dshReadNumber')}; $line } } `
-      + `else { function global:prompt { ${writeMarker('B', '0')}; '${CONTROLLED_PROMPT}' } }`,
+      + `else { function global:prompt { [Console]::Write([char]27 + ']133;D;' + [int]$LASTEXITCODE + [char]7); ${writeMarker('B', '0')}; '${CONTROLLED_PROMPT}' } }`,
   ].join('; ')
 }
 
@@ -131,27 +131,35 @@ async function spawnArgv(ctx: Context, config: ResolvedConfig, policy: SandboxEx
 // session already owns the send lifecycle the race protects.
 async function startupSession(
   session: LocalPtySession,
-  dialect: ShellDialect,
   timeoutMs: number,
+  windowsConsole: boolean,
   signal?: AbortSignal,
   consoleNonce?: string,
 ): Promise<void> {
   let startupOperation: TerminalSendOperation | undefined
   const start = async (): Promise<void> => {
-    if (dialect === 'bash') {
+    if (consoleNonce === undefined) {
       await session.initialize(signal)
       return
     }
+    // On POSIX PTYs, wait until pwsh enters its initial prompt before writing
+    // the bootstrap line so the kernel canonical input buffer (ICRNL/MAX_CANON)
+    // does not translate or truncate the long setup line before PSReadLine
+    // switches the tty to raw mode.
+    if (!windowsConsole) await session.initialize(signal)
     // pwsh cannot install its prompt from the environment. Write the prompt
-    // function through the session, pin UTF-8 output before user input, and
-    // accept only backend stdin_read evidence; echoed setup source containing
-    // the printable prompt is not readiness. Follow-up sends bridge silence
-    // settlements during startup, while one absolute deadline bounds them.
+    // function and editor-cycle markers through the session once, pin UTF-8
+    // output before user input, and accept only backend stdin_read evidence;
+    // echoed setup source containing the printable prompt is not readiness.
+    // Follow-up sends bridge silence settlements during startup, while one
+    // absolute deadline bounds them.
+    let submitted = false
     let viewport = ''
     for (;;) {
-      const first = viewport.length === 0
+      const first = !submitted
+      submitted = true
       startupOperation = session.startSend({
-        text: first ? ENCODING_PREAMBLE + (consoleNonce === undefined ? PWSH_PROMPT_SETUP : consolePromptSetup(consoleNonce)) : '',
+        text: first ? ENCODING_PREAMBLE + consolePromptSetup(consoleNonce) : '',
         submit: first,
         ...signal !== undefined ? { signal } : {},
       })
@@ -159,7 +167,7 @@ async function startupSession(
       if (result.waitReason === 'session_exit') throw new TerminalError('PTY shell exited during startup', 'STARTUP_EXITED')
       if (result.waitReason === 'timeout') throw startupTimeout()
       viewport = result.viewport
-      if (result.waitReason === 'stdin_read' || consoleNonce !== undefined && session.consolePromptWithoutEditor) break
+      if (result.waitReason === 'stdin_read' || session.consolePromptWithoutEditor) break
     }
     session.motd = viewport
   }
@@ -172,7 +180,7 @@ async function startupSession(
     races.push(aborted.promise)
   }
   let deadlineTimer: NodeJS.Timeout | undefined
-  if (dialect === 'pwsh') {
+  if (consoleNonce !== undefined) {
     const deadline = Promise.withResolvers<never>()
     deadlineTimer = setTimeout(() => { deadline.reject(startupTimeout()) }, timeoutMs)
     races.push(deadline.promise)
@@ -244,7 +252,7 @@ export class BashTerminalBackend implements TerminalBackend {
       graceMs: this.config.disposeGraceMs,
       signal: spec.signal,
     })
-    const consoleNonce = terminal.windowsConsole === true && this.config.shellDialect === 'pwsh'
+    const consoleNonce = this.config.shellDialect === 'pwsh'
       ? randomBytes(12).toString('hex') : undefined
     let session: LocalPtySession
     try {
@@ -252,7 +260,7 @@ export class BashTerminalBackend implements TerminalBackend {
     } catch (error) {
       return rejectAfterStartupCleanup(error, () => terminal.terminate())
     }
-    await startupSession(session, this.config.shellDialect, this.config.timeoutMs, spec.signal, consoleNonce)
+    await startupSession(session, this.config.timeoutMs, terminal.windowsConsole === true, spec.signal, consoleNonce)
     return session
   }
 }

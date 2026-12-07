@@ -14,7 +14,7 @@ Status: implemented
 
 `startContinuable` 在其第一次 await（`prepareContinuable`）之前完成捕获，沿用与一次性路径相同的「父级后续切换属于父级的未来」边界。快照放在 `MaterializeInputs.create` 中传递，因此只有全新物化会在未发布的设置阶段、排在任何 fork 种子之后追加这些事件。冷恢复（cold resume）不传入 `create` 输入，也不追加任何内容：持久化的子日志已经携带委派事件，而回放该日志本身就是状态。子 agent 的生效策略由持久化子日志拥有，而不是当前 Activation，也不是发起恢复的父级，因此父级在驻留纪元（residency epoch）之间的切换绝不会追溯性地改变一个持久化子 agent。
 
-SDK 的继承回放通过共享的[基于 Promise 的后台测试夹具](../../../../packages/test-support/session-snapshot/tests/fixtures/subagent-send-message-fence.ts)，把子级首次步骤排在父级首轮结束之后。子级在父级活跃轮次内结算属于合法的 steering，但它消耗的模型调用序列不同于记录中的空闲后续轮次。夹具固定该顺序，不限制生产调度、不依赖固定时间延迟，也不改写已提交的 Session 比对基准。
+SDK 与 ACP 的继承回放（以及 `subagent-list-agents` 回放）通过共享的[基于 Promise 的后台测试夹具](../../../../packages/test-support/session-snapshot/tests/fixtures/subagent-send-message-fence.ts)，把子级首次步骤排在父级首轮结束之后。子级在父级活跃轮次内结算属于合法的 steering，但它消耗的模型调用序列不同于记录中的空闲后续轮次。夹具固定该顺序，不限制生产调度、不依赖固定时间延迟，也不改写已提交的 Session 比对基准。
 
 ## 考虑过的替代方案
 

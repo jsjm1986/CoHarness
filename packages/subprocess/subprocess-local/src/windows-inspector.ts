@@ -46,10 +46,17 @@ export interface WindowsProcessInspectorInternals {
   taskkill(pid: number, force: boolean): void
 }
 
+/** Parse a Win32 `high:low` FILETIME creation identity for parent-before-child ordering. */
+function parseWindowsFiletime(started: string): bigint | undefined {
+  if (!/^\d+:\d+$/u.test(started)) return undefined
+  const sep = started.indexOf(':')
+  return (BigInt(started.slice(0, sep)) << 32n) | BigInt(started.slice(sep + 1))
+}
+
 /**
  * Walk a process table from one root in children-first order, retaining only
- * members whose start identity remains present. Identity-read failures propagate
- * so incomplete observations cannot authorize cleanup.
+ * members whose start identity remains present and does not predate their parent.
+ * Identity-read failures propagate so incomplete observations cannot authorize cleanup.
  * @param entries - the process table snapshot.
  * @param rootPid - the tree root to descend from.
  * @param started - creation-time identity resolver for one member.
@@ -74,11 +81,16 @@ export function windowsProcessTree(
   }
   const visited = new Set<number>()
   const result: ProcessIdentity[] = []
-  const visit = (entry: ProcessEntry): void => {
+  const visit = (entry: ProcessEntry, parentTime?: bigint): void => {
     if (visited.has(entry.pid)) return
     visited.add(entry.pid)
-    for (const child of byParent.get(entry.pid) ?? []) visit(child)
     const identity = started(entry.pid)
+    const time = identity === undefined ? undefined : parseWindowsFiletime(identity)
+    // On Windows, a recycled parent PID leaves older unrelated processes pointing
+    // at th32ParentProcessID; reject any candidate created strictly before its parent.
+    if (parentTime !== undefined && time !== undefined && time < parentTime) return
+    const childFloor = time ?? parentTime
+    for (const child of byParent.get(entry.pid) ?? []) visit(child, childFloor)
     if (identity !== undefined) result.push({ pid: entry.pid, started: identity })
   }
   visit(root)
