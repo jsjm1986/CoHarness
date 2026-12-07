@@ -254,7 +254,7 @@ jobs:
           mv dist/deepseek_harness_runtime_"$RUNTIME_COMPONENT"-*.whl dist/runtime/
 
       - name: Publish runtime wheels
-        uses: pypa/gh-action-pypi-publish@release/v1
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: dist/runtime/
           # Public attestations reveal the private publisher repository. OIDC
@@ -317,7 +317,7 @@ jobs:
           mv dist/deepseek_harness_sdk-*.whl dist/sdk/
 
       - name: Publish SDK wheel
-        uses: pypa/gh-action-pypi-publish@release/v1
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: dist/sdk/
           attestations: false

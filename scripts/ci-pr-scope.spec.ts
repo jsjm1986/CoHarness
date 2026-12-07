@@ -547,12 +547,55 @@ describe('web verification tier selection', () => {
     ])).toMatchObject({ snapshotMode: 'focused', webGroups: ['conversation'], webScenarios: [] })
   })
 
-  it('keeps a UI change focused when it carries its own scenario and golden', () => {
+  it('keeps a UI change scoped for coverage and focused for web when it carries registered scenarios or goldens', () => {
     expect(web([
       'packages/client/ui-goal/src/row.ts',
       'apps/web/tests/goal-bar.e2e.ts',
       'apps/web/tests/snapshots/goal-bar/active.expected.md',
-    ])).toMatchObject({ snapshotMode: 'focused', webGroups: ['conversation'], webScenarios: [] })
+    ])).toMatchObject({
+      runExpensive: true,
+      reason: 'scoped',
+      coverageMode: 'scoped',
+      snapshotMode: 'focused',
+      webGroups: ['conversation'],
+      webScenarios: [],
+    })
+    // Cross-group browser scenario widens webGroups while keeping package coverage scoped.
+    expect(web([
+      'packages/client/ui-goal/src/row.ts',
+      'apps/web/tests/admin-responsive-pages.e2e.ts',
+    ])).toMatchObject({
+      runExpensive: true,
+      reason: 'scoped',
+      coverageMode: 'scoped',
+      snapshotMode: 'focused',
+      webGroups: ['conversation', 'settings'],
+      webScenarios: [],
+    })
+    // An unowned golden still forces full browser verification while remaining outside Vitest coverage.
+    expect(web([
+      'packages/client/ui-goal/src/row.ts',
+      'apps/web/tests/snapshots/no-such-golden/ui.expected.md',
+    ])).toMatchObject({
+      runExpensive: true,
+      reason: 'scoped',
+      coverageMode: 'scoped',
+      snapshotMode: 'full',
+      webGroups: [],
+      webScenarios: [],
+    })
+    // Unit specs, shared helpers, unregistered scenarios, and model-visible docs still require full coverage.
+    for (const fullCompanion of [
+      'apps/web/tests/aria-normalize.spec.ts',
+      'apps/web/tests/skill-readable-text.ts',
+      'apps/web/tests/unregistered-scenario.e2e.ts',
+      'apps/web/tests/AGENTS.md',
+    ]) {
+      expect(web(['packages/client/ui-goal/src/row.ts', fullCompanion]), fullCompanion).toMatchObject({
+        runExpensive: true,
+        coverageMode: 'full',
+      })
+    }
   })
 
   it('focuses every group a multi-group package mapping reaches', () => {
