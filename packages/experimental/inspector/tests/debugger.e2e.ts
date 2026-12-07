@@ -154,10 +154,10 @@ describe('Host debugger through the Inspector Worker', () => {
     expect(String(pausedObjectId)).toMatch(/^runtime:/u)
     expect((await cdp.call('Runtime.getProperties', { objectId: pausedObjectId })).error).toBeUndefined()
     const resumed = cdp.waitForEvent('Debugger.resumed')
-    const resumedComplete = lines.nextLine()
+    const resumedComplete = lines.waitForLine('resumed-complete')
     expect((await cdp.call('Debugger.resume')).error).toBeUndefined()
     await resumed
-    expect(await resumedComplete).toBe('resumed-complete')
+    await resumedComplete
     const completed = await cdp.call('Runtime.evaluate', {
       expression: 'globalThis.__inspectorBreakpointResult',
       returnByValue: true,
@@ -172,24 +172,39 @@ describe('Host debugger through the Inspector Worker', () => {
   }, 20_000)
 })
 
-function createLineReader(child: ChildProcessWithoutNullStreams): { nextLine: () => Promise<string> } {
+function createLineReader(child: ChildProcessWithoutNullStreams): {
+  nextLine: () => Promise<string>
+  waitForLine: (expected: string) => Promise<void>
+} {
   let stdout = ''
   let stderr = ''
   const queued: string[] = []
-  const waiters: Array<{ resolve: (line: string) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }> = []
+  const waiters: Array<{
+    match: (line: string) => boolean
+    resolve: (line: string) => void
+    reject: (error: Error) => void
+    timer: ReturnType<typeof setTimeout>
+  }> = []
   let closed = false
 
   const flush = (): void => {
     while (queued.length > 0 && waiters.length > 0) {
-      const waiter = waiters.shift()!
-      clearTimeout(waiter.timer)
-      waiter.resolve(queued.shift()!)
+      const line = queued.shift()
+      if (line === undefined) break
+      const waiterIndex = waiters.findIndex(entry => entry.match(line))
+      if (waiterIndex === -1) continue
+      const [waiter] = waiters.splice(waiterIndex, 1)
+      if (waiter !== undefined) {
+        clearTimeout(waiter.timer)
+        waiter.resolve(line)
+      }
     }
   }
   const failAll = (error: Error): void => {
     closed = true
     while (waiters.length > 0) {
-      const waiter = waiters.shift()!
+      const waiter = waiters.shift()
+      if (waiter === undefined) break
       clearTimeout(waiter.timer)
       waiter.reject(error)
     }
@@ -210,18 +225,25 @@ function createLineReader(child: ChildProcessWithoutNullStreams): { nextLine: ()
     failAll(new Error(`debug Host exited before output; stderr:\n${stderr}`))
   })
 
+  const awaitMatch = (match: (line: string) => boolean): Promise<string> => {
+    const queuedIndex = queued.findIndex(match)
+    if (queuedIndex >= 0) {
+      const [line] = queued.splice(queuedIndex, 1)
+      return Promise.resolve(line ?? '')
+    }
+    if (closed) return Promise.reject(new Error(`debug Host exited before output; stderr:\n${stderr}`))
+    return new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        const index = waiters.findIndex(entry => entry.resolve === resolve)
+        if (index >= 0) waiters.splice(index, 1)
+        reject(new Error(`Timed out waiting for debug Host output; stderr:\n${stderr}`))
+      }, 10_000)
+      waiters.push({ match, resolve, reject, timer })
+    })
+  }
+
   return {
-    nextLine: () => {
-      if (queued.length > 0) return Promise.resolve(queued.shift()!)
-      if (closed) return Promise.reject(new Error(`debug Host exited before output; stderr:\n${stderr}`))
-      return new Promise<string>((resolve, reject) => {
-        const timer = setTimeout(() => {
-          const index = waiters.findIndex(entry => entry.resolve === resolve)
-          if (index >= 0) waiters.splice(index, 1)
-          reject(new Error(`Timed out waiting for debug Host output; stderr:\n${stderr}`))
-        }, 10_000)
-        waiters.push({ resolve, reject, timer })
-      })
-    },
+    nextLine: () => awaitMatch(() => true),
+    waitForLine: async (expected: string) => { await awaitMatch(line => line === expected) },
   }
 }

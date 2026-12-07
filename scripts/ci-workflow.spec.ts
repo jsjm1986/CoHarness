@@ -210,6 +210,8 @@ describe('CI workflow', () => {
     expect(isRecord(windowsNativeCoverage.strategy) && isRecord(windowsNativeCoverage.strategy.matrix)
       ? windowsNativeCoverage.strategy.matrix.shard : undefined).toEqual(['1/2', '2/2'])
     expect(windowsNativeCoverage.env).toMatchObject({
+      DSH_EVIDENCE_JOB_NAME: 'windows node 24 / coverage (${{ matrix.shard }})',
+      DSH_EVIDENCE_ARTIFACT_NAME: 'gate-evidence-windows-native-coverage-${{ strategy.job-index }}-${{ github.run_attempt }}',
       DSH_COVERAGE_SHARD: '${{ matrix.shard }}',
       DSH_COVERAGE_ARTIFACTS_DIR: '.artifacts/coverage-shards',
       DSH_COVERAGE_EXEMPT_HEAVY: '1',

@@ -1974,6 +1974,8 @@ jobs:
       matrix:
         shard: ['1/2', '2/2']
     env:
+      DSH_EVIDENCE_JOB_NAME: "windows node 24 / coverage (${{ matrix.shard }})"
+      DSH_EVIDENCE_ARTIFACT_NAME: gate-evidence-windows-native-coverage-${{ strategy.job-index }}-${{ github.run_attempt }}
       DSH_COVERAGE_PARTITIONS: >-
         ${{ ((vars.DSH_CI_FAILOVER_WINDOWS == 'selfhosted'
           && github.event.pull_request.head.repo.full_name == github.repository
@@ -2044,6 +2046,11 @@ jobs:
           path: .artifacts/coverage-shards
           if-no-files-found: error
           retention-days: 1
+      - name: Preserve gate evidence
+        if: always()
+        uses: ./.github/actions/gate-evidence
+        with:
+          status: ${{ job.status }}
 
   # and the all-checks-passed verdict above.
   windows-native:
