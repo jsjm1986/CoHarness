@@ -2,7 +2,7 @@
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, globSync, readFileSync, writeFileSync } from 'node:fs'
-import { lstat, mkdir, readdir, readFile, rm, unlink, writeFile } from 'node:fs/promises'
+import { copyFile, lstat, mkdir, readdir, readFile, rm, unlink, writeFile } from 'node:fs/promises'
 import { availableParallelism } from 'node:os'
 import { join, relative, sep } from 'node:path'
 import type { TestUserConfig } from 'vitest/config'
@@ -11,6 +11,21 @@ import { pnpmInvocation } from './pnpm-invocation.ts'
 
 /** Environment variable selecting the number of instrumented coverage processes. */
 export const COVERAGE_PARTITIONS_ENV = 'DSH_COVERAGE_PARTITIONS'
+
+/** Environment variable selecting one multi-runner shard (`<index>/<total>`) of the partition set. */
+export const COVERAGE_SHARD_ENV = 'DSH_COVERAGE_SHARD'
+
+/** Environment variable switching the coordinator into pre-generated blob merge-only mode. */
+export const COVERAGE_MERGE_ONLY_ENV = 'DSH_COVERAGE_MERGE_ONLY'
+
+/** Environment variable naming the artifact directory used to export or import shard blobs. */
+export const COVERAGE_ARTIFACTS_DIR_ENV = 'DSH_COVERAGE_ARTIFACTS_DIR'
+
+/** One validated multi-runner shard (`index`/`total`, 1-based) of the coverage partition set. */
+export interface CoverageShard {
+  readonly index: number
+  readonly total: number
+}
 
 /** Internal marker that suppresses reports and thresholds inside a partition process. */
 export const COVERAGE_PARTITION_MODE_ENV = 'DSH_COVERAGE_PARTITION_MODE'
@@ -75,6 +90,56 @@ export interface CoveragePartitionCoordinatorOptions {
   weights?: ReadonlyMap<string, number>
   /** Project ownership paired with `files`; collected from `vitest list` when absent. */
   projectOf?: ReadonlyMap<string, string>
+  /** Optional multi-runner shard running only its assigned partition slice without merging. */
+  shard?: CoverageShard
+  /** Merge pre-generated shard blobs from `artifactsDir` and enforce complete inventory coverage. */
+  mergeOnly?: boolean
+  /** Directory receiving shard blobs/reports/manifests in shard mode or providing them in merge-only mode. */
+  artifactsDir?: string
+}
+
+/**
+ * Parse an optional multi-runner coverage shard (`<index>/<total>`) and ensure
+ * it divides the total partition count evenly.
+ * @param raw - Environment value such as `1/2`, or empty/undefined when unsharded.
+ * @param partitions - Total number of partitions across all shards.
+ * @returns Parsed shard specification, or undefined when unset.
+ */
+export function parseCoverageShard(raw: string | undefined, partitions: number): CoverageShard | undefined {
+  if (raw === undefined || raw === '') return undefined
+  const match = /^([1-9]\d*)\/([1-9]\d*)$/.exec(raw)
+  if (match === null) {
+    throw new Error(`${COVERAGE_SHARD_ENV} must be <index>/<total> with positive integers, got ${JSON.stringify(raw)}.`)
+  }
+  const index = Number.parseInt(match[1] ?? '', 10)
+  const total = Number.parseInt(match[2] ?? '', 10)
+  if (!Number.isSafeInteger(index) || !Number.isSafeInteger(total) || total < 2 || index < 1 || index > total) {
+    throw new Error(`${COVERAGE_SHARD_ENV} requires 1 <= index <= total and total >= 2, got ${JSON.stringify(raw)}.`)
+  }
+  if (partitions % total !== 0) {
+    throw new Error(`${COVERAGE_SHARD_ENV}=${raw} does not divide ${COVERAGE_PARTITIONS_ENV}=${String(partitions)} evenly.`)
+  }
+  return { index, total }
+}
+
+/**
+ * Compute the 1-based partition numbers owned by one shard using snake ordering
+ * over the heaviest-first partition list so every shard receives balanced weight.
+ * @param partitions - Total number of partitions.
+ * @param shard - One shard (`index`/`total`).
+ * @returns Sorted 1-based partition indices owned by the shard.
+ */
+export function assignedPartitionIndices(partitions: number, shard: CoverageShard): number[] {
+  if (partitions % shard.total !== 0) {
+    throw new Error(`coverage shard ${shard.index}/${shard.total} does not divide ${String(partitions)} partitions evenly.`)
+  }
+  const perShard = partitions / shard.total
+  const indices: number[] = []
+  for (let row = 0; row < perShard; row++) {
+    const offset = row % 2 === 0 ? shard.index - 1 : shard.total - shard.index
+    indices.push(row * shard.total + offset + 1)
+  }
+  return indices.sort((a, b) => a - b)
 }
 
 /** Parse an optional coverage partition count. */
@@ -499,11 +564,23 @@ export class CoveragePartitionCoordinator {
   private projectOf = new Map<string, string>()
   private readonly temporaryRoot: string
   private readonly blobsRoot: string
+  private readonly shard: CoverageShard | undefined
+  private readonly mergeOnly: boolean
+  private readonly artifactsDir: string | undefined
 
   /** Create a coordinator from validated process-independent inputs. */
   public constructor(options: CoveragePartitionCoordinatorOptions) {
     if (!Number.isSafeInteger(options.partitions) || options.partitions < 2) {
       throw new Error(`coverage partitions must be an integer greater than 1, got ${String(options.partitions)}.`)
+    }
+    if (options.shard !== undefined && options.mergeOnly === true) {
+      throw new Error('coverage partitions: shard and mergeOnly cannot be enabled together.')
+    }
+    if ((options.shard !== undefined || options.mergeOnly === true) && (options.artifactsDir === undefined || options.artifactsDir === '')) {
+      throw new Error(`coverage partitions: ${COVERAGE_ARTIFACTS_DIR_ENV} is required for shard and merge-only modes.`)
+    }
+    if (options.shard !== undefined && options.partitions % options.shard.total !== 0) {
+      throw new Error(`coverage partitions: shard ${options.shard.index}/${options.shard.total} does not divide ${String(options.partitions)} partitions evenly.`)
     }
     this.root = options.root
     this.partitions = options.partitions
@@ -515,21 +592,36 @@ export class CoveragePartitionCoordinator {
     this.projectOf = new Map(options.projectOf ?? [])
     this.temporaryRoot = join(this.root, 'coverage', '.partitioned')
     this.blobsRoot = join(this.temporaryRoot, 'blobs')
+    this.shard = options.shard
+    this.mergeOnly = options.mergeOnly === true
+    this.artifactsDir = options.artifactsDir === undefined ? undefined : join(this.root, options.artifactsDir)
+    if (this.artifactsDir !== undefined) {
+      const coverageRoot = join(this.root, 'coverage')
+      const rel = relative(coverageRoot, this.artifactsDir)
+      if (rel === '' || (!rel.startsWith('..') && !rel.startsWith(sep))) {
+        throw new Error(`coverage partitions: ${COVERAGE_ARTIFACTS_DIR_ENV} must not reside inside coverage/ (removed before each run).`)
+      }
+    }
   }
 
   /**
-   * Run every partition before one merged threshold check.
-   * @returns zero only when every partition and the merge command succeed.
+   * Run every partition before one merged threshold check, or execute one
+   * shard / merge-only phase when distributed across runners.
+   * @returns zero only when every executed partition and (outside shard mode) the merge command succeed.
    */
   public async run(): Promise<number> {
     await removeOwnedTree(join(this.root, 'coverage'))
     await mkdir(this.blobsRoot, { recursive: true })
 
     try {
+      if (this.mergeOnly) return await this.runMergeOnly()
       const assignments = await this.assignFiles()
       this.assertNonEmptyAssignments(assignments)
-      const configPaths = await this.writePartitionConfigs(assignments)
-      const commands = assignments.map((_, index) => this.partitionCommand(index + 1, configPaths[index] ?? ''))
+      const ownedIndices = this.shard === undefined
+        ? assignments.map((_, index) => index + 1)
+        : assignedPartitionIndices(this.partitions, this.shard)
+      const configPaths = await this.writePartitionConfigs(assignments, ownedIndices)
+      const commands = ownedIndices.map((partitionNumber, idx) => this.partitionCommand(partitionNumber, configPaths[idx] ?? ''))
       const results = await Promise.all(commands.map(async (command) => {
         console.log(`coverage-partitions: start ${command.label}`)
         const result = await this.runCommand(command)
@@ -542,6 +634,10 @@ export class CoveragePartitionCoordinator {
         return result
       }))
       await this.assertCompleteBlobSet(commands)
+      if (this.shard !== undefined) {
+        await this.exportShardArtifacts(ownedIndices, assignments)
+        return results.some(commandFailed) ? 1 : 0
+      }
 
       const mergeCommand = this.mergeCommand()
       console.log(`coverage-partitions: start ${mergeCommand.label}`)
@@ -555,6 +651,97 @@ export class CoveragePartitionCoordinator {
     } finally {
       await removeOwnedTree(this.temporaryRoot)
     }
+  }
+
+  /** Export a shard's blobs, duration reports, and exact file manifests for the merge runner. */
+  private async exportShardArtifacts(ownedIndices: readonly number[], assignments: readonly (readonly string[])[]): Promise<void> {
+    const dir = this.requireArtifactsDir()
+    const blobsDir = join(dir, 'blobs')
+    const reportsDir = join(dir, 'reports')
+    const manifestsDir = join(dir, 'manifests')
+    await mkdir(blobsDir, { recursive: true })
+    await mkdir(reportsDir, { recursive: true })
+    await mkdir(manifestsDir, { recursive: true })
+    for (const partitionNumber of ownedIndices) {
+      await copyFile(join(this.blobsRoot, `partition-${partitionNumber}.json`), join(blobsDir, `partition-${partitionNumber}.json`))
+      const reportSource = join(this.temporaryRoot, `partition-${partitionNumber}.report.json`)
+      if (existsSync(reportSource)) {
+        await copyFile(reportSource, join(reportsDir, `partition-${partitionNumber}.report.json`))
+      }
+      const files = [...(assignments[partitionNumber - 1] ?? [])].sort()
+      await writeFile(join(manifestsDir, `partition-${partitionNumber}.files.json`), `${JSON.stringify(files, null, 2)}\n`, 'utf8')
+    }
+  }
+
+  /**
+   * Verify that pre-generated shard manifests form an exact disjoint partition
+   * of the current repository inventory, then merge all blobs with full
+   * per-file V8 threshold enforcement.
+   */
+  private async runMergeOnly(): Promise<number> {
+    const dir = this.requireArtifactsDir()
+    const expectedFiles = await this.collectAuthoritativeFiles()
+    const manifestsDir = join(dir, 'manifests')
+    const seen = new Set<string>()
+    const duplicates: string[] = []
+    for (let partitionNumber = 1; partitionNumber <= this.partitions; partitionNumber++) {
+      const manifestPath = join(manifestsDir, `partition-${partitionNumber}.files.json`)
+      const raw: unknown = JSON.parse(await readFile(manifestPath, 'utf8'))
+      if (!Array.isArray(raw) || raw.length === 0 || !raw.every((entry): entry is string => typeof entry === 'string')) {
+        throw new Error(`coverage partitions: invalid shard manifest ${manifestPath}.`)
+      }
+      for (const file of raw) {
+        if (seen.has(file)) duplicates.push(file)
+        else seen.add(file)
+      }
+    }
+    const missing = expectedFiles.filter(file => !seen.has(file))
+    const unexpected = [...seen].filter(file => !expectedFiles.includes(file))
+    if (duplicates.length > 0 || missing.length > 0 || unexpected.length > 0) {
+      throw new Error(
+        'coverage partitions: shard manifests do not match the current inventory '
+        + `(duplicates=${duplicates.length}, missing=${missing.length}, unexpected=${unexpected.length}).`,
+      )
+    }
+
+    const blobsDir = join(dir, 'blobs')
+    const expectedBlobs: CoverageCommand[] = []
+    for (let partitionNumber = 1; partitionNumber <= this.partitions; partitionNumber++) {
+      const source = join(blobsDir, `partition-${partitionNumber}.json`)
+      const dest = join(this.blobsRoot, `partition-${partitionNumber}.json`)
+      await copyFile(source, dest)
+      expectedBlobs.push({ label: `partition ${partitionNumber}/${this.partitions}`, command: '', args: [], env: {}, cwd: this.root, blobPath: dest })
+    }
+    await this.assertCompleteBlobSet(expectedBlobs)
+
+    const mergeCommand = this.mergeCommand()
+    console.log(`coverage-partitions: start ${mergeCommand.label}`)
+    const mergeResult = await this.runCommand(mergeCommand)
+    if (commandFailed(mergeResult)) return 1
+
+    const reportFiles = Array.from(
+      { length: this.partitions },
+      (_, index) => join(dir, 'reports', `partition-${index + 1}.report.json`),
+    )
+    const durations = collectPartitionDurations(reportFiles, this.root)
+    if (durations.size > 0) writeFileDurations(this.root, durations, expectedFiles)
+    return 0
+  }
+
+  private requireArtifactsDir(): string {
+    if (this.artifactsDir === undefined) {
+      throw new Error(`coverage partitions: ${COVERAGE_ARTIFACTS_DIR_ENV} is required for shard and merge-only modes.`)
+    }
+    return this.artifactsDir
+  }
+
+  private async collectAuthoritativeFiles(): Promise<string[]> {
+    if (this.files.length > 0) return [...this.files].sort()
+    const separator = this.vitestArgs.indexOf('--')
+    const filters = separator >= 0 ? this.vitestArgs.slice(separator + 1) : []
+    const inventory = await collectInstrumentedFiles(this.root, this.pnpmEntrypoint, join(this.temporaryRoot, 'inventory.json'), filters)
+    this.projectOf = inventory.projectOf
+    return inventory.files
   }
 
   /**
@@ -617,9 +804,13 @@ export class CoveragePartitionCoordinator {
    * held a few hundred paths, so each partition instead points Vitest at a
    * short `--config` path.
    */
-  private async writePartitionConfigs(assignments: readonly (readonly string[])[]): Promise<string[]> {
-    return await Promise.all(assignments.map(async (files, index) => {
-      const configPath = join(this.temporaryRoot, `vitest-partition-${index + 1}.config.ts`)
+  private async writePartitionConfigs(
+    assignments: readonly (readonly string[])[],
+    ownedIndices: readonly number[],
+  ): Promise<string[]> {
+    return await Promise.all(ownedIndices.map(async (partitionNumber) => {
+      const files = assignments[partitionNumber - 1] ?? []
+      const configPath = join(this.temporaryRoot, `vitest-partition-${partitionNumber}.config.ts`)
       await writeFile(configPath, partitionConfigSource(files, this.projectOf), 'utf8')
       return configPath
     }))

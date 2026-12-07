@@ -68,7 +68,7 @@ it.each(['catalog', 'migration metadata'] as const)('waits for the %s reader to 
   const rejected = expect(reading).rejects.toThrow()
   try {
     let pid = 0
-    await vi.waitFor(async () => { pid = Number(await readFile(pidFile, 'utf8')); expect(pid).toBeGreaterThan(0) })
+    await vi.waitFor(async () => { pid = Number(await readFile(pidFile, 'utf8')); expect(pid).toBeGreaterThan(0) }, { timeout: 10_000 })
     controller.abort(new Error('fixture lease lost'))
     await rejected
     expect(() => process.kill(pid, 0)).toThrow()

@@ -183,6 +183,35 @@ it('discards interrupted downloads and stale partial files before a retry', asyn
   }
 })
 
+it('retries transient connect timeouts and 5xx responses while rejecting 4xx immediately', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'runtime-transient-retry-'))
+  const bytes = Buffer.from('recovered archive bytes')
+  const digest = createHash('sha256').update(bytes).digest('hex')
+  vi.stubEnv('DSH_RESOURCE_DOWNLOAD_RETRY_DELAY_MS', '1')
+  const request = vi.spyOn(globalThis, 'fetch')
+  try {
+    const connectTimeout = new TypeError('fetch failed', {
+      cause: Object.assign(new Error('Connect Timeout Error'), { code: 'UND_ERR_CONNECT_TIMEOUT' }),
+    })
+    request.mockRejectedValueOnce(connectTimeout)
+    request.mockResolvedValueOnce(new Response('gateway error', { status: 503 }))
+    request.mockResolvedValueOnce(new Response(bytes, { status: 200 }))
+    expect(await downloadPrimaryRuntimeAsset('https://example.invalid/asset', digest, root)).toBe(join(root, digest))
+    expect(request).toHaveBeenCalledTimes(3)
+    expect(await readFile(join(root, digest))).toEqual(bytes)
+
+    const missingDigest = createHash('sha256').update('missing').digest('hex')
+    request.mockClear()
+    request.mockResolvedValueOnce(new Response('not found', { status: 404 }))
+    await expect(downloadPrimaryRuntimeAsset('https://example.invalid/missing', missingDigest, root)).rejects.toThrow('404')
+    expect(request).toHaveBeenCalledTimes(1)
+  } finally {
+    request.mockRestore()
+    vi.unstubAllEnvs()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 it('fully extracts a large deflate-compressed wheel entry', async () => {
   const root = await mkdtemp(join(tmpdir(), 'desktop-large-wheel-'))
   try {

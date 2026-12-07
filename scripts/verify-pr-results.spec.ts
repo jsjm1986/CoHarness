@@ -59,6 +59,13 @@ describe('current candidate CI result admission', () => {
       expectJobs: ['gateway-admin-ui', 'node-24', 'node-24-bench', 'pr-scope', 'web-verification'],
     },
     {
+      label: 'native Android shell diff',
+      paths: ['apps/android-shell/android/app/build.gradle'],
+      expectRunExpensive: false,
+      expectSnapshotMode: 'skip',
+      expectJobs: ['android-build', 'node-24', 'node-24-bench', 'pr-scope', 'web-verification'],
+    },
+    {
       label: 'registered web browser scenario-only diff',
       paths: ['apps/web/tests/admin-responsive-pages.e2e.ts'],
       expectRunExpensive: false,

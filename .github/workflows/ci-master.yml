@@ -85,6 +85,7 @@ jobs:
       && vars.DSH_CI_SELF_HOSTED_STANDBY_ENABLED == 'true'
     name: serial / linux (self-hosted standby)
     runs-on: [self-hosted, linux, x64, vm-backup]
+    timeout-minutes: 180
     steps:
       # DSH_ARCHIVE_BASE_REF below compares the frozen-archive gate against
       # github.event.before, so full history is required: depth 2 would miss it
@@ -133,6 +134,7 @@ jobs:
     if: false
     name: serial / macos
     runs-on: macos-latest
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v7
 

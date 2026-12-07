@@ -719,3 +719,22 @@ it('reminds browser-only PRs to dispatch web-sweep before merging cross-engine e
   expect(prScopeWebSweepNotice({ runExpensive: false, snapshotMode: 'skip' })).toBeUndefined()
   expect(prScopeWebSweepNotice({ runExpensive: true, snapshotMode: 'focused' })).toBeUndefined()
 })
+
+it('skips unrelated Node and Windows lanes for native Android shell edits while keeping full lanes for its package manifest', () => {
+  expect(classifyCiPrScope(['apps/android-shell/android/app/build.gradle'], '')).toMatchObject({
+    runExpensive: false,
+    reason: 'consumer-only',
+    coverageMode: 'skip',
+    snapshotMode: 'skip',
+    compatMode: 'skip',
+    pythonMode: 'skip',
+    windowsMode: 'skip',
+    androidMode: 'full',
+  })
+  expect(classifyCiPrScope(['apps/android-shell/package.json'], '')).toMatchObject({
+    runExpensive: true,
+    coverageMode: 'full',
+    windowsMode: 'full',
+    androidMode: 'full',
+  })
+})

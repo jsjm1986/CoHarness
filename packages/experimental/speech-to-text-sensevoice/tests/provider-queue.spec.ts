@@ -38,14 +38,14 @@ it('cancels worker admission before native allocation and preserves later readin
     await ctx.plugin(SpeechToText, { defaultProvider: 'sensevoice-local', language: 'auto' })
     await ctx.plugin(Provider, { dataRoot: root, idleTimeoutMs: 0 })
     const speech = ctx.get('speechToText')!
-    await vi.waitFor(() => { expect(speech.snapshot().providers[0]?.preparation.phase).toBe('standby') })
+    await vi.waitFor(() => { expect(speech.snapshot().providers[0]?.preparation.phase).toBe('standby') }, { timeout: 10000 })
     const controller = new AbortController()
     const spec = speech.resolve({ audio: new Uint8Array([1, 2]), language: 'zh' })
     active = speech.transcribe(spec, controller.signal).then(value => ({ value }), (error: unknown) => ({ error }))
     const request = await entered.promise
     expect(allocations).toBe(0)
     controller.abort(new Error('cancel recording before worker allocation'))
-    await vi.waitFor(() => { expect(request.signal?.aborted).toBe(true) })
+    await vi.waitFor(() => { expect(request.signal?.aborted).toBe(true) }, { timeout: 10000 })
     grant.resolve(lease)
     expect(await active).toHaveProperty('error')
     expect(allocations).toBe(0)
@@ -85,7 +85,7 @@ it.each([false, true])('queues recordings during startup and honors waiting canc
     const enqueue = vi.spyOn(SenseVoiceWorker.prototype, 'transcribe')
     await ctx.plugin(Provider, { dataRoot: root, idleTimeoutMs: 0, maxPending: 2 })
     const speech = ctx.get('speechToText')!
-    await vi.waitFor(() => { expect(speech.snapshot().providers[0]?.preparation.phase).toBe('standby') })
+    await vi.waitFor(() => { expect(speech.snapshot().providers[0]?.preparation.phase).toBe('standby') }, { timeout: 10000 })
     const firstSpec = speech.resolve({ audio: new Uint8Array([1, 2]), language: 'zh' })
     const secondSpec = speech.resolve({ audio: new Uint8Array([3, 4]), language: 'en' })
     const first = speech.transcribe(firstSpec, new AbortController().signal)

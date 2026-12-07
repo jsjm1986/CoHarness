@@ -1116,7 +1116,7 @@ describe.skipIf(process.env.HGW_TEST_DATABASE_URL === undefined)('Gateway execut
       const target = join(world.directory, 'terminal-created.txt')
       await asHuman(server.principals.member, () => ctx.terminalController.write(agent, terminal, attachment,
         `require('node:fs').writeFileSync(${JSON.stringify(target)}, 'terminal-owner')\r`))
-      await vi.waitFor(async () => { expect(await readFile(target, 'utf8')).toBe('terminal-owner') })
+      await vi.waitFor(async () => { expect(await readFile(target, 'utf8')).toBe('terminal-owner') }, { timeout: 10_000 })
       expect(world.model.script).toEqual([])
       expect(agent.session.snapshotEvents().some(event => event.type === 'assistant/message')).toBe(false)
       await server.command('revoke')

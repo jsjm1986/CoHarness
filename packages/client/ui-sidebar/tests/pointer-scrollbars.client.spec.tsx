@@ -163,6 +163,24 @@ describe('SidebarRoot pointer-revealed scrollbars', () => {
     expect(quiet()).toBe(false)
   })
 
+  it('keeps scrollbars quiet on touch pointer interactions and does not cancel linger', () => {
+    vi.useFakeTimers()
+    const { column, quiet } = mountColumn()
+    expect(quiet()).toBe(true)
+    fireEvent.pointerOver(column, { pointerType: 'touch', relatedTarget: document.body })
+    expect(quiet()).toBe(true)
+    fireEvent.pointerMove(column, { pointerType: 'touch', clientX: COLUMN_WIDTH - 10, clientY: 300 })
+    expect(quiet()).toBe(true)
+    // A touch drag inside the column while a mouse linger is pending must not cancel the hide.
+    movePointer(column, 'in')
+    expect(quiet()).toBe(false)
+    movePointer(column, 'out')
+    act(() => { vi.advanceTimersByTime(1000) })
+    fireEvent.pointerMove(document, { pointerType: 'touch', clientX: COLUMN_WIDTH - 10, clientY: 300 })
+    act(() => { vi.advanceTimersByTime(1000) })
+    expect(quiet()).toBe(true)
+  })
+
   it('drops the pending hide when the column unmounts', () => {
     vi.useFakeTimers()
     const { column } = mountColumn()

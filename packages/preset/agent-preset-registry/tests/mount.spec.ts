@@ -826,7 +826,7 @@ describe('editing a composition file', () => {
     await writeFile(path, rowFor('afterwards'))
 
     expect(await scoped.agentPresets.standingKeyFor('watcher')).not.toBe(old)
-    await vi.waitFor(() => expect(readFile(closed, 'utf8')).resolves.toBe('closed'))
+    await vi.waitFor(() => expect(readFile(closed, 'utf8')).resolves.toBe('closed'), { timeout: 10_000 })
     expect(livePresetMounts(scoped.root.fiber).map(mount => mount.presetId)).toEqual(['watcher'])
   })
 

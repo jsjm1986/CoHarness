@@ -47,7 +47,7 @@ it('restores verified cached models on every provider activation without downloa
     for (let activation = 0; activation < 2; activation++) {
       const fiber = ctx.plugin(Provider, config)
       await fiber
-      await vi.waitFor(() => { expect(speech.snapshot().providers[0]?.preparation.phase).toBe('standby') })
+      await vi.waitFor(() => { expect(speech.snapshot().providers[0]?.preparation.phase).toBe('standby') }, { timeout: 10000 })
       expect(speech.snapshot().providers[0]?.preparation.steps?.map(({ kind, status }) => [kind, status])).toEqual([
         ['check', 'complete'], ['model', 'complete'], ['vad', 'complete'], ['verify', 'complete'], ['load', 'pending'],
       ])

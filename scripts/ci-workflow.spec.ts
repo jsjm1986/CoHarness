@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import * as yaml from 'js-yaml'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -28,8 +28,17 @@ describe('CI workflow', () => {
     expect(runtime?.['continue-on-error']).not.toBe(true)
     expect(runtime?.run).toBe('pnpm run check:ci:consumers:scoped')
     const sweep = workflow.jobs['web-snapshot-sweep']
-    if (!isRecord(sweep) || !Array.isArray(sweep.steps)) throw new TypeError('CI must define the consumer sweep')
+    const sweepShards = workflow.jobs['web-snapshot-sweep-shards']
+    if (!isRecord(sweep) || !Array.isArray(sweep.steps) || !isRecord(sweepShards) || !Array.isArray(sweepShards.steps)) {
+      throw new TypeError('CI must define the consumer sweep and its parallel web shards')
+    }
     expect(sweep.steps.filter(isRecord).some(step => step.run === 'pnpm run check:ci:consumers')).toBe(true)
+    expect(isRecord(sweep.env) ? sweep.env.DSH_WEB_SHARD : undefined).toBe('1/3')
+    const shardMatrix = isRecord(sweepShards.strategy) && isRecord(sweepShards.strategy.matrix)
+      ? sweepShards.strategy.matrix.shard : undefined
+    expect(shardMatrix).toEqual(['2/3', '3/3'])
+    expect(isRecord(sweepShards.env) ? sweepShards.env.DSH_WEB_SHARD : undefined).toBe('${{ matrix.shard }}')
+    expect(sweepShards.steps.filter(isRecord).some(step => step.run === 'DSH_SNAPSHOT=replay pnpm run test:web:full')).toBe(true)
     const manifest = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')) as { scripts: Record<string, string> }
     for (const [script, mode] of [
       ['check:ci:consumers', 'ci-consumers'],
@@ -136,6 +145,7 @@ describe('CI workflow', () => {
     const masterWorkflow = loadWorkflow('.github/workflows/ci-master.yml')
     if (!isRecord(workflow.jobs)
       || !isRecord(workflow.jobs.windows)
+      || !isRecord(workflow.jobs['windows-native-coverage'])
       || !isRecord(workflow.jobs['windows-native'])
       || !isRecord(workflow.jobs['node-24'])
       || !isRecord(workflow.jobs['node-24-coverage'])
@@ -146,10 +156,11 @@ describe('CI workflow', () => {
       || !isRecord(masterWorkflow.jobs)
       || !isRecord(masterWorkflow.jobs['wine-apt-cache'])
       || !isRecord(masterWorkflow.jobs['serial-windows'])) {
-      throw new TypeError('CI workflow must define pr-scope, windows, windows-native, node-24, node-24-coverage, node-24-bench, node-24-consumers, and all-checks-passed jobs; ci-master must define wine-apt-cache and serial-windows')
+      throw new TypeError('CI workflow must define pr-scope, windows, windows-native-coverage, windows-native, node-24, node-24-coverage, node-24-bench, node-24-consumers, and all-checks-passed jobs; ci-master must define wine-apt-cache and serial-windows')
     }
 
     const windows = workflow.jobs.windows
+    const windowsNativeCoverage = workflow.jobs['windows-native-coverage']
     const windowsNative = workflow.jobs['windows-native']
     const wineAptCache = masterWorkflow.jobs['wine-apt-cache']
     const serialWindows = masterWorkflow.jobs['serial-windows']
@@ -189,21 +200,38 @@ describe('CI workflow', () => {
     expect(windowsNative['runs-on']).toContain('dsh-win-ci')
     expect(windowsNative['runs-on']).toContain('dsh-windows-2025-16core')
     expect(windowsNative['runs-on']).toContain('windows-2025')
-    for (const id of ['gateway', 'gateway-admin-ui', 'node-compat', 'python-sdk', 'python-runtime', 'windows-native']) {
+    for (const id of ['gateway', 'gateway-admin-ui', 'node-compat', 'python-sdk', 'python-runtime', 'windows-native-coverage', 'windows-native']) {
       const job = workflow.jobs[id]
       if (!isRecord(job)) throw new TypeError(`Missing job ${id}`)
       expect(job.if).toMatch(/^!cancelled\(\) &&/)
     }
+    expect(windowsNativeCoverage['runs-on']).toBe(windowsNative['runs-on'])
+    expect(windowsNativeCoverage.needs).toEqual(['pr-scope', 'node-24'])
+    expect(isRecord(windowsNativeCoverage.strategy) && isRecord(windowsNativeCoverage.strategy.matrix)
+      ? windowsNativeCoverage.strategy.matrix.shard : undefined).toEqual(['1/2', '2/2'])
+    expect(windowsNativeCoverage.env).toMatchObject({
+      DSH_EVIDENCE_JOB_NAME: 'windows node 24 / coverage (${{ matrix.shard }})',
+      DSH_EVIDENCE_ARTIFACT_NAME: 'gate-evidence-windows-native-coverage-${{ strategy.job-index }}-${{ github.run_attempt }}',
+      DSH_COVERAGE_SHARD: '${{ matrix.shard }}',
+      DSH_COVERAGE_ARTIFACTS_DIR: '.artifacts/coverage-shards',
+      DSH_COVERAGE_EXEMPT_HEAVY: '1',
+      DSH_COVERAGE_TEST_TIMEOUT_MS: '180000',
+    })
     expect(windowsNative.steps).toEqual(expect.arrayContaining([expect.objectContaining({
       run: 'pnpm run check:ci:windows-complete',
-      env: { DSH_WINDOWS_REQUIRED_ONLY: "${{ github.event_name == 'pull_request' && '1' || '0' }}" },
+      env: {
+        DSH_WINDOWS_REQUIRED_ONLY: "${{ github.event_name == 'pull_request' && '1' || '0' }}",
+        DSH_COVERAGE_MERGE_ONLY: '1',
+        DSH_COVERAGE_ARTIFACTS_DIR: '.artifacts/coverage-shards',
+      },
     })]))
     expect(windowsNative.name).toBe('windows node 24 / native complete')
     // Native platform changes require the real kernel; unrelated changes keep the sweep.
     expect(windowsNative.if).toContain("github.event_name == 'schedule'")
     expect(windowsNative.if).toContain("github.ref == 'refs/heads/master'")
     expect(windowsNative.if).toContain("needs.pr-scope.outputs.proof_native_windows == 'true'")
-    expect(windowsNative.needs).toEqual(['pr-scope', 'node-24'])
+    expect(windowsNative.if).toContain("needs.windows-native-coverage.result == 'success'")
+    expect(windowsNative.needs).toEqual(['pr-scope', 'node-24', 'windows-native-coverage'])
     expect(windowsNative.if).toContain("needs.node-24.result != 'failure'")
     expect(windowsNative.if).toContain("needs.node-24.result != 'cancelled'")
     expect(windowsNative.env).toMatchObject({
@@ -579,7 +607,14 @@ describe('CI workflow', () => {
         .map(([name]) => name)
         .sort()
     )
-    expect(pushReachableOf(workflow)).toEqual(['gateway-windows', 'web-admin-sweep', 'web-snapshot-sweep', 'windows-native'])
+    expect(pushReachableOf(workflow)).toEqual([
+      'gateway-windows',
+      'web-admin-sweep',
+      'web-snapshot-sweep',
+      'web-snapshot-sweep-shards',
+      'windows-native',
+      'windows-native-coverage',
+    ])
     expect(pushReachableOf(masterWorkflow)).toEqual(['python-runtime', 'serial-linux-selfhosted', 'serial-windows', 'wine-apt-cache'])
 
     // The browser sweep is the other compensating post-merge lane. The browser
@@ -662,7 +697,7 @@ describe('CI workflow', () => {
     expect(isRecord(sweep.env) ? sweep.env.DSH_ADMIN_VIEWPORTS : undefined).toBeUndefined()
     expect(isRecord(adminSweep.env) ? adminSweep.env.DSH_ADMIN_VIEWPORTS : undefined).toBeUndefined()
     expect(fullAudit['timeout-minutes']).toBe(240)
-    expect(sweep['timeout-minutes']).toBe(240)
+    expect(sweep['timeout-minutes']).toBe(120)
     expect(adminSweep['timeout-minutes']).toBe(120)
   })
 
@@ -1094,6 +1129,33 @@ describe('Documentation workflow', () => {
   })
 })
 
+describe('Workflow hygiene across .github/workflows', () => {
+  it('declares explicit timeout-minutes on every non-reusable job, avoids actions/cache@v4, and keeps master pushes uncancellable', () => {
+    const workflowFiles = readdirSync(resolve(root, '.github/workflows'))
+      .filter(file => file.endsWith('.yml'))
+      .sort()
+    expect(workflowFiles.length).toBeGreaterThan(0)
+    for (const file of workflowFiles) {
+      const raw = readFileSync(resolve(root, '.github/workflows', file), 'utf8')
+      expect(raw, `${file} must not pin legacy actions/cache@v4`).not.toContain('actions/cache@v4')
+      const workflow = loadWorkflow(`.github/workflows/${file}`)
+      if (!isRecord(workflow.jobs)) continue
+      for (const [jobId, job] of Object.entries(workflow.jobs)) {
+        if (!isRecord(job) || typeof job.uses === 'string') continue
+        const timeout = job['timeout-minutes']
+        const validTimeout = (typeof timeout === 'number' && Number.isInteger(timeout) && timeout > 0)
+          || (typeof timeout === 'string' && /^\$\{\{\s*matrix\.[a-zA-Z0-9_.-]+\s*\}\}$/.test(timeout))
+        expect(validTimeout, `${file} job ${jobId} must set positive integer or matrix timeout-minutes`).toBe(true)
+      }
+    }
+    for (const file of ['.github/workflows/sandbox.yml', '.github/workflows/landlock-run.yml']) {
+      const workflow = loadWorkflow(file)
+      const concurrency = isRecord(workflow.concurrency) ? workflow.concurrency : undefined
+      expect(concurrency?.['cancel-in-progress'], `${file} must not unconditionally cancel master push runs`).toBe("${{ github.event_name != 'push' }}")
+    }
+  })
+})
+
 describe('Git hooks', () => {
   it('leaves frozen Agent Note sidecars to the archive verifier', () => {
     const lefthook = loadWorkflow('lefthook.yml')
@@ -1158,6 +1220,12 @@ const browserEvidenceOwners = [
     artifact: 'web-sweep-failure-evidence-${{ github.run_attempt }}',
     condition: 'failure() || cancelled()',
     consumers: ['Run the consumer inventory with the browser snapshot'],
+  },
+  {
+    job: 'web-snapshot-sweep-shards',
+    artifact: 'web-sweep-failure-evidence-shard-${{ strategy.job-index }}-${{ github.run_attempt }}',
+    condition: 'failure() || cancelled()',
+    consumers: ['Run web browser snapshot shard (${{ matrix.shard }})'],
   },
   {
     job: 'web-admin-sweep',
