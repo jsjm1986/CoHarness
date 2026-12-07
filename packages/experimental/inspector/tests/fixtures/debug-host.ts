@@ -20,6 +20,7 @@ input.on('line', (line) => {
       value: breakpointProbe(41),
       configurable: true,
     })
+    process.stdout.write('resumed-complete\n')
   }
   if (line === 'stop') {
     input.close()

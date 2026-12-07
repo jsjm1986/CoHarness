@@ -24,7 +24,7 @@ on:
 
 concurrency:
   group: native-system-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 permissions:
   contents: read
@@ -42,6 +42,7 @@ jobs:
   matrix:
     name: Matrix
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     outputs:
       ci: ${{ steps.matrix.outputs.ci }}
     steps:
@@ -54,6 +55,7 @@ jobs:
     name: ${{ matrix.platform }}
     needs: matrix
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.matrix.outputs.ci) }}
@@ -113,6 +115,7 @@ jobs:
   darwin:
     name: darwin (unbuilt addon — degradation proof)
     runs-on: macos-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
 

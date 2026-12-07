@@ -25,6 +25,13 @@ interface ParsedArgs {
   printPlan: boolean
   groups?: string
   scenarios?: string
+  shard?: string
+}
+
+/** One validated slice (`index`/`total`, 1-based) of the full web snapshot inventory. */
+export interface WebSnapshotShard {
+  readonly index: number
+  readonly total: number
 }
 
 /** The validated browser inventory and its existing process ownership. */
@@ -38,6 +45,21 @@ export interface WebSnapshotPlan {
   /** Repository-relative entries sharing the bounded Vitest pool. */
   readonly pool: readonly string[]
   readonly workers: number
+  /** Optional full-inventory shard assignment when sharded across CI runners. */
+  readonly shard?: WebSnapshotShard
+}
+
+function parseShardSpec(raw: string): WebSnapshotShard {
+  const match = /^([1-9]\d*)\/([1-9]\d*)$/.exec(raw)
+  if (match === null) {
+    throw new Error(`run-web-snapshots: shard must be <index>/<total> with positive integers, got ${JSON.stringify(raw)}.`)
+  }
+  const index = Number.parseInt(match[1] ?? '', 10)
+  const total = Number.parseInt(match[2] ?? '', 10)
+  if (!Number.isSafeInteger(index) || !Number.isSafeInteger(total) || total < 2 || index < 1 || index > total) {
+    throw new Error(`run-web-snapshots: shard requires 1 <= index <= total and total >= 2, got ${JSON.stringify(raw)}.`)
+  }
+  return { index, total }
 }
 
 function parseArgs(argv: readonly string[]): ParsedArgs {
@@ -49,15 +71,18 @@ function parseArgs(argv: readonly string[]): ParsedArgs {
     else if (arg === '--') continue
     else {
       const field = arg === '--groups' || arg?.startsWith('--groups=') ? 'groups'
-        : arg === '--scenarios' || arg?.startsWith('--scenarios=') ? 'scenarios' : undefined
+        : arg === '--scenarios' || arg?.startsWith('--scenarios=') ? 'scenarios'
+          : arg === '--shard' || arg?.startsWith('--shard=') ? 'shard' : undefined
       if (field === undefined) {
-        throw new Error(`run-web-snapshots: unknown argument ${JSON.stringify(arg)}; expected --focused, --groups <list>, --scenarios <JSON>, or --print-plan.`)
+        throw new Error(`run-web-snapshots: unknown argument ${JSON.stringify(arg)}; expected --focused, --groups <list>, --scenarios <JSON>, --shard <index/total>, or --print-plan.`)
       }
       if (parsed[field] !== undefined) throw new Error(`run-web-snapshots: --${field} must be supplied once.`)
       const inline = arg?.startsWith(`--${field}=`) === true
       const value = inline ? arg.slice(field.length + 3) : argv[++index]
       if (value === undefined || value === '' || value.startsWith('--')) {
-        throw new Error(`run-web-snapshots: --${field} requires ${field === 'groups' ? 'a comma-separated group list' : 'a JSON scenario array'}.`)
+        const expected = field === 'groups' ? 'a comma-separated group list'
+          : field === 'scenarios' ? 'a JSON scenario array' : 'an <index>/<total> shard specification'
+        throw new Error(`run-web-snapshots: --${field} requires ${expected}.`)
       }
       parsed[field] = value
     }
@@ -95,9 +120,14 @@ export function createWebSnapshotPlan(
   const parsed = parseArgs(argv)
   const groupInput = parsed.groups ?? (environment.DSH_WEB_GROUPS || undefined)
   const scenarioInput = parsed.scenarios ?? (environment.DSH_WEB_SCENARIOS || undefined)
+  const shardInput = parsed.shard ?? (environment.DSH_WEB_SHARD || undefined)
   if (!parsed.focused && (groupInput !== undefined || scenarioInput !== undefined)) {
     throw new Error('run-web-snapshots: groups and scenarios require --focused; the full inventory cannot be narrowed.')
   }
+  if (shardInput !== undefined && (parsed.focused || groupInput !== undefined || scenarioInput !== undefined)) {
+    throw new Error('run-web-snapshots: shard cannot be combined with focused selection.')
+  }
+  const shard = shardInput === undefined ? undefined : parseShardSpec(shardInput)
   if (groupInput !== undefined && scenarioInput !== undefined) {
     throw new Error('run-web-snapshots: groups and scenarios are mutually exclusive, including environment selections.')
   }
@@ -136,8 +166,16 @@ export function createWebSnapshotPlan(
     mode = 'groups'
   }
   const files = scenarios.map(file => `${WEB_TESTS_ROOT}${file}`)
-  const serial = serialFiles.filter(file => files.includes(file))
-  const pool = files.filter(file => !serialFiles.includes(file))
+  let serial = serialFiles.filter(file => files.includes(file))
+  let pool = files.filter(file => !serialFiles.includes(file))
+  if (shard !== undefined) {
+    // Round-robin over the ordered serial and pool lists spreads alphabetical
+    // test families evenly across runners while keeping index 0 (hmr-live) on shard 1.
+    serial = serial.filter((_, idx) => idx % shard.total === shard.index - 1)
+    pool = pool.filter((_, idx) => idx % shard.total === shard.index - 1)
+    scenarios = [...serial, ...pool].map(file => file.slice(WEB_TESTS_ROOT.length)).sort()
+    return { mode, groups, scenarios, serial, pool, workers, shard }
+  }
   return { mode, groups, scenarios, serial, pool, workers }
 }
 
@@ -152,6 +190,8 @@ async function main(): Promise<void> {
   const invocation = pnpmInvocation(['exec', 'vitest', 'run', '--config', 'vitest.web.config.ts'])
   if (plan.mode !== 'full') {
     console.error(`web snapshots: focused ${plan.mode} scenarios=${plan.scenarios.length} serial=${plan.serial.length} pooled=${plan.pool.length}`)
+  } else if (plan.shard !== undefined) {
+    console.error(`web snapshots: shard ${plan.shard.index}/${plan.shard.total} scenarios=${plan.scenarios.length} serial=${plan.serial.length} pooled=${plan.pool.length}`)
   }
   // Independent owners continue after a failure so one CI run reports every selected result.
   const failedSerial: string[] = []
@@ -159,7 +199,7 @@ async function main(): Promise<void> {
     const status = await run(invocation.command, [...invocation.args, file], root)
     if (status !== 0) failedSerial.push(file)
   }
-  const poolArgs = plan.mode === 'full' ? serialFiles.map(file => `--exclude=${file}`) : plan.pool
+  const poolArgs = plan.mode === 'full' && plan.shard === undefined ? serialFiles.map(file => `--exclude=${file}`) : plan.pool
   let poolStatus = 0
   if (plan.pool.length > 0) {
     poolStatus = await run(invocation.command, [

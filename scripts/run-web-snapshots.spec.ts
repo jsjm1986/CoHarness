@@ -57,6 +57,25 @@ describe('browser execution plan', () => {
     })).toThrow(/mutually exclusive/)
   })
 
+  it('partitions the full inventory into disjoint shards covering every serial and pooled file once', () => {
+    const full = createWebSnapshotPlan(root, [], {})
+    const shards = [1, 2, 3].map(index => createWebSnapshotPlan(root, [], { DSH_WEB_SHARD: `${index}/3` }))
+    for (const [idx, plan] of shards.entries()) {
+      expect(plan.mode).toBe('full')
+      expect(plan.shard).toEqual({ index: idx + 1, total: 3 })
+      expect(plan.serial.length).toBeGreaterThan(0)
+      expect(plan.pool.length).toBeGreaterThan(0)
+    }
+    expect(shards[0]?.serial[0]).toBe(`${WEB_TESTS_ROOT}hmr-live.e2e.ts`)
+    const combinedSerial = shards.flatMap(plan => plan.serial)
+    const combinedPool = shards.flatMap(plan => plan.pool)
+    expect(new Set(combinedSerial).size).toBe(combinedSerial.length)
+    expect(new Set(combinedPool).size).toBe(combinedPool.length)
+    expect([...combinedSerial].sort()).toEqual([...full.serial].sort())
+    expect([...combinedPool].sort()).toEqual([...full.pool].sort())
+    expect(shards.flatMap(plan => plan.scenarios).sort()).toEqual([...full.scenarios].sort())
+  })
+
   it('rejects missing and unregistered disk entries before a focused or full run', () => {
     const fixture = mkdtempSync(join(tmpdir(), 'web-run-plan-'))
     const write = (file: string, text = ''): void => {
@@ -129,6 +148,10 @@ describe('browser runner CLI', () => {
     { name: 'omitted smoke', args: ['--focused', '--scenarios', '["goal-bar.e2e.ts"]'], env: {}, error: /omits required smoke/ },
     { name: 'duplicate entries', args: ['--focused', '--scenarios', JSON.stringify([...exact, exact[0]])], env: {}, error: /duplicates/ },
     { name: 'missing option value', args: ['--focused', '--scenarios'], env: {}, error: /requires a JSON/ },
+    { name: 'focused plus shard', args: ['--focused', '--groups', 'conversation', '--shard', '1/2'], env: {}, error: /shard cannot be combined/ },
+    { name: 'shard out of range', args: ['--shard', '4/3'], env: {}, error: /1 <= index <= total/ },
+    { name: 'single-total shard', args: ['--shard', '1/1'], env: {}, error: /total >= 2/ },
+    { name: 'malformed shard', args: ['--shard', '01/3'], env: {}, error: /positive integers/ },
   ])('rejects $name through the real CLI', { timeout: 30_000 }, ({ args, env, error }) => {
     const result = cli(args, env)
     expect(result.error).toBeUndefined()

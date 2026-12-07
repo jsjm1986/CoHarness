@@ -48,6 +48,7 @@ jobs:
       || (github.event.action == 'submitted' && github.event.review.state == 'changes_requested'))
       && (github.event_name != 'pull_request' || github.event.action != 'edited' || github.event.changes.body != null)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Check out trusted policy
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

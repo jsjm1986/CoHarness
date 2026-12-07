@@ -15,6 +15,57 @@ import { open, rename, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 
+const WINDOWS_TRANSIENT_RENAME_CODES = new Set(['EPERM', 'EACCES', 'EBUSY'])
+const WINDOWS_RENAME_RETRY_DELAYS_MS = [10, 20, 40, 80, 160, 320, 500, 500] as const
+
+/** Optional overrides for deterministic testing of Windows atomic-rename retries. */
+export interface RenameRetryOptions {
+  /** Filesystem rename implementation; defaults to `node:fs/promises` `rename`. */
+  readonly renameFile?: (from: string, to: string) => Promise<void>
+  /** Platform identity controlling transient sharing-violation retries; defaults to `process.platform`. */
+  readonly platform?: NodeJS.Platform
+  /** Millisecond backoff schedule between transient Windows retries. */
+  readonly retryDelaysMs?: readonly number[]
+}
+
+function isTransientWindowsRenameError(error: unknown): boolean {
+  return error instanceof Error
+    && 'code' in error
+    && typeof error.code === 'string'
+    && WINDOWS_TRANSIENT_RENAME_CODES.has(error.code)
+}
+
+/**
+ * Atomically replace `path` with `tmp`, retrying transient Windows sharing
+ * violations (`EPERM`, `EACCES`, `EBUSY`) while a concurrent reader or scanner
+ * releases its file handle.
+ * @param tmp - Same-directory temporary file path.
+ * @param path - Absolute target file path to replace.
+ * @param options - Optional rename, platform, and retry-schedule overrides.
+ * @returns Resolution once the replacement directory entry is committed.
+ */
+export async function renameOverTarget(
+  tmp: string,
+  path: string,
+  options: RenameRetryOptions = {},
+): Promise<void> {
+  const renameFile = options.renameFile ?? rename
+  const platform = options.platform ?? process.platform
+  const retryDelaysMs = options.retryDelaysMs ?? WINDOWS_RENAME_RETRY_DELAYS_MS
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await renameFile(tmp, path)
+      return
+    } catch (error) {
+      const delay = retryDelaysMs[attempt]
+      if (platform !== 'win32' || delay === undefined || !isTransientWindowsRenameError(error)) {
+        throw error
+      }
+      await new Promise<void>((resolve) => { setTimeout(resolve, delay) })
+    }
+  }
+}
+
 /**
  * Durably replace `path` with `data`.
  * @param path - Absolute target file path.
@@ -33,7 +84,7 @@ export async function writeAtomic(path: string, data: string): Promise<void> {
     } finally {
       await handle.close()
     }
-    await rename(tmp, path)
+    await renameOverTarget(tmp, path)
   } catch (error) {
     await rm(tmp, { force: true })
     throw error

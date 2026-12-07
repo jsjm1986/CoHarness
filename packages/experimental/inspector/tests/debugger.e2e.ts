@@ -102,7 +102,8 @@ describe('Host debugger through the Inspector Worker', () => {
       env: { ...process.env, TSX_TSCONFIG_PATH: fileURLToPath(new URL('../../../../tsconfig.json', import.meta.url)) },
       stdio: ['pipe', 'pipe', 'pipe'],
     })
-    const firstLine = await readLine(child)
+    const lines = createLineReader(child)
+    const firstLine = await lines.nextLine()
     const endpoint = JSON.parse(firstLine) as { webSocketDebuggerUrl: string }
     cdp = await CdpClient.connect(endpoint.webSocketDebuggerUrl)
     expect((await cdp.call('Runtime.enable')).error).toBeUndefined()
@@ -152,7 +153,11 @@ describe('Host debugger through the Inspector Worker', () => {
     const pausedObjectId = (object.result?.result as Record<string, unknown> | undefined)?.objectId
     expect(String(pausedObjectId)).toMatch(/^runtime:/u)
     expect((await cdp.call('Runtime.getProperties', { objectId: pausedObjectId })).error).toBeUndefined()
+    const resumed = cdp.waitForEvent('Debugger.resumed')
+    const resumedComplete = lines.nextLine()
     expect((await cdp.call('Debugger.resume')).error).toBeUndefined()
+    await resumed
+    expect(await resumedComplete).toBe('resumed-complete')
     const completed = await cdp.call('Runtime.evaluate', {
       expression: 'globalThis.__inspectorBreakpointResult',
       returnByValue: true,
@@ -167,32 +172,56 @@ describe('Host debugger through the Inspector Worker', () => {
   }, 20_000)
 })
 
-function readLine(child: ChildProcessWithoutNullStreams): Promise<string> {
-  return new Promise((resolve, reject) => {
-    let stdout = ''
-    let stderr = ''
-    const onData = (chunk: Buffer): void => {
-      stdout += chunk.toString('utf8')
+function createLineReader(child: ChildProcessWithoutNullStreams): { nextLine: () => Promise<string> } {
+  let stdout = ''
+  let stderr = ''
+  const queued: string[] = []
+  const waiters: Array<{ resolve: (line: string) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }> = []
+  let closed = false
+
+  const flush = (): void => {
+    while (queued.length > 0 && waiters.length > 0) {
+      const waiter = waiters.shift()!
+      clearTimeout(waiter.timer)
+      waiter.resolve(queued.shift()!)
+    }
+  }
+  const failAll = (error: Error): void => {
+    closed = true
+    while (waiters.length > 0) {
+      const waiter = waiters.shift()!
+      clearTimeout(waiter.timer)
+      waiter.reject(error)
+    }
+  }
+  child.stdout.on('data', (chunk: Buffer) => {
+    stdout += chunk.toString('utf8')
+    for (;;) {
       const newline = stdout.indexOf('\n')
-      if (newline === -1) return
-      cleanup()
-      resolve(stdout.slice(0, newline))
+      if (newline === -1) break
+      queued.push(stdout.slice(0, newline).trim())
+      stdout = stdout.slice(newline + 1)
     }
-    const onError = (error: Error): void => { cleanup(); reject(error) }
-    const onExit = (): void => {
-      cleanup()
-      reject(new Error(`debug Host exited before output; stderr:\n${stderr}`))
-    }
-    const onStderr = (chunk: Buffer): void => { stderr += chunk.toString('utf8') }
-    const cleanup = (): void => {
-      child.stdout.off('data', onData)
-      child.stderr.off('data', onStderr)
-      child.off('error', onError)
-      child.off('exit', onExit)
-    }
-    child.stdout.on('data', onData)
-    child.stderr.on('data', onStderr)
-    child.once('error', onError)
-    child.once('exit', onExit)
+    flush()
   })
+  child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString('utf8') })
+  child.once('error', failAll)
+  child.once('exit', () => {
+    failAll(new Error(`debug Host exited before output; stderr:\n${stderr}`))
+  })
+
+  return {
+    nextLine: () => {
+      if (queued.length > 0) return Promise.resolve(queued.shift()!)
+      if (closed) return Promise.reject(new Error(`debug Host exited before output; stderr:\n${stderr}`))
+      return new Promise<string>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          const index = waiters.findIndex(entry => entry.resolve === resolve)
+          if (index >= 0) waiters.splice(index, 1)
+          reject(new Error(`Timed out waiting for debug Host output; stderr:\n${stderr}`))
+        }, 10_000)
+        waiters.push({ resolve, reject, timer })
+      })
+    },
+  }
 }

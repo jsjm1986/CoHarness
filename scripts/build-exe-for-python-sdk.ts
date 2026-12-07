@@ -314,7 +314,7 @@ class SingleExeBuild {
     await this.prepareNativePty(target)
     if (target.platform === 'macos' && !this.cli.dryRun) await prepareMacosBuiltinAddon(this.staging, target.arch)
     if (!this.cli.dryRun) await mkdir(this.outDir, { recursive: true })
-    const pack = (input: string) => this.runPnpm(`pkg ${target.spec}`, [
+    const pack = (input: string) => this.runPnpmWithTransientNetworkRetry(`pkg ${target.spec}`, [
       'exec',
       'pkg',
       input,
@@ -516,6 +516,64 @@ class SingleExeBuild {
   private async runPnpm(label: string, args: string[]): Promise<void> {
     const [command, invocationArgs] = pnpmInvocation(args)
     await this.run(label, command, invocationArgs)
+  }
+
+  /**
+   * Run a pnpm command with bounded retries when `@yao-pkg/pkg` fails on a
+   * transient remote base-binary fetch (for example `UND_ERR_CONNECT_TIMEOUT`
+   * against `codeload.github.com`). Packaging errors fail on the first attempt.
+   */
+  private async runPnpmWithTransientNetworkRetry(label: string, args: string[]): Promise<void> {
+    const [command, invocationArgs] = pnpmInvocation(args)
+    const printable = formatCommand(command, invocationArgs)
+    if (this.cli.dryRun) {
+      console.log(`build-exe-for-python-sdk: [dry-run] ${printable}`)
+      return
+    }
+    const maxAttempts = 3
+    for (let attempt = 1; ; attempt++) {
+      console.log(`build-exe-for-python-sdk: ${label}${attempt > 1 ? ` (retry ${attempt}/${maxAttempts})` : ''}: ${printable}`)
+      const result = await new Promise<{ ok: boolean; output: string; cause: string }>((resolvePromise) => {
+        let output = ''
+        const append = (chunk: string): void => {
+          output = output.length + chunk.length <= 65_536 ? output + chunk : (output + chunk).slice(-65_536)
+        }
+        const child = spawn(command, invocationArgs, {
+          cwd: root,
+          stdio: ['inherit', 'pipe', 'pipe'],
+          env: { ...process.env, CI: 'true' },
+        })
+        child.stdout.setEncoding('utf8')
+        child.stderr.setEncoding('utf8')
+        child.stdout.on('data', (chunk: string) => { process.stdout.write(chunk); append(chunk) })
+        child.stderr.on('data', (chunk: string) => { process.stderr.write(chunk); append(chunk) })
+        child.once('error', (error) => {
+          resolvePromise({ ok: false, output, cause: `failed to spawn: ${error.message}` })
+        })
+        child.once('exit', (code, signal) => {
+          if (code === 0) {
+            resolvePromise({ ok: true, output, cause: '' })
+            return
+          }
+          const cause = code === null ? `signal ${signal ?? 'unknown'}` : `exit code ${code}`
+          resolvePromise({ ok: false, output, cause })
+        })
+      })
+      if (result.ok) return
+      const transientPatterns = [
+        'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_SOCKET',
+        'ECONNRESET', 'ETIMEDOUT', 'EAI_AGAIN', 'ENOTFOUND',
+        'socket hang up', 'fetch failed',
+      ]
+      const transient = new RegExp(`\\b(?:${transientPatterns.join('|')})\\b|(?:status code|HTTP) 50[234]\\b`, 'iu')
+        .test(result.output)
+      if (!transient || attempt >= maxAttempts) {
+        throw new Error(`build-exe-for-python-sdk: ${label} failed (${result.cause}): ${printable}`)
+      }
+      const delayMs = attempt * 5_000
+      console.warn(`build-exe-for-python-sdk: ${label} hit a transient network error; retrying in ${delayMs}ms`)
+      await new Promise<void>((resolveDelay) => { setTimeout(resolveDelay, delayMs) })
+    }
   }
 }
 

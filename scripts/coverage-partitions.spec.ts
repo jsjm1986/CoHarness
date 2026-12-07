@@ -5,18 +5,22 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  COVERAGE_ARTIFACTS_DIR_ENV,
   COVERAGE_PARTITION_MODE_ENV,
   COVERAGE_PARTITIONS_ENV,
+  COVERAGE_SHARD_ENV,
   COVERAGE_TEST_TIMEOUT_ENV,
   COVERAGE_TIMING_PROFILE_ENV,
   COVERAGE_TIMINGS_FILE,
   CoveragePartitionCoordinator,
+  assignedPartitionIndices,
   assignWeightedPartitions,
   collectPartitionDurations,
   coverageTestTimeoutOptions,
   coverageTimingCacheKey,
   forwardedCoverageArgs,
   parseCoveragePartitionCount,
+  parseCoverageShard,
   parseFileInventory,
   readFileDurations,
   writeFileDurations,
@@ -797,5 +801,86 @@ describe('coverage partition coordinator', () => {
 
     await expect(coordinator.run()).resolves.toBe(0)
     await expect(access(marker)).resolves.toBeUndefined()
+  })
+
+  it('distributes partitions across balanced shards and merges verified manifests', async () => {
+    expect(parseCoverageShard(undefined, 4)).toBeUndefined()
+    expect(parseCoverageShard('1/2', 4)).toEqual({ index: 1, total: 2 })
+    expect(() => parseCoverageShard('0/2', 4)).toThrow(COVERAGE_SHARD_ENV)
+    expect(() => parseCoverageShard('3/2', 4)).toThrow(COVERAGE_SHARD_ENV)
+    expect(() => parseCoverageShard('1/3', 4)).toThrow('does not divide')
+    expect(assignedPartitionIndices(4, { index: 1, total: 2 })).toEqual([1, 4])
+    expect(assignedPartitionIndices(4, { index: 2, total: 2 })).toEqual([2, 3])
+    expect(assignedPartitionIndices(8, { index: 1, total: 2 })).toEqual([1, 4, 5, 8])
+    expect(assignedPartitionIndices(8, { index: 2, total: 2 })).toEqual([2, 3, 6, 7])
+
+    const root = await temporaryRoot()
+    const files = ['a.spec.ts', 'b.spec.ts', 'c.spec.ts', 'd.spec.ts']
+    const artifactsDir = '.artifacts/coverage-shards'
+    const shardCommands: CoverageCommand[] = []
+    for (const index of [1, 2]) {
+      const shardRun = vi.fn(async (command: CoverageCommand) => {
+        shardCommands.push(command)
+        await writeBlob(command)
+        return passed
+      })
+      const coordinator = new CoveragePartitionCoordinator({
+        root,
+        partitions: 4,
+        pnpmEntrypoint: '/pnpm.cjs',
+        files,
+        shard: { index, total: 2 },
+        artifactsDir,
+        runCommand: shardRun,
+      })
+      await expect(coordinator.run()).resolves.toBe(0)
+      // Shard mode runs only its 2 assigned partitions and never invokes merge.
+      expect(shardRun).toHaveBeenCalledTimes(2)
+    }
+    expect(shardCommands.map(cmd => cmd.label).sort()).toEqual([
+      'partition 1/4', 'partition 2/4', 'partition 3/4', 'partition 4/4',
+    ])
+
+    const mergeCommands: CoverageCommand[] = []
+    const mergeCoordinator = new CoveragePartitionCoordinator({
+      root,
+      partitions: 4,
+      pnpmEntrypoint: '/pnpm.cjs',
+      files,
+      mergeOnly: true,
+      artifactsDir,
+      runCommand: successfulCommandRecorder(mergeCommands),
+    })
+    await expect(mergeCoordinator.run()).resolves.toBe(0)
+    expect(mergeCommands.map(cmd => cmd.label)).toEqual(['merged coverage report'])
+
+    // Missing or mismatched inventory files fail loudly before merging.
+    const driftCoordinator = new CoveragePartitionCoordinator({
+      root,
+      partitions: 4,
+      pnpmEntrypoint: '/pnpm.cjs',
+      files: [...files, 'e.spec.ts'],
+      mergeOnly: true,
+      artifactsDir,
+      runCommand: vi.fn(async () => passed),
+    })
+    await expect(driftCoordinator.run()).rejects.toThrow('missing=1')
+
+    expect(() => new CoveragePartitionCoordinator({
+      root,
+      partitions: 4,
+      pnpmEntrypoint: '/pnpm.cjs',
+      shard: { index: 1, total: 2 },
+      mergeOnly: true,
+      artifactsDir,
+    })).toThrow('cannot be enabled together')
+
+    expect(() => new CoveragePartitionCoordinator({
+      root,
+      partitions: 4,
+      pnpmEntrypoint: '/pnpm.cjs',
+      mergeOnly: true,
+      artifactsDir: 'coverage/inside',
+    })).toThrow(COVERAGE_ARTIFACTS_DIR_ENV)
   })
 })

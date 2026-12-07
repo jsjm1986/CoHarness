@@ -135,10 +135,32 @@ describe('web e2e: Markdown inline-code links', () => {
     const browserPanel = page.locator('[data-sidebar-right-panel]')
     await browserPanel.getByRole('alert').waitFor()
     expect(await browserPanel.locator('[data-sidebar-browser-frame]').count()).toBe(0)
-    const popupPromise = page.context().waitForEvent('page', { timeout: 15_000 })
-    await inlineCodeLink.click({ modifiers: ['Shift'] })
-    const popup = await popupPromise
-    await popup.waitForURL(linkUrl, { timeout: 15_000 })
+    // Wait for the center column layout to settle after the right panel opens.
+    await expect.poll(async () => {
+      const first = await inlineCodeLink.boundingBox()
+      if (first === null) return false
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+      const second = await inlineCodeLink.boundingBox()
+      return second !== null
+        && Math.abs(first.x - second.x) < 1
+        && Math.abs(first.y - second.y) < 1
+    }, { timeout: 10_000 }).toBe(true)
+    // Chromium headless_shell (observed through Playwright 1.63.0 / chromium-1243
+    // under CI load) intermittently drops the Shift+click new-window popup event
+    // or leaves the popup on about:blank even when the link receives focus. Each
+    // attempt issues a fresh user gesture up to a bounded cap.
+    let popup: Page | undefined
+    for (let attempt = 0; attempt < 3 && popup === undefined; attempt++) {
+      const popupPromise = page.context().waitForEvent('page', { timeout: 15_000 })
+        .catch(() => undefined)
+      await inlineCodeLink.click({ modifiers: ['Shift'] })
+      const candidate = await popupPromise
+      if (candidate === undefined) continue
+      const navigated = await candidate.waitForURL(linkUrl, { timeout: 15_000 }).then(() => true, () => false)
+      if (navigated) popup = candidate
+      else await candidate.close().catch(() => {})
+    }
+    if (popup === undefined) throw new Error('shift+click produced no navigated popup after 3 attempts')
     expect(popup.url()).toBe(linkUrl)
     await popup.close()
 
@@ -151,5 +173,5 @@ describe('web e2e: Markdown inline-code links', () => {
     expect(tripwire.pageErrors).toEqual([])
     expect(tripwire.warnings).toEqual([])
     await assertFixtureInventory(SNAPSHOT_DIR, ['ui.expected.md'])
-  }, 60_000)
+  }, 120_000)
 })

@@ -97,6 +97,63 @@ async function cachedArchive(
  * @param algorithm - Digest algorithm; npm archives use SHA-512.
  * @returns Verified local archive path. Concurrent prepares share the published file.
  */
+const RETRYABLE_FETCH_CODES = new Set([
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_HEADERS_TIMEOUT',
+  'UND_ERR_SOCKET',
+  'ECONNRESET',
+  'ETIMEDOUT',
+  'EAI_AGAIN',
+  'ENOTFOUND',
+  'EPIPE',
+  'ECONNREFUSED',
+])
+
+const RETRYABLE_HTTP_STATUSES = new Set([429, 502, 503, 504])
+const PRIMARY_DOWNLOAD_MAX_ATTEMPTS = 3
+
+function isTransientFetchError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false
+  if (error.name === 'TimeoutError') return true
+  const code = 'code' in error && typeof error.code === 'string' ? error.code : undefined
+  if (code !== undefined && RETRYABLE_FETCH_CODES.has(code)) return true
+  const cause = 'cause' in error ? error.cause : undefined
+  if (cause instanceof Error) {
+    const causeCode = 'code' in cause && typeof cause.code === 'string' ? cause.code : undefined
+    if (causeCode !== undefined && RETRYABLE_FETCH_CODES.has(causeCode)) return true
+  }
+  return false
+}
+
+function downloadRetryDelayMs(): number {
+  const raw = process.env.DSH_RESOURCE_DOWNLOAD_RETRY_DELAY_MS ?? '2000'
+  const delay = Number(raw)
+  if (!Number.isSafeInteger(delay) || delay < 0 || delay > 60_000) {
+    throw new Error('DSH_RESOURCE_DOWNLOAD_RETRY_DELAY_MS must be an integer from 0 to 60000')
+  }
+  return delay
+}
+
+async function fetchWithTransientRetry(url: string, timeout: number): Promise<Response> {
+  const baseDelay = downloadRetryDelayMs()
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(timeout) })
+      if (RETRYABLE_HTTP_STATUSES.has(response.status) && attempt < PRIMARY_DOWNLOAD_MAX_ATTEMPTS) {
+        await response.body?.cancel().catch(() => undefined)
+        const delay = baseDelay * attempt
+        if (delay > 0) await new Promise<void>((resolve) => { setTimeout(resolve, delay) })
+        continue
+      }
+      return response
+    } catch (error) {
+      if (attempt >= PRIMARY_DOWNLOAD_MAX_ATTEMPTS || !isTransientFetchError(error)) throw error
+      const delay = baseDelay * attempt
+      if (delay > 0) await new Promise<void>((resolve) => { setTimeout(resolve, delay) })
+    }
+  }
+}
+
 export async function downloadPrimaryRuntimeAsset(url: string, digest: string, cache: string, algorithm: DigestAlgorithm = 'sha256'): Promise<string> {
   const bits = algorithm === 'sha256' ? 256 : 512
   if (digest.length !== bits / 4 || /[^0-9a-f]/.test(digest)) {
@@ -121,8 +178,7 @@ export async function downloadPrimaryRuntimeAsset(url: string, digest: string, c
     // Only the digest lock holder owns this partial file, including a previous holder's interrupted download.
     const temporary = destination + '.partial'
     await rm(temporary, { force: true })
-    const signal = AbortSignal.timeout(timeout)
-    const response = await fetch(url, { signal })
+    const response = await fetchWithTransientRetry(url, timeout)
     try {
       if (!response.ok) throw new Error(`primary runtime download: ${String(response.status)} ${url}`)
       if (Number(response.headers.get('content-length')) > limit) throw new ArchiveTooLarge(limit)

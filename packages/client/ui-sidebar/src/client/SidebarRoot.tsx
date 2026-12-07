@@ -172,6 +172,7 @@ export function SidebarRoot({
   useEffect(() => {
     if (!pointerInside) return
     const onMove = (event: PointerEvent): void => {
+      if (event.pointerType === 'touch') return
       if (isPointInsideColumn(event)) cancelLinger()
       else armLinger()
     }
@@ -211,12 +212,16 @@ export function SidebarRoot({
         fading && css.fading, !pointerInside && css.quietBars,
       )}
       style={wide ? { width: collapsed ? lastWideWidth.current : width } : undefined}
-      onPointerEnter={revealScrollbars}
+      onPointerEnter={(event) => {
+        if (event.pointerType === 'touch') return
+        revealScrollbars()
+      }}
       onPointerMove={(event) => {
         // When the column mounts underneath an already-parked pointer (e.g. initial
         // cursor at (0, 0)), later movement inside the column never crosses the
         // boundary to fire pointerenter; checking the column box still excludes
         // fixed-position descendants like ui-settings outside the column.
+        if (event.pointerType === 'touch') return
         if (!pointerInside && isPointInsideColumn(event)) revealScrollbars()
       }}
       onPointerLeave={() => { armLinger() }}

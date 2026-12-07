@@ -157,6 +157,13 @@ function isAndroidPath(path: string): boolean {
   return path.startsWith('apps/android-shell/')
 }
 
+function isAndroidNodeUnreachablePath(path: string): boolean {
+  // apps/android-shell/package.json carries @capacitor/android, which Node
+  // bridge fixtures read; native Android sources, Gradle, and assets stay
+  // strictly inside the Android shell build lane.
+  return isAndroidPath(path) && !DEPENDENCY_PATH.test(path)
+}
+
 /**
  * Paths that provably stay outside the browser lane's input domain: inert
  * documentation, the listed host-side trees, and root-level tooling
@@ -379,6 +386,7 @@ export function classifyCiPrScope(
   const onlyAdminSharedInputs = paths.every(path => !Object.hasOwn(policy.sharedInputs, path) || isAdminUiPath(path))
   const nodeLanesUnreachable = !modelInput && (!sharedWebInput || onlyAdminSharedInputs) && paths.length > 0
     && paths.every(path => isInertPath(path) || path.startsWith('python/') || path.startsWith(scopePolicy.adminUiPrefix)
+      || isAndroidNodeUnreachablePath(path)
       || isWebBrowserScenarioOrGoldenPath(path, policy))
   // The runtime wheel executes the TypeScript loop and Session protocol too.
   const pythonLanesReachable = reasons.python.length > 0 || paths.some(path => path.startsWith('python/') || DEPENDENCY_PATH.test(path))
