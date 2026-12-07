@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "license": "BSD-3-Clause",
-  "packageManager": "pnpm@11.28.10",
+  "packageManager": "pnpm@11.28.11",
   "scripts": {
     "build": "pnpm build:ts",
     "build:ts": "tsc -b",
