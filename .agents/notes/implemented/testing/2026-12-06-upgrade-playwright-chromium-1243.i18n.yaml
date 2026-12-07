@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-06-upgrade-playwright-chromium-1243.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/testing/2026-12-06-upgrade-playwright-chromium-1243.md
+document:
+  en: e8488199f8506736bc0c9fcc68503b5725e576aa
+  zh: fd8dc76c413e029f2fca956f25c4bff5d1771010
+/agent-note-upgrade-playwright-to-1-63-0-chromium-1243:
+  en: 8f467fb34724c67c
+  zh: a855d9b73d1a3394
+/agent-note-upgrade-playwright-to-1-63-0-chromium-1243/problem:
+  en: 8a1b5c18fde36e57
+  zh: 672f8228520dd05b
+/agent-note-upgrade-playwright-to-1-63-0-chromium-1243/decision:
+  en: e97b5d889c8df55a
+  zh: d40358d1f16f90b9
+/agent-note-upgrade-playwright-to-1-63-0-chromium-1243/alternatives-considered:
+  en: 27dc213d3226d89d
+  zh: ced1d28a327a2d37
+/agent-note-upgrade-playwright-to-1-63-0-chromium-1243/consequences:
+  en: f14e79164d42a560
+  zh: 7d2b1aeb0c3e1111

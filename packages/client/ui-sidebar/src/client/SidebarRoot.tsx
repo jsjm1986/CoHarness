@@ -151,6 +151,17 @@ export function SidebarRoot({
     window.clearTimeout(lingerTimer.current)
     lingerTimer.current = undefined
   }
+  const revealScrollbars = (): void => {
+    cancelLinger()
+    setPointerInside(true)
+  }
+  const isPointInsideColumn = (event: { clientX: number; clientY: number }): boolean => {
+    const rect = column.current?.getBoundingClientRect()
+    /* v8 ignore next -- pointer listeners only fire while the column is mounted. */
+    if (rect === undefined) return false
+    return event.clientX >= rect.left && event.clientX < rect.right
+      && event.clientY >= rect.top && event.clientY < rect.bottom
+  }
   // Leaving is decided by the column's BOX, not by DOM containment, and only
   // while the bars are drawn. ui-settings renders its full-viewport panel as a
   // fixed-position DESCENDANT of this column, so a pointer moved onto that
@@ -161,12 +172,7 @@ export function SidebarRoot({
   useEffect(() => {
     if (!pointerInside) return
     const onMove = (event: PointerEvent): void => {
-      const rect = column.current?.getBoundingClientRect()
-      /* v8 ignore next -- the listener only exists while the column is mounted and revealed. */
-      if (rect === undefined) return
-      const inside = event.clientX >= rect.left && event.clientX < rect.right
-        && event.clientY >= rect.top && event.clientY < rect.bottom
-      if (inside) cancelLinger()
+      if (isPointInsideColumn(event)) cancelLinger()
       else armLinger()
     }
     document.addEventListener('pointermove', onMove)
@@ -205,9 +211,13 @@ export function SidebarRoot({
         fading && css.fading, !pointerInside && css.quietBars,
       )}
       style={wide ? { width: collapsed ? lastWideWidth.current : width } : undefined}
-      onPointerEnter={() => {
-        cancelLinger()
-        setPointerInside(true)
+      onPointerEnter={revealScrollbars}
+      onPointerMove={(event) => {
+        // When the column mounts underneath an already-parked pointer (e.g. initial
+        // cursor at (0, 0)), later movement inside the column never crosses the
+        // boundary to fire pointerenter; checking the column box still excludes
+        // fixed-position descendants like ui-settings outside the column.
+        if (!pointerInside && isPointInsideColumn(event)) revealScrollbars()
       }}
       onPointerLeave={() => { armLinger() }}
     >
