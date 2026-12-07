@@ -1,28 +1,61 @@
-/** Lockfile cohort checks for directly declared Vitest family members. */
+/** Lockfile and manifest cohort checks for directly declared Vitest members and synchronized pnpm pins. */
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { dump as dumpYaml } from 'js-yaml'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { collectDependencyCohortViolations } from './verify-dependency-cohorts.ts'
 
 const script = resolve(import.meta.dirname, 'verify-dependency-cohorts.ts')
+const DEFAULT_PNPM = '11.28.10'
+
+interface PnpmFixtureOverrides {
+  rootPackageManager?: unknown
+  rootDevPnpm?: unknown
+  nativePackageManager?: unknown
+  pluginManagerDevPnpm?: unknown
+  rootLockPnpm?: unknown
+  pluginManagerLockPnpm?: unknown
+}
+
+function writeJson(root: string, relativePath: string, value: unknown): void {
+  const fullPath = join(root, relativePath)
+  mkdirSync(dirname(fullPath), { recursive: true })
+  writeFileSync(fullPath, `${JSON.stringify(value, null, 2)}\n`)
+}
 
 function fixture(
   rootVitest: string | Record<string, unknown>,
   importers: Record<string, unknown> = {},
+  pnpmOverrides: PnpmFixtureOverrides = {},
 ): string {
   const dir = mkdtempSync(join(tmpdir(), 'dependency-cohorts-'))
   onTestFinished(() => { rmSync(dir, { recursive: true, force: true }) })
+  const rootPnpmLock = pnpmOverrides.rootLockPnpm ?? { specifier: DEFAULT_PNPM, version: DEFAULT_PNPM }
+  const pluginPnpmLock = pnpmOverrides.pluginManagerLockPnpm ?? { specifier: DEFAULT_PNPM, version: DEFAULT_PNPM }
   const devDependencies = typeof rootVitest === 'string'
-    ? { vitest: { specifier: `^${rootVitest}`, version: rootVitest } }
+    ? { vitest: { specifier: `^${rootVitest}`, version: rootVitest }, pnpm: rootPnpmLock }
     : rootVitest
   const lock = {
     lockfileVersion: '9.0',
-    importers: { '.': { devDependencies }, ...importers },
+    importers: {
+      '.': { devDependencies },
+      'packages/boot/plugin-manager': { devDependencies: { pnpm: pluginPnpmLock } },
+      ...importers,
+    },
   }
   writeFileSync(join(dir, 'pnpm-lock.yaml'), dumpYaml(lock))
+  writeJson(dir, 'package.json', {
+    packageManager: pnpmOverrides.rootPackageManager ?? `pnpm@${DEFAULT_PNPM}`,
+    devDependencies: { pnpm: pnpmOverrides.rootDevPnpm ?? DEFAULT_PNPM },
+  })
+  writeJson(dir, 'native/system/package.json', {
+    packageManager: pnpmOverrides.nativePackageManager ?? `pnpm@${DEFAULT_PNPM}`,
+  })
+  writeJson(dir, 'packages/boot/plugin-manager/package.json', {
+    devDependencies: { pnpm: pnpmOverrides.pluginManagerDevPnpm ?? DEFAULT_PNPM },
+  })
   return dir
 }
 
@@ -84,7 +117,27 @@ describe('collectDependencyCohortViolations', () => {
     }))).toEqual([])
   })
 
-  it('fails loudly on missing or uninterpretable lockfile records', () => {
+  it('rejects partial pnpm pin drift across manifests and lockfile importers', () => {
+    const dependabotStyle = collectDependencyCohortViolations(fixture('4.1.8', {}, {
+      rootDevPnpm: '11.28.11',
+      pluginManagerDevPnpm: '11.28.11',
+      rootLockPnpm: { specifier: '11.28.11', version: '11.28.11' },
+      pluginManagerLockPnpm: { specifier: '11.28.11', version: '11.28.11' },
+    }))
+    expect(dependabotStyle).toHaveLength(4)
+    expect(dependabotStyle.join('\n')).toContain('package.json devDependencies.pnpm')
+    expect(dependabotStyle.join('\n')).toContain('packages/boot/plugin-manager/package.json devDependencies.pnpm')
+    expect(dependabotStyle.join('\n')).toContain('pnpm-lock.yaml importer . devDependencies.pnpm')
+    expect(dependabotStyle.join('\n')).toContain('pnpm-lock.yaml importer packages/boot/plugin-manager devDependencies.pnpm')
+
+    const nativeDrift = collectDependencyCohortViolations(fixture('4.1.8', {}, {
+      nativePackageManager: 'pnpm@11.28.9',
+    }))
+    expect(nativeDrift).toHaveLength(1)
+    expect(nativeDrift[0]).toContain('native/system/package.json packageManager')
+  })
+
+  it('fails loudly on missing or uninterpretable lockfile and pnpm manifest records', () => {
     const missing = mkdtempSync(join(tmpdir(), 'dependency-cohorts-empty-'))
     onTestFinished(() => { rmSync(missing, { recursive: true, force: true }) })
     expect(() => collectDependencyCohortViolations(missing)).toThrow()
@@ -99,6 +152,12 @@ describe('collectDependencyCohortViolations', () => {
     expect(() => collectDependencyCohortViolations(bare({
       importers: { '.': { devDependencies: { tsx: { version: '4.23.12' } } } },
     }))).toThrow('devDependencies.vitest')
+    expect(() => collectDependencyCohortViolations(fixture('4.1.8', {}, {
+      rootPackageManager: 'npm@11.0.0',
+    }))).toThrow('packageManager must pin pnpm@<semver>')
+    expect(() => collectDependencyCohortViolations(fixture('4.1.8', {}, {
+      rootDevPnpm: '',
+    }))).toThrow('package.json devDependencies.pnpm')
   })
 
   it('rejects malformed importers, sections, entries and non-registry versions', () => {
@@ -122,7 +181,7 @@ describe('collectDependencyCohortViolations', () => {
     }))).toThrow('version')
   })
 
-  it('admits a coherent fixture and rejects a mismatch through the CLI', () => {
+  it('admits a coherent fixture and rejects Vitest or pnpm mismatches through the CLI', () => {
     const coherent = fixture('4.1.8', {
       'tools/probe': { devDependencies: { '@vitest/spy': { version: '4.1.8' } } },
     })
@@ -130,13 +189,26 @@ describe('collectDependencyCohortViolations', () => {
     expect(accepted.error).toBeUndefined()
     expect(accepted.signal).toBeNull()
     expect(accepted.status, accepted.stderr).toBe(0)
-    const drifted = fixture('4.1.8', {
+
+    const driftedVitest = fixture('4.1.8', {
       'tools/probe': { devDependencies: { '@vitest/spy': { version: '5.0.0' } } },
     })
-    const rejected = spawnSync(process.execPath, ['--import', 'tsx/esm', script, drifted], { encoding: 'utf8' })
-    expect(rejected.error).toBeUndefined()
-    expect(rejected.signal).toBeNull()
-    expect(rejected.status).toBe(1)
-    expect(rejected.stderr).toContain('tools/probe')
+    const rejectedVitest = spawnSync(process.execPath, ['--import', 'tsx/esm', script, driftedVitest], { encoding: 'utf8' })
+    expect(rejectedVitest.error).toBeUndefined()
+    expect(rejectedVitest.signal).toBeNull()
+    expect(rejectedVitest.status).toBe(1)
+    expect(rejectedVitest.stderr).toContain('tools/probe')
+
+    const driftedPnpm = fixture('4.1.8', {}, {
+      rootDevPnpm: '11.28.11',
+      pluginManagerDevPnpm: '11.28.11',
+      rootLockPnpm: { specifier: '11.28.11', version: '11.28.11' },
+      pluginManagerLockPnpm: { specifier: '11.28.11', version: '11.28.11' },
+    })
+    const rejectedPnpm = spawnSync(process.execPath, ['--import', 'tsx/esm', script, driftedPnpm], { encoding: 'utf8' })
+    expect(rejectedPnpm.error).toBeUndefined()
+    expect(rejectedPnpm.signal).toBeNull()
+    expect(rejectedPnpm.status).toBe(1)
+    expect(rejectedPnpm.stderr).toContain('package.json devDependencies.pnpm')
   })
 })

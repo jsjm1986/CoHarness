@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-08-pnpm-pin-coherence-preflight-and-dependabot-hold.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/process/2026-12-08-pnpm-pin-coherence-preflight-and-dependabot-hold.md
+document:
+  en: 67a3c60245d8d4ca74d249fb1320f358725df64c
+  zh: 6d8ae326a492a3dfb31a60d6d409af0abe45a266
+/agent-note-enforce-pnpm-pin-coherence-in-preflight-and-hold-automated-dependabot-pnpm-bumps:
+  en: fe2684137f63a42c
+  zh: dbfbae5a5af135b8
+/agent-note-enforce-pnpm-pin-coherence-in-preflight-and-hold-automated-dependabot-pnpm-bumps/problem:
+  en: 75ad400b7806ef32
+  zh: 3a5e30de853dc24c
+/agent-note-enforce-pnpm-pin-coherence-in-preflight-and-hold-automated-dependabot-pnpm-bumps/decision:
+  en: 998ff98890014045
+  zh: 06ac66e294e737ad
+/agent-note-enforce-pnpm-pin-coherence-in-preflight-and-hold-automated-dependabot-pnpm-bumps/alternatives-considered:
+  en: e2b24c71a1e396c9
+  zh: 562301f5c9b164ef
+/agent-note-enforce-pnpm-pin-coherence-in-preflight-and-hold-automated-dependabot-pnpm-bumps/consequences:
+  en: d9471cc14f6fcf48
+  zh: 3c7c1b128a7f365d
