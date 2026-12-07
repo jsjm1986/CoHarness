@@ -68,7 +68,7 @@
     "@deepseek-ai/dsh-client-connection": "workspace:*",
     "@deepseek-ai/dsh-session": "workspace:*",
     "@deepseek-ai/dsh-client-ui-layout": "workspace:*",
-    "zod": "^4.4.3"
+    "zod": "^4.6.7"
   },
   "files": [
     "locale/*.json",

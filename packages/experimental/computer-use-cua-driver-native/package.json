@@ -38,7 +38,7 @@
     "@deepseek-ai/dsh-mcp-client": "workspace:*",
     "@deepseek-ai/schemastery": "workspace:~",
     "@trycua/cua-driver": "0.28.0",
-    "zod": "^4.4.3",
+    "zod": "^4.6.7",
     "@deepseek-ai/dsh-native-command": "workspace:*"
   },
   "devDependencies": {

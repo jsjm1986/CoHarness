@@ -294,7 +294,7 @@
     "yauzl": "^3.4.0",
     "vite-tsconfig-paths": "^6.1.1",
     "vitest": "^4.1.12",
-    "zod": "^4.4.3",
+    "zod": "^4.6.7",
     "vite": "8.2.4",
     "@deepseek-ai/dsh-llm": "workspace:*"
   }

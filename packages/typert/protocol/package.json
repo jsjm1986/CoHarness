@@ -37,7 +37,7 @@
   "license": "Apache-2.0",
   "dependencies": {
     "@deepseek-ai/dsh-brand": "workspace:*",
-    "zod": "^4.4.3"
+    "zod": "^4.6.7"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:~"
