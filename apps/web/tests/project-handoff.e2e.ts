@@ -1,12 +1,13 @@
 /** A historical project question uses the same Gateway form inside an assembled Web conversation. */
 import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { expect, it } from 'vitest'
+import { expect, it, onTestFailed } from 'vitest'
 import { projectHandoffPage, stoppedProjectPage } from '../../../gateway/tests/fixtures/project-handoff-documents.mjs'
 import { openActivitySession } from './activity-responsive-state.ts'
 import { computerBrowser } from './computer-browser.ts'
 import { compareOrRefreshGolden, webSnapshotMode } from './expected.ts'
 import { expandTurnProcesses, launchWebScaffold, rewriteSeedEvents, seedSession } from './scaffold.ts'
+import { saveFailureShot } from './support.ts'
 
 it('opens the original project question in chat, records its receipt and returns it to the project', async () => {
   const host = await launchWebScaffold({ openInApp: false })
@@ -31,6 +32,7 @@ it('opens the original project question in chat, records its receipt and returns
     await workspace.attachSession(other)
     const scope = { kind: 'project', projectId: 9, projectName: 'Release planning', mode: 'rw' }
     const page = await context.newPage()
+    onTestFailed(() => saveFailureShot(page, 'web-e2e-project-handoff'))
     await page.route(/\/api\/host\.describe(?:\?.*)?$/u, async (route) => {
       const response = await route.fetch()
       const body = await response.json() as { result: { ok: boolean; value: { runtimeTarget?: unknown } } }
@@ -87,7 +89,8 @@ it('opens the original project question in chat, records its receipt and returns
       const receipt = { decisionId, submissionId: body.operationId, version, state, actorUserId: 7 }
       await route.fulfill({ json: { decision: row, receipt } })
     })
-    await page.goto(host.authenticatedUrl, { waitUntil: 'domcontentloaded' })
+    await page.goto(host.authenticatedUrl, { waitUntil: 'load' })
+    await page.waitForSelector('[class*="frame"]', { timeout: 30_000 })
     await openActivitySession(page, 'RELEASEWINDOWREVIEW')
     await expandTurnProcesses(page)
     const card = page.locator('[data-project-question]')

@@ -10,7 +10,12 @@ import { auditWorkflowState } from './workflow-responsive-state.ts'
  */
 export async function openActivitySession(page: Page, marker: string): Promise<void> {
   const search = page.getByRole('button', { name: 'Search sessions' })
-  if (await search.getAttribute('aria-expanded') !== 'true') await search.click()
+  if (await search.getAttribute('aria-expanded') !== 'true') {
+    // Wait until the initial session tree has hydrated from the Host so the
+    // debounced content-search RPC cannot fire before the connection is ready.
+    await page.getByRole('tree', { name: 'Sessions' }).getByRole('treeitem').first().waitFor({ timeout: 30_000 })
+    await search.click()
+  }
   await page.getByRole('textbox', { name: /Search (?:sessions|computers, workspaces or conversations)…/u }).fill(marker)
   const result = page.getByRole('tree', { name: 'Search results' }).getByRole('treeitem')
   await expect.poll(() => result.count(), { timeout: 30_000 }).toBe(1)
