@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-07-ci-master-macos-wheel-ptc-write-barrier-and-scope-polish.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/process/2026-12-07-ci-master-macos-wheel-ptc-write-barrier-and-scope-polish.md
+document:
+  en: 4c7b40cc5f2cb7f07b8af584b24b3ad077bcc754
+  zh: c2d9939f46fe32f5155a1b6f55a3799976e58ae5
+/agent-note-fix-macos-x64-python-wheel-target-ptc-control-write-barrier-mixed-browser-test-scope-and-pypi-action-pin:
+  en: 9c3950261c3b00bf
+  zh: 51caae028dbc0010
+/agent-note-fix-macos-x64-python-wheel-target-ptc-control-write-barrier-mixed-browser-test-scope-and-pypi-action-pin/problem:
+  en: 71a6f9bfb16254e3
+  zh: 13bc4960e1c19e0d
+/agent-note-fix-macos-x64-python-wheel-target-ptc-control-write-barrier-mixed-browser-test-scope-and-pypi-action-pin/decision:
+  en: cd375dc287c8020e
+  zh: a4d5f7d335df842a
+/agent-note-fix-macos-x64-python-wheel-target-ptc-control-write-barrier-mixed-browser-test-scope-and-pypi-action-pin/alternatives-considered:
+  en: e6e1ba19d6f12e1f
+  zh: bd88235a65e40dfb
+/agent-note-fix-macos-x64-python-wheel-target-ptc-control-write-barrier-mixed-browser-test-scope-and-pypi-action-pin/consequences:
+  en: 68a37c377a77204b
+  zh: a58e9aef96a33d6f
