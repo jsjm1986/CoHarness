@@ -10,7 +10,7 @@ Status: implemented
 
 ## Decision
 
-`pnpm` 依赖维持在 11.x 线，直到专项迁移决定打包组件的分发形态。[`.github/dependabot.yml`](../../../../.github/dependabot.yml) 对 `pnpm` 忽略 `version-update:semver-major`（minor 与 patch 更新照常进入），挂起的 major PR 已带本分析关闭。
+`pnpm` 依赖维持在 11.x 线，直到专项迁移决定打包组件的分发形态。[`.github/dependabot.yml`](../../../../.github/dependabot.yml) 对 `pnpm` 暂留全部 semver 层级（major 升级由本迁移清单暂留，minor 与 patch 升级因 Dependabot 无法更新 `packageManager` 字段由[预检校验 pnpm 版本一致并暂留自动升级](2026-12-08-pnpm-pin-coherence-preflight-and-dependabot-hold.zh.md)暂留）。
 
 四个消费者钉住了迁移必须满足或替换的 JavaScript 入口契约：
 
@@ -30,4 +30,4 @@ Status: implemented
 
 ## Consequences
 
-Dependabot 不再提出 pnpm major 升级，minor 与 patch 更新继续。迁移清单——分发形态、`allowBuilds`、四个入口消费者、CLI 一致性——记录于此，不必再按 PR 重新发现。同一忽略机制也持有 `@vitejs/plugin-react` 的 major，其版本 6 要求 `vite: ^8.0.0`；该门禁在 dependabot 配置注释及其已关闭的 PR 中自足说明。
+Dependabot 按本迁移清单暂留 pnpm major 升级，并按[预检校验 pnpm 版本一致并暂留自动升级](2026-12-08-pnpm-pin-coherence-preflight-and-dependabot-hold.zh.md)暂留 minor 与 patch 升级。迁移清单——分发形态、`allowBuilds`、四个入口消费者、CLI 一致性——记录于此，不必再按 PR 重新发现。同一忽略机制也持有 `@vitejs/plugin-react` 的 major，其版本 6 要求 `vite: ^8.0.0`；该门禁在 dependabot 配置注释及其已关闭的 PR 中自足说明。

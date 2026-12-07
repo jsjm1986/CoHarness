@@ -552,6 +552,7 @@ describe.skipIf(MODE === 'record')('web e2e: project collaboration controls', ()
       expect((levels[1]! + 0.05) / (levels[0]! + 0.05)).toBeGreaterThanOrEqual(4.5)
     }
     await page.emulateMedia({ colorScheme: 'light' })
+    await expect.poll(() => scopePage.getByRole('button', { name: 'Refresh spaces' }).isEnabled(), { timeout: 10_000 }).toBe(true)
     const scopeSnapshot = await captureStableAria(page, '[class*="scopePage"]', scaffold.workspaceCwd)
     await compareWorkflowGolden(SCOPE_PICKER_EXPECTED, scopeSnapshot, MODE)
     await auditWorkflowState(page, 'collaboration', 'scope-picker', scopePage, [], async () => {
@@ -667,6 +668,8 @@ describe.skipIf(MODE === 'record')('web e2e: project collaboration controls', ()
     const search = scopePage.locator('input[type="search"]')
     expect(await search.count()).toBe(1)
     expect(await search.evaluate(element => getComputedStyle(element.parentElement!).minHeight)).toBe('44px')
+    // Opening the scope picker triggers an asynchronous environments load that disables Refresh spaces while in flight.
+    await expect.poll(() => scopePage.getByRole('button', { name: 'Refresh spaces' }).isEnabled(), { timeout: 10_000 }).toBe(true)
     const snapshot = await captureStableAria(page, '[class*="scopePage"]', scaffold.workspaceCwd)
     await compareWorkflowGolden(SCOPE_PICKER_MOBILE_EXPECTED, snapshot, MODE)
     await search.fill('pay')
@@ -968,6 +971,7 @@ it.skipIf(MODE === 'record')('keeps space navigation, tab drafts and a running t
     const picker = page.getByRole('dialog', { name: 'Switch personal or project scope', exact: true })
     await picker.getByRole('searchbox', { name: 'Search spaces or computers', exact: true }).waitFor()
     await picker.getByRole('button', { name: /Payments migration.*Compute computer/ }).waitFor()
+    await expect.poll(() => picker.getByRole('button', { name: 'Refresh spaces' }).isEnabled(), { timeout: 10_000 }).toBe(true)
     return picker
   }
   const switchTo = async (name: RegExp, id: string) => {

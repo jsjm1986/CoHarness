@@ -42,18 +42,24 @@ describe('dependency upgrade cadence and grouping', () => {
     expect(ecosystem('github-actions')['open-pull-requests-limit']).toBe(1)
   })
 
-  it('groups the Vitest family and bundled pnpm explicitly for npm', () => {
+  it('groups the Vitest family explicitly for npm and omits bundled-pnpm', () => {
     const npm = ecosystem('npm')
-    expect(npm.groups).toMatchObject({
+    expect(npm.groups).toEqual({
       vitest: { patterns: ['vitest', '@vitest/*'] },
-      'bundled-pnpm': { patterns: ['pnpm'] },
     })
   })
 
-  it('holds only the named families at major versions, never a wildcard', () => {
+  it('holds pnpm across all semver tiers and named families at major versions, never a wildcard', () => {
     const npm = ecosystem('npm')
     const ignored = new Map((npm.ignore ?? []).map(rule => [rule['dependency-name'], rule]))
-    for (const name of ['pnpm', '@vitejs/plugin-react', 'vitest', '@vitest/*']) {
+    expect(ignored.get('pnpm')).toMatchObject({
+      'update-types': [
+        'version-update:semver-major',
+        'version-update:semver-minor',
+        'version-update:semver-patch',
+      ],
+    })
+    for (const name of ['@vitejs/plugin-react', 'vitest', '@vitest/*']) {
       expect(ignored.get(name), name).toMatchObject({ 'update-types': ['version-update:semver-major'] })
     }
     expect(npm.ignore?.some(rule => rule['dependency-name'] === '*')).toBe(false)

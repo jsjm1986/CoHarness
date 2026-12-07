@@ -10,7 +10,7 @@ English | [中文](2026-10-07-pnpm-is-a-bundled-runtime-component.zh.md)
 
 ## Decision
 
-The `pnpm` dependency stays on the 11.x line until a dedicated migration decides the bundled component's distribution form. [`.github/dependabot.yml`](../../../../.github/dependabot.yml) ignores `version-update:semver-major` for `pnpm` (minor and patch updates still flow), and the held major pull request was closed with this analysis attached.
+The `pnpm` dependency stays on the 11.x line until a dedicated migration decides the bundled component's distribution form. [`.github/dependabot.yml`](../../../../.github/dependabot.yml) holds all semver tiers for `pnpm` (major upgrades stay held under this migration checklist, while minor and patch upgrades are held under [the pnpm pin-coherence preflight note](2026-12-08-pnpm-pin-coherence-preflight-and-dependabot-hold.md) because Dependabot cannot update `packageManager` fields).
 
 Four consumers pin the JavaScript-entrypoint contract that a migration must satisfy or replace:
 
@@ -30,4 +30,4 @@ The migration must choose a distribution form — a maintained JavaScript build,
 
 ## Consequences
 
-Dependabot no longer proposes pnpm majors, while minor and patch updates continue. The migration checklist — distribution form, `allowBuilds`, the four entrypoint consumers, CLI parity — is recorded here instead of being rediscovered per pull request. The same ignore mechanism holds `@vitejs/plugin-react` majors, whose version 6 requires `vite: ^8.0.0`; that gate is self-contained in the dependabot configuration comment and its closed pull request.
+Dependabot holds `pnpm` majors under this migration checklist and holds minor and patch bumps under [the pnpm pin-coherence preflight note](2026-12-08-pnpm-pin-coherence-preflight-and-dependabot-hold.md). The migration checklist — distribution form, `allowBuilds`, the four entrypoint consumers, CLI parity — is recorded here instead of being rediscovered per pull request. The same ignore mechanism holds `@vitejs/plugin-react` majors, whose version 6 requires `vite: ^8.0.0`; that gate is self-contained in the dependabot configuration comment and its closed pull request.

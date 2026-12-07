@@ -18,7 +18,7 @@ Browser verification retains failing screenshots, DOM and fixture policy evidenc
 
 Installer-only diffs select their runtime and platform consumers. [`scripts/ci-pr-proofs.ts`](../../../../scripts/ci-pr-proofs.ts) determines required proofs from changed paths rather than a candidate's `reason` field. Credential-bound proofs are explicitly withheld from untrusted actors. The frozen baseline retains its historical `action-only` reason for comparison; default `shadow` execution combines its selection with the active candidate.
 
-[`.github/dependabot.yml`](../../../../.github/dependabot.yml) owns the weekly version-update schedule, per-ecosystem pull-request limits, and `vitest` and `bundled-pnpm` update groups. Vitest-family, pnpm, and `@vitejs/plugin-react` major upgrades require reviewed migrations; unrelated majors remain eligible. The exact `pnpm/action-setup` version `6.1.0` is held pending macOS Intel bootstrap verification (#254), not as a verdict on the 6.x line. Version 6.0.10 also self-updates pnpm.
+[`.github/dependabot.yml`](../../../../.github/dependabot.yml) owns the weekly version-update schedule, per-ecosystem pull-request limits, and the `vitest` update group. Vitest-family and `@vitejs/plugin-react` major upgrades require reviewed migrations, while `pnpm` is held across all semver tiers under [the pnpm pin-coherence preflight note](2026-12-08-pnpm-pin-coherence-preflight-and-dependabot-hold.md) because Dependabot cannot update `packageManager` fields; unrelated majors remain eligible. The exact `pnpm/action-setup` version `6.1.0` is held pending macOS Intel bootstrap verification (#254), not as a verdict on the 6.x line. Version 6.0.10 also self-updates pnpm.
 
 ## Alternatives considered
 

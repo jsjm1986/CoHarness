@@ -7,11 +7,19 @@ updates:
       # Vendored Cordis sources follow vendor/README.md instead of registry updates.
       - "vendor/**"
     ignore:
-      # The pnpm npm package ships inside the Python runtime payload and build/test
-      # consumers invoke its JavaScript entrypoint; majors need a dedicated
-      # migration (Agent Note: pnpm-is-a-bundled-runtime-component).
+      # The pnpm npm package ships inside the Python runtime payload and four
+      # manifests pin one exact version across packageManager and devDependencies
+      # (scripts/pnpm-runtime-component.spec.ts). Dependabot's npm updater cannot
+      # update packageManager fields, so every automated pnpm bump fails
+      # verify-dependency-cohorts; hold all semver tiers for synchronized manual
+      # bumps while majors retain their distribution-form migration checklist
+      # (Agent Notes: 2026-10-07-pnpm-is-a-bundled-runtime-component,
+      # 2026-12-08-pnpm-pin-coherence-preflight-and-dependabot-hold).
       - dependency-name: "pnpm"
-        update-types: ["version-update:semver-major"]
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+          - "version-update:semver-patch"
       # @vitejs/plugin-react 6+ requires vite ^8; majors ride the web app's
       # vite migration, not standalone bumps.
       - dependency-name: "@vitejs/plugin-react"
@@ -27,9 +35,6 @@ updates:
         patterns:
           - "vitest"
           - "@vitest/*"
-      bundled-pnpm:
-        patterns:
-          - "pnpm"
     open-pull-requests-limit: 2
     schedule:
       interval: "weekly"
