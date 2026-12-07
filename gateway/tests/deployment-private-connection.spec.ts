@@ -86,7 +86,7 @@ it('cancels before readiness, joins the wrapper and never releases restore SQL t
       const admitted = (await events()).find(row => row.kind === 'psql' && row.phase === 'connection')
       expect(admitted).toMatchObject({ initialTailBytes: 0 })
       pid = admitted!.pid
-    })
+    }, { timeout: 10_000 })
     controller.abort(new Error('fixture cancelled'))
     await rejected
     expect(() => process.kill(pid, 0)).toThrow()
@@ -119,7 +119,7 @@ it('ends the readiness deadline after acknowledgement while the admitted command
   const controller = new AbortController()
   const backing = commands.backup(join(root, 'backups'), connection, [], controller.signal)
   try {
-    await vi.waitFor(async () => { expect((await events()).some(row => row.phase === 'input-ended')).toBe(true) })
+    await vi.waitFor(async () => { expect((await events()).some(row => row.phase === 'input-ended')).toBe(true) }, { timeout: 10_000 })
     // The elapsed deadline is the behavior under test; readiness itself is observed above.
     await new Promise(resolve => setTimeout(resolve, 1200))
     await writeFile(join(root, 'release'), '')

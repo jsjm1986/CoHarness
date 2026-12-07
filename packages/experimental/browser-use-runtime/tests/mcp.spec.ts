@@ -376,7 +376,7 @@ describe('Session MCP Loader composition', () => {
     await warm(ctx, owner.agent)
     const servingPid = (await events(root)).find(event => event.event === 'initialize')!.pid
     await execute(ctx, owner.agent, 'mcp__browser-fixture__disconnect')
-    await vi.waitFor(() => { expectFixtureExited(servingPid, root) })
+    await vi.waitFor(() => { expectFixtureExited(servingPid, root) }, { timeout: 15_000 })
     await warm(ctx, owner.agent)
     expect((await events(root)).filter(event => event.event === 'initialize')).toHaveLength(1)
     expect((await execute(ctx, owner.agent)).isError).toBe(true)

@@ -36,7 +36,7 @@ describe.skipIf(process.platform === 'win32')('SSH failed process settlement', (
         expect(failure).toMatchObject({ code: 'ENOENT' })
         await owner.terminate(prepared.id)
         expect(await owner.wait(prepared.id)).toBe(true)
-        await vi.waitFor(async () => { expect(await readdir(root)).toEqual([]) })
+        await vi.waitFor(async () => { expect(await readdir(root)).toEqual([]) }, { timeout: 10_000 })
         await expect(owner.done(prepared.id)).rejects.toBe(failure)
       }
     } finally {

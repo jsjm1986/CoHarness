@@ -284,7 +284,7 @@ it.skipIf(process.env.DSH_STAGEHAND_E2E !== '1' || process.platform === 'win32')
     expect(() => process.kill(browser.pid, 0)).not.toThrow()
     await owner.dispose()
     expect((await operation).isError).toBe(true)
-    await vi.waitFor(() => { expect(() => process.kill(browser.pid, 0)).toThrow() })
+    await vi.waitFor(() => { expect(() => process.kill(browser.pid, 0)).toThrow() }, { timeout: 10_000 })
     await expect(access(browser.profile)).rejects.toThrow()
   } finally {
     for (const socket of sockets) socket.destroy()

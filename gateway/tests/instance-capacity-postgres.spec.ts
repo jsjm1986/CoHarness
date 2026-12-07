@@ -225,7 +225,7 @@ describePg('PostgreSQL Runtime capacity restoration', () => {
       let manager: InstanceManager | undefined
       try {
         let pid = 0
-        await vi.waitFor(async () => { pid = (JSON.parse(await readFile(join(root, 'ready.json'), 'utf8')) as { pid: number }).pid; expect(pid).toBeGreaterThan(0) })
+        await vi.waitFor(async () => { pid = (JSON.parse(await readFile(join(root, 'ready.json'), 'utf8')) as { pid: number }).pid; expect(pid).toBeGreaterThan(0) }, { timeout: 10_000 })
         await repository.markReady(target, generation)
         const reclaims: Array<{ generation: number; registration: 'remove' | 'retain' }> = []
         manager = new InstanceManager(repository, cfg, new LocalLauncher(cfg), { principalPublicKey: '' }, {

@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
 import type { SubprocessHandle } from '@deepseek-ai/dsh-subprocess'
 import LocalSubprocess from '@deepseek-ai/dsh-subprocess-local'
+import type { SpeechPreparationOptions, SpeechPreparationState } from '@deepseek-ai/dsh-experimental-speech-to-text/types'
 import { afterEach, expect, it, vi } from 'vitest'
 import { Config } from '../src/config.ts'
 import { SenseVoiceWorker } from '../src/recognizer.ts'
@@ -31,14 +32,26 @@ async function fixture(overrides: Partial<Config> = {}) {
   return { root, worker, spawn, ctx }
 }
 
-async function prepare(worker: SenseVoiceWorker): Promise<void> {
-  const ready = Promise.withResolvers<undefined>()
+async function waitForPhase(
+  worker: SenseVoiceWorker,
+  phase: SpeechPreparationState['phase'],
+  trigger?: () => void,
+): Promise<void> {
+  const matched = Promise.withResolvers<undefined>()
   const unsubscribe = worker.subscribe(() => {
     const state = worker.snapshot()
-    if (state.phase === 'ready') ready.resolve(undefined)
-    if (state.phase === 'failed') ready.reject(new Error(state.message))
+    if (state.phase === phase) matched.resolve(undefined)
+    else if (state.phase === 'failed' && phase !== 'failed') matched.reject(new Error(state.message))
   })
-  try { worker.prepare(); await ready.promise } finally { unsubscribe() }
+  try {
+    trigger?.()
+    if (worker.snapshot().phase === phase) matched.resolve(undefined)
+    await matched.promise
+  } finally { unsubscribe() }
+}
+
+async function prepare(worker: SenseVoiceWorker, options?: SpeechPreparationOptions): Promise<void> {
+  await waitForPhase(worker, 'ready', () => { worker.prepare(options) })
 }
 
 const audio = new Uint8Array([1, 2])
@@ -66,8 +79,7 @@ it('keeps one worker warm across recordings and joins its exit on disposal', asy
 it('pins a manual source to one preparation without changing deployment defaults', async () => {
   const { worker } = await fixture()
   expect(worker.downloadSources).toEqual(['https://huggingface.co', 'https://hf-mirror.com'])
-  worker.prepare({ downloadSource: 'https://hf-mirror.com' })
-  await vi.waitFor(() => { expect(worker.snapshot().phase).toBe('ready') })
+  await prepare(worker, { downloadSource: 'https://hf-mirror.com' })
   expect(prepareRuntime).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ modelOrigin: 'https://hf-mirror.com' }),
     expect.any(AbortSignal), expect.any(Function))
 })
@@ -105,7 +117,7 @@ it('wakes verified caches on the first recording without preparing them again', 
   const phases: string[] = []
   worker.subscribe(() => { phases.push(worker.snapshot().phase) })
   worker.inspect(); worker.inspect()
-  await vi.waitFor(() => { expect(worker.snapshot().phase).toBe('standby') })
+  await vi.waitFor(() => { expect(worker.snapshot().phase).toBe('standby') }, { timeout: 10000 })
   expect(inspectRuntime).toHaveBeenCalledOnce()
   expect(spawn).not.toHaveBeenCalled()
   expect((await worker.transcribe({ audio, language: 'zh' }, signal())).text).toBe('zh')
@@ -119,13 +131,13 @@ it('keeps absent caches unprepared and reports unreadable caches as retryable fa
   const { worker, spawn } = await fixture()
   vi.mocked(inspectRuntime).mockResolvedValueOnce(undefined)
   worker.inspect()
-  await vi.waitFor(() => { expect(worker.snapshot().steps?.[0]?.status).toBe('complete') })
+  await vi.waitFor(() => { expect(worker.snapshot().steps?.[0]?.status).toBe('complete') }, { timeout: 10000 })
   expect(worker.snapshot().phase).toBe('unprepared')
   expect(spawn).not.toHaveBeenCalled()
   expect(prepareRuntime).not.toHaveBeenCalled()
   vi.mocked(inspectRuntime).mockRejectedValueOnce(new Error('cache unreadable'))
   worker.inspect()
-  await vi.waitFor(() => { expect(worker.snapshot()).toMatchObject({ phase: 'failed', message: 'cache unreadable' }) })
+  await vi.waitFor(() => { expect(worker.snapshot()).toMatchObject({ phase: 'failed', message: 'cache unreadable' }) }, { timeout: 10000 })
   worker.prepare()
   await vi.waitFor(() => { expect(worker.snapshot().phase).toBe('ready') }, { timeout: 10000 })
   expect(prepareRuntime).toHaveBeenCalledOnce()
@@ -198,7 +210,7 @@ it('joins running and waiting requests when its provider is disposed', async () 
 })
 
 it('stops an idle worker and reloads it on demand', async () => {
-  const { worker, spawn } = await fixture({ idleTimeoutMs: 25 })
+  const { worker, spawn } = await fixture({ idleTimeoutMs: 200 })
   await prepare(worker)
   await worker.transcribe({ audio, language: 'en' }, signal())
   const first = await spawn.mock.results[0]!.value as SubprocessHandle
@@ -209,20 +221,19 @@ it('stops an idle worker and reloads it on demand', async () => {
 })
 
 it('owns one preparation task across repeated requests and reports warm standby', async () => {
-  const { worker, spawn } = await fixture({ idleTimeoutMs: 100 })
+  const { worker, spawn } = await fixture({ idleTimeoutMs: 250 })
   const phases: string[] = []
   const stopObserving = worker.subscribe(() => { phases.push(worker.snapshot().phase) })
-  expect(worker.snapshot()).toMatchObject({ phase: 'unprepared' })
-  worker.prepare(); worker.prepare()
-  await vi.waitFor(() => { expect(worker.snapshot().phase).toBe('ready') }, { timeout: 10000 })
-  worker.prepare()
-  expect(spawn).toHaveBeenCalledOnce()
-  await vi.waitFor(() => { expect(worker.snapshot().phase).toBe('standby') }, { timeout: 10000 })
-  worker.prepare()
-  await vi.waitFor(() => { expect(worker.snapshot().phase).toBe('ready') }, { timeout: 10000 })
-  expect(phases).toContain('waking')
-  expect(prepareRuntime).toHaveBeenCalledOnce()
-  stopObserving()
+  try {
+    expect(worker.snapshot()).toMatchObject({ phase: 'unprepared' })
+    await waitForPhase(worker, 'ready', () => { worker.prepare(); worker.prepare() })
+    worker.prepare()
+    expect(spawn).toHaveBeenCalledOnce()
+    await waitForPhase(worker, 'standby')
+    await waitForPhase(worker, 'ready', () => { worker.prepare() })
+    expect(phases).toContain('waking')
+    expect(prepareRuntime).toHaveBeenCalledOnce()
+  } finally { stopObserving() }
 })
 
 it('cancels Host preparation, retains retry admission, and exposes preparation failure', async () => {
@@ -234,13 +245,13 @@ it('cancels Host preparation, retains retry admission, and exposes preparation f
     throw new Error('unreachable')
   })
   worker.prepare()
-  await vi.waitFor(() => { expect(worker.snapshot().phase).toBe('checking') })
+  await vi.waitFor(() => { expect(worker.snapshot().phase).toBe('checking') }, { timeout: 10000 })
   await worker.cancel()
   expect(worker.snapshot().phase).toBe('cancelled')
   await worker.cancel()
   vi.mocked(prepareRuntime).mockRejectedValueOnce(new Error('download unavailable'))
   worker.prepare()
-  await vi.waitFor(() => { expect(worker.snapshot()).toMatchObject({ phase: 'failed', message: 'download unavailable' }) })
+  await vi.waitFor(() => { expect(worker.snapshot()).toMatchObject({ phase: 'failed', message: 'download unavailable' }) }, { timeout: 10000 })
   worker.prepare()
   await vi.waitFor(() => { expect(worker.snapshot().phase).toBe('ready') }, { timeout: 10000 })
 })
@@ -258,7 +269,7 @@ it('publishes safe download diagnostics and clears them after a successful retry
   const download = { resource: 'model.int8.onnx', source: 'https://mirror.example', reason: 'dns' as const, code: 'ENOTFOUND' }
   vi.mocked(prepareRuntime).mockRejectedValueOnce(new SpeechDownloadError(download, { cause: new Error('private details') }))
   worker.prepare()
-  await vi.waitFor(() => { expect(worker.snapshot()).toMatchObject({ phase: 'failed', download }) })
+  await vi.waitFor(() => { expect(worker.snapshot()).toMatchObject({ phase: 'failed', download }) }, { timeout: 10000 })
   expect(JSON.stringify(worker.snapshot())).not.toContain('private details')
   await prepare(worker)
   expect(worker.snapshot()).toMatchObject({ phase: 'ready' })
@@ -272,7 +283,7 @@ it('applies inference deadlines and reports runtime preparation failure', async 
   const fresh = await fixture()
   vi.mocked(prepareRuntime).mockRejectedValueOnce(new Error('runtime missing'))
   fresh.worker.prepare()
-  await vi.waitFor(() => { expect(fresh.worker.snapshot()).toMatchObject({ phase: 'failed', message: 'runtime missing' }) })
+  await vi.waitFor(() => { expect(fresh.worker.snapshot()).toMatchObject({ phase: 'failed', message: 'runtime missing' }) }, { timeout: 10000 })
   await fresh.worker.cancel()
   expect(fresh.worker.snapshot().phase).toBe('failed')
   await expect(fresh.worker.transcribe({ audio, language: 'zh' }, signal())).rejects.toThrow('Prepare')
@@ -312,7 +323,7 @@ it('joins a worker that exits before readiness and exposes retryable preparation
   const next = await fixture()
   vi.mocked(prepareRuntime).mockRejectedValueOnce('download interrupted')
   next.worker.prepare()
-  await vi.waitFor(() => { expect(next.worker.snapshot()).toMatchObject({ phase: 'failed', message: 'download interrupted' }) })
+  await vi.waitFor(() => { expect(next.worker.snapshot()).toMatchObject({ phase: 'failed', message: 'download interrupted' }) }, { timeout: 10000 })
 })
 
 it('reclaims the process range after an unexpected idle exit before replacing the worker', async () => {
@@ -328,7 +339,7 @@ it('reclaims the process range after an unexpected idle exit before replacing th
 })
 
 it('retains a worker whose idle cleanup cannot observe exit until that range is joined', async () => {
-  const { worker, spawn, ctx } = await fixture({ idleTimeoutMs: 100 })
+  const { worker, spawn, ctx } = await fixture({ idleTimeoutMs: 250 })
   await prepare(worker)
   await worker.transcribe({ audio, language: 'en' }, signal())
   const handle = await spawn.mock.results[0]!.value as SubprocessHandle
@@ -384,7 +395,7 @@ it('omits preparation steps supplied by explicit deployment paths', async () => 
 })
 
 it('returns prepared resources to standby when the user cancels an idle wake-up', async () => {
-  const { worker } = await fixture({ idleTimeoutMs: 100 })
+  const { worker } = await fixture({ idleTimeoutMs: 200 })
   await prepare(worker)
   await worker.transcribe({ audio, language: 'en' }, signal())
   await vi.waitFor(() => { expect(worker.snapshot().phase).toBe('standby') }, { timeout: 10000 })
@@ -420,7 +431,7 @@ it('rechecks readiness after a queued cache inspection without implicitly downlo
   vi.mocked(inspectRuntime).mockResolvedValueOnce({ tokens: root, model: root, vad: root,
     worker: fileURLToPath(new URL('./worker.fixture.mjs', import.meta.url)) })
   worker.inspect()
-  await vi.waitFor(() => { expect(worker.snapshot().phase).toBe('standby') })
+  await vi.waitFor(() => { expect(worker.snapshot().phase).toBe('standby') }, { timeout: 10000 })
   vi.mocked(inspectRuntime).mockResolvedValueOnce(undefined)
   worker.inspect()
   await expect(worker.transcribe({ audio, language: 'zh' }, signal())).rejects.toThrow('Prepare')

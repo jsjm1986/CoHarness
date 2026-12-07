@@ -3,20 +3,20 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/process/2026-12-07-ci-wave5-residual-races-sharding-and-workflow-hygiene.md
 document:
-  en: ae9ce014a547a3854c8d7d24162c454cb162782d
-  zh: b0eb1a1c4f12c030090a4eea20db99a7a17203b2
+  en: ed5f6efe6d0d2e3e21f2b3b56a203d45e9068d2a
+  zh: 34f6c02d73b814ad0e402dc6910533228c7e0b26
 /agent-note-eliminate-residual-ci-races-shard-windows-coverage-and-chromium-sweeps-and-enforce-workflow-hygiene:
   en: 9025a87a619b7528
   zh: 9e4a184c01d7df5c
 /agent-note-eliminate-residual-ci-races-shard-windows-coverage-and-chromium-sweeps-and-enforce-workflow-hygiene/problem:
-  en: 4cedd15d4bec4156
-  zh: 6f8e2fc14bd868c2
+  en: 49825a5c0ccc0859
+  zh: 0c6246aeae6ad979
 /agent-note-eliminate-residual-ci-races-shard-windows-coverage-and-chromium-sweeps-and-enforce-workflow-hygiene/decision:
-  en: 10aeb3903878ff35
-  zh: 365de2e9795996ef
+  en: 60e6c056c57375b4
+  zh: 917beb46cdefed4d
 /agent-note-eliminate-residual-ci-races-shard-windows-coverage-and-chromium-sweeps-and-enforce-workflow-hygiene/alternatives-considered:
   en: 2b9982ff49b18431
   zh: 25331410892651fc
 /agent-note-eliminate-residual-ci-races-shard-windows-coverage-and-chromium-sweeps-and-enforce-workflow-hygiene/consequences:
-  en: 2456439fd0006c80
-  zh: f106e70b9b459c1a
+  en: b8a1d089f692e425
+  zh: 955d3b02414fd563
