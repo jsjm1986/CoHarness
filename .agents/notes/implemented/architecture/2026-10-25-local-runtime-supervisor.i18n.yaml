@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-10-25-local-runtime-supervisor.md
 document:
-  en: 5a41f98dcf4b2bc85cc3b8d1ea5929481e2598f5
-  zh: 6975608113bcedab0bba14aac6f4171c709fe3a9
+  en: a6ffa854c078f911d4e160f4ab4d8dc72461004a
+  zh: 2ef8e95612ce56a03659648fd0e41edc8fdb4b1b
 /agent-note-recoverable-local-runtime-supervision:
   en: 29ab2d73c4347adc
   zh: 67b035963b6974c2
@@ -18,8 +18,8 @@ document:
   en: 6973afdc246d8683
   zh: 5dde4c3726312b3b
 /agent-note-recoverable-local-runtime-supervision/consequences:
-  en: 7753831ef57dd7f6
-  zh: ffabea4cdabc17bf
+  en: 62338991bf5abd73
+  zh: d6eda5d8354f8111
 /agent-note-recoverable-local-runtime-supervision/verification:
   en: 4fe9b2888e5379f1
   zh: 565a8498d54b6bac

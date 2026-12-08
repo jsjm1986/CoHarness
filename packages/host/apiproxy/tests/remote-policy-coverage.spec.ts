@@ -15,7 +15,7 @@ import {
   USER_TERMINAL_ENDPOINTS,
 } from '../src/api-proxy.ts'
 
-const REMOTE_SIGNATURE = /^@Remote(?:\('([^']+)'\)|\(.*?\))?\s*(?:async\s+)?(?:\*\s*)?([A-Za-z_$][\w$]*)\s*\(/
+const REMOTE_SIGNATURE = /^@Remote(?:\('([^']+)'\)|\(.*?\))?\s*(?:async\s*\*\s*|async\s+|\*\s*)?([A-Za-z_$][\w$]*)\s*\(/
 const SERVICE_NAMESPACE = /super\(ctx, '([^']+)'(?:,\s*\{\s*namespace:\s*'([^']+)'\s*\})?\s*\)/
 
 /** Parse the wire name out of a catalog signature; an explicit alias wins. */

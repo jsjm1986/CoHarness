@@ -783,7 +783,35 @@ describe('admin JSON API', () => {
     })
 
     expect((await fetch(`${base}/admin/api/quotas?subjectType=user&subjectId=99999`, { headers: { cookie } })).status).toBe(404)
-    expect((await fetch(`${base}/admin/api/quotas?subjectType=project&subjectId=1`, { headers: { cookie } })).status).toBe(400)
+    expect((await fetch(`${base}/admin/api/quotas?subjectType=team&subjectId=1`, { headers: { cookie } })).status).toBe(400)
+  })
+
+  it('reads stored project quotas and rejects missing or malformed project subjects', async () => {
+    const { base, cookie, deps, admin } = await setup()
+    const project = await deps.projects.create({ name: 'quota-proj', createdBy: admin.id })
+    const initial = await fetch(`${base}/admin/api/quotas?subjectType=project&subjectId=${project.id}`, { headers: { cookie } })
+    expect(initial.status).toBe(200)
+    expect(await initial.json()).toEqual({ source: 'inherit', tokenLimit: null, companyCostMicrosLimit: null })
+    const writeRole = await fetch(`${base}/admin/api/quotas`, {
+      method: 'PUT', headers: { cookie, origin: base, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        subjectType: 'role', subjectId: 'user',
+        tokenLimit: 12_345, companyCostMicrosLimit: 9_000_000,
+      }),
+    })
+    expect(writeRole.status).toBe(204)
+    const inherited = await fetch(`${base}/admin/api/quotas?subjectType=project&subjectId=${project.id}`, { headers: { cookie } })
+    expect(inherited.status).toBe(200)
+    expect(await inherited.json()).toEqual({ source: 'inherit', tokenLimit: 12_345, companyCostMicrosLimit: 9_000_000 })
+    expect((await fetch(`${base}/admin/api/quotas?subjectType=project`, { headers: { cookie } })).status).toBe(400)
+    expect((await fetch(`${base}/admin/api/quotas?subjectType=project&subjectId=abc`, { headers: { cookie } })).status).toBe(400)
+    expect((await fetch(`${base}/admin/api/quotas?subjectType=project&subjectId=99999`, { headers: { cookie } })).status).toBe(404)
+  })
+
+  it('rejects unknown or conflicting query parameters on /admin/api/usage', async () => {
+    const { base, cookie } = await setup()
+    expect((await fetch(`${base}/admin/api/usage?subjectType=user&subjectId=1`, { headers: { cookie } })).status).toBe(400)
+    expect((await fetch(`${base}/admin/api/usage?userId=1&projectId=1`, { headers: { cookie } })).status).toBe(400)
   })
 
   it('reads stored role quotas and rejects malformed role subjects', async () => {
@@ -807,7 +835,7 @@ describe('admin JSON API', () => {
 
     expect((await fetch(`${base}/admin/api/quotas?subjectType=role&subjectId=owner`, { headers: { cookie } })).status).toBe(400)
     expect((await fetch(`${base}/admin/api/quotas?subjectType=role`, { headers: { cookie } })).status).toBe(400)
-    expect((await fetch(`${base}/admin/api/quotas?subjectType=project&subjectId=1`, { headers: { cookie } })).status).toBe(400)
+    expect((await fetch(`${base}/admin/api/quotas?subjectType=team&subjectId=1`, { headers: { cookie } })).status).toBe(400)
     const memberCookie = await login(base, 'worker', 'pw-12345678')
     expect((await fetch(`${base}/admin/api/quotas?subjectType=role&subjectId=user`, { headers: { cookie: memberCookie } })).status).toBe(403)
     expect((await fetch(`${base}/admin/api/quotas?subjectType=role&subjectId=user`)).status).toBe(401)

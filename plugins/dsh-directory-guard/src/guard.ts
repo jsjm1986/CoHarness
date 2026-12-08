@@ -81,6 +81,12 @@ function targetsOf(exec: GuardExecution): PathTarget[] | null {
   return []
 }
 
+function hasSandboxPermissions(exec: GuardExecution): boolean {
+  if (typeof exec.arguments !== 'object' || exec.arguments === null) return false
+  const value = (exec.arguments as { sandbox_permissions?: unknown }).sandbox_permissions
+  return typeof value === 'string' && value.trim() !== ''
+}
+
 /**
  * Decide whether one tool execution must be denied by the directory grants.
  * @param exec - the tool name and raw model arguments.
@@ -104,6 +110,9 @@ export async function decideDeny(
   if (targets === null) return `${exec.name}: missing or invalid path argument`
   if (targets.length === 0) return null
   const base = typeof cwd === 'string' ? cwd : await cwd()
+  const escalationNote = hasSandboxPermissions(exec)
+    ? ' Host directory grants cannot be widened with sandbox_permissions.'
+    : ''
 
   for (const target of targets) {
     let absolute: string
@@ -116,10 +125,10 @@ export async function decideDeny(
     }
     const mode = classify(grants, absolute)
     if (target.isWrite && mode !== 'rw') {
-      return `Write to ${absolute} is not permitted: outside your read-write directories.`
+      return `Write to ${absolute} is not permitted: outside your read-write directories.${escalationNote}`
     }
     if (!target.isWrite && mode === 'none') {
-      return `Access to ${absolute} is not permitted: outside your allowed directories.`
+      return `Access to ${absolute} is not permitted: outside your allowed directories.${escalationNote}`
     }
   }
   return null

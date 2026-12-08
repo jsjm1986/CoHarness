@@ -33,6 +33,7 @@ export class ReloadableModelAccess {
         this.snapshot = {
             defaultAllowed: false,
             userDeclaredAllowed: false,
+            hasAuthorizedRoute: false,
             routes: new Map(),
             unavailable: true,
         };
@@ -57,6 +58,12 @@ export class ReloadableModelAccess {
         if (catalog === undefined && snapshot.userDeclaredAllowed && this.userDeclared.has(target.provider)) {
             return { allowed: true, requiresPersonalCredential: true };
         }
+        if (catalog === undefined && !snapshot.hasAuthorizedRoute) {
+            return {
+                allowed: false,
+                reason: `No models are currently authorized for this account (requested "${target.provider}/${target.model}" is not in the authorized catalog).`,
+            };
+        }
         return {
             allowed: false,
             reason: `Model "${target.provider}/${target.model}" is not authorized for this account.`,
@@ -67,6 +74,7 @@ function createSnapshot(policy) {
     return {
         defaultAllowed: policy.defaultAllowed,
         userDeclaredAllowed: policy.userDeclaredAllowed,
+        hasAuthorizedRoute: policy.defaultAllowed || policy.models.some(entry => entry.allowed),
         routes: new Map(policy.models.map(entry => [`${entry.provider}\0${entry.model}`, entry.allowed])),
         unavailable: false,
     };

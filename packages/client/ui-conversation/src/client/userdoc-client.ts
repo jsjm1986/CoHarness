@@ -141,8 +141,8 @@ export function createUserDocClient(requestUrl: (url: string) => string = url =>
   return {
     list: signal => scopedRequest<UserDocListResponse>(ROOT, signal === undefined ? {} : { signal }),
     upload: (file, signal, onProgress) => {
-      const owner = address(ROOT)
-      const root = owner.replace(/[?#].*$/u, '')
+      const owner = address(`${ROOT}/uploads`)
+      const root = owner.replace(/[?#].*$/u, '').replace(/\/uploads$/u, '')
       const query = new URL(owner, 'http://dsh.internal').search
       return resumableUpload(file, '' as UserDocDirectoryIdType, signal, onProgress, {
         root, query, resumeNamespace: root === ROOT ? query : root + query,

@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for 2026-12-08-macos-darwin-coalition-runtime-ownership.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-08-macos-darwin-coalition-runtime-ownership.md
+document:
+  en: 0ee9e11458ee1f7d8d24e9d96e9602e15db4df0c
+  zh: e5fb8b4bb56a484e0b0246fdb35cf6db58535c04
+/agent-note-macos-launchd-and-xnu-coalition-runtime-ownership:
+  en: c107d34622b29303
+  zh: 5a2067abf17d940d
+/agent-note-macos-launchd-and-xnu-coalition-runtime-ownership/problem:
+  en: 4836d5a3432b684e
+  zh: 20381768e4209ad9
+/agent-note-macos-launchd-and-xnu-coalition-runtime-ownership/decision:
+  en: 01f6d374e528a65e
+  zh: 3e05130b8124f308
+/agent-note-macos-launchd-and-xnu-coalition-runtime-ownership/alternatives-considered:
+  en: 092f0a1f24ff61fb
+  zh: 562746c0fb69dc9e
+/agent-note-macos-launchd-and-xnu-coalition-runtime-ownership/consequences:
+  en: 956d3085d8c9b7bc
+  zh: a3c4d01f49dcac53
+/agent-note-macos-launchd-and-xnu-coalition-runtime-ownership/verification:
+  en: 74fb66fd70b9646e
+  zh: 3a8eb0ed8a2db239

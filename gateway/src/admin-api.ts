@@ -1889,6 +1889,16 @@ async function dispatch(
         await reply.json(200, await deps.governance.roleQuota(subjectId))
         return true
       }
+      if (subjectType === 'project') {
+        if (subjectId === null) { await reply.error(400, 'project quota subject required'); return true }
+        const projectId = positiveId(subjectId)
+        if (projectId === null) { await reply.error(400, 'invalid project quota subject'); return true }
+        if (await deps.projects.getById(projectId) === null) {
+          await reply.error(404, 'project not found'); return true
+        }
+        await reply.json(200, await deps.governance.projectQuota(projectId))
+        return true
+      }
       await reply.error(400, 'invalid quota subject'); return true
     }
     if (method !== 'PUT') return false
@@ -1913,15 +1923,23 @@ async function dispatch(
   if (pathname === '/admin/api/usage') {
     if (deps.governance === undefined || method !== 'GET') return false
     const query = new URL(req.url ?? '/', 'http://x').searchParams
+    for (const key of query.keys()) {
+      if (key !== 'month' && key !== 'projectId' && key !== 'userId') {
+        await reply.error(400, `unknown usage query parameter: ${key}`); return true
+      }
+    }
     const month = query.get('month') ?? undefined
     const requestedProject = query.get('projectId')
+    const requested = query.get('userId')
+    if (requestedProject !== null && requested !== null) {
+      await reply.error(400, 'cannot filter usage by both projectId and userId'); return true
+    }
     if (requestedProject !== null) {
       const projectId = positiveId(requestedProject)
       if (projectId === null) { await reply.error(400, 'invalid projectId'); return true }
       if (await deps.projects.getById(projectId) === null) { await reply.error(404, 'project not found'); return true }
       await reply.json(200, await deps.governance.summary({ kind: 'project', id: projectId }, month)); return true
     }
-    const requested = query.get('userId')
     if (requested !== null) {
       const userId = positiveId(requested)
       if (userId === null) { await reply.error(400, 'invalid userId'); return true }

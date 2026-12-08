@@ -95,7 +95,11 @@ async function harness(options: HarnessOptions = {}) {
     async createAgent(_ownerCtx, createOptions) {
       const session = ctx.sessions.create(
         createOptions.sessionId,
-        createOptions.meta === undefined ? {} : { meta: createOptions.meta },
+        {
+          ...(createOptions.meta === undefined ? {} : { meta: createOptions.meta }),
+          ...(createOptions.seed === undefined ? {} : { seed: createOptions.seed }),
+          ...(createOptions.inheritedEventCount === undefined ? {} : { inheritedEventCount: createOptions.inheritedEventCount }),
+        },
       )
       const agent = stubAgent(session)
       const agentCtx = ctx.extend({ agent })
@@ -327,5 +331,58 @@ describe('live session re-admission', () => {
     expect(response.result.error.code).toBe('ssh/forbidden')
     expect(ctx.agents.get(SessionId('cold3'))).toBeUndefined()
     expect(mountedRealms).toEqual([])
+  })
+
+  it('surfaces structured SSH stage and diagnostic reason when mounting fails', async () => {
+    const { SshExecutionError } = await import('../src/ssh-execution.ts')
+    const resolve = vi.fn(() => Promise.reject(new SshExecutionError('connect', 41, 'SSH helper digest differs from the configured artifact')))
+    const { api } = await harness({ presets: ['standard'], resolve })
+
+    const created = await api.sessions.create(request({ sessionId: SessionId('diag1'), sshTarget: 41 }))
+    expect(created.result.ok).toBe(false)
+    if (created.result.ok) throw new Error('unreachable')
+    expect(created.result.error.code).toBe('internal')
+    expect(created.result.error.message).toContain('SSH target 41 connect failed')
+    expect(created.result.error.message).toContain('SSH helper digest differs')
+  })
+
+  it('surfaces structured SSH diagnostics on session.fork and session.updateQueue', async () => {
+    const { SshExecutionError } = await import('../src/ssh-execution.ts')
+    const grant = new AbortController()
+    let fail = false
+    const resolve = vi.fn(() => fail
+      ? Promise.reject(new SshExecutionError('authorization', 41, 'SSH target authorization failed: unreachable'))
+      : Promise.resolve({ userId: 7, config: { host: 'h' }, signal: grant.signal }))
+    const { api, ctx } = await harness({ presets: ['standard'], resolve })
+    ctx.provide('workspaceRegistry', { list: () => [], archivedSessionIds: [] } as never)
+
+    const created = await api.sessions.create(request({ sessionId: SessionId('fork-src'), sshTarget: 41 }))
+    expect(created.result.ok).toBe(true)
+    const live = ctx.agents.get(SessionId('fork-src'))!
+    live.session.append('turn/start', { turn: 0 })
+    live.session.append('turn/end', { turn: 0, reason: { kind: 'interrupted' } })
+    Object.assign(live, {
+      inbox: {
+        nextTurn: [{ id: 'item-1' }],
+        nextStep: [],
+      },
+    })
+
+    fail = true
+    const forked = await api.sessions.fork(request({ sessionId: SessionId('fork-src') }))
+    expect(forked.result.ok).toBe(false)
+    if (forked.result.ok) throw new Error('unreachable')
+    expect(forked.result.error.code).toBe('internal')
+    expect(forked.result.error.message).toContain('SSH target 41 authorization failed')
+
+    const updated = await api.sessions.updateQueue(request({
+      sessionId: SessionId('fork-src'),
+      itemId: 'item-1' as never,
+      action: { kind: 'edit', content: [{ type: 'text', text: 'next' }] },
+    }))
+    expect(updated.result.ok).toBe(false)
+    if (updated.result.ok) throw new Error('unreachable')
+    expect(updated.result.error.code).toBe('internal')
+    expect(updated.result.error.message).toContain('SSH target 41 authorization failed')
   })
 })

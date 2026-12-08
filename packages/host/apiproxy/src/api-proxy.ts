@@ -73,7 +73,7 @@ import {
   ColdSummaryCache, DEFAULT_COLD_SUMMARY_CACHE_MAX_BYTES, DEFAULT_COLD_SUMMARY_CACHE_MAX_ENTRIES,
 } from './cold-summary-cache.ts'
 import type { ColdSessionSummary } from './cold-summary-cache.ts'
-import { ensureSshRealm, sshRealmKey } from './ssh-execution.ts'
+import { ensureSshRealm, SshExecutionError, sshRealmKey } from './ssh-execution.ts'
 // Type-only: resolves the optional permission-default owner notified after
 // the browser confirms and the Host verifies a Workspace blank reuse target.
 import type {} from '@deepseek-ai/dsh-permission-presets'
@@ -262,6 +262,8 @@ export const PROJECT_TYPERT_PROCESS_WIDE_READS: ReadonlySet<string> = new Set([
   'pluginRegistryProbe/fastest',
   'speech/catalog',
   'speech/follow',
+  // Streams read-only MCP server runtime status views (no credentials).
+  'mcpManager/watch',
   // Streams the caller's own access grants — the service scopes rows to the
   // calling principal itself.
   'remoteAccess/follow',
@@ -2717,6 +2719,27 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
     throw new SessionSshTargetConflict(sessionId, requested, existing)
   }
 
+  /** Map SSH authorization, availability, and connection failures to wire RPC errors with diagnostics. */
+  function sshRpcError(error: unknown, operation: string): RpcError | undefined {
+    const remote = remoteErrorOf(error)
+    if (remote !== undefined && remote.code === 'ssh/forbidden') {
+      return { code: 'ssh/forbidden', message: remote.message, details: {} }
+    }
+    if (error instanceof SshExecutionUnavailable) {
+      ctx.logger.warn(`SSH execution unavailable during ${operation}: ${error.message}`)
+      return { code: 'internal', message: error.message, details: {} }
+    }
+    if (error instanceof SshExecutionError) {
+      ctx.logger.warn(`SSH target ${error.targetId} ${error.stage} failed during ${operation}: ${error.message}`, error)
+      return {
+        code: 'internal',
+        message: `SSH target ${error.targetId} ${error.stage} failed: ${error.message}`,
+        details: {},
+      }
+    }
+    return undefined
+  }
+
   /**
    * Re-resolve the caller's SSH qualification before a live bound Agent is
    * handed over. The realm mount was authorized by the FIRST joiner's grant;
@@ -4836,12 +4859,8 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
               },
             })
           }
-          // SSH qualification denials surface their declared wire code instead
-          // of folding into `internal`, matching the Typert channel's code.
-          const remote = remoteErrorOf(error)
-          if (remote !== undefined && remote.code === 'ssh/forbidden') {
-            return err(request, { code: 'ssh/forbidden', message: remote.message, details: {} })
-          }
+          const sshError = sshRpcError(error, 'session.create')
+          if (sshError !== undefined) return err(request, sshError)
           if (error instanceof SubagentSessionOwnership) {
             return err(request, subagentOwnershipError(error.sessionId))
           }
@@ -4850,7 +4869,6 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           if (error instanceof Error && error.name === 'SessionAlreadyOwnedError') {
             return err(request, { code: 'session-writer-held', message: error.message, details: { sessionId } })
           }
-          if (error instanceof SshExecutionUnavailable) return err(request, { code: 'internal', message: error.message, details: {} })
           ctx.logger.warn('Could not create the Session.', error)
           return err(request, {
             code: 'internal',
@@ -5404,8 +5422,8 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         // those tools, and composing anything else would strand the tool calls
         // it already carries. Now that no model-facing row sits in the host
         // plane, composing nothing would leave the child with no tools at all.
-        const forkComposition = await composeAgent(resolveSessionPreset(source), source.header.sshTarget)
         try {
+          const forkComposition = await composeAgent(resolveSessionPreset(source), source.header.sshTarget)
           sessionOwner.own(await ctx.agents.create({
             sessionId: childId,
             seed: events.slice(0, cut),
@@ -5426,6 +5444,8 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             },
           }))
         } catch (error: unknown) {
+          const sshError = sshRpcError(error, 'session.fork')
+          if (sshError !== undefined) return err(request, sshError)
           ctx.logger.warn('Could not fork the Session.', error)
           return err(request, {
             code: 'internal',
@@ -5801,8 +5821,8 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         }
         if (action.kind !== 'remove') {
           try { await assertLiveSshAdmission(agent) } catch (error: unknown) {
-            const remote = remoteErrorOf(error)
-            if (remote?.code === 'ssh/forbidden') return err(request, { code: 'ssh/forbidden', message: remote.message, details: {} })
+            const sshError = sshRpcError(error, 'session.updateQueue')
+            if (sshError !== undefined) return err(request, sshError)
             throw error
           }
         }

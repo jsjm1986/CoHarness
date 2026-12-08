@@ -13,6 +13,8 @@ Linux 用户级 systemd 管理器可用时，新本地分配会在私有所有�
 
 Windows 新本地分配记录 `nativeRange=windows-job`，要求在创建任何 Runtime 进程前持有关闭即终止的专用 Job。宿主 Job 的策略禁止分配时，启动会失败。已发布监督进程却缺少专用 Job 证据的旧 Windows 分配会保留占用，直到确认内核已重新启动。同次系统启动中重启 Gateway 进程仍会保留该代次的占用。
 
+具备可用每用户 `launchd` coalition 的 macOS 新本地分配会记录 `nativeRange=darwin-coalition` 及不可变的内核 64 位 `darwinCoalitionId`。监督进程运行在瞬态 `user/<uid>` `Background` 任务（`AbandonProcessGroup=false`）中，将 Runtime 及 `setsid()` 或重新托管的后代收容在同一内核 coalition 内。恢复会在同次启动中自动卸载瞬态标签并终止剩余 coalition 成员，无需重启宿主机。参见 [macOS coalition 决策](../../../../.agents/notes/implemented/architecture/2026-12-08-macos-darwin-coalition-runtime-ownership.zh.md)。
+
 macOS 和 Linux 仅按组管理的分配需要原监督进程留下停机记录，并确认进程组已消失。缺少该记录时，重启 Gateway 仍保留分配占用，保存阶段为 `stopped` 的旧记录同样适用。确认宿主机已重启后结算该代次。原生所有权不会增加文件系统隔离。已发布 Session 代际和 PostgreSQL 数据库结构不变。
 
 后备 POSIX 终端清理会拒绝不完整或未经确认的进程表观察，并保留已知后代身份，包括根进程退出之后。先恢复进程表访问，再重试清理，然后才可回收容量。自定义 POSIX 检查器仅在进程表读取完整时声明 `complete: true`。Windows 直接检查各进程身份，并拒绝身份不可读或进程枚举失败；恢复查询权限后再重试清理。参见[观察决策](../../../../.agents/notes/implemented/bug-fix/2026-10-29-incomplete-process-group-observation.zh.md)。

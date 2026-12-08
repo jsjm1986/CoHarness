@@ -25,6 +25,7 @@ export const localBootstrapSchema = z.object({
   command: z.array(z.string()).min(1), cwd: absolute, dshHome: absolute,
   env: z.record(z.string(), z.string()), credential: z.string(),
   linuxScopeMode: z.enum(['literal-option', 'literal-default']).optional(),
+  darwinGatewayCoalitionId: z.string().regex(/^[1-9]\d*$/u).optional(),
   reportTiming: z.literal(true).optional(),
   logCapBytes: z.number().int().positive().safe(), controlTimeoutMs: z.number().int().min(1).max(2_147_483_647),
 }).strict()

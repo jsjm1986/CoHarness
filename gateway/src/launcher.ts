@@ -10,16 +10,24 @@
  * InstanceManager prepares assigned Linux project-profile ownership before invoking the driver.
  */
 import { spawn, type ChildProcess } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { rm } from 'node:fs/promises'
+import { open, rm } from 'node:fs/promises'
+import { createServer as createHttpServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { GatewayConfig } from './config.ts'
 import { scrubbedGatewayChildEnv } from './child-environment.ts'
 import { runGatewayChildCommand } from './child-command.ts'
 import { LocalRuntimeControl } from './local-runtime-control.ts'
-import { LocalRuntimeOwnerStore,localRuntimeOwnerStores } from './local-runtime-owner.ts'
+import {
+  LocalRuntimeOwnerStore, localRuntimeOwnerStores, pruneSupersededPreviousBootRecords,
+  type LocalRuntimeOwnerLease, type LocalRuntimeOwnerRecord,
+} from './local-runtime-owner.ts'
+import {
+  bootstrapLocalDarwinSupervisor, localDarwinLaunchdLabel, probeLocalDarwinCoalition,
+  type LocalDarwinCoalitionProbe,
+} from './local-runtime-darwin.ts'
 import { probeLocalLinuxScope } from './local-runtime-linux.ts'
 import { localBootstrapMessage, localKernelBootId, localSupervisorStagesSchema } from './local-runtime-protocol.ts'
 import { nodeControlPaths } from './node-control-paths.ts'
@@ -128,11 +136,12 @@ export interface Launcher {
   assertQuiescent?(runtime:Pick<RuntimeProcessIdentity,'kind'|'ownerId'|'runtimeKey'>):Promise<void>
 }
 
-/** Local POSIX driver with independently recoverable generation ownership. */
+/** Local driver with independently recoverable generation ownership. */
 export class LocalLauncher implements Launcher {
   readonly instancesOutliveGateway = false
   private readonly homes = new Map<string, LocalRuntimeControl>()
   private cachedBootId: string | undefined
+  private cachedDarwinProbe: LocalDarwinCoalitionProbe | null | undefined
 
   constructor(private readonly cfg: GatewayConfig) {}
 
@@ -170,6 +179,9 @@ export class LocalLauncher implements Launcher {
         throw error
       })
       this.cachedBootId = bootId
+      await pruneSupersededPreviousBootRecords(nodeControlPaths(this.cfg.stateRoot).localRuntime, bootId).catch((error: unknown) => {
+        console.warn('[gateway] superseded previous-boot Runtime record cleanup failed', { error })
+      })
     }
     timing?.mark('localBootIdReady')
     const control = this.control(runtime)
@@ -179,12 +191,31 @@ export class LocalLauncher implements Launcher {
     try {
       timing?.mark('localLeaseAcquired')
       const linuxScopeMode = await probeLocalLinuxScope(this.cfg.upstreamTimeoutMs, runtime.signal)
-      const nativeRange = process.platform === 'win32' ? 'windows-job' : linuxScopeMode === undefined ? undefined : 'linux-slice'
+      let darwinProbe: LocalDarwinCoalitionProbe | undefined
+      if (process.platform === 'darwin') {
+        if (this.cachedDarwinProbe === undefined) {
+          const probed = await probeLocalDarwinCoalition(this.cfg.upstreamTimeoutMs, runtime.signal).catch((error: unknown) => {
+            if (runtime.signal?.aborted) throw new RuntimeCapacityError('cancelled')
+            throw error
+          })
+          if (runtime.signal?.aborted) throw new RuntimeCapacityError('cancelled')
+          this.cachedDarwinProbe = probed ?? null
+        }
+        darwinProbe = this.cachedDarwinProbe ?? undefined
+      }
+      const nativeRange = process.platform === 'win32'
+        ? 'windows-job'
+        : linuxScopeMode !== undefined
+          ? 'linux-slice'
+          : darwinProbe !== undefined
+            ? 'darwin-coalition'
+            : undefined
       const record = await lease.create(bootId, nativeRange)
       timing?.mark('localReservationWritten')
       const spec = localBootstrapMessage({
         kind: 'start', directory: control.store.directory, identity: control.store.identity, record,
         ...linuxScopeMode === undefined ? {} : { linuxScopeMode },
+        ...darwinProbe === undefined ? {} : { darwinGatewayCoalitionId: darwinProbe.gatewayCoalitionId },
         ...timing === undefined ? {} : { reportTiming: true },
         command: this.cfg.dshCommand.map(a => a.replaceAll('{port}', String(runtime.port))),
         cwd: runtime.homePath, dshHome: runtime.dshHome, credential: runtime.gatewayCredential,
@@ -207,51 +238,70 @@ export class LocalLauncher implements Launcher {
       })
       const source = import.meta.url.endsWith('.ts')
       const entry = fileURLToPath(new URL(`./local-runtime-supervisor.${source ? 'ts' : 'js'}`, import.meta.url))
+      const supervisorArgs = [...(source ? ['--import', import.meta.resolve('tsx/esm')] : []), entry, String(this.cfg.readinessTimeoutMs)]
+      const supervisorEnv = {
+        ...scrubbedGatewayChildEnv(),
+        NODE_COMPILE_CACHE: join(this.cfg.stateRoot, 'compile-cache'),
+        TSX_TSCONFIG_PATH: fileURLToPath(new URL('../tsconfig.run.json', import.meta.url)),
+      }
       await runtime.beforeAllocation?.()
       if (await control.store.cancelled() || runtime.signal?.aborted) throw new RuntimeCapacityError('cancelled')
-      allocationAttempted = true
-      // Windows cannot inherit the lease descriptor: the supervisor claims the
-      // named-pipe lease itself, so no fd slot is passed and the launcher
-      // releases its pipe as soon as the bootstrap is delivered.
-      const stdio: ('ignore' | 'ipc' | number)[] = ['ignore', 'ignore', 'ignore', 'ipc']
-      if (process.platform !== 'win32') stdio.push(lease.fd)
-      timing?.mark('localSupervisorSpawnStarted')
-      const child = supervisor = spawn(process.execPath, [...(source ? ['--import', import.meta.resolve('tsx/esm')] : []), entry, String(this.cfg.readinessTimeoutMs)], {
-        cwd: this.cfg.dshRepoRoot, detached: true, stdio,
-        env: {
-          ...scrubbedGatewayChildEnv(),
-          NODE_COMPILE_CACHE: join(this.cfg.stateRoot, 'compile-cache'),
-          TSX_TSCONFIG_PATH: fileURLToPath(new URL('../tsconfig.run.json', import.meta.url)),
-        },
-      })
-      if (timing !== undefined && child.pid !== undefined) timing.mark('localSupervisorSpawned')
-      const exited = new Promise<void>(resolve => child.once('exit', () => resolve()))
-      const diagnostic = await new Promise<{ stages: unknown } | undefined>((resolve, reject) => {
-        const aborted = () => failed(new RuntimeCapacityError('cancelled'))
-        const settled = () => { clearTimeout(timer); runtime.signal?.removeEventListener('abort', aborted) }
-        const failed = (error: unknown) => { settled(); reject(error) }
-        const timer = setTimeout(() => failed(new Error('Local runtime supervisor startup timed out')), this.cfg.readinessTimeoutMs)
-        child.once('error', failed)
-        child.once('exit', () => failed(new Error('Local runtime supervisor exited during startup')))
-        child.on('message', (message: unknown) => {
-          if (typeof message === 'object' && message !== null && 'kind' in message
-            && 'nonce' in message && message.nonce === record.nonce) {
-            if (message.kind === 'windows-job-unavailable') {
-              failed(new Error('Windows Runtime start requires an available dedicated Job Object'))
-              return
+      let diagnostic: { stages: unknown } | undefined
+      let exited: Promise<void> | undefined
+      if (nativeRange === 'darwin-coalition') {
+        diagnostic = await this.launchDarwinSupervisor({
+          directory: control.store.directory,
+          record,
+          spec,
+          lease,
+          command: [process.execPath, ...supervisorArgs],
+          cwd: this.cfg.dshRepoRoot,
+          env: supervisorEnv,
+          timing,
+          signal: runtime.signal,
+          onAllocated: () => { allocationAttempted = true },
+        })
+      } else {
+        allocationAttempted = true
+        // Windows cannot inherit the lease descriptor: the supervisor claims the
+        // named-pipe lease itself, so no fd slot is passed and the launcher
+        // releases its pipe as soon as the bootstrap is delivered.
+        const stdio: ('ignore' | 'ipc' | number)[] = ['ignore', 'ignore', 'ignore', 'ipc']
+        if (process.platform !== 'win32') stdio.push(lease.fd)
+        timing?.mark('localSupervisorSpawnStarted')
+        const child = supervisor = spawn(process.execPath, supervisorArgs, {
+          cwd: this.cfg.dshRepoRoot, detached: true, stdio, env: supervisorEnv,
+        })
+        if (timing !== undefined && child.pid !== undefined) timing.mark('localSupervisorSpawned')
+        exited = new Promise<void>(resolve => child.once('exit', () => resolve()))
+        diagnostic = await new Promise<{ stages: unknown } | undefined>((resolve, reject) => {
+          const aborted = () => failed(new RuntimeCapacityError('cancelled'))
+          const settled = () => { clearTimeout(timer); runtime.signal?.removeEventListener('abort', aborted) }
+          const failed = (error: unknown) => { settled(); reject(error) }
+          const timer = setTimeout(() => failed(new Error('Local runtime supervisor startup timed out')), this.cfg.readinessTimeoutMs)
+          child.once('error', failed)
+          child.once('exit', () => failed(new Error('Local runtime supervisor exited during startup')))
+          child.on('message', (message: unknown) => {
+            if (typeof message === 'object' && message !== null && 'kind' in message
+              && 'nonce' in message && message.nonce === record.nonce) {
+              if (message.kind === 'windows-job-unavailable') {
+                failed(new Error('Windows Runtime start requires an available dedicated Job Object'))
+                return
+              }
+              if (message.kind !== 'ready') return
+              settled()
+              resolve(spec.reportTiming === true && 'localSupervisorStagesMs' in message ? { stages: message.localSupervisorStagesMs } : undefined)
             }
-            if (message.kind !== 'ready') return
-            settled()
-            resolve(spec.reportTiming === true && 'localSupervisorStagesMs' in message ? { stages: message.localSupervisorStagesMs } : undefined)
-          }
+          })
+          runtime.signal?.addEventListener('abort', aborted, { once: true })
+          if (runtime.signal?.aborted) aborted()
+          else child.send(spec, error => {
+            if (error !== null) failed(error)
+            else if (process.platform === 'win32') void lease.close()
+          })
         })
-        runtime.signal?.addEventListener('abort', aborted, { once: true })
-        if (runtime.signal?.aborted) aborted()
-        else child.send(spec, error => {
-          if (error !== null) failed(error)
-          else if (process.platform === 'win32') void lease.close()
-        })
-      })
+        child.unref()
+      }
       if (timing !== undefined) {
         timing.mark('localSupervisorReady')
         if (diagnostic !== undefined) {
@@ -260,10 +310,9 @@ export class LocalLauncher implements Launcher {
         }
       }
       if (runtime.signal?.aborted) throw new RuntimeCapacityError('cancelled')
-      child.unref()
       await lease.close()
       this.homes.set(runtime.dshHome, control)
-      return Object.assign(control, { exited })
+      return exited === undefined ? control : Object.assign(control, { exited })
     } catch (error) {
       const failures: unknown[] = [error]
       try { if (supervisor?.connected) supervisor.disconnect() } catch (failure) { failures.push(failure) }
@@ -275,6 +324,152 @@ export class LocalLauncher implements Launcher {
       }
       if (failures.length > 1) throw new AggregateError(failures, 'Local runtime startup and descriptor cleanup failed')
       throw error
+    }
+  }
+
+  private async launchDarwinSupervisor(options: {
+    directory: string
+    record: LocalRuntimeOwnerRecord
+    spec: ReturnType<typeof localBootstrapMessage>
+    lease: LocalRuntimeOwnerLease
+    command: readonly string[]
+    cwd: string
+    env: Record<string, string>
+    timing: RuntimeLaunchTiming | undefined
+    signal: AbortSignal | undefined
+    onAllocated: () => void
+  }): Promise<{ stages: unknown } | undefined> {
+    const bootstrapToken = randomBytes(32).toString('base64url')
+    const expectedAuth = Buffer.from(`Bearer ${bootstrapToken}`)
+    const bootstrapTokenPath = join(options.directory, `.bootstrap-${randomUUID()}.token`)
+    const tokenHandle = await open(bootstrapTokenPath, 'wx', 0o600)
+    try { await tokenHandle.writeFile(`${bootstrapToken}\n`, 'utf8') } finally { await tokenHandle.close() }
+
+    let bootstrapServed = false
+    let settled = false
+    let settleCleanup: (() => void) | undefined
+    let resolveReady!: (value: { stages: unknown } | undefined) => void
+    let rejectReady!: (error: unknown) => void
+    const readyPromise = new Promise<{ stages: unknown } | undefined>((resolve, reject) => {
+      resolveReady = resolve
+      rejectReady = reject
+    })
+    readyPromise.catch(() => {
+      // Prevent unhandled rejection if bootstrap or abort rejects before readyPromise is awaited.
+    })
+    const finishSuccess = (value: { stages: unknown } | undefined): void => {
+      if (settled) return
+      settled = true
+      settleCleanup?.()
+      resolveReady(value)
+    }
+    const finishFailure = (error: unknown): void => {
+      if (settled) return
+      settled = true
+      settleCleanup?.()
+      rejectReady(error)
+    }
+
+    const handleBootstrapRequest = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
+      const supplied = Buffer.from(request.headers.authorization ?? '')
+      if (request.method !== 'POST' || (request.url !== '/bootstrap' && request.url !== '/ready')
+        || supplied.length !== expectedAuth.length || !timingSafeEqual(supplied, expectedAuth)) {
+        response.writeHead(403, { connection: 'close' }).end()
+        request.resume()
+        return
+      }
+      const chunks: Buffer[] = []
+      let bytes = 0
+      for await (const chunk of request) {
+        bytes += Buffer.byteLength(chunk as Buffer)
+        if (bytes > 65_536) {
+          response.writeHead(413, { connection: 'close' }).end()
+          request.destroy()
+          return
+        }
+        chunks.push(Buffer.from(chunk as Buffer))
+      }
+      if (request.url === '/bootstrap') {
+        if (bootstrapServed) {
+          response.writeHead(403, { connection: 'close' }).end()
+          return
+        }
+        bootstrapServed = true
+        try {
+          await options.lease.close()
+        } catch (closeError) {
+          response.writeHead(500, { connection: 'close' }).end()
+          finishFailure(closeError)
+          return
+        }
+        const body = JSON.stringify(options.spec)
+        response.writeHead(200, {
+          'content-type': 'application/json',
+          'content-length': Buffer.byteLength(body),
+          connection: 'close',
+        }).end(body)
+        return
+      }
+      let parsed: unknown
+      try { parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')) } catch {
+        response.writeHead(400, { connection: 'close' }).end()
+        return
+      }
+      if (typeof parsed !== 'object' || parsed === null || !('kind' in parsed) || !('nonce' in parsed)
+        || parsed.kind !== 'ready' || parsed.nonce !== options.record.nonce) {
+        response.writeHead(400, { connection: 'close' }).end()
+        return
+      }
+      response.writeHead(200, { 'content-type': 'application/json', connection: 'close' }).end('{"ok":true}')
+      finishSuccess(options.spec.reportTiming === true && 'localSupervisorStagesMs' in parsed
+        ? { stages: parsed.localSupervisorStagesMs } : undefined)
+    }
+
+    const server = createHttpServer((request, response) => {
+      void handleBootstrapRequest(request, response).catch(() => response.destroy())
+    })
+    server.requestTimeout = this.cfg.readinessTimeoutMs
+    server.headersTimeout = this.cfg.readinessTimeoutMs
+    server.keepAliveTimeout = Math.min(this.cfg.readinessTimeoutMs, 1000)
+    server.maxConnections = 4
+
+    try {
+      await new Promise<void>((resolve, reject) => {
+        server.once('error', reject)
+        server.listen(0, '127.0.0.1', () => { server.off('error', reject); resolve() })
+      })
+      const address = server.address()
+      if (address === null || typeof address === 'string') throw new Error('Local runtime bootstrap endpoint is unavailable')
+      const aborted = () => finishFailure(new RuntimeCapacityError('cancelled'))
+      const timer = setTimeout(() => finishFailure(new Error('Local runtime supervisor startup timed out')), this.cfg.readinessTimeoutMs)
+      settleCleanup = () => {
+        clearTimeout(timer)
+        options.signal?.removeEventListener('abort', aborted)
+      }
+      options.signal?.addEventListener('abort', aborted, { once: true })
+      if (options.signal?.aborted) throw new RuntimeCapacityError('cancelled')
+      options.onAllocated()
+      options.timing?.mark('localSupervisorSpawnStarted')
+      await bootstrapLocalDarwinSupervisor({
+        directory: options.directory,
+        label: localDarwinLaunchdLabel(options.record),
+        command: options.command,
+        cwd: options.cwd,
+        env: {
+          ...options.env,
+          DSH_BOOTSTRAP_URL: `http://127.0.0.1:${address.port}/`,
+          DSH_BOOTSTRAP_TOKEN_FILE: bootstrapTokenPath,
+        },
+        timeoutMs: this.cfg.readinessTimeoutMs,
+        signal: options.signal,
+      })
+      options.timing?.mark('localSupervisorSpawned')
+      return await readyPromise
+    } finally {
+      settleCleanup?.()
+      server.closeAllConnections?.()
+      await new Promise<void>(resolve => server.close(() => resolve()))
+      await rm(bootstrapTokenPath, { force: true })
     }
   }
 }

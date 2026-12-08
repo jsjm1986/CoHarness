@@ -36,6 +36,7 @@ gateway/lib/execution-identity.js
 gateway/lib/index.js
 gateway/lib/launch-stamp.js
 gateway/lib/launcher.js
+gateway/lib/local-runtime-darwin.js
 gateway/lib/local-runtime-supervisor.js
 gateway/lib/node-config-cli.js
 gateway/lib/node-content-file-relocation.js

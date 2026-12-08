@@ -560,3 +560,22 @@ it('settles a paused request on unload after another consumer closes its stream'
     rmSync(home, { recursive: true, force: true })
   }
 })
+
+it('reports clearly when zero models are authorized and an unlisted fallback route is queried', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'dsh-gov-zero-models-'))
+  process.env.DSH_HOME = home
+  policy(home, false)
+  const ctx = new Context()
+  try {
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(Governance)
+    const access = ctx.get('modelAccess')
+    expect(access?.decide({ provider: 'deepseek-official', model: 'deepseek-flash' })).toEqual({
+      allowed: false,
+      reason: 'No models are currently authorized for this account (requested "deepseek-official/deepseek-flash" is not in the authorized catalog).',
+    })
+  } finally {
+    await ctx.fiber.dispose()
+    rmSync(home, { recursive: true, force: true })
+  }
+})

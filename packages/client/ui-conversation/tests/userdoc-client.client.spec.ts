@@ -27,8 +27,29 @@ describe('conversation user-document client errors', () => {
       const client = createUserDocClient(address)
       await expect(client.upload(new File(['report'], 'report.txt'))).rejects.toThrow('fixture complete')
       const options = upload.mock.calls[0]?.[4]
+      expect(address).toHaveBeenCalledWith('/api/documents/uploads')
       expect(options).toMatchObject({ root: 'https://gateway.example/proxy/api/documents', query: '?owner=reader' })
       expect(address).toHaveBeenCalledTimes(1)
+    } finally { upload.mockRestore() }
+  })
+
+  it('routes scoped Gateway composer uploads through the transfer upload endpoint', async () => {
+    const helper = await import('@deepseek-ai/dsh-client-userdoc-upload')
+    const upload = vi.spyOn(helper, 'resumableUpload').mockRejectedValue(new Error('fixture complete'))
+    try {
+      const address = vi.fn((path: string) => (
+        path.startsWith('/api/documents/uploads')
+          ? '/api/documents/transfer/uploads?scope=project%3A35'
+          : '/api/documents/scope?scope=project%3A35'
+      ))
+      const client = createUserDocClient(address)
+      await expect(client.upload(new File(['report'], 'report.txt'))).rejects.toThrow('fixture complete')
+      expect(address).toHaveBeenCalledWith('/api/documents/uploads')
+      expect(upload.mock.calls[0]?.[4]).toMatchObject({
+        root: '/api/documents/transfer',
+        query: '?scope=project%3A35',
+        resumeNamespace: '/api/documents/transfer?scope=project%3A35',
+      })
     } finally { upload.mockRestore() }
   })
 

@@ -111,9 +111,14 @@
 
     # Storage mode follows the inherited credential channel before concurrent
     # plugins mount. Environment-file values cannot select managed storage.
+    # Pin standalone local documents under `$DSH_HOME/documents` so `DSH_HOME`
+    # isolates document storage and macOS case-insensitive APFS never aliases
+    # the user's personal `~/Documents` folder.
     # The HTTP consumer registers streaming routes through Connection.
     - id: userdoc-local
       name: '@deepseek-ai/dsh-userdoc-local'
+      config:
+        uploadRoot: !!js dshHomePath('documents')
       disabled: !!js >-
         ['DSH_GATEWAY_CREDENTIAL_FD', 'DSH_GATEWAY_CREDENTIAL_FILE'].some(name => {
           const launch = ctx.get('launchEnvironment');

@@ -1,4 +1,4 @@
-import { DefaultSpillDirectory, logSpillFailure, OutputCollector, type SpillOptions } from '../src/output.ts'
+import { decodeCollectedOutput, DefaultSpillDirectory, logSpillFailure, OutputCollector, windowsFallbackEncoding, type SpillOptions } from '../src/output.ts'
 import { spawn as nodeSpawn, spawnSync as nodeSpawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -1593,5 +1593,244 @@ describe('environment and spill-file hardening', () => {
     setTimeout(() => { controller.abort() }, 50)
     const result = await running.done
     expect(result.signal).toBe(process.platform === 'win32' ? null : 'SIGTERM')
+  })
+})
+
+describe('fallback POSIX descendant tracking (setsid escapees)', () => {
+  it.skipIf(process.platform === 'win32')('escalates to kill a TERM-trapping detached grandchild in a new session', async () => {
+    const pidFile = join(spillDir, `setsid-escapee-${Date.now()}.pid`)
+    const grandchildScript = [
+      'const fs = require("node:fs");',
+      'process.on("SIGTERM", () => {});',
+      'fs.writeFileSync(process.env.DSH_ESCAPEE_PID_FILE, String(process.pid));',
+      'setInterval(() => {}, 1000);',
+    ].join('')
+    const parentScript = [
+      'const { spawn } = require("node:child_process");',
+      'const child = spawn(process.execPath, ["-e", process.env.DSH_GRANDCHILD_SCRIPT], {',
+      '  detached: true,',
+      '  stdio: "ignore",',
+      '  env: process.env,',
+      '});',
+      'child.unref();',
+      'setInterval(() => {}, 1000);',
+    ].join('')
+    const running = spawnSubprocess({
+      argv: [process.execPath, '-e', parentScript],
+      cwd: process.cwd(),
+      stdio: {
+        stdin: 'ignore',
+        stdout: { maxBytes: 4096 },
+        stderr: { maxBytes: 4096 },
+      },
+      graceMs: 120,
+      env: {
+        DSH_ESCAPEE_PID_FILE: pidFile,
+        DSH_GRANDCHILD_SCRIPT: grandchildScript,
+      },
+    })
+    const grandchildPid = await waitForPidFile(pidFile)
+    try {
+      running.terminate()
+      await running.done
+      await expect(running.waitForExit()).resolves.toBe(true)
+      await waitGone(grandchildPid)
+    } finally {
+      try { process.kill(grandchildPid, 'SIGKILL') } catch { /* Already reaped by fallbackOwner. */ }
+    }
+  })
+
+  it('tracks, escalates, and prunes injected descendants through snapshot and signal failures', async () => {
+    const signalled: Array<{ pid: number; signal: 'SIGTERM' | 'SIGKILL' }> = []
+    const escapee = { pid: 9001, started: 't1' }
+    const deadTracked = { pid: 9002, started: 't2' }
+    const childOfEscapee = { pid: 9003, started: 't3' }
+    let escapeeAlive = true
+    let childAlive = true
+    let failNextAliveCheck = false
+    let snapshotCalls = 0
+    const running = spawnSubprocess(spec('sleep 60', { graceMs: 60 }), {
+      platform: 'linux',
+      linuxProcessGroupLiveMember: () => false,
+      processInspector: {
+        snapshot: () => {
+          snapshotCalls++
+          return {
+            tree: (rootPid) => {
+              if (rootPid === running.pid) return [deadTracked, escapee, { pid: rootPid, started: 'root' }]
+              if (rootPid === escapee.pid) return [childOfEscapee, escapee]
+              return []
+            },
+            session: () => [],
+            alive: (identity) => {
+              if (identity.pid === deadTracked.pid) {
+                if (failNextAliveCheck) {
+                  failNextAliveCheck = false
+                  throw new Error('incomplete snapshot')
+                }
+                return false
+              }
+              if (identity.pid === escapee.pid) return escapeeAlive
+              return childAlive
+            },
+          }
+        },
+        signalProcess: (identity, signal) => {
+          signalled.push({ pid: identity.pid, signal })
+          if (identity.pid === deadTracked.pid) throw new Error('ESRCH')
+          if (signal === 'SIGKILL') {
+            if (identity.pid === escapee.pid) escapeeAlive = false
+            if (identity.pid === childOfEscapee.pid) childAlive = false
+          }
+        },
+      },
+    })
+    failNextAliveCheck = true
+    running.terminate()
+    await running.done
+    await expect(running.waitForExit()).resolves.toBe(true)
+    expect(snapshotCalls).toBeGreaterThanOrEqual(2)
+    expect(signalled).toContainEqual({ pid: escapee.pid, signal: 'SIGTERM' })
+    expect(signalled).toContainEqual({ pid: escapee.pid, signal: 'SIGKILL' })
+    expect(signalled).toContainEqual({ pid: childOfEscapee.pid, signal: 'SIGKILL' })
+
+    // Synchronous host-exit capture skips previously tracked descendants that already exited.
+    let secondAlive = true
+    const third = spawnSubprocess(spec('sleep 60', { graceMs: 60000 }), {
+      platform: 'linux',
+      linuxProcessGroupLiveMember: () => false,
+      processInspector: {
+        snapshot: () => ({
+          tree: rootPid => rootPid === third.pid ? [deadTracked, { pid: rootPid, started: 'root' }] : [],
+          session: () => [],
+          alive: () => secondAlive,
+        }),
+        signalProcess: () => {},
+      },
+    })
+    third.terminateForHostExit()
+    secondAlive = false
+    third.terminateForHostExit()
+    await third.done
+    await expect(third.waitForExit()).resolves.toBe(true)
+  })
+
+  it('retains tracked descendants through snapshot failures until observation recovers', async () => {
+    const escapee = { pid: 9101, started: 's1' }
+    let phase: 'capture-fail' | 'capture-ok' | 'poll-fail' | 'recovered-dead' = 'capture-fail'
+    const running = spawnSubprocess(spec('sleep 60', { graceMs: 60 }), {
+      platform: 'linux',
+      linuxProcessGroupLiveMember: () => false,
+      processInspector: {
+        snapshot: () => {
+          if (phase === 'capture-fail') throw new Error('proc unreadable')
+          throw new Error('unexpected snapshot')
+        },
+        signalProcess: () => {},
+      },
+    })
+    running.terminateForHostExit()
+    await running.done
+    await expect(running.waitForExit()).resolves.toBe(true)
+
+    phase = 'capture-ok'
+    const second = spawnSubprocess(spec('sleep 60', { graceMs: 60 }), {
+      platform: 'linux',
+      linuxProcessGroupLiveMember: () => false,
+      processInspector: {
+        snapshot: () => {
+          if (phase === 'poll-fail') throw new Error('proc vanished')
+          if (phase === 'recovered-dead') {
+            return { tree: () => [], session: () => [], alive: () => false }
+          }
+          phase = 'poll-fail'
+          return {
+            tree: rootPid => [escapee, { pid: rootPid, started: 'root' }],
+            session: () => [],
+            alive: () => true,
+          }
+        },
+        signalProcess: () => {},
+      },
+    })
+    second.terminate()
+    await second.done
+    await expect(second.waitForExit(AbortSignal.timeout(80))).resolves.toBe(false)
+    phase = 'recovered-dead'
+    await expect(second.waitForExit()).resolves.toBe(true)
+  })
+})
+
+describe('Windows CJK output encoding fallback', () => {
+  const gbkAccessDenied = Buffer.from([
+    0xb6, 0xd4, 0xc2, 0xb7, 0xbe, 0xb6, 0xa1, 0xb0, 0x68, 0x6f, 0x6d, 0x65, 0xa1, 0xb1,
+    0xb5, 0xc4, 0xb7, 0xc3, 0xce, 0xca, 0xb1, 0xbb, 0xbe, 0xdc, 0xbe, 0xf8, 0xa1, 0xa3,
+  ])
+
+  it('selects the host Windows CJK fallback encoding from platform and locale', () => {
+    expect(windowsFallbackEncoding('linux', 'zh-CN')).toBeUndefined()
+    expect(windowsFallbackEncoding('darwin', 'zh-CN')).toBeUndefined()
+    expect(windowsFallbackEncoding('win32', 'zh-CN')).toBe('gb18030')
+    expect(windowsFallbackEncoding('win32', 'zh')).toBe('gb18030')
+    expect(windowsFallbackEncoding('win32', 'zh-TW')).toBe('big5')
+    expect(windowsFallbackEncoding('win32', 'zh-HK')).toBe('big5')
+    expect(windowsFallbackEncoding('win32', 'zh-MO')).toBe('big5')
+    expect(windowsFallbackEncoding('win32', 'zh-Hant-SG')).toBe('big5')
+    expect(windowsFallbackEncoding('win32', 'ja-JP')).toBe('shift_jis')
+    expect(windowsFallbackEncoding('win32', 'ja')).toBe('shift_jis')
+    expect(windowsFallbackEncoding('win32', 'ko-KR')).toBe('euc-kr')
+    expect(windowsFallbackEncoding('win32', 'ko')).toBe('euc-kr')
+    expect(windowsFallbackEncoding('win32', 'en-US')).toBeUndefined()
+  })
+
+  it('decodes GBK/CP936 lines while keeping valid UTF-8 lines, edge-split UTF-8 tails, and invalid binary intact', () => {
+    expect(decodeCollectedOutput(Buffer.alloc(0), 'gb18030')).toBe('')
+    expect(decodeCollectedOutput(gbkAccessDenied, undefined)).toBe(gbkAccessDenied.toString('utf8'))
+    expect(decodeCollectedOutput(Buffer.from('无法将命令识别为 cmdlet', 'utf8'), 'gb18030')).toBe('无法将命令识别为 cmdlet')
+    expect(decodeCollectedOutput(gbkAccessDenied, 'gb18030')).toBe('对路径“home”的访问被拒绝。')
+
+    const mixed = Buffer.concat([Buffer.from('无法将命令识别为 cmdlet\n', 'utf8'), gbkAccessDenied])
+    expect(decodeCollectedOutput(mixed, 'gb18030')).toBe('无法将命令识别为 cmdlet\n对路径“home”的访问被拒绝。')
+    const asciiWrappedGbk = Buffer.concat([Buffer.from('err: ', 'utf8'), gbkAccessDenied, Buffer.from('!', 'utf8')])
+    expect(decodeCollectedOutput(asciiWrappedGbk, 'gb18030')).toBe('err: 对路径“home”的访问被拒绝。!')
+
+    // Untruncated GB18030 strings whose leading 2-byte character lies in 0x80..0xbf
+    // followed by ASCII must decode as GB18030 rather than being mistaken for leading
+    // UTF-8 continuation bytes.
+    expect(decodeCollectedOutput(Buffer.from([0xb0, 0xa1, 0x61, 0x62, 0x63]), 'gb18030')).toBe('啊abc')
+    expect(decodeCollectedOutput(Buffer.from([0xb0, 0xb4, 0x4f, 0x4b]), 'gb18030')).toBe('按OK')
+
+    // Edge-split UTF-8 sequences stay UTF-8 when the corresponding edge permits splitting
+    // (head truncation / mid-stream slice start, or unsealed stream end).
+    const utf8Text = Buffer.from('你好世界', 'utf8')
+    const leadingSplit = utf8Text.subarray(1)
+    expect(decodeCollectedOutput(leadingSplit, 'gb18030', { splitStart: true })).toBe(leadingSplit.toString('utf8'))
+    const trailingTwoByte = Buffer.concat([Buffer.from('ok', 'utf8'), Buffer.from([0xc2])])
+    expect(decodeCollectedOutput(trailingTwoByte, 'gb18030', { splitEnd: true })).toBe(trailingTwoByte.toString('utf8'))
+    const trailingThreeByte = Buffer.concat([Buffer.from('ok', 'utf8'), Buffer.from([0xe4, 0xbd])])
+    expect(decodeCollectedOutput(trailingThreeByte, 'gb18030', { splitEnd: true })).toBe(trailingThreeByte.toString('utf8'))
+    const trailingFourByte = Buffer.concat([Buffer.from('ok', 'utf8'), Buffer.from([0xf0, 0x9f, 0x98])])
+    expect(decodeCollectedOutput(trailingFourByte, 'gb18030', { splitEnd: true })).toBe(trailingFourByte.toString('utf8'))
+    const leadingSplitCompleteTail = Buffer.concat([Buffer.from([0xbd, 0xa0]), Buffer.from('中', 'utf8')])
+    expect(decodeCollectedOutput(leadingSplitCompleteTail, 'gb18030', { splitStart: true, splitEnd: true })).toBe(leadingSplitCompleteTail.toString('utf8'))
+
+    // Interior invalid UTF-8 with an edge continuation byte still decodes via fallback when valid GB18030,
+    // and falls back to lossy UTF-8 when invalid in both encodings.
+    const invalidInBoth = Buffer.from([0x80, 0xff, 0xfe, 0x41])
+    expect(decodeCollectedOutput(invalidInBoth, 'gb18030', { splitStart: true, splitEnd: true })).toBe(invalidInBoth.toString('utf8'))
+    expect(decodeCollectedOutput(Buffer.from([0x41, 0xff, 0x42]), 'gb18030', { splitStart: true, splitEnd: true })).toBe(Buffer.from([0x41, 0xff, 0x42]).toString('utf8'))
+
+    const collector = new OutputCollector(256, 'stderr', undefined, 'gb18030')
+    collector.push(gbkAccessDenied)
+    expect(collector.readFrom(0).text).toBe('对路径“home”的访问被拒绝。')
+    expect(collector.finalize().text).toBe('对路径“home”的访问被拒绝。')
+
+    const untruncatedShort = new OutputCollector(256, 'stdout', undefined, 'gb18030')
+    untruncatedShort.push(Buffer.from([0xb0, 0xa1, 0x61, 0x62, 0x63]))
+    expect(untruncatedShort.finalize().text).toBe('啊abc')
+
+    const truncatedUtf8 = new OutputCollector(8, 'stdout', undefined, 'gb18030')
+    truncatedUtf8.push(utf8Text)
+    expect(truncatedUtf8.finalize().text).toBe(utf8Text.subarray(utf8Text.length - 8).toString('utf8'))
   })
 })

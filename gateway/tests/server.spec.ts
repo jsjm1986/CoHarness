@@ -2251,6 +2251,13 @@ describe('gateway server', () => {
     expect(adminProject).toMatchObject({ origin: 'admin', owner: null })
     const adminProjects = await fetch(`${base}/admin/api/projects?origin=admin`, { headers: { cookie: adminCookie } })
     expect(await adminProjects.json()).toEqual([expect.objectContaining({ id: adminProject.id, origin: 'admin' })])
+
+    const renamed = await fetch(`${base}/account/api/projects/${project.id}`, {
+      method: 'PATCH', headers: {
+        cookie: aliceCookie, origin: base, 'content-type': 'application/json',
+      }, body: JSON.stringify({ name: 'Alice renamed' }),
+    })
+    expect(renamed.status).toBe(204)
   })
 
   it.each(['list', 'count'] as const)('withholds the prepared invitation %s when the final browser lookup fails', async operation => {

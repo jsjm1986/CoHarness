@@ -193,6 +193,29 @@ describe('decideDeny', () => {
     expect(await deny({ name: 'write', arguments: { file_path: `${proj}/missing/../a.txt`, content: 'x' } }, grants, root))
       .toContain('cannot be resolved')
   })
+
+  it('explains that host directory grants cannot be widened when sandbox_permissions is supplied', async () => {
+    const root = scratch()
+    const proj = join(root, 'proj'); mkdirSync(proj)
+    const grants: Grant[] = [{ path: proj, mode: 'rw' }]
+    const writeDenied = await deny({
+      name: 'write',
+      arguments: { file_path: join(root, 'outside.ts'), content: 'x', sandbox_permissions: 'full-access', justification: 'write outside' },
+    }, grants, root)
+    expect(writeDenied).toContain('outside your read-write directories.')
+    expect(writeDenied).toContain('Host directory grants cannot be widened with sandbox_permissions.')
+    const readDenied = await deny({
+      name: 'read',
+      arguments: { file_path: join(root, 'secret.txt'), sandbox_permissions: 'full-access' },
+    }, grants, root)
+    expect(readDenied).toContain('outside your allowed directories.')
+    expect(readDenied).toContain('Host directory grants cannot be widened with sandbox_permissions.')
+    const blankEscalation = await deny({
+      name: 'write',
+      arguments: { file_path: join(root, 'outside.ts'), content: 'x', sandbox_permissions: '   ' },
+    }, grants, root)
+    expect(blankEscalation).not.toContain('sandbox_permissions')
+  })
 })
 
 describe('mounted tools/pre-execute guard', () => {

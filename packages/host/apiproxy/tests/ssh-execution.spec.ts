@@ -6,8 +6,9 @@
  * disposes the connection; a mount failure rolls the connection back.
  */
 import { Context } from '@deepseek-ai/cordis'
+import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ensureSshRealm, sshRealmKey } from '../src/ssh-execution.ts'
+import { ensureSshRealm, SshExecutionError, sshRealmKey } from '../src/ssh-execution.ts'
 
 /** Mock state shared between the hoisted module doubles and the spec body. */
 const shared = vi.hoisted(() => ({
@@ -228,6 +229,39 @@ describe('ensureSshRealm', () => {
     // The dead generation unwinds through ensureStanding's own rollback; the
     // revoke listener never fired, so no explicit realm retirement ran.
     expect(invalidated).toEqual([])
+  })
+
+  it('passes through ssh/forbidden authorization denials without re-wrapping', async () => {
+    const ctx = new Context()
+    contexts.push(ctx)
+    const forbidden = new RemoteError('ssh/forbidden', 'actor lacks ssh qualification', {})
+    ctx.provide('sshAuthorization', { resolve: vi.fn(async () => { throw forbidden }) })
+    const scopeCtx = ctx.extend({})
+    const { hooks, presets } = roster()
+
+    ensureSshRealm(presets as never, 'ssh-target/7/u9', 7)
+    await expect(hooks.get('ssh-target/7/u9')!(scopeCtx)).rejects.toBe(forbidden)
+  })
+
+  it('wraps non-Error and blank-message failures into bounded SshExecutionError diagnostics', async () => {
+    const ctx = new Context()
+    contexts.push(ctx)
+    const resolve = vi.fn()
+      .mockRejectedValueOnce('raw-auth-failure')
+      .mockResolvedValueOnce({ config: { host: 'h' }, signal: new AbortController().signal, userId: 9 })
+    ctx.provide('sshAuthorization', { resolve })
+    const scopeCtx = ctx.extend({})
+    const { hooks, presets } = roster()
+
+    ensureSshRealm(presets as never, 'ssh-target/7/u9', 7)
+    const authErr = await hooks.get('ssh-target/7/u9')!(scopeCtx).catch((e: unknown) => e)
+    expect(authErr).toBeInstanceOf(SshExecutionError)
+    expect(authErr).toMatchObject({ stage: 'authorization', targetId: 7, message: 'raw-auth-failure' })
+
+    shared.nextReady = Promise.reject(new Error('   '))
+    const connErr = await hooks.get('ssh-target/7/u9')!(scopeCtx).catch((e: unknown) => e)
+    expect(connErr).toBeInstanceOf(SshExecutionError)
+    expect(connErr).toMatchObject({ stage: 'connect', targetId: 7, message: 'SSH execution setup failed' })
   })
 })
 

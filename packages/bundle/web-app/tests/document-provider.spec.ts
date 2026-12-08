@@ -85,4 +85,13 @@ describe('Web document provider selection', () => {
     await ready()
     expect(stores).toEqual(['gateway'])
   })
+
+  it('pins standalone userdoc-local storage under dshHomePath("documents")', () => {
+    const parsed: unknown = yaml.load(readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8'), { schema: entryListSchema })
+    if (!Array.isArray(parsed)) throw new Error('Web bundle patches must be a list.')
+    const rows = parsed.flatMap((patch: { insert?: { id?: string; config?: { uploadRoot?: unknown } }[] }) => patch.insert ?? [])
+    const localRow = rows.find(candidate => candidate.id === 'userdoc-local')
+    expect(localRow?.config?.uploadRoot).toBeDefined()
+    expect(JSON.stringify(localRow?.config?.uploadRoot)).toContain("dshHomePath('documents')")
+  })
 })

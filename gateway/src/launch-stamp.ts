@@ -102,7 +102,7 @@ function supervisorDigest(cfg: GatewayConfig): string | undefined {
   if (cfg.launcher !== 'local') return undefined
   const extension = import.meta.url.endsWith('.ts') ? 'ts' : 'js'
   const modules = ['local-runtime-supervisor', 'local-runtime-protocol', 'local-runtime-owner', 'local-runtime-owner-win32-acl',
-    'local-runtime-control', 'local-runtime-linux', 'local-runtime-win32-job', 'runtime-shutdown', 'runtime-log',
+    'local-runtime-control', 'local-runtime-darwin', 'local-runtime-linux', 'local-runtime-win32-job', 'runtime-shutdown', 'runtime-log',
     'node-private-file', 'child-command', 'child-environment']
   return createHash('sha256').update(JSON.stringify(modules.map(name =>
     [name, fileDigest(fileURLToPath(new URL(`./${name}.${extension}`, import.meta.url)))],
