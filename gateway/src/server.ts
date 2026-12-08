@@ -3367,7 +3367,12 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
         }
         if (req.method === 'PATCH') {
           if (!canManage) { send(res, 403, '{"error":"forbidden"}', 'application/json'); return }
-          const name = stringField(jsonObject(await readBody(req))?.name)
+          const input = jsonObject(await readBody(req))
+          if (input === null) { send(res, 400, '{"error":"name required"}', 'application/json'); return }
+          if (Object.keys(input).some(key => key !== 'name')) {
+            send(res, 400, '{"error":"unknown-fields"}', 'application/json'); return
+          }
+          const name = stringField(input.name)
           if (name === undefined) { send(res, 400, '{"error":"name required"}', 'application/json'); return }
           await deps.projects.rename(projectId, name, user.id, deps.projectNames?.forRequest(req,user))
           await audit.write({ userId: user.id, action: 'projects.rename', detail: JSON.stringify({ projectId }), ip: clientIp(req) })
