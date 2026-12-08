@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/process/2026-10-08-controlled-dependency-upgrades.md
 document:
-  en: d638925c96f59433b5418db389fa91f9d3404a97
-  zh: c49c76f5895b70ad13e52af721b3fc4e6c384972
+  en: d6fb1387cae59faab19132ad7ecad241f07ab903
+  zh: 838623eb5e0da88c0a3dfcf4c4b68f3fc468a193
 /agent-note-controlled-dependency-upgrades:
   en: 83f07b4a5f7a37ac
   zh: a17d9c9284b82c35
@@ -12,8 +12,8 @@ document:
   en: 8ded75bf1f80393b
   zh: f0f72e1d40b4e8c0
 /agent-note-controlled-dependency-upgrades/decision:
-  en: baba3d1578b514a4
-  zh: bd5918e627449093
+  en: 1f0012a814fc3ea1
+  zh: 54f1274eed424ec0
 /agent-note-controlled-dependency-upgrades/alternatives-considered:
   en: 6f4d9a5552a53ef4
   zh: cc00763e162ef952

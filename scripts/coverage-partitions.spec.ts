@@ -23,6 +23,7 @@ import {
   parseCoverageShard,
   parseFileInventory,
   readFileDurations,
+  resolveCoverageArtifactRoots,
   writeFileDurations,
   type CoverageCommand,
   type CoverageCommandResult,
@@ -882,5 +883,179 @@ describe('coverage partition coordinator', () => {
       mergeOnly: true,
       artifactsDir: 'coverage/inside',
     })).toThrow(COVERAGE_ARTIFACTS_DIR_ENV)
+  })
+
+  it('selects the latest run attempt per shard across failed-job reruns and ignores stale attempts', async () => {
+    const root = await temporaryRoot()
+    const files = ['a.spec.ts', 'b.spec.ts', 'c.spec.ts', 'd.spec.ts']
+    const artifactsDir = '.artifacts/coverage-shards'
+
+    const writeShardRun = async (
+      shardIndex: number,
+      shardSubdir: string,
+      marker: string,
+      durationMs: number,
+    ): Promise<void> => {
+      const shardRun = vi.fn(async (command: CoverageCommand) => {
+        if (command.blobPath !== undefined) {
+          await mkdir(dirname(command.blobPath), { recursive: true })
+          await writeFile(command.blobPath, JSON.stringify({ marker }))
+        }
+        const jsonArg = command.args.find(argument => argument.startsWith('--outputFile.json='))
+        if (jsonArg !== undefined) {
+          const reportPath = join(root, jsonArg.slice('--outputFile.json='.length))
+          const configArg = command.args.find(argument => argument.startsWith('--config='))
+          const configText = configArg === undefined ? '' : await readFile(join(root, configArg.slice('--config='.length)), 'utf8')
+          const matchedFile = files.find(file => configText.includes(`"${file}"`)) ?? files[0]!
+          await writeFile(reportPath, JSON.stringify({
+            testResults: [{ name: join(root, matchedFile), startTime: 100, endTime: 100 + durationMs }],
+          }))
+        }
+        return passed
+      })
+      const coordinator = new CoveragePartitionCoordinator({
+        root,
+        partitions: 4,
+        pnpmEntrypoint: '/pnpm.cjs',
+        files,
+        shard: { index: shardIndex, total: 2 },
+        artifactsDir: join(artifactsDir, shardSubdir),
+        runCommand: shardRun,
+      })
+      await expect(coordinator.run()).resolves.toBe(0)
+    }
+
+    // Attempt 1 produced stale shard 0 + passing shard 1; attempt 2 re-ran
+    // shard 0 only (`gh run rerun --failed`), and attempt 10 beats attempt 2
+    // numerically rather than lexicographically.
+    await writeShardRun(1, 'windows-coverage-shard-0-1', 'stale-shard0-attempt1', 999)
+    await writeShardRun(2, 'windows-coverage-shard-1-1', 'fresh-shard1-attempt1', 250)
+    await writeShardRun(1, 'windows-coverage-shard-0-2', 'stale-shard0-attempt2', 888)
+    await writeShardRun(1, 'windows-coverage-shard-0-10', 'fresh-shard0-attempt10', 120)
+
+    const selected = await resolveCoverageArtifactRoots(join(root, artifactsDir))
+    expect(selected).toEqual([
+      join(root, artifactsDir, 'windows-coverage-shard-0-10'),
+      join(root, artifactsDir, 'windows-coverage-shard-1-1'),
+    ])
+
+    const observedBlobs = new Map<string, string>()
+    const mergeCoordinator = new CoveragePartitionCoordinator({
+      root,
+      partitions: 4,
+      pnpmEntrypoint: '/pnpm.cjs',
+      files,
+      mergeOnly: true,
+      artifactsDir,
+      runCommand: vi.fn(async (command: CoverageCommand) => {
+        const mergeArg = command.args.find(argument => argument.startsWith('--merge-reports='))
+        if (mergeArg !== undefined) {
+          const blobsDir = join(root, mergeArg.slice('--merge-reports='.length))
+          for (const partition of [1, 2, 3, 4]) {
+            observedBlobs.set(
+              `partition-${partition}.json`,
+              await readFile(join(blobsDir, `partition-${partition}.json`), 'utf8'),
+            )
+          }
+        }
+        return passed
+      }),
+    })
+    await expect(mergeCoordinator.run()).resolves.toBe(0)
+    // Shard 1/2 owns partitions 1 and 4 (attempt 10); shard 2/2 owns 2 and 3 (attempt 1).
+    expect(observedBlobs.get('partition-1.json')).toBe('{"marker":"fresh-shard0-attempt10"}')
+    expect(observedBlobs.get('partition-4.json')).toBe('{"marker":"fresh-shard0-attempt10"}')
+    expect(observedBlobs.get('partition-2.json')).toBe('{"marker":"fresh-shard1-attempt1"}')
+    expect(observedBlobs.get('partition-3.json')).toBe('{"marker":"fresh-shard1-attempt1"}')
+    // Timing persistence reflects the selected attempts (120 ms and 250 ms), never stale 999/888 ms.
+    const recordedDurations = [...readFileDurations(root).values()]
+    expect(recordedDurations).toContain(120)
+    expect(recordedDurations).toContain(250)
+    expect(recordedDurations).not.toContain(999)
+    expect(recordedDurations).not.toContain(888)
+  })
+
+  it('rejects empty, malformed, mixed-prefix, missing-manifest, and mismatched-blob artifact layouts', async () => {
+    const root = await temporaryRoot()
+    const emptyDir = join(root, 'empty')
+    await mkdir(emptyDir, { recursive: true })
+    await expect(resolveCoverageArtifactRoots(emptyDir)).rejects.toThrow('is empty')
+
+    const mixedFlatDir = join(root, 'mixed-flat')
+    await mkdir(join(mixedFlatDir, 'blobs'), { recursive: true })
+    await mkdir(join(mixedFlatDir, 'windows-coverage-shard-0-1'), { recursive: true })
+    await expect(resolveCoverageArtifactRoots(mixedFlatDir)).rejects.toThrow('unexpected entries')
+
+    const strayFileDir = join(root, 'stray-file')
+    await mkdir(join(strayFileDir, 'windows-coverage-shard-0-1'), { recursive: true })
+    await writeFile(join(strayFileDir, 'notes.txt'), 'stray')
+    await expect(resolveCoverageArtifactRoots(strayFileDir)).rejects.toThrow('unexpected file')
+
+    const badSubdirDir = join(root, 'bad-subdir')
+    await mkdir(join(badSubdirDir, 'random-dir'), { recursive: true })
+    await expect(resolveCoverageArtifactRoots(badSubdirDir)).rejects.toThrow('unexpected subdirectory')
+
+    const mixedPrefixDir = join(root, 'mixed-prefix')
+    await mkdir(join(mixedPrefixDir, 'windows-coverage-shard-0-1'), { recursive: true })
+    await mkdir(join(mixedPrefixDir, 'linux-coverage-shard-1-1'), { recursive: true })
+    await expect(resolveCoverageArtifactRoots(mixedPrefixDir)).rejects.toThrow('mixed shard artifact prefixes')
+
+    // Missing shard 1 fails with a clear missing-manifest error instead of ENOENT.
+    const partialDir = 'partial-shards'
+    await mkdir(join(root, partialDir, 'windows-coverage-shard-0-2', 'manifests'), { recursive: true })
+    await mkdir(join(root, partialDir, 'windows-coverage-shard-0-2', 'blobs'), { recursive: true })
+    await writeFile(join(root, partialDir, 'windows-coverage-shard-0-2', 'manifests', 'partition-1.files.json'), '["a.spec.ts"]\n')
+    await writeFile(join(root, partialDir, 'windows-coverage-shard-0-2', 'blobs', 'partition-1.json'), '{}')
+    const partialCoordinator = new CoveragePartitionCoordinator({
+      root,
+      partitions: 2,
+      pnpmEntrypoint: '/pnpm.cjs',
+      files: ['a.spec.ts', 'b.spec.ts'],
+      mergeOnly: true,
+      artifactsDir: partialDir,
+      runCommand: vi.fn(async () => passed),
+    })
+    await expect(partialCoordinator.run()).rejects.toThrow('missing shard manifest partition-2.files.json')
+
+    // Duplicate manifest ownership across two selected shards fails loudly.
+    const dupDir = 'duplicate-shards'
+    for (const shard of ['windows-coverage-shard-0-1', 'windows-coverage-shard-1-1']) {
+      await mkdir(join(root, dupDir, shard, 'manifests'), { recursive: true })
+      await mkdir(join(root, dupDir, shard, 'blobs'), { recursive: true })
+      await writeFile(join(root, dupDir, shard, 'manifests', 'partition-1.files.json'), '["a.spec.ts"]\n')
+      await writeFile(join(root, dupDir, shard, 'blobs', 'partition-1.json'), '{}')
+    }
+    const dupCoordinator = new CoveragePartitionCoordinator({
+      root,
+      partitions: 2,
+      pnpmEntrypoint: '/pnpm.cjs',
+      files: ['a.spec.ts', 'b.spec.ts'],
+      mergeOnly: true,
+      artifactsDir: dupDir,
+      runCommand: vi.fn(async () => passed),
+    })
+    await expect(dupCoordinator.run()).rejects.toThrow('duplicate shard manifest partition-1.files.json')
+
+    // Manifest owned by shard 0 paired with blob in shard 1 fails loudly.
+    const crossBlobDir = 'cross-blob-shards'
+    await mkdir(join(root, crossBlobDir, 'windows-coverage-shard-0-1', 'manifests'), { recursive: true })
+    await mkdir(join(root, crossBlobDir, 'windows-coverage-shard-0-1', 'blobs'), { recursive: true })
+    await mkdir(join(root, crossBlobDir, 'windows-coverage-shard-1-1', 'manifests'), { recursive: true })
+    await mkdir(join(root, crossBlobDir, 'windows-coverage-shard-1-1', 'blobs'), { recursive: true })
+    await writeFile(join(root, crossBlobDir, 'windows-coverage-shard-0-1', 'manifests', 'partition-1.files.json'), '["a.spec.ts"]\n')
+    await writeFile(join(root, crossBlobDir, 'windows-coverage-shard-1-1', 'manifests', 'partition-2.files.json'), '["b.spec.ts"]\n')
+    // Put partition-1 blob in shard 1 instead of shard 0!
+    await writeFile(join(root, crossBlobDir, 'windows-coverage-shard-1-1', 'blobs', 'partition-1.json'), '{}')
+    await writeFile(join(root, crossBlobDir, 'windows-coverage-shard-1-1', 'blobs', 'partition-2.json'), '{}')
+    const crossBlobCoordinator = new CoveragePartitionCoordinator({
+      root,
+      partitions: 2,
+      pnpmEntrypoint: '/pnpm.cjs',
+      files: ['a.spec.ts', 'b.spec.ts'],
+      mergeOnly: true,
+      artifactsDir: crossBlobDir,
+      runCommand: vi.fn(async () => passed),
+    })
+    await expect(crossBlobCoordinator.run()).rejects.toThrow('shard blob partition-1.json must exist uniquely')
   })
 })

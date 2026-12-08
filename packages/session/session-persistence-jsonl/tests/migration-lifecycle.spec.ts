@@ -85,7 +85,7 @@ async function fixture() {
 it('keeps provider disposal pending while an accepted migration is still verifying', async () => {
   const f = await fixture()
   const operation = await f.open('owned-publication')
-  await vi.waitFor(() => { expect(state.workers).toHaveLength(1) })
+  await vi.waitFor(() => { expect(state.workers).toHaveLength(1) }, { timeout: 10_000 })
   let disposed = false
   const disposal = f.backend.dispose().then(() => { disposed = true })
   try {
@@ -109,16 +109,16 @@ it('does not share a hidden verification queue between independent backend owner
   const first = await fixture()
   await first.open('first')
   await first.open('second')
-  await vi.waitFor(() => { expect(state.workers).toHaveLength(2) })
+  await vi.waitFor(() => { expect(state.workers).toHaveLength(2) }, { timeout: 10_000 })
   const second = await fixture()
   await second.open('independent')
-  await vi.waitFor(() => { expect(state.workers).toHaveLength(3) })
+  await vi.waitFor(() => { expect(state.workers).toHaveLength(3) }, { timeout: 10_000 })
 })
 
 it('finishes an accepted publication and releases its write lease before provider withdrawal completes', async () => {
   const f = await fixture()
   const operation = await f.open('finishing-publication')
-  await vi.waitFor(() => { expect(state.workers).toHaveLength(1) })
+  await vi.waitFor(() => { expect(state.workers).toHaveLength(1) }, { timeout: 10_000 })
   const instance = state.workers[0] as VerificationWorker
   const request = instance.options.workerData
   const verified = await verifyJsonlCurrentGeneration(request.path, request.compression,

@@ -217,14 +217,27 @@ describe('CI workflow', () => {
       DSH_COVERAGE_EXEMPT_HEAVY: '1',
       DSH_COVERAGE_TEST_TIMEOUT_MS: '180000',
     })
-    expect(windowsNative.steps).toEqual(expect.arrayContaining([expect.objectContaining({
-      run: 'pnpm run check:ci:windows-complete',
-      env: {
-        DSH_WINDOWS_REQUIRED_ONLY: "${{ github.event_name == 'pull_request' && '1' || '0' }}",
-        DSH_COVERAGE_MERGE_ONLY: '1',
-        DSH_COVERAGE_ARTIFACTS_DIR: '.artifacts/coverage-shards',
-      },
-    })]))
+    expect(windowsNative.steps).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        name: 'Download Windows coverage shards',
+        uses: 'actions/download-artifact@v8',
+        with: {
+          // Match every attempt into per-artifact subdirectories so `--failed`
+          // reruns keep shards that already succeeded on an earlier attempt.
+          pattern: 'windows-coverage-shard-*',
+          path: '.artifacts/coverage-shards',
+          'merge-multiple': false,
+        },
+      }),
+      expect.objectContaining({
+        run: 'pnpm run check:ci:windows-complete',
+        env: {
+          DSH_WINDOWS_REQUIRED_ONLY: "${{ github.event_name == 'pull_request' && '1' || '0' }}",
+          DSH_COVERAGE_MERGE_ONLY: '1',
+          DSH_COVERAGE_ARTIFACTS_DIR: '.artifacts/coverage-shards',
+        },
+      }),
+    ]))
     expect(windowsNative.name).toBe('windows node 24 / native complete')
     // Native platform changes require the real kernel; unrelated changes keep the sweep.
     expect(windowsNative.if).toContain("github.event_name == 'schedule'")
