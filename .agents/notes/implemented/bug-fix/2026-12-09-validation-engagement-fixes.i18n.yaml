@@ -3,23 +3,23 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-09-validation-engagement-fixes.md
 document:
-  en: 2f1a87011a6d97f1e7861d50152b1966f027845f
-  zh: 50b7b88c41ba9e29d3a1ac9d31f17291fa1ab552
+  en: 680de4eebafdd44e7f9ac38f335de2c1628eebdb
+  zh: 1d93cc5f71d0f6e86e2b028d6c3fe48c94236f91
 /agent-note-gateway-quota-symmetry-fail-closed-fallback-descendants-cjk-decoding-and-ssh-document-hardening:
   en: e58c19d0bac0ed40
   zh: 9de2a27e4dabf3cb
 /agent-note-gateway-quota-symmetry-fail-closed-fallback-descendants-cjk-decoding-and-ssh-document-hardening/problem:
-  en: d140d2646176a644
-  zh: c6e432fa76ebd49a
+  en: 9d7ac37f19f30346
+  zh: 7652cbef91db03b3
 /agent-note-gateway-quota-symmetry-fail-closed-fallback-descendants-cjk-decoding-and-ssh-document-hardening/decision:
-  en: 06eb90aa2f91cfc6
-  zh: b958bf57036aefb1
+  en: 0ac42aff7743ef31
+  zh: 4adc810453251120
 /agent-note-gateway-quota-symmetry-fail-closed-fallback-descendants-cjk-decoding-and-ssh-document-hardening/alternatives-considered:
   en: 4b3c6b8fb2d6c3ad
   zh: 81be1ba7c5c1fe76
 /agent-note-gateway-quota-symmetry-fail-closed-fallback-descendants-cjk-decoding-and-ssh-document-hardening/consequences:
-  en: f19e13fbf22c503b
-  zh: 628d10456a48bca8
+  en: 5bc7f1519fadff5c
+  zh: 32c6f787c54c698b
 /agent-note-gateway-quota-symmetry-fail-closed-fallback-descendants-cjk-decoding-and-ssh-document-hardening/verification:
   en: ee65c2321fa09ac2
   zh: bcef0b7ec7ec8222

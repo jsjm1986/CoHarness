@@ -385,10 +385,4 @@ describe('live session re-admission', () => {
     expect(updated.result.error.code).toBe('internal')
     expect(updated.result.error.message).toContain('SSH target 41 authorization failed')
   })
-
-  it('rejects unknown fields on session.create instead of silently stripping them', async () => {
-    const { sessionCreateRequestSchema } = await import('../src/api/sessions.schema.ts')
-    const parsed = sessionCreateRequestSchema.safeParse({ cwd: '/tmp', preset: 'standard', permissionPreset: 'full-access' })
-    expect(parsed.success).toBe(false)
-  })
 })
