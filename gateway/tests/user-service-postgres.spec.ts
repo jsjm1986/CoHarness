@@ -160,13 +160,14 @@ describePg('PostgreSQL current account administrator authority', () => {
     const f = await fixture()
     const targetId = (await pool.query<{ id: string }>('SELECT id FROM harness.users WHERE organization_id=$1 AND public_id=$2',
       [f.context.organizationId, f.target.id])).rows[0]!.id
-    await pool.query('INSERT INTO harness.computer_use_permissions(organization_id,node_id,user_id,enabled) VALUES($1,$2,$3,true)',
+    await pool.query(`INSERT INTO harness.computer_use_permissions(organization_id,node_id,user_id,enabled)
+      VALUES($1,$2,$3,true) ON CONFLICT (organization_id,node_id,user_id) DO UPDATE SET enabled=true`,
       [f.context.organizationId, f.context.nodeId, targetId])
     await pool.query(`INSERT INTO harness.terminal_session_grants(organization_id,node_id,runtime_kind,runtime_public_id,generation,session_id,user_id,user_policy_revision,project_policy_revision)
       VALUES($1,$2,'user',$3,1,'sess-1',$4,1,0)`, [f.context.organizationId, f.context.nodeId, f.target.id, targetId])
     for (const table of ['ssh_access_policies', 'steward_access_policies', 'terminal_access_policies', 'desktop_access_policies', 'plugin_access_policies', 'memory_access_policies']) {
-      await pool.query(`INSERT INTO harness.${table}(organization_id,user_id,enabled,revision) VALUES($1,$2,true,1)`,
-        [f.context.organizationId, targetId])
+      await pool.query(`INSERT INTO harness.${table}(organization_id,node_id,user_id,enabled,revision) VALUES($1,$2,$3,true,1)`,
+        [f.context.organizationId, f.context.nodeId, targetId])
     }
 
     expect(await f.users.remove(f.target.id, f.actor.id)).toBe(true)

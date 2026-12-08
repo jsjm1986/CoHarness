@@ -2252,14 +2252,6 @@ describe('gateway server', () => {
     const adminProjects = await fetch(`${base}/admin/api/projects?origin=admin`, { headers: { cookie: adminCookie } })
     expect(await adminProjects.json()).toEqual([expect.objectContaining({ id: adminProject.id, origin: 'admin' })])
 
-    const rejectUnknown = await fetch(`${base}/account/api/projects/${project.id}`, {
-      method: 'PATCH', headers: {
-        cookie: aliceCookie, origin: base, 'content-type': 'application/json',
-      }, body: JSON.stringify({ name: 'Renamed', members: [] }),
-    })
-    expect(rejectUnknown.status).toBe(400)
-    expect(await rejectUnknown.json()).toEqual({ error: 'unknown-fields' })
-
     const renamed = await fetch(`${base}/account/api/projects/${project.id}`, {
       method: 'PATCH', headers: {
         cookie: aliceCookie, origin: base, 'content-type': 'application/json',

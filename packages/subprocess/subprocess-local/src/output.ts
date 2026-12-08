@@ -148,22 +148,38 @@ export function windowsFallbackEncoding(
 }
 
 /**
- * Detect a buffer that is valid UTF-8 everywhere except an incomplete
- * multi-byte character split across the start or end byte boundary of a
- * truncated tail slice.
+ * Slice-edge context for {@link decodeCollectedOutput}. Only edges that can
+ * legitimately split a multi-byte UTF-8 sequence (head eviction / mid-stream
+ * offset at the start, or an unsealed stream at the end) may strip boundary
+ * bytes before strict UTF-8 validation.
  */
-function isEdgeSplitUtf8(bytes: Buffer): boolean {
+export interface DecodeCollectedOutputOptions {
+  /** Allow leading UTF-8 continuation bytes when the slice starts mid-stream or after head truncation. */
+  readonly splitStart?: boolean
+  /** Allow an incomplete trailing UTF-8 sequence when the stream has not yet reached EOF. */
+  readonly splitEnd?: boolean
+}
+
+/**
+ * Detect a buffer that is valid UTF-8 everywhere except an incomplete
+ * multi-byte character split across an explicitly permitted slice boundary.
+ */
+function isEdgeSplitUtf8(bytes: Buffer, splitStart: boolean, splitEnd: boolean): boolean {
   let start = 0
-  while (start < bytes.length && start < 3 && (bytes.readUInt8(start) & 0xc0) === 0x80) start++
+  if (splitStart) {
+    while (start < bytes.length && start < 3 && (bytes.readUInt8(start) & 0xc0) === 0x80) start++
+  }
   let end = bytes.length
-  for (let trim = 1; trim <= 3 && end - trim >= start; trim++) {
-    const lead = bytes.readUInt8(end - trim)
-    const expected = lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : lead >= 0xc0 ? 2 : 0
-    if (expected > 0) {
-      if (trim < expected) end -= trim
-      break
+  if (splitEnd) {
+    for (let trim = 1; trim <= 3 && end - trim >= start; trim++) {
+      const lead = bytes.readUInt8(end - trim)
+      const expected = lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : lead >= 0xc0 ? 2 : 0
+      if (expected > 0) {
+        if (trim < expected) end -= trim
+        break
+      }
+      if ((lead & 0xc0) !== 0x80) break
     }
-    if ((lead & 0xc0) !== 0x80) break
   }
   if (start === 0 && end === bytes.length) return false
   try {
@@ -178,21 +194,28 @@ function isEdgeSplitUtf8(bytes: Buffer): boolean {
 /**
  * Decode collected subprocess output bytes as UTF-8, falling back line-by-line
  * to a Windows OEM/ANSI encoding only when bytes fail strict UTF-8 validation
- * inside the stream (not merely at a truncated slice edge). Lines that are valid
- * UTF-8 remain UTF-8 even in mixed-encoding output; bytes invalid in both
- * encodings fall back to lossy UTF-8.
+ * inside the stream (not merely at a permitted truncated or open slice edge).
+ * Lines that are valid UTF-8 remain UTF-8 even in mixed-encoding output; bytes
+ * invalid in both encodings fall back to lossy UTF-8.
  * @param bytes - raw output slice to decode.
  * @param fallbackEncoding - optional Windows TextDecoder encoding name.
+ * @param options - which slice edges may carry a split multi-byte UTF-8 character.
  * @returns decoded text.
  */
-export function decodeCollectedOutput(bytes: Buffer, fallbackEncoding?: string): string {
+export function decodeCollectedOutput(
+  bytes: Buffer,
+  fallbackEncoding?: string,
+  options?: DecodeCollectedOutputOptions,
+): string {
   if (fallbackEncoding === undefined || bytes.length === 0) return bytes.toString('utf8')
   try {
     return strictUtf8Decoder.decode(bytes)
   } catch {
-    // Non-UTF-8 bytes present; distinguish an edge-split UTF-8 tail from Windows codepage output.
+    // Non-UTF-8 bytes present; distinguish a permitted edge-split UTF-8 slice from Windows codepage output.
   }
-  if (isEdgeSplitUtf8(bytes)) return bytes.toString('utf8')
+  const splitStart = options?.splitStart === true
+  const splitEnd = options?.splitEnd === true
+  if ((splitStart || splitEnd) && isEdgeSplitUtf8(bytes, splitStart, splitEnd)) return bytes.toString('utf8')
   const fallbackDecoder = new TextDecoder(fallbackEncoding, { fatal: true })
   let decoded = ''
   let offset = 0
@@ -235,6 +258,7 @@ export class OutputCollector {
   private chunks: Buffer[] = []
   private bytes = 0
   private dropped = false
+  private sealed = false
   private spillFd: number | undefined
   private spillFile: string | undefined
   private spillDisabled: boolean
@@ -381,7 +405,10 @@ export class OutputCollector {
     const lossy = fromByte < windowStart
     const slice = lossy ? buffer : buffer.subarray(fromByte - windowStart)
     return {
-      text: decodeCollectedOutput(slice, this.fallbackEncoding),
+      text: decodeCollectedOutput(slice, this.fallbackEncoding, {
+        splitStart: lossy || fromByte > 0,
+        splitEnd: !this.sealed,
+      }),
       nextOffset: this.total,
       lossy,
       ...this.spillFile !== undefined ? { spillPath: this.spillFile } : {},
@@ -404,6 +431,7 @@ export class OutputCollector {
    * never point at a still-open file.
    */
   seal(): void {
+    this.sealed = true
     if (this.spillFd === undefined) return
     try {
       closeSync(this.spillFd)
@@ -422,7 +450,10 @@ export class OutputCollector {
   finalize(): CollectedOutput {
     this.seal()
     return {
-      text: decodeCollectedOutput(Buffer.concat(this.chunks), this.fallbackEncoding),
+      text: decodeCollectedOutput(Buffer.concat(this.chunks), this.fallbackEncoding, {
+        splitStart: this.dropped,
+        splitEnd: false,
+      }),
       truncated: this.dropped,
       ...this.spillFile !== undefined ? { spillPath: this.spillFile } : {},
     }

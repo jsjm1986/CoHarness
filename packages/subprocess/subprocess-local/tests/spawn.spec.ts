@@ -1715,22 +1715,16 @@ describe('fallback POSIX descendant tracking (setsid escapees)', () => {
     await expect(third.waitForExit()).resolves.toBe(true)
   })
 
-  it('contains snapshot errors during capture and liveness polling without hanging waitForExit', async () => {
+  it('retains tracked descendants through snapshot failures until observation recovers', async () => {
     const escapee = { pid: 9101, started: 's1' }
-    let phase: 'capture-fail' | 'capture-ok' | 'poll-fail' = 'capture-fail'
+    let phase: 'capture-fail' | 'capture-ok' | 'poll-fail' | 'recovered-dead' = 'capture-fail'
     const running = spawnSubprocess(spec('sleep 60', { graceMs: 60 }), {
       platform: 'linux',
       linuxProcessGroupLiveMember: () => false,
       processInspector: {
         snapshot: () => {
           if (phase === 'capture-fail') throw new Error('proc unreadable')
-          if (phase === 'poll-fail') throw new Error('proc vanished')
-          phase = 'poll-fail'
-          return {
-            tree: rootPid => [escapee, { pid: rootPid, started: 'root' }],
-            session: () => [],
-            alive: () => true,
-          }
+          throw new Error('unexpected snapshot')
         },
         signalProcess: () => {},
       },
@@ -1746,6 +1740,9 @@ describe('fallback POSIX descendant tracking (setsid escapees)', () => {
       processInspector: {
         snapshot: () => {
           if (phase === 'poll-fail') throw new Error('proc vanished')
+          if (phase === 'recovered-dead') {
+            return { tree: () => [], session: () => [], alive: () => false }
+          }
           phase = 'poll-fail'
           return {
             tree: rootPid => [escapee, { pid: rootPid, started: 'root' }],
@@ -1758,6 +1755,8 @@ describe('fallback POSIX descendant tracking (setsid escapees)', () => {
     })
     second.terminate()
     await second.done
+    await expect(second.waitForExit(AbortSignal.timeout(80))).resolves.toBe(false)
+    phase = 'recovered-dead'
     await expect(second.waitForExit()).resolves.toBe(true)
   })
 })
@@ -1795,28 +1794,43 @@ describe('Windows CJK output encoding fallback', () => {
     const asciiWrappedGbk = Buffer.concat([Buffer.from('err: ', 'utf8'), gbkAccessDenied, Buffer.from('!', 'utf8')])
     expect(decodeCollectedOutput(asciiWrappedGbk, 'gb18030')).toBe('err: 对路径“home”的访问被拒绝。!')
 
-    // Edge-split UTF-8 sequences (leading continuation bytes, incomplete 2/3/4-byte tails, complete multibyte tail)
-    // stay UTF-8 and are never re-decoded as GB18030.
+    // Untruncated GB18030 strings whose leading 2-byte character lies in 0x80..0xbf
+    // followed by ASCII must decode as GB18030 rather than being mistaken for leading
+    // UTF-8 continuation bytes.
+    expect(decodeCollectedOutput(Buffer.from([0xb0, 0xa1, 0x61, 0x62, 0x63]), 'gb18030')).toBe('啊abc')
+    expect(decodeCollectedOutput(Buffer.from([0xb0, 0xb4, 0x4f, 0x4b]), 'gb18030')).toBe('按OK')
+
+    // Edge-split UTF-8 sequences stay UTF-8 when the corresponding edge permits splitting
+    // (head truncation / mid-stream slice start, or unsealed stream end).
     const utf8Text = Buffer.from('你好世界', 'utf8')
     const leadingSplit = utf8Text.subarray(1)
-    expect(decodeCollectedOutput(leadingSplit, 'gb18030')).toBe(leadingSplit.toString('utf8'))
+    expect(decodeCollectedOutput(leadingSplit, 'gb18030', { splitStart: true })).toBe(leadingSplit.toString('utf8'))
     const trailingTwoByte = Buffer.concat([Buffer.from('ok', 'utf8'), Buffer.from([0xc2])])
-    expect(decodeCollectedOutput(trailingTwoByte, 'gb18030')).toBe(trailingTwoByte.toString('utf8'))
+    expect(decodeCollectedOutput(trailingTwoByte, 'gb18030', { splitEnd: true })).toBe(trailingTwoByte.toString('utf8'))
     const trailingThreeByte = Buffer.concat([Buffer.from('ok', 'utf8'), Buffer.from([0xe4, 0xbd])])
-    expect(decodeCollectedOutput(trailingThreeByte, 'gb18030')).toBe(trailingThreeByte.toString('utf8'))
+    expect(decodeCollectedOutput(trailingThreeByte, 'gb18030', { splitEnd: true })).toBe(trailingThreeByte.toString('utf8'))
     const trailingFourByte = Buffer.concat([Buffer.from('ok', 'utf8'), Buffer.from([0xf0, 0x9f, 0x98])])
-    expect(decodeCollectedOutput(trailingFourByte, 'gb18030')).toBe(trailingFourByte.toString('utf8'))
+    expect(decodeCollectedOutput(trailingFourByte, 'gb18030', { splitEnd: true })).toBe(trailingFourByte.toString('utf8'))
     const leadingSplitCompleteTail = Buffer.concat([Buffer.from([0xbd, 0xa0]), Buffer.from('中', 'utf8')])
-    expect(decodeCollectedOutput(leadingSplitCompleteTail, 'gb18030')).toBe(leadingSplitCompleteTail.toString('utf8'))
+    expect(decodeCollectedOutput(leadingSplitCompleteTail, 'gb18030', { splitStart: true, splitEnd: true })).toBe(leadingSplitCompleteTail.toString('utf8'))
 
     // Interior invalid UTF-8 with an edge continuation byte still decodes via fallback when valid GB18030,
     // and falls back to lossy UTF-8 when invalid in both encodings.
     const invalidInBoth = Buffer.from([0x80, 0xff, 0xfe, 0x41])
-    expect(decodeCollectedOutput(invalidInBoth, 'gb18030')).toBe(invalidInBoth.toString('utf8'))
+    expect(decodeCollectedOutput(invalidInBoth, 'gb18030', { splitStart: true, splitEnd: true })).toBe(invalidInBoth.toString('utf8'))
+    expect(decodeCollectedOutput(Buffer.from([0x41, 0xff, 0x42]), 'gb18030', { splitStart: true, splitEnd: true })).toBe(Buffer.from([0x41, 0xff, 0x42]).toString('utf8'))
 
     const collector = new OutputCollector(256, 'stderr', undefined, 'gb18030')
     collector.push(gbkAccessDenied)
     expect(collector.readFrom(0).text).toBe('对路径“home”的访问被拒绝。')
     expect(collector.finalize().text).toBe('对路径“home”的访问被拒绝。')
+
+    const untruncatedShort = new OutputCollector(256, 'stdout', undefined, 'gb18030')
+    untruncatedShort.push(Buffer.from([0xb0, 0xa1, 0x61, 0x62, 0x63]))
+    expect(untruncatedShort.finalize().text).toBe('啊abc')
+
+    const truncatedUtf8 = new OutputCollector(8, 'stdout', undefined, 'gb18030')
+    truncatedUtf8.push(utf8Text)
+    expect(truncatedUtf8.finalize().text).toBe(utf8Text.subarray(utf8Text.length - 8).toString('utf8'))
   })
 })

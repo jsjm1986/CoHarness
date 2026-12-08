@@ -255,9 +255,8 @@ function fallbackOwner(
     try {
       snap = descendantInspector.snapshot()
     } catch {
-      // Drop unreadable fallback descendants so waitForExit cannot spin forever.
-      trackedDescendants.clear()
-      return false
+      // Fail closed: an unreadable process table cannot prove tracked descendants exited.
+      return true
     }
     let anyAlive = false
     for (const [key, identity] of trackedDescendants) {
@@ -265,8 +264,8 @@ function fallbackOwner(
       try {
         running = snap.alive(identity)
       } catch {
-        // An incomplete snapshot cannot prove this descendant is alive; clear so waitForExit terminates.
-        running = false
+        // Fail closed: an incomplete snapshot retains the descendant identity for later retry/signalling.
+        running = true
       }
       if (running) anyAlive = true
       else trackedDescendants.delete(key)

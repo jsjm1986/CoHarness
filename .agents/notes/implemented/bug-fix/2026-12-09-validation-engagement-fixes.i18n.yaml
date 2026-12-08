@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for 2026-12-09-validation-engagement-fixes.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-09-validation-engagement-fixes.md
+document:
+  en: 7edf2635c4e804cfa02d0e8ab3d3b12f50f7db0f
+  zh: e19ef2b950190856019c424b0fb2f8103b69d1a7
+/agent-note-gateway-quota-symmetry-fail-closed-fallback-descendants-cjk-decoding-and-ssh-document-hardening:
+  en: e58c19d0bac0ed40
+  zh: 9de2a27e4dabf3cb
+/agent-note-gateway-quota-symmetry-fail-closed-fallback-descendants-cjk-decoding-and-ssh-document-hardening/problem:
+  en: d140d2646176a644
+  zh: c6e432fa76ebd49a
+/agent-note-gateway-quota-symmetry-fail-closed-fallback-descendants-cjk-decoding-and-ssh-document-hardening/decision:
+  en: 2b17e83d0acc02fa
+  zh: 2602e26ef811fd5a
+/agent-note-gateway-quota-symmetry-fail-closed-fallback-descendants-cjk-decoding-and-ssh-document-hardening/alternatives-considered:
+  en: 4b3c6b8fb2d6c3ad
+  zh: 81be1ba7c5c1fe76
+/agent-note-gateway-quota-symmetry-fail-closed-fallback-descendants-cjk-decoding-and-ssh-document-hardening/consequences:
+  en: f19e13fbf22c503b
+  zh: 628d10456a48bca8
+/agent-note-gateway-quota-symmetry-fail-closed-fallback-descendants-cjk-decoding-and-ssh-document-hardening/verification:
+  en: 8a443bc4b99a8973
+  zh: 8571ae0054ad10f1
