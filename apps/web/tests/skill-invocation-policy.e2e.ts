@@ -134,6 +134,9 @@ describe('web e2e: skill invocation policy through the real host', () => {
       () => menu.getByRole('option', { name: /policy-shared/ }).count(),
       { timeout: 10_000 },
     ).toBe(1)
+    // All slash trigger sources (Commands + Skills) fetch in parallel; wait for
+    // sibling loading statuses to settle before capturing the listbox snapshot.
+    await expect.poll(() => menu.getByRole('status').count(), { timeout: 10_000 }).toBe(0)
 
     // The user-only quadrant is invocable here — its only entry point — and
     // wears the user-only marker; both user-disabled quadrants stay hidden.
@@ -149,6 +152,7 @@ describe('web e2e: skill invocation policy through the real host', () => {
     // ranks that skill alone, through the ranker the command group uses.
     await input.fill('/plcyusr')
     await expect.poll(() => menu.getByRole('option').count(), { timeout: 10_000 }).toBe(1)
+    await expect.poll(() => menu.getByRole('status').count(), { timeout: 10_000 }).toBe(0)
     expect(await menu.getByRole('option', { name: /policy-user-only/ }).count()).toBe(1)
     const fuzzySnapshot = await captureStableAria(page, '[role="listbox"]', scaffold.workspaceCwd)
     await compareOrRefreshGolden(FUZZY_MENU_EXPECTED, fuzzySnapshot, MODE)

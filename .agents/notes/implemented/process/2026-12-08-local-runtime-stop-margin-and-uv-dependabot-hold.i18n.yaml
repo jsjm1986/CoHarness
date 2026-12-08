@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-08-local-runtime-stop-margin-and-uv-dependabot-hold.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/process/2026-12-08-local-runtime-stop-margin-and-uv-dependabot-hold.md
+document:
+  en: 05e18353ba44ceed57551e90ce0bebb16586ca40
+  zh: 2a542fa4376dc52155e3ec5b54a5212a17328bfb
+/agent-note-defer-out-of-band-localruntimecontrol-kills-past-supervisor-teardown-and-hold-patched-npm-and-local-uv-path-dependencies-in-dependabot:
+  en: 79ad8496654014f2
+  zh: e24c1902b0e41913
+/agent-note-defer-out-of-band-localruntimecontrol-kills-past-supervisor-teardown-and-hold-patched-npm-and-local-uv-path-dependencies-in-dependabot/problem:
+  en: be48c82ebd05483b
+  zh: 9594660989a3a86c
+/agent-note-defer-out-of-band-localruntimecontrol-kills-past-supervisor-teardown-and-hold-patched-npm-and-local-uv-path-dependencies-in-dependabot/decision:
+  en: 340d43057301606e
+  zh: dc01ac88ecccd727
+/agent-note-defer-out-of-band-localruntimecontrol-kills-past-supervisor-teardown-and-hold-patched-npm-and-local-uv-path-dependencies-in-dependabot/alternatives-considered:
+  en: 3828cedcc60a8e45
+  zh: 01120a7a5ed80211
+/agent-note-defer-out-of-band-localruntimecontrol-kills-past-supervisor-teardown-and-hold-patched-npm-and-local-uv-path-dependencies-in-dependabot/consequences:
+  en: 922c9f53c6ddfb55
+  zh: c441c8feeaec85a7

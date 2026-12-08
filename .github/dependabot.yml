@@ -43,6 +43,20 @@ updates:
           - "version-update:semver-major"
           - "version-update:semver-minor"
           - "version-update:semver-patch"
+      # pnpm-workspace.yaml patchedDependencies binds patches to exact versions
+      # (including pre-releases such as node-pty@1.2.0-beta.15). Dependabot
+      # cannot port or re-key patch files and fails every update run with
+      # ERR_PNPM_UNUSED_PATCH / dependency_file_not_resolvable. Omit
+      # update-types/versions so pre-release bumps are ignored too; enforced
+      # dynamically from pnpm-workspace.yaml in dependency-upgrade-policy.spec.ts.
+      - dependency-name: "@botiverse/oar"
+      - dependency-name: "@deepseek-ai/libreoffice-kit"
+      - dependency-name: "@earendil-works/pi-ai"
+      - dependency-name: "@fortune-sheet/core"
+      - dependency-name: "@fortune-sheet/react"
+      - dependency-name: "@yao-pkg/pkg"
+      - dependency-name: "exceljs"
+      - dependency-name: "node-pty"
       # @vitejs/plugin-react 6+ requires vite ^8; majors ride the web app's
       # vite migration, not standalone bumps.
       - dependency-name: "@vitejs/plugin-react"
@@ -72,6 +86,12 @@ updates:
 
   - package-ecosystem: "uv"
     directory: "/python/sdk"
+    ignore:
+      # Local editable path dependency in [tool.uv.sources] (../sdk-runtime,
+      # version 0.0.0.dev0 in source). Dependabot queries PyPI and attempts
+      # `uv lock --upgrade-package deepseek-harness-runtime-bin==<release>`,
+      # failing with dependency_file_not_resolvable on every update run.
+      - dependency-name: "deepseek-harness-runtime-bin"
     open-pull-requests-limit: 1
     schedule:
       interval: "weekly"

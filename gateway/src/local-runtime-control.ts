@@ -10,6 +10,7 @@ import { win32RuntimeJobEmpty } from './local-runtime-win32-job.ts'
 import { readRuntimeShutdownReceipt, type RuntimeShutdownOutcome } from './runtime-shutdown.ts'
 
 const POLL_MS = 25
+const SUPERVISOR_TEARDOWN_MARGIN_MS = 2_000
 
 /** A same-boot POSIX allocation without evidence of an owner-directed group stop. */
 export class LocalRuntimeRebootRequiredError extends Error {
@@ -94,7 +95,7 @@ export class LocalRuntimeControl implements InstanceProc {
     await this.store.cancel()
     const bootId = await this.kernelBoot()
     const deadline = performance.now() + graceMs + this.timeoutMs
-    const forceAfter = performance.now() + graceMs
+    let forceAfter = performance.now() + graceMs
     let requested = false
     for (;;) {
       const record = await this.requiredRecord(bootId)
@@ -102,7 +103,19 @@ export class LocalRuntimeControl implements InstanceProc {
       const remaining = deadline - performance.now()
       if (remaining <= 0) throw new Error('Local runtime termination could not be confirmed; capacity remains occupied')
       if (!requested && record.bootId === bootId && record.url !== undefined) {
-        try { await this.call(record, 'stop', graceMs, Math.max(1, Math.min(remaining, this.timeoutMs))); requested = true } catch {
+        try {
+          await this.call(record, 'stop', graceMs, Math.max(1, Math.min(remaining, this.timeoutMs)))
+          requested = true
+          // Once the live supervisor accepts `stop(graceMs)`, defer out-of-band
+          // native-range kills past its grace window plus teardown margin so
+          // the controller does not kill the runtime before the supervisor
+          // persists its `timeout` or `forced` shutdown receipt.
+          const teardownMarginMs = Math.min(SUPERVISOR_TEARDOWN_MARGIN_MS, Math.floor(this.timeoutMs / 2))
+          forceAfter = Math.min(
+            deadline - Math.floor(this.timeoutMs / 4),
+            performance.now() + graceMs + teardownMarginMs,
+          )
+        } catch {
           // A lost response is not termination evidence; retry only the same authenticated generation.
         }
       }
