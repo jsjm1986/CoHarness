@@ -142,6 +142,72 @@ export function assignedPartitionIndices(partitions: number, shard: CoverageShar
   return indices.sort((a, b) => a - b)
 }
 
+const FLAT_ARTIFACT_SUBDIRS = new Set(['blobs', 'manifests', 'reports'])
+const SHARD_ATTEMPT_DIR_PATTERN = /^([a-z0-9][a-z0-9-]*-shard)-(0|[1-9]\d*)-([1-9]\d*)$/
+
+/**
+ * Resolve the artifact root directories to merge from `artifactsDir`.
+ * Accepts either one flat directory holding `blobs/` and `manifests/` (local or
+ * pre-merged runs) or attempt-scoped CI shard subdirectories named
+ * `<prefix>-shard-<index>-<attempt>`, selecting the highest numeric run attempt
+ * for each shard index so `gh run rerun --failed` combines retried shards with
+ * shards that already passed on an earlier attempt without mixing stale attempts.
+ * @param artifactsDir - Directory containing flat shard outputs or per-attempt shard subdirectories.
+ * @returns Artifact root directories ordered by shard index whose manifests and blobs should be merged.
+ */
+export async function resolveCoverageArtifactRoots(artifactsDir: string): Promise<string[]> {
+  const entries = await readdir(artifactsDir, { withFileTypes: true })
+  if (entries.length === 0) {
+    throw new Error(`coverage partitions: artifact directory ${artifactsDir} is empty.`)
+  }
+  const hasFlatSubdir = entries.some(entry => entry.isDirectory() && FLAT_ARTIFACT_SUBDIRS.has(entry.name))
+  if (hasFlatSubdir) {
+    const unexpected = entries
+      .filter(entry => !entry.isDirectory() || !FLAT_ARTIFACT_SUBDIRS.has(entry.name))
+      .map(entry => entry.name)
+      .sort()
+    if (unexpected.length > 0) {
+      throw new Error(
+        `coverage partitions: flat artifact directory ${artifactsDir} contains unexpected entries: ${unexpected.join(', ')}.`,
+      )
+    }
+    return [artifactsDir]
+  }
+
+  let prefix: string | undefined
+  const latestByShard = new Map<number, { attempt: number; path: string }>()
+  for (const entry of entries) {
+    if (!entry.isDirectory()) {
+      throw new Error(
+        `coverage partitions: unexpected file ${entry.name} in sharded artifact directory ${artifactsDir}.`,
+      )
+    }
+    const match = SHARD_ATTEMPT_DIR_PATTERN.exec(entry.name)
+    if (match === null) {
+      throw new Error(
+        `coverage partitions: unexpected subdirectory ${entry.name} in ${artifactsDir}; `
+        + 'expected <prefix>-shard-<index>-<attempt>.',
+      )
+    }
+    const entryPrefix = match[1] ?? ''
+    const shardIndex = Number.parseInt(match[2] ?? '', 10)
+    const attempt = Number.parseInt(match[3] ?? '', 10)
+    if (prefix === undefined) prefix = entryPrefix
+    else if (prefix !== entryPrefix) {
+      throw new Error(
+        `coverage partitions: mixed shard artifact prefixes in ${artifactsDir}: ${prefix} vs ${entryPrefix}.`,
+      )
+    }
+    const existing = latestByShard.get(shardIndex)
+    if (existing === undefined || attempt > existing.attempt) {
+      latestByShard.set(shardIndex, { attempt, path: join(artifactsDir, entry.name) })
+    }
+  }
+  return [...latestByShard.entries()]
+    .sort(([left], [right]) => left - right)
+    .map(([, selected]) => selected.path)
+}
+
 /** Parse an optional coverage partition count. */
 export function parseCoveragePartitionCount(raw: string | undefined): number | undefined {
   if (raw === undefined || raw === '') return undefined
@@ -680,12 +746,31 @@ export class CoveragePartitionCoordinator {
    */
   private async runMergeOnly(): Promise<number> {
     const dir = this.requireArtifactsDir()
+    const artifactRoots = await resolveCoverageArtifactRoots(dir)
+    console.log(`coverage-partitions: merging artifacts from ${artifactRoots.map(root => this.relativePath(root)).join(', ')}`)
     const expectedFiles = await this.collectAuthoritativeFiles()
-    const manifestsDir = join(dir, 'manifests')
     const seen = new Set<string>()
     const duplicates: string[] = []
+    const ownerByPartition = new Map<number, string>()
     for (let partitionNumber = 1; partitionNumber <= this.partitions; partitionNumber++) {
-      const manifestPath = join(manifestsDir, `partition-${partitionNumber}.files.json`)
+      const manifestName = `partition-${partitionNumber}.files.json`
+      const manifestOwners = artifactRoots.filter(root => existsSync(join(root, 'manifests', manifestName)))
+      if (manifestOwners.length === 0) {
+        throw new Error(
+          `coverage partitions: missing shard manifest ${manifestName} in ${artifactRoots.map(root => this.relativePath(root)).join(', ')}.`,
+        )
+      }
+      if (manifestOwners.length > 1) {
+        throw new Error(
+          `coverage partitions: duplicate shard manifest ${manifestName} across ${manifestOwners.map(root => this.relativePath(root)).join(', ')}.`,
+        )
+      }
+      const ownerRoot = manifestOwners[0]
+      if (ownerRoot === undefined) {
+        throw new Error(`coverage partitions: missing owner root for ${manifestName}.`)
+      }
+      ownerByPartition.set(partitionNumber, ownerRoot)
+      const manifestPath = join(ownerRoot, 'manifests', manifestName)
       const raw: unknown = JSON.parse(await readFile(manifestPath, 'utf8'))
       if (!Array.isArray(raw) || raw.length === 0 || !raw.every((entry): entry is string => typeof entry === 'string')) {
         throw new Error(`coverage partitions: invalid shard manifest ${manifestPath}.`)
@@ -704,13 +789,26 @@ export class CoveragePartitionCoordinator {
       )
     }
 
-    const blobsDir = join(dir, 'blobs')
     const expectedBlobs: CoverageCommand[] = []
+    const reportFiles: string[] = []
     for (let partitionNumber = 1; partitionNumber <= this.partitions; partitionNumber++) {
-      const source = join(blobsDir, `partition-${partitionNumber}.json`)
-      const dest = join(this.blobsRoot, `partition-${partitionNumber}.json`)
+      const ownerRoot = ownerByPartition.get(partitionNumber)
+      if (ownerRoot === undefined) {
+        throw new Error(`coverage partitions: missing shard owner for partition ${partitionNumber}.`)
+      }
+      const blobName = `partition-${partitionNumber}.json`
+      const blobOwners = artifactRoots.filter(root => existsSync(join(root, 'blobs', blobName)))
+      if (blobOwners.length !== 1 || blobOwners[0] !== ownerRoot) {
+        throw new Error(
+          `coverage partitions: shard blob ${blobName} must exist uniquely in ${this.relativePath(ownerRoot)}, `
+          + `found in ${JSON.stringify(blobOwners.map(root => this.relativePath(root)))}.`,
+        )
+      }
+      const source = join(ownerRoot, 'blobs', blobName)
+      const dest = join(this.blobsRoot, blobName)
       await copyFile(source, dest)
       expectedBlobs.push({ label: `partition ${partitionNumber}/${this.partitions}`, command: '', args: [], env: {}, cwd: this.root, blobPath: dest })
+      reportFiles.push(join(ownerRoot, 'reports', `partition-${partitionNumber}.report.json`))
     }
     await this.assertCompleteBlobSet(expectedBlobs)
 
@@ -719,10 +817,6 @@ export class CoveragePartitionCoordinator {
     const mergeResult = await this.runCommand(mergeCommand)
     if (commandFailed(mergeResult)) return 1
 
-    const reportFiles = Array.from(
-      { length: this.partitions },
-      (_, index) => join(dir, 'reports', `partition-${index + 1}.report.json`),
-    )
     const durations = collectPartitionDurations(reportFiles, this.root)
     if (durations.size > 0) writeFileDurations(this.root, durations, expectedFiles)
     return 0

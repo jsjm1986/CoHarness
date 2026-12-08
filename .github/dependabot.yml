@@ -20,6 +20,29 @@ updates:
           - "version-update:semver-major"
           - "version-update:semver-minor"
           - "version-update:semver-patch"
+      # pnpm-workspace.yaml pins unconditional exact overrides for zod (4.4.3,
+      # because 4.5+ changed ~standard schema typing used by mcp-client),
+      # js-yaml (5.5.0), and micromark-util-types (2.0.3, to prevent duplicate
+      # Extension types in ui-primitives). Dependabot ignores workspace overrides
+      # and rewrites package.json ranges ahead of the locked override version,
+      # failing verify-dependency-cohorts and verify-npm-install-layout (ETARGET).
+      # Update or remove the workspace override together with manifests manually
+      # (Agent Note: 2026-12-08-workspace-override-coherence-and-dependabot-hold).
+      - dependency-name: "zod"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+          - "version-update:semver-patch"
+      - dependency-name: "js-yaml"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+          - "version-update:semver-patch"
+      - dependency-name: "micromark-util-types"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+          - "version-update:semver-patch"
       # @vitejs/plugin-react 6+ requires vite ^8; majors ride the web app's
       # vite migration, not standalone bumps.
       - dependency-name: "@vitejs/plugin-react"

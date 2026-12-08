@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-08-workspace-override-coherence-and-dependabot-hold.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/process/2026-12-08-workspace-override-coherence-and-dependabot-hold.md
+document:
+  en: 3239f86ff84465a36fd478cce4843a098256d72f
+  zh: 381921eb83801807bf422d306b6c1e9ecc6d679c
+/agent-note-enforce-exact-workspace-override-coherence-in-preflight-and-hold-overridden-packages-in-dependabot:
+  en: f8a64b876e841056
+  zh: c995f591ec4e1d76
+/agent-note-enforce-exact-workspace-override-coherence-in-preflight-and-hold-overridden-packages-in-dependabot/problem:
+  en: ec37c9cbc39fef45
+  zh: f51a2b3dae94b238
+/agent-note-enforce-exact-workspace-override-coherence-in-preflight-and-hold-overridden-packages-in-dependabot/decision:
+  en: 35ce72518451c797
+  zh: 88b07a7a59428d35
+/agent-note-enforce-exact-workspace-override-coherence-in-preflight-and-hold-overridden-packages-in-dependabot/alternatives-considered:
+  en: c0d31cd1d5ac3d6b
+  zh: 2aa6953855c4d326
+/agent-note-enforce-exact-workspace-override-coherence-in-preflight-and-hold-overridden-packages-in-dependabot/consequences:
+  en: e69ca113dcb4b942
+  zh: 84a0aa6d7435df7d
