@@ -1,12 +1,16 @@
-/** Verify resolved Vitest versions and synchronized pnpm pins across workspace manifests and lockfile. */
+/** Verify resolved Vitest versions, synchronized pnpm pins, and workspace override coherence across manifests and lockfile. */
 
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { load as parseYaml } from 'js-yaml'
+import semver from 'semver'
 
 const SEMVER_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/
 const PNPM_PACKAGE_MANAGER_PATTERN = /^pnpm@(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)$/
+const UNCONDITIONAL_PACKAGE_KEY_PATTERN = /^(?:@[0-9A-Za-z._-]+\/)?[0-9A-Za-z._-]+$/
+const DEPENDENCY_SECTIONS = ['dependencies', 'devDependencies', 'optionalDependencies'] as const
+const MANIFEST_SECTIONS = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'] as const
 
 function record(value: unknown, label: string): Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
@@ -37,6 +41,25 @@ function resolvedVersion(value: unknown, label: string): string {
     throw new Error(`dependency-cohorts: ${label}.version must name a resolved registry package, got ${raw}`)
   }
   return version
+}
+
+/**
+ * Extract unconditional exact semver pins from `pnpm-workspace.yaml` `overrides`.
+ * Ranged selectors (`pkg@<1.0.0`), parent-scoped selectors (`a>b`), and `link:` entries are excluded.
+ * @param root - Workspace root containing `pnpm-workspace.yaml`.
+ * @returns Map from bare package name to exact pinned semver version.
+ */
+export function unconditionalExactWorkspaceOverrides(root: string): ReadonlyMap<string, string> {
+  const workspace = record(parseYaml(readFileSync(resolve(root, 'pnpm-workspace.yaml'), 'utf8')), 'pnpm-workspace.yaml')
+  if (workspace['overrides'] === undefined) return new Map()
+  const overrides = record(workspace['overrides'], 'pnpm-workspace.yaml overrides')
+  const exact = new Map<string, string>()
+  for (const [key, value] of Object.entries(overrides)) {
+    if (!UNCONDITIONAL_PACKAGE_KEY_PATTERN.test(key)) continue
+    if (typeof value !== 'string' || !SEMVER_PATTERN.test(value)) continue
+    exact.set(key, value)
+  }
+  return exact
 }
 
 function collectPnpmPinViolations(root: string, importers: Record<string, unknown>): string[] {
@@ -80,9 +103,50 @@ function collectPnpmPinViolations(root: string, importers: Record<string, unknow
   return errors
 }
 
+function collectWorkspaceOverrideViolations(
+  root: string,
+  importers: Record<string, unknown>,
+  exactOverrides: ReadonlyMap<string, string>,
+): string[] {
+  if (exactOverrides.size === 0) return []
+  const errors: string[] = []
+  for (const [dir, value] of Object.entries(importers)) {
+    const importer = record(value, `pnpm-lock.yaml importer ${dir}`)
+    const manifestPath = dir === '.' ? 'package.json' : `${dir}/package.json`
+    const manifest = readJsonManifest(root, manifestPath)
+    for (const section of MANIFEST_SECTIONS) {
+      if (manifest[section] === undefined) continue
+      const declared = record(manifest[section], `${manifestPath} ${section}`)
+      for (const [name, rawSpec] of Object.entries(declared)) {
+        const overrideVersion = exactOverrides.get(name)
+        if (overrideVersion === undefined) continue
+        const specifier = requiredString(rawSpec, `${manifestPath} ${section}.${name}`)
+        if (specifier.startsWith('workspace:') || specifier.startsWith('file:') || specifier.startsWith('link:')) continue
+        if (!semver.satisfies(overrideVersion, specifier)) {
+          errors.push(`dependency-cohorts: ${manifestPath} ${section}.${name} declares ${specifier}, which is not satisfied by pnpm-workspace.yaml overrides.${name} (${overrideVersion}); update or remove the workspace override together with manifests and pnpm-lock.yaml`)
+        }
+      }
+    }
+    for (const section of DEPENDENCY_SECTIONS) {
+      if (importer[section] === undefined) continue
+      const dependencies = record(importer[section], `pnpm-lock.yaml importer ${dir} ${section}`)
+      for (const [name, entry] of Object.entries(dependencies)) {
+        const overrideVersion = exactOverrides.get(name)
+        if (overrideVersion === undefined) continue
+        const label = `pnpm-lock.yaml importer ${dir} ${section}.${name}`
+        const resolved = resolvedVersion(entry, label)
+        if (resolved !== overrideVersion) {
+          errors.push(`dependency-cohorts: ${label} resolves ${resolved}, expected ${overrideVersion} from pnpm-workspace.yaml overrides.${name}; update pnpm-lock.yaml and workspace overrides together`)
+        }
+      }
+    }
+  }
+  return errors
+}
+
 /**
- * Check directly declared Vitest family members and synchronized pnpm pins across workspace manifests and lockfile.
- * @param root - Workspace root containing pnpm-lock.yaml and workspace manifests.
+ * Check directly declared Vitest family members, synchronized pnpm pins, and exact workspace overrides across manifests and lockfile.
+ * @param root - Workspace root containing `pnpm-lock.yaml`, `pnpm-workspace.yaml`, and workspace manifests.
  * @returns Importer- and manifest-specific mismatches; missing or uninterpretable records throw.
  */
 export function collectDependencyCohortViolations(root: string): string[] {
@@ -94,7 +158,7 @@ export function collectDependencyCohortViolations(root: string): string[] {
   const errors: string[] = []
   for (const [dir, value] of Object.entries(importers)) {
     const importer = record(value, `pnpm-lock.yaml importer ${dir}`)
-    for (const section of ['dependencies', 'devDependencies', 'optionalDependencies'] as const) {
+    for (const section of DEPENDENCY_SECTIONS) {
       if (importer[section] === undefined) continue
       const dependencies = record(importer[section], `pnpm-lock.yaml importer ${dir} ${section}`)
       for (const [name, entry] of Object.entries(dependencies)) {
@@ -108,6 +172,7 @@ export function collectDependencyCohortViolations(root: string): string[] {
     }
   }
   errors.push(...collectPnpmPinViolations(root, importers))
+  errors.push(...collectWorkspaceOverrideViolations(root, importers, unconditionalExactWorkspaceOverrides(root)))
   return errors
 }
 

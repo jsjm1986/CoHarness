@@ -1,22 +1,28 @@
-/** Lockfile and manifest cohort checks for directly declared Vitest members and synchronized pnpm pins. */
+/** Lockfile and manifest cohort checks for directly declared Vitest members, pnpm pins, and exact workspace overrides. */
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { dump as dumpYaml } from 'js-yaml'
 import { describe, expect, it, onTestFinished } from 'vitest'
-import { collectDependencyCohortViolations } from './verify-dependency-cohorts.ts'
+import {
+  collectDependencyCohortViolations,
+  unconditionalExactWorkspaceOverrides,
+} from './verify-dependency-cohorts.ts'
 
 const script = resolve(import.meta.dirname, 'verify-dependency-cohorts.ts')
-const DEFAULT_PNPM = '11.28.10'
+const DEFAULT_PNPM = '11.28.11'
 
-interface PnpmFixtureOverrides {
+interface FixtureOverrides {
   rootPackageManager?: unknown
   rootDevPnpm?: unknown
   nativePackageManager?: unknown
   pluginManagerDevPnpm?: unknown
   rootLockPnpm?: unknown
   pluginManagerLockPnpm?: unknown
+  workspaceOverrides?: Record<string, unknown>
+  rootExtraDeps?: Record<string, unknown>
+  manifests?: Record<string, Record<string, unknown>>
 }
 
 function writeJson(root: string, relativePath: string, value: unknown): void {
@@ -28,12 +34,12 @@ function writeJson(root: string, relativePath: string, value: unknown): void {
 function fixture(
   rootVitest: string | Record<string, unknown>,
   importers: Record<string, unknown> = {},
-  pnpmOverrides: PnpmFixtureOverrides = {},
+  overrides: FixtureOverrides = {},
 ): string {
   const dir = mkdtempSync(join(tmpdir(), 'dependency-cohorts-'))
   onTestFinished(() => { rmSync(dir, { recursive: true, force: true }) })
-  const rootPnpmLock = pnpmOverrides.rootLockPnpm ?? { specifier: DEFAULT_PNPM, version: DEFAULT_PNPM }
-  const pluginPnpmLock = pnpmOverrides.pluginManagerLockPnpm ?? { specifier: DEFAULT_PNPM, version: DEFAULT_PNPM }
+  const rootPnpmLock = overrides.rootLockPnpm ?? { specifier: DEFAULT_PNPM, version: DEFAULT_PNPM }
+  const pluginPnpmLock = overrides.pluginManagerLockPnpm ?? { specifier: DEFAULT_PNPM, version: DEFAULT_PNPM }
   const devDependencies = typeof rootVitest === 'string'
     ? { vitest: { specifier: `^${rootVitest}`, version: rootVitest }, pnpm: rootPnpmLock }
     : rootVitest
@@ -46,16 +52,26 @@ function fixture(
     },
   }
   writeFileSync(join(dir, 'pnpm-lock.yaml'), dumpYaml(lock))
+  writeFileSync(join(dir, 'pnpm-workspace.yaml'), dumpYaml({
+    packages: ['packages/*/*'],
+    overrides: overrides.workspaceOverrides ?? {},
+  }))
   writeJson(dir, 'package.json', {
-    packageManager: pnpmOverrides.rootPackageManager ?? `pnpm@${DEFAULT_PNPM}`,
-    devDependencies: { pnpm: pnpmOverrides.rootDevPnpm ?? DEFAULT_PNPM },
+    packageManager: overrides.rootPackageManager ?? `pnpm@${DEFAULT_PNPM}`,
+    devDependencies: {
+      pnpm: overrides.rootDevPnpm ?? DEFAULT_PNPM,
+      ...(overrides.rootExtraDeps ?? {}),
+    },
   })
   writeJson(dir, 'native/system/package.json', {
-    packageManager: pnpmOverrides.nativePackageManager ?? `pnpm@${DEFAULT_PNPM}`,
+    packageManager: overrides.nativePackageManager ?? `pnpm@${DEFAULT_PNPM}`,
   })
   writeJson(dir, 'packages/boot/plugin-manager/package.json', {
-    devDependencies: { pnpm: pnpmOverrides.pluginManagerDevPnpm ?? DEFAULT_PNPM },
+    devDependencies: { pnpm: overrides.pluginManagerDevPnpm ?? DEFAULT_PNPM },
   })
+  for (const [relativePath, content] of Object.entries(overrides.manifests ?? {})) {
+    writeJson(dir, relativePath, content)
+  }
   return dir
 }
 
@@ -119,10 +135,10 @@ describe('collectDependencyCohortViolations', () => {
 
   it('rejects partial pnpm pin drift across manifests and lockfile importers', () => {
     const dependabotStyle = collectDependencyCohortViolations(fixture('4.1.8', {}, {
-      rootDevPnpm: '11.28.11',
-      pluginManagerDevPnpm: '11.28.11',
-      rootLockPnpm: { specifier: '11.28.11', version: '11.28.11' },
-      pluginManagerLockPnpm: { specifier: '11.28.11', version: '11.28.11' },
+      rootDevPnpm: '11.28.12',
+      pluginManagerDevPnpm: '11.28.12',
+      rootLockPnpm: { specifier: '11.28.12', version: '11.28.12' },
+      pluginManagerLockPnpm: { specifier: '11.28.12', version: '11.28.12' },
     }))
     expect(dependabotStyle).toHaveLength(4)
     expect(dependabotStyle.join('\n')).toContain('package.json devDependencies.pnpm')
@@ -137,7 +153,59 @@ describe('collectDependencyCohortViolations', () => {
     expect(nativeDrift[0]).toContain('native/system/package.json packageManager')
   })
 
-  it('fails loudly on missing or uninterpretable lockfile and pnpm manifest records', () => {
+  it('extracts only unconditional exact semver pins from pnpm-workspace.yaml overrides', () => {
+    const dir = fixture('4.1.8', {}, {
+      workspaceOverrides: {
+        zod: '4.4.3',
+        'js-yaml': '5.5.0',
+        'esbuild@<0.25.0': '0.25.0',
+        '@botiverse/oar>@earendil-works/pi-ai': '1.3.0',
+        '@deepseek-ai/cosmokit': 'link:vendor/cosmokit',
+      },
+    })
+    expect([...unconditionalExactWorkspaceOverrides(dir).entries()]).toEqual([
+      ['zod', '4.4.3'],
+      ['js-yaml', '5.5.0'],
+    ])
+  })
+
+  it('rejects manifest ranges and lockfile versions incompatible with exact workspace overrides', () => {
+    const compatible = fixture('4.1.8', {
+      'packages/core/agent-loop': { dependencies: { zod: { specifier: '^4.4.3', version: '4.4.3' } } },
+    }, {
+      workspaceOverrides: { zod: '4.4.3', 'js-yaml': '5.5.0' },
+      rootExtraDeps: { 'js-yaml': '^5.4.1' },
+      manifests: {
+        'packages/core/agent-loop/package.json': { dependencies: { zod: '^4.4.3' } },
+      },
+    })
+    expect(collectDependencyCohortViolations(compatible)).toEqual([])
+
+    const manifestAheadOfOverride = fixture('4.1.8', {
+      'packages/core/agent-loop': { dependencies: { zod: { specifier: '^4.4.3', version: '4.4.3' } } },
+    }, {
+      workspaceOverrides: { zod: '4.4.3' },
+      manifests: {
+        'packages/core/agent-loop/package.json': { dependencies: { zod: '^4.6.7' } },
+      },
+    })
+    const errors = collectDependencyCohortViolations(manifestAheadOfOverride)
+    expect(errors).toHaveLength(1)
+    expect(errors[0]).toContain('packages/core/agent-loop/package.json dependencies.zod declares ^4.6.7')
+    expect(errors[0]).toContain('overrides.zod (4.4.3)')
+
+    const lockfileDrift = fixture('4.1.8', {
+      'packages/core/agent-loop': { dependencies: { zod: { specifier: '^4.4.3', version: '4.6.7' } } },
+    }, {
+      workspaceOverrides: { zod: '4.4.3' },
+      manifests: {
+        'packages/core/agent-loop/package.json': { dependencies: { zod: '^4.4.3' } },
+      },
+    })
+    expect(collectDependencyCohortViolations(lockfileDrift)).toHaveLength(1)
+  })
+
+  it('fails loudly on missing or uninterpretable lockfile, workspace, and pnpm manifest records', () => {
     const missing = mkdtempSync(join(tmpdir(), 'dependency-cohorts-empty-'))
     onTestFinished(() => { rmSync(missing, { recursive: true, force: true }) })
     expect(() => collectDependencyCohortViolations(missing)).toThrow()
@@ -181,7 +249,7 @@ describe('collectDependencyCohortViolations', () => {
     }))).toThrow('version')
   })
 
-  it('admits a coherent fixture and rejects Vitest or pnpm mismatches through the CLI', () => {
+  it('admits a coherent fixture and rejects Vitest, pnpm, or workspace-override mismatches through the CLI', () => {
     const coherent = fixture('4.1.8', {
       'tools/probe': { devDependencies: { '@vitest/spy': { version: '4.1.8' } } },
     })
@@ -200,15 +268,29 @@ describe('collectDependencyCohortViolations', () => {
     expect(rejectedVitest.stderr).toContain('tools/probe')
 
     const driftedPnpm = fixture('4.1.8', {}, {
-      rootDevPnpm: '11.28.11',
-      pluginManagerDevPnpm: '11.28.11',
-      rootLockPnpm: { specifier: '11.28.11', version: '11.28.11' },
-      pluginManagerLockPnpm: { specifier: '11.28.11', version: '11.28.11' },
+      rootDevPnpm: '11.28.12',
+      pluginManagerDevPnpm: '11.28.12',
+      rootLockPnpm: { specifier: '11.28.12', version: '11.28.12' },
+      pluginManagerLockPnpm: { specifier: '11.28.12', version: '11.28.12' },
     })
     const rejectedPnpm = spawnSync(process.execPath, ['--import', 'tsx/esm', script, driftedPnpm], { encoding: 'utf8' })
     expect(rejectedPnpm.error).toBeUndefined()
     expect(rejectedPnpm.signal).toBeNull()
     expect(rejectedPnpm.status).toBe(1)
     expect(rejectedPnpm.stderr).toContain('package.json devDependencies.pnpm')
+
+    const driftedOverride = fixture('4.1.8', {
+      'packages/core/agent-loop': { dependencies: { zod: { specifier: '^4.4.3', version: '4.4.3' } } },
+    }, {
+      workspaceOverrides: { zod: '4.4.3' },
+      manifests: {
+        'packages/core/agent-loop/package.json': { dependencies: { zod: '^4.6.7' } },
+      },
+    })
+    const rejectedOverride = spawnSync(process.execPath, ['--import', 'tsx/esm', script, driftedOverride], { encoding: 'utf8' })
+    expect(rejectedOverride.error).toBeUndefined()
+    expect(rejectedOverride.signal).toBeNull()
+    expect(rejectedOverride.status).toBe(1)
+    expect(rejectedOverride.stderr).toContain('overrides.zod (4.4.3)')
   })
 })

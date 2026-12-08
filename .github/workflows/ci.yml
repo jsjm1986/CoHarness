@@ -2163,12 +2163,15 @@ jobs:
           restore-keys: |
             ${{ steps.coverage-timing.outputs.key }}-
 
+      # Download all attempts of every shard into per-artifact subdirectories;
+      # merge-only selects the highest run attempt per shard index so `gh run
+      # rerun --failed` reuses passing shards from earlier attempts.
       - name: Download Windows coverage shards
         uses: actions/download-artifact@v8
         with:
-          pattern: windows-coverage-shard-*-${{ github.run_attempt }}
+          pattern: windows-coverage-shard-*
           path: .artifacts/coverage-shards
-          merge-multiple: true
+          merge-multiple: false
 
       - name: Run complete native Windows gate inventory
         shell: pwsh

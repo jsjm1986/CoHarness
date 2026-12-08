@@ -18,7 +18,7 @@ Status: implemented
 
 仅含安装器更新的 diff 会选中其运行时和平台消费者。[`scripts/ci-pr-proofs.ts`](../../../../scripts/ci-pr-proofs.ts) 根据改动路径确定必需的验证，而不依赖候选计划的 `reason` 字段。对不受信任的执行者，绑定凭据的验证明确标记为 withheld。冻结基线保留历史 `action-only` 原因供比较；默认的 `shadow` 执行将其分类与当前候选分类合并。
 
-[`.github/dependabot.yml`](../../../../.github/dependabot.yml) 定义每周版本更新计划、分生态 Pull Request 限额，以及 `vitest` 更新分组。Vitest 家族和 `@vitejs/plugin-react` 的主版本升级需要经过评审的迁移，而 `pnpm` 按[预检校验 pnpm 版本一致并暂留自动升级](2026-12-08-pnpm-pin-coherence-preflight-and-dependabot-hold.zh.md)在全部 semver 层级暂留（Dependabot 无法更新 `packageManager` 字段）；不相关的主版本仍可提出。`pnpm/action-setup` 仅暂留精确版本 `6.1.0`，等待 macOS Intel 引导验证（#254），并非否定整个 6.x 系列。6.0.10 同样会自更新 pnpm。
+[`.github/dependabot.yml`](../../../../.github/dependabot.yml) 定义每周版本更新计划、分生态 Pull Request 限额，以及 `vitest` 更新分组。Vitest 家族和 `@vitejs/plugin-react` 的主版本升级需要经过评审的迁移，`pnpm` 按[预检校验 pnpm 版本一致并暂留自动升级](2026-12-08-pnpm-pin-coherence-preflight-and-dependabot-hold.zh.md)在全部 semver 层级暂留（Dependabot 无法更新 `packageManager` 字段），被 `pnpm-workspace.yaml` 精确 override 锁定且直接声明的包（`zod`、`js-yaml`、`micromark-util-types`）按[工作区精确 override 一致性校验与暂留](2026-12-08-workspace-override-coherence-and-dependabot-hold.zh.md)在全部 semver 层级暂留；不相关的主版本仍可提出。`pnpm/action-setup` 仅暂留精确版本 `6.1.0`，等待 macOS Intel 引导验证（#254），并非否定整个 6.x 系列。6.0.10 同样会自更新 pnpm。
 
 ## Alternatives considered
 

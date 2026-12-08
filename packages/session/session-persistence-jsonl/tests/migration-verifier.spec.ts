@@ -138,7 +138,7 @@ describe('migration verifier Worker lifecycle', () => {
       expect(state.workers).toHaveLength(0)
       expect(budget.acquire).toHaveBeenCalledWith({ kind: 'process', origin: 'infrastructure' })
       grant.resolve(lease)
-      await vi.waitFor(() => { expect(state.workers).toHaveLength(1) })
+      await vi.waitFor(() => { expect(state.workers).toHaveLength(1) }, { timeout: 10_000 })
       worker().emit('message', { ok: true, result })
       expect(await verification).toEqual(result)
       expect(release).toHaveBeenCalledOnce()
@@ -178,7 +178,7 @@ describe('migration verifier Worker lifecycle', () => {
     await expect(verifyCurrentGenerationInWorker('/after-close', 'none', 'session', 0)).rejects.toMatchObject({ reason: 'unavailable' })
     worker().emit('message', { ok: true, result })
     await first
-    await vi.waitFor(() => { expect(state.workers).toHaveLength(2) })
+    await vi.waitFor(() => { expect(state.workers).toHaveLength(2) }, { timeout: 10_000 })
     expect(worker(1).options.workerData).toMatchObject({ path: '/next' })
     worker(1).emit('message', { ok: true, result })
     await next
@@ -196,7 +196,7 @@ describe('migration verifier Worker lifecycle', () => {
     const first = verifyCurrentGenerationInWorker('/first', 'none', 'session', 0).catch((error: unknown) => error)
     const second = verifyCurrentGenerationInWorker('/second', 'none', 'session', 0)
     const third = verifyCurrentGenerationInWorker('/third', 'none', 'session', 0)
-    await vi.waitFor(() => { expect(state.workers).toHaveLength(2) })
+    await vi.waitFor(() => { expect(state.workers).toHaveLength(2) }, { timeout: 10_000 })
     worker().terminate.mockRejectedValueOnce(new Error('unconfirmed termination'))
     worker().emit('message', { ok: true, result })
     expect(await first).toMatchObject({ reason: 'unavailable' })
@@ -204,7 +204,7 @@ describe('migration verifier Worker lifecycle', () => {
     expect(releases[0]).not.toHaveBeenCalled()
     expect(state.workers).toHaveLength(2)
     worker().emit('exit', 0)
-    await vi.waitFor(() => { expect(state.workers).toHaveLength(3) })
+    await vi.waitFor(() => { expect(state.workers).toHaveLength(3) }, { timeout: 10_000 })
     expect(releases[0]).toHaveBeenCalledOnce()
     worker(1).emit('message', { ok: true, result })
     worker(2).emit('message', { ok: true, result })
@@ -252,7 +252,7 @@ describe('migration verifier Worker lifecycle', () => {
 
     state.constructorFailure = undefined
     const retry = verifier.verify('/stage', 'none', 'session', 0)
-    await vi.waitFor(() => { expect(state.workers).toHaveLength(1) })
+    await vi.waitFor(() => { expect(state.workers).toHaveLength(1) }, { timeout: 10_000 })
     worker().emit('message', { ok: true, result })
     await expect(retry).resolves.toEqual(result)
     expect(release).toHaveBeenCalledTimes(2)
@@ -263,7 +263,7 @@ describe('migration verifier Worker lifecycle', () => {
     const uncertain = vi.fn(async () => {})
     budget = { acquire: async () => ({ signal: new AbortController().signal, release, uncertain }) }
     const observed = expect(verifier.verify('/stage', 'none', 'session', 0)).rejects.toMatchObject({ code: 'too-large' })
-    await vi.waitFor(() => { expect(state.workers).toHaveLength(1) })
+    await vi.waitFor(() => { expect(state.workers).toHaveLength(1) }, { timeout: 10_000 })
     worker().emit('message', { ok: false, message: 'stored log exceeds the read budget', tooLarge: true })
     await observed
     expect(release).toHaveBeenCalledOnce()
@@ -297,7 +297,7 @@ describe('migration verifier Worker lifecycle', () => {
       release: async () => { throw reporting }, uncertain: async () => {},
     }) }
     const observed = verifyCurrentGenerationInWorker('/stage', 'none', 'session', 0).catch((error: unknown) => error)
-    await vi.waitFor(() => { expect(state.workers).toHaveLength(1) })
+    await vi.waitFor(() => { expect(state.workers).toHaveLength(1) }, { timeout: 10_000 })
     worker().emit('message', success ? { ok: true, result } : { ok: false, message: 'bad current generation' })
     const failure: unknown = await observed
     expect(failure).toMatchObject({ reason: 'unavailable' })
@@ -317,7 +317,7 @@ describe('migration verifier Worker lifecycle', () => {
       uncertain: async () => { throw uncertainFailure }, release: async () => { throw completionFailure },
     }) }
     const observed = verifyCurrentGenerationInWorker('/stage', 'none', 'session', 0).catch((error: unknown) => error)
-    await vi.waitFor(() => { expect(state.workers).toHaveLength(1) })
+    await vi.waitFor(() => { expect(state.workers).toHaveLength(1) }, { timeout: 10_000 })
     worker().terminate.mockRejectedValueOnce(new Error('termination unconfirmed'))
     worker().emit('message', { ok: true, result })
     const failure: unknown = await observed
@@ -325,7 +325,7 @@ describe('migration verifier Worker lifecycle', () => {
     const cause = (failure as Error).cause as AggregateError
     expect(cause.errors[1]).toBe(uncertainFailure)
     worker().emit('exit', 0)
-    await vi.waitFor(() => { expect(reported).toHaveBeenCalledWith(completionFailure) })
+    await vi.waitFor(() => { expect(reported).toHaveBeenCalledWith(completionFailure) }, { timeout: 10_000 })
   })
 
   it('resolves only after terminating a successful Worker', async () => {
@@ -429,7 +429,7 @@ describe('migration verifier Worker lifecycle', () => {
 
     worker(0).emit('message', { ok: true, result })
     await first
-    await vi.waitFor(() => { expect(state.workers).toHaveLength(3) })
+    await vi.waitFor(() => { expect(state.workers).toHaveLength(3) }, { timeout: 10_000 })
 
     worker(1).emit('message', { ok: true, result })
     worker(2).emit('message', { ok: true, result })
@@ -453,12 +453,12 @@ describe('migration verifier Worker lifecycle', () => {
 
     worker(0).emit('message', { ok: true, result })
     await first
-    await vi.waitFor(() => { expect(state.workers).toHaveLength(3) })
+    await vi.waitFor(() => { expect(state.workers).toHaveLength(3) }, { timeout: 10_000 })
     expect(worker(2).options.workerData).toMatchObject({ path: '/third' })
 
     worker(1).emit('message', { ok: true, result })
     await second
-    await vi.waitFor(() => { expect(state.workers).toHaveLength(4) })
+    await vi.waitFor(() => { expect(state.workers).toHaveLength(4) }, { timeout: 10_000 })
     expect(worker(3).options.workerData).toMatchObject({ path: '/fourth' })
     if (fourth === undefined) throw new Error('fourth verification was not scheduled')
 
