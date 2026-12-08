@@ -50,6 +50,37 @@ function directlyDeclaredPackages(): ReadonlySet<string> {
   return declared
 }
 
+function patchedWorkspacePackages(): string[] {
+  const workspace = parseYaml(readFileSync(resolve(root, 'pnpm-workspace.yaml'), 'utf8')) as {
+    patchedDependencies?: Record<string, string>
+  }
+  const names = new Set<string>()
+  for (const key of Object.keys(workspace.patchedDependencies ?? {})) {
+    const versionAt = key.lastIndexOf('@')
+    if (versionAt <= 0) throw new Error(`pnpm-workspace.yaml: unexpected patchedDependencies key ${JSON.stringify(key)}`)
+    names.add(key.slice(0, versionAt))
+  }
+  return [...names].sort()
+}
+
+function localUvPathSources(pyprojectPath: string): string[] {
+  const content = readFileSync(pyprojectPath, 'utf8')
+  const sources: string[] = []
+  let inUvSources = false
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (line === '' || line.startsWith('#')) continue
+    if (line.startsWith('[')) {
+      inUvSources = line === '[tool.uv.sources]'
+      continue
+    }
+    if (!inUvSources) continue
+    const match = /^([A-Za-z0-9_.-]+)\s*=\s*\{[^}]*\bpath\s*=/.exec(line)
+    if (match?.[1] !== undefined) sources.push(match[1])
+  }
+  return sources.sort()
+}
+
 describe('dependency upgrade cadence and grouping', () => {
   it('gates every ecosystem to one scheduled weekly window', () => {
     for (const name of ['npm', 'uv', 'github-actions']) {
@@ -69,22 +100,47 @@ describe('dependency upgrade cadence and grouping', () => {
     })
   })
 
-  it('holds pnpm, every directly declared exact workspace override, and named major families, never a wildcard', () => {
+  it('holds pnpm, every directly declared exact workspace override, every patched dependency, and named major families, never a wildcard', () => {
     const npm = ecosystem('npm')
     const ignored = new Map((npm.ignore ?? []).map(rule => [rule['dependency-name'], rule]))
     const exactOverrides = unconditionalExactWorkspaceOverrides(root)
     const declared = directlyDeclaredPackages()
     const directExactOverrides = [...exactOverrides.keys()].filter(name => declared.has(name)).sort()
+    const patchedPackages = patchedWorkspacePackages()
+    const patchedSet = new Set(patchedPackages)
     expect(directExactOverrides).toEqual(expect.arrayContaining(['js-yaml', 'micromark-util-types', 'zod']))
+    expect(patchedPackages).toEqual(expect.arrayContaining([
+      '@botiverse/oar',
+      '@deepseek-ai/libreoffice-kit',
+      '@earendil-works/pi-ai',
+      '@yao-pkg/pkg',
+      'node-pty',
+    ]))
     for (const name of ['pnpm', ...directExactOverrides]) {
       expect(ignored.get(name), name).toMatchObject({ 'update-types': [...ALL_SEMVER_TIERS] })
+    }
+    for (const name of patchedPackages) {
+      expect(ignored.get(name), name).toEqual({ 'dependency-name': name })
     }
     for (const name of ['@vitejs/plugin-react', 'vitest', '@vitest/*']) {
       expect(ignored.get(name), name).toMatchObject({ 'update-types': ['version-update:semver-major'] })
     }
     expect(npm.ignore?.some(rule => rule['dependency-name'] === '*')).toBe(false)
     expect(npm.ignore?.every(rule =>
-      rule['update-types'] !== undefined || rule.versions !== undefined)).toBe(true)
+      patchedSet.has(rule['dependency-name'] ?? '')
+      || rule['update-types'] !== undefined
+      || rule.versions !== undefined)).toBe(true)
+  })
+
+  it('holds every local uv path source in python/sdk and never a wildcard', () => {
+    const uv = ecosystem('uv')
+    const localSources = localUvPathSources(resolve(root, 'python/sdk/pyproject.toml'))
+    expect(localSources).toContain('deepseek-harness-runtime-bin')
+    const ignored = new Map((uv.ignore ?? []).map(rule => [rule['dependency-name'], rule]))
+    for (const name of localSources) {
+      expect(ignored.get(name), name).toEqual({ 'dependency-name': name })
+    }
+    expect(uv.ignore?.some(rule => rule['dependency-name'] === '*')).toBe(false)
   })
 
   it('holds exactly pnpm/action-setup 6.1.0 pending installer verification', () => {
