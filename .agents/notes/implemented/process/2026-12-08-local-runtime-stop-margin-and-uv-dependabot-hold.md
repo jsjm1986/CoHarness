@@ -1,0 +1,23 @@
+# Agent Note: Defer out-of-band LocalRuntimeControl kills past supervisor teardown and hold patched npm and local uv path dependencies in Dependabot
+
+Status: implemented
+
+English | [中文](2026-12-08-local-runtime-stop-margin-and-uv-dependabot-hold.zh.md)
+
+## Problem
+
+Three residual CI failures surfaced after stabilizing the baseline. First, on Linux hosts running `linux-slice` scopes, [`gateway/src/local-runtime-control.ts`](../../../../gateway/src/local-runtime-control.ts) armed `forceAfter = performance.now() + graceMs` before sending the authenticated HTTP `stop(graceMs)` request to the live supervisor; when `graceMs` was small (such as 100 ms in `gateway/tests/local-runtime-launcher.spec.ts`), the controller fired `systemctl --user stop` before the supervisor finished publishing `stopping`, running its own `graceMs` timer, and writing its `timeout` receipt, causing `child.once('close')` to terminate the group without a receipt and return `unconfirmed` instead of `timeout`. Second, GitHub's `Dependabot Updates` workflow for `uv` in `/python/sdk` failed on every push to `master` because [`python/sdk/pyproject.toml`](../../../../python/sdk/pyproject.toml) pins `deepseek-harness-runtime-bin==0.0.0.dev0` to the local editable path source `../sdk-runtime` in `[tool.uv.sources]`, while Dependabot queried PyPI and ran `uv lock --upgrade-package deepseek-harness-runtime-bin==0.2.1rc2` (`dependency_file_not_resolvable`). Third, GitHub's `Dependabot Updates` workflow for `npm` failed on every push to `master` with `ERR_PNPM_UNUSED_PATCH` (`dependency_file_not_resolvable`) whenever any exact-version entry in [`pnpm-workspace.yaml`](../../../../pnpm-workspace.yaml) `patchedDependencies` (`node-pty@1.2.0-beta.15`, `@earendil-works/pi-ai`, `@yao-pkg/pkg`, `@botiverse/oar`, `@deepseek-ai/libreoffice-kit`, `@fortune-sheet/core`, `@fortune-sheet/react`, `exceljs`) had a newer release or pre-release on npm.
+
+## Decision
+
+1. In [`gateway/src/local-runtime-control.ts`](../../../../gateway/src/local-runtime-control.ts), keep `forceAfter = performance.now() + graceMs` only while the supervisor has not acknowledged `stop(graceMs)`; once the live supervisor accepts HTTP `stop`, defer out-of-band `stopLocalLinuxRuntime` and `observeWindowsJob(terminate)` fallback kills to `min(deadline - floor(timeoutMs / 4), now + graceMs + min(2000, floor(timeoutMs / 2)))`, and verify both receipt preservation and stalled-supervisor fallback in [`gateway/tests/local-runtime-native-control.spec.ts`](../../../../gateway/tests/local-runtime-native-control.spec.ts).
+2. Ignore `deepseek-harness-runtime-bin` in the `uv` (`/python/sdk`) block and every `pnpm-workspace.yaml` `patchedDependencies` package in the `npm` block of [`.github/dependabot.yml`](../../../../.github/dependabot.yml) without `update-types`/`versions` so pre-release bumps (such as `0.0.0.dev0` to `0.2.1rc2` and `1.2.0-beta.15` to `1.2.0-beta.18`) are ignored too, and dynamically verify in [`scripts/dependency-upgrade-policy.spec.ts`](../../../../scripts/dependency-upgrade-policy.spec.ts) that every `[tool.uv.sources]` local `path` package and every `patchedDependencies` package is explicitly held while non-patched npm ignores still carry scoped `update-types` or `versions` and never wildcards.
+
+## Alternatives considered
+
+- **Only increase `graceMs` from 100 ms to 3000 ms in `local-runtime-launcher.spec.ts`.** Increasing the test grace period hides the production race without fixing it: any real shutdown with a tight `graceMs` or momentary HTTP/fsync delay could still lose its `timeout` or `forced` shutdown receipt on `linux-slice` or `windows-job`.
+- **Ignore `deepseek-harness-runtime-bin` and patched packages with `update-types: [semver-major, semver-minor, semver-patch]`.** Because source pins pre-releases (`0.0.0.dev0` and `node-pty@1.2.0-beta.15`) and registries publish newer pre-releases (`0.2.1rc2` and `1.2.0-beta.18`), omitting `update-types`/`versions` on those dynamically verified local/patched entries guarantees Dependabot ignores every pre-release and release bump while preventing arbitrary blanket ignores.
+
+## Consequences
+
+Live supervisors on `linux-slice` and `windows-job` retain their full `graceMs` window plus bounded teardown margin to persist `timeout` and `forced` shutdown receipts while dead or stalled supervisors are still forcefully reaped before the overall deadline, and all three GitHub `Dependabot Updates` ecosystems (`npm`, `uv`, `github-actions`) run cleanly without attempting unresolvable updates against local uv path sources or exact-version pnpm patches. This extends [workspace override coherence and Dependabot hold](2026-12-08-workspace-override-coherence-and-dependabot-hold.md).

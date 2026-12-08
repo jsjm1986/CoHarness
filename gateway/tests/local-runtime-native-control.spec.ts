@@ -131,3 +131,83 @@ it('requires a distinct boot to retire a legacy Windows range without durable Jo
   expect(same.requests()).toBe(0)
   expect(previous.requests()).toBe(0)
 })
+
+async function liveLinuxSupervisorFixture(onStop: (graceMs: number, lease: Awaited<ReturnType<LocalRuntimeOwnerStore['acquire']>>, record: LocalRuntimeOwnerRecord) => void) {
+  const root = await mkdtemp(join(tmpdir(), 'hgw-live-linux-control-')); directories.push(root)
+  const store = new LocalRuntimeOwnerStore(join(root, 'owners'), { node: 'fixture', kind: 'user', ownerId: 1,
+    runtimeKey: 'user-1', generation: 2, credentialHash: 'a'.repeat(64) })
+  const lease = await store.acquire()
+  const bootId = await localKernelBootId()
+  const reserved = await lease.create(bootId, 'linux-slice')
+  let currentRecord: LocalRuntimeOwnerRecord = reserved
+  const server = createServer((request, response) => {
+    const chunks: Buffer[] = []
+    request.on('data', (chunk: Buffer) => { chunks.push(chunk) })
+    request.once('end', () => {
+      const payload = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { operation?: string; graceMs?: number }
+      response.writeHead(200, { 'content-type': 'application/json', connection: 'close' }).end(JSON.stringify({
+        nonce: currentRecord.nonce, phase: currentRecord.phase, runtimeAlive: true,
+      }))
+      if (payload.operation === 'stop') onStop(Number(payload.graceMs ?? 0), lease, currentRecord)
+    })
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  servers.push(server)
+  const address = server.address()
+  if (address === null || typeof address === 'string') throw new Error('Missing live supervisor fixture endpoint')
+  const starting = await lease.publish({ ...reserved, phase: 'starting', groupPid: 1234, url: `http://127.0.0.1:${address.port}/` })
+  currentRecord = await lease.publish({ ...starting, phase: 'running' })
+  return { store, lease, record: currentRecord }
+}
+
+it.skipIf(process.platform === 'win32')('defers out-of-band Linux slice kills while an acknowledging supervisor persists its timeout receipt', async () => {
+  let leaseReleased = false
+  let forcedBeforeRelease = false
+  native.localLinuxRuntimeEmpty.mockResolvedValue(true)
+  native.stopLocalLinuxRuntime.mockImplementation(async () => {
+    if (!leaseReleased) forcedBeforeRelease = true
+  })
+  const { store, lease } = await liveLinuxSupervisorFixture((graceMs, activeLease, activeRecord) => {
+    setTimeout(() => {
+      void (async () => {
+        await activeLease.publish({ ...activeRecord, phase: 'stopping' })
+        await activeLease.recordShutdownOutcome('timeout')
+        leaseReleased = true
+        await activeLease.close()
+      })()
+    }, graceMs + 150)
+  })
+  try {
+    const control = new LocalRuntimeControl(store, 10_000)
+    await expect(control.terminate(50)).resolves.toBe('timeout')
+    expect(forcedBeforeRelease).toBe(false)
+    expect(control.hasExited()).toBe(true)
+    expect((await store.read())?.phase).toBe('stopped')
+  } finally {
+    if (!leaseReleased) await lease.close()
+  }
+})
+
+it.skipIf(process.platform === 'win32')('still forces a Linux slice stop when an acknowledging supervisor stalls past its teardown margin', async () => {
+  const stalledStopFailure = new Error('fallback native slice stop reached')
+  let stopCalledAt: number | undefined
+  native.localLinuxRuntimeEmpty.mockResolvedValue(false)
+  native.stopLocalLinuxRuntime.mockImplementation(async () => {
+    stopCalledAt = performance.now()
+    throw stalledStopFailure
+  })
+  const { store, lease } = await liveLinuxSupervisorFixture(() => {
+    // Intentionally stall after acknowledging stop(graceMs) without releasing the lease.
+  })
+  try {
+    const startedAt = performance.now()
+    const control = new LocalRuntimeControl(store, 300)
+    await expect(control.terminate(20)).rejects.toBe(stalledStopFailure)
+    expect(stopCalledAt).toBeDefined()
+    // Must wait past graceMs (20) + supervisor teardown margin (min(2000, 300/2) = 150).
+    expect(stopCalledAt! - startedAt).toBeGreaterThanOrEqual(150)
+    expect(control.hasExited()).toBe(false)
+  } finally {
+    await lease.close()
+  }
+})
