@@ -24,7 +24,8 @@ import type { BoundProcessOwner, ManagedProcessLaunch } from './managed-owner.ts
 import { waitWithAbort } from './managed-owner.ts'
 import { controlEnvironment, controlPipe } from './control-spawn.ts'
 import { SUBPROCESS_CONTROL_FD } from '@deepseek-ai/dsh-subprocess/control'
-import { linuxProcessGroupLiveMember } from './process-inspector.ts'
+import { createProcessInspector, linuxProcessGroupLiveMember } from './process-inspector.ts'
+import type { ProcessIdentity, ProcessInspector } from './process-inspector.ts'
 import { signalWindowsTree } from './windows-taskkill.ts'
 import { OutputCollector, prepareManagedProcessBinding } from './output.ts'
 import type { DefaultSpillDirectory, ManagedProcessBinding, SpillFailureReporter } from './output.ts'
@@ -69,6 +70,8 @@ export interface SpawnInternals {
   platform?: NodeJS.Platform
   /** Linux process-group live-member probe (defaults to `/proc` inspection); receives the member PID it last returned. */
   linuxProcessGroupLiveMember?: (processGroupId: number, knownMember: number | undefined) => number | false | undefined
+  /** POSIX process-table inspector for tracking descendants that leave the fallback process group. */
+  processInspector?: Pick<ProcessInspector, 'snapshot' | 'signalProcess'>
 }
 
 /**
@@ -205,23 +208,78 @@ function fallbackOwner(
   taskkill: (pid: number) => void,
   linuxGroupLiveMember: (processGroupId: number, knownMember: number | undefined) => number | false | undefined,
   direct: Promise<SubprocessOutcome>,
+  descendantInspector?: Pick<ProcessInspector, 'snapshot' | 'signalProcess'>,
 ): BoundProcessOwner {
   let stopped = false
   let directSettled = false
   let observation: Promise<void> | undefined
   let liveMember: number | undefined
+  const trackedDescendants = new Map<string, ProcessIdentity>()
   void direct.then(
     () => { directSettled = true },
     () => { directSettled = true },
   )
 
-  const alive = (): boolean => {
-    if (stopped || pid === undefined) return false
+  const captureDescendants = (rootPid: number): void => {
+    if (descendantInspector === undefined) return
+    try {
+      const snap = descendantInspector.snapshot()
+      const roots = [rootPid]
+      for (const identity of trackedDescendants.values()) {
+        if (snap.alive(identity)) roots.push(identity.pid)
+      }
+      for (const root of roots) {
+        for (const identity of snap.tree(root)) {
+          if (identity.pid !== rootPid) trackedDescendants.set(`${identity.pid}:${identity.started}`, identity)
+        }
+      }
+    } catch {
+      // Process-table enumeration is best-effort in fallback mode; keep already-tracked descendants and continue group signalling.
+    }
+  }
+
+  const signalTrackedDescendants = (signal: 'SIGTERM' | 'SIGKILL'): void => {
+    if (descendantInspector === undefined || trackedDescendants.size === 0) return
+    for (const identity of trackedDescendants.values()) {
+      try {
+        descendantInspector.signalProcess(identity, signal)
+      } catch {
+        // Contained like group signalling: the descendant may have exited or become unreadable.
+      }
+    }
+  }
+
+  const trackedDescendantsAlive = (): boolean => {
+    if (descendantInspector === undefined || trackedDescendants.size === 0) return false
+    let snap: ReturnType<Pick<ProcessInspector, 'snapshot'>['snapshot']>
+    try {
+      snap = descendantInspector.snapshot()
+    } catch {
+      // Drop unreadable fallback descendants so waitForExit cannot spin forever.
+      trackedDescendants.clear()
+      return false
+    }
+    let anyAlive = false
+    for (const [key, identity] of trackedDescendants) {
+      let running: boolean
+      try {
+        running = snap.alive(identity)
+      } catch {
+        // An incomplete snapshot cannot prove this descendant is alive; clear so waitForExit terminates.
+        running = false
+      }
+      if (running) anyAlive = true
+      else trackedDescendants.delete(key)
+    }
+    return anyAlive
+  }
+
+  const groupAlive = (rootPid: number): boolean => {
     if (platform === 'win32') return child.exitCode === null && child.signalCode === null
     try {
-      process.kill(-pid, 0)
+      process.kill(-rootPid, 0)
       if (directSettled && platform === 'linux') {
-        const member = linuxGroupLiveMember(pid, liveMember)
+        const member = linuxGroupLiveMember(rootPid, liveMember)
         if (member === false) return false
         if (member !== undefined) liveMember = member
       }
@@ -236,13 +294,20 @@ function fallbackOwner(
     }
   }
 
+  const alive = (): boolean => {
+    if (stopped || pid === undefined) return false
+    return groupAlive(pid) || trackedDescendantsAlive()
+  }
+
   return {
     signal: (signal) => {
       if (!alive()) {
         stopped = true
         return
       }
+      captureDescendants(pid as number)
       signalTree(platform, pid, signal, child, taskkill)
+      signalTrackedDescendants(signal)
     },
     waitForExit: async () => {
       /* v8 ignore next -- bindManagedProcess memoizes this owner wait; the guard only
@@ -256,7 +321,10 @@ function fallbackOwner(
     },
     terminateForHostExit: () => {
       if (stopped) return
+      /* v8 ignore next -- synchronous host exit cannot inspect a process that never published a pid. */
+      if (pid !== undefined) captureDescendants(pid)
       signalTree(platform, pid, 'SIGKILL', child, taskkill)
+      signalTrackedDescendants('SIGKILL')
     },
   }
 }
@@ -488,6 +556,10 @@ export function spawnSubprocess(
   }
   const direct = directChildResult(child)
   const pid = child.pid
+  const descendantInspector = internals.processInspector
+    ?? (platform === 'linux' || platform === 'darwin'
+      ? createProcessInspector(spec.graceMs, platform)
+      : undefined)
   const owner = fallbackOwner(
     platform,
     pid,
@@ -495,6 +567,7 @@ export function spawnSubprocess(
     internals.taskkill ?? ((pid) => { taskkillProcessTree(pid, spec.graceMs) }),
     internals.linuxProcessGroupLiveMember ?? linuxProcessGroupLiveMember,
     direct,
+    descendantInspector,
   )
   return bindManagedProcess(spec, {
     pid,
