@@ -109,6 +109,7 @@ describe.skipIf(MODE === 'record')('web e2e: user-explicit skill invocation thro
       () => menu.getByRole('option', { name: new RegExp(SKILL_NAME) }).count(),
       { timeout: 10_000 },
     ).toBe(1)
+    await expect.poll(() => menu.getByRole('status').count(), { timeout: 10_000 }).toBe(0)
     await auditWorkflowState(page, 'skill', 'explicit-invocation-menu', page.locator('[data-trigger-menu]'))
 
     const settled = scaffold.whenTurnSettled()
