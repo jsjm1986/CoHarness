@@ -483,6 +483,13 @@ export class PostgresAccessMonitor implements GatewayAccessMonitor {
         cursor = next
       }
     }
+    for (const [key, subject] of changes) {
+      if (subject.nodeId === undefined) continue
+      const orgWide = changes.get(`*:${subject.userId ?? '*'}:${subject.projectId ?? '*'}`)
+      if (orgWide !== undefined && (orgWide.restartRuntime === true || subject.restartRuntime !== true)) {
+        changes.delete(key)
+      }
+    }
     if (changes.size > 0) {
       this.applying = { through: target, fenced: false }
       try {

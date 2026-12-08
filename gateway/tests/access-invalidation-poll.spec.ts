@@ -7,6 +7,10 @@ class FakeListenerClient extends EventEmitter {
   revision = '1'
   revisionReads = 0
   released = false
+  outboxRows: Array<{ revision: string; subjects: unknown[] }> = [
+    { revision: '2', subjects: [{ userId: 10 }] },
+    { revision: '3', subjects: [{ userId: 11 }] },
+  ]
 
   async query(sql: string) {
     if (sql.includes('access_revision')) {
@@ -18,11 +22,8 @@ class FakeListenerClient extends EventEmitter {
     }
     if (sql.includes('harness.outbox')) {
       return {
-        rows: [
-          { revision: '2', subjects: [{ userId: 10 }] },
-          { revision: '3', subjects: [{ userId: 11 }] },
-        ],
-        rowCount: 2,
+        rows: this.outboxRows,
+        rowCount: this.outboxRows.length,
       }
     }
     return { rows: [], rowCount: 1 }
@@ -212,5 +213,78 @@ it('recovers reconnects after a failed disconnect cancellation without permanent
     expect(clients).toHaveLength(3)
   } finally {
     await expect(monitor.close()).resolves.toBeUndefined()
+  }
+})
+
+it('coalesces node-scoped subjects subsumed by an org-wide subject while preserving stronger or standalone node subjects', async () => {
+  const nodeA = '00000000-0000-4000-8000-00000000000a'
+  const nodeB = '00000000-0000-4000-8000-00000000000b'
+  const client = new FakeListenerClient()
+  const pool = { connect: async () => client }
+  const monitor = new PostgresAccessMonitor(
+    { pool: pool as never, organizationId: 'org-1', organizationSlug: 'org', nodeName: 'node-a', nodeId: nodeA },
+    1_000,
+  )
+  const received: unknown[] = []
+  monitor.subscribe(subject => { received.push(subject) })
+  try {
+    await monitor.synchronize()
+    client.revision = '5'
+    client.outboxRows = [
+      // Org-wide user restart subsumes both node-scoped restart and non-restart entries for user 1.
+      { revision: '2', subjects: [{ userId: 1, restartRuntime: true }, { userId: 1, nodeId: nodeA, restartRuntime: true }, { userId: 1, nodeId: nodeB }] },
+      // Org-wide non-restart for user 2 subsumes non-restart nodeB, but preserves nodeA restartRuntime: true.
+      { revision: '3', subjects: [{ userId: 2 }, { userId: 2, nodeId: nodeB }, { userId: 2, nodeId: nodeA, restartRuntime: true }] },
+      // Standalone node subjects for user 3 (no org-wide entry) are both preserved.
+      { revision: '4', subjects: [{ userId: 3, nodeId: nodeA, restartRuntime: true }, { userId: 3, nodeId: nodeB, restartRuntime: true }] },
+      // Org-wide empty subject subsumes node-only subject.
+      { revision: '5', subjects: [{}, { nodeId: nodeA }] },
+    ]
+    await monitor.synchronize()
+    expect(received).toEqual([
+      { userId: 1, restartRuntime: true },
+      { userId: 2 },
+      { userId: 2, nodeId: nodeA, restartRuntime: true },
+      { userId: 3, nodeId: nodeA, restartRuntime: true },
+      { userId: 3, nodeId: nodeB, restartRuntime: true },
+      {},
+    ])
+  } finally {
+    await monitor.close()
+  }
+})
+
+it('surfaces a single listener failure directly when org-wide and node-scoped user invalidations coalesce', async () => {
+  const nodeA = '00000000-0000-4000-8000-00000000000a'
+  const nodeB = '00000000-0000-4000-8000-00000000000b'
+  const client = new FakeListenerClient()
+  const pool = { connect: async () => client }
+  const monitor = new PostgresAccessMonitor(
+    { pool: pool as never, organizationId: 'org-1', organizationSlug: 'org', nodeName: 'node-a', nodeId: nodeA },
+    1_000,
+  )
+  let calls = 0
+  monitor.subscribe(async (subject) => {
+    if (subject.restartRuntime !== true) return
+    calls += 1
+    throw new Error('Runtime user:1 termination cannot be confirmed')
+  })
+  try {
+    await monitor.synchronize()
+    client.revision = '2'
+    client.outboxRows = [
+      {
+        revision: '2',
+        subjects: [
+          { userId: 1, restartRuntime: true },
+          { userId: 1, nodeId: nodeA, restartRuntime: true },
+          { userId: 1, nodeId: nodeB, restartRuntime: true },
+        ],
+      },
+    ]
+    await expect(monitor.synchronize()).rejects.toThrow('Runtime user:1 termination cannot be confirmed')
+    expect(calls).toBe(1)
+  } finally {
+    await monitor.close()
   }
 })
