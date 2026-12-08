@@ -10,7 +10,7 @@
   "license": "Apache-2.0",
   "dependencies": {
     "@deepseek-ai/dsh-plugin-market-index": "workspace:*",
-    "commander": "^15.0.0",
+    "commander": "^15.1.0",
     "hosted-git-info": "^9.0.3",
     "resolve.exports": "^2.0.3",
     "semver": "^7.8.5",
