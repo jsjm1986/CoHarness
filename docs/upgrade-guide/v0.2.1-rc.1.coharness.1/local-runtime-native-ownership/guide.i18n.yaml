@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.1-rc.1.coharness.1/local-runtime-native-ownership/guide.md
 document:
-  en: d9049085559f6ddd05b90a6c0e7c6ea3ee2f99f9
-  zh: e387965afb7c67723ad949370972220484c684fb
+  en: 223b1808a7b11c45ad7bd47fd613835eebc3a019
+  zh: ee5086c2b015706c172e2e54970d34c602d7a526
 /:
   en: a2563d76b0e2fdb1
   zh: 467ccab7f0245e3c
@@ -12,8 +12,8 @@ document:
   en: b2b8498adf3eac5c
   zh: 40633b7e0d4a6112
 /upgrade-local-runtime-descendant-ownership/change:
-  en: d3200bba2ed8ab87
-  zh: b59b22b2d1d486fd
+  en: 2e578b45ce90d58c
+  zh: 4ef2b0e1d68e071d
 /upgrade-local-runtime-descendant-ownership/migration:
   en: 92708ba24cbeb866
   zh: 40570e21a663575f

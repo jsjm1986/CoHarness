@@ -11,7 +11,13 @@ import { localKernelBootId } from '../src/local-runtime-protocol.ts'
 import { tightenPrivateFileAcl } from '../src/node-private-file.ts'
 
 const native = vi.hoisted(() => ({ localLinuxRuntimeEmpty: vi.fn(), stopLocalLinuxRuntime: vi.fn() }))
+const darwin = vi.hoisted(() => ({
+  localDarwinRuntimeEmpty: vi.fn(),
+  observeLocalDarwinRuntime: vi.fn(),
+  stopLocalDarwinRuntime: vi.fn(),
+}))
 vi.mock('../src/local-runtime-linux.ts', () => native)
+vi.mock('../src/local-runtime-darwin.ts', () => darwin)
 const directories: string[] = []
 const servers: ReturnType<typeof createServer>[] = []
 afterEach(async () => {
@@ -20,6 +26,9 @@ afterEach(async () => {
   })
   for (const directory of directories.splice(0)) await rm(directory, { recursive: true, force: true })
   native.localLinuxRuntimeEmpty.mockReset(); native.stopLocalLinuxRuntime.mockReset()
+  darwin.localDarwinRuntimeEmpty.mockReset()
+  darwin.observeLocalDarwinRuntime.mockReset()
+  darwin.stopLocalDarwinRuntime.mockReset()
 })
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'hgw-native-control-')); directories.push(root)
@@ -210,4 +219,48 @@ it.skipIf(process.platform === 'win32')('still forces a Linux slice stop when an
   } finally {
     await lease.close()
   }
+})
+
+async function darwinFixture() {
+  const root = await mkdtemp(join(tmpdir(), 'hgw-darwin-control-')); directories.push(root)
+  const store = new LocalRuntimeOwnerStore(join(root, 'owners'), {
+    node: 'fixture', kind: 'user', ownerId: 1, runtimeKey: 'user-1', generation: 2, credentialHash: 'a'.repeat(64),
+  })
+  const lease = await store.acquire()
+  try {
+    const reserved = await lease.create(await localKernelBootId(), 'darwin-coalition')
+    const starting = await lease.publish({
+      ...reserved, phase: 'starting', groupPid: 1234, url: 'http://127.0.0.1:0/', darwinCoalitionId: '31519',
+    })
+    await lease.publish({ ...starting, phase: 'running' })
+  } finally { await lease.close() }
+  return { store, control: new LocalRuntimeControl(store, 10_000) }
+}
+
+it.skipIf(process.platform === 'win32')('retains capacity while darwin-coalition descendants survive a free lease, then recovers', async () => {
+  const { store, control } = await darwinFixture()
+  const cleanupFailure = new Error('darwin coalition cleanup unconfirmed')
+  darwin.observeLocalDarwinRuntime.mockResolvedValue({
+    serviceLoaded: true, serviceRunning: false, processesEmpty: false, coalitionId: '31519',
+  })
+  darwin.stopLocalDarwinRuntime.mockRejectedValue(cleanupFailure)
+  await expect(control.terminate(0)).rejects.toBe(cleanupFailure)
+  expect((await store.read())?.phase).toBe('running')
+  expect(control.hasExited()).toBe(false)
+  expect(darwin.stopLocalDarwinRuntime).toHaveBeenCalledWith(expect.objectContaining({
+    nativeRange: 'darwin-coalition', darwinCoalitionId: '31519',
+  }), expect.any(Number))
+
+  darwin.observeLocalDarwinRuntime.mockResolvedValue({
+    serviceLoaded: true, serviceRunning: false, processesEmpty: true, coalitionId: '31519',
+  })
+  darwin.stopLocalDarwinRuntime.mockResolvedValue(undefined)
+  await control.terminate(0)
+  expect(control.hasExited()).toBe(true)
+  expect((await store.read())?.phase).toBe('stopped')
+
+  darwin.localDarwinRuntimeEmpty.mockResolvedValue(false)
+  await expect(control.assertQuiescent()).rejects.toThrow('native scope is still occupied')
+  darwin.localDarwinRuntimeEmpty.mockResolvedValue(true)
+  await expect(control.assertQuiescent()).resolves.toBeUndefined()
 })

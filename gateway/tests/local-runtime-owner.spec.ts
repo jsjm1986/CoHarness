@@ -6,7 +6,10 @@ import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { fileURLToPath } from 'node:url'
 import { afterEach, expect, it as kernelTest, vi } from 'vitest'
-import { LocalRuntimeOwnerStore, localRuntimeOwnerStores, type LocalRuntimeOwnerLease, type LocalRuntimeOwnerRecord } from '../src/local-runtime-owner.ts'
+import {
+  LocalRuntimeOwnerStore, localRuntimeOwnerStores, pruneSupersededPreviousBootRecords,
+  type LocalRuntimeOwnerLease, type LocalRuntimeOwnerRecord,
+} from '../src/local-runtime-owner.ts'
 import { LocalRuntimeControl } from '../src/local-runtime-control.ts'
 import { localKernelBootId } from '../src/local-runtime-protocol.ts'
 import * as ownerAcl from '../src/local-runtime-owner-win32-acl.ts'
@@ -247,4 +250,76 @@ it('persists uncertain cleanup without reopening a running or stopped generation
   await lease.publish({ ...stopping, phase: 'stopped' })
   const bytes = await readFile(owner.recordPath, 'utf8')
   expect((JSON.parse(bytes) as LocalRuntimeOwnerRecord).phase).toBe('stopped')
+})
+
+it('requires an immutable kernel coalition ID on allocated darwin-coalition generations', async () => {
+  const owner = await store(), lease = await acquire(owner)
+  const reserved = await lease.create(bootId, 'darwin-coalition')
+  expect(reserved.nativeRange).toBe('darwin-coalition')
+  expect(reserved.darwinCoalitionId).toBeUndefined()
+  await expect(lease.publish({
+    ...reserved, phase: 'starting', groupPid: 1234, url: 'http://127.0.0.1:43210/',
+  })).rejects.toThrow('darwin-coalition allocation requires its kernel coalition ID')
+  const starting = await lease.publish({
+    ...reserved, phase: 'starting', groupPid: 1234, url: 'http://127.0.0.1:43210/', darwinCoalitionId: '31519',
+  })
+  await expect(lease.publish({ ...starting, phase: 'running', darwinCoalitionId: '31520' })).rejects.toThrow('capability changed')
+  const { darwinCoalitionId: _stripped, ...withoutCoalition } = starting
+  await expect(lease.publish({ ...withoutCoalition, phase: 'running' })).rejects.toThrow('darwin-coalition allocation requires its kernel coalition ID')
+  const running = await lease.publish({ ...starting, phase: 'running' })
+  expect(running.darwinCoalitionId).toBe('31519')
+})
+
+it('prunes only superseded previous-boot records while retaining current-boot and highest-generation evidence', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'hgw-owner-gc-'))
+  roots.push(root)
+  const dir = join(root, 'owners')
+  const previousBoot = '6b240d18-3ae8-431b-97aa-cc7a672c764d'
+  const currentBoot = bootId
+
+  const writeGen = async (runtimeKey: string, generation: number, recordBootId: string, holdLock = false) => {
+    const s = new LocalRuntimeOwnerStore(dir, {
+      ...identity, runtimeKey, generation, credentialHash: String(generation).padStart(64, 'a'),
+    })
+    const l = await acquire(s)
+    const r = await l.create(recordBootId)
+    if (generation === 1 && runtimeKey === 'rt-a') {
+      await s.cancel()
+      const st = await l.publish({ ...r, phase: 'starting', groupPid: 100, url: 'http://127.0.0.1:40001/' })
+      await l.publish({ ...st, phase: 'stopping' })
+      await l.recordShutdownOutcome('confirmed')
+    }
+    if (!holdLock) await l.close()
+    return s
+  }
+
+  // Runtime A: previous-boot gens 1..3 + current-boot gen 4 -> prune gens 1..3, retain gen 4.
+  const a1 = await writeGen('rt-a', 1, previousBoot)
+  const a2 = await writeGen('rt-a', 2, previousBoot)
+  const a3 = await writeGen('rt-a', 3, previousBoot)
+  const a4 = await writeGen('rt-a', 4, currentBoot)
+  // Runtime B: only previous-boot gens 1..2 -> prune gen 1, retain highest gen 2.
+  const b1 = await writeGen('rt-b', 1, previousBoot)
+  const b2 = await writeGen('rt-b', 2, previousBoot)
+  // Runtime C: only current-boot gens 1..2 -> prune nothing.
+  const c1 = await writeGen('rt-c', 1, currentBoot)
+  const c2 = await writeGen('rt-c', 2, currentBoot)
+  // Runtime D: previous-boot gen 5 held locked + gen 6 -> skip locked gen 5, retain gen 6.
+  const d5 = await writeGen('rt-d', 5, previousBoot, true)
+  const d6 = await writeGen('rt-d', 6, previousBoot)
+
+  expect(await pruneSupersededPreviousBootRecords(dir, currentBoot)).toBe(4)
+
+  for (const removed of [a1, a2, a3, b1]) {
+    expect(await removed.read(currentBoot)).toBeUndefined()
+    await expect(readFile(removed.lockPath)).rejects.toMatchObject({ code: 'ENOENT' })
+  }
+  await expect(readFile(a1.cancellationPath)).rejects.toMatchObject({ code: 'ENOENT' })
+  await expect(readFile(a1.shutdownReceiptPath)).rejects.toMatchObject({ code: 'ENOENT' })
+
+  for (const kept of [a4, b2, c1, c2, d5, d6]) {
+    expect(await kept.read(currentBoot)).toBeDefined()
+  }
+  expect((await localRuntimeOwnerStores(dir, { ...identity, runtimeKey: 'rt-b' })).map(s => s.identity.generation)).toEqual([2])
+  expect((await localRuntimeOwnerStores(dir, { ...identity, runtimeKey: 'rt-a' })).map(s => s.identity.generation)).toEqual([4])
 })

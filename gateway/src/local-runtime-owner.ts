@@ -37,7 +37,9 @@ const recordSchema = z.object({
   version: z.literal(1), identity: identitySchema, lock: witnessSchema,
   nonce: z.string().uuid().transform(value => value as LocalRuntimeOwnerNonce), token: z.string().regex(/^[\w-]{43}$/u),
   bootId: z.string().uuid(), phase: phaseSchema,
-  nativeRange: z.enum(['linux-slice', 'windows-job']).optional(),
+  nativeRange: z.enum(['linux-slice', 'windows-job', 'darwin-coalition']).optional(),
+  /** Kernel 64-bit XNU resource coalition ID owned by a `darwin-coalition` generation. */
+  darwinCoalitionId: z.string().regex(/^[1-9]\d*$/u).optional(),
   url: z.string().optional(), groupPid: z.number().int().positive().safe().optional(),
   posixGroupStop: z.literal(true).optional(),
   /** Creation witness retained for Windows records written before Job ownership. */
@@ -51,6 +53,10 @@ const recordSchema = z.object({
   if (record.posixGroupStop && (record.nativeRange !== undefined || record.groupPid === undefined
     || !['stopping', 'stopped'].includes(record.phase))) {
     ctx.addIssue({ code: 'custom', message: 'POSIX group stop evidence requires a stopping or stopped group-only allocation' })
+  }
+  if (record.darwinCoalitionId !== undefined && (record.nativeRange !== 'darwin-coalition' || record.groupPid === undefined)
+    || record.nativeRange === 'darwin-coalition' && record.groupPid !== undefined && record.darwinCoalitionId === undefined) {
+    ctx.addIssue({ code: 'custom', message: 'macOS darwin-coalition allocation requires its kernel coalition ID' })
   }
   if (record.url === undefined) return
   let url: URL
@@ -96,6 +102,85 @@ export async function localRuntimeOwnerStores(directory:string,identity:Pick<Loc
   }
   if(!stores.length)throw new Error('Local runtime ownership evidence is missing')
   return stores
+}
+
+/**
+ * Prune superseded earlier-boot owner records so cross-boot generations do not
+ * accumulate without bound. Never removes any current-boot record and always
+ * retains every highest-generation record per Runtime so quiescence checks
+ * never lose ownership evidence.
+ * @param directory - existing private supervisor ownership directory.
+ * @param currentBootId - positively observed kernel boot UUID for this host.
+ * @returns number of superseded previous-boot generation records pruned.
+ */
+export async function pruneSupersededPreviousBootRecords(directory: string, currentBootId: string): Promise<number> {
+  let dirStat
+  try { dirStat = await lstat(directory) } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 0
+    throw error
+  }
+  if (await privateDirectoryState(directory, dirStat, undefined, probeRuntimeOwnerAcl) !== 'private') return 0
+  const candidates: Array<{ store: LocalRuntimeOwnerStore; record: LocalRuntimeOwnerRecord; runtimeKey: string }> = []
+  const maxGeneration = new Map<string, number>()
+  const entries = await opendir(directory)
+  for await (const entry of entries) {
+    if (!/^[a-f0-9]{64}\.json$/u.test(entry.name)) continue
+    const path = join(directory, entry.name)
+    let record: LocalRuntimeOwnerRecord
+    try {
+      const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW)
+      try {
+        if (await privateFileState(path, await handle.stat(), OWNER_RECORD_BYTES, undefined, probeRuntimeOwnerAcl) !== 'private') continue
+        const bytes = Buffer.alloc(OWNER_RECORD_BYTES + 1)
+        let length = 0
+        while (length < bytes.length) {
+          const read = await handle.read(bytes, length, bytes.length - length, length)
+          if (read.bytesRead === 0) break
+          length += read.bytesRead
+        }
+        if (length > OWNER_RECORD_BYTES) continue
+        record = recordSchema.parse(JSON.parse(new TextDecoder('utf8', { fatal: true }).decode(bytes.subarray(0, length))))
+      } finally { await handle.close() }
+    } catch {
+      // Unreadable or concurrently rotated records are skipped; live paths still fail closed on read.
+      continue
+    }
+    const store = new LocalRuntimeOwnerStore(directory, record.identity)
+    if (store.recordPath !== path) continue
+    const groupKey = `${record.identity.node}\0${record.identity.kind}\0${String(record.identity.ownerId)}\0${record.identity.runtimeKey}`
+    const currentMax = maxGeneration.get(groupKey)
+    if (currentMax === undefined || record.identity.generation > currentMax) {
+      maxGeneration.set(groupKey, record.identity.generation)
+    }
+    candidates.push({ store, record, runtimeKey: groupKey })
+  }
+  let pruned = 0
+  for (const { store, record, runtimeKey } of candidates) {
+    if (record.bootId === currentBootId) continue
+    if (record.identity.generation >= (maxGeneration.get(runtimeKey) ?? 0)) continue
+    let lease: LocalRuntimeOwnerLease
+    try { lease = await store.acquireExisting(currentBootId) } catch {
+      // Locked, already removed, or replaced records are skipped by background cleanup.
+      continue
+    }
+    try {
+      const current = await store.read(currentBootId)
+      if (current === undefined || current.bootId === currentBootId || current.nonce !== record.nonce) continue
+      // Remove the record first so no concurrent directory scan sees a record without its lock inode.
+      await rm(store.recordPath, { force: true })
+      await rm(store.cancellationPath, { force: true })
+      await rm(store.shutdownReceiptPath, { force: true })
+      await rm(store.lockPath, { force: true })
+      pruned += 1
+    } catch {
+      // Best-effort per-record prune; any remaining record stays intact for normal recovery.
+    } finally {
+      await lease.close().catch(() => {
+        // Closing an already-unlinked lease handle is best-effort.
+      })
+    }
+  }
+  return pruned
 }
 
 const transitions: Readonly<Record<LocalRuntimeOwnerRecord['phase'], readonly LocalRuntimeOwnerRecord['phase'][]>> = {
@@ -361,8 +446,9 @@ export class LocalRuntimeOwnerLease {
   }
 
   /**
-   * Windows-only self-acquisition for the supervisor, which cannot inherit a
-   * descriptor: it claims the named-pipe lease itself, retrying while the
+   * Self-acquisition for supervisors that cannot inherit a file descriptor
+   * (Windows named-pipe leases and macOS launchd-bootstrapped supervisors):
+   * claims the generation's kernel lease directly, retrying while the
    * launching Gateway still holds it, then applies the same reservation
    * fences as {@link inherit}.
    * @param store - generation-specific private journal.
@@ -386,9 +472,10 @@ export class LocalRuntimeOwnerLease {
           throw error
         }
       } catch (error) {
-        const occupied = (error as NodeJS.ErrnoException).code === 'EADDRINUSE'
+        const code = (error as NodeJS.ErrnoException).code
+        const occupied = code === 'EADDRINUSE' || code === 'EAGAIN' || code === 'EWOULDBLOCK'
         if (!occupied || performance.now() >= deadline) throw error
-        await new Promise(resolve => setTimeout(resolve, 50))
+        await new Promise(resolve => setTimeout(resolve, 15))
       }
     }
   }
@@ -434,6 +521,7 @@ export class LocalRuntimeOwnerLease {
       if (current === undefined || current.nonce !== next.nonce || current.token !== next.token
         || current.nativeRange !== next.nativeRange
         || current.posixGroupStop !== next.posixGroupStop
+        || current.darwinCoalitionId !== undefined && next.darwinCoalitionId !== current.darwinCoalitionId
         || current.bootId !== next.bootId || JSON.stringify(next.identity) !== JSON.stringify(this.store.identity)
         || next.lock.device !== this.witness.device || next.lock.inode !== this.witness.inode
         || current.url !== undefined && next.url !== current.url

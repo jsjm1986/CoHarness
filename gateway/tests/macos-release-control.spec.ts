@@ -732,6 +732,7 @@ printf '%s\n' "$*" > "$CAPTURE"
   })
 
   it.each([
+    'gateway/lib/local-runtime-darwin.js',
     'gateway/lib/local-runtime-supervisor.js',
     'gateway/deploy/postgres/migrations/149_quiescent_node_resource_completion.sql',
     'gateway/deploy/postgres/migrations/150_project_decisions.sql',

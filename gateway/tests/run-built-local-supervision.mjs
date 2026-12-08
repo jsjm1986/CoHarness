@@ -68,7 +68,7 @@ try {
   assert.equal(await readFile(join(root, 'logs/runtime.log'), 'utf8'), 'runtime-ready\n')
   transcript.push('Confirmed stop joins the owned process range and retained runtime output.')
   const store = launcher.attach(runtime).store, record = await store.read(), nativeKill = process.kill
-  await writeFile(store.recordPath, JSON.stringify({ ...record, nativeRange: undefined, posixGroupStop: true }))
+  await writeFile(store.recordPath, JSON.stringify({ ...record, nativeRange: undefined, darwinCoalitionId: undefined, posixGroupStop: true }))
   let permanent = false, denied = 0
   process.kill = (pid, signal) => {
     if (pid === -record.groupPid && signal === 0 && (permanent || denied === 0)) {

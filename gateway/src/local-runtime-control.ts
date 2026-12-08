@@ -4,6 +4,9 @@ import { performance } from 'node:perf_hooks'
 import type { InstanceProc } from './launcher.ts'
 import { LocalRuntimeOwnerStore, type LocalRuntimeOwnerLease, type LocalRuntimeOwnerRecord } from './local-runtime-owner.ts'
 import { localKernelBootId } from './local-runtime-protocol.ts'
+import {
+  localDarwinRuntimeEmpty, observeLocalDarwinRuntime, stopLocalDarwinRuntime,
+} from './local-runtime-darwin.ts'
 import { localLinuxRuntimeEmpty, stopLocalLinuxRuntime } from './local-runtime-linux.ts'
 import { isDeadlineKilledCommand } from './child-command.ts'
 import { win32RuntimeJobEmpty } from './local-runtime-win32-job.ts'
@@ -49,6 +52,7 @@ export class LocalRuntimeControl implements InstanceProc {
         throw new Error('Local runtime process range is still occupied')
       }
       if(record.nativeRange==='linux-slice'&&!await localLinuxRuntimeEmpty(record,this.timeoutMs))throw new Error('Local runtime native scope is still occupied')
+      if(record.nativeRange==='darwin-coalition'&&!await localDarwinRuntimeEmpty(record,this.timeoutMs))throw new Error('Local runtime native scope is still occupied')
     }finally{await lease.close()}
   }
 
@@ -128,6 +132,15 @@ export class LocalRuntimeControl implements InstanceProc {
           if (!isDeadlineKilledCommand(error)) throw error
         }
       }
+      if (record.nativeRange === 'darwin-coalition' && record.bootId === bootId && performance.now() >= forceAfter) {
+        try {
+          await stopLocalDarwinRuntime(record, Math.max(1, Math.floor(Math.min(deadline - performance.now(), this.timeoutMs))))
+        } catch (error) {
+          // A deadline-killed native command is one more unconfirmed round; the
+          // loop deadline alone reports the retained capacity.
+          if (!isDeadlineKilledCommand(error)) throw error
+        }
+      }
       if (record.nativeRange === 'windows-job' && record.bootId === bootId && record.groupPid !== undefined
         && performance.now() >= forceAfter) {
         this.observeWindowsJob?.(record.nonce, 'terminate')
@@ -166,6 +179,17 @@ export class LocalRuntimeControl implements InstanceProc {
           await stopLocalLinuxRuntime(current, this.timeoutMs)
         } catch (error) {
           // A deadline-killed slice query could not confirm absence.
+          if (!isDeadlineKilledCommand(error)) throw error
+          return false
+        }
+      }
+      if (current.nativeRange === 'darwin-coalition') {
+        try {
+          const observed = await observeLocalDarwinRuntime(current, this.timeoutMs)
+          if (!observed.processesEmpty) return false
+          if (observed.serviceLoaded) await stopLocalDarwinRuntime(current, this.timeoutMs)
+        } catch (error) {
+          // A deadline-killed launchctl observation could not confirm absence.
           if (!isDeadlineKilledCommand(error)) throw error
           return false
         }

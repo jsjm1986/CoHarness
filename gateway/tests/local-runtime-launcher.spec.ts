@@ -287,7 +287,7 @@ describe.skipIf(process.platform === 'win32')('recoverable LocalLauncher', () =>
     // Port 0 cannot name an allocated listener; no unrelated host port is acquired.
     // The record claims process-group containment: a native slice claim would hand
     // termination a kernel-authoritative path that needs no reachable endpoint.
-    await writeFile(f.store.recordPath, JSON.stringify({ ...record, phase, url: 'http://127.0.0.1:0/', nativeRange: undefined }))
+    await writeFile(f.store.recordPath, JSON.stringify({ ...record, phase, url: 'http://127.0.0.1:0/', nativeRange: undefined, darwinCoalitionId: undefined }))
     try {
       await expect(new LocalRuntimeControl(f.store, 100).terminate(0)).rejects.toThrow('capacity remains occupied')
       expect(await (await fetch(`http://127.0.0.1:${runtime.port}`)).text()).toBe('owned-runtime')
@@ -300,7 +300,7 @@ describe.skipIf(process.platform === 'win32')('recoverable LocalLauncher', () =>
     await handle.terminate(0)
     await absent(runtime.pid)
     const record = (await f.store.read())!
-    await writeFile(f.store.recordPath, JSON.stringify({ ...record, nativeRange: undefined, posixGroupStop: true }))
+    await writeFile(f.store.recordPath, JSON.stringify({ ...record, nativeRange: undefined, darwinCoalitionId: undefined, posixGroupStop: true }))
     const recovered = new LocalRuntimeControl(f.store, 200)
     const original = process.kill
     let denied = 0
@@ -332,7 +332,7 @@ describe.skipIf(process.platform === 'win32')('recoverable LocalLauncher', () =>
     const stopped = (await f.store.read())!
     const group = published.groupPid!
     await writeFile(f.store.recordPath, JSON.stringify({ ...published, phase: 'stopping', nativeRange: undefined,
-      posixGroupStop: true, url: 'http://127.0.0.1:0/' }))
+      darwinCoalitionId: undefined, posixGroupStop: true, url: 'http://127.0.0.1:0/' }))
     const nativeKill = process.kill
     const probe = vi.spyOn(process, 'kill').mockImplementation((pid, op) => {
       if (pid === -group) return true
@@ -355,7 +355,7 @@ describe.skipIf(process.platform === 'win32')('recoverable LocalLauncher', () =>
     await handle.terminate(0)
     await absent(runtime.pid)
     const stopped = (await f.store.read())!
-    const legacy = { ...stopped, phase, nativeRange: undefined, posixGroupStop: undefined, url: 'http://127.0.0.1:0/' }
+    const legacy = { ...stopped, phase, nativeRange: undefined, darwinCoalitionId: undefined, posixGroupStop: undefined, url: 'http://127.0.0.1:0/' }
     await writeFile(f.store.recordPath, JSON.stringify(legacy))
     const probe = vi.spyOn(process, 'kill')
     try {
