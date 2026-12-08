@@ -156,7 +156,7 @@ export const sessionCreateRequestSchema = z.object({
   includeInitialHistory: z.literal(true).optional(),
   reuseWorkspaceBlank: z.literal(true).optional(),
   draftId: sessionDraftIdSchema.optional(),
-}).refine(
+}).strict().refine(
   payload => payload.workspaceId === undefined || payload.cwd === undefined,
   { message: 'session.create accepts workspaceId or cwd, not both' },
 ).refine(

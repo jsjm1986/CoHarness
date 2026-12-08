@@ -21,6 +21,7 @@
 
 import { Context } from '@deepseek-ai/cordis'
 import type { AgentPresetRegistry } from '@deepseek-ai/dsh-agent-preset-registry'
+import { remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
 import { SshConnection } from '@deepseek-ai/dsh-ssh'
 import { SshFileSystem } from '@deepseek-ai/dsh-fs-ssh'
 import { SshSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-ssh'
@@ -31,6 +32,42 @@ const SSH_REALM_SERVICES = ['ssh', 'fs', 'subprocess', 'sandbox'] as const
 
 /** Realm key prefix; the subject triple completes it. */
 const SSH_REALM_PREFIX = 'ssh-target/'
+
+/** Maximum character length of a surfaced SSH diagnostic reason. */
+const MAX_SSH_REASON_CHARS = 240
+
+/** Stage at which SSH realm setup failed. */
+export type SshExecutionFailureStage = 'authorization' | 'connect'
+
+/**
+ * Structured failure raised when mounting an SSH execution realm fails.
+ * Preserves the failure stage, target identity, and bounded diagnostic cause
+ * so host RPC handlers can log and surface actionable errors instead of
+ * collapsing failures into an opaque internal error.
+ */
+export class SshExecutionError extends Error {
+  /**
+   * @param stage - phase in which SSH execution setup failed.
+   * @param targetId - registered SSH target public id.
+   * @param message - bounded, safe diagnostic reason.
+   * @param options - optional standard Error options carrying the original cause.
+   */
+  constructor(
+    readonly stage: SshExecutionFailureStage,
+    readonly targetId: number,
+    message: string,
+    options?: ErrorOptions,
+  ) {
+    super(message, options)
+    this.name = 'SshExecutionError'
+  }
+}
+
+function safeSshReason(error: unknown): string {
+  const raw = error instanceof Error ? error.message : String(error)
+  const trimmed = raw.trim()
+  return trimmed === '' ? 'SSH execution setup failed' : trimmed.slice(0, MAX_SSH_REASON_CHARS)
+}
 
 /**
  * The realm key one SSH target and revocation subject compose under.
@@ -85,9 +122,20 @@ export function ensureSshRealm(presets: AgentPresetRegistry, realm: string, targ
 async function mountSshProviders(scopeCtx: Context, targetId: number, retire: () => void): Promise<void> {
   const authorization = scopeCtx.get('sshAuthorization')
   if (authorization === undefined) {
-    throw new Error('session sshTarget requires a managed runtime providing sshAuthorization')
+    throw new SshExecutionError(
+      'authorization',
+      targetId,
+      'session sshTarget requires a managed runtime providing sshAuthorization',
+    )
   }
-  const resolved = await authorization.resolve(targetId)
+  let resolved: Awaited<ReturnType<typeof authorization.resolve>>
+  try {
+    resolved = await authorization.resolve(targetId)
+  } catch (error: unknown) {
+    if (remoteErrorOf(error)?.code === 'ssh/forbidden') throw error
+    scopeCtx.logger.warn(`SSH target ${targetId} authorization failed`, error)
+    throw new SshExecutionError('authorization', targetId, safeSshReason(error), { cause: error })
+  }
   let connection: SshConnection | undefined
   let released = false
   const release = (): void => {
@@ -118,6 +166,7 @@ async function mountSshProviders(scopeCtx: Context, targetId: number, retire: ()
     new SshSandboxProvider(scopeCtx)
   } catch (error) {
     try { await connection?.dispose() } finally { release() }
-    throw error
+    scopeCtx.logger.warn(`SSH target ${targetId} connection failed`, error)
+    throw new SshExecutionError('connect', targetId, safeSshReason(error), { cause: error })
   }
 }
