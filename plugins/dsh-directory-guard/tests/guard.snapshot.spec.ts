@@ -71,4 +71,17 @@ describe('deny wording (model-visible tool result)', () => {
     const grants: Grant[] = [{ path: proj, mode: 'rw' }]
     expect(await deny({ name: 'write', arguments: { file_path: join(proj, 'ok.ts'), content: 'x' } }, grants, root)).toBeNull()
   })
+
+  it('write outside grants with sandbox_permissions tells the model grants cannot be widened', async () => {
+    const root = scratch()
+    const proj = join(root, 'proj'); mkdirSync(proj)
+    const grants: Grant[] = [{ path: proj, mode: 'rw' }]
+    const reason = await deny({
+      name: 'write',
+      arguments: { file_path: join(root, 'escape.ts'), content: 'x', sandbox_permissions: 'full-access', justification: 'write outside' },
+    }, grants, root)
+    expect(normalized(reason, root)).toMatchInlineSnapshot(
+      `"Write to {{root}}/escape.ts is not permitted: outside your read-write directories. Host directory grants cannot be widened with sandbox_permissions."`,
+    )
+  })
 })
