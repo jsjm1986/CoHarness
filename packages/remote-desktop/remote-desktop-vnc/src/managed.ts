@@ -27,7 +27,7 @@ const MAX_HANDSHAKE_BUFFER = 256 * 1024
 const MAX_DESKTOP_NAME = 64 * 1024
 const MAX_SECURITY_REASON = 4 * 1024
 const MIN_ARD_KEY_BYTES = 64
-const MAX_ARD_KEY_BYTES = 256
+const MAX_ARD_KEY_BYTES = 512
 
 /** Hard ceiling on the whole managed handshake; a stalled peer cannot hold the socket forever. */
 const HANDSHAKE_TIMEOUT_MS = 15_000
