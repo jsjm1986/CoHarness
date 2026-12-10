@@ -1,17 +1,18 @@
 /** Real HTTP replay of the emitted browser uploader and an accepted verification past its receiving deadline. */
 import assert from 'node:assert/strict'
 import { createHash, generateKeyPairSync } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { readManagedDataPaths } from '@deepseek-ai/dsh-managed-data'
 import { loadConfig } from '../../lib/config.js'
 import { LocalDocumentBroker } from '../../lib/documents-local.js'
 import { DOCUMENT_TRANSFER_UPLOADS_PATH, DocumentTransferError } from '../../lib/document-transfer.js'
+import { tightenPrivateFileAcl } from '../../lib/node-private-file.js'
 import { GatewayPrincipalSigner } from '../../lib/principal.js'
+import { prepareDocumentMaintenanceHost } from './document-maintenance-host.mjs'
 
 const browserPackages = createRequire(new URL('../../../packages/client/userdoc-upload/package.json', import.meta.url))
 const { resumableUpload } = await import(pathToFileURL(browserPackages.resolve('@deepseek-ai/dsh-client-userdoc-upload')).href)
@@ -22,10 +23,12 @@ function deferred() {
   return { promise, resolve }
 }
 
-const root = await mkdtemp(join(tmpdir(), 'hgw-expired-verification-'))
+const expected = await readFile(new URL('../expected/document-upload-expiry-client.jsonl', import.meta.url), 'utf8')
+const { root, stateRoot } = await prepareDocumentMaintenanceHost('hgw-expired-verification-', tightenPrivateFileAcl)
 const lifetime = new AbortController(), release = deferred(), entered = deferred()
 const deadline = setTimeout(() => lifetime.abort(new Error('Document verification replay deadline')), 60_000)
 const browserStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+const failures = []
 let broker, server, failure, hold = false, writers = 0
 async function wait(pending) {
   const signal = lifetime.signal
@@ -39,10 +42,9 @@ try {
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: undefined })
   const cfg = loadConfig({ HGW_USERS_ROOT: join(root, 'users'), HGW_PROJECT_RUNTIMES_ROOT: join(root, 'runtimes'),
     HGW_PROJECTS_ROOT: join(root, 'projects'), HGW_USER_PROJECTS_ROOT: join(root, 'user-projects'),
-    HGW_STATE_ROOT: join(root, 'state'), HGW_SYSTEMD_UNIT_DIR: join(root, 'units'), HGW_DEFAULT_ENV_FILE: '' })
+    HGW_STATE_ROOT: stateRoot, HGW_SYSTEMD_UNIT_DIR: join(root, 'units'), HGW_DEFAULT_ENV_FILE: '' })
   const user = { id: 7, username: 'member', displayName: 'Member', role: 'user', status: 'active',
     homePath: join(root, 'home'), mustChangePassword: false, autoReviewEligible: false }
-  await mkdir(cfg.stateRoot, { recursive: true, mode: 0o700 })
   await mkdir(user.homePath, { recursive: true, mode: 0o700 })
   let cursor = { sequence: 0, ordinal: 0 }
   const retain = async operation => {
@@ -63,7 +65,6 @@ try {
     catalog: { async projection({ payload }) { cursor = payload.batch?.next ?? cursor; return { version: 1, cursor } } },
     writes: { retain, admit: retain },
   })
-  const failures = []
   server = createServer((request, response) => {
     void broker.serveUpload({ user, request, pathname: new URL(request.url, 'http://fixture').pathname,
       scope: { kind: 'personal' }, signal: lifetime.signal,
@@ -118,9 +119,9 @@ try {
   await broker.dispose()
   assert.equal(writers, 0); assert.deepEqual(failures, [])
   const output = JSON.stringify({ case: 'browser-expired-verification', sameUpload: true, state: 'complete', polled, publicBytes: result.bytes, writers }) + '\n'
-  assert.equal(output, await readFile(new URL('../expected/document-upload-expiry-client.jsonl', import.meta.url), 'utf8'))
+  assert.equal(output, expected)
   process.stdout.write(output)
-} catch (error) { failure = error; throw error }
+} catch (error) { failure = failures[0] ?? error; throw failure }
 finally {
   clearTimeout(deadline); hold = false; release.resolve(); lifetime.abort()
   server?.closeAllConnections()

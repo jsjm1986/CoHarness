@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-11-21-document-catalog-recovery-gap.md
 document:
-  en: 428db7f7a766f00b89cfb9d7b732cc042a1a8ce6
-  zh: ea4a57cc1c68ea039821e94d188b433d33a94039
+  en: 369dc631c8eb34768283b1e06f92f35b04a39809
+  zh: da315441322e9252aa0214427f772e5fbbe14528
 /agent-note-recover-a-document-catalog-s-acknowledged-prefix:
   en: 8d10c2ebb97def23
   zh: 6fd8180202640c83
@@ -18,5 +18,5 @@ document:
   en: 7468b257771d7dbc
   zh: 4c698a19198817bc
 /agent-note-recover-a-document-catalog-s-acknowledged-prefix/consequences:
-  en: 7f544baa03de4825
-  zh: 0e2aa8caa0c0a378
+  en: 5231a5a32197b710
+  zh: 09bc49ff604c73e6

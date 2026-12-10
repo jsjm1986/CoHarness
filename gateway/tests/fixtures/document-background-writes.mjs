@@ -1,13 +1,13 @@
 /** Real HTTP and filesystem replay of the broker's maintenance and catalog delivery. */
 import assert from 'node:assert/strict'
 import { createHash, generateKeyPairSync } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DOCUMENT_STORE_UNAVAILABLE_CODE, UserDocError } from '@deepseek-ai/dsh-userdoc'
 import { LocalUserDocFs } from '@deepseek-ai/dsh-userdoc-local'
 import { readManagedDataPaths } from '@deepseek-ai/dsh-managed-data'
+import { prepareDocumentMaintenanceHost } from './document-maintenance-host.mjs'
 
 const entry = process.argv[2] ?? 'lib'
 assert(['src', 'lib'].includes(entry))
@@ -17,6 +17,7 @@ const { loadConfig } = await load('config')
 const { LocalDocumentBroker } = await load('documents-local')
 const { DocumentProjectionDelivery } = await load('document-projection-delivery')
 const { DOCUMENT_TRANSFER_UPLOADS_PATH, DocumentTransferError } = await load('document-transfer')
+const { tightenPrivateFileAcl } = await load('node-private-file')
 const { GatewayPrincipalSigner } = await load('principal')
 
 function barrier() {
@@ -25,7 +26,8 @@ function barrier() {
   return { promise, resolve }
 }
 
-const root = await mkdtemp(join(tmpdir(), 'hgw-background-writes-'))
+const expected = await readFile(new URL('../expected/document-background-writes.jsonl', import.meta.url), 'utf8')
+const { root, stateRoot } = await prepareDocumentMaintenanceHost('hgw-background-writes-', tightenPrivateFileAcl)
 const lifetime = new AbortController(), deadline = setTimeout(() => lifetime.abort(new Error('Document replay deadline')), 60_000)
 async function wait(promise) {
   lifetime.signal.throwIfAborted()
@@ -43,6 +45,7 @@ const catalogEntered = barrier(), catalogRelease = barrier()
 const acknowledgementInterrupted = barrier(), failedDeliveryDrained = barrier()
 const cursorEntered = barrier(), cursorRelease = barrier(), concurrentDeliveryQueued = barrier()
 const pendingRequests = []
+const failures = []
 const originalDelivery = DocumentProjectionDelivery.prototype.run
 let concurrencyPhase = false, queuedDeliveries = 0
 DocumentProjectionDelivery.prototype.run = function (operation) {
@@ -54,11 +57,10 @@ let broker, server, failure
 try {
   const cfg = loadConfig({ HGW_USERS_ROOT: join(root, 'users'), HGW_PROJECT_RUNTIMES_ROOT: join(root, 'runtimes'),
     HGW_PROJECTS_ROOT: join(root, 'projects'), HGW_USER_PROJECTS_ROOT: join(root, 'user-projects'),
-    HGW_STATE_ROOT: join(root, 'state'), HGW_SYSTEMD_UNIT_DIR: join(root, 'units'), HGW_DEFAULT_ENV_FILE: '' })
+    HGW_STATE_ROOT: stateRoot, HGW_SYSTEMD_UNIT_DIR: join(root, 'units'), HGW_DEFAULT_ENV_FILE: '' })
   const user = { id: 7, username: 'member', displayName: 'Member', role: 'user', status: 'active',
     homePath: join(root, 'home'), mustChangePassword: false, autoReviewEligible: false }
   const other = { ...user, id: 8, username: 'other', homePath: join(root, 'other') }
-  await mkdir(cfg.stateRoot, { recursive: true, mode: 0o700 })
   await mkdir(user.homePath, { recursive: true, mode: 0o700 })
   await mkdir(other.homePath, { recursive: true, mode: 0o700 })
   const { privateKey } = generateKeyPairSync('ed25519')
@@ -132,7 +134,7 @@ try {
       },
     },
   })
-  const failures = [], transcript = []
+  const transcript = []
   server = createServer((request, response) => {
     void (async () => {
       const pathname = new URL(request.url, 'http://fixture').pathname
@@ -306,11 +308,11 @@ try {
   assert.equal(writers, 0)
   transcript.push({ case: 'catalog-drained', writers, delivered: catalogCalls })
   const output = transcript.map(event => JSON.stringify(event)).join('\n') + '\n'
-  assert.equal(output, await readFile(new URL('../expected/document-background-writes.jsonl', import.meta.url), 'utf8'))
+  assert.equal(output, expected)
   process.stdout.write(output)
 } catch (error) {
-  failure = error
-  throw error
+  failure = failures[0] ?? error
+  throw failure
 } finally {
   concurrencyPhase = false
   DocumentProjectionDelivery.prototype.run = originalDelivery
