@@ -15,6 +15,9 @@ import type { BoundProcessOwner } from './managed-owner.ts'
 import type { ProcessIdentity, ProcessInspector, ProcessSnapshot } from './process-inspector.ts'
 import type { ShellActivity } from './shell-activity.ts'
 
+// node-pty bounds the Windows output worker connection at five seconds.
+const WINDOWS_PTY_STARTUP_MS = 6_000
+
 function delay(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
     const finish = (): void => {
@@ -61,10 +64,11 @@ function isObservationTimeout(error: unknown): boolean {
  * the tracking a remote provider needs.
  */
 export class LocalTerminalHandle implements SubprocessTerminalHandle {
-  readonly pid: number
   readonly output = new PassThrough()
   readonly done: Promise<SubprocessOutcome>
 
+  private processId: number
+  private readonly windowsStartupDeadline: number
   private readonly outcome = Promise.withResolvers<SubprocessOutcome>()
   private readonly dataDisposable: IDisposable
   private readonly exitDisposable: IDisposable
@@ -79,8 +83,8 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
   private managedRangeEmpty = false
   /** The spawned shell's start identity; scans stop adopting members once the root pid no longer carries it. */
   private rootIdentity: ProcessIdentity | undefined
-  private readonly verifiesTerminalRoot: (() => boolean) | undefined
-  private readonly initialRootFailure: { error: unknown } | undefined
+  private verifiesTerminalRoot: (() => boolean) | undefined
+  private initialRootFailure: { error: unknown } | undefined
 
   /**
    * @param terminal - allocated node-pty process.
@@ -99,15 +103,9 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
     private readonly onQuiescence?: () => void,
     private readonly observeShellExit = false,
   ) {
-    this.pid = terminal.pid
-    try { this.verifiesTerminalRoot = inspector.captureTerminalRoot?.(this.pid) }
-    catch (_unavailableNativeRootIdentity) {
-      // The initial process table can still supply the root's identity.
-    }
-    try { this.rootIdentity = inspector.snapshot().tree(this.pid).find(member => member.pid === this.pid) }
-    catch (error) {
-      if (platform === 'darwin' && isObservationTimeout(error)) this.initialRootFailure = { error }
-    }
+    this.processId = terminal.pid
+    this.windowsStartupDeadline = platform === 'win32' && this.pid === 0 ? performance.now() + WINDOWS_PTY_STARTUP_MS : 0
+    if (this.pid > 0) this.captureRootIdentity()
     this.done = this.outcome.promise
     const resume = (): void => {
       if (!this.outputPaused) return
@@ -141,6 +139,42 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
         this.outcome.reject(error)
       }
     })
+  }
+
+  get pid(): number { return this.processId }
+
+  private captureRootIdentity(): void {
+    try { this.verifiesTerminalRoot = this.inspector.captureTerminalRoot?.(this.pid) }
+    catch (_unavailableNativeRootIdentity) {
+      // The process table can still supply the root's identity.
+    }
+    try { this.rootIdentity = this.inspector.snapshot().tree(this.pid).find(member => member.pid === this.pid) }
+    catch (error) {
+      if (this.platform === 'darwin' && isObservationTimeout(error)) this.initialRootFailure = { error }
+    }
+  }
+
+  private observeWindowsPid(): void {
+    if (this.pid > 0) return
+    const pid = this.terminal.pid
+    if (pid <= 0) return
+    this.processId = pid
+    if (!this.exited) this.captureRootIdentity()
+  }
+
+  /** Wait for the Windows shell identity even when the shell writes no output.
+   * @param signal - caller cancellation, which leaves provider-owned cleanup responsible for the PTY.
+   * @returns whether node-pty reported a positive shell PID before its startup deadline.
+   */
+  async waitForWindowsPid(signal?: AbortSignal): Promise<boolean> {
+    signal?.throwIfAborted()
+    this.observeWindowsPid()
+    while (this.pid === 0 && !this.exited && performance.now() < this.windowsStartupDeadline) {
+      await delay(Math.min(20, Math.max(1, this.windowsStartupDeadline - performance.now())), signal)
+      signal?.throwIfAborted()
+      this.observeWindowsPid()
+    }
+    return this.pid > 0
   }
 
   /** Whether node-pty has not yet published the top-level exit event. */
@@ -257,6 +291,7 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
    * event. This does not claim quiescence and does not replace terminate().
    */
   terminateForHostExit(): void {
+    if (this.platform === 'win32') this.observeWindowsPid()
     this.forceStopDescendants()
     this.forceStopShell()
     this.forceStopDescendants()
@@ -275,7 +310,7 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
     }
     if (this.initialRootFailure !== undefined) return
     try {
-      this.terminal.kill('SIGKILL')
+      this.terminal.kill(this.platform === 'win32' ? undefined : 'SIGKILL')
     } catch (_unidentifiedShellExitedDuringHostExit) {
       // Without a captured identity, node-pty is the only root kill primitive.
     }
@@ -434,7 +469,8 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
       this.inspector.signalProcess(this.rootIdentity, 'SIGKILL')
       await this.waitForWindowsShellExit()
     }
-    if (!shellGone()) throw new Error(`terminal cleanup failed; surviving pid: ${this.pid}`)
+    if (!shellGone()) throw new Error(this.pid > 0 ? `terminal cleanup failed; surviving pid: ${this.pid}`
+      : 'terminal cleanup failed; Windows shell identity and exit are unconfirmed')
   }
 
   private async waitForWindowsShellExit(): Promise<void> {
@@ -461,15 +497,13 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
       }
       return
     }
-    let survivors = await this.stopDescendants()
-    if (survivors.length > 0) {
-      throw new Error(`terminal cleanup failed; surviving pids: ${survivors.map(member => member.pid).join(', ')}`)
-    }
+    if (this.platform === 'win32' && this.pid === 0) await this.waitForWindowsPid()
+    await this.stopDescendants()
     if (this.rootIdentity === undefined && this.initialRootFailure !== undefined) {
       throw new Error(`terminal cleanup failed; root process identity was not observed for pid ${this.pid}`, { cause: this.initialRootFailure.error })
     }
     await this.stopShell()
-    survivors = await this.stopDescendants()
+    const survivors = await this.stopDescendants()
     if (survivors.length > 0) {
       throw new Error(`terminal cleanup failed; surviving pids: ${survivors.map(member => member.pid).join(', ')}`)
     }

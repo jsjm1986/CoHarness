@@ -87,6 +87,36 @@ describe.skipIf(!windowsNative)('Windows Job native containment', () => {
     if (scratch) rmSync(scratch, { recursive: true, force: true })
   })
 
+  it('lets the Host exit after an externally stopped ConPTY shell', async () => {
+    const script = `
+      import assert from 'node:assert/strict'
+      import { execFileSync } from 'node:child_process'
+      import { join } from 'node:path'
+      import { setTimeout as delay } from 'node:timers/promises'
+      import { spawn } from 'node-pty'
+
+      const terminal = spawn(process.env.ComSpec, ['/d', '/q'], { cwd: process.argv[1], useConptyDll: true })
+      const exited = new Promise(resolve => terminal.onExit(resolve))
+      const deadline = performance.now() + 6000
+      while (terminal.pid === 0 && performance.now() < deadline) await delay(20)
+      assert(terminal.pid > 0)
+      execFileSync(join(process.env.SystemRoot, 'System32', 'taskkill.exe'), ['/PID', String(terminal.pid), '/F'])
+      await exited
+    `
+    const request = { ...spec([process.execPath, '--input-type=module', '--eval', script, scratch]),
+      cwd: fileURLToPath(new URL('../', import.meta.url)) }
+    const handle = bindManagedProcess(request, launchWindowsJob(request, targetEnvironment(request)))
+    const deadline = setTimeout(() => handle.terminate(), 12_000).unref()
+    try {
+      expect(await handle.done).toEqual({ exitCode: 0, signal: null })
+      expect(handle.collected.stderr?.readFrom(0).text).toBe('')
+    } finally {
+      clearTimeout(deadline)
+      handle.terminate()
+      await handle.waitForExit()
+    }
+  }, 15_000)
+
   it('keeps ordinary descendants free of visible console windows', async () => {
     const fixture = fileURLToPath(new URL('../../win32-process/tests/fixtures/console-state.ts', import.meta.url))
     const script = `

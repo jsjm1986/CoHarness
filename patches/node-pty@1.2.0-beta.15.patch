@@ -31,15 +31,51 @@ index af2d24c39deb60e77ad16e6b864f37a7ef58881c..2ece2590445dc1ecce167b8ba4710c31
  var DEFAULT_NAME = 'xterm';
  var DESTROY_SOCKET_TIMEOUT_MS = 200;
 diff --git a/lib/windowsPtyAgent.js b/lib/windowsPtyAgent.js
-index 90ffd8fb69764052b0714cfb2b1213c073603c28..399861d7bbd0fb733fa032e923efa8b6aab8e62b 100644
+index 90ffd8fb69764052b0714cfb2b1213c073603c28..e49dd0f4583bf94b952e590b7538858775387ada 100644
 --- a/lib/windowsPtyAgent.js
 +++ b/lib/windowsPtyAgent.js
-@@ -207,6 +207,8 @@ var WindowsPtyAgent = /** @class */ (function () {
+@@ -206,10 +206,12 @@ var WindowsPtyAgent = /** @class */ (function () {
+         else {
              // Close the input write handle to signal the end of session.
              this._inSocket.destroy();
-             this._ptyNative.kill(this._pty, this._useConptyDll);
-+            // Start draining even when the exited process has no more output.
-+            this._conoutSocketWorker.dispose();
-             this._outSocket.on('data', function () {
-                 _this._conoutSocketWorker.dispose();
-             });
+-            this._ptyNative.kill(this._pty, this._useConptyDll);
+-            this._outSocket.on('data', function () {
+-                _this._conoutSocketWorker.dispose();
+-            });
++            try {
++                this._ptyNative.kill(this._pty, this._useConptyDll);
++            }
++            finally {
++                this._drainBundledConsole();
++            }
+         }
+     };
+     WindowsPtyAgent.prototype._getConsoleProcessList = function () {
+@@ -246,11 +248,26 @@ var WindowsPtyAgent = /** @class */ (function () {
+     WindowsPtyAgent.prototype._$onProcessExit = function (exitCode) {
+         var _this = this;
+         this._exitCode = exitCode;
+-        if (!this._useConptyDll) {
++        if (this._useConptyDll) {
++            this._drainBundledConsole();
++        }
++        else {
+             this._flushDataAndCleanUp();
+             this._outSocket.on('data', function () { return _this._flushDataAndCleanUp(); });
+         }
+     };
++    WindowsPtyAgent.prototype._drainBundledConsole = function () {
++        var _this = this;
++        if (this._bundledConsoleDraining) {
++            return;
++        }
++        this._bundledConsoleDraining = true;
++        this._inSocket.destroy();
++        var drain = function () { return _this._conoutSocketWorker.dispose(); };
++        this._outSocket.on('data', drain);
++        this._outSocket.once('close', function () { return _this._outSocket.removeListener('data', drain); });
++        drain();
++    };
+     WindowsPtyAgent.prototype._flushDataAndCleanUp = function () {
+         var _this = this;
+         if (this._useConptyDll) {

@@ -637,8 +637,9 @@ describe('LocalSubprocessRuntime', () => {
 
   it('allocates Windows terminals through the console host node-pty ships', async () => {
     const exitListeners: ((event: { exitCode: number; signal?: number }) => void)[] = []
+    let allocated = Promise.withResolvers<undefined>()
     const terminal = {
-      pid: 123,
+      pid: 0,
       onData: () => ({ dispose: () => {} }),
       onExit: (listener: (event: { exitCode: number; signal?: number }) => void) => {
         exitListeners.push(listener)
@@ -649,7 +650,7 @@ describe('LocalSubprocessRuntime', () => {
     }
     const nodePtySpawn = vi.fn((
       _file: string, _args: string[], _options: IPtyForkOptions | IWindowsPtyForkOptions,
-    ) => terminal)
+    ) => { allocated.resolve(undefined); return terminal })
     const inspector = {
       foregroundPgid: () => undefined,
       isStdinWaiting: () => false,
@@ -672,20 +673,39 @@ describe('LocalSubprocessRuntime', () => {
       fiber = await ctx.plugin(IsolatedLocalSubprocessRuntime)
       const runtime = ctx.subprocess as InstanceType<typeof IsolatedLocalSubprocessRuntime>
       runtime.terminalInspector = inspector
-      const spawn = async (platform: NodeJS.Platform): Promise<SubprocessTerminalHandle> => {
+      const spawn = async (platform: NodeJS.Platform, signal?: AbortSignal): Promise<SubprocessTerminalHandle> => {
         runtime.internals = { platform }
         return runtime.spawnTerminal({
-          argv: ['shell'], cwd: process.cwd(), rows: 24, cols: 80, terminalType: 'dumb', graceMs: 1,
+          argv: ['shell'], cwd: process.cwd(), rows: 24, cols: 80, terminalType: 'dumb', graceMs: 1, signal,
         })
       }
 
-      const windows = await spawn('win32')
+      const allocation = spawn('win32')
+      await allocated.promise
+      terminal.pid = 123
+      const windows = await allocation
+      expect(windows.pid).toBe(123)
       expect(nodePtySpawn).toHaveBeenLastCalledWith('shell', [], expect.objectContaining({ useConptyDll: true }))
       const posix = await spawn('darwin')
       expect(nodePtySpawn.mock.calls.at(-1)?.[2]).not.toHaveProperty('useConptyDll')
 
       for (const listener of exitListeners) listener({ exitCode: 0 })
       await Promise.all([windows.done, posix.done])
+
+      terminal.pid = 0
+      allocated = Promise.withResolvers<undefined>()
+      const failed = expect(spawn('win32')).rejects.toMatchObject({ code: 'SUBPROCESS_SPAWN_FAILED' })
+      await allocated.promise
+      exitListeners.at(-1)!({ exitCode: 1 })
+      await failed
+
+      allocated = Promise.withResolvers<undefined>()
+      const abort = new AbortController(), cancelled = new Error('terminal allocation cancelled')
+      const cancelledAllocation = expect(spawn('win32', abort.signal)).rejects.toBe(cancelled)
+      await allocated.promise
+      abort.abort(cancelled)
+      exitListeners.at(-1)!({ exitCode: 1 })
+      await cancelledAllocation
     } finally {
       await fiber?.dispose()
       unmockLazyRequireForIsolatedRuntime()

@@ -667,6 +667,29 @@ describe('LocalTerminalHandle', () => {
     await waiting
   })
 
+  it('stops the shell and rechecks a captured descendant that outlives the initial sweep', async () => {
+    vi.useFakeTimers()
+    const pty = new FakePty()
+    const inspector = new FakeInspector()
+    const descendant = { pid: 124, started: 'child' }
+    inspector.members = [descendant]
+    inspector.alive.add(descendant.pid)
+    inspector.removeOnSignal = false
+    pty.onKill = () => { inspector.root = undefined; inspector.members = [] }
+    const signalProcess = inspector.signalProcess.bind(inspector)
+    inspector.signalProcess = (identity, signal) => {
+      signalProcess(identity, signal)
+      if (pty.kills.length > 0) inspector.alive.delete(identity.pid)
+    }
+    const released = vi.fn()
+    const handle = new LocalTerminalHandle(pty.asPty(), inspector, 10, 'darwin', undefined, undefined, undefined, released)
+
+    await Promise.all([handle.terminate(), vi.advanceTimersByTimeAsync(50)])
+    expect(pty.kills).toEqual(['SIGTERM'])
+    expect(inspector.processes).toEqual([[124, 'SIGTERM'], [124, 'SIGKILL'], [124, 'SIGTERM']])
+    expect(released).toHaveBeenCalledOnce()
+  })
+
   it('cleans a same-session descendant after the top-level shell exits naturally', async () => {
     const pty = new FakePty()
     const inspector = new FakeInspector()
@@ -827,13 +850,13 @@ describe('LocalTerminalHandle', () => {
 
   it('contains process races while reporting surviving descendants', async () => {
     const pty = new FakePty()
-    pty.throwKill = true
     const inspector = new FakeInspector()
     inspector.members = [{ pid: 124, started: 'child' }]
     inspector.alive.add(124)
     inspector.throwProcess = true
     const handle = makeHandle(pty, inspector, 1)
     await expect(handle.terminate()).rejects.toThrow('surviving pids: 124')
+    expect(pty.kills).toEqual(['SIGTERM'])
   })
 })
 
