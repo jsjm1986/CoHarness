@@ -14,6 +14,8 @@ The [client module registry](../../../../packages/client/modules/README.md) trea
 
 The [Web kernel](../../../../packages/client/web/README.md) audits required entries before mounting the renderer. The renderer's mount fiber schedules optional entries for a later browser task. The [page-owned controller](2026-09-23-page-owned-client-entries.md) starts bounded optional script requests outside its mutation queue. It schedules Loader mutations after the necessary factories register and reports each optional failure in Plugins. Graph changes, retries and disposal cancel superseded arrivals. A cancelled classic script can still execute, so the module system checks its lifetime at registration. The [Settings plugin inventory](../../../../packages/client/ui-settings-plugin-inventory/README.md) opts in and loads its inventory when the user selects the tab. The session, connection, and composer retain the required services and authorization checks.
 
+A classic script can register a provider's factory before its transport settles. Optional activation checks wait for declared providers to enter the Loader. Waiting for provider activation would deadlock mutually dependent checks, so Cordis still owns service readiness. An active fiber clears its earlier diagnostic only when it belongs to the page's desired revision.
+
 ## Alternatives considered
 
 **Defer only feature bodies.** Useful for a required plugin that provides shared services or slot declarations, but an entry fetch or activation failure would still block the whole roster.

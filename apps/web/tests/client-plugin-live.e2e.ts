@@ -2,7 +2,7 @@
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { cp, mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { chromium, type Page } from 'playwright'
 import { expect, it, onTestFailed, onTestFinished } from 'vitest'
 import { launchWebScaffold, watchConsole, captureStableAria, compareOrRefreshGolden, webSnapshotMode } from './scaffold.ts'
@@ -211,6 +211,49 @@ it('keeps a failed client download local and retries without changing Host enabl
     await browser.close()
     await scaffold.close()
   }
+}, 90_000)
+
+it('removes a client activation notice when its service arrives in the same page', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-client-activation-'))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const consumer = join(root, 'consumer'), provider = join(root, 'provider')
+  const providerId = '@fixture/late-client-service'
+  await cp(FIXTURE, consumer, { recursive: true })
+  await mkdir(provider)
+  const file = join(consumer, 'client.js')
+  await writeFile(file, (await readFile(file, 'utf8')).replace("inject: ['slots', 'locale']", "inject: ['slots', 'locale', 'fixtureLateService']"))
+  const manifest = join(consumer, 'package.json')
+  await writeFile(manifest, (await readFile(manifest, 'utf8')).replace('"platform": "web"', '"platform": "web", "optional": true'))
+  await writeFile(join(provider, 'package.json'), JSON.stringify({
+    name: providerId, version: '0.0.1', type: 'module',
+    exports: { '.': './index.js', './client': './client.js' }, dsh: { client: { platform: 'web' } },
+  }))
+  await cp(join(FIXTURE, 'index.js'), join(provider, 'index.js'))
+  await writeFile(join(provider, 'client.js'), `window.__ModuleLoader__.load({
+    id: ${JSON.stringify(providerId)},
+    factory: () => ({ apply(ctx) { ctx.effect(() => {
+      const enable = () => { ctx.provide('fixtureLateService', {}) }
+      window.addEventListener('fixture-ready', enable, { once: true })
+      return () => { window.removeEventListener('fixture-ready', enable) }
+    }) } }),
+  })\n`)
+  const scaffold = await launchWebScaffold({ extraInstallAnchors: [manifest, join(provider, 'package.json')] })
+  onTestFinished(() => scaffold.close())
+  await scaffold.ctx.loader.create({ name: providerId })
+  const entry = await scaffold.ctx.loader.create({ name: '@fixture/live-client' })
+  const browser = await chromium.launch()
+  onTestFinished(() => browser.close())
+  const page = await browser.newPage({ locale: ZH_BROWSER_LOCALE })
+  await openPluginsPanel(page, scaffold.authenticatedUrl)
+  const failure = page.locator('[data-client-sync-failure]')
+  await failure.getByText(/missing services: fixtureLateService/).waitFor()
+  await compareOrRefreshGolden(join(EXPECTED, 'activation-waiting.expected.md'), await captureStableAria(page, '[data-client-sync-failure]', scaffold.workspaceCwd), webSnapshotMode())
+
+  await page.evaluate(() => { window.dispatchEvent(new Event('fixture-ready')) })
+  await page.locator('[data-live-client]').waitFor()
+  await failure.waitFor({ state: 'detached' })
+  await compareOrRefreshGolden(join(EXPECTED, 'enabled.expected.md'), await captureStableAria(page, '[data-live-client]', scaffold.workspaceCwd), webSnapshotMode())
+  expect(scaffold.ctx.loader.resolve(entry).fiber?.state).toBe(2)
 }, 90_000)
 
 it('recovers an uncreated client entry with rebuilt factory code without navigation', async () => {
