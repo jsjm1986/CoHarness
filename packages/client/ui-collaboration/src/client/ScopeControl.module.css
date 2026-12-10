@@ -234,6 +234,10 @@
     min-height: var(--dsw-touch-target);
   }
 
+  .menuSearchInput {
+    min-height: var(--dsw-touch-target);
+  }
+
   .menuSearchClear {
     width: var(--dsw-touch-target);
     height: var(--dsw-touch-target);
@@ -243,6 +247,10 @@
 /* Portaled menus do not inherit the frame's data-viewport attribute. */
 @media (max-width: 767px) {
   .menuSearch {
+    min-height: var(--dsw-touch-target);
+  }
+
+  .menuSearchInput {
     min-height: var(--dsw-touch-target);
   }
 
@@ -454,7 +462,7 @@
   .trigger:hover:not(:disabled), .menuSearchClear:hover, .pageBack:hover, .managementRow:hover, .pageRow:hover:not(:disabled):not(.pageRowCurrent) { background: var(--dsw-alias-interactive-bg-hover); }
   .pageGroupHead:hover { color: var(--dsw-alias-label-primary); }
 }
-@media (pointer: coarse) { .pageBack, .trigger.rail { width: var(--dsw-touch-target); height: var(--dsw-touch-target); } }
+@media (pointer: coarse) { .scopePage .pageBack, .trigger.rail { width: var(--dsw-touch-target); height: var(--dsw-touch-target); } }
 :global([data-viewport='compact']) .pageNav { min-height: 56px; }
 :global([data-viewport='compact']) .pageBack { width: var(--dsw-touch-target); height: var(--dsw-touch-target); }
 :global([data-viewport='compact']) .pageTitle { font-size: 17px; line-height: 24px; }
@@ -675,9 +683,16 @@
 }
 
 @media (pointer: coarse) {
-  .pageRow {
+  .pageRow,
+  .pageManage,
+  .pageGroupHead {
     min-height: var(--dsw-touch-target);
   }
+}
+
+:global([data-viewport='compact']) .pageManage,
+:global([data-viewport='compact']) .pageGroupHead {
+  min-height: var(--dsw-touch-target);
 }
 
 /* The current scope is the one primary row: a brand-blue tint plus blue

@@ -16,6 +16,7 @@
     "apps/web/tests/recovery-read-only.e2e.ts",
     "apps/web/tests/refused-response-retirement.e2e.ts",
     "apps/web/tests/server-restart.e2e.ts",
+    "apps/web/tests/steward-rescue-directory.e2e.ts",
     "apps/web/tests/scaffold.ts",
     "apps/web/tests/inspector-boot.e2e.ts",
     "apps/web/tests/personal-computers.e2e.ts",

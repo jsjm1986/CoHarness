@@ -1,0 +1,27 @@
+- main:
+  - heading "选择工作环境" [level=1]
+  - paragraph: 每个标签页保留自己的工作环境，可在新标签页中并行打开其他环境
+  - region "独立维护入口":
+    - heading "独立维护入口" [level=2]
+    - paragraph: 使用独立认证，不启动或切换受管工作台。请收藏节点地址，主系统故障时直接访问。
+    - heading "Mac mini" [level=3]
+    - paragraph:
+      - link "进入维护（新标签页）":
+        - /url: https://192.0.2.10:19099/
+      - link "隧道备用（新标签页）":
+        - /url: https://mac.rescue.example.test/
+    - heading "Ubuntu" [level=3]
+    - paragraph:
+      - link "进入维护（新标签页）":
+        - /url: https://192.0.2.11:19099/
+      - link "隧道备用（新标签页）":
+        - /url: https://ubuntu.rescue.example.test/
+    - heading "Windows" [level=3]
+    - paragraph:
+      - link "进入维护（新标签页）":
+        - /url: https://192.0.2.12:19099/
+      - link "隧道备用（新标签页）":
+        - /url: https://windows.rescue.example.test/
+  - heading "OrganizationProjectWithVeryLongUnbrokenIdentifier012345678901234567890123456789" [level=2]
+  - paragraph: ComputerWithVeryLongUnbrokenIdentifier012345678901234567890123456789 · Runtime 33000000
+  - button "打开工作台"

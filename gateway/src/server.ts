@@ -634,13 +634,16 @@ async function accountContextProjects(deps: GatewayDeps, user: UserRow): Promise
       ? await deps.projects.list()
       : await deps.projects.getByIds(ids)
   const byId = new Map(details.map(project => [project.id, project]))
-  return Promise.all(scopes.map(async ({ canManage: granted, ...scope }) => {
+  return Promise.all(scopes.map(async ({ canManage: granted, rescueUrl: _unconfigured, ...scope }) => {
     const detail = byId.get(scope.projectId)
     const owner = detail?.owner !== undefined ? detail.owner
       : scope.owner !== undefined ? scope.owner : (await deps.projects.getById(scope.projectId))?.owner
     const canManage = granted ?? (user.role === 'admin' || owner?.id === user.id)
+    const rescueUrl = user.role === 'admin' && scope.kind === 'steward' && scope.nodeId !== undefined
+      ? deps.cfg.steward.rescueUrls?.get(scope.nodeId)?.publicUrl : undefined
     return {
       ...scope,
+      ...(rescueUrl === undefined ? {} : { rescueUrl }),
       ...(canManage ? { canManage: true } : {}),
       ...(detail?.origin === undefined ? {} : { origin: detail.origin }),
       ...(detail?.owner === undefined ? {} : { owner: detail.owner }),
@@ -1900,9 +1903,15 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
         }
       }
       if (choice) {
+        const rescueScopes = user.role === 'admin' && deps.cfg.steward.rescueUrls?.size
+          ? await accountContextProjects(deps, user) : []
+        const rescueEntries = rescueScopes.flatMap(scope => {
+          const entry = scope.nodeId === undefined || scope.rescueUrl === undefined ? undefined : deps.cfg.steward.rescueUrls?.get(scope.nodeId)
+          return entry === undefined ? [] : [{ name: scope.nodeName ?? scope.name, ...entry }]
+        })
         send(res, 200, environmentsPage(await deps.runtimeCatalog.pageForAccount(user, {
           ...(selection.has('cursor') ? { cursor: selection.get('cursor')! } : {}),
-        }), gateLanguage(req.headers.cookie), (await deps.topology?.read())?.mode === 'multi'), 'text/html')
+        }), gateLanguage(req.headers.cookie), (await deps.topology?.read())?.mode === 'multi', rescueEntries), 'text/html')
         return
       }
     }

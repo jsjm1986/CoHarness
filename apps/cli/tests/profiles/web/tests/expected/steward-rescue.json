@@ -1,0 +1,15 @@
+{
+  "anonymousStatus": 401,
+  "disabledServicesActive": [],
+  "terminalClosed": true,
+  "modelReply": "rescue-ready",
+  "independentEntries": {
+    "count": 3,
+    "cookieNamesDistinct": true,
+    "crossAuthorityCookieRejected": true,
+    "crossOriginRequestRejected": true,
+    "unknownHostRejected": true
+  },
+  "localHistoryRestored": true,
+  "directUpstreamUsed": true
+}

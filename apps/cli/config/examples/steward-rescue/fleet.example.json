@@ -1,0 +1,60 @@
+{
+  "release": "reviewed-version",
+  "nodes": [
+    {
+      "name": "Mac mini",
+      "nodeId": "10000000-0000-4000-8000-000000000001",
+      "deployment": {
+        "nodeKey": "mac-mini",
+        "platform": "darwin",
+        "installationRoot": "/opt/coharness-rescue/releases/reviewed-version",
+        "managedRoots": ["/opt/harness"],
+        "stateRoot": "/var/lib/coharness-rescue",
+        "nodeBinary": "/opt/coharness-rescue-node/bin/node",
+        "operatorHome": "/Users/maintainer",
+        "serviceUser": "maintainer",
+        "toolPath": "/opt/coharness-rescue-node/bin:/usr/bin:/bin",
+        "publicUrl": "https://192.0.2.10:19099/",
+        "fallbackUrl": "https://mac.rescue.example.test/",
+        "port": 19099
+      }
+    },
+    {
+      "name": "Ubuntu",
+      "nodeId": "10000000-0000-4000-8000-000000000002",
+      "deployment": {
+        "nodeKey": "ubuntu",
+        "platform": "linux",
+        "installationRoot": "/opt/coharness-rescue/releases/reviewed-version",
+        "managedRoots": ["/srv/harness", "/srv/harness-node"],
+        "stateRoot": "/var/lib/coharness-rescue",
+        "nodeBinary": "/opt/coharness-rescue-node/bin/node",
+        "operatorHome": "/home/maintainer",
+        "serviceUser": "maintainer",
+        "toolPath": "/opt/coharness-rescue-node/bin:/usr/bin:/bin",
+        "publicUrl": "https://192.0.2.11:19099/",
+        "fallbackUrl": "https://ubuntu.rescue.example.test/",
+        "port": 19099
+      }
+    },
+    {
+      "name": "Windows",
+      "nodeId": "10000000-0000-4000-8000-000000000003",
+      "deployment": {
+        "nodeKey": "windows",
+        "platform": "win32",
+        "installationRoot": "C:\\coharness-rescue\\releases\\reviewed-version",
+        "managedRoots": ["C:\\harness-node"],
+        "stateRoot": "C:\\coharness-rescue-state",
+        "nodeBinary": "C:\\coharness-rescue-node\\node.exe",
+        "operatorHome": "C:\\Users\\maintainer",
+        "serviceUser": "maintainer",
+        "toolPath": "C:\\coharness-rescue-node;C:\\Windows\\System32",
+        "windowsSystemRoot": "C:\\Windows",
+        "publicUrl": "https://192.0.2.12:19099/",
+        "fallbackUrl": "https://windows.rescue.example.test/",
+        "port": 19099
+      }
+    }
+  ]
+}

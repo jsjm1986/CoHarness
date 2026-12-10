@@ -1,0 +1,30 @@
+{
+  "release": "reviewed-version",
+  "nodes": [
+    {
+      "name": "Ubuntu",
+      "serviceName": "coharness-rescue-linux",
+      "config": {
+        "platform": "linux",
+        "publicUrl": "https://192.0.2.10:19099/",
+        "fallbackUrl": "https://linux.rescue.example.test/"
+      }
+    },
+    {
+      "name": "Mac mini",
+      "serviceName": "coharness-rescue-mac",
+      "config": {
+        "platform": "darwin",
+        "publicUrl": "https://192.0.2.11:19099/"
+      }
+    },
+    {
+      "name": "Windows",
+      "serviceName": "coharness-rescue-windows",
+      "config": {
+        "platform": "win32",
+        "publicUrl": "https://192.0.2.12:19099/"
+      }
+    }
+  ]
+}

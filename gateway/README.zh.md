@@ -151,7 +151,8 @@ API 请求可通过 `dshRuntime=<环境 UUID>` 选择获授权的环境。显式
 | `HGW_PUSH_DELIVERY_LEASE_MS` | `120000` | pending 投递允许重新领取前的正数毫秒年龄；必须大于投递超时 |
 | `HGW_MEMORY_MAX` / `HGW_CPU_QUOTA` | `1G` / `100%` | 每实例 systemd 资源限额 |
 | `HGW_GATEWAY_DIR` | 网关根目录 | 对实例遮蔽的目录（`InaccessiblePaths`）；release 模式固定为 `<HGW_RELEASE_ROOT>/gateway` |
-| `HGW_STEWARD` | `off` | `on` 时为每个组织保留一个维护中枢空间（仅 PostgreSQL 部署） |
+| `HGW_STEWARD` | `off` | `on` 时为组织内每个节点保留一个维护中枢空间（仅 PostgreSQL 部署） |
+| `HGW_STEWARD_RESCUE_URLS` | 未设置 | 可选 JSON 映射，将计算节点 UUID 映射到各自不同且不含凭据的 HTTPS 根地址或主备条目；已获授权的管理员从现有环境页进入[独立服务](../docs/user/guide/steward-rescue.zh.md)，不准备受管 Runtime |
 | `HGW_STEWARD_READ_DATABASE_URL_FILE` | 未设置 | 绝对路径，指向存放维护中枢读取和预览专用组织登录 URL 的私有文件 |
 | `HGW_STEWARD_ROOT` | `~/harness-steward` | 拥有维护工作区的绝对非根目录；启用时并入 systemd 项目路径根，且不得与 Gateway 保留目录重叠 |
 | `HGW_STEWARD_WORKSPACE` | `<HGW_STEWARD_ROOT>/workspace` | 常驻维护运行时的工作目录；必须是 steward 根的严格子目录 |
@@ -174,6 +175,8 @@ Runtime 分发器在认证运行时令牌后，将文档流式操作交给 Gatew
 以 root 运行的 Linux Gateway 在打开文档引擎前异步解析 Runtime 账号。每次 UID/GID 查询使用 `HGW_READINESS_TIMEOUT_MS`，从环境中过滤 Gateway 凭据，并在失败返回前关闭子进程。查询失败后可重试引擎初始化，不会授予后备文件系统访问权。构建 Gateway 后，可在临时 Linux root 环境运行[已编译账号发布检查](tests/run-built-account-publication.mjs)，验证两种 Runtime 账号。
 
 本地文档 broker 将初始化、身份观察、中断操作恢复、目录索引确认、上传最终确认和保留期清理计入写入。维护期间，不需要持久对账的已初始化读取仍可使用。上传返回 `202` 后，最终确认继续保留独立写入计数；准入被拒绝时保留可重试工作。`build:production` 在普通 Node 下运行已编译的文档身份检查；`test:built-document-authority` 和 `test:built-document-maintenance` 要求先准备工作区构建产物及发布内相对链接。
+
+Windows 上的维护回放给各自的临时目录设置 Gateway 的私有 ACL。Linux 上以 root 启动维护回放时，每个独立回放进程切换到无特权的系统账号 `nobody`。
 
 私有文档存储归属于组织及不可变的用户或项目 id。在保留目录上重建项目时，活动文件获得新身份且创建者保持未知；旧回收站和未完成上传独立保留为私有归档。broker 先等待原持有方结束，再打开替代作用域。持久归属记录拒绝过期作用域，并在服务新作用域前补齐中断的退役操作。按路径存储的私有数据只有在已提交的目录索引前缀确认当前持有方时才保留原身份；未绑定的私有数据独立保留。 已登记的文档对象库在重启和祖先权限变化后继续使用受保护清单中的原路径。登记缺失、不安全或冲突时，受影响的文档作用域停止开放；需修复已核验的清单或完成经验证的恢复后再重试。重新打开不会替换已记录的物理身份，也不会选择空目录作为替代。
 
@@ -439,6 +442,8 @@ SSH 目标元数据在 `/admin/ssh` 管理。可选的 `passwordRef` 是连接�
 
 远程桌面端点、授权及审计查看在每次文件操作中使用已认证的当前组织管理员。并发 Gateway 与运行时授权写入保留已提交的撤销及其他主体记录。意外状态文件读取失败返回503，不重置配置；保存失败后应先读取当前状态再重试。[管理决策](../.agents/notes/implemented/architecture/2026-10-20-remote-desktop-admin-surface-boundary.zh.md)定义权限保留与发布规则。
 
+端点配置了 `passwordRef` 时，在节点 Gateway 服务账号的凭据库中配置该引用。默认文件为 `~/.dsh/.credentials.yaml`，Gateway 进程的 `DSH_HOME` 可指定其他目录。见[凭据迁移指南](../docs/upgrade-guide/v0.2.1-rc.1.coharness.1/remote-desktop-gateway-credentials/guide.zh.md)。
+
 隧道变更在排队工作开始时核对当前管理员。停止或清除隧道会在取消先前的启动前核对管理员。桌面协调器在持有资源锁时核对管理员。
 
 <a id="project-progress"></a>
@@ -492,7 +497,7 @@ SSH 目标元数据在 `/admin/ssh` 管理。可选的 `passwordRef` 是连接�
 
 ## 维护中枢空间
 
-`HGW_STEWARD=on` 为每个组织保留一个项目空间（`kind='steward'`，默认名称 `维护中枢`），作为维护部署本身的常驻运行时。迁移 051 增加项目类别、按用户授权的 `steward_access_policies` 资格通道和 `steward_query_log` 审计表；启动时播种项目行、供给 `HGW_STEWARD_WORKSPACE`（配置了 `HGW_STEWARD_SOURCE` 时为其 `git worktree`），并调用一次 `ensureRunning`——崩溃由 supervisor 的 `Restart=always` 恢复，管理员显式停止则保持停止，直到下一次 Gateway 启动或显式拉起。本地 launcher 在 Gateway 失效后保留活跃 Runtime，但不自动重启崩溃的 Runtime。精确管理员停止和重启按当前管理员权限及所选代次准入，不要求 Steward 数据资格；项目删除继续拒绝保留项目。
+`HGW_STEWARD=on` 为每个节点保留一个项目空间（`kind='steward'`，默认名称 `维护中枢`），作为维护部署本身的常驻运行时。迁移 051 增加项目类别、按用户授权的 `steward_access_policies` 资格通道和 `steward_query_log` 审计表；启动时播种项目行、供给 `HGW_STEWARD_WORKSPACE`（配置了 `HGW_STEWARD_SOURCE` 时为其 `git worktree`），并调用一次 `ensureRunning`——崩溃由 supervisor 的 `Restart=always` 恢复，管理员停止操作拒绝该保留 Runtime。显式重启可以替换启动指纹不兼容的指定就绪代次。本地 launcher 在 Gateway 失效后保留活跃 Runtime，但不自动重启崩溃的 Runtime。退出排空保留 Steward 代次并报告 `state: retained`；项目删除继续拒绝保留项目。保留进程不消除对 Gateway 与数据库的依赖。
 
 Git 工作区准备异步执行，并使用 Gateway 工具环境过滤。`HGW_STEWARD_PREPARE_TIMEOUT_MS` 限制准备时间，Gateway 退出会在项目播种或 Runtime 分配前取消准备。取消通过本地子进程提供者等待 Git 与普通检出钩子结束；`HGW_STEWARD_PREPARE_KILL_GRACE_MS` 控制终止升级。已有供给分支保留其提交，重建的工作区从源 `HEAD` 分离检出。其他 Git 失败会直接报告，不再尝试分离检出来恢复；部分检出文件保留供检查。参见[准备流程升级说明](../docs/upgrade-guide/v0.2.1-rc.1.coharness.1/steward-worktree-preparation/guide.zh.md)。
 
@@ -506,7 +511,7 @@ Git 工作区准备异步执行，并使用 Gateway 工具环境过滤。`HGW_ST
 
 ## 用户终端
 
-`/admin` 的**终端**页管理带版本的项目资格；按用户的授权在用户详情页编辑。个人终端需要用户资格；项目终端还需要项目授权及可写成员身份，管理员同样适用。项目私有 Session 仅向创建者授权。资格撤销会停止保留进程并等待清理；Agent 权限选择和 Auto 资格不会授予终端访问权。
+`/admin` 的**终端**页管理带版本的项目资格；按用户的授权在用户详情页编辑。个人终端需要用户资格；普通项目终端还需要项目授权及可写成员身份，管理员同样适用。维护中枢终端改为要求当前管理员身份、节点绑定的 Steward 资格与用户终端资格；Steward 策略版本用于约束其许可。项目私有 Session 仅向创建者授权。资格撤销会停止保留进程并等待清理；Agent 权限选择和 Auto 资格不会授予终端访问权。
 
 选择用户或项目后，可以列出当前节点上的终端身份、Session、创建者和进程状态。读取清单不会启动空闲 runtime。管理员可以明确关闭已经审阅的条目，但不能读取输出或发送输入。关闭绑定节点和 runtime 代次；重启后必须重新读取清单。清理失败保持可见，可以刷新和重试。[终端控制器](../packages/api/terminal-controller/README.zh.md)负责进程生命周期和浏览器恢复。
 

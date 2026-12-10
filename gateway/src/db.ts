@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs'
 import { basename, dirname } from 'node:path'
 import Database from 'better-sqlite3'
 
-export const SCHEMA_VERSION = 11
+export const SCHEMA_VERSION = 12
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS users (
@@ -79,7 +79,8 @@ CREATE TABLE IF NOT EXISTS instances (
   pid INTEGER,
   started_at INTEGER,
   last_activity_at INTEGER,
-  launch_stamp TEXT
+  launch_stamp TEXT,
+  boot_id TEXT
 );
 CREATE TABLE IF NOT EXISTS audit_log (
   id INTEGER PRIMARY KEY,
@@ -335,6 +336,9 @@ function migrate(db: Database.Database): void {
     if (!columnNames(db, 'instances').has('desired_state')) {
       db.exec("ALTER TABLE instances ADD COLUMN desired_state TEXT NOT NULL DEFAULT 'stopped' CHECK (desired_state IN ('running','stopped'))")
       db.exec("UPDATE instances SET desired_state='running' WHERE state IN ('starting','ready') AND stop_reason IS NULL")
+    }
+    if (!columnNames(db, 'instances').has('boot_id')) {
+      db.exec('ALTER TABLE instances ADD COLUMN boot_id TEXT')
     }
 
     db.exec('DELETE FROM schema_meta')

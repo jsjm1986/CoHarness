@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, expect, it, vi } from 'vitest'
 import { LocalRuntimeControl } from '../src/local-runtime-control.ts'
+import { LocalDarwinObservationIncompleteError } from '../src/local-runtime-darwin.ts'
 import { LocalRuntimeOwnerStore, type LocalRuntimeOwnerRecord } from '../src/local-runtime-owner.ts'
 import { localKernelBootId } from '../src/local-runtime-protocol.ts'
 import { tightenPrivateFileAcl } from '../src/node-private-file.ts'
@@ -17,7 +18,9 @@ const darwin = vi.hoisted(() => ({
   stopLocalDarwinRuntime: vi.fn(),
 }))
 vi.mock('../src/local-runtime-linux.ts', () => native)
-vi.mock('../src/local-runtime-darwin.ts', () => darwin)
+vi.mock('../src/local-runtime-darwin.ts', async importOriginal => ({
+  ...await importOriginal<typeof import('../src/local-runtime-darwin.ts')>(), ...darwin,
+}))
 const directories: string[] = []
 const servers: ReturnType<typeof createServer>[] = []
 afterEach(async () => {
@@ -263,4 +266,15 @@ it.skipIf(process.platform === 'win32')('retains capacity while darwin-coalition
   await expect(control.assertQuiescent()).rejects.toThrow('native scope is still occupied')
   darwin.localDarwinRuntimeEmpty.mockResolvedValue(true)
   await expect(control.assertQuiescent()).resolves.toBeUndefined()
+})
+
+it.skipIf(process.platform === 'win32')('retries interrupted macOS process scans within the stop deadline', async () => {
+  const { store, control } = await darwinFixture()
+  darwin.observeLocalDarwinRuntime.mockRejectedValueOnce(new LocalDarwinObservationIncompleteError())
+    .mockResolvedValue({ serviceLoaded: true, serviceRunning: false, processesEmpty: true, coalitionId: '31519' })
+  darwin.stopLocalDarwinRuntime.mockRejectedValueOnce(new LocalDarwinObservationIncompleteError()).mockResolvedValue(undefined)
+  await control.terminate(0)
+  expect((await store.read())?.phase).toBe('stopped')
+  expect(darwin.observeLocalDarwinRuntime).toHaveBeenCalledTimes(2)
+  expect(darwin.stopLocalDarwinRuntime).toHaveBeenCalledTimes(2)
 })

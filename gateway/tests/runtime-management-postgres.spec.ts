@@ -66,7 +66,7 @@ describePg('personal Runtime management across computers', () => {
     return { root, organizationId, a, b, cfgA, cfgB, usersA, usersB, admin, user, userId, serviceA, serviceB, repositoryA, repositoryB, catalog, grantB, targets }
   }
 
-  it.each([true, false])('permits administrator lifecycle stop of the reserved project with qualification=%s', async (qualified) => {
+  it.each([true, false])('retains the resident steward under administrator lifecycle control with qualification=%s', async (qualified) => {
     const f = await fixture(), path = join(f.root, 'steward')
     await mkdir(path)
     const project = await new PostgresProjectService(f.a, f.cfgA).ensureSteward({ name: 'Reserved maintenance', path })
@@ -94,15 +94,20 @@ describePg('personal Runtime management across computers', () => {
       attach: () => ({ hasExited: () => closed, terminate: async () => { stopCalls++; await close() } }),
     }, { principalPublicKey: '' }, budget, processOwner)
     cleanups.push(() => manager.stopAll())
-    await expect(manager.withStopped(target, async () => {}, f.admin.id, 1)).rejects.toMatchObject({ code: qualified ? 'steward-reserved' : 'forbidden' })
-    await expect(manager.withStopped(target, async () => {}, f.admin.id, 2, 'control')).rejects.toMatchObject({ code: 'INSTANCE_GENERATION_CHANGED' })
+    await expect(manager.withStopped(target, async () => {}, f.admin.id, 1)).rejects.toMatchObject({ code: 'steward-reserved' })
+    await expect(manager.withStopped(target, async () => {}, f.admin.id, 2, 'control')).rejects.toMatchObject({ code: 'steward-reserved' })
+    await expect(manager.withStopped(target, async () => {}, f.admin.id, 1, 'control')).rejects.toMatchObject({ code: 'steward-reserved' })
+    await expect(manager.stop(target, 'manual', f.admin.id)).rejects.toMatchObject({ code: 'steward-reserved' })
     expect({ closed, stopCalls }).toEqual({ closed: false, stopCalls: 0 })
     expect(await f.repositoryA.snapshotOf(target)).toMatchObject({ state: 'ready', generation: 1 })
-    await manager.withStopped(target, async () => {}, f.admin.id, 1, 'control')
-    expect({ closed, stopCalls }).toEqual({ closed: true, stopCalls: 1 })
-    expect(await f.repositoryA.snapshotOf(target)).toMatchObject({ state: 'stopped', generation: 1 })
     expect((await pool.query('SELECT 1 FROM harness.runtime_destructive_operations WHERE organization_id=$1', [f.organizationId])).rowCount).toBe(0)
     expect((await pool.query('SELECT 1 FROM harness.projects WHERE organization_id=$1 AND public_id=$2', [f.organizationId, project.id])).rowCount).toBe(1)
+    await expect(manager.withStopped(target, async () => {}, f.user.id, 1, 'restart')).rejects.toMatchObject({ code: 'forbidden' })
+    await expect(manager.withStopped(target, async () => {}, f.admin.id, 2, 'restart')).rejects.toMatchObject({ code: 'INSTANCE_GENERATION_CHANGED' })
+    expect(stopCalls).toBe(0)
+    await expect(manager.withStopped(target, async (_lease, receipt) => receipt, f.admin.id, 1, 'restart')).resolves.toMatchObject({ generation: 1 })
+    expect({ closed, stopCalls }).toEqual({ closed: true, stopCalls: 1 })
+    expect(await f.repositoryA.snapshotOf(target)).toMatchObject({ state: 'stopped', generation: 1 })
   })
 
   it('seeds a separate resident steward project per node, each bound to its home node', async () => {

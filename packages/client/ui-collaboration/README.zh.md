@@ -9,6 +9,8 @@ kind: "package-reference"
 
 Web 客户端的 Gateway 协作 UI。一个插件通过已有 Client slot 与会话创建 waterfall 事件，负责账户上下文 HTTP 状态、个人/项目 scope 选择器、根对话待用可见性、对话共享菜单，以及只读项目 composer 策略。
 
+运维人员配置了 `rescueUrl` 的维护目标在新标签页打开[独立维护服务](../../../docs/user/guide/steward-rescue.zh.md)，不切换空间或准备受管 Runtime。HTTPS 根地址不含登录凭据；独立服务自行认证运维人员。未配置的节点保留受管目标。
+
 切换空间时，页面同时检查各输入框和打开对话期间暂存的文字。所属节点尚未确认写入或标签页保有离线文字时，离开前会提示。
 
 独立运行时的空间选择先准备目标，保留浏览器的共享空间 Cookie。草稿检查允许离开后，页面带上已验证的账号 ID 提交空间切换表单。Gateway 只在该 ID 与当前登录账号一致时写入 Cookie。使用显式 Runtime ID 的选择仅作用于当前标签页。

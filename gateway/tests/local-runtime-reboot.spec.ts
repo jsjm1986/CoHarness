@@ -89,3 +89,48 @@ it('requires the current lock to be free before retiring an earlier boot', async
     expect(f.requests()).toBe(0)
   } finally { await occupied.close() }
 })
+
+it('retires a missing owner record across a confirmed reboot via recordedBootId while failing closed on same boot, unknown boot, or corrupt records', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'hgw-reboot-missing-'))
+  cleanups.push(() => rm(root, { recursive: true, force: true }))
+  const currentBoot = await localKernelBootId()
+  const priorBoot = currentBoot === 'b5fbc474-5e65-4c06-8c46-8683ac34fce0'
+    ? '6b240d18-3ae8-431b-97aa-cc7a672c764d' : 'b5fbc474-5e65-4c06-8c46-8683ac34fce0'
+
+  const makeStore = (generation: number) => new LocalRuntimeOwnerStore(join(root, 'owners'), {
+    node: 'reboot-node', kind: 'user', ownerId: 1, runtimeKey: 'admin', generation,
+    credentialHash: String(generation).padStart(64, 'b'),
+  })
+
+  // Missing owner file + different recordedBootId -> isAlive() self-heals, writes cancel fence, terminate() resolves.
+  const priorMissing = makeStore(10)
+  const priorControl = new LocalRuntimeControl(priorMissing, 200, undefined, priorBoot.toUpperCase())
+  expect(await priorControl.isAlive()).toBe(false)
+  expect(priorControl.hasExited()).toBe(true)
+  expect(await priorMissing.cancelled()).toBe(true)
+  expect(await priorControl.terminate(0)).toBe('unconfirmed')
+
+  // Direct terminate() without prior isAlive() also retires cleanly across boots.
+  const directPrior = makeStore(11)
+  const directControl = new LocalRuntimeControl(directPrior, 200, undefined, priorBoot)
+  expect(await directControl.terminate(0)).toBe('unconfirmed')
+  expect(directControl.hasExited()).toBe(true)
+  expect(await directPrior.cancelled()).toBe(true)
+
+  // Missing owner file + SAME bootId -> MUST fail closed.
+  const sameBootControl = new LocalRuntimeControl(makeStore(12), 200, undefined, currentBoot)
+  await expect(sameBootControl.isAlive()).rejects.toThrow('owner evidence is missing')
+  await expect(sameBootControl.terminate(0)).rejects.toThrow('owner evidence is missing')
+
+  // Missing owner file + absent or malformed bootId -> MUST fail closed.
+  for (const invalid of [undefined, null, 'not-a-uuid']) {
+    const unknownControl = new LocalRuntimeControl(makeStore(13), 200, undefined, invalid)
+    await expect(unknownControl.isAlive()).rejects.toThrow('owner evidence is missing')
+  }
+
+  // Corrupt/replaced lock inode + different recordedBootId -> MUST STILL fail closed (never bypasses corruption).
+  const corrupt = await fixture(true, true)
+  const corruptControl = new LocalRuntimeControl(corrupt.owner, 200, undefined, priorBoot)
+  await expect(corruptControl.isAlive()).rejects.toThrow('lock was replaced')
+  await expect(corruptControl.terminate(0)).rejects.toThrow('lock was replaced')
+})

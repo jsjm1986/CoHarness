@@ -23,7 +23,7 @@ const environment: RuntimeCatalogPage = { items: [{ id: runtimeId,
   routing: 'local', observedState: 'stopped', generation: 0 }], nextCursor: null }
 const failures: RuntimeStartFailureReason[] = ['busy', 'account', 'denied', 'unavailable', 'changed', 'invalid', 'unknown']
 const scenarios = ['login', 'login-error', 'password', 'password-error', 'starting', 'stopped',
-  ...failures.map(reason => `failure-${reason}`), 'environments', 'environments-empty', 'environments-more']
+  ...failures.map(reason => `failure-${reason}`), 'environments', 'environments-empty', 'environments-more', 'environments-rescue']
 
 function render(path: string, language: GatePageLanguage): string {
   switch (path) {
@@ -33,6 +33,11 @@ function render(path: string, language: GatePageLanguage): string {
     case 'password-error': return passwordPage(language === 'zh' ? '密码至少 8 位' : 'Password must be at least 8 characters.', language, '/', { invalid: 'password' })
     case 'starting': return waitingPage(language)
     case 'stopped': return stoppedPage({ kind: 'project', id: 1, runtimeId }, language)
+    case 'environments-rescue': return environmentsPage(environment, language, true, [
+      { name: 'Mac mini', publicUrl: 'https://192.0.2.10:19099/', fallbackUrl: 'https://mac.rescue.example.test/' },
+      { name: 'Ubuntu', publicUrl: 'https://192.0.2.11:19099/', fallbackUrl: 'https://ubuntu.rescue.example.test/' },
+      { name: 'Windows', publicUrl: 'https://192.0.2.12:19099/', fallbackUrl: 'https://windows.rescue.example.test/' },
+    ])
     case 'environments': return environmentsPage(environment, language, true)
     case 'environments-empty': return environmentsPage({ items: [], nextCursor: null }, language, true)
     case 'environments-more': return environmentsPage({ ...environment, nextCursor: 'fixture-cursor' as RuntimeCatalogPage['nextCursor'] }, language, true)
@@ -89,6 +94,8 @@ for (const [engine, launcher] of Object.entries(launchers)) {
         const checks: string[] = []
         try {
           await page.goto(`${base}/${scenario}?lang=${language}`)
+          if (scenario === 'environments-rescue') await expect(await page.locator('body').ariaSnapshot() + '\n')
+            .toMatchFileSnapshot(`./expected/gateway-environments-rescue.${language}.expected.md`)
           await expect.poll(() => page.evaluate(() => innerWidth)).toBeGreaterThan(0)
           const { width, height } = adminAndroidEndpoint === undefined ? { width: emulatedWidth, height: emulatedHeight }
             : await page.evaluate(() => ({ width: screen.width, height: innerHeight }))

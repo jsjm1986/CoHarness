@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for 2026-12-09-local-runtime-boot-id-recovery.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-09-local-runtime-boot-id-recovery.md
+document:
+  en: dc60c24e6be582877aa9b1b0f18ad82f085daad4
+  zh: 7390eaa75f3212e2ce39239465581da176383773
+/agent-note-durable-boot-identity-for-local-runtime-reboot-recovery:
+  en: a590bcf0ef360e0a
+  zh: 7d56d3ac50995518
+/agent-note-durable-boot-identity-for-local-runtime-reboot-recovery/problem:
+  en: 88e4e9353b9b2be5
+  zh: ffb9b7ec96b7034e
+/agent-note-durable-boot-identity-for-local-runtime-reboot-recovery/decision:
+  en: 97ece2a5867f7021
+  zh: 0e45c0fb4c2080c7
+/agent-note-durable-boot-identity-for-local-runtime-reboot-recovery/alternatives-considered:
+  en: bf0fa49a22ff1b09
+  zh: 46aa7f01cac58f30
+/agent-note-durable-boot-identity-for-local-runtime-reboot-recovery/consequences:
+  en: 43a1abcfeeacc8b2
+  zh: 6998eff50da3305f
+/agent-note-durable-boot-identity-for-local-runtime-reboot-recovery/verification:
+  en: 3919529842647fec
+  zh: 7353b9d91f76c8de

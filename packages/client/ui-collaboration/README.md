@@ -9,6 +9,8 @@ English | [中文](README.zh.md)
 
 Gateway collaboration UI for the Web client. One plugin owns the account-context HTTP state, personal/project scope selector, staged root-conversation visibility, conversation sharing menu, and read-only project composer policy through existing Client slots and session-create waterfall events.
 
+A steward destination with an operator-configured `rescueUrl` opens the [independent maintenance service](../../../docs/user/guide/steward-rescue.md) in a new tab without switching scope or preparing a managed Runtime. The HTTPS root contains no login credential; the independent service authenticates its operator. Unconfigured nodes retain their managed destination.
+
 A scope change checks both the current composers and input held by an unfinished conversation navigation. Unconfirmed node writes and offline text keep the leave warning active in the owning tab.
 
 Standalone scope selection prepares the destination without changing the browser's shared scope cookie. After the draft check permits leaving, the document submits the scope form with its verified account ID. The Gateway writes the cookie only when that ID matches the authenticated account. A selection with an explicit Runtime ID stays scoped to its tab.

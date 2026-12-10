@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write gateway/README.md
 document:
-  en: 4564fc0d1fffb61bb9c992fa1f6a52925afd58b6
-  zh: 64f6ec8632a5d2341a39f85c7e04a21d163ea5b5
+  en: 783b53fa22a35e4a963e0b5742813721ed61781d
+  zh: c6ea3cbbbb0d9ef674a2bc5f069617e2773e6eba
 /harness-gateway:
   en: d06b73ef2a831bb8
   zh: 8a3e3f0d5c13677e
@@ -12,8 +12,8 @@ document:
   en: 8e1872d32b7ad4de
   zh: da7f579bb79e0a39
 /harness-gateway/configuration-environment-variables-see-src-config-ts:
-  en: e29a1ea4f18c16c2
-  zh: f8b024c07f7694a6
+  en: 9ac792e17ee2895d
+  zh: 8e68537f68dc7af9
 /harness-gateway/performance-and-runtime-admission:
   en: ec7c5716b117271a
   zh: 7dbfe5389e714d26
@@ -21,8 +21,8 @@ document:
   en: cb899eb32564dc68
   zh: c6d16f6215cb0aa8
 /harness-gateway/admin-console-and-project-grants:
-  en: 60b64e93684562cb
-  zh: d870ac285d1f3d76
+  en: 44af52736d7b9f76
+  zh: 523776bc7a35251c
 /harness-gateway/admin-console-and-project-grants/project-progress:
   en: 2311393694d0060e
   zh: 4c45009b9338236c
@@ -30,11 +30,11 @@ document:
   en: 1fd51e66d8b49076
   zh: f891b7e885f63634
 /harness-gateway/steward-maintenance-space:
-  en: 800e6b9e5cd19b04
-  zh: 89ea7db962bd125a
+  en: 257339f8303a8b9a
+  zh: 81f711b35fc19af0
 /harness-gateway/user-terminals:
-  en: ae20bf6b23f64cca
-  zh: 06c32c6ef4c1a08b
+  en: 30907f06c6d37f19
+  zh: 6f75ee740b4f2c20
 /harness-gateway/android-shell-and-completion-notifications:
   en: aad3a1fad785f83c
   zh: ef2bf6eec585d874

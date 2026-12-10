@@ -28,7 +28,7 @@ steward 改为按节点的项目。[迁移](../../../../gateway/deploy/postgres/
 
 ## 影响
 
-各节点 steward 独立获得资格：`steward_access_policies` 保持节点维度（由本网关按自身 `nodeId` 写入），catalog 将每个 steward 项目解析为其宿主节点上的运行时，运行时只携带本节点的工作区、部署树与配置的只读根——按节点的爆炸半径与按节点的撤销。管理员在项目列表中看到每节点一个 steward 项目。
+各节点 steward 独立获得资格：`steward_access_policies` 保持节点维度（由本网关按自身 `nodeId` 写入），catalog 将每个 steward 项目解析为其宿主节点上的运行时，运行时只携带本节点的工作区、部署树与配置的只读根——按节点的爆炸半径与按节点的撤销。管理员在项目列表中看到每节点一个 steward 项目。可选的[独立救援部署](2026-12-09-node-owned-rescue-deployment.zh.md)为每个节点提供单独的服务与认证；已配置的项目入口仅发现该服务，不拥有其生命周期。
 
 ## 验证
 

@@ -28,7 +28,7 @@ Two service-level hardenings accompany the schema: `recoverSteward` answers a `p
 
 ## Consequences
 
-Each node's steward qualifies independently: `steward_access_policies` stays node-scoped (written by the local Gateway against its own `nodeId`), the catalog resolves each steward project as a Runtime on its home node, and the Runtime carries only its own node's workspace, deployment tree, and configured read roots — a per-node blast radius with per-node revocation. Administrators see one steward project per node in the project list.
+Each node's steward qualifies independently: `steward_access_policies` stays node-scoped (written by the local Gateway against its own `nodeId`), the catalog resolves each steward project as a Runtime on its home node, and the Runtime carries only its own node's workspace, deployment tree, and configured read roots — a per-node blast radius with per-node revocation. Administrators see one steward project per node in the project list. The optional [independent rescue deployment](2026-12-09-node-owned-rescue-deployment.md) gives each node a separate service and authentication; configured project entries only discover it and do not own its lifecycle.
 
 ## Verification
 

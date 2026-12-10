@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-10-10-steward-maintenance-space.md
 document:
-  en: ae63dd75993a05383cfe3058386375c5f3adcd81
-  zh: 436c9abad284794f3318d91464c374a740de844c
+  en: d2239a31f990d20cf75c8f74c01ddd840c9a5ad1
+  zh: ff8879dfeba7b29692ec87b0bea386440e4a6dff
 /agent-note-steward-maintenance-space-is-a-reserved-project-with-a-resident-runtime:
   en: c51822f8d73cf0a9
   zh: bf8ac150f127bb79
@@ -12,11 +12,11 @@ document:
   en: fc1f7c0d4487df2f
   zh: 5726a7517627791b
 /agent-note-steward-maintenance-space-is-a-reserved-project-with-a-resident-runtime/decision:
-  en: f4b83821072980bb
-  zh: 2815519b58daec6a
+  en: 5b87596690824469
+  zh: 4c3594f7deda7bc9
 /agent-note-steward-maintenance-space-is-a-reserved-project-with-a-resident-runtime/alternatives-considered:
   en: 6349d8676f254f2a
   zh: ffc4e640715e85b9
 /agent-note-steward-maintenance-space-is-a-reserved-project-with-a-resident-runtime/consequences:
-  en: 1f4164a2077bdb1e
-  zh: 42607ec2ab67820f
+  en: 0ec684d6a9257e18
+  zh: a62c3944ac489046

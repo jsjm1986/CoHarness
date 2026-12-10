@@ -70,6 +70,8 @@ export interface ProjectMembership {
   uiThemePolicy?: ProjectThemePolicy
   /** Reserved space category; `steward` marks the resident maintenance space. */
   kind?: 'standard' | 'steward'
+  /** Independent HTTPS entry without credentials; absent keeps the managed maintenance destination. */
+  rescueUrl?: string
 }
 
 /** One project invitation returned by the account API. */
@@ -372,6 +374,12 @@ function visibility(value: unknown): CollaborationVisibility {
   return value
 }
 
+function projectRescueUrl(value: unknown, kind: unknown): string {
+  const url = new URL(string(value))
+  if (kind !== 'steward' || url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || url.pathname !== '/') throw new Error('invalid independent maintenance entry')
+  return `${url.origin}/`
+}
+
 function project(value: unknown): ProjectMembership {
   const row = object(value)
   if (row.nodeId !== undefined && !uuid(row.nodeId)) throw new Error('invalid collaboration project computer')
@@ -387,6 +395,7 @@ function project(value: unknown): ProjectMembership {
     ...(row.owner === null ? { owner: null } : row.owner === undefined ? {} : { owner: actor(row.owner) }),
     ...(row.uiThemePolicy === undefined ? {} : { uiThemePolicy: themePolicy(row.uiThemePolicy) }),
     ...(row.kind === 'steward' ? { kind: 'steward' as const } : {}),
+    ...(row.rescueUrl === undefined ? {} : { rescueUrl: projectRescueUrl(row.rescueUrl, row.kind) }),
   }
 }
 

@@ -343,6 +343,14 @@ function isDarwinZombie(api: LibprocBindings, pid: number, kinfoBuffer: Buffer, 
   return rc === 0 && Number(lenBuffer[0]) === KINFO_PROC_BYTES && kinfoBuffer.readUInt8(KINFO_PROC_P_STAT_OFFSET) === SZOMB
 }
 
+/** Process churn prevented a complete scan. No empty coalition was established. */
+export class LocalDarwinObservationIncompleteError extends Error {
+  constructor() {
+    super('Incomplete macOS process observation for coalition membership')
+    this.name = 'LocalDarwinObservationIncompleteError'
+  }
+}
+
 /**
  * Enumerate every process owned by the current UID belonging to one exact
  * 64-bit XNU resource coalition ID. Enforces complete-table semantics: any
@@ -410,7 +418,7 @@ export function listLocalDarwinCoalitionPids(
     if (!incomplete) return []
     priorZombies = zombies
   }
-  throw new Error('Incomplete macOS process observation for coalition membership')
+  throw new LocalDarwinObservationIncompleteError()
 }
 
 /**

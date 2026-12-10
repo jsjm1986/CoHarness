@@ -133,6 +133,8 @@ class ProjectRepository implements InstanceRepository {
   private generation = 0
   private reason: RuntimeStopReason | null = null
   launchStamp: string | null = null
+  credentialHash: string | null = null
+  bootId: string | null = null
 
   constructor(private readonly projectPath: string, private readonly port: number) {}
 
@@ -148,15 +150,18 @@ class ProjectRepository implements InstanceRepository {
   stopReasonOf(_target: RuntimeTarget): Promise<RuntimeStopReason | null> { return Promise.resolve(this.reason) }
   startEligibility(_target: RuntimeTarget): Promise<{ stopReason: RuntimeStopReason | null }> { return Promise.resolve({ stopReason: this.reason }) }
   generationOf(_target: RuntimeTarget): Promise<number> { return Promise.resolve(this.generation) }
-  credentialHashOf(): Promise<null> { return Promise.resolve(null) }
+  credentialHashOf(): Promise<string | null> { return Promise.resolve(this.credentialHash) }
   launchStampOf(_target: RuntimeTarget, _generation: number): Promise<string | null> { return Promise.resolve(this.launchStamp) }
+  bootIdOf(_target: RuntimeTarget, _generation: number): Promise<string | null> { return Promise.resolve(this.bootId) }
   touch(_target: RuntimeTarget, _at: number): Promise<void> { return Promise.resolve() }
   admitLease(target: RuntimeTarget, at: number, generation?: number): Promise<boolean> { return admitFixtureLease(this, target, at, generation) }
-  beginStart(_target: RuntimeTarget, _at: number, _runtimeTokenHash: Buffer, _intent?: RuntimeStartIntent, _administratorUserId?: number, _recordActivity?: boolean, launchStamp?: string): Promise<number> {
+  beginStart(_target: RuntimeTarget, _at: number, runtimeTokenHash: Buffer, _intent?: RuntimeStartIntent, _administratorUserId?: number, _recordActivity?: boolean, launchStamp?: string, bootId?: string | null): Promise<number> {
     this.state = 'starting'
     this.reason = null
     this.generation += 1
     this.launchStamp = launchStamp ?? null
+    this.credentialHash = runtimeTokenHash.toString('hex')
+    this.bootId = bootId ?? null
     return Promise.resolve(this.generation)
   }
   markReady(_target: RuntimeTarget, _generation: number): Promise<void> {
@@ -172,6 +177,8 @@ class ProjectRepository implements InstanceRepository {
   }
   markStopped(_target: RuntimeTarget): Promise<boolean> {
     this.state = 'stopped'
+    this.credentialHash = null
+    this.bootId = null
     return Promise.resolve(true)
   }
   owner(_target: RuntimeTarget): Promise<{
@@ -1326,12 +1333,13 @@ describe('InstanceManager', () => {
     await local.stopAll(true)
   })
 
-  it('keeps an adopted survivor whose launch stamp this build still mints', async () => {
+  it('keeps a compatible adopted project and drains it even if its content metadata is unavailable', async () => {
     const { root, cfg } = await setup({ HGW_GUARD_PATCH: 'off' })
     const projectPath = join(root, 'compatible-survivor'); mkdirSync(projectPath)
-    const terminate = vi.fn(async () => {})
+    const terminate = vi.fn(async () => 'confirmed' as const)
     const attach = vi.fn(() => ({ hasExited: () => false, isAlive: async () => true, terminate }))
-    const repository = new SurvivorRepository(projectPath, 43250, mintedLaunchStamp(cfg))
+    const repository = Object.assign(new SurvivorRepository(projectPath, 43250, mintedLaunchStamp(cfg)),
+      { projectKindOf: async () => 'standard' as const })
     const local = new InstanceManager(repository, cfg, {
       instancesOutliveGateway: false, attach, start: async () => { throw new Error('unexpected replacement') },
     })
@@ -1340,7 +1348,28 @@ describe('InstanceManager', () => {
     expect(await local.isLive({ kind: 'project', id: 41 })).toBe(true)
     expect(await local.ensureRunning({ kind: 'project', id: 41, name: 'Compiler', path: projectPath }))
       .toEqual({ port: 43250, generation: 7 })
-    await local.stopAll()
+    vi.spyOn(repository, 'owner').mockRejectedValueOnce(new Error('project content unavailable'))
+    await expect(local.drainForShutdown().completion).resolves.toMatchObject({ succeeded: true, runtimes: [{ state: 'stopped' }] })
+    expect(terminate).toHaveBeenCalledOnce()
+  })
+
+  it('observes exit after a replacement Gateway attaches a surviving Runtime', async () => {
+    const { root, cfg } = await setup({ HGW_GUARD_PATCH: 'off' })
+    const path = join(root, 'observed-survivor'); mkdirSync(path)
+    const repository = new SurvivorRepository(path, 43250, mintedLaunchStamp(cfg))
+    const exit = Promise.withResolvers<void>()
+    const observeExit = vi.fn((tracked: () => boolean) => { expect(tracked()).toBe(true); return exit.promise })
+    const local = new InstanceManager(repository, cfg, {
+      instancesOutliveGateway: false,
+      attach: () => ({ hasExited: () => false, isAlive: async () => true, terminate: async () => 'confirmed', observeExit }),
+      start: async () => { throw new Error('unexpected replacement') },
+    })
+    expect(await local.isLive({ kind: 'project', id: 41 })).toBe(true)
+    expect(observeExit).toHaveBeenCalledOnce()
+    exit.resolve()
+    await vi.waitFor(() => { expect(repository.state).toBe('stopped') })
+    expect(repository.reason).toBe('failed')
+    expect(observeExit.mock.calls[0]![0]()).toBe(false)
   })
 
   it('refuses new work on an incompatible survivor until an explicit administrative stop', async () => {
@@ -1823,7 +1852,7 @@ describe('InstanceManager', () => {
   it('injects managed desktop storage without sharing Gateway paths with Systemd runtimes', async () => {
     const { cfg } = await setup()
     const patch = launchStamp.policyPatchText({ ...cfg, launcher: 'systemd' }, { kind: 'user', admin: false, steward: false })
-    expect(patch).toContain('- id: remote-desktop-vnc\n  inject: [gatewayRuntime]\n  config:\n    gatewayStore: true\n')
+    expect(patch).toContain('- id: remote-desktop-vnc\n  inject: [gatewayRuntime]\n  config:\n    gatewayStore: true\n    gatewayAuthentication: true\n')
     expect(patch).not.toContain(cfg.remoteDesktopDir)
   })
 
@@ -1859,7 +1888,8 @@ describe('InstanceManager', () => {
       + '- id: api-gateway\n  inject: [executionAuthority]\n'
       + `- id: office-kit\n  config:\n    fontMetadataCacheDirectory: ${JSON.stringify(join(root, 'state', 'cache', 'office-font-metadata'))}\n`
       + "- insert:\n    - id: desktop-availability\n      name: '@deepseek-ai/dsh-gateway-execution/desktop-availability'\n"
-      + `- id: remote-desktop-vnc\n  config:\n    endpointsFile: ${JSON.stringify(join(root, 'state', 'remote-desktop', 'endpoints.json'))}\n`
+      + '- id: remote-desktop-vnc\n  inject: [gatewayRuntime]\n  config:\n    gatewayAuthentication: true\n'
+      + `    endpointsFile: ${JSON.stringify(join(root, 'state', 'remote-desktop', 'endpoints.json'))}\n`
       + `    grantsFile: ${JSON.stringify(join(root, 'state', 'remote-desktop', 'grants.jsonl'))}\n`
       + `    auditFile: ${JSON.stringify(join(root, 'state', 'remote-desktop', 'audit.jsonl'))}\n`
       + `    recordingDir: ${JSON.stringify(join(root, 'state', 'remote-desktop', 'recordings'))}\n`,
@@ -2552,6 +2582,51 @@ describe('InstanceManager', () => {
     expect(refs.size).toBe(0)
     // Keep the original setup manager from retaining an unused process map in
     // case the fixture changes its default cleanup order later.
+    await initialManager.stopAll()
+  })
+
+  it('automatically recovers a missing local owner record after a host reboot while retaining same-boot fail-closed behavior', async () => {
+    const { root, cfg, manager: initialManager } = await setup({ HGW_INSTANCE_PORT_BASE: '43260' })
+    const projectPath = join(root, 'reboot-self-heal')
+    mkdirSync(projectPath, { recursive: true })
+    const project = { kind: 'project' as const, id: 41, name: 'Reboot heal', path: projectPath }
+    const target = { kind: 'project' as const, id: project.id }
+    const projectPort = await claimRuntimePort(join(root, 'project-runtimes', '41', 'dsh'))
+    const repository = new ProjectRepository(projectPath, projectPort)
+    const firstManager = new InstanceManager(repository, cfg, new LocalLauncher(cfg))
+    manager = firstManager
+
+    await firstManager.ensureRunning(project, 'explicit')
+    const currentBootId = repository.bootId
+    expect(currentBootId).toMatch(/^[0-9a-f-]{36}$/iu)
+    const savedCredHash = repository.credentialHash
+    const savedStamp = repository.launchStamp
+    // Stop the real child cleanly so no port or process leaks, then restore DB state to
+    // simulate a ready generation whose local owner directory was lost.
+    await firstManager.stop(target)
+    expect(repository.bootId).toBeNull()
+    rmSync(join(cfg.stateRoot, 'local-runtime-supervisors'), { recursive: true, force: true })
+    await repository.beginStart(target, Date.now(), Buffer.from(savedCredHash!, 'hex'), 'explicit', undefined, true, savedStamp!, currentBootId)
+    await repository.markReady(target, await repository.generationOf(target))
+    const lostGeneration = await repository.generationOf(target)
+    repository.activeTargets = async () => [target]
+
+    // Same boot + missing owner file -> replacement Gateway must fail closed.
+    const sameBootManager = new InstanceManager(repository, cfg, new LocalLauncher(cfg))
+    await expect(sameBootManager.ensureRunning(project)).rejects.toMatchObject({ code: 'INSTANCE_UNAVAILABLE' })
+    expect(await repository.generationOf(target)).toBe(lostGeneration)
+
+    // Different recorded bootId (host rebooted) + missing owner file -> replacement Gateway heals automatically.
+    const priorBootId = currentBootId === 'b5fbc474-5e65-4c06-8c46-8683ac34fce0'
+      ? '6b240d18-3ae8-431b-97aa-cc7a672c764d' : 'b5fbc474-5e65-4c06-8c46-8683ac34fce0'
+    repository.bootId = priorBootId
+    const rebootedManager = new InstanceManager(repository, cfg, new LocalLauncher(cfg))
+    manager = rebootedManager
+    const recovered = await rebootedManager.ensureRunning(project)
+    expect(recovered.generation).toBe(lostGeneration + 1)
+    expect(repository.bootId).toBe(currentBootId)
+    expect(await rebootedManager.isLive(target)).toBe(true)
+    await rebootedManager.stopAll()
     await initialManager.stopAll()
   })
 

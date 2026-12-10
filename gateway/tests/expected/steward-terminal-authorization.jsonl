@@ -1,0 +1,13 @@
+{"action":"authorize","status":403}
+{"action":"authorize","status":403}
+{"action":"authorize","status":200}
+{"action":"check","status":200}
+{"action":"check","status":403}
+{"action":"authorize","status":403}
+{"action":"check","status":403}
+{"action":"authorize","status":200}
+{"action":"check","status":200}
+{"action":"check","status":403}
+{"action":"authorize","status":403}
+{"action":"authorize","status":403}
+{"action":"check","status":403}
