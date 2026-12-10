@@ -277,7 +277,7 @@ function observedInputs(
 /** Brand wordmark spelled out letter-by-letter so the status pulse can stagger it. */
 const TURN_STATUS_WORD = 'COHARNESS'.split('')
 
-/** Turn-level model activity label retained across first-token, tool, and streaming phases. */
+/** Show the running Turn's elapsed time after its first full second. */
 function TurnStatus({ startTime, t }: {
   /** The running turn's logged `turn/start` time; null falls back to mount
    *  time when that boundary is outside the window. */
@@ -285,22 +285,21 @@ function TurnStatus({ startTime, t }: {
   /** The owning view's locale seat. */
   t: ChatViewSlotProps['t']
 }) {
-  const [mountedAt] = useState(() => Date.now())
-  // Anchored to turn/start so a mid-turn reload keeps the real
-  // elapsed time and the final footer's Ran-for label matches this clock.
+  const [mountedAt] = useState(Date.now)
   const anchor = startTime ?? mountedAt
-  const [elapsedMs, setElapsedMs] = useState(() => Math.max(0, Date.now() - anchor))
+  const [now, setNow] = useState(() => mountedAt)
+  const elapsedMs = Math.max(0, now - anchor)
   useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>
     const tick = (): void => {
-      setElapsedMs(Math.max(0, Date.now() - anchor))
+      const time = Date.now()
+      setNow(time)
+      const elapsed = Math.max(0, time - anchor)
+      timer = setTimeout(tick, 1_000 - elapsed % 1_000)
     }
     tick()
-    const id = setInterval(tick, 1000)
-    return () => { clearInterval(id) }
+    return () => { clearTimeout(timer) }
   }, [anchor])
-  // Short turns keep the plain label; the clock only appears once the turn
-  // has clearly been running for a while.
-  const showClock = elapsedMs >= 15_000
   return (
     <div className={css.turnStatus} role="status" aria-live="polite">
       <span className={a11yCss.visuallyHidden}>{t('chat.deepDiving')}</span>
@@ -311,9 +310,9 @@ function TurnStatus({ startTime, t }: {
         ))}
       </span>
       <span className={css.turnStatusDots} aria-hidden><i /><i /><i /></span>
-      {showClock && (
+      {elapsedMs >= 1_000 && (
         <span className={css.turnStatusClock} aria-hidden>
-          {formatRunDuration(elapsedMs, t).map(part => part.text).join('')}
+          {t('chat.elapsed', { duration: formatRunDuration(elapsedMs, t).map(part => part.text).join('') })}
         </span>
       )}
     </div>

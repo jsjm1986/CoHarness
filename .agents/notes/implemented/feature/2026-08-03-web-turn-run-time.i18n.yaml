@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-08-03-web-turn-run-time.md
 document:
-  en: b6e79b34f45ebe46d9ce752b6333cdfce6fc4dd6
-  zh: 73d9be4d2119278f8a78c6858bae353a4ef5d62f
+  en: e5f321b1acb8bfd6d6e14457aff8388a57b2b240
+  zh: 203745b6496291e5b7ad54ef47153d72a956dad5
 /agent-note-web-turn-run-time-and-hover-revealed-time-chrome:
   en: dea6c7b9e474c13e
   zh: bd3b9724c46ea76c
@@ -12,8 +12,8 @@ document:
   en: 7ed24e7815dd3efd
   zh: a70571e487030207
 /agent-note-web-turn-run-time-and-hover-revealed-time-chrome/decision:
-  en: 2557be5dec0667e9
-  zh: 9f555e56106009aa
+  en: 0c2aa42c5207a017
+  zh: 02a9f653765561a1
 /agent-note-web-turn-run-time-and-hover-revealed-time-chrome/alternatives-considered:
   en: 686564c480e64831
   zh: 4853f67a22a266ca

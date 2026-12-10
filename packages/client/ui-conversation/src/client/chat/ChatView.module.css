@@ -104,10 +104,7 @@
 /* Selection still sets data-selected for details linkage; no outline —
    tool rows match Think chrome (no selected ring). */
 
-/* Turn activity keeps the former loader's one-line footprint: the busy
-   mascot flaps beside the brand wordmark while a blue pulse cascades
-   letter by letter, trailed by typing dots. The localized label stays
-   visually hidden for the live region; reduced-motion freezes the loop. */
+/* The visually hidden activity label supplies the live region's announcement. */
 .turnStatus {
   --turn-status-accent: #2563eb;
   align-self: flex-start;
@@ -156,11 +153,12 @@
 .turnStatusDots i:nth-child(3) { animation-delay: .32s; }
 
 .turnStatusClock {
-  margin-left: var(--dsw-space-2);
+  padding-inline-start: var(--dsw-space-2);
+  border-inline-start: 1px solid var(--dsw-alias-separator-primary);
   font: var(--dsw-font-xs-13);
   font-weight: 400;
   font-variant-numeric: tabular-nums;
-  color: var(--dsw-alias-label-caption);
+  color: var(--dsw-alias-label-secondary);
 }
 
 @keyframes dsh-turn-status-letter {

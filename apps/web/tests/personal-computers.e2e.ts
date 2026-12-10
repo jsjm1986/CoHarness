@@ -7,7 +7,7 @@ import { mkdir } from 'node:fs/promises'
 
 import { expect, it, onTestFailed } from 'vitest'
 import { launchPersonalComputersFixture, personalTargets } from './personal-computers-fixture.ts'
-import { acknowledgeReloadConnectionLoss, captureStableAria, compareOrRefreshGolden, watchConsole, webSnapshotMode } from './scaffold.ts'
+import { acknowledgeReloadConnectionLoss, captureStableAria, watchConsole, webSnapshotMode } from './scaffold.ts'
 import { completionBarrier, saveFailureShot } from './support.ts'
 
 async function revealSidebar(page: Page): Promise<void> {
@@ -234,26 +234,32 @@ it('opens an authorized create tail inline and falls back on the same Session wh
   } finally { await browser.close(); await fixture.close() }
 }, 120_000)
 
-it('reports a real list read only after connecting the selected computer', async () => {
+it('keeps the computer group free of timing labels after a successful session list read', async () => {
   const fixture = await launchPersonalComputersFixture()
   const browser = await responsiveBrowser.launch(process.env['DSH_TEST_BROWSER_EXECUTABLE'] ? { executablePath: process.env['DSH_TEST_BROWSER_EXECUTABLE'] } : {})
   const page = await browser.newPage({ viewport: { width: 1600, height: 1000 }, locale: 'en-US' })
   try {
     await page.goto(fixture.url, { waitUntil: 'networkidle' })
     const compute = page.getByRole('region', { name: 'Compute computer', exact: true })
-    const listRead = compute.getByText(/^Session list read [0-9]+ ms$/u)
-    expect(await listRead.count()).toBe(0)
-    await compute.getByRole('button', { name: 'Compute computer', exact: true }).click()
+    const heading = compute.getByRole('button', { name: 'Compute computer', exact: true })
+    await heading.click()
     const conversation = compute.getByText('Compute conversation', { exact: true })
     if (!(await conversation.isVisible())) await compute.getByText('Compute work', { exact: true }).click()
-    expect(await listRead.count()).toBe(0)
-    await conversation.click()
-    await listRead.waitFor({ timeout: 8_000 })
-    await compareOrRefreshGolden(
-      fileURLToPath(new URL('./expected/personal-computers/session-list-read.expected.md', import.meta.url)),
-      (await listRead.textContent())!.replace(/[0-9]+ ms$/u, '<time> ms'),
-      webSnapshotMode(),
-    )
+    const [response] = await Promise.all([
+      page.waitForResponse((response) => {
+        const url = new URL(response.url())
+        return url.pathname === '/api/session.list' && url.searchParams.get('dshRuntime') === personalTargets[1]!.runtimeId
+      }),
+      conversation.click(),
+    ])
+    expect(await response.json()).toMatchObject({ result: { ok: true } })
+    const row = compute.getByRole('treeitem', { name: /^Compute conversation\b/u })
+    await expect.poll(() => row.getAttribute('aria-selected')).toBe('true')
+    const expanded = await captureStableAria(page, 'section[aria-label="Compute computer"]', fixture.worlds[1]!.workspaceCwd)
+    expect(expanded).not.toContain('Session list read')
+    await heading.click()
+    await expect.poll(() => heading.getAttribute('aria-expanded')).toBe('false')
+    expect(await compute.getByText(/^Session list read /u).count()).toBe(0)
   } finally { try { await browser.close() } finally { await fixture.close() } }
 }, 120_000)
 

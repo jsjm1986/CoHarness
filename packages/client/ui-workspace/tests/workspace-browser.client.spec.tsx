@@ -88,7 +88,6 @@ function mount(overrides: Partial<WorkspaceBrowserProps> = {}) {
     expandSidebar: vi.fn(),
     useSessions: baseSessions,
     useCurrentSessions: selector => baseSessions(selector),
-    useSessionListReads: hook([]),
     useInputDraftSessions: hook<readonly SessionId[]>([]),
     useWorkspaces: hook(workspaceState([])),
     usePanelInfo: hook({ activePanelId: null }),
@@ -1919,20 +1918,6 @@ describe('personal computer groups', () => {
     nodeId: `computer-${n}` as never, nodeName: `电脑 ${n}` })
   const directory = (count: number): WorkspaceListState => ({ ...workspaceState([]), directoryState: 'ready',
     computerGroups: Array.from({ length: count }, (_, i) => ({ runtime: target(i + 1), status: 'active', observedState: 'stopped', syncedAt: null, items: [] })) })
-
-  it('labels only the exact computer and Runtime with a recent read sample', () => {
-    const first = target(1), second = target(2)
-    const browser = mount({ useWorkspaces: hook(directory(2)), useSessionListReads: hook([
-      { nodeId: first.nodeId, runtimeId: first.runtimeId, durationMs: 480.3 },
-      { nodeId: first.nodeId, runtimeId: second.runtimeId, durationMs: 42 },
-    ]) })
-    const devices = screen.getAllByRole('region')
-    expect(within(devices[0]!).getByText('会话列表读取 480 毫秒')).toBeTruthy()
-    expect(within(devices[1]!).queryByText(/会话列表读取/)).toBeNull()
-    expect(screen.getByRole('button', { name: '电脑 1' })).toBeTruthy()
-    rerender(browser, { useSessionListReads: hook([]) })
-    expect(screen.queryByText(/会话列表读取/)).toBeNull()
-  })
 
   it('bounds twenty computers, searches the directory, and expands without creating any conversation', () => {
     const start = vi.fn(async () => {}), refresh = vi.fn(async () => {})

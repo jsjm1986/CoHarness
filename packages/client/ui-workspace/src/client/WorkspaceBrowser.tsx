@@ -1130,17 +1130,6 @@ function SearchResults({
 }
 
 /** Reports only mounted computer sections visible in this sidebar's scroll viewport. */
-function SessionListReadLabel({ target, useSessionListReads, t }: {
-  target: SessionRuntimeTarget
-  useSessionListReads: WorkspaceBrowserProps['useSessionListReads']
-  t: WorkspaceBrowserProps['t']
-}) {
-  const duration = useSessionListReads(rows => rows.find(entry => entry.nodeId === target.nodeId
-    && entry.runtimeId === target.runtimeId)?.durationMs)
-  return duration === undefined ? null
-    : <p className={css.listReadTiming}>{t('computers.sessionListRead', { duration: Math.round(duration) })}</p>
-}
-
 function ComputerSection({ id, name, onVisible, children }: {
   id: string
   name: string
@@ -1193,7 +1182,6 @@ export function WorkspaceBrowser({
   useHostDescription,
   useViewport,
   useCurrentSessions,
-  useSessionListReads,
   useInputDraftSessions,
   useWorkspaceShortcuts,
   useShortcuts,
@@ -1709,15 +1697,11 @@ export function WorkspaceBrowser({
         </button>
         {expanded && computer.runtimes.length === 1 && onlyRuntime !== undefined && renderRuntimeCreate(onlyRuntime, true)}
         </div>
-        {computer.runtimes.length === 1 && onlyRuntime?.status === 'active'
-          && <SessionListReadLabel target={onlyRuntime.runtime} useSessionListReads={useSessionListReads} t={t} />}
         {expanded && <div className={css.computerBody} id={`${computerRegionId}-${computer.id}`}>{computer.runtimes.map(group => <div key={group.runtime.runtimeId}>
           {computer.runtimes.length > 1 && <div className={css.runtimeActions}>
             <span>{t('computers.runtime', { name: group.runtime.runtimeId.slice(0, 8) })}</span>
             {renderRuntimeCreate(group, false)}
           </div>}
-          {computer.runtimes.length > 1 && group.status === 'active'
-            && <SessionListReadLabel target={group.runtime} useSessionListReads={useSessionListReads} t={t} />}
           {renderRuntime(group.runtime.runtimeId, group.syncedAt === null && group.items.length === 0)}
           {failedPages.has(group.runtime.runtimeId) && <button type="button" className={css.moreComputers}
             onClick={() => { loadPage(group.runtime) }}>{t('computers.retry')}</button>}

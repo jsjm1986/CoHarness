@@ -144,14 +144,20 @@ describe('web e2e: assistant IconActions wait for the turn to end', () => {
     // no skill-catalog source at all — an ambient host root must not leak in.
     expect(sessionEvents.filter(event => event.type === 'user/message'
       && event.data.source.kind === 'skill-catalog')).toEqual([])
+    const start = sessionEvents.find(event => event.type === 'turn/start')
+    expect(start).toBeDefined()
+    await page.clock.setFixedTime(start!.time + 1_000)
+    const elapsed = page.getByText('Elapsed 1s', { exact: true })
+    await elapsed.waitFor({ timeout: 5_000 })
     const running = await captureStableAria(page, '[class*="centerCol"]', scaffold!.workspaceCwd)
-    await compareOrRefreshGolden(RUNNING_EXPECTED, running, MODE)
+    await compareOrRefreshGolden(RUNNING_EXPECTED, `${running}\n\n## Visible elapsed time\n\n${await elapsed.innerText()}`, MODE)
 
     // Closing the turn from the park is the state change under test: an
     // aborted turn is durably closed, so its transcript tail (the frozen
     // partial) takes the seat while the mid-turn narration keeps none.
     await page.getByRole('button', { name: 'Stop generating' }).click()
     await settled
+    await elapsed.waitFor({ state: 'detached' })
     expect(sessionEvents.filter(e => e.type === 'turn/end').map(e => e.data.reason.kind)).toEqual(['aborted'])
     await expect.poll(() => copyButtons.count(), { timeout: 10_000 }).toBe(2)
     await expect.poll(() => page.locator('[data-streaming="true"]').count(), { timeout: 10_000 }).toBe(0)
