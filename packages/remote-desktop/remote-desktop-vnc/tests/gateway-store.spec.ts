@@ -2,10 +2,11 @@
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { Duplex } from 'node:stream'
+import { Duplex, duplexPair } from 'node:stream'
+import { once } from 'node:events'
 import { Context, type Fiber } from '@deepseek-ai/cordis'
 import { RemoteDesktopSessionId } from '@deepseek-ai/dsh-remote-desktop'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { VncRemoteDesktop } from '../src/index.ts'
 import { GatewayVncStore } from '../src/gateway-store.ts'
 
@@ -13,6 +14,65 @@ class Socket extends Duplex {
   override _read(): void {}
   override _write(_data: Buffer, _encoding: BufferEncoding, callback: (error?: Error | null) => void): void { callback() }
 }
+
+describe('VNC through Gateway credentials', () => {
+  const target = { nodeId: 'desktop-node' }
+  const ticket = 'a'.repeat(43)
+  const request = { principal: 'alice', target, level: 'control' as const }
+  const approval = { assertion: 'interactive actor' }
+
+  it('uses the authenticated loopback transport without reading Runtime credentials', async () => {
+    const [upstream, gateway] = duplexPair()
+    const [stream, browser] = duplexPair()
+    onTestFinished(() => { upstream.destroy(); gateway.destroy(); stream.destroy(); browser.destroy() })
+    const reserve = vi.fn<ConstructorParameters<typeof GatewayVncStore>[0]['request']>()
+      .mockResolvedValue(Response.json({ port: 40101, ticket }))
+    const ctx = new Context()
+    ctx.provide('gatewayRuntime', { interactive: () => approval, request: reserve })
+    const dial = vi.fn<(endpoint: { host: string; port: number }) => Promise<Duplex>>().mockResolvedValue(upstream)
+    class Provider extends VncRemoteDesktop {
+      protected override dial(endpoint: { host: string; port: number }) { return dial(endpoint) }
+    }
+    const fiber = ctx.plugin(Provider, {
+      gatewayAuthentication: true,
+      endpoints: [{ ...target, host: 'vnc.example', port: 5900, passwordRef: 'FIXTURE_DESKTOP' }],
+    })
+    onTestFinished(() => fiber.dispose())
+    await fiber
+    await ctx.remoteDesktop.grant({ ...request, scope: { kind: 'machine' }, recording: false, grantedBy: 'admin' },
+      { principal: 'admin', admin: true })
+    await ctx.remoteDesktop.confirm(request)
+    const attachment = await ctx.remoteDesktop.attach(request)
+    expect(attachment.stream.token).not.toBe(ticket)
+    expect(reserve).toHaveBeenCalledWith('/internal/runtime/remote-desktop/transport', expect.objectContaining({ principal: approval }))
+    const transportTicket = once(gateway, 'data')
+    const rendering = ctx.remoteDesktop.serveStream(attachment.stream.token, stream)
+    onTestFinished(async () => { stream.destroy(); await rendering })
+    expect((await transportTicket)[0]).toEqual(Buffer.from(ticket))
+    expect(dial).toHaveBeenCalledWith({ host: '127.0.0.1', port: 40101 })
+    const received = once(browser, 'data')
+    const banner = Buffer.from('RFB 003.008\n')
+    gateway.write(banner)
+    expect((await received)[0]).toEqual(banner)
+    stream.destroy()
+    await rendering
+  })
+
+  it.each([undefined, { port: '1024', ticket }, { port: 1.5, ticket }, { port: 0, ticket }, { port: 65536, ticket },
+    { port: 40101 }, { port: 40101, ticket: 'undersized' }])('refuses an invalid transport reply %j', async (value) => {
+    const store = new GatewayVncStore({ interactive: () => approval, request: async () => Response.json(value ?? null) }, 10_000)
+    await expect(store.reserveTransport(target, 'view', undefined, new AbortController().signal))
+      .rejects.toMatchObject({ code: 'REMOTE_DESKTOP_TRANSPORT' })
+  })
+
+  it('reports a missing node credential at attachment admission', async () => {
+    const store = new GatewayVncStore({ interactive: () => approval,
+      request: async () => Response.json({ error: 'remote-desktop-endpoint-credential-unconfigured' }, { status: 503 }) }, 10_000)
+    await expect(store.reserveTransport(target, 'view', undefined, new AbortController().signal)).rejects.toMatchObject({
+      code: 'REMOTE_DESKTOP_TRANSPORT', message: 'The Gateway credential for this desktop is unconfigured.',
+    })
+  })
+})
 
 describe('VNC storage under Systemd', () => {
   it.each([null, 'unavailable', [], {}, { endpoints: '{}' }])(

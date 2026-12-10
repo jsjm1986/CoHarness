@@ -23,9 +23,10 @@ export interface RfbFixture {
  * Start a pixel-producing VNC peer; optional security type 2 accepts one complete challenge response.
  * The password variant verifies browser negotiation, not password cryptography.
  * @param password - whether to require the browser's VNC credential challenge flow.
+ * @param ticket - optional one-use loopback bearer expected before the RFB preamble.
  * @returns a server bound atomically to an ephemeral loopback port.
  */
-export async function startRfbFixture(password = false): Promise<RfbFixture> {
+export async function startRfbFixture(password = false, ticket?: string): Promise<RfbFixture> {
   const width = 640, height = 480
   const name = Buffer.from('Responsive desktop')
   const header = Buffer.alloc(24)
@@ -45,6 +46,7 @@ export async function startRfbFixture(password = false): Promise<RfbFixture> {
     frame[offset + 2] = 40
   }
   const sockets = new Set<Socket>()
+  let ticketConsumed = false
   const fixture: RfbFixture = { host: '127.0.0.1', port: 0, inputs: [], authenticated: 0, initialized: 0, errors: [],
     close: async () => {
       for (const socket of sockets) socket.destroy()
@@ -60,10 +62,10 @@ export async function startRfbFixture(password = false): Promise<RfbFixture> {
     socket.once('close', () => { sockets.delete(socket) })
     // Status probes intentionally close without finishing the RFB preamble.
     socket.on('error', (error) => { if (!['ECONNRESET', 'EPIPE'].includes((error as NodeJS.ErrnoException).code ?? '')) fixture.errors.push(error.message) })
-    let phase: 'version' | 'security' | 'auth' | 'init' | 'messages' = 'version'
+    let phase: 'ticket' | 'version' | 'security' | 'auth' | 'init' | 'messages' = ticket === undefined ? 'version' : 'ticket'
     let buffered = Buffer.alloc(0)
     let sentFrame = false
-    socket.write('RFB 003.008\n')
+    if (phase === 'version') socket.write('RFB 003.008\n')
     socket.on('data', (chunk) => {
       buffered = Buffer.concat([buffered, chunk])
       const take = (size: number): Buffer | undefined => {
@@ -74,7 +76,14 @@ export async function startRfbFixture(password = false): Promise<RfbFixture> {
       }
       try {
         while (buffered.length > 0) {
-          if (phase === 'version') {
+          if (phase === 'ticket' && ticket !== undefined) {
+            const value = take(ticket.length)
+            if (value === undefined) return
+            if (ticketConsumed || value.toString('ascii') !== ticket) throw new Error('Unexpected desktop transport ticket')
+            ticketConsumed = true
+            socket.write('RFB 003.008\n')
+            phase = 'version'
+          } else if (phase === 'version') {
             const value = take(12)
             if (value === undefined) return
             if (value.toString() !== 'RFB 003.008\n') throw new Error('Unexpected RFB version')

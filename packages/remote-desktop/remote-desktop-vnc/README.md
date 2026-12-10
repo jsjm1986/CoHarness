@@ -42,6 +42,7 @@ Initialization runs in Cordis’s service lifecycle. The provider becomes availa
 | `auditCapacity` | Audit events retained for `audit()` queries and reloaded from the file tail; default `1024`. |
 | `probeTimeoutMs` | `status` endpoint-probe timeout; default `3000`. |
 | `gatewayStore` | Use the node Gateway for endpoint and grant state and for audit. The Systemd launch profile sets it and injects `gatewayRuntime`; it defaults to `false`. |
+| `gatewayAuthentication` | Resolve `passwordRef` and authenticate on the node Gateway. Gateway launch profiles enable it and inject `gatewayRuntime`. The standalone default is `false`. |
 | `gatewayStoreTimeoutMs` | Deadline per Gateway state request in milliseconds; default `10000`. |
 
 Provider disposal rejects new operations, cancels pending attachments, in-flight connections and handshakes, and awaits owned streams, recordings and queued audit appends. A transport returned after cancellation is closed before any RFB pump can start. Grant writes admitted before disposal finish under the existing commit and audit rules. The RFB transport owns connection errors through recorder setup and handshake. A required recorder opens before forwarding and its write completion bounds delivery to the browser.
@@ -60,7 +61,9 @@ Grant mutations publish to the in-memory authorization set only after the comple
 <a id="managed-credentials"></a>
 ## Managed credentials
 
-An endpoint that carries `passwordRef` switches the stream into credential-managed mode: at `serveStream` the provider resolves the reference through `ctx.credentials` — per stream, so a rotated value lands on the next attachment — then authenticates to the VNC server host-side while the browser socket negotiates security type `None`. The desktop password never leaves the host and the client never renders a credentials form. `username` supplies the login name Apple Remote Desktop authentication (security type 30) requires; a `username` without `passwordRef` is a load-time configuration error, while `passwordRef` alone also serves `None`-capable endpoints. When the endpoint declares a reference but no credentials provider is mounted — or the reference resolves to nothing — the stream fails loud rather than degrading into a prompt the browser cannot answer. Upstream security negotiation supports `None` (1) and Apple Remote Desktop (30); a server offering neither is refused with `REMOTE_DESKTOP_TRANSPORT`, and a rejected credential surfaces as `REMOTE_DESKTOP_FORBIDDEN`.
+A Gateway-managed Runtime requests a one-use loopback ticket when a user attaches to an endpoint with `passwordRef`. The Gateway verifies the current Runtime, account and grant when issuing and consuming the ticket. It resolves the password from its own credential store for each stream. The Runtime receives an authenticated RFB peer, enforces consent and grant revocation, and owns the recordings required by grants.
+
+A standalone provider resolves `passwordRef` through its own `ctx.credentials` for each stream. Both providers offer security type `None` to the browser for a managed connection. Apple Remote Desktop authentication (security type 30) takes its login name from `username`, which requires `passwordRef`. Unsupported security types and missing references fail with `REMOTE_DESKTOP_TRANSPORT`. A standalone provider reports authentication refusal as `REMOTE_DESKTOP_FORBIDDEN`.
 
 <a id="view-only-enforcement"></a>
 ## View-only enforcement

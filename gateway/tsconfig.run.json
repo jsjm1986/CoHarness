@@ -15,6 +15,9 @@
     "strict": true,
     "allowImportingTsExtensions": true,
     "paths": {
+      "@deepseek-ai/dsh-credentials": ["../packages/credentials/credentials/lib/types/index.js"],
+      "@deepseek-ai/dsh-credentials-local": ["../packages/credentials/credentials-local/lib/types/index.js"],
+      "@deepseek-ai/dsh-remote-desktop-vnc": ["../packages/remote-desktop/remote-desktop-vnc/lib/types/index.js"],
       "@deepseek-ai/dsh-session-persistence": ["../packages/session/session-persistence/lib/types/index.js"],
       "@deepseek-ai/dsh-session-persistence-jsonl": ["../packages/session/session-persistence-jsonl/lib/types/index.js"],
       "@deepseek-ai/dsh-subprocess-local": ["../packages/subprocess/subprocess-local/lib/types/index.js"],

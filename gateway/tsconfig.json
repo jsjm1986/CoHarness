@@ -7,6 +7,9 @@
     "noUncheckedIndexedAccess": true,
     "allowImportingTsExtensions": true,
     "paths": {
+      "@deepseek-ai/dsh-credentials": ["../packages/credentials/credentials/lib/types/index.d.ts"],
+      "@deepseek-ai/dsh-credentials-local": ["../packages/credentials/credentials-local/lib/types/index.d.ts"],
+      "@deepseek-ai/dsh-remote-desktop-vnc": ["../packages/remote-desktop/remote-desktop-vnc/lib/types/index.d.ts"],
       "@deepseek-ai/cordis-plugin-loader": ["../vendor/loader/lib/types/index.d.ts"],
       "@deepseek-ai/cordis-plugin-include": ["../vendor/include/lib/types/index.d.ts"],
       "@deepseek-ai/dsh-session-snapshot": ["../packages/test-support/session-snapshot/lib/types/index.d.ts"],

@@ -12,7 +12,9 @@ Status: implemented
 
 端点可以声明 `username` 与 `passwordRef`；只声明 `username` 是装载期与 admin 期配置错误——没有东西可用它认证，登录名没有意义。`passwordRef` 是凭据存储引用——既有的 `ctx.credentials` 缝——永远不是值，因此端点文件与 admin API 只携带标识符。
 
-引用存在时，`serveStream` 走托管握手：Provider 拨号端点，经 `ctx.credentials` 逐流解析引用，在宿主侧完成上游认证，而面向浏览器的 socket 只协商 `None` 安全类型。客户端的 noVNC 会话因此看到一台已认证的桌面，从不渲染凭据表单；密码不经过任何浏览器与任何线。上游协商支持 `None`（1）与 Apple Remote Desktop（30）——Provider 自行执行 ARD Diffie–Hellman 交换，以 `MD5(sharedSecret)` 导出 AES-128-ECB 密钥并提交 128 字节凭据块——两者都不提供的服务端以 `REMOTE_DESKTOP_TRANSPORT` 拒绝。Provider 未挂载、引用解析为空、或凭据被拒都响亮失败：会话拆除并审计，而不是挂在一个无人能答的提示上。
+独立配置中的 `serveStream` 拨号端点，经 `ctx.credentials` 逐流解析引用。Gateway 端点归属节点，个人和项目运行时的凭据库各自服务其工作负载。节点 Gateway 持有凭据并拨号到管理员配置的端点。一次性回环票据绑定当前账号、运行时代次、端点和授权级别，消费时重新核验授权和运行时。运行时保留用户同意、撤权、审计和录制职责。
+
+两条路径均向浏览器提供 `None` 安全类型。上游协商支持 `None`（1）与 Apple Remote Desktop（30）。ARD 以 `MD5(sharedSecret)` 导出 AES-128-ECB 密钥并提交 128 字节凭据块。Gateway 对配置的对端完成交换，只将已认证的 RFB 连接交给运行时。
 
 `pumpRfb` 获得 `clientPreamble`/`upstreamPreamble` 选项，托管路径借此注入面向浏览器的 `None` 前导，同时拼接越过各握手边界读出的残余字节。`RfbClientFilter` 分阶段运作：被呈现 `None` 的 view 附件从成帧消息阶段开始——客户端不会再发送上游已消费的安全选择——而交互路径仍先解析前导再进入成帧。
 

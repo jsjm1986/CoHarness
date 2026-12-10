@@ -243,9 +243,11 @@ ${historyLimit}    recovery:
   }
   patchText += "- insert:\n    - id: desktop-availability\n      name: '@deepseek-ai/dsh-gateway-execution/desktop-availability'\n"
   if (cfg.remoteDesktopEnabled && cfg.launcher === 'systemd') {
-    patchText += '- id: remote-desktop-vnc\n  inject: [gatewayRuntime]\n  config:\n    gatewayStore: true\n'
+    patchText += '- id: remote-desktop-vnc\n  inject: [gatewayRuntime]\n  config:\n    gatewayStore: true\n    gatewayAuthentication: true\n'
   } else if (cfg.remoteDesktopEnabled) patchText += `- id: remote-desktop-vnc
+  inject: [gatewayRuntime]
   config:
+    gatewayAuthentication: true
     endpointsFile: ${JSON.stringify(join(cfg.remoteDesktopDir, 'endpoints.json'))}
     grantsFile: ${JSON.stringify(join(cfg.remoteDesktopDir, 'grants.jsonl'))}
     auditFile: ${JSON.stringify(join(cfg.remoteDesktopDir, 'audit.jsonl'))}

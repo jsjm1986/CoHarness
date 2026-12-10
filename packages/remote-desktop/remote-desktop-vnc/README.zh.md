@@ -42,6 +42,7 @@ kind: "package-reference"
 | `auditCapacity` | `audit()` 查询保留并从文件尾部重载的审计事件数；默认 `1024`。 |
 | `probeTimeoutMs` | `status` 端点探测超时；默认 `3000`。 |
 | `gatewayStore` | 通过本机 Gateway 读取端点和授权并保存审计。Systemd 启动配置启用此选项并注入 `gatewayRuntime`，默认 `false`。 |
+| `gatewayAuthentication` | 由本机 Gateway 解析 `passwordRef` 并完成认证。Gateway 启动配置启用此选项并注入 `gatewayRuntime`。独立配置默认 `false`。 |
 | `gatewayStoreTimeoutMs` | 单次 Gateway 存储请求的期限，单位为毫秒，默认 `10000`。 |
 
 提供方卸载时拒绝新操作，取消待连接令牌、拨号和握手，并等待所属流、录制及已排队的审计追加结束。取消后才返回的连接会先关闭，不会启动 RFB 转发。卸载前已准入的授权写入继续遵守原有提交与审计规则。RFB 传输在录制准备和握手期间持续处理连接错误。必需录制在转发前打开，向浏览器交付数据受录制写入进度约束。
@@ -60,7 +61,9 @@ kind: "package-reference"
 <a id="managed-credentials"></a>
 ## 托管凭据
 
-声明 `passwordRef` 的端点把流切换为凭据托管模式：`serveStream` 时 Provider 经 `ctx.credentials` 解析该引用——逐流解析，密码轮换在下一次附件生效——随后由宿主侧完成对 VNC 服务端的认证，而浏览器 socket 只协商 `None` 安全类型。桌面密码永不离开宿主，客户端也不渲染凭据表单。`username` 提供 Apple Remote Desktop 认证（安全类型 30）所需的登录名；有 `username` 而无 `passwordRef` 是装载期配置错误，仅有 `passwordRef` 也适用于 `None` 型端点。当端点声明了引用但未挂载 credentials Provider——或引用解析为空——流响亮失败，而不是退化成浏览器无法应答的提示。上游安全协商支持 `None`（1）与 Apple Remote Desktop（30）；两者都不提供的服务端以 `REMOTE_DESKTOP_TRANSPORT` 拒绝，凭据被拒则报 `REMOTE_DESKTOP_FORBIDDEN`。
+Gateway 管理的运行时在用户连接带 `passwordRef` 的端点时申请一次性回环票据。Gateway 签发和消费票据时均核验当前运行时、账号和授权，并逐流从自己的凭据库解析密码。运行时接收已认证的 RFB 对端，核验用户同意，执行授权撤销，并管理授权要求的录制。
+
+独立 Provider 逐流经自身的 `ctx.credentials` 解析 `passwordRef`。两种 Provider 均向浏览器提供托管连接的 `None` 安全类型。Apple Remote Desktop 认证（安全类型 30）的登录名由 `username` 提供，且要求 `passwordRef`。安全类型不支持或凭据引用缺失时返回 `REMOTE_DESKTOP_TRANSPORT`。独立 Provider 遇到认证拒绝时返回 `REMOTE_DESKTOP_FORBIDDEN`。
 
 <a id="view-only-enforcement"></a>
 ## view-only 强制
