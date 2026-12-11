@@ -67,6 +67,7 @@ jobs:
       DSH_BUILD_CLIENT_PROFILE: coharness
       DSH_GATE_CONCURRENCY: '1'
       DSH_TELEMETRY_DISABLED: '1'
+      NODE_OPTIONS: '--max-old-space-size=8192'
       COHARNESS_TAG: ${{ needs.verify-tag.outputs.tag }}
       COHARNESS_TARGET: ${{ matrix.target }}
     defaults:
