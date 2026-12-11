@@ -141,7 +141,7 @@
 | `internal/dispatch` | - | [`terminal-bash`](../packages/terminal/terminal-bash) |
 | `internal/plugin` | - | [`authorization`](../packages/credentials/authorization), `computer-use-cua-driver-mcp`, `computer-use-cua-driver-native`, `connection`, `file-upload`, `inspector`, `loader`, [`lsp-stdio`](../packages/lsp/lsp-stdio), [`mcp-client`](../packages/mcp/mcp-client), [`mcp-manager`](../packages/mcp/mcp-manager), `modules`, `ptc-runtime-python`, [`ssh`](../packages/ssh/ssh) |
 | `internal/service` | - | `client-ui-forge`, [`computer-use`](../packages/computer-use/computer-use), `gateway`, `inspector`, [`tool-ask-user`](../packages/interaction/tool-ask-user) |
-| `internal/status` | - | [`agent`](../packages/core/agent), `inspector`, [`jobs`](../packages/jobs/jobs), [`plugin-manager`](../packages/boot/plugin-manager), `translator` |
+| `internal/status` | - | [`agent`](../packages/core/agent), `inspector`, [`jobs`](../packages/jobs/jobs), `modules`, [`plugin-manager`](../packages/boot/plugin-manager), `translator` |
 | `internal/update` | - | [`app-boot`](../packages/boot/app-boot) |
 | `loader/volatile-update` | - | [`llm-deepseek`](../packages/llm/llm-deepseek), [`mcp-manager`](../packages/mcp/mcp-manager), [`plugin-market`](../packages/boot/plugin-market), `speech-to-text` |
 <!-- END GENERATED event-producer-consumer:undeclared -->
