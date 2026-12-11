@@ -30,6 +30,7 @@ gateway/deploy/postgres/migrations/149_quiescent_node_resource_completion.sql
 gateway/deploy/postgres/migrations/150_project_decisions.sql
 gateway/deploy/windows/node-agent-task.ps1
 gateway/lib/access-invalidation.js
+gateway/lib/coharness-release.js
 gateway/lib/config.js
 gateway/lib/deferred-runtime-bootstrap.js
 gateway/lib/execution-identity.js

@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-11-coharness-product-releases.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/process/2026-12-11-coharness-product-releases.md
+document:
+  en: f41cfccc87c57543be707afedbb1ba4cbf13b16f
+  zh: 47d684467788ee3cd294ba9d353c400e79fc130e
+/agent-note-coharness-product-releases:
+  en: 5759c116adfc67ad
+  zh: 646440bfa96a2c69
+/agent-note-coharness-product-releases/problem:
+  en: e36e0330661c9a18
+  zh: 9a63ab04c6a23baa
+/agent-note-coharness-product-releases/decision:
+  en: dffd349e1adccd8e
+  zh: edc723f81910c25b
+/agent-note-coharness-product-releases/alternatives-considered:
+  en: 7b28c0204c7f07ca
+  zh: 9863cfeb2ddec164
+/agent-note-coharness-product-releases/consequences:
+  en: 28c6802228e7d4be
+  zh: 489ac1b67df1bf41

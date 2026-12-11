@@ -12,6 +12,16 @@ Brings the gateway online on a Linux host with systemd kernel confinement and sw
 - File descriptors sized to the watched tree on hosts that run the file watcher (HMR profiles or `watch` sessions): the chokidar watcher is verified on macOS 26 (arm64) under a `1048575`-file soft limit with no `EMFILE` (errno -24); a startup `EMFILE` means raising `ulimit -n`, not a watcher defect.
 - CPython 3.10 or newer on `PATH`, or an absolute `pythonBin` path, only when a profile mounts the experimental `@deepseek-ai/dsh-experimental-ptc-runtime-python`; the runtime probes the interpreter at load and rejects non-CPython or pre-3.10 binaries, so an older system `python3` cannot be picked up silently (verified: host `python3` 3.9.6 rejected, 3.12.13 passes the runtime suite).
 
+## CoHarness product releases
+
+`VERSION` holds the CoHarness product version. A release PR updates it and adds notes at `gateway/deploy/releases/<version>.md`. Once CI passes on the exact `master` commit, create and push the annotated tag `coharness-v<version>`. The [CoHarness Release workflow](../../.github/workflows/coharness-release.yml) validates the tag, builds for macOS arm64, Linux x64 and Windows x64, and stages each archive in an empty directory. The GitHub Release draft contains the same archives and `release-manifest.json`. Verify the draft assets and publish after release acceptance.
+
+Download the archive for the node's platform and architecture alongside the manifest. Run `pnpm exec tsx scripts/coharness-release.ts stage <manifest> <archive> <releases> <rollback-record> <rollback-archive> <evidence>` from an installed tooling checkout. Staging verifies the archive, installs pinned dependencies, checks the complete Runtime and Gateway payload, and writes the local installation record. The serving process continues during staging. `status <release-directory>` prints a staged build and its installation record.
+
+The rollback record pins the fallback's release ID, version, source, archive and rehearsal digest. The rehearsal JSON binds both archive digests, the installed fallback Gateway and Runtime digests, and successful governance ledger, node-content ledger, historical Session and document checks. Rehearse against isolated copies of target data after the candidate has completed its migrations. Activate with the verified fallback's exact directory, then verify the running release ID after restart.
+
+In Admin, **Deployment** shows the release reported by each running Gateway. Details include the full commit, build and installed archive, plus the rehearsed fallback. A legacy Gateway heartbeat or an offline node leaves the last reported version visible with its observation time.
+
 ## Install
 
 From the exact release checkout, run `pnpm install --frozen-lockfile && DSH_BUILD_CLIENT_PROFILE=coharness pnpm run build:production`. The production build re-emits the referenced TypeScript projects before bundling Harness and Web. It builds the tree-external plugins and Admin SPA, typechecks the Gateway, and verifies the required CLI, Web, Gateway, Admin, plugin, and migration files against the release manifest.

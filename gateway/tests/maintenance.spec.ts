@@ -79,6 +79,29 @@ describePg('Gateway maintenance control', () => {
     await expect(maintenance.exitMaintenance(f.admin.id)).rejects.toMatchObject({ status: 409, message: 'not-in-maintenance' })
   })
 
+  it('reports the actual release heartbeat, keeps activation history and labels an older writer', async () => {
+    const f = await fixture()
+    const maintenance = new PostgresMaintenanceService(f.context, STALE_MS)
+    const node = async () => (await maintenance.administration(f.admin.id)).nodes.find(value => value.nodeId === f.context.nodeId)
+    const bootId = randomUUID()
+    const value = { releaseId: 'candidate', build: null, installation: null }
+    await maintenance.heartbeat(0n, 0, 1n, { bootId, value })
+    await maintenance.heartbeat(0n, 0, 1n, { bootId, value })
+    expect((await node())?.release).toMatchObject({ current: true, value })
+    expect((await maintenance.listOperations()).map(operation => operation.id)).toEqual([bootId])
+
+    await maintenance.heartbeat(0n, 0, 1n)
+    expect((await node())?.release).toMatchObject({ current: false, value })
+
+    const fallback = { ...value, releaseId: 'fallback' }
+    await maintenance.heartbeat(0n, 0, 1n, { bootId: randomUUID(), value: fallback })
+    expect((await node())?.release).toMatchObject({ current: true, value: fallback })
+    expect((await maintenance.listOperations()).map(operation => operation.kind)).toEqual(['apply', 'apply'])
+
+    await pool.query("UPDATE harness.compute_nodes SET last_heartbeat_at=now()-interval '2 minutes' WHERE id=$1", [f.context.nodeId])
+    expect((await node())?.release).toMatchObject({ current: false, value: fallback })
+  })
+
   it('gates writes by mode and fences a stale write epoch after restore', async () => {
     const f = await fixture()
     const maintenance = new PostgresMaintenanceService(f.context, STALE_MS)

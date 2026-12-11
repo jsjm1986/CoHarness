@@ -102,6 +102,8 @@ interface DatabasePoolPerformance {
 }
 
 export interface GatewayDeps {
+  /** Metadata from the immutable directory of this Gateway process. */
+  activeRelease?: import('./coharness-release.ts').CoHarnessRelease
   /** Installed only when startup found a governance rebuild; ordinary organizations add no admission query. */
   governanceRecovery?: {
     /** Recheck the same imported governance epoch until its administrator releases normal access. */
@@ -1272,14 +1274,16 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
       res.writeHead(204); res.end(); return
     }
     if (pathname === '/healthz/live') {
-      send(res, 200, JSON.stringify({ ok: true, release: cfg.releaseId, configurationRevision: cfg.configurationRevision }), 'application/json')
+      send(res, 200, JSON.stringify({ ok: true, release: cfg.releaseId,
+        productVersion: deps.activeRelease?.build?.version, configurationRevision: cfg.configurationRevision }), 'application/json')
       return
     }
 
     if (pathname === '/healthz' || pathname === '/healthz/ready') {
       try {
         await checkReadiness()
-        send(res, 200, JSON.stringify({ ok: true, release: cfg.releaseId, configurationRevision: cfg.configurationRevision }), 'application/json')
+        send(res, 200, JSON.stringify({ ok: true, release: cfg.releaseId,
+        productVersion: deps.activeRelease?.build?.version, configurationRevision: cfg.configurationRevision }), 'application/json')
       } catch {
         send(res, 503, JSON.stringify({ ok: false, release: cfg.releaseId }), 'application/json')
       }

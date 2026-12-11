@@ -1725,6 +1725,36 @@ summary {
   padding-bottom: 16px;
 }
 
+.deploymentReleaseList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.deploymentReleaseList > li + li {
+  margin-block-start: 0.875rem;
+}
+
+.deploymentReleaseSummary {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.deploymentReleaseFields {
+  display: grid;
+  grid-template-columns: fit-content(12rem) minmax(0, 1fr);
+  gap: 0.375rem 0.75rem;
+  margin-inline-start: 1rem;
+}
+
+.deploymentReleaseFields dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 .dataTable {
   width: 100%;
   border-collapse: collapse;

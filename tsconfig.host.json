@@ -208,6 +208,7 @@
     "examples/*/src/**/*.ts",
     "examples/*/start.ts",
     "examples/*/tests/**/*.ts",
+    "gateway/src/coharness-release.ts",
     "gateway/src/runtime-dependency-fingerprint.ts",
     "packages/*/*/tests/**/*.ts",
     "packages/experimental/claude-code-mods/examples/*/index.ts",

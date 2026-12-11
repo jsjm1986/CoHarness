@@ -1540,6 +1540,8 @@ export interface DeploymentNode {
   activeRuntimes: number
   /** Physical isolation confirmed separately from observed Runtime shutdown. */
   externallyFenced?: true
+  /** Identity captured by the node that actually emitted the last matching heartbeat. */
+  release?: { value: import('../../src/coharness-release.ts').CoHarnessRelease; observedAt: string; current: boolean }
   quiesced: boolean
 }
 
