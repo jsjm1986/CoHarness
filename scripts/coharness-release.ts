@@ -37,7 +37,8 @@ function writeJson(path: string, value: unknown): void {
 }
 
 function git(cwd: string, ...args: string[]): string {
-  return execFileSync('git', args, { cwd, encoding: 'utf8' })
+  // The release tree has tens of thousands of tracked paths.
+  return execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 })
 }
 
 function run(cwd: string, command: string, args: string[], input?: Buffer): void {
