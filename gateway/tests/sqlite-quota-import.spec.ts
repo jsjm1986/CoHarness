@@ -15,7 +15,7 @@ import { PostgresModelGovernanceService } from '../src/postgres/model-governance
 import { resolvePostgresRuntimeContext } from '../src/postgres/runtime-context.ts'
 import { importSqliteControlPlane } from '../src/postgres/sqlite-import.ts'
 import { UserService } from '../src/users.ts'
-import { postgresTestDatabaseUrl } from './postgres-test-database.mjs'
+import { postgresTestDatabaseUrl, provisionPostgresTestDatabase } from './postgres-test-database.mjs'
 import { testConfig } from './test-config.ts'
 
 async function fixture() {
@@ -53,7 +53,11 @@ it.each(['rewrite', 'inherit', 'remove'] as const)('retires historical account q
   } finally { await f.close() }
 })
 
-const databaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
+const baseDatabaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
+// Import resets the database-wide public ID sequences.
+const isolatedDatabase = baseDatabaseUrl === undefined ? undefined : await provisionPostgresTestDatabase(baseDatabaseUrl)
+const databaseUrl = isolatedDatabase?.url
+afterAll(async () => { await isolatedDatabase?.drop() })
 const describePg = databaseUrl === undefined ? describe.skip : describe
 
 describePg('legacy quota import', () => {
@@ -64,24 +68,8 @@ describePg('legacy quota import', () => {
   })
   afterAll(async () => { await pool?.end() })
 
-  async function removeOrganization(organizationId: string): Promise<void> {
-    await pool.query('DELETE FROM harness.user_quotas WHERE user_id IN (SELECT id FROM harness.users WHERE organization_id=$1)', [organizationId])
-    const tables = (await pool.query<{ table_name: string }>("SELECT table_name FROM information_schema.columns WHERE table_schema='harness' AND column_name='organization_id' AND table_name<>'organizations'")).rows
-    for (let pass = 0; pass < 12; pass += 1) {
-      let blocked = false
-      for (const { table_name: table } of tables) {
-        try { await pool.query(`DELETE FROM harness."${table.replaceAll('"', '""')}" WHERE organization_id=$1`, [organizationId]) }
-        catch (error) { if ((error as { code?: string }).code === '23503') blocked = true; else throw error }
-      }
-      if (!blocked) break
-    }
-    await pool.query('DELETE FROM harness.outbox WHERE organization_id=$1', [organizationId])
-    await pool.query('DELETE FROM harness.organizations WHERE id=$1', [organizationId])
-  }
-
   it.each(['canonical-first', 'alias-first', 'alias-only'] as const)('preserves the effective SQLite quota for %s data and reports ignored aliases', async order => {
     const f = await fixture(), slug = `quota-import-${randomUUID()}`
-    let organizationId: string | undefined
     let unrelatedAccountId: number | undefined
     try {
       const canonical = () => f.insert(String(f.target.id), 200, 300)
@@ -92,7 +80,7 @@ describePg('legacy quota import', () => {
       const before = f.rows(), expected = f.governance.summary({ kind: 'user', id: f.target.id })
       for (let replay = 0; replay < 2; replay += 1) {
         const report = await importSqliteControlPlane(pool, { sqliteFile: f.file, organizationSlug: slug })
-        organizationId = report.organizationId
+        const { organizationId } = report
         const context = await resolvePostgresRuntimeContext(pool, slug, 'local')
         const governance = new PostgresModelGovernanceService(context, new OrganizationModelCredentialCipher(Buffer.alloc(32, 6)))
         const target = (await pool.query<{ public_id: string }>('SELECT public_id FROM harness.users WHERE organization_id=$1 AND legacy_id=$2', [organizationId, f.target.id])).rows[0]!
@@ -109,11 +97,7 @@ describePg('legacy quota import', () => {
           await governance.setQuota('user', String(unrelatedAccountId), 777, 888)
         }
       }
-    } finally {
-      try {
-        if (organizationId !== undefined) await removeOrganization(organizationId)
-      } finally { await f.close() }
-    }
+    } finally { await f.close() }
   })
 
   it.each(['canonical-first', 'alias-only'] as const)('replays the real import command for frozen %s quota data', async order => {
@@ -151,12 +135,7 @@ describePg('legacy quota import', () => {
       expect(await readFile(frozen)).toEqual(bytes)
       await expect(`${JSON.stringify({ order, observations, sourceUnchanged: true })}\n`)
         .toMatchFileSnapshot(resolve(import.meta.dirname, `expected/projects/legacy-quota-import-${order}.jsonl`))
-    } finally {
-      try {
-        const own = (await pool.query<{ id: string }>('SELECT id FROM harness.organizations WHERE slug=$1', [slug])).rows[0]
-        if (own !== undefined) await removeOrganization(own.id)
-      } finally { await f.close() }
-    }
+    } finally { await f.close() }
   })
 
   it.each([
