@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { createReadStream, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { finished } from 'node:stream/promises'
+import { create as createTar, extract as extractTar } from 'tar'
 import { z } from 'zod'
 import {
   COHARNESS_BUILD_FILE, COHARNESS_INSTALLATION_FILE, coharnessArchiveSchema, coharnessBuildSchema, coharnessInstallationSchema,
@@ -42,10 +43,8 @@ function git(cwd: string, ...args: string[]): string {
   return execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 })
 }
 
-function run(cwd: string, command: string, args: string[], input?: Buffer): void {
-  const result = spawnSync(command, args, {
-    cwd, input, stdio: [input === undefined ? 'inherit' : 'pipe', 'inherit', 'inherit'],
-  })
+function run(cwd: string, command: string, args: string[]): void {
+  const result = spawnSync(command, args, { cwd, stdio: 'inherit' })
   if (result.error !== undefined) throw result.error
   if (result.status !== 0) throw new Error(`${command} ${args[0]} exited with status ${String(result.status)}`)
 }
@@ -71,6 +70,16 @@ function payloadFiles(root: string): string[] {
     ...tracked.filter(name => existsSync(join(root, name)) || lstatSync(join(root, name), { throwIfNoEntry: false })?.isSymbolicLink()),
     ...generated.map(name => name.replaceAll('\\', '/')).filter(name => existsSync(join(root, name))),
   ])].sort()
+}
+
+/**
+ * Archive the tracked source and built product files, including Unicode paths.
+ * @param root - checkout containing the release build and its stamp.
+ * @param path - destination gzip archive outside the checkout payload.
+ * @returns when the complete archive has been written.
+ */
+export async function archiveReleasePayload(root: string, path: string): Promise<void> {
+  await createTar({ cwd: root, file: path, gzip: true, portable: true, strict: true }, payloadFiles(root))
 }
 
 async function fileDigest(path: string): Promise<string> {
@@ -121,8 +130,7 @@ async function pack(tag: string, repository: string, workflowRun: string, output
   const stampFile = join(root, COHARNESS_BUILD_FILE)
   writeJson(stampFile, build)
   try {
-    const members = Buffer.from(payloadFiles(root).join('\0') + '\0')
-    run(root, 'tar', ['-czf', archivePath, '--null', '-T', '-'], members)
+    await archiveReleasePayload(root, archivePath)
     const record = coharnessPackageSchema.parse({
       build, archive: { file: archiveFile, sha256: await fileDigest(archivePath), bytes: lstatSync(archivePath).size },
     })
@@ -170,7 +178,7 @@ async function stage(manifest: string, archiveFile: string, releases: string, ro
 
   mkdirSync(root)
   try {
-    run(root, 'tar', ['-xzf', archive])
+    await extractTar({ cwd: root, file: archive, strict: true })
     const installed = readCoHarnessRelease(root, pkg.build.releaseId)
     if (JSON.stringify(installed?.build) !== JSON.stringify(pkg.build) || installed?.installation != null) {
       throw new Error('CoHarness archive contains the wrong build stamp or an installation receipt')
@@ -218,17 +226,20 @@ async function verifyRollback(candidate: CoHarnessPackage, directory: string, ar
   return record
 }
 
-const [command, ...args] = process.argv.slice(2)
-const [first, second, third, fourth] = args
-if (command === 'pack' && args.length === 4 && first && second && third && fourth) {
-  await pack(first, second, third, fourth)
-} else if (command === 'assemble' && args.length === 2 && first && second) {
-  await assemble(first, second)
-} else if (command === 'stage' && (args.length === 3 || args.length === 6) && first && second && third) {
-  await stage(first, second, third, args.slice(3))
-} else if (command === 'status' && args.length === 1 && first) {
-  const root = realpathSync(resolve(first))
-  console.log(JSON.stringify(readCoHarnessRelease(root, basename(root)), null, 2))
-} else {
-  throw new Error('Usage: coharness-release pack <tag> <repository> <run-id> <output> | assemble <package-directory> <manifest> | stage <manifest> <archive> <releases> [<rollback-record> <rollback-archive> <evidence>] | status <release-directory>')
+async function main([command, ...args]: string[]): Promise<void> {
+  const [first, second, third, fourth] = args
+  if (command === 'pack' && args.length === 4 && first && second && third && fourth) {
+    await pack(first, second, third, fourth)
+  } else if (command === 'assemble' && args.length === 2 && first && second) {
+    await assemble(first, second)
+  } else if (command === 'stage' && (args.length === 3 || args.length === 6) && first && second && third) {
+    await stage(first, second, third, args.slice(3))
+  } else if (command === 'status' && args.length === 1 && first) {
+    const root = realpathSync(resolve(first))
+    console.log(JSON.stringify(readCoHarnessRelease(root, basename(root)), null, 2))
+  } else {
+    throw new Error('Usage: coharness-release pack <tag> <repository> <run-id> <output> | assemble <package-directory> <manifest> | stage <manifest> <archive> <releases> [<rollback-record> <rollback-archive> <evidence>] | status <release-directory>')
+  }
 }
+
+if (import.meta.main) await main(process.argv.slice(2))

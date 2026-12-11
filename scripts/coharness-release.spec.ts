@@ -1,17 +1,48 @@
 /** CoHarness manifests admit intact platform archives from one tagged build. */
-import { spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { extract } from 'tar'
 import { expect, it } from 'vitest'
 import { coharnessPackageSchema } from '../gateway/src/coharness-release.ts'
+import { archiveReleasePayload } from './coharness-release.ts'
 
 const script = resolve(import.meta.dirname, 'coharness-release.ts')
 const tsx = fileURLToPath(import.meta.resolve('tsx/esm'))
 const commit = 'a'.repeat(40)
 const tag = 'coharness-v0.3.0-rc.1'
+
+it('round-trips Unicode paths with the built release files', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'coharness-archive-'))
+  try {
+    const source = join(root, 'source')
+    const installed = join(root, 'installed')
+    const document = '说明.txt'
+    mkdirSync(source)
+    mkdirSync(installed)
+    const git = (args: string[]) => execFileSync('git', args, { cwd: source, stdio: 'pipe' })
+    git(['init', '--quiet'])
+    writeFileSync(join(source, 'package.json'), '{"type":"module"}\n')
+    writeFileSync(join(source, document), 'CoHarness release notes\n')
+    git(['add', 'package.json', document])
+    mkdirSync(join(source, 'lib'))
+    writeFileSync(join(source, 'lib', 'index.js'), 'export const loaded = true\n', { mode: 0o755 })
+    writeFileSync(join(source, '.env'), 'LOCAL_ONLY=value\n')
+
+    const archive = join(root, 'release.tar.gz')
+    await archiveReleasePayload(source, archive)
+    await extract({ cwd: installed, file: archive, strict: true })
+    expect(readFileSync(join(installed, document), 'utf8')).toBe('CoHarness release notes\n')
+    expect(readFileSync(join(installed, 'lib', 'index.js'), 'utf8')).toBe('export const loaded = true\n')
+    if (process.platform !== 'win32') expect(statSync(join(installed, 'lib', 'index.js')).mode & 0o111).toBe(0o111)
+    expect(existsSync(join(installed, '.env'))).toBe(false)
+  } finally {
+    rmSync(root, { recursive: true, force: true, maxRetries: 5 })
+  }
+})
 
 it('binds all platform archives to their immutable bytes and rejects an altered archive', () => {
   const root = mkdtempSync(join(tmpdir(), 'coharness-manifest-'))

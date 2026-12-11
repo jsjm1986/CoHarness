@@ -16,6 +16,8 @@ A Gateway records its boot identity in the deployment operation ledger alongside
 
 The complete CoHarness client build embeds the product version. Packaging checks the client build record against the tagged version and commit to keep the settings label aligned with the shipped Gateway.
 
+The archive writer preserves Unicode filenames from the checkout on all release runners.
+
 ## Alternatives considered
 
 **A migrations-backed release status table.** It adds a version dependency to the governance database and to rollback compatibility for a read-mostly deployment observation. The operation ledger already retains finalized deployment evidence in the organization.
