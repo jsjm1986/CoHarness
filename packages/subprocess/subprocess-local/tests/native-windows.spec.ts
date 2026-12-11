@@ -106,7 +106,9 @@ describe.skipIf(!windowsNative)('Windows Job native containment', () => {
     const request = { ...spec([process.execPath, '--input-type=module', '--eval', script, scratch]),
       cwd: fileURLToPath(new URL('../', import.meta.url)) }
     const handle = bindManagedProcess(request, launchWindowsJob(request, targetEnvironment(request)))
-    const deadline = setTimeout(() => handle.terminate(), 12_000).unref()
+    const deadline = setTimeout(() => {
+      handle.terminate()
+    }, 12_000).unref()
     try {
       expect(await handle.done).toEqual({ exitCode: 0, signal: null })
       expect(handle.collected.stderr?.readFrom(0).text).toBe('')
