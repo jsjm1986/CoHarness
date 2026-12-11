@@ -706,6 +706,45 @@ describe('LocalSubprocessRuntime', () => {
       abort.abort(cancelled)
       exitListeners.at(-1)!({ exitCode: 1 })
       await cancelledAllocation
+
+      allocated = Promise.withResolvers<undefined>()
+      const cancelledWithoutExit = new AbortController()
+      const failedCleanup = expect(spawn('win32', cancelledWithoutExit.signal)).rejects.toMatchObject({
+        message: 'Windows terminal allocation and cleanup failed',
+        errors: [cancelled, expect.objectContaining({ message: 'terminal cleanup failed; surviving pid: 123' })],
+      })
+      await allocated.promise
+      cancelledWithoutExit.abort(cancelled)
+      terminal.pid = 123
+      await failedCleanup
+      exitListeners.at(-1)!({ exitCode: 1 })
+
+      const { LocalTerminalHandle } = await import('../src/terminal.ts')
+      const pidObserved = Promise.withResolvers<undefined>(), resumeAllocation = Promise.withResolvers<undefined>()
+      const waitForPid = vi.spyOn(LocalTerminalHandle.prototype, 'waitForWindowsPid').mockImplementationOnce(async function (this: InstanceType<typeof LocalTerminalHandle>, signal) {
+        signal?.throwIfAborted()
+        expect(this.pid).toBe(123)
+        pidObserved.resolve(undefined)
+        await resumeAllocation.promise
+        return true
+      })
+      terminal.pid = 123
+      terminal.kill = () => { exitListeners.at(-1)!({ exitCode: 0 }) }
+      const kill = vi.spyOn(terminal, 'kill')
+      try {
+        const stoppedAllocation = expect(spawn('win32')).rejects.toMatchObject({
+          code: 'SUBPROCESS_SPAWN_FAILED', message: 'subprocess-local: terminal provider is stopping',
+        })
+        await pidObserved.promise
+        const disposing = fiber.dispose()
+        await vi.waitFor(() => { expect(kill).toHaveBeenCalledOnce() })
+        resumeAllocation.resolve(undefined)
+        await Promise.all([disposing, stoppedAllocation])
+      } finally {
+        resumeAllocation.resolve(undefined)
+        waitForPid.mockRestore()
+        kill.mockRestore()
+      }
     } finally {
       await fiber?.dispose()
       unmockLazyRequireForIsolatedRuntime()

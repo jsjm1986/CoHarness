@@ -863,6 +863,40 @@ describe('LocalTerminalHandle', () => {
 describe('LocalTerminalHandle on Windows', () => {
   const win32 = 'win32' as NodeJS.Platform
 
+  it('uses the reported shell PID and a bare node-pty kill during host exit', async () => {
+    const pty = new FakePty()
+    pty.pid = 0
+    const inspector = new FakeInspector()
+    inspector.root = undefined
+    const kill = vi.spyOn(pty, 'kill')
+    const handle = new LocalTerminalHandle(pty.asPty(), inspector, 10, win32)
+    pty.pid = 123
+
+    handle.terminateForHostExit()
+
+    expect(handle.pid).toBe(123)
+    expect(kill).toHaveBeenCalledExactlyOnceWith(undefined)
+    expect(inspector.processes).toEqual([])
+    await expect(handle.waitForWindowsPid()).resolves.toBe(true)
+    await handle.terminate()
+  })
+
+  it('does not capture a root identity for a PID reported after console exit', async () => {
+    const pty = new FakePty()
+    pty.pid = 0
+    const inspector = new FakeInspector()
+    inspector.captureTerminalRoot = vi.fn(() => () => true)
+    const handle = new LocalTerminalHandle(pty.asPty(), inspector, 10, win32)
+    pty.emitExit()
+    await handle.done
+    pty.pid = 123
+
+    await expect(handle.waitForWindowsPid()).resolves.toBe(true)
+    expect(handle.running).toBe(false)
+    expect(inspector.captureTerminalRoot).not.toHaveBeenCalled()
+    await handle.terminate()
+  })
+
   it('delivers SIGINT as a Ctrl-C input write without inspector signalling', async () => {
     const pty = new FakePty()
     const inspector = new FakeInspector()
@@ -970,6 +1004,25 @@ describe('LocalTerminalHandle on Windows', () => {
     await handle.terminate()
     expect(pty.kills).toHaveLength(1)
     expect(inspector.processes).toEqual([])
+  })
+
+  it('reports unconfirmed cleanup when the native shell supplies neither a PID nor an exit', async () => {
+    vi.useFakeTimers()
+    const pty = new FakePty()
+    pty.pid = 0
+    pty.autoExitOnKill = false
+    const inspector = new FakeInspector()
+    inspector.root = undefined
+    const handle = new LocalTerminalHandle(pty.asPty(), inspector, 10, win32)
+    const failed = expect(handle.terminate()).rejects.toThrow('Windows shell identity and exit are unconfirmed')
+
+    await vi.advanceTimersByTimeAsync(6_020)
+    await failed
+    expect(pty.kills).toHaveLength(1)
+    expect(inspector.processes).toEqual([])
+
+    pty.emitExit()
+    await handle.terminate()
   })
 })
 
