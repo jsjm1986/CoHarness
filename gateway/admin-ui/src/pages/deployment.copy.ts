@@ -149,7 +149,7 @@ export const en = {
   releaseOverlay: 'Overlay SHA-256',
   releasePlatform: 'Platform and architecture',
   releasePackage: 'Package and SHA-256',
-  releasePackageUnverified: 'Package provenance unverified',
+  releasePackageUnverified: 'Package checksum unverified',
   releaseRollback: 'Verified rollback package',
   releaseRollbackVersion: 'Rollback to {version}',
   releaseRollbackUnverified: 'Rollback verification pending',

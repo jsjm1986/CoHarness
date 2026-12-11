@@ -2,9 +2,8 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
+import { productVersionPattern } from './coharness-product-version.ts'
 
-/** CoHarness product versions use a stable number or a numbered release candidate. */
-export const productVersionPattern = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-rc\.[1-9]\d*)?$/u
 const commitSha = z.string().regex(/^[0-9a-f]{40}$/u)
 const sha256 = z.string().regex(/^[0-9a-f]{64}$/u)
 const releaseId = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,159}$/u)

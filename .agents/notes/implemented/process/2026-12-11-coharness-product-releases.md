@@ -14,6 +14,8 @@ The [deployment runbook](../../../../gateway/deploy/README.md#coharness-product-
 
 A Gateway records its boot identity in the deployment operation ledger alongside its heartbeat. The transaction associates the observation with that heartbeat. The Admin deployment page retains the last observation after a newer legacy heartbeat or node outage. Fallback evidence identifies the candidate and fallback archives and the tested fallback payload.
 
+The complete CoHarness client build embeds the product version. Packaging checks the client build record against the tagged version and commit to keep the settings label aligned with the shipped Gateway.
+
 ## Alternatives considered
 
 **A migrations-backed release status table.** It adds a version dependency to the governance database and to rollback compatibility for a read-mostly deployment observation. The operation ledger already retains finalized deployment evidence in the organization.

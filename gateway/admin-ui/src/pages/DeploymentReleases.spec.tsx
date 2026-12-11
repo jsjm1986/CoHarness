@@ -1,4 +1,4 @@
-/** The deployment inventory exposes package provenance and retains stale observations. */
+/** The deployment inventory exposes package checksums and retains stale observations. */
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'

@@ -9,6 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, resolve } from 'node:path'
+import { productVersionPattern } from '../gateway/src/coharness-product-version.ts'
 import { clientContentRevision, stampClientArtifact } from '../packages/client/modules/src/artifact-revision.ts'
 
 /** Prefix reserved for build-time values that may be embedded in browser artifacts. */
@@ -34,7 +35,7 @@ const COHARNESS_CLIENT_BUILD_ENVIRONMENT = {
 /** Public variable carrying the source commit embedded in client artifacts. */
 const CLIENT_COMMIT_HASH_VARIABLE = 'DSH_CLIENT_COMMIT_HASH'
 
-/** Public variable carrying the repository package version embedded in client artifacts. */
+/** Public variable carrying the displayed version embedded in client artifacts. */
 const CLIENT_VERSION_VARIABLE = 'DSH_CLIENT_VERSION'
 
 /** Repository-relative path of the complete client build record. */
@@ -160,7 +161,7 @@ export function officialClientBuildEnvironment(
 
 /**
  * Resolve the exact public values required by a CoHarness build at one commit.
- * @param root - repository root supplying the source identity and version.
+ * @param root - repository root supplying the source identity and product VERSION file.
  * @param environment - optional explicit commit for non-Git build environments.
  * @returns complete CoHarness client environment.
  */
@@ -168,9 +169,12 @@ export function coharnessClientBuildEnvironment(
   root: string,
   environment: NodeJS.ProcessEnv = process.env,
 ): Readonly<Record<`DSH_CLIENT_${string}`, string>> {
+  const path = resolve(root, 'VERSION')
+  const version = readFileSync(path, 'utf8').trim()
+  if (!productVersionPattern.test(version)) throw new Error(`invalid CoHarness product version in ${path}`)
   return {
     DSH_CLIENT_COMMIT_HASH: repositoryCommitHash(root, environment),
-    DSH_CLIENT_VERSION: repositoryVersion(root),
+    DSH_CLIENT_VERSION: version,
     ...COHARNESS_CLIENT_BUILD_ENVIRONMENT,
   }
 }

@@ -37,7 +37,7 @@ afterEach(() => {
 })
 
 describe('CoHarness running identity', () => {
-  it('reports a legacy directory without claiming package provenance', () => {
+  it('reports the directory ID for a legacy package', () => {
     const { root } = fixture()
     expect(readCoHarnessRelease(undefined, undefined)).toBeUndefined()
     expect(readCoHarnessRelease(root, 'Legacy release')).toEqual({

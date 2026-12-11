@@ -35,6 +35,7 @@ function fixture(options: {
   git('init', '-q')
   write('.gitignore', 'lib/\ndist/\n.typecheck/\n.dsh-build/\n.artifacts/\n.tools/\nnative/system/packages/*/bin/\n')
   write('package.json', { name: 'build-fixture', version: '1.0.0', type: 'module', packageManager: 'pnpm@11.7.0' })
+  write('VERSION', '0.3.0-rc.1\n')
   write('pnpm-lock.yaml', 'lockfileVersion: 9\n')
   const appDirectory = options.appDirectory ?? 'apps/web'
   const packages = ['vendor/cordis', 'packages/core/probe', 'packages/client/probe', 'apps/cli', appDirectory, 'native/system/packages/entry']

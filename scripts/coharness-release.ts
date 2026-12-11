@@ -10,6 +10,7 @@ import {
   coharnessPackageSchema, coharnessRollbackSchema, readCoHarnessRelease, type CoHarnessBuild, type CoHarnessPackage,
 } from '../gateway/src/coharness-release.ts'
 import { readReleaseRuntimeDigest, runtimeTreeDigest } from '../gateway/src/runtime-dependency-fingerprint.ts'
+import { coharnessClientBuildEnvironment, readClientBuildRecord } from './client-build-environment.ts'
 import { ensureGatewayRuntimePackages } from './gateway-runtime-packages.ts'
 import { pnpmInvocation } from './pnpm-invocation.ts'
 
@@ -90,15 +91,16 @@ function migrationSet(directory: string): { latest: number; sha256: string } {
 }
 
 function stamp(root: string, tag: string, repository: string, workflowRun: string): CoHarnessBuild {
-  const version = readFileSync(join(root, 'VERSION'), 'utf8').trim()
   const commit = git(root, 'rev-parse', 'HEAD').trim()
   if (git(root, 'rev-parse', `refs/tags/${tag}^{commit}`).trim() !== commit
     || git(root, 'status', '--porcelain', '--untracked-files=no').trim() !== '') {
     throw new Error('CoHarness packages require a clean checkout of the release tag')
   }
+  const clientEnvironment = coharnessClientBuildEnvironment(root, { DSH_CLIENT_COMMIT_HASH: commit })
+  readClientBuildRecord(root, clientEnvironment)
   const runtimeSha256 = readReleaseRuntimeDigest(root)
   return coharnessBuildSchema.parse({
-    version, tag, commit, repository, workflowRun, runtimeSha256,
+    version: clientEnvironment.DSH_CLIENT_VERSION, tag, commit, repository, workflowRun, runtimeSha256,
     migrations: {
       governance: migrationSet(join(root, 'gateway', 'deploy', 'postgres', 'migrations')),
       nodeContent: migrationSet(join(root, 'gateway', 'deploy', 'node-content', 'migrations')),

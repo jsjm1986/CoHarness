@@ -16,6 +16,7 @@ import {
   CLIENT_BUILD_RECORD_PATH,
   CLIENT_BUILD_PROFILE_SELECTOR,
   clientBuildProcessEnvironment,
+  coharnessClientBuildEnvironment,
   repositoryClientBuildEnvironment,
   resolveClientBuildEnvironment,
   writeClientBuildRecord,
@@ -176,8 +177,10 @@ async function main(): Promise<number> {
     return runAggregate(name, gates, workers(gates))
   }
 
-  const repositoryEnvironment = repositoryClientBuildEnvironment(root, process.env)
-  const clientEnvironment = resolveClientBuildEnvironment(repositoryEnvironment, profile ?? process.env[CLIENT_BUILD_PROFILE_SELECTOR])
+  const selectedProfile = profile ?? process.env[CLIENT_BUILD_PROFILE_SELECTOR]
+  const clientEnvironment = selectedProfile === 'coharness'
+    ? coharnessClientBuildEnvironment(root)
+    : resolveClientBuildEnvironment(repositoryClientBuildEnvironment(root), selectedProfile)
   const environment = environmentOverlay(process.env, clientBuildProcessEnvironment(process.env, clientEnvironment))
   rmSync(resolve(root, CLIENT_BUILD_RECORD_PATH), { force: true })
   const gates = buildGates(root, scope, environment, forceEmit)

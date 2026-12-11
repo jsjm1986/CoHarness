@@ -14,7 +14,9 @@ import {
   launchWebScaffold, watchConsole, webSnapshotMode, type WebScaffold,
 } from './scaffold.ts'
 import { ZH_BROWSER_LOCALE, saveFailureShot } from './support.ts'
+import { readClientBuildRecord, repositoryVersion } from '../../../scripts/client-build-environment.ts'
 
+const ROOT = fileURLToPath(new URL('../../..', import.meta.url))
 const SNAPSHOT_DIR = fileURLToPath(new URL('./snapshots/settings-compact', import.meta.url))
 const GENERAL_EXPECTED = join(SNAPSHOT_DIR, 'general.expected.md')
 const MODELS_EXPECTED = join(SNAPSHOT_DIR, 'models.expected.md')
@@ -144,7 +146,11 @@ describe('web e2e: compact settings overlay', () => {
     if (enterBox === null) throw new Error('settings compact enter selector has no box')
     expect(enterBox.y + enterBox.height).toBeLessThanOrEqual(dialogBox.y + dialogBox.height + 1)
 
-    await dialog.getByText(/^当前版本：/).waitFor()
+    const { environment } = readClientBuildRecord(ROOT)
+    const version = environment.DSH_CLIENT_BUILD_PROFILE === 'coharness'
+      ? (await readFile(join(ROOT, 'VERSION'), 'utf8')).trim()
+      : repositoryVersion(ROOT)
+    await dialog.getByText(`当前版本：${version}`, { exact: true }).waitFor()
     const generalSnapshot = await captureStableAria(page, '[role="dialog"]', scaffold.workspaceCwd)
     await compareOrRefreshGolden(GENERAL_EXPECTED, generalSnapshot, MODE)
 
