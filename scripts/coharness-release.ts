@@ -64,6 +64,7 @@ function payloadFiles(root: string): string[] {
     'gateway/libexec',
     ...manifests.flatMap(name => ['lib', 'dist'].map(output => join(dirname(name), output))),
     'native/system/packages/entry/lib',
+    join('native', 'system', 'packages', `${process.platform}-${process.arch}`, 'bin'),
   ]
   return [...new Set([
     ...tracked.filter(name => existsSync(join(root, name)) || lstatSync(join(root, name), { throwIfNoEntry: false })?.isSymbolicLink()),
