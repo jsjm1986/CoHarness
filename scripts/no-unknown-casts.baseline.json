@@ -271,9 +271,6 @@
     "d10406dff4c7fb94228fca7b28deab4badbd31f4e6ba5c25c26bc0a8539f34b2": 1,
     "dad05a030990299f87e953b146d2f37fa86e74b488a4d204f0f3be25aa061b81": 1
   },
-  "gateway/tests/runtime-api.spec.ts": {
-    "f791113507ca2585d862983c8885d5a8c5a1cb444d69157e75c45e76d6a396bd": 1
-  },
   "gateway/tests/terminal-management.spec.ts": {
     "d8f2aadd26c9493b5affc467c17b4475a7b55b0a8dc27a9918aeed2d93944309": 1
   },

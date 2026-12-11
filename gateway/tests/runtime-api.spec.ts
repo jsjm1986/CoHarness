@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { RemoteDesktopService } from '../src/remote-desktop-service.ts'
 import { generateKeyPairSync } from 'node:crypto'
 import { ServerResponse, type IncomingHttpHeaders, type IncomingMessage } from 'node:http'
-import type { Pool } from 'pg'
+import { Pool } from 'pg'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { UserRow } from '../src/auth.ts'
 import { CollaborationDeniedError, type ConversationAccess } from '../src/collaboration.ts'
@@ -136,6 +136,11 @@ function fixture() {
     const rowCount = [CREATOR_ID, MEMBER_ID, ADMIN_ID].includes(Number(values?.[1])) ? 1 : 0
     return { rows: rowCount === 0 ? [] : [{ '?column?': 1 }], rowCount }
   })
+  const pool = Object.assign(new Pool(), {
+    query: (text: string, values?: unknown[]) => text.startsWith('SELECT 1 FROM harness.users u WHERE') && text.includes('harness.computer_use_allowed')
+      ? computerQuery(text, values) : query(text, values),
+  })
+  onTestFinished(() => pool.end())
   const append = vi.fn(async (
     _sessionId: string,
     _batchId: string,
@@ -166,8 +171,7 @@ function fixture() {
     context: {
       organizationSlug: ORGANIZATION_SLUG,
       nodeId: '00000000-0000-4000-8000-000000000099',
-      pool: { query: (text: string, values?: unknown[]) => text.includes('harness.computer_use_allowed')
-        ? computerQuery(text, values) : query(text, values) } as unknown as Pool,
+      pool,
     },
     instances: {
       authenticateRuntimeToken: vi.fn(async (token: string): Promise<{

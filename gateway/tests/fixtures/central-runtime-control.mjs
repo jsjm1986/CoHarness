@@ -1,4 +1,4 @@
-/** Authenticated exact Admin process control keeps reserved project data protected. */
+/** Steward Runtime residency, incompatible-generation replacement and retained project data. */
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
@@ -131,17 +131,21 @@ try {
     return reply
   }
   await show('body cannot select control policy', exact('stop'), { generation: 1, purpose: 'control' }, 400)
-  await show('exact central stop without data qualification', exact('stop'), { generation: 1 }, 200)
-  await show('stale exact stop', exact('stop'), { generation: 2 }, 409)
-  await show('exact central start', exact('start'), {}, 200)
+  const exactStop = await show('exact central stop retains the Steward Runtime', exact('stop'), { generation: 1 }, 409)
+  assert.equal(exactStop.body.error, 'steward-reserved')
+  const legacyStop = await show('legacy central stop retains the Steward Runtime', `/admin/api/projects/${project.id}/instance/stop`, {}, 409)
+  assert.equal(legacyStop.body.error, 'steward-reserved')
+  const staleRestart = await show('stale exact restart', exact('restart'), { generation: 2 }, 409)
+  assert.equal(staleRestart.body.code, 'INSTANCE_GENERATION_CHANGED')
+  await show('exact central restart replaces an incompatible Runtime', exact('restart'), { generation: 1 }, 200)
   const reviewedProject = action => `/admin/api/projects/${project.id}/instance/${action}?dshNode=${context.nodeId}&dshRuntime=${target.runtimeId}`
   assert.equal((await call(reviewedProject('stop'), { generation: 0 })).status, 400)
   assert.equal((await call(`/admin/api/projects/${project.id}/instance/stop`, { generation: 2 })).status, 400)
-  await show('project confirmation cannot stop a newer generation', reviewedProject('stop'), { generation: 1 }, 409)
-  await show('project confirmation cannot restart a newer generation', reviewedProject('restart'), { generation: 1 }, 409)
-  await show('stale restart', exact('restart'), { generation: 1 }, 409)
-  await show('exact central restart', exact('restart'), { generation: 2 }, 200)
-  await show('project cannot retire', exact('retire'), { generation: 3 }, 400)
+  const staleProjectRestart = await show('project confirmation cannot restart a newer generation', reviewedProject('restart'), { generation: 1 }, 409)
+  assert.equal(staleProjectRestart.body.code, 'INSTANCE_GENERATION_CHANGED')
+  const compatibleRestart = await show('exact central restart retains a compatible Runtime', exact('restart'), { generation: 2 }, 409)
+  assert.equal(compatibleRestart.body.error, 'steward-reserved')
+  await show('project cannot retire', exact('retire'), { generation: 2 }, 400)
   await pool.query(`INSERT INTO harness.steward_access_policies(organization_id,node_id,user_id,enabled,revision)
     SELECT $1,$2,id,true,1 FROM harness.users WHERE organization_id=$1 AND public_id=$3`, [organizationId, context.nodeId, admin.id])
   const destructive = await fetch(`${endpoint}/admin/api/projects/${project.id}`, { method: 'DELETE', headers: { cookie, origin: endpoint } })
@@ -149,13 +153,13 @@ try {
   transcript.push({ label: 'central deletion remains protected', status: destructive.status, state: (await repository.snapshotOf(target)).state,
     stops, starts, dataRetained: await readFile(marker, 'utf8') === 'reserved data retained' })
   await users.setRole(admin.id, 'user')
-  await show('revoked administrator stop', exact('stop'), { generation: 3 }, 403)
+  await show('revoked administrator stop', exact('stop'), { generation: 2 }, 403)
   await users.setRole(admin.id, 'admin')
-  await show('legacy central stop', `/admin/api/projects/${project.id}/instance/stop`, {}, 204)
-  await show('idempotent exact central stop', exact('stop'), { generation: 3 }, 200)
-  await show('start before late withdrawal', exact('start'), {}, 200)
+  await show('exact central start reuses the compatible Runtime', exact('start'), {}, 200)
+  await pool.query('UPDATE harness.instances SET launch_stamp=NULL WHERE organization_id=$1 AND runtime_id=$2 AND generation=2',
+    [organizationId, target.runtimeId])
   revokeOnStop = true
-  await show('restart withdrawal after approved stop', exact('restart'), { generation: 4 }, 403)
+  await show('restart withdrawal after approved stop', exact('restart'), { generation: 2 }, 403)
   await users.setRole(admin.id, 'admin')
   const personal = (await users.list()).find(row => row.id === keeper.id)
   const keeperRuntime = (await repository.resolveTarget({ kind: 'user', id: keeper.id })).runtimeId
