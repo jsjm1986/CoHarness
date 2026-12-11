@@ -4,14 +4,13 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { extract } from 'tar'
 import { expect, it } from 'vitest'
 import { coharnessPackageSchema } from '../gateway/src/coharness-release.ts'
 import { archiveReleasePayload } from './coharness-release.ts'
 
 const script = resolve(import.meta.dirname, 'coharness-release.ts')
-const tsx = fileURLToPath(import.meta.resolve('tsx/esm'))
+const tsx = import.meta.resolve('tsx/esm')
 const commit = 'a'.repeat(40)
 const tag = 'coharness-v0.3.0-rc.1'
 
