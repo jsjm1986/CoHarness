@@ -21,7 +21,9 @@ Committed Session JSONL uses canonical packed rows. Keyless snapshots discover f
 
 ## How specs execute
 
-Forked workers run spec files concurrently, the coverage gate splits into concurrent partitions, and self-hosted runners share one host and one volume. Only the process is isolated: ports, predictable paths, external namespaces, and inherited children are not. Own each acquired resource through teardown; a spec that passes only alone is a defect, not an unstable runner. [dsh-ci-test-reliability](../.agents/skills/dsh-ci-test-reliability/SKILL.md) owns the allocation, restoration, synchronization, timeout-budget, platform, and teardown rules; its [flake diagnosis workflow](../.agents/skills/dsh-ci-test-reliability/references/ci-flake-diagnosis.md) classifies probabilistic failures.
+Forked workers execute specs concurrently. Coverage uses parallel partitions. Self-hosted runners share a host and volume. Only the process is isolated: ports, predictable paths, external namespaces, and inherited children are not. Own each acquired resource through teardown; a spec that passes only alone is a defect, not an unstable runner. [dsh-ci-test-reliability](../.agents/skills/dsh-ci-test-reliability/SKILL.md) owns the allocation, restoration, synchronization, timeout-budget, platform, and teardown rules; its [flake diagnosis workflow](../.agents/skills/dsh-ci-test-reliability/references/ci-flake-diagnosis.md) classifies probabilistic failures.
+
+Distributed coverage assigns specs before balancing partitions per runner.
 
 ## The with-key policy: inference is cheap here
 

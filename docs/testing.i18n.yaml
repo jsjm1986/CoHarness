@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/testing.md
 document:
-  en: 1579795fe07517170a24ff19058c7abf9ea84079
-  zh: b2829b9ab413e372276905e7e0e1c9662f4ddb26
+  en: be76c822697bfd33b3343fd74d6ab435e6c0e2dc
+  zh: 14677f50ae7ebd2bfa3c9ea65e4dd0711d435c0f
 /testing-policy:
   en: 92cfc6ccbabf05ec
   zh: 79f08df8518ab644
@@ -12,8 +12,8 @@ document:
   en: 77226ae1f35d0935
   zh: 3222c368a9012110
 /testing-policy/how-specs-execute:
-  en: 0be2a1f5bf0eafbe
-  zh: ddfd30cd1f2db2f3
+  en: e4357621d6b02d33
+  zh: 329f653bb1d2892e
 /testing-policy/the-with-key-policy-inference-is-cheap-here:
   en: 13dd1d3936939deb
   zh: 8304901c0d07d26f

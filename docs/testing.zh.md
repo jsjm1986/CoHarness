@@ -21,7 +21,9 @@
 
 ## spec 如何执行
 
-分叉（fork）worker 并发运行 spec 文件，覆盖率门禁拆分为并发分区，自托管运行器共享一台主机与一个卷。被隔离的只有进程：端口、可预测路径、外部命名空间与被继承的子进程都不在隔离范围内。每个获取的资源都必须经清理释放；一个只有单独运行才能通过的 spec 是缺陷，而非不稳定的运行器。[dsh-ci-test-reliability](../.agents/skills/dsh-ci-test-reliability/SKILL.md) 负责分配、恢复、同步、超时预算、平台与清理规则；其[故障诊断工作流](../.agents/skills/dsh-ci-test-reliability/references/ci-flake-diagnosis.md)用于对概率性失败进行分类。
+分叉（fork）worker 并发执行 spec。覆盖率按分区并行运行。自托管运行器共享主机和卷。被隔离的只有进程：端口、可预测路径、外部命名空间与被继承的子进程都不在隔离范围内。每个获取的资源都必须经清理释放；一个只有单独运行才能通过的 spec 是缺陷，而非不稳定的运行器。[dsh-ci-test-reliability](../.agents/skills/dsh-ci-test-reliability/SKILL.md) 负责分配、恢复、同步、超时预算、平台与清理规则；其[故障诊断工作流](../.agents/skills/dsh-ci-test-reliability/references/ci-flake-diagnosis.md)用于对概率性失败进行分类。
+
+分布式覆盖率先分配 spec，再均衡各运行器内的分区。
 
 ## 带密钥策略：推理（inference）在这里很便宜
 

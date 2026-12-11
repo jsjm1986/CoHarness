@@ -123,8 +123,7 @@ export function parseCoverageShard(raw: string | undefined, partitions: number):
 }
 
 /**
- * Compute the 1-based partition numbers owned by one shard using snake ordering
- * over the heaviest-first partition list so every shard receives balanced weight.
+ * Compute a shard's contiguous range of 1-based partition numbers.
  * @param partitions - Total number of partitions.
  * @param shard - One shard (`index`/`total`).
  * @returns Sorted 1-based partition indices owned by the shard.
@@ -134,12 +133,8 @@ export function assignedPartitionIndices(partitions: number, shard: CoverageShar
     throw new Error(`coverage shard ${shard.index}/${shard.total} does not divide ${String(partitions)} partitions evenly.`)
   }
   const perShard = partitions / shard.total
-  const indices: number[] = []
-  for (let row = 0; row < perShard; row++) {
-    const offset = row % 2 === 0 ? shard.index - 1 : shard.total - shard.index
-    indices.push(row * shard.total + offset + 1)
-  }
-  return indices.sort((a, b) => a - b)
+  const first = (shard.index - 1) * perShard + 1
+  return Array.from({ length: perShard }, (_, offset) => first + offset)
 }
 
 const FLAT_ARTIFACT_SUBDIRS = new Set(['blobs', 'manifests', 'reports'])
@@ -864,11 +859,8 @@ export class CoveragePartitionCoordinator {
   }
 
   /**
-   * Distribute the instrumented inventory across partitions by recorded
-   * duration, heaviest partition first so the longest child starts earliest
-   * (fail-fast: its verdict, success or failure, lands before the light
-   * children settle). An injected file list skips workspace collection and
-   * cache reads (scheduler tests); production collection always runs.
+   * Fix shard ownership from the sorted inventory before using local timing
+   * weights. Within each shard, schedule heavier partitions first.
    */
   private async assignFiles(): Promise<string[][]> {
     let files: readonly string[]
@@ -886,9 +878,17 @@ export class CoveragePartitionCoordinator {
       this.projectOf = inventory.projectOf
       weights = readFileDurations(this.root)
     }
-    const buckets = assignWeightedPartitions(files, weights, this.partitions)
-    buckets.sort((left, right) => partitionWeight(right, weights) - partitionWeight(left, weights))
-    return buckets
+    const shardCount = this.shard?.total ?? 1
+    let filesByShard = [files]
+    if (shardCount > 1) {
+      const ordered = [...files].sort()
+      filesByShard = Array.from({ length: shardCount }, (_, shardIndex) =>
+        ordered.filter((_, fileIndex) => fileIndex % shardCount === shardIndex))
+    }
+    return filesByShard.flatMap((group) => {
+      const buckets = assignWeightedPartitions(group, weights, this.partitions / shardCount)
+      return buckets.sort((left, right) => partitionWeight(right, weights) - partitionWeight(left, weights))
+    })
   }
 
   /**

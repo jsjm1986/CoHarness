@@ -25,7 +25,7 @@
 
 ## 备选方案
 
-仅调高单机 `windows-native` 或 `web-snapshot-sweep` 超时而不拆分，无法缩短接近 2 小时的主干墙钟，也无法消除 4 核 Windows VM 的心跳饿死风险。分片覆盖率如果不做清单完整性校验，分片间 `.coverage-times.json` 缓存漂移可能静默漏跑测试；合并前强制核对分片清单与 `vitest list` 严格等价可杜绝静默漏跑。
+仅调高单机 `windows-native` 或 `web-snapshot-sweep` 超时而不拆分，无法缩短接近 2 小时的主干墙钟，也无法消除 4 核 Windows VM 的心跳饿死风险。分片覆盖率如果不做清单完整性校验，分片间 `.coverage-times.json` 缓存漂移可能静默漏跑测试；合并前强制核对分片清单与 `vitest list` 严格等价可杜绝静默漏跑。若各运行器按本机耗时缓存跨机器分配文件，Node 版本或缓存条目不一致时仍可能重复或遗漏测试。[分布式覆盖率](../../../../docs/testing.zh.md)先确定测试归属，再使用耗时数据。
 
 若将 `apps/android-shell/package.json` 也视为 Node 不可达，会跳过 `@capacitor/android` 变更时的 Node 桥接测试（`scripts/android-bridge-fixture.ts` 读取该资产）；将 `DEPENDENCY_PATH` 排除在 Android 快捷路径之外可确保依赖清单变更继续触发完整校验。
 
