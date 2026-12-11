@@ -10,7 +10,7 @@ Foreground activity is not a Runtime's running obligation. A resident plugin or 
 
 ## Decision
 
-`instances.desired_state` owns the durable running intent. A start sets it to `running`. Infrastructure `shutdown` and `failed` transitions preserve that intent through confirmed termination. Explicit `manual`, `idle` and `access-change` stops set it to `stopped` and take precedence over subsequent infrastructure cleanup. A failed stop retains the observed `stopping` state and occupied capacity until supervision confirms termination.
+`instances.desired_state` owns the durable running intent. A start sets it to `running`. Infrastructure `shutdown` and `failed` transitions preserve that intent through confirmed termination. Explicit `manual`, `idle` and `access-change` stops set it to `stopped` and take precedence over subsequent infrastructure cleanup. An unresolved stop retains the observed `stopping` state and occupied capacity until [recovery evidence](../bug-fix/2026-12-09-local-runtime-boot-id-recovery.md) permits retirement.
 
 `InstanceManager.reconcile()` probes existing generations and restarts stopped infrastructure assignments with running intent through ordinary authorization, capacity and process-generation admission. Recently used legacy infrastructure stops remain eligible within `HGW_RECONCILE_WARM_WINDOW_MS` (default seven days). That window does not expire durable running intent. Never-started assignments and explicit or idle stops are excluded.
 

@@ -19,7 +19,7 @@ import { openDb } from '../src/db.ts'
 import { InstanceManager, RuntimeStartBlockedError, RuntimeStopError, type RuntimeStopLease, type RuntimeStopReceipt, type RuntimeTargetInput } from '../src/instances.ts'
 import { RuntimeCapacityError } from '../src/runtime-capacity.ts'
 import { RuntimeAccountError } from '../src/launcher.ts'
-import { LocalRuntimeRebootRequiredError } from '../src/local-runtime-control.ts'
+import { LocalRuntimeOwnerEvidenceMissingError, LocalRuntimeRebootRequiredError } from '../src/local-runtime-control.ts'
 import { NodeResourceBudgetError } from '../src/node-resource-budget.ts'
 import { PostgresCheckoutQueueFullError } from '../src/postgres/database.ts'
 import { ModelGovernanceService } from '../src/model-governance.ts'
@@ -320,6 +320,20 @@ describe('admin JSON API', () => {
     })
     expect(response.status).toBe(503)
     expect(await response.json()).toEqual({ error: failure.message, code: failure.code })
+  })
+
+  it.each(['restart-host', 'verify-ownership'] as const)('reports missing Runtime ownership with %s guidance after a failed restart', async recovery => {
+    const { deps, base, cookie, member } = await setup()
+    const failure = new LocalRuntimeOwnerEvidenceMissingError(recovery)
+    deps.instances.stop = async () => { throw new RuntimeStopError(failure) }
+    const start = vi.fn(async () => { throw new Error('Runtime must remain fenced') })
+    deps.instances.ensureRunning = start
+    const response = await fetch(`${base}/admin/api/users/${member.id}/instance/restart`, {
+      method: 'POST', headers: { cookie, origin: base },
+    })
+    expect(response.status).toBe(503)
+    expect(await response.json()).toEqual({ error: failure.message, code: 'LOCAL_RUNTIME_OWNER_EVIDENCE_MISSING' })
+    expect(start).not.toHaveBeenCalled()
   })
 
   it('rejects an invalid organization provider id before invoking the storage service', async () => {

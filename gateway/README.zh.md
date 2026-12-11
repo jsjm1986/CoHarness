@@ -273,7 +273,9 @@ macOS 压力命令具有采样期限，并等待进程实际关闭，包括客�
 
 终端和插件管理采用相同的[当前管理员响应规则](../.agents/notes/implemented/bug-fix/2026-10-29-administrator-runtime-control.zh.md)：撤权会阻止普通响应返回，并中断后续流式片段。重试已获准的修改前，先检查当前状态。
 
-Gateway 初始化保留活跃分配及其容量预留。macOS/Linux 本地 Runtime 由独立监督进程持有，使用经过认证的回环控制，以及 `HGW_STATE_ROOT/local-runtime-supervisors` 下的私有记录。恢复绑定节点、所有者、代次、凭据指纹、内核启动标识与未被替换的锁 inode。明确确认不同的内核启动身份后，只有取得当前独占锁才允许重新挂载后的设备号变化，并提交终态停止证据；同次启动中的设备变化与 inode 变化仍被拒绝。停止意图阻止延迟分配。只有内核租约空闲且该分配的进程范围有退出证据后，才释放容量。恢复不会向从磁盘读取的 PID 发送信号。证据缺失或损坏时保留占用。监督不可达时返回 `503 INSTANCE_UNAVAILABLE`；确认本地退出后才允许新代次。Systemd 使用捕获的代次与凭据指纹重新挂接，查询失败时保留占用，除非 systemctl 报告单元未活跃或不存在。参见[本地监督决策](../.agents/notes/implemented/architecture/2026-10-25-local-runtime-supervisor.zh.md)。
+Gateway 初始化保留活跃分配及其容量预留。macOS/Linux 本地 Runtime 由独立监督进程持有，使用经过认证的回环控制，以及 `HGW_STATE_ROOT/local-runtime-supervisors` 下的私有记录。恢复绑定节点、所有者、代次、凭据指纹、内核启动标识与未被替换的锁 inode。确认属于不同的内核启动后，当前独占锁允许重新挂载后的设备号变化。同一次启动中的设备号变化和 inode 变化保留所有权。停止意图阻止延迟分配。已有所有者记录的分配在内核租约空闲且进程范围退出后释放容量。恢复不会向从磁盘读取的 PID 发送信号。Systemd 使用捕获的代次与凭据指纹重新挂接。查询失败时保留占用，除非 systemctl 报告单元未活跃或不存在。参见[本地监督决策](../.agents/notes/implemented/architecture/2026-10-25-local-runtime-supervisor.zh.md)。
+
+本地所有者记录缺失时保留容量，直到持久化启动标识证明主机已重启，或 PostgreSQL 证明已进入 `stopping` 的启动代次从未获得分配准入。证据损坏时恢复流程保留容量。监督不可达时返回 `503 INSTANCE_UNAVAILABLE`。本地所有者记录缺失时，管理端停止和重启返回 `LOCAL_RUNTIME_OWNER_EVIDENCE_MISSING`，并依据已记录的启动标识提示重启主机或核实所有权证据。参见[本地 Runtime 重启恢复](../.agents/notes/implemented/bug-fix/2026-12-09-local-runtime-boot-id-recovery.zh.md)。
 
 生产构建记录 CLI 与 Web 实际解析到的运行依赖，以及随包分发的代码和资源摘要。macOS 激活会检查[必需产物清单](deploy/required-release-files.txt)，其中包含本地 Runtime 监督程序，并重新核对待激活版本的依赖摘要。Runtime 启动把已验证摘要与命令、监督器、凭据及各角色策略输入一起纳入启动指纹。源码启动直接计算已安装依赖及源码输入的指纹。
 

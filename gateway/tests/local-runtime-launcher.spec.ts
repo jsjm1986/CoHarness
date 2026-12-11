@@ -275,7 +275,7 @@ describe.skipIf(process.platform === 'win32')('recoverable LocalLauncher', () =>
   it('does not use another credential generation or missing legacy metadata as stop evidence', async () => {
     const f = await fixture(), handle = await start(f)
     const stale = f.launcher.attach({ ...f.runtime, credentialHash: 'b'.repeat(64) })
-    await expect(stale.terminate(0)).rejects.toThrow('evidence is missing')
+    await expect(stale.terminate(0)).rejects.toMatchObject({ code: 'LOCAL_RUNTIME_OWNER_EVIDENCE_MISSING' })
     expect(await handle.isAlive?.()).toBe(true)
     expect(() => f.launcher.attach({ ...f.runtime, credentialHash: null })).toThrow('Legacy')
   })

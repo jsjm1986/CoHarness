@@ -353,6 +353,16 @@ export class PostgresInstanceRepository implements InstanceRepository {
     return administratorUserId === undefined ? claim(this.context.pool) : this.withAdministrator(administratorUserId, claim)
   }
 
+  async unallocatedStopping(target: RuntimeTarget, generation: number): Promise<boolean> {
+    const owner = ownerJoin(target, 5)
+    const result = await this.context.pool.query(`SELECT 1 FROM harness.instances i ${owner.join}
+      WHERE i.organization_id=$1 AND i.assigned_node_id=$2 AND ${owner.predicate} AND i.generation=$4
+        AND i.observed_state='stopping' AND i.observed_generation IS DISTINCT FROM i.generation
+        AND i.allocation_state IN ('not-started','waiting')`,
+    [this.context.organizationId, this.context.nodeId, target.id, generation, target.runtimeId ?? null])
+    return result.rowCount === 1
+  }
+
   async beginStart(target: RuntimeTarget, at: number, runtimeTokenHash: Buffer, intent: RuntimeStartIntent = 'passive', administratorUserId?: number, recordActivity = true, launchStamp?: string, bootId?: string | null): Promise<number> {
     const activeOwner = activeOwnerPredicate(target)
     const claim = (database: Queryable) => database.query<{ generation: string }>(`UPDATE harness.instances i

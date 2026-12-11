@@ -26,6 +26,19 @@ export class LocalRuntimeRebootRequiredError extends Error {
   }
 }
 
+/** The owner record is absent and the controller cannot prove this allocation has stopped. */
+export class LocalRuntimeOwnerEvidenceMissingError extends Error {
+  readonly code = 'LOCAL_RUNTIME_OWNER_EVIDENCE_MISSING'
+
+  /** @param recovery - whether restarting the computer can supply the missing termination evidence. */
+  constructor(readonly recovery: 'restart-host' | 'verify-ownership') {
+    super(recovery === 'restart-host'
+      ? 'The local Runtime owner record is missing. Restart this computer to verify the previous generation has stopped.'
+      : 'The local Runtime owner record is missing. Ask a node administrator to recover the verified ownership evidence.')
+    this.name = 'LocalRuntimeOwnerEvidenceMissingError'
+  }
+}
+
 /** Authenticated controller; unconfirmed cleanup remains a failed operation for capacity accounting. */
 export class LocalRuntimeControl implements InstanceProc {
   private confirmedStopped = false
@@ -79,7 +92,7 @@ export class LocalRuntimeControl implements InstanceProc {
         this.confirmedStopped = true
         return false
       }
-      throw new Error('Local runtime owner evidence is missing; termination is unconfirmed')
+      throw this.missingOwner(bootId)
     }
     this.assertVerifiableWindowsOwner(record, bootId)
     if (record.phase === 'stopped' || record.bootId !== bootId) {
@@ -110,6 +123,10 @@ export class LocalRuntimeControl implements InstanceProc {
     return this.recordedBootId !== undefined && this.recordedBootId !== bootId.toLowerCase()
   }
 
+  private missingOwner(bootId: string): LocalRuntimeOwnerEvidenceMissingError {
+    return new LocalRuntimeOwnerEvidenceMissingError(this.recordedBootId === bootId.toLowerCase() ? 'restart-host' : 'verify-ownership')
+  }
+
   private assertVerifiableWindowsOwner(record: LocalRuntimeOwnerRecord, bootId: string): void {
     if (this.observeWindowsJob !== undefined && record.bootId === bootId
       && record.groupPid !== undefined && record.nativeRange !== 'windows-job') {
@@ -119,7 +136,7 @@ export class LocalRuntimeControl implements InstanceProc {
 
   private async requiredRecord(bootId: string): Promise<LocalRuntimeOwnerRecord> {
     const record = await this.store.read(bootId)
-    if (record === undefined) throw new Error('Local runtime owner evidence is missing; termination is unconfirmed')
+    if (record === undefined) throw this.missingOwner(bootId)
     this.assertVerifiableWindowsOwner(record, bootId)
     return record
   }
@@ -139,7 +156,7 @@ export class LocalRuntimeControl implements InstanceProc {
           this.confirmedStopped = true
           return readRuntimeShutdownReceipt(this.store.shutdownReceiptPath)
         }
-        throw new Error('Local runtime owner evidence is missing; termination is unconfirmed')
+        throw this.missingOwner(bootId)
       }
       this.assertVerifiableWindowsOwner(record, bootId)
       if (await this.confirmStopped(bootId)) return readRuntimeShutdownReceipt(this.store.shutdownReceiptPath)

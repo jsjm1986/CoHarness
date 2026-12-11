@@ -35,7 +35,7 @@ import { connect } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
 import type Database from 'better-sqlite3'
 import { RuntimeLaunchTiming } from './runtime-launch-timing.ts'
-import { LocalRuntimeRebootRequiredError } from './local-runtime-control.ts'
+import { LocalRuntimeOwnerEvidenceMissingError, LocalRuntimeRebootRequiredError } from './local-runtime-control.ts'
 import type { RuntimeStartIntent, RuntimeTarget } from './runtime-instance-types.ts'
 import type { UserRow } from './auth.ts'
 import type { GatewayConfig } from './config.ts'
@@ -285,6 +285,12 @@ export class RuntimeStartBlockedError extends Error {
   }
 }
 
+function supervisionUnavailable(cause: unknown): RuntimeStartBlockedError {
+  const message = cause instanceof LocalRuntimeRebootRequiredError || cause instanceof LocalRuntimeOwnerEvidenceMissingError
+    ? cause.message : 'Runtime supervision is unavailable. Retry after its state is confirmed.'
+  return new RuntimeStartBlockedError('unavailable', message, { cause })
+}
+
 /** Administrator control named a process generation that has already changed. */
 export class RuntimeGenerationConflictError extends Error {
   readonly code = 'INSTANCE_GENERATION_CHANGED'
@@ -430,6 +436,13 @@ export interface InstanceRepository {
    */
   markExpiredConnectionStopping(target: RuntimeTarget, generation: number, administratorUserId?: number, retainRunning?: boolean): Promise<boolean>
   /**
+   * Check durable allocation admission after stop intent has fenced the generation.
+   * @param target - local assignment under stop.
+   * @param generation - the captured generation.
+   * @returns true only when the generation is still stopping and never received allocation admission.
+   */
+  unallocatedStopping?(target: RuntimeTarget, generation: number): Promise<boolean>
+  /**
    * Claim an eligible stopped assignment atomically; incomplete or ready assignments refuse another start.
    * @param target - runtime owner assigned to this node.
    * @param at - start time in milliseconds.
@@ -438,6 +451,7 @@ export interface InstanceRepository {
    * @param administratorUserId - initiating administrator retained through the claim; omission permits trusted lifecycle maintenance.
    * @param recordActivity - false requires a recoverable infrastructure stop and keeps `last_activity_at` unchanged during unattended warmup; true by default.
    * @param launchStamp - content-addressed launch identity recorded with the generation; omission stores NULL, fencing the row as a pre-stamp legacy.
+   * @param bootId - host boot identity persisted with the generation, or null when the launcher provides no boot identity.
    * @returns the claimed generation.
    */
   beginStart(target: RuntimeTarget, at: number, runtimeTokenHash: Buffer, intent?: RuntimeStartIntent, administratorUserId?: number, recordActivity?: boolean, launchStamp?: string, bootId?: string | null): Promise<number>
@@ -1064,8 +1078,7 @@ export class InstanceManager {
     if (proc.isAlive !== undefined) {
       try { alive = await proc.isAlive() } catch (error) {
         console.error(`[gateway] Runtime supervisor liveness unavailable for ${key}:`, error)
-        throw new RuntimeStartBlockedError('unavailable', error instanceof LocalRuntimeRebootRequiredError
-          ? error.message : 'Runtime supervision is unavailable. Retry after its state is confirmed.')
+        throw supervisionUnavailable(error)
       }
     } else alive = !proc.hasExited()
     return alive ? { port: snapshot.port, generation, target: resolved,
@@ -1517,8 +1530,7 @@ export class InstanceManager {
             alive = live.isAlive !== undefined ? await live.isAlive() : !live.hasExited()
           } catch (error: unknown) {
             console.error(`[gateway] survivor liveness probe failed for ${targetKey(target)}:`, error)
-            throw new RuntimeStartBlockedError('unavailable', error instanceof LocalRuntimeRebootRequiredError
-              ? error.message : 'Runtime supervision is unavailable. Retry after its state is confirmed.')
+            throw supervisionUnavailable(error)
           }
         }
         if (alive) {
@@ -2172,29 +2184,14 @@ export class InstanceManager {
           continue
         }
         if (snapshot.state !== 'ready') {
-          // A `starting` row outlives its own startup deadline only when the
-          // launch path died mid-start (Gateway restart, lost supervisor);
-          // the deadline is the launch promise's own budget, so past it the
-          // generation can never publish `ready` again and the adopted
-          // resident lease it holds would fence every later start forever.
+          // An expired start enters termination on its generation's lifecycle
+          // lane. The deadline does not establish process quiescence.
           if (snapshot.state !== 'starting' || Date.now() - snapshot.startedAt <= this.cfg.readinessTimeoutMs) continue
           const settled = await this.dispatch(target, resolved => this.serialize(resolved, async () => {
             const current = await this.repository.snapshotOf(resolved)
             if (current === null || current.state !== 'starting' || current.generation !== snapshot.generation) return false
             if (Date.now() - current.startedAt <= this.cfg.readinessTimeoutMs) return false
-            try {
-              return await this.terminate(resolved, 'failed', { expectedGeneration: snapshot.generation }) !== undefined
-            } catch (error) {
-              // Owner evidence was never published: the launch died before
-              // the supervisor claimed the generation, so no supervised
-              // process can exist — settle the row and release the lease.
-              if (!(error instanceof Error) || !error.message.includes('owner evidence is missing')) throw error
-              await this.publishQuiescence(resolved, snapshot.generation, 'failed')
-              this.procs.delete(targetKey(resolved))
-              this.releaseResident(targetKey(resolved))
-              this.forgetReferences(resolved, snapshot.generation, true)
-              return true
-            }
+            return await this.terminate(resolved, 'failed', { expectedGeneration: snapshot.generation }) !== undefined
           }), true)
           if (!settled) continue
           summary.failed += 1
@@ -2544,7 +2541,14 @@ export class InstanceManager {
     if (drain?.expired() === true) return undefined
     const graceMs = this.cfg.launcher === 'local' && (reason === 'manual' || reason === 'shutdown')
       ? this.cfg.localRuntimeShutdownGraceMs : STOP_GRACE_MS
-    const shutdownOutcome = await proc?.terminate(graceMs) ?? 'unconfirmed'
+    let shutdownOutcome: RuntimeShutdownOutcome = 'unconfirmed'
+    let allocationRuledOut = false
+    try { shutdownOutcome = await proc?.terminate(graceMs) ?? 'unconfirmed' }
+    catch (error) {
+      if (!(error instanceof LocalRuntimeOwnerEvidenceMissingError) || reason !== 'failed' || !current
+        || this.resources === undefined || !await this.repository.unallocatedStopping?.(target, generation)) throw error
+      allocationRuledOut = true
+    }
     drain?.terminated(shutdownOutcome)
     await this.resources?.stopped(target, generation, 'retain')
     const published = current && (holdStopping || await this.repository.markStopped(target, generation))
@@ -2555,7 +2559,7 @@ export class InstanceManager {
       this.releaseResident(key)
     }
     this.forgetReferences(target, generation, published)
-    if (proc !== undefined && shutdownOutcome !== 'confirmed') {
+    if (proc !== undefined && shutdownOutcome !== 'confirmed' && !allocationRuledOut) {
       console.warn('[gateway] Runtime stopped with incomplete Session shutdown evidence', { runtime: key, generation, reason, shutdownOutcome })
     }
     return { generation, shutdownOutcome }

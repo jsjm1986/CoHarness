@@ -117,15 +117,16 @@ it('retires a missing owner record across a confirmed reboot via recordedBootId 
   expect(directControl.hasExited()).toBe(true)
   expect(await directPrior.cancelled()).toBe(true)
 
-  // Missing owner file + SAME bootId -> MUST fail closed.
   const sameBootControl = new LocalRuntimeControl(makeStore(12), 200, undefined, currentBoot)
-  await expect(sameBootControl.isAlive()).rejects.toThrow('owner evidence is missing')
-  await expect(sameBootControl.terminate(0)).rejects.toThrow('owner evidence is missing')
+  const restartRequired = { code: 'LOCAL_RUNTIME_OWNER_EVIDENCE_MISSING', recovery: 'restart-host' }
+  await expect(sameBootControl.isAlive()).rejects.toMatchObject(restartRequired)
+  await expect(sameBootControl.terminate(0)).rejects.toMatchObject(restartRequired)
 
-  // Missing owner file + absent or malformed bootId -> MUST fail closed.
   for (const invalid of [undefined, null, 'not-a-uuid']) {
     const unknownControl = new LocalRuntimeControl(makeStore(13), 200, undefined, invalid)
-    await expect(unknownControl.isAlive()).rejects.toThrow('owner evidence is missing')
+    await expect(unknownControl.isAlive()).rejects.toMatchObject({
+      code: 'LOCAL_RUNTIME_OWNER_EVIDENCE_MISSING', recovery: 'verify-ownership',
+    })
   }
 
   // Corrupt/replaced lock inode + different recordedBootId -> MUST STILL fail closed (never bypasses corruption).

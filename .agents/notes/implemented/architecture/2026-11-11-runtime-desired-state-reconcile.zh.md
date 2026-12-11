@@ -10,7 +10,7 @@ Status: implemented
 
 ## Decision
 
-`instances.desired_state` 保存持久运行意图。启动将其设为 `running`。基础设施 `shutdown` 和 `failed` 转换在确认终止后仍保留该意图。显式 `manual`、`idle` 和 `access-change` 停止将其设为 `stopped`，并优先于后续基础设施清理。停止失败时保持观测状态 `stopping` 和容量占用，直到监督器确认终止。
+`instances.desired_state` 保存持久运行意图。启动将其设为 `running`。基础设施 `shutdown` 和 `failed` 转换在确认终止后仍保留该意图。显式 `manual`、`idle` 和 `access-change` 停止将其设为 `stopped`，并优先于后续基础设施清理。停止结果未确认时保持观测状态 `stopping` 和容量占用，直到[恢复证据](../bug-fix/2026-12-09-local-runtime-boot-id-recovery.zh.md)允许退役。
 
 `InstanceManager.reconcile()` 检查现有代次，并通过正常鉴权、容量和进程代次准入恢复仍有运行意图的基础设施停机实例。近期使用的历史基础设施停机记录仍可在 `HGW_RECONCILE_WARM_WINDOW_MS`（默认七天）内恢复。该窗口不会使持久运行意图过期。从未启动的分配、显式停止和空闲停止都被排除。
 

@@ -135,6 +135,7 @@ class ProjectRepository implements InstanceRepository {
   launchStamp: string | null = null
   credentialHash: string | null = null
   bootId: string | null = null
+  startedAt?: number
 
   constructor(private readonly projectPath: string, private readonly port: number) {}
 
@@ -2585,7 +2586,7 @@ describe('InstanceManager', () => {
     await initialManager.stopAll()
   })
 
-  it('automatically recovers a missing local owner record after a host reboot while retaining same-boot fail-closed behavior', async () => {
+  it.each(['ready', 'starting'] as const)('recovers a missing owner of a %s generation only after a host reboot', async state => {
     const { root, cfg, manager: initialManager } = await setup({ HGW_INSTANCE_PORT_BASE: '43260' })
     const projectPath = join(root, 'reboot-self-heal')
     mkdirSync(projectPath, { recursive: true })
@@ -2601,29 +2602,47 @@ describe('InstanceManager', () => {
     expect(currentBootId).toMatch(/^[0-9a-f-]{36}$/iu)
     const savedCredHash = repository.credentialHash
     const savedStamp = repository.launchStamp
-    // Stop the real child cleanly so no port or process leaks, then restore DB state to
-    // simulate a ready generation whose local owner directory was lost.
     await firstManager.stop(target)
     expect(repository.bootId).toBeNull()
     rmSync(join(cfg.stateRoot, 'local-runtime-supervisors'), { recursive: true, force: true })
     await repository.beginStart(target, Date.now(), Buffer.from(savedCredHash!, 'hex'), 'explicit', undefined, true, savedStamp!, currentBootId)
-    await repository.markReady(target, await repository.generationOf(target))
     const lostGeneration = await repository.generationOf(target)
+    if (state === 'ready') await repository.markReady(target, lostGeneration)
+    else repository.startedAt = 0
     repository.activeTargets = async () => [target]
 
-    // Same boot + missing owner file -> replacement Gateway must fail closed.
     const sameBootManager = new InstanceManager(repository, cfg, new LocalLauncher(cfg))
-    await expect(sameBootManager.ensureRunning(project)).rejects.toMatchObject({ code: 'INSTANCE_UNAVAILABLE' })
+    try {
+      if (state === 'ready') {
+        await expect(sameBootManager.ensureRunning(project)).rejects.toMatchObject({
+          code: 'INSTANCE_UNAVAILABLE',
+          cause: { code: 'LOCAL_RUNTIME_OWNER_EVIDENCE_MISSING', recovery: 'restart-host' },
+        })
+      } else {
+        expect(await sameBootManager.reconcile()).toMatchObject({ failed: 0, warmed: 0 })
+        expect(await repository.stateOf(target)).toBe('stopping')
+      }
+      expect(sameBootManager.capacitySnapshot().resident).toBe(1)
+    } finally { sameBootManager.beginShutdown() }
     expect(await repository.generationOf(target)).toBe(lostGeneration)
 
-    // Different recorded bootId (host rebooted) + missing owner file -> replacement Gateway heals automatically.
     const priorBootId = currentBootId === 'b5fbc474-5e65-4c06-8c46-8683ac34fce0'
       ? '6b240d18-3ae8-431b-97aa-cc7a672c764d' : 'b5fbc474-5e65-4c06-8c46-8683ac34fce0'
     repository.bootId = priorBootId
-    const rebootedManager = new InstanceManager(repository, cfg, new LocalLauncher(cfg))
+    const rebootedManager = new InstanceManager(Object.assign(repository, {
+      warmTargets: async () => await repository.stateOf(target) === 'stopped' ? [target] : [],
+    }), cfg, new LocalLauncher(cfg))
     manager = rebootedManager
-    const recovered = await rebootedManager.ensureRunning(project)
-    expect(recovered.generation).toBe(lostGeneration + 1)
+    const firstReconcile = await rebootedManager.reconcile()
+    expect(firstReconcile).toMatchObject({ failed: 1, warmed: state === 'starting' ? 1 : 0 })
+    if (state === 'ready') {
+      expect(await repository.stateOf(target)).toBe('stopped')
+      const afterBackoff = Date.now() + cfg.reconcile.backoffBaseMs + 1
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(afterBackoff)
+      try { expect(await rebootedManager.reconcile()).toMatchObject({ warmed: 1 }) }
+      finally { clock.mockRestore() }
+    }
+    expect(await repository.generationOf(target)).toBe(lostGeneration + 1)
     expect(repository.bootId).toBe(currentBootId)
     expect(await rebootedManager.isLive(target)).toBe(true)
     await rebootedManager.stopAll()

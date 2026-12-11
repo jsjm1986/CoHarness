@@ -14,6 +14,8 @@ Status: implemented
 
 [pruneSupersededPreviousBootRecords](../../../../gateway/src/local-runtime-owner.ts) 只删除阶段为 `stopped` 的早期启动记录，并为每个 Runtime 保留最高代次记录和最近修改的记录。在 macOS 上，[watchLocalOwnerExit](../../../../gateway/src/launcher.ts) 观察被追踪的 launchd 进程，包括 Gateway 重启后重新挂接的进程。阶段改变或记录丢失时请求确认终止。无关进程退出导致进程扫描不完整时，在现有停止期限内重试。
 
+启动超时且所有者记录缺失时，保留该代次占用，直到持久化启动标识证明主机已重启，或 PostgreSQL 确认已进入 `stopping` 的这一代从未获得分配准入。停止转换阻止后续准入。可能已经启动的分配即使超过就绪期限，也需要进程终止证据。管理端诊断指出缺失的记录，并根据已记录的启动标识提示相应的恢复操作。
+
 ## 考虑过的替代方案
 
 **用 `started_at` 与主机启动时间比较。** 墙钟时间会随 NTP 与手动调整变化，不能证明进程已停止。
@@ -28,4 +30,4 @@ Status: implemented
 
 ## 验证
 
-[local-runtime-reboot.spec.ts](../../../../gateway/tests/local-runtime-reboot.spec.ts) 覆盖跨启动退役缺失的记录，以及同一次启动、未知启动和 inode 被替换时的失败关闭处理。[local-runtime-owner.spec.ts](../../../../gateway/tests/local-runtime-owner.spec.ts) 覆盖保留未退役记录、恢复后的低代次记录和最新记录。[instances.spec.ts](../../../../gateway/tests/instances.spec.ts) 通过真实 `LocalLauncher` 验证：替换后的 Gateway 在同一次启动内拒绝已丢失的记录，并在记录的启动标识变化后重启 Runtime。同一文件中的崩溃 Runtime 用例覆盖 macOS 上的即时失败发布。
+[local-runtime-reboot.spec.ts](../../../../gateway/tests/local-runtime-reboot.spec.ts) 覆盖跨启动退役缺失的记录，以及同一次启动、未知启动和 inode 被替换时的失败关闭处理。[local-runtime-owner.spec.ts](../../../../gateway/tests/local-runtime-owner.spec.ts) 覆盖保留未退役记录、恢复后的低代次记录和最新记录。[instances.spec.ts](../../../../gateway/tests/instances.spec.ts) 运行真实 `LocalLauncher`，验证后台协调在同一次启动内保留无法确认退出的代次，并在验证重启后恢复新的 Runtime。该文件的崩溃用例覆盖 macOS 上的即时失败发布。[所有者恢复记录测试](../../../../gateway/tests/recovered-owner-liveness-transcript.spec.ts) 检查管理端响应和 PostgreSQL 对超时启动的分配准入。
