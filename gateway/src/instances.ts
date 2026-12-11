@@ -35,7 +35,7 @@ import { connect } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
 import type Database from 'better-sqlite3'
 import { RuntimeLaunchTiming } from './runtime-launch-timing.ts'
-import { LocalRuntimeRebootRequiredError } from './local-runtime-control.ts'
+import { LocalRuntimeOwnerEvidenceMissingError, LocalRuntimeRebootRequiredError } from './local-runtime-control.ts'
 import type { RuntimeStartIntent, RuntimeTarget } from './runtime-instance-types.ts'
 import type { UserRow } from './auth.ts'
 import type { GatewayConfig } from './config.ts'
@@ -244,8 +244,8 @@ export interface RuntimeStartEligibility {
 
 /** Durable reason for a stopped runtime; a new runtime has no stop reason. */
 export type RuntimeStopReason = 'manual' | 'idle' | 'shutdown' | 'failed' | 'access-change'
-/** Process-only administrator control or quiescence for data-changing work; destructive protection is the default. */
-export type RuntimeStopPurpose = 'control' | 'destructive' | 'content-publication'
+/** Administrator stop or restart, or quiescence for data-changing work. */
+export type RuntimeStopPurpose = 'control' | 'restart' | 'destructive' | 'content-publication'
 /** One deduplicated start with separate bounded admission and readiness results. */
 export interface RuntimeStartRequest {
   /** Resolves after bounded queue acceptance, immediate capacity reservation or warm reuse. */
@@ -283,6 +283,12 @@ export class RuntimeStartBlockedError extends Error {
     this.name = 'RuntimeStartBlockedError'
     this.code = reason === 'maintenance' || reason === 'stale-epoch' || reason === 'unavailable' ? 'INSTANCE_UNAVAILABLE' : 'INSTANCE_STOPPED'
   }
+}
+
+function supervisionUnavailable(cause: unknown): RuntimeStartBlockedError {
+  const message = cause instanceof LocalRuntimeRebootRequiredError || cause instanceof LocalRuntimeOwnerEvidenceMissingError
+    ? cause.message : 'Runtime supervision is unavailable. Retry after its state is confirmed.'
+  return new RuntimeStartBlockedError('unavailable', message, { cause })
 }
 
 /** Administrator control named a process generation that has already changed. */
@@ -402,6 +408,12 @@ export interface InstanceRepository {
    * @returns the stamp recorded for that generation, or null when none was minted.
    */
   launchStampOf(target: RuntimeTarget, generation: number): Promise<string | null>
+  /**
+   * @param target - runtime assignment.
+   * @param generation - expected generation; a replacement refuses this read.
+   * @returns host kernel boot UUID recorded when this generation started, or null when absent.
+   */
+  bootIdOf?(target: RuntimeTarget, generation: number): Promise<string | null>
   /** Record activity for this allocation, optionally restricted to its exact generation. */
   touch(target: RuntimeTarget, at: number, generation?: number): Promise<void>
   /**
@@ -424,6 +436,13 @@ export interface InstanceRepository {
    */
   markExpiredConnectionStopping(target: RuntimeTarget, generation: number, administratorUserId?: number, retainRunning?: boolean): Promise<boolean>
   /**
+   * Check durable allocation admission after stop intent has fenced the generation.
+   * @param target - local assignment under stop.
+   * @param generation - the captured generation.
+   * @returns true only when the generation is still stopping and never received allocation admission.
+   */
+  unallocatedStopping?(target: RuntimeTarget, generation: number): Promise<boolean>
+  /**
    * Claim an eligible stopped assignment atomically; incomplete or ready assignments refuse another start.
    * @param target - runtime owner assigned to this node.
    * @param at - start time in milliseconds.
@@ -432,9 +451,10 @@ export interface InstanceRepository {
    * @param administratorUserId - initiating administrator retained through the claim; omission permits trusted lifecycle maintenance.
    * @param recordActivity - false requires a recoverable infrastructure stop and keeps `last_activity_at` unchanged during unattended warmup; true by default.
    * @param launchStamp - content-addressed launch identity recorded with the generation; omission stores NULL, fencing the row as a pre-stamp legacy.
+   * @param bootId - host boot identity persisted with the generation, or null when the launcher provides no boot identity.
    * @returns the claimed generation.
    */
-  beginStart(target: RuntimeTarget, at: number, runtimeTokenHash: Buffer, intent?: RuntimeStartIntent, administratorUserId?: number, recordActivity?: boolean, launchStamp?: string): Promise<number>
+  beginStart(target: RuntimeTarget, at: number, runtimeTokenHash: Buffer, intent?: RuntimeStartIntent, administratorUserId?: number, recordActivity?: boolean, launchStamp?: string, bootId?: string | null): Promise<number>
   markReady(target: RuntimeTarget, generation: number): Promise<void>
   idleTargets(cutoff: number): Promise<RuntimeTarget[]>
   /** Re-check one idle candidate without rescanning the whole instance table. */
@@ -511,6 +531,8 @@ export interface InstanceRepository {
   /** Persist process quiescence after confirmed termination and before destructive work. */
   confirmStopLease?(operationId: RuntimeStopOperationId, owner: GatewayResourceOwner): Promise<void>
   owner(target: RuntimeTarget, purpose?:'supervisor-identity'): Promise<InstanceOwner | null>
+  /** @param target - local project assignment. @returns its kind without reading node-local content metadata. */
+  projectKindOf?(target: RuntimeTarget): Promise<ProjectKind | undefined>
   /** Enumerate this owner's local assignments for invalidation and configuration projection. */
   targetsForOwner?(target: RuntimeTarget): Promise<RuntimeTarget[]>
   /**
@@ -579,6 +601,12 @@ class SqliteInstanceRepository implements InstanceRepository {
     return row?.launch_stamp ?? null
   }
 
+  async bootIdOf(target: RuntimeTarget, _generation: number): Promise<string | null> {
+    const row = this.db.prepare('SELECT boot_id FROM instances WHERE user_id = ?').get(this.userId(target)) as
+      { boot_id: string | null } | undefined
+    return row?.boot_id ?? null
+  }
+
   async stopReasonOf(target: RuntimeTarget): Promise<RuntimeStopReason | null> {
     const row = this.db.prepare('SELECT stop_reason FROM instances WHERE user_id = ?').get(this.userId(target)) as
       { stop_reason: RuntimeStopReason | null } | undefined
@@ -604,15 +632,15 @@ class SqliteInstanceRepository implements InstanceRepository {
     return false
   }
 
-  async beginStart(target: RuntimeTarget, at: number, _runtimeTokenHash: Buffer, intent: RuntimeStartIntent = 'passive', administratorUserId?: number, recordActivity = true, launchStamp?: string): Promise<number> {
+  async beginStart(target: RuntimeTarget, at: number, _runtimeTokenHash: Buffer, intent: RuntimeStartIntent = 'passive', administratorUserId?: number, recordActivity = true, launchStamp?: string, bootId?: string | null): Promise<number> {
     const userId = this.userId(target)
     const claim = () => {
       if (administratorUserId !== undefined) requireSqliteAdministrator(this.db, administratorUserId)
       return this.db.prepare(`UPDATE instances SET desired_state='running', state = 'starting', stop_reason = NULL, started_at = ?,
-      last_activity_at = CASE WHEN ? THEN ? ELSE last_activity_at END, launch_stamp = ?
+      last_activity_at = CASE WHEN ? THEN ? ELSE last_activity_at END, launch_stamp = ?, boot_id = ?
       WHERE user_id = ? AND state = 'stopped' AND (? = 'explicit' OR (stop_reason IS NOT 'manual' AND (? <> 'webhook' OR stop_reason = 'idle')))
         AND EXISTS(SELECT 1 FROM users WHERE id = ? AND status = 'active' AND deleted_at IS NULL)`)
-      .run(at, recordActivity ? 1 : 0, at, launchStamp ?? null, userId, intent, intent, userId)
+      .run(at, recordActivity ? 1 : 0, at, launchStamp ?? null, bootId ?? null, userId, intent, intent, userId)
     }
     const updated = administratorUserId === undefined ? claim() : this.db.transaction(claim).immediate()
     if (updated.changes !== 1) {
@@ -699,7 +727,7 @@ class SqliteInstanceRepository implements InstanceRepository {
   async markStopped(target: RuntimeTarget, generation: number, reason?: RuntimeStopReason): Promise<boolean> {
     if (generation !== 1) return false
     const userId = this.userId(target)
-    return this.db.prepare(`UPDATE instances SET state = 'stopped', pid = NULL,
+    return this.db.prepare(`UPDATE instances SET state = 'stopped', pid = NULL, boot_id = NULL,
       desired_state=CASE WHEN COALESCE(?,stop_reason) IN ('shutdown','failed') AND COALESCE(stop_reason,'') NOT IN ('manual','idle','access-change') THEN desired_state ELSE 'stopped' END,
       stop_reason=CASE WHEN stop_reason='manual' OR (? IN ('shutdown','failed') AND stop_reason IN ('idle','access-change')) THEN stop_reason ELSE COALESCE(?,stop_reason) END WHERE user_id = ?`)
       .run(reason ?? null, reason ?? null, reason ?? null, userId).changes === 1
@@ -1037,8 +1065,7 @@ export class InstanceManager {
       const current = proc === undefined ? null : await this.repository.snapshotOf(resolved)
       if (proc !== undefined && current?.state === 'ready'
         && current.generation === generation && current.port === snapshot.port) {
-        this.procGenerations.set(proc, generation)
-        this.procs.set(key, proc)
+        this.trackProcess(resolved, generation, proc)
       } else {
         proc = undefined
       }
@@ -1051,8 +1078,7 @@ export class InstanceManager {
     if (proc.isAlive !== undefined) {
       try { alive = await proc.isAlive() } catch (error) {
         console.error(`[gateway] Runtime supervisor liveness unavailable for ${key}:`, error)
-        throw new RuntimeStartBlockedError('unavailable', error instanceof LocalRuntimeRebootRequiredError
-          ? error.message : 'Runtime supervision is unavailable. Retry after its state is confirmed.')
+        throw supervisionUnavailable(error)
       }
     } else alive = !proc.hasExited()
     return alive ? { port: snapshot.port, generation, target: resolved,
@@ -1489,9 +1515,9 @@ export class InstanceManager {
           try {
             const generation = eligibility.generation ?? await this.repository.generationOf(target)
             live = this.launcher.attach({ ...await this.launchContext(subject), generation,
-              credentialHash: await this.repository.credentialHashOf(target, generation) })
-            this.procGenerations.set(live, generation)
-            this.procs.set(targetKey(target), live)
+              credentialHash: await this.repository.credentialHashOf(target, generation),
+              bootId: await this.repository.bootIdOf?.(target, generation) ?? null })
+            this.trackProcess(target, generation, live)
           } catch (error: unknown) {
             // Without a handle the existing process cannot be confirmed stopped.
             console.error(`[gateway] failed to re-attach ${targetKey(target)} survivor:`, error)
@@ -1504,8 +1530,7 @@ export class InstanceManager {
             alive = live.isAlive !== undefined ? await live.isAlive() : !live.hasExited()
           } catch (error: unknown) {
             console.error(`[gateway] survivor liveness probe failed for ${targetKey(target)}:`, error)
-            throw new RuntimeStartBlockedError('unavailable', error instanceof LocalRuntimeRebootRequiredError
-              ? error.message : 'Runtime supervision is unavailable. Retry after its state is confirmed.')
+            throw supervisionUnavailable(error)
           }
         }
         if (alive) {
@@ -1848,13 +1873,15 @@ export class InstanceManager {
     // generation — the failed-start cleanup downstream of `beginStart` cannot
     // run, and without the event queued resource work would sleep forever.
     let launchStamp: string
+    let bootId: string | null = null
     try {
       launchStamp = this.stamps().stampFor(launchVariantOf(descriptor))
       timing?.mark('stampReady')
+      bootId = await this.launcher.kernelBootId?.(signal) ?? null
     } catch (error) {
       const existing = await this.repository.generationOf(descriptor.target)
       await this.publishQuiescence(descriptor.target, existing, 'failed').catch((publishError: unknown) => {
-        console.error(`[gateway] failed to publish quiescence after launch-stamp failure for ${targetKey(descriptor.target)}:`, publishError)
+        console.error(`[gateway] failed to publish quiescence after launch-preparation failure for ${targetKey(descriptor.target)}:`, publishError)
       })
       throw error
     }
@@ -1866,6 +1893,7 @@ export class InstanceManager {
       administratorUserId,
       recordActivity,
       launchStamp,
+      bootId,
     )
     const runtime: RuntimeLaunchContext = { ...descriptor, port: claimedPort, generation }
     if (timing !== undefined) {
@@ -1931,15 +1959,8 @@ export class InstanceManager {
         }
         throw launchError
       }
-      this.procGenerations.set(proc, generation)
-      this.procs.set(key, proc)
+      this.trackProcess(runtime.target, generation, proc)
       timing?.mark('launcherReturned')
-      if (proc.exited !== undefined) {
-        const observed = proc
-        void proc.exited.then(() => this.serialize(runtime.target, async () => {
-          if (this.procs.get(key) === observed) await this.terminate(runtime.target, 'failed', { expectedGeneration: generation })
-        })).catch((error: unknown) => { console.error(`[gateway] Runtime exit cleanup failed for ${key}:`, error) })
-      }
 
       const deadline = performance.now() + this.cfg.readinessTimeoutMs
       const launched = proc
@@ -2163,29 +2184,14 @@ export class InstanceManager {
           continue
         }
         if (snapshot.state !== 'ready') {
-          // A `starting` row outlives its own startup deadline only when the
-          // launch path died mid-start (Gateway restart, lost supervisor);
-          // the deadline is the launch promise's own budget, so past it the
-          // generation can never publish `ready` again and the adopted
-          // resident lease it holds would fence every later start forever.
+          // An expired start enters termination on its generation's lifecycle
+          // lane. The deadline does not establish process quiescence.
           if (snapshot.state !== 'starting' || Date.now() - snapshot.startedAt <= this.cfg.readinessTimeoutMs) continue
           const settled = await this.dispatch(target, resolved => this.serialize(resolved, async () => {
             const current = await this.repository.snapshotOf(resolved)
             if (current === null || current.state !== 'starting' || current.generation !== snapshot.generation) return false
             if (Date.now() - current.startedAt <= this.cfg.readinessTimeoutMs) return false
-            try {
-              return await this.terminate(resolved, 'failed', { expectedGeneration: snapshot.generation }) !== undefined
-            } catch (error) {
-              // Owner evidence was never published: the launch died before
-              // the supervisor claimed the generation, so no supervised
-              // process can exist — settle the row and release the lease.
-              if (!(error instanceof Error) || !error.message.includes('owner evidence is missing')) throw error
-              await this.publishQuiescence(resolved, snapshot.generation, 'failed')
-              this.procs.delete(targetKey(resolved))
-              this.releaseResident(targetKey(resolved))
-              this.forgetReferences(resolved, snapshot.generation, true)
-              return true
-            }
+            return await this.terminate(resolved, 'failed', { expectedGeneration: snapshot.generation }) !== undefined
           }), true)
           if (!settled) continue
           summary.failed += 1
@@ -2338,6 +2344,7 @@ export class InstanceManager {
       await this.initialized
       await this.repository.authorizeAdministrator(administratorUserId)
     }
+    if (targetOf(target).kind === 'project' && await this.isSteward(targetOf(target))) throw new CollaborationDeniedError('steward-reserved')
     this.cancelStarts(target)
     return this.dispatch(target, resolved => this.serialize(resolved, async () => {
       if (administratorUserId !== undefined) await this.repository.authorizeAdministrator(administratorUserId)
@@ -2387,11 +2394,22 @@ export class InstanceManager {
    * @param operation - work receiving the stop receipt and the database lease when available
    * @param actorUserId - authenticated administrator checked with the initial stop transition before cancellation or termination; omission permits trusted lifecycle maintenance.
    * @param expectedGeneration - reviewed process generation; a mismatch refuses before cancelling starts or reserving a destructive operation.
-   * @param purpose - process-only control permits stopping a reserved project; the default preserves destructive project protection.
+   * @param purpose - restart permits an administrator to replace an exact, incompatible Steward generation; other operations refuse reserved projects.
    * @returns the operation result
    */
   async withStopped<T>(target: RuntimeTargetInput, operation: (lease: RuntimeStopLease | undefined, receipt: RuntimeStopReceipt) => Promise<T>, actorUserId?: number, expectedGeneration?: number,
     purpose: RuntimeStopPurpose = 'destructive'): Promise<T> {
+    await this.initialized
+    const selected = targetOf(target)
+    if (await this.isSteward(selected)) {
+      if (purpose !== 'restart' || actorUserId === undefined || expectedGeneration === undefined || selected.runtimeId === undefined) {
+        throw new CollaborationDeniedError('steward-reserved')
+      }
+      await this.repository.authorizeAdministrator(actorUserId)
+      const snapshot = await this.repository.snapshotOf(selected)
+      if (snapshot !== null && snapshot.generation !== expectedGeneration) throw new RuntimeGenerationConflictError()
+      if (snapshot?.state !== 'ready' || this.stampCompatible(snapshot.launchStamp)) throw new CollaborationDeniedError('steward-reserved')
+    }
     if (purpose === 'content-publication' && (this.repository.acquireStopLease === undefined || this.repository.confirmStopLease === undefined)) {
       throw new RuntimeStopError(new Error('Content publication requires process-owned quiescence confirmation.'))
     }
@@ -2523,7 +2541,14 @@ export class InstanceManager {
     if (drain?.expired() === true) return undefined
     const graceMs = this.cfg.launcher === 'local' && (reason === 'manual' || reason === 'shutdown')
       ? this.cfg.localRuntimeShutdownGraceMs : STOP_GRACE_MS
-    const shutdownOutcome = await proc?.terminate(graceMs) ?? 'unconfirmed'
+    let shutdownOutcome: RuntimeShutdownOutcome = 'unconfirmed'
+    let allocationRuledOut = false
+    try { shutdownOutcome = await proc?.terminate(graceMs) ?? 'unconfirmed' }
+    catch (error) {
+      if (!(error instanceof LocalRuntimeOwnerEvidenceMissingError) || reason !== 'failed' || !current
+        || this.resources === undefined || !await this.repository.unallocatedStopping?.(target, generation)) throw error
+      allocationRuledOut = true
+    }
     drain?.terminated(shutdownOutcome)
     await this.resources?.stopped(target, generation, 'retain')
     const published = current && (holdStopping || await this.repository.markStopped(target, generation))
@@ -2534,7 +2559,7 @@ export class InstanceManager {
       this.releaseResident(key)
     }
     this.forgetReferences(target, generation, published)
-    if (proc !== undefined && shutdownOutcome !== 'confirmed') {
+    if (proc !== undefined && shutdownOutcome !== 'confirmed' && !allocationRuledOut) {
       console.warn('[gateway] Runtime stopped with incomplete Session shutdown evidence', { runtime: key, generation, reason, shutdownOutcome })
     }
     return { generation, shutdownOutcome }
@@ -2585,6 +2610,7 @@ export class InstanceManager {
     const proc = this.launcher.attach!({
       generation,
       credentialHash,
+      bootId: await this.repository.bootIdOf?.(target, generation) ?? null,
       kind: row.kind,
       ownerId: row.id,
       username: row.username,
@@ -2599,6 +2625,20 @@ export class InstanceManager {
     })
     this.procGenerations.set(proc, generation)
     return proc
+  }
+
+  private trackProcess(target: RuntimeTarget, generation: number, proc: InstanceProc): void {
+    const key = targetKey(target)
+    this.procGenerations.set(proc, generation)
+    this.procs.set(key, proc)
+    const tracked = () => this.closedStartRequest === undefined && this.procs.get(key) === proc
+    const exited = proc.exited ?? proc.observeExit?.(tracked)
+    void exited?.then(() => {
+      if (!tracked()) return
+      return this.serialize(target, async () => {
+        if (tracked()) await this.terminate(target, 'failed', { expectedGeneration: generation })
+      })
+    }).catch((error: unknown) => { console.error(`[gateway] Runtime exit cleanup failed for ${key}:`, error) })
   }
 
   /** Apply one generation's lease delta to the O(1) runtime aggregate. */
@@ -2700,7 +2740,7 @@ export class InstanceManager {
         ...inventoryError === undefined ? {} : { inventoryError },
         deadlineExceeded: expired,
         succeeded: !expired && inventory === 'complete'
-          && runtimes.every(entry => entry.state === 'stopped' && entry.shutdownOutcome === 'confirmed'),
+          && runtimes.every(entry => entry.state === 'retained' || entry.state === 'stopped' && entry.shutdownOutcome === 'confirmed'),
         runtimes,
       }
     }
@@ -2722,10 +2762,11 @@ export class InstanceManager {
       await this.forEachDrainTarget(targets, async target => {
         const key = targetKey(target)
         const entry = records.get(key)!
-        if (expired || entry.generation !== null) return
+        if (expired) return
         try {
-          const generation = await this.repository.generationOf(target)
-          records.set(key, { target, generation, state: 'queued' })
+          const retained = await this.isSteward(target)
+          const generation = entry.generation ?? await this.repository.generationOf(target)
+          records.set(key, { target, generation, state: retained ? 'retained' : 'queued' })
         } catch (error) {
           records.set(key, { target, generation: null, state: 'failed', error: describeFailure(error) })
         }
@@ -2785,11 +2826,22 @@ export class InstanceManager {
     ))
   }
 
+  private async isSteward(target: RuntimeTarget): Promise<boolean> {
+    await this.initialized
+    if (target.kind !== 'project') return false
+    const kind = this.repository.projectKindOf === undefined ? (await this.repository.owner(target))?.projectKind
+      : await this.repository.projectKindOf(target)
+    return kind === 'steward'
+  }
+
   /** Stop each target with bounded concurrency, collecting per-target failures. */
   private async drainTargets(targets: RuntimeTarget[], reason: RuntimeStopReason): Promise<unknown[]> {
     const failures = Array.from({ length: STOP_ALL_CONCURRENCY }, (): unknown[] => [])
     await this.forEachDrainTarget(targets, async (target, workerIndex) => {
-      try { await this.stop(target, reason) } catch (error) { failures[workerIndex]!.push(error) }
+      try {
+        if (reason === 'shutdown' && await this.isSteward(target)) return
+        await this.stop(target, reason)
+      } catch (error) { failures[workerIndex]!.push(error) }
     })
     return failures.flat()
   }

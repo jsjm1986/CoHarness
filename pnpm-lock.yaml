@@ -42,7 +42,7 @@ patchedDependencies:
   '@fortune-sheet/react@1.0.4': 2315b3c0061f8b8e1a1a9bfd2936f8217777f6ad612a678814e7600171efdd0f
   '@yao-pkg/pkg@6.21.0': 75891fc22b277c145cafeab83e41baf4a70f5b8fe6dc0801c6a0b922d7ee88c7
   exceljs@4.4.0: c1bf8ac8f319dab382f08e3a669b715e691d46c703ac5a4163eb383fbedd1d48
-  node-pty@1.2.0-beta.15: 9d30053266d0f39d3debe894c675867f6782da6bcadbc94a693b3cfb9eff8ed0
+  node-pty@1.2.0-beta.15: 81d866df793afdc32373d9839ae59a1254d3324b04bc665d438506b33c0660bb
 
 importers:
 
@@ -15912,7 +15912,7 @@ importers:
         version: 3.1.6
       node-pty:
         specifier: 1.2.0-beta.15
-        version: 1.2.0-beta.15(patch_hash=9d30053266d0f39d3debe894c675867f6782da6bcadbc94a693b3cfb9eff8ed0)
+        version: 1.2.0-beta.15(patch_hash=81d866df793afdc32373d9839ae59a1254d3324b04bc665d438506b33c0660bb)
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~
@@ -30916,7 +30916,7 @@ snapshots:
 
   node-int64@0.4.0: {}
 
-  node-pty@1.2.0-beta.15(patch_hash=9d30053266d0f39d3debe894c675867f6782da6bcadbc94a693b3cfb9eff8ed0):
+  node-pty@1.2.0-beta.15(patch_hash=81d866df793afdc32373d9839ae59a1254d3324b04bc665d438506b33c0660bb):
     dependencies:
       node-addon-api: 7.1.1
 

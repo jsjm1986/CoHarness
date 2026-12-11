@@ -1,6 +1,7 @@
 import { postgresTestDatabaseUrl, provisionPostgresTestDatabase } from './postgres-test-database.mjs'
 import { DesktopAccess, desktopPolicyOwner } from '../src/desktop-access.ts'
 import { TerminalAccess, terminalPolicyOwner } from '../src/terminal-access.ts'
+import { StewardAccess } from '../src/steward-access.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import type { Pool } from 'pg'
@@ -278,6 +279,68 @@ describePg('Gateway execution identities', () => {
     expect(() => terminalPolicyOwner('unknown', 0)).toThrow('invalid terminal policy owner')
     await expect(policies.set(user, true, '0')).rejects.toMatchObject({ status: 409 })
     expect(await new DesktopAccess(f.context).get(user)).toMatchObject({ enabled: false, revision: '0' })
+  })
+
+  it('authorizes resident steward terminals without ordinary project membership or project terminal policy', async () => {
+    const f = await fixture(), id = await f.session()
+    await pool.query('DELETE FROM harness.project_members WHERE project_id=$1', [f.project.uuid])
+    await pool.query("UPDATE harness.projects SET kind='steward',steward_node_id=$2 WHERE id=$1", [f.project.uuid, f.context.nodeId])
+    const terminals = new TerminalAccess(f.context), stewards = new StewardAccess(f.context)
+    const user = { kind: 'user' as const, id: f.admin.id }
+    const transcript: string[] = []
+    const authorize = async () => {
+      const result = await f.call<{ grantId: string }>('terminal-authorize', { sessionId: id }, f.admin)
+      transcript.push(JSON.stringify({ action: 'authorize', status: result.status }))
+      return result
+    }
+    expect((await authorize()).status).toBe(403)
+    await terminals.set(user, true, '0')
+    expect((await authorize()).status).toBe(403)
+    await stewards.set(user, true, '0')
+    const granted = await authorize()
+    expect(granted.status).toBe(200)
+    const check = async (grantId = granted.body.grantId) => {
+      const result = await f.call('terminal-check', { sessionId: id, grantId })
+      transcript.push(JSON.stringify({ action: 'check', status: result.status }))
+      return result
+    }
+    expect((await check()).status).toBe(200)
+    await stewards.set(user, false, '1')
+    expect((await check()).status).toBe(403)
+    expect((await authorize()).status).toBe(403)
+    await stewards.set(user, true, '2')
+    expect((await check()).status).toBe(403)
+    const replacement = await authorize()
+    expect(replacement.status).toBe(200)
+    expect(replacement.body.grantId).not.toBe(granted.body.grantId)
+    expect((await check(replacement.body.grantId)).status).toBe(200)
+    await terminals.set(user, false, '1')
+    expect((await check(replacement.body.grantId)).status).toBe(403)
+    expect((await authorize()).status).toBe(403)
+    await terminals.set(user, true, '2')
+    await pool.query("UPDATE harness.memberships SET role='member' WHERE organization_id=$1 AND user_id=$2", [f.organizationId, f.admin.uuid])
+    expect((await authorize()).status).toBe(403)
+    expect((await check(replacement.body.grantId)).status).toBe(403)
+    await expect(`${transcript.join('\n')}\n`).toMatchFileSnapshot(resolve(import.meta.dirname, 'expected/steward-terminal-authorization.jsonl'))
+  })
+
+  it('keeps steward terminal authorization node-bound and private Sessions creator-bound', async () => {
+    const f = await fixture(), id = await f.session()
+    await pool.query('DELETE FROM harness.project_members WHERE project_id=$1', [f.project.uuid])
+    await pool.query("UPDATE harness.projects SET kind='steward',steward_node_id=$2 WHERE id=$1", [f.project.uuid, f.context.nodeId])
+    const terminals = new TerminalAccess(f.context), stewards = new StewardAccess(f.context)
+    for (const actor of [f.admin, f.peer]) {
+      await terminals.set({ kind: 'user', id: actor.id }, true, '0')
+      await stewards.set({ kind: 'user', id: actor.id }, true, '0')
+    }
+    const authorize = (actor = f.admin) => f.call('terminal-authorize', { sessionId: id }, actor)
+    expect((await authorize(f.peer)).status).toBe(200)
+    await pool.query("UPDATE harness.conversation_sessions SET visibility='private' WHERE id=$1", [id])
+    expect((await authorize(f.peer)).status).toBe(403)
+    expect((await authorize()).status).toBe(200)
+    const otherNode = (await pool.query<{ id: string }>('INSERT INTO harness.compute_nodes(organization_id,name) VALUES($1,$2) RETURNING id', [f.organizationId, randomUUID()])).rows[0]!.id
+    await pool.query('UPDATE harness.projects SET steward_node_id=$2 WHERE id=$1', [f.project.uuid, otherNode])
+    expect((await authorize()).status).toBe(403)
   })
 
   it('keeps terminal creator grants bound to runtime, Session and qualification revisions', async () => {

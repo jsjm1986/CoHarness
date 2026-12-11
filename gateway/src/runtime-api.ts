@@ -21,6 +21,7 @@ import {
 import { CollaborationDeniedError } from './collaboration.ts'
 import { runtimeRemoteDesktop } from './runtime-remote-desktop-api.ts'
 import { RemoteDesktopServiceError, type RemoteDesktopService } from './remote-desktop-service.ts'
+import type { GatewayDesktopBroker } from './remote-desktop-broker.ts'
 import { DesktopCoordinationError, type DesktopCoordinator } from './desktop-coordinator.ts'
 import type { RuntimeTarget } from './instances.ts'
 import { isRuntimeShutdownStorageRequest } from './runtime-shutdown.ts'
@@ -116,8 +117,10 @@ const EVENT_ENVELOPE_KEYS = new Set([
 ])
 
 interface RuntimeApiDependencies {
-  /** Private VNC configuration, grants and audit for Systemd Runtime generations. */
+  /** Node-owned VNC endpoint and grant state. */
   remoteDesktop?: RemoteDesktopService
+  /** Authenticate managed VNC endpoints with the node's private credentials. */
+  remoteDesktopBroker?: GatewayDesktopBroker | undefined
   /** Renew only socket registrations owned by this Gateway; absent disables private renewal. */
   renewStreamPrincipals?: (runtime: StreamLeaseRuntime, value: unknown, runtimeCurrent: () => Promise<boolean>) => Promise<StreamPrincipalRenewals>
   /** Fresh exact-bearer and write-epoch authorization reserved for registered stream liveness. */
@@ -974,10 +977,16 @@ export function createRuntimeApiHandler(
           waitSignal: () => requestSignal(req, res) }, subject, req, res, pathname, body)
       }
       const url = new URL(req.url ?? '/', 'http://runtime')
+      const runtimeCurrent = async (): Promise<boolean> => {
+        const current = await authenticate(req, false, true)
+        return current !== null && current.organizationId === subject.organizationId
+          && current.target.kind === subject.target.kind && current.target.id === subject.target.id
+          && current.target.runtimeId === subject.target.runtimeId && current.generation === subject.generation
+      }
       if (pathname.startsWith('/internal/runtime/remote-desktop/') && deps.remoteDesktop !== undefined) {
         const value = await runtimeRemoteDesktop(deps.remoteDesktop, {
           req, url, body, subject, context: deps.context, signal: () => requestSignal(req, res),
-          principal: () => assertionFor(req, deps.principals, subject, true)!,
+          principal: () => assertionFor(req, deps.principals, subject, true)!, broker: deps.remoteDesktopBroker, runtimeCurrent,
         })
         if (value === undefined) return false
         res.setHeader('cache-control', 'no-store')
@@ -998,12 +1007,6 @@ export function createRuntimeApiHandler(
         const repository = conversations(subject)
         if (!repository.runtimeProjectDecisions) { send(res, 503, { error: 'project-decision/unavailable' }); return true }
         send(res, 200, { decisions: await repository.runtimeProjectDecisions(query) }); return true
-      }
-      const runtimeCurrent = async (): Promise<boolean> => {
-        const current = await authenticate(req, false, true)
-        return current !== null && current.organizationId === subject.organizationId
-          && current.target.kind === subject.target.kind && current.target.id === subject.target.id
-          && current.target.runtimeId === subject.target.runtimeId && current.generation === subject.generation
       }
       if (pathname === '/internal/runtime/stream-principals/renew' && req.method === 'POST') {
         if (deps.renewStreamPrincipals === undefined) { send(res, 503, { error: 'stream-principal-renewal-unavailable' }); return true }

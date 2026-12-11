@@ -1,4 +1,4 @@
-/** Reserved Runtime process control through authenticated Gateway HTTP and PostgreSQL. @module */
+/** Steward Runtime residency and replacement through authenticated Gateway HTTP and PostgreSQL. @module */
 import { execFile } from 'node:child_process'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -9,7 +9,7 @@ import { expect, it } from 'vitest'
 import { postgresTestDatabaseUrl } from './postgres-test-database.mjs'
 
 it.skipIf(postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL) === undefined)(
-  'controls the reserved Runtime without granting destructive data access', async () => {
+  'retains a Steward Runtime except during an exact incompatible-generation restart', async () => {
     const mode = process.env.DSH_EXAMPLE_MODE ?? 'src'
     if (mode !== 'src' && mode !== 'lib') throw new Error('DSH_EXAMPLE_MODE must be src or lib.')
     const root = await mkdtemp(join(tmpdir(), 'central-runtime-transcript-'))

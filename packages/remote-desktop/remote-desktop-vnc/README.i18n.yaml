@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/remote-desktop/remote-desktop-vnc/README.md
 document:
-  en: f01e835e1c3c0907b0bbd2dc8aa1742d532f1c1d
-  zh: 46a7da6cff2c789006c0637e267bcb85c6709fb2
+  en: 06b500aa08bb23cb07eeb217b9ada2bd7f0cc197
+  zh: d14f426e39fe3c52f22de78d14aef577794bfed2
 /:
   en: 9835f98a6bc8c02f
   zh: 72392264908cad84
@@ -18,14 +18,14 @@ document:
   en: 44a97d20b47c965f
   zh: 57e087a65dd06a37
 /deepseek-ai-dsh-remote-desktop-vnc/configuration:
-  en: 0ad127827f8b0c40
-  zh: e03afaad75ebe066
+  en: 1bc5e9a24687c078
+  zh: 2081066f49dd34f5
 /deepseek-ai-dsh-remote-desktop-vnc/attachment-flow:
   en: 34a2e3449f7a3131
   zh: 21ebb540751980b9
 /deepseek-ai-dsh-remote-desktop-vnc/managed-credentials:
-  en: 705a94c8588f8ded
-  zh: 94166c42bc8cd1c7
+  en: b59679d36fa92b6e
+  zh: a6e4c52f383d36e5
 /deepseek-ai-dsh-remote-desktop-vnc/view-only-enforcement:
   en: 7b9e905bb9214951
   zh: a6505412e926aeaa

@@ -272,6 +272,7 @@
 .previewReload[data-workspace-preview-reconnecting], .previewReload[data-workspace-preview-request-failed] { color: var(--dsw-alias-state-warn-label); background: var(--dsw-alias-state-warn-tertiary); }
 
 .filePreviewText {
+  margin-inline: clamp(var(--dsw-space-3), 3%, var(--dsw-space-6));
   max-height: 65vh;
   overflow: auto;
   white-space: pre;

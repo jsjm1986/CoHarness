@@ -16,6 +16,8 @@ Linux 进程组后备观察可能读到一个僵尸进程，而另一条进程�
 
 POSIX 逐个身份的实时及快照查询保留相同的不存在/未知区分。不完整进程表中缺失的记录会拒绝本次观察；可见记录仍能证明其自身身份，或证明该 PID 属于不同的代际。Linux 直接 stat 读取将 `ENOENT` 与 `ESRCH` 视为不存在，并传播其他失败。格式错误或 PID 不匹配的 stat 数据不能作为身份证据；枚举会将此类记录标为不完整。终端整体的完整性保护仍然必要，因为单个身份不能证明完整的后代范围。
 
+首轮清理结束时仍观察到的后代可能需要先终止其所属的 shell。句柄在 shell 关闭期间保留该身份，确认停稳前会复查。
+
 [macOS 观察器](../../../../packages/subprocess/subprocess-local/src/process-inspector.ts)在分配 PTY 时记录根进程的内核启动时间，并验证它的直接父进程。首次 `ps` 读取进程表超时后，终端句柄可以在内核身份仍匹配时接受后续观察中的根进程记录。复用的 PID 和退出通知均无法提供这份启动证据。启动超时后无法核实根进程时，清理失败，提供方继续持有清理责任。拆卸中的 macOS `ETIMEDOUT` 允许在相同的单次命令期限下重新读取一次进程表。第二次失败仍属于清理错误。
 
 [Windows 观察器](../../../../packages/subprocess/subprocess-local/src/windows-inspector.ts)区分进程不存在与进程状态不可读。`OpenProcess` 使用固定访问标志时，将 `ERROR_INVALID_PARAMETER` 视为不存在；权限拒绝及其他失败抛出 `Win32Error`。创建时间读取失败和进程句柄等待失败同样抛错。Toolhelp32 枚举仅将 `ERROR_NO_MORE_FILES` 视为完成。这些失败会保留已捕获身份和清理责任，包括根进程已退出的情况。这遵循文档中的 [OpenProcess](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-openprocess) 与[等待](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-waitforsingleobject)失败结果。

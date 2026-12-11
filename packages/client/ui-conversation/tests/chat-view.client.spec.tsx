@@ -1552,18 +1552,40 @@ describe('ChatView', () => {
     expect(unmounted).not.toHaveBeenCalled()
   })
 
-  it('the running clock uses turn/start, ignores steering, and stays out of the live region', () => {
+  it('shows elapsed time from the first whole second of the turn', () => {
+    vi.useFakeTimers()
+    try {
+      const startTime = 1_000
+      vi.setSystemTime(startTime + 600)
+      const h = makeHarness({
+        nodes: [user(1, 'go')], turnTimings: new Map([[1, { startTime }]]), running: true,
+      })
+      const view = render(<h.ChatView {...h.props} />)
+      act(() => { vi.advanceTimersByTime(399) })
+      expect(view.queryByText(/^用时 /)).toBeNull()
+      act(() => { vi.advanceTimersByTime(1) })
+      expect(view.getByText('用时 1秒')).toBeTruthy()
+      act(() => { vi.advanceTimersByTime(1_000) })
+      expect(view.getByText('用时 2秒')).toBeTruthy()
+      act(() => { h.set({ running: false }) })
+      expect(view.queryByText('用时 2秒')).toBeNull()
+    } finally {
+      cleanup()
+      vi.useRealTimers()
+    }
+  })
+
+  it('resumes the running clock from turn/start and keeps steering out of its elapsed time', () => {
     const startTime = Date.now() - 125_000
     const trigger: UserMessageNode = { ...user(1, 'go'), time: startTime + 1 }
     const h = makeHarness({
       nodes: [trigger], turnTimings: new Map([[1, { startTime }]]), running: true,
     })
     const view = render(<h.ChatView {...h.props} />)
-    // Freshly mounted (as after a reload) yet already past the 15s gate.
     const status = view.getByRole('status')
     expect(status.textContent).toContain('深度求索中...')
-    expect(status.textContent).toMatch(/2分\d秒$/)
-    expect(status.querySelector('[aria-hidden="true"]')).not.toBeNull()
+    const clock = view.getByText(/^用时 2分\d秒$/)
+    expect(clock.getAttribute('aria-hidden')).toBe('true')
     act(() => {
       h.set({ queue: [{
         id: 'steering-occurrence' as never,
@@ -1574,7 +1596,7 @@ describe('ChatView', () => {
         text: 'also',
       }] })
     })
-    expect(status.textContent).toMatch(/2分\d秒$/)
+    expect(view.getByText(/^用时 2分\d秒$/)).toBe(clock)
   })
 
   it('hands each ordered root call to the keyed business-node slot', () => {

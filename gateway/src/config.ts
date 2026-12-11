@@ -16,6 +16,7 @@ import { loadNodeServiceConfig } from './node-service.ts'
 import { defaultPgConnectionCommand } from './pg-client-protocol.ts'
 import { validTrustedProxy } from './login-source.ts'
 import { DEFAULT_SYSTEMD_PROJECT_SUPERVISOR } from './systemd-project-supervisor.ts'
+import { parseStewardRescueUrls } from './steward-rescue-url.ts'
 
 export interface GatewayConfig {
   /** Exact operator-approved index URLs for project profiles. */
@@ -313,6 +314,8 @@ export interface GatewayConfig {
 
 /** Resident steward space configuration; disabled unless HGW_STEWARD=on. */
 export interface StewardSpaceConfig {
+  /** Independent credential-free node entries (HGW_STEWARD_RESCUE_URLS); absent advertises managed entries only. */
+  rescueUrls?: ReturnType<typeof parseStewardRescueUrls>
   /** Reserved steward space toggle; postgres deployments only (HGW_STEWARD). */
   enabled: boolean
   /** Private file containing the organization's restricted PostgreSQL login URL (HGW_STEWARD_READ_DATABASE_URL_FILE). */
@@ -1212,6 +1215,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
     desktopDriverArgs,
     steward: {
       enabled: stewardEnabled,
+      ...(env.HGW_STEWARD_RESCUE_URLS === undefined ? {} : { rescueUrls: parseStewardRescueUrls(env.HGW_STEWARD_RESCUE_URLS) }),
       ...stewardReaderFile === undefined ? {} : { readerDatabaseUrlFile: stewardReaderFile },
       projectName: env.HGW_STEWARD_PROJECT_NAME ?? '维护中枢',
       root: stewardRoot,

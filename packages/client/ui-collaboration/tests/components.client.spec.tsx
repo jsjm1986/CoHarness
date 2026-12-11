@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { clientSessionKey } from '@deepseek-ai/dsh-client-runtime/client'
 import type { SessionId } from '@deepseek-ai/dsh-client-runtime/client'
 import { ConversationShareAction, type ConversationShareActionProps } from '../src/client/ConversationShareAction.tsx'
@@ -410,6 +410,23 @@ describe('ScopeControl', () => {
     fireEvent.click(screen.getByRole('button', { name: '切换个人或项目空间' }))
     expect(screen.getByRole<HTMLInputElement>('searchbox', { name: '搜索空间或电脑' }).value).toBe('')
     view.unmount()
+  })
+
+  it.each([true, false])('opens a configured independent steward without switching or starting a managed runtime (wide=%s)', (wide) => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    onTestFinished(() => { open.mockRestore() })
+    const switchScope = vi.fn().mockResolvedValue(undefined)
+    const state = snapshot({ context: { ...projectContext, projects: [
+      ...projectContext.projects,
+      { projectId: 11, name: '维护中枢', path: '/srv/steward', mode: 'rw', kind: 'steward', rescueUrl: 'https://rescue.example.test/' },
+    ] } })
+    render(<ScopeControl {...scopeProps(state, { wide, switchScope })} />)
+    fireEvent.click(screen.getByRole('button', { name: t('scope.aria') }))
+    const entry = screen.getByRole(wide ? 'button' : 'menuitem', { name: /维护中枢/ })
+    expect(entry.textContent).toContain(t('scope.rescueEntry'))
+    fireEvent.click(entry)
+    expect(open).toHaveBeenCalledExactlyOnceWith('https://rescue.example.test/', '_blank', 'noopener,noreferrer')
+    expect(switchScope).not.toHaveBeenCalled()
   })
 
   it('labels the steward space instead of the read-write badge', () => {

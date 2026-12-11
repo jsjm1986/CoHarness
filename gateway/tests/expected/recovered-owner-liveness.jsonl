@@ -1,2 +1,6 @@
-{"scenario":"recovered-owner-attachment","status":503,"code":"INSTANCE_UNAVAILABLE","generationRetained":true,"state":"ready","resident":1}
-{"scenario":"recovered-owner-probe","status":503,"code":"INSTANCE_UNAVAILABLE","generationRetained":true,"state":"ready","resident":1}
+{"scenario":"recovered-owner-attachment","status":503,"code":"INSTANCE_UNAVAILABLE","message":"Runtime supervision is unavailable. Retry after its state is confirmed.","generationRetained":true,"state":"ready","resident":1}
+{"scenario":"recovered-owner-probe","status":503,"code":"INSTANCE_UNAVAILABLE","message":"The local Runtime owner record is missing. Ask a node administrator to recover the verified ownership evidence.","generationRetained":true,"state":"ready","resident":1}
+{"scenario":"expired-start-not-started","state":"stopped","rewarmEligible":true}
+{"scenario":"expired-start-waiting","state":"stopped","rewarmEligible":true}
+{"scenario":"expired-start-possible","state":"stopping","rewarmEligible":false}
+{"scenario":"expired-start-unknown","state":"stopping","rewarmEligible":false}

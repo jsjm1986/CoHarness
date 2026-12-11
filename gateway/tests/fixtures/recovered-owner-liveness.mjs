@@ -14,10 +14,12 @@ const load = name => import(new URL(`${name}.${mode === 'src' ? 'ts' : 'js'}`, b
 const [{ createPostgresPool, runMigrations }, { resolvePostgresRuntimeContext }, { PostgresUserService },
   { PostgresProjectService }, { PostgresInstanceRepository }, { PostgresAuthService }, { PostgresAuditService },
   { InstanceManager, INSTANCE_PROFILE }, { LocalLauncher }, { loadConfig }, { createGatewayServer }, { createAdminApiHandler },
-  { GatewayTerminalManagement }, { GatewayPrincipalSigner }, { computeLaunchStamps }] = await Promise.all([
+  { GatewayTerminalManagement }, { GatewayPrincipalSigner }, { computeLaunchStamps },
+  { NodeResourceBudget }, { localKernelBootId }] = await Promise.all([
   'postgres/database', 'postgres/runtime-context', 'postgres/user-service', 'postgres/project-service',
   'postgres/instance-repository', 'postgres/auth-service', 'postgres/audit-service', 'instances', 'launcher',
   'config', 'server', 'admin-api', 'terminal-management', 'principal', 'launch-stamp',
+  'node-resource-budget', 'local-runtime-protocol',
 ].map(load))
 const databaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL); assert.ok(databaseUrl)
 const administration = createPostgresPool(databaseUrl, { max: 1 }), database = `recovered_owner_${randomUUID().replaceAll('-', '')}_test`
@@ -63,12 +65,39 @@ try {
     const response = await fetch(`${origin}/admin/api/terminals?kind=user&id=${actor.id}`, { headers: { cookie } })
     const result = await response.json()
     assert.equal(response.status, 503, JSON.stringify(result)); assert.equal(result.code, 'INSTANCE_UNAVAILABLE')
-    assert.equal(result.error, 'Runtime supervision is unavailable. Retry after its state is confirmed.')
     assert.equal(await repository.stateOf(target), 'ready'); assert.equal(await repository.generationOf(target), generation)
     assert.equal(instances.capacitySnapshot().resident, 1)
-    console.log(JSON.stringify({ scenario: `recovered-owner-${phase}`, status: response.status, code: result.code, generationRetained: true, state: 'ready', resident: 1 }))
+    console.log(JSON.stringify({ scenario: `recovered-owner-${phase}`, status: response.status, code: result.code,
+      message: result.error, generationRetained: true, state: 'ready', resident: 1 }))
   }
-  // This read-only manager launches no process; the restored assignment retains its independent owner.
+  instances.beginShutdown()
+
+  const budget = new NodeResourceBudget(pool, organizationId, context.nodeId, cfg.resourceBudget)
+  await budget.configure()
+  const bootId = await localKernelBootId()
+  const starts = []
+  for (const allocation of ['not-started', 'waiting', 'possible', 'unknown']) {
+    const owner = await users.create({ username: `launch-${allocation}`, password: 'pw-12345678' })
+    const assignment = await repository.resolveTarget({ kind: 'user', id: owner.id })
+    const claim = await repository.beginStart(assignment, Date.now() - cfg.readinessTimeoutMs - 1,
+      createHash('sha256').update(randomUUID()).digest(), 'explicit', undefined, true, launchStamp, bootId)
+    await pool.query(`UPDATE harness.instances SET allocation_state=$3 WHERE organization_id=$1 AND runtime_id=$2`,
+      [organizationId, assignment.runtimeId, allocation])
+    starts.push({ allocation, assignment, claim })
+  }
+  const recovering = new InstanceManager(repository, cfg, new LocalLauncher(cfg), { principalPublicKey: '' }, budget)
+  try {
+    const result = await recovering.reconcile()
+    assert.equal(result.failed, 2)
+    assert.equal(result.warmed, 0)
+    for (const { allocation, assignment, claim } of starts) {
+      const snapshot = await repository.snapshotOf(assignment)
+      assert.equal(snapshot.generation, claim)
+      console.log(JSON.stringify({ scenario: `expired-start-${allocation}`, state: snapshot.state,
+        rewarmEligible: (await repository.warmTargets(0)).some(candidate => candidate.runtimeId === assignment.runtimeId) }))
+    }
+    assert.equal(recovering.capacitySnapshot().resident, 3)
+  } finally { recovering.beginShutdown() }
 } catch (error) { failures.push(error) } finally {
   const close = async action => { try { await action() } catch (error) { failures.push(error) } }
   if (server?.listening) await close(() => new Promise((done, fail) => { server.closeAllConnections(); server.close(error => error ? fail(error) : done()) }))

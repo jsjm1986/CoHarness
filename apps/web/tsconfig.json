@@ -119,6 +119,7 @@
     "tests/probe-webkit-scrollbar.e2e.ts",
     "tests/admin-android-browser.ts",
     "tests/gateway-entry-pages.e2e.ts",
+    "tests/steward-rescue-directory.e2e.ts",
     "docs-tests",
     "tests/project-collaboration.e2e.ts",
     "tests/personal-computers.e2e.ts",

@@ -1,0 +1,31 @@
+# Bilingual-pair consistency record for steward-rescue.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/user/guide/steward-rescue.md
+document:
+  en: 907de4880ebf4c5b6467c8dc0f4e2d3e75a1a178
+  zh: c18b92f1f4b59e29c7c9f47bc7788d41380f2fe9
+/run-an-independent-maintenance-service-on-each-computer:
+  en: 1bb358e54984c23f
+  zh: fd4914e03b52f9c3
+/run-an-independent-maintenance-service-on-each-computer/summary:
+  en: e0dfc3d9a0ae2a5d
+  zh: f2c7c14437823058
+/run-an-independent-maintenance-service-on-each-computer/table-of-contents:
+  en: b073280267a33cd1
+  zh: 9b9695ed1cba521b
+/run-an-independent-maintenance-service-on-each-computer/prepare-an-isolated-installation:
+  en: 1e6291ab57053080
+  zh: 60a3fcc3b5fc12b8
+/run-an-independent-maintenance-service-on-each-computer/generate-service-files:
+  en: 371fe7be4a03e9aa
+  zh: 40aecbf62c07b633
+/run-an-independent-maintenance-service-on-each-computer/configure-independent-access:
+  en: 89178dc3b01b9169
+  zh: 0ee515388d582a6f
+/run-an-independent-maintenance-service-on-each-computer/advertise-the-entry:
+  en: 81d6813103563bd0
+  zh: 3cfa172e9133323e
+/run-an-independent-maintenance-service-on-each-computer/verify-and-operate:
+  en: 83998b9f668c9a11
+  zh: e5fb8a9b3a966c79

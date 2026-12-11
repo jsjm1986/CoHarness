@@ -1,8 +1,19 @@
 import { describe, expect, it } from 'vitest'
-import { gateCopy, gateLanguage, loginPage, passwordPage, runtimeStartFailurePage, stoppedPage, waitingPage } from '../src/html.ts'
+import { environmentsPage, gateCopy, gateLanguage, loginPage, passwordPage, runtimeStartFailurePage, stoppedPage, waitingPage } from '../src/html.ts'
 import type { RuntimeId } from '../src/runtime-catalog.ts'
 
 describe('Gateway entry documents', () => {
+  it('reuses the environment directory for independent links without managed startup forms', () => {
+    const page = environmentsPage({ items: [], nextCursor: null }, 'en', true,
+      [{ name: '<Mac mini>', publicUrl: 'https://192.0.2.10:19099/', fallbackUrl: 'https://tunnel.example.test/' }])
+    expect(page).toContain('Choose an environment')
+    expect(page).toContain('Independent maintenance')
+    expect(page).toContain('&lt;Mac mini&gt;')
+    expect(page.match(/rel="noopener noreferrer"/gu)).toHaveLength(2)
+    expect(page).toContain('href="https://tunnel.example.test/"')
+    expect(page).not.toContain('<form')
+    expect(page).not.toContain('/account/runtime/start')
+  })
   it('restarts the selected personal or project Runtime independently of another tab scope', () => {
     const runtimeId = '00000000-0000-4000-8000-000000000091' as RuntimeId
     for (const kind of ['user', 'project'] as const) {

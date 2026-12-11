@@ -1,0 +1,27 @@
+- main:
+  - heading "Choose an environment" [level=1]
+  - paragraph: Each tab keeps its own environment. Open another environment in a new tab to work in parallel.
+  - region "Independent maintenance":
+    - heading "Independent maintenance" [level=2]
+    - paragraph: Sign in independently, without starting or switching a managed workbench. Bookmark node addresses for main-system outages.
+    - heading "Mac mini" [level=3]
+    - paragraph:
+      - link "Enter maintenance (new tab)":
+        - /url: https://192.0.2.10:19099/
+      - link "Backup tunnel (new tab)":
+        - /url: https://mac.rescue.example.test/
+    - heading "Ubuntu" [level=3]
+    - paragraph:
+      - link "Enter maintenance (new tab)":
+        - /url: https://192.0.2.11:19099/
+      - link "Backup tunnel (new tab)":
+        - /url: https://ubuntu.rescue.example.test/
+    - heading "Windows" [level=3]
+    - paragraph:
+      - link "Enter maintenance (new tab)":
+        - /url: https://192.0.2.12:19099/
+      - link "Backup tunnel (new tab)":
+        - /url: https://windows.rescue.example.test/
+  - heading "OrganizationProjectWithVeryLongUnbrokenIdentifier012345678901234567890123456789" [level=2]
+  - paragraph: ComputerWithVeryLongUnbrokenIdentifier012345678901234567890123456789 · Runtime 33000000
+  - button "Open workbench"

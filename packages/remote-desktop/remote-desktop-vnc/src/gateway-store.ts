@@ -17,6 +17,12 @@ type DesktopRequestInit = RequestInit & { principal?: DesktopPrincipal | undefin
 
 interface DesktopConfiguration { endpoints: string; grants: string }
 
+/** Bearer for one node-local VNC connection issued to the authenticated Runtime. */
+export interface GatewayVncTransport {
+  readonly port: number
+  readonly ticket: string
+}
+
 type GrantMutation =
   | { kind: 'grant'; input: Omit<RemoteDesktopGrantInput, 'grantedBy'> }
   | { kind: 'set-level'; id: string; level: RemoteDesktopLevel }
@@ -45,6 +51,25 @@ export class GatewayVncStore {
       throw invalidResponse()
     }
     return { endpoints: value.endpoints, grants: value.grants }
+  }
+
+  /**
+   * Reserve the node's authenticated transport for a consented attachment.
+   * @param target - desktop selected by the Runtime's grant check.
+   * @param level - consented level.
+   * @param sessionId - addressed Harness Session for any session-scoped grant.
+   * @param signal - attachment request lifetime.
+   * @returns a one-use transport understood only by the Runtime and its node Gateway.
+   */
+  async reserveTransport(target: RemoteDesktopTarget, level: RemoteDesktopLevel, sessionId: string | undefined,
+    signal: AbortSignal): Promise<GatewayVncTransport> {
+    const principal = this.requirePrincipal(this.gateway.interactive())
+    const value = await this.read('transport', {
+      method: 'POST', body: JSON.stringify({ target, level, sessionId }), headers: { 'content-type': 'application/json' }, principal, signal,
+    })
+    if (!object(value) || typeof value.port !== 'number' || !Number.isInteger(value.port) || value.port < 1 || value.port > 65535
+      || typeof value.ticket !== 'string' || !/^[A-Za-z0-9_-]{43}$/u.test(value.ticket)) throw invalidResponse()
+    return { port: value.port, ticket: value.ticket }
   }
 
   /**
@@ -113,7 +138,12 @@ export class GatewayVncStore {
     const signal = options.signal == null ? timeout : AbortSignal.any([timeout, options.signal])
     const response = await this.gateway.request(PREFIX + path, { ...options, signal })
     if (!response.ok) {
-      await response.body?.cancel()
+      const detail: unknown = path === 'transport' && response.status === 503 && response.headers.get('content-type')?.includes('application/json')
+        ? await response.json() : undefined
+      if (detail === undefined) await response.body?.cancel()
+      if (object(detail) && detail.error === 'remote-desktop-endpoint-credential-unconfigured') {
+        throw new RemoteDesktopError('The Gateway credential for this desktop is unconfigured.', 'REMOTE_DESKTOP_TRANSPORT')
+      }
       throw new RemoteDesktopError(`Gateway desktop store returned HTTP ${response.status}`,
         response.status === 401 || response.status === 403 ? 'REMOTE_DESKTOP_FORBIDDEN'
           : response.status === 404 && path === 'grants' ? 'REMOTE_DESKTOP_GRANT_NOT_FOUND' : 'REMOTE_DESKTOP_TRANSPORT')

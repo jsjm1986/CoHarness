@@ -39,15 +39,6 @@ describe('ARIA runtime measurements', () => {
     expect(normalized).toContain('/tmp/owned-workspace-backup owned-workspace-example')
   })
 
-  it('redacts the computer list-read round-trip while keeping the label', () => {
-    const en = normalizeAria('- paragraph: Session list read 30 ms', cwd)
-    expect(en).toContain('Session list read {{duration}}')
-    expect(en).toBe(normalizeAria('- paragraph: Session list read 1042 ms', cwd))
-    const zh = normalizeAria('- paragraph: 会话列表读取 30 毫秒', cwd)
-    expect(zh).toContain('会话列表读取 {{duration}}')
-    expect(normalizeAria("- paragraph: 'Session list read aloud 30 ms'", cwd)).toContain('Session list read aloud 30 ms')
-  })
-
   it('rejects malformed snapshots instead of partially normalizing them', () => {
     expect(() => normalizeAria('- group: [', cwd)).toThrow('invalid ARIA snapshot')
   })

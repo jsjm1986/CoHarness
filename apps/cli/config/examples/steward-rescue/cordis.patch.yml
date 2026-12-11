@@ -1,0 +1,26 @@
+- id: hmr
+  disabled: true
+
+- id: client-hmr
+  disabled: true
+
+- id: plugin-manager
+  disabled: true
+
+- id: plugin-manager-catalog
+  disabled: true
+
+- id: ui-plugin-manager
+  disabled: true
+
+- id: tool-plugin-manager
+  disabled: true
+
+- id: userdoc-gateway
+  disabled: true
+
+- id: session-log-deepseek
+  disabled: true
+
+- id: session-telemetry-otel
+  disabled: true

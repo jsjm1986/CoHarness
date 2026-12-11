@@ -13,6 +13,7 @@ export type RuntimeDrainEntry = { readonly target: RuntimeTarget } & (
   | { readonly generation: number | null; readonly state: 'queued' }
   | { readonly generation: number; readonly state: 'stopping'; readonly shutdownOutcome?: RuntimeShutdownOutcome }
   | { readonly generation: number; readonly state: 'stopped'; readonly shutdownOutcome: RuntimeShutdownOutcome }
+  | { readonly generation: number; readonly state: 'retained' }
   | { readonly generation: number | null; readonly state: 'failed'; readonly error: string; readonly shutdownOutcome?: RuntimeShutdownOutcome }
 )
 

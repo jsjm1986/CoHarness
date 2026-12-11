@@ -51,6 +51,12 @@ describe('ScopeControl.module.css', () => {
     expect(css).toContain('min-height: var(--dsw-touch-target)')
   })
 
+  it('keeps management and group actions tappable for coarse pointers and compact viewports', () => {
+    expect(css).toMatch(/@media \(pointer: coarse\)[\s\S]*\.pageManage,\s*\.pageGroupHead\s*\{[^}]*min-height:\s*var\(--dsw-touch-target\)/)
+    expect(css).toMatch(
+      /\[data-viewport='compact'\][^}]*\.pageManage,[^{}]*\.pageGroupHead\s*\{[^}]*min-height:\s*var\(--dsw-touch-target\)/)
+  })
+
   it('keeps page content scrollable within the shell-owned browsing region', () => {
     const page = css.match(/\.scopePage\s*\{([^}]*)\}/)?.[1] ?? ''
     expect(page).toContain('position: absolute')
@@ -65,6 +71,8 @@ describe('ScopeControl.module.css', () => {
     expect(css).toMatch(/\.scopeMenu\s*\{[^}]*--dsh-menu-max-height:\s*min\(480px,\s*calc\(100vh - 24px\)\)/)
     expect(css).toMatch(/@media \(max-width: 767px\)[\s\S]*\.menuSearch\s*\{[^}]*min-height:\s*var\(--dsw-touch-target\)/)
     expect(css).toMatch(/\.menuSearchClear\s*\{[^}]*width:\s*24px/)
+    expect(css).toMatch(/@media \(pointer: coarse\)[\s\S]*\.menuSearchInput\s*\{[^}]*min-height:\s*var\(--dsw-touch-target\)/)
+    expect(css).toMatch(/@media \(max-width: 767px\)[\s\S]*\.menuSearchInput\s*\{[^}]*min-height:\s*var\(--dsw-touch-target\)/)
   })
 
   it('gives every scope row a deterministic identity tile', () => {

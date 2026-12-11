@@ -1,0 +1,19 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.1-rc.1.coharness.1/steward-terminal-residency/guide.md
+document:
+  en: 0bb0e158df8b8f6fa943cf9f8b346fbdedeffc07
+  zh: d8bea6deb2def7c76d5343c439ebf46c6ef7012c
+/:
+  en: c226a60ad064881f
+  zh: c1b6db81df660a34
+/steward-terminal-authorization-and-runtime-retention:
+  en: 91425231e9a64d49
+  zh: 06ff700565a0213e
+/steward-terminal-authorization-and-runtime-retention/change:
+  en: 6d95122cc8e87d64
+  zh: 0e9a8c72052ef4bc
+/steward-terminal-authorization-and-runtime-retention/migration:
+  en: d8c85271e327fd7c
+  zh: 31ae54918783dab1

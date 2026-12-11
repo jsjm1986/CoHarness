@@ -44,7 +44,7 @@ kind: "package-reference"
 
 Markdown 文件链接在现有鉴权文件标签中打开，并从请求的首行开始显示。再次打开同一文件的不同行号只更新导航，不创建第二个资源。链接目标不会改变文件系统权限。
 
-完整的最后一个文本页保留可见内容并禁用“下一页”，包括恰好达到 Host 行数上限的情况。
+完整的最后一个文本页保留可见内容并禁用“下一页”，包括恰好达到 Host 行数上限的情况。文本预览在阅读区两侧等距留白，长行在阅读区内横向滚动。
 
 文件标签按扩展名选择预览正文。Markdown 文件（`md`、`markdown`）累计同样的带版本保护分页，经 `MarkdownText` 渲染且不自动换行。文档开头的 YAML frontmatter（首行 `---` 开始，以 `---` 或 `...` 结束）通过包内 `client.frontmatter-fields.js` 分块在正文上方显示为键值列表；字符串值显示解析后的文本，其他标量、集合与别名保留原始 YAML 写法，无效 YAML 或非映射文档原样显示整个块，空块不显示，未闭合的块仍按 Markdown 渲染。HTML 文件（`html`、`htm`）经 [`preview-readers.ts`](src/client/preview-readers.ts) 的 `readFileBytes` 以 Base64 读取完整源——带版本保护的 `workspaceFiles.readBytes` 窗口按调用方完整文件上限约束——由 [`contract/html/read-relative.ts`](src/client/contract/html/read-relative.ts) 的 `workspaceFileBytes` 解码后打包，收集通过同一授权 Session 和 runtime 目标读取的直接声明相对 `.js` classic 脚本、`.css` 样式表与可识别图片文件。依赖读取限定在 Session 工作区内解析，[`contract/html/pack.ts`](src/client/contract/html/pack.ts) 实施单资源 4 MiB、总量 32 MiB、最多 64 个资源的边界；外部、根相对、module 及 CSS 遍历得到的引用一律不读取。打包后的文档在仅有 `sandbox="allow-scripts"` 的不透明 Blob iframe 中运行；替换或卸载预览即吊销 Blob URL。非法 UTF-8、读取失败或超出限制使预览失败，而不会发布残缺包。PDF 与其余 Office 文件保留各自的文档正文，其余文件继续使用文本或有界 Base64 窗口。
 

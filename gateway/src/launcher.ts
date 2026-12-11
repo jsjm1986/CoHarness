@@ -37,6 +37,29 @@ import { readSystemdShutdownReceipt, signalShutdownOutcome, systemdRuntimeShutdo
 import { renderUserUnit, unitName, type GrantEntry, type SystemdOptions } from './systemd.ts'
 import { DEFAULT_SYSTEMD_PROJECT_SUPERVISOR, readSystemdProjectSupervisor } from './systemd-project-supervisor.ts'
 
+/** Owner-record poll cadence for launchd-owned supervisors, which give the Gateway no child `exit` event. */
+const DARWIN_OWNER_EXIT_POLL_MS = 250
+
+/**
+ * Notify the Gateway when a tracked supervisor leaves `running` so lifecycle cleanup can confirm termination.
+ * @param control - exact-generation controller whose owner record is observed.
+ * @param intervalMs - delay between owner-record reads.
+ * @param tracked - whether the Gateway still owns observation of this handle.
+ * @returns after an exit indication or the end of observation. Read failures are retried while tracked.
+ */
+export function watchLocalOwnerExit(control: LocalRuntimeControl, intervalMs: number, tracked: () => boolean): Promise<void> {
+  return new Promise<void>(resolve => {
+    const poll = (): void => {
+      if (!tracked() || control.hasExited()) { resolve(); return }
+      void control.store.read().then(record => {
+        if (!tracked() || record === undefined || record.phase !== 'running') { resolve(); return }
+        setTimeout(poll, intervalMs).unref()
+      }, () => { if (tracked()) setTimeout(poll, intervalMs).unref(); else resolve() })
+    }
+    setTimeout(poll, intervalMs).unref()
+  })
+}
+
 /** Stable process identity and filesystem facts for one runtime. */
 export interface RuntimeProcessIdentity {
   /** Runtime owner category. */
@@ -71,6 +94,8 @@ export interface RuntimePolicyIdentity extends RuntimeProcessIdentity {
 export interface RuntimeSupervisorIdentity extends RuntimePolicyIdentity {
   /** SHA-256 of the issued bearer; null denotes a stopped or pre-credential legacy assignment. */
   credentialHash: string | null
+  /** Host kernel boot UUID recorded when this generation started; null when absent. */
+  bootId?: string | null
 }
 
 /** Gateway-owned recovery policy pinned before the Runtime imports plugins. */
@@ -105,6 +130,8 @@ export interface InstanceProc {
   hasExited(): boolean
   /** Process-owner exit notification; callers still await termination of any remaining descendants. */
   exited?: Promise<void>
+  /** @param tracked - observation lifetime. @returns when exit is indicated or tracking ends. */
+  observeExit?(tracked: () => boolean): Promise<void>
   /** Optional supervisor-backed liveness probe for processes not owned directly. */
   isAlive?(): Promise<boolean>
 }
@@ -134,6 +161,8 @@ export interface Launcher {
   readonly instancesOutliveGateway: boolean
   /** Read-only proof for every retained generation of this Runtime; omission means quiescence cannot be established. */
   assertQuiescent?(runtime:Pick<RuntimeProcessIdentity,'kind'|'ownerId'|'runtimeKey'>):Promise<void>
+  /** Positively observed host kernel boot UUID for local supervision; persisted alongside generation claim. */
+  kernelBootId?(signal?: AbortSignal): Promise<string>
 }
 
 /** Local driver with independently recoverable generation ownership. */
@@ -146,7 +175,12 @@ export class LocalLauncher implements Launcher {
   constructor(private readonly cfg: GatewayConfig) {}
 
   attach(runtime: RuntimeSupervisorIdentity): InstanceProc {
-    return this.control(runtime)
+    const control = this.control(runtime)
+    return process.platform === 'darwin' ? this.observeDarwinExit(control) : control
+  }
+
+  private observeDarwinExit(control: LocalRuntimeControl): InstanceProc {
+    return Object.assign(control, { observeExit: (tracked: () => boolean) => watchLocalOwnerExit(control, DARWIN_OWNER_EXIT_POLL_MS, tracked) })
   }
 
   async assertQuiescent(runtime:Pick<RuntimeProcessIdentity,'kind'|'ownerId'|'runtimeKey'>):Promise<void>{
@@ -159,7 +193,26 @@ export class LocalLauncher implements Launcher {
     return new LocalRuntimeControl(new LocalRuntimeOwnerStore(nodeControlPaths(this.cfg.stateRoot).localRuntime, {
       node: this.cfg.computeNodeName, kind: runtime.kind, ownerId: runtime.ownerId, runtimeKey: runtime.runtimeKey,
       generation: runtime.generation, credentialHash: runtime.credentialHash,
-    }), this.cfg.readinessTimeoutMs)
+    }), this.cfg.readinessTimeoutMs, undefined, runtime.bootId)
+  }
+
+  /**
+   * Read and cache the current host kernel boot UUID, pruning superseded stopped
+   * earlier-boot owner records once per Gateway process.
+   * @param signal - optional launch cancellation signal.
+   * @returns canonical kernel boot UUID.
+   */
+  async kernelBootId(signal?: AbortSignal): Promise<string> {
+    if (this.cachedBootId !== undefined) return this.cachedBootId
+    const bootId = await localKernelBootId(signal).catch((error: unknown) => {
+      if (signal?.aborted) throw new RuntimeCapacityError('cancelled')
+      throw error
+    })
+    this.cachedBootId = bootId
+    await pruneSupersededPreviousBootRecords(nodeControlPaths(this.cfg.stateRoot).localRuntime, bootId).catch((error: unknown) => {
+      console.warn('[gateway] superseded previous-boot Runtime record cleanup failed', { error })
+    })
+    return bootId
   }
 
   /**
@@ -172,17 +225,7 @@ export class LocalLauncher implements Launcher {
     const previous = this.homes.get(runtime.dshHome)
     if (previous !== undefined) { await previous.terminate(0); this.homes.delete(runtime.dshHome) }
     timing?.mark('localBootIdStarted')
-    let bootId = this.cachedBootId
-    if (bootId === undefined) {
-      bootId = await localKernelBootId(runtime.signal).catch((error: unknown) => {
-        if (runtime.signal?.aborted) throw new RuntimeCapacityError('cancelled')
-        throw error
-      })
-      this.cachedBootId = bootId
-      await pruneSupersededPreviousBootRecords(nodeControlPaths(this.cfg.stateRoot).localRuntime, bootId).catch((error: unknown) => {
-        console.warn('[gateway] superseded previous-boot Runtime record cleanup failed', { error })
-      })
-    }
+    const bootId = await this.kernelBootId(runtime.signal)
     timing?.mark('localBootIdReady')
     const control = this.control(runtime)
     const lease = await control.store.acquire()
@@ -312,7 +355,7 @@ export class LocalLauncher implements Launcher {
       if (runtime.signal?.aborted) throw new RuntimeCapacityError('cancelled')
       await lease.close()
       this.homes.set(runtime.dshHome, control)
-      return exited === undefined ? control : Object.assign(control, { exited })
+      return exited === undefined ? this.observeDarwinExit(control) : Object.assign(control, { exited })
     } catch (error) {
       const failures: unknown[] = [error]
       try { if (supervisor?.connected) supervisor.disconnect() } catch (failure) { failures.push(failure) }

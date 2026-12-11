@@ -27,6 +27,9 @@ import { GatewayPluginManagement } from './plugin-management.ts'
 import { GatewayTerminalManagement } from './terminal-management.ts'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
+import { Context } from '@deepseek-ai/cordis'
+import { credentialRef } from '@deepseek-ai/dsh-credentials'
+import { LocalCredentialProvider } from '@deepseek-ai/dsh-credentials-local'
 import { DOCUMENT_STORE_UNAVAILABLE_CODE, UserDocError } from '@deepseek-ai/dsh-userdoc'
 import { prepareStewardWorktree } from './steward-worktree.ts'
 import type { Server } from 'node:http'
@@ -81,7 +84,8 @@ import type { PostgresRuntimeContext } from './postgres/runtime-context.ts'
 import { PostgresSshTargetService } from './postgres/ssh-target-service.ts'
 import { PostgresMaintenanceService, type WriteGateVerdict } from './postgres/maintenance-service.ts'
 import { PostgresBackupService } from './postgres/backup-service.ts'
-import { RemoteDesktopService } from './remote-desktop-service.ts'
+import { RemoteDesktopService, RemoteDesktopServiceError } from './remote-desktop-service.ts'
+import { GatewayDesktopBroker } from './remote-desktop-broker.ts'
 import { remoteDesktopAdministration } from './postgres/remote-desktop-administration.ts'
 import { createDeploymentCommands } from './deployment-commands.ts'
 import { PostgresDeploymentBackups } from './postgres/deployment-backups.ts'
@@ -590,8 +594,19 @@ const poolUsage = (source: typeof pool) => ({
 })
 const releaseAssets = ReleaseAssets.forConfig(cfg)
 const remoteDesktop = new RemoteDesktopService(cfg.remoteDesktopDir, remoteDesktopAdministration(context), undefined, context.organizationId)
-const managedRemoteDesktop = cfg.launcher === 'systemd' && cfg.remoteDesktopEnabled ? remoteDesktop : undefined
-await managedRemoteDesktop?.prepareRuntimeStore()
+const managedRemoteDesktop = cfg.remoteDesktopEnabled ? remoteDesktop : undefined
+if (cfg.launcher === 'systemd') await managedRemoteDesktop?.prepareRuntimeStore()
+const desktopCredentials = new Context()
+const loadDesktopCredentials = () => desktopCredentials.plugin(LocalCredentialProvider, {})
+let desktopCredentialFiber: ReturnType<typeof loadDesktopCredentials> | undefined
+const remoteDesktopBroker = managedRemoteDesktop === undefined ? undefined : new GatewayDesktopBroker(async (ref, signal) => {
+  try {
+    await (desktopCredentialFiber ??= loadDesktopCredentials())
+    return (await desktopCredentials.credentials.resolve(credentialRef(ref), undefined, signal))?.value
+  } catch {
+    throw new RemoteDesktopServiceError(503, 'remote-desktop-node-credentials-unavailable')
+  }
+})
 const deps: GatewayDeps = {
   revalidateOnComputer:token=>auth.validateOnComputer(token),
   qualifyStreamOnComputer: token => auth.qualifyForStreamOnComputer(token, pool),
@@ -884,6 +899,7 @@ const server = createGatewayServer(deps, {
   admin: createAdminApiHandler(deps, documentAdmin, invalidateAccess),
   runtime: createRuntimeApiHandler({
     remoteDesktop: managedRemoteDesktop,
+    remoteDesktopBroker,
     executionIdentity,
     executionWriteEpoch: baselineWriteEpoch,
     resourceStatusWaitMs: cfg.runtimeRequestTimeoutMs >= 2 * cfg.resourceBudget.sampleMs ? cfg.resourceBudget.sampleMs : 0,
@@ -1228,6 +1244,8 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
     () => progressSweepTask.wait(),
   ])
   await settle([() => proxyHandlers.close()])
+  await settle([() => remoteDesktopBroker?.dispose()])
+  await settle([() => desktopCredentialFiber?.dispose()])
   await settle([async () => {
     if (deadlineExpired) return
     if (!cfg.drainRuntimesOnShutdown) {

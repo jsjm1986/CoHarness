@@ -84,6 +84,25 @@ describe('RemoteDesktopService', () => {
     }, 7)).rejects.toMatchObject({ status: 400 })
   })
 
+  it('resolves a managed endpoint for the current organization and granted level', async () => {
+    const svc = await service('detected', 'organization-a')
+    const target = { nodeId: 'mac-mini' }
+    const endpoint = { host: '127.0.0.1', port: 5900, username: 'desktop', passwordRef: 'FIXTURE_DESKTOP' }
+    await svc.saveEndpoints([{ ...target, ...endpoint }], 7)
+    const grant = await svc.createGrant({ principal: 'alice', target, level: 'view', recording: false }, 7)
+    const signal = new AbortController().signal
+    const request = { target, level: 'view' as const }
+    await expect(svc.managedEndpoint('organization-a', 'alice', request, signal)).resolves.toEqual(endpoint)
+    await expect(svc.managedEndpoint('organization-b', 'alice', request, signal)).rejects.toMatchObject({ status: 403 })
+    await expect(svc.managedEndpoint('organization-a', 'bob', request, signal)).rejects.toMatchObject({ status: 403 })
+    await expect(svc.managedEndpoint('organization-a', 'alice', { ...request, level: 'control' }, signal)).rejects.toMatchObject({ status: 403 })
+    await svc.revoke(grant.id, 7)
+    await expect(svc.managedEndpoint('organization-a', 'alice', request, signal)).rejects.toMatchObject({ status: 403 })
+    await writeFile(join(svc.dir, 'grants.jsonl'), JSON.stringify({ ...grant, scope: { kind: 'invalid' } }) + '\n')
+    await expect(svc.managedEndpoint('organization-a', 'alice', request, signal))
+      .rejects.toMatchObject({ status: 503, message: 'remote-desktop-grants-invalid' })
+  })
+
   it('tails the provider audit file', async () => {
     const svc = await service()
     const attach = { kind: 'attach', principal: 'alice', at: 1, legacyDetail: 'retained' }

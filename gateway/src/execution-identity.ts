@@ -377,18 +377,19 @@ async function eligibleActors(nodeId: string, client: PoolClient, subject: Execu
     return result.rows
   }
   const { schema, db } = subject.storage
-  let nodeProjectGate: { steward_ok: boolean; members: Array<{ user_id: string; access_mode: string }> } | undefined
+  let nodeProjectGate: { steward: boolean; steward_ok: boolean; members: Array<{ user_id: string; access_mode: string }> } | undefined
   if (schema === 'node_content') {
     const gate = await client.query<{
+      steward: boolean
       steward_ok: boolean
       members: Array<{ user_id: string; access_mode: string }>
     }>(`WITH project_check AS MATERIALIZED (
-        SELECT (p.kind='standard' OR (
+        SELECT p.kind='steward' AS steward,(p.kind='standard' OR (p.steward_node_id=$4 AND (
             SELECT count(*) FROM harness.steward_access_policies sp
             JOIN harness.memberships m ON m.organization_id=sp.organization_id AND m.user_id=sp.user_id
             WHERE sp.organization_id=p.organization_id AND sp.node_id=$4 AND sp.enabled
               AND sp.user_id=ANY($3::uuid[]) AND m.role='admin'
-          )=cardinality($3::uuid[])) AS steward_ok
+          )=cardinality($3::uuid[]))) AS steward_ok
         FROM harness.projects p
         JOIN harness.project_content_placement b
           ON (b.organization_id,b.project_id)=(p.organization_id,p.id)
@@ -399,7 +400,7 @@ async function eligibleActors(nodeId: string, client: PoolClient, subject: Execu
         SELECT pm.user_id,pm.access_mode FROM harness.project_members pm
         WHERE pm.organization_id=$1 AND pm.project_id=$2 AND pm.user_id=ANY($3::uuid[])
         FOR SHARE OF pm
-      ) SELECT project_check.steward_ok,
+      ) SELECT project_check.steward,project_check.steward_ok,
         COALESCE((SELECT jsonb_agg(jsonb_build_object('user_id',m.user_id,'access_mode',m.access_mode)) FROM members m),'[]'::jsonb) AS members
         FROM project_check`,
     [subject.organizationId, subject.projectInternalId, actorIds, nodeId,
@@ -430,36 +431,40 @@ async function eligibleActors(nodeId: string, client: PoolClient, subject: Execu
   if (session === undefined) throw new ExecutionIdentityError(403, 'execution Session is not writable in this runtime')
   // Steward policy writers serialize with the actor locks held by this transaction.
   let projectMembers: Array<{ user_id: string; access_mode: string }>
+  let steward: boolean
   if (nodeProjectGate !== undefined) {
     if (!nodeProjectGate.steward_ok) throw new ExecutionIdentityError(403, 'project execution qualification is unavailable')
     projectMembers = nodeProjectGate.members
+    steward = nodeProjectGate.steward
   } else {
     const gate = await client.query<{
+      steward: boolean
       steward_ok: boolean
       members: Array<{ user_id: string; access_mode: string }>
     }>(`WITH project_check AS MATERIALIZED (
-        SELECT (p.kind='standard' OR (
+        SELECT p.kind='steward' AS steward,(p.kind='standard' OR (p.steward_node_id=$4 AND (
           SELECT count(*) FROM harness.steward_access_policies sp
           JOIN harness.memberships m ON m.organization_id=sp.organization_id AND m.user_id=sp.user_id
           WHERE sp.organization_id=p.organization_id AND sp.node_id=$4 AND sp.enabled
             AND sp.user_id=ANY($3::uuid[]) AND m.role='admin'
-        )=cardinality($3::uuid[])) AS steward_ok
+        )=cardinality($3::uuid[]))) AS steward_ok
         FROM harness.projects p
         WHERE p.organization_id=$1 AND p.id=$2 AND p.status='active'
       ), members AS MATERIALIZED (
         SELECT pm.user_id,pm.access_mode FROM harness.project_members pm
         WHERE pm.organization_id=$1 AND pm.project_id=$2 AND pm.user_id=ANY($3::uuid[])
         FOR SHARE OF pm
-      ) SELECT project_check.steward_ok,
+      ) SELECT project_check.steward,project_check.steward_ok,
         COALESCE((SELECT jsonb_agg(jsonb_build_object('user_id',m.user_id,'access_mode',m.access_mode)) FROM members m),'[]'::jsonb) AS members
         FROM project_check`, [subject.organizationId, subject.projectInternalId, actorIds, nodeId])
     const row = gate.rows[0]
     if (row === undefined || !row.steward_ok) throw new ExecutionIdentityError(403, 'project execution qualification is unavailable')
     projectMembers = row.members
+    steward = row.steward
   }
   if (capability === 'memory' && session.visibility === 'private') throw new ExecutionIdentityError(403, 'project memory is read-only in private conversations')
   const writers = new Set(projectMembers.filter(row => row.access_mode === 'rw').map(row => row.user_id))
-  if (result.rows.some(actor => (capability === 'desktop' || capability === 'user-terminal' || actor.role !== 'admin') && (!writers.has(actor.id)
+  if (result.rows.some(actor => (capability === 'desktop' || capability === 'user-terminal' || actor.role !== 'admin') && (!(capability === 'user-terminal' && steward) && !writers.has(actor.id)
     || (session.visibility === 'private' && session.creator_user_id !== actor.id)))) {
     throw new ExecutionIdentityError(403, 'an execution actor cannot write this Session')
   }
@@ -1365,8 +1370,19 @@ export class GatewayExecutionIdentity {
   }
 
   private async terminalRevisions(client: PoolClient, subject: ExecutionRuntimeSubject, actor: string): Promise<{ user: string; project: string }> {
-    const rows = await client.query<{ user_id: string | null; revision: string }>(`SELECT user_id,revision::text FROM harness.terminal_access_policies
-      WHERE organization_id=$1 AND (user_id=$2 OR project_id=$3) AND node_id=$4 AND enabled FOR SHARE`,
+    const rows = await client.query<{ user_id: string | null; revision: string }>(`WITH terminal_policies AS MATERIALIZED (
+        SELECT t.user_id,t.revision::text FROM harness.terminal_access_policies t
+        WHERE t.organization_id=$1 AND t.node_id=$4 AND t.enabled
+          AND (t.user_id=$2 OR (t.project_id=$3 AND EXISTS (
+            SELECT 1 FROM harness.projects p WHERE p.organization_id=$1 AND p.id=$3 AND p.kind='standard')))
+        FOR SHARE OF t
+      ), steward_policy AS MATERIALIZED (
+        SELECT NULL::uuid AS user_id,s.revision::text FROM harness.steward_access_policies s
+        JOIN harness.projects p ON p.organization_id=s.organization_id AND p.id=$3
+          AND p.kind='steward' AND p.steward_node_id=$4 AND p.status='active'
+        WHERE s.organization_id=$1 AND s.user_id=$2 AND s.node_id=$4 AND s.enabled
+        FOR SHARE OF s
+      ) SELECT * FROM terminal_policies UNION ALL SELECT * FROM steward_policy`,
     [subject.organizationId,actor,subject.projectInternalId ?? null,this.nodeId])
     const user = rows.rows.find(row => row.user_id === actor)?.revision
     const project = subject.target.kind === 'user' ? '0' : rows.rows.find(row => row.user_id === null)?.revision

@@ -165,6 +165,7 @@
   "startup-auto-selection.e2e.ts": "lifecycle",
   "startup-rpc-budget.e2e.ts": "lifecycle",
   "stats-paged-history.e2e.ts": "workbench",
+  "steward-rescue-directory.e2e.ts": "shell",
   "steering.e2e.ts": "conversation",
   "subagent-conversation.e2e.ts": "subagent",
   "subagent-interrupt-ui.e2e.ts": "subagent",

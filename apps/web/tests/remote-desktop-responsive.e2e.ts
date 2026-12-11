@@ -3,15 +3,16 @@ import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Browser } from 'playwright'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { RpcId } from '@deepseek-ai/dsh-host-apiproxy/api'
 import type {} from '@deepseek-ai/dsh-host-apiproxy'
 import type {} from '@deepseek-ai/dsh-workspace'
 import type {} from '@deepseek-ai/dsh-remote-desktop'
+import { VncRemoteDesktop } from '@deepseek-ai/dsh-remote-desktop-vnc'
 import type {} from '@deepseek-ai/dsh-api-remote-desktop-controller'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
-import { launchWebScaffold, watchConsole, type WebScaffold } from './scaffold.ts'
+import { captureStableAria, compareOrRefreshGolden, launchWebScaffold, watchConsole, webSnapshotMode, type WebScaffold } from './scaffold.ts'
 import { responsiveBrowser, responsiveBrowserName, responsiveMobileEmulation, responsiveViewports, expectViewportFit } from './responsive-browser.ts'
 import { startRfbFixture, type RfbFixture } from './rfb-fixture.ts'
 import { saveFailureShot } from './support.ts'
@@ -24,6 +25,48 @@ const SCENARIOS = [
   ...responsiveViewports.flatMap(viewport => MODES.map(mode => ({ ...viewport, mode, frameWidth: undefined as number | undefined }))),
   ...[600, 768, 1024].map(frameWidth => ({ name: `embedded-${frameWidth}`, width: 1280, height: 900, mode: 'control' as const, frameWidth })),
 ]
+
+it('renders a Gateway-authenticated desktop through the actual browser attachment', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'dsh-rfb-gateway-'))
+  onTestFinished(() => rm(directory, { recursive: true, force: true }))
+  const overlay = join(directory, 'desktop.yml')
+  await writeFile(overlay, '- id: remote-desktop-vnc\n  disabled: true\n')
+  const ticket = 't'.repeat(43)
+  const peer = await startRfbFixture(false, ticket)
+  onTestFinished(() => peer.close())
+  const scaffold = await launchWebScaffold({ extraOverlayPath: overlay })
+  onTestFinished(() => scaffold.close())
+  const scope = scaffold.ctx.isolate('gatewayRuntime')
+  const reserve = vi.fn(async () => Response.json({ port: peer.port, ticket }))
+  scope.provide('gatewayRuntime', { interactive: () => ({ assertion: 'fixture-actor' }), request: reserve } as never)
+  const target = { nodeId: 'gateway-screen' }
+  const provider = scope.plugin(VncRemoteDesktop, {
+    gatewayAuthentication: true, endpoints: [{ ...target, host: peer.host, port: peer.port, passwordRef: 'FIXTURE_GATEWAY_VNC' }],
+  })
+  onTestFinished(() => provider.dispose())
+  await provider
+  const actor = { principal: 'local-operator', admin: true }
+  await scaffold.ctx.remoteDesktop.grant({ target, principal: actor.principal, level: 'view', scope: { kind: 'machine' },
+    recording: false, grantedBy: actor.principal }, actor)
+  const created = await scaffold.ctx.apiProxy.sessions.create({ rpcId: RpcId('desktop-gateway-create'),
+    payload: { sessionId: SESSION, cwd: scaffold.workspaceCwd } })
+  if (!created.result.ok) throw new Error(created.result.error.message)
+  await (await scaffold.ctx.workspaceRegistry.create(scaffold.workspaceCwd)).attachSession(SESSION)
+  const browser = await responsiveBrowser.launch()
+  onTestFinished(() => browser.close())
+  const page = await browser.newPage({ viewport: { width: 1200, height: 800 }, locale: 'en-US' })
+  await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
+  await page.getByRole('button', { name: 'Open right sidebar', exact: true }).click()
+  await page.locator('[data-sidebar-right-guide-entry="remoteDesktop"]').getByRole('button', { name: /^Connect to a remote desktop/ }).click()
+  await page.getByRole('menuitem', { name: /gateway-screen/ }).click()
+  await page.getByRole('button', { name: 'Confirm and connect', exact: true }).click()
+  await expect.poll(() => peer.initialized).toBe(1)
+  const canvas = page.locator('[data-sidebar-right-panel] canvas').last()
+  await expect.poll(() => canvas.evaluate((node: HTMLCanvasElement) => node.getContext('2d')?.getImageData(0, 0, 1, 1).data[3])).toBe(255)
+  expect(reserve).toHaveBeenCalledOnce()
+  await compareOrRefreshGolden(join(import.meta.dirname, 'expected', 'remote-desktop-gateway', 'connected.expected.md'),
+    await captureStableAria(page, 'div[data-sidebar-right-tab]:has(canvas)', scaffold.workspaceCwd), webSnapshotMode())
+}, 90_000)
 
 describe('web e2e: responsive remote desktop', () => {
   let scaffold: WebScaffold

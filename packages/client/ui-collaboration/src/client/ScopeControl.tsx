@@ -356,6 +356,10 @@ export function ScopeControl({
   const environment = context.environment
   const selectDestination = (destination: SpaceDestination): void => {
     setOpen(false)
+    if (destination.project?.rescueUrl !== undefined) {
+      window.open(destination.project.rescueUrl, '_blank', 'noopener,noreferrer')
+      return
+    }
     if (!destination.current) void switchScope(destination.target)
   }
   const destinationName = (destination: SpaceDestination): string => {
@@ -363,6 +367,7 @@ export function ScopeControl({
     return t('scope.personal')
   }
   const destinationState = (destination: SpaceDestination): ReactNode => {
+    if (destination.project?.rescueUrl !== undefined) return <Tag tone="quiet" className={css.stateTag}>{t('scope.rescueEntry')}</Tag>
     const status = destination.state
     if (status === undefined) return null
     // Resting states stay quiet text; only degraded reachability earns a

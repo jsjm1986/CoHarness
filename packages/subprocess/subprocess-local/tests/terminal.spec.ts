@@ -667,6 +667,29 @@ describe('LocalTerminalHandle', () => {
     await waiting
   })
 
+  it('stops the shell and rechecks a captured descendant that outlives the initial sweep', async () => {
+    vi.useFakeTimers()
+    const pty = new FakePty()
+    const inspector = new FakeInspector()
+    const descendant = { pid: 124, started: 'child' }
+    inspector.members = [descendant]
+    inspector.alive.add(descendant.pid)
+    inspector.removeOnSignal = false
+    pty.onKill = () => { inspector.root = undefined; inspector.members = [] }
+    const signalProcess = inspector.signalProcess.bind(inspector)
+    inspector.signalProcess = (identity, signal) => {
+      signalProcess(identity, signal)
+      if (pty.kills.length > 0) inspector.alive.delete(identity.pid)
+    }
+    const released = vi.fn()
+    const handle = new LocalTerminalHandle(pty.asPty(), inspector, 10, 'darwin', undefined, undefined, undefined, released)
+
+    await Promise.all([handle.terminate(), vi.advanceTimersByTimeAsync(50)])
+    expect(pty.kills).toEqual(['SIGTERM'])
+    expect(inspector.processes).toEqual([[124, 'SIGTERM'], [124, 'SIGKILL'], [124, 'SIGTERM']])
+    expect(released).toHaveBeenCalledOnce()
+  })
+
   it('cleans a same-session descendant after the top-level shell exits naturally', async () => {
     const pty = new FakePty()
     const inspector = new FakeInspector()
@@ -827,18 +850,52 @@ describe('LocalTerminalHandle', () => {
 
   it('contains process races while reporting surviving descendants', async () => {
     const pty = new FakePty()
-    pty.throwKill = true
     const inspector = new FakeInspector()
     inspector.members = [{ pid: 124, started: 'child' }]
     inspector.alive.add(124)
     inspector.throwProcess = true
     const handle = makeHandle(pty, inspector, 1)
     await expect(handle.terminate()).rejects.toThrow('surviving pids: 124')
+    expect(pty.kills).toEqual(['SIGTERM'])
   })
 })
 
 describe('LocalTerminalHandle on Windows', () => {
   const win32 = 'win32' as NodeJS.Platform
+
+  it('uses the reported shell PID and a bare node-pty kill during host exit', async () => {
+    const pty = new FakePty()
+    pty.pid = 0
+    const inspector = new FakeInspector()
+    inspector.root = undefined
+    const kill = vi.spyOn(pty, 'kill')
+    const handle = new LocalTerminalHandle(pty.asPty(), inspector, 10, win32)
+    pty.pid = 123
+
+    handle.terminateForHostExit()
+
+    expect(handle.pid).toBe(123)
+    expect(kill).toHaveBeenCalledExactlyOnceWith(undefined)
+    expect(inspector.processes).toEqual([])
+    await expect(handle.waitForWindowsPid()).resolves.toBe(true)
+    await handle.terminate()
+  })
+
+  it('does not capture a root identity for a PID reported after console exit', async () => {
+    const pty = new FakePty()
+    pty.pid = 0
+    const inspector = new FakeInspector()
+    inspector.captureTerminalRoot = vi.fn(() => () => true)
+    const handle = new LocalTerminalHandle(pty.asPty(), inspector, 10, win32)
+    pty.emitExit()
+    await handle.done
+    pty.pid = 123
+
+    await expect(handle.waitForWindowsPid()).resolves.toBe(true)
+    expect(handle.running).toBe(false)
+    expect(inspector.captureTerminalRoot).not.toHaveBeenCalled()
+    await handle.terminate()
+  })
 
   it('delivers SIGINT as a Ctrl-C input write without inspector signalling', async () => {
     const pty = new FakePty()
@@ -947,6 +1004,25 @@ describe('LocalTerminalHandle on Windows', () => {
     await handle.terminate()
     expect(pty.kills).toHaveLength(1)
     expect(inspector.processes).toEqual([])
+  })
+
+  it('reports unconfirmed cleanup when the native shell supplies neither a PID nor an exit', async () => {
+    vi.useFakeTimers()
+    const pty = new FakePty()
+    pty.pid = 0
+    pty.autoExitOnKill = false
+    const inspector = new FakeInspector()
+    inspector.root = undefined
+    const handle = new LocalTerminalHandle(pty.asPty(), inspector, 10, win32)
+    const failed = expect(handle.terminate()).rejects.toThrow('Windows shell identity and exit are unconfirmed')
+
+    await vi.advanceTimersByTimeAsync(6_020)
+    await failed
+    expect(pty.kills).toHaveLength(1)
+    expect(inspector.processes).toEqual([])
+
+    pty.emitExit()
+    await handle.terminate()
   })
 })
 

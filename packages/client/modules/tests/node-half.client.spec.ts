@@ -725,9 +725,10 @@ describe('client bundle activation', () => {
     expect((await routeRequest(route, first)).status).toBe(200)
     expect((await routeRequest(route, second)).status).toBe(200)
 
-    writeFileSync(clientPath, 'module.exports = { generation: 3 }\n')
+    writeFileSync(clientPath, 'module.exports = { generation: 3000 }\n')
     service.rebuilt(packageName)
     const third = service.graph().batches[0]!.url
+    expect([first, second]).not.toContain(third)
     expect((await routeRequest(route, first)).status).toBe(404)
     expect((await routeRequest(route, second)).status).toBe(200)
     expect((await routeRequest(route, third)).status).toBe(200)

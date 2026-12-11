@@ -32,6 +32,7 @@ async function fixture(count: number, terminate: (id: number) => Promise<Runtime
       .mockResolvedValueOnce(targets.slice(0, initiallyKnown)),
     generationOf: async (target) => generations.get(target.id)!,
     credentialHashOf: async () => 'a'.repeat(64),
+    bootIdOf: async () => null,
     stateOf: async (target) => states.get(target.id)!,
     markStopping: async (target, generation, reason) => {
       expect(reason).toBe('shutdown')
@@ -49,9 +50,10 @@ async function fixture(count: number, terminate: (id: number) => Promise<Runtime
     owner: async (target): ReturnType<InstanceRepository['owner']> => ({
       kind: 'project', id: target.id, username: `project-${target.id}`, homePath: root,
     }),
+    projectKindOf: vi.fn<NonNullable<InstanceRepository['projectKindOf']>>().mockResolvedValue('standard'),
     portOf: async (target) => 43_000 + target.id,
   } satisfies Pick<InstanceRepository, 'initialize' | 'resolveTarget' | 'activeTargets' | 'generationOf' | 'credentialHashOf' | 'stateOf'
-    | 'markStopping' | 'markStopped' | 'snapshotOf' | 'owner' | 'portOf'>
+    | 'markStopping' | 'markStopped' | 'snapshotOf' | 'owner' | 'projectKindOf' | 'portOf' | 'bootIdOf'>
   const attach = vi.fn<NonNullable<Launcher['attach']>>((identity) => ({
     hasExited: () => false,
     terminate: () => terminate(identity.ownerId),
@@ -65,6 +67,31 @@ async function fixture(count: number, terminate: (id: number) => Promise<Runtime
   })
   return { manager, states, generations, repository, attach, targets }
 }
+
+it('retains the resident steward during a node drain while ordinary projects stop', async () => {
+  const terminated: number[] = []
+  const f = await fixture(2, async id => { terminated.push(id); return 'confirmed' })
+  f.repository.projectKindOf.mockImplementation(async target => target.id === 1 ? 'steward' : 'standard')
+  const report = await f.manager.drainForShutdown().completion
+  expect(report).toMatchObject({ succeeded: true, runtimes: [
+    { target: f.targets[0], generation: 101, state: 'retained' },
+    { target: f.targets[1], generation: 102, state: 'stopped', shutdownOutcome: 'confirmed' },
+  ] })
+  expect(terminated).toEqual([2])
+  expect(f.states.get(1)).toBe('ready')
+})
+
+it.each(['stop', 'withStopped', 'drainSurvivors'] as const)('protects the steward from %s without cancelling or terminating it', async action => {
+  const terminate = vi.fn(async () => 'confirmed' as const)
+  const f = await fixture(1, terminate)
+  f.repository.projectKindOf.mockResolvedValue('steward')
+  const operation = vi.fn(async () => {})
+  if (action === 'drainSurvivors') await f.manager.drainSurvivors()
+  else await expect(action === 'stop' ? f.manager.stop(f.targets[0]!) : f.manager.withStopped(f.targets[0]!, operation)).rejects.toMatchObject({ code: 'steward-reserved' })
+  expect(operation).not.toHaveBeenCalled()
+  expect(terminate).not.toHaveBeenCalled()
+  expect(f.states.get(1)).toBe('ready')
+})
 
 it('collects every exact generation despite failed or uncertain stops in earlier batches', async () => {
   const outcomes = ['confirmed', 'failed', 'timeout', 'forced', 'unconfirmed', 'confirmed', 'throws', 'confirmed', 'confirmed', 'confirmed'] as const

@@ -322,8 +322,6 @@ export class LocalSubprocessRuntime extends SubprocessRuntime {
     return { platform, ...defaultShell === undefined ? {} : { defaultShell } }
   }
 
-  // Local PTY allocation is synchronous, but the provider contract permits remote asynchronous allocation.
-  // oxlint-disable-next-line typescript/require-await -- Preserve promise rejection semantics at the async provider contract.
   protected override async spawnTerminalProcess(spec: SubprocessTerminalSpawnSpec): Promise<SubprocessTerminalHandle> {
     const file = spec.argv[0]
     if (file === undefined || file.length === 0) {
@@ -403,6 +401,18 @@ export class LocalSubprocessRuntime extends SubprocessRuntime {
       this.retireHostExitIfQuiescent()
     }
     void handle.done.then(release, release).catch(() => {})
+    if (platform === 'win32') {
+      try {
+        if (!await handle.waitForWindowsPid(spec.signal)) {
+          throw new SubprocessError('subprocess-local: Windows terminal exited or timed out before reporting its shell PID', 'SUBPROCESS_SPAWN_FAILED')
+        }
+        if (this.retiring) throw new SubprocessError('subprocess-local: terminal provider is stopping', 'SUBPROCESS_SPAWN_FAILED')
+      } catch (error) {
+        try { await handle.terminate() }
+        catch (cleanupError) { throw new AggregateError([error, cleanupError], 'Windows terminal allocation and cleanup failed') }
+        this.rejectAfterCleanup(error)
+      }
+    }
     return handle
   }
 }

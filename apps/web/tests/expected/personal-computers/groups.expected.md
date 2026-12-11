@@ -5,7 +5,6 @@
     - text: Compute computer
   - button "New conversation":
     - img
-  - paragraph: "Session list read {{duration}}"
   - tree "Sessions":
     - treeitem "Compute work New session in Compute work" [expanded]:
       - img

@@ -21,6 +21,8 @@ export interface ProjectScopeView {
   origin?: 'admin' | 'user'
   /** Reserved space category; `steward` marks the resident maintenance space. */
   kind?: 'standard' | 'steward'
+  /** Credential-free independent HTTPS entry for an admitted steward's node; absent keeps the managed entry. */
+  rescueUrl?: string
   owner?: { id: number; username: string; displayName: string } | null
   uiThemePolicy?: ProjectThemePolicy
 }

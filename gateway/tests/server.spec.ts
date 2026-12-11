@@ -1896,6 +1896,46 @@ describe('gateway server', () => {
     } finally { await pool.end() }
   })
 
+  it('publishes configured rescue discovery only for an admitted administrator steward on the exact node', async () => {
+    const { deps, base } = await setup({}, {}, undefined, conversationEnvironment)
+    deps.runtimeCatalog = { pageForAccount: async () => ({ items: [conversationEnvironment], nextCursor: null }),
+      pageForAdministrator: async () => ({ items: [conversationEnvironment], nextCursor: null }), resolveForAccount: async () => conversationEnvironment }
+    const ensure = vi.spyOn(deps.instances, 'ensureRunning')
+    installProjectCollaboration(deps)
+    const node = randomUUID() as RuntimeNodeId, other = randomUUID() as RuntimeNodeId
+    deps.cfg.steward.rescueUrls = new Map([[node, { publicUrl: 'https://rescue.example.test/', fallbackUrl: 'https://tunnel.example.test/' }]])
+    deps.collaboration!.projectsForUser = async () => [
+      { projectId: 991, name: 'Steward', path: '/steward', mode: 'rw', nodeId: node, kind: 'steward', owner: null, origin: 'admin', uiThemePolicy: 'follow-user' },
+      { projectId: 992, name: 'Other steward', path: '/elsewhere', mode: 'rw', nodeId: other, kind: 'steward', owner: null, origin: 'admin', uiThemePolicy: 'follow-user' },
+      { projectId: 993, name: 'Standard', path: '/standard', mode: 'rw', nodeId: node, kind: 'standard', owner: null, origin: 'admin', uiThemePolicy: 'follow-user' },
+    ]
+    const cookie = await login(base, 'root-admin', 'pw-12345678')
+    const response = await fetch(`${base}/account/api/context`, { headers: { cookie } })
+    expect(response.status).toBe(200)
+    const body = await response.json() as { projects: Array<{ projectId: number; rescueUrl?: string }> }
+    expect(body.projects.map(project => [project.projectId, project.rescueUrl])).toEqual([
+      [991, 'https://rescue.example.test/'], [992, undefined], [993, undefined],
+    ])
+    const directory = await fetch(`${base}/?environments=1`, { headers: { cookie } })
+    const html = await directory.text()
+    expect(directory.status, html).toBe(200)
+    expect(html).toContain('独立维护入口')
+    expect(html).toContain('href="https://rescue.example.test/"')
+    expect(html).toContain('href="https://tunnel.example.test/"')
+    expect(ensure).not.toHaveBeenCalled()
+    const memberUser = await deps.users.create({ username: 'rescue-member', password: 'pw-12345678', role: 'user' })
+    await deps.users.changeOwnPassword(memberUser.id, 'pw-12345678')
+    const memberCookie = await login(base, 'rescue-member', 'pw-12345678')
+    const member = await fetch(`${base}/?environments=1`, { headers: { cookie: memberCookie } })
+    expect(member.status).toBe(200)
+    expect(await member.text()).not.toContain('https://rescue.example.test/')
+    deps.collaboration!.projectsForUser = async () => []
+    const deniedDirectory = await fetch(`${base}/?environments=1`, { headers: { cookie } })
+    expect(await deniedDirectory.text()).not.toContain('https://rescue.example.test/')
+    const revoked = await fetch(`${base}/account/api/context`, { headers: { cookie } })
+    expect(await revoked.json()).toMatchObject({ projects: [] })
+  })
+
   it('uses authorized remote project owner metadata from a legacy scope directory', async () => {
     const { deps, base } = await setup()
     installProjectCollaboration(deps)

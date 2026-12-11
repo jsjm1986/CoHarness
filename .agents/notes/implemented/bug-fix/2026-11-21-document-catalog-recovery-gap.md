@@ -23,3 +23,5 @@ The [local journal](../../../../packages/attachment/userdoc-local/src/projection
 ## Consequences
 
 Existing upload manifests, files and retained journal records survive the refusal. Downloads still use current authorization and filesystem identity. The document manager keeps the completed files visible and asks the user to contact an administrator before continuing. Recovery requires the missing records for the same root. Once those records are available, confirmation of the same upload can finish through ordinary delivery.
+
+When original projection rows are unavailable, an operator may recover a provable current personal document record from the protected identity database and its matching physical file. Verify the previous catalog state, immutable incarnation, owner, and retained journal before accepting the locally acknowledged prefix. Keep the existing history and record the recovered revision and unavailable sequence range in the same transaction as its checkpoint. Delivery still validates and acknowledges every retained change after that checkpoint.

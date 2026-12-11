@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-10-29-incomplete-process-group-observation.md
 document:
-  en: 8d05c70b1165a3704667de39bd8f413c86cfd998
-  zh: 97220f248556ea335c6ffd9fa564f7a7e1ac5ec6
+  en: bfc80f3c1c38ae90a6a35ef95d84b5cc65372fb5
+  zh: 8dded2a245014aba2aad2a0eaee83f984f714fb6
 /agent-note-incomplete-process-tables-retain-group-ownership:
   en: 1bcc3b84f8511765
   zh: 253e8f5918f35801
@@ -12,8 +12,8 @@ document:
   en: 98e31126330b2c1f
   zh: 4f7c88e763678d98
 /agent-note-incomplete-process-tables-retain-group-ownership/decision:
-  en: 57d2269d3dd09fc9
-  zh: 580a2d90a21d4320
+  en: 57381d794a89f733
+  zh: 7019f5d1094e0e8b
 /agent-note-incomplete-process-tables-retain-group-ownership/alternatives-considered:
   en: c0c809958f1bf2cc
   zh: 3e939fd6d7eac3f9

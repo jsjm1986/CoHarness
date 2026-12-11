@@ -1,12 +1,16 @@
 /** Retained administrator authority and shared remote desktop file publication. @module */
 import { generateKeyPairSync, randomUUID } from 'node:crypto'
+import { once } from 'node:events'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import type { Pool } from 'pg'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, onTestFinished } from 'vitest'
 import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
+import { startRfbFixture } from '../../apps/web/tests/rfb-fixture.ts'
 import { RemoteDesktopService, type RemoteDesktopAdministration } from '../src/remote-desktop-service.ts'
+import { GatewayDesktopBroker } from '../src/remote-desktop-broker.ts'
 import { GatewayPrincipalSigner } from '../src/principal.ts'
 import { runtimeRemoteDesktop } from '../src/runtime-remote-desktop-api.ts'
 import { remoteDesktopAdministration } from '../src/postgres/remote-desktop-administration.ts'
@@ -120,6 +124,52 @@ describePg('PostgreSQL remote desktop administrator authority', () => {
       await pool.query("UPDATE harness.users SET username='renamed-administrator' WHERE id=$1", [f.actor.id])
       expect((await f.service.createGrant({ ...input, grantedBy: 'forged' }, f.actorId)).grantedBy).toBe('renamed-administrator')
     } finally { await f.close() }
+  })
+
+  it('rechecks computer use and Runtime generation when a desktop ticket is consumed', async () => {
+    const f = await fixture()
+    onTestFinished(() => f.close())
+    const desktop = await startRfbFixture()
+    onTestFinished(() => desktop.close())
+    const broker = new GatewayDesktopBroker(() => Promise.resolve('fixture credential'))
+    onTestFinished(() => broker.dispose())
+    const node = f.context
+    const store = new RemoteDesktopService(f.dir, f.administration, undefined, node.organizationId)
+    await store.saveEndpoints([{ ...input.target, host: desktop.host, port: desktop.port, passwordRef: 'FIXTURE_DESKTOP' }], f.actorId)
+    await store.createGrant({ ...input, principal: 'administrator' }, f.actorId)
+    const signer = new GatewayPrincipalSigner(generateKeyPairSync('ed25519').privateKey, node.organizationSlug, 60_000)
+    const runtime = { kind: 'user' as const, id: f.actorId, generation: 1 }
+    const principal = signer.verify(signer.issue({
+      user: { id: f.actorId, role: 'admin', username: 'administrator', displayName: 'Administrator', status: 'active',
+        homePath: '/unused', mustChangePassword: false, autoReviewEligible: false },
+      scope: { kind: 'personal' }, runtime,
+    }))
+    let current = true
+    const reserve = async () => runtimeRemoteDesktop(store, {
+      req: { method: 'POST' }, body: JSON.stringify({ target: input.target, level: 'view' }),
+      url: new URL('http://local/internal/runtime/remote-desktop/transport'),
+      subject: { organizationId: node.organizationId, generation: runtime.generation, target: { kind: runtime.kind, id: runtime.id } },
+      context: node, principal: () => principal, signal: () => new AbortController().signal,
+      broker, runtimeCurrent: () => Promise.resolve(current),
+    })
+    await expect(reserve()).rejects.toMatchObject({ status: 403 })
+    await pool.query('INSERT INTO harness.computer_use_permissions(organization_id,node_id,user_id,enabled) VALUES($1,$2,$3,true)',
+      [node.organizationId, node.nodeId, f.actor.id])
+    const lease = await reserve()
+    if (lease === null || typeof lease !== 'object' || !('port' in lease) || typeof lease.port !== 'number'
+      || !('ticket' in lease) || typeof lease.ticket !== 'string') throw new Error('The Gateway did not issue a transport ticket')
+    expect(Object.keys(lease).sort()).toEqual(['port', 'ticket'])
+    current = false
+    const socket = connect(lease.port, '127.0.0.1')
+    try {
+      const closed = once(socket, 'close', { signal: AbortSignal.timeout(5000) })
+      const data: Buffer[] = []
+      socket.on('data', (value) => { data.push(value) })
+      socket.write(lease.ticket)
+      await closed
+      expect(data).toEqual([])
+    } finally { socket.destroy() }
+    await expect(reserve()).rejects.toMatchObject({ status: 403 })
   })
 
   it('rechecks the current administrator after the shared writer lock is released', async () => {

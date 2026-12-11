@@ -61,9 +61,11 @@ Linux 原生 pipe 和 PTY scope 从内核 cgroup 成员信息中保留受管本�
 <a id="running-terminal-sessions"></a>
 ### 运行终端会话
 
-`spawnTerminal` 分配真实 PTY 并桥接 UTF-8 文本；你可以检查当前前台进程组并向其发送信号，还可以等待一次 `terminate()` 操作。在受支持的 Linux 宿主上，原始终端 argv 直接在 user-systemd scope 内运行；node-pty PID、会话 leader、控制终端、前台 `inputWaiting` 与就绪状态保持不变，而 scope 会拥有已重新设定父进程或调用 `setsid` 的后代。在 fallback 宿主上，清理会保留根进程树和可观察会话中的精确身份，但无法重新发现每个已经逃逸的后代。Linux 的精确输入等待要求前台线程的 fd 0 标识 shell 的控制终端，且线程当前的 syscall 正在等待该 fd；如果内核拒绝 syscall 探测，上层 PTY 后端会改用空闲推断。在 Windows 上，SIGINT 以 Ctrl-C 输入写入投递，SIGTSTP 与 SIGHUP 不受支持，拆卸会通过进程表验证 shell 已终止，因为被外部终止的 shell 可能永远不会触发 PTY 退出通知。
+`spawnTerminal` 分配真实 PTY 并桥接 UTF-8 文本；你可以检查当前前台进程组并向其发送信号，还可以等待一次 `terminate()` 操作。在受支持的 Linux 宿主上，原始终端 argv 直接在 user-systemd scope 内运行；node-pty PID、会话 leader、控制终端、前台 `inputWaiting` 与就绪状态保持不变，而 scope 会拥有已重新设定父进程或调用 `setsid` 的后代。在 fallback 宿主上，清理会保留根进程树和可观察会话中的精确身份，但无法重新发现每个已经逃逸的后代。Linux 的精确输入等待要求前台线程的 fd 0 标识 shell 的控制终端，且线程当前的 syscall 正在等待该 fd；如果内核拒绝 syscall 探测，上层 PTY 后端会改用空闲推断。Windows 终端分配在取得有效 shell PID 后才交给调用方。SIGINT 以 Ctrl-C 输入写入投递，SIGTSTP 与 SIGHUP 不受支持，拆卸会通过进程表验证 shell 已终止，因为被外部终止的 shell 可能永远不会触发 PTY 退出通知。
 
-终端拆卸使用进程单调时间计算后代与 Windows shell 的宽限期。墙上时钟调整不会阻止或提前触发升级。宽限期到期只允许进入下一档终止，只有验证进程退出才能成功完成清理。不完整或未经确认的 POSIX 进程表观察会保留已知后代并拒绝报告清理成功，包括根进程退出之后。观察恢复后重试；提供方保留宿主退出回调，直到验证清理成功。Windows 保留逐个进程身份的直接存活检查。
+终端拆卸使用进程单调时间计算后代与 Windows shell 的宽限期。墙上时钟调整不会阻止或提前触发升级。宽限期到期只允许进入下一档终止，只有验证进程退出才能成功完成清理。在使用后备机制的主机上，终止 shell 后会再次检查已知后代，包括首轮清理结束时仍观察到的进程。不完整或未经确认的 POSIX 进程表观察会保留已知后代并拒绝报告清理成功，包括根进程退出之后。观察恢复后重试；提供方保留宿主退出回调，直到验证清理成功。Windows 保留逐个进程身份的直接存活检查。
+
+在 Windows 上，即使 shell 由进程树终止，shell 退出也会启动捆绑 ConPTY 的输出收尾。缓冲输出送完后，输出工作线程关闭。
 
 在 macOS 上，提供方独立于进程表辅助命令记录根进程的内核启动身份。首次读取进程表超时后，后续读取只有在确认同一个根进程仍存活时才可登记后代。缺少证据时，终端保留清理责任。拆卸期间遇到一次进程表读取超时，会重新读取一次，复查失败则报告清理失败。
 

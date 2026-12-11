@@ -391,6 +391,41 @@ describe.skipIf(MODE === 'record')('web e2e: project collaboration controls', ()
     if (failures.length > 1) throw new AggregateError(failures, 'project collaboration e2e cleanup failed')
   })
 
+  it('opens an independent rescue entry without preparing a managed Runtime or sharing opener state', async () => {
+    page = await newWorkflowPage(browser)
+    tripwire = watchConsole(page)
+    await mockGateway(page, 'rw')
+    await page.route(/\/account\/api\/context(?:\?.*)?$/, async (route) => {
+      const context = collaborationContext('rw')
+      await route.fulfill({ json: { ...context, user: { ...context.user, role: 'admin' }, projects: [...context.projects,
+        { projectId: 11, name: 'Maintenance node', path: '/srv/steward', mode: 'rw', kind: 'steward', rescueUrl: 'https://rescue.example.test/' },
+      ] } })
+    })
+    await page.context().route('https://rescue.example.test/**', route => route.fulfill({ contentType: 'text/html', body: '<h1>Independent maintenance login</h1>' }))
+    let scopeChanges = 0
+    page.on('request', (request) => {
+      if (/^\/account\/api\/scope(?:\/prepare)?$/.test(new URL(request.url()).pathname)) scopeChanges++
+    })
+    await openSeededSession(page, scaffold)
+    const originalUrl = page.url()
+    const scopePage = await openScopePage(page)
+    const entry = scopePage.getByRole('button', { name: /Maintenance node/ })
+    await entry.waitFor()
+    await auditWorkflowState(page, 'collaboration', 'independent-rescue-entry', scopePage, [entry], async () => { await openScopePage(page!) })
+    const snapshot = await entry.ariaSnapshot()
+    const opened = page.waitForEvent('popup')
+    await entry.click()
+    const popup = await opened
+    onTestFinished(async () => { await popup.close() })
+    await popup.waitForURL('https://rescue.example.test/')
+    const isolated = await popup.evaluate(() => window.opener === null && document.referrer === '')
+    expect(isolated).toBe(true)
+    expect(scopeChanges).toBe(0)
+    expect(page.url()).toBe(originalUrl)
+    await compareWorkflowGolden(join(PRIVATE_DRAFTS_DIR, 'independent-rescue-entry.expected.md'),
+      `${snapshot}\n\n${JSON.stringify({ destination: popup.url(), isolated, scopeChanges, originalTabPreserved: page.url() === originalUrl })}`, MODE)
+  })
+
   it('accepts an incoming invitation while viewing another read-only project without changing its Runtime', async () => {
     page = await newWorkflowPage(browser)
     tripwire = watchConsole(page)
@@ -922,7 +957,7 @@ describe.skipIf(MODE === 'record')('web e2e: project collaboration controls', ()
     await assertFixtureInventory(SNAPSHOT_DIR, [
       'configuration-phone.expected.md', 'configuration.expected.md', 'header-geometry.expected.md', 'incoming-invitation.expected.md', 'invitations-phone.expected.md', 'invitations.expected.md', 'ownership-draft.expected.md', 'read-only.expected.md', 'scope-picker-mobile.expected.md', 'scope-picker.expected.md', 'sharing.expected.md', 'switching.expected.md',
     ])
-    await assertFixtureInventory(PRIVATE_DRAFTS_DIR, ['private-drafts.expected.md'])
+    await assertFixtureInventory(PRIVATE_DRAFTS_DIR, ['private-drafts.expected.md', 'independent-rescue-entry.expected.md'])
   })
 })
 

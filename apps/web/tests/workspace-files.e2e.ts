@@ -92,7 +92,9 @@ describe('web e2e: Workspace file browsing and Host change convergence', () => {
     const workspaceDir = join(scaffold.workspaceCwd, 'workspace')
     await mkdir(workspaceDir, { recursive: true })
     await writeFile(join(workspaceDir, FILE_NAME), FIRST_CONTENT)
-    await writeFile(join(workspaceDir, 'paged.txt'), Array.from({ length: 5_001 }, (_, index) => `Page line ${index + 1}\n`).join(''))
+    const pagedLines = Array.from({ length: 5_001 }, (_, index) => `Page line ${index + 1}`)
+    pagedLines[1] = 'Page line 2 ' + '0123456789'.repeat(24)
+    await writeFile(join(workspaceDir, 'paged.txt'), pagedLines.join('\n') + '\n')
     const linkedLines = Array.from({ length: 32 }, (_, index) => `Line ${String(index + 1)}`)
     await writeFile(join(workspaceDir, 'links.txt'), linkedLines.join('\n'))
     await writeFile(join(workspaceDir, 'guide.md'), '---\nname: guide\ndescription: Packed markdown preview\n---\n\n# Guide\n\nPacked **markdown** preview.\n')
@@ -198,6 +200,19 @@ describe('web e2e: Workspace file browsing and Host change convergence', () => {
       const nextPage = pagedRegion.getByRole('button', { name: 'Next page', exact: true })
       const previousPage = pagedRegion.getByRole('button', { name: 'Previous page', exact: true })
       await expectViewportFit(page, pagedRegion, [nextPage, previousPage])
+      const textLayout = await pagedText.evaluate((element) => {
+        const region = element.parentElement!
+        const start = region.getBoundingClientRect().left + region.clientLeft
+        const box = element.getBoundingClientRect()
+        element.scrollLeft = element.scrollWidth
+        const scrolls = element.scrollLeft > 0
+        element.scrollLeft = 0
+        return { left: box.left - start, right: start + region.clientWidth - box.right, scrolls }
+      })
+      expect(textLayout.left).toBeGreaterThanOrEqual(12)
+      expect(textLayout.left).toBeLessThanOrEqual(24)
+      expect(textLayout.right).toBeCloseTo(textLayout.left, 0)
+      expect(textLayout.scrolls).toBe(true)
       expect(await previousPage.isDisabled()).toBe(true)
       await nextPage.tap()
       await expect.poll(() => pagedText.textContent()).not.toBe(firstPage)

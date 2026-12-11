@@ -81,6 +81,7 @@ function fixture(failing: readonly string[]) {
     reaperTask: { wait: asynchronous('reaper') }, archiveRetentionTask: { wait: asynchronous('archives') },
     documentRetentionTask: { wait: asynchronous('retention') }, desktopSweepTask: { wait: asynchronous('desktop') },
     progressSweepTask: { wait: asynchronous('progress-sweep') }, proxyHandlers: { close: operation('proxy') },
+    remoteDesktopBroker: { dispose: asynchronous('desktop-broker') }, desktopCredentialFiber: { dispose: asynchronous('desktop-credentials') },
     localDocuments: { dispose: asynchronous('documents') }, topology: { dispose: asynchronous('topology') }, accessMonitor: { close: asynchronous('access') },
     server, intake, closeListeningServer: async (listener: unknown) => { operation(listener === server ? 'server' : 'intake')() },
     waitForWriters: asynchronous('writers'), heartbeatInFlight: Promise.resolve(),
@@ -94,11 +95,11 @@ function fixture(failing: readonly string[]) {
 }
 
 const CLEANUP_ORDER = ['peer-backups', 'relay', 'release-assets', 'progress', 'model-budget', 'pressure', 'tunnel', 'reaper', 'archives',
-  'retention', 'desktop', 'progress-sweep', 'proxy', 'instances', 'channels', 'services', 'documents', 'topology', 'access', 'server', 'intake',
-  'writers', 'drafts', 'index', ...POOL_CLEANUP_ORDER, 'volume', 'performance']
+  'retention', 'desktop', 'progress-sweep', 'proxy', 'desktop-broker', 'desktop-credentials', 'instances', 'channels', 'services',
+  'documents', 'topology', 'access', 'server', 'intake', 'writers', 'drafts', 'index', ...POOL_CLEANUP_ORDER, 'volume', 'performance']
 
 it.each(['peer-backups', 'relay', 'release-assets', 'progress', 'reaper', 'channels', 'services', 'proxy', 'documents', 'topology', 'access', 'server',
-  'drafts', 'index', 'instances', 'volume', 'performance'])(
+  'drafts', 'index', 'desktop-broker', 'desktop-credentials', 'instances', 'volume', 'performance'])(
   'continues later shutdown stages after %s fails', async (failing) => {
     const f = fixture([failing])
     await f.shutdown('SIGTERM')
@@ -156,6 +157,7 @@ const tunnelAccess = { shutdown: close };
 const reaperTask = { wait: close }, archiveRetentionTask = { wait: close }, documentRetentionTask = { wait: close };
 const desktopSweepTask = { wait: close }, progressSweepTask = { wait: close };
 const proxyHandlers = { close }, localDocuments = { dispose: close }, topology = { dispose: close }, accessMonitor = { close };
+const remoteDesktopBroker = undefined, desktopCredentialFiber = undefined;
 const server = {}, intake = {}, closeListeningServer = close;
 const waitForWriters = close, heartbeatInFlight = Promise.resolve();
 const localDrafts = { close }, personalIndex = { close };
@@ -257,6 +259,7 @@ it('cancels accepted tunnel startup before waiting for its HTTP writer to drain'
     process: { exit }, progress: { close }, gatewayModelBudget: { close }, resourcePressure: { dispose: close },
     reaperTask: { wait: close }, archiveRetentionTask: { wait: close }, documentRetentionTask: { wait: close },
     desktopSweepTask: { wait: close }, progressSweepTask: { wait: close }, proxyHandlers: { close }, localDocuments: { dispose: close }, topology: { dispose: close },
+    remoteDesktopBroker: undefined, desktopCredentialFiber: undefined,
     accessMonitor: { close }, server: {}, intake: {}, closeListeningServer: close,
     governanceRebuildLifetime: { abort: () => {} }, governanceRebuildTimer: undefined, governanceRebuildTask: undefined,
     closeModelGovernanceRefresh: close, runtimeAssets: { close }, releaseAssets: { close },

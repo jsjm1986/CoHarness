@@ -43,7 +43,7 @@ The `applicationBatchGroups` config gives selected required application packages
 
 ### Live plugin composition
 
-An open Web page follows the Host's complete module graph through the HMR transport. Enabling an ordinary plugin adds its Loader entry; disabling it removes the entry and waits for its asynchronous effects before evicting unused modules and styles. Re-enabling loads one instance with its styles. Other Loader contributors and shared modules still needed by active entries remain loaded. The sidebar Plugins page shows page-local synchronization failures and offers retry without changing Host enablement.
+An open Web page follows the Host's complete module graph through the HMR transport. Enabling an ordinary plugin adds its Loader entry; disabling it removes the entry and waits for its asynchronous effects before evicting unused modules and styles. Re-enabling loads one instance with its styles. Other Loader contributors and shared modules still needed by active entries remain loaded. The sidebar Plugins page shows page-local synchronization failures, including unavailable required services, and offers retry without changing Host enablement. The notice for a plugin clears when the page's desired revision activates.
 
 ### Host release changes
 

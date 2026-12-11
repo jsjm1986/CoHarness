@@ -57,6 +57,8 @@ const GATE_COPY = {
     environmentsBody: '每个标签页保留自己的工作环境，可在新标签页中并行打开其他环境',
     environmentsPersonal: '个人空间', environmentsOpen: '打开工作台', environmentsMore: '更多环境',
     environmentsEmpty: '尚未分配可用环境，请联系管理员',
+    environmentsRescue: '独立维护入口', environmentsRescueOpen: '进入维护（新标签页）', environmentsRescueFallback: '隧道备用（新标签页）',
+    environmentsRescueBody: '使用独立认证，不启动或切换受管工作台。请收藏节点地址，主系统故障时直接访问。',
   },
   en: {
     loginTitle: 'Sign in - COHARNESS', username: 'Username', password: 'Password', signIn: 'Sign in',
@@ -90,6 +92,8 @@ const GATE_COPY = {
     environmentsBody: 'Each tab keeps its own environment. Open another environment in a new tab to work in parallel.',
     environmentsPersonal: 'Personal space', environmentsOpen: 'Open workbench', environmentsMore: 'More environments',
     environmentsEmpty: 'No environment is assigned. Contact your administrator.',
+    environmentsRescue: 'Independent maintenance', environmentsRescueOpen: 'Enter maintenance (new tab)', environmentsRescueFallback: 'Backup tunnel (new tab)',
+    environmentsRescueBody: 'Sign in independently, without starting or switching a managed workbench. Bookmark node addresses for main-system outages.',
   },
 } as const
 
@@ -321,10 +325,14 @@ ${form}<p><a class="navigation-action" href="/?environments=1">${t('startFailure
  * Offer authorized assignments when an owner does not identify one Runtime.
  * @param page - one bounded metadata page; rendering starts no processes.
  * @param language - authenticated browser's gate-page language.
- * @returns escaped selection forms with explicit Runtime addresses.
+ * @param showComputer - include each managed Runtime's computer name.
+ * @param rescueEntries - already-authorized independent destinations; omission renders only managed assignments.
+ * @returns escaped selection forms and independent links; neither rendering path starts processes.
  */
-export function environmentsPage(page: import('./runtime-catalog.ts').RuntimeCatalogPage, language: GatePageLanguage = 'zh', showComputer = false): string {
+export function environmentsPage(page: import('./runtime-catalog.ts').RuntimeCatalogPage, language: GatePageLanguage = 'zh', showComputer = false,
+  rescueEntries: readonly { name: string; publicUrl: string; fallbackUrl?: string }[] = []): string {
   const t = gateCopy(language)
+  const rescue = rescueEntries.length === 0 ? '' : `<section aria-labelledby="rescue-heading"><h2 id="rescue-heading">${t('environmentsRescue')}</h2><p>${t('environmentsRescueBody')}</p>${rescueEntries.map(entry => `<div class="card"><h3>${escapeHtml(entry.name)}</h3><p><a class="navigation-action" href="${escapeHtml(entry.publicUrl)}" target="_blank" rel="noopener noreferrer">${t('environmentsRescueOpen')}</a>${entry.fallbackUrl === undefined ? '' : ` <a class="navigation-action" href="${escapeHtml(entry.fallbackUrl)}" target="_blank" rel="noopener noreferrer">${t('environmentsRescueFallback')}</a>`}</p></div>`).join('')}</section>`
   const rows = page.items.map(item => `<div class="card"><h2>${escapeHtml(item.owner.kind === 'personal' ? t('environmentsPersonal') : item.owner.name)}</h2>
 <p>${showComputer ? `${escapeHtml(item.node.name)} · ` : ''}Runtime ${escapeHtml(item.id.slice(0, 8))}</p>
 <form method="post" action="/account/runtime/start?dshRuntime=${encodeURIComponent(item.id)}">
@@ -332,5 +340,5 @@ export function environmentsPage(page: import('./runtime-catalog.ts').RuntimeCat
 ${item.owner.kind === 'project' ? `<input type="hidden" name="projectId" value="${item.owner.id}">` : ''}
 <button type="submit">${t('environmentsOpen')}</button></form></div>`).join('')
   return layout(t('environmentsTitle'), `<h1>${t('environmentsHeading')}</h1><p>${t('environmentsBody')}</p>
-${rows || `<p>${t('environmentsEmpty')}</p>`}${page.nextCursor === null ? '' : `<a class="navigation-action" href="/?environments=1&amp;cursor=${encodeURIComponent(page.nextCursor)}">${t('environmentsMore')}</a>`}`, '', language)
+${rescue}${rows || `<p>${t('environmentsEmpty')}</p>`}${page.nextCursor === null ? '' : `<a class="navigation-action" href="/?environments=1&amp;cursor=${encodeURIComponent(page.nextCursor)}">${t('environmentsMore')}</a>`}`, '', language)
 }

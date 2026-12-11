@@ -53,6 +53,13 @@ export interface RemoteDesktopGrantRow {
   revokedAt?: number
 }
 
+/** Target and permission level of a Runtime's consented attachment. */
+export interface RemoteDesktopTransportRequest {
+  readonly target: { nodeId: string; desktop?: string | undefined }
+  readonly level: 'view' | 'control'
+  readonly sessionId?: string | undefined
+}
+
 /** Tail row of the provider audit log for administrator inspection. */
 export interface RemoteDesktopAuditRow {
   kind: string
@@ -209,6 +216,41 @@ export class RemoteDesktopService {
       if (trimmed !== '') rows.push(JSON.parse(trimmed) as RemoteDesktopGrantRow)
     }
     return rows
+  }
+
+  private async readManagedGrants(signal: AbortSignal): Promise<RemoteDesktopGrantRow[]> {
+    const parsed = vncGrant.array().safeParse(await this.readGrants(signal))
+    if (!parsed.success) throw new RemoteDesktopServiceError(503, 'remote-desktop-grants-invalid')
+    return parsed.data
+  }
+
+  /**
+   * Authorize a configured password-managed endpoint for a current actor.
+   * @param organizationId - authenticated Runtime organization.
+   * @param principal - current account name verified by the Gateway.
+   * @param request - target, level and Session of the Runtime's attachment.
+   * @param signal - request or transport lifetime.
+   * @returns host-side connection settings for this permitted target.
+   */
+  async managedEndpoint(organizationId: string, principal: string, request: RemoteDesktopTransportRequest, signal: AbortSignal) {
+    if (organizationId !== this.organizationId) throw new RemoteDesktopServiceError(403, 'forbidden')
+    await this.verifyOrganizationFile(signal)
+    const key = endpointKey({ nodeId: request.target.nodeId,
+      ...(request.target.desktop === undefined ? {} : { desktop: request.target.desktop }) })
+    const [endpoints, grants] = await Promise.all([this.readEndpoints(signal), this.readManagedGrants(signal)])
+    const now = Date.now()
+    const allowed = grants.some(grant => grant.principal === principal && grant.revokedAt === undefined
+      && endpointKey(grant.target) === key && (request.level === 'view' || grant.level === 'control')
+      && (grant.scope.kind === 'machine' || grant.scope.sessionId === request.sessionId && grant.scope.expiresAt > now))
+    if (!allowed) throw new RemoteDesktopServiceError(403, 'forbidden')
+    const endpoint = endpoints.find(row => endpointKey(row) === key)
+    if (endpoint === undefined || endpoint.passwordRef === undefined) {
+      throw new RemoteDesktopServiceError(404, 'remote-desktop-managed-endpoint-unavailable')
+    }
+    return {
+      host: requireText(endpoint.host, 'host', 253), port: requirePort(endpoint.port), passwordRef: requirePasswordRef(endpoint.passwordRef),
+      ...(endpoint.username === undefined ? {} : { username: requireText(endpoint.username, 'username') }),
+    }
   }
 
   /**
@@ -428,9 +470,7 @@ export class RemoteDesktopService {
     owner: VncAuditOwner): Promise<RemoteDesktopGrantRow> {
     this.requireRuntimeStore(owner.organizationId)
     return this.withStoreLock(actorUserId, async (username, signal) => {
-      const parsed = vncGrant.array().safeParse(await this.readGrants(signal))
-      if (!parsed.success) throw new RemoteDesktopServiceError(503, 'remote-desktop-grants-invalid')
-      const rows = parsed.data
+      const rows = await this.readManagedGrants(signal)
       let row: RemoteDesktopGrantRow
       if (mutation.kind === 'grant') {
         row = { ...mutation.input, id: randomUUID(), createdAt: Date.now(), grantedBy: username }

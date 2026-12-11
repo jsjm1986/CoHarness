@@ -1,5 +1,5 @@
 /** Real kernel leases fence local-runtime allocation across Gateway process lifetimes. */
-import { mkdtemp, chmod, mkdir, readFile, readdir, rm, rename, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, chmod, mkdir, readFile, readdir, rm, rename, symlink, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { spawn } from 'node:child_process'
@@ -270,43 +270,67 @@ it('requires an immutable kernel coalition ID on allocated darwin-coalition gene
   expect(running.darwinCoalitionId).toBe('31519')
 })
 
-it('prunes only superseded previous-boot records while retaining current-boot and highest-generation evidence', async () => {
+it('prunes only superseded stopped previous-boot records while retaining unretired, current-boot, highest-generation, and newest evidence', async () => {
   const root = await mkdtemp(join(tmpdir(), 'hgw-owner-gc-'))
   roots.push(root)
   const dir = join(root, 'owners')
+  const olderBoot = '5a130c07-29d7-420a-8699-bb69561b553c'
   const previousBoot = '6b240d18-3ae8-431b-97aa-cc7a672c764d'
   const currentBoot = bootId
 
-  const writeGen = async (runtimeKey: string, generation: number, recordBootId: string, holdLock = false) => {
+  const writeGen = async (
+    runtimeKey: string,
+    generation: number,
+    recordBootId: string,
+    options: { holdLock?: boolean; phase?: 'reserved' | 'running' | 'stopped'; mtimeSeconds?: number; withArtifacts?: boolean } = {},
+  ) => {
     const s = new LocalRuntimeOwnerStore(dir, {
       ...identity, runtimeKey, generation, credentialHash: String(generation).padStart(64, 'a'),
     })
     const l = await acquire(s)
     const r = await l.create(recordBootId)
-    if (generation === 1 && runtimeKey === 'rt-a') {
-      await s.cancel()
-      const st = await l.publish({ ...r, phase: 'starting', groupPid: 100, url: 'http://127.0.0.1:40001/' })
-      await l.publish({ ...st, phase: 'stopping' })
-      await l.recordShutdownOutcome('confirmed')
+    const phase = options.phase ?? 'stopped'
+    if (phase === 'running' || phase === 'stopped') {
+      const st = await l.publish({ ...r, phase: 'starting', groupPid: 100 + generation, url: `http://127.0.0.1:${String(40000 + generation)}/` })
+      if (phase === 'running') {
+        await l.publish({ ...st, phase: 'running' })
+      } else {
+        const stopping = await l.publish({ ...st, phase: 'stopping' })
+        if (options.withArtifacts) {
+          await s.cancel()
+          await l.recordShutdownOutcome('confirmed')
+        }
+        await l.publish({ ...stopping, phase: 'stopped' })
+      }
     }
-    if (!holdLock) await l.close()
+    if (!options.holdLock) await l.close()
+    if (options.mtimeSeconds !== undefined) {
+      await utimes(s.recordPath, options.mtimeSeconds, options.mtimeSeconds)
+    }
     return s
   }
 
-  // Runtime A: previous-boot gens 1..3 + current-boot gen 4 -> prune gens 1..3, retain gen 4.
-  const a1 = await writeGen('rt-a', 1, previousBoot)
-  const a2 = await writeGen('rt-a', 2, previousBoot)
-  const a3 = await writeGen('rt-a', 3, previousBoot)
-  const a4 = await writeGen('rt-a', 4, currentBoot)
-  // Runtime B: only previous-boot gens 1..2 -> prune gen 1, retain highest gen 2.
-  const b1 = await writeGen('rt-b', 1, previousBoot)
-  const b2 = await writeGen('rt-b', 2, previousBoot)
+  // Runtime A: stopped previous-boot gens 1..3 + current-boot gen 4 -> prune gens 1..3, retain gen 4.
+  const a1 = await writeGen('rt-a', 1, previousBoot, { mtimeSeconds: 1_700_000_001, withArtifacts: true })
+  const a2 = await writeGen('rt-a', 2, previousBoot, { mtimeSeconds: 1_700_000_002 })
+  const a3 = await writeGen('rt-a', 3, previousBoot, { mtimeSeconds: 1_700_000_003 })
+  const a4 = await writeGen('rt-a', 4, currentBoot, { phase: 'running', mtimeSeconds: 1_700_000_004 })
+  // Runtime B: stopped previous-boot gens 1..2 -> prune gen 1, retain highest/newest gen 2.
+  const b1 = await writeGen('rt-b', 1, previousBoot, { mtimeSeconds: 1_700_000_001 })
+  const b2 = await writeGen('rt-b', 2, previousBoot, { mtimeSeconds: 1_700_000_002 })
   // Runtime C: only current-boot gens 1..2 -> prune nothing.
-  const c1 = await writeGen('rt-c', 1, currentBoot)
-  const c2 = await writeGen('rt-c', 2, currentBoot)
-  // Runtime D: previous-boot gen 5 held locked + gen 6 -> skip locked gen 5, retain gen 6.
-  const d5 = await writeGen('rt-d', 5, previousBoot, true)
-  const d6 = await writeGen('rt-d', 6, previousBoot)
+  const c1 = await writeGen('rt-c', 1, currentBoot, { mtimeSeconds: 1_700_000_001 })
+  const c2 = await writeGen('rt-c', 2, currentBoot, { phase: 'running', mtimeSeconds: 1_700_000_002 })
+  // Runtime D: stopped previous-boot gen 5 held locked + gen 6 -> skip locked gen 5, retain gen 6.
+  const d5 = await writeGen('rt-d', 5, previousBoot, { holdLock: true, mtimeSeconds: 1_700_000_001 })
+  const d6 = await writeGen('rt-d', 6, previousBoot, { mtimeSeconds: 1_700_000_002 })
+  // Runtime E (DB restore regression): older boot left higher gen 14323, while rolled-back DB ran lower gen 12701
+  // in the previous boot. Neither the unretired running record nor a newer-mtime stopped record may be pruned.
+  const eOldHigher = await writeGen('rt-e', 14323, olderBoot, { phase: 'running', mtimeSeconds: 1_700_000_001 })
+  const eActiveLower = await writeGen('rt-e', 12701, previousBoot, { phase: 'running', mtimeSeconds: 1_700_000_100 })
+  // Runtime F (DB restore + cleanly stopped): older stopped gen 200 vs newer-mtime stopped gen 100 -> retain both.
+  const fOldHigher = await writeGen('rt-f', 200, olderBoot, { phase: 'stopped', mtimeSeconds: 1_700_000_001 })
+  const fNewLower = await writeGen('rt-f', 100, previousBoot, { phase: 'stopped', mtimeSeconds: 1_700_000_100 })
 
   expect(await pruneSupersededPreviousBootRecords(dir, currentBoot)).toBe(4)
 
@@ -317,9 +341,13 @@ it('prunes only superseded previous-boot records while retaining current-boot an
   await expect(readFile(a1.cancellationPath)).rejects.toMatchObject({ code: 'ENOENT' })
   await expect(readFile(a1.shutdownReceiptPath)).rejects.toMatchObject({ code: 'ENOENT' })
 
-  for (const kept of [a4, b2, c1, c2, d5, d6]) {
+  for (const kept of [a4, b2, c1, c2, d5, d6, eOldHigher, eActiveLower, fOldHigher, fNewLower]) {
     expect(await kept.read(currentBoot)).toBeDefined()
   }
   expect((await localRuntimeOwnerStores(dir, { ...identity, runtimeKey: 'rt-b' })).map(s => s.identity.generation)).toEqual([2])
   expect((await localRuntimeOwnerStores(dir, { ...identity, runtimeKey: 'rt-a' })).map(s => s.identity.generation)).toEqual([4])
+  expect((await localRuntimeOwnerStores(dir, { ...identity, runtimeKey: 'rt-e' })).map(s => s.identity.generation).sort((x, y) => x - y))
+    .toEqual([12701, 14323])
+  expect((await localRuntimeOwnerStores(dir, { ...identity, runtimeKey: 'rt-f' })).map(s => s.identity.generation).sort((x, y) => x - y))
+    .toEqual([100, 200])
 })

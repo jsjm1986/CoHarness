@@ -45,6 +45,7 @@ export const BUILT_BIN_SMOKE_SUITES: readonly string[] = [
   'apps/cli/tests/profiles/headless/tests/keyless-smoke.e2e.ts',
   'apps/cli/tests/built-bin.e2e.ts',
   'apps/cli/tests/profiles/web/tests/web-default-isolation.expected.e2e.ts',
+  'apps/cli/tests/profiles/web/tests/steward-rescue.expected.e2e.ts',
   'packages/host/directory-picker-native/tests/built-worker.e2e.ts',
   'packages/sdk/server/tests/built-scope-carrier.e2e.ts',
   'packages/deliverables/tool-present/tests/built-errors.e2e.ts',

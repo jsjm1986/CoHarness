@@ -57,7 +57,7 @@ export class ClientEntries {
   private desired: BootManifest
   private generation = 0
   private optionalLifetime = new AbortController()
-  private readonly optionalLoads = new Map<string, Promise<void>>()
+  private readonly optionalLoads = new Map<string, { admitted: Promise<void>; settled: Promise<void> }>()
   private stopped = false
   private optionalStarted = false
 
@@ -99,6 +99,14 @@ export class ClientEntries {
       this.optionalLifetime.abort()
       return this.queue
     }, 'client-modules: entry reconciliation')
+    loader.ctx.on('internal/status', (fiber) => {
+      const entry = fiber.entry
+      if (this.stopped || fiber.state !== ACTIVE || entry?.fiber !== fiber) return
+      const id = entry.options.name
+      if (this.managed.get(id) === entry && this.snapshot.failures.some(failure => failure.id === id)) {
+        this.publish(this.snapshot)
+      }
+    })
     return this.enqueue(async () => {
       await Promise.all(this.desired.plugins.filter(row => row.optional !== true).map(async ({ id }) => {
         await this.create(loader, id)
@@ -186,7 +194,11 @@ export class ClientEntries {
   }
 
   private publish(snapshot: ClientEntryState): void {
-    this.snapshot = snapshot
+    const failures = snapshot.failures.filter(({ id }) => {
+      const row = this.desired.modules.find(row => row.id === id)
+      return row === undefined || this.revisions.get(id) !== row.rev || this.managed.get(id)?.fiber?.state !== ACTIVE
+    })
+    this.snapshot = failures.length === snapshot.failures.length ? snapshot : { ...snapshot, failures }
     notifySubscribers(this.listeners, 'synchronization')
   }
 
@@ -214,7 +226,7 @@ export class ClientEntries {
   }
 
   private async awaitOptional(): Promise<void> {
-    if (!this.stopped) await Promise.all(this.optionalLoads.values())
+    if (!this.stopped) await Promise.all([...this.optionalLoads.values()].map(load => load.settled))
   }
 
   /** Keep ownership even when Loader rejects a module's plugin exports after inserting its entry. */
@@ -269,9 +281,12 @@ export class ClientEntries {
 
   private async requireActive(id: string, entry: Entry | undefined): Promise<void> {
     const fiber = entry?.fiber
-    if (fiber === undefined) throw new Error(`client-modules: ${id} import failed (see console)`)
+    if (entry === undefined || fiber === undefined) throw new Error(`client-modules: ${id} import failed (see console)`)
     await fiber.await()
-    if (fiber.state !== ACTIVE) throw new Error(`client-modules: ${id} is waiting for activation`)
+    if (fiber.state === ACTIVE) return
+    const missing = Object.keys(fiber.inject).filter(name => entry.ctx.get(name) === undefined)
+    const detail = missing.length === 0 ? '' : ` (missing services: ${missing.join(', ')})`
+    throw new Error(`client-modules: ${id} is waiting for activation${detail}`)
   }
 
   /** Prepare transport outside the queue. Only work with registered factories enters the Loader. */
@@ -282,16 +297,23 @@ export class ClientEntries {
     const replacing = entry !== undefined && (this.revisions.get(id) !== rev || entry.fiber === undefined)
     if (!replacing && entry?.fiber?.state === ACTIVE) return
     const lifetime = this.optionalLifetime.signal
-    const task = (async () => {
+    const admitted = (async () => {
+      if (entry === undefined || replacing) {
+        if (replacing) this.index.invalidateForReplacement(id, rev)
+        const signal = AbortSignal.any([lifetime, AbortSignal.timeout(OPTIONAL_ARRIVAL_TIMEOUT_MS)])
+        await this.modules.prefetch(id, signal)
+      }
+      if (this.current(generation)) await this.enqueue(() => this.applyRow(loader, row, generation, true), id)
+    })()
+    const settled = (async () => {
       let failure: { id: string; message: string } | undefined
       try {
-        if (entry === undefined || replacing) {
-          if (replacing) this.index.invalidateForReplacement(id, rev)
-          const signal = AbortSignal.any([lifetime, AbortSignal.timeout(OPTIONAL_ARRIVAL_TIMEOUT_MS)])
-          await this.modules.prefetch(id, signal)
-        }
+        await admitted
         if (!this.current(generation)) return
-        await this.enqueue(() => this.applyRow(loader, row, generation, true), id)
+        // A registered factory can precede its provider's Loader entry. Wait
+        // for entry admission so even mutually dependent rows can be audited.
+        const providers = row.inject.map(dependency => this.optionalLoads.get(dependency)?.admitted)
+        await Promise.allSettled(providers.filter(admission => admission !== undefined))
         await loader.await()
         if (!this.current(generation)) return
         await this.requireActive(id, this.managed.get(id))
@@ -304,9 +326,9 @@ export class ClientEntries {
         this.publish({ ...this.snapshot, failures })
       }
     })().finally(() => {
-      if (this.optionalLoads.get(id) === task) this.optionalLoads.delete(id)
+      if (this.optionalLoads.get(id)?.settled === settled) this.optionalLoads.delete(id)
     })
-    this.optionalLoads.set(id, task)
+    this.optionalLoads.set(id, { admitted, settled })
   }
 
   private async reconcile(generation: number): Promise<void> {

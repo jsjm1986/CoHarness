@@ -106,9 +106,11 @@ export async function localRuntimeOwnerStores(directory:string,identity:Pick<Loc
 
 /**
  * Prune superseded earlier-boot owner records so cross-boot generations do not
- * accumulate without bound. Never removes any current-boot record and always
- * retains every highest-generation record per Runtime so quiescence checks
- * never lose ownership evidence.
+ * accumulate without bound. Never removes any current-boot record, any record
+ * that has not reached `phase: 'stopped'` (unretired previous-boot survivors
+ * must retain their evidence until recovery confirms stop), the highest-generation
+ * record per Runtime, or the most recently modified record per Runtime (which
+ * protects lower generation numbers after a database backup restore).
  * @param directory - existing private supervisor ownership directory.
  * @param currentBootId - positively observed kernel boot UUID for this host.
  * @returns number of superseded previous-boot generation records pruned.
@@ -120,17 +122,26 @@ export async function pruneSupersededPreviousBootRecords(directory: string, curr
     throw error
   }
   if (await privateDirectoryState(directory, dirStat, undefined, probeRuntimeOwnerAcl) !== 'private') return 0
-  const candidates: Array<{ store: LocalRuntimeOwnerStore; record: LocalRuntimeOwnerRecord; runtimeKey: string }> = []
+  const candidates: Array<{
+    store: LocalRuntimeOwnerStore
+    record: LocalRuntimeOwnerRecord
+    runtimeKey: string
+    mtimeMs: number
+  }> = []
   const maxGeneration = new Map<string, number>()
+  const latestMtimeMs = new Map<string, number>()
   const entries = await opendir(directory)
   for await (const entry of entries) {
     if (!/^[a-f0-9]{64}\.json$/u.test(entry.name)) continue
     const path = join(directory, entry.name)
     let record: LocalRuntimeOwnerRecord
+    let mtimeMs: number
     try {
       const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW)
       try {
-        if (await privateFileState(path, await handle.stat(), OWNER_RECORD_BYTES, undefined, probeRuntimeOwnerAcl) !== 'private') continue
+        const stat = await handle.stat()
+        if (await privateFileState(path, stat, OWNER_RECORD_BYTES, undefined, probeRuntimeOwnerAcl) !== 'private') continue
+        mtimeMs = stat.mtimeMs
         const bytes = Buffer.alloc(OWNER_RECORD_BYTES + 1)
         let length = 0
         while (length < bytes.length) {
@@ -152,12 +163,18 @@ export async function pruneSupersededPreviousBootRecords(directory: string, curr
     if (currentMax === undefined || record.identity.generation > currentMax) {
       maxGeneration.set(groupKey, record.identity.generation)
     }
-    candidates.push({ store, record, runtimeKey: groupKey })
+    const currentLatest = latestMtimeMs.get(groupKey)
+    if (currentLatest === undefined || mtimeMs > currentLatest) {
+      latestMtimeMs.set(groupKey, mtimeMs)
+    }
+    candidates.push({ store, record, runtimeKey: groupKey, mtimeMs })
   }
   let pruned = 0
-  for (const { store, record, runtimeKey } of candidates) {
+  for (const { store, record, runtimeKey, mtimeMs } of candidates) {
     if (record.bootId === currentBootId) continue
+    if (record.phase !== 'stopped') continue
     if (record.identity.generation >= (maxGeneration.get(runtimeKey) ?? 0)) continue
+    if (mtimeMs >= (latestMtimeMs.get(runtimeKey) ?? 0)) continue
     let lease: LocalRuntimeOwnerLease
     try { lease = await store.acquireExisting(currentBootId) } catch {
       // Locked, already removed, or replaced records are skipped by background cleanup.
@@ -165,7 +182,7 @@ export async function pruneSupersededPreviousBootRecords(directory: string, curr
     }
     try {
       const current = await store.read(currentBootId)
-      if (current === undefined || current.bootId === currentBootId || current.nonce !== record.nonce) continue
+      if (current === undefined || current.bootId === currentBootId || current.phase !== 'stopped' || current.nonce !== record.nonce) continue
       // Remove the record first so no concurrent directory scan sees a record without its lock inode.
       await rm(store.recordPath, { force: true })
       await rm(store.cancellationPath, { force: true })

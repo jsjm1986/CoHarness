@@ -1,0 +1,19 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.1-rc.1.coharness.1/remote-desktop-gateway-credentials/guide.md
+document:
+  en: 2bab213b4e1a810b52743572a2ca61e721f6c32e
+  zh: 5a5b44babdd9375cb9495578466b80871a4b8f76
+/:
+  en: 7f236efb801c19a3
+  zh: a3531244d46fe3e5
+/provision-managed-remote-desktop-credentials-on-the-gateway-node:
+  en: c1165e3f793fedd8
+  zh: b1372e6a43763f88
+/provision-managed-remote-desktop-credentials-on-the-gateway-node/change:
+  en: 9be1bc04b9a9e184
+  zh: c8cfaa5a1b0b5d66
+/provision-managed-remote-desktop-credentials-on-the-gateway-node/migration:
+  en: 51273add3502f0bd
+  zh: 55d31ddbeabf7d93

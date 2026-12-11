@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-09-steward-terminal-residency.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-09-steward-terminal-residency.md
+document:
+  en: e472798f9dc760b00aa0ed547afac75afc953a05
+  zh: 9d92a3fe74a099a8e613b290c60462e8a5bedb0b
+/agent-note-steward-terminals-use-maintenance-qualification-and-retain-their-runtime:
+  en: 1209d04592f6ea61
+  zh: 70b2b9bb2aa3eb24
+/agent-note-steward-terminals-use-maintenance-qualification-and-retain-their-runtime/problem:
+  en: 2c95f4c5ef7529f0
+  zh: 25763d96d9fd6ae8
+/agent-note-steward-terminals-use-maintenance-qualification-and-retain-their-runtime/decision:
+  en: c54b41d525291c00
+  zh: c1af91c0d4f88450
+/agent-note-steward-terminals-use-maintenance-qualification-and-retain-their-runtime/alternatives-considered:
+  en: 71fdb1626122568d
+  zh: 32775e861b4c82ce
+/agent-note-steward-terminals-use-maintenance-qualification-and-retain-their-runtime/consequences:
+  en: a3d19ebf79adf0a7
+  zh: ead37b96a0923669

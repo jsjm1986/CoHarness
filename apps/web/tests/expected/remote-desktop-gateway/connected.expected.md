@@ -1,0 +1,11 @@
+- text: View only
+- tablist "Zoom":
+  - tab "Fit" [selected]
+  - tab "1:1"
+- 'button "Quality: Balanced"':
+  - text: "Quality: Balanced"
+  - img
+- button "Exit fullscreen":
+  - img
+- button "Disconnect"
+- tabpanel "Fit"

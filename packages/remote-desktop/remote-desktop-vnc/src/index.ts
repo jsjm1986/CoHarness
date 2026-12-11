@@ -41,9 +41,12 @@ import { pumpRfb, recordRfb, type RfbPump } from './bridge.ts'
 import { managedHandshake, viewHandshake } from './managed.ts'
 import { matchingGrants, remoteDesktopFileRevision, VncGrantStore } from './grants.ts'
 import { VncAuditLog } from './audit.ts'
-import { GatewayVncStore } from './gateway-store.ts'
+import { GatewayVncStore, type GatewayVncTransport } from './gateway-store.ts'
 import { credentialRef, isCredentialRefName } from '@deepseek-ai/dsh-credentials'
 import type { CredentialProvider } from '@deepseek-ai/dsh-credentials'
+
+export { managedHandshake } from './managed.ts'
+export { pumpRfb } from './bridge.ts'
 
 /** Configuration for the VNC remote-desktop provider. */
 export interface Config {
@@ -100,6 +103,8 @@ export interface Config {
   handshakeTimeoutMs?: number
   /** Store Systemd Runtime configuration and audit through the authenticated Gateway. */
   gatewayStore?: boolean
+  /** Authenticate password-managed endpoints through the node Gateway. */
+  gatewayAuthentication?: boolean
   /** Milliseconds allowed for one Gateway storage request. */
   gatewayStoreTimeoutMs?: number
   /** Maximum interval between checks for grant edits from another process while attached. */
@@ -113,6 +118,7 @@ interface PendingAttach {
   readonly spec: RemoteDesktopSpec
   readonly principal: string
   readonly expiresAt: number
+  readonly gatewayTransport?: GatewayVncTransport
   /** Self-expiry: an unconsumed token detaches its session so `live` stays accurate. */
   readonly timer: NodeJS.Timeout
 }
@@ -205,6 +211,7 @@ export class VncRemoteDesktop extends RemoteDesktop {
     probeTimeoutMs: z.number().step(1).min(1).default(3_000),
     handshakeTimeoutMs: z.number().step(1).min(1).default(15_000),
     gatewayStore: z.boolean().default(false),
+    gatewayAuthentication: z.boolean().default(false),
     gatewayStoreTimeoutMs: z.number().step(1).min(1).max(2_147_483_647).default(10_000),
     grantRefreshIntervalMs: z.number().step(1).min(1).max(2_147_483_647).default(1_000),
   })
@@ -222,6 +229,7 @@ export class VncRemoteDesktop extends RemoteDesktop {
   private auditLog: VncAuditLog | undefined
   private store!: VncGrantStore
   private readonly gatewayStore: GatewayVncStore | undefined
+  private readonly gatewayAuthentication: GatewayVncStore | undefined
   private readonly recordingDir: string
   private gatewayCommands = Promise.resolve()
   private gatewayRefresh: Promise<void> | undefined
@@ -231,13 +239,20 @@ export class VncRemoteDesktop extends RemoteDesktop {
   constructor(ctx: Context, private readonly config: ResolvedConfig) {
     super(ctx)
     this.recordingDir = config.recordingDir
-    if (config.gatewayStore) {
+    if (config.gatewayStore || config.gatewayAuthentication) {
       const runtime = ctx.get('gatewayRuntime') as ConstructorParameters<typeof GatewayVncStore>[0] | undefined
-      const home = process.env.DSH_HOME
-      if (runtime === undefined || home === undefined || !isAbsolute(home)) {
-        throw new RemoteDesktopError('Gateway desktop storage requires the Runtime service and an absolute DSH_HOME', 'REMOTE_DESKTOP_TRANSPORT')
+      if (runtime === undefined) {
+        throw new RemoteDesktopError('Gateway desktop integration requires the Runtime service', 'REMOTE_DESKTOP_TRANSPORT')
       }
-      this.gatewayStore = new GatewayVncStore(runtime, config.gatewayStoreTimeoutMs)
+      const gateway = new GatewayVncStore(runtime, config.gatewayStoreTimeoutMs)
+      if (config.gatewayAuthentication) this.gatewayAuthentication = gateway
+      if (config.gatewayStore) this.gatewayStore = gateway
+    }
+    if (this.gatewayStore !== undefined) {
+      const home = process.env.DSH_HOME
+      if (home === undefined || !isAbsolute(home)) {
+        throw new RemoteDesktopError('Gateway desktop storage requires an absolute DSH_HOME', 'REMOTE_DESKTOP_TRANSPORT')
+      }
       this.recordingDir = join(home, 'remote-desktop', 'recordings')
     }
     for (const endpoint of config.endpoints) {
@@ -431,6 +446,12 @@ export class VncRemoteDesktop extends RemoteDesktop {
     this.requireRunning()
     signal?.throwIfAborted()
     this.requireConsent(spec, request.principal)
+    const gateway = this.gatewayAuthentication
+    const attachmentSignal = signal === undefined ? this.lifetime.signal : AbortSignal.any([signal, this.lifetime.signal])
+    const gatewayTransport = gateway !== undefined && this.endpoints.get(endpointKey(spec.target))?.passwordRef !== undefined
+      ? await gateway.reserveTransport(spec.target, spec.level, request.sessionId, attachmentSignal) : undefined
+    this.requireRunning()
+    signal?.throwIfAborted()
     const id = RemoteDesktopSessionId(randomUUID())
     const token = RemoteDesktopToken(randomBytes(32).toString('base64url'))
     if (this.pending.size >= MAX_PENDING_ATTACHMENTS) {
@@ -443,6 +464,7 @@ export class VncRemoteDesktop extends RemoteDesktop {
       spec,
       principal: request.principal,
       expiresAt: Date.now() + this.config.attachTokenTtlMs,
+      ...(gatewayTransport === undefined ? {} : { gatewayTransport }),
       timer,
     })
     const session: RemoteDesktopSession = {
@@ -529,7 +551,12 @@ export class VncRemoteDesktop extends RemoteDesktop {
         close()
         return
       }
-      upstream = await this.dial(endpoint, this.config.probeTimeoutMs, connection.signal).catch((error: unknown) => {
+      const gatewayTransport = entry.gatewayTransport
+      if (this.gatewayAuthentication !== undefined && (endpoint.passwordRef !== undefined) !== (gatewayTransport !== undefined)) {
+        throw new RemoteDesktopError('Desktop authentication changed after attachment', 'REMOTE_DESKTOP_TRANSPORT')
+      }
+      const dialEndpoint = gatewayTransport === undefined ? endpoint : { host: '127.0.0.1', port: gatewayTransport.port }
+      upstream = await this.dial(dialEndpoint, this.config.probeTimeoutMs, connection.signal).catch((error: unknown) => {
         throw new RemoteDesktopError(
           `cannot reach VNC endpoint for "${endpointKey(entry.spec.target)}": ${(error as Error).message}`,
           'REMOTE_DESKTOP_TARGET_UNAVAILABLE',
@@ -542,6 +569,7 @@ export class VncRemoteDesktop extends RemoteDesktop {
       }
       upstream.pause()
       recorder = await this.openRecorder(entry)
+      if (gatewayTransport !== undefined) upstream.write(gatewayTransport.ticket, 'ascii')
       transport = upstream
       if (recorder !== undefined) {
         recordingDone = finished(recorder, { cleanup: true }).catch((error: unknown) => {
@@ -554,7 +582,7 @@ export class VncRemoteDesktop extends RemoteDesktop {
       }
       connection.signal.throwIfAborted()
       const passwordRef = endpoint.passwordRef
-      const handshake = passwordRef !== undefined
+      const handshake = passwordRef !== undefined && gatewayTransport === undefined
         ? await this.managedStreamHandshake(socket, transport, { username: endpoint.username, passwordRef }, connection.signal)
         : entry.spec.level === 'view'
           ? await viewHandshake(socket, transport, this.config.handshakeTimeoutMs, connection.signal)

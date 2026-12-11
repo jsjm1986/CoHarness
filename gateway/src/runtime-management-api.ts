@@ -121,7 +121,7 @@ export async function runtimeManagementApi(deps: Pick<GatewayDeps, 'runtimeManag
         await service.retire(actor, target.id, lease)
       }
       return receipt
-    }, actor.id, expectedGeneration, action === 'retire' ? 'destructive' : 'control')
+    }, actor.id, expectedGeneration, action === 'retire' ? 'destructive' : action === 'restart' ? 'restart' : 'control')
     if (action === 'retire') { await reply.json(200, { runtimeId: target.runtimeId, nodeId: environment.node.id, retired: true, dataRetained: true }); return true }
     if (action === 'stop') {
       await record(stopped.generation, stopped)

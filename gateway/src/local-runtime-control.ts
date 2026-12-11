@@ -5,7 +5,7 @@ import type { InstanceProc } from './launcher.ts'
 import { LocalRuntimeOwnerStore, type LocalRuntimeOwnerLease, type LocalRuntimeOwnerRecord } from './local-runtime-owner.ts'
 import { localKernelBootId } from './local-runtime-protocol.ts'
 import {
-  localDarwinRuntimeEmpty, observeLocalDarwinRuntime, stopLocalDarwinRuntime,
+  LocalDarwinObservationIncompleteError, localDarwinRuntimeEmpty, observeLocalDarwinRuntime, stopLocalDarwinRuntime,
 } from './local-runtime-darwin.ts'
 import { localLinuxRuntimeEmpty, stopLocalLinuxRuntime } from './local-runtime-linux.ts'
 import { isDeadlineKilledCommand } from './child-command.ts'
@@ -14,6 +14,7 @@ import { readRuntimeShutdownReceipt, type RuntimeShutdownOutcome } from './runti
 
 const POLL_MS = 25
 const SUPERVISOR_TEARDOWN_MARGIN_MS = 2_000
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu
 
 /** A same-boot POSIX allocation without evidence of an owner-directed group stop. */
 export class LocalRuntimeRebootRequiredError extends Error {
@@ -25,14 +26,39 @@ export class LocalRuntimeRebootRequiredError extends Error {
   }
 }
 
+/** The owner record is absent and the controller cannot prove this allocation has stopped. */
+export class LocalRuntimeOwnerEvidenceMissingError extends Error {
+  readonly code = 'LOCAL_RUNTIME_OWNER_EVIDENCE_MISSING'
+
+  /** @param recovery - whether restarting the computer can supply the missing termination evidence. */
+  constructor(readonly recovery: 'restart-host' | 'verify-ownership') {
+    super(recovery === 'restart-host'
+      ? 'The local Runtime owner record is missing. Restart this computer to verify the previous generation has stopped.'
+      : 'The local Runtime owner record is missing. Ask a node administrator to recover the verified ownership evidence.')
+    this.name = 'LocalRuntimeOwnerEvidenceMissingError'
+  }
+}
+
 /** Authenticated controller; unconfirmed cleanup remains a failed operation for capacity accounting. */
 export class LocalRuntimeControl implements InstanceProc {
   private confirmedStopped = false
   private stopping: Promise<RuntimeShutdownOutcome> | undefined
   private bootIdentity: string | undefined
+  private readonly recordedBootId: string | undefined
 
+  /**
+   * @param store - private local owner record store for this exact generation.
+   * @param timeoutMs - control and native-range query timeout in milliseconds.
+   * @param observeWindowsJob - injectable Windows Job Object observer/terminator.
+   * @param recordedBootId - durable host kernel boot UUID recorded when this generation started; enables automatic retirement across a confirmed reboot even if the local owner record was lost.
+   */
   constructor(readonly store: LocalRuntimeOwnerStore, private readonly timeoutMs: number,
-    private readonly observeWindowsJob = process.platform === 'win32' ? win32RuntimeJobEmpty : undefined) {}
+    private readonly observeWindowsJob = process.platform === 'win32' ? win32RuntimeJobEmpty : undefined,
+    recordedBootId?: string | null) {
+    this.recordedBootId = recordedBootId !== null && recordedBootId !== undefined && UUID_PATTERN.test(recordedBootId)
+      ? recordedBootId.toLowerCase()
+      : undefined
+  }
 
   hasExited(): boolean { return this.confirmedStopped }
 
@@ -59,7 +85,16 @@ export class LocalRuntimeControl implements InstanceProc {
   async isAlive(): Promise<boolean> {
     if (this.confirmedStopped) return false
     const bootId = await this.kernelBoot()
-    const record = await this.requiredRecord(bootId)
+    const record = await this.store.read(bootId)
+    if (record === undefined) {
+      if (this.isRecordedPriorBoot(bootId)) {
+        await this.store.cancel()
+        this.confirmedStopped = true
+        return false
+      }
+      throw this.missingOwner(bootId)
+    }
+    this.assertVerifiableWindowsOwner(record, bootId)
     if (record.phase === 'stopped' || record.bootId !== bootId) {
       if (await this.confirmStopped(bootId)) return false
       throw new Error('Local runtime stop evidence is still occupied')
@@ -84,25 +119,46 @@ export class LocalRuntimeControl implements InstanceProc {
     return this.bootIdentity ??= await localKernelBootId()
   }
 
-  private async requiredRecord(bootId: string): Promise<LocalRuntimeOwnerRecord> {
-    const record = await this.store.read(bootId)
-    if (record === undefined) throw new Error('Local runtime owner evidence is missing; termination is unconfirmed')
+  private isRecordedPriorBoot(bootId: string): boolean {
+    return this.recordedBootId !== undefined && this.recordedBootId !== bootId.toLowerCase()
+  }
+
+  private missingOwner(bootId: string): LocalRuntimeOwnerEvidenceMissingError {
+    return new LocalRuntimeOwnerEvidenceMissingError(this.recordedBootId === bootId.toLowerCase() ? 'restart-host' : 'verify-ownership')
+  }
+
+  private assertVerifiableWindowsOwner(record: LocalRuntimeOwnerRecord, bootId: string): void {
     if (this.observeWindowsJob !== undefined && record.bootId === bootId
       && record.groupPid !== undefined && record.nativeRange !== 'windows-job') {
       throw new Error('Windows Runtime has no verifiable Job Object. Restart Windows to retire this generation.')
     }
+  }
+
+  private async requiredRecord(bootId: string): Promise<LocalRuntimeOwnerRecord> {
+    const record = await this.store.read(bootId)
+    if (record === undefined) throw this.missingOwner(bootId)
+    this.assertVerifiableWindowsOwner(record, bootId)
     return record
   }
 
   private async stop(graceMs: number): Promise<RuntimeShutdownOutcome> {
     if (!Number.isSafeInteger(graceMs) || graceMs < 0 || graceMs > 86_400_000) throw new Error('Invalid local runtime termination grace')
+    if (this.confirmedStopped) return readRuntimeShutdownReceipt(this.store.shutdownReceiptPath)
     await this.store.cancel()
     const bootId = await this.kernelBoot()
     const deadline = performance.now() + graceMs + this.timeoutMs
     let forceAfter = performance.now() + graceMs
     let requested = false
     for (;;) {
-      const record = await this.requiredRecord(bootId)
+      const record = await this.store.read(bootId)
+      if (record === undefined) {
+        if (this.isRecordedPriorBoot(bootId)) {
+          this.confirmedStopped = true
+          return readRuntimeShutdownReceipt(this.store.shutdownReceiptPath)
+        }
+        throw this.missingOwner(bootId)
+      }
+      this.assertVerifiableWindowsOwner(record, bootId)
       if (await this.confirmStopped(bootId)) return readRuntimeShutdownReceipt(this.store.shutdownReceiptPath)
       const remaining = deadline - performance.now()
       if (remaining <= 0) throw new Error('Local runtime termination could not be confirmed; capacity remains occupied')
@@ -136,9 +192,7 @@ export class LocalRuntimeControl implements InstanceProc {
         try {
           await stopLocalDarwinRuntime(record, Math.max(1, Math.floor(Math.min(deadline - performance.now(), this.timeoutMs))))
         } catch (error) {
-          // A deadline-killed native command is one more unconfirmed round; the
-          // loop deadline alone reports the retained capacity.
-          if (!isDeadlineKilledCommand(error)) throw error
+          if (!(error instanceof LocalDarwinObservationIncompleteError) && !isDeadlineKilledCommand(error)) throw error
         }
       }
       if (record.nativeRange === 'windows-job' && record.bootId === bootId && record.groupPid !== undefined
@@ -189,8 +243,7 @@ export class LocalRuntimeControl implements InstanceProc {
           if (!observed.processesEmpty) return false
           if (observed.serviceLoaded) await stopLocalDarwinRuntime(current, this.timeoutMs)
         } catch (error) {
-          // A deadline-killed launchctl observation could not confirm absence.
-          if (!isDeadlineKilledCommand(error)) throw error
+          if (!(error instanceof LocalDarwinObservationIncompleteError) && !isDeadlineKilledCommand(error)) throw error
           return false
         }
       }

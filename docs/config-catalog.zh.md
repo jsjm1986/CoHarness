@@ -3090,7 +3090,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-remote-desktop-vnc`
 
-- `source`: [`packages/remote-desktop/remote-desktop-vnc/src/index.ts:109`](../packages/remote-desktop/remote-desktop-vnc/src/index.ts)
+- `source`: [`packages/remote-desktop/remote-desktop-vnc/src/index.ts:114`](../packages/remote-desktop/remote-desktop-vnc/src/index.ts)
 
 ```ts config-catalog
 type ResolvedConfig = Required<Config>
@@ -3150,6 +3150,8 @@ export interface Config {
   handshakeTimeoutMs?: number
   /** Store Systemd Runtime configuration and audit through the authenticated Gateway. */
   gatewayStore?: boolean
+  /** Authenticate password-managed endpoints through the node Gateway. */
+  gatewayAuthentication?: boolean
   /** Milliseconds allowed for one Gateway storage request. */
   gatewayStoreTimeoutMs?: number
   /** Maximum interval between checks for grant edits from another process while attached. */

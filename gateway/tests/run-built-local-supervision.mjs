@@ -60,7 +60,9 @@ try {
   transcript.push('Gateway SIGKILL leaves the independently owned Runtime available.')
   assert.equal(await owner.isAlive(), true)
   transcript.push('A replacement Gateway authenticates the exact runtime generation.')
-  await assert.rejects(launcher.attach({ ...runtime, credentialHash: 'b'.repeat(64) }).terminate(0), /evidence is missing/u)
+  await assert.rejects(launcher.attach({ ...runtime, credentialHash: 'b'.repeat(64) }).terminate(0), {
+    code: 'LOCAL_RUNTIME_OWNER_EVIDENCE_MISSING',
+  })
   assert.equal(await owner.isAlive(), true)
   transcript.push('A different credential cannot stop the active generation.')
   await owner.terminate(1000)

@@ -286,6 +286,17 @@ export class PostgresInstanceRepository implements InstanceRepository {
     return row.launch_stamp
   }
 
+  async bootIdOf(target: RuntimeTarget, generation: number): Promise<string | null> {
+    const owner = ownerJoin(target, 5)
+    const result = await this.context.pool.query<{ boot_id: string | null }>(`SELECT i.boot_id::text AS boot_id
+      FROM harness.instances i ${owner.join}
+      WHERE i.organization_id=$1 AND i.assigned_node_id=$2 AND ${owner.predicate} AND i.generation=$4`,
+    [this.context.organizationId, this.context.nodeId, target.id, generation, target.runtimeId ?? null])
+    const row = result.rows[0]
+    if (row === undefined) throw new Error(`stale instance generation for ${target.kind} ${String(target.id)}`)
+    return row.boot_id
+  }
+
   async stopReasonOf(target: RuntimeTarget): Promise<RuntimeStopReason | null> {
     const owner = ownerJoin(target)
     const result = await this.context.pool.query<{ stop_reason: RuntimeStopReason | null }>(`SELECT i.stop_reason
@@ -342,13 +353,23 @@ export class PostgresInstanceRepository implements InstanceRepository {
     return administratorUserId === undefined ? claim(this.context.pool) : this.withAdministrator(administratorUserId, claim)
   }
 
-  async beginStart(target: RuntimeTarget, at: number, runtimeTokenHash: Buffer, intent: RuntimeStartIntent = 'passive', administratorUserId?: number, recordActivity = true, launchStamp?: string): Promise<number> {
+  async unallocatedStopping(target: RuntimeTarget, generation: number): Promise<boolean> {
+    const owner = ownerJoin(target, 5)
+    const result = await this.context.pool.query(`SELECT 1 FROM harness.instances i ${owner.join}
+      WHERE i.organization_id=$1 AND i.assigned_node_id=$2 AND ${owner.predicate} AND i.generation=$4
+        AND i.observed_state='stopping' AND i.observed_generation IS DISTINCT FROM i.generation
+        AND i.allocation_state IN ('not-started','waiting')`,
+    [this.context.organizationId, this.context.nodeId, target.id, generation, target.runtimeId ?? null])
+    return result.rowCount === 1
+  }
+
+  async beginStart(target: RuntimeTarget, at: number, runtimeTokenHash: Buffer, intent: RuntimeStartIntent = 'passive', administratorUserId?: number, recordActivity = true, launchStamp?: string, bootId?: string | null): Promise<number> {
     const activeOwner = activeOwnerPredicate(target)
     const claim = (database: Queryable) => database.query<{ generation: string }>(`UPDATE harness.instances i
       SET desired_state='running',observed_state='starting',stop_reason=NULL,allocation_state='not-started',
       generation=generation+1,started_at=to_timestamp($4/1000.0),
       last_activity_at=CASE WHEN $8 THEN to_timestamp($4/1000.0) ELSE i.last_activity_at END,
-      runtime_token_hash=$5,runtime_token_issued_at=now(),updated_at=now(),launch_stamp=$9
+      runtime_token_hash=$5,runtime_token_issued_at=now(),updated_at=now(),launch_stamp=$9,boot_id=$10
       FROM harness.${target.kind === 'user' ? 'users' : 'projects'} owner
       WHERE owner.id=${target.kind === 'user' ? 'i.user_id' : 'i.project_id'}
         AND owner.organization_id=i.organization_id AND i.organization_id=$1
@@ -360,7 +381,7 @@ export class PostgresInstanceRepository implements InstanceRepository {
           WHERE operation.organization_id=i.organization_id AND operation.runtime_id=i.runtime_id)
         AND ($6='explicit' OR (i.stop_reason IS DISTINCT FROM 'manual' AND ($6<>'webhook' OR i.stop_reason='idle')))
       RETURNING i.generation::text`,
-    [this.context.organizationId, this.context.nodeId, target.id, at, runtimeTokenHash, intent, target.runtimeId ?? null, recordActivity, launchStamp ?? null])
+    [this.context.organizationId, this.context.nodeId, target.id, at, runtimeTokenHash, intent, target.runtimeId ?? null, recordActivity, launchStamp ?? null, bootId ?? null])
     const result = await (administratorUserId === undefined ? claim(this.context.pool)
       : this.withAdministrator(administratorUserId, claim)).catch((error: unknown) => {
       if (error instanceof Error && 'constraint' in error && error.constraint === 'runtime_recovery_review')
@@ -524,6 +545,7 @@ export class PostgresInstanceRepository implements InstanceRepository {
     return this.afterStopIntent(transaction(this.context.pool, async client => {
       if (actorUserId !== undefined) {
         switch (purpose) {
+          case 'restart':
           case 'control': await lockAdministrator(client, this.context, actorUserId); break
           case 'content-publication':
           case 'destructive': await this.destructiveActor(client, target, actorUserId); break
@@ -589,7 +611,7 @@ export class PostgresInstanceRepository implements InstanceRepository {
     const result = await this.context.pool.query(`UPDATE harness.instances i SET observed_state='stopped',
       desired_state=CASE WHEN COALESCE($5,i.stop_reason) IN ('shutdown','failed') AND COALESCE(i.stop_reason,'') NOT IN ('manual','idle','access-change') THEN i.desired_state ELSE 'stopped' END,
       stop_reason=CASE WHEN i.stop_reason='manual' OR ($5 IN ('shutdown','failed') AND i.stop_reason IN ('idle','access-change')) THEN i.stop_reason ELSE COALESCE($5,i.stop_reason) END,
-      last_heartbeat_at=now(),runtime_token_hash=NULL,runtime_token_issued_at=NULL,updated_at=now()
+      last_heartbeat_at=now(),runtime_token_hash=NULL,runtime_token_issued_at=NULL,boot_id=NULL,updated_at=now()
       FROM harness.${target.kind === 'user' ? 'users' : 'projects'} owner
       WHERE owner.id=${target.kind === 'user' ? 'i.user_id' : 'i.project_id'}
         AND owner.organization_id=i.organization_id AND i.organization_id=$1
@@ -597,6 +619,16 @@ export class PostgresInstanceRepository implements InstanceRepository {
     [this.context.organizationId, this.context.nodeId, target.id, generation, reason ?? null, target.runtimeId ?? null])
     if (result.rowCount === 1) this.invalidateRuntimeTokenCache()
     return result.rowCount === 1
+  }
+
+  async projectKindOf(target: RuntimeTarget): Promise<'standard' | 'steward' | undefined> {
+    if (target.kind !== 'project') return undefined
+    const owner = ownerJoin(target)
+    const result = await this.context.pool.query<{ kind: 'standard' | 'steward' }>(`SELECT owner.kind
+      FROM harness.instances i ${owner.join}
+      WHERE i.organization_id=$1 AND i.assigned_node_id=$2 AND ${owner.predicate}`,
+    [this.context.organizationId, this.context.nodeId, target.id, target.runtimeId ?? null])
+    return result.rows[0]?.kind
   }
 
   async owner(target: RuntimeTarget,purpose?:'supervisor-identity'): Promise<{

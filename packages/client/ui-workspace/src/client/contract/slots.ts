@@ -221,8 +221,6 @@ export type WorkspaceBrowserInjected = {
     viewport: HostObservable<ConversationViewportSnapshot>
     /** Session list for the authenticated current space, excluding workbench targets. */
     currentSessions: HostObservable<SessionListState>
-    /** Recent reads on authorized, already-connected computers. */
-    sessionListReads: HostObservable<readonly import('@deepseek-ai/dsh-client-runtime/client').SessionListReadTiming[]>
     /** Authorized blank Sessions holding this document's composer input. */
     inputDraftSessions: HostObservable<readonly SessionId[]>
     /** Current generation's Host description, bound by the slot renderer. */

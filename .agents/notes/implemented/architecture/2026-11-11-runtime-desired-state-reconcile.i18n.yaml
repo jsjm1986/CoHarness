@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-11-11-runtime-desired-state-reconcile.md
 document:
-  en: 775226a7082bd07a012fb9b4da771d700ed60753
-  zh: 9b8f57433362fe7a4be0c5d19b6e8e3aadebb2d4
+  en: 97bacff1f4c4e76cebcda0170e5c34cfd98f4837
+  zh: 9739c5aae0aa79b3846c97974cc7a0cfe46be4f0
 /agent-note-desired-state-runtime-recovery:
   en: 64cb3094e540ae88
   zh: 11d6bdcd9cf9a95e
@@ -12,8 +12,8 @@ document:
   en: 87d0cd55349d4272
   zh: 34d967195ffc252d
 /agent-note-desired-state-runtime-recovery/decision:
-  en: 117765a9b1ad8712
-  zh: 6cdf808e7f52ef70
+  en: a9e7dc93e104f403
+  zh: f12f7011a8b9573d
 /agent-note-desired-state-runtime-recovery/alternatives-considered:
   en: 180c7f346aed89c1
   zh: 80d7e7bbbfe02bae

@@ -67,6 +67,14 @@ function transport(overrides: Partial<CollaborationTransport> = {}): Collaborati
 }
 
 describe('response parsing', () => {
+  it('retains only credential-free HTTPS discovery roots for steward destinations', () => {
+    const context = { ...projectContext, projects: [{ ...projectContext.projects[0], kind: 'steward', rescueUrl: 'https://RESCUE.example.test:443' }] }
+    expect(parseCollaborationContext(context).projects[0]?.rescueUrl).toBe('https://rescue.example.test/')
+    for (const rescueUrl of ['javascript:alert(1)', 'http://rescue.example.test/', 'https://rescue.example.test/?token=secret', 'https://rescue.example.test/nested/']) {
+      expect(() => parseCollaborationContext({ ...context, projects: [{ ...context.projects[0], rescueUrl }] })).toThrow()
+    }
+    expect(() => parseCollaborationContext({ ...context, projects: [{ ...context.projects[0], kind: 'standard' }] })).toThrow()
+  })
   it('reveals only selected owner names, redacts rejected reads, and drops results after grants change', async () => {
     const node = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' as NonNullable<SessionRuntimeTarget['nodeId']>
     const elsewhere = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc' as NonNullable<SessionRuntimeTarget['nodeId']>

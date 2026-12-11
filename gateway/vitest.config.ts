@@ -20,6 +20,9 @@ export default defineConfig({
   resolve: {
     tsconfigPaths: true,
     alias: [
+      { find: /^@deepseek-ai\/dsh-credentials$/, replacement: pkg('packages/credentials/credentials') },
+      { find: /^@deepseek-ai\/dsh-credentials-local$/, replacement: pkg('packages/credentials/credentials-local') },
+      { find: /^@deepseek-ai\/dsh-remote-desktop-vnc$/, replacement: pkg('packages/remote-desktop/remote-desktop-vnc') },
       { find: '@deepseek-ai/node-addon-system/flock', replacement: fileURLToPath(new URL('../native/system/packages/entry/lib/flock.js', import.meta.url)) },
       { find: /^@deepseek-ai\/dsh-subprocess-local$/, replacement: pkg('packages/subprocess/subprocess-local') },
       { find: /^@deepseek-ai\/dsh-subprocess$/, replacement: pkg('packages/subprocess/subprocess') },

@@ -38,6 +38,7 @@ async function bench(initial: WebBootGraph, factories: Record<string, ClientBund
     create: options => createClientModuleSystem(target, { id: 'bootstrap', exports: { inject: ['loader'], apply: provideModules } }, options),
   }
   let arrival: (url: string, signal?: AbortSignal) => Promise<void> = async () => {}
+  let settle: (url: string) => Promise<void> = async () => {}
   const modules = target.create({
     boot: initial, staticModules: {},
     loadBundle: async (url, signal) => {
@@ -47,12 +48,17 @@ async function bench(initial: WebBootGraph, factories: Record<string, ClientBund
       await arrival(url, signal)
       signal?.throwIfAborted()
       for (const registration of registrations) target.load(registration)
+      await settle(url)
     },
   })
   await ctx.plugin(Loader)
   ctx.loader.internal = modules as never
   if (start) await modules.entries.start(ctx.loader, modules.manifest)
-  return { ctx, modules, fetched, target, arrival: (fn: typeof arrival) => { arrival = fn } }
+  return {
+    ctx, modules, fetched, target,
+    arrival: (fn: typeof arrival) => { arrival = fn },
+    settle: (fn: typeof settle) => { settle = fn },
+  }
 }
 
 /** A visible plugin whose style and listener are owned by its factory and fiber respectively. */
@@ -82,6 +88,64 @@ function visible(id: string, effects: { mounted: number; disposed: number; hits:
 }
 
 describe('client manifest entries', () => {
+  it('audits an optional consumer after its declared provider is admitted', async () => {
+    const provider = row('provider', 'r0', { optional: true })
+    const prerequisite = row('prerequisite', 'r0', { optional: true })
+    const consumer = row('consumer', 'r0', { optional: true, inject: [prerequisite.id, provider.id] })
+    const entries = [provider, prerequisite, consumer]
+    const registered = deferred()
+    const releaseTransport = deferred()
+    const audit = vi.fn()
+    const b = await bench({
+      rev: 'provider-admission', entries,
+      batches: entries.map(entry => ({ phase: 'application', url: entry.url, rev: entry.rev, entries: [entry.id] })),
+    }, {
+      provider: () => ({ apply(ctx: Context) { ctx.provide('lateClientService', {}) } }),
+      prerequisite: () => ({ apply() {} }),
+      consumer: () => ({ inject: ['lateClientService'], apply: audit }),
+    })
+    b.arrival(async (url) => { if (url === prerequisite.url) await registered.promise })
+    b.settle(async (url) => {
+      if (url !== provider.url) return
+      registered.resolve()
+      await releaseTransport.promise
+    })
+    const failures: string[] = []
+    const remove = b.modules.entries.state.subscribe(() => {
+      for (const failure of b.modules.entries.state.getSnapshot().failures) failures.push(failure.id)
+    })
+    const loaded = b.modules.entries.startOptional()
+    try {
+      await vi.waitFor(() => {
+        expect([...b.ctx.loader.entries()].some(entry => entry.options.name === consumer.id)).toBe(true)
+      })
+      expect(audit).not.toHaveBeenCalled()
+    } finally {
+      releaseTransport.resolve()
+      await loaded
+      remove()
+    }
+    expect(audit).toHaveBeenCalledOnce()
+    expect(failures).toEqual([])
+  })
+
+  it('clears a pending optional entry automatically when its service becomes available', async () => {
+    const consumer = row('consumer', 'r0', { optional: true })
+    const applied = vi.fn()
+    const b = await bench(graph(consumer), { consumer: () => ({ inject: ['lateClientService'], apply: applied }) })
+
+    await b.modules.entries.startOptional()
+    expect(applied).not.toHaveBeenCalled()
+    expect(b.modules.entries.state.getSnapshot().failures).toEqual([{
+      id: consumer.id, message: 'Error: client-modules: consumer is waiting for activation (missing services: lateClientService)',
+    }])
+
+    b.ctx.provide('lateClientService', {})
+    await b.ctx.loader.await()
+    expect(applied).toHaveBeenCalledOnce()
+    expect(b.modules.entries.state.getSnapshot().failures).toEqual([])
+  })
+
   it('starts optional entries independently after release and retries their fetch and apply failures', async () => {
     const required = row('chat')
     const unavailable = row('extra', '0', { optional: true })

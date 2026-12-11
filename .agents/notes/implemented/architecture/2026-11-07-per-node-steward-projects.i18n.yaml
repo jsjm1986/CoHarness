@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-11-07-per-node-steward-projects.md
 document:
-  en: 22209a2d15f1bfdfe68a84336d4e22298a8dc935
-  zh: 1d15a1b4d230104d4f05ff40369f3148ffbf04b9
+  en: 8c8d3e2eb83beaa4818e477c0b76acdc53e46edc
+  zh: 34627179066cc6b6f81b6784597b2a0e23194a4b
 /agent-note-per-node-steward-projects-bound-through-steward-node-id:
   en: 30aaf1d0a4366a6a
   zh: 4d532a7965576121
@@ -18,8 +18,8 @@ document:
   en: 6ed0c4daa931d8da
   zh: 9b4377a880091cc4
 /agent-note-per-node-steward-projects-bound-through-steward-node-id/consequences:
-  en: 6ae4afa6a7ba6d14
-  zh: 129146f0dd401254
+  en: 9450b3b6634760d1
+  zh: e10385000f0ae022
 /agent-note-per-node-steward-projects-bound-through-steward-node-id/verification:
   en: f855c73c1d0b8283
   zh: a7c5b7c6e7cdc3ea
