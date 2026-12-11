@@ -33,7 +33,7 @@ function imageMime(path: string): string | undefined {
 
 /** Render one paginated file.
  * @param props - preview metadata/callbacks, readers, lifecycle, and labels.
- * @returns a read-only region inside its resource tab.
+ * @returns a read-only region with an inset text scrollport inside its resource tab.
  */
 export function WorkspaceFilePreview({ request, read, readBytes, resource, close, labels, zoomLabels, view, initialLine, nativeOpen }: {
   request: WorkspaceResourceOpenRequest
