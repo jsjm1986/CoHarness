@@ -15,7 +15,7 @@
 <a id="coharness-product-releases"></a>
 ## CoHarness 产品发布
 
-`VERSION` 为发布标签、Gateway 构建标识和通用设置中的「当前版本」提供 CoHarness 产品版本。发版 PR 更新它，并在 `gateway/deploy/releases/<version>.md` 添加发布说明。`master` 的准确提交通过 CI 后，创建并推送带注释的标签 `coharness-v<version>`。[CoHarness Release 工作流](../../.github/workflows/coharness-release.yml) 验证标签，为 macOS arm64、Linux x64 和 Windows x64 构建，在空目录暂存并验证每个包。GitHub Release 草稿包含同一批包和 `release-manifest.json`。核对草稿产物并完成发布验收后，从草稿发布。
+`VERSION` 为发布标签、Gateway 构建标识和通用设置中的「当前版本」提供 CoHarness 产品版本。发版 PR 更新它，并在 `gateway/deploy/releases/<version>.md` 添加发布说明。目标提交在 `master` 上最新一次推送触发的 `ci.yml` 通过全部必需的 Gateway、浏览器和 Windows 任务后，创建并推送带注释的标签 `coharness-v<version>`。[CoHarness Release 工作流](../../.github/workflows/coharness-release.yml) 验证标签，为 macOS arm64、Linux x64 和 Windows x64 构建，在空目录暂存并验证每个包。GitHub Release 草稿包含同一批包和 `release-manifest.json`。核对草稿产物并完成发布验收后，从草稿发布。
 
 下载与节点平台和架构匹配的包及发布清单。在已安装依赖的工具 checkout 中运行 `pnpm exec tsx scripts/coharness-release.ts stage <manifest> <archive> <releases> <rollback-record> <rollback-archive> <evidence>`。暂存会校验压缩包、安装锁定的依赖、验证完整 Runtime 和 Gateway 产物，并写入安装回执。暂存期间现有服务继续运行。`status <release-directory>` 输出暂存构建及安装回执。
 
