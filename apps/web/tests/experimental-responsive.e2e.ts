@@ -125,28 +125,39 @@ describe('web e2e: opt-in plugin responsive pages', () => {
       expect(await save.isDisabled()).toBe(true)
       await language.fill('ja')
       await save.click()
-      await expect.poll(() => scaffold.ctx.settings.describe().find(entry => entry.ns === 'cot-translation')?.value)
-        .toMatchObject({ provider: 'bing', targetLanguage: 'ja' })
+      const preferences = () => scaffold.ctx.settings.describe().find(entry => entry.ns === 'cot-translation')?.value
+      await expect.poll(preferences).toMatchObject({ provider: 'bing', targetLanguage: 'ja' })
       await expect.poll(() => save.isDisabled()).toBe(true)
       await compareOrRefreshGolden(join(REPO_ROOT, 'apps/web/tests/expected/experimental-responsive/translation-settings.expected.md'),
         await captureStableAria(page, '[data-plugin-detail]', scaffold.workspaceCwd), webSnapshotMode())
-      await page.route(/\/api\/settings\.mutate(?:\?.*)?$/, route => route.abort('failed'), { times: 1 })
+
+      let refused = false
+      await page.route('**/api/settings.mutate*', async (route) => {
+        const { payload } = route.request().postDataJSON() as { payload: { ns: string } }
+        if (refused || payload.ns !== 'cot-translation') return route.continue()
+        refused = true
+        await route.abort('failed')
+      })
       await language.fill('zh')
-      await save.click()
+      // The form reports a failed write only after the recovery read settles.
+      // A failed read retains the previous settings and has no HTTP response.
+      const [recovery] = await Promise.all([
+        page.waitForRequest(request => refused && new URL(request.url()).pathname === '/api/settings.describe'),
+        save.click(),
+      ])
+      const response = await recovery.response()
+      if (response) await response.finished()
       const failure = detail.getByText('The deployment did not accept these values; they were left for you to correct.', { exact: true })
-      try {
-        await failure.waitFor()
-      } catch (error) {
-        const detailText = (await detail.innerText()).slice(0, 600)
-        console.error(`[responsive evidence] detail=${JSON.stringify(detailText)}`)
-        throw error
-      }
+      await failure.waitFor()
+      expect(preferences()).toMatchObject({ provider: 'bing', targetLanguage: 'ja' })
+      expect(await save.isEnabled()).toBe(true)
       expect(await language.inputValue()).toBe('zh')
       for (const viewport of responsiveViewports) {
         await page.setViewportSize(viewport)
         await expectViewportFit(page, detail)
       }
       await save.click()
+      await expect.poll(preferences).toMatchObject({ provider: 'bing', targetLanguage: 'zh' })
       await failure.waitFor({ state: 'hidden' })
       await expect.poll(() => save.isDisabled()).toBe(true)
       if (process.env.DSH_MOBILE_SCREENSHOTS) {

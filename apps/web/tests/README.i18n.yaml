@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write apps/web/tests/README.md
 document:
-  en: 77f9e9739108b39c9f1c49743cc3b8ea5031536c
-  zh: 584de5830bece48e611684bc471b4ecc300be82e
+  en: beceaa09902153c025e49b47d5df698518f0993e
+  zh: 90658890ae7eb7e67135671f81ce83675b6634a7
 /apps-web-browser-e2e:
   en: 07f2cc6077f9ef51
   zh: a9a5e0934a3d546b
@@ -18,5 +18,5 @@ document:
   en: 14e0a33f8a953713
   zh: 9d5d5fe73b12020b
 /apps-web-browser-e2e/mobile-acceptance:
-  en: 935d165ff9aabc42
-  zh: 5c73d3669c4f338c
+  en: 3e4262a6e5c70597
+  zh: c5e46eef2aec3113
