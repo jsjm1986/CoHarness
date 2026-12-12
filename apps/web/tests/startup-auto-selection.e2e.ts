@@ -619,48 +619,39 @@ describe('web e2e: startup auto-selection', () => {
       }, { sessionId: id, scoped, notification: composition === 'notification' })
       const listGate = Promise.withResolvers<undefined>()
       const listReady = Promise.withResolvers<undefined>()
-      let historyCalls = 0
+      // The setup document can finish loading the same saved Session just before reload.
+      // Observe only requests issued by the next main document, including its first fetch.
+      let opening = false
+      const beginOpening = (frame: import('playwright').Frame): void => {
+        if (frame === targetPage.mainFrame()) opening = true
+      }
+      const history = new Set<import('playwright').Request>()
       let historyResponse: import('playwright').Response | undefined
       const observeHistory = (response: import('playwright').Response): void => {
-        if (new URL(response.url()).pathname !== '/api/session.history'
-          || (response.request().postDataJSON() as { payload: { sessionId: string } }).payload.sessionId !== id) return
-        historyResponse = response
+        const request = response.request()
+        if (history.has(request) && (request.postDataJSON() as { payload: { sessionId: string } }).payload.sessionId === id) {
+          historyResponse = response
+        }
       }
       let indexCalls = 0
       let terminalCalls = 0
       const countHistory = (request: import('playwright').Request): void => {
+        if (!opening) return
         const path = new URL(request.url()).pathname
         if (path === '/api/session.history') {
           const payload = (request.postDataJSON() as { payload: { beforeSeq?: number } }).payload
-          if (payload.beforeSeq !== undefined) return
-          historyCalls++
-          console.log(`[diag] history call #${String(historyCalls)} payload=${request.postData() ?? 'null'} nav=${targetPage.url()}`)
+          if (payload.beforeSeq === undefined) history.add(request)
         }
         if (path === '/api/session.historyIndex') indexCalls++
         if (path === '/api/terminal/list') terminalCalls++
       }
+      targetPage.on('framenavigated', beginOpening)
       targetPage.on('request', countHistory)
       targetPage.on('response', observeHistory)
-      targetPage.on('framenavigated', (frame) => { if (frame === targetPage.mainFrame()) console.log(`[diag] navigated -> ${frame.url()}`) })
-      targetPage.on('console', (message) => {
-        const type = message.type()
-        if (type === 'error' || type === 'warning') console.log(`[diag] ${type}: ${message.text()}`)
-      })
-      targetPage.on('request', (request) => {
-        const path = new URL(request.url()).pathname
-        if (path === '/api/events.mux' || path === '/api/events.host' || path === '/api/host.describe') {
-          console.log(`[diag] request: ${path}`)
-        }
-      })
-      targetPage.on('requestfinished', (request) => {
-        const path = new URL(request.url()).pathname
-        if (path === '/api/events.mux' || path === '/api/events.host') console.log(`[diag] stream ended: ${path}`)
-      })
-      targetPage.on('pageerror', (error) => { console.log(`[diag] pageerror: ${String(error)}`) })
-      targetPage.on('requestfailed', (request) => { console.log(`[diag] requestfailed: ${new URL(request.url()).pathname} ${request.failure()?.errorText ?? ''}`) })
       const listRoute = /\/api\/session\.list(?:\?.*)?$/
       const listReads: Promise<void>[] = []
       await targetPage.route(listRoute, (route) => {
+        if (!opening) return route.continue()
         const read = (async (): Promise<void> => {
           const response = await route.fetch()
           listReady.resolve(undefined)
@@ -680,10 +671,10 @@ describe('web e2e: startup auto-selection', () => {
           await targetPage.goto(destination.href, { waitUntil: 'commit' })
         } else await targetPage.reload({ waitUntil: 'commit' })
         await listReady.promise
-        await expect.poll(() => historyCalls).toBe(1)
+        await expect.poll(() => history.size).toBe(1)
         await expect.poll(() => historyResponse?.status()).toBe(200)
         expect((await historyResponse!.json() as { result: { ok: boolean } }).result.ok).toBe(true)
-        expect(historyCalls).toBe(1)
+        expect(history.size).toBe(1)
         expect(indexCalls).toBe(0)
         expect(await targetPage.getByText(SAVED_PROMPT, { exact: true }).count()).toBe(0)
         expect(await targetPage.getByRole('status', { name: 'Loading workspace', exact: true }).count()).toBe(1)
@@ -715,7 +706,7 @@ describe('web e2e: startup auto-selection', () => {
         // Late account verification can reinstall the persisted viewport and
         // complete Agent-backed model reads after the opening is presented.
         if (composition !== 'account pending') {
-          expect(historyCalls).toBe(1)
+          expect(history.size).toBe(1)
           expect(targetScaffold.ctx.agents.get(id) === undefined).toBe(true)
         }
         const expected = join(REPO_ROOT, 'apps/web/tests/expected/startup-auto-selection')
@@ -725,6 +716,7 @@ describe('web e2e: startup auto-selection', () => {
         expect(targetTripwire.pageErrors).toEqual([])
       } finally {
         listGate.resolve(undefined)
+        targetPage.off('framenavigated', beginOpening)
         targetPage.off('request', countHistory)
         targetPage.off('response', observeHistory)
         await targetPage.unroute(listRoute)

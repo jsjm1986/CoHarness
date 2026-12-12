@@ -1117,18 +1117,20 @@ describe('fail-fast scheduling', () => {
     try {
       const controller = new AbortController()
       const child = gate('traps-signal', {
-        args: ['-e', "process.stdout.write('ready\\n'); process.on('SIGTERM', () => process.exit(0)); setInterval(() => {}, 1000)"],
+        args: ['-e', "process.on('SIGTERM', () => process.exit(0)); setInterval(() => {}, 1000); process.stdout.write('trap-ready\\n')"],
         streamOutput: true,
       })
       const promise = runGate(child, controller.signal)
       // Wait for the child to register its SIGTERM trap before aborting, so
       // the signal is caught and the child really exits zero.
       const deadline = Date.now() + 5000
-      while (!writes.join('').includes('ready') && Date.now() < deadline) {
+      while (!writes.join('').includes('trap-ready') && Date.now() < deadline) {
         await new Promise(resolve => setTimeout(resolve, 10))
       }
+      const armed = writes.join('').includes('trap-ready')
       controller.abort()
       const result = await promise
+      expect(armed).toBe(true)
 
       // The child trapped the signal and exited zero; the drain must not
       // report this gate passed, so the raw outcome carries the abort mark.
