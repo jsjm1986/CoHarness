@@ -375,7 +375,7 @@ describe('BrowseDirectoryPicker grant file fallbacks', () => {
   it('reads $DSH_HOME/directory-grants.json when DSH_DIRECTORY_GRANTS is unset', async () => {
     const tree = await browseTree('dsh-browse-home-grants-', async (dir) => {
       await mkdir(join(dir, 'proj'))
-      const project = realpathSync(join(dir, 'proj'))
+      const project = realpathSync.native(join(dir, 'proj'))
       await writeFile(join(dir, 'directory-grants.json'), JSON.stringify([
         { path: project, mode: 'rw', label: 'Home Project' },
       ]))
@@ -392,7 +392,7 @@ describe('BrowseDirectoryPicker grant file fallbacks', () => {
   it('treats a filesystem-root grant as containing every descendant', async () => {
     const tree = await browseTree('dsh-browse-slash-grant-', async (dir) => {
       const file = join(dir, 'directory-grants.json')
-      const target = realpathSync(dir)
+      const target = realpathSync.native(dir)
       await writeFile(file, JSON.stringify([{ path: parse(target).root, mode: 'rw', label: 'System' }]))
       process.env.DSH_DIRECTORY_GRANTS = file
       return target

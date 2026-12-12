@@ -19,12 +19,16 @@ let workspace: string
 let documentPath: string
 beforeEach(async () => {
   root = await realpath(await mkdtemp(join(tmpdir(), 'dsh-desktop-')))
+  for (const key of ['TMPDIR', 'TEMP', 'TMP']) vi.stubEnv(key, root)
   workspace = join(root, 'workspace')
   await mkdir(workspace)
   documentPath = join(workspace, 'file.txt')
   await writeFile(documentPath, 'document')
 })
-afterEach(async () => { await rm(root, { recursive: true, force: true }) })
+afterEach(async () => {
+  vi.unstubAllEnvs()
+  await rm(root, { recursive: true, force: true })
+})
 
 describe('native opening deployment policy', () => {
   it.each(['disabled', 'managed'] as const)('does not execute an opener in a %s deployment', async (policy) => {
@@ -91,7 +95,7 @@ describe('native opening deployment policy', () => {
     } finally { await ctx.fiber.dispose() }
   })
 
-  it('keeps a delayed desktop read and save independent of a replaced workspace document', async () => {
+  it.each([false, true])('keeps a delayed desktop read independent of a replaced document and retains only edits (edited: %s)', async (edited) => {
     const ctx = new Context()
     await ctx.plugin(SessionStore)
     await ctx.plugin(UserQuestionService)
@@ -111,11 +115,12 @@ describe('native opening deployment policy', () => {
         expect((await stat(dirname(copy))).mode & 0o077).toBe(0)
         expect((await stat(copy)).mode & 0o177).toBe(0)
       }
-      await writeFile(copy, 'application edit')
+      if (edited) await writeFile(copy, 'application edit')
       expect(await readFile(documentPath, 'utf8')).toBe('replacement')
       expect(await readFile(join(workspace, 'prior.txt'), 'utf8')).toBe('document')
     } finally { await ctx.fiber.dispose() }
-    await expect(access(copy)).rejects.toMatchObject({ code: 'ENOENT' })
+    if (edited) expect(await readFile(copy, 'utf8')).toBe('application edit')
+    else await expect(access(copy)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('routes reveal and explicit-application gestures to their own openers', async () => {

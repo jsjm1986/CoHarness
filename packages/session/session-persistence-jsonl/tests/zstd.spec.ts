@@ -808,29 +808,35 @@ describe('JsonlSessionPersistence: default Zstandard encoding', () => {
     const entries = await readdir(directory)
     const probe = await open(path, 'r')
     const identity = await probe.stat({ bigint: true })
-    const prototype = Object.getPrototypeOf(probe) as { writeFile: (value: Buffer) => Promise<void> }
+    const prototype = Object.getPrototypeOf(probe) as {
+      writeFile: (value: Buffer) => Promise<void>
+      write: (value: Buffer, offset: number, length: number, position: number) => Promise<{ bytesWritten: number; buffer: Buffer }>
+    }
     await probe.close()
-    const original = prototype.writeFile
+    const original = prototype.write
     const writer = await ctx.sessionPersistence.open(header.id, 'write')
-    const write = vi.spyOn(prototype, 'writeFile').mockImplementation(async function (this: FileHandle, value) {
-      const target = await this.stat({ bigint: true })
-      if (target.dev !== identity.dev || target.ino !== identity.ino) {
-        if (written === 'staging') throw new Error('repair write interrupted')
-        return original.call(this, value)
-      }
-      if (written === 'staging') return original.call(this, value)
-      if (written === 'complete') await original.call(this, value)
-      else if (written !== 0) await original.call(this, value.subarray(0, written))
-      throw new Error('repair write interrupted')
-    })
+    const failure = new Error('repair write interrupted')
+    const write = written === 'staging'
+      ? vi.spyOn(prototype, 'writeFile').mockRejectedValueOnce(failure)
+      : vi.spyOn(prototype, 'write').mockImplementation(async function (this: FileHandle, value, offset, length, position) {
+        const target = await this.stat({ bigint: true })
+        if (target.dev !== identity.dev || target.ino !== identity.ino) return original.call(this, value, offset, length, position)
+        expect(position).toBe(prefix.length + offset)
+        if (written === 0) return { bytesWritten: 0, buffer: value }
+        if (offset === 0) return original.call(this, value, offset, 4, position)
+        expect(offset).toBe(4)
+        if (written === 'complete') await original.call(this, value, offset, length, position)
+        throw failure
+      })
     try {
-      await expect(writer.append(next)).rejects.toThrow('repair write interrupted')
+      await expect(writer.append(next)).rejects.toThrow(written === 0 ? 'tail repair made no progress' : failure.message)
     } finally {
       write.mockRestore()
       await writer.close()
     }
     const reopened = await mount(root)
     const failedBytes = await readFile(path)
+    if (typeof written === 'number') expect(failedBytes).toEqual(Buffer.concat([prefix, frame.subarray(0, written)]))
     if (written === 'staging') {
       expect(failedBytes).toEqual(before)
       expect(await readdir(directory)).toEqual(entries)

@@ -1381,7 +1381,9 @@ class JsonlSessionPersistence extends SessionPersistence {
       if (repair.offset !== tail.offset) throw changed
       if (process.platform !== 'win32') await this.syncDirPosix(dirname(path))
     }
-    const handle = await open(path, constants.O_WRONLY | constants.O_APPEND)
+    // Windows append-only handles deny truncation. Keep the revision check and
+    // the repair on one non-creating handle, with writes positioned after the committed prefix.
+    const handle = await open(path, 'r+')
     let written: JsonlPhysicalIdentity
     try {
       const selected = await this.resolveCurrentLog(header.id)
@@ -1389,7 +1391,15 @@ class JsonlSessionPersistence extends SessionPersistence {
         || fileRevision(await handle.stat({ bigint: true })) !== revision) throw changed
       if (!repair?.complete && tail.writtenRevision === undefined) {
         await handle.truncate(tail.offset)
-        if (repair !== undefined) await handle.writeFile(repair.frame)
+        if (repair !== undefined) {
+          const { frame } = repair
+          let offset = 0
+          while (offset < frame.length) {
+            const { bytesWritten } = await handle.write(frame, offset, frame.length - offset, tail.offset + offset)
+            if (bytesWritten === 0) throw new Error(`session "${header.id}": tail repair made no progress`)
+            offset += bytesWritten
+          }
+        }
       }
       written = await handle.stat({ bigint: true })
       if (written.size !== BigInt(tail.offset + (repair?.frame.length ?? 0))) throw changed
